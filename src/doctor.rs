@@ -1,0 +1,216 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! `collab doctor`: whether what collab needs for a project is there, a
+//! line each, with the fix for what is not. ✗ stops collab, ! only takes
+//! something from it.
+
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use crate::paths::Paths;
+use crate::update;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Mark {
+    Ok,
+    /// collab runs without it, with less.
+    Warn,
+    /// collab cannot run.
+    Bad,
+}
+
+#[derive(Debug, PartialEq)]
+struct Line {
+    mark: Mark,
+    what: String,
+    fix: String,
+}
+
+fn line(mark: Mark, what: impl Into<String>, fix: impl Into<String>) -> Line {
+    Line { mark, what: what.into(), fix: fix.into() }
+}
+
+/// Checks the project in `dir` and prints a line a check; false when one
+/// stops collab.
+pub fn run(dir: &Path) -> std::io::Result<bool> {
+    let paths = Paths::for_dir(dir)?;
+    let root = paths.root.as_path();
+    let key = std::env::var_os("ANTHROPIC_API_KEY").is_some_and(|k| !k.is_empty());
+    let mut lines = claude(output("claude", &["--version"], None), output("claude", &["auth", "status"], None), key);
+    lines.extend(git(output("git", &["--version"], None), output("git", &["rev-parse", "--verify", "HEAD"], Some(root)).is_some_and(|o| o.0), root));
+    lines.extend(gh(output("gh", &["--version"], None), output("gh", &["auth", "status"], None).is_some_and(|o| o.0)));
+    lines.push(version(update::latest(), update::automatic()));
+    lines.push(data(&paths.data));
+    lines.push(running(&paths.sock, std::os::unix::net::UnixStream::connect(&paths.sock).is_ok()));
+    for l in &lines {
+        println!("{}", shown(l));
+    }
+    Ok(lines.iter().all(|l| l.mark != Mark::Bad))
+}
+
+/// "✓ what", or "✗ what → fix".
+fn shown(l: &Line) -> String {
+    let mark = match l.mark {
+        Mark::Ok => "✓",
+        Mark::Warn => "!",
+        Mark::Bad => "✗",
+    };
+    match l.fix.is_empty() {
+        true => format!("{mark} {}", l.what),
+        false => format!("{mark} {} → {}", l.what, l.fix),
+    }
+}
+
+/// Whether `cmd` ran and succeeded, and the first line it wrote; None when
+/// it is not there.
+fn output(cmd: &str, args: &[&str], dir: Option<&Path>) -> Option<(bool, String)> {
+    let mut c = Command::new(cmd);
+    c.args(args).stdin(Stdio::null());
+    if let Some(d) = dir {
+        c.current_dir(d);
+    }
+    let o = c.output().ok()?;
+    let text = String::from_utf8_lossy(&o.stdout).into_owned();
+    Some((o.status.success(), text))
+}
+
+fn first(text: &str) -> &str {
+    text.lines().next().unwrap_or_default().trim()
+}
+
+/// Claude Code, which every member is, and whether it is signed in; with
+/// `key` (ANTHROPIC_API_KEY set) it runs signed out too.
+fn claude(version: Option<(bool, String)>, auth: Option<(bool, String)>, key: bool) -> Vec<Line> {
+    let Some((_, v)) = version else {
+        return vec![line(Mark::Bad, "claude: not found", "install Claude Code: npm install -g @anthropic-ai/claude-code")];
+    };
+    let signed = auth.and_then(|(_, a)| serde_json::from_str::<serde_json::Value>(&a).ok());
+    let auth = match signed {
+        Some(s) if s["loggedIn"] == true => line(Mark::Ok, format!("claude: signed in ({})", s["authMethod"].as_str().unwrap_or("?")), ""),
+        Some(_) if key => line(Mark::Warn, "claude: not signed in: it runs on ANTHROPIC_API_KEY", "claude auth login"),
+        Some(_) => line(Mark::Bad, "claude: not signed in", "claude auth login"),
+        None => line(Mark::Warn, "claude: could not tell whether it is signed in", "claude auth status"),
+    };
+    vec![line(Mark::Ok, format!("claude {}", first(&v)), ""), auth]
+}
+
+/// git, and whether the project is a repository with a commit: each
+/// member then works in its own worktree, on its own branch.
+fn git(version: Option<(bool, String)>, committed: bool, dir: &Path) -> Vec<Line> {
+    let Some((_, v)) = version else {
+        return vec![line(Mark::Warn, "git: not found: the members all work in the one directory", "install git")];
+    };
+    let repo = match committed {
+        true => line(Mark::Ok, format!("{}: a git repository: each member works in its own worktree", dir.display()), ""),
+        false => line(
+            Mark::Warn,
+            format!("{}: no git repository with a commit: the members all work in this one directory", dir.display()),
+            "git init && git add -A && git commit -m init",
+        ),
+    };
+    vec![line(Mark::Ok, first(&v).to_owned(), ""), repo]
+}
+
+/// gh, which reads pull requests, issues and CI runs: collab runs without it.
+fn gh(version: Option<(bool, String)>, signed: bool) -> Vec<Line> {
+    let Some((_, v)) = version else {
+        return vec![line(Mark::Warn, "gh: not found: pull requests, issues and CI runs go unread", "install it: https://cli.github.com")];
+    };
+    let auth = match signed {
+        true => line(Mark::Ok, "gh: signed in", ""),
+        false => line(Mark::Warn, "gh: not signed in: pull requests, issues and CI runs go unread", "gh auth login"),
+    };
+    vec![line(Mark::Ok, first(&v).to_owned(), ""), auth]
+}
+
+/// This collab against the newest release, and whether it updates itself.
+fn version(latest: Result<Option<update::Version>, String>, automatic: bool) -> Line {
+    let now = update::shown(update::current());
+    let on_its_own = if automatic { "" } else { " (it does not update itself: built in a checkout, or COLLAB_NO_UPDATE set)" };
+    match latest {
+        Ok(Some(v)) if v > update::current() => line(Mark::Warn, format!("collab {now}: {} is out{on_its_own}", update::shown(v)), "collab update"),
+        Ok(_) => line(Mark::Ok, format!("collab {now}, the newest release{on_its_own}"), ""),
+        Err(e) => line(Mark::Warn, format!("collab {now}: could not look for a newer release: {e}"), ""),
+    }
+}
+
+/// The project's data: only the user's to open.
+fn data(dir: &Path) -> Line {
+    use std::os::unix::fs::PermissionsExt;
+    match std::fs::metadata(dir) {
+        Err(_) => line(Mark::Ok, format!("data: {} (made on the first run)", dir.display()), ""),
+        Ok(m) if m.permissions().mode() & 0o077 != 0 => line(
+            Mark::Warn,
+            format!("data: {} is open to other users (collab closes it on its next run)", dir.display()),
+            format!("chmod 700 {}", dir.display()),
+        ),
+        Ok(_) => line(Mark::Ok, format!("data: {}", dir.display()), ""),
+    }
+}
+
+/// Whether a collab runs for the project: its socket answers.
+fn running(sock: &Path, answers: bool) -> Line {
+    match answers {
+        true => line(Mark::Ok, format!("collab runs here ({})", sock.display()), ""),
+        false => line(Mark::Ok, "collab does not run here now", ""),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_check_says_what_it_found_and_the_fix() {
+        let ok = |s: &str| Some((true, s.to_owned()));
+        // Claude Code: there and signed in; not signed in; not there
+        let signed = r#"{"loggedIn": true, "authMethod": "claude.ai"}"#;
+        let lines: Vec<String> = claude(ok("2.1.0 (Claude Code)\n"), ok(signed), false).iter().map(shown).collect();
+        assert_eq!(lines, ["✓ claude 2.1.0 (Claude Code)", "✓ claude: signed in (claude.ai)"]);
+        let out = claude(ok("2.1.0"), Some((false, r#"{"loggedIn": false}"#.into())), false);
+        assert_eq!(shown(&out[1]), "✗ claude: not signed in → claude auth login");
+        // signed out on an API key still runs
+        assert_eq!(claude(ok("2.1.0"), Some((false, r#"{"loggedIn": false}"#.into())), true)[1].mark, Mark::Warn);
+        assert_eq!(claude(ok("2.1.0"), Some((false, "error".into())), false)[1].mark, Mark::Warn);
+        let none = claude(None, None, false);
+        assert!(none.len() == 1 && none[0].mark == Mark::Bad && none[0].fix.contains("npm install"));
+        // git: a repository, or not; gh: signed in or not, or not there
+        assert_eq!(git(ok("git version 2.53.0"), true, Path::new("/r"))[1].mark, Mark::Ok);
+        let bare = git(ok("git version 2.53.0"), false, Path::new("/r"));
+        assert!(bare[1].mark == Mark::Warn && bare[1].fix.starts_with("git init"));
+        assert_eq!(gh(ok("gh version 2.106.0 (2026-11-25)\nhttps://…"), false)[1].fix, "gh auth login");
+        assert_eq!(gh(None, false)[0].mark, Mark::Warn);
+        // the release: newest, older, or offline; never one that stops collab
+        let now = update::current();
+        assert_eq!(version(Ok(Some(now)), true).mark, Mark::Ok);
+        let newer = version(Ok(Some((now.0, now.1, now.2 + 1))), true);
+        assert!(newer.mark == Mark::Warn && newer.fix == "collab update");
+        assert!(version(Ok(None), false).what.contains("does not update itself"));
+        assert_eq!(version(Err("offline".into()), true).mark, Mark::Warn);
+    }
+
+    #[test]
+    fn data_open_to_others_is_said() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path().join("d");
+        assert!(data(&d).what.ends_with("(made on the first run)"));
+        std::fs::create_dir(&d).unwrap();
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(data(&d).mark, Mark::Warn);
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(data(&d).mark, Mark::Ok);
+    }
+}

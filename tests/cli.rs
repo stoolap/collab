@@ -49,6 +49,7 @@ fn help_lists_the_commands_and_shows_each() {
     assert!(code == 0 && up.starts_with("usage: collab [up] [DIR]") && up.contains("examples:"), "{up}");
     assert_eq!(collab(&["up", "--help"]).1, up);
     assert!(collab(&["screen", "-h"]).1.starts_with("usage: collab screen"));
+    assert!(collab(&["help", "doctor"]).1.starts_with("usage: collab doctor [DIR]"));
 }
 
 #[test]

@@ -139,6 +139,22 @@ Downloads the newest release's build and puts it in place of this one. A
 running collab does it on its own, hourly, unless it was built in a checkout
 or COLLAB_NO_UPDATE is set.",
     ),
+    (
+        "Tools",
+        "doctor",
+        "check what collab needs here, with the fixes",
+        "\
+usage: collab doctor [DIR]
+
+Checks what collab needs for the project in DIR (default .), a line each:
+claude and its sign-in, git and whether DIR is a repository, gh and its
+sign-in, the release, the data and whether collab runs there. What is missing
+comes with its fix after →; ✗ stops collab and fails the command, ! only
+takes something from it.
+
+example:
+  collab doctor ~/src/app",
+    ),
     ("Tools", "version", "print collab's version (also --version, -V)", "usage: collab version\n\nPrints collab's version."),
     (
         "Run by collab itself",
@@ -222,6 +238,7 @@ fn main() -> ExitCode {
         Some("screen") => screen(&args[1..]),
         Some("hook") if args.len() == 2 => hook(&args[1]),
         Some("update") if args.len() == 1 => update(),
+        Some("doctor") if args.len() <= 2 => doctor(args.get(1).map_or(".", String::as_str)),
         // a directory named like a command is still the command
         Some(d) if Path::new(d).is_dir() => up(&args),
         Some(c) if help_of(c).is_some() => Err(usage(c)),
@@ -251,6 +268,18 @@ fn update() -> std::io::Result<()> {
         None => println!("collab {a}.{b}.{c} is the newest release"),
     }
     Ok(())
+}
+
+/// `collab doctor [DIR]`: what collab needs there, a line each; it fails
+/// when something stops collab.
+fn doctor(dir: &str) -> std::io::Result<()> {
+    if !Path::new(dir).is_dir() {
+        return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("collab: {dir} is not a directory")));
+    }
+    match collab::doctor::run(Path::new(dir))? {
+        true => Ok(()),
+        false => Err(bad("something above stops collab; its fix is beside it".into())),
+    }
 }
 
 /// Claude Code's PreToolUse hook of a member: the group's rules in its data

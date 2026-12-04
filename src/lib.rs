@@ -13,6 +13,7 @@
 // limitations under the License.
 
 pub mod agents;
+pub mod doctor;
 pub mod hub;
 pub mod log;
 pub mod mcp;
