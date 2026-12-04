@@ -117,18 +117,21 @@ fn run(out: &str) -> Option<Vec<Job>> {
 
 /// The gh arguments that read the run `command` waits on, for a shell a
 /// member leaves in the background, which often writes nothing until the
-/// run ends: `gh run view|watch ID` or `gh pr checks N`, with its -R.
+/// run ends: `gh run view|watch ID` or `gh pr checks N`, with that call's
+/// own -R.
 pub(super) fn watched(command: &str) -> Option<Vec<String>> {
-    let words: Vec<&str> = command.split([' ', '\n', ';', '|', '&', '(', ')', '$', '"', '\'']).filter(|w| !w.is_empty()).collect();
-    let mut args = words.windows(4).find_map(|w| match w {
-        ["gh", "run", "view" | "watch", id] if id.bytes().all(|b| b.is_ascii_digit()) => Some(vec!["run".to_owned(), "view".to_owned(), (*id).to_owned()]),
-        ["gh", "pr", "checks", n] if n.bytes().all(|b| b.is_ascii_digit()) => Some(vec!["pr".to_owned(), "checks".to_owned(), (*n).to_owned()]),
-        _ => None,
-    })?;
-    if let Some(repo) = words.windows(2).find_map(|w| matches!(w[0], "-R" | "--repo").then_some(w[1])) {
-        args.extend(["-R".to_owned(), repo.to_owned()]);
-    }
-    Some(args)
+    command.split(['\n', ';', '|', '&', '(', ')', '$', '`']).find_map(|call| {
+        let words: Vec<&str> = call.split([' ', '"', '\'']).filter(|w| !w.is_empty()).collect();
+        let mut args = match words.get(..4)? {
+            ["gh", "run", "view" | "watch", id] if id.bytes().all(|b| b.is_ascii_digit()) => vec!["run".to_owned(), "view".to_owned(), (*id).to_owned()],
+            ["gh", "pr", "checks", n] if n.bytes().all(|b| b.is_ascii_digit()) => vec!["pr".to_owned(), "checks".to_owned(), (*n).to_owned()],
+            _ => return None,
+        };
+        if let Some(repo) = words.windows(2).find_map(|w| matches!(w[0], "-R" | "--repo").then_some(w[1])) {
+            args.extend(["-R".to_owned(), repo.to_owned()]);
+        }
+        Some(args)
+    })
 }
 
 #[cfg(test)]
@@ -186,6 +189,8 @@ mod tests {
         assert_eq!(args(wait).as_deref(), Some("run view 47365825305 -R stoolap/collab"));
         assert_eq!(args("cd x && gh run watch 12 --exit-status").as_deref(), Some("run view 12"));
         assert_eq!(args("gh pr checks 7 --watch --repo o/r").as_deref(), Some("pr checks 7 -R o/r"));
+        // another call's -R is not this one's
+        assert_eq!(args("gh pr list -R a/b; gh run watch 9").as_deref(), Some("run view 9"));
         assert_eq!(args("gh run list"), None);
         assert_eq!(args("cargo test"), None);
     }
