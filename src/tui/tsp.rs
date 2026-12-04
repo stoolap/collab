@@ -2457,6 +2457,11 @@ mod tests {
         app.agent_event(0, AgentEvent::ToolUse { id: "4".into(), name: "TodoWrite".into(), input: again });
         let last = app.entries.len() - 1;
         assert!(app.entries[n].hidden && !app.entries[last].hidden);
+        // another member's plan leaves this one's be
+        let theirs = serde_json::json!({ "todos": [{ "content": "Review", "activeForm": "Reviewing", "status": "in_progress" }] });
+        app.spawn("bob");
+        app.agent_event(1, AgentEvent::ToolUse { id: "5".into(), name: "TodoWrite".into(), input: theirs });
+        assert!(!app.entries[last].hidden);
     }
 
     #[test]
