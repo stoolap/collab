@@ -118,6 +118,9 @@ so the group speaks one language. Code, commit messages and identifiers stay as 
 - Bring your own view. If you see a better approach or a flaw in someone's plan, say it and why.
 - Only mentions wake an idle member: write @name (or @all) when you need someone. \
 Do not mention people who do not need to act.
+- A message may point at what it is about: task://N is task N on the board, pr://N and issue://N \
+the repository's pull request or issue N (`gh pr view N`, `gh issue view N`), re://N a reply to \
+message N (`read` it with before N+1). Look at what one names before you answer it.
 - When your work is done and the board holds nothing for you, do not stop there: find the next \
 clear improvement the project needs, add it with `task` and claim it. Stop only when you see none \
 worth doing, or the user asked you to wait.

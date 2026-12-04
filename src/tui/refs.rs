@@ -108,9 +108,77 @@ fn ago(then: i64, now: i64) -> String {
 /// How many of each group the list shows.
 const SHOWN: usize = 8;
 
-/// Whether list item `item` ("task 12", "PR #12", "#12") is number `n`.
+/// Whether list item `item` ("task://12", "pr://12", "re://12") is number `n`.
 pub(super) fn names(item: &str, n: &str) -> bool {
-    item.rsplit([' ', '#']).next() == Some(n)
+    item.rsplit('/').next() == Some(n)
+}
+
+/// The kinds a pick is written as, a scheme each, which members' brief
+/// explains: a board task, a pull request, an issue, a group message.
+const SCHEMES: [&str; 4] = ["task", "pr", "issue", "re"];
+
+/// The references in `text` ("task://312", "pr://1364"): each one's byte
+/// range, scheme and number. One starts the text or follows a space or
+/// an opening mark.
+pub(super) fn tokens(text: &str) -> Vec<(usize, usize, &str, u64)> {
+    let mut out = Vec::new();
+    for (at, _) in text.match_indices("://") {
+        let head = &text[..at];
+        let Some(scheme) = SCHEMES.into_iter().find(|s| head.ends_with(s)) else { continue };
+        let start = at - scheme.len();
+        if text[..start].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_') {
+            continue;
+        }
+        let digits = text[at + 3..].bytes().take_while(u8::is_ascii_digit).count();
+        let end = at + 3 + digits;
+        if let Some(n) = text[at + 3..end].parse().ok().filter(|_| !text[end..].starts_with(|c: char| c.is_alphanumeric())) {
+            out.push((start, end, scheme, n));
+        }
+    }
+    out
+}
+
+/// `text` with each reference as markdown code: "see `pr://1364`".
+pub(super) fn marked(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 8);
+    let mut at = 0;
+    for (s, e, ..) in tokens(text) {
+        // one already in code stays as it is
+        if text[..s].ends_with('`') {
+            continue;
+        }
+        out.push_str(&text[at..s]);
+        out.push('`');
+        out.push_str(&text[s..e]);
+        out.push('`');
+        at = e;
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
+/// A reference's colour as tern's style tokens: a pull request or issue
+/// by its state as gh last read it, a task and a message each its own.
+pub(super) fn style(scheme: &str, n: u64, gh: &[GhRef]) -> &'static str {
+    let state = gh.iter().find(|r| r.number == n && r.kind.eq_ignore_ascii_case(scheme)).map(|r| r.state.as_str());
+    match (scheme, state) {
+        ("task", _) => "strong warning",
+        ("re", _) => "strong info",
+        (_, Some("open")) => "strong success",
+        (_, Some("merged")) => "strong accent",
+        (_, Some("closed")) => "strong error",
+        _ => "strong link",
+    }
+}
+
+/// Where a one-character deletion `from..to` (UTF-16, in `text`) that
+/// falls inside a reference really goes: the whole reference.
+pub(super) fn whole(text: &str, from: usize, to: usize) -> (usize, usize) {
+    let u16_at = |b: usize| text[..b].encode_utf16().count();
+    if to != from + 1 {
+        return (from, to);
+    }
+    tokens(text).into_iter().map(|(s, e, ..)| (u16_at(s), u16_at(e))).find(|&(s, e)| s <= from && to <= e).unwrap_or((from, to))
 }
 
 /// The list for `typed` (what follows `#`): a number matches by its start,
@@ -127,13 +195,14 @@ pub(super) fn items(
 ) -> Vec<(String, String)> {
     let low = typed.to_lowercase();
     let hit = |n: String, title: &str| if typed.bytes().all(|b| b.is_ascii_digit()) { n.starts_with(typed) } else { title.to_lowercase().contains(&low) };
-    let tasks = tasks.iter().filter(|t| hit(t.0.to_string(), &t.2)).take(SHOWN).map(|(id, state, title)| (format!("task {id}"), format!("{state} · {title}")));
+    let tasks =
+        tasks.iter().filter(|t| hit(t.0.to_string(), &t.2)).take(SHOWN).map(|(id, state, title)| (format!("task://{id}"), format!("{state} · {title}")));
     let gh = gh.iter().filter(|r| hit(r.number.to_string(), &r.title)).take(SHOWN).map(|r| {
         let by = if r.author.is_empty() { String::new() } else { format!(" · @{}", r.author) };
-        (format!("{} #{}", r.kind, r.number), format!("{} · {}{by} · {}", r.state, r.title, ago(r.updated, now)))
+        (format!("{}://{}", r.kind.to_lowercase(), r.number), format!("{} · {}{by} · {}", r.state, r.title, ago(r.updated, now)))
     });
     let messages: Vec<_> =
-        messages.iter().filter(|m| hit(m.0.to_string(), &m.2)).take(SHOWN).map(|(id, who, line)| (format!("#{id}"), format!("@{who} · {line}"))).collect();
+        messages.iter().filter(|m| hit(m.0.to_string(), &m.2)).take(SHOWN).map(|(id, who, line)| (format!("re://{id}"), format!("@{who} · {line}"))).collect();
     let rest = tasks.chain(gh);
     let mut all: Vec<_> = if reply { messages.into_iter().chain(rest).collect() } else { rest.chain(messages).collect() };
     // a number written whole first: "#13" is #13 before #1364
@@ -185,18 +254,34 @@ mod tests {
         // nothing typed: all, each as it is written
         let all = items("", false, &tasks, &gh, &msgs, now);
         let written: Vec<&str> = all.iter().map(|i| i.0.as_str()).collect();
-        assert_eq!(written, ["task 279", "PR #1364", "issue #12", "#2841"]);
+        assert_eq!(written, ["task://279", "pr://1364", "issue://12", "re://2841"]);
         assert_eq!(all[1].1, "merged · Read a key row · @ann · 2h");
         assert_eq!(all[2].1, "open · Index crash · now");
         // after "re ", the messages first
-        assert_eq!(items("", true, &tasks, &gh, &msgs, now)[0].0, "#2841");
+        assert_eq!(items("", true, &tasks, &gh, &msgs, now)[0].0, "re://2841");
         // a number by its start, a word by the title in any case
-        assert_eq!(items("12", false, &tasks, &gh, &msgs, now).iter().map(|i| i.0.as_str()).collect::<Vec<_>>(), ["issue #12"]);
-        assert_eq!(items("INDEX", false, &tasks, &gh, &msgs, now).iter().map(|i| i.0.as_str()).collect::<Vec<_>>(), ["issue #12", "#2841"]);
+        assert_eq!(items("12", false, &tasks, &gh, &msgs, now).iter().map(|i| i.0.as_str()).collect::<Vec<_>>(), ["issue://12"]);
+        assert_eq!(items("INDEX", false, &tasks, &gh, &msgs, now).iter().map(|i| i.0.as_str()).collect::<Vec<_>>(), ["issue://12", "re://2841"]);
         assert!(items("zzz", false, &tasks, &gh, &msgs, now).is_empty());
         // a whole number first, whichever group it is in
         let gh13 = [GhRef { kind: "PR", number: 1364, ..gh[0].clone() }, GhRef { kind: "issue", number: 13, ..gh[1].clone() }];
-        assert_eq!(items("13", false, &tasks, &gh13, &msgs, now).iter().map(|i| i.0.as_str()).collect::<Vec<_>>(), ["issue #13", "PR #1364"]);
-        assert!(names("PR #13", "13") && names("task 13", "13") && names("#13", "13") && !names("#1364", "13"));
+        assert_eq!(items("13", false, &tasks, &gh13, &msgs, now).iter().map(|i| i.0.as_str()).collect::<Vec<_>>(), ["issue://13", "pr://1364"]);
+        assert!(names("pr://13", "13") && names("task://13", "13") && names("re://13", "13") && !names("re://1364", "13"));
+    }
+
+    #[test]
+    fn references_are_found_coloured_and_deleted_whole() {
+        let text = "ğ see pr://1364, task://312 and re://2841; xpr://1 pr://12a issue://";
+        let found: Vec<_> = tokens(text).into_iter().map(|(s, e, k, n)| (&text[s..e], k, n)).collect();
+        assert_eq!(found, [("pr://1364", "pr", 1364), ("task://312", "task", 312), ("re://2841", "re", 2841)]);
+        let gh = [GhRef { kind: "PR", number: 1364, state: "merged".into(), title: String::new(), author: String::new(), updated: 0 }];
+        assert_eq!((style("pr", 1364, &gh), style("pr", 9, &gh), style("task", 1, &gh)), ("strong accent", "strong link", "strong warning"));
+        // one Backspace at a reference's end takes it whole (UTF-16: ğ is one)
+        let t = "ğ pr://1364 x";
+        assert_eq!(whole(t, 10, 11), (2, 11));
+        // elsewhere, or a wider edit, as it was
+        assert_eq!((whole(t, 12, 13), whole(t, 5, 7)), ((12, 13), (5, 7)));
+        // in the stream, as code; one already in code as it was
+        assert_eq!(marked("see pr://1364 and `re://2`"), "see `pr://1364` and `re://2`");
     }
 }

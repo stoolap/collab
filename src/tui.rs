@@ -2591,10 +2591,14 @@ impl App {
             })
             .collect();
         let now = chrono::Utc::now().timestamp();
-        // "re #": a reply, to a message nearly always
+        refs::items(typed, self.after_re(), &refs::board_tasks(&board), &self.gh_refs.borrow().refs, &messages, now)
+    }
+
+    /// Whether "re " comes just before the word being written: "re #" is
+    /// a reply, to a message nearly always.
+    fn after_re(&self) -> bool {
         let before = &self.input.text()[..self.input.cursor() - self.input.word().len()];
-        let reply = before.to_lowercase().strip_suffix("re ").is_some_and(|b| b.is_empty() || b.ends_with(char::is_whitespace));
-        refs::items(typed, reply, &refs::board_tasks(&board), &self.gh_refs.borrow().refs, &messages, now)
+        before.to_lowercase().strip_suffix("re ").is_some_and(|b| b.is_empty() || b.ends_with(char::is_whitespace))
     }
 
     /// The list above the message line: the commands, else the members,
@@ -2638,6 +2642,13 @@ impl App {
             let bang = if w.starts_with('!') { "!" } else { "" };
             if enter && w.trim_start_matches('!') == item {
                 return false;
+            }
+            // "re #" and a message: re://2841 says the reply itself
+            if item.starts_with("re://") && self.after_re() {
+                let start = self.input.cursor() - w.len() - "re ".len();
+                let at = self.input.text()[..start].encode_utf16().count();
+                let cursor = self.input.text()[..self.input.cursor()].encode_utf16().count();
+                self.input.edit(at, at + 3, "", cursor - 3);
             }
             self.input.replace_word(&format!("{bang}{item} "));
         }
@@ -3788,27 +3799,27 @@ mod tests {
             vec![refs::GhRef { kind: "PR", number: 1364, state: "merged".into(), title: "Read a key row".into(), author: "ann".into(), updated: 0 }];
         app.input.insert_str("see #");
         let listed: Vec<String> = app.list().into_iter().map(|(i, _)| i).collect();
-        assert_eq!(listed, ["task 1", "PR #1364"]);
-        // a pull request is written as members read it, not as a message's #N
+        assert_eq!(listed, ["task://1", "pr://1364"]);
+        // a pull request is written as members' brief reads it, not as a message's #N
         app.input.insert_str("key");
         app.key(tab);
-        assert_eq!(app.input.text(), "see PR #1364 ");
+        assert_eq!(app.input.text(), "see pr://1364 ");
         app.input.set("#rel".into());
         app.key(tab);
-        assert_eq!(app.input.text(), "task 1 ");
-        // after "re ", a message first: "re #2841"
+        assert_eq!(app.input.text(), "task://1 ");
+        // after "re ", a message first, and re://2841 takes the "re " in
         let ix = app.entry("bob", None, Kind::Post { to_me: false }, "[finding] the index plan".into(), String::new());
         app.entries[ix].post = 2841;
-        app.input.set("re #".into());
-        assert_eq!(app.list()[0], ("#2841".into(), "@bob · the index plan".into()));
+        app.input.set("ok, re #".into());
+        assert_eq!(app.list()[0], ("re://2841".into(), "@bob · the index plan".into()));
         app.key(tab);
-        assert_eq!(app.input.text(), "re #2841 ");
+        assert_eq!(app.input.text(), "ok, re://2841 ");
         app.input.set("more #".into());
-        assert_eq!(app.list()[0].0, "task 1");
+        assert_eq!(app.list()[0].0, "task://1");
         // a message number written whole that the list has not: Enter sends
         // it, not the PR its digits start
         app.input.set("re #136".into());
-        assert_eq!(app.list()[0].0, "PR #1364");
+        assert_eq!(app.list()[0].0, "pr://1364");
         assert!(!app.complete(true));
         assert_eq!(app.input.text(), "re #136");
         // offline, no gh read was started; nothing for a word without #

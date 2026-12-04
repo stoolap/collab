@@ -1,6 +1,10 @@
 # # in the message line: the board's tasks, the pull requests and issues
 # gh lists (bin/gh) and the recent messages; typing more filters them
 settle 4
+# the first message starts the members, which holds the stream back a while
+type "hello plain"
+key Return
+settle 1
 type "look at #"
 # gh is read in the background on the first #
 settle 2
@@ -8,3 +12,13 @@ shot hashes
 type "index"
 settle 1
 shot hashes-index
+# a pick is written as its scheme, coloured in the line and in the stream
+key Tab
+type "and #1364"
+settle 1
+key Tab
+settle 1
+shot hashes-picked
+key Return
+settle 2
+shot hashes-sent

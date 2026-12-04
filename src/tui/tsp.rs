@@ -318,6 +318,14 @@ impl App {
                 // measured on text that has changed since is stale
                 Ok(Some(Input::Msg(Msg::Edit(from, to, text, cursor, len), _))) => {
                     if len == self.input.text().encode_utf16().count() {
+                        // a Backspace into a reference ("pr://1364") takes it whole
+                        let (from, to, cursor) = match text.is_empty() {
+                            true => {
+                                let (f, t) = super::refs::whole(self.input.text(), from, to);
+                                (f, t, f)
+                            }
+                            false => (from, to, cursor),
+                        };
                         self.input.edit(from, to, &text, cursor);
                     }
                 }
@@ -816,6 +824,11 @@ impl App {
             .on_focus(Msg::Focus);
         if self.input.all() && !text.is_empty() {
             ed = ed.anchor(0usize);
+        }
+        // a picked reference stands out in its kind's colour
+        let decor = self.ref_decor(text);
+        if !decor.is_empty() {
+            ed = ed.decor(decor);
         }
         composer = composer.child(ed);
         composer = composer.child(self.composer_bar());
@@ -1437,6 +1450,17 @@ impl App {
     /// WITH_OUTPUT entries, or the person opened it.
     fn carries(&self, i: usize) -> bool {
         i + WITH_OUTPUT >= self.entries.len() || self.opened.contains(&i)
+    }
+
+    /// The references in the composer's `text` as tern's styled ranges
+    /// (UTF-16): a pull request or issue by its state, a task, a message.
+    fn ref_decor(&self, text: &str) -> Vec<ui::Decor> {
+        let gh = self.gh_refs.borrow();
+        let u16_at = |b: usize| text[..b].encode_utf16().count();
+        super::refs::tokens(text)
+            .into_iter()
+            .map(|(s, e, scheme, n)| ui::Decor { from: u16_at(s), to: u16_at(e), s: super::refs::style(scheme, n, &gh.refs).into(), fx: None })
+            .collect()
     }
 
     /// The board's tasks as a checklist: a task with parts is a phase (its
@@ -2179,7 +2203,8 @@ impl App {
         };
         let message = |side: &str, part: &str| -> Node<Msg> { head(ui::message(), part).prop("side", side).child(ui::md(e.text.clone()).key("t")).into() };
         match e.kind {
-            Kind::Mine => message("end", "prompt"),
+            // its references set off as code, as they stood out in the composer
+            Kind::Mine => head(ui::message(), "prompt").prop("side", "end").child(ui::md(super::refs::marked(&e.text)).key("t")).into(),
             Kind::Thinking => self.thoughts(&[i]),
             Kind::Post { to_me } => {
                 // the post's kind goes by the time, quiet: "21:25 · finding"
