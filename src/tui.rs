@@ -1471,8 +1471,15 @@ impl App {
                     self.runs[i] = None;
                     return;
                 }
-                // so is the member's plan
+                // so is the member's plan: its latest only, the earlier ones hide
                 if tool == "TodoWrite" {
+                    let earlier = (0..ix).rev().find(|&k| {
+                        let e = &self.entries[k];
+                        e.agent == Some(i) && !e.hidden && e.text.starts_with("TodoWrite") && matches!(e.kind, Kind::Tool(_))
+                    });
+                    if let Some(k) = earlier {
+                        self.entries[k].hidden = true;
+                    }
                     self.runs[i] = None;
                     return;
                 }

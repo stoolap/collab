@@ -2452,6 +2452,11 @@ mod tests {
         assert_eq!(status, ["done", "active", "pending"]);
         // its result's words are not shown
         assert!(!c.to_string().contains("modified successfully"));
+        // the plan written again: the latest shows, the earlier one hides
+        let again = serde_json::json!({ "todos": [{ "content": "Commit", "activeForm": "Committing", "status": "in_progress" }] });
+        app.agent_event(0, AgentEvent::ToolUse { id: "4".into(), name: "TodoWrite".into(), input: again });
+        let last = app.entries.len() - 1;
+        assert!(app.entries[n].hidden && !app.entries[last].hidden);
     }
 
     #[test]
