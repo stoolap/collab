@@ -19,22 +19,26 @@ jobs:
             target: x86_64-unknown-linux-gnu
           - os: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
+          # both Macs on one runner, the arm64 one building x86_64 too:
+          # GitHub's macOS arm64 runners are scarce, so a release waits
+          # for one only once
           - os: macos-latest
-            target: aarch64-apple-darwin
-          - os: macos-latest
-            target: x86_64-apple-darwin
+            target: aarch64-apple-darwin,x86_64-apple-darwin
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      - run: cargo build --release --locked --target ${{ matrix.target }}
-      - run: tar -czf collab-${{ matrix.target }}.tar.gz -C target/${{ matrix.target }}/release collab
+      - run: |
+          for t in $(echo "${{ matrix.target }}" | tr , ' '); do
+            cargo build --release --locked --target "$t"
+            tar -czf "collab-$t.tar.gz" -C "target/$t/release" collab
+          done
       - uses: actions/upload-artifact@v4
         with:
-          name: collab-${{ matrix.target }}
-          path: collab-${{ matrix.target }}.tar.gz
+          name: collab-${{ matrix.os }}
+          path: collab-*.tar.gz
 
   release:
     needs: build
