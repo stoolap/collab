@@ -44,6 +44,7 @@ mod ci;
 mod diags;
 mod gitdiff;
 mod matches;
+mod refs;
 mod testrun;
 mod tsp;
 
@@ -79,6 +80,8 @@ enum Ev {
     /// What gh read of a pull request: its url, and its title and state
     /// unless gh failed.
     Pr(String, Option<(String, String)>),
+    /// The repository's pull requests and issues gh listed, for `#`.
+    Refs(Vec<refs::GhRef>),
 }
 
 #[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -339,6 +342,9 @@ struct App {
     /// The tasks' measurements for the done cards' charts, read once and
     /// again after a new one.
     measured: std::cell::RefCell<Option<Vec<crate::store::Measured>>>,
+    /// The repository's pull requests and issues for `#`, read by gh in the
+    /// background when `#` is typed.
+    gh_refs: std::cell::RefCell<refs::Cache>,
 }
 
 const MAX_ENTRIES: usize = 20_000;
@@ -546,6 +552,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         held: Vec::new(),
         phases: Default::default(),
         measured: Default::default(),
+        gh_refs: Default::default(),
     };
     // a new group's rules, the corrections said most often; the person's
     // own edits stay
@@ -942,6 +949,10 @@ impl App {
                 if let Some(read) = read {
                     self.pr_seen.insert(url, read);
                 }
+            }
+            Ev::Refs(read) => {
+                let mut c = self.gh_refs.borrow_mut();
+                (c.refs, c.read_at, c.reading) = (read, Some(std::time::Instant::now()), false);
             }
             Ev::Post(p) => self.posted(p),
             Ev::Agent(i, e) => self.agent_event(i, e),
@@ -2552,11 +2563,44 @@ impl App {
         out
     }
 
-    /// The list above the message line: the commands, else the members.
+    /// What `#word` offers: the board's tasks, the repository's pull
+    /// requests and issues, the recent messages. The first `#` starts gh's
+    /// read in the background; its list joins once read.
+    fn hashes(&self) -> Vec<(String, String)> {
+        let Some(typed) = self.input.word().strip_prefix('#') else { return Vec::new() };
+        if let Some(tx) = &self.tx
+            && self.gh_refs.borrow().wants_read()
+        {
+            self.gh_refs.borrow_mut().reading = true;
+            let (tx, root) = (tx.clone(), self.paths.root.clone());
+            let _ = thread::Builder::new().name("refs".into()).spawn(move || {
+                let _ = tx.send(Ev::Refs(refs::read(&root)));
+            });
+        }
+        let mut board = String::new();
+        let _ = self.hub.board(&mut board);
+        let messages: Vec<(i64, String, String)> = self
+            .entries
+            .iter()
+            .rev()
+            .filter(|e| e.post > 0 && matches!(e.kind, Kind::Post { .. } | Kind::Mine))
+            .take(50)
+            .map(|e| {
+                let body = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).map_or(e.text.as_str(), |(_, b)| b);
+                (e.post, e.who.clone(), body.lines().find(|l| !l.trim().is_empty()).unwrap_or_default().to_owned())
+            })
+            .collect();
+        let now = chrono::Utc::now().timestamp();
+        refs::items(typed, &refs::board_tasks(&board), &self.gh_refs.borrow().refs, &messages, now)
+    }
+
+    /// The list above the message line: the commands, else the members,
+    /// else what `#` offers.
     fn list(&self) -> Vec<(String, String)> {
         let commands = self.commands();
         if commands.is_empty() {
-            return self.mentions();
+            let mentions = self.mentions();
+            return if mentions.is_empty() { self.hashes() } else { mentions };
         }
         commands.into_iter().map(|(c, w)| (c.to_owned(), w.to_owned())).collect()
     }
@@ -3041,6 +3085,7 @@ impl App {
             held: Vec::new(),
             phases: Default::default(),
             measured: Default::default(),
+            gh_refs: Default::default(),
         }
     }
 }
@@ -3719,6 +3764,29 @@ mod tests {
         // a command still comes first
         app.input.set("/me".into());
         assert!(app.mentions().is_empty() && !app.commands().is_empty());
+    }
+
+    #[test]
+    fn hash_lists_tasks_and_pull_requests_and_tab_writes_them() {
+        let mut app = app();
+        let tab = KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE);
+        app.hub.add_task("Release notes", "semih", None, &[], i64::MAX, &mut String::new()).unwrap();
+        app.gh_refs.borrow_mut().refs =
+            vec![refs::GhRef { kind: "PR", number: 1364, state: "merged".into(), title: "Read a key row".into(), author: "ann".into(), updated: 0 }];
+        app.input.insert_str("see #");
+        let listed: Vec<String> = app.list().into_iter().map(|(i, _)| i).collect();
+        assert_eq!(listed, ["task 1", "PR #1364"]);
+        // a pull request is written as members read it, not as a message's #N
+        app.input.insert_str("key");
+        app.key(tab);
+        assert_eq!(app.input.text(), "see PR #1364 ");
+        app.input.set("#rel".into());
+        app.key(tab);
+        assert_eq!(app.input.text(), "task 1 ");
+        // offline, no gh read was started; nothing for a word without #
+        assert!(!app.gh_refs.borrow().reading);
+        app.input.set("issue".into());
+        assert!(app.list().is_empty());
     }
 
     #[test]

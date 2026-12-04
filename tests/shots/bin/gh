@@ -1,7 +1,17 @@
 #!/bin/sh
-# A stand-in for `gh pr view URL --json title,state --jq ...`, as the Branch
-# panel asks it: the state and title of the prs scenario's two pull requests,
-# a tab between, so a shot needs no network or GitHub login.
+# A stand-in for gh, so a shot needs no network or GitHub login:
+# `gh pr view URL --json title,state --jq ...`, as the Branch panel asks it:
+# the state and title of the prs scenario's two pull requests, a tab between;
+# `gh pr list` and `gh issue list ... --json ...`, as # in the message line
+# asks them: a few of each.
+case "$1 $2" in
+  "pr list")
+    echo '[{"author":{"login":"semihalev"},"number":1364,"state":"MERGED","title":"Read a correlated block'"'"'s key row through an index","updatedAt":"2026-12-04T15:00:00Z"},{"author":{"login":"semihalev"},"number":1369,"state":"OPEN","title":"Group by an expression over one column in the table","updatedAt":"2026-12-04T16:40:00Z"},{"author":{"login":"semihalev"},"number":1362,"state":"CLOSED","title":"Check a <> index read'"'"'s answers against recorded answers","updatedAt":"2026-12-04T12:00:00Z"}]'
+    exit 0 ;;
+  "issue list")
+    echo '[{"author":{"login":"semihalev"},"number":1242,"state":"OPEN","title":"A correlated subquery reads every row","updatedAt":"2026-12-03T10:00:00Z"}]'
+    exit 0 ;;
+esac
 case "$3" in
   */1356) printf 'MERGED\tJoin keys from the index (ann)\n' ;;
   */1361) printf 'OPEN\tREGEXP_REPLACE (ann)\n' ;;

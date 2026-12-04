@@ -1,0 +1,10 @@
+# # in the message line: the board's tasks, the pull requests and issues
+# gh lists (bin/gh) and the recent messages; typing more filters them
+settle 4
+type "look at #"
+# gh is read in the background on the first #
+settle 2
+shot hashes
+type "index"
+settle 1
+shot hashes-index
