@@ -2591,7 +2591,10 @@ impl App {
             })
             .collect();
         let now = chrono::Utc::now().timestamp();
-        refs::items(typed, &refs::board_tasks(&board), &self.gh_refs.borrow().refs, &messages, now)
+        // "re #": a reply, to a message nearly always
+        let before = &self.input.text()[..self.input.cursor() - self.input.word().len()];
+        let reply = before.to_lowercase().strip_suffix("re ").is_some_and(|b| b.is_empty() || b.ends_with(char::is_whitespace));
+        refs::items(typed, reply, &refs::board_tasks(&board), &self.gh_refs.borrow().refs, &messages, now)
     }
 
     /// The list above the message line: the commands, else the members,
@@ -3783,6 +3786,15 @@ mod tests {
         app.input.set("#rel".into());
         app.key(tab);
         assert_eq!(app.input.text(), "task 1 ");
+        // after "re ", a message first: "re #2841"
+        let ix = app.entry("bob", None, Kind::Post { to_me: false }, "[finding] the index plan".into(), String::new());
+        app.entries[ix].post = 2841;
+        app.input.set("re #".into());
+        assert_eq!(app.list()[0], ("#2841".into(), "@bob · the index plan".into()));
+        app.key(tab);
+        assert_eq!(app.input.text(), "re #2841 ");
+        app.input.set("more #".into());
+        assert_eq!(app.list()[0].0, "task 1");
         // offline, no gh read was started; nothing for a word without #
         assert!(!app.gh_refs.borrow().reading);
         app.input.set("issue".into());

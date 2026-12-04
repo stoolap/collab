@@ -110,8 +110,16 @@ const SHOWN: usize = 8;
 
 /// The list for `typed` (what follows `#`): a number matches by its start,
 /// a word by the title, any case. Tasks are (id, state, title), messages
-/// (id, who, first line).
-pub(super) fn items(typed: &str, tasks: &[(i64, String, String)], gh: &[GhRef], messages: &[(i64, String, String)], now: i64) -> Vec<(String, String)> {
+/// (id, who, first line). After "re " a message is nearly always meant:
+/// `reply` puts the messages first.
+pub(super) fn items(
+    typed: &str,
+    reply: bool,
+    tasks: &[(i64, String, String)],
+    gh: &[GhRef],
+    messages: &[(i64, String, String)],
+    now: i64,
+) -> Vec<(String, String)> {
     let low = typed.to_lowercase();
     let hit = |n: String, title: &str| if typed.bytes().all(|b| b.is_ascii_digit()) { n.starts_with(typed) } else { title.to_lowercase().contains(&low) };
     let tasks = tasks.iter().filter(|t| hit(t.0.to_string(), &t.2)).take(SHOWN).map(|(id, state, title)| (format!("task {id}"), format!("{state} · {title}")));
@@ -119,8 +127,10 @@ pub(super) fn items(typed: &str, tasks: &[(i64, String, String)], gh: &[GhRef], 
         let by = if r.author.is_empty() { String::new() } else { format!(" · @{}", r.author) };
         (format!("{} #{}", r.kind, r.number), format!("{} · {}{by} · {}", r.state, r.title, ago(r.updated, now)))
     });
-    let messages = messages.iter().filter(|m| hit(m.0.to_string(), &m.2)).take(SHOWN).map(|(id, who, line)| (format!("#{id}"), format!("@{who} · {line}")));
-    tasks.chain(gh).chain(messages).collect()
+    let messages: Vec<_> =
+        messages.iter().filter(|m| hit(m.0.to_string(), &m.2)).take(SHOWN).map(|(id, who, line)| (format!("#{id}"), format!("@{who} · {line}"))).collect();
+    let rest = tasks.chain(gh);
+    if reply { messages.into_iter().chain(rest).collect() } else { rest.chain(messages).collect() }
 }
 
 /// The board's tasks as (id, state, title), from its text: "task 12
@@ -165,14 +175,16 @@ mod tests {
         ];
         let msgs = [(2841, "bob".to_owned(), "the index plan".to_owned())];
         // nothing typed: all, each as it is written
-        let all = items("", &tasks, &gh, &msgs, now);
+        let all = items("", false, &tasks, &gh, &msgs, now);
         let written: Vec<&str> = all.iter().map(|i| i.0.as_str()).collect();
         assert_eq!(written, ["task 279", "PR #1364", "issue #12", "#2841"]);
         assert_eq!(all[1].1, "merged · Read a key row · @ann · 2h");
         assert_eq!(all[2].1, "open · Index crash · now");
+        // after "re ", the messages first
+        assert_eq!(items("", true, &tasks, &gh, &msgs, now)[0].0, "#2841");
         // a number by its start, a word by the title in any case
-        assert_eq!(items("12", &tasks, &gh, &msgs, now).iter().map(|i| i.0.as_str()).collect::<Vec<_>>(), ["issue #12"]);
-        assert_eq!(items("INDEX", &tasks, &gh, &msgs, now).iter().map(|i| i.0.as_str()).collect::<Vec<_>>(), ["issue #12", "#2841"]);
-        assert!(items("zzz", &tasks, &gh, &msgs, now).is_empty());
+        assert_eq!(items("12", false, &tasks, &gh, &msgs, now).iter().map(|i| i.0.as_str()).collect::<Vec<_>>(), ["issue #12"]);
+        assert_eq!(items("INDEX", false, &tasks, &gh, &msgs, now).iter().map(|i| i.0.as_str()).collect::<Vec<_>>(), ["issue #12", "#2841"]);
+        assert!(items("zzz", false, &tasks, &gh, &msgs, now).is_empty());
     }
 }
