@@ -109,6 +109,18 @@ pub fn once() -> Result<Option<Version>, String> {
 /// The release this run installed over its own file, for the restart seg.
 pub static INSTALLED: std::sync::OnceLock<Version> = std::sync::OnceLock::new();
 
+/// The release installed, the first time it is asked: the stream says it once.
+pub fn announce() -> Option<Version> {
+    static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    let v = *INSTALLED.get()?;
+    (!SAID.swap(true, std::sync::atomic::Ordering::Relaxed)).then_some(v)
+}
+
+/// A version as people read it: "0.1.1".
+pub fn shown(v: Version) -> String {
+    format!("{}.{}.{}", v.0, v.1, v.2)
+}
+
 /// A release's page.
 pub fn page(v: Version) -> String {
     format!("{REPO}/releases/tag/v{}.{}.{}", v.0, v.1, v.2)
@@ -125,19 +137,17 @@ pub fn notes(v: Version) -> Option<String> {
     (out.status.success() && !body.is_empty()).then(|| body.to_owned())
 }
 
-/// What a start on this version after `last` says: the version, its notes
-/// and its page; None when `last` is not older, or unknown.
-pub fn news(last: &str, notes: impl FnOnce(Version) -> Option<String>) -> Option<String> {
+/// What a start on this version after `last` says, as omp's What's New: its
+/// head, and its notes with a link to its page; None when `last` is not
+/// older, or unknown.
+pub fn news(last: &str, notes: impl FnOnce(Version) -> Option<String>) -> Option<(String, String)> {
     let (last, now) = (parse(last.trim())?, current());
     if last >= now {
         return None;
     }
-    let mut text = format!("collab is now {}.{}.{} (was {}.{}.{}): {}", now.0, now.1, now.2, last.0, last.1, last.2, page(now));
-    if let Some(n) = notes(now) {
-        text.push('\n');
-        text.push_str(&n);
-    }
-    Some(text)
+    let head = format!("Updated to collab {} (was {})", shown(now), shown(last));
+    let link = format!("[Release page]({})", page(now));
+    Some((head, notes(now).map_or(link.clone(), |n| format!("{n}\n\n{link}"))))
 }
 
 #[cfg(test)]
@@ -158,16 +168,15 @@ mod tests {
 
     #[test]
     fn a_start_on_a_newer_version_says_it_once_with_its_notes() {
-        let now = current();
-        let page = page(now);
+        let now = shown(current());
+        let link = format!("[Release page]({REPO}/releases/tag/v{now})");
         assert_eq!(
             news("0.0.1", |_| Some("- Diffs show as an edit's".into())),
-            Some(format!("collab is now {}.{}.{} (was 0.0.1): {page}\n- Diffs show as an edit's", now.0, now.1, now.2))
+            Some((format!("Updated to collab {now} (was 0.0.1)"), format!("- Diffs show as an edit's\n\n{link}")))
         );
-        // offline: the version and its page
-        assert!(news("0.0.1", |_| None).is_some_and(|t| t.ends_with(&page)));
+        // offline: the link alone
+        assert_eq!(news("0.0.1", |_| None).map(|n| n.1), Some(link));
         // the same version, a newer one or nothing known: nothing
-        let same = format!("{}.{}.{}", now.0, now.1, now.2);
-        assert_eq!((news(&same, |_| None), news("99.0.0", |_| None), news("", |_| None)), (None, None, None));
+        assert_eq!((news(&now, |_| None), news("99.0.0", |_| None), news("", |_| None)), (None, None, None));
     }
 }

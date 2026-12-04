@@ -406,6 +406,7 @@ impl App {
             self.restart_if_idle();
             if self.checked.is_none_or(|t| t.elapsed() > Duration::from_secs(15)) {
                 self.stale = stale(&self.paths.root);
+                self.announce_update();
                 self.branches = super::branches(&self.paths.root, &self.agents);
                 self.head = head(&self.paths.root);
                 self.reviews = self.in_review();
@@ -2296,6 +2297,30 @@ impl App {
                     .child(head)
                     .child(ui::text(changed.to_owned()).key("line").role("omp.fleet.receipt.line"))
                     .child(ui::row().key("acts").role("omp.fleet.receipt.acts").child(ui::button("Show").key("show").on_click(Msg::Peek(e.who.clone()))))
+                    .into()
+            }
+            // collab's own release, as omp's notice of its own: an icon, the
+            // head in bold, then the rest; a new release's notes under it
+            Kind::Info if e.topic == "update" || e.topic == "news" => {
+                let (head, rest) = e.text.split_once(" · ").unwrap_or((&e.text, ""));
+                let mut line = vec![ui::span(head.to_owned()).style(ui::Token::Strong)];
+                if !rest.is_empty() {
+                    line.push(ui::span(format!(" · {rest}")));
+                }
+                let mut body = ui::col().key("body").prop("grow", 1).child(ui::text(line).key("head"));
+                if !e.detail.is_empty() {
+                    body = body.child(ui::md(e.detail.clone()).key("notes"));
+                }
+                let icon = if e.topic == "update" { "download" } else { "sparkle" };
+                ui::row()
+                    .key(i)
+                    .role("omp.notice.info")
+                    .prop("tone", "info")
+                    .gap(ui::Gap::Sm)
+                    .prop("align", "start")
+                    .prop("chatPart", "notice")
+                    .child(ui::icon(icon).key("icon"))
+                    .child(body)
                     .into()
             }
             // the color is the span's: tern draws no text's tone in the stream;

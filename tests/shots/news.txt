@@ -1,0 +1,4 @@
+# the first start on a newer release: what's new in it, as omp's notice,
+# with its release page (no notes offline or before the release exists)
+settle 1
+shot news

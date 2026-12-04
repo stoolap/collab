@@ -569,8 +569,8 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
     }
     // the first start on a newer release: its notes, once
     let version = app.paths.data.join(VERSION_FILE);
-    if let Some(news) = std::fs::read_to_string(&version).ok().and_then(|last| crate::update::news(&last, crate::update::notes)) {
-        app.info(news);
+    if let Some((head, notes)) = std::fs::read_to_string(&version).ok().and_then(|last| crate::update::news(&last, crate::update::notes)) {
+        app.update_notice("news", head, notes);
     }
     let _ = std::fs::write(&version, env!("CARGO_PKG_VERSION"));
     // a poll waits on the person's vote too
@@ -689,6 +689,7 @@ impl App {
             }
             if self.checked.is_none_or(|t| t.elapsed() > Duration::from_secs(15)) {
                 self.stale = stale(&self.paths.root);
+                self.announce_update();
                 self.branches = branches(&self.paths.root, &self.agents);
                 self.retitle();
                 // kept as it goes too, so a crash loses no more than this
@@ -857,6 +858,20 @@ impl App {
 
     fn info(&mut self, text: String) {
         self.entry("collab", None, Kind::Info, text, String::new());
+    }
+
+    /// A notice of collab's own release, as omp's: "update", a newer one
+    /// installed; "news", the first start on one, its notes the detail.
+    fn update_notice(&mut self, topic: &str, text: String, detail: String) {
+        let ix = self.entry("collab", None, Kind::Info, text, detail);
+        self.entries[ix].topic = topic.into();
+    }
+
+    /// The release the background update installed, said once in the stream.
+    fn announce_update(&mut self) {
+        if let Some(v) = crate::update::announce() {
+            self.update_notice("update", format!("Update installed · collab {} is ready: /restart to use it", crate::update::shown(v)), String::new());
+        }
     }
 
     fn bell(&self) {
@@ -2933,7 +2948,7 @@ fn stale(root: &Path) -> Option<&'static str> {
         // a release the update installed says which
         static RELEASE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
         return Some(match crate::update::INSTALLED.get() {
-            Some(v) => RELEASE.get_or_init(|| format!("collab {}.{}.{} installed: /restart", v.0, v.1, v.2)),
+            Some(&v) => RELEASE.get_or_init(|| format!("collab {} installed: /restart", crate::update::shown(v))),
             None => "New build: /restart",
         });
     }
