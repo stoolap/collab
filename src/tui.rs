@@ -1067,6 +1067,11 @@ impl App {
             let ci = out.filter(|_| k.text.contains("gh ")).and_then(ci::read);
             let diags = out.filter(|_| k.text.contains("cargo ")).and_then(diags::read);
             let matches = out.filter(|_| k.text.strip_prefix("Bash ").is_some_and(matches::search)).and_then(matches::Matches::read);
+            // a subagent's type, from its call's input
+            let sub = (matches!(k.kind, Kind::Tool(_)) && (k.text.starts_with("Agent ") || k.text.starts_with("Task ")))
+                .then(|| k.detail.split("\n\n── result ──\n").next().and_then(|i| serde_json::from_str::<Value>(i).ok()))
+                .flatten()
+                .map(|i| (i["subagent_type"].as_str().unwrap_or_default().to_owned(), String::new()));
             let ix = self.push(Entry {
                 at: k.at,
                 who: k.who,
@@ -1088,7 +1093,7 @@ impl App {
                 ci,
                 diags,
                 matches,
-                sub: None,
+                sub,
             });
             if self.entries[ix].who == SYSTEM && kind == Kind::Notice {
                 if let Some((id, title)) = tsp::task_named(&self.entries[ix].text).filter(|_| matches!(self.entries[ix].topic.as_str(), "task" | "claim")) {
@@ -4253,6 +4258,25 @@ mod tests {
         assert_eq!(next.titles.get(&7).map(String::as_str), Some("the lexer"));
         // read once: a second start finds none and replays the posts
         assert!(!dir.path().join(STREAM_FILE).exists());
+    }
+
+    #[test]
+    fn a_restart_keeps_a_subagents_type() {
+        use crate::agents::AgentEvent;
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::offline(&["alice"]);
+        app.paths.data = dir.path().to_path_buf();
+        let input = serde_json::json!({ "description": "Read a file", "subagent_type": "Explore", "prompt": "Read a.txt" });
+        app.agent_event(0, AgentEvent::ToolUse { id: "t1".into(), name: "Agent".into(), input });
+        app.agent_event(0, AgentEvent::ToolResult { id: "t1".into(), is_error: false, text: "It holds hello.".into() });
+        app.agent_event(0, AgentEvent::ToolUse { id: "t2".into(), name: "Bash".into(), input: serde_json::json!({ "command": "ls" }) });
+        app.keep().unwrap();
+        let mut next = App::offline(&["alice"]);
+        next.paths.data = dir.path().to_path_buf();
+        next.replay();
+        let sub = |text: &str| next.entries.iter().find(|e| e.text.starts_with(text)).unwrap().sub.clone();
+        assert_eq!(sub("Agent Read a file"), Some(("Explore".to_owned(), String::new())));
+        assert_eq!(sub("Bash ls"), None);
     }
 
     #[test]
