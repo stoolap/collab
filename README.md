@@ -59,7 +59,9 @@ collab
 ```
 
 The group is alice, bob and carol; `collab --members ann,ben` names
-others. The repository needs
+others. Run again there, `collab` goes on with the members it last ran
+with, each in its own Claude Code session, and the group's messages and
+tasks. The repository needs
 at least one commit: each member branches from it. In a directory that is
 not a git repository, or has no commit yet, every member works in the
 directory itself.

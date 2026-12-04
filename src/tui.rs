@@ -1252,9 +1252,13 @@ impl App {
         }
     }
 
-    /// Tells the hub who the members are, for picking reviewers.
+    /// Tells the hub who the members are, for picking reviewers, and keeps
+    /// them for the next start.
     fn sync_roster(&self) {
-        self.hub.set_roster(self.agents.iter().filter(|a| !a.removed).map(|a| a.name.clone()).collect());
+        let names: Vec<String> = self.agents.iter().filter(|a| !a.removed).map(|a| a.name.clone()).collect();
+        // a convenience: without it `collab` alone starts the first three
+        let _ = self.paths.keep_members(&names);
+        self.hub.set_roster(names);
     }
 
     /// Wakes the members that hold tasks from an earlier run of collab, to

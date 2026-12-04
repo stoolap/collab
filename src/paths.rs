@@ -58,7 +58,23 @@ impl Paths {
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&self.data)?;
         std::fs::set_permissions(&self.data, std::fs::Permissions::from_mode(0o700))
     }
+
+    /// The members the group last ran with here, "alice,bob,claude", as the
+    /// screen keeps them: `collab` alone goes on with them.
+    pub fn last_members(&self) -> Option<String> {
+        let names = std::fs::read_to_string(self.data.join(MEMBERS)).ok()?;
+        let names = names.trim();
+        (!names.is_empty()).then(|| names.to_owned())
+    }
+
+    /// Keeps the members the group runs with, for the next start.
+    pub fn keep_members(&self, names: &[String]) -> io::Result<()> {
+        std::fs::write(self.data.join(MEMBERS), names.join(","))
+    }
 }
+
+/// The file in a project's data that holds its members.
+const MEMBERS: &str = "members";
 
 /// The project's place in collab's home: `~/.collab/<name>/<id>`.
 fn home_data(root: &Path) -> io::Result<PathBuf> {
@@ -114,5 +130,16 @@ mod tests {
         p.make_data().unwrap();
         assert_eq!(std::fs::metadata(&p.data).unwrap().permissions().mode() & 0o777, 0o700);
         unsafe { std::env::remove_var("COLLAB_HOME") };
+    }
+
+    #[test]
+    fn the_members_are_kept_for_the_next_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = Paths::new(dir.path().to_owned(), dir.path().join("sock"));
+        p.make_data().unwrap();
+        // a first run has none
+        assert_eq!(p.last_members(), None);
+        p.keep_members(&["alice".into(), "bob".into(), "claude".into()]).unwrap();
+        assert_eq!(p.last_members().as_deref(), Some("alice,bob,claude"));
     }
 }

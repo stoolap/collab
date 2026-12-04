@@ -26,12 +26,15 @@ static GLOBAL: stoolap_jemalloc::Jemalloc = stoolap_jemalloc::Jemalloc::new();
 const USAGE: &str = "\
 collab: a group of Claude Code agents and you, working on one repository
 
-  collab            run the group for this directory, with alice, bob and carol
+  collab            run the group for this directory: the members it last ran
+                    with here, each going on with its session; alice, bob
+                    and carol the first time
 
 usage:
   collab [up] [DIR] [--members a,b,c] [--resume NAME=SESSION]... [--model M] [--permission-mode M]
         run the group for the project in DIR (default .) on this screen;
-        members default to alice,bob,carol; --resume makes NAME a member
+        members default to the last ones there, else alice,bob,carol;
+        --members a,b,c starts those instead; --resume makes NAME a member
         that goes on with a Claude Code session of DIR (as a copy);
         the members' permission mode defaults to auto
   collab serve [DIR]
@@ -113,12 +116,12 @@ fn bad(msg: String) -> std::io::Error {
 
 fn up(args: &[String]) -> std::io::Result<()> {
     let mut dir = ".";
-    let mut members = "alice,bob,carol";
+    let mut members = None;
     let mut opts = Options { model: None, permission_mode: None, human: String::new(), resume: Vec::new(), name: None };
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
-            "--members" => members = it.next().ok_or_else(usage)?,
+            "--members" => members = Some(it.next().ok_or_else(usage)?.clone()),
             "--model" => opts.model = Some(it.next().ok_or_else(usage)?.clone()),
             "--permission-mode" => opts.permission_mode = Some(it.next().ok_or_else(usage)?.clone()),
             "--resume" => {
@@ -129,6 +132,9 @@ fn up(args: &[String]) -> std::io::Result<()> {
             _ => return Err(usage()),
         }
     }
+    let paths = Paths::for_dir(Path::new(dir))?;
+    // without --members, the group goes on with the members it last ran with here
+    let members = members.or_else(|| paths.last_members()).unwrap_or_else(|| "alice,bob,carol".into());
     let mut names: Vec<String> = members.split(',').map(|n| n.trim().to_owned()).filter(|n| !n.is_empty()).collect();
     for (n, _) in &opts.resume {
         if !names.contains(n) {
@@ -144,7 +150,7 @@ fn up(args: &[String]) -> std::io::Result<()> {
     if names.contains(&opts.human) {
         return Err(bad(format!("a member cannot be named {}: that is you", opts.human)));
     }
-    if tui::run(Paths::for_dir(Path::new(dir))?, names, opts)? {
+    if tui::run(paths, names, opts)? {
         // the same command again, from the file a new build may have replaced
         use std::os::unix::process::CommandExt;
         let err = std::process::Command::new(collab::paths::exe()?).args(std::env::args_os().skip(1)).exec();
