@@ -47,6 +47,8 @@ newer release (a `vX.Y.Z` tag) every hour, downloads its build in the
 background, puts it in place of its own file and offers the restart in the
 corner of the screen. `collab update` does it at once; `COLLAB_NO_UPDATE=1`
 turns the background update off, and a build in a checkout never does it.
+The first start on a new release shows its notes, the changes since the
+one before.
 
 ## Run
 

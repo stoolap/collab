@@ -98,9 +98,46 @@ pub fn automatic() -> bool {
 /// installed, or None.
 pub fn once() -> Result<Option<Version>, String> {
     match latest()? {
-        Some(v) if v > current() => install(v).map(|()| Some(v)),
+        Some(v) if v > current() => install(v).map(|()| {
+            let _ = INSTALLED.set(v);
+            Some(v)
+        }),
         _ => Ok(None),
     }
+}
+
+/// The release this run installed over its own file, for the restart seg.
+pub static INSTALLED: std::sync::OnceLock<Version> = std::sync::OnceLock::new();
+
+/// A release's page.
+pub fn page(v: Version) -> String {
+    format!("{REPO}/releases/tag/v{}.{}.{}", v.0, v.1, v.2)
+}
+
+/// A release's notes, as release.yml wrote them; None offline or with no
+/// such release.
+pub fn notes(v: Version) -> Option<String> {
+    let url = format!("https://api.github.com/repos/stoolap/collab/releases/tags/v{}.{}.{}", v.0, v.1, v.2);
+    // it is read as collab starts: a slow network does not hold it long
+    let out = Command::new("curl").args(["-fsS", "--max-time", "3", "-H", "Accept: application/vnd.github+json", &url]).stdin(Stdio::null()).output().ok()?;
+    let release: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    let body = release["body"].as_str()?.trim();
+    (out.status.success() && !body.is_empty()).then(|| body.to_owned())
+}
+
+/// What a start on this version after `last` says: the version, its notes
+/// and its page; None when `last` is not older, or unknown.
+pub fn news(last: &str, notes: impl FnOnce(Version) -> Option<String>) -> Option<String> {
+    let (last, now) = (parse(last.trim())?, current());
+    if last >= now {
+        return None;
+    }
+    let mut text = format!("collab is now {}.{}.{} (was {}.{}.{}): {}", now.0, now.1, now.2, last.0, last.1, last.2, page(now));
+    if let Some(n) = notes(now) {
+        text.push('\n');
+        text.push_str(&n);
+    }
+    Some(text)
 }
 
 #[cfg(test)]
@@ -117,5 +154,20 @@ mod tests {
         assert!(current() >= (0, 1, 0));
         // as release.yml names the archives
         assert!(["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-apple-darwin", "aarch64-apple-darwin"].contains(&target().as_str()));
+    }
+
+    #[test]
+    fn a_start_on_a_newer_version_says_it_once_with_its_notes() {
+        let now = current();
+        let page = page(now);
+        assert_eq!(
+            news("0.0.1", |_| Some("- Diffs show as an edit's".into())),
+            Some(format!("collab is now {}.{}.{} (was 0.0.1): {page}\n- Diffs show as an edit's", now.0, now.1, now.2))
+        );
+        // offline: the version and its page
+        assert!(news("0.0.1", |_| None).is_some_and(|t| t.ends_with(&page)));
+        // the same version, a newer one or nothing known: nothing
+        let same = format!("{}.{}.{}", now.0, now.1, now.2);
+        assert_eq!((news(&same, |_| None), news("99.0.0", |_| None), news("", |_| None)), (None, None, None));
     }
 }

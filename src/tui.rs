@@ -359,6 +359,10 @@ const WAKES_FILE: &str = "wakes";
 /// it holds who asked for the restart (empty for the person).
 const RESTARTED_FILE: &str = "restarted";
 
+/// The file under `.collab/` that holds the version collab last ran as
+/// there, so a start on a newer one says what is new.
+const VERSION_FILE: &str = "version";
+
 /// How many posts from before a start the stream shows again.
 const REPLAY: i64 = 50;
 
@@ -563,6 +567,12 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
             names.iter().map(|n| format!("@{n}")).collect::<Vec<_>>().join(", ")
         ));
     }
+    // the first start on a newer release: its notes, once
+    let version = app.paths.data.join(VERSION_FILE);
+    if let Some(news) = std::fs::read_to_string(&version).ok().and_then(|last| crate::update::news(&last, crate::update::notes)) {
+        app.info(news);
+    }
+    let _ = std::fs::write(&version, env!("CARGO_PKG_VERSION"));
     // a poll waits on the person's vote too
     app.hub.set_person(&app.opts.human);
     app.sync_roster();
@@ -2920,7 +2930,12 @@ fn stale(root: &Path) -> Option<&'static str> {
     let modified = std::fs::metadata(crate::paths::exe().ok()?).and_then(|m| m.modified()).ok();
     let replaced = matches!((*FIRST.get_or_init(|| modified), modified), (Some(first), Some(now)) if first < now);
     if running.to_string_lossy().ends_with(" (deleted)") || replaced {
-        return Some("New build: /restart");
+        // a release the update installed says which
+        static RELEASE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        return Some(match crate::update::INSTALLED.get() {
+            Some(v) => RELEASE.get_or_init(|| format!("collab {}.{}.{} installed: /restart", v.0, v.1, v.2)),
+            None => "New build: /restart",
+        });
     }
     let built = std::fs::metadata(own_build(root)?).ok()?.modified().ok()?;
     let out = std::process::Command::new("git").args(["log", "-1", "--format=%ct", "--", "src", "Cargo.toml", "Cargo.lock"]).current_dir(root).output().ok()?;
