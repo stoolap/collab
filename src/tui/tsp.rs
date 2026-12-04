@@ -360,13 +360,10 @@ impl App {
                 Ok(Some(Input::Msg(Msg::StopAll, _))) => self.interrupt(&["all".to_owned()]),
                 Ok(Some(Input::Msg(Msg::Submit, _))) => self.key(KeyEvent::from(KeyCode::Enter)),
                 Ok(Some(Input::Msg(Msg::ShowAll, _))) => self.filter = Filter::All,
-                // a click picks as ↑↓ do; one on the picked item takes it, as Tab
+                // a click takes the item, as Tab takes the picked one
                 Ok(Some(Input::Msg(Msg::Pick(n), _))) => {
-                    if n == self.pick {
-                        self.key(KeyEvent::from(KeyCode::Tab));
-                    } else {
-                        self.pick = n;
-                    }
+                    self.pick = n;
+                    self.key(KeyEvent::from(KeyCode::Tab));
                     s.focus(sf, Some(EDITOR)).map_err(io::Error::other)?;
                 }
                 Ok(Some(Input::Msg(Msg::Restart, _))) => self.restart(),

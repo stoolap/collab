@@ -22,3 +22,9 @@ shot hashes-picked
 key Return
 settle 2
 shot hashes-sent
+# one click on a row takes it, as Tab: pr://1369, the list's third
+type "#"
+settle 1
+click 350 490
+settle 1
+shot hashes-clicked
