@@ -143,11 +143,13 @@ pub enum AgentEvent {
     },
     /// The tokens the member's context holds, after one of its replies.
     Context(u64),
-    /// `window`: the model's context size in tokens, 0 if not given.
+    /// `window`: the model's context size in tokens, 0 if not given;
+    /// `error`: what a failed turn ended on ("API Error: 529 …"), its first line.
     TurnEnd {
         is_error: bool,
         cost: f64,
         window: u64,
+        error: String,
     },
     /// The process's session id, to continue it if the process ends.
     Session(String),
@@ -230,6 +232,8 @@ pub struct Agent {
     brief_note: String,
     /// A /compact waits for the turn running to end.
     compact_due: bool,
+    /// Its turn was interrupted (/stop, a steer): its end is no failure.
+    pub stopped: bool,
 }
 
 struct Proc {
@@ -248,6 +252,7 @@ impl Agent {
             first: None,
             brief_due: false,
             compact_due: false,
+            stopped: false,
             removed: false,
             brief_note: String::new(),
             name: name.to_owned(),
@@ -339,6 +344,7 @@ impl Agent {
     pub fn interrupt(&mut self) -> io::Result<()> {
         if matches!(self.status, Status::Working | Status::Asking) {
             self.write(&json!({"type": "control_request", "request_id": "stop", "request": {"subtype": "interrupt"}}))?;
+            self.stopped = true;
         }
         Ok(())
     }
@@ -377,6 +383,7 @@ impl Agent {
             self.status = Status::Idle;
         }
         self.doing = None;
+        self.stopped = false;
     }
 
     pub fn on_exit(&mut self) {
@@ -385,6 +392,7 @@ impl Agent {
         }
         self.cost_before += self.cost_now;
         self.cost_now = 0.0;
+        self.stopped = false;
         self.status = Status::Exited;
         self.doing = None;
         self.since = None;
@@ -642,6 +650,10 @@ fn events(m: Value) -> Vec<AgentEvent> {
             is_error: m["is_error"] == true,
             cost: m["total_cost_usd"].as_f64().unwrap_or(0.0),
             window: m["modelUsage"].as_object().into_iter().flatten().filter_map(|(_, u)| u["contextWindow"].as_u64()).max().unwrap_or(0),
+            error: match m["is_error"] == true {
+                true => s(&m["result"]).lines().find(|l| !l.trim().is_empty()).unwrap_or_default().trim().to_owned(),
+                false => String::new(),
+            },
         }),
         _ => {}
     }
@@ -815,5 +827,10 @@ mod tests {
         assert!(matches!(events(end)[..], [AgentEvent::TurnEnd { window: 1_000_000, .. }]));
         let bare = json!({"type": "result"});
         assert!(matches!(events(bare)[..], [AgentEvent::TurnEnd { window: 0, .. }]));
+        // a failed turn says what it ended on, its first line; a good one nothing
+        let failed = json!({"type": "result", "subtype": "success", "is_error": true, "result": "\nAPI Error: 529 Overloaded\n{\"type\":\"error\"}"});
+        assert!(matches!(&events(failed)[..], [AgentEvent::TurnEnd { is_error: true, error, .. }] if error == "API Error: 529 Overloaded"));
+        let good = json!({"type": "result", "is_error": false, "result": "Done."});
+        assert!(matches!(&events(good)[..], [AgentEvent::TurnEnd { error, .. }] if error.is_empty()));
     }
 }

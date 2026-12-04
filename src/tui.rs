@@ -1397,6 +1397,16 @@ impl App {
         told.retain(|(name, about, _)| *about == 0 || self.hub.write(|s| s.seen_of(name)).is_ok_and(|seen| *about > seen));
     }
 
+    /// Retry on a member's failed turn: it is told to go on where it
+    /// stopped, once.
+    fn retry(&mut self, ix: usize) {
+        let Some(e) = self.entries.get_mut(ix).filter(|e| e.topic == "failed") else { return };
+        let Some(i) = e.agent else { return };
+        e.topic = "retried".into();
+        let text = format!("[collab] Your last turn failed ({}). Go on from where you stopped.", e.detail);
+        self.tell(i, 0, text);
+    }
+
     fn tell(&mut self, i: usize, about: i64, text: String) {
         let a = &mut self.agents[i];
         if a.removed {
@@ -1587,7 +1597,8 @@ impl App {
             // process's exit starts a new session
             AgentEvent::TurnEnd { .. } if self.agents[i].resuming => {}
             AgentEvent::Context(tokens) => self.agents[i].context = tokens,
-            AgentEvent::TurnEnd { is_error, cost, window } => {
+            AgentEvent::TurnEnd { is_error, cost, window, error } => {
+                let stopped = self.agents[i].stopped;
                 self.withdraw_asks(i);
                 self.runs[i] = None;
                 self.live[i] = None;
@@ -1598,7 +1609,12 @@ impl App {
                     self.turn_receipt(i, since, is_error);
                 }
                 self.agents[i].on_turn_end(cost, window);
-                if is_error {
+                if is_error && !stopped && !error.is_empty() {
+                    // a failure nobody asked for: the member waits until told
+                    // to go on, as Retry does
+                    let ix = self.entry(&name, Some(i), Kind::Info, format!("@{name}'s turn failed: {error}"), error);
+                    self.entries[ix].topic = "failed".into();
+                } else if is_error {
                     self.info(format!("@{name}'s turn ended early (interrupted or failed)"));
                 }
                 if self.waiting {
@@ -3700,7 +3716,7 @@ mod tests {
         assert_eq!(app.turns[0].1, Some(0));
         // the next text is a new entry; one cut short ends with the turn
         delta(&mut app, "Next");
-        app.agent_event(0, AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0 });
+        app.agent_event(0, AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: String::new() });
         delta(&mut app, "Later");
         assert_eq!(shown(&app), ["Rivers carry water.", "Next", "@alice's turn ended early (interrupted or failed)", "Later"]);
     }
@@ -4654,7 +4670,7 @@ mod tests {
         app.input.insert_str("@bob hi");
         assert!(rule(&app).ends_with("─ → @bob"), "{}", rule(&app));
         app.input = Prompt::default();
-        app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0 });
+        app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
         assert!(app.agents[0].queue.is_empty());
         assert_eq!(app.held.len(), 2);
         app.restart_if_idle();

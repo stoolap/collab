@@ -123,6 +123,8 @@ pub(super) enum Msg {
     Pick(usize),
     /// A click on the restart seg of a new build: /restart.
     Restart,
+    /// Retry on a member's failed turn (its entry): it is told to go on.
+    Retry(usize),
     /// A click on the bell seg: the person's inbox opens, or closes.
     Inbox,
     /// A click on the keys seg: the keys and commands open, or close.
@@ -368,6 +370,7 @@ impl App {
                     s.focus(sf, Some(EDITOR)).map_err(io::Error::other)?;
                 }
                 Ok(Some(Input::Msg(Msg::Restart, _))) => self.restart(),
+                Ok(Some(Input::Msg(Msg::Retry(ix), _))) => self.retry(ix),
                 // the pick goes to the composer, where the person writes why
                 Ok(Some(Input::Msg(Msg::Vote(id, n), _))) => {
                     // a why written already stays with the new pick
@@ -2383,6 +2386,26 @@ impl App {
                     .child(body)
                     .into()
             }
+            // a member's turn that failed on its own: why, in red, and Retry,
+            // which tells it to go on; once retried, the button is gone
+            Kind::Info if e.topic == "failed" || e.topic == "retried" => {
+                let head =
+                    vec![ui::span(format!("@{}'s turn failed", e.who)).style(ui::Token::Error), ui::span(format!(" · {}", e.detail)).style(ui::Token::Dim)];
+                let mut row = ui::row()
+                    .key(i)
+                    .role("omp.notice.info")
+                    .prop("tone", "error")
+                    .gap(ui::Gap::Sm)
+                    .prop("align", "start")
+                    .prop("chatPart", "notice")
+                    .child(ui::icon("x-circle").key("icon"))
+                    .child(ui::text(head).key("head").prop("grow", 1));
+                row = match e.topic.as_str() {
+                    "failed" => row.child(ui::button("Retry").key("retry").on_click(Msg::Retry(i))),
+                    _ => row.child(ui::text(ui::span("retried").style(ui::Token::Dim)).key("retried")),
+                };
+                row.into()
+            }
             // the color is the span's: tern draws no text's tone in the stream;
             // collab's word dim as its quiet notices, its errors red
             Kind::Info => ui::text(ui::span(e.text.clone()).style(ui::Token::Dim)).key(i).prop("chatPart", "notice").into(),
@@ -2426,7 +2449,7 @@ mod tests {
             app.agent_event(0, AgentEvent::ToolUse { id: format!("{t}.e"), name: "Edit".into(), input: edit.clone() });
             app.agent_event(0, AgentEvent::ToolResult { id: format!("{t}.e"), is_error: false, text: "ok".into() });
             app.agent_event(0, AgentEvent::Text("Fixed: the lexer now stops at EOF. Tests pass.".into()));
-            app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.01, window: 200_000 });
+            app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.01, window: 200_000, error: String::new() });
         }
         app.agents[0].since = Some(Instant::now());
         let mut last = Doc::from_view(app.view()).unwrap();
@@ -2494,14 +2517,14 @@ mod tests {
         let mut app = app();
         // a turn without a tool call leaves none
         app.agents[0].since = Some(Instant::now());
-        app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0 });
+        app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
         assert!(!app.entries.iter().any(|e| e.topic.starts_with("receipt")));
         app.agents[0].since = Some(Instant::now());
         let input = serde_json::json!({ "file_path": "/r/src/tui.rs", "old_string": "a", "new_string": "b" });
         app.agent_event(0, AgentEvent::ToolUse { id: "1".into(), name: "Edit".into(), input: input.clone() });
         app.agent_event(0, AgentEvent::ToolUse { id: "2".into(), name: "Edit".into(), input });
         app.agent_event(0, AgentEvent::ToolUse { id: "3".into(), name: "Bash".into(), input: serde_json::json!({ "command": "cargo test" }) });
-        app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0 });
+        app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
         let e = app.entries.last().unwrap();
         assert_eq!(e.topic, "receipt");
         assert!(e.text.starts_with("@alice finished · ") && e.text.ends_with(" · 3 tool calls · changed tui.rs"), "{}", e.text);
@@ -2923,6 +2946,34 @@ mod tests {
         assert!(SHEET.contains(".sf-trace + .sf-trace { margin-top: -12px; }"));
         // a run's lines keep their times on one edge, the chevron over it
         assert!(SHEET.contains(".sf-trace-line > .sf-trace-row > .sf-chev { position: absolute;"));
+    }
+
+    #[test]
+    fn a_failed_turn_offers_retry_once() {
+        use crate::agents::{AgentEvent, Status};
+        let mut app = app();
+        let failed = |app: &mut App| {
+            app.agents[0].status = Status::Working;
+            app.agent_event(0, AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: "API Error: 529 Overloaded".into() });
+        };
+        failed(&mut app);
+        let ix = app.entries.iter().rposition(|e| e.topic == "failed").expect("the failed card");
+        let card = app.node(ix, false, false).to_json().to_string();
+        assert!(card.contains("@alice's turn failed") && card.contains("API Error: 529 Overloaded") && card.contains("\"Retry\""), "{card}");
+        // Retry tells it to go on (here queued: it works again), once
+        app.agents[0].status = Status::Working;
+        app.retry(ix);
+        app.retry(ix);
+        assert_eq!(app.agents[0].queue.len(), 1);
+        assert!(app.agents[0].queue[0].1.contains("Your last turn failed (API Error: 529 Overloaded)"));
+        let card = app.node(ix, false, false).to_json().to_string();
+        assert!(!card.contains("\"Retry\"") && card.contains("retried"), "{card}");
+        // a turn the person stopped is no failure
+        let before = app.entries.iter().filter(|e| e.topic == "failed").count();
+        app.agents[0].stopped = true;
+        failed(&mut app);
+        assert_eq!(app.entries.iter().filter(|e| e.topic == "failed").count(), before);
+        assert!(!app.agents[0].stopped);
     }
 
     #[test]
@@ -3349,7 +3400,7 @@ mod tests {
     fn the_composer_bar_shows_what_the_group_has_spent() {
         let mut app = app();
         assert!(!app.composer_bar().to_json().to_string().contains(r#""key":"spend""#));
-        app.agent_event(0, crate::agents::AgentEvent::TurnEnd { is_error: false, cost: 1.754, window: 200_000 });
+        app.agent_event(0, crate::agents::AgentEvent::TurnEnd { is_error: false, cost: 1.754, window: 200_000, error: String::new() });
         let bar = app.composer_bar().to_json().to_string();
         assert!(bar.contains(r#""key":"spend""#) && bar.contains("$1.75"), "{bar}");
     }
