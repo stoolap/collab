@@ -1722,7 +1722,14 @@ impl App {
             KeyCode::Char('a') if ctrl => self.answer(true, true),
             KeyCode::Char('n') if ctrl => self.answer(false, false),
             // some terminals send Ctrl+H for Backspace
-            KeyCode::Backspace | KeyCode::Char('h') if k.code == KeyCode::Backspace || ctrl => self.input.backspace(),
+            // a reference ("pr://1364") goes whole
+            KeyCode::Backspace | KeyCode::Char('h') if k.code == KeyCode::Backspace || ctrl => match refs::token_at(self.input.text(), self.input.cursor()) {
+                Some((s, e)) => {
+                    let (s, e) = (self.input.text()[..s].encode_utf16().count(), self.input.text()[..e].encode_utf16().count());
+                    self.input.edit(s, e, "", s);
+                }
+                None => self.input.backspace(),
+            },
             KeyCode::Delete => self.input.delete(),
             KeyCode::Left => self.input.left(),
             KeyCode::Right => self.input.right(),
@@ -3826,6 +3833,12 @@ mod tests {
         assert!(!app.gh_refs.borrow().reading);
         app.input.set("issue".into());
         assert!(app.list().is_empty());
+        // one Backspace takes a reference whole, here as in tern
+        app.input.set("ğ see pr://1364".into());
+        app.key(KeyEvent::from(KeyCode::Backspace));
+        assert_eq!(app.input.text(), "ğ see ");
+        app.key(KeyEvent::from(KeyCode::Backspace));
+        assert_eq!(app.input.text(), "ğ see");
     }
 
     #[test]

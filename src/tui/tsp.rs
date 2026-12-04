@@ -1159,6 +1159,14 @@ impl App {
             };
             place = place.child(ui::seg(text).key("to"));
         }
+        // each reference picked, by its icon, in its colour: it was taken
+        let gh = self.gh_refs.borrow();
+        for (i, (_, _, scheme, n)) in super::refs::tokens(self.input.text()).into_iter().enumerate() {
+            let (icon, name) = super::refs::chip(scheme, n);
+            let text = ui::span(name).style(super::refs::style(scheme, n, &gh.refs));
+            place = place.child(ui::seg(text).key(format!("ref.{i}")).prop("icon", icon));
+        }
+        drop(gh);
         // a context near its compaction, while the tray is folded and its
         // cards' meters do not show: as the ratatui status line,
         // from 70%, in the error tone from 90%

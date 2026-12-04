@@ -171,14 +171,38 @@ pub(super) fn style(scheme: &str, n: u64, gh: &[GhRef]) -> &'static str {
     }
 }
 
-/// Where a one-character deletion `from..to` (UTF-16, in `text`) that
-/// falls inside a reference really goes: the whole reference.
+/// The reference a Backspace at byte `at` of `text` falls in, which it
+/// deletes whole: its byte range.
+pub(super) fn token_at(text: &str, at: usize) -> Option<(usize, usize)> {
+    tokens(text).into_iter().find(|&(s, e, ..)| s < at && at <= e).map(|(s, e, ..)| (s, e))
+}
+
+/// Where a one-character deletion `from..to` (UTF-16, in `text`), as tern
+/// reports a Backspace, really goes: a reference it falls in whole.
 pub(super) fn whole(text: &str, from: usize, to: usize) -> (usize, usize) {
-    let u16_at = |b: usize| text[..b].encode_utf16().count();
     if to != from + 1 {
         return (from, to);
     }
-    tokens(text).into_iter().map(|(s, e, ..)| (u16_at(s), u16_at(e))).find(|&(s, e)| s <= from && to <= e).unwrap_or((from, to))
+    let mut u = 0;
+    let at = text.char_indices().find_map(|(i, c)| {
+        let hit = (u == to).then_some(i);
+        u += c.len_utf16();
+        hit
+    });
+    let at = at.or((u == to).then_some(text.len()));
+    let u16_at = |b: usize| text[..b].encode_utf16().count();
+    at.and_then(|b| token_at(text, b)).map_or((from, to), |(s, e)| (u16_at(s), u16_at(e)))
+}
+
+/// A reference's icon (tern's) and its name, as the composer's bar shows
+/// that it was picked.
+pub(super) fn chip(scheme: &str, n: u64) -> (&'static str, String) {
+    match scheme {
+        "task" => ("list-checks", format!("task {n}")),
+        "pr" => ("git-pull-request", format!("PR #{n}")),
+        "issue" => ("circle-dot", format!("issue #{n}")),
+        _ => ("reply", format!("re #{n}")),
+    }
 }
 
 /// The list for `typed` (what follows `#`): a number matches by its start,
@@ -281,6 +305,8 @@ mod tests {
         assert_eq!(whole(t, 10, 11), (2, 11));
         // elsewhere, or a wider edit, as it was
         assert_eq!((whole(t, 12, 13), whole(t, 5, 7)), ((12, 13), (5, 7)));
+        // in bytes: within or at its end, not at its start
+        assert_eq!((token_at(t, 12), token_at(t, 5), token_at(t, 3)), (Some((3, 12)), Some((3, 12)), None));
         // in the stream, as code; one already in code as it was
         assert_eq!(marked("see pr://1364 and `re://2`"), "see `pr://1364` and `re://2`");
     }
