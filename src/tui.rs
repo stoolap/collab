@@ -1789,7 +1789,7 @@ impl App {
             KeyCode::Enter if !self.input.is_empty() => {
                 // before the pasted ones are put in, which it would wrap again
                 let mut text = attachments(&self.input.take());
-                text = self.unmarked(text);
+                text = refs::written(&self.unmarked(text));
                 self.pasted.clear();
                 self.submit(text.trim());
                 self.sel = None;
@@ -2728,7 +2728,7 @@ impl App {
                 let cursor = self.input.text()[..self.input.cursor()].encode_utf16().count();
                 self.input.edit(at, at + 3, "", cursor - 3);
             }
-            self.input.replace_word(&format!("{bang}{item} "));
+            self.input.replace_word(&format!("{bang}{} ", refs::shown(item)));
         }
         true
     }
@@ -3879,20 +3879,22 @@ mod tests {
         app.input.insert_str("see #");
         let listed: Vec<String> = app.list().into_iter().map(|(i, _)| i).collect();
         assert_eq!(listed, ["task://1", "pr://1364"]);
-        // a pull request is written as members' brief reads it, not as a message's #N
+        // a pull request shows with its glyph, and is sent as members' brief
+        // reads it, not as a message's #N
         app.input.insert_str("key");
         app.key(tab);
-        assert_eq!(app.input.text(), "see pr://1364 ");
+        assert_eq!(app.input.text(), "see ⇄\u{a0}1364 ");
+        assert_eq!(refs::written(app.input.text()), "see pr://1364 ");
         app.input.set("#rel".into());
         app.key(tab);
-        assert_eq!(app.input.text(), "task://1 ");
+        assert_eq!(app.input.text(), "☐\u{a0}1 ");
         // after "re ", a message first, and re://2841 takes the "re " in
         let ix = app.entry("bob", None, Kind::Post { to_me: false }, "[finding] the index plan".into(), String::new());
         app.entries[ix].post = 2841;
         app.input.set("ok, re #".into());
         assert_eq!(app.list()[0], ("re://2841".into(), "@bob · the index plan".into()));
         app.key(tab);
-        assert_eq!(app.input.text(), "ok, re://2841 ");
+        assert_eq!(app.input.text(), "ok, ↩\u{a0}2841 ");
         app.input.set("more #".into());
         assert_eq!(app.list()[0].0, "task://1");
         // a message number written whole that the list has not: Enter sends
@@ -3911,6 +3913,9 @@ mod tests {
         assert_eq!(app.input.text(), "ğ see ");
         app.key(KeyEvent::from(KeyCode::Backspace));
         assert_eq!(app.input.text(), "ğ see");
+        app.input.set("ğ see ⇄\u{a0}1364".into());
+        app.key(KeyEvent::from(KeyCode::Backspace));
+        assert_eq!(app.input.text(), "ğ see ");
     }
 
     #[test]

@@ -117,11 +117,54 @@ pub(super) fn names(item: &str, n: &str) -> bool {
 /// explains: a board task, a pull request, an issue, a group message.
 const SCHEMES: [&str; 4] = ["task", "pr", "issue", "re"];
 
-/// The references in `text` ("task://312", "pr://1364"): each one's byte
-/// range, scheme and number. One starts the text or follows a space or
-/// an opening mark.
+/// How a pick shows in the message line: a glyph for each scheme, a
+/// no-break space (one word to the line) and the number: "⇄ 1364". It is
+/// sent written out, as `written` makes it.
+const GLYPHS: [(&str, char); 4] = [("task", '☐'), ("pr", '⇄'), ("issue", '◉'), ("re", '↩')];
+
+/// List item `item` ("pr://1364") as the message line shows it picked;
+/// anything else as it is.
+pub(super) fn shown(item: &str) -> String {
+    match tokens(item).first() {
+        Some(&(0, e, scheme, n)) if e == item.len() => {
+            let glyph = GLYPHS.iter().find(|g| g.0 == scheme).map_or(' ', |g| g.1);
+            format!("{glyph}\u{a0}{n}")
+        }
+        _ => item.to_owned(),
+    }
+}
+
+/// `text` with each reference shown with its glyph written out as its
+/// scheme, as members read it: "⇄ 1364" is "pr://1364".
+pub(super) fn written(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    for (s, e, scheme, n) in tokens(text) {
+        out.push_str(&text[at..s]);
+        out.push_str(&format!("{scheme}://{n}"));
+        at = e;
+    }
+    out.push_str(&text[at..]);
+    out
+}
+
+/// The references in `text`, written ("task://312", "pr://1364") or shown
+/// ("⇄ 1364"): each one's byte range, scheme and number. One starts the
+/// text or follows a space or an opening mark.
 pub(super) fn tokens(text: &str) -> Vec<(usize, usize, &str, u64)> {
     let mut out = Vec::new();
+    for (start, c) in text.char_indices() {
+        let Some(&(scheme, _)) = GLYPHS.iter().find(|g| g.1 == c) else { continue };
+        let at = start + c.len_utf8();
+        if !text[at..].starts_with('\u{a0}') || text[..start].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_') {
+            continue;
+        }
+        let from = at + '\u{a0}'.len_utf8();
+        let end = from + text[from..].bytes().take_while(u8::is_ascii_digit).count();
+        if let Some(n) = text[from..end].parse().ok().filter(|_| !text[end..].starts_with(|c: char| c.is_alphanumeric())) {
+            out.push((start, end, scheme, n));
+        }
+    }
     for (at, _) in text.match_indices("://") {
         let head = &text[..at];
         let Some(scheme) = SCHEMES.into_iter().find(|s| head.ends_with(s)) else { continue };
@@ -135,6 +178,7 @@ pub(super) fn tokens(text: &str) -> Vec<(usize, usize, &str, u64)> {
             out.push((start, end, scheme, n));
         }
     }
+    out.sort_by_key(|t| t.0);
     out
 }
 
@@ -309,5 +353,18 @@ mod tests {
         assert_eq!((token_at(t, 12), token_at(t, 5), token_at(t, 3)), (Some((3, 12)), Some((3, 12)), None));
         // in the stream, as code; one already in code as it was
         assert_eq!(marked("see pr://1364 and `re://2`"), "see `pr://1364` and `re://2`");
+    }
+
+    #[test]
+    fn a_pick_shows_with_its_glyph_and_is_sent_written() {
+        assert_eq!([shown("pr://1364"), shown("task://3"), shown("issue://12"), shown("re://2841")], ["⇄\u{a0}1364", "☐\u{a0}3", "◉\u{a0}12", "↩\u{a0}2841"]);
+        // a mention, or more than a reference, as it is
+        assert_eq!((shown("@bob"), shown("pr://1 x")), ("@bob".to_owned(), "pr://1 x".to_owned()));
+        // both forms are references, in order; a glyph with a plain space or
+        // inside a word is not
+        let text = "ğ ⇄\u{a0}1364 and task://3, (↩\u{a0}2841) a⇄\u{a0}1 ⇄ 2";
+        let found: Vec<_> = tokens(text).into_iter().map(|(s, e, k, n)| (&text[s..e], k, n)).collect();
+        assert_eq!(found, [("⇄\u{a0}1364", "pr", 1364), ("task://3", "task", 3), ("↩\u{a0}2841", "re", 2841)]);
+        assert_eq!(written(text), "ğ pr://1364 and task://3, (re://2841) a⇄\u{a0}1 ⇄ 2");
     }
 }
