@@ -154,10 +154,11 @@ pub enum AgentEvent {
     /// The process's session id, to continue it if the process ends.
     Session(String),
     /// Its context was compacted: on its own when full (or asked), and the
-    /// tokens it held before.
+    /// tokens it held before and after (0 when not given).
     Compacted {
         auto: bool,
         before: u64,
+        after: u64,
     },
     /// The shells it runs in the background now (Bash's run_in_background),
     /// each its id and what it does: the whole list, every time it changes.
@@ -632,6 +633,7 @@ fn events(m: Value) -> Vec<AgentEvent> {
         Some("system") if m["subtype"] == "compact_boundary" => out.push(AgentEvent::Compacted {
             auto: m["compact_metadata"]["trigger"] != "manual",
             before: m["compact_metadata"]["pre_tokens"].as_u64().unwrap_or(0),
+            after: m["compact_metadata"]["post_tokens"].as_u64().unwrap_or(0),
         }),
         Some("system") if m["subtype"] == "background_tasks_changed" => out.push(AgentEvent::Jobs(
             m["tasks"].as_array().into_iter().flatten().filter(|t| t["task_type"] == "local_bash").map(|t| (s(&t["task_id"]), s(&t["description"]))).collect(),
@@ -798,9 +800,11 @@ mod tests {
     #[test]
     fn reads_a_compaction() {
         let auto = json!({"type": "system", "subtype": "compact_boundary", "session_id": "s", "compact_metadata": {"trigger": "auto", "pre_tokens": 370_110}});
-        assert!(matches!(events(auto)[..], [AgentEvent::Compacted { auto: true, before: 370_110 }]));
-        let asked = json!({"type": "system", "subtype": "compact_boundary", "compact_metadata": {"trigger": "manual", "pre_tokens": 9}});
-        assert!(matches!(events(asked)[..], [AgentEvent::Compacted { auto: false, before: 9 }]));
+        assert!(matches!(events(auto)[..], [AgentEvent::Compacted { auto: true, before: 370_110, after: 0 }]));
+        // as Claude Code 2.x writes a /compact's
+        let asked =
+            json!({"type": "system", "subtype": "compact_boundary", "compact_metadata": {"trigger": "manual", "pre_tokens": 24283, "post_tokens": 7382}});
+        assert!(matches!(events(asked)[..], [AgentEvent::Compacted { auto: false, before: 24283, after: 7382 }]));
     }
 
     #[test]

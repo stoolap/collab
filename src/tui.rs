@@ -1640,15 +1640,25 @@ impl App {
             }
             // silent in Claude Code's output otherwise: the person sees why
             // a member may have forgotten something
-            AgentEvent::Compacted { auto, before } => {
+            AgentEvent::Compacted { auto, before, after } => {
                 let how = if auto { "it was full" } else { "asked" };
                 // no "0K" when Claude Code gave no count
-                let text = match before / 1000 {
-                    0 => format!("@{name}'s context was compacted ({how})"),
-                    k => format!("@{name}'s context was compacted ({how}; {k}K tokens before)"),
+                let text = match (before / 1000, after / 1000) {
+                    (0, _) => format!("@{name}'s context was compacted ({how})"),
+                    (k, 0) => format!("@{name}'s context was compacted ({how}; {k}K tokens before)"),
+                    (k, a) => format!("@{name}'s context was compacted ({how}; {k}K → {a}K tokens)"),
                 };
                 let ix = self.entry(&name, Some(i), Kind::Info, text, String::new());
                 self.entries[ix].topic = "compacted".into();
+                // one collab asked for, after a merge or /compact: its numbers
+                // stay with the member's last finished task, to weigh it later
+                if !auto && before > 0 && after > 0 {
+                    let _ = self.hub.write(|s| {
+                        let Some(task) = s.last_done(&name)? else { return Ok(()) };
+                        s.add_metric(task, SYSTEM, "context", before as f64, Some("tokens"), None, Some("before compact"))?;
+                        s.add_metric(task, SYSTEM, "context", after as f64, Some("tokens"), None, Some("after compact")).map(|_| ())
+                    });
+                }
             }
             // the shells it runs in the background now: one already known
             // keeps its start and output file

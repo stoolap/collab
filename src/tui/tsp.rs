@@ -3611,14 +3611,35 @@ mod tests {
     #[test]
     fn a_compaction_is_a_rule_across_the_stream() {
         let mut app = app();
-        app.agent_event(0, crate::agents::AgentEvent::Compacted { auto: true, before: 370_110 });
+        app.agent_event(0, crate::agents::AgentEvent::Compacted { auto: true, before: 370_110, after: 0 });
         let e = app.entries.last().unwrap();
         assert_eq!((e.topic.as_str(), e.text.as_str()), ("compacted", "@alice's context was compacted (it was full; 370K tokens before)"));
         let r = app.node(app.entries.len() - 1, false, false).to_json();
         assert_eq!((&r["k"], &r["p"]["label"]), (&serde_json::json!("rule"), &serde_json::json!(e.text)));
         // no count given: none shown
-        app.agent_event(0, crate::agents::AgentEvent::Compacted { auto: false, before: 0 });
+        app.agent_event(0, crate::agents::AgentEvent::Compacted { auto: false, before: 0, after: 0 });
         assert_eq!(app.entries.last().unwrap().text, "@alice's context was compacted (asked)");
+        let metrics = |app: &App| {
+            let mut m = Vec::new();
+            app.hub.metrics(&mut m).unwrap();
+            m.iter().map(|m| (m.task, m.name.clone(), m.values.clone())).collect::<Vec<_>>()
+        };
+        // one collab asked for: its numbers on the member's last finished task
+        app.agent_event(0, crate::agents::AgentEvent::Compacted { auto: false, before: 180_000, after: 40_000 });
+        assert_eq!(app.entries.last().unwrap().text, "@alice's context was compacted (asked; 180K → 40K tokens)");
+        assert!(metrics(&app).is_empty(), "no finished task: nothing kept");
+        app.hub
+            .write(|s| {
+                s.add_task(1, "t", "alice", None, None)?;
+                s.claim(1, "alice", &mut String::new())?;
+                s.done(1, "alice", None, None, &mut String::new())
+            })
+            .unwrap();
+        app.agent_event(0, crate::agents::AgentEvent::Compacted { auto: false, before: 180_000, after: 40_000 });
+        assert_eq!(metrics(&app), [(1, "context".to_owned(), vec![180_000.0, 40_000.0])]);
+        // one Claude Code did on its own is not collab's to weigh
+        app.agent_event(0, crate::agents::AgentEvent::Compacted { auto: true, before: 300_000, after: 50_000 });
+        assert_eq!(metrics(&app)[0].2.len(), 2);
     }
 
     #[test]

@@ -156,6 +156,7 @@ pub struct Session {
     metric_add: Statement,
     metric_runs: Statement,
     metric_all: Statement,
+    last_done: Statement,
     last_poll: Statement,
     poll_add: Statement,
     poll_get: Statement,
@@ -265,6 +266,7 @@ impl Session {
             metric_add: db.prepare("INSERT INTO metrics (task, author, name, value, unit, sha, note) VALUES ($1, $2, $3, $4, $5, $6, $7)")?,
             metric_runs: db.prepare("SELECT value FROM metrics WHERE task = $1 AND name = $2 ORDER BY id")?,
             metric_all: db.prepare("SELECT task, name, value, unit FROM metrics ORDER BY task, name, id")?,
+            last_done: db.prepare("SELECT id FROM tasks WHERE owner = $1 AND status = 'done' ORDER BY done_at DESC, id DESC LIMIT 1")?,
             db,
         })
     }
@@ -790,6 +792,15 @@ impl Session {
     }
 
     /// Task `id`'s status, owner, title and the task it is part of, if it exists.
+    /// The task `owner` finished last, if any.
+    pub fn last_done(&self, owner: &str) -> Result<Option<i64>> {
+        let mut rows = self.last_done.query((owner,))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(None), Err);
+        }
+        Ok(rows.current_row().get(0).and_then(Value::as_int64))
+    }
+
     pub fn task(&self, id: i64) -> Result<Option<TaskRow>> {
         let mut rows = self.task_get.query((id,))?;
         if !rows.advance() {
