@@ -1443,9 +1443,13 @@ impl App {
         let opened = calls.iter().any(|j| self.opened.contains(j));
         for &j in calls.iter().filter(|&&j| opened || self.carries(j)) {
             let out = output(&self.entries[j].detail);
-            if !out.is_empty() {
-                t = t.child(output_node(&self.entries[j], out, j.to_string()));
-            }
+            let out = (!out.is_empty()).then(|| output_node(&self.entries[j], out, "out".into()));
+            // a command of several lines above its output, whole
+            t = match (command_node(&self.entries[j]), out) {
+                (Some(cmd), out) => t.child(ui::col().key(j.to_string()).child(cmd).children(out)),
+                (None, Some(out)) => t.child(out.key(j.to_string())),
+                (None, None) => t,
+            };
         }
         if state == ToolState::Running {
             t = t.prop("age", e.since.elapsed().as_millis() as u64);
@@ -2292,6 +2296,9 @@ impl App {
                     // head's command to one line, so its icon, who and time
                     // stay on that line
                     t = t.prop("collapsible", true).prop("collapsed", true);
+                }
+                if let Some(cmd) = command_node(e) {
+                    t = t.child(cmd);
                 }
                 if e.diff.is_empty() && !out.is_empty() {
                     t = t.child(output_node(e, out, "out".into()));
@@ -3591,6 +3598,22 @@ mod tests {
         assert!(!t.to_string().contains(r#""item":"job""#));
         assert_eq!(t["p"]["quiet"], true);
         let _ = std::fs::remove_file(out);
+    }
+
+    #[test]
+    fn a_command_of_several_lines_shows_whole_in_its_card() {
+        use crate::agents::AgentEvent;
+        let mut app = app();
+        let commit = "git commit -m \"$(cat <<'EOF'\nIndex: one read\nEOF\n)\"";
+        app.agent_event(0, AgentEvent::ToolUse { id: "x".into(), name: "Bash".into(), input: serde_json::json!({ "command": commit }) });
+        app.agent_event(0, AgentEvent::ToolUse { id: "y".into(), name: "Bash".into(), input: serde_json::json!({ "command": "git log -1" }) });
+        let n = app.entries.len();
+        // the head has its first line; the card's body the whole of it
+        assert_eq!(tool_line(&app.entries[n - 2].text).target, "git commit -m \"$(cat <<'EOF'");
+        let cmd = command_node(&app.entries[n - 2]).expect("its command").to_json();
+        assert_eq!((&cmd["k"], &cmd["p"]["text"], &cmd["p"]["lang"]), (&serde_json::json!("code"), &serde_json::json!(commit), &serde_json::json!("bash")));
+        // one line: the head says it all
+        assert!(command_node(&app.entries[n - 1]).is_none());
     }
 
     #[test]

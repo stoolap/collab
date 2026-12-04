@@ -448,6 +448,19 @@ pub(super) fn output_node(e: &Entry, out: &str, key: String) -> Node<Msg> {
     ui::node("block").key(key).prop("cmd", cmd).prop("line", cmd).prop("lens", lens).child(native).child(raw.key("raw"))
 }
 
+/// A shell command of more than one line (a heredoc, a script) whole, as
+/// highlighted code, from the call's input in its detail: the head shows
+/// only its first line.
+pub(super) fn command_node(e: &Entry) -> Option<Node<Msg>> {
+    if !e.text.starts_with("Bash ") {
+        return None;
+    }
+    let input = e.detail.split("\n\n── result ──\n").next()?;
+    let input: serde_json::Value = serde_json::from_str(input).ok()?;
+    let command = input["command"].as_str()?.trim_end();
+    command.contains('\n').then(|| ui::code(command).lang("bash".to_owned()).key("cmd").into())
+}
+
 /// What collab reads a call's output as, and its view of it: a diff's
 /// files, a test run's counts and failed tests, a CI run's jobs, a
 /// build's errors and warnings, or a search's matches by file.

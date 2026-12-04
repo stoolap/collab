@@ -1,0 +1,16 @@
+# ann runs a build and commits with a message of several lines: the
+# commit's line, opened, shows the whole command above its output
+type "@ann build"
+key Return
+settle 1
+# real time for ann's play: settle's waits are app time
+split down
+run "sleep 3" done
+close
+settle 2
+click 400 250
+settle 1
+shot bash
+click 600 302
+settle 1
+shot bash-commit
