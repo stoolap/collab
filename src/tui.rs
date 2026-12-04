@@ -2646,15 +2646,7 @@ impl App {
     /// read in the background; its list joins once read.
     fn hashes(&self) -> Vec<(String, String)> {
         let Some(typed) = self.input.word().strip_prefix('#') else { return Vec::new() };
-        if let Some(tx) = &self.tx
-            && self.gh_refs.borrow().wants_read()
-        {
-            self.gh_refs.borrow_mut().reading = true;
-            let (tx, root) = (tx.clone(), self.paths.root.clone());
-            let _ = thread::Builder::new().name("refs".into()).spawn(move || {
-                let _ = tx.send(Ev::Refs(refs::read(&root)));
-            });
-        }
+        self.read_refs();
         let mut board = String::new();
         let _ = self.hub.board(&mut board);
         let messages: Vec<(i64, String, String)> = self
@@ -2672,6 +2664,20 @@ impl App {
         refs::items(typed, self.after_re(), &refs::board_tasks(&board), &self.gh_refs.borrow().refs, &messages, now)
     }
 
+    /// Starts gh's read of the pull requests and issues in the background,
+    /// unless it is fresh or under way.
+    fn read_refs(&self) {
+        if let Some(tx) = &self.tx
+            && self.gh_refs.borrow().wants_read()
+        {
+            self.gh_refs.borrow_mut().reading = true;
+            let (tx, root) = (tx.clone(), self.paths.root.clone());
+            let _ = thread::Builder::new().name("refs".into()).spawn(move || {
+                let _ = tx.send(Ev::Refs(refs::read(&root)));
+            });
+        }
+    }
+
     /// Whether "re " comes just before the word being written: "re #" is
     /// a reply, to a message nearly always.
     fn after_re(&self) -> bool {
@@ -2682,6 +2688,10 @@ impl App {
     /// The list above the message line: the commands, else the members,
     /// else what `#` offers.
     fn list(&self) -> Vec<(String, String)> {
+        // a pull request or issue written out, not picked, gets its state's colour too
+        if refs::tokens(self.input.text()).iter().any(|t| matches!(t.2, "pr" | "issue")) {
+            self.read_refs();
+        }
         let commands = self.commands();
         if commands.is_empty() {
             let mentions = self.mentions();
@@ -3907,6 +3917,11 @@ mod tests {
         assert!(!app.gh_refs.borrow().reading);
         app.input.set("issue".into());
         assert!(app.list().is_empty());
+        // a pull request written out, not picked, starts the read for its colour
+        let (tx, _rx) = mpsc::channel();
+        app.tx = Some(tx);
+        app.input.set("see pr://1364".into());
+        assert!(app.list().is_empty() && app.gh_refs.borrow().reading);
         // one Backspace takes a reference whole, here as in tern
         app.input.set("ğ see pr://1364".into());
         app.key(KeyEvent::from(KeyCode::Backspace));
