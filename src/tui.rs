@@ -852,8 +852,9 @@ impl App {
 
     /// What a member's turn did, once it ends: how long, how many tool
     /// calls, the files it changed; none for a turn without a call. Its
-    /// detail holds the numbers, then the files, a line each, for tern.
-    fn turn_receipt(&mut self, i: usize, since: Instant, stopped: bool) {
+    /// detail holds the numbers, then the files, a line each, for tern;
+    /// `verb` how it ended: finished, stopped or failed.
+    fn turn_receipt(&mut self, i: usize, since: Instant, verb: &str) {
         let mut calls = 0;
         let mut files: Vec<&str> = Vec::new();
         for e in self.entries.iter().rev().take_while(|e| e.since >= since).filter(|e| e.agent == Some(i) && matches!(e.kind, Kind::Tool(_))) {
@@ -874,10 +875,9 @@ impl App {
             format!("changed {}", files.iter().rev().map(|f| f.rsplit('/').next().unwrap_or(f)).collect::<Vec<_>>().join(", "))
         };
         let name = self.agents[i].name.clone();
-        let verb = if stopped { "stopped" } else { "finished" };
         let text = [format!("@{name} {verb} · {numbers}"), changed.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
         let ix = self.entry(&name, Some(i), Kind::Info, text, format!("{numbers}\n{changed}"));
-        self.entries[ix].topic = if stopped { "receipt stopped".into() } else { "receipt".into() };
+        self.entries[ix].topic = if verb == "finished" { "receipt".into() } else { format!("receipt {verb}") };
     }
 
     fn info(&mut self, text: String) {
@@ -1598,7 +1598,8 @@ impl App {
             AgentEvent::TurnEnd { .. } if self.agents[i].resuming => {}
             AgentEvent::Context(tokens) => self.agents[i].context = tokens,
             AgentEvent::TurnEnd { is_error, cost, window, error } => {
-                let stopped = self.agents[i].stopped;
+                // a failure nobody asked for, not a /stop
+                let failed = is_error && !self.agents[i].stopped && !error.is_empty();
                 self.withdraw_asks(i);
                 self.runs[i] = None;
                 self.live[i] = None;
@@ -1606,10 +1607,15 @@ impl App {
                     self.entries[ix].fold = true;
                 }
                 if let Some(since) = self.agents[i].since {
-                    self.turn_receipt(i, since, is_error);
+                    let verb = match (failed, is_error) {
+                        (true, _) => "failed",
+                        (_, true) => "stopped",
+                        _ => "finished",
+                    };
+                    self.turn_receipt(i, since, verb);
                 }
                 self.agents[i].on_turn_end(cost, window);
-                if is_error && !stopped && !error.is_empty() {
+                if failed {
                     // a failure nobody asked for: the member waits until told
                     // to go on, as Retry does
                     let ix = self.entry(&name, Some(i), Kind::Info, format!("@{name}'s turn failed: {error}"), error);

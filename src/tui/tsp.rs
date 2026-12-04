@@ -2343,19 +2343,23 @@ impl App {
             // a turn's receipt, as omp's for a finished agent: its name and
             // verb, the numbers, the files it changed; Show opens its closer look
             Kind::Info if e.topic.starts_with("receipt") => {
-                let stopped = e.topic.ends_with("stopped");
+                let (verb, status) = match e.topic.strip_prefix("receipt ") {
+                    Some("stopped") => ("stopped", "stopped"),
+                    Some("failed") => ("failed", "failed"),
+                    _ => ("finished", "done"),
+                };
                 let (numbers, changed) = e.detail.split_once('\n').unwrap_or((&e.detail, ""));
                 let head = ui::row()
                     .key("head")
                     .role("omp.fleet.receipt.head")
                     .child(ui::text(format!("@{}", e.who)).key("name").role("omp.fleet.receipt.name"))
-                    .child(ui::text(if stopped { "stopped" } else { "finished" }).key("verb").role("omp.fleet.receipt.verb"))
+                    .child(ui::text(verb).key("verb").role("omp.fleet.receipt.verb"))
                     .child(ui::text(numbers.to_owned()).key("meta").role("omp.fleet.receipt.meta"));
                 ui::col()
                     .key(i)
                     .role("omp.fleet.receipt")
                     .prop("ref", e.who.clone())
-                    .prop("status", if stopped { "stopped" } else { "done" })
+                    .prop("status", status)
                     .prop("chatPart", "notice")
                     .child(head)
                     .child(ui::text(changed.to_owned()).key("line").role("omp.fleet.receipt.line"))
@@ -2539,6 +2543,18 @@ mod tests {
         for want in [r#""text":"@alice""#, r#""text":"finished""#, "3 tool calls", r#""text":"changed tui.rs""#, r#""text":"Show""#] {
             assert!(s.contains(want), "{want} missing: {s}");
         }
+        // a turn ended on an error: failed, in red; one the person stopped: stopped
+        let ended = |app: &mut App, stopped: bool, error: &str| {
+            app.agents[0].since = Some(Instant::now());
+            app.agents[0].stopped = stopped;
+            app.agent_event(0, AgentEvent::ToolUse { id: "4".into(), name: "Bash".into(), input: serde_json::json!({ "command": "ls" }) });
+            app.agent_event(0, AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: error.into() });
+            let n = app.entries.iter().rposition(|e| e.topic.starts_with("receipt")).unwrap();
+            let r = app.node(n, false, false).to_json();
+            (app.entries[n].text.split(" · ").next().unwrap().to_owned(), r["p"]["status"].as_str().unwrap().to_owned())
+        };
+        assert_eq!(ended(&mut app, false, "API Error: 529 Overloaded"), ("@alice failed".into(), "failed".into()));
+        assert_eq!(ended(&mut app, true, "Interrupted"), ("@alice stopped".into(), "stopped".into()));
     }
 
     #[test]
