@@ -1,0 +1,11 @@
+# each member sends a subagent to the background: ann's still works, its
+# card says on what; bob's has reported, its card shows the report
+type "look into the key row"
+key Return
+settle 1
+# real time for the plays: settle's waits are app time
+split down
+run "sleep 4" done
+close
+settle 2
+shot agent

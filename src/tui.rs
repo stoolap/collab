@@ -161,6 +161,9 @@ struct Entry {
     diags: Option<Vec<diags::Diag>>,
     /// A grep's or rg's matches, read from its output once it ended.
     matches: Option<matches::Matches>,
+    /// An Agent call's subagent: its type, and what it does now while it
+    /// runs in the background.
+    sub: Option<(String, String)>,
 }
 
 struct AskReq {
@@ -843,6 +846,7 @@ impl App {
             ci: None,
             diags: None,
             matches: None,
+            sub: None,
         })
     }
 
@@ -1084,6 +1088,7 @@ impl App {
                 ci,
                 diags,
                 matches,
+                sub: None,
             });
             if self.entries[ix].who == SYSTEM && kind == Kind::Notice {
                 if let Some((id, title)) = tsp::task_named(&self.entries[ix].text).filter(|_| matches!(self.entries[ix].topic.as_str(), "task" | "claim")) {
@@ -1465,6 +1470,12 @@ impl App {
                 let detail = if diff.is_empty() { serde_json::to_string_pretty(&input).unwrap_or_default() } else { String::new() };
                 let ix = self.entry(&name, Some(i), Kind::Tool(ToolState::Running), s, detail);
                 self.tools.insert(id, ix);
+                // a subagent works on after later calls: it stays out of runs
+                if matches!(tool.as_str(), "Agent" | "Task") {
+                    self.entries[ix].sub = Some((input["subagent_type"].as_str().unwrap_or_default().to_owned(), String::new()));
+                    self.runs[i] = None;
+                    return;
+                }
                 if !diff.is_empty() {
                     // a change to the code is what the person wants to see: it stays out of runs
                     self.entries[ix].diff = diff;
@@ -1505,6 +1516,11 @@ impl App {
                         self.watched.insert(r.clone(), None);
                         self.read_run(r, args, Duration::ZERO);
                     }
+                }
+                // a subagent sent to the background: its call runs on until
+                // its report comes
+                if text.starts_with("Async agent launched") && self.tools.get(&id).is_some_and(|&ix| self.entries[ix].sub.is_some()) {
+                    return;
                 }
                 let Some(ix) = self.tools.remove(&id) else { return };
                 // on GitHub every pull request is the person's: collab says
@@ -1618,6 +1634,25 @@ impl App {
                         None => agents::Job { id, what, since: std::time::Instant::now(), out: None },
                     })
                     .collect();
+            }
+            // a background subagent's progress, on its Agent call's card
+            AgentEvent::SubAgent { id, doing, last, calls } => {
+                if let Some(&ix) = self.tools.get(&id)
+                    && let Some(sub) = &mut self.entries[ix].sub
+                {
+                    let calls = match calls {
+                        0 => String::new(),
+                        1 => " · 1 tool call".into(),
+                        n => format!(" · {n} tool calls"),
+                    };
+                    sub.1 = [doing.as_str(), last.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ") + &calls;
+                }
+            }
+            // its report ends the call, as a result would have
+            AgentEvent::SubAgentDone { id, is_error, report } => {
+                if self.tools.get(&id).is_some_and(|&ix| self.entries[ix].sub.is_some()) {
+                    self.agent_event(i, AgentEvent::ToolResult { id, is_error, text: report });
+                }
             }
             AgentEvent::Session(id) => {
                 let a = &mut self.agents[i];

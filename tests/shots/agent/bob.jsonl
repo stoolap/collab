@@ -1,0 +1,8 @@
+{"type":"system","subtype":"init","session_id":"shot-bob"}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"b1","name":"Agent","input":{"description":"Review the index change","subagent_type":"general-purpose","prompt":"Review the diff of the index change for correctness.","run_in_background":true}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"b1","is_error":false,"content":[{"type":"text","text":"Async agent launched successfully.\nagentId: b2\nThe agent is working in the background."}]}]}}
+{"type":"system","subtype":"task_progress","task_id":"b2","tool_use_id":"b1","description":"Reading the diff","subagent_type":"general-purpose","usage":{"total_tokens":9000,"tool_uses":3,"duration_ms":4000},"last_tool_name":"Read"}
+{"type":"result","subtype":"success","is_error":false,"result":""}
+{"type":"system","subtype":"task_notification","task_id":"b2","tool_use_id":"b1","status":"completed","summary":"The change is right: the key row is read once per outer row.\n\nsrc/plan.rs:212 keeps the old path for a non-unique key, which the tests cover.","summary_is_report":true}
+{"type":"assistant","message":{"content":[{"type":"text","text":"The review found nothing to fix."}]}}
+{"type":"result","subtype":"success","is_error":false,"result":"The review found nothing to fix."}

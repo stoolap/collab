@@ -2259,6 +2259,20 @@ impl App {
                 if let Some((note, list)) = todo_view(e) {
                     return t.prop("note", note).child(list);
                 }
+                // a subagent's head: its type, what it does while it runs,
+                // the first line of its report once done
+                if let Some((kind, doing)) = &e.sub {
+                    if !kind.is_empty() {
+                        t = t.prop("meta", [format!("@{}", e.who), kind.clone()]);
+                    }
+                    let note = match state {
+                        ToolState::Running => doing.as_str(),
+                        _ => output(&e.detail).lines().find(|l| !l.trim().is_empty()).unwrap_or_default(),
+                    };
+                    if !note.is_empty() {
+                        t = t.prop("note", note);
+                    }
+                }
                 if !e.diff.is_empty() {
                     // numbered lines in the file's colors
                     let path = tool_line(&e.text).target;
@@ -2899,6 +2913,44 @@ mod tests {
         assert!(SHEET.contains(".sf-trace + .sf-trace { margin-top: -12px; }"));
         // a run's lines keep their times on one edge, the chevron over it
         assert!(SHEET.contains(".sf-trace-line > .sf-trace-row > .sf-chev { position: absolute;"));
+    }
+
+    #[test]
+    fn a_background_subagent_runs_on_its_call_until_its_report() {
+        use crate::agents::AgentEvent;
+        let mut app = app();
+        let card = |app: &App| {
+            let view = app.view();
+            view.regions()[0]
+                .unwrap()
+                .child_nodes()
+                .iter()
+                .find(|n| n.kind() == "tool" && n.props()["title"] == "Agent")
+                .expect("the Agent card")
+                .props()
+                .clone()
+        };
+        let input = serde_json::json!({ "description": "Read a file", "subagent_type": "general-purpose", "prompt": "Read a.txt", "run_in_background": true });
+        app.agent_event(0, AgentEvent::ToolUse { id: "t1".into(), name: "Agent".into(), input });
+        let launched = "Async agent launched successfully.\nagentId: a1\nThe agent is working in the background.".to_owned();
+        app.agent_event(0, AgentEvent::ToolResult { id: "t1".into(), is_error: false, text: launched });
+        // a later call leaves it apart, running
+        app.agent_event(0, AgentEvent::ToolUse { id: "t2".into(), name: "Bash".into(), input: serde_json::json!({ "command": "ls" }) });
+        app.agent_event(0, AgentEvent::SubAgent { id: "t1".into(), doing: "Reading a.txt".into(), last: "Read".into(), calls: 2 });
+        let p = card(&app);
+        assert_eq!((p["status"].as_str(), p["target"].as_str()), (Some("running"), Some("Read a file")));
+        assert_eq!(p["meta"], serde_json::json!(["@alice", "general-purpose"]));
+        assert_eq!(p["note"], "Reading a.txt · Read · 2 tool calls");
+        // its report ends it, its first line on the head, the whole in the card
+        app.agent_event(0, AgentEvent::SubAgentDone { id: "t1".into(), is_error: false, report: "\nIt holds hello.\nNothing else.".into() });
+        let p = card(&app);
+        assert_eq!((p["status"].as_str(), p["note"].as_str()), (Some("done"), Some("It holds hello.")));
+        assert!(!app.tools.contains_key("t1"));
+        // another's report, or one for a call that ended, is nobody's
+        app.agent_event(0, AgentEvent::SubAgentDone { id: "t1".into(), is_error: true, report: "again".into() });
+        app.agent_event(0, AgentEvent::SubAgentDone { id: "t2".into(), is_error: true, report: "a shell".into() });
+        assert_eq!(card(&app)["status"], "done");
+        assert!(app.tools.contains_key("t2"));
     }
 
     #[test]

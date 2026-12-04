@@ -160,6 +160,20 @@ pub enum AgentEvent {
     /// The shells it runs in the background now (Bash's run_in_background),
     /// each its id and what it does: the whole list, every time it changes.
     Jobs(Vec<(String, String)>),
+    /// A subagent the Agent call `id` runs in the background is at work:
+    /// what it does now, its last tool and how many calls it made.
+    SubAgent {
+        id: String,
+        doing: String,
+        last: String,
+        calls: u64,
+    },
+    /// That subagent ended: its report, or why it failed.
+    SubAgentDone {
+        id: String,
+        is_error: bool,
+        report: String,
+    },
     /// After its turn, what Claude Code thinks its user would write next
     /// (--prompt-suggestions).
     Suggestion(String),
@@ -613,6 +627,15 @@ fn events(m: Value) -> Vec<AgentEvent> {
         Some("system") if m["subtype"] == "background_tasks_changed" => out.push(AgentEvent::Jobs(
             m["tasks"].as_array().into_iter().flatten().filter(|t| t["task_type"] == "local_bash").map(|t| (s(&t["task_id"]), s(&t["description"]))).collect(),
         )),
+        Some("system") if m["subtype"] == "task_progress" && m["tool_use_id"].is_string() => out.push(AgentEvent::SubAgent {
+            id: s(&m["tool_use_id"]),
+            doing: s(&m["description"]),
+            last: s(&m["last_tool_name"]),
+            calls: m["usage"]["tool_uses"].as_u64().unwrap_or(0),
+        }),
+        Some("system") if m["subtype"] == "task_notification" && m["tool_use_id"].is_string() => {
+            out.push(AgentEvent::SubAgentDone { id: s(&m["tool_use_id"]), is_error: m["status"] != "completed", report: s(&m["summary"]) })
+        }
         Some("control_cancel_request") => out.push(AgentEvent::AskWithdrawn { request_id: s(&m["request_id"]) }),
         Some("prompt_suggestion") if m["suggestion"].is_string() => out.push(AgentEvent::Suggestion(s(&m["suggestion"]))),
         Some("result") => out.push(AgentEvent::TurnEnd {
@@ -725,6 +748,19 @@ mod tests {
         assert!(matches!(&events(block)[..], [AgentEvent::Thinking(t)] if t == "Checking the guard."));
         let sub = json!({"type": "stream_event", "event": {"delta": {"type": "text_delta", "text": "x"}}, "parent_tool_use_id": "t1"});
         assert!(events(sub).is_empty());
+    }
+
+    #[test]
+    fn reads_a_background_subagents_progress_and_report() {
+        // as Claude Code 2.x writes them, shortened
+        let progress = json!({"type": "system", "subtype": "task_progress", "task_id": "a1", "tool_use_id": "t1", "description": "Reading a.txt", "subagent_type": "general-purpose", "usage": {"total_tokens": 15823, "tool_uses": 1, "duration_ms": 1310}, "last_tool_name": "Read"});
+        assert!(
+            matches!(&events(progress)[..], [AgentEvent::SubAgent { id, doing, last, calls: 1 }] if id == "t1" && doing == "Reading a.txt" && last == "Read")
+        );
+        let done = json!({"type": "system", "subtype": "task_notification", "task_id": "a1", "tool_use_id": "t1", "status": "completed", "summary": "It holds hello.", "summary_is_report": true});
+        assert!(matches!(&events(done)[..], [AgentEvent::SubAgentDone { id, is_error: false, report }] if id == "t1" && report == "It holds hello."));
+        let failed = json!({"type": "system", "subtype": "task_notification", "tool_use_id": "t1", "status": "failed", "summary": "stopped"});
+        assert!(matches!(&events(failed)[..], [AgentEvent::SubAgentDone { is_error: true, .. }]));
     }
 
     #[test]
