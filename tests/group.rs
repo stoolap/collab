@@ -1,0 +1,1162 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::sync::{Arc, Barrier};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use collab::hub::Hub;
+use collab::paths::Paths;
+use collab::server;
+use serde_json::{Value, json};
+
+struct Group {
+    _dir: tempfile::TempDir,
+    paths: Paths,
+    hub: Arc<Hub>,
+}
+
+fn group() -> Group {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::new(dir.path().to_owned(), dir.path().join("s.sock"));
+    let (hub, _) = server::start(&paths).unwrap();
+    Group { _dir: dir, paths, hub }
+}
+
+struct Client {
+    r: BufReader<UnixStream>,
+    w: UnixStream,
+    next: u64,
+    brief: String,
+}
+
+impl Client {
+    fn join(g: &Group, name: &str) -> Client {
+        let w = UnixStream::connect(&g.paths.sock).unwrap();
+        w.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let mut c = Client { r: BufReader::new(w.try_clone().unwrap()), w, next: 0, brief: String::new() };
+        writeln!(c.w, "collab-hello {name}").unwrap();
+        let id = c.send("initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}));
+        let r = c.recv();
+        assert_eq!(r["id"], id);
+        let brief = r["result"]["instructions"].as_str().unwrap();
+        assert!(brief.contains(&format!("@{name}")));
+        // a PR's title says whose it is, for the person; its
+        // body says nothing of collab
+        assert!(brief.contains(&format!("\"({name})\"")) && !brief.contains("collab member:"), "{brief}");
+        c.brief = brief.to_owned();
+        c
+    }
+
+    fn send(&mut self, method: &str, params: Value) -> Value {
+        self.next += 1;
+        let msg = json!({"jsonrpc": "2.0", "id": self.next, "method": method, "params": params});
+        writeln!(self.w, "{msg}").unwrap();
+        json!(self.next)
+    }
+
+    fn recv(&mut self) -> Value {
+        let mut line = String::new();
+        self.r.read_line(&mut line).expect("no reply in time");
+        serde_json::from_str(&line).unwrap()
+    }
+
+    /// Calls a tool and returns its text and whether it is an error.
+    fn call(&mut self, tool: &str, args: Value) -> (String, bool) {
+        let id = self.send("tools/call", json!({"name": tool, "arguments": args}));
+        let r = self.recv();
+        assert_eq!(r["id"], id, "{r}");
+        text(&r)
+    }
+
+    /// Reads until the group says `what`: a test that never sees it fails
+    /// in 10 s instead of holding the check until its limit.
+    fn read_until(&mut self, what: &str) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while !self.call("read", json!({})).0.contains(what) {
+            assert!(Instant::now() < deadline, "{what:?} never came");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+}
+
+fn text(r: &Value) -> (String, bool) {
+    let res = &r["result"];
+    (res["content"][0]["text"].as_str().unwrap().to_owned(), res["isError"] == true)
+}
+
+#[test]
+fn tools_are_listed() {
+    let g = group();
+    let mut a = Client::join(&g, "alice");
+    a.send("tools/list", json!({}));
+    let r = a.recv();
+    let names: Vec<_> = r["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_owned()).collect();
+    assert_eq!(names, ["read", "query", "post", "wait", "task", "claim", "done", "drop", "review", "ready", "restart", "title", "poll", "vote", "metric"]);
+}
+
+#[test]
+fn a_member_names_the_session_unless_the_user_did() {
+    let g = group();
+    let mut a = Client::join(&g, "alice");
+    let (t, err) = a.call("title", json!({"title": "  Branch panel  "}));
+    assert!(!err, "{t}");
+    assert_eq!(std::fs::read_to_string(g.paths.data.join("title")).unwrap(), "Branch panel");
+    let (_, err) = a.call("title", json!({"title": " "}));
+    assert!(err);
+    // the user's /rename name stays
+    std::fs::write(g.paths.data.join("name"), "omp ideas").unwrap();
+    let (t, err) = a.call("title", json!({"title": "Lexer"}));
+    assert!(err && t.contains("omp ideas"), "{t}");
+    assert_eq!(std::fs::read_to_string(g.paths.data.join("title")).unwrap(), "Branch panel");
+}
+
+#[test]
+fn read_shows_others_once() {
+    let g = group();
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    // bob's post also brings him what he had not read; his own join he knows
+    let (t, _) = b.call("post", json!({"kind": "finding", "body": "the parser leaks"}));
+    assert_eq!(t, "posted #3\n\nNew in the group since your last read:\n#1 collab [join] @alice joined\n");
+    assert_eq!(b.call("post", json!({"kind": "finding", "body": "again"})).0, "posted #4");
+    let (t, _) = a.call("read", json!({}));
+    assert!(t.contains("Online: alice, bob"), "{t}");
+    assert!(t.contains("collab [join] @bob joined"), "{t}");
+    assert!(t.contains("bob [finding] the parser leaks"), "{t}");
+    let (t, _) = a.call("read", json!({}));
+    assert!(t.contains("New messages:\n(none)"), "{t}");
+
+    // one's own posts never come back
+    a.call("post", json!({"kind": "plan", "body": "my own plan"}));
+    b.call("read", json!({}));
+    b.call("post", json!({"kind": "finding", "body": "news for alice"}));
+    let (t, _) = a.call("read", json!({}));
+    assert!(t.contains("bob [finding] news for alice") && !t.contains("my own plan"), "{t}");
+}
+
+#[test]
+fn a_long_gap_is_read_as_a_catch_up() {
+    let g = group();
+    let mut a = Client::join(&g, "alice");
+    a.call("read", json!({}));
+    // alice is away while 200 long messages go by
+    let long = "x".repeat(300);
+    let mut ids = Vec::new();
+    for i in 0..200 {
+        let (kind, body) = match i {
+            10 => ("finding", format!("nobody needs this {long}")),
+            20 => ("review", format!("@bob sent back task 3 by @alice (t): note\n- src/a.rs:1 the parser leaks {long}")),
+            30 => ("plan", format!("the plan\nstep one {long}")),
+            40 => ("say", format!("[image: shot.png] this one\nthe keys go lower {long}")),
+            _ => ("finding", format!("{i} {long}")),
+        };
+        let author = if kind == "say" { "semih" } else { "bob" };
+        ids.push(g.hub.post(author, kind, &body).unwrap());
+    }
+    g.hub.post("semih", "say", "keep going").unwrap();
+    let (t, _) = a.call("read", json!({}));
+    assert!(t.len() < 20 * 1024, "{}", t.len());
+    assert!(t.contains("You missed"), "{t}");
+    // what mentions alice is whole: a review's findings come after its first line
+    assert!(t.contains(&format!("#{} bob [review] @bob sent back task 3 by @alice (t): note\n- src/a.rs:1 the parser leaks {long}\n", ids[20])), "{t}");
+    assert!(t.contains(&format!("#{} bob [plan] the plan…\n", ids[30])), "{t}");
+    // so is the person's: the ask often comes after the first line
+    assert!(t.contains(&format!("#{} semih [say] [image: shot.png] this one\nthe keys go lower {long}\n", ids[40])), "{t}");
+    assert!(!t.contains("nobody needs this"), "{t}");
+    assert!(t.contains("semih [say] keep going\n"), "{t}");
+    assert!(t.contains(&format!("#{} bob [finding] 199 {long}\n", ids[199])), "{t}");
+
+    // the history is still there, a page at a time, and marks nothing read
+    let (t, _) = a.call("read", json!({"before": ids[11]}));
+    assert!(t.starts_with("Messages #1 to #") && t.contains(&format!("#{} bob [finding] nobody needs this {long}\n", ids[10])), "{t}");
+    let (t, _) = a.call("read", json!({"before": ids[100]}));
+    assert!(t.len() < 20 * 1024 && t.ends_with(&format!("(older: read before={})", ids[50])), "{t}");
+    let (t, _) = a.call("read", json!({}));
+    assert!(t.contains("New messages:\n(none)"), "{t}");
+    let (t, _) = a.call("read", json!({"before": 1}));
+    assert_eq!(t, "No messages before #1.");
+}
+
+#[test]
+fn a_member_searches_the_history_with_sql() {
+    let g = group();
+    let mut a = Client::join(&g, "alice");
+    g.hub.post("semih", "say", "the restart\nloses the history").unwrap();
+    g.hub.post("bob", "finding", "nothing here").unwrap();
+    let (t, err) = a.call("query", json!({"sql": "SELECT author, body FROM messages WHERE body ILIKE '%RESTART%';"}));
+    assert!(!err && t == "author | body\nsemih | the restart⏎loses the history", "{t}");
+    // read only, one statement, and no votes while a poll may be open
+    for sql in [
+        "DELETE FROM messages",
+        "SELECT 1; DELETE FROM messages",
+        "SELECT * FROM votes",
+        "SELECT nope FROM messages",
+        "SELECT body FROM messages -- '\nUNION SELECT reason FROM votes -- '",
+    ] {
+        let (t, err) = a.call("query", json!({"sql": sql}));
+        assert!(err, "{sql}: {t}");
+    }
+    let (t, _) = a.call("query", json!({"sql": "SELECT COUNT(*) FROM messages WHERE author = 'bob'"}));
+    assert!(t.ends_with("\n1"), "{t}");
+    // a quoted text is searched, not read as SQL
+    let (t, err) = a.call("query", json!({"sql": "SELECT COUNT(*) FROM messages WHERE body ILIKE '%votes;%' OR author = 'it''s'"}));
+    assert!(!err && t.ends_with("\n0"), "{t}");
+    // a long answer is cut, and says so
+    let long = "x".repeat(1000);
+    for _ in 0..40 {
+        g.hub.post("bob", "finding", &long).unwrap();
+    }
+    let (t, err) = a.call("query", json!({"sql": "SELECT body FROM messages"}));
+    assert!(!err && t.len() < 20 * 1024 && t.ends_with("narrow it with WHERE or LIMIT"), "{}", t.len());
+}
+
+#[test]
+fn a_measurement_is_kept_with_its_task_and_said_with_the_first() {
+    let g = group();
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    let (t, err) = a.call("metric", json!({"task": 1, "name": "q6", "value": 12.5}));
+    assert!(err && t == "there is no task 1", "{t}");
+    a.call("task", json!({"title": "faster q6"}));
+    assert!(a.call("metric", json!({"task": 1, "name": " ", "value": 1})).1);
+    let (t, err) = a.call("metric", json!({"task": 1, "name": "q6", "value": 12.5, "unit": "ms", "note": "before"}));
+    assert!(!err && t == "measured task 1: q6 12.5 ms", "{t}");
+    a.call("metric", json!({"task": 1, "name": "q6", "value": 9, "unit": "ms"}));
+    let (t, err) = a.call("metric", json!({"task": 1, "name": "q6", "value": 7.25, "unit": "ms", "note": "index scan"}));
+    assert!(!err && t == "measured task 1: q6 7.25 ms (first 12.5 ms, 3 measured)", "{t}");
+    // the others read it; its measurer does not read its own again
+    let (t, _) = b.call("read", json!({}));
+    assert!(t.contains("@alice measured task 1: q6 12.5 ms: before\n"), "{t}");
+    assert!(t.contains("@alice measured task 1: q6 7.25 ms (first 12.5 ms, 3 measured): index scan\n"), "{t}");
+    let (t, _) = a.call("read", json!({}));
+    assert!(!t.contains("measured task"), "{t}");
+    // every one is kept, for a query
+    let (t, _) = b.call("query", json!({"sql": "SELECT author, name, value, unit FROM metrics WHERE task = 1 ORDER BY id"}));
+    assert_eq!(t, "author | name | value | unit\nalice | q6 | 12.5 | ms\nalice | q6 | 9 | ms\nalice | q6 | 7.25 | ms");
+}
+
+#[test]
+fn a_decision_the_person_keeps_is_in_every_brief_after() {
+    let g = group();
+    let mut a = Client::join(&g, "alice");
+    assert!(!a.brief.contains("Standing decisions"), "{}", a.brief);
+    let old = g.hub.post("semih", "say", "no sed on files, ever").unwrap();
+    let gone = g.hub.post("semih", "say", "no PR bodies").unwrap();
+    for id in [old, gone, gone] {
+        assert!(g.hub.write(|s| s.toggle_kept(id)).unwrap().is_some());
+    }
+    assert_eq!(g.hub.write(|s| s.toggle_kept(999)).unwrap(), None);
+    let b = Client::join(&g, "bob");
+    let kept = format!("\n\nStanding decisions the user keeps; they hold until the user says otherwise:\n#{old} semih [say] no sed on files, ever\n");
+    assert!(b.brief.ends_with(&kept), "{}", b.brief);
+    let (t, _) = a.call("query", json!({"sql": "SELECT id FROM messages WHERE kept = true"}));
+    assert_eq!(t, format!("id\n{old}"));
+}
+
+#[test]
+fn bad_calls_are_refused() {
+    let g = group();
+    let mut a = Client::join(&g, "alice");
+    let (t, err) = a.call("post", json!({"kind": "chat", "body": "hi"}));
+    assert!(err && t.starts_with("kind must be one of"), "{t}");
+    let (t, err) = a.call("post", json!({"kind": "plan", "body": "  "}));
+    assert!(err && t == "body is empty", "{t}");
+    let (t, err) = a.call("claim", json!({"id": 99}));
+    assert!(err && t == "there is no task 99", "{t}");
+    let (t, err) = a.call("nope", json!({}));
+    assert!(err && t == "unknown tool nope", "{t}");
+}
+
+#[test]
+fn a_name_joins_once() {
+    let g = group();
+    let _a = Client::join(&g, "alice");
+    let mut s = UnixStream::connect(&g.paths.sock).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    writeln!(s, "collab-hello alice").unwrap();
+    let mut line = String::new();
+    // the server closes the second connection without a word
+    assert_eq!(BufReader::new(s).read_line(&mut line).unwrap(), 0);
+}
+
+#[test]
+fn a_mention_wakes_a_waiter() {
+    let g = group();
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    a.call("read", json!({}));
+    let id = a.send("tools/call", json!({"name": "wait", "arguments": {"timeout_seconds": 30}}));
+    thread::sleep(Duration::from_millis(100));
+    b.call("post", json!({"kind": "question", "body": "nobody needs to act"}));
+    let start = Instant::now();
+    b.call("post", json!({"kind": "question", "body": "@alice is the cache safe?"}));
+    let r = a.recv();
+    assert!(start.elapsed() < Duration::from_secs(2));
+    assert_eq!(r["id"], id);
+    let (t, _) = text(&r);
+    assert!(t.contains("nobody needs to act") && t.contains("@alice is the cache safe?"), "{t}");
+}
+
+#[test]
+fn wait_times_out_with_the_news() {
+    let g = group();
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    a.call("read", json!({}));
+    b.call("post", json!({"kind": "finding", "body": "for everyone"}));
+    let (t, _) = a.call("wait", json!({"timeout_seconds": 1}));
+    assert!(t.starts_with("No one mentioned you in 1s."), "{t}");
+    assert!(t.contains("for everyone"), "{t}");
+}
+
+#[test]
+fn a_cancelled_wait_gets_no_answer_and_frees_the_slot() {
+    let g = group();
+    let mut a = Client::join(&g, "alice");
+    let id = a.send("tools/call", json!({"name": "wait", "arguments": {}}));
+    thread::sleep(Duration::from_millis(100));
+    writeln!(a.w, "{}", json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": id}})).unwrap();
+    thread::sleep(Duration::from_millis(100));
+    // the next reply is read's, not the cancelled wait's
+    let (t, err) = a.call("read", json!({}));
+    assert!(!err && t.starts_with("Online:"), "{t}");
+    let (t, _) = a.call("wait", json!({"timeout_seconds": 1}));
+    assert!(t.starts_with("No one mentioned you"), "{t}");
+}
+
+#[test]
+fn exactly_one_claim_wins() {
+    let g = Arc::new(group());
+    const MEMBERS: usize = 8;
+    const TASKS: i64 = 50;
+    let mut owner = Client::join(&g, "owner");
+    for i in 1..=TASKS {
+        assert_eq!(owner.call("task", json!({"title": format!("job {i}")})).0, format!("added task {i}"));
+    }
+    let barrier = Arc::new(Barrier::new(MEMBERS));
+    let handles: Vec<_> = (0..MEMBERS)
+        .map(|m| {
+            let (g, barrier) = (g.clone(), barrier.clone());
+            thread::spawn(move || {
+                let mut c = Client::join(&g, &format!("m{m}"));
+                let mut won = Vec::new();
+                for task in 1..=TASKS {
+                    barrier.wait();
+                    let (t, err) = c.call("claim", json!({"id": task}));
+                    if !err {
+                        assert_eq!(t, format!("claimed task {task}"));
+                        won.push(task);
+                    } else {
+                        assert!(t.starts_with(&format!("task {task} is claimed by @m")), "{t}");
+                    }
+                }
+                // stay connected until everyone is done: leaving reopens claims
+                barrier.wait();
+                won
+            })
+        })
+        .collect();
+    let mut all: Vec<i64> = handles.into_iter().flat_map(|h| h.join().unwrap()).collect();
+    all.sort();
+    assert_eq!(all, (1..=TASKS).collect::<Vec<_>>(), "each task has exactly one winner");
+}
+
+#[test]
+fn only_the_owner_finishes() {
+    let g = group();
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    a.call("task", json!({"title": "fix the parser"}));
+    a.call("claim", json!({"id": 1}));
+    let (t, err) = b.call("done", json!({"id": 1, "note": "x"}));
+    assert!(err && t == "task 1 is claimed by @alice", "{t}");
+    let (t, err) = a.call("done", json!({"id": 1, "note": ""}));
+    assert!(err && t == "note is empty", "{t}");
+    let (t, err) = a.call("done", json!({"id": 1, "note": "parser.rs: bounds check"}));
+    assert!(!err && t.starts_with("finished task 1; @bob reviews it"), "{t}");
+    let (t, _) = b.call("read", json!({}));
+    assert!(t.contains("@alice finished task 1 (parser.rs: bounds check); @bob reviews it"), "{t}");
+    assert!(t.contains("Tasks:\ntask 1 (@alice, in review by @bob) fix the parser\n"), "{t}");
+}
+
+#[test]
+fn a_done_carries_a_copy_of_its_shot() {
+    let g = group();
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    a.call("task", json!({"title": "the poll seg"}));
+    a.call("claim", json!({"id": 1}));
+    let tree = g.paths.root.join(".collab/worktrees/alice");
+    std::fs::create_dir_all(tree.join("shots")).unwrap();
+    std::fs::write(tree.join("shots/bar.png"), b"\x89PNG\r\n\x1a\nsome").unwrap();
+    std::fs::write(tree.join("notes.txt"), "x").unwrap();
+    for bad in ["notes.txt", "shots/gone.png"] {
+        let (t, err) = a.call("done", json!({"id": 1, "note": "x", "shot": bad}));
+        assert!(err && t == format!("shot {bad}: not a png file"), "{t}");
+    }
+    let (t, err) = a.call("done", json!({"id": 1, "note": "the bar shows it", "shot": "shots/bar.png"}));
+    assert!(!err, "{t}");
+    let (t, _) = b.call("read", json!({}));
+    let copy = t.lines().find_map(|l| l.strip_prefix("shot: ")).expect(&t);
+    assert!(copy.starts_with(&format!("{}/.collab/shots/task-1-", g.paths.root.display())), "{copy}");
+    // the copy stays as it was when the branch's file changes
+    std::fs::write(tree.join("shots/bar.png"), b"changed").unwrap();
+    assert_eq!(std::fs::read(copy).unwrap(), b"\x89PNG\r\n\x1a\nsome");
+}
+
+#[test]
+fn alone_a_finished_task_is_done() {
+    let g = group();
+    let mut a = Client::join(&g, "alice");
+    a.call("task", json!({"title": "fix the parser"}));
+    a.call("claim", json!({"id": 1}));
+    assert_eq!(a.call("done", json!({"id": 1, "note": "x"})), ("finished task 1".into(), false));
+    assert!(a.call("read", json!({})).0.contains("Tasks:\n(none)"));
+    // a member collab runs reviews even before it has started
+    g.hub.set_roster(vec!["alice".into(), "bob".into()]);
+    a.call("task", json!({"title": "fix the lexer"}));
+    a.call("claim", json!({"id": 2}));
+    assert!(a.call("done", json!({"id": 2, "note": "x"})).0.contains("@bob reviews it"));
+}
+
+#[test]
+fn a_review_wakes_the_owner_and_approves_or_sends_back() {
+    let g = group();
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    let mut c = Client::join(&g, "carol");
+    // carol already holds a task, so bob, with nothing in hand, reviews
+    c.call("task", json!({"title": "lexer"}));
+    c.call("claim", json!({"id": 1}));
+    a.call("read", json!({}));
+    // its acceptance criteria go with the task and its done, for the reviewer
+    a.call("task", json!({"title": "parser", "accept": ["parses a, b", " "]}));
+    a.call("claim", json!({"id": 2}));
+    assert!(a.call("done", json!({"id": 2, "note": "parser.rs"})).0.contains("@bob reviews it"));
+    let (t, _) = b.call("read", json!({}));
+    assert!(t.contains("added task 2: parser\n- accept: parses a, b\n"), "{t}");
+    assert!(t.matches("- accept: parses a, b").count() == 2 && !t.contains("- accept:  "), "{t}");
+    let (t, err) = a.call("review", json!({"id": 2, "approve": true, "note": "fine"}));
+    assert!(err && t == "task 2 is yours: another member reviews it", "{t}");
+    let (t, err) = b.call("review", json!({"id": 1, "approve": true, "note": "fine"}));
+    assert!(err && t == "task 1 is claimed, not in review", "{t}");
+    // a send-back says what must change; an approval has nothing that must
+    let (t, err) = b.call("review", json!({"id": 2, "approve": false, "note": "meh", "nits": ["a name"]}));
+    assert!(err && t.starts_with("a send-back needs a finding"), "{t}");
+    let (t, err) = b.call("review", json!({"id": 2, "approve": true, "note": "ok", "findings": ["parser.rs:12 off by one"]}));
+    assert!(err && t.starts_with("findings must change before a merge"), "{t}");
+
+    // sent back: alice, waiting, wakes with the findings and holds it again
+    a.call("read", json!({}));
+    let id = a.send("tools/call", json!({"name": "wait", "arguments": {"timeout_seconds": 30}}));
+    thread::sleep(Duration::from_millis(100));
+    let (t, err) = b.call("review", json!({"id": 2, "approve": false, "note": "one bug", "findings": ["parser.rs:12 off by one"]}));
+    assert!(!err && t == "sent back task 2", "{t}");
+    let r = a.recv();
+    assert_eq!(r["id"], id);
+    let (t, _) = text(&r);
+    // without the title the task's notices gave, nor the line the tools say
+    assert!(t.contains("@bob sent back task 2 by @alice: one bug\n- parser.rs:12 off by one\n"), "{t}");
+    assert!(!t.contains("It is back with its owner"), "{t}");
+    assert!(t.contains("task 2 (@alice) parser"), "{t}");
+
+    // fixed and approved: done
+    assert!(a.call("done", json!({"id": 2, "note": "fixed"})).0.contains("reviews it"));
+    let (t, _) = c.call("read", json!({}));
+    let reviewer = if t.contains("@bob reviews it") { &mut b } else { &mut c };
+    reviewer.call("read", json!({}));
+    // a nit goes with the approval, costing no round
+    assert_eq!(reviewer.call("review", json!({"id": 2, "approve": true, "note": "good", "nits": ["parser.rs:3 a clearer name"]})).0, "approved task 2");
+    let (t, _) = a.call("read", json!({}));
+    assert!(t.contains("approved task 2 by @alice: good\n- nit: parser.rs:3 a clearer name\n") && t.ends_with("Tasks:\ntask 1 (@carol) lexer\n"), "{t}");
+}
+
+#[test]
+fn a_new_task_holds_back_a_post_written_without_it() {
+    let g = group();
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    b.call("read", json!({}));
+    a.call("task", json!({"title": "split the parser"}));
+    // alice's own notice does not hold her back
+    assert!(!a.call("post", json!({"kind": "plan", "body": "I add the tasks"})).1);
+    let (t, err) = b.call("post", json!({"kind": "plan", "body": "here is how to split it"}));
+    assert!(err && t.contains("@alice added task 1: split the parser"), "{t}");
+}
+
+#[test]
+fn stopping_keeps_what_members_hold() {
+    let g = group();
+    let mut b = Client::join(&g, "bob");
+    {
+        let mut a = Client::join(&g, "alice");
+        a.call("task", json!({"title": "one"}));
+        a.call("claim", json!({"id": 1}));
+        g.hub.stop();
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let (t, _) = b.call("read", json!({}));
+        let online = t.lines().next().unwrap_or_default();
+        if !online.contains("alice") {
+            // no "left" line either: collab's "started again" says it
+            assert!(!t.contains("@alice left") && !t.contains("reopened") && t.contains("task 1 (@alice) one"), "{t}");
+            break;
+        }
+        assert!(Instant::now() < deadline, "alice's leave never showed: {t}");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn leaving_reopens_claims() {
+    let g = group();
+    let mut b = Client::join(&g, "bob");
+    {
+        let mut a = Client::join(&g, "alice");
+        a.call("task", json!({"title": "one"}));
+        a.call("task", json!({"title": "two"}));
+        a.call("claim", json!({"id": 1}));
+        a.call("claim", json!({"id": 2}));
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let (t, _) = b.call("read", json!({}));
+        if t.contains("@alice left; reopened task 1, 2") {
+            assert!(t.contains("Online: bob\n"), "{t}");
+            assert!(t.contains("task 1 (open) one\ntask 2 (open) two"), "{t}");
+            break;
+        }
+        assert!(Instant::now() < deadline, "alice's leave never showed: {t}");
+        thread::sleep(Duration::from_millis(20));
+    }
+    // and she can come back under the same name
+    let mut a = Client::join(&g, "alice");
+    assert_eq!(a.call("claim", json!({"id": 1})).0, "claimed task 1");
+}
+
+#[test]
+fn the_read_position_survives_a_reconnect() {
+    let g = group();
+    let mut b = Client::join(&g, "bob");
+    {
+        let mut a = Client::join(&g, "alice");
+        b.call("post", json!({"kind": "finding", "body": "seen before leaving"}));
+        a.call("read", json!({}));
+    }
+    // wait for alice's leave to be stored
+    b.read_until("@alice left");
+    b.call("post", json!({"kind": "finding", "body": "posted while away"}));
+    let mut a = Client::join(&g, "alice");
+    let (t, _) = a.call("read", json!({}));
+    assert!(!t.contains("seen before leaving"), "{t}");
+    assert!(t.contains("posted while away"), "{t}");
+}
+
+#[test]
+fn a_new_conversation_reads_the_last_messages_again() {
+    let g = group();
+    let mut b = Client::join(&g, "bob");
+    // carol never connected; alice read everything, then left
+    g.hub.rewind("carol", 30);
+    {
+        let mut a = Client::join(&g, "alice");
+        b.call("post", json!({"kind": "finding", "body": "read before the restart"}));
+        a.call("read", json!({}));
+    }
+    b.read_until("@alice left");
+    g.hub.rewind("alice", 30);
+    let (t, _) = Client::join(&g, "alice").call("read", json!({}));
+    assert!(t.contains("read before the restart"), "{t}");
+    let (t, _) = Client::join(&g, "carol").call("read", json!({}));
+    assert!(t.contains("read before the restart"), "{t}");
+}
+
+#[test]
+fn a_member_session_is_saved_replaced_and_forgotten() {
+    let g = group();
+    let get = |n: &str| g.hub.write(|s| s.saved_session(n)).unwrap();
+    assert_eq!(get("alice"), None);
+    g.hub.write(|s| s.save_session("alice", "s1", None)).unwrap();
+    g.hub.write(|s| s.save_session("claude", "s2", Some("o"))).unwrap();
+    assert_eq!(get("alice"), Some(("s1".into(), None)));
+    g.hub.write(|s| s.save_session("alice", "s3", Some("o3"))).unwrap();
+    assert_eq!(get("alice"), Some(("s3".into(), Some("o3".into()))));
+    assert_eq!(get("claude"), Some(("s2".into(), Some("o".into()))));
+    g.hub.write(|s| s.forget_session("alice")).unwrap();
+    assert_eq!(get("alice"), None);
+}
+
+#[test]
+fn a_post_waits_until_the_poster_has_read_the_others() {
+    let g = group();
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    // collab's own notices (the joins) never hold a post back
+    assert!(a.call("post", json!({"kind": "plan", "body": "I take the parser"})).0.starts_with("posted #3"));
+    // bob has not read alice's plan: his post is refused and shows it
+    let (t, err) = b.call("post", json!({"kind": "plan", "body": "I take the parser too"}));
+    assert!(err && t.starts_with("Not posted:") && t.contains("alice [plan] I take the parser"), "{t}");
+    // having seen it, he posts again
+    let (t, err) = b.call("post", json!({"kind": "plan", "body": "then I take the lexer"}));
+    assert!(!err && t.starts_with("posted #4"), "{t}");
+    // alice's own last post does not hold her back, bob's does
+    assert!(a.call("post", json!({"kind": "plan", "body": "again"})).1);
+    assert!(!a.call("post", json!({"kind": "plan", "body": "again"})).1);
+    assert!(!a.call("post", json!({"kind": "plan", "body": "and again"})).1);
+    // a new task holds a post back, someone may have taken the work; a done does not
+    b.call("read", json!({}));
+    a.call("task", json!({"title": "parser"}));
+    let (t, err) = b.call("post", json!({"kind": "plan", "body": "the parser is mine"}));
+    assert!(err && t.contains("@alice added task 1"), "{t}");
+    a.call("claim", json!({"id": 1}));
+    a.call("done", json!({"id": 1, "note": "x"}));
+    assert!(!b.call("post", json!({"kind": "answer", "body": "fine"})).1);
+}
+
+#[test]
+fn ready_marks_a_branch_that_fast_forwards() {
+    let g = group();
+    let root = g.paths.root.clone();
+    let git = |args: &[&str]| {
+        let o = std::process::Command::new("git").arg("-C").arg(&root).args(args).output().unwrap();
+        assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).trim().to_owned()
+    };
+    // a commit that adds `file` on `branch`
+    let commit = |branch: &str, file: &str| {
+        git(&["checkout", "-q", branch]);
+        std::fs::write(root.join(file), file).unwrap();
+        git(&["add", file]);
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", file]);
+        git(&["checkout", "-q", "main"]);
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"]);
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    let (t, err) = a.call("ready", json!({}));
+    assert!(err && t.contains("there is no branch collab/alice"), "{t}");
+    git(&["branch", "collab/alice"]);
+    commit("collab/alice", "parser");
+    // nothing approved, in review or sent back: not merged
+    let (t, err) = a.call("ready", json!({}));
+    assert!(err && t.contains("nothing on collab/alice is approved"), "{t}");
+    a.call("task", json!({"title": "parser"}));
+    a.call("claim", json!({"id": 1}));
+    assert!(a.call("done", json!({"id": 1, "note": "x"})).0.contains("@bob reviews it"));
+    assert!(a.call("ready", json!({})).1);
+    b.call("read", json!({}));
+    assert!(!b.call("review", json!({"id": 1, "approve": false, "note": "no", "findings": ["x:1 wrong"]})).1);
+    assert!(a.call("ready", json!({})).1);
+    a.call("done", json!({"id": 1, "note": "fixed"}));
+    b.call("read", json!({}));
+    assert!(!b.call("review", json!({"id": 1, "approve": true, "note": "ok"})).1);
+    let approved = git(&["rev-parse", "collab/alice"]);
+    // done again on an unchanged branch: nothing to review
+    let (t, err) = a.call("done", json!({"id": 1, "note": "again"}));
+    assert!(err && t.contains("has not changed since its approval: call ready"), "{t}");
+    // a commit after the approval is not merged: the approved one goes
+    // alone and the rest stays on the branch
+    commit("collab/alice", "unreviewed");
+    let (t, err) = a.call("ready", json!({}));
+    assert!(!err && t.contains(&format!("ready at {}", &approved[..7])) && t.contains("1 commit(s) after it were not approved yet"), "{t}");
+    assert_eq!(g.hub.ready_at("alice").as_deref(), Some(&*approved));
+    // until it is reviewed again on the same task, with only what changed
+    let (t, err) = a.call("done", json!({"id": 1, "note": "a fix"}));
+    assert!(!err && t.contains("@bob reviews it"), "{t}");
+    let now = git(&["rev-parse", "collab/alice"]);
+    let (t, _) = b.call("read", json!({}));
+    let range = format!("git range-diff main..{} main..{}", &approved[..7], &now[..7]);
+    assert!(t.contains(&range), "{t}");
+    assert!(!b.call("review", json!({"id": 1, "approve": true, "note": "ok"})).1);
+    // a task in review after the approved commit stays on the branch
+    a.call("read", json!({}));
+    a.call("task", json!({"title": "lexer"}));
+    a.call("claim", json!({"id": 2}));
+    commit("collab/alice", "lexer");
+    a.call("done", json!({"id": 2, "note": "x"}));
+    let (t, err) = a.call("ready", json!({}));
+    assert!(!err && t.contains(&format!("ready at {}", &now[..7])), "{t}");
+    // its approval is of the commit it was done at, not of one added since
+    commit("collab/alice", "later");
+    b.call("read", json!({}));
+    assert!(!b.call("review", json!({"id": 2, "approve": true, "note": "ok"})).1);
+    let (t, err) = a.call("ready", json!({}));
+    assert!(!err && t.contains("1 commit(s) after it were not approved yet"), "{t}");
+    a.call("done", json!({"id": 2, "note": "and later"}));
+    b.call("read", json!({}));
+    assert!(!b.call("review", json!({"id": 2, "approve": true, "note": "ok"})).1);
+    // a task sent back holds back a later one approved on top of it
+    a.call("read", json!({}));
+    a.call("task", json!({"title": "printer"}));
+    a.call("claim", json!({"id": 3}));
+    commit("collab/alice", "printer");
+    a.call("done", json!({"id": 3, "note": "x"}));
+    a.call("task", json!({"title": "docs"}));
+    a.call("claim", json!({"id": 4}));
+    commit("collab/alice", "docs");
+    a.call("done", json!({"id": 4, "note": "x"}));
+    b.call("read", json!({}));
+    assert!(!b.call("review", json!({"id": 4, "approve": true, "note": "ok"})).1);
+    assert!(!b.call("review", json!({"id": 3, "approve": false, "note": "no", "findings": ["x:1 wrong"]})).1);
+    let (t, err) = a.call("ready", json!({}));
+    assert!(err && t.contains("task 3 was sent back"), "{t}");
+    // a commit after the approved one does not let it through
+    commit("collab/alice", "wip");
+    let (t, err) = a.call("ready", json!({}));
+    assert!(err && t.contains("task 3 was sent back"), "{t}");
+    a.call("read", json!({}));
+    a.call("done", json!({"id": 3, "note": "fixed"}));
+    b.call("read", json!({}));
+    assert!(!b.call("review", json!({"id": 3, "approve": true, "note": "ok"})).1);
+    // main moves on: alice must rebase first
+    commit("main", "other");
+    let (t, err) = a.call("ready", json!({}));
+    assert!(err && t.contains("does not fast-forward main: rebase"), "{t}");
+    // the approved change, rebased, goes
+    git(&["rebase", "-q", "main", "collab/alice"]);
+    git(&["checkout", "-q", "main"]);
+    let (t, err) = a.call("ready", json!({}));
+    assert!(!err && t.starts_with("marked collab/alice ready"), "{t}");
+    let (t, _) = b.call("read", json!({}));
+    assert!(t.contains("@alice marked collab/alice ready to merge into main: 7 commit(s)"), "{t}");
+}
+
+#[test]
+fn an_earlier_task_approved_after_a_rebase_keeps_the_later_approval() {
+    let g = group();
+    let root = g.paths.root.clone();
+    let git = |args: &[&str]| {
+        let o = std::process::Command::new("git").arg("-C").arg(&root).args(args).output().unwrap();
+        assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).trim().to_owned()
+    };
+    let commit = |branch: &str, file: &str| {
+        git(&["checkout", "-q", branch]);
+        std::fs::write(root.join(file), file).unwrap();
+        git(&["add", file]);
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", file]);
+        git(&["checkout", "-q", "main"]);
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"]);
+    git(&["branch", "collab/alice"]);
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    for (id, file) in [(1, "parser"), (2, "lexer")] {
+        a.call("task", json!({"title": file}));
+        a.call("claim", json!({"id": id}));
+        commit("collab/alice", file);
+        a.call("done", json!({"id": id, "note": "x"}));
+    }
+    // alice rebases, then fixes task 1: its approval comes first
+    commit("main", "other");
+    git(&["-c", "user.name=t", "-c", "user.email=t@t", "rebase", "-q", "main", "collab/alice"]);
+    git(&["checkout", "-q", "main"]);
+    commit("collab/alice", "fix");
+    a.call("read", json!({}));
+    a.call("done", json!({"id": 1, "note": "a fix"}));
+    b.call("read", json!({}));
+    assert!(!b.call("review", json!({"id": 1, "approve": true, "note": "ok"})).1);
+    // task 2's, of its commit before the rebase, keeps the later approval
+    assert!(!b.call("review", json!({"id": 2, "approve": true, "note": "ok"})).1);
+    let head = git(&["rev-parse", "collab/alice"]);
+    let (t, err) = a.call("ready", json!({}));
+    assert!(!err && t.contains(&format!("ready at {}", &head[..7])), "{t}");
+}
+
+#[test]
+fn a_fix_in_review_goes_to_the_same_reviewer_with_what_changed() {
+    // done again while in review, not a post to the reviewer
+    let g = group();
+    let root = g.paths.root.clone();
+    let git = |args: &[&str]| {
+        let o = std::process::Command::new("git").arg("-C").arg(&root).args(args).output().unwrap();
+        assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).trim().to_owned()
+    };
+    let commit = |file: &str| {
+        git(&["checkout", "-q", "collab/alice"]);
+        std::fs::write(root.join(file), file).unwrap();
+        git(&["add", file]);
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", file]);
+        git(&["checkout", "-q", "main"]);
+        git(&["rev-parse", "--short=7", "collab/alice"])
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"]);
+    git(&["branch", "collab/alice"]);
+    let mut a = Client::join(&g, "alice");
+    let _b = Client::join(&g, "bob");
+    let mut c = Client::join(&g, "carol");
+    a.call("task", json!({"title": "parser"}));
+    a.call("claim", json!({"id": 1}));
+    let first = commit("parser");
+    let (t, _) = a.call("done", json!({"id": 1, "note": "x"}));
+    let reviewer = if t.contains("@bob reviews it") { "bob" } else { "carol" };
+    // nothing new: the review goes on
+    let (t, err) = a.call("done", json!({"id": 1, "note": "again"}));
+    assert!(err && t.contains("has not changed since: its review goes on"), "{t}");
+    let second = commit("fix");
+    let (t, err) = a.call("done", json!({"id": 1, "note": "the fix"}));
+    assert!(!err && t.contains(&format!("@{reviewer} reviews it")), "{t}");
+    let (t, _) = c.call("read", json!({}));
+    assert!(
+        // collab names the commit itself
+        t.contains(&format!("@alice finished task 1 at {second} (the fix); @{reviewer} reviews it"))
+            && t.contains(&format!("(it was done before at {first}; what changed since: git diff {first}..{second})")),
+        "{t}"
+    );
+}
+
+#[test]
+fn a_done_task_is_checked_before_it_is_approved() {
+    let g = group();
+    let root = g.paths.root.clone();
+    let git = |args: &[&str]| {
+        let o = std::process::Command::new("git").arg("-C").arg(&root).args(args).output().unwrap();
+        assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+    };
+    let commit = |file: &str| {
+        git(&["checkout", "-q", "collab/alice"]);
+        std::fs::write(root.join(file), file).unwrap();
+        git(&["add", file]);
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", file]);
+        git(&["checkout", "-q", "main"]);
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"]);
+    git(&["branch", "collab/alice"]);
+    // the check runs in the done commit's own tree: parser is only there
+    std::fs::write(g.paths.data.join("check"), "sleep 1; test -f parser || { echo no parser here; exit 3; }\n").unwrap();
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    a.call("task", json!({"title": "parser"}));
+    a.call("claim", json!({"id": 1}));
+    commit("parser");
+    let (t, _) = a.call("done", json!({"id": 1, "note": "x"}));
+    assert!(t.contains("@bob reviews it"), "{t}");
+    // no approval while it runs
+    let (t, err) = b.call("review", json!({"id": 1, "approve": true, "note": "ok"}));
+    assert!(err && t.contains("check still runs"), "{t}");
+    // the done does not wake the reviewer; the check's pass does, once
+    let (t, _) = b.call("wait", json!({"timeout_seconds": 30}));
+    assert!(t.contains("@bob reviews it once its check passes"), "{t}");
+    assert!(t.contains("✓ task 1's check passed at") && t.contains("@bob reviews it: look at the change, then call review with task 1"), "{t}");
+    assert!(!b.call("review", json!({"id": 1, "approve": true, "note": "ok"})).1);
+    // a failure goes back to the owner with the output's tail, not to review
+    a.call("read", json!({}));
+    a.call("task", json!({"title": "lexer"}));
+    a.call("claim", json!({"id": 2}));
+    std::fs::write(g.paths.data.join("check"), "echo compiling; echo boom at lexer.rs:3; exit 1\n").unwrap();
+    commit("lexer");
+    // a worktree a restart left at the check's place is cleared first
+    let sha = std::process::Command::new("git").arg("-C").arg(&root).args(["rev-parse", "--short=7", "collab/alice"]).output().unwrap();
+    let sha = String::from_utf8_lossy(&sha.stdout).trim().to_owned();
+    let left = g.paths.data.join("checks").join(format!("2-{sha}"));
+    git(&["worktree", "add", "-q", "--detach", left.to_str().unwrap(), "collab/alice"]);
+    a.call("done", json!({"id": 2, "note": "x"}));
+    let (t, _) = a.call("wait", json!({"timeout_seconds": 30}));
+    assert!(t.contains("@collab sent back task 2 by @alice: its check failed at") && t.contains("boom at lexer.rs:3"), "{t}");
+    let (t, err) = b.call("review", json!({"id": 2, "approve": true, "note": "ok"}));
+    assert!(err && t.contains("not in review"), "{t}");
+    // its worktree is gone
+    assert_eq!(std::fs::read_dir(g.paths.data.join("checks")).unwrap().count(), 0);
+}
+
+#[test]
+fn a_check_a_restart_cut_short_runs_again_and_wakes_the_reviewer() {
+    let g = group();
+    let root = g.paths.root.clone();
+    let git = |args: &[&str]| {
+        let o = std::process::Command::new("git").arg("-C").arg(&root).args(args).output().unwrap();
+        assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"]);
+    git(&["branch", "collab/alice"]);
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    a.call("task", json!({"title": "parser"}));
+    a.call("claim", json!({"id": 1}));
+    // done with no check yet: none ran, as if a restart cut it short
+    a.call("done", json!({"id": 1, "note": "x"}));
+    b.call("read", json!({}));
+    std::fs::write(g.paths.data.join("check"), "true\n").unwrap();
+    let (root, data): (Arc<std::path::Path>, Arc<std::path::Path>) = (g.paths.root.clone().into(), g.paths.data.clone().into());
+    // the next start runs it again, and its pass wakes the reviewer
+    server::resume_checks(&g.hub, &root, &data);
+    let (t, _) = b.call("wait", json!({"timeout_seconds": 30}));
+    assert!(t.contains("✓ task 1's check passed at") && t.contains("@bob reviews it: look at the change"), "{t}");
+    // once passed, a later start leaves it
+    server::resume_checks(&g.hub, &root, &data);
+    let (t, _) = b.call("wait", json!({"timeout_seconds": 3}));
+    assert!(!t.contains("check passed"), "{t}");
+}
+
+#[test]
+fn a_rebase_that_keeps_its_own_lines_keeps_its_approval_once_checked() {
+    let g = group();
+    let root = g.paths.root.clone();
+    let git = |args: &[&str]| {
+        let o = std::process::Command::new("git").arg("-C").arg(&root).args(args).output().unwrap();
+        assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+    };
+    // `f` as `text` on `branch`, committed
+    let write = |branch: &str, text: &str| {
+        git(&["checkout", "-q", branch]);
+        std::fs::write(root.join("f"), text).unwrap();
+        git(&["add", "f"]);
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", text]);
+        git(&["checkout", "-q", "main"]);
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"]);
+    write("main", "a\nb\nc\nd\ne\n");
+    git(&["branch", "collab/alice"]);
+    write("collab/alice", "a\nb\nc\nD\ne\n");
+    std::fs::write(g.paths.data.join("check"), "true\n").unwrap();
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    a.call("task", json!({"title": "c"}));
+    a.call("claim", json!({"id": 1}));
+    a.call("done", json!({"id": 1, "note": "x"}));
+    b.call("read", json!({}));
+    // approved once its check is through
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while b.call("review", json!({"id": 1, "approve": true, "note": "ok"})).1 {
+        assert!(Instant::now() < deadline, "never approved");
+        thread::sleep(Duration::from_millis(50));
+    }
+    // main changes a line two from alice's: her rebase moves her change, so
+    // the patch is new, but her own line and the lines around it are the
+    // same (a move of her lines would not be)
+    write("main", "a\nB\nc\nd\ne\n");
+    git(&["checkout", "-q", "collab/alice"]);
+    git(&["reset", "-q", "--hard", "main"]);
+    git(&["checkout", "-q", "main"]);
+    write("collab/alice", "a\nB\nc\nD\ne\n");
+    a.call("read", json!({}));
+    let (t, err) = a.call("done", json!({"id": 1, "note": "rebased"}));
+    assert!(!err && !t.contains("reviews it"), "{t}");
+    let (t, _) = a.call("wait", json!({"timeout_seconds": 30}));
+    assert!(t.contains("its approval carries over the rebase, @alice can call ready"), "{t}");
+    assert!(!a.call("ready", json!({})).1);
+    // a rebase that changes a line of its own is reviewed again
+    write("main", "A\nB\nc\nD\ne\n");
+    git(&["checkout", "-q", "collab/alice"]);
+    git(&["reset", "-q", "--hard", "main"]);
+    git(&["checkout", "-q", "main"]);
+    write("collab/alice", "A\nB\nc\nD\nx\n");
+    let (t, _) = a.call("done", json!({"id": 1, "note": "rebased again"}));
+    assert!(t.contains("@bob reviews it"), "{t}");
+}
+
+#[test]
+fn a_reviewer_that_leaves_hands_its_reviews_over() {
+    let g = group();
+    let mut a = Client::join(&g, "alice");
+    let mut c = Client::join(&g, "carol");
+    {
+        let _b = Client::join(&g, "bob");
+        a.call("task", json!({"title": "parser"}));
+        a.call("claim", json!({"id": 1}));
+        assert!(a.call("done", json!({"id": 1, "note": "x"})).0.contains("@bob reviews it"));
+    }
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let (t, _) = c.call("read", json!({}));
+        if t.contains("@bob cannot review task 1 by @alice; @carol reviews it") {
+            assert!(t.contains("task 1 (@alice, in review by @carol) parser"), "{t}");
+            break;
+        }
+        assert!(Instant::now() < deadline, "bob's reviews never moved: {t}");
+        thread::sleep(Duration::from_millis(20));
+    }
+    a.call("read", json!({}));
+    assert_eq!(c.call("review", json!({"id": 1, "approve": true, "note": "ok"})).0, "approved task 1");
+}
+
+#[test]
+fn a_task_added_without_reading_a_new_one_is_refused() {
+    let g = group();
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    b.call("read", json!({}));
+    assert_eq!(a.call("task", json!({"title": "smaller composer"})).0, "added task 1");
+    // alice's own task does not hold her back
+    assert_eq!(a.call("task", json!({"title": "and its test"})).0, "added task 2");
+    let (t, err) = b.call("task", json!({"title": "composer smaller"}));
+    assert!(err && t.starts_with("Not added:") && t.contains("@alice added task 1: smaller composer"), "{t}");
+    // having read, he may add one
+    assert_eq!(b.call("task", json!({"title": "something else"})).0, "added task 3");
+}
+
+#[test]
+fn a_task_is_dropped_by_its_owner_or_its_author() {
+    let g = group();
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    a.call("task", json!({"title": "one"}));
+    a.call("task", json!({"title": "two"}));
+    b.call("read", json!({}));
+    b.call("claim", json!({"id": 1}));
+    let (t, err) = a.call("drop", json!({"id": 1, "note": "x"}));
+    assert!(err && t.starts_with("task 1 is claimed by @bob: only its owner"), "{t}");
+    let (t, err) = b.call("drop", json!({"id": 2, "note": "x"}));
+    assert!(err && t.starts_with("task 2 is open"), "{t}");
+    assert!(b.call("drop", json!({"id": 1, "note": ""})).1);
+    assert_eq!(b.call("drop", json!({"id": 1, "note": "same as task 2"})).0, "dropped task 1");
+    a.call("read", json!({}));
+    assert_eq!(a.call("drop", json!({"id": 2, "note": "not needed"})).0, "dropped task 2");
+    let (t, _) = b.call("read", json!({}));
+    assert!(t.contains("@alice dropped task 2 (two): not needed"), "{t}");
+    assert!(t.ends_with("Tasks:\n(none)\n"), "{t}");
+}
+
+#[test]
+fn a_task_given_back_carries_its_handoff_to_the_next_claimer() {
+    let g = group();
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    a.call("task", json!({"title": "one"}));
+    assert_eq!(a.call("claim", json!({"id": 1})).0, "claimed task 1");
+    // only its owner gives a claimed task back
+    b.call("read", json!({}));
+    assert!(b.call("drop", json!({"id": 1, "note": "x", "reopen": true})).1);
+    let note = "tried A, it fails on B\nnext: C";
+    assert_eq!(a.call("drop", json!({"id": 1, "note": note, "reopen": true})).0, "gave back task 1");
+    let (t, _) = b.call("read", json!({}));
+    assert!(t.contains(&format!("@alice gave back task 1 (one): {note}")), "{t}");
+    let (t, err) = b.call("claim", json!({"id": 1}));
+    assert!(!err && t == format!("claimed task 1\n@alice gave it back; its work so far is on collab/alice unless merged:\n{note}"), "{t}");
+}
+
+#[test]
+fn a_restart_is_asked_with_a_reason() {
+    let g = group();
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    assert!(a.call("restart", json!({"reason": " "})).1);
+    let (t, err) = a.call("restart", json!({"reason": "task 41 is merged"}));
+    assert!(!err && t.contains("end your turn"), "{t}");
+    let (t, _) = b.call("read", json!({}));
+    assert!(t.contains("@alice asks collab to restart: task 41 is merged"), "{t}");
+}
+
+#[test]
+fn a_larger_task_is_split_into_parts_and_finished_after_them() {
+    let g = group();
+    let mut a = Client::join(&g, "alice");
+    a.call("task", json!({"title": "tern surface"}));
+    a.call("task", json!({"title": "docs"}));
+    assert_eq!(a.call("task", json!({"title": "cache the nodes", "parent": 1})).0, "added task 3");
+    let (t, err) = a.call("task", json!({"title": "x", "parent": 9}));
+    assert!(err && t.contains("there is no task 9"), "{t}");
+    // parts follow their task on the board; the others read who added them
+    let (t, _) = a.call("read", json!({}));
+    assert!(!t.contains("@alice added task"), "{t}");
+    let (t, _) = Client::join(&g, "bob").call("read", json!({}));
+    assert!(t.contains("@alice added task 3 (part of 1): cache the nodes"), "{t}");
+    assert!(t.ends_with("Tasks:\ntask 1 (open) tern surface\ntask 3 (open) [part of 1] cache the nodes\ntask 2 (open) docs\n"), "{t}");
+    // bob is gone before the dones, so no one reviews them
+    a.read_until("@bob left");
+    // the larger task is finished once its parts are
+    a.call("claim", json!({"id": 1}));
+    a.call("claim", json!({"id": 3}));
+    let (t, err) = a.call("done", json!({"id": 1, "note": "x"}));
+    assert!(err && t == "task 1 is not finished: its subtasks 3 are still on the board", "{t}");
+    assert_eq!(a.call("done", json!({"id": 3, "note": "x"})).0, "finished task 3");
+    assert_eq!(a.call("done", json!({"id": 1, "note": "x"})).0, "finished task 1");
+    // a part goes only under a task on the board, one level deep
+    let (t, err) = a.call("task", json!({"title": "y", "parent": 1}));
+    assert!(err && t.contains("task 1 is done"), "{t}");
+    a.call("task", json!({"title": "z", "parent": 2}));
+    let (t, err) = a.call("task", json!({"title": "w", "parent": 4}));
+    assert!(err && t.contains("task 4 is itself part of task 2: add this one under task 2"), "{t}");
+}
+
+#[test]
+fn a_poll_is_voted_blind_and_closes_with_every_reason() {
+    let g = group();
+    g.hub.set_roster(vec!["alice".into(), "bob".into()]);
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    let (t, err) = a.call("poll", json!({"question": "Sub-agents?", "options": ["yes"]}));
+    assert!(err && t.contains("two options"), "{t}");
+    // None of these is no second option: it comes anyway
+    let (t, err) = a.call("poll", json!({"question": "Sub-agents?", "options": ["yes", "None of these"]}));
+    assert!(err && t.contains("two options"), "{t}");
+    let (t, err) = a.call("poll", json!({"question": "Sub-agents?", "options": ["yes", "no"]}));
+    assert!(!err && t.starts_with("opened poll 1"), "{t}");
+    // everyone is asked; the board keeps it in view
+    let (t, _) = b.call("read", json!({}));
+    // the last option is always None of these
+    assert!(t.contains("@all poll 1: Sub-agents?\n1. yes\n2. no\n3. None of these\n"), "{t}");
+    assert!(t.contains("poll 1 (open, 0 of 2 voted) Sub-agents?"), "{t}");
+    assert!(!a.call("vote", json!({"id": 1, "option": "4", "reason": "x"})).0.starts_with("voted"));
+    // which takes no vote without a why, the person's either
+    let mut out = String::new();
+    assert!(!g.hub.vote(1, "semih", "3", " ", &mut out).unwrap() && out.contains("needs a why"), "{out}");
+    let (t, err) = a.call("vote", json!({"id": 1, "option": "No", "reason": "members already have the Agent tool"}));
+    assert!(!err && t.contains("1 of 2 voters") && !t.contains("closed"), "{t}");
+    let (t, err) = a.call("vote", json!({"id": 1, "option": "yes", "reason": "changed my mind"}));
+    assert!(err && t.contains("already"), "{t}");
+    // what alice chose stays hidden from bob until it closes
+    let (t, _) = b.call("read", json!({}));
+    assert!(t.contains("poll 1 (open, 1 of 2 voted)") && !t.contains("Agent tool"), "{t}");
+    let (t, err) = b.call("vote", json!({"id": 1, "option": "1", "reason": "big searches"}));
+    assert!(!err && t.contains("the poll is closed"), "{t}");
+    let (t, _) = a.call("read", json!({}));
+    assert!(t.contains("poll 1 closed: Sub-agents?\n- yes: 1\n  @bob: big searches\n- no: 1\n  @alice: members already have the Agent tool"), "{t}");
+    assert!(!t.contains("poll 1 (open"), "{t}");
+    assert!(b.call("vote", json!({"id": 1, "option": "1", "reason": "x"})).0.contains("closed"));
+    // only its author closes a poll early
+    b.call("read", json!({}));
+    b.call("poll", json!({"question": "Polls?", "options": ["yes", "none of these", "no"]}));
+    // one given is not doubled, and goes last
+    let (t, _) = a.call("read", json!({}));
+    assert!(t.contains("@all poll 2: Polls?\n1. yes\n2. no\n3. None of these\n"), "{t}");
+    a.call("read", json!({}));
+    let (t, err) = a.call("poll", json!({"close": 2}));
+    assert!(err && t.contains("only its author"), "{t}");
+    let (t, err) = b.call("poll", json!({"close": 2}));
+    assert!(!err && t.contains("closed poll 2"), "{t}");
+    // a member that has not voted leaves: the count follows, and the poll
+    // closes once the rest have voted
+    g.hub.set_roster(vec!["alice".into(), "bob".into(), "carol".into()]);
+    a.call("read", json!({}));
+    a.call("poll", json!({"question": "Merge now?", "options": ["yes", "no"]}));
+    assert!(a.call("vote", json!({"id": 3, "option": "yes", "reason": "tests pass"})).0.contains("1 of 3"));
+    b.call("read", json!({}));
+    assert!(b.call("vote", json!({"id": 3, "option": "yes", "reason": "reviewed"})).0.contains("2 of 3"));
+    g.hub.set_roster(vec!["alice".into(), "bob".into()]);
+    let (t, _) = a.call("read", json!({}));
+    assert!(t.contains("poll 3 closed: Merge now?\n- yes: 2"), "{t}");
+    // with a person collab runs the members for, a poll waits on their
+    // vote too
+    g.hub.set_person("semih");
+    a.call("poll", json!({"question": "Ship?", "options": ["yes", "no"]}));
+    assert!(a.call("vote", json!({"id": 4, "option": "yes", "reason": "ready"})).0.contains("1 of 3"));
+    b.call("read", json!({}));
+    assert!(b.call("vote", json!({"id": 4, "option": "no", "reason": "one more test"})).0.contains("2 of 3"));
+    let (t, _) = a.call("read", json!({}));
+    assert!(t.contains("poll 4 (open, 2 of 3 voted)"), "{t}");
+    let mut out = String::new();
+    assert!(g.hub.vote(4, "semih", "1", "", &mut out).unwrap() && out.contains("the poll is closed"), "{out}");
+}

@@ -1,0 +1,13 @@
+# ann's git show: opened, its card shows each file's path and size and its
+# hunks as an edit's; Raw shows the output itself
+type "@ann show"
+key Return
+settle 1
+# real time for ann's play: settle's waits are app time
+split down
+run "sleep 3" done
+close
+settle 2
+click 400 248
+settle 1
+shot diff

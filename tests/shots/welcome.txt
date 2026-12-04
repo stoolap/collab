@@ -1,0 +1,3 @@
+# the first screen: collab's welcome with its logo
+settle 1
+shot welcome

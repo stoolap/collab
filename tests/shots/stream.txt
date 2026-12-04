@@ -1,0 +1,11 @@
+# the stream's rhythm: ann's reply, its turn's receipt, then
+# bob's reply after it
+type "@all where are we?"
+key Return
+settle 1
+# real time for the plays: settle's waits are app time
+split down
+run "sleep 4" done
+close
+settle 2
+shot stream

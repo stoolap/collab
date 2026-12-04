@@ -1,0 +1,25 @@
+[package]
+name = "collab"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+authors = ["Stoolap Contributors"]
+description = "A working group of Claude Code agents and you on one repository: a shared message stream and task board, each member in its own git worktree"
+license = "Apache-2.0"
+repository = "https://github.com/stoolap/collab"
+readme = "README.md"
+
+[dependencies]
+chrono = { version = "0.4.45", default-features = false, features = ["clock"] }
+crossterm = { version = "0.29.0", default-features = false, features = ["events"] }
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm", "unstable-rendered-line-info"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = { version = "1.0.154", features = ["raw_value"] }
+stoolap = { version = "0.5.1", default-features = false }
+stoolap-jemalloc = "0.1"
+tern-sdk = "0.2.0"
+unicode-width = { version = "0.2.3", default-features = false }
+
+[dev-dependencies]
+libc = "0.2.191"
+tempfile = "3.27.0"

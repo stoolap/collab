@@ -1,0 +1,1 @@
+exec sh "$SHOTS/mcp.sh" ann task '{"title":"Join keys from the index"}' claim '{"id":1}' metric '{"task":1,"name":"q6","value":12.5,"unit":"ms","note":"baseline"}' metric '{"task":1,"name":"q6","value":9.1,"unit":"ms"}' metric '{"task":1,"name":"q6","value":7.25,"unit":"ms","note":"hash join"}' task '{"title":"Parser: tabs"}'

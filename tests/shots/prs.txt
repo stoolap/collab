@@ -1,0 +1,14 @@
+# ann opens two pull requests: the Branch panel says whose each is
+type "@ann go"
+key Return
+settle 1
+# real time for ann's play: settle's waits are app time
+split down
+run "sleep 3" done
+close
+settle 2
+# the branch seg in the composer's bar
+click 430 648
+# gh reads each one's title and state in the background
+settle 2
+shot prs

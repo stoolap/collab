@@ -1,0 +1,315 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! What the tern screen reads off text: notices, the board, git's output,
+//! a png's header, tern's keys.
+
+use std::fmt::Write as _;
+
+use super::*;
+use crate::tui::{DiffFile, Entry};
+
+/// The task and its title of a notice of one added or claimed: "@ann
+/// added task 164 (part of 72): Lexer" or "@ann claimed task 1: Lexer".
+pub(in crate::tui) fn task_named(text: &str) -> Option<(i64, &str)> {
+    let first = text.lines().next()?;
+    let (_, rest) = first.split_once(" task ")?;
+    let digits = rest.find(|c: char| !c.is_ascii_digit())?;
+    let id = rest[..digits].parse().ok()?;
+    let rest = &rest[digits..];
+    let rest = if rest.starts_with(" (") { &rest[rest.find("): ")? + 1..] } else { rest };
+    Some((id, rest.strip_prefix(": ")?))
+}
+
+/// What a done, review, ready or merge notice waits on or answers: its
+/// task ("task 12") or its branch ("collab/ann"). A later notice of the
+/// same settles it.
+pub(in crate::tui) fn subject(topic: &str, text: &str) -> Option<String> {
+    let first = text.lines().next()?;
+    match topic {
+        "done" | "review" => {
+            let (_, rest) = first.split_once(" task ")?;
+            let n = rest.split(|c: char| !c.is_ascii_digit()).next().filter(|n| !n.is_empty())?;
+            Some(format!("task {n}"))
+        }
+        "ready" | "merge" => first.split(' ').find(|w| w.starts_with("collab/")).map(str::to_owned),
+        _ => None,
+    }
+}
+
+/// The task a done notice is of.
+pub(super) fn done_task(e: &Entry) -> Option<i64> {
+    let (_, t) = e.text.split_once(" finished task ")?;
+    t.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+}
+
+/// "@ann" and "joined" of a bare join or leave notice, which a rail puts
+/// on one line with the ones next to it.
+pub(super) fn presence(e: &Entry) -> Option<(&str, &str)> {
+    if e.topic != "join" && e.topic != "leave" {
+        return None;
+    }
+    let (who, verb) = e.text.split_once(' ')?;
+    (who.starts_with('@') && (verb == "joined" || verb == "left")).then_some((who, verb))
+}
+
+/// The png a done notice carries, by its path.
+pub(super) fn shot_of(e: &Entry) -> Option<&str> {
+    if e.topic != "done" {
+        return None;
+    }
+    e.text.lines().find_map(|l| l.strip_prefix("shot: "))
+}
+
+/// A png's width and height, from its header.
+pub(super) fn png_size(d: &[u8]) -> Option<(u32, u32)> {
+    if !d.starts_with(b"\x89PNG\r\n\x1a\n") || d.len() < 24 {
+        return None;
+    }
+    let be = |at: usize| u32::from_be_bytes([d[at], d[at + 1], d[at + 2], d[at + 3]]);
+    Some((be(16), be(20)))
+}
+
+/// A commit subject without the group's "(who #N, task T)" after its area,
+/// and the task it names: "Cards (ann #12, task 266): x" is "Cards: x"
+/// and "task 266".
+pub(super) fn commit_parts(subject: &str) -> (String, Option<&str>) {
+    let Some(open) = subject.find(" (") else { return (subject.to_owned(), None) };
+    let Some(close) = closing(&subject[open + 1..]).map(|c| open + 1 + c).filter(|&c| subject[c + 1..].starts_with(':')) else {
+        return (subject.to_owned(), None);
+    };
+    let task = subject[open + 2..close].split(", ").find(|p| p.starts_with("task "));
+    (format!("{}{}", &subject[..open], &subject[close + 1..]), task)
+}
+
+/// Where the ')' closing the '(' that `s` starts with is, if any.
+pub(super) fn closing(s: &str) -> Option<usize> {
+    let mut depth = 0;
+    for (i, c) in s.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// A task's id as a checklist holds it ("12"), as a number to order by.
+pub(super) fn number(id: &serde_json::Value) -> Option<i64> {
+    id.as_str().and_then(|n| n.parse().ok())
+}
+
+/// A unified diff cut at each file's "diff --git a/x b/x": the file's path
+/// (its new one), its part of the diff and its lines added and taken out.
+pub(super) fn split_diff(out: &str) -> Vec<DiffFile> {
+    let mut files = Vec::new();
+    let (mut add, mut del) = (0, 0);
+    let mut file: Option<(String, String)> = None;
+    // past the file's first @@: "---" there is a line taken out
+    let mut hunk = false;
+    let mut close = |file: Option<(String, String)>, add: &mut usize, del: &mut usize| {
+        if let Some((path, patch)) = file {
+            files.push((path, patch, format!("+{add} −{del}")));
+        }
+        (*add, *del) = (0, 0);
+    };
+    for l in out.split_inclusive('\n') {
+        if let Some(head) = l.strip_prefix("diff --git ") {
+            close(file.take(), &mut add, &mut del);
+            let path = head.trim_end().rsplit_once(" b/").map_or(head.trim_end(), |(_, p)| p);
+            file = Some((path.to_owned(), String::new()));
+            hunk = false;
+        } else if l.starts_with("@@") {
+            hunk = true;
+        } else if hunk && l.starts_with('+') {
+            add += 1;
+        } else if hunk && l.starts_with('-') {
+            del += 1;
+        }
+        if let Some((_, patch)) = &mut file {
+            patch.push_str(l);
+        }
+    }
+    close(file, &mut add, &mut del);
+    files
+}
+
+/// git's --numstat as one line, file by file: "tsp.rs +80 −10 · DESIGN.md +3 −1".
+pub(super) fn numstat(out: &str) -> String {
+    let mut line = String::new();
+    for l in out.lines() {
+        let mut f = l.splitn(3, '\t');
+        let (Some(add), Some(del), Some(path)) = (f.next(), f.next(), f.next()) else { continue };
+        if !line.is_empty() {
+            line.push_str(" · ");
+        }
+        line.push_str(path.rsplit('/').next().unwrap_or(path));
+        line.push_str(" +");
+        line.push_str(add);
+        line.push_str(" −");
+        line.push_str(del);
+    }
+    line
+}
+
+/// How long ago, short: "now", "5m", "2h", "3d", "4w".
+pub(super) fn short_age(secs: i64) -> String {
+    match secs.max(0) {
+        s if s < 60 => "now".into(),
+        s if s < 3600 => format!("{}m", s / 60),
+        s if s < 86_400 => format!("{}h", s / 3600),
+        s if s < 14 * 86_400 => format!("{}d", s / 86_400),
+        s => format!("{}w", s / (7 * 86_400)),
+    }
+}
+
+/// A pull request's title without its "(ann)" end, which its row's
+/// "@ann" says already.
+pub(super) fn pr_title(title: &str, who: &str) -> String {
+    title.strip_suffix(&format!(" ({who})")).unwrap_or(title).to_owned()
+}
+
+/// The Branch panel's head from git's `status --porcelain=v2 --branch`:
+/// "master · 2 ahead of origin/master · 1 file not committed", "master ·
+/// even with origin/master".
+pub(super) fn checkout_state(head: &str, status: &str) -> String {
+    let mut out = head.to_owned();
+    let mut upstream = None;
+    let mut dirty = 0;
+    for l in status.lines() {
+        if let Some(u) = l.strip_prefix("# branch.upstream ") {
+            upstream = Some(u);
+        } else if let Some(ab) = l.strip_prefix("# branch.ab ") {
+            let n = |s: Option<&str>| s.and_then(|s| s.get(1..)?.parse::<u32>().ok()).unwrap_or(0);
+            let mut f = ab.split(' ');
+            let (ahead, behind) = (n(f.next()), n(f.next()));
+            let u = upstream.unwrap_or("upstream");
+            let _ = match (ahead, behind) {
+                (0, 0) => write!(out, " · even with {u}"),
+                (a, 0) => write!(out, " · {a} ahead of {u}"),
+                (0, b) => write!(out, " · {b} behind {u}"),
+                (a, b) => write!(out, " · {a} ahead of {u}, {b} behind"),
+            };
+        } else if !l.starts_with('#') && !l.is_empty() {
+            dirty += 1;
+        }
+    }
+    if dirty > 0 {
+        let _ = write!(out, " · {dirty} file{} not committed", if dirty == 1 { "" } else { "s" });
+    }
+    out
+}
+
+/// The branch `root` is on ("master"), or its commit when detached;
+/// read off .git/HEAD, no git run.
+pub(super) fn head(root: &std::path::Path) -> String {
+    let head = std::fs::read_to_string(root.join(".git/HEAD")).unwrap_or_default();
+    let head = head.trim();
+    match head.strip_prefix("ref: refs/heads/") {
+        Some(branch) => branch.to_owned(),
+        // detached; a worktree's .git is a file, shown as nothing
+        None if head.bytes().all(|b| b.is_ascii_hexdigit()) => head.get(..7).unwrap_or_default().to_owned(),
+        None => String::new(),
+    }
+}
+
+/// The tasks `me` ("@name") holds on the board, a line each.
+pub(super) fn held(board: &str, me: &str) -> Vec<String> {
+    board
+        .lines()
+        .filter_map(board_item)
+        .filter(|(_, state, _)| state.split([' ', ',']).any(|w| w == me))
+        .map(|(id, state, title)| {
+            let (of, title) = part_of(title);
+            let id = of.map_or_else(|| id.to_owned(), |p| format!("{id} ⊂ {p}"));
+            format!("task {id} ({state}) {title}")
+        })
+        .collect()
+}
+
+/// The poll a post opened: "[poll] @all poll 2: …" from a member, the
+/// person's own without the kind.
+pub(super) fn opened(text: &str) -> Option<i64> {
+    text.strip_prefix("[poll] ").unwrap_or(text).strip_prefix("@all poll ").and_then(|r| r.split(':').next()?.parse().ok())
+}
+
+/// A task at the top of the board: its id, its state and title when it is
+/// on the board, its parts as checklist items.
+pub(super) type Top<'a> = (&'a str, Option<(&'a str, &'a str)>, Vec<serde_json::Value>);
+
+/// A task on the board as a checklist item: open is pending, held or in
+/// review active, who holds and reviews it under it.
+pub(super) fn check_item(id: &str, state: &str, title: &str) -> serde_json::Value {
+    let mut item = serde_json::json!({ "id": id, "text": format!("{id} · {title}"), "status": if state == "open" { "pending" } else { "active" } });
+    if state != "open" {
+        item["note"] = state.into();
+    }
+    item
+}
+
+/// A task's measurements by one name, first to last: "q6 12.5 → 7.25 ms
+/// (3)"; one alone, "q6 12.5 ms".
+pub(super) fn measure(m: &crate::store::Measured) -> String {
+    let unit = if m.unit.is_empty() { String::new() } else { format!(" {}", m.unit) };
+    match m.n {
+        1 => format!("{} {}{unit}", m.name, m.last),
+        n => format!("{} {} → {}{unit} ({n})", m.name, m.first, m.last),
+    }
+}
+
+/// A tern key as the ratatui screen's key, for `App::key`.
+pub(super) fn key_event(k: &Key) -> Option<KeyEvent> {
+    // Cmd (Super) chords are tern's and the system's; typed, they would insert their letter
+    if k.meta {
+        return None;
+    }
+    let code = match k.name.as_str() {
+        "enter" => KeyCode::Enter,
+        "backspace" => KeyCode::Backspace,
+        "delete" => KeyCode::Delete,
+        "left" => KeyCode::Left,
+        "right" => KeyCode::Right,
+        "up" => KeyCode::Up,
+        "down" => KeyCode::Down,
+        "home" => KeyCode::Home,
+        "end" => KeyCode::End,
+        "page_up" => KeyCode::PageUp,
+        "page_down" => KeyCode::PageDown,
+        "escape" => KeyCode::Esc,
+        "tab" => KeyCode::Tab,
+        "space" => KeyCode::Char(' '),
+        name => {
+            // what a key types, else its name: "A" for shift+a, "c" for ctrl+c
+            let s = k.typed().unwrap_or(name);
+            let mut cs = s.chars();
+            match (cs.next(), cs.next()) {
+                (Some(c), None) => KeyCode::Char(c),
+                _ => return None,
+            }
+        }
+    };
+    let mut mods = KeyModifiers::NONE;
+    for (on, m) in [(k.ctrl, KeyModifiers::CONTROL), (k.alt, KeyModifiers::ALT), (k.shift, KeyModifiers::SHIFT)] {
+        if on {
+            mods |= m;
+        }
+    }
+    Some(KeyEvent::new(code, mods))
+}

@@ -1,0 +1,9 @@
+#!/bin/sh
+# A stand-in for `gh pr view URL --json title,state --jq ...`, as the Branch
+# panel asks it: the state and title of the prs scenario's two pull requests,
+# a tab between, so a shot needs no network or GitHub login.
+case "$3" in
+  */1356) printf 'MERGED\tJoin keys from the index (ann)\n' ;;
+  */1361) printf 'OPEN\tREGEXP_REPLACE (ann)\n' ;;
+  *) exit 1 ;;
+esac

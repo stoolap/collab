@@ -1,0 +1,5 @@
+{"type":"system","subtype":"init","session_id":"shot-ann"}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"gh pr checks 12"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":true,"content":"Exit code 1\nTest (macos-latest)\tfail\t7m24s\thttps://github.com/example/lexer/actions/runs/1/job/2\t\nTest (ubuntu-latest)\tpending\t0\thttps://github.com/example/lexer/actions/runs/1/job/3\t\nLint\tpass\t45s\thttps://github.com/example/lexer/actions/runs/1/job/4\t\nMSRV (1.89)\tpass\t38s\thttps://github.com/example/lexer/actions/runs/1/job/5\t\nDocs\tskipping\t0\thttps://github.com/example/lexer/actions/runs/1/job/6\t"}]}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"The macOS tests fail; reading that job's log."}]}}
+{"type":"result","subtype":"success","is_error":false,"result":"The macOS tests fail; reading that job's log."}

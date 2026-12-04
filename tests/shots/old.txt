@@ -1,0 +1,15 @@
+# ann's failed call, then a run of 41: the failed card is past the last 40
+# entries, so the frame carries no output for it until it is opened
+type "@ann look"
+key Return
+settle 1
+# real time for ann's play: settle's waits are app time
+split down
+run "sleep 3" done
+close
+settle 2
+shot closed
+# its head opens it: its output shows once tern says so
+click 400 248
+settle 1
+shot opened

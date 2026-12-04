@@ -1,0 +1,118 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Where a project's collab lives: its data in collab's home,
+//! `~/.collab/<project>/<id>/` (`COLLAB_HOME` for `~/.collab`), the id
+//! the hash of the project's path, only the user's to open; its socket in
+//! the user's runtime directory, or in the data with `COLLAB_HOME` set, as
+//! tests and shots do, or with no runtime directory (macOS): never in a
+//! temp directory other users share, where one could take its name first.
+
+use std::io;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+
+pub struct Paths {
+    pub root: PathBuf,
+    pub data: PathBuf,
+    pub dsn: String,
+    pub sock: PathBuf,
+}
+
+impl Paths {
+    pub fn for_dir(dir: &Path) -> io::Result<Paths> {
+        let root = dir.canonicalize()?;
+        let id = fnv1a(root.as_os_str().as_bytes());
+        let data = home_data(&root)?;
+        let sock = match (std::env::var_os("COLLAB_HOME"), std::env::var_os("XDG_RUNTIME_DIR")) {
+            (None, Some(run)) => PathBuf::from(run).join(format!("collab-{id:016x}.sock")),
+            _ => data.join("sock"),
+        };
+        let dsn = format!("file://{}", data.join("db").display());
+        Ok(Paths { root, data, dsn, sock })
+    }
+
+    /// Explicit socket path, the data in the project's `.collab/`: for tests.
+    pub fn new(root: PathBuf, sock: PathBuf) -> Paths {
+        let data = root.join(".collab");
+        let dsn = format!("file://{}", data.join("db").display());
+        Paths { root, data, dsn, sock }
+    }
+
+    /// Makes the data directory, and collab's home above it, only the
+    /// user's: the group's messages, its check and its rules are there. A
+    /// data directory an older collab made open to others is closed too.
+    pub fn make_data(&self) -> io::Result<()> {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&self.data)?;
+        std::fs::set_permissions(&self.data, std::fs::Permissions::from_mode(0o700))
+    }
+}
+
+/// The project's place in collab's home: `~/.collab/<name>/<id>`.
+fn home_data(root: &Path) -> io::Result<PathBuf> {
+    let home = match std::env::var_os("COLLAB_HOME") {
+        Some(h) => PathBuf::from(h),
+        None => std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| io::Error::other("no HOME for ~/.collab"))?.join(".collab"),
+    };
+    let name = root.file_name().map_or("root".into(), |n| n.to_string_lossy());
+    Ok(home.join(name.as_ref()).join(format!("{:08x}", fnv1a(root.as_os_str().as_bytes()) >> 32)))
+}
+
+fn fnv1a(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
+}
+
+/// This program's path. Once a new build replaces the file, Linux reports
+/// the running one as "path (deleted)": the path then names the new build,
+/// which is what members and /restart should start.
+pub fn exe() -> std::io::Result<PathBuf> {
+    let p = std::env::current_exe()?;
+    Ok(match p.to_str().and_then(|s| s.strip_suffix(" (deleted)")) {
+        Some(s) => PathBuf::from(s),
+        None => p,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn data_is_in_collab_home_by_name_and_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        let root = dir.path().join("api");
+        std::fs::create_dir_all(&root).unwrap();
+        // SAFETY: this test alone reads or sets COLLAB_HOME
+        unsafe { std::env::set_var("COLLAB_HOME", &home) };
+        let p = Paths::for_dir(&root).unwrap();
+        let root = root.canonicalize().unwrap();
+        let id = format!("{:08x}", fnv1a(root.as_os_str().as_bytes()) >> 32);
+        assert_eq!(p.data, home.join("api").join(&id));
+        assert_eq!(p.sock, p.data.join("sock"));
+        assert_eq!(p.dsn, format!("file://{}", p.data.join("db").display()));
+        // the data and collab's home above it are the user's alone
+        use std::os::unix::fs::PermissionsExt;
+        p.make_data().unwrap();
+        for d in [&home, &p.data] {
+            assert_eq!(std::fs::metadata(d).unwrap().permissions().mode() & 0o777, 0o700, "{}", d.display());
+        }
+        // one an older collab left open is closed
+        std::fs::set_permissions(&p.data, std::fs::Permissions::from_mode(0o775)).unwrap();
+        p.make_data().unwrap();
+        assert_eq!(std::fs::metadata(&p.data).unwrap().permissions().mode() & 0o777, 0o700);
+        unsafe { std::env::remove_var("COLLAB_HOME") };
+    }
+}

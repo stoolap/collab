@@ -1,0 +1,9 @@
+# the person opens a poll; it waits in the bar until they vote
+settle 1
+type "/poll Tabs or spaces? | tabs | spaces"
+key Return
+settle 2
+shot poll
+type "/vote 1 2 "
+settle 1
+shot picked

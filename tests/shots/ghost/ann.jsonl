@@ -1,0 +1,4 @@
+{"type":"system","subtype":"init","session_id":"shot-ann"}
+{"type":"assistant","message":{"content":[{"type":"text","text":"The lexer change is in; the tests pass."}]}}
+{"type":"result","is_error":false,"total_cost_usd":0.02}
+{"type":"prompt_suggestion","suggestion":"now run the benchmarks","uuid":"u","session_id":"shot-ann"}

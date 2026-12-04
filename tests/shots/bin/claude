@@ -1,0 +1,16 @@
+#!/bin/sh
+# A stand-in for `claude -p`: plays $SHOTS_PLAYS/$COLLAB_MEMBER.jsonl, one
+# stream-json event a line, $SHOTS_DELAY seconds apart (0.3; more makes a
+# call's time show, tern hiding a fast one), then stays quiet. A member with no play only says
+# it is up.
+read -r first
+play="$SHOTS_PLAYS/$COLLAB_MEMBER.jsonl"
+if [ -n "$SHOTS_PLAYS" ] && [ -f "$play" ]; then
+  while IFS= read -r line; do
+    printf '%s\n' "$line"
+    sleep "${SHOTS_DELAY:-0.3}"
+  done < "$play"
+else
+  printf '%s\n' '{"type":"system","subtype":"init","session_id":"shot"}' '{"type":"result","is_error":false,"total_cost_usd":0}'
+fi
+cat > /dev/null

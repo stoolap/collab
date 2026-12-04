@@ -1,0 +1,60 @@
+.sf-status { height: auto; border: none; box-shadow: none; font-size: 14px; }
+.sf-st-row { border: none; box-shadow: none; }
+.sf-st-l .sf-seg[data-tone='warning'] .sf-seg-t { color: var(--warn); }
+.sf-status[data-id='dock.bar'] { padding: 4px 10px; }
+.sf-status[data-id='dock.bar'] .sf-seg { height: 28px; padding: 0 10px; gap: 7px; border-radius: 7px; }
+.sf-status[data-role='collab.beside'] { position: absolute; left: 0; right: 0; bottom: 2px; pointer-events: none; }
+.sf-status[data-role='collab.beside'] .sf-st-l, .sf-status[data-role='collab.beside'] .sf-st-r { max-width: calc(50% - 380px); flex-wrap: wrap-reverse; pointer-events: auto; }
+.sf-status[data-role='collab.beside'] .sf-st-r { justify-content: flex-end; }
+.sf-status[data-role='collab.beside'] .sf-st-row { align-items: flex-end; }
+.sf-status[data-role='collab.beside'] .sf-seg { max-width: 100%; min-width: 0; }
+.sf-status[data-role='collab.beside'] .sf-seg-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sf-col.sf-tray .sf-col[data-role='omp.tray.peek'] > .sf-col[data-role='omp.tray.tail'] { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+.sf-row[data-role='omp.hud.activity'] > [data-role='omp.hud.todo'] { margin-right: 0; }
+[data-role='omp.queue.item'] > .sf-text[data-role='omp.queue.count'] { flex: none; position: relative; top: 3px; }
+.sf-trace[data-role='collab.thoughts'] .sf-trace-row .sf-trace-title { font-style: italic; }
+.sf-trace + .sf-trace { margin-top: -12px; }
+.sf-trace-line > .sf-trace-row { position: relative; }
+.sf-trace-line > .sf-trace-row > .sf-chev { position: absolute; right: 0; top: 50%; margin-top: -8px; }
+.sf-trace-line > .sf-trace-row > .sf-trace-time { margin-right: -6px; font-variant-numeric: tabular-nums; }
+.sf-trace-line.has-body > .sf-trace-row:hover > .sf-trace-time, .sf-trace-line.has-body.open > .sf-trace-row > .sf-trace-time { visibility: hidden; }
+.sf-questions[data-role='collab.poll'] :is(.q-top, .q-foot) { display: none; }
+[data-role='collab.ballot'] { position: relative; width: 100%; max-width: 880px; margin: 0 auto 6px; padding: 14px 18px 0; border-radius: 14px;
+border: 1px solid color-mix(in srgb, var(--sf-c-accent) 35%, transparent); background: color-mix(in srgb, var(--sf-c-accent) 5%, light-dark(#ffffff, rgb(19, 22, 29)));
+box-shadow: 0 18px 48px light-dark(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.55)), 0 2px 10px light-dark(rgba(0, 0, 0, 0.08), rgba(0, 0, 0, 0.35)); overflow: hidden; }
+[data-role='collab.ballot'] > * { flex-shrink: 0; }
+[data-role='collab.ballot'] > .sf-questions { flex-shrink: 1; min-height: 0; overflow-y: auto; }
+[data-role='collab.ballot.tag'] { color: var(--sf-c-accent); font-weight: 600; font-size: 13px; margin-bottom: 10px; }
+[data-role='collab.ballot'] .q-body { background: light-dark(rgba(0, 0, 0, 0.02), rgba(255, 255, 255, 0.025)); border: 1px solid light-dark(rgba(0, 0, 0, 0.08), rgba(255, 255, 255, 0.06)); border-radius: 12px; }
+[data-role='collab.ballot'] .sf-questions[data-role='collab.poll'] .q-choices > .q-choice { border-color: transparent; outline: none; box-shadow: none; background: transparent; border-radius: 10px; position: relative; }
+[data-role='collab.ballot'] .sf-questions[data-role='collab.poll'] .q-choices > .q-choice:hover { background: light-dark(rgba(0, 0, 0, 0.035), rgba(255, 255, 255, 0.04)); }
+[data-role='collab.ballot'] .sf-questions[data-role='collab.poll'] .q-choices > .q-choice.on { background: light-dark(rgba(0, 0, 0, 0.05), rgba(255, 255, 255, 0.055)); box-shadow: none; }
+[data-role='collab.ballot'] .q-choice.on::before { content: ''; position: absolute; left: -2px; top: 8px; bottom: 8px; width: 3px; border-radius: 2px; background: var(--sf-c-accent); }
+[data-role='collab.ballot.why'] { margin-top: 12px; font-family: inherit; font-size: 14px; }
+[data-role='collab.ballot'] > .sf-row { justify-content: flex-end; margin: 14px -18px 0; padding: 12px 18px; border-top: 1px solid light-dark(rgba(0, 0, 0, 0.08), rgba(255, 255, 255, 0.07)); }
+[data-role='collab.ballot'] > .sf-row > .sf-button { border-radius: 999px; padding: 0 18px; }
+.sf-message[data-role='collab.for-me'] .sf-msg-body { border-left: 2px solid var(--sf-c-accent); padding: 2px 12px; }
+[data-role='collab.shot'] { max-width: 360px; max-height: 240px; border-radius: 6px; cursor: zoom-in; }
+.sf-message[data-side='start']:not(.reveal) { position: relative; }
+.sf-message[data-side='start']:not(.reveal) > .sf-msg-foot { position: absolute; top: 8px; right: 0; }
+.sf-tool:not(.ask-card) > .sf-tool-head { position: relative; padding-right: 6px; }
+.sf-tool:not(.ask-card) > .sf-tool-head > :is(.sf-tool-st, .sf-chev, .sf-tool-copy) { position: absolute; top: 50%; transform: translateY(-50%); }
+.sf-tool:not(.ask-card) > .sf-tool-head > .sf-tool-st { left: 6px; }
+.sf-tool:not(.ask-card):not(.st-done) > .sf-tool-head > .sf-tool-ic { visibility: hidden; }
+.sf-tool:not(.ask-card) > .sf-tool-head > .sf-chev { right: 34px; }
+.sf-tool:not(.ask-card) > .sf-tool-head > .sf-tool-copy { right: 6px; }
+.sf-tool:not(.ask-card) > .sf-tool-head:hover :is(.sf-tool-meta, .sf-tool-time) { visibility: hidden; }
+.sf-tool:not(.ask-card) .sf-tool-line > .sf-tool-note { order: 1; }
+.sf-tool:not(.ask-card) .sf-tool-line > .sf-tool-meta { order: 2; font-variant-numeric: tabular-nums; align-self: center; line-height: 1; }
+.sf-tool:not(.ask-card) > .sf-tool-head > .sf-tool-time.fast { display: none; }
+.sf-tool:not(.ask-card) > .sf-tool-head > .sf-tool-time { font-variant-numeric: tabular-nums; }
+@keyframes collab-in { from { opacity: 0; } to { opacity: 1; } }
+[data-role='collab.welcome'] { margin: auto; padding: 18vh 0 24px; align-items: center; gap: 6px; text-align: center; animation: collab-in 0.5s ease-out both; }
+[data-role='collab.logo'] { margin: 0 0 8px; color: var(--sf-c-accent); }
+[data-role='collab.logo'] .sf-img-frame { box-shadow: none; background: none; }
+[data-role='collab.logo'] .sf-img-svg { width: 72px !important; height: 68px !important; }
+[data-role='collab.word'] { font-size: 30px; font-weight: 600; letter-spacing: -0.01em; }
+[data-role='collab.version'] { font-size: 12px; opacity: 0.5; font-variant-numeric: tabular-nums; }
+[data-role='collab.members'] { margin-top: 14px; color: var(--sf-c-accent); font-weight: 500; }
+[data-role='collab.tip'] { font-size: 13px; opacity: 0.6; }
+[data-role='collab.branch'] .pk-pv { flex: 0 0 52%; width: 52%; max-width: none; }

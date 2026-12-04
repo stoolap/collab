@@ -1,0 +1,817 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Who is online, the order of posts, and waking agents on mentions.
+//!
+//! Stoolap has no LISTEN/NOTIFY, but every write passes through this process,
+//! so the hub wakes waiters itself. Posts are inserted under the hub's lock:
+//! ids then commit in order, so a reader that has seen id N never misses a
+//! smaller id committed later.
+
+use std::fmt::Write;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Sender;
+use std::sync::{Condvar, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+use crate::store::{Poll, Session};
+
+pub struct Hub {
+    state: Mutex<State>,
+    wake: Condvar,
+    /// Gets every message posted (the TUI and the agent manager).
+    listener: Mutex<Option<Sender<Posted>>>,
+    /// collab is shutting down: members that leave keep what they hold.
+    stopping: AtomicBool,
+}
+
+/// A message as it was posted, for the listener.
+pub struct Posted {
+    pub id: i64,
+    pub author: String,
+    pub kind: String,
+    pub body: String,
+    /// The members it mentions (`all` stands for everyone); none for collab's notices.
+    pub mentions: Vec<String>,
+}
+
+struct State {
+    session: Session,
+    agents: Vec<Slot>,
+    /// The task board as `read` shows it, rebuilt after the tasks change.
+    board: String,
+    board_ok: bool,
+    next_msg: i64,
+    next_task: i64,
+    next_poll: i64,
+    /// The last message a member or the user wrote (not collab), and its author.
+    last_said: i64,
+    last_said_by: String,
+    /// Branches their members marked ready to merge: name and commit.
+    ready: Vec<(String, String)>,
+    /// The commit of each member's branch its last approved review saw.
+    approved: Vec<(String, String)>,
+    /// The commit of its owner's branch when each task was last done: what
+    /// its review approves.
+    done_at: Vec<(i64, String)>,
+    /// The tasks whose check runs, and the commit it checks. Not stored: a
+    /// restart forgets them, so no task waits on a check that is gone.
+    checking: Vec<(i64, String)>,
+    /// The members collab runs, started or not; none when members join on
+    /// their own (`collab serve`).
+    roster: Option<Vec<String>>,
+    /// The person collab runs the members for: a poll waits on their vote
+    /// too; none under `collab serve`.
+    person: Option<String>,
+}
+
+struct Slot {
+    name: String,
+    online: bool,
+    /// The last message id that mentions this agent.
+    mentioned: i64,
+    /// Waits numbered up to this one are cancelled.
+    cancelled: u64,
+    /// The last message id it has read.
+    seen: i64,
+    /// Where its next connection starts reading, if it must start earlier
+    /// than the stored position: a new conversation has read nothing.
+    rewind: Option<i64>,
+    /// What it is doing, as the TUI saw it last, and since when if working.
+    doing: String,
+    since: Option<Instant>,
+}
+
+pub enum Woke {
+    Mentioned,
+    TimedOut,
+    Cancelled,
+}
+
+/// The author of the messages collab writes itself.
+pub const SYSTEM: &str = "collab";
+
+/// Every poll's last option; a vote for it says why.
+pub const NONE: &str = "None of these";
+
+impl Hub {
+    pub fn new(session: Session) -> stoolap::Result<Hub> {
+        let (msg, task, poll) = session.last_ids()?;
+        let (mut approved, mut done_at) = (Vec::new(), Vec::new());
+        session.commits(&mut approved, &mut done_at)?;
+        Ok(Hub {
+            state: Mutex::new(State {
+                session,
+                agents: Vec::new(),
+                board: String::new(),
+                board_ok: false,
+                next_msg: msg + 1,
+                next_task: task + 1,
+                next_poll: poll + 1,
+                last_said: 0,
+                last_said_by: String::new(),
+                ready: Vec::new(),
+                approved,
+                done_at,
+                checking: Vec::new(),
+                roster: None,
+                person: None,
+            }),
+            wake: Condvar::new(),
+            listener: Mutex::new(None),
+            stopping: AtomicBool::new(false),
+        })
+    }
+
+    pub fn set_listener(&self, tx: Sender<Posted>) {
+        *self.listener.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Marks `name` online and returns its slot, or None if it already is.
+    pub fn join(&self, name: &str) -> Option<usize> {
+        let mut st = self.lock();
+        // the members a poll counts may change
+        st.board_ok = false;
+        if let Some(i) = st.agents.iter().position(|s| s.name == name) {
+            let slot = &mut st.agents[i];
+            if slot.online {
+                return None;
+            }
+            slot.online = true;
+            slot.cancelled = 0;
+            return Some(i);
+        }
+        st.agents.push(Slot { name: name.to_owned(), online: true, mentioned: 0, cancelled: 0, seen: 0, rewind: None, doing: String::new(), since: None });
+        Some(st.agents.len() - 1)
+    }
+
+    pub fn leave(&self, slot: usize) {
+        let mut st = self.lock();
+        st.agents[slot].online = false;
+        st.agents[slot].cancelled = u64::MAX;
+        st.board_ok = false;
+        let counted = st.roster.is_none();
+        drop(st);
+        self.wake.notify_all();
+        if counted {
+            let _ = self.settle_polls();
+        }
+    }
+
+    /// Runs `f` on the single writer session. Rows that two members may
+    /// change at once go through here: Stoolap refuses a concurrent UPDATE of
+    /// a row at once, with an untyped error, rather than letting it wait.
+    /// Every change to the tasks goes through here, which keeps the board
+    /// cache honest.
+    pub fn write<T>(&self, f: impl FnOnce(&Session) -> T) -> T {
+        let mut st = self.lock();
+        st.board_ok = false;
+        f(&st.session)
+    }
+
+    /// Adds a task under the next id and announces it, as `author` did;
+    /// returns the id. Like a post, it is refused (`None`) when someone
+    /// other than `author` wrote after message `seen`: two members woken by
+    /// the same message would otherwise each add the same work. The check,
+    /// the task and its notice are one step under the lock. A subtask names
+    /// its `parent`. Its `accept` criteria, if any, are kept with it and said
+    /// in the notice. `body` is scratch space for the notice.
+    pub fn add_task(&self, title: &str, author: &str, parent: Option<i64>, accept: &[&str], seen: i64, body: &mut String) -> stoolap::Result<Option<i64>> {
+        let mut st = self.lock();
+        if st.last_said > seen && st.last_said_by != author {
+            return Ok(None);
+        }
+        st.board_ok = false;
+        let id = st.next_task;
+        let criteria = (!accept.is_empty()).then(|| accept.join("\n"));
+        st.session.add_task(id, title, author, parent, criteria.as_deref())?;
+        st.next_task += 1;
+        body.clear();
+        let _ = write!(body, "@{author} added task {id}");
+        if let Some(p) = parent {
+            let _ = write!(body, " (part of {p})");
+        }
+        let _ = write!(body, ": {title}");
+        for c in accept {
+            let _ = write!(body, "\n- accept: {c}");
+        }
+        self.insert_locked(st, SYSTEM, "task", body, Some(author), None)?;
+        Ok(Some(id))
+    }
+
+    /// Opens a poll by `author` and wakes everyone: refused (`None`) like
+    /// `add_task` when someone else wrote after message `seen`. `body` is
+    /// scratch space for its message. Its last option is always `NONE`,
+    /// added if the author did not give it.
+    pub fn open_poll(&self, author: &str, question: &str, options: &[&str], seen: i64, body: &mut String) -> stoolap::Result<Option<i64>> {
+        let mut st = self.lock();
+        if st.last_said > seen && st.last_said_by != author {
+            return Ok(None);
+        }
+        st.board_ok = false;
+        let id = st.next_poll;
+        let mut options: Vec<&str> = options.iter().copied().filter(|o| !o.eq_ignore_ascii_case(NONE)).collect();
+        options.push(NONE);
+        st.session.add_poll(id, author, question, &options.join("\n"))?;
+        st.next_poll += 1;
+        body.clear();
+        let _ = write!(body, "@all poll {id}: {question}");
+        for (n, o) in options.iter().enumerate() {
+            let _ = write!(body, "\n{}. {o}", n + 1);
+        }
+        let _ = write!(body, "\nVote with vote({id}, option, reason). Votes stay hidden until everyone has voted or @{author} closes it.");
+        self.insert_locked(st, author, "poll", body, None, None)?;
+        Ok(Some(id))
+    }
+
+    /// Poll `id`'s options, appended to `out`, when it is open and `voter`
+    /// has not voted on it; false otherwise. Reads only: the board stays
+    /// cached.
+    pub fn ballot(&self, id: i64, voter: &str, out: &mut Vec<String>) -> stoolap::Result<bool> {
+        let st = self.lock();
+        let Some(poll) = st.session.poll(id)?.filter(|p| p.open) else { return Ok(false) };
+        let mut votes = Vec::new();
+        st.session.votes(id, &mut votes)?;
+        if votes.iter().any(|(v, ..)| v == voter) {
+            return Ok(false);
+        }
+        out.extend(poll.options.lines().map(str::to_owned));
+        Ok(true)
+    }
+
+    /// `voter`'s vote on poll `id`: `choice` is an option's number or its
+    /// text. Says in `out` what happened; false when refused. The vote
+    /// that completes the members' closes the poll.
+    pub fn vote(&self, id: i64, voter: &str, choice: &str, reason: &str, out: &mut String) -> stoolap::Result<bool> {
+        let mut st = self.lock();
+        let Some(poll) = st.session.poll(id)? else {
+            let _ = write!(out, "there is no poll {id}");
+            return Ok(false);
+        };
+        if !poll.open {
+            let _ = write!(out, "poll {id} is closed");
+            return Ok(false);
+        }
+        let options: Vec<&str> = poll.options.lines().collect();
+        let picked = match choice.trim().parse::<usize>() {
+            Ok(n) if (1..=options.len()).contains(&n) => Some(n - 1),
+            _ => options.iter().position(|o| o.eq_ignore_ascii_case(choice.trim())),
+        };
+        let Some(picked) = picked else {
+            let _ = write!(out, "poll {id} has no option {choice:?}; its options:");
+            for (n, o) in options.iter().enumerate() {
+                let _ = write!(out, " {}. {o}", n + 1);
+            }
+            return Ok(false);
+        };
+        if options[picked] == NONE && reason.trim().is_empty() {
+            let _ = write!(out, "{NONE} on poll {id} needs a why: say why none fits");
+            return Ok(false);
+        }
+        let mut votes = Vec::new();
+        st.session.votes(id, &mut votes)?;
+        if votes.iter().any(|(v, ..)| v == voter) {
+            let _ = write!(out, "you voted on poll {id} already");
+            return Ok(false);
+        }
+        st.session.add_vote(id, voter, picked as i64, reason)?;
+        st.board_ok = false;
+        votes.push((voter.to_owned(), picked, reason.to_owned()));
+        let voters = poll_voters(&st);
+        let voted = voters.iter().filter(|m| votes.iter().any(|(v, ..)| v == *m)).count();
+        let _ = write!(out, "voted on poll {id} ({voted} of {} voters)", voters.len());
+        if voted == voters.len() {
+            out.push_str("; that was the last vote: the poll is closed");
+            self.close_locked(st, id, &poll, &votes)?;
+        } else {
+            out.push_str("; the votes show when it closes");
+        }
+        Ok(true)
+    }
+
+    /// Closes poll `id` before every member voted: its author does, or
+    /// the person (`any`). Says in `out` what happened.
+    pub fn close_poll(&self, id: i64, who: &str, any: bool, out: &mut String) -> stoolap::Result<bool> {
+        let st = self.lock();
+        let Some(poll) = st.session.poll(id)? else {
+            let _ = write!(out, "there is no poll {id}");
+            return Ok(false);
+        };
+        if !poll.open {
+            let _ = write!(out, "poll {id} is closed");
+            return Ok(false);
+        }
+        if !any && poll.author != who {
+            let _ = write!(out, "poll {id} is @{}'s: only its author closes it", poll.author);
+            return Ok(false);
+        }
+        let mut votes = Vec::new();
+        st.session.votes(id, &mut votes)?;
+        let _ = write!(out, "closed poll {id}");
+        self.close_locked(st, id, &poll, &votes)?;
+        Ok(true)
+    }
+
+    /// Closes a poll and posts its result, each option with its votes and
+    /// their reasons; wakes its author.
+    fn close_locked(&self, mut st: MutexGuard<'_, State>, id: i64, poll: &Poll, votes: &[(String, usize, String)]) -> stoolap::Result<()> {
+        st.session.close_poll(id)?;
+        st.board_ok = false;
+        let mut body = format!("poll {id} closed: {}", poll.question);
+        for (n, o) in poll.options.lines().enumerate() {
+            let mine: Vec<&(String, usize, String)> = votes.iter().filter(|(_, c, _)| *c == n).collect();
+            let _ = write!(body, "\n- {o}: {}", mine.len());
+            for (v, _, why) in mine {
+                // the person may vote from tern with no why
+                let _ = if why.is_empty() { write!(body, "\n  @{v}") } else { write!(body, "\n  @{v}: {why}") };
+            }
+        }
+        self.insert_locked(st, SYSTEM, "poll", &body, None, Some(&poll.author))?;
+        Ok(())
+    }
+
+    /// Task `id`'s parts that left the board: id, status, title. Reads
+    /// only: the board stays cached.
+    pub fn settled_parts(&self, id: i64, out: &mut Vec<(i64, String, String)>) -> stoolap::Result<()> {
+        self.lock().session.settled_parts(id, out)
+    }
+
+    /// Each task's measurements by name, for the Tasks panel.
+    pub fn metrics(&self, out: &mut Vec<crate::store::Measured>) -> stoolap::Result<()> {
+        self.lock().session.metrics(out)
+    }
+
+    /// Appends the task board to `out`, querying only after a change.
+    pub fn board(&self, out: &mut String) -> stoolap::Result<()> {
+        let mut st = self.lock();
+        if !st.board_ok {
+            let voters = poll_voters(&st);
+            let State { session, board, .. } = &mut *st;
+            board.clear();
+            if session.board(board)? + session.poll_board(&voters, board)? == 0 {
+                board.push_str("(none)\n");
+            }
+            st.board_ok = true;
+        }
+        out.push_str(&st.board);
+        Ok(())
+    }
+
+    /// collab is shutting down: from now on a member that leaves keeps its
+    /// tasks, to go on with them when collab starts again.
+    pub fn stop(&self) {
+        self.stopping.store(true, Ordering::Release);
+    }
+
+    pub fn is_stopping(&self) -> bool {
+        self.stopping.load(Ordering::Acquire)
+    }
+
+    /// Inserts a message, records whom it mentions and wakes them.
+    pub fn post(&self, author: &str, kind: &str, body: &str) -> stoolap::Result<i64> {
+        Ok(self.insert(author, kind, body, i64::MAX, None, None)?.expect("never behind"))
+    }
+
+    /// Takes back `author`'s message `id`: no `read` shows it any more.
+    pub fn unpost(&self, id: i64, author: &str) -> stoolap::Result<()> {
+        self.lock().session.unpost(id, author)
+    }
+
+    /// Like `post`, but writes nothing and returns `None` when someone other
+    /// than `author` wrote after message `seen`: the author would answer
+    /// without having read it. A new task counts as its author writing, as
+    /// someone may have taken the work; collab's other notices (a done, a
+    /// review, a claim, a join) do not: a post rarely answers them, and each
+    /// refusal sends the whole post again.
+    pub fn post_unless_behind(&self, author: &str, kind: &str, body: &str, seen: i64) -> stoolap::Result<Option<i64>> {
+        self.insert(author, kind, body, seen, None, None)
+    }
+
+    /// collab's notice; it wakes `wake` and holds back no one's post.
+    pub fn notice_to(&self, kind: &str, body: &str, wake: Option<&str>) -> stoolap::Result<i64> {
+        Ok(self.insert(SYSTEM, kind, body, i64::MAX, None, wake)?.expect("never behind"))
+    }
+
+    fn insert(&self, author: &str, kind: &str, body: &str, seen: i64, actor: Option<&str>, wake: Option<&str>) -> stoolap::Result<Option<i64>> {
+        let st = self.lock();
+        if st.last_said > seen && st.last_said_by != author {
+            return Ok(None);
+        }
+        self.insert_locked(st, author, kind, body, actor, wake).map(Some)
+    }
+
+    /// Inserts a message while holding the lock `st`, which it releases
+    /// before waking anyone.
+    fn insert_locked(
+        &self,
+        mut st: MutexGuard<'_, State>,
+        author: &str,
+        kind: &str,
+        body: &str,
+        actor: Option<&str>,
+        wake: Option<&str>,
+    ) -> stoolap::Result<i64> {
+        let id = st.next_msg;
+        st.session.post(id, author, kind, body)?;
+        st.next_msg += 1;
+        if let Some(said_by) = if author == SYSTEM { actor } else { Some(author) } {
+            st.last_said = id;
+            st.last_said_by.clear();
+            st.last_said_by.push_str(said_by);
+        }
+        let mut woke = false;
+        let listener = self.listener.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let mut mentions = Vec::new();
+        // collab's own notices name members but are not addressed to them,
+        // other than the one it wakes
+        let scan = if author == SYSTEM { "" } else { body };
+        let mut each = |name: &str| {
+            if listener.is_some() && !mentions.iter().any(|m| m == name) {
+                mentions.push(name.to_owned());
+            }
+            for s in st.agents.iter_mut() {
+                if s.name != author && (name == "all" || s.name == name) {
+                    s.mentioned = id;
+                    woke = true;
+                }
+            }
+        };
+        for_each_mention(scan, &mut each);
+        if let Some(name) = wake {
+            each(name);
+        }
+        drop(st);
+        if woke {
+            self.wake.notify_all();
+        }
+        if let Some(tx) = listener {
+            let _ = tx.send(Posted { id, author: author.to_owned(), kind: kind.to_owned(), body: body.to_owned(), mentions });
+        }
+        Ok(id)
+    }
+
+    /// Blocks until a message after `seen` mentions the agent in `slot`, wait
+    /// number `nr` (numbered from 1 per connection) is cancelled, or `timeout`
+    /// passes.
+    pub fn wait(&self, slot: usize, nr: u64, seen: i64, timeout: Duration) -> Woke {
+        let deadline = Instant::now() + timeout;
+        let mut st = self.lock();
+        loop {
+            let s = &st.agents[slot];
+            if s.cancelled >= nr {
+                return Woke::Cancelled;
+            }
+            if s.mentioned > seen {
+                return Woke::Mentioned;
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return Woke::TimedOut;
+            }
+            st = self.wake.wait_timeout(st, deadline - now).unwrap_or_else(|e| e.into_inner()).0;
+        }
+    }
+
+    /// Cancels wait number `nr` of the agent in `slot`, and any before it.
+    pub fn cancel_wait(&self, slot: usize, nr: u64) {
+        let mut st = self.lock();
+        let s = &mut st.agents[slot];
+        s.cancelled = s.cancelled.max(nr);
+        drop(st);
+        self.wake.notify_all();
+    }
+
+    /// Records that the member in `slot` has read up to message `id`.
+    pub fn set_seen(&self, slot: usize, id: i64) {
+        let mut st = self.lock();
+        let s = &mut st.agents[slot];
+        s.seen = s.seen.max(id);
+    }
+
+    /// Makes member `name`'s next connection read again the last `back`
+    /// messages: it starts a conversation that has not read them.
+    pub fn rewind(&self, name: &str, back: i64) {
+        let mut st = self.lock();
+        let to = (st.next_msg - 1 - back).max(0);
+        let i = match st.agents.iter().position(|s| s.name == name) {
+            Some(i) => i,
+            None => {
+                st.agents.push(Slot {
+                    name: name.to_owned(),
+                    online: false,
+                    mentioned: 0,
+                    cancelled: 0,
+                    seen: 0,
+                    rewind: None,
+                    doing: String::new(),
+                    since: None,
+                });
+                st.agents.len() - 1
+            }
+        };
+        let s = &mut st.agents[i];
+        s.seen = s.seen.min(to);
+        s.rewind = Some(to);
+    }
+
+    /// Sets the read position a new connection in `slot` starts from: the
+    /// stored one, or an earlier one `rewind` asked for. Returns it.
+    pub fn start_seen(&self, slot: usize, stored: i64) -> i64 {
+        let mut st = self.lock();
+        let s = &mut st.agents[slot];
+        s.seen = s.rewind.take().map_or(stored, |r| r.min(stored));
+        s.seen
+    }
+
+    /// The last message id member `name` has read, 0 if it never connected.
+    pub fn seen(&self, name: &str) -> i64 {
+        self.lock().agents.iter().find(|s| s.name == name).map_or(0, |s| s.seen)
+    }
+
+    /// Marks member `name`'s branch ready to merge at `commit`, replacing
+    /// an earlier mark.
+    pub fn set_ready(&self, name: &str, commit: &str) {
+        let mut st = self.lock();
+        st.ready.retain(|(n, _)| n != name);
+        st.ready.push((name.to_owned(), commit.to_owned()));
+    }
+
+    /// The commit member `name` marked ready, if any.
+    pub fn ready_at(&self, name: &str) -> Option<String> {
+        self.lock().ready.iter().find(|(n, _)| n == name).map(|(_, c)| c.clone())
+    }
+
+    /// Drops member `name`'s mark (its branch was merged).
+    pub fn clear_ready(&self, name: &str) {
+        self.lock().ready.retain(|(n, _)| n != name);
+    }
+
+    /// Records that member `name`'s branch was approved at `commit`.
+    pub fn set_approved(&self, name: &str, commit: &str) -> stoolap::Result<()> {
+        let mut st = self.lock();
+        st.session.set_approved(name, commit)?;
+        st.approved.retain(|(n, _)| n != name);
+        st.approved.push((name.to_owned(), commit.to_owned()));
+        Ok(())
+    }
+
+    /// Records that task `id` was done with its owner's branch at `commit`.
+    pub fn set_done_at(&self, id: i64, commit: &str) -> stoolap::Result<()> {
+        let mut st = self.lock();
+        st.session.set_done_at(id, commit)?;
+        st.done_at.retain(|(t, _)| *t != id);
+        st.done_at.push((id, commit.to_owned()));
+        Ok(())
+    }
+
+    /// The commit of its owner's branch when task `id` was last done.
+    pub fn done_at(&self, id: i64) -> Option<String> {
+        self.lock().done_at.iter().find(|(t, _)| *t == id).map(|(_, c)| c.clone())
+    }
+
+    /// Task `id`'s check of `commit` starts; one of an earlier commit is
+    /// then stale.
+    pub fn check_start(&self, id: i64, commit: &str) {
+        let mut st = self.lock();
+        st.checking.retain(|(t, _)| *t != id);
+        st.checking.push((id, commit.to_owned()));
+    }
+
+    /// Task `id`'s check of `commit` ended: false when it is stale, a later
+    /// done having started another.
+    pub fn check_end(&self, id: i64, commit: &str) -> bool {
+        let mut st = self.lock();
+        let at = st.checking.iter().position(|(t, c)| *t == id && c == commit);
+        at.map(|i| st.checking.remove(i)).is_some()
+    }
+
+    /// Whether task `id`'s check still runs.
+    pub fn checking(&self, id: i64) -> bool {
+        self.lock().checking.iter().any(|(t, _)| *t == id)
+    }
+
+    /// The commit of member `name`'s branch last approved, if any.
+    pub fn approved_at(&self, name: &str) -> Option<String> {
+        self.lock().approved.iter().find(|(n, _)| n == name).map(|(_, c)| c.clone())
+    }
+
+    /// The branches marked ready, in the order they were marked.
+    pub fn ready(&self) -> Vec<(String, String)> {
+        self.lock().ready.clone()
+    }
+
+    /// Records what member `name` is doing, for `online`: `since` is when
+    /// its turn began, if it is working.
+    pub fn set_doing(&self, name: &str, doing: &str, since: Option<Instant>) {
+        let mut st = self.lock();
+        if let Some(s) = st.agents.iter_mut().find(|s| s.name == name) {
+            doing.clone_into(&mut s.doing);
+            s.since = since;
+        }
+    }
+
+    /// Sets the members collab runs: a member that has not started yet
+    /// can still be asked to review, and starts when it is woken.
+    pub fn set_roster(&self, names: Vec<String>) {
+        let mut st = self.lock();
+        st.roster = Some(names);
+        st.board_ok = false;
+        drop(st);
+        let _ = self.settle_polls();
+    }
+
+    /// Sets the person collab runs the members for: polls wait on their
+    /// vote too.
+    pub fn set_person(&self, name: &str) {
+        let mut st = self.lock();
+        st.person = Some(name.to_owned());
+        st.board_ok = false;
+    }
+
+    /// Closes the open polls every member has voted on: one whose last
+    /// voter-to-be left is not kept waiting for it.
+    fn settle_polls(&self) -> stoolap::Result<()> {
+        let mut open = Vec::new();
+        self.lock().session.open_polls(&mut open)?;
+        for id in open {
+            let st = self.lock();
+            let Some(poll) = st.session.poll(id)?.filter(|p| p.open) else { continue };
+            let mut votes = Vec::new();
+            st.session.votes(id, &mut votes)?;
+            let voters = poll_voters(&st);
+            if !voters.is_empty() && voters.iter().all(|m| votes.iter().any(|(v, ..)| v == m)) {
+                self.close_locked(st, id, &poll, &votes)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The members that can review: the roster, else those online.
+    pub fn members(&self) -> Vec<String> {
+        voters(&self.lock())
+    }
+
+    /// Writes the online agents, comma separated, to `out`, each with what
+    /// it is doing if collab runs it: "bob (Bash cargo test · 2m)". What it
+    /// does is cut to 40 characters: every member reads this line in every read.
+    pub fn online(&self, out: &mut String) {
+        let st = self.lock();
+        for (i, s) in st.agents.iter().filter(|s| s.online).enumerate() {
+            if i > 0 {
+                out.push_str(", ");
+            }
+            out.push_str(&s.name);
+            let doing = match s.doing.char_indices().nth(40) {
+                Some((i, _)) => format!("{}…", &s.doing[..i]),
+                None => s.doing.clone(),
+            };
+            match (doing.is_empty(), s.since) {
+                (true, _) => {}
+                (false, Some(t)) => out.push_str(&format!(" ({doing} · {})", elapsed(t.elapsed()))),
+                (false, None) => out.push_str(&format!(" ({doing})")),
+            }
+        }
+    }
+}
+
+/// A duration as the status shows it: "42s", "3m", "1h5m".
+pub fn elapsed(d: Duration) -> String {
+    let s = d.as_secs();
+    match s {
+        0..60 => format!("{s}s"),
+        60..3600 => format!("{}m", s / 60),
+        _ => format!("{}h{}m", s / 3600, s % 3600 / 60),
+    }
+}
+
+/// Calls `f` with each `@name` in `body`: letters, digits, `_` and `-`.
+pub fn for_each_mention(body: &str, mut f: impl FnMut(&str)) {
+    let b = body.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'@' && (i == 0 || !is_name_byte(b[i - 1])) {
+            let start = i + 1;
+            let mut end = start;
+            while end < b.len() && is_name_byte(b[end]) {
+                end += 1;
+            }
+            if end > start {
+                f(&body[start..end]);
+            }
+            i = end;
+        } else {
+            i += 1;
+        }
+    }
+}
+
+pub fn is_name_byte(c: u8) -> bool {
+    c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'-'
+}
+
+/// A valid agent name: 1 to 32 of `[a-z0-9_-]`, and not the system's.
+pub fn valid_name(name: &str) -> bool {
+    (1..=32).contains(&name.len()) && name.bytes().all(is_name_byte) && name != SYSTEM && name != "all"
+}
+
+/// The members: the roster, else those online.
+fn voters(st: &State) -> Vec<String> {
+    match &st.roster {
+        Some(r) => r.clone(),
+        None => st.agents.iter().filter(|s| s.online).map(|s| s.name.clone()).collect(),
+    }
+}
+
+/// Who a poll waits on: the members, and the person collab runs them for.
+fn poll_voters(st: &State) -> Vec<String> {
+    let mut v = voters(st);
+    v.extend(st.person.clone());
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mentions(body: &str) -> Vec<String> {
+        let mut v = Vec::new();
+        for_each_mention(body, |n| v.push(n.to_owned()));
+        v
+    }
+
+    #[test]
+    fn parses_mentions() {
+        assert_eq!(mentions("@bob can you look? cc @all"), ["bob", "all"]);
+        assert_eq!(mentions("mail a@b.com, @ alone, (@carol-2)."), ["carol-2"]);
+        assert!(mentions("no mentions").is_empty());
+    }
+
+    #[test]
+    fn names() {
+        assert!(valid_name("alice"));
+        assert!(valid_name("rust-dev_2"));
+        assert!(!valid_name(""));
+        assert!(!valid_name("Alice"));
+        assert!(!valid_name("all"));
+        assert!(!valid_name(SYSTEM));
+        assert!(!valid_name(&"a".repeat(33)));
+    }
+
+    #[test]
+    fn online_shows_what_each_member_does() {
+        let db = stoolap::Database::open("memory://").unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let hub = Hub::new(Session::new(db).unwrap()).unwrap();
+        hub.join("alice");
+        hub.join("bob");
+        hub.join("carol");
+        hub.set_doing("alice", "Bash cargo test", Some(Instant::now() - Duration::from_secs(125)));
+        hub.set_doing("bob", "idle", None);
+        let mut out = String::new();
+        hub.online(&mut out);
+        assert_eq!(out, "alice (Bash cargo test · 2m), bob (idle), carol");
+        // a long command is cut: everyone reads this line in every read
+        hub.set_doing("alice", &format!("Bash {}", "ü".repeat(100)), None);
+        out.clear();
+        hub.online(&mut out);
+        assert!(out.starts_with(&format!("alice (Bash {}…), bob", "ü".repeat(35))), "{out}");
+    }
+
+    #[test]
+    fn approvals_outlive_a_restart() {
+        let db = stoolap::Database::open("memory://").unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let hub = Hub::new(Session::new(db.clone()).unwrap()).unwrap();
+        hub.write(|s| s.add_task(1, "t", "alice", None, None)).unwrap();
+        hub.set_done_at(1, "c1").unwrap();
+        hub.set_approved("alice", "c1").unwrap();
+        hub.set_approved("alice", "c2").unwrap();
+        drop(hub);
+        let hub = Hub::new(Session::new(db).unwrap()).unwrap();
+        assert_eq!(hub.done_at(1).as_deref(), Some("c1"));
+        assert_eq!(hub.approved_at("alice").as_deref(), Some("c2"));
+        assert_eq!(hub.approved_at("bob"), None);
+    }
+
+    #[test]
+    fn durations() {
+        assert_eq!(elapsed(Duration::from_secs(42)), "42s");
+        assert_eq!(elapsed(Duration::from_secs(185)), "3m");
+        assert_eq!(elapsed(Duration::from_secs(3900)), "1h5m");
+    }
+}

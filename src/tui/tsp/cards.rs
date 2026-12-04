@@ -1,0 +1,616 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! The tern screen's parts drawn from one thing alone: the keys panel, a
+//! notice's card, a member's or a shell's card in the tray, a tool call's
+//! card and an edit's hunks.
+
+use super::*;
+use crate::tui::gitdiff::FileDiff;
+use crate::tui::{COMMANDS, Entry, ci, context_span, diags};
+
+/// A group of keys: its head, then each key's ids and what it does.
+type KeyGroup = (&'static str, &'static [(&'static [&'static str], &'static str)]);
+
+/// What tern's keys do in collab, a group each: the key ids tern draws as
+/// its platform's keycaps, and what they do.
+const KEYS: &[KeyGroup] = &[
+    (
+        "Writing",
+        &[
+            (&["enter"], "send to the group; @name only to that member, !@name interrupts its turn"),
+            (&["alt+enter", "ctrl+j"], "a new line"),
+            (&["up", "down"], "what you sent before; past the newest, your draft"),
+            (&["alt+up"], "take back your newest message no member has yet, to edit"),
+            (&["tab"], "take the / or @ item picked; a click picks, a second takes"),
+            (&["esc"], "close a panel; else clear the message"),
+        ],
+    ),
+    (
+        "Panels",
+        &[
+            (&["ctrl+t"], "the task board (the pill over the composer too)"),
+            (&["ctrl+o"], "the members (a tray card's click: its closer look)"),
+            (&["ctrl+g"], "the oldest message for you (the My Messages seg: all of them)"),
+            (&["ctrl+f"], "show everything, only the group, or one member"),
+            (&["ctrl+d"], "stop every member and leave, as /quit (with nothing written)"),
+        ],
+    ),
+    ("A member asks", &[(&["ctrl+y"], "allow"), (&["ctrl+a"], "always allow, for every member"), (&["ctrl+n"], "deny")]),
+];
+
+/// omp's keys overlay: tern's keys, then the commands, each group a table
+/// of keycaps and what they do.
+pub(super) fn keys_panel(rules: String) -> Node<Msg> {
+    let table = |rows: Vec<serde_json::Value>| {
+        ui::node("table").key("t").role("omp.hotkeys.table").prop("cols", serde_json::json!([{ "id": "k" }, { "id": "a", "grow": 1 }])).prop("rows", rows)
+    };
+    let mut groups: Vec<Node<Msg>> = KEYS
+        .iter()
+        .map(|(head, keys)| {
+            let rows = keys
+                .iter()
+                .enumerate()
+                .map(|(n, (ks, what))| serde_json::json!({ "id": n.to_string(), "title": what, "cells": { "k": ks.iter().map(|k| serde_json::json!({ "t": k, "s": "key" })).collect::<Vec<_>>(), "a": what } }))
+                .collect();
+            ui::section().key(head.to_lowercase()).head(*head).role("omp.hotkeys.group").child(table(rows)).into()
+        })
+        .collect();
+    let commands = COMMANDS
+        .iter()
+        .enumerate()
+        .map(|(n, (c, what))| serde_json::json!({ "id": n.to_string(), "title": what, "cells": { "k": [{ "t": c, "s": "code" }], "a": what } }))
+        .collect();
+    groups.push(ui::section().key("commands").head("Commands").role("omp.hotkeys.group").child(table(commands)).into());
+    // where the group's rules are, for the person to edit
+    groups.push(ui::section().key("rules").head("Rules").role("omp.hotkeys.group").child(ui::text(rules).key("t")).into());
+    ui::overlay()
+        .key("keys")
+        .role("omp.overlay.hotkeys")
+        .head("Keys")
+        .size(ui::OverlaySize::Lg)
+        .prop("actions", serde_json::json!({"outside": "close"}))
+        .on_action("close", Msg::ClosePanel)
+        .child(ui::col().key("groups").children(groups))
+        .end(close_x())
+        .into()
+}
+
+/// The × at a sheet's head end: it closes the sheet, as Esc and a click
+/// outside it do.
+pub(super) fn close_x() -> ui::Button<Msg> {
+    ui::button("").icon("x").variant(ui::ButtonVariant::Quiet).size(ui::ButtonSize::Sm).on_click(Msg::ClosePanel)
+}
+
+/// The color of a notice of collab's that moves the work: a review's
+/// verdict, a task finished, a branch ready or merged, a restart, a poll's
+/// result. None for the rest (joins, claims), which stay quiet.
+pub(super) fn loud(e: &Entry) -> Option<ui::Token> {
+    match e.topic.as_str() {
+        // only what went through is green: a refused merge or a review
+        // handed to another member is not
+        "review" if e.text.contains(" approved task ") => Some(ui::Token::Success),
+        "review" if e.text.contains(" sent back task ") => Some(ui::Token::Warning),
+        "merge" if e.text.starts_with("merged ") => Some(ui::Token::Success),
+        "merge" => Some(ui::Token::Warning),
+        "review" | "done" | "ready" | "restart" | "poll" => Some(ui::Token::Info),
+        _ => None,
+    }
+}
+
+/// What collab tells the members in a notice, which the person needs not
+/// read: the head says it.
+const FOR_MEMBERS: [&str; 3] = [
+    ": look at the change, then call review with task ",
+    "It is done; its owner marks the branch ready when it is committed and rebased.",
+    "It is back with its owner: fix it, then call done again.",
+];
+
+/// A notice's head ("@bob approved task 92 by @claude"), the task's title
+/// and the note: "head (title): note", "head (note); …" or "head: note".
+pub(super) fn notice_parts(text: &str) -> (&str, &str, &str) {
+    let first = text.lines().next().unwrap_or_default();
+    match first.find(" (") {
+        Some(open) => match closing(&text[open + 1..]).map(|c| open + 1 + c).filter(|&c| text[c + 1..].starts_with(": ")) {
+            Some(close) => (&text[..open], &text[open + 2..close], &text[close + 3..]),
+            None => (&text[..open], "", &text[open + 1..]),
+        },
+        None => match first.find(": ") {
+            Some(colon) => (&text[..colon], "", &text[colon + 2..]),
+            None => (first, "", &text[first.len()..]),
+        },
+    }
+}
+
+/// A notice's note for the person: without what collab tells the members
+/// and the png's path; a done's "; @x reviews it: look at the change…" cut
+/// to who reviews.
+pub(super) fn notice_note(text: &str) -> String {
+    let (_, _, note) = notice_parts(text);
+    let mut note: String = note.lines().filter(|l| !FOR_MEMBERS[1..].contains(&l.trim()) && !l.starts_with("shot: ")).collect::<Vec<_>>().join("\n");
+    if let Some(at) = note.find(FOR_MEMBERS[0]) {
+        let end = note[at..].find('\n').map_or(note.len(), |n| at + n);
+        note.replace_range(at..end, "");
+    }
+    note
+}
+
+/// A notice that moves the work as a card easy to read: its head short
+/// and in the notice's color ("@bob approved task 92 by @claude"), the
+/// task's title muted under it, the note in plain text, folded past three
+/// lines, and its facts (how long, what it cost, whom it reached) dim
+/// under that; not a whole paragraph in color.
+/// A done's png of the change comes as `shot`: its path, and
+/// its blob and size, shown small under the note; a click opens it whole.
+pub(super) fn loud_card(e: &Entry, tone: ui::Token, shot: Option<(&str, &(String, u32, u32))>) -> ui::Card<Msg> {
+    let (head, title, _) = notice_parts(&e.text);
+    let note = notice_note(&e.text);
+    let tone = match tone {
+        ui::Token::Success => Tone::Success,
+        ui::Token::Warning => Tone::Warning,
+        _ => Tone::Info,
+    };
+    let mut card = ui::card().head(head.to_owned()).tone(tone).prop("chatPart", "notice");
+    if !title.is_empty() {
+        // a span's style: tern draws no tone on a text in a card
+        card = card.child(ui::text(ui::span(title.to_owned()).style(ui::Token::Dim)).key("title"));
+    }
+    // a done's receipt ("· 14m · $1.20") and whom it reached ("→ @bob") are
+    // facts, dim on their own line, not the note's text; only
+    // the lines collab put at its end: a note's own "→ next" stays
+    let mut note: Vec<&str> = note.lines().collect();
+    let fact = |l: &str| (l.starts_with("· ") && l.contains(" · $")) || l.starts_with("→ @") || l.starts_with("→ after ");
+    let keep = note.iter().rposition(|l| !fact(l)).map_or(0, |i| i + 1);
+    let facts = note.split_off(keep);
+    let note = note.join("\n");
+    if !note.trim().is_empty() {
+        card = card.child(ui::md(note.trim().to_owned()).key("note"));
+        // a card with a png stays open: the fold would hide the picture; a
+        // short note is shown whole, not "1 more line" for its facts
+        if shot.is_none() && note.trim().lines().count() > 3 {
+            card = card.prop("collapsible", true).prop("collapsed", true).prop("preview", serde_json::json!({ "lines": 3 }));
+        }
+    }
+    if !facts.is_empty() {
+        let facts: Vec<&str> = facts.iter().map(|f| f.strip_prefix("· ").unwrap_or(f)).collect();
+        card = card.child(ui::text(ui::span(facts.join(" · ")).style(ui::Token::Dim)).key("facts"));
+    }
+    if let Some((path, (blob, w, h))) = shot {
+        let image = ui::image().blob(blob.clone()).w(f64::from(*w)).h(f64::from(*h)).path(path.to_owned()).alt("the change on screen");
+        card = card.child(image.key("shot").role("collab.shot"));
+    }
+    card
+}
+
+/// A member's state as the tray's status, and its card's tone.
+pub(super) fn tray_status(a: &Agent) -> (&'static str, &'static str) {
+    match a.status {
+        Status::Working => ("running", "accent"),
+        Status::Asking => ("running", "warning"),
+        Status::NotStarted => ("queued", "muted"),
+        Status::Idle => ("done", "success"),
+        Status::Exited => ("stopped", "muted"),
+    }
+}
+
+/// A member's card in the tray: its state as tern's shape, its name, the
+/// turn's time, what it does now, the task it holds and its context; Stop
+/// turn in its menu while it works.
+pub(super) fn tray_card(a: &Agent, board: &str) -> Node<Msg> {
+    let (status, tone) = tray_status(a);
+    let me = format!("@{}", a.name);
+    let mut head = ui::row()
+        .key("head")
+        .role("omp.tray.head")
+        .child(ui::text("").key("dot").role("omp.tray.dot").prop("status", status))
+        .child(ui::text(me.clone()).key("name").role("omp.tray.name"));
+    if let Some(t) = a.since.filter(|_| status == "running") {
+        head = head.child(ui::node("elapsed").key("time").role("omp.tray.time").prop("age", t.elapsed().as_millis() as u64));
+    }
+    // one line each, cut at the card's edge: a long command would run into the next
+    let line = |t: String, key: &str, role: &str| ui::text(t).key(key.to_owned()).role(role.to_owned()).prop("wrap", "none").prop("truncate", "end");
+    let doing = ui::row().key("doing").role("omp.tray.doing").child(line(activity(a).replace('\n', " "), "call", "omp.tray.call"));
+    let mut meta = ui::row().key("meta").role("omp.tray.meta");
+    // the task it holds: its own, not one it reviews ("@bob, in review by @alice")
+    let owned = board.lines().filter_map(board_item).find(|(_, state, _)| state.split([' ', ',']).next() == Some(me.as_str()));
+    if let Some((id, _, title)) = owned {
+        meta = meta.child(line(format!("{id} · {}", part_of(title).1), "model", "omp.tray.model").prop("grow", 1).prop("shrink", 1));
+    }
+    // the context as a bar of its window, warning past 70% and bad past
+    // 90%, where a compaction nears, as the ratatui status line has it;
+    // tokens alone until the window is known
+    if let Some((share, _)) = context_span(a.context, a.window) {
+        let stats: Node<Msg> = if a.window > 0 {
+            ui::meter()
+                .key("stats")
+                .role("omp.tray.stats")
+                .value(a.context as f64 / a.window as f64)
+                .thresholds(ui::Thresholds { warn: Some(0.7), bad: Some(0.9) })
+                .style(ui::MeterStyle::Bar)
+                .size(ui::Size::Sm)
+                .label(share)
+                .into()
+        } else {
+            line(share, "stats", "omp.tray.stats").into()
+        };
+        meta = meta.child(stats);
+    }
+    let mut card = ui::col()
+        .key(a.name.clone())
+        .role("omp.tray.card")
+        .prop("item", "agent")
+        .prop("ref", a.name.clone())
+        .prop("status", status)
+        .prop("tone", tone)
+        .child(head)
+        .child(doing)
+        .child(meta);
+    if a.status == Status::Asking {
+        card = card.prop("waiting", true);
+    }
+    if status == "running" {
+        card = card.prop("actions", serde_json::json!({ "menu": [{ "id": format!("tray.stop={}", a.name), "label": "Stop turn" }] }));
+    }
+    card.into()
+}
+
+/// The ref of a member's background shell in the tray: no member's name
+/// has a '/'.
+pub(super) fn job_ref(a: &Agent, j: &Job) -> String {
+    format!("{}/{}", a.name, j.id)
+}
+
+/// The last `n` lines a background shell wrote, from the end of its output
+/// file (what a progress bar redraws with '\r' as its latest state).
+fn tail(path: &std::path::Path, n: usize) -> Vec<String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut buf = Vec::new();
+    if let Ok(mut f) = std::fs::File::open(path) {
+        let len = f.metadata().map_or(0, |m| m.len());
+        let _ = f.seek(SeekFrom::Start(len.saturating_sub(4096)));
+        let _ = f.read_to_end(&mut buf);
+    }
+    let text = String::from_utf8_lossy(&buf);
+    let lines: Vec<&str> = text.lines().map(|l| l.rsplit('\r').next().unwrap_or(l)).filter(|l| !l.trim().is_empty()).collect();
+    lines[lines.len().saturating_sub(n)..].iter().map(|l| (*l).to_owned()).collect()
+}
+
+/// A shell a member runs in the background as tern's `job` card: what it
+/// does, whose it is, how long it has run, and the last line it wrote.
+pub(super) fn job_card(a: &Agent, j: &Job) -> Node<Msg> {
+    let r = job_ref(a, j);
+    let head = ui::row()
+        .key("head")
+        .role("omp.tray.head")
+        .child(ui::text("").key("dot").role("omp.tray.dot").prop("status", "running"))
+        .child(ui::text(j.what.clone()).key("name").role("omp.tray.name").prop("wrap", "none").prop("truncate", "end"))
+        .child(ui::text(format!("@{}", a.name)).key("id").role("omp.tray.id"))
+        .child(ui::node("elapsed").key("time").role("omp.tray.time").prop("age", j.since.elapsed().as_millis() as u64));
+    let last = j.out.as_deref().and_then(|p| tail(p, 1).pop()).unwrap_or_default();
+    ui::col()
+        .key(r.clone())
+        .role("omp.tray.card")
+        .prop("item", "job")
+        .prop("ref", r)
+        .prop("status", "running")
+        .prop("tone", "accent")
+        .child(head)
+        .child(ui::text(last).key("out").role("omp.tray.out").prop("wrap", "none").prop("truncate", "end"))
+        .into()
+}
+
+/// The closer look at a background shell: its head, then the last lines it
+/// wrote, read from its file as the look is drawn.
+pub(super) fn job_peek(a: &Agent, j: &Job) -> Node<Msg> {
+    let head = ui::row()
+        .key("head")
+        .role("omp.tray.peek.head")
+        .child(ui::text("").key("dot").role("omp.tray.dot").prop("status", "running"))
+        .child(ui::text(j.what.clone()).key("name").role("omp.tray.name").prop("wrap", "none"))
+        .child(
+            ui::text(format!("@{} · {}", a.name, j.id))
+                .key("meta")
+                .role("omp.tray.peek.meta")
+                .prop("wrap", "none")
+                .prop("truncate", "end")
+                .prop("grow", 1)
+                .prop("shrink", 1),
+        )
+        .child(ui::node("elapsed").key("time").role("omp.tray.time").prop("age", j.since.elapsed().as_millis() as u64))
+        .child(ui::button("×").key("close").on_click(Msg::Peek(String::new())));
+    let out = j.out.as_deref().map(|p| tail(p, JOB_LINES)).unwrap_or_default();
+    let out = if out.is_empty() { "no output yet".to_owned() } else { out.join("\n") };
+    ui::col()
+        .key("peek")
+        .role("omp.tray.peek")
+        .prop("ref", job_ref(a, j))
+        .child(head)
+        .child(ui::text(out).key("out").role("omp.tray.out").prop("wrap", "none").prop("truncate", "end"))
+        .into()
+}
+
+/// A tool call's card, its head drawn from the stream's line for it
+/// ("Bash cargo test · 5.1s → exit 101: error…"): the tool's icon and name,
+/// its argument drawn as a command, path or pattern, who ran it, how long
+/// it took, the edit's size, why it failed (with `note`; without, its body
+/// shows the failure), and "+N" for the calls of the run it stands for.
+pub(super) fn tool_card(who: &str, text: &str, status: &str, run: usize, note: bool) -> Node<Msg> {
+    // its time is tern's timer, from the numbers the caller sets
+    let ToolLine { name, target, size, why } = tool_line(text);
+    let kind = match name {
+        "Bash" => "command",
+        "Read" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit" => "path",
+        "Grep" | "Glob" => "pattern",
+        "WebSearch" => "query",
+        _ => "text",
+    };
+    let mut meta = vec![format!("@{who}")];
+    if !size.is_empty() {
+        meta.push(format!("+{size}"));
+    }
+    let mut t = ui::node("tool")
+        .prop("name", name.to_lowercase())
+        .prop("title", name)
+        .prop("target", target)
+        .prop("targetKind", kind)
+        .prop("meta", meta)
+        .prop("status", status);
+    // "exit 101: error…": the code as tern's exit chip, the rest the note
+    let exit = why.strip_prefix("exit ").and_then(|w| {
+        let (code, rest) = w.split_once(": ").unwrap_or((w, ""));
+        code.parse::<i64>().ok().map(|c| (c, rest))
+    });
+    let why = match exit {
+        Some((code, rest)) => {
+            t = t.prop("exit", code);
+            rest
+        }
+        None => why,
+    };
+    if note && !why.is_empty() {
+        t = t.prop("note", why);
+    }
+    if run > 0 {
+        t = t.prop("badges", [serde_json::json!({ "text": format!("+{run}"), "title": format!("{run} earlier call(s) of this run, under Ctrl+F") })]);
+    }
+    t
+}
+
+/// How much of a call's output its card holds: its last lines, so a long
+/// output costs the frame no more than this.
+pub(super) const OUTPUT: usize = 4 << 10;
+/// Only the calls among the last this many entries carry their output:
+/// older ones are seldom opened, and every frame copies what it holds.
+pub(super) const WITH_OUTPUT: usize = 40;
+
+/// The end of a tool call's output in its entry's detail ("── result ──"),
+/// without Bash's "Exit code N" line, from a line start.
+pub(super) fn output(detail: &str) -> &str {
+    let Some((_, out)) = detail.split_once("\n\n── result ──\n") else { return "" };
+    let out = out.strip_prefix("Exit code ").and_then(|o| o.split_once('\n')).map_or(out, |(_, rest)| rest);
+    let out = out.trim_end();
+    if out.len() <= OUTPUT {
+        return out;
+    }
+    let tail = &out[out.ceil_char_boundary(out.len() - OUTPUT)..];
+    tail.split_once('\n').map_or(tail, |(_, t)| t)
+}
+
+/// A call's output in its card: in tern's command block when collab reads
+/// it as something, its own view beside the output itself under Raw; else
+/// as it came.
+pub(super) fn output_node(e: &Entry, out: &str, key: String) -> Node<Msg> {
+    let raw = ui::ansi(out.to_owned());
+    let Some((lens, native)) = native(e) else { return raw.key(key).into() };
+    let cmd = tool_line(&e.text).target;
+    ui::node("block").key(key).prop("cmd", cmd).prop("line", cmd).prop("lens", lens).child(native).child(raw.key("raw"))
+}
+
+/// What collab reads a call's output as, and its view of it: a diff's
+/// files, a test run's counts and failed tests, a CI run's jobs, or a
+/// build's errors and warnings.
+fn native(e: &Entry) -> Option<(&'static str, Node<Msg>)> {
+    (!e.diffs.is_empty())
+        .then(|| ("git diff", diff_view(&e.diffs)))
+        .or_else(|| e.tests.as_ref().map(|run| (run.lens, tests_view(run))))
+        .or_else(|| e.ci.as_deref().map(|jobs| ("CI", ci_view(jobs))))
+        .or_else(|| e.diags.as_deref().map(|d| ("Compiler diagnostics", diags_view(d))))
+}
+
+/// A test run's counts, then each failed test and why.
+fn tests_view(run: &crate::tui::testrun::TestRun) -> Node<Msg> {
+    let tone = |w: &str| match w {
+        "failed" | "error" | "errors" | "packages failed" => Tone::Error,
+        "passed" | "packages ok" => Tone::Success,
+        _ => Tone::Muted,
+    };
+    let mut counts = ui::row().key("counts").gap(ui::Gap::Xs);
+    for (k, (n, w)) in run.counts.iter().enumerate() {
+        counts = counts.child(ui::badge(format!("{n} {w}")).key(k.to_string()).tone(tone(w)));
+    }
+    let mut native = ui::col().key("native").child(counts);
+    for (k, (name, why)) in run.failed.iter().enumerate() {
+        let mut spans = vec![ui::span(name.clone()).style(ui::Token::Error)];
+        if !why.is_empty() {
+            spans.push(ui::span(format!("  {why}")).style(ui::Token::Dim));
+        }
+        native = native.child(ui::text(spans).key(format!("failed.{k}")));
+    }
+    native.into()
+}
+
+/// A diff's files as an edit's: each one's path and size, then its hunks.
+fn diff_view(files: &[FileDiff]) -> Node<Msg> {
+    let mut view = ui::col().key("native").gap(ui::Gap::Sm);
+    for (k, f) in files.iter().enumerate() {
+        let mut head = vec![ui::span(f.path.clone()).style(ui::Token::Path)];
+        if f.added > 0 {
+            head.push(ui::span(format!("  +{}", f.added)).style(ui::Token::Ins));
+        }
+        if f.removed > 0 {
+            head.push(ui::span(format!("  −{}", f.removed)).style(ui::Token::Del));
+        }
+        let file = ui::col().key(k.to_string()).child(ui::text(head).key("head"));
+        view = view.child(file.child(ui::diff().hunks(f.hunks.clone()).path(f.path.clone()).key("diff")));
+    }
+    view.into()
+}
+
+/// How many diagnostics a build's view lists: the rest are in its output.
+const DIAGS: usize = 12;
+
+/// A build's diagnostics: how many errors and warnings, then a line each,
+/// errors first: its place, code and message.
+fn diags_view(diags: &[diags::Diag]) -> Node<Msg> {
+    let mut counts = ui::row().key("counts").gap(ui::Gap::Xs);
+    for (error, text) in diags::counts(diags) {
+        let (key, tone) = if error { ("errors", Tone::Error) } else { ("warnings", Tone::Warning) };
+        counts = counts.child(ui::badge(text).key(key).tone(tone));
+    }
+    let mut native = ui::col().key("native").child(counts);
+    for (k, d) in diags.iter().take(DIAGS).enumerate() {
+        let token = if d.error { ui::Token::Error } else { ui::Token::Warning };
+        let mut spans = vec![ui::span(d.at.clone()).style(ui::Token::Path), ui::span("  ")];
+        // the code carries the level's color, or else the message does
+        let message = if d.code.is_empty() {
+            token
+        } else {
+            spans.push(ui::span(format!("{} ", d.code)).style(token));
+            ui::Token::Muted
+        };
+        spans.push(ui::span(d.message.clone()).style(message));
+        native = native.child(ui::text(spans).key(format!("diag.{k}")));
+    }
+    if diags.len() > DIAGS {
+        native = native.child(ui::text(ui::span(format!("{} more (Raw shows everything)", diags.len() - DIAGS)).style(ui::Token::Dim)).key("more"));
+    }
+    native.into()
+}
+
+/// A CI run's jobs: how many are in each state, then a line a job, its
+/// state's mark, name, time and the step it failed at, linked to its page.
+fn ci_view(jobs: &[ci::Job]) -> Node<Msg> {
+    use ci::State::*;
+    let mut counts = ui::row().key("counts").gap(ui::Gap::Xs);
+    for (n, state, word) in ci::counts(jobs) {
+        let tone = match state {
+            Fail => Tone::Error,
+            Running => Tone::Info,
+            Pass => Tone::Success,
+            Skipped => Tone::Muted,
+        };
+        counts = counts.child(ui::badge(format!("{n} {word}")).key(word).tone(tone));
+    }
+    let mut native = ui::col().key("native").child(counts);
+    for (k, j) in jobs.iter().enumerate() {
+        let (mark, token) = match j.state {
+            Pass => ("✓", ui::Token::Success),
+            Fail => ("✗", ui::Token::Error),
+            Running => ("●", ui::Token::Pending),
+            Skipped => ("–", ui::Token::Dim),
+        };
+        let mut spans = vec![ui::span(format!("{mark} ")).style(token), ui::span(j.name.clone())];
+        for s in [&j.took, &j.why].into_iter().filter(|s| !s.is_empty()) {
+            spans.push(ui::span(format!("  {s}")).style(ui::Token::Dim));
+        }
+        let line = ui::text(spans).key(format!("job.{k}"));
+        native = native.child(if j.link.is_empty() { line } else { line.href(j.link.clone()) });
+    }
+    native.into()
+}
+
+/// The parts of a tool call's line in the stream: "Bash cargo test  +2 −1
+/// · 5.1s → exit 101: error…".
+pub(super) struct ToolLine<'a> {
+    pub(super) name: &'a str,
+    pub(super) target: &'a str,
+    pub(super) size: &'a str,
+    pub(super) why: &'a str,
+}
+
+pub(super) fn tool_line(text: &str) -> ToolLine<'_> {
+    let (rest, why) = text.split_once(" → ").unwrap_or((text, ""));
+    // the time it took, which tern draws from the numbers
+    let rest = match rest.rsplit_once(" · ") {
+        Some((r, t)) if t.len() <= 8 && t.ends_with(['s', 'm', 'h']) && t.starts_with(|c: char| c.is_ascii_digit()) => r,
+        _ => rest,
+    };
+    let (rest, size) = rest.rsplit_once("  +").map_or((rest, ""), |(r, n)| (r, n));
+    let (name, target) = rest.split_once(' ').unwrap_or((rest, ""));
+    ToolLine { name, target, size, why }
+}
+
+/// A tool call's times as tern takes them, in milliseconds: `at` when it
+/// began (on collab's own clock), `age` while it runs, `took` once it ended.
+/// tern counts the live timer itself and times a run from them.
+pub(super) fn timed(t: Node<Msg>, since: Instant, took: Option<Duration>) -> Node<Msg> {
+    static START: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+    let start = *START.get_or_init(Instant::now);
+    let t = t.prop("at", since.saturating_duration_since(start).as_millis() as u64);
+    match took {
+        Some(d) => t.prop("took", d.as_millis() as u64),
+        None => t.prop("age", since.elapsed().as_millis() as u64),
+    }
+}
+
+pub(super) fn tool_status(state: ToolState) -> &'static str {
+    match state {
+        ToolState::Running => "running",
+        ToolState::Ok => "done",
+        ToolState::Failed => "error",
+    }
+}
+
+/// How many lines of a long edit's diff its card shows folded.
+pub(super) const EDIT_LINES: usize = 10;
+
+/// An edit's diff as tern's hunks: one per "@@ line N", numbered from the
+/// first line it shows (the context before N). A change not found in its
+/// file is one hunk without numbers.
+pub(super) fn diff_hunks(diff: &[(Mark, String)]) -> Vec<ui::Hunk> {
+    let mut hunks: Vec<ui::Hunk> = Vec::new();
+    // the lines the hunks so far added less those they took out: a
+    // MultiEdit's later hunk starts that much further on its new side
+    let mut shift: i64 = 0;
+    for (i, (m, l)) in diff.iter().enumerate() {
+        let pre = match m {
+            Mark::At => {
+                let n = l.strip_prefix("@@ line ").and_then(|n| n.parse::<u64>().ok()).unwrap_or(1);
+                let before = diff[i + 1..].iter().take_while(|(m, _)| *m == Mark::Same).count() as u64;
+                let start = n.saturating_sub(before).max(1);
+                let new_start = start.saturating_add_signed(shift).max(1);
+                hunks.push(ui::Hunk { old_start: Some(start), new_start: Some(new_start), lines: Vec::new() });
+                continue;
+            }
+            Mark::Same => ' ',
+            Mark::Del => {
+                shift -= 1;
+                '-'
+            }
+            Mark::Add => {
+                shift += 1;
+                '+'
+            }
+        };
+        if hunks.is_empty() {
+            hunks.push(ui::Hunk::default());
+        }
+        let h = hunks.last_mut().expect("one pushed");
+        let mut line = String::with_capacity(l.len() + 1);
+        line.push(pre);
+        line.push_str(l);
+        h.lines.push(line);
+    }
+    hunks
+}

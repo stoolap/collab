@@ -1,0 +1,4 @@
+# ann measures task 1 three times and finishes it: its done card charts
+# the measurements, first to last, before the review
+settle 6
+shot chart

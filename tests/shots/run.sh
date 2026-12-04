@@ -1,0 +1,60 @@
+#!/bin/sh
+# run.sh SCENARIO... : shoots collab's tern screen headless, each scenario in
+# a fresh repo with the members ann and bob ($MEMBERS changes them), into
+# target/shots/collab/<scenario>/ ($OUT changes it), in the dark theme
+# ($THEME=light for the light one). Builds the release binary first.
+#
+# A scenario is tests/shots/NAME.txt: tern scenario commands that start once
+# collab is up. Beside it, if present:
+#   NAME.sh    runs in the background in the repo as collab starts; it calls
+#              mcp.sh ($SHOTS/mcp.sh) to have members post, add tasks, vote
+#   NAME/      holds MEMBER.jsonl, the stream-json events that member's fake
+#              claude plays (bin/claude), $SHOTS_DELAY seconds apart (0.3;
+#              2 shows the calls' times, the scenario's waits then longer)
+# `settle N` in a scenario gives collab N rounds of 3 s to catch up: headless
+# waits are app time, and the screen follows the hub only between inputs.
+# Shots are 1200x700: a scenario's clicks are at points of that size.
+set -e
+SHOTS=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$SHOTS/../.." && pwd)
+(cd "$root" && cargo build --release -q)
+COLLAB=$root/target/release/collab
+out=${OUT:-$root/target/shots/collab}
+members=${MEMBERS:-ann,bob}
+for scenario in "$@"; do
+  name=$(basename "$scenario" .txt)
+  dir=$(cd "$(dirname "$scenario")" && pwd)
+  tmp=$(mktemp -d)
+  # a failed shot leaves no repo behind
+  trap 'rm -rf "$tmp"' EXIT
+  repo=$tmp/repo
+  mkdir "$repo"
+  git -C "$repo" init -q
+  echo hello > "$repo/a.txt"
+  git -C "$repo" add a.txt
+  git -C "$repo" -c user.name=shot -c user.email=shot@example.invalid commit -q -m init
+  setup=
+  # tern's run gives the command a bare environment: what it needs goes in by name
+  # the shot's data and socket stay in its own collab home, removed with it
+  home="COLLAB_HOME='$tmp/home'"
+  [ -f "$dir/$name.sh" ] && setup="(SHOTS='$SHOTS' COLLAB='$COLLAB' $home sh '$dir/$name.sh' &); "
+  plays=
+  [ -d "$dir/$name" ] && plays="SHOTS_PLAYS='$dir/$name' SHOTS_DELAY='${SHOTS_DELAY:-0.3}' "
+  {
+    echo ready
+    echo "run \"cd '$repo' && ${setup}PATH='$SHOTS/bin':\$PATH ${plays}$home '$COLLAB' up --members $members\""
+    echo "move 100 100"
+    while IFS= read -r line; do
+      case $line in
+        "settle "*)
+          for i in $(seq 1 "${line#settle }"); do
+            printf '%s\n' 'type "a"' 'wait 3000' 'key BackSpace' 'wait 3000'
+          done
+          ;;
+        *) printf '%s\n' "$line" ;;
+      esac
+    done < "$dir/$name.txt"
+  } > "$tmp/$name.txt"
+  tern shot "$tmp/$name.txt" --out "$out" --size 1200x700 --theme "${THEME:-dark}"
+  rm -rf "$tmp"
+done

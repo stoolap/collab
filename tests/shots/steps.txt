@@ -1,0 +1,21 @@
+# ann runs three calls of different lengths: they fold into one steps
+# line; open, each line's time is at one right edge, as a tool card's
+type "@ann look"
+key Return
+settle 1
+# real time for ann's play: settle's waits are app time
+split down
+run "sleep 3" done
+close
+settle 2
+click 400 250
+settle 1
+shot steps
+# hovered, a line with output shows its chevron in the time's place
+move 600 278
+shot hover
+# open, its chevron shows unhovered too, and takes the time's place
+click 600 278
+move 100 100
+settle 1
+shot open

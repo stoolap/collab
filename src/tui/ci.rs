@@ -1,0 +1,164 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! A CI run read from gh's output: `gh pr checks`, `gh run view` or `gh
+//! run watch`. The screen shows each job's state above the output itself.
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum State {
+    Pass,
+    Fail,
+    Running,
+    Skipped,
+}
+
+/// A job of the run, as gh lists it.
+#[derive(Debug, PartialEq)]
+pub(super) struct Job {
+    pub(super) name: String,
+    pub(super) state: State,
+    /// How long it took, as gh words it: "1m5s"; empty while it waits.
+    pub(super) took: String,
+    /// Its page, when gh gives one.
+    pub(super) link: String,
+    /// For a failed job, the step that failed, when gh names it.
+    pub(super) why: String,
+}
+
+/// The jobs in `out`, if it is the output of one of gh's CI commands.
+pub(super) fn read(out: &str) -> Option<Vec<Job>> {
+    checks(out).or_else(|| run(out))
+}
+
+/// How many jobs are in each state, failures first; no zeros.
+pub(super) fn counts(jobs: &[Job]) -> Vec<(usize, State, &'static str)> {
+    [(State::Fail, "failed"), (State::Running, "running"), (State::Pass, "passed"), (State::Skipped, "skipped")]
+        .into_iter()
+        .map(|(s, w)| (jobs.iter().filter(|j| j.state == s).count(), s, w))
+        .filter(|c| c.0 > 0)
+        .collect()
+}
+
+/// The counts on one line: "1 failed · 12 passed".
+pub(super) fn summary(jobs: &[Job]) -> String {
+    counts(jobs).iter().map(|(n, _, w)| format!("{n} {w}")).collect::<Vec<_>>().join(" · ")
+}
+
+/// `gh pr checks` off a terminal: "name\tbucket\telapsed\tlink\tdescription"
+/// a line. With --watch the table comes again on each refresh: a job's
+/// last line is its state.
+fn checks(out: &str) -> Option<Vec<Job>> {
+    let mut jobs: Vec<Job> = Vec::new();
+    for l in out.lines() {
+        let f: Vec<&str> = l.split('\t').collect();
+        let &[name, bucket, took, link, ..] = &f[..] else { continue };
+        let state = match bucket {
+            "pass" => State::Pass,
+            "fail" => State::Fail,
+            "pending" => State::Running,
+            "skipping" | "cancel" => State::Skipped,
+            _ => continue,
+        };
+        if !link.starts_with("http") {
+            continue;
+        }
+        let took = if took == "0" { "" } else { took };
+        let job = Job { name: name.to_owned(), state, took: took.to_owned(), link: link.to_owned(), why: String::new() };
+        match jobs.iter_mut().find(|j| j.name == name) {
+            Some(j) => *j = job,
+            None => jobs.push(job),
+        }
+    }
+    (!jobs.is_empty()).then_some(jobs)
+}
+
+/// `gh run view` and `gh run watch`: a JOBS block, "✓ name in 1m5s (ID
+/// 123)" a job, a failed job's steps indented under it. watch draws the
+/// run again on each refresh: the last block is its state.
+fn run(out: &str) -> Option<Vec<Job>> {
+    let (_, block) = out.rsplit_once("\nJOBS\n")?;
+    let mut jobs: Vec<Job> = Vec::new();
+    for l in block.lines().take_while(|l| !l.trim().is_empty()) {
+        let step = l.starts_with(' ');
+        let (mark, rest) = l.trim_start().split_once(' ')?;
+        let state = match mark {
+            "✓" => State::Pass,
+            "X" => State::Fail,
+            "*" => State::Running,
+            "-" => State::Skipped,
+            _ => return None,
+        };
+        if step {
+            if let Some(j) = jobs.last_mut().filter(|j| j.state == State::Fail && j.why.is_empty() && state == State::Fail) {
+                j.why = rest.to_owned();
+            }
+            continue;
+        }
+        let rest = rest.rsplit_once(" (ID ").map_or(rest, |(r, _)| r);
+        let (name, took) = match rest.rsplit_once(" in ") {
+            Some((n, t)) if t.starts_with(|c: char| c.is_ascii_digit()) && t.ends_with(['s', 'm', 'h']) => (n, t),
+            _ => (rest, ""),
+        };
+        jobs.push(Job { name: name.to_owned(), state, took: took.to_owned(), link: String::new(), why: String::new() });
+    }
+    (!jobs.is_empty()).then_some(jobs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn states(jobs: &[Job]) -> Vec<(&str, State, &str, &str)> {
+        jobs.iter().map(|j| (j.name.as_str(), j.state, j.took.as_str(), j.why.as_str())).collect()
+    }
+
+    #[test]
+    fn reads_pr_checks() {
+        let out = "Test (macos-latest)\tpending\t0\thttps://github.com/o/r/actions/runs/1/job/2\t\n\
+                   Lint\tpass\t45s\thttps://github.com/o/r/actions/runs/1/job/3\t\n\
+                   Docs\tskipping\t0\thttps://github.com/o/r/actions/runs/1/job/4\t\n\
+                   Test (macos-latest)\tfail\t7m24s\thttps://github.com/o/r/actions/runs/1/job/2\t\n";
+        let jobs = read(out).unwrap();
+        // the later line of a job, as --watch prints it again, is its state
+        assert_eq!(states(&jobs), [("Test (macos-latest)", State::Fail, "7m24s", ""), ("Lint", State::Pass, "45s", ""), ("Docs", State::Skipped, "", "")]);
+        assert_eq!(jobs[1].link, "https://github.com/o/r/actions/runs/1/job/3");
+        assert_eq!(summary(&jobs), "1 failed · 1 passed · 1 skipped");
+    }
+
+    #[test]
+    fn reads_run_view() {
+        let out = "\nX main CI · 47354437414\nTriggered via push about 24 minutes ago\n\nJOBS\n\
+                   ✓ Lint in 1m5s (ID 145115094531)\n\
+                   X Feature-Gated Tests in 13m30s (ID 145115095310)\n  ✓ Set up job\n  X Allocation counts (system allocator)\n  X Post Cache\n\
+                   * Test (macos-latest) (ID 145115095218)\n\
+                   \nANNOTATIONS\n! Node.js 20 is deprecated.\n";
+        let jobs = read(out).unwrap();
+        assert_eq!(
+            states(&jobs),
+            [
+                ("Lint", State::Pass, "1m5s", ""),
+                ("Feature-Gated Tests", State::Fail, "13m30s", "Allocation counts (system allocator)"),
+                ("Test (macos-latest)", State::Running, "", ""),
+            ]
+        );
+    }
+
+    #[test]
+    fn other_output_is_none() {
+        assert_eq!(read("Compiling collab v0.1.0\n\tFinished in 3s\n"), None);
+        assert_eq!(read("JOBS\nthe word, then prose\n"), None);
+        // a tab-separated table that is not checks
+        assert_eq!(read("a\tpass\t1\tnot-a-link\n"), None);
+    }
+}

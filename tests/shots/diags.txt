@@ -1,0 +1,11 @@
+# ann's cargo clippy fails: its card shows how many errors and warnings,
+# and a line each with its place; Raw shows the output itself
+type "@ann clippy"
+key Return
+settle 1
+# real time for ann's play: settle's waits are app time
+split down
+run "sleep 3" done
+close
+settle 2
+shot diags

@@ -1,0 +1,4358 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! The one screen: every member's work and the group's messages in one
+//! stream, the members' state, the task board, permission requests, and a
+//! line to write to the group.
+
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::io::{self, Write as _};
+use std::path::Path;
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use crossterm::event::{self, Event as TermEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Position, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span, Text};
+use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
+use serde_json::Value;
+use unicode_width::UnicodeWidthChar;
+
+use crate::agents::{self, Agent, AgentEvent, Options, Status};
+use crate::hub::{Hub, Posted, SYSTEM, elapsed, for_each_mention, valid_name};
+use crate::md;
+use crate::paths::Paths;
+use crate::prompt::Prompt;
+use crate::store::Refusal;
+
+mod ci;
+mod diags;
+mod gitdiff;
+mod testrun;
+mod tsp;
+
+/// A panel over the stream.
+#[derive(Clone, Copy, PartialEq)]
+enum Panel {
+    Tasks,
+    Members,
+    /// One member, its row and its stream (tern only: a tray card's click).
+    Member(usize),
+    /// The posts to the person, newest first (tern only: the bell seg's click).
+    Inbox,
+    /// The keys and commands (tern only: /help, or the keys seg's click).
+    Keys,
+    /// A task in review's change, file by file (tern only: Diff on its
+    /// done notice), or a commit's (a row of the Branch panel); what it
+    /// shows is in `App::diff`.
+    Diff,
+    /// The main checkout's last commits and each member's branch (tern
+    /// only: the branch seg's click); what it shows is in
+    /// `App::log`.
+    Branch,
+}
+
+enum Ev {
+    Key(KeyEvent),
+    Paste(String),
+    Redraw,
+    Post(Posted),
+    Agent(usize, AgentEvent),
+    /// /restart's build ended: its error output if it failed.
+    Built(Result<(), String>),
+    /// What gh read of a pull request: its url, and its title and state
+    /// unless gh failed.
+    Pr(String, Option<(String, String)>),
+}
+
+#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+enum Kind {
+    /// The user's own message.
+    Mine,
+    /// A member's post to the group.
+    Post {
+        to_me: bool,
+    },
+    /// collab's notice: tasks, joins, leaves.
+    Notice,
+    /// What a member says in its own conversation.
+    Text,
+    /// What a member thought before it acted.
+    Thinking,
+    Tool(ToolState),
+    Ask(AskState),
+    Info,
+    Error,
+}
+
+#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+enum ToolState {
+    Running,
+    Ok,
+    Failed,
+}
+
+#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+enum AskState {
+    Pending,
+    Allowed,
+    Denied,
+    Withdrawn,
+}
+
+struct Entry {
+    at: String,
+    who: String,
+    /// The member whose conversation this is from, if any.
+    agent: Option<usize>,
+    kind: Kind,
+    text: String,
+    /// The full content, for the detail view.
+    detail: String,
+    ask: Option<AskReq>,
+    /// Shown on one line: a member's closing words in a turn it posted in,
+    /// which mostly repeat the post.
+    fold: bool,
+    /// A tool call a later one of the same member's run stands for: shown
+    /// only when one member's stream is.
+    hidden: bool,
+    /// How many tool calls before this one its run hides.
+    run: usize,
+    /// An edit's diff: where, the lines it removes and adds, and the
+    /// unchanged lines around them.
+    diff: Vec<(Mark, String)>,
+    /// When the entry came, to tell how long a tool call took.
+    since: Instant,
+    /// What a notice of collab's is about: "review", "merge", "join"…
+    topic: String,
+    /// How long a tool call took, once it ended.
+    took: Option<std::time::Duration>,
+    /// A message's id in the group, 0 for the rest: a reply names it.
+    post: i64,
+    /// A shell call's test run, read from its output once it ended.
+    tests: Option<testrun::TestRun>,
+    /// The files a shell call's diff (git diff, git show) changes.
+    diffs: Vec<gitdiff::FileDiff>,
+    /// A gh call's CI jobs, read from its output once it ended.
+    ci: Option<Vec<ci::Job>>,
+    /// A cargo call's errors and warnings, read from its output once it ended.
+    diags: Option<Vec<diags::Diag>>,
+}
+
+struct AskReq {
+    request_id: String,
+    input: Value,
+    suggestions: Value,
+}
+
+/// An entry as collab keeps it over a restart: its member by
+/// name, no live ask, no clock.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Kept {
+    at: String,
+    who: String,
+    agent: Option<String>,
+    kind: Kind,
+    text: String,
+    detail: String,
+    fold: bool,
+    hidden: bool,
+    run: usize,
+    diff: Vec<(Mark, String)>,
+    topic: String,
+    took: Option<Duration>,
+    post: i64,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Filter {
+    All,
+    Group,
+    Agent(usize),
+}
+
+/// A file of a change: its path, its patch and its "+3 −1".
+type DiffFile = (String, String, String);
+/// A commit as the Branch panel lists it: hash, author ("@x" when a merge
+/// says whose branch brought it), age, subject.
+type Commit = [String; 4];
+/// A pull request a member opened, as the Branch panel lists it: number,
+/// member, address, when.
+type Pr = [String; 4];
+
+struct App {
+    hub: Arc<Hub>,
+    paths: Paths,
+    opts: Options,
+    agents: Vec<Agent>,
+    agent_tx: Sender<(usize, AgentEvent)>,
+    entries: Vec<Entry>,
+    /// Open tool calls: tool_use id → entry.
+    tools: HashMap<String, usize>,
+    /// Permission requests waiting for an answer, oldest first.
+    asks: VecDeque<usize>,
+    /// Per member, in its current turn: whether it posted, and its last text.
+    turns: Vec<(bool, Option<usize>)>,
+    /// Per member, its last tool call while nothing else came from it.
+    runs: Vec<Option<usize>>,
+    /// Per member, the text entry it is writing, grown by each delta.
+    live: Vec<Option<usize>>,
+    input: Prompt,
+    /// The selected entry (an index into `entries`); none follows the end.
+    sel: Option<usize>,
+    /// The entry open in the detail view, and its scroll.
+    detail: Option<(usize, u16)>,
+    /// The panel open over the stream (Ctrl+T tasks, Ctrl+O members), and its scroll.
+    panel: Option<(Panel, u16)>,
+    /// tern's Work Tape is open (the tray's Tape button).
+    tape: bool,
+    /// The member whose closer look shows in tern's tray (a click on its card).
+    peek: Option<String>,
+    /// How far the open panel scrolls, as last drawn: its wrapped lines
+    /// past its height.
+    panel_end: std::cell::Cell<u16>,
+    /// The item picked with ↑↓ in the / or @ list above the message line.
+    pick: usize,
+    filter: Filter,
+    quit: bool,
+    restart: bool,
+    /// Images and long texts pasted into the message line: the mark shown
+    /// there, what it stands for in the message sent.
+    pasted: Vec<(String, String)>,
+    /// What the person sent, oldest first, for ↑ and ↓ in tern's composer.
+    sent: Vec<String>,
+    /// While ↑ walks `sent`: where it is, and the draft ↓ comes back to.
+    recall: Option<(usize, String)>,
+    /// Where /restart's build reports back; none in tests.
+    tx: Option<Sender<Ev>>,
+    /// /restart's build is running.
+    building: bool,
+    /// Whether a newer collab than the running one is there to restart
+    /// into, and when that was last looked at.
+    stale: Option<&'static str>,
+    /// Each member's branch against the main checkout's: commits ahead,
+    /// behind. Refreshed with `stale`.
+    branches: HashMap<String, (u32, u32)>,
+    /// The main checkout's branch, as tern's composer shows it.
+    head: String,
+    /// The terminal's title as tern's tab shows it (tern only).
+    title: String,
+    /// collab's mark as the blob tern holds it, for the first screen (tern only).
+    logo: Option<String>,
+    /// The tasks in review, for Approve and Send back on tern's done
+    /// notices: the task, its commit, what it changes. Refreshed with `stale`.
+    reviews: Vec<(i64, String, String)>,
+    /// The change the Diff panel shows: the task in review (none for a
+    /// commit), its head, each file's path, patch and "+3 −1", the file
+    /// picked. Read from git once, when it opens.
+    diff: Option<(Option<i64>, String, Vec<DiffFile>, usize)>,
+    /// What the Branch panel shows: the main checkout's last commits (hash,
+    /// author, when as unix seconds, subject), each member's count of files
+    /// not committed and its head: the main checkout's branch and state.
+    /// Read from git once, when it opens.
+    log: Option<(Vec<Commit>, HashMap<String, usize>, String)>,
+    /// The Branch picker's picked row ("m:ann", "c:abc1234", "p:12"), whose
+    /// change or summary its preview shows, and whether it lists every
+    /// commit, not the first few.
+    branch_pick: String,
+    branch_all: bool,
+    /// The pull requests members opened, newest first, for the Branch panel:
+    /// on GitHub each is the person's, so whose is said here.
+    prs: Vec<Pr>,
+    /// Each pull request's title and state (OPEN, MERGED, CLOSED) as gh
+    /// read them, by url; an open one is read again as the panel opens.
+    pr_seen: HashMap<String, (String, String)>,
+    /// The pull requests gh is reading now, by url.
+    pr_reading: HashSet<String>,
+    /// tern's pane is 130 columns or wider (~1040px): the bar's segs sit beside the
+    /// composer, not on a row under it.
+    wide: bool,
+    /// The post My messages shows whole (tern only), else its list.
+    reading: Option<usize>,
+    /// What the composer held when a post was opened to reply to: it is
+    /// back once the post is left, not sent as the reply.
+    draft: Option<String>,
+    /// The message a member's Claude Code thinks the person writes next, as
+    /// "@name text": the empty composer shows it dim, Tab takes it.
+    ghost: Option<String>,
+    /// A done's png by its path (tern only): the blob tern holds it as and
+    /// its size, None if it cannot be read.
+    shots: HashMap<String, Option<(String, u32, u32)>>,
+    /// Each task's title, from its notice of being added or claimed: a
+    /// done's rail line names it.
+    titles: HashMap<i64, String>,
+    /// The latest notice of each task or branch a notice waits on, and
+    /// the notices a later one answered: their rail dot is pending no
+    /// more.
+    waits: HashMap<String, i64>,
+    settled: HashSet<i64>,
+    /// The person's posts an idle member got at once: no Cancel takes
+    /// them back.
+    reached: HashSet<i64>,
+    /// Polls whose card over the composer the person closed: their seg
+    /// in the footer bar brings one back.
+    put_off: HashSet<i64>,
+    /// When each task was first claimed, and what its owner had spent
+    /// then: the done notice gets how long it took and what it cost.
+    claims: HashMap<i64, (Instant, f64)>,
+    checked: Option<std::time::Instant>,
+    /// Posts that mention the user and that the user has not looked at yet,
+    /// oldest first: Ctrl+G goes to the first.
+    unread: Vec<usize>,
+    /// The tool calls the person opened in tern: past the last few, a call
+    /// carries its output only once opened.
+    opened: Vec<usize>,
+    /// No bell: the screen is drawn for a test or `collab screen`.
+    quiet: bool,
+    /// tern draws the screen, not the terminal.
+    tern: bool,
+    /// The member whose `restart` is under way: a failed build goes back
+    /// to it.
+    asked: Option<String>,
+    /// A member's restart waits for every member's turn to end.
+    waiting: bool,
+    /// Messages for members held while a restart waits, so that no new
+    /// turn starts: member, the message it is about, the text. They are
+    /// delivered after the restart.
+    held: Vec<(String, i64, String)>,
+    /// tern's checklist of the board, kept with the board it was made from:
+    /// it reads the parts done since, which only a new board changes.
+    phases: std::cell::RefCell<(String, Option<serde_json::Value>)>,
+    /// The tasks' measurements for the done cards' charts, read once and
+    /// again after a new one.
+    measured: std::cell::RefCell<Option<Vec<crate::store::Measured>>>,
+}
+
+const MAX_ENTRIES: usize = 20_000;
+/// How many of the person's messages ↑ walks back through.
+const SENT: usize = 100;
+const MAX_DETAIL: usize = 256 << 10;
+/// How many of the group's last messages a member's new conversation reads.
+const REREAD: i64 = 30;
+
+/// The file under `.collab/` that keeps the message line across a restart.
+const DRAFT_FILE: &str = "draft";
+
+/// The file under `.collab/` that keeps, across a restart, what members
+/// were told while it waited: one JSON line each.
+const WAKES_FILE: &str = "wakes";
+
+/// The file under `.collab/` that says collab restarted, not started:
+/// it holds who asked for the restart (empty for the person).
+const RESTARTED_FILE: &str = "restarted";
+
+/// How many posts from before a start the stream shows again.
+const REPLAY: i64 = 50;
+
+/// The file under `.collab/` that keeps the stream over a restart, its
+/// last KEPT entries a JSON line each: the members' tool calls, text and
+/// thoughts are in no database.
+const STREAM_FILE: &str = "stream";
+const KEPT: usize = 300;
+/// The file under `.collab/` that keeps what the person sent, for ↑ after
+/// a restart: a JSON list.
+const SENT_FILE: &str = "sent";
+/// A paste longer than this many lines or bytes shows as a mark in the
+/// composer.
+const PASTE_LINES: usize = 5;
+const PASTE_BYTES: usize = 800;
+
+/// The file under `.collab/` that keeps the session's name.
+pub(crate) const NAME_FILE: &str = "name";
+/// The file under the data where a member's `title` names the session by
+/// its work, when the person gave it no name.
+pub(crate) const TITLE_FILE: &str = "title";
+
+/// The commands, as /help and the list under a typed `/` show them.
+const COMMANDS: &[(&str, &str)] = &[
+    ("/task title", "add a task to the board"),
+    ("/assign 4 @bob", "give task 4 to bob and wake him"),
+    ("/poll q | a | b", "ask everyone to vote; votes stay hidden until all members voted (/poll close 3 ends it)"),
+    ("/vote 3 a why", "vote on poll 3: an option's number or its text, then why"),
+    ("/review 3 ok note", "approve task 3 in review (back: send it back), as a member's review does"),
+    ("/keep 12", "keep message 12 as a standing decision: every member's brief carries it from its next start (again: no longer)"),
+    ("/merge @name", "fast-forward the main checkout to collab/name, at the commit it marked ready (refused unless rebased)"),
+    ("/stop @name", "interrupt a member (@all: everyone)"),
+    ("/spawn name", "add a member while the group runs"),
+    ("/kill @name", "stop a member and take it out; its claimed tasks reopen"),
+    ("/rename name", "name this session: shown here, in the terminal's title and in the members' Claude Code sessions; /rename - takes your name away"),
+    ("/restart", "build collab if it is this project's, then stop every member and start again; members go on with their conversations"),
+    ("/help", "this list"),
+    ("/quit", "stop every member and leave (Ctrl+D too)"),
+];
+
+const HELP: &str = "\
+text           write to the group; wakes every member
+@name text     wakes only the members mentioned (@all: everyone)
+!@name text    urgent: interrupts the member's turn, then delivers the message
+a pasted image path (.png .jpg .gif .webp) is sent to the members to open
+Ctrl+Y Ctrl+A Ctrl+N   answer a permission request: allow, always allow (every member), deny
+Alt+Enter, Ctrl+J      a new line in the message; a paste keeps its lines
+← → Home End           move in the message; Ctrl+W deletes a word, Ctrl+U the line
+↑ ↓ PgUp PgDn          select a line; Enter opens it; Esc goes back to the end
+Ctrl+F                 show everything / only the group / one member
+Ctrl+T                 the task board in full
+Ctrl+O                 the members in full: what each does, context, spend, tasks";
+
+/// Runs the screen until the user quits. Returns whether the user asked
+/// for /restart.
+pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bool> {
+    paths.make_data()?;
+    opts.name = std::fs::read_to_string(paths.data.join(NAME_FILE)).ok().map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
+    crate::log::to_file(&paths.data.join("collab.log"))?;
+    let (hub, _accept) = crate::server::start(&paths)?;
+    let (tx, rx) = mpsc::channel::<Ev>();
+
+    let (post_tx, post_rx) = mpsc::channel::<Posted>();
+    hub.set_listener(post_tx);
+    forward(post_rx, tx.clone(), Ev::Post);
+    let (agent_tx, agent_rx) = mpsc::channel::<(usize, AgentEvent)>();
+    forward(agent_rx, tx.clone(), |(i, e)| Ev::Agent(i, e));
+
+    // in tern the session reads the keys
+    let tsp = tsp::connect();
+    if tsp.is_none() {
+        let keys = tx.clone();
+        thread::Builder::new().name("keys".into()).spawn(move || {
+            while let Ok(e) = event::read() {
+                let ev = match e {
+                    TermEvent::Key(k) if k.kind != KeyEventKind::Release => Ev::Key(k),
+                    TermEvent::Paste(s) => Ev::Paste(s),
+                    TermEvent::Resize(..) => Ev::Redraw,
+                    _ => continue,
+                };
+                if keys.send(ev).is_err() {
+                    break;
+                }
+            }
+        })?;
+    }
+    // a newer release, installed in the background, hourly till one is:
+    // the restart seg then offers it
+    if crate::update::automatic() {
+        thread::Builder::new().name("update".into()).spawn(|| {
+            loop {
+                match crate::update::once() {
+                    Ok(Some(_)) => break,
+                    Ok(None) => {}
+                    Err(e) => crate::log!("collab: update: {e}"),
+                }
+                thread::sleep(Duration::from_secs(3600));
+            }
+        })?;
+    }
+
+    let agents = names
+        .iter()
+        .map(|n| {
+            let saved = hub.write(|s| s.saved_session(n)).unwrap_or_else(|e| {
+                crate::log!("collab: @{n}'s saved session: {e}");
+                None
+            });
+            // --resume with the session a member was forked from goes on
+            // with that member's own session; another one forks anew
+            let (origin, session) = match (opts.resume.iter().find(|(r, _)| r == n), saved) {
+                (Some((_, r)), Some((s, Some(o)))) if *r == o => (Some(o), Some(s)),
+                (Some((_, r)), _) => (Some(r.clone()), None),
+                (None, Some((s, o))) => (o, Some(s)),
+                (None, None) => (None, None),
+            };
+            // a session belongs to the directory it began in
+            let dir = if origin.is_some() { paths.root.clone() } else { agents::workdir(&paths, n) };
+            Agent::new(n, dir, origin, session)
+        })
+        .collect();
+    let mut app = App {
+        hub,
+        paths,
+        opts,
+        agents,
+        agent_tx,
+        entries: Vec::new(),
+        tools: HashMap::new(),
+        asks: VecDeque::new(),
+        turns: vec![(false, None); names.len()],
+        runs: vec![None; names.len()],
+        live: vec![None; names.len()],
+        input: Prompt::default(),
+        sel: None,
+        detail: None,
+        panel: None,
+        tape: false,
+        peek: None,
+        panel_end: std::cell::Cell::new(0),
+        pick: 0,
+        filter: Filter::All,
+        quit: false,
+        restart: false,
+        pasted: Vec::new(),
+        sent: Vec::new(),
+        recall: None,
+        tx: Some(tx.clone()),
+        building: false,
+        stale: None,
+        branches: HashMap::new(),
+        head: String::new(),
+        title: String::new(),
+        logo: None,
+        reviews: Vec::new(),
+        diff: None,
+        log: None,
+        branch_pick: String::new(),
+        branch_all: false,
+        prs: Vec::new(),
+        pr_seen: HashMap::new(),
+        pr_reading: HashSet::new(),
+        wide: false,
+        reading: None,
+        draft: None,
+        ghost: None,
+        shots: HashMap::new(),
+        titles: HashMap::new(),
+        waits: HashMap::new(),
+        settled: HashSet::new(),
+        reached: HashSet::new(),
+        put_off: HashSet::new(),
+        claims: HashMap::new(),
+        checked: None,
+        unread: Vec::new(),
+        opened: Vec::new(),
+        quiet: false,
+        tern: false,
+        asked: None,
+        waiting: false,
+        held: Vec::new(),
+        phases: Default::default(),
+        measured: Default::default(),
+    };
+    // a new group's rules, the corrections said most often; the person's
+    // own edits stay
+    let rules = app.paths.data.join(crate::rules::FILE);
+    if !rules.exists() {
+        let _ = std::fs::write(&rules, crate::rules::DEFAULT);
+    }
+    // what was being written when collab restarted
+    let draft = app.paths.data.join(DRAFT_FILE);
+    if let Ok(text) = std::fs::read_to_string(&draft) {
+        app.input.set(text);
+        let _ = std::fs::remove_file(&draft);
+    }
+    // after a restart the rule says it, not the intro again
+    if !app.replay() {
+        app.info(format!(
+            "collab for {}. Members: {}. They start on their first message: a message wakes everyone, @name only that member. /help lists the commands.",
+            app.paths.root.display(),
+            names.iter().map(|n| format!("@{n}")).collect::<Vec<_>>().join(", ")
+        ));
+    }
+    // a poll waits on the person's vote too
+    app.hub.set_person(&app.opts.human);
+    app.sync_roster();
+    // what members were told while a restart waited
+    let wakes = app.paths.data.join(WAKES_FILE);
+    let mut told: Vec<(String, i64, String)> =
+        std::fs::read_to_string(&wakes).map(|text| text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect()).unwrap_or_default();
+    app.unread_wakes(&mut told);
+    let _ = std::fs::remove_file(&wakes);
+    let restarted = app.paths.data.join(RESTARTED_FILE);
+    let asked = std::fs::read_to_string(&restarted).ok();
+    let _ = std::fs::remove_file(&restarted);
+    let waking: Vec<&str> = told.iter().map(|(n, ..)| n.as_str()).collect();
+    app.resume_held(asked.as_deref(), &waking);
+    for (name, about, msg) in told {
+        if let Some(i) = agents::find(&app.agents, &name) {
+            app.tell(i, about, msg);
+        }
+    }
+
+    // the terminal's own title comes back on leaving, in tern too
+    let _ = io::stdout().write_all(b"\x1b[22;0t");
+    let result = if let Some(session) = tsp {
+        app.run_tsp(session, rx)
+    } else {
+        let mut term = ratatui::init();
+        // a paste arrives whole, not as keys that would send each line
+        let _ = crossterm::execute!(io::stdout(), crossterm::event::EnableBracketedPaste);
+        let result = app.run(&mut term, rx);
+        let _ = crossterm::execute!(io::stdout(), crossterm::event::DisableBracketedPaste);
+        ratatui::restore();
+        result
+    };
+    let _ = io::stdout().write_all(b"\x1b[23;0t");
+    let _ = io::stdout().flush();
+    // what members hold stays theirs, to go on with when collab starts again
+    app.hub.stop();
+    for a in &mut app.agents {
+        a.kill();
+    }
+    if app.restart && !app.input.is_empty() {
+        let _ = std::fs::write(app.paths.data.join(DRAFT_FILE), app.input.text());
+    }
+    if app.restart {
+        let _ = std::fs::write(app.paths.data.join(RESTARTED_FILE), app.asked.as_deref().unwrap_or_default());
+    }
+    // the stream too, also on /quit: the next start shows it again
+    if let Err(e) = app.keep() {
+        crate::log!("collab: keeping the stream: {e}");
+    }
+    // also on /quit: the next start delivers them
+    if !app.held.is_empty() {
+        let lines: Vec<String> = app.held.iter().filter_map(|h| serde_json::to_string(h).ok()).collect();
+        let _ = std::fs::write(app.paths.data.join(WAKES_FILE), lines.join("\n"));
+    }
+    result.map(|()| app.restart)
+}
+
+fn forward<T: Send + 'static>(rx: Receiver<T>, tx: Sender<Ev>, f: impl Fn(T) -> Ev + Send + 'static) {
+    thread::spawn(move || {
+        for v in rx {
+            if tx.send(f(v)).is_err() {
+                break;
+            }
+        }
+    });
+}
+
+fn now() -> String {
+    chrono::Local::now().format("%H:%M").to_string()
+}
+
+/// Sets the terminal's title; not from tests, which run in someone's terminal.
+fn set_title(t: &str) {
+    if !cfg!(test) {
+        let _ = crossterm::execute!(io::stdout(), crossterm::terminal::SetTitle(t));
+    }
+}
+
+impl App {
+    /// The tab shows the terminal's title, else the command line: the
+    /// person's /rename name, else what a member's `title` named the
+    /// session by its work, else Collab; in tern and
+    /// outside it.
+    fn retitle(&mut self) {
+        let title = match &self.opts.name {
+            Some(n) => n.clone(),
+            None => std::fs::read_to_string(self.paths.data.join(TITLE_FILE))
+                .ok()
+                .map(|t| t.trim().to_owned())
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| "Collab".into()),
+        };
+        if title != self.title {
+            set_title(&title);
+            self.title = title;
+        }
+    }
+
+    fn run(&mut self, term: &mut ratatui::DefaultTerminal, rx: Receiver<Ev>) -> io::Result<()> {
+        // in tern, what collab waits on shows in its tab, inbox and Agents widget
+        let tern = std::env::var_os("TERM_PROGRAM").is_some_and(|t| t == "tern");
+        let (mut reported, mut status, mut scratch) = (String::new(), String::new(), String::new());
+        while !self.quit {
+            self.publish();
+            if tern {
+                self.program_status(&mut status, &mut scratch);
+                if status != reported {
+                    let mut out = io::stdout();
+                    let _ = out.write_all(status.as_bytes());
+                    let _ = out.flush();
+                    std::mem::swap(&mut status, &mut reported);
+                }
+            }
+            if self.checked.is_none_or(|t| t.elapsed() > Duration::from_secs(15)) {
+                self.stale = stale(&self.paths.root);
+                self.branches = branches(&self.paths.root, &self.agents);
+                self.retitle();
+                // kept as it goes too, so a crash loses no more than this
+                let _ = self.keep();
+                self.checked = Some(std::time::Instant::now());
+            }
+            term.draw(|f| self.draw(f))?;
+            // a working member's spinner and turn time move on their own
+            let ev = if self.agents.iter().any(|a| a.since.is_some()) {
+                match rx.recv_timeout(Duration::from_millis(200)) {
+                    Ok(ev) => ev,
+                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                }
+            } else {
+                let Ok(ev) = rx.recv() else { break };
+                ev
+            };
+            self.handle(ev);
+            // take everything already waiting before drawing again
+            while let Ok(ev) = rx.try_recv() {
+                self.handle(ev);
+                if self.quit {
+                    break;
+                }
+            }
+            self.restart_if_idle();
+        }
+        if tern {
+            let _ = io::stdout().write_all(b"\x1b]7501;state=idle:app=collab\x1b\\");
+        }
+        Ok(())
+    }
+
+    /// Writes the OSC 7501 program status report to `out`: blocked on a
+    /// permission ask or a message for the person, working while a member
+    /// works, else idle. Its message is base64, as the protocol has it.
+    fn program_status(&self, out: &mut String, msg: &mut String) {
+        use std::fmt::Write as _;
+        msg.clear();
+        let state = if let Some(&i) = self.asks.front() {
+            let e = &self.entries[i];
+            let _ = write!(msg, "@{} asks: {}", e.who, e.text.lines().next().unwrap_or(""));
+            "blocked:kind=permission"
+        } else if !self.unread.is_empty() {
+            let n = self.unread.len();
+            let _ = write!(msg, "{n} message{} for you", if n == 1 { "" } else { "s" });
+            "blocked:kind=question"
+        } else if self.agents.iter().any(|a| a.since.is_some()) {
+            for a in self.agents.iter().filter(|a| a.since.is_some()) {
+                let _ = write!(msg, "@{} ", a.name);
+            }
+            msg.push_str("working");
+            "working"
+        } else {
+            "idle"
+        };
+        out.clear();
+        out.push_str("\x1b]7501;state=");
+        out.push_str(state);
+        out.push_str(":app=collab");
+        if let Some(n) = &self.opts.name {
+            out.push_str(":title=");
+            base64(n, out);
+        }
+        if !msg.is_empty() {
+            // the protocol takes at most 2048 bytes
+            let mut end = msg.len().min(1024);
+            while !msg.is_char_boundary(end) {
+                end -= 1;
+            }
+            out.push_str(":msg=");
+            base64(&msg[..end], out);
+        }
+        out.push_str("\x1b\\");
+    }
+
+    fn push(&mut self, e: Entry) -> usize {
+        if self.entries.len() >= MAX_ENTRIES {
+            // drop the oldest half; indexes held elsewhere move down with it
+            let cut = MAX_ENTRIES / 2;
+            self.entries.drain(..cut);
+            self.tools.retain(|_, i| {
+                *i = i.wrapping_sub(cut);
+                *i < MAX_ENTRIES
+            });
+            self.unread.retain_mut(|i| {
+                *i = i.wrapping_sub(cut);
+                *i < MAX_ENTRIES
+            });
+            self.opened.retain_mut(|i| {
+                *i = i.wrapping_sub(cut);
+                *i < MAX_ENTRIES
+            });
+            self.asks.retain_mut(|i| {
+                *i = i.wrapping_sub(cut);
+                *i < MAX_ENTRIES
+            });
+            for t in &mut self.turns {
+                t.1 = t.1.and_then(|i| i.checked_sub(cut));
+            }
+            for r in self.runs.iter_mut().chain(&mut self.live) {
+                *r = r.and_then(|i| i.checked_sub(cut));
+            }
+            self.sel = self.sel.and_then(|s| s.checked_sub(cut));
+            self.detail = self.detail.and_then(|(d, s)| d.checked_sub(cut).map(|d| (d, s)));
+        }
+        self.entries.push(e);
+        self.entries.len() - 1
+    }
+
+    fn entry(&mut self, who: &str, agent: Option<usize>, kind: Kind, text: String, detail: String) -> usize {
+        self.push(Entry {
+            at: now(),
+            who: who.to_owned(),
+            agent,
+            kind,
+            text,
+            detail,
+            ask: None,
+            fold: false,
+            hidden: false,
+            run: 0,
+            diff: Vec::new(),
+            since: Instant::now(),
+            topic: String::new(),
+            took: None,
+            post: 0,
+            tests: None,
+            diffs: Vec::new(),
+            ci: None,
+            diags: None,
+        })
+    }
+
+    /// What a member's turn did, once it ends: how long, how many tool
+    /// calls, the files it changed; none for a turn without a call. Its
+    /// detail holds the numbers, then the files, a line each, for tern.
+    fn turn_receipt(&mut self, i: usize, since: Instant, stopped: bool) {
+        let mut calls = 0;
+        let mut files: Vec<&str> = Vec::new();
+        for e in self.entries.iter().rev().take_while(|e| e.since >= since).filter(|e| e.agent == Some(i) && matches!(e.kind, Kind::Tool(_))) {
+            calls += 1;
+            let (tool, rest) = e.text.split_once(' ').unwrap_or((&e.text, ""));
+            let file = rest.split("  +").next().unwrap_or_default();
+            if matches!(tool, "Edit" | "MultiEdit" | "Write" | "NotebookEdit") && !file.is_empty() && !files.contains(&file) {
+                files.push(file);
+            }
+        }
+        if calls == 0 {
+            return;
+        }
+        let numbers = format!("{} · {calls} tool call{}", elapsed(since.elapsed()), if calls == 1 { "" } else { "s" });
+        let changed = if files.is_empty() {
+            String::new()
+        } else {
+            format!("changed {}", files.iter().rev().map(|f| f.rsplit('/').next().unwrap_or(f)).collect::<Vec<_>>().join(", "))
+        };
+        let name = self.agents[i].name.clone();
+        let verb = if stopped { "stopped" } else { "finished" };
+        let text = [format!("@{name} {verb} · {numbers}"), changed.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+        let ix = self.entry(&name, Some(i), Kind::Info, text, format!("{numbers}\n{changed}"));
+        self.entries[ix].topic = if stopped { "receipt stopped".into() } else { "receipt".into() };
+    }
+
+    fn info(&mut self, text: String) {
+        self.entry("collab", None, Kind::Info, text, String::new());
+    }
+
+    fn bell(&self) {
+        if self.quiet {
+            return;
+        }
+        let mut out = io::stdout();
+        let _ = out.write_all(b"\x07");
+        let _ = out.flush();
+    }
+
+    fn error(&mut self, text: String) {
+        self.entry("collab", None, Kind::Error, text, String::new());
+    }
+
+    fn handle(&mut self, ev: Ev) {
+        match ev {
+            Ev::Built(Ok(())) => {
+                self.building = false;
+                if self.asked.is_some() {
+                    self.waiting = true;
+                    self.info("built; collab restarts once every member's turn has ended".into());
+                } else {
+                    self.restart = true;
+                    self.quit = true;
+                }
+            }
+            Ev::Built(Err(out)) => {
+                self.building = false;
+                if let Some(who) = self.asked.take() {
+                    let tail: Vec<&str> = out.lines().rev().take(20).collect();
+                    let body = format!(
+                        "@{who} the build for your restart failed; collab goes on as it is:\n{}",
+                        tail.into_iter().rev().collect::<Vec<_>>().join("\n")
+                    );
+                    let _ = self.hub.notice_to("restart", &body, Some(&who));
+                }
+                self.entry(SYSTEM, None, Kind::Error, "/restart: the build failed; collab goes on as it is (Enter shows why)".into(), out);
+            }
+            Ev::Key(k) => self.key(k),
+            Ev::Paste(s) => {
+                // terminals paste line ends as \r, as insert_str mends them
+                let s = s.replace("\r\n", "\n").replace('\r', "\n");
+                match image_path(&s) {
+                    Some(path) => {
+                        let name = Path::new(&path).file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
+                        let mark = format!("[image {name}]");
+                        self.input.insert_str(&mark);
+                        self.pasted.push((mark, format!("[image: {path} (open it with Read)]")));
+                    }
+                    // a long text fits the composer as a short mark, as in
+                    // Claude Code
+                    None if s.lines().count() > PASTE_LINES || s.len() > PASTE_BYTES => {
+                        let n = self.pasted.iter().filter(|(m, _)| m.starts_with("[Pasted")).count() + 1;
+                        let lines = s.lines().count();
+                        let mark =
+                            if lines > 1 { format!("[Pasted text #{n} +{lines} lines]") } else { format!("[Pasted text #{n} {} chars]", s.chars().count()) };
+                        self.input.insert_str(&mark);
+                        self.pasted.push((mark, s));
+                    }
+                    None => self.input.insert_str(&s),
+                }
+                self.sel = None;
+            }
+            Ev::Redraw => {}
+            Ev::Pr(url, read) => {
+                self.pr_reading.remove(&url);
+                if let Some(read) = read {
+                    self.pr_seen.insert(url, read);
+                }
+            }
+            Ev::Post(p) => self.posted(p),
+            Ev::Agent(i, e) => self.agent_event(i, e),
+        }
+    }
+
+    /// The last posts before this start, then a rule where it begins: a
+    /// restart keeps what was said in sight. False when there
+    /// was nothing before.
+    fn replay(&mut self) -> bool {
+        // ↑ walks what was sent before it too
+        if let Some(sent) = std::fs::read_to_string(self.paths.data.join(SENT_FILE)).ok().and_then(|t| serde_json::from_str(&t).ok()) {
+            self.sent = sent;
+        }
+        // the stream as the last collab left it, the members' work too;
+        // none is posted while no collab runs, so its posts
+        // are all there are
+        if !self.restore() {
+            let mut recent = Vec::new();
+            if let Err(e) = self.hub.write(|s| s.recent(REPLAY, &mut recent)) {
+                crate::log!("collab: the posts before: {e}");
+            }
+            if recent.is_empty() {
+                return false;
+            }
+            for p in recent {
+                self.replayed(p);
+            }
+        }
+        let ix = self.entry(SYSTEM, None, Kind::Info, "collab started again".into(), String::new());
+        self.entries[ix].topic = "restarted".into();
+        true
+    }
+
+    /// Keeps the stream's last KEPT entries, and what the person sent, for
+    /// the next start.
+    fn keep(&self) -> io::Result<()> {
+        std::fs::write(self.paths.data.join(SENT_FILE), serde_json::to_string(&self.sent)?)?;
+        let mut out = String::new();
+        for e in &self.entries[self.entries.len().saturating_sub(KEPT)..] {
+            let kept = Kept {
+                at: e.at.clone(),
+                who: e.who.clone(),
+                agent: e.agent.map(|i| self.agents[i].name.clone()),
+                kind: e.kind,
+                text: e.text.clone(),
+                detail: e.detail.clone(),
+                fold: e.fold,
+                hidden: e.hidden,
+                run: e.run,
+                diff: e.diff.clone(),
+                topic: e.topic.clone(),
+                took: e.took,
+                post: e.post,
+            };
+            out.push_str(&serde_json::to_string(&kept)?);
+            out.push('\n');
+        }
+        std::fs::write(self.paths.data.join(STREAM_FILE), out)
+    }
+
+    /// The stream a last collab kept, if any, as it was but nothing live:
+    /// an ask unanswered is withdrawn, a call still running failed.
+    fn restore(&mut self) -> bool {
+        let file = self.paths.data.join(STREAM_FILE);
+        let Ok(text) = std::fs::read_to_string(&file) else { return false };
+        let _ = std::fs::remove_file(&file);
+        let mut any = false;
+        for k in text.lines().filter_map(|l| serde_json::from_str::<Kept>(l).ok()) {
+            // a start's own lines come again with this one, not once per restart
+            if k.who == SYSTEM && k.kind == Kind::Info && (k.topic == "restarted" || k.text.starts_with("collab for ")) {
+                continue;
+            }
+            let kind = match k.kind {
+                Kind::Ask(AskState::Pending) => Kind::Ask(AskState::Withdrawn),
+                Kind::Tool(ToolState::Running) => Kind::Tool(ToolState::Failed),
+                kind => kind,
+            };
+            let agent = k.agent.and_then(|n| agents::find(&self.agents, &n));
+            let out = shell_output(&k.text, &k.detail);
+            let tests = out.and_then(testrun::TestRun::read);
+            let diffs = out.map(gitdiff::read).unwrap_or_default();
+            let ci = out.filter(|_| k.text.contains("gh ")).and_then(ci::read);
+            let diags = out.filter(|_| k.text.contains("cargo ")).and_then(diags::read);
+            let ix = self.push(Entry {
+                at: k.at,
+                who: k.who,
+                agent,
+                kind,
+                text: k.text,
+                detail: k.detail,
+                ask: None,
+                fold: k.fold,
+                hidden: k.hidden,
+                run: k.run,
+                diff: k.diff,
+                since: Instant::now(),
+                topic: k.topic,
+                took: k.took,
+                post: k.post,
+                tests,
+                diffs,
+                ci,
+                diags,
+            });
+            if self.entries[ix].who == SYSTEM && kind == Kind::Notice {
+                if let Some((id, title)) = tsp::task_named(&self.entries[ix].text).filter(|_| matches!(self.entries[ix].topic.as_str(), "task" | "claim")) {
+                    self.titles.insert(id, title.to_owned());
+                }
+                self.answered(ix);
+            }
+            any = true;
+        }
+        any
+    }
+
+    /// A post from before this start, as `posted` shows it but with nothing
+    /// done again: no bell, not unread, no merge, restart or wake.
+    fn replayed(&mut self, p: crate::store::Recent) {
+        let human = self.opts.human.clone();
+        let kind = if p.author == human {
+            Kind::Mine
+        } else if p.author == SYSTEM {
+            Kind::Notice
+        } else {
+            let mut to_me = false;
+            for_each_mention(&p.body, |m| to_me |= m == human || m == "all");
+            Kind::Post { to_me }
+        };
+        let text = match kind {
+            Kind::Post { .. } => format!("[{}] {}", p.kind, p.body),
+            _ => p.body.clone(),
+        };
+        let ix = self.entry(&p.author, None, kind, text, p.body);
+        let e = &mut self.entries[ix];
+        e.post = p.id;
+        if let Some(at) = p.at {
+            e.at = at.with_timezone(&chrono::Local).format("%H:%M").to_string();
+        }
+        if p.author == SYSTEM {
+            e.topic = p.kind;
+            if (e.topic == "task" || e.topic == "claim")
+                && let Some((id, title)) = tsp::task_named(&e.text)
+            {
+                self.titles.insert(id, title.to_owned());
+            }
+            self.answered(ix);
+        }
+    }
+
+    /// Settles the notice an earlier one of the same task or branch waited
+    /// on; a restart asked or a poll closed waits on no one.
+    fn answered(&mut self, ix: usize) {
+        let e = &self.entries[ix];
+        match tsp::subject(&e.topic, &e.text) {
+            Some(s) => {
+                if let Some(before) = self.waits.insert(s, e.post) {
+                    self.settled.insert(before);
+                }
+            }
+            None if e.topic == "restart" || e.topic == "poll" => {
+                self.settled.insert(e.post);
+            }
+            None => {}
+        }
+    }
+
+    fn posted(&mut self, p: Posted) {
+        // a measurement changes no board line: the Tasks panel's lines again
+        if p.kind == "metric" {
+            self.phases.borrow_mut().0.clear();
+            self.measured.borrow_mut().take();
+        }
+        let human = self.opts.human.clone();
+        let kind = if p.author == human {
+            Kind::Mine
+        } else if p.author == SYSTEM {
+            Kind::Notice
+        } else {
+            let to_me = p.mentions.iter().any(|m| *m == human || m == "all");
+            if to_me {
+                self.bell();
+            }
+            Kind::Post { to_me }
+        };
+        let text = match kind {
+            Kind::Post { .. } => format!("[{}] {}", p.kind, p.body),
+            _ => p.body.clone(),
+        };
+        let ix = self.entry(&p.author, None, kind, text, p.body.clone());
+        self.entries[ix].post = p.id;
+        if p.author == SYSTEM {
+            self.entries[ix].topic.clone_from(&p.kind);
+            self.receipt(ix, &p);
+            self.answered(ix);
+            if (p.kind == "task" || p.kind == "claim")
+                && let Some((id, title)) = tsp::task_named(&p.body)
+            {
+                self.titles.insert(id, title.to_owned());
+            }
+        }
+        if kind == (Kind::Post { to_me: true }) {
+            self.unread.push(ix);
+        }
+        if let Some(i) = self.agents.iter().position(|a| a.name == p.author) {
+            // only what the member says after its post repeats it
+            self.turns[i] = (true, None);
+            self.runs[i] = None;
+        }
+        // a task went into review or out of it: the review cards follow now
+        if p.kind == "done" || p.kind == "review" {
+            self.checked = None;
+        }
+        // a branch marked ready (its work approved) is merged at once
+        if p.author == SYSTEM
+            && p.kind == "ready"
+            && let Some((who, _)) = p.body.strip_prefix('@').and_then(|b| b.split_once(' '))
+        {
+            self.merge(&format!("@{who}"));
+        }
+        if p.author == SYSTEM
+            && p.kind == "restart"
+            && let Some((who, _)) = p.body.strip_prefix('@').and_then(|b| b.split_once(' '))
+        {
+            self.restart_asked(who);
+        }
+        // collab's notices wake only the member they are for (a reviewer, an owner)
+        if p.author == SYSTEM && p.mentions.is_empty() {
+            return;
+        }
+        // wake the members mentioned, other than the author; the user's
+        // message that mentions no one is for everyone
+        let all = p.author == human && p.mentions.is_empty();
+        let mut targets: Vec<usize> = if all { (0..self.agents.len()).collect() } else { Vec::new() };
+        targets.retain(|&i| !self.agents[i].removed);
+        for m in &p.mentions {
+            for (i, a) in self.agents.iter().enumerate() {
+                if !a.removed && a.name != p.author && (m == "all" || *m == a.name) && !targets.contains(&i) {
+                    targets.push(i);
+                }
+            }
+        }
+        // whom it reached, and when: a working member hears it once its turn
+        // ends, an idle one while a restart waits after it
+        if !targets.is_empty() {
+            let (mut now, mut turn, mut restart) = (Vec::new(), Vec::new(), Vec::new());
+            for &i in &targets {
+                let a = &self.agents[i];
+                let busy = matches!(a.status, Status::Working | Status::Asking);
+                let to = if busy {
+                    &mut turn
+                } else if self.waiting {
+                    &mut restart
+                } else {
+                    &mut now
+                };
+                to.push(format!("@{}", a.name));
+            }
+            let got = !now.is_empty();
+            let mut line = String::new();
+            for (who, when) in [(now, ""), (turn, "after their turn: "), (restart, "after the restart: ")] {
+                if !who.is_empty() {
+                    line.push_str(if line.is_empty() { "\n→ " } else { " · " });
+                    line.push_str(when);
+                    line.push_str(&who.join(" "));
+                }
+            }
+            self.entries[ix].text.push_str(&line);
+            // a post an idle member got at once cannot be taken back
+            if p.author == human && got {
+                self.reached.insert(p.id);
+            }
+        }
+        for i in targets {
+            let text = format!(
+                "[collab] #{} @{} wrote to {}:\n{}\n\nCall `read` first: it has everything new in the group and the task board.",
+                p.id,
+                p.author,
+                if all || p.mentions.iter().any(|m| m == "all") { "everyone" } else { "you" },
+                p.body
+            );
+            self.tell(i, p.id, text);
+        }
+    }
+
+    /// A claim notice starts a task's clock; a done notice gets how long
+    /// since and what its owner spent ("· 14m · $1.20").
+    fn receipt(&mut self, ix: usize, p: &Posted) {
+        use std::fmt::Write as _;
+        let Some((who, rest)) = p.body.strip_prefix('@').and_then(|b| b.split_once(' ')) else { return };
+        let verb = if p.kind == "claim" {
+            "claimed task "
+        } else if p.kind == "done" {
+            "finished task "
+        } else {
+            return;
+        };
+        let Some(id) = rest.strip_prefix(verb).and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next()).and_then(|n| n.parse::<i64>().ok()) else { return };
+        let Some(spent) = self.agents.iter().find(|a| a.name == who).map(Agent::cost) else { return };
+        if p.kind == "claim" {
+            // a task sent back and claimed again keeps its first clock
+            self.claims.entry(id).or_insert((Instant::now(), spent));
+        } else if let Some(&(at, before)) = self.claims.get(&id) {
+            let e = &mut self.entries[ix];
+            let _ = write!(e.text, "\n· {} · ${:.2}", elapsed(at.elapsed()), (spent - before).max(0.0));
+        }
+    }
+
+    /// Tells the hub who the members are, for picking reviewers.
+    fn sync_roster(&self) {
+        self.hub.set_roster(self.agents.iter().filter(|a| !a.removed).map(|a| a.name.clone()).collect());
+    }
+
+    /// Wakes the members that hold tasks from an earlier run of collab, to
+    /// go on with them. After a restart (`asked`: who asked for it, empty
+    /// for the person) of the rest as many are woken as there are open
+    /// tasks to take, one at least, to go on with the work rather than wait
+    /// for the person; but not those `waking` already for what they were
+    /// told while it waited.
+    ///
+    /// First, what members that are not in the group any more held goes
+    /// back: their tasks reopen, their reviews go to others (woken then).
+    fn resume_held(&mut self, asked: Option<&str>, waking: &[&str]) {
+        let mut held = Vec::new();
+        if let Err(e) = self.hub.write(|s| s.held(&mut held)) {
+            return self.error(format!("database error: {e}"));
+        }
+        let member = |n: &str| self.agents.iter().any(|a| !a.removed && a.name == n);
+        let mut gone: Vec<(String, bool)> = Vec::new();
+        for h in &held {
+            let who = if h.review { h.reviewer.clone() } else { Some(h.owner.clone()) };
+            if let Some(w) = who.filter(|w| !member(w))
+                && !gone.contains(&(w.clone(), h.review))
+            {
+                gone.push((w, h.review));
+            }
+        }
+        let mut handed = Vec::new();
+        for (name, review) in gone {
+            let result = if review {
+                crate::server::hand_over_reviews(&self.hub, &name).map(|ids| handed.extend(ids))
+            } else {
+                let mut ids = Vec::new();
+                self.hub.write(|s| s.release(&name, &mut ids)).and_then(|()| {
+                    let ids: Vec<String> = ids.iter().map(i64::to_string).collect();
+                    self.hub.post(SYSTEM, "leave", &format!("@{name} is not a member; reopened task {}", ids.join(", "))).map(drop)
+                })
+            };
+            if let Err(e) = result {
+                self.error(format!("database error: {e}"));
+            }
+        }
+        held.clear();
+        if let Err(e) = self.hub.write(|s| s.held(&mut held)) {
+            return self.error(format!("database error: {e}"));
+        }
+        // of those holding nothing, as many go on as there are open tasks to
+        // take, one at least to find the next: not each for nothing
+        let mut idle = self.hub.write(|s| s.open_leaves()).unwrap_or(0).max(1);
+        for i in 0..self.agents.len() {
+            let name = self.agents[i].name.clone();
+            let mut lines = String::new();
+            // a review whose check runs again wakes its reviewer by its pass, once
+            let mut checked = false;
+            for h in &held {
+                if !h.review && h.owner == name {
+                    lines.push_str(&format!("\n- task {} is yours: {}", h.id, h.title));
+                } else if h.review && h.reviewer.as_deref() == Some(&name) && !handed.contains(&h.id) {
+                    if self.hub.checking(h.id) {
+                        checked = true;
+                    } else {
+                        lines.push_str(&format!("\n- you review task {} by @{}: {}", h.id, h.owner, h.title));
+                    }
+                }
+            }
+            if !lines.is_empty() {
+                let text = format!("[collab] collab started again; what you held is still yours:{lines}\n\nCall `read`, then go on where you left off.");
+                self.tell(i, 0, text);
+            } else if let Some(who) = asked.filter(|_| !checked && !waking.contains(&name.as_str()) && !self.agents[i].removed && idle > 0) {
+                idle -= 1;
+                let by = if who.is_empty() { String::new() } else { format!(" (@{who} asked for it)") };
+                let text = format!(
+                    "[collab] collab restarted{by} and runs what was merged since. Nothing on the board is yours.\n\nCall `read`, then go on: take open work, or start what moves the project. If there is nothing, end your turn."
+                );
+                self.tell(i, 0, text);
+            }
+        }
+    }
+
+    /// Where the group's rules are and what a rule is, for /help: the file
+    /// is the group's, out of the project, so the person would not find it;
+    /// and where what the person allowed always is, to take
+    /// a rule back.
+    fn rules_help(&self) -> String {
+        format!(
+            "{} — a line TOOL | TEXT | MESSAGE refuses a member's call of TOOL that holds TEXT, with MESSAGE. Allowed always (Ctrl+A), for every member: {}, a rule a line",
+            self.paths.data.join(crate::rules::FILE).display(),
+            self.paths.data.join(agents::ALLOWED).display()
+        )
+    }
+
+    /// Of the wakes held over a restart, those about a message the member
+    /// read while the restart waited go, as a turn's end flushes none it
+    /// read: else an old review's wake comes for a task done long before.
+    fn unread_wakes(&self, told: &mut Vec<(String, i64, String)>) {
+        told.retain(|(name, about, _)| *about == 0 || self.hub.write(|s| s.seen_of(name)).is_ok_and(|seen| *about > seen));
+    }
+
+    fn tell(&mut self, i: usize, about: i64, text: String) {
+        let a = &mut self.agents[i];
+        if a.removed {
+            return;
+        }
+        // a waiting restart starts no new turn: it is told after
+        if self.waiting && !matches!(a.status, Status::Working | Status::Asking) {
+            self.held.push((a.name.clone(), about, text));
+            return;
+        }
+        if matches!(a.status, Status::NotStarted | Status::Exited) && a.session.is_none() {
+            // a new conversation has read none of the group
+            self.hub.rewind(&a.name, REREAD);
+        }
+        // its new turn makes what it thought comes next past
+        if self.ghost.as_ref().is_some_and(|g| g.strip_prefix('@').and_then(|g| g.strip_prefix(a.name.as_str())).is_some_and(|g| g.starts_with(' '))) {
+            self.ghost = None;
+        }
+        if let Err(e) = a.tell(about, text, &self.paths, &self.opts, i, &self.agent_tx) {
+            let name = a.name.clone();
+            self.error(format!("could not reach @{name}: {e}"));
+        }
+    }
+
+    fn agent_event(&mut self, i: usize, e: AgentEvent) {
+        let name = self.agents[i].name.clone();
+        match e {
+            AgentEvent::Delta(d) => match self.live[i] {
+                Some(ix) => {
+                    self.entries[ix].text.push_str(&d);
+                    self.entries[ix].detail.push_str(&d);
+                }
+                None if d.trim().is_empty() => {}
+                None => {
+                    self.live[i] = Some(self.entry(&name, Some(i), Kind::Text, d.clone(), d));
+                    self.runs[i] = None;
+                }
+            },
+            AgentEvent::Text(t) => {
+                // the whole text takes the place of the one written so far
+                let ix = match self.live[i].take() {
+                    Some(ix) => {
+                        self.entries[ix].text.clone_from(&t);
+                        self.entries[ix].detail = t;
+                        ix
+                    }
+                    None => {
+                        let first = t.clone();
+                        self.entry(&name, Some(i), Kind::Text, first, t)
+                    }
+                };
+                self.turns[i].1 = Some(ix);
+                self.runs[i] = None;
+            }
+            // a thought between tool calls leaves their run whole
+            AgentEvent::Thinking(t) => {
+                self.entry(&name, Some(i), Kind::Thinking, t, String::new());
+            }
+            AgentEvent::ToolUse { id, name: tool, input } => {
+                if agents::is_quiet_tool(&tool) {
+                    self.agents[i].doing = Some(tool.trim_start_matches("mcp__collab__").to_owned());
+                    return;
+                }
+                let mut s = agents::summary(&tool, &input, &self.agents[i].dir);
+                self.agents[i].doing = Some(s.clone());
+                let diff = edit_diff(&tool, &input);
+                if !diff.is_empty() {
+                    let count = |m: Mark| diff.iter().filter(|(k, _)| *k == m).count();
+                    s = format!("{s}  +{} −{}", count(Mark::Add), count(Mark::Del));
+                }
+                let detail = if diff.is_empty() { serde_json::to_string_pretty(&input).unwrap_or_default() } else { String::new() };
+                let ix = self.entry(&name, Some(i), Kind::Tool(ToolState::Running), s, detail);
+                self.tools.insert(id, ix);
+                if !diff.is_empty() {
+                    // a change to the code is what the person wants to see: it stays out of runs
+                    self.entries[ix].diff = diff;
+                    self.runs[i] = None;
+                    return;
+                }
+                // the run shows as its latest call; a failed call stays out of it
+                if let Some(prev) = self.runs[i].filter(|&p| self.entries[p].kind != Kind::Tool(ToolState::Failed)) {
+                    self.entries[prev].hidden = true;
+                    self.entries[ix].run = self.entries[prev].run + 1;
+                }
+                self.runs[i] = Some(ix);
+            }
+            AgentEvent::ToolResult { id, is_error, text } => {
+                // a shell sent to the background says where its output goes
+                if let Some((job, out)) =
+                    text.strip_prefix("Command running in background with ID: ").and_then(|t| t.split_once(". Output is being written to: "))
+                    && let Some(j) = self.agents[i].jobs.iter_mut().find(|j| j.id == job)
+                {
+                    j.out = Some(out.split(". ").next().unwrap_or(out).trim_end_matches('.').into());
+                }
+                let Some(ix) = self.tools.remove(&id) else { return };
+                // on GitHub every pull request is the person's: collab says
+                // which member opened it
+                if !is_error
+                    && self.entries[ix].detail.contains("gh pr create")
+                    && let Some(url) = pr_url(&text)
+                {
+                    let n = url.rsplit('/').next().unwrap_or_default();
+                    let _ = self.hub.notice_to("pr", &format!("@{name} opened PR #{n}: {url}"), None);
+                }
+                let e = &mut self.entries[ix];
+                e.kind = Kind::Tool(if is_error { ToolState::Failed } else { ToolState::Ok });
+                // a failure is worth seeing even after later calls
+                e.hidden &= !is_error;
+                e.took = Some(e.since.elapsed());
+                if let Some(t) = took(e.since.elapsed()) {
+                    e.text.push_str(" · ");
+                    e.text.push_str(&t);
+                }
+                if is_error {
+                    let why = failure(&text);
+                    if !why.is_empty() {
+                        e.text.push_str(" → ");
+                        e.text.push_str(&why);
+                    }
+                }
+                e.detail.push_str("\n\n── result ──\n");
+                let room = MAX_DETAIL.saturating_sub(e.detail.len());
+                let cut = text.floor_char_boundary(room.min(text.len()));
+                e.detail.push_str(&text[..cut]);
+                let out = shell_output(&e.text, &e.detail);
+                e.tests = out.and_then(testrun::TestRun::read);
+                e.diffs = out.map(gitdiff::read).unwrap_or_default();
+                e.ci = out.filter(|_| e.text.contains("gh ")).and_then(ci::read);
+                e.diags = out.filter(|_| e.text.contains("cargo ")).and_then(diags::read);
+            }
+            AgentEvent::Ask { request_id, tool, input, suggestions } => {
+                let s = agents::summary(&tool, &input, &self.agents[i].dir);
+                let detail = serde_json::to_string_pretty(&input).unwrap_or_default();
+                // what the person allowed always for another member, or before
+                // this member's session, is allowed again unasked
+                let rules = agents::allow_rules(&suggestions);
+                if !rules.is_empty() && rules.iter().all(|r| agents::allowed(&self.paths).contains(r)) {
+                    if let Err(e) = self.agents[i].answer(&request_id, &input, &suggestions, true, true) {
+                        self.error(format!("could not answer @{name}: {e}"));
+                    }
+                    return;
+                }
+                let ix = self.entry(&name, Some(i), Kind::Ask(AskState::Pending), s, detail);
+                self.entries[ix].ask = Some(AskReq { request_id, input, suggestions });
+                self.asks.push_back(ix);
+                self.agents[i].status = Status::Asking;
+                self.bell();
+            }
+            AgentEvent::AskWithdrawn { request_id } => {
+                if let Some(pos) = self.asks.iter().position(|&ix| self.entries[ix].ask.as_ref().is_some_and(|a| a.request_id == request_id)) {
+                    let ix = self.asks.remove(pos).expect("found");
+                    self.settle(ix, AskState::Withdrawn);
+                }
+            }
+            // a resume that failed ends its turn before it starts: the
+            // process's exit starts a new session
+            AgentEvent::TurnEnd { .. } if self.agents[i].resuming => {}
+            AgentEvent::Context(tokens) => self.agents[i].context = tokens,
+            AgentEvent::TurnEnd { is_error, cost, window } => {
+                self.withdraw_asks(i);
+                self.runs[i] = None;
+                self.live[i] = None;
+                if let (true, Some(ix)) = std::mem::take(&mut self.turns[i]) {
+                    self.entries[ix].fold = true;
+                }
+                if let Some(since) = self.agents[i].since {
+                    self.turn_receipt(i, since, is_error);
+                }
+                self.agents[i].on_turn_end(cost, window);
+                if is_error {
+                    self.info(format!("@{name}'s turn ended early (interrupted or failed)"));
+                }
+                if self.waiting {
+                    // what came during the turn waits for the restart too
+                    let queue = std::mem::take(&mut self.agents[i].queue);
+                    self.held.extend(queue.into_iter().map(|(about, t)| (name.clone(), about, t)));
+                }
+                let seen = self.hub.seen(&name);
+                if let Err(e) = self.agents[i].flush(seen) {
+                    self.error(format!("could not reach @{name}: {e}"));
+                }
+            }
+            // silent in Claude Code's output otherwise: the person sees why
+            // a member may have forgotten something
+            AgentEvent::Compacted { auto, before } => {
+                let how = if auto { "it was full" } else { "asked" };
+                // no "0K" when Claude Code gave no count
+                let text = match before / 1000 {
+                    0 => format!("@{name}'s context was compacted ({how})"),
+                    k => format!("@{name}'s context was compacted ({how}; {k}K tokens before)"),
+                };
+                let ix = self.entry(&name, Some(i), Kind::Info, text, String::new());
+                self.entries[ix].topic = "compacted".into();
+            }
+            // the shells it runs in the background now: one already known
+            // keeps its start and output file
+            AgentEvent::Jobs(now) => {
+                let mut before = std::mem::take(&mut self.agents[i].jobs);
+                self.agents[i].jobs = now
+                    .into_iter()
+                    .map(|(id, what)| match before.iter().position(|j| j.id == id) {
+                        Some(k) => agents::Job { what, ..before.swap_remove(k) },
+                        None => agents::Job { id, what, since: std::time::Instant::now(), out: None },
+                    })
+                    .collect();
+            }
+            AgentEvent::Session(id) => {
+                let a = &mut self.agents[i];
+                a.resuming = false;
+                a.first = None;
+                if a.session.as_deref() != Some(&id) {
+                    let origin = a.origin.clone();
+                    if let Err(e) = self.hub.write(|s| s.save_session(&name, &id, origin.as_deref())) {
+                        self.error(format!("could not save @{name}'s session: {e}"));
+                    }
+                    self.agents[i].session = Some(id);
+                }
+            }
+            // what the person might write next, to the member that thought
+            // of it: the empty composer offers it, Tab takes it;
+            // not one that guesses collab's own word to it
+            AgentEvent::Suggestion(text) => {
+                let text = text.trim();
+                if !text.is_empty() && !text.starts_with("[collab]") {
+                    self.ghost = Some(format!("@{name} {text}"));
+                }
+            }
+            AgentEvent::Exited if self.agents[i].resuming => {
+                let a = &mut self.agents[i];
+                a.on_exit();
+                a.resuming = false;
+                a.session = None;
+                let first = a.first.take();
+                if let Err(e) = self.hub.write(|s| s.forget_session(&name)) {
+                    self.error(format!("could not forget @{name}'s session: {e}"));
+                }
+                self.info(format!("@{name}'s session could not be continued; it starts a new one"));
+                if let Some(text) = first {
+                    self.tell(i, 0, text);
+                }
+            }
+            AgentEvent::Exited => {
+                self.withdraw_asks(i);
+                self.turns[i] = (false, None);
+                self.runs[i] = None;
+                self.live[i] = None;
+                self.agents[i].on_exit();
+                if !self.agents[i].removed {
+                    self.info(format!("@{name}'s process ended; a message to @{name} starts it again"));
+                }
+            }
+        }
+    }
+
+    fn withdraw_asks(&mut self, agent: usize) {
+        let mine: Vec<usize> = self.asks.iter().copied().filter(|&ix| self.entries[ix].agent == Some(agent)).collect();
+        self.asks.retain(|ix| !mine.contains(ix));
+        for ix in mine {
+            self.settle(ix, AskState::Withdrawn);
+        }
+    }
+
+    /// Marks a request answered and puts its member back to work.
+    fn settle(&mut self, ix: usize, state: AskState) {
+        self.entries[ix].kind = Kind::Ask(state);
+        if let Some(a) = self.entries[ix].agent {
+            let still = self.asks.iter().any(|&j| self.entries[j].agent == Some(a));
+            if !still && self.agents[a].status == Status::Asking {
+                self.agents[a].status = Status::Working;
+            }
+        }
+    }
+
+    fn answer(&mut self, allow: bool, always: bool) {
+        let Some(ix) = self.asks.pop_front() else { return };
+        let (Some(a), Some(req)) = (self.entries[ix].agent, self.entries[ix].ask.as_ref()) else { return };
+        // always is the group's, past this session: every member starts
+        // with it, and one running is not asked it again
+        let rules = if allow && always { agents::allow_rules(&req.suggestions) } else { Vec::new() };
+        if let Err(e) = self.agents[a].answer(&req.request_id, &req.input, &req.suggestions, allow, always) {
+            let name = self.agents[a].name.clone();
+            self.error(format!("could not answer @{name}: {e}"));
+        }
+        if !rules.is_empty()
+            && let Err(e) = agents::keep_allowed(&self.paths, &rules)
+        {
+            self.error(format!("could not keep the rule: {e}"));
+        }
+        self.settle(ix, if allow { AskState::Allowed } else { AskState::Denied });
+    }
+
+    fn key(&mut self, k: KeyEvent) {
+        let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
+        // Ctrl+D leaves, as a shell's end of input: only with nothing being
+        // written, so a slip loses no message; Ctrl+C no longer
+        // does, so a copy's habit does not stop the group
+        if ctrl && k.code == KeyCode::Char('d') {
+            self.quit = self.input.text().is_empty();
+            return;
+        }
+        // a reply under a post in My messages takes the keys but Esc
+        if let Some((open, scroll)) = self.panel
+            && (self.replying().is_none() || k.code == KeyCode::Esc)
+        {
+            self.panel = match k.code {
+                KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => None,
+                // its own key closes a panel, the other's switches to it
+                KeyCode::Char('t') if ctrl => (open != Panel::Tasks).then_some((Panel::Tasks, 0)),
+                KeyCode::Char('o') if ctrl => (open != Panel::Members).then_some((Panel::Members, 0)),
+                KeyCode::Up => Some((open, scroll.saturating_sub(1))),
+                KeyCode::Down => Some((open, scroll.saturating_add(1).min(self.panel_end.get()))),
+                KeyCode::PageUp => Some((open, scroll.saturating_sub(20))),
+                KeyCode::PageDown => Some((open, scroll.saturating_add(20).min(self.panel_end.get()))),
+                _ => Some((open, scroll)),
+            };
+            return;
+        }
+        if let Some((ix, scroll)) = self.detail {
+            match k.code {
+                KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => self.detail = None,
+                KeyCode::Up => self.detail = Some((ix, scroll.saturating_sub(1))),
+                KeyCode::Down => self.detail = Some((ix, scroll.saturating_add(1))),
+                KeyCode::PageUp => self.detail = Some((ix, scroll.saturating_sub(20))),
+                KeyCode::PageDown => self.detail = Some((ix, scroll.saturating_add(20))),
+                _ => {}
+            }
+            return;
+        }
+        let alt = k.modifiers.contains(KeyModifiers::ALT);
+        // while a / or @ list shows: ↑↓ pick, Tab or Enter completes
+        let listed = self.list().len();
+        if listed > 0 && !ctrl && !alt {
+            match k.code {
+                KeyCode::Up => return self.pick = (self.pick.min(listed - 1) + listed - 1) % listed,
+                KeyCode::Down => return self.pick = (self.pick.min(listed - 1) + 1) % listed,
+                KeyCode::Tab | KeyCode::Enter if self.complete(k.code == KeyCode::Enter) => return,
+                _ => {}
+            }
+        }
+        self.pick = 0;
+        // Tab on an empty composer takes what it offers
+        if k.code == KeyCode::Tab
+            && self.input.is_empty()
+            && self.replying().is_none()
+            && let Some(g) = self.ghost.take()
+        {
+            return self.input.set(g);
+        }
+        match k.code {
+            // permission requests take Ctrl keys only, so typing never answers one
+            KeyCode::Char('y') if ctrl => self.answer(true, false),
+            KeyCode::Char('a') if ctrl => self.answer(true, true),
+            KeyCode::Char('n') if ctrl => self.answer(false, false),
+            // some terminals send Ctrl+H for Backspace
+            KeyCode::Backspace | KeyCode::Char('h') if k.code == KeyCode::Backspace || ctrl => self.input.backspace(),
+            KeyCode::Delete => self.input.delete(),
+            KeyCode::Left => self.input.left(),
+            KeyCode::Right => self.input.right(),
+            KeyCode::Home => self.input.home(),
+            KeyCode::End => self.input.end(),
+            KeyCode::Char('e') if ctrl => self.input.end(),
+            KeyCode::Char('w') if ctrl => self.input.delete_word(),
+            KeyCode::Char('u') if ctrl => self.input.delete_to_home(),
+            KeyCode::Char('j') if ctrl => self.input.insert('\n'),
+            KeyCode::Enter if alt || k.modifiers.contains(KeyModifiers::SHIFT) => self.input.insert('\n'),
+            KeyCode::Char('g') if ctrl => self.next_mention(),
+            KeyCode::Char('t') if ctrl => self.panel = Some((Panel::Tasks, 0)),
+            KeyCode::Char('o') if ctrl => self.panel = Some((Panel::Members, 0)),
+            KeyCode::Char('f') if ctrl => {
+                self.filter = match self.filter {
+                    Filter::All => Filter::Group,
+                    Filter::Group if !self.agents.is_empty() => Filter::Agent(0),
+                    Filter::Agent(i) if i + 1 < self.agents.len() => Filter::Agent(i + 1),
+                    _ => Filter::All,
+                };
+                self.sel = None;
+            }
+            KeyCode::Char(c) if !ctrl => self.input.insert(c),
+            KeyCode::Enter if !self.input.is_empty() => {
+                // before the pasted ones are put in, which it would wrap again
+                let mut text = attachments(&self.input.take());
+                text = self.unmarked(text);
+                self.pasted.clear();
+                self.submit(text.trim());
+                self.sel = None;
+                // answering is reading; in tern My messages keeps each
+                // unread until it is opened there
+                if !self.tern {
+                    self.unread.clear();
+                }
+            }
+            KeyCode::Enter => {
+                if let Some(s) = self.sel {
+                    self.detail = Some((s, 0));
+                }
+            }
+            KeyCode::Esc => {
+                self.sel = None;
+                self.input.clear();
+                self.pasted.clear();
+            }
+            KeyCode::Up => self.select(-1),
+            KeyCode::Down => self.select(1),
+            KeyCode::PageUp => self.select(-10),
+            KeyCode::PageDown => self.select(10),
+            // to see what a terminal sends for a key collab does not know
+            _ => crate::log!("key not handled: {k:?}"),
+        }
+    }
+
+    /// The post read whole in My messages, which what is written answers.
+    fn replying(&self) -> Option<&Entry> {
+        if !matches!(self.panel, Some((Panel::Inbox, _))) {
+            return None;
+        }
+        self.reading.and_then(|i| self.entries.get(i)).filter(|e| e.post > 0)
+    }
+
+    fn visible(&self, e: &Entry) -> bool {
+        // a request shows above the message line until answered, and its
+        // tool call is already in the stream
+        if matches!(e.kind, Kind::Ask(_)) {
+            return false;
+        }
+        match self.filter {
+            Filter::All => !e.hidden,
+            Filter::Group => matches!(e.kind, Kind::Mine | Kind::Post { .. } | Kind::Notice),
+            Filter::Agent(i) => e.agent == Some(i) || e.who == self.agents[i].name,
+        }
+    }
+
+    fn select(&mut self, by: isize) {
+        let shown: Vec<usize> = (0..self.entries.len()).filter(|&i| self.visible(&self.entries[i])).collect();
+        if shown.is_empty() {
+            return;
+        }
+        let at = match self.sel.and_then(|s| shown.iter().position(|&i| i == s)) {
+            Some(p) => p as isize + by,
+            None if by < 0 => shown.len() as isize + by,
+            None => return,
+        };
+        self.sel = if at >= shown.len() as isize { None } else { Some(shown[at.max(0) as usize]) };
+        self.unread.retain(|&i| Some(i) != self.sel);
+    }
+
+    /// Selects the oldest post that mentions the user and is not read yet.
+    fn next_mention(&mut self) {
+        if self.unread.is_empty() {
+            return;
+        }
+        let ix = self.unread.remove(0);
+        if !self.visible(&self.entries[ix]) {
+            self.filter = Filter::All;
+        }
+        self.sel = Some(ix);
+    }
+
+    /// The text with each paste's mark put back as what it stands for.
+    fn unmarked(&self, mut text: String) -> String {
+        for (mark, full) in &self.pasted {
+            text = text.replace(mark, full);
+        }
+        text
+    }
+
+    fn submit(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        self.recall = None;
+        // what was offered before the person wrote is past
+        self.ghost = None;
+        if self.sent.last().is_none_or(|l| l != text) {
+            if self.sent.len() == SENT {
+                self.sent.remove(0);
+            }
+            self.sent.push(text.to_owned());
+        }
+        let human = self.opts.human.clone();
+        let (cmd, rest) = text.split_once(' ').map_or((text, ""), |(c, r)| (c, r.trim()));
+        match cmd {
+            "/quit" | "/exit" => self.quit = true,
+            "/restart" => self.restart(),
+            "/rename" => self.rename(rest),
+            // tern lists them in a panel
+            "/help" if self.tern => self.panel = Some((Panel::Keys, 0)),
+            "/help" => {
+                let mut help = String::new();
+                for (c, what) in COMMANDS {
+                    help.push_str(&format!("{c:<15}{what}\n"));
+                }
+                self.info(help + HELP + "\nRules: " + &self.rules_help());
+            }
+            // the user sees everything, so is never behind
+            "/task" if !rest.is_empty() => {
+                if let Err(e) = self.hub.add_task(rest, &human, None, &[], i64::MAX, &mut String::new()) {
+                    self.error(format!("database error: {e}"));
+                }
+            }
+            "/poll" => self.poll(rest),
+            "/vote" => {
+                let mut it = rest.splitn(3, ' ');
+                let (Some(Ok(id)), Some(choice), Some(why)) = (it.next().map(str::parse::<i64>), it.next(), it.next().map(str::trim).filter(|w| !w.is_empty()))
+                else {
+                    return self.info("/vote 3 option why: the why too, as members give".into());
+                };
+                let mut out = String::new();
+                match self.hub.vote(id, &human, choice, why, &mut out) {
+                    Ok(_) => self.info(out),
+                    Err(e) => self.error(format!("database error: {e}")),
+                }
+            }
+            "/review" => {
+                let mut it = rest.splitn(3, ' ');
+                let (Some(Ok(id)), Some(verdict @ ("ok" | "back")), Some(note)) =
+                    (it.next().map(str::parse::<i64>), it.next(), it.next().map(str::trim).filter(|n| !n.is_empty()))
+                else {
+                    return self.info("/review 3 ok note, or /review 3 back what to fix: the note too, as members give".into());
+                };
+                let mut out = String::new();
+                match crate::server::review(&self.hub, &self.paths.root, &human, id, verdict == "ok", note, &[], &[], &mut out) {
+                    Ok(_) => self.info(out),
+                    Err(e) => self.error(format!("database error: {e}")),
+                }
+            }
+            "/keep" => {
+                let Ok(id) = rest.trim().trim_start_matches('#').parse::<i64>() else {
+                    return self.info("/keep 12: the message's number".into());
+                };
+                let said = match self.hub.write(|s| s.toggle_kept(id)) {
+                    Ok(None) => return self.info(format!("no message #{id}")),
+                    Ok(Some(true)) => format!("@{human} keeps #{id} as a standing decision: every member's brief carries it from its next start"),
+                    Ok(Some(false)) => format!("@{human} no longer keeps #{id} as a standing decision"),
+                    Err(e) => return self.error(format!("database error: {e}")),
+                };
+                if let Err(e) = self.hub.notice_to("keep", &said, None) {
+                    self.error(format!("database error: {e}"));
+                }
+            }
+            "/assign" => self.assign(rest),
+            "/merge" => self.merge(rest),
+            "/spawn" => self.spawn(rest),
+            "/kill" => self.remove(rest),
+            "/stop" => {
+                let mut named = Vec::new();
+                for_each_mention(rest, |n| named.push(n.to_owned()));
+                if named.is_empty() {
+                    return self.info("/stop @name or /stop @all".into());
+                }
+                self.interrupt(&named);
+            }
+            // a path (tern's pasted screenshot) is a message, not a command
+            _ if cmd.starts_with('/') && !cmd[1..].contains('/') => self.info(format!("unknown command {cmd}; /help lists them")),
+            _ => {
+                let body = match text.strip_prefix('!') {
+                    Some(urgent) => {
+                        let mut named = Vec::new();
+                        for_each_mention(urgent, |n| named.push(n.to_owned()));
+                        self.interrupt(&named);
+                        urgent
+                    }
+                    None => text,
+                };
+                // written under a post read in My messages: a reply to it,
+                // which says what it answers
+                let reply = self.replying().map(|e| reply(e, &human, body));
+                if let Err(e) = self.hub.post(&human, "say", reply.as_deref().unwrap_or(body)) {
+                    self.error(format!("database error: {e}"));
+                }
+                // sent, My messages is back on its list, the draft back
+                if reply.is_some() {
+                    self.reading = None;
+                    self.left_post();
+                }
+            }
+        }
+    }
+
+    /// Adds a member while the group runs; it starts on its first message.
+    fn spawn(&mut self, rest: &str) {
+        let name = rest.trim_start_matches('@');
+        if !valid_name(name) || name == self.opts.human {
+            return self.info("/spawn name: 1 to 32 of a-z 0-9 _ -, not yours".into());
+        }
+        match agents::find(&self.agents, name) {
+            Some(i) if !self.agents[i].removed => return self.info(format!("@{name} is already a member")),
+            Some(i) => {
+                self.agents[i].removed = false;
+                self.agents[i].status = Status::NotStarted;
+            }
+            None => {
+                let dir = agents::workdir(&self.paths, name);
+                self.agents.push(Agent::new(name, dir, None, None));
+                self.turns.push((false, None));
+                self.runs.push(None);
+                self.live.push(None);
+            }
+        }
+        self.sync_roster();
+        self.info(format!("@{name} is a member; it starts on its first message"));
+    }
+
+    /// Takes a member out: its process stops and its claimed tasks reopen.
+    fn remove(&mut self, rest: &str) {
+        let name = rest.trim_start_matches('@');
+        let Some(i) = agents::find(&self.agents, name).filter(|&i| !self.agents[i].removed) else {
+            return self.info(format!("/kill @name: @{name} is not a member"));
+        };
+        self.withdraw_asks(i);
+        self.agents[i].remove();
+        self.sync_roster();
+        if let Filter::Agent(f) = self.filter
+            && f == i
+        {
+            self.filter = Filter::All;
+        }
+        self.info(format!("@{name} stopped and left the group; its worktree stays; /spawn {name} brings it back"));
+    }
+
+    /// Takes back the person's post `id` that waits in members' queues:
+    /// out of them, out of the group, and a line in the stream for it.
+    /// Only while no member has it: none got it idle, none read it in the
+    /// group. Its text is back in the composer, to mend, over
+    /// a draft written meanwhile.
+    fn unsend(&mut self, id: i64) {
+        if !self.cancellable(id) {
+            return self.info("cancel: a member has it already".into());
+        }
+        for a in &mut self.agents {
+            a.queue.retain(|(about, _)| *about != id);
+        }
+        self.held.retain(|(_, about, _)| *about != id);
+        if let Err(e) = self.hub.unpost(id, &self.opts.human) {
+            return self.info(format!("cancel: {e}"));
+        }
+        if let Some(e) = self.entries.iter_mut().rev().find(|e| e.post == id && e.kind == Kind::Mine) {
+            let first = e.text.lines().next().unwrap_or_default();
+            e.text = format!("taken back: {}", cut(first, 80));
+            e.kind = Kind::Info;
+            // always back to mend; a draft written meanwhile stays under it
+            let taken = std::mem::take(&mut e.detail);
+            let text = if self.input.is_empty() { taken } else { format!("{taken}\n{}", self.input.text()) };
+            self.input.set(text);
+        }
+    }
+
+    /// Whether the person's post `id` reached no member yet.
+    fn cancellable(&self, id: i64) -> bool {
+        !self.reached.contains(&id) && self.agents.iter().all(|a| self.hub.seen(&a.name) < id)
+    }
+
+    fn interrupt(&mut self, named: &[String]) {
+        for i in 0..self.agents.len() {
+            if named.iter().any(|n| n == "all" || *n == self.agents[i].name)
+                && let Err(e) = self.agents[i].interrupt()
+            {
+                let name = self.agents[i].name.clone();
+                self.error(format!("could not interrupt @{name}: {e}"));
+            }
+        }
+    }
+
+    /// Starts collab again. When collab is built from this project, the
+    /// new build is made first: the restart comes when it succeeds.
+    fn restart(&mut self) {
+        if self.building {
+            return self.info("/restart: the build is running; the restart follows it".into());
+        }
+        // the person's own /restart does not wait for a member's
+        self.asked = None;
+        if !self.build() {
+            self.restart = true;
+            self.quit = true;
+        }
+    }
+
+    /// A member asked to restart: as /restart, but once built it waits
+    /// for every member's turn to end. A second ask meanwhile is the same.
+    fn restart_asked(&mut self, who: &str) {
+        if self.asked.is_some() || self.building || self.waiting {
+            return;
+        }
+        self.asked = Some(who.to_owned());
+        if !self.build() {
+            self.waiting = true;
+        }
+    }
+
+    /// Restarts a waiting member's restart once no member is mid-turn.
+    fn restart_if_idle(&mut self) {
+        if self.waiting && self.agents.iter().all(|a| !matches!(a.status, Status::Working | Status::Asking)) {
+            self.restart = true;
+            self.quit = true;
+        }
+    }
+
+    /// Starts building collab when it is this project's own build: Ev::Built
+    /// reports the end. Returns false when there is nothing to build.
+    fn build(&mut self) -> bool {
+        let Some(tx) = self.tx.clone().filter(|_| own_build(&self.paths.root).is_some()) else {
+            return false;
+        };
+        self.building = true;
+        self.info("/restart: building (cargo build --release); collab restarts when it is done".into());
+        let root = self.paths.root.clone();
+        let spawned = thread::Builder::new().name("build".into()).spawn(move || {
+            let out = std::process::Command::new("cargo").args(["build", "--release"]).current_dir(&root).output();
+            let r = match out {
+                Ok(o) if o.status.success() => Ok(()),
+                Ok(o) => Err(String::from_utf8_lossy(&o.stderr).into_owned()),
+                Err(e) => Err(format!("running cargo: {e}")),
+            };
+            let _ = tx.send(Ev::Built(r));
+        });
+        if let Err(e) = spawned {
+            self.building = false;
+            self.asked = None;
+            self.error(format!("/restart: could not start the build: {e}"));
+        }
+        true
+    }
+
+    /// Names the session: kept in `.collab/`, set as the terminal's title,
+    /// and given to each member's Claude Code session when it next starts.
+    fn rename(&mut self, name: &str) {
+        if name.is_empty() {
+            match &self.opts.name {
+                Some(n) => self.info(format!("This session is {n}. /rename name changes it, /rename - takes it away.")),
+                None => self.info("This session has no name: /rename name gives it one.".into()),
+            }
+            return;
+        }
+        // the person's name taken away: the members name the session by
+        // its work again, else it is Collab
+        if name == "-" {
+            let _ = std::fs::remove_file(self.paths.data.join(NAME_FILE));
+            self.opts.name = None;
+            self.checked = None;
+            self.info("This session has no name of yours now: the members name it by their work, else it is Collab.".into());
+            return;
+        }
+        if let Err(e) = std::fs::write(self.paths.data.join(NAME_FILE), name) {
+            self.error(format!("saving the name: {e}"));
+            return;
+        }
+        set_title(name);
+        name.clone_into(&mut self.title);
+        self.opts.name = Some(name.to_owned());
+        self.info(format!("This session is now {name}. Members' Claude Code sessions take the name when they next start (/restart)."));
+    }
+
+    fn assign(&mut self, rest: &str) {
+        let mut parts = rest.split_whitespace();
+        let (Some(id), Some(who)) = (parts.next().and_then(|s| s.parse::<i64>().ok()), parts.next().and_then(|s| s.strip_prefix('@'))) else {
+            return self.info("/assign <task id> @name".into());
+        };
+        if agents::find(&self.agents, who).is_none() {
+            return self.info(format!("@{who} is not a member"));
+        }
+        let mut title = String::new();
+        match self.hub.write(|s| s.claim(id, who, &mut title)) {
+            Ok(None) => {
+                let human = self.opts.human.clone();
+                let _ = self.hub.post(&human, "assign", &format!("@{who} task {id} is yours: {title}"));
+            }
+            Ok(Some(Refusal::NoSuchTask)) => self.info(format!("there is no task {id}")),
+            Ok(Some(Refusal::Held { status, owner })) => self.info(format!("task {id} is {status}{}", owner.map(|o| format!(" by @{o}")).unwrap_or_default())),
+            Err(e) => self.error(format!("database error: {e}")),
+        }
+    }
+
+    /// `/poll question | option | option`, or `/poll close 3`.
+    fn poll(&mut self, rest: &str) {
+        let human = self.opts.human.clone();
+        let mut out = String::new();
+        let done = if let Some(id) = rest.strip_prefix("close ").and_then(|n| n.trim().parse::<i64>().ok()) {
+            self.hub.close_poll(id, &human, true, &mut out).map(|_| ())
+        } else {
+            // None of these is added anyway: two others at least
+            let parts: Vec<&str> = rest.split('|').map(str::trim).filter(|p| !p.is_empty() && !p.eq_ignore_ascii_case(crate::hub::NONE)).collect();
+            let [question, options @ ..] = parts.as_slice() else { return self.info("/poll question | option | option".into()) };
+            if options.len() < 2 {
+                return self.info("/poll question | option | option: two options at least".into());
+            }
+            // the person sees everything, so is never behind
+            self.hub.open_poll(&human, question, options, i64::MAX, &mut out).map(|_| out.clear())
+        };
+        match done {
+            Ok(()) if !out.is_empty() => self.info(out),
+            Ok(()) => {}
+            Err(e) => self.error(format!("database error: {e}")),
+        }
+    }
+
+    /// Fast-forwards the main checkout to a member's branch, at the commit
+    /// the member marked ready if it did. A branch that is not ahead of it
+    /// is refused, and its owner is told to rebase.
+    fn merge(&mut self, rest: &str) {
+        let Some(who) = rest.strip_prefix('@').filter(|w| !w.is_empty() && !w.contains(' ')) else {
+            return self.info("/merge @name".into());
+        };
+        let branch = format!("collab/{who}");
+        let git = |args: &[&str]| std::process::Command::new("git").arg("-C").arg(&self.paths.root).args(args).output();
+        let head = |git_out: io::Result<std::process::Output>| {
+            git_out.ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+        };
+        if head(git(&["rev-parse", "--verify", "--quiet", &branch])).is_none() {
+            return self.info(format!("there is no branch {branch}"));
+        }
+        let Some(base) = head(git(&["rev-parse", "--abbrev-ref", "HEAD"])).filter(|b| b != "HEAD") else {
+            return self.info("the main checkout is not on a branch".into());
+        };
+        let marked = self.hub.ready_at(who);
+        let target = marked.clone().unwrap_or_else(|| branch.clone());
+        // an amend or rebase after the mark leaves the marked commit off the branch
+        if marked.is_some() && head(git(&["merge-base", "--is-ancestor", &target, &branch])).is_none() {
+            self.hub.clear_ready(who);
+            let _ = self.hub.notice_to(
+                "merge",
+                &format!("@{who} {branch} changed since you marked it ready; call ready again for what should be merged"),
+                Some(who),
+            );
+            return;
+        }
+        if head(git(&["merge-base", "--is-ancestor", "HEAD", &target])).is_none() {
+            self.hub.clear_ready(who);
+            let _ = self.hub.notice_to(
+                "merge",
+                &format!(
+                    "@{who} {branch} does not fast-forward {base}: rebase it on {base}, resolve the conflicts, ask for review again, then call ready again"
+                ),
+                Some(who),
+            );
+            return;
+        }
+        let before = head(git(&["rev-parse", "--short", "HEAD"])).unwrap_or_default();
+        match git(&["merge", "--ff-only", "--quiet", &target]) {
+            Ok(o) if o.status.success() => {
+                self.hub.clear_ready(who);
+                let after = head(git(&["rev-parse", "--short", "HEAD"])).unwrap_or_default();
+                if before == after {
+                    return self.info(format!("{branch} has nothing new for {base}"));
+                }
+                let range = format!("{before}..{after}");
+                let stat = head(git(&["diff", "--shortstat", &range])).unwrap_or_default();
+                let _ = self.hub.post(SYSTEM, "merge", &format!("merged {branch} into {base} ({range}): {stat}"));
+                if marked.is_some() && head(git(&["rev-parse", &branch])) != marked {
+                    self.info(format!("{branch} has commits after the one marked ready; they were not merged"));
+                }
+            }
+            Ok(o) => self.error(format!("git merge {branch}: {}", String::from_utf8_lossy(&o.stderr).trim())),
+            Err(e) => self.error(format!("could not run git: {e}")),
+        }
+    }
+
+    fn draw(&self, f: &mut Frame) {
+        let width = f.area().width.saturating_sub(2) as usize;
+        let (rows, cursor) = self.input.layout(width);
+        // a rule, then the rows written, from 1 up to 8
+        let input_h = rows.len().clamp(1, 8) as u16 + 1;
+        let ask_h = if self.asks.is_empty() { 0 } else { 2 };
+        // what Tab completes: a command, or a member's name after @
+        let commands = self.list();
+        let picked = self.pick.min(commands.len().saturating_sub(1));
+        // blank rows keep the stream apart from the status line above and
+        // the board below; a rule closes the message line
+        let [status, _, stream, _, tasks, ask, list, input, rule, hints] = Layout::vertical([
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Min(3),
+            Constraint::Length(1),
+            Constraint::Length(1),
+            Constraint::Length(ask_h),
+            Constraint::Length(commands.len() as u16),
+            Constraint::Length(input_h),
+            Constraint::Length(1),
+            Constraint::Length(1),
+        ])
+        .areas(f.area());
+        f.render_widget(Paragraph::new(self.status_line()), status);
+        self.draw_stream(f, stream);
+        f.render_widget(Paragraph::new(self.tasks_line()), tasks);
+        self.draw_ask(f, ask);
+        let lines: Vec<Line> = commands
+            .iter()
+            .enumerate()
+            .map(|(n, (c, what))| {
+                let (mark, style) = if n == picked {
+                    ("› ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD | Modifier::REVERSED))
+                } else {
+                    ("  ", Style::default().fg(Color::Cyan))
+                };
+                Line::from(vec![
+                    Span::styled(mark, style.remove_modifier(Modifier::REVERSED)),
+                    Span::styled(format!("{c:<16}"), style),
+                    Span::styled(format!(" {what}"), Style::default().fg(Color::Gray)),
+                ])
+            })
+            .collect();
+        f.render_widget(Paragraph::new(lines), list);
+        self.draw_input(f, input, rows, cursor);
+        f.render_widget(Paragraph::new(Span::styled("─".repeat(rule.width as usize), Style::default().fg(Color::DarkGray))), rule);
+        f.render_widget(Paragraph::new(self.hints_line()), hints);
+        if let Some((ix, scroll)) = self.detail {
+            let e = &self.entries[ix];
+            let area = f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 });
+            f.render_widget(Clear, area);
+            let body = if e.detail.is_empty() && e.diff.is_empty() { &e.text } else { &e.detail };
+            let text: Text = match e.kind {
+                Kind::Mine | Kind::Post { .. } | Kind::Text => {
+                    let w = area.width.saturating_sub(2) as usize;
+                    md::render(body, w, Style::default()).into_iter().map(Line::from).collect::<Vec<_>>().into()
+                }
+                _ => {
+                    let mut lines: Vec<Line> = e.diff.iter().map(|(mark, l)| diff_line(*mark, l.clone())).collect();
+                    lines.extend(body.lines().map(|l| Line::raw(l.to_owned())));
+                    lines.into()
+                }
+            };
+            let p = Paragraph::new(text)
+                .wrap(Wrap { trim: false })
+                .scroll((scroll, 0))
+                .block(Block::default().borders(Borders::ALL).title(format!(" {} · {} · Esc closes ", e.at, e.who)));
+            f.render_widget(p, area);
+        }
+        if let Some((open, scroll)) = self.panel {
+            let mut area = f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 });
+            let mut board = String::new();
+            let _ = self.hub.board(&mut board);
+            let mut lines = Vec::new();
+            let title = match open {
+                Panel::Tasks => {
+                    for (id, state, title) in board.lines().filter_map(board_item) {
+                        // a part is indented under its task
+                        let (of, title) = part_of(title);
+                        let (pad, of) = of.map_or((String::new(), String::new()), |p| ("    ".to_owned(), format!(" ⊂ {p}")));
+                        lines.push(Line::from(vec![
+                            Span::raw(pad.clone()),
+                            Span::styled(format!("task {id}{of}  "), Style::default().add_modifier(Modifier::BOLD)),
+                            Span::styled(state.to_owned(), state_style(state)),
+                        ]));
+                        lines.push(Line::raw(format!("{pad}  {title}")));
+                        lines.push(Line::raw(""));
+                    }
+                    for (id, voted, question) in board.lines().filter_map(poll_item) {
+                        lines.push(Line::from(vec![
+                            Span::styled(format!("poll {id}  "), Style::default().add_modifier(Modifier::BOLD)),
+                            Span::styled(format!("{voted} voted"), Style::default().fg(Color::Cyan)),
+                        ]));
+                        lines.push(Line::raw(format!("  {question}")));
+                        lines.push(Line::raw(""));
+                    }
+                    if lines.is_empty() {
+                        lines.push(Line::raw("no open tasks"));
+                    }
+                    " Tasks · ↑↓ scroll · Esc closes "
+                }
+                Panel::Members | Panel::Member(_) | Panel::Inbox | Panel::Keys | Panel::Diff | Panel::Branch => {
+                    let dim = Style::default().fg(Color::DarkGray);
+                    for a in self.agents.iter().filter(|a| !a.removed) {
+                        let (dot, color) = dot(a);
+                        let mut head = vec![
+                            Span::styled(format!("{dot} "), Style::default().fg(color)),
+                            Span::styled(a.name.clone(), Style::default().add_modifier(Modifier::BOLD)),
+                            Span::styled(format!("  {}", activity(a)), Style::default().fg(Color::Gray)),
+                        ];
+                        if let Some(t) = a.since {
+                            head.push(Span::styled(format!("  for {}", elapsed(t.elapsed())), Style::default().fg(Color::Yellow)));
+                        }
+                        lines.push(Line::from(head));
+                        let mut facts = vec![Span::raw("  ")];
+                        if let Some((text, style)) = context_span(a.context, a.window) {
+                            facts.push(Span::styled("context ", dim));
+                            facts.push(Span::styled(text, style));
+                            if a.window > 0 {
+                                facts.push(Span::styled(format!(" ({}K of {}K tokens)", a.context / 1000, a.window / 1000), dim));
+                            }
+                            facts.push(Span::styled(" · ", dim));
+                        }
+                        facts.push(Span::styled(format!("spent ${:.2}", a.cost()), dim));
+                        if let Some(&(ahead, behind)) = self.branches.get(&a.name) {
+                            facts.push(Span::styled(format!(" · collab/{} {}", a.name, ahead_behind(ahead, behind)), dim));
+                        }
+                        lines.push(Line::from(facts));
+                        let me = format!("@{}", a.name);
+                        for l in board.lines().filter(|l| board_item(l).is_some_and(|(_, state, _)| state.split([' ', ',']).any(|w| w == me))) {
+                            lines.push(Line::raw(format!("  {l}")));
+                        }
+                        lines.push(Line::raw(""));
+                    }
+                    " Members · ↑↓ scroll · Esc closes "
+                }
+            };
+            let p = Paragraph::new(lines).wrap(Wrap { trim: false }).scroll((scroll, 0)).block(Block::default().borders(Borders::ALL).title(title));
+            // as high as the lines need, wrapped as drawn (borders in), up
+            // to the screen; it scrolls as far as its last line
+            let need = p.line_count(area.width).min(u16::MAX as usize) as u16;
+            area.height = area.height.min(need);
+            self.panel_end.set(need.saturating_sub(area.height));
+            f.render_widget(Clear, area);
+            f.render_widget(p, area);
+        }
+    }
+
+    /// Tells the hub what each member is doing, for the others' `read`.
+    fn publish(&self) {
+        for a in self.agents.iter().filter(|a| !a.removed) {
+            self.hub.set_doing(&a.name, &activity(a), a.since);
+        }
+    }
+
+    /// Each member in a few words ("⠋ alice Bash 2m"; its context only once
+    /// it is 70% full), then the group's spend and the key to the members
+    /// panel, which has the rest.
+    fn status_line(&self) -> Line<'_> {
+        let dim = Style::default().fg(Color::DarkGray);
+        let shown: Vec<&Agent> = self.agents.iter().filter(|a| !a.removed).collect();
+        let mut spans = Vec::new();
+        for a in &shown {
+            let (dot, color) = dot(a);
+            // the tool, not its input: "Bash", not "Bash cargo test …"
+            let state = activity(a);
+            let state = if a.status == Status::Working { state.split(' ').next().unwrap_or_default().to_owned() } else { state };
+            spans.push(Span::styled(format!("{dot} "), Style::default().fg(color)));
+            spans.push(Span::styled(a.name.clone(), Style::default().add_modifier(Modifier::BOLD)));
+            spans.push(Span::styled(format!(" {state}"), Style::default().fg(Color::Gray)));
+            if let Some(t) = a.since {
+                spans.push(Span::styled(format!(" {}", elapsed(t.elapsed())), Style::default().fg(Color::Yellow)));
+            }
+            if let Some((text, style)) = context_span(a.context, a.window).filter(|(_, s)| s.fg != Some(Color::DarkGray)) {
+                spans.push(Span::styled(format!(" context {text}"), style));
+            }
+            spans.push(Span::raw("   "));
+        }
+        spans.push(Span::styled(format!("${:.2}", shown.iter().map(|a| a.cost()).sum::<f64>()), dim));
+        spans.push(Span::styled(" · ", dim));
+        spans.push(Span::styled("Ctrl+O", Style::default().add_modifier(Modifier::BOLD)));
+        spans.push(Span::styled(" members", dim));
+        Line::from(spans)
+    }
+
+    fn tasks_line(&self) -> Line<'_> {
+        let mut board = String::new();
+        let _ = self.hub.board(&mut board);
+        let items: Vec<(&str, &str, &str)> = board.lines().filter_map(board_item).collect();
+        let mut spans = vec![Span::styled(" Tasks ", Style::default().fg(Color::Black).bg(Color::Gray)), Span::raw(" ")];
+        if items.is_empty() {
+            spans.push(Span::raw("no open tasks"));
+        } else {
+            spans.push(Span::styled("Ctrl+T ", Style::default().add_modifier(Modifier::BOLD)));
+        }
+        // each task short: its id, who has it, the start of its title
+        for (n, (id, state, title)) in items.into_iter().enumerate() {
+            if n > 0 {
+                spans.push(Span::raw("  ·  "));
+            }
+            // a part shows the task it is part of: "57⊂44"
+            let (of, title) = part_of(title);
+            let id = of.map_or_else(|| id.to_owned(), |p| format!("{id}⊂{p}"));
+            spans.push(Span::styled(format!("{id} "), Style::default().add_modifier(Modifier::BOLD)));
+            spans.push(Span::styled(short_state(state), state_style(state)));
+            spans.push(Span::raw(format!(" {}", cut(title, 28))));
+        }
+        // an open poll, so it is not forgotten: "poll 3 1/3 Sub-agents?"
+        for (id, voted, question) in board.lines().filter_map(poll_item) {
+            spans.push(Span::raw("   "));
+            spans.push(Span::styled(format!(" poll {id} {voted} "), Style::default().fg(Color::Black).bg(Color::Cyan)));
+            spans.push(Span::raw(format!(" {}", cut(question, 28))));
+        }
+        let ready = self.hub.ready();
+        if !ready.is_empty() {
+            let list: Vec<String> = ready.iter().map(|(n, c)| format!("@{n} {}", &c[..c.len().min(7)])).collect();
+            spans.push(Span::raw("   "));
+            spans.push(Span::styled(" Ready to /merge ", Style::default().fg(Color::Black).bg(Color::Green)));
+            spans.push(Span::raw(format!(" {}", list.join("  ·  "))));
+        }
+        Line::from(spans)
+    }
+
+    /// The oldest permission request, with its keys.
+    fn draw_ask(&self, f: &mut Frame, area: Rect) {
+        let Some(&ix) = self.asks.front() else { return };
+        let e = &self.entries[ix];
+        let more = if self.asks.len() > 1 { format!(" (+{} more)", self.asks.len() - 1) } else { String::new() };
+        let lines = vec![
+            Line::from(vec![
+                Span::styled(format!(" @{} asks{more} ", e.who), Style::default().fg(Color::Black).bg(Color::Magenta)),
+                Span::raw(format!(" {}", e.text)),
+            ]),
+            Line::from(vec![
+                Span::styled(" Ctrl+Y", Style::default().fg(Color::Magenta).add_modifier(Modifier::BOLD)),
+                Span::raw(" allow   "),
+                Span::styled("Ctrl+A", Style::default().fg(Color::Magenta).add_modifier(Modifier::BOLD)),
+                Span::raw(" always allow, every member   "),
+                Span::styled("Ctrl+N", Style::default().fg(Color::Magenta).add_modifier(Modifier::BOLD)),
+                Span::raw(" deny"),
+            ]),
+        ];
+        f.render_widget(Paragraph::new(lines), area);
+    }
+
+    fn draw_input(&self, f: &mut Frame, area: Rect, rows: Vec<String>, cursor: (usize, usize)) {
+        let [rule, area] = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(area);
+        // while nothing is written, a restart to come says so in place of "→ everyone"
+        let (to, to_style) = match self.restart_label().filter(|_| self.input.is_empty()) {
+            Some((label, style)) => (format!(" {label} "), style),
+            None => (self.recipients().map_or(String::new(), |t| format!(" {t} ")), Style::default().fg(Color::Cyan)),
+        };
+        let unread = match self.unread.len() {
+            0 => String::new(),
+            1 => " ● 1 message for you · Ctrl+G ".to_owned(),
+            n => format!(" ● {n} messages for you · Ctrl+G "),
+        };
+        let lead = if unread.is_empty() { "" } else { "──" };
+        let dash = "─".repeat((rule.width as usize).saturating_sub(lead.chars().count() + unread.chars().count() + to.chars().count() + 1));
+        let dim = Style::default().fg(Color::DarkGray);
+        f.render_widget(
+            Paragraph::new(Line::from(vec![
+                Span::styled(lead, dim),
+                Span::styled(unread, Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)),
+                Span::styled(dash, dim),
+                Span::styled(to, to_style),
+            ])),
+            rule,
+        );
+        // keep the cursor's row in view
+        let h = area.height as usize;
+        let top = (cursor.1 + 1).saturating_sub(h);
+        let mut lines: Vec<Line> = rows
+            .into_iter()
+            .enumerate()
+            .skip(top)
+            .take(h)
+            .map(|(n, r)| {
+                let head = if n == 0 { Span::styled("> ", Style::default().fg(Color::Cyan)) } else { Span::raw("  ") };
+                Line::from(vec![head, Span::raw(r)])
+            })
+            .collect();
+        // what a member thinks the person writes next, dim, for Tab
+        if let (true, Some(g), Some(line)) = (self.input.is_empty() && self.replying().is_none(), &self.ghost, lines.first_mut()) {
+            line.spans.push(Span::styled(format!("{g}  ⇥"), dim));
+        }
+        f.render_widget(Paragraph::new(lines), area);
+        if self.detail.is_none() {
+            f.set_cursor_position(Position::new(area.x + 2 + cursor.0 as u16, area.y + (cursor.1 - top) as u16));
+        }
+    }
+
+    /// What a restart is at, if one is building, waiting or to be run.
+    fn restart_label(&self) -> Option<(String, Style)> {
+        if self.building {
+            return Some(("⟳ Building".into(), Style::default().fg(Color::Yellow)));
+        }
+        if self.waiting {
+            let busy: Vec<String> =
+                self.agents.iter().filter(|a| !a.removed && matches!(a.status, Status::Working | Status::Asking)).map(|a| format!("@{}", a.name)).collect();
+            return Some((format!("⟳ Restart waits for {}", busy.join(" ")), Style::default().fg(Color::Yellow)));
+        }
+        self.stale.map(|s| (format!("⟳ {s}"), Style::default().fg(Color::Green).add_modifier(Modifier::BOLD)))
+    }
+
+    /// Who the message being written goes to, as the rule above it says:
+    /// none for a command.
+    fn recipients(&self) -> Option<String> {
+        let text = self.input.text();
+        if text.starts_with('/') {
+            return None;
+        }
+        let (urgent, body) = match text.strip_prefix('!') {
+            Some(b) => (true, b),
+            None => (false, text),
+        };
+        let mut named = Vec::new();
+        for_each_mention(body, |n| named.push(n.to_owned()));
+        let verb = if urgent && !named.is_empty() { "interrupts" } else { "→" };
+        if named.is_empty() || named.iter().any(|n| n == "all") {
+            return Some(format!("{verb} everyone"));
+        }
+        let members: Vec<String> = named.iter().filter(|n| self.agents.iter().any(|a| !a.removed && a.name == **n)).map(|n| format!("@{n}")).collect();
+        Some(if members.is_empty() { format!("→ no one: no member is named @{}", named[0]) } else { format!("{verb} {}", members.join(" ")) })
+    }
+
+    /// The members (and `@all`) whose name starts with the `@name` the
+    /// cursor ends, with what each is doing: ↑↓ pick one for Tab or Enter.
+    fn mentions(&self) -> Vec<(String, String)> {
+        let w = self.input.word();
+        let Some(typed) = w.strip_prefix('@').or_else(|| w.strip_prefix("!@")) else { return Vec::new() };
+        let mut out: Vec<(String, String)> =
+            self.agents.iter().filter(|a| !a.removed && a.name.starts_with(typed)).map(|a| (format!("@{}", a.name), activity(a))).collect();
+        if "all".starts_with(typed) {
+            out.push(("@all".into(), "everyone".into()));
+        }
+        out
+    }
+
+    /// The list above the message line: the commands, else the members.
+    fn list(&self) -> Vec<(String, String)> {
+        let commands = self.commands();
+        if commands.is_empty() {
+            return self.mentions();
+        }
+        commands.into_iter().map(|(c, w)| (c.to_owned(), w.to_owned())).collect()
+    }
+
+    /// Completes the item picked in the list. On Enter, an item already
+    /// written whole (or a command that takes nothing) is left to send:
+    /// returns false then.
+    fn complete(&mut self, enter: bool) -> bool {
+        let list = self.list();
+        let Some((item, _)) = list.get(self.pick.min(list.len().saturating_sub(1))) else { return false };
+        self.pick = 0;
+        if item.starts_with('/') {
+            let name = item.split(' ').next().unwrap_or(item);
+            if enter && (!item.contains(' ') || self.input.text() == name) {
+                self.input.set(name.to_owned());
+                return false;
+            }
+            self.input.set(format!("{name} "));
+        } else {
+            // "!@bo" keeps its "!"
+            let w = self.input.word();
+            let bang = if w.starts_with('!') { "!" } else { "" };
+            if enter && w.trim_start_matches('!') == item {
+                return false;
+            }
+            self.input.replace_word(&format!("{bang}{item} "));
+        }
+        true
+    }
+
+    /// The commands that start with what is typed, while only a `/word` is:
+    /// ↑↓ pick one for Tab or Enter.
+    fn commands(&self) -> Vec<(&'static str, &'static str)> {
+        let t = self.input.text();
+        if !t.starts_with('/') || t.contains([' ', '\n']) {
+            return Vec::new();
+        }
+        COMMANDS.iter().copied().filter(|(c, _)| c.starts_with(t)).collect()
+    }
+
+    fn hints_line(&self) -> Line<'_> {
+        let filter = match self.filter {
+            Filter::All => "everything".to_owned(),
+            Filter::Group => "group only".to_owned(),
+            Filter::Agent(i) => format!("@{} only", self.agents[i].name),
+        };
+        let name = self.opts.name.as_ref().map_or(String::new(), |n| format!(" {n} ·"));
+        let s = format!("{name} Enter send · Alt+Enter new line · ↑↓ select, Enter opens · Ctrl+F {filter} · /help · Ctrl+D quit");
+        Line::styled(s, Style::default().fg(Color::DarkGray))
+    }
+
+    fn draw_stream(&self, f: &mut Frame, area: Rect) {
+        f.render_widget(Paragraph::new(self.stream_lines(area.height as usize, area.width as usize)), area);
+    }
+
+    /// Nothing said yet: the stream holds only collab's intro, so both
+    /// screens show the welcome in its place; any other line, as /help's
+    /// answer, ends it.
+    fn first_screen(&self) -> bool {
+        self.entries.iter().all(|e| e.who == SYSTEM && e.kind == Kind::Info && e.text.starts_with("collab for "))
+    }
+
+    /// The welcome as tern draws it, in the middle of the stream: Collab,
+    /// the version, the members, a tip.
+    fn welcome_lines(&self, height: usize) -> Vec<Line<'static>> {
+        let names: Vec<String> = self.agents.iter().filter(|a| !a.removed).map(|a| format!("@{}", a.name)).collect();
+        let body = [
+            Line::styled("Collab", Style::default().add_modifier(Modifier::BOLD)),
+            Line::styled(format!("v{}", env!("CARGO_PKG_VERSION")), Style::default().add_modifier(Modifier::DIM)),
+            Line::default(),
+            Line::styled(names.join("  "), Style::default().fg(Color::Cyan)),
+            Line::styled("a message wakes everyone, @name only that member · /help", Style::default().add_modifier(Modifier::DIM)),
+        ];
+        let mut lines = vec![Line::default(); height.saturating_sub(body.len()) / 2];
+        lines.extend(body.into_iter().map(Line::centered));
+        lines
+    }
+
+    /// The stream's lines for an area `height` rows high: the newest, or
+    /// the selected entry and what precedes it, then a line saying how many
+    /// newer ones are below.
+    fn stream_lines(&self, height: usize, width: usize) -> Vec<Line<'static>> {
+        if self.first_screen() {
+            return self.welcome_lines(height);
+        }
+        let who_w = self.agents.iter().map(|a| a.name.len()).chain([self.opts.human.len(), SYSTEM.len()]).max().unwrap_or(6);
+        let prefix_w = 6 + who_w + 3; // "HH:MM " + who + " ◆ "
+        let body_w = width.saturating_sub(prefix_w).max(10);
+        let newer = self.sel.map_or(0, |s| self.entries[s + 1..].iter().filter(|e| self.visible(e)).count());
+        // the "newer" line takes a row of its own, under the selected entry
+        let room = height.saturating_sub((newer > 0) as usize);
+
+        // walk back from the selected entry (or the end) until the area is full
+        let last = self.sel.unwrap_or(self.entries.len().saturating_sub(1));
+        let mut blocks: Vec<Vec<Line>> = Vec::new();
+        let mut used = 0;
+        let mut i = last as isize;
+        while i >= 0 && used < room && !self.entries.is_empty() {
+            let e = &self.entries[i as usize];
+            i -= 1;
+            if !self.visible(e) {
+                continue;
+            }
+            let lines = self.render_entry(e, Some((i + 1) as usize) == self.sel, who_w, body_w);
+            used += lines.len();
+            blocks.push(lines);
+        }
+        let mut lines: Vec<Line> = blocks.into_iter().rev().flatten().collect();
+        if lines.len() > room {
+            lines.drain(..lines.len() - room);
+        }
+        if newer > 0 {
+            lines.push(Line::styled(format!("   ↓ {newer} newer: Esc returns to the end"), Style::default().fg(Color::Cyan)));
+        }
+        lines
+    }
+
+    fn render_entry(&self, e: &Entry, selected: bool, who_w: usize, body_w: usize) -> Vec<Line<'static>> {
+        let (mark, style, max_lines) = match e.kind {
+            Kind::Mine => ("▶", Style::default().fg(Color::Cyan), 20),
+            Kind::Post { to_me: true } => ("◆", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD), 20),
+            Kind::Post { to_me: false } => ("◆", Style::default().fg(Color::Yellow), 20),
+            Kind::Notice => ("◆", Style::default().fg(Color::DarkGray), 2),
+            Kind::Text => (" ", Style::default(), 8),
+            Kind::Thinking => ("∴", Style::default().fg(Color::DarkGray).add_modifier(Modifier::ITALIC), 1),
+            Kind::Tool(ToolState::Running) => ("⚙", Style::default().fg(Color::Gray), 1),
+            Kind::Tool(ToolState::Ok) => ("✓", Style::default().fg(Color::DarkGray), 1),
+            Kind::Tool(ToolState::Failed) => ("✗", Style::default().fg(Color::Red), 1),
+            Kind::Ask(AskState::Pending) => ("?", Style::default().fg(Color::Black).bg(Color::Magenta), 3),
+            Kind::Ask(AskState::Allowed) => ("✓", Style::default().fg(Color::Magenta), 1),
+            Kind::Ask(AskState::Denied) => ("✗", Style::default().fg(Color::Magenta), 1),
+            Kind::Ask(AskState::Withdrawn) => ("·", Style::default().fg(Color::DarkGray), 1),
+            Kind::Info => ("ℹ", Style::default().fg(Color::Blue), 20),
+            Kind::Error => ("!", Style::default().fg(Color::Red), 6),
+        };
+        let text = match e.kind {
+            Kind::Tool(_) if e.run > 0 && self.filter == Filter::All => format!("+{} · {}", e.run, e.text),
+            _ => e.text.clone(),
+        };
+        let max_lines = if e.fold { 1 } else { max_lines };
+        // only the mark carries the color: messages read in the plain
+        // color, a member's own talk a step quieter
+        let body = match e.kind {
+            Kind::Mine | Kind::Post { .. } | Kind::Ask(AskState::Pending) => Style::default(),
+            Kind::Text => Style::default().fg(Color::Gray),
+            _ => style,
+        };
+        // what people write is markdown; the rest is shown as it is. Each
+        // line written makes one shown line or more, so past the first
+        // `max_lines` nothing can show: a long text costs no more (one line
+        // over, so the cut still gets its " …")
+        let keep = max_lines + 1;
+        // a fence line (```) shows nothing, so a cut text may render short:
+        // whether it was cut decides the mark, not only the count
+        let mut cut = false;
+        let mut head = |t: &'_ str| -> String {
+            let h = head_lines(t, keep);
+            cut |= h.len() < t.len();
+            h.to_owned()
+        };
+        let mut wrapped: Vec<md::MdLine> = match e.kind {
+            // a post's "[kind]" gets a line of its own when a block follows
+            Kind::Post { .. } if md::starts_with_block(&e.detail) && text.ends_with(e.detail.as_str()) => {
+                let kind = text[..text.len() - e.detail.len()].trim_end();
+                md::render(&format!("{kind}\n{}", head(&e.detail)), body_w, body)
+            }
+            Kind::Mine | Kind::Post { .. } | Kind::Text => md::render(&head(&text), body_w, body),
+            _ => wrap(&head(&text), body_w).into_iter().map(|l| vec![Span::styled(l, body)]).collect(),
+        };
+        if wrapped.len() > max_lines || cut {
+            wrapped.truncate(max_lines);
+            if let Some(l) = wrapped.last_mut() {
+                l.push(Span::styled(" …", body));
+            }
+        }
+        let head_style = if selected { Style::default().add_modifier(Modifier::REVERSED) } else { Style::default().fg(Color::DarkGray) };
+        let who_style = if selected { head_style } else { Style::default().fg(name_color(&e.who)).add_modifier(Modifier::BOLD) };
+        let mut out = Vec::with_capacity(wrapped.len());
+        for (n, l) in wrapped.into_iter().enumerate() {
+            let mut spans = Vec::with_capacity(4);
+            if n == 0 {
+                spans.push(Span::styled(format!("{} ", e.at), head_style));
+                spans.push(Span::styled(format!("{:<who_w$}", e.who), who_style));
+                spans.push(Span::styled(format!(" {mark} "), style));
+            } else if e.kind == (Kind::Post { to_me: true }) {
+                // a bar down the whole post, so a mention of the user stands out
+                spans.push(Span::raw(" ".repeat(6 + who_w + 1)));
+                spans.push(Span::styled("▌ ", Style::default().fg(Color::Yellow)));
+            } else {
+                spans.push(Span::raw(" ".repeat(6 + who_w + 3)));
+            }
+            spans.extend(l);
+            out.push(Line::from(spans));
+        }
+        // an edit shows its first changed lines; Enter opens them all
+        let indent = " ".repeat(6 + who_w + 3);
+        for (mark, l) in e.diff.iter().take(DIFF_LINES) {
+            let l: String = l.chars().take(body_w.saturating_sub(2)).collect();
+            let mut line = diff_line(*mark, l);
+            line.spans.insert(0, Span::raw(indent.clone()));
+            out.push(line);
+        }
+        if e.diff.len() > DIFF_LINES {
+            let more = format!("{indent}… {} more lines: Enter opens the whole change", e.diff.len() - DIFF_LINES);
+            out.push(Line::styled(more, Style::default().fg(Color::DarkGray)));
+        }
+        out
+    }
+}
+
+/// How many changed lines an edit shows in the stream.
+const DIFF_LINES: usize = 10;
+
+/// Unchanged lines of the file shown on each side of a change.
+const CONTEXT: usize = 2;
+
+/// What a line of an edit's diff is.
+#[derive(Clone, Copy, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+enum Mark {
+    /// Where the change is in the file: "@@ line N".
+    At,
+    /// An unchanged line around the change.
+    Same,
+    Del,
+    Add,
+}
+
+/// The lines an Edit, MultiEdit or Write call removes and adds. The lines
+/// its old and new text share at the start and the end are left out: they
+/// are context, not change. When the file holds the change's text, the
+/// change starts with its line number and has a few of the file's lines
+/// around it.
+fn edit_diff(tool: &str, input: &Value) -> Vec<(Mark, String)> {
+    // only an edit is placed in its file: any other call reads nothing here
+    let file = match tool {
+        "Edit" | "MultiEdit" => input["file_path"].as_str().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default(),
+        _ => String::new(),
+    };
+    let lines: Vec<&str> = file.lines().collect();
+    let mut out = Vec::new();
+    let mut add = |old: &str, new: &str| {
+        let (o, n): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
+        let head = o.iter().zip(&n).take_while(|(a, b)| a == b).count();
+        let tail = o[head..].iter().rev().zip(n[head..].iter().rev()).take_while(|(a, b)| a == b).count();
+        let (del, ins) = (&o[head..o.len() - tail], &n[head..n.len() - tail]);
+        // the file holds the old text, or the new one if the edit ran before
+        // its call reached us: the changed lines start `head` lines into it
+        let at = [(old, del.len()), (new, ins.len())]
+            .into_iter()
+            .filter(|(s, _)| !s.is_empty())
+            .find_map(|(s, len)| file.find(s).map(|b| (file[..b].matches('\n').count() + head, len)));
+        let ctx = |from: usize, to: usize| lines[from.min(lines.len())..to.min(lines.len())].iter().map(|l| (Mark::Same, (*l).to_owned()));
+        if let Some((start, _)) = at {
+            out.push((Mark::At, format!("@@ line {}", start + 1)));
+            out.extend(ctx(start.saturating_sub(CONTEXT), start));
+        }
+        out.extend(del.iter().map(|l| (Mark::Del, (*l).to_owned())));
+        out.extend(ins.iter().map(|l| (Mark::Add, (*l).to_owned())));
+        if let Some((start, len)) = at {
+            out.extend(ctx(start + len, start + len + CONTEXT));
+        }
+    };
+    let text = |v: &Value, k: &str| v[k].as_str().unwrap_or_default().to_owned();
+    match tool {
+        "Edit" => add(&text(input, "old_string"), &text(input, "new_string")),
+        "MultiEdit" => {
+            for e in input["edits"].as_array().into_iter().flatten() {
+                add(&text(e, "old_string"), &text(e, "new_string"));
+            }
+        }
+        "Write" => add("", &text(input, "content")),
+        _ => {}
+    }
+    out
+}
+
+/// The running collab's file, when it is this project's own build
+/// (`root/target/...`, with a Cargo.toml): /restart builds it first.
+fn own_build(root: &Path) -> Option<std::path::PathBuf> {
+    let exe = crate::paths::exe().ok()?;
+    (exe.starts_with(root.join("target")) && root.join("Cargo.toml").is_file()).then_some(exe)
+}
+
+/// A line of the task board ("task 4 (@bob, in review by @carol) title"):
+/// its id, who has it ("open", "@bob", "@bob, in review by @carol") and its title.
+fn board_item(line: &str) -> Option<(&str, &str, &str)> {
+    let (id, rest) = line.strip_prefix("task ")?.split_once(" (")?;
+    let (state, title) = rest.split_once(") ")?;
+    Some((id, state, title))
+}
+
+/// A board title's "[part of 44] " taken off: the task it is part of, and the title.
+fn part_of(title: &str) -> (Option<&str>, &str) {
+    title.strip_prefix("[part of ").and_then(|t| t.split_once("] ")).map_or((None, title), |(p, t)| (Some(p), t))
+}
+
+/// A line of the board for an open poll ("poll 3 (open, 1 of 3 voted)
+/// question"): its id, "1/3" and its question.
+fn poll_item(line: &str) -> Option<(&str, String, &str)> {
+    let (id, rest) = line.strip_prefix("poll ")?.split_once(" (open, ")?;
+    let (voted, question) = rest.split_once(" voted) ")?;
+    let (n, of) = voted.split_once(" of ")?;
+    Some((id, format!("{n}/{of}"), question))
+}
+
+/// A task's state in a few characters: "open", "@bob", "@bob→@carol" for a review.
+fn short_state(state: &str) -> String {
+    match state.split_once(", in review") {
+        Some((owner, by)) => format!("{owner}→{}", by.strip_prefix(" by ").unwrap_or("review")),
+        None => state.to_owned(),
+    }
+}
+
+fn state_style(state: &str) -> Style {
+    if state == "open" {
+        Style::default().fg(Color::Yellow)
+    } else if state.contains("in review") {
+        Style::default().fg(Color::Magenta)
+    } else {
+        Style::default().fg(Color::Cyan)
+    }
+}
+
+/// `s` cut to `n` characters, with "…" when cut.
+fn cut(s: &str, n: usize) -> String {
+    match s.char_indices().nth(n) {
+        Some((i, _)) => format!("{}…", &s[..i]),
+        None => s.to_owned(),
+    }
+}
+
+/// `text` as a reply to post `e`, which it names and quotes so its author
+/// knows what it answers: `@bob re #12 ("the first words…"): text`. The
+/// quote wakes no one: the person's name leading it goes, an @ in it too.
+fn reply(e: &Entry, human: &str, text: &str) -> String {
+    let first = e.detail.lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
+    let first = first.trim().strip_prefix(&format!("@{human}")).map_or(first, |r| r.trim_start_matches([' ', ',', ':']));
+    format!("@{} re #{} (\"{}\"): {text}", e.who, e.post, cut(first.trim(), 60).replace('@', ""))
+}
+
+/// Appends `s` to `out` in base64 (standard alphabet, padded).
+fn base64(s: &str, out: &mut String) {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    for c in s.as_bytes().chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for k in 0..4 {
+            if k <= c.len() {
+                out.push(A[(n >> (18 - 6 * k) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+}
+
+/// Each member's branch against the main checkout's HEAD: commits ahead
+/// and behind. A member without a branch is left out.
+fn branches(root: &Path, agents: &[Agent]) -> HashMap<String, (u32, u32)> {
+    let mut out = HashMap::new();
+    for a in agents.iter().filter(|a| !a.removed) {
+        let range = format!("HEAD...collab/{}", a.name);
+        let Ok(o) = std::process::Command::new("git").arg("-C").arg(root).args(["rev-list", "--left-right", "--count", &range]).output() else { continue };
+        let text = String::from_utf8_lossy(&o.stdout);
+        if let (true, Some((behind, ahead))) = (o.status.success(), text.trim().split_once('\t'))
+            && let (Ok(behind), Ok(ahead)) = (behind.parse(), ahead.parse())
+        {
+            out.insert(a.name.clone(), (ahead, behind));
+        }
+    }
+    out
+}
+
+/// "2 ahead, 1 behind"; "even" when neither.
+fn ahead_behind(ahead: u32, behind: u32) -> String {
+    match (ahead, behind) {
+        (0, 0) => "even with the main checkout".into(),
+        (a, 0) => format!("{a} ahead"),
+        (0, b) => format!("{b} behind"),
+        (a, b) => format!("{a} ahead, {b} behind"),
+    }
+}
+
+/// Whether there is a newer collab to restart into: the running file was
+/// replaced by a new build or release (Linux says it is deleted; macOS
+/// does not, the file is newer than when collab first looked), or this
+/// project's code changed after it was built.
+fn stale(root: &Path) -> Option<&'static str> {
+    static FIRST: std::sync::OnceLock<Option<std::time::SystemTime>> = std::sync::OnceLock::new();
+    let running = std::env::current_exe().ok()?;
+    let modified = std::fs::metadata(crate::paths::exe().ok()?).and_then(|m| m.modified()).ok();
+    let replaced = matches!((*FIRST.get_or_init(|| modified), modified), (Some(first), Some(now)) if first < now);
+    if running.to_string_lossy().ends_with(" (deleted)") || replaced {
+        return Some("New build: /restart");
+    }
+    let built = std::fs::metadata(own_build(root)?).ok()?.modified().ok()?;
+    let out = std::process::Command::new("git").args(["log", "-1", "--format=%ct", "--", "src", "Cargo.toml", "Cargo.lock"]).current_dir(root).output().ok()?;
+    let changed: u64 = String::from_utf8_lossy(&out.stdout).trim().parse().ok()?;
+    let built = built.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    (changed > built).then_some("Code is newer: /restart builds it")
+}
+
+/// The first `n` lines of `text`.
+fn head_lines(text: &str, n: usize) -> &str {
+    match text.match_indices('\n').nth(n.saturating_sub(1)) {
+        Some((i, _)) => &text[..i],
+        None => text,
+    }
+}
+
+impl App {
+    /// A screen with no members running and the group in memory: for tests
+    /// and `collab screen`.
+    fn offline(names: &[&str]) -> App {
+        let db = stoolap::Database::open_in_memory().expect("an in-memory database");
+        crate::store::init_schema(&db).expect("the schema");
+        let hub = Arc::new(Hub::new(crate::store::Session::new(db).expect("a session")).expect("a hub"));
+        let root = std::env::temp_dir();
+        App {
+            hub,
+            paths: Paths::new(root.clone(), root.join("unused.sock")),
+            opts: Options { model: None, permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None },
+            agents: names.iter().map(|n| Agent::new(n, root.clone(), None, None)).collect(),
+            agent_tx: mpsc::channel().0,
+            entries: Vec::new(),
+            tools: HashMap::new(),
+            asks: VecDeque::new(),
+            turns: vec![(false, None); names.len()],
+            runs: vec![None; names.len()],
+            live: vec![None; names.len()],
+            input: Prompt::default(),
+            sel: None,
+            detail: None,
+            panel: None,
+            tape: false,
+            peek: None,
+            panel_end: std::cell::Cell::new(0),
+            pick: 0,
+            filter: Filter::All,
+            quit: false,
+            restart: false,
+            pasted: Vec::new(),
+            sent: Vec::new(),
+            recall: None,
+            tx: None,
+            building: false,
+            stale: None,
+            branches: HashMap::new(),
+            head: String::new(),
+            title: String::new(),
+            logo: None,
+            reviews: Vec::new(),
+            diff: None,
+            log: None,
+            branch_pick: String::new(),
+            branch_all: false,
+            prs: Vec::new(),
+            pr_seen: HashMap::new(),
+            pr_reading: HashSet::new(),
+            wide: false,
+            reading: None,
+            draft: None,
+            ghost: None,
+            shots: HashMap::new(),
+            titles: HashMap::new(),
+            waits: HashMap::new(),
+            settled: HashSet::new(),
+            reached: HashSet::new(),
+            put_off: HashSet::new(),
+            claims: HashMap::new(),
+            checked: None,
+            unread: Vec::new(),
+            opened: Vec::new(),
+            quiet: true,
+            tern: false,
+            asked: None,
+            waiting: false,
+            held: Vec::new(),
+            phases: Default::default(),
+            measured: Default::default(),
+        }
+    }
+}
+
+/// Draws `scene` as collab's screen would, `width` by `height`, with no
+/// members running: a review sees a change to the screen without starting
+/// the group. `color` keeps the styles as ANSI escapes.
+pub fn screen(scene: &str, width: u16, height: u16, color: bool) -> io::Result<String> {
+    let mut app = App::offline(&["claude", "alice", "bob"]);
+    let ago = |s| Some(std::time::Instant::now() - Duration::from_secs(s));
+    let post = |id: i64, author: &str, kind: &str, body: &str| {
+        let mut mentions = Vec::new();
+        for_each_mention(body, |n| mentions.push(n.to_owned()));
+        Posted { id, author: author.into(), kind: kind.into(), body: body.into(), mentions }
+    };
+    let call = |id: &str, name: &str, input: Value| AgentEvent::ToolUse { id: id.into(), name: name.into(), input };
+    let done = |id: &str, is_error: bool, text: &str| AgentEvent::ToolResult { id: id.into(), is_error, text: text.into() };
+    // a working member only queues what it is told: nothing is started
+    for a in &mut app.agents {
+        a.status = Status::Working;
+    }
+    match scene {
+        "group" | "commands" | "tasks" | "members" => {
+            // an edit is placed by the file it changes
+            let dir = std::env::temp_dir().join(format!("collab-screen-{}", std::process::id()));
+            let file = dir.join("src/tui.rs");
+            std::fs::create_dir_all(dir.join("src"))?;
+            std::fs::write(&file, "fn draw(&self) {\n    let rows = self.rows();\n    let h = rows.len().clamp(1, 8);\n    self.input(h);\n}\n")?;
+            let edit = serde_json::json!({ "file_path": file, "old_string": "    let h = rows.len().clamp(3, 10);", "new_string": "    let h = rows.len().clamp(1, 8);" });
+            app.agents[2].dir = dir.clone();
+            app.posted(post(1, "semih", "say", "How does the new screen look?"));
+            app.posted(post(2, "claude", "decision", "**Wave 1**, in parallel:\n- **@alice** the tool rows\n- **@bob** the status line, `status_line`"));
+            app.agent_event(2, call("e1", "Edit", edit));
+            let _ = std::fs::remove_dir_all(&dir);
+            app.agent_event(2, done("e1", false, "ok"));
+            app.agent_event(1, call("b1", "Bash", serde_json::json!({ "command": "cargo test" })));
+            app.agent_event(1, done("b1", true, "Exit code 101\n   Compiling collab\nerror[E0425]: cannot find value `rows` in this scope"));
+            app.posted(post(3, "bob", "review", "@semih task 31 is ready: `/merge @bob`. The message box starts at one line."));
+            app.agent_event(1, call("b2", "Bash", serde_json::json!({ "command": "cargo test --release" })));
+            app.agent_event(
+                0,
+                AgentEvent::Ask {
+                    request_id: "r1".into(),
+                    tool: "Bash".into(),
+                    input: serde_json::json!({ "command": "git push origin collab/claude" }),
+                    suggestions: Value::Null,
+                },
+            );
+            let task = app.hub.add_task("Composer: a rule above the message line", "bob", None, &[], i64::MAX, &mut String::new());
+            if let Some(n) = task.map_err(io::Error::other)? {
+                app.hub.write(|s| s.claim(n, "bob", &mut String::new())).map_err(io::Error::other)?;
+            }
+            for (a, (status, since, ctx)) in
+                app.agents.iter_mut().zip([(Status::Asking, ago(40), 140_000), (Status::Working, ago(125), 82_000), (Status::Idle, None, 190_000)])
+            {
+                (a.status, a.since, a.context, a.window) = (status, since, ctx, 200_000);
+            }
+            app.input.insert_str(if scene == "commands" { "/" } else { "@bob look at this" });
+            if scene == "tasks" {
+                let mut title = String::new();
+                // task 3 is a part of task 2
+                for (t, parent) in [("Task panel: the board row is a short summary; Ctrl+T opens every task in full", None), ("Docs: the panel", Some(2))] {
+                    app.hub.add_task(t, "claude", parent, &[], i64::MAX, &mut title).map_err(io::Error::other)?;
+                }
+                app.hub
+                    .write(|s| -> stoolap::Result<()> {
+                        s.claim(2, "claude", &mut title)?;
+                        s.done(2, "claude", Some("x"), Some("alice"), &mut title)?;
+                        Ok(())
+                    })
+                    .map_err(io::Error::other)?;
+                app.panel = Some((Panel::Tasks, 0));
+            }
+            if scene == "members" {
+                app.panel = Some((Panel::Members, 0));
+            }
+        }
+        // nothing said yet
+        "welcome" => app.info("collab for /r. Members: @claude, @alice, @bob.".into()),
+        _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("no scene {scene:?}"))),
+    }
+    // the same frame each time: no clock in it
+    for e in &mut app.entries {
+        e.at = "20:15".into();
+    }
+    let Ok(mut term) = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height));
+    let Ok(_) = term.draw(|f| app.draw(f));
+    Ok(buffer_text(term.backend().buffer(), color))
+}
+
+/// A drawn screen as lines of text, styled with ANSI escapes if `color`.
+fn buffer_text(buf: &ratatui::buffer::Buffer, color: bool) -> String {
+    let mut out = String::new();
+    for y in 0..buf.area.height {
+        let mut last = Style::default();
+        for x in 0..buf.area.width {
+            let cell = &buf[(x, y)];
+            let style = cell.style();
+            if color && style != last {
+                out.push_str("\x1b[0m");
+                out.push_str(&sgr(style));
+                last = style;
+            }
+            out.push_str(cell.symbol());
+        }
+        let trimmed = out.trim_end_matches(' ').len();
+        out.truncate(trimmed);
+        if color {
+            out.push_str("\x1b[0m");
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// The ANSI escape that sets `style`.
+fn sgr(style: Style) -> String {
+    let code = |c: Color, bg: bool| -> Option<String> {
+        let base = if bg { 40 } else { 30 };
+        Some(match c {
+            Color::Reset => return None,
+            Color::Black => format!("{base}"),
+            Color::Red => format!("{}", base + 1),
+            Color::Green => format!("{}", base + 2),
+            Color::Yellow => format!("{}", base + 3),
+            Color::Blue => format!("{}", base + 4),
+            Color::Magenta => format!("{}", base + 5),
+            Color::Cyan => format!("{}", base + 6),
+            Color::Gray => format!("{}", base + 7),
+            Color::DarkGray => format!("{}", base + 60),
+            Color::LightRed => format!("{}", base + 61),
+            Color::LightGreen => format!("{}", base + 62),
+            Color::LightYellow => format!("{}", base + 63),
+            Color::LightBlue => format!("{}", base + 64),
+            Color::LightMagenta => format!("{}", base + 65),
+            Color::LightCyan => format!("{}", base + 66),
+            Color::White => format!("{}", base + 67),
+            Color::Indexed(n) => format!("{};5;{n}", base + 8),
+            Color::Rgb(r, g, b) => format!("{};2;{r};{g};{b}", base + 8),
+        })
+    };
+    let mut parts: Vec<String> = Vec::new();
+    if style.add_modifier.contains(Modifier::BOLD) {
+        parts.push("1".into());
+    }
+    if style.add_modifier.contains(Modifier::REVERSED) {
+        parts.push("7".into());
+    }
+    parts.extend(style.fg.and_then(|c| code(c, false)));
+    parts.extend(style.bg.and_then(|c| code(c, true)));
+    if parts.is_empty() { String::new() } else { format!("\x1b[{}m", parts.join(";")) }
+}
+
+/// A member's mark: a spinner while it works, else a dot colored by its state.
+fn dot(a: &Agent) -> (&'static str, Color) {
+    const SPIN: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+    match a.status {
+        Status::NotStarted => ("◌", Color::DarkGray),
+        Status::Idle => ("●", Color::Green),
+        Status::Working => match a.since {
+            Some(t) => (SPIN[(t.elapsed().as_millis() / 100 % 10) as usize], Color::Yellow),
+            None => ("●", Color::Yellow),
+        },
+        Status::Asking => ("●", Color::Magenta),
+        Status::Exited => ("○", Color::Red),
+    }
+}
+
+/// What a member is doing, in a few words.
+fn activity(a: &Agent) -> String {
+    match a.status {
+        Status::NotStarted => "not started".to_owned(),
+        Status::Idle => "idle".to_owned(),
+        Status::Working => a.doing.clone().unwrap_or_else(|| "thinking".into()),
+        Status::Asking => "asks you".to_owned(),
+        Status::Exited => "stopped".to_owned(),
+    }
+}
+
+/// How full a member's context is: a share of the window once the model's
+/// size is known ("41%", yellow from 70%, red from 90%), else the tokens.
+fn context_span(tokens: u64, window: u64) -> Option<(String, Style)> {
+    if tokens == 0 {
+        return None;
+    }
+    if window == 0 {
+        return Some((format!("{}K", tokens / 1000), Style::default().fg(Color::DarkGray)));
+    }
+    let pct = tokens * 100 / window;
+    let color = match pct {
+        0..70 => Color::DarkGray,
+        70..90 => Color::Yellow,
+        _ => Color::Red,
+    };
+    Some((format!("{pct}%"), Style::default().fg(color)))
+}
+
+fn diff_line(mark: Mark, l: String) -> Line<'static> {
+    let (sign, style) = match mark {
+        Mark::At => ("", Style::default().fg(Color::Cyan)),
+        Mark::Same => ("  ", Style::default().fg(Color::DarkGray)),
+        Mark::Del => ("- ", Style::default().fg(Color::Red)),
+        Mark::Add => ("+ ", Style::default().fg(Color::Green)),
+    };
+    Line::from(vec![Span::styled(sign, style), Span::styled(l, style)])
+}
+
+/// How long a call took, for its line: none under a second.
+fn took(d: std::time::Duration) -> Option<String> {
+    let s = d.as_secs_f64();
+    match s {
+        s if s < 1.0 => None,
+        s if s < 60.0 => Some(format!("{s:.1}s")),
+        s => Some(format!("{}m{:02}s", s as u64 / 60, s as u64 % 60)),
+    }
+}
+
+/// A shell call's output, in its entry's detail, for the screen to read
+/// as a test run or a diff.
+fn shell_output<'a>(text: &str, detail: &'a str) -> Option<&'a str> {
+    let (_, out) = detail.split_once("\n\n── result ──\n")?;
+    text.starts_with("Bash ").then_some(out)
+}
+
+/// The address of the pull request `gh pr create` printed, as
+/// https://github.com/owner/repo/pull/12.
+fn pr_url(text: &str) -> Option<&str> {
+    text.split_whitespace()
+        .find(|w| w.starts_with("https://") && w.rsplit_once("/pull/").is_some_and(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())))
+}
+
+/// What a failed call's line says after its summary: a Bash call's exit
+/// code and the line of its output that most looks like the error, any
+/// other call's first line.
+fn failure(text: &str) -> String {
+    let first = |t: &str| t.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default().to_owned();
+    let Some((code, rest)) = text.strip_prefix("Exit code ").and_then(|t| t.split_once('\n').or(Some((t, "")))) else {
+        return first(text);
+    };
+    let mut lines = rest.lines().map(str::trim).filter(|l| !l.is_empty());
+    let errorish = |l: &&str| {
+        let l = l.to_lowercase();
+        ["error", "failed", "panicked", "not found", "no such"].iter().any(|w| l.contains(w))
+    };
+    let line = lines.clone().find(errorish).or_else(|| lines.next_back()).unwrap_or_default();
+    if line.is_empty() { format!("exit {code}") } else { format!("exit {code}: {line}") }
+}
+
+/// A steady color per name.
+fn name_color(name: &str) -> Color {
+    const COLORS: [Color; 6] = [Color::Green, Color::Blue, Color::Magenta, Color::Cyan, Color::LightRed, Color::LightGreen];
+    if name == SYSTEM {
+        return Color::DarkGray;
+    }
+    let h = name.bytes().fold(0usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize));
+    COLORS[h % COLORS.len()]
+}
+
+/// Splits `text` into lines at most `width` columns wide, breaking at
+/// spaces where it can.
+fn wrap(text: &str, width: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    for para in text.lines() {
+        let mut line = String::new();
+        let mut w = 0;
+        for word in para.split(' ') {
+            let ww: usize = word.chars().map(|c| c.width().unwrap_or(0)).sum();
+            if w > 0 && w + 1 + ww > width {
+                out.push(std::mem::take(&mut line));
+                w = 0;
+            }
+            if w > 0 {
+                line.push(' ');
+                w += 1;
+            }
+            for c in word.chars() {
+                let cw = c.width().unwrap_or(0);
+                if w + cw > width {
+                    out.push(std::mem::take(&mut line));
+                    w = 0;
+                }
+                line.push(c);
+                w += cw;
+            }
+        }
+        out.push(line);
+    }
+    if out.is_empty() {
+        out.push(String::new());
+    }
+    out
+}
+
+/// The image file a paste names, if it is one: a terminal pastes a dropped or
+/// saved screenshot as its path, often quoted.
+fn image_path(paste: &str) -> Option<String> {
+    let p = paste.trim();
+    let p = p.strip_prefix('\'').and_then(|p| p.strip_suffix('\'')).or_else(|| p.strip_prefix('"').and_then(|p| p.strip_suffix('"'))).unwrap_or(p);
+    let ext = Path::new(p).extension()?.to_str()?.to_ascii_lowercase();
+    let image = matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp");
+    (image && !p.contains('\n') && Path::new(p).is_file()).then(|| p.to_owned())
+}
+
+/// `text` with each image path in it (tern's attachment, its spaces
+/// escaped as `\ `) as an image a member opens with Read.
+fn attachments(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('/') {
+        let (before, from) = rest.split_at(at);
+        out.push_str(before);
+        // a path starts a word and runs to a space that is not escaped
+        let mut end = from.len();
+        let mut it = from.char_indices().peekable();
+        while let Some((i, c)) = it.next() {
+            if c == '\\' && it.peek().is_some_and(|&(_, n)| n == ' ') {
+                it.next();
+            } else if c.is_whitespace() {
+                end = i;
+                break;
+            }
+        }
+        let word = &from[..end];
+        match image_path(&word.replace("\\ ", " ")) {
+            Some(path) if before.is_empty() || before.ends_with(char::is_whitespace) => out.push_str(&format!("[image: {path} (open it with Read)]")),
+            _ => out.push_str(word),
+        }
+        rest = &from[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    pub(super) fn app() -> App {
+        App::offline(&["alice"])
+    }
+
+    #[test]
+    fn ctrl_d_leaves_and_ctrl_c_does_not() {
+        let mut app = app();
+        app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+        assert!(!app.quit);
+        // not over a message being written
+        app.input.set("half a thought".into());
+        app.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+        assert!(!app.quit);
+        app.input.set(String::new());
+        app.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+        assert!(app.quit);
+    }
+
+    /// What one keystroke costs: the key, then a whole frame, with a
+    /// stream like a working group's. `cargo test --release keystroke -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn keystroke_cost() {
+        let mut app = app();
+        let post = "**Task 22** is ready for review. The commit is on master: `dbc8d22`.\n\n            - `done` moves the task to **review**; the reviewer is the member other than its owner with the least work.\n            - A new tool, `review(id, approve, note, findings)`: anyone but the owner can review.\n            - `/quit` and `/restart` keep the claims; on start, a member holding a task is woken.";
+        for i in 0..400 {
+            app.posted(Posted { id: i, author: "bob".into(), kind: "review".into(), body: post.into(), mentions: Vec::new() });
+            tool(&mut app, &format!("t{i}"), "cargo test 2>&1 | grep -E 'test result' | head -3");
+            app.agent_event(0, AgentEvent::Text(post.into()));
+        }
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 45)).unwrap();
+        let key = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+        let n = 300;
+        let t = Instant::now();
+        for _ in 0..n {
+            app.key(key('a'));
+            term.draw(|f| app.draw(f)).unwrap();
+        }
+        let frame = t.elapsed() / n;
+        let t = Instant::now();
+        for _ in 0..n {
+            std::hint::black_box(app.stream_lines(40, 160));
+        }
+        let stream = t.elapsed() / n;
+        let t = Instant::now();
+        for _ in 0..n {
+            app.publish();
+        }
+        let publish = t.elapsed() / n;
+        let t = Instant::now();
+        let s = stale(&std::env::current_dir().unwrap());
+        let stale_t = t.elapsed();
+        eprintln!("key + frame {frame:?}, of it stream_lines {stream:?}, publish {publish:?}; stale() {stale_t:?} ({s:?})");
+        // a member's long answers on screen: each is cut to a few lines
+        let long = format!("{post}\n\n").repeat(100);
+        for _ in 0..3 {
+            app.agent_event(0, AgentEvent::Text(long.clone()));
+        }
+        let t = Instant::now();
+        for _ in 0..n {
+            app.key(key('a'));
+            term.draw(|f| app.draw(f)).unwrap();
+        }
+        eprintln!("with three {} KB texts on screen: key + frame {:?}", long.len() >> 10, t.elapsed() / n);
+    }
+
+    #[test]
+    fn a_text_cut_inside_a_code_block_is_marked() {
+        let mut app = app();
+        let text = "```\na\nb\nc\nd\ne\nf\ng\n```\nh\ni".to_owned();
+        let ix = app.entry("alice", Some(0), Kind::Text, text, String::new());
+        let lines = app.render_entry(&app.entries[ix], false, 6, 80);
+        let last: String = lines.last().unwrap().spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(last.ends_with(" …"), "{last:?}");
+    }
+
+    #[test]
+    fn head_lines_keeps_the_first_lines() {
+        assert_eq!(head_lines("a\nb\nc", 2), "a\nb");
+        assert_eq!(head_lines("a\nb", 5), "a\nb");
+        assert_eq!(head_lines("", 3), "");
+    }
+
+    fn tool(app: &mut App, id: &str, cmd: &str) {
+        let input = serde_json::json!({ "command": cmd });
+        app.agent_event(0, AgentEvent::ToolUse { id: id.into(), name: "Bash".into(), input });
+    }
+
+    fn shown(app: &App) -> Vec<String> {
+        app.entries.iter().filter(|e| app.visible(e)).map(|e| e.text.clone()).collect()
+    }
+
+    #[test]
+    fn a_member_s_text_grows_as_it_is_written_and_comes_once() {
+        let mut app = app();
+        let delta = |app: &mut App, d: &str| app.agent_event(0, AgentEvent::Delta(d.into()));
+        delta(&mut app, "\n");
+        assert!(app.entries.is_empty());
+        delta(&mut app, "Rivers car");
+        delta(&mut app, "ry water.");
+        assert_eq!(shown(&app), ["Rivers carry water."]);
+        // the whole text replaces what was written, in the same entry
+        app.agent_event(0, AgentEvent::Text("Rivers carry water.".into()));
+        assert_eq!(shown(&app), ["Rivers carry water."]);
+        assert_eq!(app.turns[0].1, Some(0));
+        // the next text is a new entry; one cut short ends with the turn
+        delta(&mut app, "Next");
+        app.agent_event(0, AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0 });
+        delta(&mut app, "Later");
+        assert_eq!(shown(&app), ["Rivers carry water.", "Next", "@alice's turn ended early (interrupted or failed)", "Later"]);
+    }
+
+    #[test]
+    fn a_run_of_tool_calls_shows_as_its_latest() {
+        let mut app = app();
+        tool(&mut app, "1", "ls");
+        tool(&mut app, "2", "cargo build");
+        app.agent_event(0, AgentEvent::ToolResult { id: "2".into(), is_error: true, text: "boom".into() });
+        tool(&mut app, "3", "cargo test");
+        // the failure stays, the call before it folds into the run
+        assert_eq!(shown(&app), ["Bash cargo build → boom", "Bash cargo test"]);
+        // a failure starts a new run
+        assert_eq!(app.entries[2].run, 0);
+        assert_eq!(app.entries[1].run, 1);
+        // text ends the run
+        app.agent_event(0, AgentEvent::Text("done".into()));
+        tool(&mut app, "4", "git status");
+        assert_eq!(shown(&app).len(), 4);
+        // one member's stream shows every call
+        app.filter = Filter::Agent(0);
+        assert_eq!(shown(&app).len(), 5);
+    }
+
+    #[test]
+    fn an_edit_shows_only_the_lines_it_changes() {
+        use Mark::*;
+        let input = serde_json::json!({ "old_string": "a\nb\nc\nd", "new_string": "a\nB\nB2\nd" });
+        let d = edit_diff("Edit", &input);
+        assert_eq!(d, [(Del, "b".into()), (Del, "c".into()), (Add, "B".into()), (Add, "B2".into())]);
+        let input = serde_json::json!({ "edits": [{ "old_string": "x", "new_string": "y" }, { "old_string": "", "new_string": "z" }] });
+        assert_eq!(edit_diff("MultiEdit", &input), [(Del, "x".into()), (Add, "y".into()), (Add, "z".into())]);
+        assert_eq!(edit_diff("Write", &serde_json::json!({ "content": "1\n2" })).len(), 2);
+        assert!(edit_diff("Bash", &serde_json::json!({ "command": "ls" })).is_empty());
+    }
+
+    #[test]
+    fn an_edit_shows_where_it_is_with_the_lines_around_it() {
+        use Mark::*;
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("a.rs");
+        std::fs::write(&f, "1\n2\n3\nfn a() {\n    old();\n}\n7\n8\n9\n").unwrap();
+        let input = serde_json::json!({ "file_path": f, "old_string": "fn a() {\n    old();\n}", "new_string": "fn a() {\n    new();\n}" });
+        let want = [
+            (At, "@@ line 5".into()),
+            (Same, "3".into()),
+            (Same, "fn a() {".into()),
+            (Del, "    old();".into()),
+            (Add, "    new();".into()),
+            (Same, "}".into()),
+            (Same, "7".into()),
+        ];
+        assert_eq!(edit_diff("Edit", &input), want);
+        // the edit ran before its call reached the screen: the new text is found
+        std::fs::write(&f, "1\n2\n3\nfn a() {\n    new();\n}\n7\n8\n9\n").unwrap();
+        assert_eq!(edit_diff("Edit", &input), want);
+        // neither is in the file: the change alone
+        std::fs::write(&f, "other\n").unwrap();
+        let d = edit_diff("Edit", &input);
+        assert_eq!(d.iter().map(|(m, _)| *m).collect::<Vec<_>>(), [Del, Add]);
+        // a Write is all new: no place, no context
+        std::fs::write(&f, "x\ny\n").unwrap();
+        let d = edit_diff("Write", &serde_json::json!({ "file_path": f, "content": "x\ny" }));
+        assert_eq!(d, [(Add, "x".into()), (Add, "y".into())]);
+    }
+
+    #[test]
+    fn a_failed_bash_call_shows_its_exit_code_and_error() {
+        assert_eq!(failure("Exit code 101\n   Compiling x\nerror[E0425]: cannot find value `y`\n"), "exit 101: error[E0425]: cannot find value `y`");
+        assert_eq!(failure("Exit code 1\nfirst\nlast"), "exit 1: last");
+        assert_eq!(failure("Exit code 2"), "exit 2");
+        assert_eq!(failure("\nFile not found: /x\nmore"), "File not found: /x");
+        assert_eq!(took(std::time::Duration::from_millis(300)), None);
+        assert_eq!(took(std::time::Duration::from_millis(5120)).as_deref(), Some("5.1s"));
+        assert_eq!(took(std::time::Duration::from_secs(125)).as_deref(), Some("2m05s"));
+    }
+
+    #[test]
+    fn an_edit_stays_out_of_runs_and_shows_its_diff() {
+        let mut app = app();
+        tool(&mut app, "1", "ls");
+        let input = serde_json::json!({ "file_path": "/x/a.rs", "old_string": "a", "new_string": "b" });
+        app.agent_event(0, AgentEvent::ToolUse { id: "2".into(), name: "Edit".into(), input });
+        tool(&mut app, "3", "cargo test");
+        assert_eq!(shown(&app), ["Bash ls", "Edit /x/a.rs  +1 −1", "Bash cargo test"]);
+        let lines = app.render_entry(&app.entries[1], false, 6, 80);
+        assert_eq!(lines.len(), 3, "the call, then - a and + b");
+    }
+
+    #[test]
+    fn a_permission_request_is_not_repeated_in_the_stream() {
+        let mut app = app();
+        tool(&mut app, "1", "rm x");
+        let input = serde_json::json!({ "command": "rm x" });
+        app.agent_event(0, AgentEvent::Ask { request_id: "r".into(), tool: "Bash".into(), input, suggestions: serde_json::Value::Null });
+        assert_eq!(app.asks.len(), 1);
+        assert_eq!(shown(&app), ["Bash rm x"]);
+    }
+
+    #[test]
+    fn always_allowed_is_the_group_s_and_not_asked_again() {
+        let mut app = App::offline(&["alice", "bob"]);
+        let dir = tempfile::tempdir().unwrap();
+        app.paths = Paths::new(dir.path().to_owned(), dir.path().join("unused.sock"));
+        std::fs::create_dir_all(&app.paths.data).unwrap();
+        let ask = |app: &mut App, i: usize| {
+            let suggestions = serde_json::json!([{ "type": "addRules", "behavior": "allow", "destination": "session",
+                "rules": [{ "toolName": "Bash", "ruleContent": "cargo test:*" }] }]);
+            let input = serde_json::json!({ "command": "cargo test -q" });
+            app.agent_event(i, AgentEvent::Ask { request_id: format!("r{i}"), tool: "Bash".into(), input, suggestions });
+        };
+        ask(&mut app, 0);
+        assert_eq!(app.asks.len(), 1);
+        // Ctrl+A: kept for the group, as --allowedTools takes it
+        app.answer(true, true);
+        assert_eq!(agents::allowed(&app.paths), ["Bash(cargo test:*)"]);
+        // another member's same request is allowed unasked
+        ask(&mut app, 1);
+        assert!(app.asks.is_empty());
+        // a plain allow keeps nothing
+        assert_eq!(agents::allow_rules(&serde_json::Value::Null), Vec::<String>::new());
+    }
+
+    #[test]
+    fn rename_names_the_session_and_keeps_it() {
+        let mut app = app();
+        let dir = tempfile::tempdir().unwrap();
+        app.paths = Paths::new(dir.path().to_owned(), dir.path().join("unused.sock"));
+        std::fs::create_dir_all(&app.paths.data).unwrap();
+        app.submit("/rename lexer ideas");
+        assert_eq!(app.opts.name.as_deref(), Some("lexer ideas"));
+        assert_eq!(std::fs::read_to_string(app.paths.data.join(NAME_FILE)).unwrap(), "lexer ideas");
+        let hints: String = app.hints_line().spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(hints.starts_with(" lexer ideas ·"), "{hints}");
+        // taken away, the members' name or Collab comes back
+        app.submit("/rename -");
+        assert!(app.opts.name.is_none() && !app.paths.data.join(NAME_FILE).exists());
+    }
+
+    #[test]
+    fn a_post_for_the_user_waits_until_seen() {
+        let mut app = app();
+        let post = |id: i64, to: &str| Posted { id, author: "bob".into(), kind: "question".into(), body: format!("@{to} ok?"), mentions: vec![to.into()] };
+        app.posted(post(1, "semih"));
+        app.posted(post(2, "carol"));
+        app.posted(post(3, "semih"));
+        assert_eq!(app.unread, [0, 2]);
+        let lines = app.render_entry(&app.entries[0], false, 6, 80);
+        let mark = lines[0].spans[2].style;
+        assert!(mark.fg == Some(Color::Yellow) && mark.add_modifier.contains(Modifier::BOLD) && mark.bg.is_none());
+        // Ctrl+G goes to the oldest, then the next
+        app.filter = Filter::Agent(0);
+        app.key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL));
+        assert_eq!((app.sel, app.filter == Filter::All, app.unread.clone()), (Some(0), true, vec![2]));
+        // selecting it with the arrows reads it too
+        app.select(1);
+        app.select(1);
+        assert!(app.unread.is_empty());
+        app.posted(post(4, "semih"));
+        // answering reads everything
+        app.input.insert_str("@bob yes");
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        assert!(app.unread.is_empty());
+    }
+
+    #[test]
+    fn a_selected_post_stays_in_view_above_the_newer_line() {
+        let mut app = app();
+        for n in 0..10 {
+            app.info(format!("line {n}"));
+        }
+        app.sel = Some(4);
+        let text: Vec<String> = app.stream_lines(5, 80).iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect()).collect();
+        assert_eq!(text.len(), 5);
+        assert!(text[3].ends_with("line 4"), "{text:?}");
+        assert!(text[4].contains("↓ 5 newer"), "{text:?}");
+        // at the end there is no newer line
+        app.sel = None;
+        let text: Vec<String> = app.stream_lines(5, 80).iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect()).collect();
+        assert!(text[4].ends_with("line 9"), "{text:?}");
+    }
+
+    #[test]
+    fn blank_rows_and_rules_part_the_screen() {
+        let mut app = app();
+        app.info("first".into());
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 12)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        let buf = term.backend().buffer();
+        let row = |y: u16| (0..60).map(|x| buf[(x, y)].symbol()).collect::<String>();
+        assert!(row(0).contains("alice"), "{}", row(0));
+        assert_eq!(row(1).trim(), "");
+        assert!(row(2).contains("first"), "{}", row(2));
+        // at the bottom: a blank row, the board, the rule, the
+        // message line, the rule, the hints
+        assert_eq!(row(6).trim(), "", "{}", row(6));
+        assert!(row(7).contains("Tasks"), "{}", row(7));
+        assert!(row(8).starts_with('─'), "{}", row(8));
+        assert!(row(9).starts_with('>'), "{}", row(9));
+        assert!(row(10).starts_with('─'), "{}", row(10));
+        assert!(row(11).contains("Enter send"), "{}", row(11));
+    }
+
+    #[test]
+    fn at_lists_the_members_and_tab_completes() {
+        let mut app = app();
+        app.agents.push(Agent::new("bob", std::env::temp_dir(), None, None));
+        let tab = KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE);
+        app.input.insert_str("look @");
+        let names: Vec<String> = app.mentions().into_iter().map(|(m, _)| m).collect();
+        assert_eq!(names, ["@alice", "@bob", "@all"]);
+        app.input.insert_str("b");
+        assert_eq!(app.mentions()[0], ("@bob".into(), "not started".into()));
+        app.key(tab);
+        assert_eq!(app.input.text(), "look @bob ");
+        // an urgent mention keeps its !
+        app.input.set("!@al".into());
+        app.key(tab);
+        assert_eq!(app.input.text(), "!@alice ");
+        // @all, and nothing for an address or an unknown name
+        app.input.set("cc @a".into());
+        assert_eq!(app.mentions().len(), 2);
+        app.input.set("cc @all".into());
+        app.key(tab);
+        assert_eq!(app.input.text(), "cc @all ");
+        app.input.set("mail a@b".into());
+        assert!(app.mentions().is_empty());
+        app.input.set("@zed".into());
+        assert!(app.mentions().is_empty());
+        // a command still comes first
+        app.input.set("/me".into());
+        assert!(app.mentions().is_empty() && !app.commands().is_empty());
+    }
+
+    #[test]
+    fn arrows_pick_in_the_lists_and_enter_completes() {
+        let mut app = app();
+        app.agents.push(Agent::new("bob", std::env::temp_dir(), None, None));
+        let key = |c| KeyEvent::new(c, KeyModifiers::NONE);
+        // @: ↓ picks bob, ↑ wraps to @all, Enter completes without sending
+        app.input.insert_str("look @");
+        app.key(key(KeyCode::Down));
+        assert_eq!(app.pick, 1);
+        app.key(key(KeyCode::Up));
+        app.key(key(KeyCode::Up));
+        assert_eq!(app.pick, 2);
+        app.key(key(KeyCode::Down));
+        app.key(key(KeyCode::Down));
+        app.key(key(KeyCode::Enter));
+        assert_eq!(app.input.text(), "look @bob ");
+        // typing starts the pick over
+        app.input.set("@".into());
+        app.key(key(KeyCode::Down));
+        app.key(key(KeyCode::Char('b')));
+        assert_eq!(app.pick, 0);
+        // a name written whole is sent by Enter
+        app.input.set("hi @bob".into());
+        app.key(key(KeyCode::Enter));
+        assert!(app.input.is_empty());
+        // /: Enter on a command that takes an argument completes it
+        app.input.set("/".into());
+        let i = app.commands().iter().position(|(c, _)| c.starts_with("/merge")).unwrap();
+        for _ in 0..i {
+            app.key(key(KeyCode::Down));
+        }
+        app.key(key(KeyCode::Enter));
+        assert_eq!(app.input.text(), "/merge ");
+        // one that takes nothing runs
+        app.input.set("/hel".into());
+        app.key(key(KeyCode::Enter));
+        assert!(app.input.is_empty());
+    }
+
+    #[test]
+    fn a_panel_scrolls_no_further_than_its_last_line() {
+        let mut app = app();
+        // six tasks whose titles wrap: more than the screen holds
+        for n in 1..=6 {
+            app.hub.add_task(&format!("number {n} {}", "word ".repeat(40)), "semih", None, &[], i64::MAX, &mut String::new()).unwrap();
+        }
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        let mut draw = |app: &mut App| {
+            term.draw(|f| app.draw(f)).unwrap();
+            buffer_text(term.backend().buffer(), false)
+        };
+        app.key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
+        draw(&mut app);
+        for _ in 0..100 {
+            app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+        }
+        let end = app.panel.unwrap().1;
+        assert!(end > 0 && end == app.panel_end.get(), "{end}");
+        // the last task at the bottom, above its blank line and the border
+        let text = draw(&mut app);
+        let lines: Vec<&str> = text.lines().collect();
+        assert!(text.contains("task 6  open") && lines[20].contains("word") && lines[22].contains("└"), "{text}");
+        app.key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
+        assert_eq!(app.panel.unwrap().1, end);
+        app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+        assert!(app.panel.is_none());
+    }
+
+    #[test]
+    fn a_pasted_path_is_sent_and_a_wrong_command_is_not() {
+        let mut app = app();
+        app.submit("/hlep");
+        assert!(app.entries.last().is_some_and(|e| e.text.starts_with("unknown command /hlep")));
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.hub.set_listener(tx);
+        app.submit("/tmp/shots/Screenshot\\ 1.png bu ne?");
+        assert!(rx.try_recv().is_ok_and(|p| p.body.starts_with("/tmp/shots/Screenshot")));
+    }
+
+    #[test]
+    fn a_wake_held_over_a_restart_goes_if_its_member_read_past_it() {
+        let app = App::offline(&["alice", "bob"]);
+        // bob read to message 10 while the restart waited; alice never joined
+        app.hub.write(|s| s.join("bob").and_then(|(id, _)| s.set_seen(id, 10))).unwrap();
+        let wake = |name: &str, about: i64| (name.to_owned(), about, format!("{name} {about}"));
+        let mut told = vec![wake("bob", 7), wake("bob", 12), wake("bob", 0), wake("alice", 7)];
+        app.unread_wakes(&mut told);
+        let kept: Vec<&str> = told.iter().map(|t| t.2.as_str()).collect();
+        assert_eq!(kept, ["bob 12", "bob 0", "alice 7"]);
+    }
+
+    #[test]
+    fn after_a_restart_every_member_goes_on() {
+        let mut app = App::offline(&["alice", "bob"]);
+        let mut t = String::new();
+        app.hub.add_task("parser", "semih", None, &[], i64::MAX, &mut t).unwrap();
+        app.hub.write(|s| s.claim(1, "alice", &mut t)).unwrap();
+        // what they are told is kept, as while a restart waits
+        app.waiting = true;
+        // a first start wakes only who holds something
+        app.resume_held(None, &[]);
+        let told: Vec<&str> = app.held.iter().map(|(n, ..)| n.as_str()).collect();
+        assert_eq!(told, ["alice"]);
+        // after a restart the rest go on too
+        app.held.clear();
+        app.resume_held(Some("bob"), &[]);
+        assert!(app.held[0].2.contains("task 1 is yours"), "{}", app.held[0].2);
+        assert_eq!(app.held[1].0, "bob");
+        assert!(app.held[1].2.starts_with("[collab] collab restarted (@bob asked for it)"), "{}", app.held[1].2);
+        // one woken anyway for what it was told while the restart waited is not woken twice
+        app.held.clear();
+        app.resume_held(Some("bob"), &["bob"]);
+        let told: Vec<&str> = app.held.iter().map(|(n, ..)| n.as_str()).collect();
+        assert_eq!(told, ["alice"]);
+    }
+
+    #[test]
+    fn after_a_restart_as_many_go_on_as_there_is_work_for() {
+        let mut app = App::offline(&["alice", "bob", "carol"]);
+        app.waiting = true;
+        let told = |app: &App| app.held.iter().map(|(n, ..)| n.clone()).collect::<Vec<_>>();
+        // nothing open: one goes on, to find the next work, not each for nothing
+        app.resume_held(Some(""), &[]);
+        assert_eq!(told(&app), ["alice"]);
+        // two open tasks to take; the larger one is done through its part
+        let mut t = String::new();
+        app.hub.add_task("tern", "semih", None, &[], i64::MAX, &mut t).unwrap();
+        app.hub.add_task("logo", "semih", Some(1), &[], i64::MAX, &mut t).unwrap();
+        app.hub.add_task("fmt", "semih", None, &[], i64::MAX, &mut t).unwrap();
+        app.held.clear();
+        app.resume_held(Some(""), &[]);
+        assert_eq!(told(&app), ["alice", "bob"]);
+    }
+
+    #[test]
+    fn a_review_whose_check_runs_again_wakes_its_reviewer_by_the_pass() {
+        let mut app = App::offline(&["alice", "bob"]);
+        app.waiting = true;
+        let mut t = String::new();
+        app.hub.add_task("parser", "semih", None, &[], i64::MAX, &mut t).unwrap();
+        app.hub.write(|s| s.claim(1, "alice", &mut t)).unwrap();
+        app.hub.write(|s| s.done(1, "alice", Some("x"), Some("bob"), &mut t)).unwrap();
+        app.resume_held(Some(""), &[]);
+        assert!(app.held.iter().any(|(n, _, m)| n == "bob" && m.contains("you review task 1")), "{:?}", app.held);
+        // its check cut short runs again: the pass wakes bob, not this too
+        app.hub.check_start(1, "c0ffee");
+        app.held.clear();
+        app.resume_held(Some(""), &[]);
+        assert!(!app.held.iter().any(|(n, ..)| n == "bob"), "{:?}", app.held);
+    }
+
+    #[test]
+    fn the_person_opens_votes_on_and_closes_a_poll() {
+        let mut app = app();
+        app.hub.set_roster(vec!["alice".into()]);
+        app.submit("/poll Sub-agents? | yes | no");
+        let row: String = app.tasks_line().spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(row.contains(" poll 1 0/1  Sub-agents?"), "{row}");
+        // the Ctrl+T panel lists it under the tasks
+        app.key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
+        let Ok(mut term) = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30));
+        let Ok(_) = term.draw(|f| app.draw(f));
+        let shown = buffer_text(term.backend().buffer(), false);
+        assert!(shown.contains("poll 1  0/1 voted") && shown.contains("  Sub-agents?"), "{shown}");
+        app.panel = None;
+        app.submit("/vote 1 yes");
+        assert!(app.entries.last().is_some_and(|e| e.text.contains("the why too")));
+        app.submit("/vote 1 yes big searches");
+        assert!(app.entries.last().is_some_and(|e| e.text.starts_with("voted on poll 1 (0 of 1 voters)")), "{}", app.entries.last().unwrap().text);
+        app.submit("/poll close 1");
+        let mut board = String::new();
+        app.hub.board(&mut board).unwrap();
+        assert!(!board.contains("poll 1"), "{board}");
+        assert_eq!(app.entries.last().map(|e| e.text.as_str()), Some("closed poll 1"));
+    }
+
+    #[test]
+    fn a_start_shows_the_posts_from_before_then_a_rule() {
+        let mut app = App::offline(&["alice"]);
+        let first = app.entries.len();
+        // a first start: nothing before, no rule, so the intro is said
+        assert!(!app.replay());
+        assert_eq!(app.entries.len(), first);
+        app.hub.post("semih", "say", "hello").unwrap();
+        app.hub.post("alice", "question", "@semih tabs?").unwrap();
+        app.hub.notice_to("ready", "@alice marked collab/alice ready to merge into master", None).unwrap();
+        app.hub.notice_to("leave", "@alice left", None).unwrap();
+        assert!(app.replay());
+        let shown: Vec<(&str, &str)> = app.entries[first..].iter().map(|e| (e.text.as_str(), e.topic.as_str())).collect();
+        assert_eq!(
+            shown,
+            [
+                ("hello", ""),
+                ("[question] @semih tabs?", ""),
+                ("@alice marked collab/alice ready to merge into master", "ready"),
+                ("collab started again", "restarted")
+            ]
+        );
+        // as posted, a post to the person stands out; nothing is done again
+        assert!(app.entries[first].kind == Kind::Mine && app.entries[first + 1].kind == (Kind::Post { to_me: true }));
+        assert!(app.unread.is_empty());
+        assert_eq!(app.entries[first].at.len(), 5);
+    }
+
+    #[test]
+    fn a_restart_shows_the_stream_as_it_was_the_members_work_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::offline(&["alice"]);
+        app.paths.data = dir.path().to_path_buf();
+        app.info("collab for /r. Members: @alice.".into());
+        let t = app.entry("alice", Some(0), Kind::Tool(ToolState::Ok), "Edit a.rs".into(), "the call".into());
+        app.entries[t].diff = vec![(Mark::Del, "old".into()), (Mark::Add, "new".into())];
+        app.entries[t].took = Some(Duration::from_millis(1500));
+        app.entry("alice", Some(0), Kind::Text, "done".into(), String::new());
+        app.entry("alice", Some(0), Kind::Tool(ToolState::Running), "Bash cargo test".into(), String::new());
+        app.entry("alice", Some(0), Kind::Ask(AskState::Pending), "Bash git push".into(), String::new());
+        let n = app.entry(SYSTEM, None, Kind::Notice, "@alice claimed task 7: the lexer".into(), String::new());
+        app.entries[n].topic = "claim".into();
+        app.sent = vec!["hi\nall".into(), "/help".into()];
+        app.keep().unwrap();
+        // the next start: the stream as it was, nothing live, then the rule
+        let mut next = App::offline(&["alice"]);
+        next.paths.data = dir.path().to_path_buf();
+        let first = next.entries.len();
+        next.replay();
+        // ↑ has what was sent before
+        assert_eq!(next.sent, ["hi\nall", "/help"]);
+        let shown: Vec<(&str, Option<usize>)> = next.entries[first..].iter().map(|e| (e.text.as_str(), e.agent)).collect();
+        assert_eq!(
+            shown,
+            [
+                ("Edit a.rs", Some(0)),
+                ("done", Some(0)),
+                ("Bash cargo test", Some(0)),
+                ("Bash git push", Some(0)),
+                ("@alice claimed task 7: the lexer", None),
+                ("collab started again", None)
+            ]
+        );
+        let kinds: Vec<Kind> = next.entries[first..].iter().map(|e| e.kind).collect();
+        assert!(kinds == [Kind::Tool(ToolState::Ok), Kind::Text, Kind::Tool(ToolState::Failed), Kind::Ask(AskState::Withdrawn), Kind::Notice, Kind::Info]);
+        let edit = &next.entries[first];
+        assert_eq!((edit.diff.len(), edit.took, edit.detail.as_str()), (2, Some(Duration::from_millis(1500)), "the call"));
+        assert_eq!(next.titles.get(&7).map(String::as_str), Some("the lexer"));
+        // read once: a second start finds none and replays the posts
+        assert!(!dir.path().join(STREAM_FILE).exists());
+    }
+
+    #[test]
+    fn a_post_says_whom_it_reached_and_a_done_task_what_it_took() {
+        let mut app = App::offline(&["alice", "bob"]);
+        for a in &mut app.agents {
+            a.status = Status::Working;
+        }
+        let post = |id, author: &str, kind: &str, body: &str, mentions: &[&str]| Posted {
+            id,
+            author: author.into(),
+            kind: kind.into(),
+            body: body.into(),
+            mentions: mentions.iter().map(|m| m.to_string()).collect(),
+        };
+        app.posted(post(1, "semih", "say", "@alice look", &["alice"]));
+        assert!(app.entries.last().unwrap().text.ends_with("\n→ after their turn: @alice"), "{}", app.entries.last().unwrap().text);
+        // a member's post without a mention wakes no one, and says nothing
+        app.posted(post(2, "bob", "finding", "noted", &[]));
+        assert!(!app.entries.last().unwrap().text.contains('→'));
+        app.posted(post(3, SYSTEM, "claim", "@alice claimed task 7: parser", &[]));
+        app.agents[0].on_turn_end(1.25, 0);
+        app.posted(post(4, SYSTEM, "done", "@alice finished task 7 (x); @bob reviews it", &[]));
+        assert!(app.entries.last().unwrap().text.ends_with("\n· 0s · $1.25"), "{}", app.entries.last().unwrap().text);
+    }
+
+    #[test]
+    fn a_branch_is_counted_ahead_and_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        let git =
+            |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(dir.path()).args(args).output().unwrap().status.success(), "{args:?}");
+        let commit = |m: &str| git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", m]);
+        git(&["init", "-q", "-b", "main"]);
+        commit("base");
+        git(&["branch", "collab/alice"]);
+        commit("main moves on");
+        git(&["checkout", "-q", "collab/alice"]);
+        commit("one");
+        commit("two");
+        git(&["checkout", "-q", "main"]);
+        let agents = vec![Agent::new("alice", dir.path().into(), None, None), Agent::new("bob", dir.path().into(), None, None)];
+        let b = branches(dir.path(), &agents);
+        assert_eq!(b.get("alice"), Some(&(2, 1)));
+        assert!(!b.contains_key("bob"));
+        assert_eq!(ahead_behind(2, 1), "2 ahead, 1 behind");
+        assert_eq!(ahead_behind(0, 0), "even with the main checkout");
+    }
+
+    #[test]
+    fn a_pasted_image_path_is_found() {
+        let dir = tempfile::tempdir().unwrap();
+        let shot = dir.path().join("Screenshot at 20.35.png");
+        std::fs::write(&shot, b"png").unwrap();
+        let p = shot.display().to_string();
+        assert_eq!(image_path(&format!("'{p}'")), Some(p.clone()));
+        assert_eq!(image_path(&format!("{p}\n")), Some(p.clone()));
+        assert_eq!(image_path(&p.replace(".png", ".txt")), None);
+        assert_eq!(image_path("/no/such.png"), None);
+        assert_eq!(image_path("look at this"), None);
+        // tern's attachment: the path in the text, its spaces escaped
+        let escaped = p.replace(' ', "\\ ");
+        assert_eq!(attachments(&format!("{escaped} bu ne?")), format!("[image: {p} (open it with Read)] bu ne?"));
+        assert_eq!(attachments("a/b and /no/such.png"), "a/b and /no/such.png");
+        // as tern sends it: the composer's whole text, then Enter
+        let mut app = app();
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.hub.set_listener(tx);
+        app.input.set(format!("{escaped} bu ne?"));
+        app.key(KeyEvent::from(KeyCode::Enter));
+        assert!(rx.try_recv().is_ok_and(|m| m.body.starts_with(&format!("[image: {p} (open it with Read)]"))));
+        // pasted on the ratatui screen: wrapped once
+        let plain = dir.path().join("a.png");
+        std::fs::write(&plain, b"png").unwrap();
+        app.handle(Ev::Paste(plain.display().to_string()));
+        app.key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(rx.try_recv().map(|m| m.body).ok(), Some(format!("[image: {} (open it with Read)]", plain.display())));
+        // a long text shows as a mark, the message has it whole
+        let long = (1..=17).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
+        app.input.insert_str("see ");
+        app.handle(Ev::Paste(long.replace('\n', "\r\n")));
+        app.handle(Ev::Paste("short".into()));
+        assert_eq!(app.input.text(), "see [Pasted text #1 +17 lines]short");
+        app.key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(rx.try_recv().map(|m| m.body).ok(), Some(format!("see {long}short")));
+    }
+
+    #[test]
+    fn wraps_at_spaces_and_splits_long_words() {
+        assert_eq!(wrap("one two three", 7), ["one two", "three"]);
+        assert_eq!(wrap("abcdefghij", 4), ["abcd", "efgh", "ij"]);
+        assert_eq!(wrap("a\n\nb", 10), ["a", "", "b"]);
+        assert_eq!(wrap("çok güzel", 4), ["çok", "güze", "l"]);
+    }
+
+    #[test]
+    fn context_share() {
+        assert!(context_span(0, 200_000).is_none());
+        assert_eq!(context_span(141_000, 0).unwrap().0, "141K");
+        let (t, st) = context_span(82_000, 200_000).unwrap();
+        assert_eq!((t.as_str(), st.fg), ("41%", Some(Color::DarkGray)));
+        assert_eq!(context_span(150_000, 200_000).unwrap().1.fg, Some(Color::Yellow));
+        assert_eq!(context_span(190_000, 200_000).unwrap().1.fg, Some(Color::Red));
+    }
+
+    #[test]
+    fn the_status_line_has_each_member_short_and_the_panel_the_rest() {
+        let mut app = app();
+        for name in ["bob", "carol"] {
+            app.agents.push(Agent::new(name, std::env::temp_dir(), None, None));
+        }
+        for (a, ctx) in app.agents.iter_mut().zip([82_000, 150_000, 0]) {
+            a.status = Status::Working;
+            a.since = Some(std::time::Instant::now() - Duration::from_secs(130));
+            a.doing = Some("Bash cargo test --release --all-targets 2>&1 | tail".into());
+            (a.context, a.window) = (ctx, 200_000);
+        }
+        let text: String = app.status_line().spans.iter().map(|s| s.content.as_ref()).collect();
+        // the tool, not its input; the context only once it fills up
+        assert_eq!(text, "⠋ alice Bash 2m   ⠋ bob Bash 2m context 75%   ⠋ carol Bash 2m   $0.00 · Ctrl+O members".replace('⠋', &text[..3]), "{text}");
+        // Ctrl+O shows each in full; Ctrl+T switches to the tasks, Esc closes
+        app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+        let Ok(mut term) = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30));
+        let Ok(_) = term.draw(|f| app.draw(f));
+        let shown = buffer_text(term.backend().buffer(), false);
+        for want in
+            ["Members · ↑↓ scroll", "alice  Bash cargo test --release --all-targets 2>&1 | tail  for 2m", "context 41% (82K of 200K tokens) · spent $0.00"]
+        {
+            assert!(shown.contains(want), "{want:?} missing:\n{shown}");
+        }
+        app.key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
+        assert!(app.panel == Some((Panel::Tasks, 0)));
+        app.key(KeyEvent::from(KeyCode::Esc));
+        assert!(app.panel.is_none());
+    }
+
+    #[test]
+    fn the_rule_above_the_message_says_who_it_goes_to() {
+        let mut app = app();
+        app.agents.push(Agent::new("bob", std::env::temp_dir(), None, None));
+        let to = |app: &mut App, t: &str| {
+            app.input = Prompt::default();
+            app.input.insert_str(t);
+            app.recipients()
+        };
+        assert_eq!(to(&mut app, "hello").as_deref(), Some("→ everyone"));
+        assert_eq!(to(&mut app, "@bob look, cc @alice").as_deref(), Some("→ @bob @alice"));
+        assert_eq!(to(&mut app, "@all hi").as_deref(), Some("→ everyone"));
+        assert_eq!(to(&mut app, "!@bob stop").as_deref(), Some("interrupts @bob"));
+        assert_eq!(to(&mut app, "!no names").as_deref(), Some("→ everyone"));
+        assert_eq!(to(&mut app, "@zed hi").as_deref(), Some("→ no one: no member is named @zed"));
+        assert_eq!(to(&mut app, "/merge @bob"), None);
+    }
+
+    #[test]
+    fn tern_hears_what_collab_waits_on() {
+        let mut b = String::new();
+        for (s, want) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("@semih ü", "QHNlbWloIMO8")] {
+            b.clear();
+            base64(s, &mut b);
+            assert_eq!(b, want);
+        }
+        let mut app = app();
+        let (mut out, mut msg) = (String::new(), String::new());
+        app.program_status(&mut out, &mut msg);
+        assert_eq!(out, "\x1b]7501;state=idle:app=collab\x1b\\");
+        app.agents[0].since = Some(std::time::Instant::now());
+        app.program_status(&mut out, &mut msg);
+        assert_eq!(msg, "@alice working");
+        assert!(out.starts_with("\x1b]7501;state=working:app=collab:msg="), "{out:?}");
+        app.unread.push(0);
+        app.program_status(&mut out, &mut msg);
+        assert_eq!(msg, "1 message for you");
+        assert!(out.starts_with("\x1b]7501;state=blocked:kind=question:"), "{out:?}");
+    }
+
+    #[test]
+    fn a_branch_marked_ready_is_merged_at_once() {
+        let dir = std::env::temp_dir().join(format!("collab-automerge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir(&dir).unwrap();
+        let git = |args: &[&str]| {
+            let o = std::process::Command::new("git").arg("-C").arg(&dir).args(args).output().unwrap();
+            assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+            String::from_utf8_lossy(&o.stdout).trim().to_owned()
+        };
+        let commit = |msg: &str| git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", msg]);
+        git(&["init", "-q", "-b", "main"]);
+        commit("base");
+        git(&["checkout", "-q", "-b", "collab/alice"]);
+        commit("alice's work");
+        let marked = git(&["rev-parse", "HEAD"]);
+        commit("after the mark");
+        git(&["checkout", "-q", "main"]);
+        let mut app = app();
+        app.paths = Paths::new(dir.clone(), dir.join("unused.sock"));
+        app.hub.set_ready("alice", &marked);
+        let body = "@alice marked collab/alice ready to merge into main: 1 commit(s), at x".to_owned();
+        app.posted(Posted { id: 1, author: SYSTEM.into(), kind: "ready".into(), body, mentions: Vec::new() });
+        // the commit marked, not the one after it
+        assert_eq!(git(&["rev-parse", "HEAD"]), marked);
+        assert!(app.hub.ready().is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn restart_waits_for_a_good_build() {
+        // no build to make (tests have no sender): restarts at once
+        let mut first = app();
+        first.submit("/restart");
+        assert!(first.restart && first.quit);
+        // a failed build leaves collab running and shows why
+        let mut app = app();
+        app.building = true;
+        app.handle(Ev::Built(Err("error[E0425]: cannot find value `x`".into())));
+        assert!(!app.building && !app.quit && !app.restart);
+        let e = app.entries.last().unwrap();
+        assert!(e.kind == Kind::Error && e.detail.contains("E0425"), "{}", e.text);
+        // a good one restarts
+        app.building = true;
+        app.handle(Ev::Built(Ok(())));
+        assert!(app.restart && app.quit);
+    }
+
+    #[test]
+    fn a_scene_draws_the_screen_without_running_anyone() {
+        let text = screen("group", 110, 26, false).unwrap();
+        for want in [
+            "claude asks you",
+            "alice Bash 2m",
+            "Ctrl+O members",
+            "Edit src/tui.rs  +1 −1",
+            "@@ line 3",
+            "exit 101: error[E0425]",
+            "@claude asks",
+            "● 1 message for you",
+            "→ @bob",
+            "1 @bob Composer",
+        ] {
+            assert!(text.contains(want), "{want:?} missing:\n{text}");
+        }
+        assert!(!text.contains("could not reach"), "a member was started:\n{text}");
+        assert_eq!(text.lines().count(), 26);
+        assert!(text.lines().all(|l| !l.ends_with(' ')));
+        assert!(screen("commands", 110, 30, false).unwrap().contains("/restart"));
+        assert!(screen("nope", 110, 26, false).is_err());
+        // in color, styles become ANSI escapes
+        assert_eq!(sgr(Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)), "\x1b[1;33m");
+        assert_eq!(sgr(Style::default().fg(Color::Black).bg(Color::Gray)), "\x1b[30;47m");
+        assert!(screen("group", 110, 26, true).unwrap().contains("\x1b[1;33m"));
+        // the row has each task short; Ctrl+T shows them whole
+        let text = screen("group", 110, 26, false).unwrap();
+        assert!(text.contains("Tasks  Ctrl+T 1 @bob Composer: a rule above the m…"), "{text}");
+        let text = screen("tasks", 100, 30, false).unwrap();
+        assert!(text.contains("task 2  @claude, in review by @alice"), "{text}");
+        assert!(text.contains("  Task panel: the board row is a short summary; Ctrl+T opens every task in full"), "{text}");
+        // a part is under its task, and short on the row
+        assert!(text.contains("    task 3 ⊂ 2  open") && text.contains("      Docs: the panel"), "{text}");
+        assert!(screen("tasks", 160, 30, false).unwrap().contains("·  3⊂2 open Docs: the panel"));
+    }
+
+    #[test]
+    fn a_pull_request_a_member_opens_is_said_to_be_its() {
+        // on GitHub each is the person's: collab says whose
+        let mut app = App::offline(&["alice"]);
+        let bash = |id: &str, cmd: &str| AgentEvent::ToolUse { id: id.into(), name: "Bash".into(), input: serde_json::json!({ "command": cmd }) };
+        let out = |id: &str, is_error: bool, text: &str| AgentEvent::ToolResult { id: id.into(), is_error, text: text.into() };
+        app.agent_event(0, bash("1", "git push -u origin ne-ranges && gh pr create --title \"Read two ranges\" --body \"…\""));
+        app.agent_event(0, out("1", false, "Creating pull request for ne-ranges into main\n\nhttps://github.com/stoolap/stoolap/pull/1356\n"));
+        // nor a failed one, a listing or an address in another command's output
+        app.agent_event(0, bash("2", "gh pr create --title x"));
+        app.agent_event(0, out("2", true, "https://github.com/stoolap/stoolap/pull/1357"));
+        app.agent_event(0, bash("3", "gh pr list"));
+        app.agent_event(0, out("3", false, "https://github.com/stoolap/stoolap/pull/1300"));
+        let mut said = Vec::new();
+        app.hub.write(|s| s.recent(10, &mut said)).unwrap();
+        let prs: Vec<(&str, &str)> = said.iter().filter(|p| p.kind == "pr").map(|p| (p.author.as_str(), p.body.as_str())).collect();
+        assert_eq!(prs, [(SYSTEM, "@alice opened PR #1356: https://github.com/stoolap/stoolap/pull/1356")]);
+        assert_eq!(pr_url("see https://github.com/o/r/pull/12/files"), None);
+    }
+
+    #[test]
+    fn the_empty_composer_offers_what_a_member_thinks_comes_next() {
+        let mut app = App::offline(&["alice", "bob"]);
+        let tab = KeyEvent::from(KeyCode::Tab);
+        // collab's own word to a member is not the person's
+        app.agent_event(0, AgentEvent::Suggestion("[collab] #9 @bob wrote to you".into()));
+        assert_eq!(app.ghost, None);
+        app.agent_event(1, AgentEvent::Suggestion("run the tests again".into()));
+        assert_eq!(app.ghost.as_deref(), Some("@bob run the tests again"));
+        // shown dim on the empty message line
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 20)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        assert!(buffer_text(term.backend().buffer(), false).contains("> @bob run the tests again  ⇥"));
+        // Tab takes it; written over, it is not taken
+        app.key(tab);
+        assert_eq!((app.input.text(), app.ghost.as_deref()), ("@bob run the tests again", None));
+        app.input.clear();
+        app.agent_event(0, AgentEvent::Suggestion("look at the lexer".into()));
+        app.input.set("x".into());
+        app.key(tab);
+        assert_eq!(app.input.text(), "x");
+        // a message the person sends makes it past
+        app.key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(app.ghost, None);
+        // and so does its member's next turn, not another's
+        app.agent_event(0, AgentEvent::Suggestion("look at the lexer".into()));
+        app.agents[0].status = Status::Working;
+        app.agents[1].status = Status::Working;
+        app.tell(1, 0, "[collab] go on".into());
+        assert_eq!(app.ghost.as_deref(), Some("@alice look at the lexer"));
+        app.tell(0, 0, "[collab] go on".into());
+        assert_eq!(app.ghost, None);
+    }
+
+    #[test]
+    fn keep_marks_a_message_a_standing_decision_and_again_takes_it_back() {
+        let mut app = App::offline(&["alice"]);
+        let id = app.hub.post("semih", "say", "no sed").unwrap();
+        app.submit("/keep x");
+        assert!(app.entries.last().is_some_and(|e| e.text.contains("the message's number")));
+        app.submit(&format!("/keep #{id}"));
+        app.submit(&format!("/keep {id}"));
+        app.submit("/keep 999");
+        assert!(app.entries.last().is_some_and(|e| e.text == "no message #999"));
+        let mut said = Vec::new();
+        app.hub.write(|s| s.recent(10, &mut said)).unwrap();
+        let keeps: Vec<&str> = said.iter().filter(|p| p.kind == "keep").map(|p| p.body.as_str()).collect();
+        assert_eq!(
+            keeps,
+            [
+                format!("@semih keeps #{id} as a standing decision: every member's brief carries it from its next start"),
+                format!("@semih no longer keeps #{id} as a standing decision")
+            ]
+        );
+    }
+
+    #[test]
+    fn the_first_screen_is_a_welcome_in_the_middle_until_something_is_said() {
+        // as tern's: Collab, the version, the members, a tip, not the intro
+        let text = screen("welcome", 100, 24, false).unwrap();
+        assert!(!text.contains("collab for /r"), "{text}");
+        let row = |want: &str| text.lines().position(|l| l.trim() == want).unwrap_or_else(|| panic!("{want:?} missing:\n{text}"));
+        let (name, members) = (row("Collab"), row("@claude  @alice  @bob"));
+        assert_eq!(row(&format!("v{}", env!("CARGO_PKG_VERSION"))), name + 1);
+        assert_eq!(row("a message wakes everyone, @name only that member · /help"), members + 1);
+        // in the middle: down from the top, in from the left
+        let line = text.lines().nth(name).unwrap();
+        assert!(name > 4 && line.len() - line.trim_start().len() > 40, "{text}");
+        // any other line ends it, as /help's answer
+        let mut app = App::offline(&["alice"]);
+        app.info("collab for /r. Members: @alice.".into());
+        assert!(app.stream_lines(20, 100).iter().any(|l| l.to_string() == "Collab"));
+        app.info("/help: the commands".into());
+        let lines: Vec<String> = app.stream_lines(20, 100).iter().map(|l| l.to_string()).collect();
+        assert!(!lines.contains(&"Collab".to_owned()) && lines.iter().any(|l| l.contains("/help: the commands")), "{lines:?}");
+    }
+
+    #[test]
+    fn a_members_restart_waits_for_every_turn_to_end() {
+        let mut app = App::offline(&["alice", "bob"]);
+        let ask = |id| Posted { id, author: SYSTEM.into(), kind: "restart".into(), body: "@bob asks collab to restart: 41 is in".into(), mentions: Vec::new() };
+        app.agents[0].status = Status::Working;
+        app.agents[1].status = Status::Working;
+        // nothing to build here (no sender): it waits at once
+        app.posted(ask(1));
+        assert!(app.waiting && app.asked.as_deref() == Some("bob"));
+        app.restart_if_idle();
+        assert!(!app.quit);
+        // bob's turn ends; alice still works
+        app.agents[1].status = Status::Idle;
+        app.restart_if_idle();
+        assert!(!app.quit);
+        app.agents[0].status = Status::Asking;
+        app.restart_if_idle();
+        assert!(!app.quit);
+        app.agents[0].status = Status::Idle;
+        app.restart_if_idle();
+        assert!(app.restart && app.quit);
+
+        // a build: a good one waits for the turns, a failed one goes back
+        let mut app = App::offline(&["alice", "bob"]);
+        app.asked = Some("bob".into());
+        app.building = true;
+        app.agents[1].status = Status::Working;
+        app.handle(Ev::Built(Ok(())));
+        assert!(app.waiting && !app.quit);
+        let mut app = App::offline(&["alice", "bob"]);
+        app.asked = Some("bob".into());
+        app.building = true;
+        app.handle(Ev::Built(Err("error[E0425]".into())));
+        assert!(app.asked.is_none() && !app.waiting && !app.quit);
+        assert!(app.entries.last().is_some_and(|e| e.kind == Kind::Error));
+        // a second ask while one is under way changes nothing
+        let mut app = App::offline(&["alice", "bob"]);
+        app.agents[0].status = Status::Working;
+        app.posted(ask(1));
+        app.posted(Posted { body: "@alice asks collab to restart: again".into(), ..ask(2) });
+        assert_eq!(app.asked.as_deref(), Some("bob"));
+    }
+
+    #[test]
+    fn a_waiting_restart_holds_new_turns_and_says_what_it_waits_for() {
+        let mut app = App::offline(&["alice", "bob"]);
+        app.agents[0].status = Status::Working;
+        app.agents[1].status = Status::Idle;
+        app.waiting = true;
+        // the person writes to everyone: idle bob is not woken, it is held
+        app.posted(Posted { id: 7, author: "semih".into(), kind: "say".into(), body: "hello".into(), mentions: Vec::new() });
+        assert_eq!(app.held.iter().map(|(n, id, _)| (n.as_str(), *id)).collect::<Vec<_>>(), [("bob", 7)]);
+        assert!(app.agents[1].status == Status::Idle);
+        assert!(!app.entries.iter().any(|e| e.text.contains("could not reach")));
+        // alice, working, queues it; when her turn ends it is held too, not sent
+        assert_eq!(app.agents[0].queue.len(), 1);
+        // the rule above the message line says it while nothing is written
+        let rule = |app: &App| {
+            let Ok(mut term) = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 20));
+            let Ok(_) = term.draw(|f| app.draw(f));
+            buffer_text(term.backend().buffer(), false).lines().rev().nth(3).unwrap_or_default().to_owned()
+        };
+        assert!(rule(&app).ends_with("─ ⟳ Restart waits for @alice"), "{}", rule(&app));
+        app.input.insert_str("@bob hi");
+        assert!(rule(&app).ends_with("─ → @bob"), "{}", rule(&app));
+        app.input = Prompt::default();
+        app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0 });
+        assert!(app.agents[0].queue.is_empty());
+        assert_eq!(app.held.len(), 2);
+        app.restart_if_idle();
+        assert!(app.restart && app.quit);
+    }
+}

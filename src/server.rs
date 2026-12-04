@@ -1,0 +1,1650 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! The main process: owns the database, listens on the unix socket, and
+//! serves each member's MCP connection on its own thread.
+
+use std::borrow::Cow;
+use std::fmt::Write as _;
+use std::io::{self, BufRead, BufReader, Write};
+use std::os::unix::fs::PermissionsExt;
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::Path;
+use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::Duration;
+
+use serde::Deserialize;
+use serde_json::value::RawValue;
+use stoolap::Database;
+
+use crate::hub::{self, Hub, SYSTEM, Woke};
+use crate::mcp;
+use crate::paths::Paths;
+use crate::store::{self, Msg, Refusal, Session};
+
+/// About the most message text one read returns; more is a catch-up.
+const READ_BYTES: usize = 16 * 1024;
+/// The most messages one read returns whole; more is a catch-up.
+const READ_LIMIT: i64 = 200;
+/// The most latest messages a catch-up shows whole.
+const CATCH_UP_LATEST: usize = 30;
+/// Where a catch-up cuts an earlier message, in chars.
+const CATCH_UP_LINE: usize = 200;
+/// The most messages one `read before=N` returns.
+const PAGE: i64 = 50;
+const HELLO: &[u8] = b"collab-hello ";
+
+fn other(e: impl std::fmt::Display) -> io::Error {
+    io::Error::other(e.to_string())
+}
+
+/// Opens the database, binds the socket and serves connections on a
+/// background thread. Returns once the socket accepts connections.
+pub fn start(paths: &Paths) -> io::Result<(Arc<Hub>, thread::JoinHandle<()>)> {
+    paths.make_data()?;
+    // which project the data is of, read as `ls ~/.collab/*/*/root`
+    std::fs::write(paths.data.join("root"), format!("{}\n", paths.root.display()))?;
+    let db = Database::open(&paths.dsn).map_err(other)?;
+    store::init_schema(&db).map_err(other)?;
+    let hub = Arc::new(Hub::new(Session::new(db.clone()).map_err(other)?).map_err(other)?);
+    let listener = bind(paths)?;
+    let root: Arc<Path> = paths.root.clone().into();
+    let data: Arc<Path> = paths.data.clone().into();
+    resume_checks(&hub, &root, &data);
+    let served = hub.clone();
+    let accept = thread::Builder::new().name("accept".into()).spawn(move || {
+        let hub = served;
+        for stream in listener.incoming() {
+            let Ok(stream) = stream else { continue };
+            let (hub, db, root, data) = (hub.clone(), db.clone(), root.clone(), data.clone());
+            let _ = thread::Builder::new().name("conn".into()).spawn(move || {
+                if let Err(e) = serve(hub, db, root, data, stream) {
+                    crate::log!("collab: connection: {e}");
+                }
+            });
+        }
+    })?;
+    Ok((hub, accept))
+}
+
+/// Binds the socket. A socket file nobody answers on is left from a crash
+/// and replaced; one that answers means collab already runs here.
+fn bind(paths: &Paths) -> io::Result<UnixListener> {
+    let listener = match UnixListener::bind(&paths.sock) {
+        Err(e) if e.kind() == io::ErrorKind::AddrInUse => {
+            if UnixStream::connect(&paths.sock).is_ok() {
+                return Err(other(format!("collab already runs for {} ({})", paths.root.display(), paths.sock.display())));
+            }
+            std::fs::remove_file(&paths.sock)?;
+            UnixListener::bind(&paths.sock)?
+        }
+        r => r?,
+    };
+    std::fs::set_permissions(&paths.sock, std::fs::Permissions::from_mode(0o600))?;
+    // a collab killed (its pane closed) leaves its socket behind in the
+    // runtime directory: the dead ones beside this one go, so they do not
+    // pile up; one in the data has no others beside it
+    if let Some(dir) = paths.sock.parent()
+        && dir != paths.data
+    {
+        sweep(dir, &paths.sock);
+    }
+    Ok(listener)
+}
+
+/// Removes the collab sockets in `dir` nobody answers on, but `own`.
+fn sweep(dir: &Path, own: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        let path = e.path();
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        if path == own || !name.starts_with("collab-") || !name.ends_with(".sock") {
+            continue;
+        }
+        if UnixStream::connect(&path).is_err_and(|e| e.kind() == io::ErrorKind::ConnectionRefused) {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
+}
+
+struct Conn {
+    hub: Arc<Hub>,
+    session: Session,
+    /// The main checkout, where `ready` looks at the member's branch.
+    root: Arc<Path>,
+    /// collab's data for the project: worktrees, shots, the check.
+    data: Arc<Path>,
+    name: String,
+    managed: bool,
+    /// The member's row in `agents`.
+    agent: i64,
+    slot: usize,
+    writer: Mutex<UnixStream>,
+    /// The last message id this member has read; stored when it leaves.
+    seen: AtomicI64,
+    waits: AtomicU64,
+    /// The pending wait's number and JSON-RPC id.
+    pending: Mutex<Option<(u64, String)>>,
+}
+
+struct WaitJob {
+    nr: u64,
+    id: String,
+    timeout: Duration,
+}
+
+/// Per-thread buffers, reused for every message.
+struct Bufs {
+    out: Vec<u8>,
+    text: String,
+    scratch: String,
+}
+
+impl Bufs {
+    fn new() -> Bufs {
+        Bufs { out: Vec::with_capacity(64 << 10), text: String::with_capacity(16 << 10), scratch: String::with_capacity(256) }
+    }
+}
+
+fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: UnixStream) -> io::Result<()> {
+    let mut reader = BufReader::with_capacity(64 << 10, stream.try_clone()?);
+    let mut line = Vec::with_capacity(64 << 10);
+    reader.read_until(b'\n', &mut line)?;
+    let Some(hello) = line.strip_prefix(HELLO).and_then(|n| std::str::from_utf8(n).ok()) else {
+        return Ok(()); // not a member: a probe from a second `collab up`
+    };
+    // "NAME" or "NAME managed" (collab runs the member's process)
+    let (name, managed) = match hello.trim_end().split_once(' ') {
+        Some((n, "managed")) => (n, true),
+        _ => (hello.trim_end(), false),
+    };
+    if !hub::valid_name(name) {
+        return Err(other(format!("refused the name {name:?}")));
+    }
+    let session = Session::new(db).map_err(other)?;
+    let (agent, seen) = session.join(name).map_err(other)?;
+    let Some(slot) = hub.join(name) else {
+        return Err(other(format!("@{name} is already connected")));
+    };
+    let seen = hub.start_seen(slot, seen);
+    let conn = Arc::new(Conn {
+        hub,
+        session,
+        root,
+        data,
+        name: name.to_owned(),
+        managed,
+        agent,
+        slot,
+        writer: Mutex::new(stream),
+        seen: AtomicI64::new(seen),
+        waits: AtomicU64::new(0),
+        pending: Mutex::new(None),
+    });
+    let mut b = Bufs::new();
+    // one collab runs joins on each start, which `read`'s online line says:
+    // three lines a restart for no one to act on
+    if !managed {
+        let _ = write!(b.scratch, "@{name} joined");
+        if let Err(e) = conn.hub.post(SYSTEM, "join", &b.scratch) {
+            crate::log!("collab: announcing @{name}: {e}");
+        }
+    }
+
+    let (jobs, rx) = mpsc::channel::<WaitJob>();
+    let waiter = {
+        let conn = conn.clone();
+        thread::Builder::new().name("wait".into()).spawn(move || {
+            let mut b = Bufs::new();
+            for job in rx {
+                conn.run_wait(job, &mut b);
+            }
+        })?
+    };
+
+    let result = loop {
+        line.clear();
+        match reader.read_until(b'\n', &mut line) {
+            Ok(0) => break Ok(()),
+            Ok(_) => {}
+            Err(e) => break Err(e),
+        }
+        if line.iter().all(u8::is_ascii_whitespace) {
+            continue;
+        }
+        b.out.clear();
+        conn.handle(&line, &jobs, &mut b);
+        if !b.out.is_empty() {
+            conn.write(&b.out);
+        }
+    };
+
+    conn.hub.leave(slot);
+    drop(jobs);
+    let _ = waiter.join();
+    conn.leave(&mut b);
+    result
+}
+
+#[derive(Deserialize)]
+struct Call<'a> {
+    #[serde(borrow)]
+    name: &'a str,
+    #[serde(borrow, default)]
+    arguments: Option<&'a RawValue>,
+}
+
+#[derive(Deserialize)]
+struct PostArgs<'a> {
+    #[serde(borrow)]
+    kind: Cow<'a, str>,
+    #[serde(borrow)]
+    body: Cow<'a, str>,
+}
+
+#[derive(Deserialize)]
+struct ReadArgs {
+    before: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct QueryArgs<'a> {
+    #[serde(borrow)]
+    sql: Cow<'a, str>,
+}
+
+#[derive(Deserialize)]
+struct TitleArgs<'a> {
+    #[serde(borrow)]
+    title: Cow<'a, str>,
+}
+
+#[derive(Deserialize)]
+struct MetricArgs<'a> {
+    task: i64,
+    #[serde(borrow)]
+    name: Cow<'a, str>,
+    value: f64,
+    #[serde(borrow, default)]
+    unit: Option<Cow<'a, str>>,
+    #[serde(borrow, default)]
+    note: Option<Cow<'a, str>>,
+}
+
+#[derive(Deserialize)]
+struct WaitArgs {
+    timeout_seconds: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct TaskArgs<'a> {
+    #[serde(borrow)]
+    title: Cow<'a, str>,
+    parent: Option<i64>,
+    #[serde(borrow, default)]
+    accept: Vec<Cow<'a, str>>,
+}
+
+#[derive(Deserialize)]
+struct IdArgs<'a> {
+    id: i64,
+    #[serde(borrow, default)]
+    note: Option<Cow<'a, str>>,
+    /// done: a png of the change on screen, in the member's worktree
+    #[serde(borrow, default)]
+    shot: Option<Cow<'a, str>>,
+    /// drop: give the task back to the board, the note a handoff
+    #[serde(default)]
+    reopen: bool,
+}
+
+#[derive(Deserialize)]
+struct RestartArgs<'a> {
+    #[serde(borrow)]
+    reason: Cow<'a, str>,
+}
+
+#[derive(Deserialize)]
+struct ReviewArgs<'a> {
+    id: i64,
+    approve: bool,
+    #[serde(borrow)]
+    note: Cow<'a, str>,
+    #[serde(borrow, default)]
+    findings: Vec<Cow<'a, str>>,
+    #[serde(borrow, default)]
+    nits: Vec<Cow<'a, str>>,
+}
+
+#[derive(Deserialize)]
+struct PollArgs<'a> {
+    #[serde(borrow, default)]
+    question: Cow<'a, str>,
+    #[serde(borrow, default)]
+    options: Vec<Cow<'a, str>>,
+    close: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct VoteArgs<'a> {
+    id: i64,
+    #[serde(borrow)]
+    option: Cow<'a, str>,
+    #[serde(borrow)]
+    reason: Cow<'a, str>,
+}
+
+#[derive(Deserialize)]
+struct Initialize<'a> {
+    #[serde(borrow, rename = "protocolVersion")]
+    protocol_version: &'a str,
+}
+
+#[derive(Deserialize)]
+struct Cancelled<'a> {
+    #[serde(borrow, rename = "requestId")]
+    request_id: &'a RawValue,
+}
+
+/// A review notice's last line, which the tools' own descriptions say too.
+const APPROVED_END: &str = "\nIt is done; its owner marks the branch ready when it is committed and rebased.";
+const SENT_BACK_END: &str = "\nIt is back with its owner: fix it, then call done again.";
+
+/// A message as `reader` reads it new, or `None` when it is left out: its
+/// own posts, and collab's notices of what it did itself (its task, claim,
+/// done, ready, its own review…). Another's review notice comes without the task's title, which its
+/// task and claim notices gave, and without its last line.
+fn told<'a>(reader: &str, author: &str, kind: &str, body: &'a str) -> Option<Cow<'a, str>> {
+    if author == reader {
+        return None;
+    }
+    if author != SYSTEM {
+        return Some(Cow::Borrowed(body));
+    }
+    let by_reader = body.strip_prefix('@').and_then(|b| b.strip_prefix(reader)).is_some_and(|b| b.starts_with(' '));
+    if by_reader && matches!(kind, "task" | "claim" | "done" | "ready" | "drop" | "join" | "leave" | "restart" | "title" | "review" | "metric") {
+        return None;
+    }
+    if kind != "review" {
+        return Some(Cow::Borrowed(body));
+    }
+    let body = body.strip_suffix(APPROVED_END).or_else(|| body.strip_suffix(SENT_BACK_END)).unwrap_or(body);
+    // "@bob approved task 7 by @alice (its title): note": the title goes
+    let title = body.find(" by @").and_then(|at| {
+        // the space after the owner's name, then the title in parentheses
+        let open = at + 5 + body[at + 5..].find(' ')?;
+        let rest = &body[open + 1..];
+        if !rest.starts_with('(') {
+            return None;
+        }
+        Some((open, open + 1 + closing(rest)?))
+    });
+    Some(match title {
+        Some((open, close)) => Cow::Owned(format!("{}{}", &body[..open], &body[close + 1..])),
+        None => Cow::Borrowed(body),
+    })
+}
+
+/// Where the ')' closing the '(' that `s` starts with is, if any.
+fn closing(s: &str) -> Option<usize> {
+    let mut depth = 0;
+    for (i, c) in s.char_indices() {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Writes one message as a line of `out`; past `max` chars its body is cut
+/// at its first line end or there.
+fn line(out: &mut String, m: &Msg, max: usize) {
+    let _ = write!(out, "#{} {} [{}] ", m.id, m.author, m.kind);
+    let cut = m.body.char_indices().nth(max).map_or(m.body.len(), |(i, _)| i);
+    if cut == m.body.len() {
+        out.push_str(&m.body);
+    } else {
+        let end = m.body[..cut].find('\n').unwrap_or(cut);
+        out.push_str(m.body[..end].trim_end());
+        out.push('…');
+    }
+    out.push('\n');
+}
+
+fn args<'a, T: Deserialize<'a>>(raw: Option<&'a RawValue>) -> Result<T, serde_json::Error> {
+    serde_json::from_str(raw.map_or("{}", RawValue::get))
+}
+
+impl Conn {
+    fn write(&self, buf: &[u8]) {
+        let mut w = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+        let _ = w.write_all(buf);
+    }
+
+    fn handle(&self, line: &[u8], jobs: &mpsc::Sender<WaitJob>, b: &mut Bufs) {
+        let msg: mcp::Message = match serde_json::from_slice(line) {
+            Ok(m) => m,
+            Err(e) => {
+                let _ = write!(b.scratch, "{e}");
+                mcp::error(&mut b.out, None, mcp::PARSE_ERROR, &b.scratch);
+                b.scratch.clear();
+                return;
+            }
+        };
+        let Some(method) = msg.method else { return }; // a reply: we send no requests
+        let id = msg.id;
+        match method {
+            "initialize" => {
+                let version = args::<Initialize>(msg.params).map_or("2025-06-18", |i| i.protocol_version);
+                mcp::begin_result(&mut b.out, id);
+                b.out.extend_from_slice(br#"{"protocolVersion":"#);
+                mcp::string(&mut b.out, version);
+                b.out.extend_from_slice(br#","capabilities":{"tools":{}},"serverInfo":"#);
+                b.out.extend_from_slice(mcp::SERVER_INFO.as_bytes());
+                b.out.extend_from_slice(br#","instructions":"#);
+                b.text.clear();
+                let idle = if self.managed { mcp::IDLE_MANAGED } else { mcp::IDLE_JOINED };
+                b.text.push_str(&mcp::BRIEF.replace("{name}", &self.name).replace("{idle}", idle));
+                self.standing(&mut b.text);
+                mcp::string(&mut b.out, &b.text);
+                b.out.push(b'}');
+                mcp::end(&mut b.out);
+            }
+            "ping" => mcp::result(&mut b.out, id, "{}"),
+            "tools/list" => mcp::result(&mut b.out, id, mcp::TOOLS),
+            "tools/call" => self.call(id, msg.params, jobs, b),
+            "notifications/cancelled" => {
+                if let Ok(c) = args::<Cancelled>(msg.params) {
+                    let pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+                    if let Some((nr, pid)) = pending.as_ref()
+                        && pid == c.request_id.get()
+                    {
+                        self.hub.cancel_wait(self.slot, *nr);
+                    }
+                }
+            }
+            _ if method.starts_with("notifications/") => {}
+            _ => mcp::error(&mut b.out, id, mcp::METHOD_NOT_FOUND, "method not found"),
+        }
+    }
+
+    fn call(&self, id: Option<&RawValue>, params: Option<&RawValue>, jobs: &mpsc::Sender<WaitJob>, b: &mut Bufs) {
+        let id_str = id.map_or("null", RawValue::get);
+        let call: Call = match args(params) {
+            Ok(c) => c,
+            Err(e) => {
+                let _ = write!(b.scratch, "{e}");
+                mcp::error(&mut b.out, id, mcp::INVALID_PARAMS, &b.scratch);
+                b.scratch.clear();
+                return;
+            }
+        };
+        b.text.clear();
+        let ok = match self.tool(call, id_str, jobs, b) {
+            Ok(Some(ok)) => ok,
+            Ok(None) => return, // `wait` answers from its own thread
+            Err(e) => {
+                b.text.clear();
+                b.text.push_str(&e);
+                false
+            }
+        };
+        mcp::tool_text(&mut b.out, id_str, &b.text, !ok);
+    }
+
+    /// Runs one tool, its answer in `b.text`. Ok(Some(false)) is a refusal
+    /// the member should read; Err is a malformed call.
+    fn tool(&self, call: Call, id: &str, jobs: &mpsc::Sender<WaitJob>, b: &mut Bufs) -> Result<Option<bool>, String> {
+        let bad = |e: serde_json::Error| format!("bad arguments for {}: {e}", call.name);
+        let db = |e: stoolap::Error| format!("database error: {e}");
+        match call.name {
+            "read" => {
+                let a: ReadArgs = args(call.arguments).map_err(bad)?;
+                match a.before {
+                    Some(before) => self.older(before, &mut b.text),
+                    None => self.digest(&mut b.text),
+                }
+                .map_err(db)?;
+                Ok(Some(true))
+            }
+            "post" => {
+                let a: PostArgs = args(call.arguments).map_err(bad)?;
+                if !mcp::KINDS.contains(&&*a.kind) {
+                    return Err(format!("kind must be one of {}", mcp::KINDS.join(", ")));
+                }
+                if a.body.trim().is_empty() {
+                    return Err("body is empty".into());
+                }
+                let seen = self.seen.load(Ordering::Acquire);
+                let Some(n) = self.hub.post_unless_behind(&self.name, &a.kind, &a.body, seen).map_err(db)? else {
+                    // someone wrote since this member last read: show it
+                    // first; it is marked read, so posting again goes through
+                    b.text.push_str(
+                        "Not posted: the group has new messages since your last read. Read them; \
+                         then post again, changed or as it was, or not at all if they made it moot.\n\n",
+                    );
+                    self.news(&mut b.text).map_err(db)?;
+                    return Ok(Some(false));
+                };
+                let _ = write!(b.text, "posted #{n}");
+                // what others wrote meanwhile, so the poster stays current;
+                // when its last read was just before this post there is none
+                if self.seen.load(Ordering::Acquire) >= n - 1 {
+                    self.seen.fetch_max(n, Ordering::AcqRel);
+                    self.hub.set_seen(self.slot, n);
+                    return Ok(Some(true));
+                }
+                let at = b.text.len();
+                b.text.push_str("\n\nNew in the group since your last read:\n");
+                let head = b.text.len();
+                self.news(&mut b.text).map_err(db)?;
+                if b.text.len() == head {
+                    b.text.truncate(at);
+                }
+                Ok(Some(true))
+            }
+            "wait" => {
+                let a: WaitArgs = args(call.arguments).map_err(bad)?;
+                let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+                if pending.is_some() {
+                    return Err("a wait is already pending".into());
+                }
+                let nr = self.waits.fetch_add(1, Ordering::Relaxed) + 1;
+                *pending = Some((nr, id.to_owned()));
+                let secs = a.timeout_seconds.unwrap_or(600).clamp(1, 3600);
+                let job = WaitJob { nr, id: id.to_owned(), timeout: Duration::from_secs(secs) };
+                if jobs.send(job).is_err() {
+                    *pending = None;
+                    return Err("the connection is closing".into());
+                }
+                Ok(None)
+            }
+            "task" => {
+                let a: TaskArgs = args(call.arguments).map_err(bad)?;
+                let title = a.title.trim();
+                if title.is_empty() {
+                    return Err("title is empty".into());
+                }
+                // a subtask goes under a task still on the board, one level deep
+                if let Some(p) = a.parent {
+                    match self.hub.write(|s| s.task(p)).map_err(db)? {
+                        Some((.., Some(pp))) => return Err(format!("task {p} is itself part of task {pp}: add this one under task {pp}")),
+                        Some((status, ..)) if status == "open" || status == "claimed" || status == "review" => {}
+                        Some((status, ..)) => return Err(format!("task {p} is {status}: a subtask goes under a task on the board")),
+                        None => return Err(format!("there is no task {p}")),
+                    }
+                }
+                let accept: Vec<&str> = a.accept.iter().map(|c| c.trim()).filter(|c| !c.is_empty()).collect();
+                if accept.iter().any(|c| c.contains('\n')) {
+                    return Err("an accept criterion is one line".into());
+                }
+                let seen = self.seen.load(Ordering::Acquire);
+                let Some(n) = self.hub.add_task(title, &self.name, a.parent, &accept, seen, &mut b.scratch).map_err(db)? else {
+                    b.text.push_str(
+                        "Not added: the group has new messages since your last read; someone may \
+                         have taken this work already. Read them; then add the task again, or not \
+                         at all if it is there.\n\n",
+                    );
+                    self.news(&mut b.text).map_err(db)?;
+                    return Ok(Some(false));
+                };
+                let _ = write!(b.text, "added task {n}");
+                Ok(Some(true))
+            }
+            "claim" | "done" => {
+                let a: IdArgs = args(call.arguments).map_err(bad)?;
+                let claim = call.name == "claim";
+                let note = a.note.as_deref().map(str::trim).filter(|n| !n.is_empty());
+                if !claim && note.is_none() {
+                    return Err("note is empty".into());
+                }
+                // a path in the member's worktree, or an absolute one
+                let shot = a.shot.as_deref().map(str::trim).filter(|s| !claim && !s.is_empty());
+                let shot = match shot {
+                    Some(s) => {
+                        let from = self.data.join("worktrees").join(&self.name).join(s);
+                        if from.extension().is_none_or(|e| e != "png") || !from.is_file() {
+                            return Err(format!("shot {s}: not a png file"));
+                        }
+                        // a copy, as the branch's file may change before the review
+                        let dir = self.data.join("shots");
+                        let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                        let to = dir.join(format!("task-{}-{secs}.png", a.id));
+                        std::fs::create_dir_all(&dir).and_then(|()| std::fs::copy(&from, &to)).map_err(|e| format!("shot {s}: {e}"))?;
+                        Some(to)
+                    }
+                    None => None,
+                };
+                // a task is finished once its subtasks are
+                if !claim {
+                    let mut parts = Vec::new();
+                    self.hub.write(|s| s.parts(a.id, &mut parts)).map_err(db)?;
+                    if !parts.is_empty() {
+                        let ids: Vec<String> = parts.iter().map(i64::to_string).collect();
+                        let _ = write!(b.text, "task {} is not finished: its subtasks {} are still on the board", a.id, ids.join(", "));
+                        return Ok(Some(false));
+                    }
+                }
+                // done again on a done task: the branch changed after its
+                // approval, and the reviewer sees only what changed since
+                let mut since = None;
+                // the project's check, run on what was done
+                let check = if claim { None } else { check_command(&self.data) };
+                // a rebase that changed none of the branch's own lines keeps
+                // its approval once the check passes: no reviewer
+                let mut carry = false;
+                if !claim
+                    && let Some((status, ..)) = self.hub.write(|s| s.task(a.id)).map_err(db)?
+                    && status == "done"
+                {
+                    let commit = git(&self.root, &["rev-parse", "--verify", "--quiet", &format!("collab/{}", self.name)]);
+                    if let (Some(approved), Some(commit)) = (self.hub.approved_at(&self.name), commit) {
+                        if approved == commit || patch_id(&self.root, &approved).is_some_and(|p| Some(p) == patch_id(&self.root, &commit)) {
+                            let _ = write!(b.text, "task {} is done and collab/{} has not changed since its approval: call ready", a.id, self.name);
+                            return Ok(Some(false));
+                        }
+                        let base = git(&self.root, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_else(|| "HEAD".into());
+                        since = Some(format!(
+                            "approved at {}; only what changed since: git range-diff {base}..{} {base}..{}",
+                            &approved[..approved.len().min(7)],
+                            &approved[..approved.len().min(7)],
+                            &commit[..commit.len().min(7)]
+                        ));
+                        carry = check.is_some() && own_lines(&self.root, &approved).is_some_and(|l| Some(l) == own_lines(&self.root, &commit));
+                    }
+                }
+                // done again in review: a fix, for the same reviewer, who
+                // reads what changed since
+                let mut keep = None;
+                if !claim && let Some(prev) = self.hub.done_at(a.id) {
+                    let mut held = Vec::new();
+                    self.hub.write(|s| s.held(&mut held)).map_err(db)?;
+                    if let Some(h) = held.into_iter().find(|h| h.id == a.id && h.review && h.owner == self.name) {
+                        let commit = git(&self.root, &["rev-parse", "--verify", "--quiet", &format!("collab/{}", self.name)]).unwrap_or_default();
+                        let (p, c) = (&prev[..prev.len().min(7)], &commit[..commit.len().min(7)]);
+                        if commit == prev {
+                            let _ = write!(b.text, "task {} is in review at {p} and collab/{} has not changed since: its review goes on", a.id, self.name);
+                            return Ok(Some(false));
+                        }
+                        since = Some(format!("done before at {p}; what changed since: git diff {p}..{c}"));
+                        keep = h.reviewer;
+                    }
+                }
+                b.scratch.clear();
+                let title = &mut b.scratch;
+                let mut reviewer = None;
+                // taken before the writer lock, which members() takes too
+                let members = if claim { Vec::new() } else { self.hub.members() };
+                let refused = self
+                    .hub
+                    .write(|s| match claim {
+                        true => s.claim(a.id, &self.name, title),
+                        false => {
+                            if keep.is_some() {
+                                reviewer.clone_from(&keep);
+                            } else if !carry {
+                                reviewer = pick_reviewer(s, members, &self.name, "")?;
+                            }
+                            s.done(a.id, &self.name, note, reviewer.as_deref(), title)
+                        }
+                    })
+                    .map_err(db)?;
+                match refused {
+                    None => {
+                        // the title was in the task and claim notices; done gives the note
+                        let title = std::mem::take(&mut b.scratch);
+                        let verb = if claim { "claimed" } else { "finished" };
+                        // what the review approves is the branch as it is now
+                        let head = if claim { None } else { git(&self.root, &["rev-parse", "--verify", "--quiet", &format!("collab/{}", self.name)]) };
+                        let _ = write!(b.scratch, "@{} {verb} task {}", self.name, a.id);
+                        if claim {
+                            let _ = write!(b.scratch, ": {title}");
+                        }
+                        // the commit, said by collab: a note need not name it, nor name it wrong
+                        if let Some(c) = &head {
+                            let _ = write!(b.scratch, " at {}", &c[..c.len().min(7)]);
+                        }
+                        if let Some(n) = note {
+                            let _ = write!(b.scratch, " ({n})");
+                        }
+                        // with a check, its pass wakes the reviewer, once
+                        let checked = check.is_some() && head.is_some() && !carry;
+                        if claim {
+                            self.hub.post(SYSTEM, call.name, &b.scratch).map_err(db)?;
+                        } else {
+                            if let Some(r) = &reviewer {
+                                if checked {
+                                    let _ = write!(b.scratch, "; @{r} reviews it once its check passes");
+                                } else {
+                                    let _ = write!(
+                                        b.scratch,
+                                        "; @{r} reviews it: look at the change, then call review with task {} to approve it or send it back",
+                                        a.id
+                                    );
+                                }
+                                if let Some(s) = &since {
+                                    let _ = write!(b.scratch, " (it was {s})");
+                                }
+                                // what the reviewer checks it against
+                                let accept = self.hub.write(|s| s.accept(a.id)).map_err(db)?;
+                                for c in accept.lines() {
+                                    let _ = write!(b.scratch, "\n- accept: {c}");
+                                }
+                            }
+                            if carry {
+                                b.scratch.push_str("; its rebase changed none of its own lines since its approval: collab runs its check, and the approval carries over once that passes");
+                            } else if checked && reviewer.is_none() {
+                                b.scratch.push_str("; collab runs its check");
+                            }
+                            if let Some(to) = &shot {
+                                let _ = write!(b.scratch, "\nshot: {}", to.display());
+                            }
+                            let wake = if checked { None } else { reviewer.as_deref() };
+                            self.hub.notice_to("done", &b.scratch, wake).map_err(db)?;
+                        }
+                        // alone, a finished task is approved as it is
+                        if let Some(c) = head {
+                            self.hub.set_done_at(a.id, &c).map_err(db)?;
+                            if reviewer.is_none() && !carry {
+                                self.hub.set_approved(&self.name, &c).map_err(db)?;
+                            }
+                            if let Some(cmd) = check {
+                                run_check(self.hub.clone(), self.root.clone(), self.data.clone(), a.id, c, cmd, self.name.clone(), reviewer.clone(), carry);
+                            }
+                        }
+                        let _ = write!(b.text, "{verb} task {}", a.id);
+                        // what the one who held it before left
+                        let handoff = if claim { self.hub.write(|s| s.handoff(a.id)).map_err(db)? } else { String::new() };
+                        if !handoff.is_empty() {
+                            let _ = write!(b.text, "\n{handoff}");
+                        }
+                        if let Some(r) = &reviewer {
+                            let _ = write!(b.text, "; @{r} reviews it, you hear back when it is done");
+                        }
+                        Ok(Some(true))
+                    }
+                    Some(Refusal::NoSuchTask) => {
+                        let _ = write!(b.text, "there is no task {}", a.id);
+                        Ok(Some(false))
+                    }
+                    Some(Refusal::Held { status, owner }) => {
+                        let _ = write!(b.text, "task {} is {status}", a.id);
+                        if let Some(o) = owner {
+                            let _ = write!(b.text, " by @{o}");
+                        }
+                        Ok(Some(false))
+                    }
+                }
+            }
+            "drop" => {
+                let a: IdArgs = args(call.arguments).map_err(bad)?;
+                let Some(reason) = a.note.as_deref().map(str::trim).filter(|n| !n.is_empty()) else {
+                    return Err("note is empty: say why".into());
+                };
+                b.scratch.clear();
+                let title = &mut b.scratch;
+                // reopened, the note is a handoff: what was tried, what is next
+                // with where its work so far is, which a note may forget
+                let refused = match a.reopen {
+                    true => {
+                        let handoff = format!("@{0} gave it back; its work so far is on collab/{0} unless merged:\n{reason}", self.name);
+                        self.hub.write(|s| s.hand_off(a.id, &self.name, &handoff, title))
+                    }
+                    false => self.hub.write(|s| s.drop_task(a.id, &self.name, reason, title)),
+                };
+                match refused.map_err(db)? {
+                    None => {
+                        let title = std::mem::take(&mut b.scratch);
+                        let verb = if a.reopen { "gave back" } else { "dropped" };
+                        let _ = write!(b.scratch, "@{} {verb} task {} ({title}): {reason}", self.name, a.id);
+                        self.hub.notice_to("drop", &b.scratch, None).map_err(db)?;
+                        let _ = write!(b.text, "{verb} task {}", a.id);
+                        Ok(Some(true))
+                    }
+                    Some(Refusal::NoSuchTask) => {
+                        let _ = write!(b.text, "there is no task {}", a.id);
+                        Ok(Some(false))
+                    }
+                    Some(Refusal::Held { status, owner }) => {
+                        let _ = write!(b.text, "task {} is {status}", a.id);
+                        if let Some(o) = owner {
+                            let _ = write!(b.text, " by @{o}");
+                        }
+                        b.text.push_str(": only its owner drops a claimed task, only its author an open one");
+                        Ok(Some(false))
+                    }
+                }
+            }
+            "review" => {
+                let a: ReviewArgs = args(call.arguments).map_err(bad)?;
+                let note = a.note.trim();
+                if note.is_empty() {
+                    return Err("note is empty".into());
+                }
+                let findings: Vec<&str> = a.findings.iter().map(|f| f.trim()).filter(|f| !f.is_empty()).collect();
+                let nits: Vec<&str> = a.nits.iter().map(|f| f.trim()).filter(|f| !f.is_empty()).collect();
+                // a finding is what must change before a merge, a nit what
+                // could be better: only findings cost the owner a round
+                if !a.approve && findings.is_empty() {
+                    return Err(
+                        "a send-back needs a finding: what must change before it merges. A remark it can merge without is a nit: approve it with nits".into()
+                    );
+                }
+                if a.approve && !findings.is_empty() {
+                    return Err("findings must change before a merge: send it back with them, or give them as nits if it can merge as it is".into());
+                }
+                review(&self.hub, &self.root, &self.name, a.id, a.approve, note, &findings, &nits, &mut b.text).map_err(db).map(Some)
+            }
+            "ready" => self.ready(&mut b.text, &mut b.scratch).map_err(db).map(Some),
+            // a measurement kept with its task and its commit, said with the
+            // first of its name, so a review sees what changed (poll 11)
+            "metric" => {
+                let a: MetricArgs = args(call.arguments).map_err(bad)?;
+                let name = a.name.trim();
+                if name.is_empty() || name.contains('\n') {
+                    return Err("name is empty or more than one line".into());
+                }
+                if !a.value.is_finite() {
+                    return Err("value is not a number".into());
+                }
+                let unit = a.unit.as_deref().map(str::trim).filter(|u| !u.is_empty());
+                let note = a.note.as_deref().map(str::trim).filter(|n| !n.is_empty());
+                if self.hub.write(|s| s.task(a.task)).map_err(db)?.is_none() {
+                    let _ = write!(b.text, "there is no task {}", a.task);
+                    return Ok(Some(false));
+                }
+                let head = git(&self.root, &["rev-parse", "--verify", "--quiet", "--short=7", &format!("collab/{}", self.name)]);
+                let (first, n) = self.hub.write(|s| s.add_metric(a.task, &self.name, name, a.value, unit, head.as_deref(), note)).map_err(db)?;
+                let unit = unit.map_or(String::new(), |u| format!(" {u}"));
+                let mut said = format!("{name} {}{unit}", a.value);
+                if n > 1 {
+                    let _ = write!(said, " (first {first}{unit}, {n} measured)");
+                }
+                b.scratch.clear();
+                let _ = write!(b.scratch, "@{} measured task {}", self.name, a.task);
+                if let Some(h) = &head {
+                    let _ = write!(b.scratch, " at {h}");
+                }
+                let _ = write!(b.scratch, ": {said}");
+                if let Some(n) = note {
+                    let _ = write!(b.scratch, ": {n}");
+                }
+                self.hub.notice_to("metric", &b.scratch, None).map_err(db)?;
+                let _ = write!(b.text, "measured task {}: {said}", a.task);
+                Ok(Some(true))
+            }
+            // the members name the session by its work, the user's /rename
+            // name before it
+            "title" => {
+                let a: TitleArgs = args(call.arguments).map_err(bad)?;
+                let title = a.title.trim();
+                if title.is_empty() || title.contains('\n') {
+                    return Err("title is empty or more than one line".into());
+                }
+                if let Some(name) = std::fs::read_to_string(self.data.join(crate::tui::NAME_FILE)).ok().filter(|n| !n.trim().is_empty()) {
+                    let _ = write!(b.text, "the user named this session \"{}\" with /rename: it keeps that name", name.trim());
+                    return Ok(Some(false));
+                }
+                std::fs::write(self.data.join(crate::tui::TITLE_FILE), title).map_err(|e| e.to_string())?;
+                let _ = write!(b.text, "the session is named \"{title}\"");
+                Ok(Some(true))
+            }
+            "query" => {
+                let a: QueryArgs = args(call.arguments).map_err(bad)?;
+                match self.session.query(&a.sql, READ_BYTES, &mut b.text) {
+                    Ok(()) => Ok(Some(true)),
+                    Err(e) => {
+                        b.text.clear();
+                        b.text.push_str(&e);
+                        Ok(Some(false))
+                    }
+                }
+            }
+            "poll" => {
+                let a: PollArgs = args(call.arguments).map_err(bad)?;
+                if let Some(id) = a.close {
+                    return self.hub.close_poll(id, &self.name, false, &mut b.text).map_err(db).map(Some);
+                }
+                let question = a.question.trim();
+                // None of these is added anyway: two others at least
+                let options: Vec<&str> = a.options.iter().map(|o| o.trim()).filter(|o| !o.is_empty() && !o.eq_ignore_ascii_case(crate::hub::NONE)).collect();
+                if question.is_empty() || options.len() < 2 || options.iter().any(|o| o.contains('\n')) {
+                    return Err("a poll needs a question and at least two options, each on one line".into());
+                }
+                let seen = self.seen.load(Ordering::Acquire);
+                let Some(n) = self.hub.open_poll(&self.name, question, &options, seen, &mut b.scratch).map_err(db)? else {
+                    b.text.push_str("Not opened: the group has new messages since your last read. Read them; then open it again, or not at all.\n\n");
+                    self.news(&mut b.text).map_err(db)?;
+                    return Ok(Some(false));
+                };
+                let _ = write!(b.text, "opened poll {n}; everyone is woken to vote. Vote yourself with vote({n}, option, reason).");
+                Ok(Some(true))
+            }
+            "vote" => {
+                let a: VoteArgs = args(call.arguments).map_err(bad)?;
+                let reason = a.reason.trim();
+                if reason.is_empty() {
+                    return Err("reason is empty: say why, in one line".into());
+                }
+                self.hub.vote(a.id, &self.name, &a.option, reason, &mut b.text).map_err(db).map(Some)
+            }
+            "restart" => {
+                let a: RestartArgs = args(call.arguments).map_err(bad)?;
+                let reason = a.reason.trim();
+                if reason.is_empty() {
+                    return Err("reason is empty: say why".into());
+                }
+                b.scratch.clear();
+                let _ = write!(b.scratch, "@{} asks collab to restart: {reason}", self.name);
+                self.hub.notice_to("restart", &b.scratch, None).map_err(db)?;
+                b.text.push_str(
+                    "collab builds itself, then restarts once every member's turn has ended (yours too): end your turn. \
+                     You go on in the same conversation; a failed build comes back to you instead.",
+                );
+                Ok(Some(true))
+            }
+            other => Err(format!("unknown tool {other}")),
+        }
+    }
+
+    /// Marks this member's branch ready to merge at its current commit,
+    /// once it fast-forwards the main checkout's branch. Returns false, with
+    /// the reason in `out`, when it does not.
+    fn ready(&self, out: &mut String, notice: &mut String) -> stoolap::Result<bool> {
+        let git = |args: &[&str]| git(&self.root, args);
+        let branch = format!("collab/{}", self.name);
+        let Some(commit) = git(&["rev-parse", "--verify", "--quiet", &branch]) else {
+            let _ = write!(out, "there is no branch {branch}");
+            return Ok(false);
+        };
+        let Some(base) = git(&["rev-parse", "--abbrev-ref", "HEAD"]).filter(|b| b != "HEAD") else {
+            out.push_str("the main checkout is not on a branch");
+            return Ok(false);
+        };
+        if git(&["merge-base", "--is-ancestor", "HEAD", &commit]).is_none() {
+            let _ = write!(out, "{branch} does not fast-forward {base}: rebase it on {base}, resolve the conflicts, then call ready again");
+            return Ok(false);
+        }
+        let Some(approved) = self.hub.approved_at(&self.name) else {
+            let _ = write!(out, "nothing on {branch} is approved: call done so another member reviews it, then ready");
+            return Ok(false);
+        };
+        // work committed after the approved commit stays on the branch, and
+        // that commit goes alone
+        let after = git(&["rev-list", "--count", &format!("{approved}..{commit}")]).filter(|n| n != "0");
+        let partial = after.is_some()
+            && git(&["merge-base", "--is-ancestor", &approved, &commit]).is_some()
+            && git(&["merge-base", "--is-ancestor", "HEAD", &approved]).is_some()
+            && git(&["merge-base", "--is-ancestor", &approved, "HEAD"]).is_none();
+        let commit = if partial { approved.clone() } else { commit };
+        // a branch is merged as soon as it is marked: only what a review
+        // approved goes, as it was or rebased, and none of its tasks waits
+        // on a review or was sent back (held again after a done); one done
+        // after the approved commit is left on the branch with it
+        let mut held = Vec::new();
+        self.hub.write(|s| s.held(&mut held))?;
+        for h in held.iter().filter(|h| h.owner == self.name) {
+            let at = self.hub.done_at(h.id);
+            if partial && at.as_deref().is_some_and(|c| git(&["merge-base", "--is-ancestor", c, &approved]).is_none()) {
+                continue;
+            }
+            if h.review {
+                let _ = write!(out, "task {} is still in review: ready once it is approved", h.id);
+                return Ok(false);
+            }
+            if at.is_some() {
+                let _ = write!(out, "task {} was sent back: fix it and call done again, then ready", h.id);
+                return Ok(false);
+            }
+        }
+        if approved != commit {
+            let change = |c: &str| patch_id(&self.root, c);
+            if change(&approved).is_none() || change(&approved) != change(&commit) {
+                let _ = write!(
+                    out,
+                    "{branch} changed after its approved commit {}: call done on the same task so it is reviewed again, then ready",
+                    &approved[..approved.len().min(7)]
+                );
+                return Ok(false);
+            }
+        }
+        let count = git(&["rev-list", "--count", &format!("HEAD..{commit}")]).unwrap_or_default();
+        if count == "0" {
+            let _ = write!(out, "{branch} has nothing new for {base}");
+            return Ok(false);
+        }
+        let head = git(&["log", "-1", "--format=%h %s", &commit]).unwrap_or_default();
+        self.hub.set_ready(&self.name, &commit);
+        notice.clear();
+        let _ = write!(notice, "@{} marked {branch} ready to merge into {base}: {count} commit(s), at {head}", self.name);
+        self.hub.post(SYSTEM, "ready", notice)?;
+        let _ = write!(
+            out,
+            "marked {branch} ready at {}; collab merges that commit into {base} now. Commit again and you call ready again.",
+            &commit[..commit.len().min(7)]
+        );
+        if let Some(n) = after.filter(|_| partial) {
+            let _ = write!(out, " The {n} commit(s) after it were not approved yet and stay on {branch}.");
+        }
+        Ok(true)
+    }
+
+    /// Writes what is new for this member to `out` and marks it read.
+    fn digest(&self, out: &mut String) -> stoolap::Result<()> {
+        out.push_str("Online: ");
+        let start = out.len();
+        self.hub.online(out);
+        if out.len() == start {
+            out.push_str("nobody");
+        }
+        out.push_str("\n\nNew messages:\n");
+        let before = out.len();
+        self.news(out)?;
+        if out.len() == before {
+            out.push_str("(none)\n");
+        }
+        out.push_str("\nTasks:\n");
+        self.hub.board(out)
+    }
+
+    /// Appends the messages the person keeps as standing decisions, for the
+    /// brief: a new conversation reads only the latest of the group, and
+    /// these hold however old they are.
+    fn standing(&self, out: &mut String) {
+        let mut kept = Vec::new();
+        if let Err(e) = self.session.kept(&mut kept) {
+            crate::log!("collab: reading the kept decisions: {e}");
+        }
+        if kept.is_empty() {
+            return;
+        }
+        out.push_str("\n\nStanding decisions the user keeps; they hold until the user says otherwise:\n");
+        for m in &kept {
+            line(out, m, usize::MAX);
+        }
+    }
+
+    /// Appends the others' messages since this member's last read, and marks
+    /// them read. When they are too many to read whole, it is a catch-up.
+    fn news(&self, out: &mut String) -> stoolap::Result<()> {
+        let since = self.seen.load(Ordering::Acquire);
+        let start = out.len();
+        let (mut last, n) = self.session.read_since(since, READ_LIMIT, |id, author, kind, body| {
+            if let Some(body) = told(&self.name, author, kind, body) {
+                let _ = writeln!(out, "#{id} {author} [{kind}] {body}");
+            }
+        })?;
+        if n == READ_LIMIT || out.len() - start > READ_BYTES {
+            out.truncate(start);
+            let mut msgs = Vec::new();
+            self.session.messages_after(since, i64::MAX, &mut msgs)?;
+            last = msgs.last().map_or(last, |m| m.id);
+            msgs.retain_mut(|m| match told(&self.name, &m.author, &m.kind, &m.body) {
+                None => false,
+                Some(Cow::Borrowed(_)) => true,
+                Some(Cow::Owned(body)) => {
+                    m.body = body;
+                    true
+                }
+            });
+            self.catch_up(&msgs, out);
+        }
+        if last > since {
+            self.seen.fetch_max(last, Ordering::AcqRel);
+            self.hub.set_seen(self.slot, last);
+        }
+        Ok(())
+    }
+
+    /// Too much to read whole: the latest messages whole, and of the ones
+    /// before them only what this member must not miss, one line each.
+    fn catch_up(&self, msgs: &[Msg], out: &mut String) {
+        let mut tail = msgs.len();
+        let mut size = 0;
+        while tail > 0 && msgs.len() - tail < CATCH_UP_LATEST {
+            size += msgs[tail - 1].body.len();
+            if size > READ_BYTES / 2 && tail < msgs.len() {
+                break;
+            }
+            tail -= 1;
+        }
+        let (older, latest) = msgs.split_at(tail);
+        let (Some(first), Some(newest)) = (older.first(), latest.first()) else {
+            // one message alone is too long: it is still read whole
+            for m in msgs {
+                line(out, m, usize::MAX);
+            }
+            return;
+        };
+        let _ = writeln!(
+            out,
+            "You missed {} messages, #{} to #{}. Of those, below are only the ones that mention you \
+             and the user's, whole, and plans and decisions, cut to one line; `read` with before=N shows the messages before #N whole.",
+            older.len(),
+            first.id,
+            older[older.len() - 1].id,
+        );
+        for m in older {
+            let mut mine = false;
+            hub::for_each_mention(&m.body, |n| mine |= n == self.name || n == "all");
+            if mine || m.kind == "say" {
+                line(out, m, usize::MAX);
+            } else if matches!(&*m.kind, "plan" | "decision") {
+                line(out, m, CATCH_UP_LINE);
+            }
+        }
+        let _ = writeln!(out, "\nThe latest, from #{}:", newest.id);
+        for m in latest {
+            line(out, m, usize::MAX);
+        }
+    }
+
+    /// Writes the messages before `before` to `out`, as many as fit in one
+    /// read; it changes nothing.
+    fn older(&self, before: i64, out: &mut String) -> stoolap::Result<()> {
+        let mut msgs = Vec::new();
+        self.session.messages_before(before, PAGE, &mut msgs)?;
+        let mut from = msgs.len();
+        let mut size = 0;
+        while from > 0 {
+            size += msgs[from - 1].body.len();
+            if size > READ_BYTES && from < msgs.len() {
+                break;
+            }
+            from -= 1;
+        }
+        let Some(first) = msgs.get(from) else {
+            let _ = write!(out, "No messages before #{before}.");
+            return Ok(());
+        };
+        let _ = writeln!(out, "Messages #{} to #{}:", first.id, msgs[msgs.len() - 1].id);
+        for m in &msgs[from..] {
+            line(out, m, usize::MAX);
+        }
+        if first.id > 1 {
+            let _ = write!(out, "(older: read before={})", first.id);
+        }
+        Ok(())
+    }
+
+    fn run_wait(&self, job: WaitJob, b: &mut Bufs) {
+        let seen = self.seen.load(Ordering::Acquire);
+        let woke = self.hub.wait(self.slot, job.nr, seen, job.timeout);
+        {
+            let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+            if pending.as_ref().is_some_and(|(nr, _)| *nr == job.nr) {
+                *pending = None;
+            }
+        }
+        if let Woke::Cancelled = woke {
+            return; // a cancelled request gets no answer
+        }
+        b.text.clear();
+        if let Woke::TimedOut = woke {
+            let _ = writeln!(b.text, "No one mentioned you in {}s.\n", job.timeout.as_secs());
+        }
+        let ok = match self.digest(&mut b.text) {
+            Ok(()) => true,
+            Err(e) => {
+                b.text.clear();
+                let _ = write!(b.text, "database error: {e}");
+                false
+            }
+        };
+        b.out.clear();
+        mcp::tool_text(&mut b.out, &job.id, &b.text, !ok);
+        self.write(&b.out);
+    }
+
+    /// Reopens what this member held and tells the group it left. When
+    /// collab is shutting down it keeps what it held, to go on with it.
+    fn leave(&self, b: &mut Bufs) {
+        if let Err(e) = self.session.set_seen(self.agent, self.seen.load(Ordering::Acquire)) {
+            crate::log!("collab: storing @{}'s read position: {e}", self.name);
+        }
+        let mut ids = Vec::new();
+        let released = match self.hub.is_stopping() {
+            true => Ok(()),
+            false => self.hub.write(|s| s.release(&self.name, &mut ids)),
+        };
+        b.scratch.clear();
+        let _ = write!(b.scratch, "@{} left", self.name);
+        match released {
+            Ok(()) if !ids.is_empty() => {
+                b.scratch.push_str("; reopened task");
+                for (i, id) in ids.iter().enumerate() {
+                    let _ = write!(b.scratch, "{}{id}", if i == 0 { " " } else { ", " });
+                }
+            }
+            Ok(()) => {}
+            Err(e) => crate::log!("collab: releasing @{}'s tasks: {e}", self.name),
+        }
+        // collab stopping takes everyone: its "collab started again" says so
+        if !self.hub.is_stopping() {
+            let _ = self.hub.post(SYSTEM, "leave", &b.scratch);
+        }
+        if !self.hub.is_stopping()
+            && let Err(e) = hand_over_reviews(&self.hub, &self.name).map(drop)
+        {
+            crate::log!("collab: handing over @{}'s reviews: {e}", self.name);
+        }
+    }
+}
+
+/// The member that reviews a task `owner` finished: the member (started or
+/// not), other than the owner and `not`, with the least in hand (tasks it
+/// works on or reviews); by name among equals. None when there is no one.
+fn pick_reviewer(s: &Session, mut names: Vec<String>, owner: &str, not: &str) -> stoolap::Result<Option<String>> {
+    names.retain(|n| n != owner && n != not);
+    if names.len() < 2 {
+        return Ok(names.pop());
+    }
+    names.sort();
+    let mut load = vec![0; names.len()];
+    s.load(&names, &mut load)?;
+    let best = (0..names.len()).min_by_key(|&i| load[i]).expect("two or more");
+    Ok(Some(names.swap_remove(best)))
+}
+
+/// Gives the reviews `gone` was to do to other members, and wakes them: it
+/// left the group, or is not a member any more. Returns the tasks moved.
+pub fn hand_over_reviews(hub: &Hub, gone: &str) -> stoolap::Result<Vec<i64>> {
+    let members = hub.members();
+    let mut moved = Vec::new();
+    hub.write(|s| -> stoolap::Result<()> {
+        let mut tasks = Vec::new();
+        s.reviews_of(gone, &mut tasks)?;
+        for (id, owner) in tasks {
+            let to = pick_reviewer(s, members.clone(), &owner, gone)?;
+            s.set_reviewer(id, to.as_deref())?;
+            moved.push((id, owner, to));
+        }
+        Ok(())
+    })?;
+    let ids = moved.iter().map(|(id, _, _)| *id).collect();
+    for (id, owner, to) in moved {
+        let body = match &to {
+            Some(r) => format!(
+                "@{gone} cannot review task {id} by @{owner}; @{r} reviews it: look at the change, then call review with task {id} to approve it or send it back"
+            ),
+            None => format!("@{gone} cannot review task {id} by @{owner}; no one else is here: any member may review it"),
+        };
+        hub.notice_to("review", &body, to.as_deref())?;
+    }
+    Ok(ids)
+}
+
+/// The patch id of what `commit` changes since it left the main checkout's
+/// branch: the same for a branch and its rebase without conflicts. None when
+/// it changes nothing.
+fn patch_id(dir: &Path, commit: &str) -> Option<String> {
+    use std::process::{Command, Stdio};
+    let base = git(dir, &["merge-base", "HEAD", commit])?;
+    let mut diff = Command::new("git").arg("-C").arg(dir).args(["diff", &base, commit]).stdout(Stdio::piped()).spawn().ok()?;
+    let ids = Command::new("git").arg("-C").arg(dir).args(["patch-id", "--stable"]).stdin(diff.stdout.take()?).output().ok()?;
+    diff.wait().ok()?;
+    let out = String::from_utf8_lossy(&ids.stdout);
+    out.split_whitespace().next().map(str::to_owned)
+}
+
+/// `reviewer`'s review of task `id` (a member's `review` tool, or the
+/// person's /review): approves it or sends it back with `note`, the
+/// `findings` that must change before a merge and the `nits` that need not,
+/// keeps the commit approved for the owner's ready, and tells
+/// the group, waking the owner. `out` says what was done or why not; false
+/// when refused.
+#[allow(clippy::too_many_arguments)]
+pub fn review(
+    hub: &Hub,
+    root: &Path,
+    reviewer: &str,
+    id: i64,
+    approve: bool,
+    note: &str,
+    findings: &[&str],
+    nits: &[&str],
+    out: &mut String,
+) -> stoolap::Result<bool> {
+    if approve && hub.checking(id) {
+        let _ = write!(out, "task {id}'s check still runs: approve it once collab says it passed");
+        return Ok(false);
+    }
+    let task = hub.write(|s| -> stoolap::Result<_> {
+        let Some((status, owner, title, _)) = s.task(id)? else { return Ok(Err(format!("there is no task {id}"))) };
+        let owner = owner.unwrap_or_default();
+        if status != "review" {
+            return Ok(Err(format!("task {id} is {status}, not in review")));
+        }
+        if owner == reviewer {
+            return Ok(Err(format!("task {id} is yours: another member reviews it")));
+        }
+        s.review(id, approve, note)?;
+        Ok(Ok((owner, title)))
+    })?;
+    let (owner, title) = match task {
+        Ok(t) => t,
+        Err(why) => {
+            out.push_str(&why);
+            return Ok(false);
+        }
+    };
+    // what was done is what may be merged: a commit added after done waits
+    // for its own review. An approval of an earlier task keeps a later
+    // approved commit that has its change, as it was or rebased: git cherry
+    // marks none of its commits "+", not in the later one
+    let done = hub.done_at(id).or_else(|| git(root, &["rev-parse", "--verify", "--quiet", &format!("collab/{owner}")]));
+    if approve && let Some(c) = done {
+        let later = hub.approved_at(&owner).filter(|p| *p != c && git(root, &["cherry", p, &c]).is_some_and(|out| !out.lines().any(|l| l.starts_with('+'))));
+        if later.is_none() {
+            hub.set_approved(&owner, &c)?;
+        }
+    }
+    let verb = if approve { "approved" } else { "sent back" };
+    let mut text = format!("@{reviewer} {verb} task {id} by @{owner} ({title}): {note}");
+    for f in findings {
+        let _ = write!(text, "\n- {f}");
+    }
+    for n in nits {
+        let _ = write!(text, "\n- nit: {n}");
+    }
+    text.push_str(if approve { APPROVED_END } else { SENT_BACK_END });
+    hub.notice_to("review", &text, Some(&owner))?;
+    let _ = write!(out, "{verb} task {id}");
+    Ok(true)
+}
+
+/// The project's check: the shell line in `check` in its data, if any.
+fn check_command(data: &Path) -> Option<String> {
+    let line = std::fs::read_to_string(data.join("check")).ok()?;
+    let line = line.trim();
+    (!line.is_empty()).then(|| line.to_owned())
+}
+
+/// Runs again the checks a restart cut short: a task in review whose done
+/// commit has no pass yet, for its pass is its reviewer's one wake.
+pub fn resume_checks(hub: &Arc<Hub>, root: &Arc<Path>, data: &Arc<Path>) {
+    let Some(cmd) = check_command(data) else { return };
+    let (mut held, mut approved, mut done_at) = (Vec::new(), Vec::new(), Vec::new());
+    if let Err(e) = hub.write(|s| s.held(&mut held).and_then(|()| s.commits(&mut approved, &mut done_at))) {
+        crate::log!("collab: the checks to run again: {e}");
+        return;
+    }
+    for h in held {
+        let (true, Some(reviewer)) = (h.review, h.reviewer) else { continue };
+        let Some((_, commit)) = done_at.iter().find(|(id, _)| *id == h.id) else { continue };
+        if hub.write(|s| s.passed(h.id, &commit[..commit.len().min(7)])).unwrap_or(true) {
+            continue;
+        }
+        run_check(hub.clone(), root.clone(), data.clone(), h.id, commit.clone(), cmd.clone(), h.owner, Some(reviewer), false);
+    }
+}
+
+/// How many of a failed check's last lines go back with the task.
+const CHECK_TAIL: usize = 15;
+
+/// Runs the project's check on task `id`'s `commit` in a worktree of its
+/// own, one check at a time, and says how it went: a pass wakes the
+/// reviewer, a failure sends the task back to `owner` with the output's
+/// last lines. With `carry`, a rebase of an approved change with none of its
+/// own lines changed, a pass approves `commit` and wakes the owner instead.
+/// A check a later done made stale says nothing.
+#[allow(clippy::too_many_arguments)]
+fn run_check(hub: Arc<Hub>, root: Arc<Path>, data: Arc<Path>, id: i64, commit: String, cmd: String, owner: String, reviewer: Option<String>, carry: bool) {
+    static ONE: Mutex<()> = Mutex::new(());
+    hub.check_start(id, &commit);
+    thread::spawn(move || {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let short = &commit[..commit.len().min(7)];
+        let dir = data.join("checks").join(format!("{id}-{short}"));
+        let d = dir.to_string_lossy().into_owned();
+        let start = std::time::Instant::now();
+        // one a restart left in the way
+        let _ = git(&root, &["worktree", "remove", "--force", &d]);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = git(&root, &["worktree", "prune"]);
+        let run = match git(&root, &["worktree", "add", "--detach", "--force", &d, &commit]) {
+            None => Err(format!("git worktree add {d} {short} failed")),
+            Some(_) => run_limited(&dir, &cmd, &data.join("check-target"), CHECK_LIMIT).map_err(|e| format!("sh: {e}")),
+        };
+        let _ = git(&root, &["worktree", "remove", "--force", &d]);
+        if !hub.check_end(id, &commit) {
+            return;
+        }
+        let took = start.elapsed().as_secs();
+        let took = format!("{}m{:02}s", took / 60, took % 60);
+        let failed = match run {
+            Ok((Some(status), _)) if status.success() => None,
+            Ok((status, text)) => {
+                let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+                let tail = lines[lines.len().saturating_sub(CHECK_TAIL)..].join("\n");
+                let head = match status {
+                    Some(s) => format!("`{cmd}` failed ({s})"),
+                    None => format!("`{cmd}` ran past {} minutes and was stopped", CHECK_LIMIT.as_secs() / 60),
+                };
+                Some(format!("{head}\n```\n{tail}\n```"))
+            }
+            Err(why) => Some(why),
+        };
+        let result = match failed {
+            None if carry => hub.set_approved(&owner, &commit).and_then(|()| {
+                let text = format!("✓ task {id}'s check passed at {short} in {took}: its approval carries over the rebase, @{owner} can call ready");
+                hub.notice_to("check", &text, Some(&owner))
+            }),
+            // the reviewer's one wake: its done note is in the done notice
+            None => {
+                let to = reviewer
+                    .as_deref()
+                    .map_or(String::new(), |r| format!(": @{r} reviews it: look at the change, then call review with task {id} to approve it or send it back"));
+                hub.notice_to("check", &format!("✓ task {id}'s check passed at {short} in {took}{to}"), reviewer.as_deref())
+            }
+            Some(why) => {
+                // sent back as a review would, so the reviewer is done with it
+                let mut out = String::new();
+                let note = format!("its check failed at {short} in {took}");
+                match review(&hub, &root, SYSTEM, id, false, &note, &[why.as_str()], &[], &mut out) {
+                    Ok(true) => Ok(0),
+                    _ => hub.notice_to("check", &format!("✗ task {id}'s {note}: {why}"), Some(&owner)),
+                }
+            }
+        };
+        if let Err(e) = result {
+            crate::log!("collab: task {id}'s check: {e}");
+        }
+    });
+}
+
+/// The lines `commit` adds and takes out since it left the main checkout's
+/// branch, file by file, each with the line around it but not its line
+/// number: a rebase that only shifted them keeps them the same; one that
+/// changed a line next to them, or a commit that moved them, does not.
+fn own_lines(root: &Path, commit: &str) -> Option<Vec<String>> {
+    let base = git(root, &["merge-base", "HEAD", commit])?;
+    // with the lines around each change, not its line numbers: a rebase moves
+    // the numbers, but a commit that moves the lines themselves (to another
+    // function, another branch) is a change to review
+    let diff = git(root, &["diff", "-U1", "--no-color", &base, commit])?;
+    // a file's +++ and --- head lines come before its first @@; a line taken
+    // out that starts with "--" is not one of them
+    let mut lines = Vec::new();
+    let mut head = false;
+    for l in diff.lines() {
+        if l.starts_with("diff --git ") {
+            head = true;
+            lines.push(l.to_owned());
+        } else if l.starts_with("@@") {
+            head = false;
+        } else if head && l.starts_with("Binary files ") {
+            // no lines to compare: a binary file's change is reviewed
+            return None;
+        } else if !head && l.starts_with(['+', '-', ' ']) {
+            lines.push(l.to_owned());
+        }
+    }
+    Some(lines)
+}
+
+/// How long a check may run: one that hangs would hold every later check
+/// and every approval.
+const CHECK_LIMIT: Duration = Duration::from_secs(15 * 60);
+
+/// Runs `cmd` in `dir` with cargo's target dir at `target`, its stdout and
+/// stderr together: how it exited and what it wrote. Past `limit` it is
+/// killed with every process it started, and the status is None.
+fn run_limited(dir: &Path, cmd: &str, target: &Path, limit: Duration) -> io::Result<(Option<std::process::ExitStatus>, String)> {
+    use std::os::unix::process::CommandExt;
+    // a file, not a pipe: a full pipe would stall the check while it waits
+    let log = dir.with_extension("log");
+    let out = std::fs::File::create(&log)?;
+    let mut child = std::process::Command::new("sh")
+        .arg("-c")
+        .arg(cmd)
+        .current_dir(dir)
+        .env("CARGO_TARGET_DIR", target)
+        .stdin(std::process::Stdio::null())
+        .stdout(out.try_clone()?)
+        .stderr(out)
+        .process_group(0)
+        .spawn()?;
+    let start = std::time::Instant::now();
+    let status = loop {
+        if let Some(s) = child.try_wait()? {
+            break Some(s);
+        }
+        if start.elapsed() >= limit {
+            let _ = std::process::Command::new("kill").args(["-KILL", &format!("-{}", child.id())]).status();
+            let _ = child.wait();
+            break None;
+        }
+        thread::sleep(Duration::from_millis(200));
+    };
+    let text = String::from_utf8_lossy(&std::fs::read(&log).unwrap_or_default()).into_owned();
+    let _ = std::fs::remove_file(&log);
+    Ok((status, text))
+}
+
+/// Runs git in `dir`; its trimmed output when it succeeds.
+pub(crate) fn git(dir: &Path, args: &[&str]) -> Option<String> {
+    let o = std::process::Command::new("git").arg("-C").arg(dir).args(args).output().ok()?;
+    o.status.success().then(|| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_read_leaves_out_what_its_reader_did_and_a_review_s_title() {
+        let t = |author, kind, body| told("claude", author, kind, body).map(Cow::into_owned);
+        // its own posts and collab's notices of what it did
+        assert_eq!(t("claude", "plan", "a plan"), None);
+        for kind in ["task", "claim", "done", "ready", "join", "leave", "review"] {
+            assert_eq!(t(SYSTEM, kind, "@claude claimed task 9: x"), None, "{kind}");
+        }
+        // its own review it wrote; another's, or a review of its task, it reads
+        assert_eq!(t(SYSTEM, "review", "@claude approved task 9 by @bob: ok"), None);
+        assert_eq!(t(SYSTEM, "claim", "@claudette claimed task 9: x").as_deref(), Some("@claudette claimed task 9: x"));
+        assert_eq!(t("alice", "plan", "a plan").as_deref(), Some("a plan"));
+        // a title with parentheses of its own goes whole, the note and findings stay
+        let review = format!("@alice approved task 216 by @claude (Logo (ann #85, poll 8/9): the rings): ok (it reads)\n- a.rs:1 x{APPROVED_END}");
+        assert_eq!(t(SYSTEM, "review", &review).as_deref(), Some("@alice approved task 216 by @claude: ok (it reads)\n- a.rs:1 x"));
+        let back = format!("@collab sent back task 2 by @alice (lexer): its check failed{SENT_BACK_END}");
+        assert_eq!(t(SYSTEM, "review", &back).as_deref(), Some("@collab sent back task 2 by @alice: its check failed"));
+        // one it cannot read the title of stays as it is
+        assert_eq!(t(SYSTEM, "review", "@alice approved task 3 by @bob (open: x").as_deref(), Some("@alice approved task 3 by @bob (open: x"));
+    }
+
+    #[test]
+    fn a_dead_collab_socket_is_swept_a_live_one_and_the_rest_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let dead = dir.join("collab-1.sock");
+        drop(UnixListener::bind(&dead).unwrap()); // its file stays, nobody answers
+        let live = dir.join("collab-2.sock");
+        let _keep = UnixListener::bind(&live).unwrap();
+        let own = dir.join("collab-3.sock");
+        drop(UnixListener::bind(&own).unwrap());
+        let other = dir.join("other.sock");
+        drop(UnixListener::bind(&other).unwrap());
+        // another test's child, spawned before it execs, may hold the dead
+        // one's listener a moment: it answers till then, as a live one does
+        for _ in 0..100 {
+            sweep(dir, &own);
+            if !dead.exists() {
+                break;
+            }
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(!dead.exists() && live.exists() && own.exists() && other.exists());
+    }
+
+    #[test]
+    fn own_lines_leave_out_where_and_give_none_for_a_binary_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let git = |args: &[&str]| assert!(git(root, &[&["-c", "user.name=t", "-c", "user.email=t@t"][..], args].concat()).is_some(), "git {args:?}");
+        git(&["init", "-q", "-b", "main"]);
+        std::fs::write(root.join("f"), "a\nb\n-- c\n").unwrap();
+        git(&["add", "f"]);
+        git(&["commit", "-q", "-m", "base"]);
+        git(&["checkout", "-q", "-b", "x"]);
+        std::fs::write(root.join("f"), "a\nB\n").unwrap();
+        git(&["commit", "-q", "-am", "x"]);
+        git(&["checkout", "-q", "main"]);
+        // a taken-out line that starts with "--" is a line of its own
+        let lines = own_lines(root, "x").unwrap();
+        assert_eq!(lines, ["diff --git a/f b/f", " a", "-b", "--- c", "+B"]);
+        // the same line added in another place is another change
+        git(&["checkout", "-q", "-b", "y"]);
+        std::fs::write(root.join("f"), "a\nb\n-- c\nX\n").unwrap();
+        git(&["commit", "-q", "-am", "y"]);
+        git(&["checkout", "-q", "-b", "z", "main"]);
+        std::fs::write(root.join("f"), "X\na\nb\n-- c\n").unwrap();
+        git(&["commit", "-q", "-am", "z"]);
+        git(&["checkout", "-q", "main"]);
+        assert_ne!(own_lines(root, "y"), own_lines(root, "z"));
+        git(&["checkout", "-q", "x"]);
+        std::fs::write(root.join("p.png"), [0u8, 159, 146, 150]).unwrap();
+        git(&["add", "p.png"]);
+        git(&["commit", "-q", "-m", "png"]);
+        git(&["checkout", "-q", "main"]);
+        assert!(own_lines(root, "x").is_none());
+    }
+
+    #[test]
+    fn a_check_past_its_limit_is_killed_with_what_it_started() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("c");
+        std::fs::create_dir(&dir).unwrap();
+        let target = tmp.path().join("t");
+        let (status, text) = run_limited(&dir, "echo ok; echo err >&2; exit 2", &target, Duration::from_secs(5)).unwrap();
+        assert_eq!((status.and_then(|s| s.code()), text.as_str()), (Some(2), "ok\nerr\n"));
+        // a hung test and what it left running in the background
+        let start = std::time::Instant::now();
+        let (status, text) = run_limited(&dir, "echo started; sleep 30 & sleep 30", &target, Duration::from_secs(1)).unwrap();
+        assert!(status.is_none() && text == "started\n" && start.elapsed() < Duration::from_secs(5), "{status:?} {text:?}");
+        // its log is gone
+        assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
+    }
+}

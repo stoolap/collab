@@ -1,0 +1,9 @@
+{"type":"system","subtype":"init","session_id":"shot-bob"}
+{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"waiting for ann"}]}}
+{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"still waiting"}]}}
+{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"still waiting"}]}}
+{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"still waiting"}]}}
+{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"still waiting"}]}}
+{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"still waiting"}]}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"The turn fix is merged. Nothing else on the board is mine."}]}}
+{"type":"result","is_error":false,"total_cost_usd":0.05}

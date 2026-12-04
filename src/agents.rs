@@ -1,0 +1,734 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! The members collab runs: one headless Claude Code process each
+//! (`claude -p`, stream-json both ways), in its own git worktree.
+//!
+//! A process starts on the member's first message. Its output is turned into
+//! `AgentEvent`s on a reader thread; everything written to it (messages,
+//! permission answers, interrupts) is written from the UI thread.
+
+use std::io::{self, BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::Sender;
+use std::thread;
+use std::time::Instant;
+
+use serde_json::{Value, json};
+
+use crate::paths::Paths;
+
+/// The permission rules the person allowed always, in the group's data
+/// directory, one a line as `--allowedTools` takes them ("Bash(cargo
+/// test:*)"): every member starts with them, so an "always" outlives the
+/// member's session and holds for the whole group.
+pub const ALLOWED: &str = "allowed";
+
+/// The allow rules Claude Code suggests with a permission request, as
+/// `--allowedTools` takes them.
+pub fn allow_rules(suggestions: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    for s in suggestions.as_array().into_iter().flatten().filter(|s| s["type"] == "addRules" && s["behavior"] == "allow") {
+        for r in s["rules"].as_array().into_iter().flatten() {
+            let Some(tool) = r["toolName"].as_str() else { continue };
+            out.push(match r["ruleContent"].as_str() {
+                Some(c) => format!("{tool}({c})"),
+                None => tool.to_owned(),
+            });
+        }
+    }
+    out
+}
+
+/// Claude Code's suggestions for a request, with an allow rule added when
+/// they have none (an edit's only switches the session to acceptEdits, some
+/// commands' are empty), so that always is always a rule the group keeps:
+/// the exact command for Bash, the tool otherwise. A command of several
+/// lines gets none: `allowed` keeps a rule a line, so its lines would come
+/// back as rules of their own.
+fn with_rule(suggestions: Value, tool: &str, input: &Value) -> Value {
+    if !allow_rules(&suggestions).is_empty() {
+        return suggestions;
+    }
+    let rule = match input["command"].as_str() {
+        Some(c) if tool == "Bash" && c.contains(['\n', '\r']) => return suggestions,
+        Some(c) if tool == "Bash" => json!({"toolName": tool, "ruleContent": c}),
+        _ => json!({"toolName": tool}),
+    };
+    let mut all = suggestions.as_array().cloned().unwrap_or_default();
+    all.push(json!({"type": "addRules", "rules": [rule], "behavior": "allow", "destination": "session"}));
+    Value::Array(all)
+}
+
+/// The group's kept rules.
+pub fn allowed(paths: &Paths) -> Vec<String> {
+    std::fs::read_to_string(paths.data.join(ALLOWED))
+        .map(|t| t.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect())
+        .unwrap_or_default()
+}
+
+/// Keeps `rules` among the group's, each once.
+pub fn keep_allowed(paths: &Paths, rules: &[String]) -> io::Result<()> {
+    let mut all = allowed(paths);
+    let before = all.len();
+    for r in rules {
+        if !all.contains(r) {
+            all.push(r.clone());
+        }
+    }
+    if all.len() == before {
+        return Ok(());
+    }
+    std::fs::write(paths.data.join(ALLOWED), all.join("\n") + "\n")
+}
+
+pub struct Options {
+    pub model: Option<String>,
+    pub permission_mode: Option<String>,
+    /// The user's name in the group.
+    pub human: String,
+    /// Members that continue an existing Claude Code session: name, session id.
+    pub resume: Vec<(String, String)>,
+    /// The group's session name, given with /rename.
+    pub name: Option<String>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    /// No process yet: it starts on the first message.
+    NotStarted,
+    Idle,
+    Working,
+    /// Waiting for the user to answer a permission request.
+    Asking,
+    Exited,
+}
+
+pub enum AgentEvent {
+    Text(String),
+    /// A piece of text as it is written; the whole of it comes as `Text`.
+    Delta(String),
+    /// What it thought before it acted, as the model sums it up.
+    Thinking(String),
+    ToolUse {
+        id: String,
+        name: String,
+        input: Value,
+    },
+    ToolResult {
+        id: String,
+        is_error: bool,
+        text: String,
+    },
+    Ask {
+        request_id: String,
+        tool: String,
+        input: Value,
+        suggestions: Value,
+    },
+    AskWithdrawn {
+        request_id: String,
+    },
+    /// The tokens the member's context holds, after one of its replies.
+    Context(u64),
+    /// `window`: the model's context size in tokens, 0 if not given.
+    TurnEnd {
+        is_error: bool,
+        cost: f64,
+        window: u64,
+    },
+    /// The process's session id, to continue it if the process ends.
+    Session(String),
+    /// Its context was compacted: on its own when full (or asked), and the
+    /// tokens it held before.
+    Compacted {
+        auto: bool,
+        before: u64,
+    },
+    /// The shells it runs in the background now (Bash's run_in_background),
+    /// each its id and what it does: the whole list, every time it changes.
+    Jobs(Vec<(String, String)>),
+    /// After its turn, what Claude Code thinks its user would write next
+    /// (--prompt-suggestions).
+    Suggestion(String),
+    Exited,
+}
+
+/// A shell a member runs in the background.
+pub struct Job {
+    pub id: String,
+    /// What it does, as the member described it.
+    pub what: String,
+    pub since: Instant,
+    /// The file its output goes to, once the call that started it says.
+    pub out: Option<PathBuf>,
+}
+
+pub struct Agent {
+    pub name: String,
+    pub dir: PathBuf,
+    pub status: Status,
+    /// The tool the current turn runs, for the status line.
+    pub doing: Option<String>,
+    /// When the current turn began.
+    pub since: Option<Instant>,
+    /// The tokens its context holds, and the model's context size (0 until a
+    /// turn ends).
+    pub context: u64,
+    pub window: u64,
+    /// The shells it runs in the background; its process ending ends them.
+    pub jobs: Vec<Job>,
+    /// Messages for the next turn, sent when the current one ends, with the
+    /// id of the group message each is about.
+    pub queue: Vec<(i64, String)>,
+    /// Taken out of the group with /kill: not woken, not shown.
+    pub removed: bool,
+    /// Dollars spent by the processes before the current one.
+    cost_before: f64,
+    /// Dollars the current process reported.
+    cost_now: f64,
+    proc: Option<Proc>,
+    /// The session of an earlier process, continued by the next one.
+    pub session: Option<String>,
+    /// A session from outside collab this member was forked from.
+    pub origin: Option<String>,
+    /// Whether the process goes on with `session` and has not yet said it
+    /// could: if it ends first, the session is gone.
+    pub resuming: bool,
+    /// The message the process was started with, to send it again to a new
+    /// session if the resume fails.
+    pub first: Option<String>,
+    /// Whether the brief still has to ride on the next message: a continued
+    /// session may keep the system prompt it began with.
+    brief_due: bool,
+    brief_note: String,
+}
+
+struct Proc {
+    child: Child,
+    stdin: ChildStdin,
+}
+
+impl Agent {
+    /// A member that goes on with its own `session`, or else with a copy of
+    /// `origin` (so the original stays as it is), or else starts anew.
+    pub fn new(name: &str, dir: PathBuf, origin: Option<String>, session: Option<String>) -> Agent {
+        Agent {
+            session,
+            origin,
+            resuming: false,
+            first: None,
+            brief_due: false,
+            removed: false,
+            brief_note: String::new(),
+            name: name.to_owned(),
+            dir,
+            status: Status::NotStarted,
+            doing: None,
+            since: None,
+            context: 0,
+            window: 0,
+            jobs: Vec::new(),
+            queue: Vec::new(),
+            cost_before: 0.0,
+            cost_now: 0.0,
+            proc: None,
+        }
+    }
+
+    pub fn cost(&self) -> f64 {
+        self.cost_before + self.cost_now
+    }
+
+    /// Sends `text` as the member's next message: now if it is idle (starting
+    /// its process if need be), else when its turn ends.
+    pub fn tell(&mut self, about: i64, text: String, paths: &Paths, opts: &Options, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<()> {
+        match self.status {
+            Status::Working | Status::Asking => {
+                self.queue.push((about, text));
+                Ok(())
+            }
+            Status::NotStarted | Status::Exited => {
+                self.start(paths, opts, ix, tx)?;
+                if self.resuming {
+                    self.first = Some(text.clone());
+                }
+                self.send_user(&text)
+            }
+            Status::Idle => self.send_user(&text),
+        }
+    }
+
+    /// After a turn: sends what was queued meanwhile, as one message,
+    /// leaving out what the member already read in the group (up to `seen`)
+    /// during that turn: a turn about it would only say there is nothing new.
+    pub fn flush(&mut self, seen: i64) -> io::Result<()> {
+        if self.status != Status::Idle {
+            return Ok(());
+        }
+        let queue = std::mem::take(&mut self.queue);
+        let fresh: Vec<String> = queue.into_iter().filter(|(id, _)| *id > seen).map(|(_, t)| t).collect();
+        if fresh.is_empty() {
+            return Ok(());
+        }
+        self.send_user(&fresh.join("\n\n"))
+    }
+
+    fn send_user(&mut self, text: &str) -> io::Result<()> {
+        let text = if self.brief_due { format!("{}\n\n{text}", self.brief_note) } else { text.to_owned() };
+        self.write(&json!({"type": "user", "message": {"role": "user", "content": text}}))?;
+        self.brief_due = false;
+        self.status = Status::Working;
+        self.doing = None;
+        self.since.get_or_insert_with(Instant::now);
+        Ok(())
+    }
+
+    pub fn interrupt(&mut self) -> io::Result<()> {
+        if matches!(self.status, Status::Working | Status::Asking) {
+            self.write(&json!({"type": "control_request", "request_id": "stop", "request": {"subtype": "interrupt"}}))?;
+        }
+        Ok(())
+    }
+
+    /// Answers a permission request. `always` also applies Claude Code's
+    /// suggested rules for the rest of the session; the group keeps them
+    /// (see `ALLOWED`).
+    pub fn answer(&mut self, request_id: &str, input: &Value, suggestions: &Value, allow: bool, always: bool) -> io::Result<()> {
+        let response = if allow {
+            let mut r = json!({"behavior": "allow", "updatedInput": input});
+            if always && suggestions.as_array().is_some_and(|s| !s.is_empty()) {
+                r["updatedPermissions"] = suggestions.clone();
+            }
+            r
+        } else {
+            json!({"behavior": "deny", "message": "The user denied this in collab."})
+        };
+        self.write(&json!({"type": "control_response", "response": {"subtype": "success", "request_id": request_id, "response": response}}))
+    }
+
+    fn write(&mut self, msg: &Value) -> io::Result<()> {
+        let p = self.proc.as_mut().ok_or_else(|| io::Error::other("not running"))?;
+        let mut line = serde_json::to_vec(msg)?;
+        line.push(b'\n');
+        p.stdin.write_all(&line)?;
+        p.stdin.flush()
+    }
+
+    pub fn on_turn_end(&mut self, cost: f64, window: u64) {
+        self.cost_now = cost;
+        if window > 0 {
+            self.window = window;
+        }
+        self.since = None;
+        if self.status != Status::Exited {
+            self.status = Status::Idle;
+        }
+        self.doing = None;
+    }
+
+    pub fn on_exit(&mut self) {
+        if let Some(mut p) = self.proc.take() {
+            let _ = p.child.wait();
+        }
+        self.cost_before += self.cost_now;
+        self.cost_now = 0.0;
+        self.status = Status::Exited;
+        self.doing = None;
+        self.since = None;
+        self.jobs.clear();
+    }
+
+    fn start(&mut self, paths: &Paths, opts: &Options, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<()> {
+        let exe = crate::paths::exe()?;
+        let mcp = json!({"mcpServers": {"collab": {
+            "command": exe,
+            "args": ["mcp", "--as", self.name, "--managed", paths.root],
+        }}});
+        // every call is checked against the group's rules before it runs
+        let hooks = json!({"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": format!(
+            "'{}' hook '{}'",
+            exe.display(),
+            paths.data.display()
+        )}]}]}});
+        let mut cmd = Command::new("claude");
+        cmd.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
+            .arg("--include-partial-messages")
+            // after each turn, what its user would write next: the person's
+            // composer offers it
+            .arg("--prompt-suggestions")
+            .args(["--permission-prompts", "host", "--permission-prompt-tool", "stdio"])
+            // collab's own tools need no card; every other rule stays the user's
+            .args(["--allowedTools", "mcp__collab"])
+            // and what the person allowed always, for any member
+            .args(allowed(paths))
+            .arg("--mcp-config")
+            .arg(mcp.to_string())
+            .arg("--settings")
+            .arg(hooks.to_string())
+            .arg("--append-system-prompt")
+            .arg(self.place(paths, &opts.human));
+        self.resuming = self.session.is_some();
+        if let Some(s) = &self.session {
+            cmd.args(["--resume", s]);
+        } else if let Some(s) = &self.origin {
+            cmd.args(["--resume", s, "--fork-session"]);
+            self.brief_note = self.joining_note(paths, &opts.human);
+            self.brief_due = true;
+        }
+        if let Some(n) = &opts.name {
+            cmd.arg("--name").arg(format!("{n} · {}", self.name));
+        }
+        if let Some(m) = &opts.model {
+            cmd.args(["--model", m]);
+        }
+        // auto: Claude Code's classifier allows what is safe, the user
+        // answers only the rest
+        cmd.args(["--permission-mode", opts.permission_mode.as_deref().unwrap_or("auto")]);
+        let err = std::fs::File::create(paths.data.join(format!("{}.stderr", self.name)))?;
+        let mut child = cmd
+            .current_dir(&self.dir)
+            .env("COLLAB_MEMBER", &self.name)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(err)
+            .spawn()
+            .map_err(|e| io::Error::new(e.kind(), format!("starting claude for @{}: {e}", self.name)))?;
+        let stdin = child.stdin.take().expect("piped");
+        let stdout = child.stdout.take().expect("piped");
+        let tx = tx.clone();
+        thread::Builder::new().name(format!("read-{}", self.name)).spawn(move || read(stdout, ix, tx))?;
+        self.proc = Some(Proc { child, stdin });
+        self.status = Status::Idle;
+        Ok(())
+    }
+
+    /// What a member that continues an outside session is told on its first
+    /// message: the brief, which its old system prompt may lack.
+    fn joining_note(&self, paths: &Paths, human: &str) -> String {
+        let brief = crate::mcp::BRIEF.replace("{name}", &self.name).replace("{idle}", crate::mcp::IDLE_MANAGED);
+        format!(
+            "[collab] This conversation now goes on inside collab: from here on you are @{name}, a member of \
+             the group below, with collab's tools (read, post, task, claim, done). What came before stays \
+             yours: bring it to the group where it helps.\n\n{brief}\n\n{place}",
+            name = self.name,
+            place = self.place(paths, human)
+        )
+    }
+
+    /// Where this member works, for its system prompt.
+    fn place(&self, paths: &Paths, human: &str) -> String {
+        let who = format!(
+            "collab: the user is @{human} in the group; messages from collab start with [collab]. \
+             The user watches your conversation and the group's messages in one stream: end a turn with \
+             at most a short line, and never repeat what you posted to the group. "
+        );
+        if self.origin.is_some() {
+            return who
+                + &format!(
+                    "You work in the main checkout, {root}, where your conversation began. The other members \
+                     work in git worktrees under {data}/worktrees/<name>, each on the branch \
+                     collab/<name>: review their work there.",
+                    root = paths.root.display(),
+                    data = paths.data.display()
+                );
+        }
+        if self.dir == paths.root {
+            return who
+                + "Every member works in this same directory, so coordinate before editing a file \
+                   another member may be editing.";
+        }
+        let base = Command::new("git")
+            .arg("-C")
+            .arg(&paths.root)
+            .args(["rev-parse", "--abbrev-ref", "HEAD"])
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+            .filter(|b| !b.is_empty() && b != "HEAD")
+            .map_or_else(String::new, |b| {
+                format!(
+                    " It was made from {b}, the main checkout's branch: compare with {b}. Before asking for \
+                     review, rebase your branch on {b} and resolve any conflicts yourself; once a reviewer \
+                     approves, call the `ready` tool: collab fast-forwards {b} to that commit."
+                )
+            });
+        who + &format!(
+            "You work in your own git worktree, on the branch collab/{name}.{base} Every member has one \
+             next to yours: ../<name> is theirs. Commit finished work on your branch so the others can \
+             review it, and read their work in their worktree. The main checkout is {root}: do not change \
+             it unless the user asks.",
+            name = self.name,
+            root = paths.root.display()
+        )
+    }
+
+    /// Stops the member for good: /kill. A later /spawn of the name brings
+    /// it back.
+    pub fn remove(&mut self) {
+        self.kill();
+        self.removed = true;
+        self.queue.clear();
+        self.status = Status::Exited;
+        self.doing = None;
+        self.since = None;
+    }
+
+    pub fn kill(&mut self) {
+        if let Some(mut p) = self.proc.take() {
+            drop(p.stdin);
+            let _ = p.child.kill();
+            let _ = p.child.wait();
+        }
+    }
+}
+
+/// Gives each member a git worktree under `worktrees` in the data, on its own
+/// branch. Outside a git repository every member works in the root.
+pub fn workdir(paths: &Paths, name: &str) -> PathBuf {
+    let dir = paths.data.join("worktrees").join(name);
+    if dir.exists() {
+        return dir;
+    }
+    let git = |args: &[&str]| {
+        Command::new("git").arg("-C").arg(&paths.root).args(args).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+    };
+    if !git(&["rev-parse", "--verify", "HEAD"]) {
+        return paths.root.clone(); // no git, or no commit to branch from
+    }
+    let branch = format!("collab/{name}");
+    let d = dir.to_string_lossy();
+    if git(&["worktree", "add", "-b", &branch, &d]) || git(&["worktree", "add", &d, &branch]) {
+        dir
+    } else {
+        crate::log!("collab: no worktree for @{name}; it works in the root");
+        paths.root.clone()
+    }
+}
+
+/// Turns one process's stdout into events until it ends.
+fn read(stdout: impl io::Read, ix: usize, tx: Sender<(usize, AgentEvent)>) {
+    let mut r = BufReader::with_capacity(256 << 10, stdout);
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match r.read_line(&mut line) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        let Ok(m) = serde_json::from_str::<Value>(&line) else { continue };
+        for e in events(m) {
+            if tx.send((ix, e)).is_err() {
+                return;
+            }
+        }
+    }
+    let _ = tx.send((ix, AgentEvent::Exited));
+}
+
+fn events(m: Value) -> Vec<AgentEvent> {
+    let mut out = Vec::new();
+    // a subagent's own steps: the Task call that runs it stands for them
+    if m.get("parent_tool_use_id").is_some_and(|p| !p.is_null()) {
+        return out;
+    }
+    let s = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+    match m["type"].as_str() {
+        Some("assistant") => {
+            let u = &m["message"]["usage"];
+            let tokens: u64 = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"].iter().filter_map(|k| u[k].as_u64()).sum();
+            if tokens > 0 {
+                out.push(AgentEvent::Context(tokens));
+            }
+            for b in m["message"]["content"].as_array().into_iter().flatten() {
+                match b["type"].as_str() {
+                    Some("text") if !s(&b["text"]).trim().is_empty() => out.push(AgentEvent::Text(s(&b["text"]))),
+                    // the whole block, not its deltas: a line per thought
+                    Some("thinking") if !s(&b["thinking"]).trim().is_empty() => out.push(AgentEvent::Thinking(s(&b["thinking"]))),
+                    Some("tool_use") => out.push(AgentEvent::ToolUse { id: s(&b["id"]), name: s(&b["name"]), input: b["input"].clone() }),
+                    _ => {}
+                }
+            }
+        }
+        Some("stream_event") if m["event"]["delta"]["type"] == "text_delta" => out.push(AgentEvent::Delta(s(&m["event"]["delta"]["text"]))),
+        Some("user") => {
+            for b in m["message"]["content"].as_array().into_iter().flatten() {
+                if b["type"] == "tool_result" {
+                    out.push(AgentEvent::ToolResult { id: s(&b["tool_use_id"]), is_error: b["is_error"] == true, text: result_text(&b["content"]) });
+                }
+            }
+        }
+        Some("control_request") if m["request"]["subtype"] == "can_use_tool" => {
+            let r = &m["request"];
+            out.push(AgentEvent::Ask {
+                request_id: s(&m["request_id"]),
+                tool: s(&r["tool_name"]),
+                input: r["input"].clone(),
+                suggestions: with_rule(r["permission_suggestions"].clone(), &s(&r["tool_name"]), &r["input"]),
+            });
+        }
+        Some("system") if m["subtype"] == "init" && m["session_id"].is_string() => out.push(AgentEvent::Session(s(&m["session_id"]))),
+        Some("system") if m["subtype"] == "compact_boundary" => out.push(AgentEvent::Compacted {
+            auto: m["compact_metadata"]["trigger"] != "manual",
+            before: m["compact_metadata"]["pre_tokens"].as_u64().unwrap_or(0),
+        }),
+        Some("system") if m["subtype"] == "background_tasks_changed" => out.push(AgentEvent::Jobs(
+            m["tasks"].as_array().into_iter().flatten().filter(|t| t["task_type"] == "local_bash").map(|t| (s(&t["task_id"]), s(&t["description"]))).collect(),
+        )),
+        Some("control_cancel_request") => out.push(AgentEvent::AskWithdrawn { request_id: s(&m["request_id"]) }),
+        Some("prompt_suggestion") if m["suggestion"].is_string() => out.push(AgentEvent::Suggestion(s(&m["suggestion"]))),
+        Some("result") => out.push(AgentEvent::TurnEnd {
+            is_error: m["is_error"] == true,
+            cost: m["total_cost_usd"].as_f64().unwrap_or(0.0),
+            window: m["modelUsage"].as_object().into_iter().flatten().filter_map(|(_, u)| u["contextWindow"].as_u64()).max().unwrap_or(0),
+        }),
+        _ => {}
+    }
+    out
+}
+
+fn result_text(c: &Value) -> String {
+    match c {
+        Value::String(s) => s.clone(),
+        Value::Array(parts) => parts.iter().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("\n"),
+        _ => String::new(),
+    }
+}
+
+/// One line for a tool call: what it touches, without the worktree prefix.
+pub fn summary(name: &str, input: &Value, dir: &Path) -> String {
+    let field = |k: &str| input[k].as_str().unwrap_or_default();
+    let path = |k: &str| {
+        let p = field(k);
+        Path::new(p).strip_prefix(dir).map_or(p.to_owned(), |r| r.display().to_string())
+    };
+    let what = match name {
+        "Bash" => field("command").to_owned(),
+        "Read" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit" => path("file_path"),
+        "Grep" | "Glob" => field("pattern").to_owned(),
+        "WebFetch" => field("url").to_owned(),
+        "WebSearch" => field("query").to_owned(),
+        "Task" | "Agent" => field("description").to_owned(),
+        _ => {
+            let mut s = input.to_string();
+            if s == "{}" {
+                s.clear();
+            }
+            s
+        }
+    };
+    let what = what.lines().next().unwrap_or_default();
+    if what.is_empty() { name.to_owned() } else { format!("{name} {what}") }
+}
+
+/// Calls the stream leaves out: collab's own tools, whose effect shows in
+/// the group stream already, and Claude Code loading tool definitions.
+pub fn is_quiet_tool(name: &str) -> bool {
+    name.starts_with("mcp__collab__") || name == "ToolSearch"
+}
+
+/// Whether `name` is a member's name as the TUI handles it.
+pub fn find(agents: &[Agent], name: &str) -> Option<usize> {
+    agents.iter().position(|a| a.name == name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flush_skips_what_the_member_already_read() {
+        let mut a = Agent::new("alice", PathBuf::from("/"), None, None);
+        a.status = Status::Idle;
+        a.queue = vec![(4, "old".into()), (5, "also old".into())];
+        // nothing fresh: nothing is sent (sending would fail: no process)
+        assert!(a.flush(5).is_ok());
+        assert!(a.queue.is_empty());
+        a.queue = vec![(5, "old".into()), (6, "new".into())];
+        assert_eq!(a.flush(5).unwrap_err().to_string(), "not running");
+    }
+
+    #[test]
+    fn always_has_a_rule_to_keep_when_claude_code_suggests_none() {
+        let ask = |tool: &str, input: Value, suggestions: Value| {
+            let m = json!({"type": "control_request", "request_id": "r1", "request": {"subtype": "can_use_tool", "tool_name": tool, "input": input, "permission_suggestions": suggestions}});
+            match &events(m)[..] {
+                [AgentEvent::Ask { suggestions, .. }] => allow_rules(suggestions),
+                _ => panic!("not one ask"),
+            }
+        };
+        // an edit's suggestion is only a mode: the tool is kept
+        let mode = json!([{"type": "setMode", "mode": "acceptEdits", "destination": "session"}]);
+        assert_eq!(ask("Edit", json!({"file_path": "/a"}), mode), ["Edit"]);
+        // a command with none: that command, exactly
+        assert_eq!(ask("Bash", json!({"command": "rm -rf target"}), Value::Null), ["Bash(rm -rf target)"]);
+        // one of several lines none: its lines would read back as rules
+        assert!(ask("Bash", json!({"command": "cat <<EOF\nWrite\nEOF"}), Value::Null).is_empty());
+        // Claude Code's own rule stays the only one
+        let own = json!([{"type": "addRules", "behavior": "allow", "destination": "session", "rules": [{"toolName": "Bash", "ruleContent": "cargo test:*"}]}]);
+        assert_eq!(ask("Bash", json!({"command": "cargo test -q"}), own), ["Bash(cargo test:*)"]);
+    }
+
+    #[test]
+    fn reads_text_deltas_only() {
+        let delta = json!({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Riv"}}, "parent_tool_use_id": null});
+        assert!(matches!(&events(delta)[..], [AgentEvent::Delta(t)] if t == "Riv"));
+        let thinking = json!({"type": "stream_event", "event": {"type": "content_block_delta", "delta": {"type": "thinking_delta", "thinking": "hm"}}});
+        assert!(events(thinking).is_empty());
+        // the finished block is one thought; an empty (redacted) one none
+        let block = json!({"type": "assistant", "message": {"content": [{"type": "thinking", "thinking": "Checking the guard."}, {"type": "thinking", "thinking": ""}]}});
+        assert!(matches!(&events(block)[..], [AgentEvent::Thinking(t)] if t == "Checking the guard."));
+        let sub = json!({"type": "stream_event", "event": {"delta": {"type": "text_delta", "text": "x"}}, "parent_tool_use_id": "t1"});
+        assert!(events(sub).is_empty());
+    }
+
+    #[test]
+    fn reads_a_compaction() {
+        let auto = json!({"type": "system", "subtype": "compact_boundary", "session_id": "s", "compact_metadata": {"trigger": "auto", "pre_tokens": 370_110}});
+        assert!(matches!(events(auto)[..], [AgentEvent::Compacted { auto: true, before: 370_110 }]));
+        let asked = json!({"type": "system", "subtype": "compact_boundary", "compact_metadata": {"trigger": "manual", "pre_tokens": 9}});
+        assert!(matches!(events(asked)[..], [AgentEvent::Compacted { auto: false, before: 9 }]));
+    }
+
+    #[test]
+    fn reads_a_prompt_suggestion() {
+        let m = json!({"type": "prompt_suggestion", "suggestion": "run the tests", "uuid": "u", "session_id": "s"});
+        assert!(matches!(&events(m)[..], [AgentEvent::Suggestion(s)] if s == "run the tests"));
+    }
+
+    #[test]
+    fn reads_the_background_shells() {
+        // as Claude Code 2.x writes it: a subagent is no shell
+        let some = json!({"type": "system", "subtype": "background_tasks_changed", "tasks": [
+            {"task_id": "bim00vk1q", "run_id": "r", "task_type": "local_bash", "description": "Watch the tests"},
+            {"task_id": "a9", "task_type": "local_agent", "description": "Review"}]});
+        let [AgentEvent::Jobs(jobs)] = &events(some)[..] else { panic!("no jobs") };
+        assert_eq!(jobs, &[("bim00vk1q".to_owned(), "Watch the tests".to_owned())]);
+        let none = json!({"type": "system", "subtype": "background_tasks_changed", "tasks": []});
+        assert!(matches!(&events(none)[..], [AgentEvent::Jobs(j)] if j.is_empty()));
+    }
+
+    #[test]
+    fn reads_context_and_window() {
+        let reply = json!({"type": "assistant", "message": {"content": [], "usage": {
+            "input_tokens": 2, "cache_read_input_tokens": 140_000, "cache_creation_input_tokens": 998, "output_tokens": 50}}});
+        assert!(matches!(events(reply)[..], [AgentEvent::Context(141_000)]));
+        let end = json!({"type": "result", "total_cost_usd": 0.5, "modelUsage": {
+            "claude-haiku": {"contextWindow": 200_000}, "claude-opus": {"contextWindow": 1_000_000}}});
+        assert!(matches!(events(end)[..], [AgentEvent::TurnEnd { window: 1_000_000, .. }]));
+        let bare = json!({"type": "result"});
+        assert!(matches!(events(bare)[..], [AgentEvent::TurnEnd { window: 0, .. }]));
+    }
+}

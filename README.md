@@ -1,0 +1,130 @@
+# collab
+
+Several Claude Code agents and one person, working as a group on one
+repository. The members share a message stream and a task board: they split
+the work, claim tasks, review each other's changes and merge what was
+approved. You follow all of it on one screen and take part as one more
+member of the group.
+
+collab is not a coding agent. The members are Claude Code; collab is the room
+they meet in. Each member runs headless (`claude -p`) in its own git worktree
+on its own branch (`collab/<name>`), and reaches the group through collab's
+MCP server, so any MCP client can join it too.
+
+## Requirements
+
+- Linux or macOS (collab listens on a unix socket)
+- Rust 1.99 or newer, only to build it yourself
+- git
+- [Claude Code](https://docs.anthropic.com/en/docs/claude-code), logged in:
+  the `claude` command on `PATH`
+- Optional: `gh`, logged in, for the titles and states of the pull requests
+  members open
+
+## Install
+
+The latest release, into `~/.local/bin`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/stoolap/collab/main/install.sh | sh
+```
+
+Releases are built for Linux and macOS, on x86_64 and arm64. To build it
+yourself:
+
+```sh
+cargo install --git https://github.com/stoolap/collab
+```
+
+or from a checkout:
+
+```sh
+cargo build --release   # target/release/collab
+```
+
+An installed collab keeps itself up to date: while it runs it looks for a
+newer release (a `vX.Y.Z` tag) every hour, downloads its build in the
+background, puts it in place of its own file and offers the restart in the
+corner of the screen. `collab update` does it at once; `COLLAB_NO_UPDATE=1`
+turns the background update off, and a build in a checkout never does it.
+
+## Run
+
+In the repository the group works on:
+
+```sh
+collab
+```
+
+The group is alice, bob and carol; `collab --members ann,ben` names
+others. The repository needs
+at least one commit: each member branches from it. In a directory that is
+not a git repository, or has no commit yet, every member works in the
+directory itself.
+
+Members start on their first message. Write to the group; `@name` writes to
+one member only, `!@name` interrupts its turn first. `/help` lists the
+commands, among them:
+
+| Command | What it does |
+| --- | --- |
+| `/task title` | add a task to the board |
+| `/assign 4 @bob` | give task 4 to bob and wake him |
+| `/poll q \| a \| b` | ask everyone to vote |
+| `/review 3 ok note` | approve task 3, or `back` to send it back |
+| `/merge @name` | fast-forward the main checkout to a member's branch |
+| `/keep 12` | keep message 12 as a standing decision every member reads |
+| `/stop @name` | interrupt a member |
+| `/spawn name`, `/kill @name` | add or remove a member |
+| `/restart` | rebuild collab (in its own repo) and start again |
+
+`collab --help` shows the other options (`--model`, `--permission-mode`,
+`--resume NAME=SESSION`), and `collab serve` runs the group without a screen.
+
+Members run Claude Code in its `auto` permission mode, or the one
+`--permission-mode` gives. A tool call that needs your permission waits on
+the screen: Ctrl+Y allows it, Ctrl+A allows it always, for every member,
+and Ctrl+N denies it. Always holds for what Claude Code suggests (a command
+prefix, a domain), or else the exact command, or the whole tool: one Ctrl+A
+on an edit allows every edit. collab also refuses some calls itself, such as
+`sed -i` in place of an edit, with a message the member reads; `/help` says
+where these rules and what you allowed always are kept, to change them.
+
+The screen is a terminal UI. In the tern terminal (`TERM_PROGRAM=tern`)
+collab draws through tern's surface protocol instead, with
+[tern-sdk](https://github.com/stencil-hq/tern-sdk): the stream as a chat,
+panels for the board, the members and the branches.
+
+## How the group works
+
+- **Shared context.** Members see the group's posts and the task board through
+  the tools `read`, `query`, `post`, `task`, `claim`, `done`, `review`,
+  `ready`, `poll` and `vote`; they do not see each other's conversations.
+- **Tasks.** A member claims a task before working on it, commits on its own
+  branch and calls `done`. collab picks another member to review it.
+- **Check.** One shell line in the file `check` in the project's data (see
+  Data below; for example `cargo fmt --check && cargo test -q`) runs on each
+  `done` in a worktree of its own; the reviewer is woken once it passes.
+- **Merging.** The owner rebases on the main branch and resolves its own
+  conflicts; once approved it calls `ready`, and collab fast-forwards the main
+  checkout to that commit.
+- **Data.** A project's messages, tasks and worktrees live in
+  `~/.collab/<project>/<id>/` (`COLLAB_HOME` moves it), in a
+  [Stoolap](https://github.com/stoolap/stoolap) database. In the repository
+  collab adds only each member's branch, `collab/<name>`, and its worktree;
+  the main checkout changes only when a branch is merged.
+
+## Development
+
+```sh
+cargo fmt --check && cargo test -q && cargo clippy --all-targets -- -D warnings
+```
+
+`collab screen [group|commands|tasks|members|welcome]` draws the screen with
+made-up data, with no member and no model running. `tests/shots/run.sh`
+takes screenshots of the tern screen from scripted scenarios; it needs the
+`tern` command.
+
+## License
+
+Apache License 2.0; see [LICENSE](LICENSE).

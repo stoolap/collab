@@ -1,0 +1,11 @@
+# ann's gh pr checks fails: its card shows how many jobs are in each
+# state and a line a job, linked to its page; Raw shows the output itself
+type "@ann checks"
+key Return
+settle 1
+# real time for ann's play: settle's waits are app time
+split down
+run "sleep 3" done
+close
+settle 2
+shot ci

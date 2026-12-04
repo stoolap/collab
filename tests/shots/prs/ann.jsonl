@@ -1,0 +1,6 @@
+{"type":"system","subtype":"init","session_id":"shot-ann"}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"gh pr create --title 'Join keys from the index (ann)' --body 'Hash join keys come from the index.'"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"https://github.com/stoolap/stoolap/pull/1356"}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"Bash","input":{"command":"gh pr create --title 'REGEXP_REPLACE (ann)' --body 'Adds REGEXP_REPLACE.'"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","content":"https://github.com/stoolap/stoolap/pull/1361"}]}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"Both are open."}]}}

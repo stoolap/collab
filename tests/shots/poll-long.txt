@@ -1,0 +1,9 @@
+# a poll whose options are long: its Vote stays in reach
+settle 1
+type "/poll Which of the ideas from the other tool comes next? The winner becomes a task, the others wait for later. | An experiment log: members write their measurements to the group with a tool (task, name, value, commit); collab keeps them with the task and shows baseline to best on its card, and a query finds them. The performance work runs on measurements, and today those numbers are lost in posts, tied to no task. | A spend limit: collab up --warn-cost N; once the group's total spend passes N, the person is told once. A guard against spend that grows unseen while members work unattended, which nothing limits today. | A member inspector: the tray's peek gets the member's spend, its tool calls, its tokens and its branch ahead, behind and dirty, so where a member stands is seen at a glance without opening anything else. | A list of groups: collab ls lists the live groups on the machine with their members, working or idle, and their open tasks, for a person who runs more than one group at a time."
+key Return
+settle 2
+shot poll-long
+type "/vote 1 2 "
+settle 1
+shot poll-long-picked

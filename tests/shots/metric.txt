@@ -1,0 +1,7 @@
+# ann measures task 1 three times: its line on the board says its first
+# and last
+settle 4
+# the board's pill over the composer opens
+click 850 565
+settle 1
+shot metric

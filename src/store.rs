@@ -1,0 +1,851 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! The Stoolap side: the schema and one session's prepared statements.
+//!
+//! Every connection gets its own `Session` on a `Database::clone()` of the
+//! one engine, so each has its own executor and transaction state. All SQL is
+//! prepared once per session; rows are read in place with `advance()` and
+//! `current_row()`, never cloned. Each statement is the cheapest form measured
+//! by `examples/sql.rs` (allocations and instructions per call).
+//!
+//! Message and task ids come from the hub, which inserts them one at a time:
+//! cheaper than AUTO_INCREMENT with RETURNING.
+
+use std::fmt::Write;
+
+use stoolap::{Database, Result, Row, Rows, Statement, Value};
+
+/// How long a member's own query may run, in ms.
+const QUERY_MS: u64 = 10_000;
+
+const SCHEMA: &[&str] = &[
+    "CREATE TABLE IF NOT EXISTS agents (id INTEGER PRIMARY KEY AUTO_INCREMENT, name TEXT NOT NULL UNIQUE, seen INTEGER NOT NULL DEFAULT 0)",
+    "CREATE TABLE IF NOT EXISTS messages (id INTEGER PRIMARY KEY, author TEXT NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL, at TIMESTAMP DEFAULT NOW())",
+    "CREATE TABLE IF NOT EXISTS tasks (id INTEGER PRIMARY KEY, title TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open', owner TEXT, author TEXT NOT NULL, note TEXT)",
+    "CREATE INDEX IF NOT EXISTS tasks_status ON tasks (status)",
+    "CREATE INDEX IF NOT EXISTS tasks_owner ON tasks (owner)",
+    // the Claude Code session a member collab runs goes on with, and the
+    // outside session it was forked from, if any
+    "CREATE TABLE IF NOT EXISTS sessions (id INTEGER PRIMARY KEY AUTO_INCREMENT, name TEXT NOT NULL UNIQUE, session TEXT NOT NULL, origin TEXT)",
+    // a poll's options are one per line; a vote's choice counts from 0
+    "CREATE TABLE IF NOT EXISTS polls (id INTEGER PRIMARY KEY, author TEXT NOT NULL, question TEXT NOT NULL, options TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open')",
+    "CREATE TABLE IF NOT EXISTS votes (id INTEGER PRIMARY KEY AUTO_INCREMENT, poll INTEGER NOT NULL, voter TEXT NOT NULL, choice INTEGER NOT NULL, reason TEXT NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS votes_poll ON votes (poll)",
+    // a member's measurement on a task, at its branch's commit (poll 11)
+    "CREATE TABLE IF NOT EXISTS metrics (id INTEGER PRIMARY KEY AUTO_INCREMENT, task INTEGER NOT NULL, author TEXT NOT NULL, name TEXT NOT NULL, \
+     value FLOAT NOT NULL, unit TEXT, sha TEXT, note TEXT, at TIMESTAMP DEFAULT NOW())",
+    "CREATE INDEX IF NOT EXISTS metrics_task ON metrics (task)",
+];
+
+/// Creates the tables and indexes if they are missing.
+pub fn init_schema(db: &Database) -> Result<()> {
+    for sql in SCHEMA {
+        db.execute(sql, ())?;
+    }
+    // added later: the member that reviews a finished task, the task a
+    // subtask is part of, the commit a task was done at and the commit of
+    // a member's branch last approved
+    for sql in [
+        "ALTER TABLE tasks ADD COLUMN reviewer TEXT",
+        "ALTER TABLE tasks ADD COLUMN parent INTEGER",
+        "ALTER TABLE tasks ADD COLUMN done_at TEXT",
+        "ALTER TABLE agents ADD COLUMN approved TEXT",
+        // a task's acceptance criteria, one per line
+        "ALTER TABLE tasks ADD COLUMN accept TEXT",
+        // a message the person keeps as a standing decision
+        "ALTER TABLE messages ADD COLUMN kept BOOLEAN",
+        // what its last owner left for the next one
+        "ALTER TABLE tasks ADD COLUMN handoff TEXT",
+    ] {
+        match db.execute(sql, ()) {
+            Ok(_) | Err(stoolap::Error::DuplicateColumn) => {}
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
+/// A message from before: who, its kind, its text and when (UTC).
+pub struct Recent {
+    pub id: i64,
+    pub author: String,
+    pub kind: String,
+    pub body: String,
+    pub at: Option<chrono::DateTime<chrono::Utc>>,
+}
+
+/// A task's status, owner, title and the task it is part of.
+pub type TaskRow = (String, Option<String>, String, Option<i64>);
+
+/// A task someone holds: claimed by its owner, or waiting for its review.
+pub struct Held {
+    pub id: i64,
+    pub review: bool,
+    pub owner: String,
+    pub reviewer: Option<String>,
+    pub title: String,
+}
+
+/// A task's measurements by one name (poll 11).
+pub struct Measured {
+    pub task: i64,
+    pub name: String,
+    pub first: f64,
+    pub last: f64,
+    pub unit: String,
+    pub n: i64,
+    /// Every value, first to last, for a chart.
+    pub values: Vec<f64>,
+}
+
+pub struct Session {
+    // Statements hold a weak reference to their handle, so it lives here.
+    db: Database,
+    insert_msg: Statement,
+    delete_msg: Statement,
+    read_msgs: Statement,
+    older_msgs: Statement,
+    recent_msgs: Statement,
+    last_msg: Statement,
+    last_task: Statement,
+    open_leaves: Statement,
+    prs: Statement,
+    merges: Statement,
+    kept_get: Statement,
+    set_kept: Statement,
+    kept: Statement,
+    agent_add: Statement,
+    agent_seen: Statement,
+    set_seen: Statement,
+    task_add: Statement,
+    task_accept: Statement,
+    task_handoff: Statement,
+    claim: Statement,
+    task_get: Statement,
+    done: Statement,
+    parts: Statement,
+    settled_parts: Statement,
+    release: Statement,
+    board: Statement,
+    held: Statement,
+    review: Statement,
+    reviews_of: Statement,
+    set_reviewer: Statement,
+    drop_task: Statement,
+    hand_off: Statement,
+    session_get: Statement,
+    session_set: Statement,
+    session_drop: Statement,
+    set_done_at: Statement,
+    set_approved: Statement,
+    approved: Statement,
+    done_ats: Statement,
+    passed: Statement,
+    metric_add: Statement,
+    metric_runs: Statement,
+    metric_all: Statement,
+    last_poll: Statement,
+    poll_add: Statement,
+    poll_get: Statement,
+    poll_close: Statement,
+    polls_open: Statement,
+    vote_add: Statement,
+    votes: Statement,
+}
+
+/// A message as stored.
+pub struct Msg {
+    pub id: i64,
+    pub author: String,
+    pub kind: String,
+    pub body: String,
+}
+
+/// A poll as stored: who opened it, its question, its options one per
+/// line, and whether it is still open.
+pub struct Poll {
+    pub author: String,
+    pub question: String,
+    pub options: String,
+    pub open: bool,
+}
+
+/// What `claim` and `done` found when they changed nothing.
+pub enum Refusal {
+    NoSuchTask,
+    /// The task's status and owner.
+    Held {
+        status: String,
+        owner: Option<String>,
+    },
+}
+
+impl Session {
+    pub fn new(db: Database) -> Result<Session> {
+        Ok(Session {
+            insert_msg: db.prepare("INSERT INTO messages (id, author, kind, body) VALUES ($1, $2, $3, $4)")?,
+            delete_msg: db.prepare("DELETE FROM messages WHERE id = $1 AND author = $2")?,
+            read_msgs: db.prepare("SELECT id, author, kind, body FROM messages WHERE id > $1 ORDER BY id LIMIT $2")?,
+            older_msgs: db.prepare("SELECT id, author, kind, body FROM messages WHERE id < $1 ORDER BY id DESC LIMIT $2")?,
+            recent_msgs: db.prepare("SELECT id, author, kind, body, at FROM messages WHERE kind <> 'join' AND kind <> 'leave' ORDER BY id DESC LIMIT $1")?,
+            last_msg: db.prepare("SELECT MAX(id) FROM messages")?,
+            last_task: db.prepare("SELECT MAX(id) FROM tasks")?,
+            open_leaves: db.prepare("SELECT COUNT(*) FROM tasks t WHERE t.status = 'open' AND NOT EXISTS (SELECT 1 FROM tasks p WHERE p.parent = t.id)")?,
+            prs: db.prepare("SELECT body, at FROM messages WHERE kind = 'pr' ORDER BY id DESC LIMIT $1")?,
+            merges: db.prepare("SELECT body FROM messages WHERE kind = 'merge' AND body LIKE 'merged %' ORDER BY id DESC LIMIT $1")?,
+            kept_get: db.prepare("SELECT kept FROM messages WHERE id = $1")?,
+            set_kept: db.prepare("UPDATE messages SET kept = $2 WHERE id = $1")?,
+            kept: db.prepare("SELECT id, author, kind, body FROM messages WHERE kept = true ORDER BY id")?,
+            last_poll: db.prepare("SELECT MAX(id) FROM polls")?,
+            poll_add: db.prepare("INSERT INTO polls (id, author, question, options) VALUES ($1, $2, $3, $4)")?,
+            poll_get: db.prepare("SELECT author, question, options, status FROM polls WHERE id = $1")?,
+            poll_close: db.prepare("UPDATE polls SET status = 'closed' WHERE id = $1 AND status = 'open'")?,
+            polls_open: db.prepare("SELECT id, question FROM polls WHERE status = 'open' ORDER BY id")?,
+            vote_add: db.prepare("INSERT INTO votes (poll, voter, choice, reason) VALUES ($1, $2, $3, $4)")?,
+            votes: db.prepare("SELECT voter, choice, reason FROM votes WHERE poll = $1 ORDER BY id")?,
+            agent_add: db.prepare("INSERT INTO agents (name) VALUES ($1) ON CONFLICT (name) DO NOTHING")?,
+            agent_seen: db.prepare("SELECT id, seen FROM agents WHERE name = $1")?,
+            set_seen: db.prepare("UPDATE agents SET seen = $1 WHERE id = $2")?,
+            task_add: db.prepare("INSERT INTO tasks (id, title, author, parent, accept) VALUES ($1, $2, $3, $4, $5)")?,
+            task_accept: db.prepare("SELECT accept FROM tasks WHERE id = $1")?,
+            task_handoff: db.prepare("SELECT handoff FROM tasks WHERE id = $1")?,
+            claim: db.prepare("UPDATE tasks SET status = 'claimed', owner = $1 WHERE id = $2 AND status = 'open'")?,
+            task_get: db.prepare("SELECT status, owner, title, reviewer, parent FROM tasks WHERE id = $1")?,
+            // to review when there is a reviewer, else done; a done task
+            // goes to review again when its branch changed after approval,
+            // one in review when its owner adds a fix
+            done: db.prepare(
+                "UPDATE tasks SET status = $4, note = $1, reviewer = $5 WHERE id = $2 AND owner = $3 AND (status = 'claimed' OR status = 'done' OR status = 'review')",
+            )?,
+            parts: db.prepare("SELECT id FROM tasks WHERE parent = $1 AND (status = 'open' OR status = 'claimed' OR status = 'review') ORDER BY id")?,
+            settled_parts: db.prepare(
+                "SELECT id, status, title FROM tasks WHERE parent = $1 AND status <> 'open' AND status <> 'claimed' AND status <> 'review' ORDER BY id",
+            )?,
+            release: db.prepare("UPDATE tasks SET status = 'open', owner = NULL WHERE owner = $1 AND status = 'claimed' RETURNING id")?,
+            board: db.prepare(
+                "SELECT id, status, owner, title, reviewer, parent FROM tasks \
+                 WHERE status = 'open' OR status = 'claimed' OR status = 'review' ORDER BY COALESCE(parent, id), id",
+            )?,
+            held: db.prepare("SELECT id, status, owner, reviewer, title FROM tasks WHERE status = 'claimed' OR status = 'review' ORDER BY id")?,
+            // approved: done; returned: back to its owner
+            review: db.prepare("UPDATE tasks SET status = $1, note = $2 WHERE id = $3 AND status = 'review'")?,
+            reviews_of: db.prepare("SELECT id, owner FROM tasks WHERE reviewer = $1 AND status = 'review' ORDER BY id")?,
+            set_reviewer: db.prepare("UPDATE tasks SET reviewer = $1 WHERE id = $2 AND status = 'review'")?,
+            // its owner drops a claimed task, its author an open one
+            drop_task: db.prepare(
+                "UPDATE tasks SET status = 'dropped', note = $1 WHERE id = $2 \
+                 AND ((status = 'claimed' AND owner = $3) OR (status = 'open' AND author = $3))",
+            )?,
+            hand_off: db.prepare(
+                "UPDATE tasks SET status = 'open', owner = NULL, handoff = $1 WHERE id = $2 AND status = 'claimed' AND owner = $3",
+            )?,
+            session_get: db.prepare("SELECT session, origin FROM sessions WHERE name = $1")?,
+            session_set: db.prepare(
+                "INSERT INTO sessions (name, session, origin) VALUES ($1, $2, $3) \
+                 ON CONFLICT (name) DO UPDATE SET session = $2, origin = $3",
+            )?,
+            session_drop: db.prepare("DELETE FROM sessions WHERE name = $1")?,
+            set_done_at: db.prepare("UPDATE tasks SET done_at = $1 WHERE id = $2")?,
+            set_approved: db.prepare("INSERT INTO agents (name, approved) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET approved = $2")?,
+            approved: db.prepare("SELECT name, approved FROM agents WHERE approved IS NOT NULL")?,
+            done_ats: db.prepare("SELECT id, done_at FROM tasks WHERE done_at IS NOT NULL")?,
+            passed: db.prepare("SELECT id FROM messages WHERE kind = 'check' AND body LIKE $1 LIMIT 1")?,
+            metric_add: db.prepare("INSERT INTO metrics (task, author, name, value, unit, sha, note) VALUES ($1, $2, $3, $4, $5, $6, $7)")?,
+            metric_runs: db.prepare("SELECT value FROM metrics WHERE task = $1 AND name = $2 ORDER BY id")?,
+            metric_all: db.prepare("SELECT task, name, value, unit FROM metrics ORDER BY task, name, id")?,
+            db,
+        })
+    }
+
+    /// A member's own SELECT on the group's history, as rows
+    /// of " | "-joined values under the column names, up to `max` bytes; a
+    /// value's line ends show as ⏎. It runs in a transaction rolled back,
+    /// one statement, and keeps out of the votes, which stay hidden while a
+    /// poll is open, and the sessions; Err(text) is a refusal or the
+    /// engine's error.
+    pub fn query(&self, sql: &str, max: usize, out: &mut String) -> std::result::Result<(), String> {
+        let sql = sql.trim().trim_end_matches(';');
+        // the SQL but its quoted texts: a search for '%votes%' or '%;%' is
+        // no second statement and no look at the votes
+        let mut quoted = false;
+        let lower: String = sql
+            .chars()
+            .filter(|&c| {
+                quoted ^= c == '\'';
+                !quoted && c != '\''
+            })
+            .map(|c| c.to_ascii_lowercase())
+            .collect();
+        if !(lower.starts_with("select") || lower.starts_with("with")) || lower.contains(';') {
+            return Err("only one SELECT (or WITH … SELECT) is run".into());
+        }
+        // a quote in a comment would hide the SQL after it
+        if lower.contains("--") || lower.contains("/*") {
+            return Err("no comments in a query".into());
+        }
+        if lower.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').any(|w| w == "votes" || w == "sessions") {
+            return Err("votes and sessions are not open to queries: a closed poll's votes are in its message".into());
+        }
+        // its own handle: its own executor, apart from this
+        // session's statements, and a time limit for a query that runs away
+        let db = self.db.clone();
+        db.execute("BEGIN", ()).map_err(|e| e.to_string())?;
+        let rows = db.query_with_timeout(sql, (), QUERY_MS).map_err(|e| e.to_string());
+        let done = rows.and_then(|mut rows| {
+            out.push_str(&rows.columns().join(" | "));
+            let mut n = 0;
+            while rows.advance() {
+                let r = rows.current_row();
+                let at = out.len();
+                out.push('\n');
+                for i in 0..r.len() {
+                    if i > 0 {
+                        out.push_str(" | ");
+                    }
+                    match r.get(i) {
+                        Some(v) if !v.is_null() => {
+                            let _ = write!(out, "{v}");
+                        }
+                        _ => out.push_str("NULL"),
+                    }
+                }
+                let v = out.split_off(at + 1).replace('\n', "⏎");
+                out.push_str(&v);
+                if out.len() > max {
+                    out.truncate(at);
+                    let _ = write!(out, "\n… cut after {n} rows: narrow it with WHERE or LIMIT");
+                    return Ok(());
+                }
+                n += 1;
+            }
+            rows.error().map_or(Ok(()), |e| Err(e.to_string()))
+        });
+        let _ = db.execute("ROLLBACK", ());
+        done
+    }
+
+    pub fn post(&self, id: i64, author: &str, kind: &str, body: &str) -> Result<()> {
+        self.insert_msg.execute((id, author, kind, body))?;
+        Ok(())
+    }
+
+    /// Removes `author`'s message `id`: a post taken back before it reached
+    /// the members it waited for.
+    pub fn unpost(&self, id: i64, author: &str) -> Result<()> {
+        self.delete_msg.execute((id, author))?;
+        Ok(())
+    }
+
+    /// The last `limit` messages, oldest first, but for joins and leaves
+    /// (every restart has its own): author, kind, body and when it was posted.
+    pub fn recent(&self, limit: i64, out: &mut Vec<Recent>) -> Result<()> {
+        let mut rows = self.recent_msgs.query((limit,))?;
+        while rows.advance() {
+            let r = rows.current_row();
+            out.push(Recent {
+                id: int(r, 0),
+                author: text(r, 1).to_owned(),
+                kind: text(r, 2).to_owned(),
+                body: text(r, 3).to_owned(),
+                at: r.get(4).and_then(Value::as_timestamp),
+            });
+        }
+        out.reverse();
+        rows.error().map_or(Ok(()), Err)
+    }
+
+    /// The highest message and task ids.
+    pub fn last_ids(&self) -> Result<(i64, i64, i64)> {
+        let max = |s: &Statement| Ok::<_, stoolap::Error>(s.query_opt::<Option<i64>, _>(())?.flatten().unwrap_or(0));
+        Ok((max(&self.last_msg)?, max(&self.last_task)?, max(&self.last_poll)?))
+    }
+
+    /// How many open tasks a member could take: not a larger task, which is
+    /// done through its parts.
+    pub fn open_leaves(&self) -> Result<i64> {
+        Ok(self.open_leaves.query_opt::<i64, _>(())?.unwrap_or(0))
+    }
+
+    /// Keeps message `id` as a standing decision, or no longer if it was:
+    /// whether it is kept now; None when there is no such message.
+    pub fn toggle_kept(&self, id: i64) -> Result<Option<bool>> {
+        let mut rows = self.kept_get.query((id,))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(None), Err);
+        }
+        let kept = !rows.current_row().get(0).and_then(Value::as_boolean).unwrap_or(false);
+        drop(rows);
+        self.set_kept.execute((id, kept))?;
+        Ok(Some(kept))
+    }
+
+    /// The messages kept as standing decisions, oldest first.
+    pub fn kept(&self, out: &mut Vec<Msg>) -> Result<()> {
+        let mut rows = self.kept.query(())?;
+        while rows.advance() {
+            let r = rows.current_row();
+            out.push(Msg { id: int(r, 0), author: text(r, 1).to_owned(), kind: text(r, 2).to_owned(), body: text(r, 3).to_owned() });
+        }
+        rows.error().map_or(Ok(()), Err)
+    }
+
+    /// The last `limit` pull requests members opened, newest first: the
+    /// "@x opened PR #N: url" notice and when it was said.
+    pub fn prs(&self, limit: i64, out: &mut Vec<(String, Option<chrono::DateTime<chrono::Utc>>)>) -> Result<()> {
+        let mut rows = self.prs.query((limit,))?;
+        while rows.advance() {
+            let r = rows.current_row();
+            out.push((text(r, 0).to_owned(), r.get(1).and_then(Value::as_timestamp)));
+        }
+        rows.error().map_or(Ok(()), Err)
+    }
+
+    /// The last `limit` merges into the main checkout's branch, newest
+    /// first: "merged collab/x into master (a..b): …".
+    pub fn merges(&self, limit: i64, out: &mut Vec<String>) -> Result<()> {
+        let mut rows = self.merges.query((limit,))?;
+        while rows.advance() {
+            out.push(text(rows.current_row(), 0).to_owned());
+        }
+        rows.error().map_or(Ok(()), Err)
+    }
+
+    pub fn add_poll(&self, id: i64, author: &str, question: &str, options: &str) -> Result<()> {
+        self.poll_add.execute((id, author, question, options))?;
+        Ok(())
+    }
+
+    pub fn poll(&self, id: i64) -> Result<Option<Poll>> {
+        let mut rows = self.poll_get.query((id,))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(None), Err);
+        }
+        let r = rows.current_row();
+        Ok(Some(Poll { author: text(r, 0).to_owned(), question: text(r, 1).to_owned(), options: text(r, 2).to_owned(), open: text(r, 3) == "open" }))
+    }
+
+    /// The open polls' ids, appended to `out`.
+    pub fn open_polls(&self, out: &mut Vec<i64>) -> Result<()> {
+        let mut rows = self.polls_open.query(())?;
+        while rows.advance() {
+            out.push(int(rows.current_row(), 0));
+        }
+        rows.error().map_or(Ok(()), Err)
+    }
+
+    /// Closes poll `id`; false when it was not open.
+    pub fn close_poll(&self, id: i64) -> Result<bool> {
+        Ok(self.poll_close.execute((id,))? == 1)
+    }
+
+    pub fn add_vote(&self, poll: i64, voter: &str, choice: i64, reason: &str) -> Result<()> {
+        self.vote_add.execute((poll, voter, choice, reason))?;
+        Ok(())
+    }
+
+    /// Poll `id`'s votes, in the order given: voter, choice, reason.
+    pub fn votes(&self, id: i64, out: &mut Vec<(String, usize, String)>) -> Result<()> {
+        let mut rows = self.votes.query((id,))?;
+        while rows.advance() {
+            let r = rows.current_row();
+            out.push((text(r, 0).to_owned(), int(r, 1) as usize, text(r, 2).to_owned()));
+        }
+        rows.error().map_or(Ok(()), Err)
+    }
+
+    /// Appends a line for each open poll, with how many of `voters` voted
+    /// ("poll 3 (open, 1 of 3 voted) question"); returns how many.
+    pub fn poll_board(&self, voters: &[String], out: &mut String) -> Result<usize> {
+        let mut open = Vec::new();
+        let mut rows = self.polls_open.query(())?;
+        while rows.advance() {
+            let r = rows.current_row();
+            open.push((int(r, 0), text(r, 1).to_owned()));
+        }
+        if let Some(e) = rows.error() {
+            return Err(e);
+        }
+        for (id, question) in &open {
+            let mut voted = 0;
+            let mut rows = self.votes.query((*id,))?;
+            while rows.advance() {
+                voted += usize::from(voters.iter().any(|v| v == text(rows.current_row(), 0)));
+            }
+            let _ = writeln!(out, "poll {id} (open, {voted} of {} voted) {question}", voters.len());
+        }
+        Ok(open.len())
+    }
+
+    /// Registers the agent if it is new; returns its id and the last message
+    /// id it read.
+    pub fn join(&self, name: &str) -> Result<(i64, i64)> {
+        self.agent_add.execute((name,))?;
+        let mut rows = self.agent_seen.query((name,))?;
+        if !rows.advance() {
+            return Err(rows.error().unwrap_or_else(|| stoolap::Error::internal("agent row missing")));
+        }
+        let r = rows.current_row();
+        Ok((int(r, 0), int(r, 1)))
+    }
+
+    /// The last message member `name` has read, as stored: 0 if it never joined.
+    pub fn seen_of(&self, name: &str) -> Result<i64> {
+        let mut rows = self.agent_seen.query((name,))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(0), Err);
+        }
+        Ok(int(rows.current_row(), 1))
+    }
+
+    pub fn set_seen(&self, agent: i64, seen: i64) -> Result<()> {
+        self.set_seen.execute((seen, agent))?;
+        Ok(())
+    }
+
+    /// The session member `name` goes on with, and the one it was forked from.
+    pub fn saved_session(&self, name: &str) -> Result<Option<(String, Option<String>)>> {
+        let mut rows = self.session_get.query((name,))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(None), Err);
+        }
+        let r = rows.current_row();
+        Ok(Some((text(r, 0).to_owned(), r.get(1).and_then(Value::as_str).map(str::to_owned))))
+    }
+
+    pub fn save_session(&self, name: &str, session: &str, origin: Option<&str>) -> Result<()> {
+        self.session_set.execute((name, session, origin))?;
+        Ok(())
+    }
+
+    pub fn set_done_at(&self, id: i64, commit: &str) -> Result<()> {
+        self.set_done_at.execute((commit, id))?;
+        Ok(())
+    }
+
+    pub fn set_approved(&self, name: &str, commit: &str) -> Result<()> {
+        self.set_approved.execute((name, commit))?;
+        Ok(())
+    }
+
+    /// The commits kept across restarts: each member's last approved one
+    /// and each task's done one.
+    pub fn commits(&self, approved: &mut Vec<(String, String)>, done_at: &mut Vec<(i64, String)>) -> Result<()> {
+        let mut rows = self.approved.query(())?;
+        while rows.advance() {
+            let r = rows.current_row();
+            approved.push((text(r, 0).to_owned(), text(r, 1).to_owned()));
+        }
+        if let Some(e) = rows.error() {
+            return Err(e);
+        }
+        let mut rows = self.done_ats.query(())?;
+        while rows.advance() {
+            let r = rows.current_row();
+            done_at.push((int(r, 0), text(r, 1).to_owned()));
+        }
+        rows.error().map_or(Ok(()), Err)
+    }
+
+    /// Whether task `id`'s check passed at the commit starting `short`.
+    pub fn passed(&self, id: i64, short: &str) -> Result<bool> {
+        let mut rows = self.passed.query((format!("✓ task {id}'s check passed at {short}%"),))?;
+        let any = rows.advance();
+        rows.error().map_or(Ok(any), Err)
+    }
+
+    pub fn forget_session(&self, name: &str) -> Result<()> {
+        self.session_drop.execute((name,))?;
+        Ok(())
+    }
+
+    /// Gives `each` the messages after `since` (id, author, kind, body), at
+    /// most `limit`. Returns the last id read and how many were read.
+    pub fn read_since(&self, since: i64, limit: i64, mut each: impl FnMut(i64, &str, &str, &str)) -> Result<(i64, i64)> {
+        let mut rows = self.read_msgs.query((since, limit))?;
+        let (mut last, mut n) = (since, 0);
+        while rows.advance() {
+            let r = rows.current_row();
+            last = int(r, 0);
+            n += 1;
+            each(last, text(r, 1), text(r, 2), text(r, 3));
+        }
+        if let Some(e) = rows.error() {
+            return Err(e);
+        }
+        Ok((last, n))
+    }
+
+    /// Appends the first `limit` messages after `since`, oldest first, to `out`.
+    pub fn messages_after(&self, since: i64, limit: i64, out: &mut Vec<Msg>) -> Result<()> {
+        let rows = self.read_msgs.query((since, limit))?;
+        msgs(rows, out)
+    }
+
+    /// Appends the last `limit` messages before `before`, oldest first, to `out`.
+    pub fn messages_before(&self, before: i64, limit: i64, out: &mut Vec<Msg>) -> Result<()> {
+        let rows = self.older_msgs.query((before, limit))?;
+        let start = out.len();
+        msgs(rows, out)?;
+        out[start..].reverse();
+        Ok(())
+    }
+
+    /// Appends the open and claimed tasks to `out`; returns how many.
+    pub fn board(&self, out: &mut String) -> Result<usize> {
+        let mut rows = self.board.query(())?;
+        let mut n = 0;
+        while rows.advance() {
+            let r = rows.current_row();
+            n += 1;
+            let _ = write!(out, "task {} ", int(r, 0));
+            match (r.get(2).and_then(Value::as_str), text(r, 1) == "review") {
+                (Some(owner), false) => {
+                    let _ = write!(out, "(@{owner})");
+                }
+                (Some(owner), true) => {
+                    let _ = write!(out, "(@{owner}, in review");
+                    if let Some(rv) = r.get(4).and_then(Value::as_str) {
+                        let _ = write!(out, " by @{rv}");
+                    }
+                    out.push(')');
+                }
+                (None, _) => out.push_str("(open)"),
+            }
+            if let Some(p) = r.get(5).and_then(Value::as_int64) {
+                let _ = write!(out, " [part of {p}]");
+            }
+            let _ = writeln!(out, " {}", text(r, 3));
+        }
+        if let Some(e) = rows.error() {
+            return Err(e);
+        }
+        Ok(n)
+    }
+
+    /// Records a measurement on task `task` and returns the first value
+    /// measured by that name on it and how many there are, this one too.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_metric(&self, task: i64, author: &str, name: &str, value: f64, unit: Option<&str>, sha: Option<&str>, note: Option<&str>) -> Result<(f64, i64)> {
+        self.metric_add.execute((task, author, name, value, unit, sha, note))?;
+        let mut rows = self.metric_runs.query((task, name))?;
+        let (mut first, mut n) = (value, 0);
+        while rows.advance() {
+            if n == 0 {
+                first = rows.current_row().get(0).and_then(Value::as_float64).unwrap_or(value);
+            }
+            n += 1;
+        }
+        rows.error().map_or(Ok((first, n)), Err)
+    }
+
+    /// Each task's measurements by name: its first and last value, the
+    /// last one's unit, how many, and all of them.
+    pub fn metrics(&self, out: &mut Vec<Measured>) -> Result<()> {
+        let mut rows = self.metric_all.query(())?;
+        while rows.advance() {
+            let r = rows.current_row();
+            let (task, name, value) = (int(r, 0), text(r, 1), r.get(2).and_then(Value::as_float64).unwrap_or(0.0));
+            match out.last_mut() {
+                Some(m) if m.task == task && m.name == name => {
+                    m.last = value;
+                    m.unit = text(r, 3).to_owned();
+                    m.n += 1;
+                    m.values.push(value);
+                }
+                _ => out.push(Measured { task, name: name.to_owned(), first: value, last: value, unit: text(r, 3).to_owned(), n: 1, values: vec![value] }),
+            }
+        }
+        rows.error().map_or(Ok(()), Err)
+    }
+
+    pub fn add_task(&self, id: i64, title: &str, author: &str, parent: Option<i64>, accept: Option<&str>) -> Result<()> {
+        self.task_add.execute((id, title, author, parent, accept))?;
+        Ok(())
+    }
+
+    /// Task `id`'s acceptance criteria, one per line; empty without any.
+    pub fn accept(&self, id: i64) -> Result<String> {
+        let mut rows = self.task_accept.query((id,))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(String::new()), Err);
+        }
+        Ok(text(rows.current_row(), 0).to_owned())
+    }
+
+    /// What task `id`'s last owner left for the next one; empty without it.
+    pub fn handoff(&self, id: i64) -> Result<String> {
+        let mut rows = self.task_handoff.query((id,))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(String::new()), Err);
+        }
+        Ok(text(rows.current_row(), 0).to_owned())
+    }
+
+    /// Takes an open task. The UPDATE's own condition decides between
+    /// concurrent claimers: exactly one of them changes the row.
+    pub fn claim(&self, id: i64, owner: &str, title: &mut String) -> Result<Option<Refusal>> {
+        let changed = self.claim.execute((owner, id))?;
+        self.describe(id, title, changed == 1)
+    }
+
+    /// Finishes a claimed task, or a done one again: it waits for
+    /// `reviewer`'s review, or is done when there is no reviewer.
+    pub fn done(&self, id: i64, owner: &str, note: Option<&str>, reviewer: Option<&str>, title: &mut String) -> Result<Option<Refusal>> {
+        let status = if reviewer.is_some() { "review" } else { "done" };
+        let changed = self.done.execute((note, id, owner, status, reviewer))?;
+        self.describe(id, title, changed == 1)
+    }
+
+    /// Task `id`'s subtasks still on the board, appended to `out`.
+    pub fn parts(&self, id: i64, out: &mut Vec<i64>) -> Result<()> {
+        let mut rows = self.parts.query((id,))?;
+        while rows.advance() {
+            out.push(int(rows.current_row(), 0));
+        }
+        rows.error().map_or(Ok(()), Err)
+    }
+
+    /// Task `id`'s subtasks off the board (done, dropped, closed), appended
+    /// to `out`: id, status, title.
+    pub fn settled_parts(&self, id: i64, out: &mut Vec<(i64, String, String)>) -> Result<()> {
+        let mut rows = self.settled_parts.query((id,))?;
+        while rows.advance() {
+            let r = rows.current_row();
+            out.push((int(r, 0), text(r, 1).to_owned(), text(r, 2).to_owned()));
+        }
+        rows.error().map_or(Ok(()), Err)
+    }
+
+    /// The tasks being worked on or reviewed.
+    pub fn held(&self, out: &mut Vec<Held>) -> Result<()> {
+        let mut rows = self.held.query(())?;
+        while rows.advance() {
+            let r = rows.current_row();
+            out.push(Held {
+                id: int(r, 0),
+                review: text(r, 1) == "review",
+                owner: text(r, 2).to_owned(),
+                reviewer: r.get(3).and_then(Value::as_str).map(str::to_owned),
+                title: text(r, 4).to_owned(),
+            });
+        }
+        rows.error().map_or(Ok(()), Err)
+    }
+
+    /// Adds to `load[i]` how many tasks `names[i]` has in hand: claimed, or
+    /// to review. Reads the rows in place.
+    pub fn load(&self, names: &[String], load: &mut [usize]) -> Result<()> {
+        let mut rows = self.held.query(())?;
+        while rows.advance() {
+            let r = rows.current_row();
+            let who = match text(r, 1) {
+                "review" => r.get(3).and_then(Value::as_str),
+                _ => r.get(2).and_then(Value::as_str),
+            };
+            if let Some(i) = who.and_then(|w| names.iter().position(|n| n == w)) {
+                load[i] += 1;
+            }
+        }
+        rows.error().map_or(Ok(()), Err)
+    }
+
+    /// Drops task `id`: `who` holds it, or wrote it and no one took it.
+    pub fn drop_task(&self, id: i64, who: &str, reason: &str, title: &mut String) -> Result<Option<Refusal>> {
+        let changed = self.drop_task.execute((reason, id, who))?;
+        self.describe(id, title, changed == 1)
+    }
+
+    /// Gives task `id`, which `who` holds, back to the board with `note`
+    /// for whoever claims it next.
+    pub fn hand_off(&self, id: i64, who: &str, note: &str, title: &mut String) -> Result<Option<Refusal>> {
+        let changed = self.hand_off.execute((note, id, who))?;
+        self.describe(id, title, changed == 1)
+    }
+
+    /// The tasks `reviewer` is to review: id and owner.
+    pub fn reviews_of(&self, reviewer: &str, out: &mut Vec<(i64, String)>) -> Result<()> {
+        let mut rows = self.reviews_of.query((reviewer,))?;
+        while rows.advance() {
+            let r = rows.current_row();
+            out.push((int(r, 0), text(r, 1).to_owned()));
+        }
+        rows.error().map_or(Ok(()), Err)
+    }
+
+    pub fn set_reviewer(&self, id: i64, reviewer: Option<&str>) -> Result<()> {
+        self.set_reviewer.execute((reviewer, id))?;
+        Ok(())
+    }
+
+    /// Task `id`'s status, owner, title and the task it is part of, if it exists.
+    pub fn task(&self, id: i64) -> Result<Option<TaskRow>> {
+        let mut rows = self.task_get.query((id,))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(None), Err);
+        }
+        let r = rows.current_row();
+        Ok(Some((text(r, 0).to_owned(), r.get(1).and_then(Value::as_str).map(str::to_owned), text(r, 2).to_owned(), r.get(4).and_then(Value::as_int64))))
+    }
+
+    /// Ends the review of task `id`: approved it is done, else it goes back
+    /// to its owner. False when it was not in review.
+    pub fn review(&self, id: i64, approved: bool, note: &str) -> Result<bool> {
+        let status = if approved { "done" } else { "claimed" };
+        Ok(self.review.execute((status, note, id))? == 1)
+    }
+
+    /// Puts the title of task `id` in `title`; when `ok` is false, also says
+    /// why the change was refused.
+    fn describe(&self, id: i64, title: &mut String, ok: bool) -> Result<Option<Refusal>> {
+        let mut rows = self.task_get.query((id,))?;
+        if !rows.advance() {
+            return Ok(Some(Refusal::NoSuchTask));
+        }
+        let r = rows.current_row();
+        title.push_str(text(r, 2));
+        if ok {
+            return Ok(None);
+        }
+        Ok(Some(Refusal::Held { status: text(r, 0).to_owned(), owner: r.get(1).and_then(Value::as_str).map(str::to_owned) }))
+    }
+
+    /// Reopens every task `owner` holds; appends their ids to `ids`.
+    pub fn release(&self, owner: &str, ids: &mut Vec<i64>) -> Result<()> {
+        let mut rows = self.release.query((owner,))?;
+        while rows.advance() {
+            ids.push(int(rows.current_row(), 0));
+        }
+        match rows.error() {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
+    }
+}
+
+fn msgs(mut rows: Rows, out: &mut Vec<Msg>) -> Result<()> {
+    while rows.advance() {
+        let r = rows.current_row();
+        out.push(Msg { id: int(r, 0), author: text(r, 1).to_owned(), kind: text(r, 2).to_owned(), body: text(r, 3).to_owned() });
+    }
+    rows.error().map_or(Ok(()), Err)
+}
+
+fn int(r: &Row, i: usize) -> i64 {
+    r.get(i).and_then(Value::as_int64).unwrap_or(0)
+}
+
+fn text(r: &Row, i: usize) -> &str {
+    r.get(i).and_then(Value::as_str).unwrap_or("")
+}

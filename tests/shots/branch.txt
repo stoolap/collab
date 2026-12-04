@@ -1,0 +1,33 @@
+# the Branch panel as the person sees it: tern's
+# picker of the members' branches, recent commits and pull requests, the
+# picked one's change beside
+type "@ann go"
+key Return
+settle 1
+# real time for ann's play: settle's waits are app time
+split down
+run "sleep 3" done
+close
+# real time for the members' branches, read every few seconds, and
+# ann's and bob's tasks
+split down
+run "sleep 16" done
+close
+split down
+run "sleep 10" done
+close
+settle 2
+# the branch seg in the composer's bar
+click 430 648
+# gh reads each one's title and state in the background
+settle 2
+shot branch
+# a commit picked: its change beside
+click 300 311
+wait 1500
+move 600 30
+wait 800
+shot branch-commit
+key Escape
+wait 1500
+shot branch-closed

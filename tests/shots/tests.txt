@@ -1,0 +1,18 @@
+# ann's cargo test fails: its card shows the counts and the failed tests,
+# each with its panic's message; Raw shows the output itself
+type "@ann test"
+key Return
+settle 1
+# real time for ann's play: settle's waits are app time
+split down
+run "sleep 3" done
+close
+settle 2
+shot tests
+# hovered, the block shows its switch to the output itself
+move 700 300
+wait 800
+shot tests-hover
+click 1000 256
+wait 800
+shot tests-raw

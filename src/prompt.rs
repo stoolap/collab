@@ -1,0 +1,316 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! The line the user writes on: a small text editor with a cursor, several
+//! lines, and wrapping to the screen's width.
+
+use unicode_width::UnicodeWidthChar;
+
+#[derive(Default)]
+pub struct Prompt {
+    text: String,
+    /// The cursor, a byte offset into `text` at a char boundary.
+    cur: usize,
+    /// All the text is selected (tern's Cmd+A).
+    all: bool,
+}
+
+impl Prompt {
+    pub fn is_empty(&self) -> bool {
+        self.text.is_empty()
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+
+    /// The cursor, a byte offset into `text`.
+    pub fn cursor(&self) -> usize {
+        self.cur
+    }
+
+    /// Selects all the text; the cursor goes to its end.
+    pub fn select_all(&mut self) {
+        self.cur = self.text.len();
+        self.all = !self.text.is_empty();
+    }
+
+    /// Whether all the text is selected.
+    pub fn all(&self) -> bool {
+        self.all
+    }
+
+    /// Drops the selection, telling whether there was one.
+    pub fn take_all(&mut self) -> bool {
+        std::mem::take(&mut self.all)
+    }
+
+    /// Replaces the text; the cursor goes to its end.
+    pub fn set(&mut self, text: String) {
+        self.all = false;
+        self.cur = text.len();
+        self.text = text;
+    }
+
+    /// Replaces UTF-16 `[from, to)` with `s` and puts the cursor at UTF-16
+    /// `cursor`, as tern's native editing reports a click or a selection
+    /// typed over; offsets past the text are clamped.
+    pub fn edit(&mut self, from: usize, to: usize, s: &str, cursor: usize) {
+        self.all = false;
+        let (from, to) = (self.byte(from), self.byte(to));
+        self.text.replace_range(from..to.max(from), s);
+        self.cur = self.byte(cursor);
+    }
+
+    /// The byte offset of UTF-16 offset `u`, at a char boundary.
+    fn byte(&self, u: usize) -> usize {
+        let mut n = 0;
+        for (i, c) in self.text.char_indices() {
+            if n >= u {
+                return i;
+            }
+            n += c.len_utf16();
+        }
+        self.text.len()
+    }
+
+    pub fn take(&mut self) -> String {
+        self.all = false;
+        self.cur = 0;
+        std::mem::take(&mut self.text)
+    }
+
+    pub fn clear(&mut self) {
+        self.take();
+    }
+
+    pub fn insert(&mut self, c: char) {
+        self.text.insert(self.cur, c);
+        self.cur += c.len_utf8();
+    }
+
+    pub fn insert_str(&mut self, s: &str) {
+        // terminals paste line ends as \r
+        let s = s.replace("\r\n", "\n").replace('\r', "\n");
+        self.text.insert_str(self.cur, &s);
+        self.cur += s.len();
+    }
+
+    fn prev(&self) -> Option<usize> {
+        self.text[..self.cur].char_indices().next_back().map(|(i, _)| i)
+    }
+
+    fn next(&self) -> Option<usize> {
+        self.text[self.cur..].chars().next().map(|c| self.cur + c.len_utf8())
+    }
+
+    pub fn left(&mut self) {
+        if let Some(i) = self.prev() {
+            self.cur = i;
+        }
+    }
+
+    pub fn right(&mut self) {
+        if let Some(i) = self.next() {
+            self.cur = i;
+        }
+    }
+
+    /// To the start of the cursor's line.
+    pub fn home(&mut self) {
+        self.cur = self.text[..self.cur].rfind('\n').map_or(0, |i| i + 1);
+    }
+
+    /// To the end of the cursor's line.
+    pub fn end(&mut self) {
+        self.cur = self.text[self.cur..].find('\n').map_or(self.text.len(), |i| self.cur + i);
+    }
+
+    pub fn backspace(&mut self) {
+        if let Some(i) = self.prev() {
+            self.text.replace_range(i..self.cur, "");
+            self.cur = i;
+        }
+    }
+
+    pub fn delete(&mut self) {
+        if let Some(i) = self.next() {
+            self.text.replace_range(self.cur..i, "");
+        }
+    }
+
+    /// Deletes the word before the cursor, and the spaces after it.
+    pub fn delete_word(&mut self) {
+        let before = &self.text[..self.cur];
+        if before.ends_with('\n') {
+            return self.backspace();
+        }
+        let trimmed = before.trim_end_matches([' ', '\t']);
+        let start = trimmed.rfind([' ', '\t', '\n']).map_or(0, |i| i + 1);
+        self.text.replace_range(start..self.cur, "");
+        self.cur = start;
+    }
+
+    /// The word the cursor ends: what is written since the last space or
+    /// line end before it.
+    pub fn word(&self) -> &str {
+        let before = &self.text[..self.cur];
+        &before[before.rfind([' ', '\t', '\n']).map_or(0, |i| i + 1)..]
+    }
+
+    /// Replaces the word the cursor ends with `s`; the cursor goes after it.
+    pub fn replace_word(&mut self, s: &str) {
+        let start = self.cur - self.word().len();
+        self.text.replace_range(start..self.cur, s);
+        self.cur = start + s.len();
+    }
+
+    /// Deletes from the start of the cursor's line to the cursor.
+    pub fn delete_to_home(&mut self) {
+        let end = self.cur;
+        self.home();
+        self.text.replace_range(self.cur..end, "");
+    }
+
+    /// The text cut into rows at most `width` columns wide, and the cursor's
+    /// (column, row).
+    pub fn layout(&self, width: usize) -> (Vec<String>, (usize, usize)) {
+        let width = width.max(1);
+        let mut rows = vec![String::new()];
+        let mut col = 0;
+        let mut cursor = (0, 0);
+        for (i, c) in self.text.char_indices() {
+            if i == self.cur {
+                cursor = (col, rows.len() - 1);
+            }
+            if c == '\n' {
+                rows.push(String::new());
+                col = 0;
+                continue;
+            }
+            let w = c.width().unwrap_or(0);
+            if col + w > width {
+                rows.push(String::new());
+                col = 0;
+                if i == self.cur {
+                    cursor = (0, rows.len() - 1);
+                }
+            }
+            rows.last_mut().expect("one row").push(c);
+            col += w;
+        }
+        if self.cur == self.text.len() {
+            // the cursor after a full row goes to the next one
+            if col >= width {
+                rows.push(String::new());
+                col = 0;
+            }
+            cursor = (col, rows.len() - 1);
+        }
+        (rows, cursor)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Prompt;
+
+    fn p(s: &str) -> Prompt {
+        let mut p = Prompt::default();
+        p.insert_str(s);
+        p
+    }
+
+    #[test]
+    fn a_native_edit_counts_in_utf16() {
+        // a click puts the caret after "a😀" (1 + 2 UTF-16 units)
+        let mut x = p("a😀bc");
+        x.edit(3, 3, "", 3);
+        assert_eq!(x.cursor(), "a😀".len());
+        x.insert('!');
+        assert_eq!(x.text(), "a😀!bc");
+        // a selection typed over: "bc" becomes "d", the caret after it
+        x.edit(4, 6, "d", 5);
+        assert_eq!((x.text(), x.cursor()), ("a😀!d", "a😀!d".len()));
+        // past the end is clamped
+        x.edit(99, 99, "", 99);
+        assert_eq!(x.cursor(), x.text().len());
+    }
+
+    #[test]
+    fn select_all_holds_until_taken_or_edited() {
+        let mut x = p("abc");
+        x.home();
+        x.select_all();
+        assert!(x.all() && x.cursor() == 3);
+        assert!(x.take_all() && !x.all());
+        x.select_all();
+        x.edit(3, 3, "", 1);
+        assert!(!x.all());
+        // nothing to select
+        let mut x = p("");
+        x.select_all();
+        assert!(!x.all());
+    }
+
+    #[test]
+    fn edits_at_the_cursor() {
+        let mut x = p("çay");
+        x.left();
+        x.left();
+        x.backspace();
+        assert_eq!(x.text, "ay");
+        x.insert('Ş');
+        assert_eq!(x.text, "Şay");
+        x.delete();
+        assert_eq!(x.text, "Şy");
+        x.end();
+        x.insert('!');
+        x.home();
+        x.insert('>');
+        assert_eq!(x.text, ">Şy!");
+        x.backspace(); // the '>' just typed
+        assert_eq!(x.text, "Şy!");
+        x.home();
+        x.backspace();
+        assert_eq!(x.text, "Şy!");
+    }
+
+    #[test]
+    fn lines_and_words() {
+        let mut x = p("one\r\ntwo three  ");
+        assert_eq!(x.text, "one\ntwo three  ");
+        x.delete_word();
+        assert_eq!(x.text, "one\ntwo ");
+        x.delete_to_home();
+        assert_eq!(x.text, "one\n");
+        x.backspace();
+        x.delete_word();
+        assert_eq!(x.take(), "");
+    }
+
+    #[test]
+    fn layout_wraps_and_places_the_cursor() {
+        let x = p("abcdef\ngh");
+        assert_eq!(x.layout(4), (vec!["abcd".into(), "ef".into(), "gh".into()], (2, 2)));
+        let x = p("abcd");
+        assert_eq!(x.layout(4), (vec!["abcd".into(), String::new()], (0, 1)));
+        let mut x = p("abcde");
+        x.home();
+        x.right();
+        assert_eq!(x.layout(4).1, (1, 0));
+        let x = p("");
+        assert_eq!(x.layout(4), (vec![String::new()], (0, 0)));
+    }
+}
