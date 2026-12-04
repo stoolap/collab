@@ -2968,12 +2968,22 @@ mod tests {
         assert!(app.agents[0].queue[0].1.contains("Your last turn failed (API Error: 529 Overloaded)"));
         let card = app.node(ix, false, false).to_json().to_string();
         assert!(!card.contains("\"Retry\"") && card.contains("retried"), "{card}");
+        // its turn ends: the queued Retry goes, though the member read past 0
+        // (sending fails here: no process)
+        app.agents[0].status = Status::Idle;
+        assert!(app.agents[0].flush(7).is_err() && app.agents[0].queue.is_empty());
         // a turn the person stopped is no failure
         let before = app.entries.iter().filter(|e| e.topic == "failed").count();
         app.agents[0].stopped = true;
         failed(&mut app);
         assert_eq!(app.entries.iter().filter(|e| e.topic == "failed").count(), before);
         assert!(!app.agents[0].stopped);
+        // a member taken out is not retried
+        failed(&mut app);
+        let ix = app.entries.iter().rposition(|e| e.topic == "failed").unwrap();
+        app.agents[0].removed = true;
+        app.retry(ix);
+        assert_eq!(app.entries[ix].topic, "failed");
     }
 
     #[test]

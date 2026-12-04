@@ -1401,7 +1401,7 @@ impl App {
     /// stopped, once.
     fn retry(&mut self, ix: usize) {
         let Some(e) = self.entries.get_mut(ix).filter(|e| e.topic == "failed") else { return };
-        let Some(i) = e.agent else { return };
+        let Some(i) = e.agent.filter(|&i| !self.agents[i].removed) else { return };
         e.topic = "retried".into();
         let text = format!("[collab] Your last turn failed ({}). Go on from where you stopped.", e.detail);
         self.tell(i, 0, text);

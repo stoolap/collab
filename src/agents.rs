@@ -305,7 +305,8 @@ impl Agent {
             return self.compact();
         }
         let queue = std::mem::take(&mut self.queue);
-        let fresh: Vec<String> = queue.into_iter().filter(|(id, _)| *id > seen).map(|(_, t)| t).collect();
+        // 0: collab's own word, about no message, always goes
+        let fresh: Vec<String> = queue.into_iter().filter(|(id, _)| *id == 0 || *id > seen).map(|(_, t)| t).collect();
         if fresh.is_empty() {
             return Ok(());
         }
@@ -725,6 +726,9 @@ mod tests {
         assert!(a.flush(5).is_ok());
         assert!(a.queue.is_empty());
         a.queue = vec![(5, "old".into()), (6, "new".into())];
+        assert_eq!(a.flush(5).unwrap_err().to_string(), "not running");
+        // collab's own word (about 0, as Retry's) is never already read
+        a.queue = vec![(0, "[collab] go on".into())];
         assert_eq!(a.flush(5).unwrap_err().to_string(), "not running");
     }
 
