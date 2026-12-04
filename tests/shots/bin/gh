@@ -3,17 +3,16 @@
 # `gh pr view URL --json title,state --jq ...`, as the Branch panel asks it:
 # the state and title of the prs scenario's two pull requests, a tab between;
 # `gh pr list` and `gh issue list ... --json ...`, as # in the message line
-# asks them: a few of each; `gh run view ID`, as collab reads the run a
-# member's background shell waits on: a release run half built.
+# asks them: a few of each; `gh run view ID --json jobs`, as collab reads
+# the run a member's background shell waits on: a release run half built.
 case "$1 $2" in
   "run view")
-    printf '%s\n' "* v0.1.1 Release · $3" "Triggered via push about 6 minutes ago" "" "JOBS" \
-      "✓ build (ubuntu-22.04, x86_64-unknown-linux-gnu) in 2m17s (ID 1)" \
-      "✓ build (ubuntu-22.04-arm, aarch64-unknown-linux-gnu) in 2m20s (ID 2)" \
-      "X build (ubuntu-22.04, x86_64-unknown-linux-musl) in 1m3s (ID 3)" \
-      "  X Build" \
-      "* build (macos-latest, aarch64-apple-darwin) (ID 4)" \
-      "* release (ID 5)"
+    echo '{"jobs":[
+      {"name":"build (ubuntu-22.04, x86_64-unknown-linux-gnu)","status":"completed","conclusion":"success","startedAt":"2026-12-04T16:45:55Z","completedAt":"2026-12-04T16:48:12Z","steps":[]},
+      {"name":"build (ubuntu-22.04-arm, aarch64-unknown-linux-gnu)","status":"completed","conclusion":"success","startedAt":"2026-12-04T16:46:07Z","completedAt":"2026-12-04T16:48:27Z","steps":[]},
+      {"name":"build (ubuntu-22.04, x86_64-unknown-linux-musl)","status":"completed","conclusion":"failure","startedAt":"2026-12-04T16:46:00Z","completedAt":"2026-12-04T16:47:03Z","steps":[{"name":"Build","conclusion":"failure"}]},
+      {"name":"build (macos-latest, aarch64-apple-darwin)","status":"in_progress","conclusion":"","startedAt":"2026-12-04T16:47:00Z","completedAt":"0001-01-01T00:00:00Z","steps":[]},
+      {"name":"release","status":"queued","conclusion":"","startedAt":"2026-12-04T16:44:27Z","completedAt":"0001-01-01T00:00:00Z","steps":[]}]}'
     exit 0 ;;
   "pr list")
     echo '[{"author":{"login":"semihalev"},"number":1364,"state":"MERGED","title":"Read a correlated block'"'"'s key row through an index","updatedAt":"2026-12-04T15:00:00Z"},{"author":{"login":"semihalev"},"number":1369,"state":"OPEN","title":"Group by an expression over one column in the table","updatedAt":"2026-12-04T16:40:00Z"},{"author":{"login":"semihalev"},"number":1362,"state":"CLOSED","title":"Check a <> index read'"'"'s answers against recorded answers","updatedAt":"2026-12-04T12:00:00Z"}]'

@@ -12,14 +12,17 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A CI run read from gh's output: `gh pr checks`, `gh run view` or `gh
-//! run watch`. The screen shows each job's state above the output itself.
+//! A CI run read from gh's output: `gh pr checks`, `gh run view` (as text
+//! or `--json jobs`) or `gh run watch`. The screen shows each job's state
+//! above the output itself.
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum State {
     Pass,
     Fail,
     Running,
+    /// Waiting for a runner; gh's text shows it as running, its JSON apart.
+    Queued,
     Skipped,
 }
 
@@ -38,12 +41,12 @@ pub(super) struct Job {
 
 /// The jobs in `out`, if it is the output of one of gh's CI commands.
 pub(super) fn read(out: &str) -> Option<Vec<Job>> {
-    checks(out).or_else(|| run(out))
+    checks(out).or_else(|| run(out)).or_else(|| json(out))
 }
 
 /// How many jobs are in each state, failures first; no zeros.
 pub(super) fn counts(jobs: &[Job]) -> Vec<(usize, State, &'static str)> {
-    [(State::Fail, "failed"), (State::Running, "running"), (State::Pass, "passed"), (State::Skipped, "skipped")]
+    [(State::Fail, "failed"), (State::Running, "running"), (State::Queued, "queued"), (State::Pass, "passed"), (State::Skipped, "skipped")]
         .into_iter()
         .map(|(s, w)| (jobs.iter().filter(|j| j.state == s).count(), s, w))
         .filter(|c| c.0 > 0)
@@ -115,6 +118,48 @@ fn run(out: &str) -> Option<Vec<Job>> {
     (!jobs.is_empty()).then_some(jobs)
 }
 
+/// `gh run view --json jobs`: each job's status and conclusion, which tell
+/// a queued job from a running one, its times, page and steps.
+fn json(out: &str) -> Option<Vec<Job>> {
+    let v: serde_json::Value = serde_json::from_str(out.trim()).ok()?;
+    let jobs: Vec<Job> = v["jobs"]
+        .as_array()?
+        .iter()
+        .filter_map(|j| {
+            let state = match (j["status"].as_str()?, j["conclusion"].as_str().unwrap_or_default()) {
+                ("in_progress", _) => State::Running,
+                ("completed", "success") => State::Pass,
+                ("completed", "failure" | "timed_out" | "startup_failure") => State::Fail,
+                ("completed", _) => State::Skipped,
+                _ => State::Queued,
+            };
+            let at = |k: &str| j[k].as_str().and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok());
+            let took = match (state, at("startedAt"), at("completedAt")) {
+                (State::Pass | State::Fail, Some(s), Some(e)) if e >= s => took((e - s).num_seconds()),
+                _ => String::new(),
+            };
+            let failed = j["steps"].as_array().into_iter().flatten().find(|s| s["conclusion"] == "failure");
+            Some(Job {
+                name: j["name"].as_str()?.to_owned(),
+                state,
+                took,
+                link: j["url"].as_str().unwrap_or_default().to_owned(),
+                why: failed.and_then(|s| s["name"].as_str()).unwrap_or_default().to_owned(),
+            })
+        })
+        .collect();
+    (!jobs.is_empty()).then_some(jobs)
+}
+
+/// Seconds as gh words a job's time: "45s", "2m57s", "1h3m".
+fn took(s: i64) -> String {
+    match s {
+        0..60 => format!("{s}s"),
+        60..3600 => format!("{}m{}s", s / 60, s % 60),
+        _ => format!("{}h{}m", s / 3600, s % 3600 / 60),
+    }
+}
+
 /// The gh arguments that read the run `command` waits on, for a shell a
 /// member leaves in the background, which often writes nothing until the
 /// run ends: `gh run view|watch ID` or `gh pr checks N`, with that call's
@@ -123,7 +168,7 @@ pub(super) fn watched(command: &str) -> Option<Vec<String>> {
     command.split(['\n', ';', '|', '&', '(', ')', '$', '`']).find_map(|call| {
         let words: Vec<&str> = call.split([' ', '"', '\'']).filter(|w| !w.is_empty()).collect();
         let mut args = match words.get(..4)? {
-            ["gh", "run", "view" | "watch", id] if id.bytes().all(|b| b.is_ascii_digit()) => vec!["run".to_owned(), "view".to_owned(), (*id).to_owned()],
+            ["gh", "run", "view" | "watch", id] if id.bytes().all(|b| b.is_ascii_digit()) => ["run", "view", *id, "--json", "jobs"].map(str::to_owned).to_vec(),
             ["gh", "pr", "checks", n] if n.bytes().all(|b| b.is_ascii_digit()) => vec!["pr".to_owned(), "checks".to_owned(), (*n).to_owned()],
             _ => return None,
         };
@@ -174,6 +219,32 @@ mod tests {
     }
 
     #[test]
+    fn reads_run_view_json_with_queued_apart() {
+        // as gh gives it, shortened: a job done, one failed at a step, one
+        // running, one waiting for a runner, one skipped
+        let out = r#"{"jobs":[
+            {"name":"build (linux)","status":"completed","conclusion":"success","startedAt":"2026-12-04T16:45:55Z","completedAt":"2026-12-04T16:48:52Z","url":"https://github.com/o/r/actions/runs/1/job/2","steps":[]},
+            {"name":"test","status":"completed","conclusion":"failure","startedAt":"2026-12-04T16:45:00Z","completedAt":"2026-12-04T16:45:45Z","url":"","steps":[{"name":"Set up job","conclusion":"success"},{"name":"Run cargo test","conclusion":"failure"}]},
+            {"name":"build (arm)","status":"in_progress","conclusion":"","startedAt":"2026-12-04T16:46:07Z","completedAt":"0001-01-01T00:00:00Z"},
+            {"name":"build (macos)","status":"queued","conclusion":"","startedAt":"2026-12-04T16:44:27Z","completedAt":"0001-01-01T00:00:00Z"},
+            {"name":"release","status":"completed","conclusion":"skipped"}]}"#;
+        let jobs = read(out).unwrap();
+        assert_eq!(
+            states(&jobs),
+            [
+                ("build (linux)", State::Pass, "2m57s", ""),
+                ("test", State::Fail, "45s", "Run cargo test"),
+                ("build (arm)", State::Running, "", ""),
+                ("build (macos)", State::Queued, "", ""),
+                ("release", State::Skipped, "", ""),
+            ]
+        );
+        assert_eq!(jobs[0].link, "https://github.com/o/r/actions/runs/1/job/2");
+        assert_eq!(summary(&jobs), "1 failed · 1 running · 1 queued · 1 passed · 1 skipped");
+        assert_eq!(read(r#"{"jobs":[]}"#), None);
+    }
+
+    #[test]
     fn other_output_is_none() {
         assert_eq!(read("Compiling collab v0.1.0\n\tFinished in 3s\n"), None);
         assert_eq!(read("JOBS\nthe word, then prose\n"), None);
@@ -186,11 +257,11 @@ mod tests {
         let args = |c| watched(c).map(|a| a.join(" "));
         // a member's wait: a loop asking gh for the run's status
         let wait = r#"until s=$(gh run view 47365825305 -R stoolap/collab --json status,conclusion -q '.status') && [ "$s" = completed ]; do sleep 30; done"#;
-        assert_eq!(args(wait).as_deref(), Some("run view 47365825305 -R stoolap/collab"));
-        assert_eq!(args("cd x && gh run watch 12 --exit-status").as_deref(), Some("run view 12"));
+        assert_eq!(args(wait).as_deref(), Some("run view 47365825305 --json jobs -R stoolap/collab"));
+        assert_eq!(args("cd x && gh run watch 12 --exit-status").as_deref(), Some("run view 12 --json jobs"));
         assert_eq!(args("gh pr checks 7 --watch --repo o/r").as_deref(), Some("pr checks 7 -R o/r"));
         // another call's -R is not this one's
-        assert_eq!(args("gh pr list -R a/b; gh run watch 9").as_deref(), Some("run view 9"));
+        assert_eq!(args("gh pr list -R a/b; gh run watch 9").as_deref(), Some("run view 9 --json jobs"));
         assert_eq!(args("gh run list"), None);
         assert_eq!(args("cargo test"), None);
     }

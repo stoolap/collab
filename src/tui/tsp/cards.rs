@@ -538,6 +538,7 @@ fn ci_view(jobs: &[ci::Job]) -> Node<Msg> {
         let tone = match state {
             Fail => Tone::Error,
             Running => Tone::Info,
+            Queued => Tone::Warning,
             Pass => Tone::Success,
             Skipped => Tone::Muted,
         };
@@ -549,6 +550,7 @@ fn ci_view(jobs: &[ci::Job]) -> Node<Msg> {
             Pass => ("✓", ui::Token::Success),
             Fail => ("✗", ui::Token::Error),
             Running => ("●", ui::Token::Pending),
+            Queued => ("○", ui::Token::Warning),
             Skipped => ("–", ui::Token::Dim),
         };
         let mut spans = vec![ui::span(format!("{mark} ")).style(token), ui::span(j.name.clone())];
