@@ -1655,8 +1655,8 @@ impl App {
                 if !auto && before > 0 && after > 0 {
                     let _ = self.hub.write(|s| {
                         let Some(task) = s.last_done(&name)? else { return Ok(()) };
-                        s.add_metric(task, SYSTEM, "context", before as f64, Some("tokens"), None, Some("before compact"))?;
-                        s.add_metric(task, SYSTEM, "context", after as f64, Some("tokens"), None, Some("after compact")).map(|_| ())
+                        s.add_metric(task, SYSTEM, "context before", before as f64, Some("tokens"), None, Some("compacted"))?;
+                        s.add_metric(task, SYSTEM, "context after", after as f64, Some("tokens"), None, Some("compacted")).map(|_| ())
                     });
                 }
             }

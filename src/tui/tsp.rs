@@ -3636,10 +3636,11 @@ mod tests {
             })
             .unwrap();
         app.agent_event(0, crate::agents::AgentEvent::Compacted { auto: false, before: 180_000, after: 40_000 });
-        assert_eq!(metrics(&app), [(1, "context".to_owned(), vec![180_000.0, 40_000.0])]);
+        let kept = [(1, "context after".to_owned(), vec![40_000.0]), (1, "context before".to_owned(), vec![180_000.0])];
+        assert_eq!(metrics(&app), kept);
         // one Claude Code did on its own is not collab's to weigh
         app.agent_event(0, crate::agents::AgentEvent::Compacted { auto: true, before: 300_000, after: 50_000 });
-        assert_eq!(metrics(&app)[0].2.len(), 2);
+        assert_eq!(metrics(&app), kept);
     }
 
     #[test]

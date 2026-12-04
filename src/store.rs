@@ -791,7 +791,6 @@ impl Session {
         Ok(())
     }
 
-    /// Task `id`'s status, owner, title and the task it is part of, if it exists.
     /// The task `owner` finished last, if any.
     pub fn last_done(&self, owner: &str) -> Result<Option<i64>> {
         let mut rows = self.last_done.query((owner,))?;
@@ -801,6 +800,7 @@ impl Session {
         Ok(rows.current_row().get(0).and_then(Value::as_int64))
     }
 
+    /// Task `id`'s status, owner, title and the task it is part of, if it exists.
     pub fn task(&self, id: i64) -> Result<Option<TaskRow>> {
         let mut rows = self.task_get.query((id,))?;
         if !rows.advance() {
