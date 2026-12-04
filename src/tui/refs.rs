@@ -148,6 +148,11 @@ pub(super) fn written(text: &str) -> String {
     out
 }
 
+/// Whether `text` names a pull request or issue: gh's read gives its colour.
+pub(super) fn on_github(text: &str) -> bool {
+    tokens(text).iter().any(|t| matches!(t.2, "pr" | "issue"))
+}
+
 /// The references in `text`, written ("task://312", "pr://1364") or shown
 /// ("⇄ 1364"): each one's byte range, scheme and number. One starts the
 /// text or follows a space or an opening mark.
@@ -353,6 +358,8 @@ mod tests {
         assert_eq!((token_at(t, 12), token_at(t, 5), token_at(t, 3)), (Some((3, 12)), Some((3, 12)), None));
         // in the stream, as code; one already in code as it was
         assert_eq!(marked("see pr://1364 and `re://2`"), "see `pr://1364` and `re://2`");
+        // a pull request or issue, written or shown, wants gh's read; a task or reply none
+        assert_eq!((on_github("see pr://1364"), on_github("◉\u{a0}12"), on_github("task://3 re://4")), (true, true, false));
     }
 
     #[test]

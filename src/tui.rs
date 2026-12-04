@@ -2689,7 +2689,7 @@ impl App {
     /// else what `#` offers.
     fn list(&self) -> Vec<(String, String)> {
         // a pull request or issue written out, not picked, gets its state's colour too
-        if refs::tokens(self.input.text()).iter().any(|t| matches!(t.2, "pr" | "issue")) {
+        if refs::on_github(self.input.text()) {
             self.read_refs();
         }
         let commands = self.commands();
@@ -3917,11 +3917,6 @@ mod tests {
         assert!(!app.gh_refs.borrow().reading);
         app.input.set("issue".into());
         assert!(app.list().is_empty());
-        // a pull request written out, not picked, starts the read for its colour
-        let (tx, _rx) = mpsc::channel();
-        app.tx = Some(tx);
-        app.input.set("see pr://1364".into());
-        assert!(app.list().is_empty() && app.gh_refs.borrow().reading);
         // one Backspace takes a reference whole, here as in tern
         app.input.set("ğ see pr://1364".into());
         app.key(KeyEvent::from(KeyCode::Backspace));
