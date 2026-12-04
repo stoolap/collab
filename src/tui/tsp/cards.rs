@@ -549,7 +549,8 @@ fn ci_view(jobs: &[ci::Job]) -> Node<Msg> {
         let (mark, token) = match j.state {
             Pass => ("✓", ui::Token::Success),
             Fail => ("✗", ui::Token::Error),
-            Running => ("●", ui::Token::Pending),
+            // as its badge: queued is the warning colour
+            Running => ("●", ui::Token::Info),
             Queued => ("○", ui::Token::Warning),
             Skipped => ("–", ui::Token::Dim),
         };
