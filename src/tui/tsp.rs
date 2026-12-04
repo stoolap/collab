@@ -104,6 +104,9 @@ pub(super) enum Msg {
     Stop(String),
     /// Steer in a member card's menu: "!@name " in the composer, to cut in.
     Steer(String),
+    /// A chip over the composer: what a member thinks the person writes
+    /// next, "@name text", put in the composer to edit and send.
+    Suggest(String),
     /// Steer on a queued post: the members it waits for stop their turns,
     /// so it reaches them now, as `!@name` does.
     SteerQueued(Vec<String>),
@@ -350,6 +353,16 @@ impl App {
                 Ok(Some(Input::Msg(Msg::Steer(name), _))) => {
                     self.input.set(format!("!@{name} "));
                     s.focus(sf, Some(EDITOR)).map_err(io::Error::other)?;
+                }
+                Ok(Some(Input::Msg(Msg::Suggest(g), _))) => {
+                    self.ghosts.retain(|o| *o != g);
+                    // a reply names its member itself
+                    let (text, at) = match self.replying().map(|e| format!("@{} ", e.who)) {
+                        Some(who) => (g.strip_prefix(&who).unwrap_or(&g).to_owned(), REPLY),
+                        None => (g, EDITOR),
+                    };
+                    self.input.set(text);
+                    s.focus(sf, Some(at)).map_err(io::Error::other)?;
                 }
                 Ok(Some(Input::Msg(Msg::Tape(on), _))) => self.tape = on,
                 Ok(Some(Input::Msg(Msg::Peek(name), _))) => self.peek = Some(name).filter(|n| !n.is_empty()),
@@ -650,7 +663,17 @@ impl App {
                     .sendable(true)
                     .on_send(|t| Msg::Send(t.to_owned()))
                     .on_edit(|e| Msg::Edit(e.from, e.to, e.text.clone(), e.cursor, e.len));
-                layer.push(sheet("inbox", "My messages", vec![nav.into(), post.into(), reply.into()]));
+                let mut parts = vec![nav.into(), post.into()];
+                // what that member thinks the person answers, a chip to take
+                let theirs = format!("@{} ", e.who);
+                if let Some(g) = self.ghosts.iter().find(|g| g.starts_with(&theirs))
+                    && text.is_empty()
+                {
+                    let chip = ui::Suggestion::new(&g[theirs.len()..]).id(g.clone()).icon("sparkles");
+                    parts.push(ui::suggestions().key("next").items(vec![chip]).on_activate(|g| Msg::Suggest(g.to_owned())).into());
+                }
+                parts.push(reply.into());
+                layer.push(sheet("inbox", "My messages", parts));
             }
             Some((Panel::Inbox, _)) => {
                 // the posts to the person as a mail list: a row a post, newest first, who
@@ -802,6 +825,12 @@ impl App {
         // other line, as /help's answer, ends it. It names the members, so
         // their tray waits.
         let fresh = self.first_screen();
+        // what each member thinks the person writes next, newest first: a
+        // click puts it in the empty composer, to edit before it goes
+        if self.input.is_empty() && self.replying().is_none() && !why_shown && !self.ghosts.is_empty() {
+            let items: Vec<_> = self.ghosts.iter().rev().map(|g| ui::Suggestion::new(g.clone()).icon("sparkles")).collect();
+            dock.push(ui::suggestions().key("next").role("collab.next").items(items).on_activate(|g| Msg::Suggest(g.to_owned())).into());
+        }
         if !fresh {
             dock.push(self.tray(&board));
         }
@@ -815,7 +844,7 @@ impl App {
             .cursor(cursor)
             // what a member thinks the person writes next, for Tab
             // (not while a reply or a vote's why is written elsewhere)
-            .placeholder(match &self.ghost {
+            .placeholder(match self.ghosts.last() {
                 Some(g) if self.replying().is_none() && !why_shown => format!("{g}  ⇥ Tab"),
                 _ => "Message the group (@name for one member; / for commands)".to_owned(),
             })
@@ -2481,6 +2510,27 @@ mod tests {
     }
 
     #[test]
+    fn what_members_think_comes_next_are_chips_over_the_composer() {
+        use crate::agents::AgentEvent;
+        let chips = |app: &App| {
+            let dock = app.view().regions()[1].unwrap().to_json();
+            let next = dock["c"].as_array().unwrap().iter().find(|n| n["k"] == "suggestions").cloned();
+            next.map(|n| n["p"]["items"].as_array().unwrap().iter().map(|i| i["text"].as_str().unwrap().to_owned()).collect::<Vec<_>>())
+        };
+        let mut app = app();
+        app.spawn("bob");
+        assert_eq!(chips(&app), None);
+        app.agent_event(0, AgentEvent::Suggestion("look at the lexer".into()));
+        app.agent_event(1, AgentEvent::Suggestion("run the tests again".into()));
+        // the newest first, one a member
+        let first = format!("@{} look at the lexer", app.agents[0].name);
+        assert_eq!(chips(&app).unwrap(), ["@bob run the tests again".to_owned(), first]);
+        // not while something is written
+        app.input.set("hi".into());
+        assert_eq!(chips(&app), None);
+    }
+
+    #[test]
     fn a_todo_list_shows_as_a_checklist() {
         use crate::agents::AgentEvent;
         let mut app = app();
@@ -2889,6 +2939,12 @@ mod tests {
         }
         let reply = &sheet["c"].as_array().unwrap().iter().find(|c| c["p"]["key"] == "reply").expect("a reply")["p"];
         assert_eq!(reply["placeholder"], "Reply to @bob");
+        // bob's next-message guess is a chip over the reply, without the name
+        app.ghosts = vec!["@bob either way".into()];
+        let sheet = app.view().regions()[2].unwrap().child_nodes()[0].to_json();
+        let chips = sheet["c"].as_array().unwrap().iter().find(|c| c["k"] == "suggestions").expect("a chip");
+        assert_eq!((&chips["p"]["items"][0]["text"], &chips["p"]["items"][0]["id"]), (&serde_json::json!("either way"), &serde_json::json!("@bob either way")));
+        app.ghosts.clear();
         // Back is the list again; Show in stream shows it there, the inbox closed
         app.read(None);
         assert!(app.view().regions()[2].unwrap().to_json().to_string().contains(r#""label":[{"t":"@bob · question","s":"muted"}]"#));

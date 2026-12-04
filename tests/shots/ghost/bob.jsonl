@@ -1,0 +1,4 @@
+{"type":"system","subtype":"init","session_id":"shot-bob"}
+{"type":"assistant","message":{"content":[{"type":"text","text":"Reviewed the lexer change: one nit on the error message."}]}}
+{"type":"result","is_error":false,"total_cost_usd":0.01}
+{"type":"prompt_suggestion","suggestion":"fix the nit and merge it","uuid":"u","session_id":"shot-bob"}

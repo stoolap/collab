@@ -1,6 +1,7 @@
 # a member's turn ends with what its Claude Code thinks the person writes
-# next: the empty composer offers it, Tab takes it
-type "@ann go"
+# next: the empty composer offers the newest, Tab takes it; each member's
+# is a chip over the composer, a click puts it there
+type "@all go"
 key Return
 settle 1
 # real time for ann's play: settle's waits are app time

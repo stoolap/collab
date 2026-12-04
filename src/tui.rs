@@ -302,9 +302,10 @@ struct App {
     /// What the composer held when a post was opened to reply to: it is
     /// back once the post is left, not sent as the reply.
     draft: Option<String>,
-    /// The message a member's Claude Code thinks the person writes next, as
-    /// "@name text": the empty composer shows it dim, Tab takes it.
-    ghost: Option<String>,
+    /// The messages the members' Claude Code think the person writes next,
+    /// as "@name text", a member's latest only, the newest last: the empty
+    /// composer shows the newest dim and Tab takes it; tern offers each.
+    ghosts: Vec<String>,
     /// A done's png by its path (tern only): the blob tern holds it as and
     /// its size, None if it cannot be read.
     shots: HashMap<String, Option<(String, u32, u32)>>,
@@ -550,7 +551,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         wide: false,
         reading: None,
         draft: None,
-        ghost: None,
+        ghosts: Vec::new(),
         shots: HashMap::new(),
         titles: HashMap::new(),
         waits: HashMap::new(),
@@ -1427,9 +1428,7 @@ impl App {
             self.hub.rewind(&a.name, REREAD);
         }
         // its new turn makes what it thought comes next past
-        if self.ghost.as_ref().is_some_and(|g| g.strip_prefix('@').and_then(|g| g.strip_prefix(a.name.as_str())).is_some_and(|g| g.starts_with(' '))) {
-            self.ghost = None;
-        }
+        self.ghosts.retain(|g| !g.strip_prefix('@').and_then(|g| g.strip_prefix(a.name.as_str())).is_some_and(|g| g.starts_with(' ')));
         if let Err(e) = a.tell(about, text, &self.paths, &self.opts, i, &self.agent_tx) {
             let name = a.name.clone();
             self.error(format!("could not reach @{name}: {e}"));
@@ -1709,7 +1708,9 @@ impl App {
             AgentEvent::Suggestion(text) => {
                 let text = text.trim();
                 if !text.is_empty() && !text.starts_with("[collab]") {
-                    self.ghost = Some(format!("@{name} {text}"));
+                    let mine = format!("@{name} ");
+                    self.ghosts.retain(|g| !g.starts_with(&mine));
+                    self.ghosts.push(format!("{mine}{text}"));
                 }
             }
             AgentEvent::Exited if self.agents[i].resuming => {
@@ -1839,7 +1840,7 @@ impl App {
         if k.code == KeyCode::Tab
             && self.input.is_empty()
             && self.replying().is_none()
-            && let Some(g) = self.ghost.take()
+            && let Some(g) = self.ghosts.pop()
         {
             return self.input.set(g);
         }
@@ -1973,7 +1974,7 @@ impl App {
         }
         self.recall = None;
         // what was offered before the person wrote is past
-        self.ghost = None;
+        self.ghosts.clear();
         if self.sent.last().is_none_or(|l| l != text) {
             if self.sent.len() == SENT {
                 self.sent.remove(0);
@@ -2665,7 +2666,7 @@ impl App {
             })
             .collect();
         // what a member thinks the person writes next, dim, for Tab
-        if let (true, Some(g), Some(line)) = (self.input.is_empty() && self.replying().is_none(), &self.ghost, lines.first_mut()) {
+        if let (true, Some(g), Some(line)) = (self.input.is_empty() && self.replying().is_none(), self.ghosts.last(), lines.first_mut()) {
             line.spans.push(Span::styled(format!("{g}  ⇥"), dim));
         }
         f.render_widget(Paragraph::new(lines), area);
@@ -3274,7 +3275,7 @@ impl App {
             wide: false,
             reading: None,
             draft: None,
-            ghost: None,
+            ghosts: Vec::new(),
             shots: HashMap::new(),
             titles: HashMap::new(),
             waits: HashMap::new(),
@@ -4573,16 +4574,19 @@ mod tests {
         let tab = KeyEvent::from(KeyCode::Tab);
         // collab's own word to a member is not the person's
         app.agent_event(0, AgentEvent::Suggestion("[collab] #9 @bob wrote to you".into()));
-        assert_eq!(app.ghost, None);
+        assert!(app.ghosts.is_empty());
+        app.agent_event(1, AgentEvent::Suggestion("check the plan".into()));
         app.agent_event(1, AgentEvent::Suggestion("run the tests again".into()));
-        assert_eq!(app.ghost.as_deref(), Some("@bob run the tests again"));
+        // a member's latest only
+        assert_eq!(app.ghosts, ["@bob run the tests again"]);
         // shown dim on the empty message line
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 20)).unwrap();
         term.draw(|f| app.draw(f)).unwrap();
         assert!(buffer_text(term.backend().buffer(), false).contains("> @bob run the tests again  ⇥"));
         // Tab takes it; written over, it is not taken
         app.key(tab);
-        assert_eq!((app.input.text(), app.ghost.as_deref()), ("@bob run the tests again", None));
+        assert_eq!(app.input.text(), "@bob run the tests again");
+        assert!(app.ghosts.is_empty());
         app.input.clear();
         app.agent_event(0, AgentEvent::Suggestion("look at the lexer".into()));
         app.input.set("x".into());
@@ -4590,15 +4594,16 @@ mod tests {
         assert_eq!(app.input.text(), "x");
         // a message the person sends makes it past
         app.key(KeyEvent::from(KeyCode::Enter));
-        assert_eq!(app.ghost, None);
+        assert!(app.ghosts.is_empty());
         // and so does its member's next turn, not another's
         app.agent_event(0, AgentEvent::Suggestion("look at the lexer".into()));
+        app.agent_event(1, AgentEvent::Suggestion("merge it".into()));
         app.agents[0].status = Status::Working;
         app.agents[1].status = Status::Working;
         app.tell(1, 0, "[collab] go on".into());
-        assert_eq!(app.ghost.as_deref(), Some("@alice look at the lexer"));
+        assert_eq!(app.ghosts, ["@alice look at the lexer"]);
         app.tell(0, 0, "[collab] go on".into());
-        assert_eq!(app.ghost, None);
+        assert!(app.ghosts.is_empty());
     }
 
     #[test]

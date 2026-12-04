@@ -19,6 +19,8 @@
 .sf-trace-line > .sf-trace-row > .sf-trace-time { margin-right: -6px; font-variant-numeric: tabular-nums; }
 .sf-trace-line.has-body > .sf-trace-row:hover > .sf-trace-time, .sf-trace-line.has-body.open > .sf-trace-row > .sf-trace-time { visibility: hidden; }
 .sf-questions[data-role='collab.poll'] :is(.q-top, .q-foot) { display: none; }
+/* the members' next-message chips stand over the composer's column */
+[data-role='collab.next'] { width: 100%; max-width: 736px; margin: 0 auto 6px; }
 [data-role='collab.ballot'] { position: relative; width: 100%; max-width: 880px; margin: 0 auto 6px; padding: 14px 18px 0; border-radius: 14px;
 border: 1px solid color-mix(in srgb, var(--sf-c-accent) 35%, transparent); background: color-mix(in srgb, var(--sf-c-accent) 5%, light-dark(#ffffff, rgb(19, 22, 29)));
 box-shadow: 0 18px 48px light-dark(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.55)), 0 2px 10px light-dark(rgba(0, 0, 0, 0.08), rgba(0, 0, 0, 0.35)); overflow: hidden; }
