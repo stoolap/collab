@@ -1053,6 +1053,11 @@ impl Conn {
 
     /// Writes what is new for this member to `out` and marks it read.
     fn digest(&self, out: &mut String) -> stoolap::Result<()> {
+        // the messages before who is online: a member leaves the roster
+        // before its "left" is posted, so a leave read here never stands
+        // beside that member still online
+        let mut news = String::new();
+        self.news(&mut news)?;
         out.push_str("Online: ");
         let start = out.len();
         self.hub.online(out);
@@ -1060,11 +1065,10 @@ impl Conn {
             out.push_str("nobody");
         }
         out.push_str("\n\nNew messages:\n");
-        let before = out.len();
-        self.news(out)?;
-        if out.len() == before {
+        if news.is_empty() {
             out.push_str("(none)\n");
         }
+        out.push_str(&news);
         out.push_str("\nTasks:\n");
         self.hub.board(out)
     }
