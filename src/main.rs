@@ -23,54 +23,158 @@ use collab::{server, shim, tui};
 #[global_allocator]
 static GLOBAL: stoolap_jemalloc::Jemalloc = stoolap_jemalloc::Jemalloc::new();
 
-const USAGE: &str = "\
-collab: a group of Claude Code agents and you, working on one repository
+/// The commands: their section in `collab help`, name, one line there,
+/// and the whole help `collab help NAME` shows.
+const COMMANDS: &[(&str, &str, &str, &str)] = &[
+    (
+        "Run the group",
+        "up",
+        "run the group for a directory on this screen (the default)",
+        "\
+usage: collab [up] [DIR] [--members a,b,c] [--resume NAME=SESSION]... [--model M] [--permission-mode M]
 
-  collab            run the group for this directory: the members it last ran
-                    with here, each going on with its session; alice, bob
-                    and carol the first time
+Runs the group for the project in DIR (default .) on this screen. The members
+are the ones it last ran with there, each going on with its session; alice,
+bob and carol the first time.
 
-usage:
-  collab [up] [DIR] [--members a,b,c] [--resume NAME=SESSION]... [--model M] [--permission-mode M]
-        run the group for the project in DIR (default .) on this screen;
-        members default to the last ones there, else alice,bob,carol;
-        --members a,b,c starts those instead; --resume makes NAME a member
-        that goes on with a Claude Code session of DIR (as a copy);
-        the members' permission mode defaults to auto
-  collab serve [DIR]
-        run the group without a screen, for members that join on their own
-  collab mcp --as NAME [--managed] [DIR]
-        the MCP server of member NAME (for claude --mcp-config)
-  collab screen [SCENE] [--width W] [--height H]
-        draw the screen with made-up data, to see a change to it without
-        running the group; in color on a terminal, as text otherwise;
-        scenes: group (default), commands, tasks, members, welcome
-  collab update
-        download the newest release's build and put it in place of this
-        one; a running collab does it on its own, hourly, unless it was
-        built in a checkout or COLLAB_NO_UPDATE is set
-  collab hook DATA
-        a member's PreToolUse hook: refuses a call that breaks a rule in
-        DATA/rules (collab writes the file, with its first rules, on up)";
+  --members a,b,c        start these members instead
+  --resume NAME=SESSION  make NAME a member that goes on with a Claude Code
+                         session of DIR (as a copy)
+  --model M              the members' Claude model
+  --permission-mode M    the members' permission mode (default auto)
+
+In the group, /help lists the screen's commands.
+
+examples:
+  collab                          the group for this directory
+  collab ~/src/app --members ann,bob
+  collab --resume ann=4f1c2e9a    ann goes on with that Claude Code session",
+    ),
+    (
+        "Run the group",
+        "serve",
+        "run the group without a screen",
+        "\
+usage: collab serve [DIR]
+
+Runs the group for DIR (default .) without a screen: the database and the
+socket only, for members that join on their own (collab mcp --as NAME).",
+    ),
+    (
+        "Tools",
+        "screen",
+        "draw the screen with made-up data",
+        "\
+usage: collab screen [SCENE] [--width W] [--height H]
+
+Draws the screen with made-up data, to see a change to it without running the
+group: in color on a terminal, as text otherwise. W and H are at least 10
+(default 120x30).
+
+scenes: group (default), commands, tasks, members, welcome
+
+example:
+  collab screen tasks --width 100",
+    ),
+    (
+        "Tools",
+        "update",
+        "install the newest release",
+        "\
+usage: collab update
+
+Downloads the newest release's build and puts it in place of this one. A
+running collab does it on its own, hourly, unless it was built in a checkout
+or COLLAB_NO_UPDATE is set.",
+    ),
+    ("Tools", "version", "print collab's version (also --version, -V)", "usage: collab version\n\nPrints collab's version."),
+    (
+        "Run by collab itself",
+        "mcp",
+        "a member's MCP server",
+        "\
+usage: collab mcp --as NAME [--managed] [DIR]
+
+The MCP server of member NAME, for claude --mcp-config: it joins the group
+running for DIR (default .). --managed is a member collab started.",
+    ),
+    (
+        "Run by collab itself",
+        "hook",
+        "a member's PreToolUse hook",
+        "\
+usage: collab hook DATA
+
+A member's PreToolUse hook: refuses a call that breaks a rule in DATA/rules
+(collab writes the file, with its first rules, when it runs the group).",
+    ),
+];
+
+/// `collab help`: every command in its section, one line each.
+fn overview() -> String {
+    let mut out = String::from("collab: a group of Claude Code agents and you, working on one repository\n\nusage: collab [COMMAND] [ARGS]");
+    let mut section = "";
+    for (s, name, line, _) in COMMANDS {
+        if *s != section {
+            section = s;
+            out.push_str(&format!("\n\n{s}:"));
+        }
+        out.push_str(&format!("\n  {name:<10}{line}"));
+    }
+    out.push_str("\n\ncollab help COMMAND shows a command's options and examples.");
+    out
+}
+
+/// A command's whole help.
+fn help_of(cmd: &str) -> Option<&'static str> {
+    COMMANDS.iter().find(|c| c.1 == cmd).map(|c| c.3)
+}
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.iter().any(|a| a == "-h" || a == "--help") || args.first().is_some_and(|a| a == "help") {
-        println!("{USAGE}");
-        return ExitCode::SUCCESS;
+    let first = args.first().map(String::as_str);
+    // help on a command: `collab help up`, `collab up --help`; else the list
+    let help = match first {
+        Some("help") => Some(args.get(1).map_or("", String::as_str)),
+        _ if args.iter().any(|a| a == "-h" || a == "--help") => Some(first.filter(|c| help_of(c).is_some()).unwrap_or("")),
+        _ => None,
+    };
+    if let Some(cmd) = help {
+        return match (cmd, help_of(cmd)) {
+            ("", _) => {
+                println!("{}", overview());
+                ExitCode::SUCCESS
+            }
+            (_, Some(h)) => {
+                println!("{h}");
+                ExitCode::SUCCESS
+            }
+            (c, None) => {
+                eprintln!("collab: no command {c:?}; collab help lists them");
+                ExitCode::from(2)
+            }
+        };
     }
-    let result = match args.first().map(String::as_str) {
+    let result = match first {
         Some("up") => up(&args[1..]),
         None => up(&[]),
+        Some("--version" | "-V" | "version") if args.len() == 1 => {
+            println!("collab {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
         Some(a) if a.starts_with("--") => up(&args),
         Some("serve") if args.len() <= 2 => serve(args.get(1).map_or(".", String::as_str)),
         Some("mcp") => mcp(&args[1..]),
         Some("screen") => screen(&args[1..]),
         Some("hook") if args.len() == 2 => hook(&args[1]),
         Some("update") if args.len() == 1 => update(),
-        // last: a directory named like a command is still the command
+        // a directory named like a command is still the command
         Some(d) if Path::new(d).is_dir() => up(&args),
-        _ => Err(usage()),
+        Some(c) if help_of(c).is_some() => Err(usage(c)),
+        Some(c) => {
+            eprintln!("collab: no command or directory {c:?}; collab help lists the commands");
+            return ExitCode::from(2);
+        }
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -106,8 +210,9 @@ fn hook(data: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-fn usage() -> std::io::Error {
-    std::io::Error::new(std::io::ErrorKind::InvalidInput, USAGE)
+/// Wrong arguments to `cmd`: its help, to stderr, exit 2.
+fn usage(cmd: &str) -> std::io::Error {
+    std::io::Error::new(std::io::ErrorKind::InvalidInput, help_of(cmd).unwrap_or_default())
 }
 
 fn bad(msg: String) -> std::io::Error {
@@ -121,15 +226,15 @@ fn up(args: &[String]) -> std::io::Result<()> {
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {
-            "--members" => members = Some(it.next().ok_or_else(usage)?.clone()),
-            "--model" => opts.model = Some(it.next().ok_or_else(usage)?.clone()),
-            "--permission-mode" => opts.permission_mode = Some(it.next().ok_or_else(usage)?.clone()),
+            "--members" => members = Some(it.next().ok_or_else(|| usage("up"))?.clone()),
+            "--model" => opts.model = Some(it.next().ok_or_else(|| usage("up"))?.clone()),
+            "--permission-mode" => opts.permission_mode = Some(it.next().ok_or_else(|| usage("up"))?.clone()),
             "--resume" => {
-                let (n, s) = it.next().and_then(|v| v.split_once('=')).ok_or_else(usage)?;
+                let (n, s) = it.next().and_then(|v| v.split_once('=')).ok_or_else(|| usage("up"))?;
                 opts.resume.push((n.to_owned(), s.to_owned()));
             }
             d if !d.starts_with('-') && dir == "." => dir = d,
-            _ => return Err(usage()),
+            _ => return Err(usage("up")),
         }
     }
     let paths = Paths::for_dir(Path::new(dir))?;
@@ -164,12 +269,12 @@ fn screen(args: &[String]) -> std::io::Result<()> {
     let (mut scene, mut width, mut height) = ("group", 120, 30);
     let mut it = args.iter();
     while let Some(a) = it.next() {
-        let mut num = || it.next().and_then(|v| v.parse::<u16>().ok()).filter(|&n| n >= 10).ok_or_else(usage);
+        let mut num = || it.next().and_then(|v| v.parse::<u16>().ok()).filter(|&n| n >= 10).ok_or_else(|| usage("screen"));
         match a.as_str() {
             "--width" => width = num()?,
             "--height" => height = num()?,
             s if !s.starts_with('-') => scene = s,
-            _ => return Err(usage()),
+            _ => return Err(usage("screen")),
         }
     }
     print!("{}", tui::screen(scene, width, height, std::io::stdout().is_terminal())?);
@@ -187,7 +292,7 @@ fn serve(dir: &str) -> std::io::Result<()> {
 fn mcp(args: &[String]) -> std::io::Result<()> {
     let (name, rest) = match args {
         [flag, name, rest @ ..] if flag == "--as" => (name.as_str(), rest),
-        _ => return Err(usage()),
+        _ => return Err(usage("mcp")),
     };
     let (managed, rest) = match rest {
         [m, rest @ ..] if m == "--managed" => (true, rest),
@@ -196,7 +301,7 @@ fn mcp(args: &[String]) -> std::io::Result<()> {
     let dir = match rest {
         [] => ".",
         [d] => d.as_str(),
-        _ => return Err(usage()),
+        _ => return Err(usage("mcp")),
     };
     if !valid_name(name) {
         return Err(bad(format!("{name:?} is not a member name: use 1 to 32 of a-z 0-9 _ -")));

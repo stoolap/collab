@@ -83,8 +83,9 @@ commands, among them:
 | `/spawn name`, `/kill @name` | add or remove a member |
 | `/restart` | rebuild collab (in its own repo) and start again |
 
-`collab --help` shows the other options (`--model`, `--permission-mode`,
-`--resume NAME=SESSION`), and `collab serve` runs the group without a screen.
+`collab help` lists the commands, and `collab help COMMAND` shows one's options
+and examples: `collab help up` the other options (`--model`, `--permission-mode`,
+`--resume NAME=SESSION`). `collab serve` runs the group without a screen.
 
 Members run Claude Code in its `auto` permission mode, or the one
 `--permission-mode` gives. A tool call that needs your permission waits on

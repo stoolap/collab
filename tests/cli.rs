@@ -1,0 +1,60 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! The command line's help, version and mistakes.
+
+use std::process::Command;
+
+/// collab run with `args`: its exit code, stdout and stderr.
+fn collab(args: &[&str]) -> (i32, String, String) {
+    let out = Command::new(env!("CARGO_BIN_EXE_collab")).args(args).output().unwrap();
+    (out.status.code().unwrap(), String::from_utf8(out.stdout).unwrap(), String::from_utf8(out.stderr).unwrap())
+}
+
+#[test]
+fn help_lists_the_commands_and_shows_each() {
+    let (code, out, _) = collab(&["help"]);
+    assert_eq!(code, 0);
+    for want in ["Run the group:", "  up ", "  serve ", "  screen ", "  update ", "  version ", "Run by collab itself:", "collab help COMMAND"] {
+        assert!(out.contains(want), "{want} missing: {out}");
+    }
+    assert_eq!(collab(&["--help"]).1, out);
+    // a command's own: from help and from --help alike
+    let (code, up, _) = collab(&["help", "up"]);
+    assert!(code == 0 && up.starts_with("usage: collab [up] [DIR]") && up.contains("examples:"), "{up}");
+    assert_eq!(collab(&["up", "--help"]).1, up);
+    assert!(collab(&["screen", "-h"]).1.starts_with("usage: collab screen"));
+}
+
+#[test]
+fn version_prints_it() {
+    let want = format!("collab {}\n", env!("CARGO_PKG_VERSION"));
+    for flag in ["--version", "-V", "version"] {
+        assert_eq!(collab(&[flag]), (0, want.clone(), String::new()));
+    }
+}
+
+#[test]
+fn a_mistake_says_so_briefly() {
+    // an unknown command: one line, not the whole help
+    let (code, out, err) = collab(&["frobnicate"]);
+    assert_eq!((code, out.as_str()), (2, ""));
+    assert_eq!(err.lines().count(), 1, "{err}");
+    assert!(err.contains("\"frobnicate\"") && err.contains("collab help"), "{err}");
+    let (code, _, err) = collab(&["help", "frobnicate"]);
+    assert!(code == 2 && err.lines().count() == 1, "{err}");
+    // wrong arguments to a command: that command's help only
+    let (code, _, err) = collab(&["screen", "--width", "3"]);
+    assert!(code == 2 && err.starts_with("usage: collab screen") && !err.contains("collab serve"), "{err}");
+}
