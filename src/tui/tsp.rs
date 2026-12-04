@@ -75,8 +75,9 @@ const SHEET: &str = include_str!("collab.css");
 const LOGO: &str = include_str!("logo.svg");
 /// How many of a member's last tool calls its closer look in the tray shows.
 const PEEK_CALLS: usize = 8;
-/// How many of a background shell's last lines its closer look shows.
-const JOB_LINES: usize = 6;
+/// How many of a background shell's last lines its closer look shows; it
+/// scrolls.
+const JOB_LINES: usize = 200;
 /// How many of a member's latest tool calls the Work Tape shows.
 const TAPE_SPANS: usize = 200;
 
@@ -932,9 +933,10 @@ impl App {
         let quiet = self.quiet();
         let value = |a: &tern_sdk::wire::Action| a.value.as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_owned();
         let jobs: Vec<(&Agent, &Job)> = members.iter().flat_map(|&a| a.jobs.iter().map(move |j| (a, j))).collect();
+        let run = |a: &Agent, j: &Job| self.watched.get(&job_ref(a, j)).and_then(|r| r.as_deref());
         let peek = self.peek.as_deref().and_then(|n| match members.iter().find(|a| a.name == n) {
             Some(a) => Some(self.peek_at(a, board)),
-            None => jobs.iter().find(|(a, j)| job_ref(a, j) == n).map(|&(a, j)| job_peek(a, j)),
+            None => jobs.iter().find(|(a, j)| job_ref(a, j) == n).map(|&(a, j)| job_peek(a, j, run(a, j))),
         });
         let mut tray = ui::col()
             .key("tray")
@@ -942,7 +944,7 @@ impl App {
             .hidden(members.is_empty())
             .prop("quiet", quiet)
             .children(members.into_iter().map(|a| tray_card(a, board)))
-            .children(jobs.into_iter().map(|(a, j)| job_card(a, j)));
+            .children(jobs.into_iter().map(|(a, j)| job_card(a, j, run(a, j))));
         if let Some(peek) = peek {
             tray = tray.prop("peek", self.peek.clone()).child(peek);
         }
@@ -3490,6 +3492,45 @@ mod tests {
         assert!(!t.to_string().contains(r#""item":"job""#));
         assert_eq!(t["p"]["quiet"], true);
         let _ = std::fs::remove_file(out);
+    }
+
+    #[test]
+    fn a_shell_waiting_on_a_ci_run_shows_its_jobs() {
+        use crate::agents::AgentEvent;
+        use crate::tui::ci::{Job as CiJob, State};
+        let mut app = app();
+        app.entry("semih", None, Kind::Mine, "hi".into(), String::new());
+        let tray = |app: &App| {
+            let view = app.view();
+            view.regions()[1].unwrap().child_nodes().iter().find(|n| n.props().get("role") == Some(&serde_json::json!("omp.tray"))).unwrap().to_json()
+        };
+        let wait = "until [ \"$(gh run view 5 -R o/r --json status -q .status)\" = completed ]; do sleep 30; done";
+        app.agent_event(0, AgentEvent::ToolUse { id: "x".into(), name: "Bash".into(), input: serde_json::json!({"command": wait, "run_in_background": true}) });
+        app.agent_event(0, AgentEvent::Jobs(vec![("b1".into(), "Wait for the run".into())]));
+        let started = "Command running in background with ID: b1. Output is being written to: /nonexistent/b1.output.".to_owned();
+        app.agent_event(0, AgentEvent::ToolResult { id: "x".into(), is_error: false, text: started });
+        // collab reads the run itself; until gh answers, the card is as before
+        assert!(app.watched.contains_key("alice/b1"));
+        let job = |name: &str, state, why: &str| CiJob { name: name.into(), state, took: String::new(), link: String::new(), why: why.into() };
+        let jobs = vec![job("build (linux)", State::Pass, ""), job("build (macos)", State::Running, ""), job("test", State::Fail, "Run cargo test")];
+        let args = vec!["run".to_owned(), "view".to_owned(), "5".to_owned(), "-R".to_owned(), "o/r".to_owned()];
+        app.handle(super::super::Ev::Run("alice/b1".into(), args.clone(), Some(jobs)));
+        let t = tray(&app);
+        let card = t["c"].as_array().unwrap().iter().find(|c| c["p"]["item"] == "job").expect("the job card");
+        assert!(card.to_string().contains(r#""text":"1 failed · 1 running · 1 passed""#), "{card}");
+        // its closer look: each job and its state, in a tail that scrolls
+        app.peek = Some("alice/b1".into());
+        let t = tray(&app);
+        let peek = t["c"].as_array().unwrap().last().unwrap();
+        let tail = peek["c"].as_array().unwrap().iter().find(|c| c["p"]["role"] == "omp.tray.tail").expect("its tail");
+        let p = tail.to_string();
+        for want in ["build (linux)", "build (macos)", "Run cargo test"] {
+            assert!(p.contains(want), "{want} missing: {p}");
+        }
+        // the shell ended: the next read forgets the run
+        app.agent_event(0, AgentEvent::Jobs(Vec::new()));
+        app.handle(super::super::Ev::Run("alice/b1".into(), args, None));
+        assert!(!app.watched.contains_key("alice/b1"));
     }
 
     #[test]

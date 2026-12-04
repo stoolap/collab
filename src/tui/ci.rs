@@ -115,6 +115,22 @@ fn run(out: &str) -> Option<Vec<Job>> {
     (!jobs.is_empty()).then_some(jobs)
 }
 
+/// The gh arguments that read the run `command` waits on, for a shell a
+/// member leaves in the background, which often writes nothing until the
+/// run ends: `gh run view|watch ID` or `gh pr checks N`, with its -R.
+pub(super) fn watched(command: &str) -> Option<Vec<String>> {
+    let words: Vec<&str> = command.split([' ', '\n', ';', '|', '&', '(', ')', '$', '"', '\'']).filter(|w| !w.is_empty()).collect();
+    let mut args = words.windows(4).find_map(|w| match w {
+        ["gh", "run", "view" | "watch", id] if id.bytes().all(|b| b.is_ascii_digit()) => Some(vec!["run".to_owned(), "view".to_owned(), (*id).to_owned()]),
+        ["gh", "pr", "checks", n] if n.bytes().all(|b| b.is_ascii_digit()) => Some(vec!["pr".to_owned(), "checks".to_owned(), (*n).to_owned()]),
+        _ => None,
+    })?;
+    if let Some(repo) = words.windows(2).find_map(|w| matches!(w[0], "-R" | "--repo").then_some(w[1])) {
+        args.extend(["-R".to_owned(), repo.to_owned()]);
+    }
+    Some(args)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -160,5 +176,17 @@ mod tests {
         assert_eq!(read("JOBS\nthe word, then prose\n"), None);
         // a tab-separated table that is not checks
         assert_eq!(read("a\tpass\t1\tnot-a-link\n"), None);
+    }
+
+    #[test]
+    fn reads_the_run_a_shell_waits_on() {
+        let args = |c| watched(c).map(|a| a.join(" "));
+        // a member's wait: a loop asking gh for the run's status
+        let wait = r#"until s=$(gh run view 47365825305 -R stoolap/collab --json status,conclusion -q '.status') && [ "$s" = completed ]; do sleep 30; done"#;
+        assert_eq!(args(wait).as_deref(), Some("run view 47365825305 -R stoolap/collab"));
+        assert_eq!(args("cd x && gh run watch 12 --exit-status").as_deref(), Some("run view 12"));
+        assert_eq!(args("gh pr checks 7 --watch --repo o/r").as_deref(), Some("pr checks 7 -R o/r"));
+        assert_eq!(args("gh run list"), None);
+        assert_eq!(args("cargo test"), None);
     }
 }

@@ -279,7 +279,7 @@ fn tail(path: &std::path::Path, n: usize) -> Vec<String> {
     let mut buf = Vec::new();
     if let Ok(mut f) = std::fs::File::open(path) {
         let len = f.metadata().map_or(0, |m| m.len());
-        let _ = f.seek(SeekFrom::Start(len.saturating_sub(4096)));
+        let _ = f.seek(SeekFrom::Start(len.saturating_sub((n as u64 * 200).max(4096))));
         let _ = f.read_to_end(&mut buf);
     }
     let text = String::from_utf8_lossy(&buf);
@@ -288,8 +288,9 @@ fn tail(path: &std::path::Path, n: usize) -> Vec<String> {
 }
 
 /// A shell a member runs in the background as tern's `job` card: what it
-/// does, whose it is, how long it has run, and the last line it wrote.
-pub(super) fn job_card(a: &Agent, j: &Job) -> Node<Msg> {
+/// does, whose it is, how long it has run, and the last line it wrote, or
+/// the counts of the CI run it waits on.
+pub(super) fn job_card(a: &Agent, j: &Job, run: Option<&[ci::Job]>) -> Node<Msg> {
     let r = job_ref(a, j);
     let head = ui::row()
         .key("head")
@@ -298,7 +299,10 @@ pub(super) fn job_card(a: &Agent, j: &Job) -> Node<Msg> {
         .child(ui::text(j.what.clone()).key("name").role("omp.tray.name").prop("wrap", "none").prop("truncate", "end"))
         .child(ui::text(format!("@{}", a.name)).key("id").role("omp.tray.id"))
         .child(ui::node("elapsed").key("time").role("omp.tray.time").prop("age", j.since.elapsed().as_millis() as u64));
-    let last = j.out.as_deref().and_then(|p| tail(p, 1).pop()).unwrap_or_default();
+    let last = match run {
+        Some(jobs) => ci::summary(jobs),
+        None => j.out.as_deref().and_then(|p| tail(p, 1).pop()).unwrap_or_default(),
+    };
     ui::col()
         .key(r.clone())
         .role("omp.tray.card")
@@ -311,9 +315,10 @@ pub(super) fn job_card(a: &Agent, j: &Job) -> Node<Msg> {
         .into()
 }
 
-/// The closer look at a background shell: its head, then the last lines it
-/// wrote, read from its file as the look is drawn.
-pub(super) fn job_peek(a: &Agent, j: &Job) -> Node<Msg> {
+/// The closer look at a background shell: its head, then the CI run it
+/// waits on, each job and its state, or else the last lines it wrote, read
+/// from its file as the look is drawn; either scrolls.
+pub(super) fn job_peek(a: &Agent, j: &Job, run: Option<&[ci::Job]>) -> Node<Msg> {
     let head = ui::row()
         .key("head")
         .role("omp.tray.peek.head")
@@ -330,15 +335,15 @@ pub(super) fn job_peek(a: &Agent, j: &Job) -> Node<Msg> {
         )
         .child(ui::node("elapsed").key("time").role("omp.tray.time").prop("age", j.since.elapsed().as_millis() as u64))
         .child(ui::button("×").key("close").on_click(Msg::Peek(String::new())));
-    let out = j.out.as_deref().map(|p| tail(p, JOB_LINES)).unwrap_or_default();
-    let out = if out.is_empty() { "no output yet".to_owned() } else { out.join("\n") };
-    ui::col()
-        .key("peek")
-        .role("omp.tray.peek")
-        .prop("ref", job_ref(a, j))
-        .child(head)
-        .child(ui::text(out).key("out").role("omp.tray.out").prop("wrap", "none").prop("truncate", "end"))
-        .into()
+    let body = match run {
+        Some(jobs) => ci_view(jobs),
+        None => {
+            let out = j.out.as_deref().map(|p| tail(p, JOB_LINES)).unwrap_or_default();
+            let out = if out.is_empty() { "no output yet".to_owned() } else { out.join("\n") };
+            ui::text(out).key("out").role("omp.tray.out").prop("wrap", "none").prop("truncate", "end").into()
+        }
+    };
+    ui::col().key("peek").role("omp.tray.peek").prop("ref", job_ref(a, j)).child(head).child(ui::col().key("tail").role("omp.tray.tail").child(body)).into()
 }
 
 /// A tool call's card, its head drawn from the stream's line for it

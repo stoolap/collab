@@ -1,0 +1,6 @@
+{"type":"system","subtype":"init","session_id":"shot-ann"}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"until [ \"$(gh run view 47365825305 -R example/lexer --json status -q .status)\" = completed ]; do sleep 30; done","description":"Wait for the release run to finish","run_in_background":true}}]}}
+{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"bz21ya0ue","task_type":"local_bash","description":"Wait for the release run to finish"}]}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":false,"content":"Command running in background with ID: bz21ya0ue. Output is being written to: /nonexistent/bz21ya0ue.output"}]}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"The release run is building; I wait for it in the background."}]}}
+{"type":"result","subtype":"success","is_error":false,"result":"The release run is building; I wait for it in the background."}

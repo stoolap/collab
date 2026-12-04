@@ -82,6 +82,9 @@ enum Ev {
     Pr(String, Option<(String, String)>),
     /// The repository's pull requests and issues gh listed, for `#`.
     Refs(Vec<refs::GhRef>),
+    /// What gh read of the CI run a background shell waits on: the shell's
+    /// ref, its gh arguments and the jobs, None when gh failed.
+    Run(String, Vec<String>, Option<Vec<ci::Job>>),
 }
 
 #[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -285,6 +288,9 @@ struct App {
     pr_seen: HashMap<String, (String, String)>,
     /// The pull requests gh is reading now, by url.
     pr_reading: HashSet<String>,
+    /// The CI runs members' background shells wait on, by the shell's ref
+    /// ("alice/b1"): each job's state as gh last read it, None until read.
+    watched: HashMap<String, Option<Vec<ci::Job>>>,
     /// tern's pane is 130 columns or wider (~1040px): the bar's segs sit beside the
     /// composer, not on a row under it.
     wide: bool,
@@ -384,6 +390,8 @@ const SENT_FILE: &str = "sent";
 /// composer.
 const PASTE_LINES: usize = 5;
 const PASTE_BYTES: usize = 800;
+/// How often gh reads a CI run a background shell waits on.
+const RUN_EVERY: Duration = Duration::from_secs(15);
 
 /// The file under `.collab/` that keeps the session's name.
 pub(crate) const NAME_FILE: &str = "name";
@@ -535,6 +543,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         prs: Vec::new(),
         pr_seen: HashMap::new(),
         pr_reading: HashSet::new(),
+        watched: HashMap::new(),
         wide: false,
         reading: None,
         draft: None,
@@ -957,6 +966,18 @@ impl App {
             Ev::Refs(read) => {
                 let mut c = self.gh_refs.borrow_mut();
                 (c.refs, c.read_at, c.reading) = (read, Some(std::time::Instant::now()), false);
+            }
+            // read again while the shell waits on it; a shell ended leaves
+            Ev::Run(r, args, jobs) => {
+                let waits = self.agents.iter().any(|a| a.jobs.iter().any(|j| format!("{}/{}", a.name, j.id) == r));
+                if !waits {
+                    self.watched.remove(&r);
+                    return;
+                }
+                if jobs.is_some() {
+                    self.watched.insert(r.clone(), jobs);
+                }
+                self.read_run(r, args, RUN_EVERY);
             }
             Ev::Post(p) => self.posted(p),
             Ev::Agent(i, e) => self.agent_event(i, e),
@@ -1464,6 +1485,14 @@ impl App {
                     && let Some(j) = self.agents[i].jobs.iter_mut().find(|j| j.id == job)
                 {
                     j.out = Some(out.split(". ").next().unwrap_or(out).trim_end_matches('.').into());
+                    // one waiting on a CI run: collab reads the run's jobs itself
+                    let r = format!("{name}/{job}");
+                    if let Some(args) = self.tools.get(&id).and_then(|&ix| self.entries[ix].text.strip_prefix("Bash ")).and_then(ci::watched)
+                        && !self.watched.contains_key(&r)
+                    {
+                        self.watched.insert(r.clone(), None);
+                        self.read_run(r, args, Duration::ZERO);
+                    }
                 }
                 let Some(ix) = self.tools.remove(&id) else { return };
                 // on GitHub every pull request is the person's: collab says
@@ -2598,6 +2627,20 @@ impl App {
         out
     }
 
+    /// Has gh read the CI run `args` name after `after`, for the background
+    /// shell `r` that waits on it.
+    fn read_run(&self, r: String, args: Vec<String>, after: Duration) {
+        let Some(tx) = self.tx.clone() else { return };
+        let root = self.paths.root.clone();
+        let _ = thread::Builder::new().name("run".into()).spawn(move || {
+            thread::sleep(after);
+            let out =
+                std::process::Command::new("gh").args(&args).current_dir(&root).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output();
+            let jobs = out.ok().and_then(|o| String::from_utf8(o.stdout).ok()).and_then(|o| ci::read(&o));
+            let _ = tx.send(Ev::Run(r, args, jobs));
+        });
+    }
+
     /// What `#word` offers: the board's tasks, the repository's pull
     /// requests and issues, the recent messages. The first `#` starts gh's
     /// read in the background; its list joins once read.
@@ -3123,6 +3166,7 @@ impl App {
             prs: Vec::new(),
             pr_seen: HashMap::new(),
             pr_reading: HashSet::new(),
+            watched: HashMap::new(),
             wide: false,
             reading: None,
             draft: None,
