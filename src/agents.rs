@@ -214,6 +214,8 @@ pub struct Agent {
     /// session may keep the system prompt it began with.
     brief_due: bool,
     brief_note: String,
+    /// A /compact waits for the turn running to end.
+    compact_due: bool,
 }
 
 struct Proc {
@@ -231,6 +233,7 @@ impl Agent {
             resuming: false,
             first: None,
             brief_due: false,
+            compact_due: false,
             removed: false,
             brief_note: String::new(),
             name: name.to_owned(),
@@ -278,12 +281,35 @@ impl Agent {
         if self.status != Status::Idle {
             return Ok(());
         }
+        // the compaction first; what was queued goes after its turn
+        if std::mem::take(&mut self.compact_due) {
+            return self.compact();
+        }
         let queue = std::mem::take(&mut self.queue);
         let fresh: Vec<String> = queue.into_iter().filter(|(id, _)| *id > seen).map(|(_, t)| t).collect();
         if fresh.is_empty() {
             return Ok(());
         }
         self.send_user(&fresh.join("\n\n"))
+    }
+
+    /// Compacts its context: now if it is idle, else once its turn ends. A
+    /// member not running has nothing to compact.
+    pub fn compact(&mut self) -> io::Result<()> {
+        match self.status {
+            Status::Working | Status::Asking => {
+                self.compact_due = true;
+                Ok(())
+            }
+            Status::Idle => {
+                // Claude Code's command, alone in its message: the brief waits
+                self.write(&json!({"type": "user", "message": {"role": "user", "content": "/compact"}}))?;
+                self.status = Status::Working;
+                self.since.get_or_insert_with(Instant::now);
+                Ok(())
+            }
+            Status::NotStarted | Status::Exited => Ok(()),
+        }
     }
 
     fn send_user(&mut self, text: &str) -> io::Result<()> {
@@ -692,6 +718,22 @@ mod tests {
         assert!(matches!(&events(block)[..], [AgentEvent::Thinking(t)] if t == "Checking the guard."));
         let sub = json!({"type": "stream_event", "event": {"delta": {"type": "text_delta", "text": "x"}}, "parent_tool_use_id": "t1"});
         assert!(events(sub).is_empty());
+    }
+
+    #[test]
+    fn a_compaction_asked_mid_turn_waits_for_its_end() {
+        let mut a = Agent::new("bob", std::env::temp_dir(), None, None);
+        // not running: nothing to compact
+        assert!(a.compact().is_ok() && !a.compact_due);
+        a.status = Status::Working;
+        a.compact().unwrap();
+        a.queue.push((5, "[collab] review task 3".into()));
+        assert!(a.compact_due);
+        // the turn ends: the compaction goes first (here no process takes
+        // it), what was queued stays for the turn after
+        a.on_turn_end(0.0, 0);
+        assert!(a.flush(0).is_err());
+        assert!(!a.compact_due && a.queue.len() == 1);
     }
 
     #[test]

@@ -79,6 +79,7 @@ commands, among them:
 | `/merge @name` | fast-forward the main checkout to a member's branch |
 | `/keep 12` | keep message 12 as a standing decision every member reads |
 | `/stop @name` | interrupt a member |
+| `/compact @name` | compact a member's context (collab does it after a member's merge, past half full) |
 | `/spawn name`, `/kill @name` | add or remove a member |
 | `/restart` | rebuild collab (in its own repo) and start again |
 

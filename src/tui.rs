@@ -401,6 +401,10 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/keep 12", "keep message 12 as a standing decision: every member's brief carries it from its next start (again: no longer)"),
     ("/merge @name", "fast-forward the main checkout to collab/name, at the commit it marked ready (refused unless rebased)"),
     ("/stop @name", "interrupt a member (@all: everyone)"),
+    (
+        "/compact @name",
+        "compact a member's context, after its turn if it is in one (@all: everyone); collab does it on its own when a member's merge leaves it past half full",
+    ),
     ("/spawn name", "add a member while the group runs"),
     ("/kill @name", "stop a member and take it out; its claimed tasks reopen"),
     ("/rename name", "name this session: shown here, in the terminal's title and in the members' Claude Code sessions; /rename - takes your name away"),
@@ -1926,6 +1930,21 @@ impl App {
                 }
                 self.interrupt(&named);
             }
+            "/compact" => {
+                let mut named = Vec::new();
+                for_each_mention(rest, |n| named.push(n.to_owned()));
+                if named.is_empty() {
+                    return self.info("/compact @name or /compact @all".into());
+                }
+                for i in 0..self.agents.len() {
+                    if named.iter().any(|n| n == "all" || *n == self.agents[i].name)
+                        && let Err(e) = self.agents[i].compact()
+                    {
+                        let name = self.agents[i].name.clone();
+                        self.error(format!("could not reach @{name}: {e}"));
+                    }
+                }
+            }
             // a path (tern's pasted screenshot) is a message, not a command
             _ if cmd.starts_with('/') && !cmd[1..].contains('/') => self.info(format!("unknown command {cmd}; /help lists them")),
             _ => {
@@ -2221,8 +2240,18 @@ impl App {
                 let range = format!("{before}..{after}");
                 let stat = head(git(&["diff", "--shortstat", &range])).unwrap_or_default();
                 let _ = self.hub.post(SYSTEM, "merge", &format!("merged {branch} into {base} ({range}): {stat}"));
-                if marked.is_some() && head(git(&["rev-parse", &branch])) != marked {
+                let unmerged = marked.is_some() && head(git(&["rev-parse", &branch])) != marked;
+                if unmerged {
                     self.info(format!("{branch} has commits after the one marked ready; they were not merged"));
+                }
+                // its work is in: a context past half its window is compacted,
+                // so each later call reads less
+                if let Some(i) = crate::agents::find(&self.agents, who)
+                    && self.agents[i].window > 0
+                    && self.agents[i].context * 2 >= self.agents[i].window
+                    && let Err(e) = self.agents[i].compact()
+                {
+                    self.error(format!("could not reach @{who}: {e}"));
                 }
             }
             Ok(o) => self.error(format!("git merge {branch}: {}", String::from_utf8_lossy(&o.stderr).trim())),
