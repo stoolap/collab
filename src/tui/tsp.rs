@@ -2951,6 +2951,14 @@ mod tests {
         app.agent_event(0, AgentEvent::SubAgentDone { id: "t2".into(), is_error: true, report: "a shell".into() });
         assert_eq!(card(&app)["status"], "done");
         assert!(app.tools.contains_key("t2"));
+        // the member's process ends before a subagent reports: its call fails
+        let input = serde_json::json!({ "description": "Look again", "subagent_type": "Explore" });
+        app.agent_event(0, AgentEvent::ToolUse { id: "t3".into(), name: "Agent".into(), input });
+        app.agent_event(0, AgentEvent::ToolResult { id: "t3".into(), is_error: false, text: "Async agent launched successfully.".into() });
+        app.agent_event(0, AgentEvent::Exited);
+        assert!(!app.tools.contains_key("t3"));
+        let ix = app.entries.iter().rposition(|e| e.text.starts_with("Agent Look again")).unwrap();
+        assert!(app.entries[ix].kind == Kind::Tool(ToolState::Failed));
     }
 
     #[test]

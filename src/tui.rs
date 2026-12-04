@@ -1690,6 +1690,16 @@ impl App {
                 }
             }
             AgentEvent::Exited => {
+                // its subagents ended with it: their reports never come
+                let subs: Vec<String> = self
+                    .tools
+                    .iter()
+                    .filter(|&(_, &ix)| self.entries[ix].agent == Some(i) && self.entries[ix].sub.is_some())
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                for id in subs {
+                    self.agent_event(i, AgentEvent::ToolResult { id, is_error: true, text: "its member's process ended before the report".into() });
+                }
                 self.withdraw_asks(i);
                 self.turns[i] = (false, None);
                 self.runs[i] = None;
