@@ -419,8 +419,7 @@ pub(super) fn todo_view(e: &Entry) -> Option<(String, Node<Msg>)> {
     if tool_line(&e.text).name != "TodoWrite" {
         return None;
     }
-    let input = e.detail.split_once("\n\n── result ──\n").map_or(e.detail.as_str(), |(i, _)| i);
-    let todos: Vec<serde_json::Value> = serde_json::from_str::<serde_json::Value>(input).ok()?["todos"].as_array()?.clone();
+    let todos: Vec<serde_json::Value> = input(e)?["todos"].as_array()?.clone();
     let items: Vec<serde_json::Value> = todos
         .iter()
         .enumerate()
@@ -455,10 +454,15 @@ pub(super) fn command_node(e: &Entry) -> Option<Node<Msg>> {
     if !e.text.starts_with("Bash ") {
         return None;
     }
-    let input = e.detail.split("\n\n── result ──\n").next()?;
-    let input: serde_json::Value = serde_json::from_str(input).ok()?;
+    let input = input(e)?;
     let command = input["command"].as_str()?.trim_end();
     command.contains('\n').then(|| ui::code(command).lang("bash".to_owned()).key("cmd").into())
+}
+
+/// A tool call's input, as its detail holds it before the result.
+fn input(e: &Entry) -> Option<serde_json::Value> {
+    let input = e.detail.split_once("\n\n── result ──\n").map_or(e.detail.as_str(), |(i, _)| i);
+    serde_json::from_str(input).ok()
 }
 
 /// What collab reads a call's output as, and its view of it: a diff's

@@ -2297,7 +2297,10 @@ impl App {
                     // stay on that line
                     t = t.prop("collapsible", true).prop("collapsed", true);
                 }
-                if let Some(cmd) = command_node(e) {
+                // only a card that carries its output: every frame reads it
+                if self.carries(i)
+                    && let Some(cmd) = command_node(e)
+                {
                     t = t.child(cmd);
                 }
                 if e.diff.is_empty() && !out.is_empty() {
