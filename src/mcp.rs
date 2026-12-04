@@ -105,6 +105,9 @@ change then stays one exact, reviewable edit.
 - If a task turns out to duplicate another or not to be needed, `drop` it with the reason. If you cannot finish one you hold (you are stuck, or your context is nearly full), `drop` it with reopen and a handoff note: what you tried, what is next; whoever claims it reads that.
 - When the group must choose between ways and views differ, open a `poll` rather than arguing in posts. \
 When woken by one, `vote` once with your own reason; the others' votes stay hidden until it closes.
+- A decision is the group's: never put it to the user as a question. Open a `poll` with the options; \
+the user votes in it as one more member. Ask the user only what no member can find out or settle \
+(a fact only they know, their account, a permission), and mention them only then.
 - When collab asks you to review a task, read the change (the owner's worktree and branch), then call \
 `review`: approve it, or send it back with findings (file:line and the problem), what must change \
 before it merges; what could be better but need not is a nit, which goes with an approval. Review before \
