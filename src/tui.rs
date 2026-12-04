@@ -2614,7 +2614,17 @@ impl App {
     fn complete(&mut self, enter: bool) -> bool {
         let list = self.list();
         let Some((item, _)) = list.get(self.pick.min(list.len().saturating_sub(1))) else { return false };
+        let moved = self.pick > 0;
         self.pick = 0;
+        // "#2841" written whole: Enter sends it unless the list's first is
+        // that number, or ↑↓ picked another
+        if let Some(n) = self.input.word().strip_prefix('#').filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()))
+            && enter
+            && !moved
+            && !refs::names(item, n)
+        {
+            return false;
+        }
         if item.starts_with('/') {
             let name = item.split(' ').next().unwrap_or(item);
             if enter && (!item.contains(' ') || self.input.text() == name) {
@@ -3795,6 +3805,12 @@ mod tests {
         assert_eq!(app.input.text(), "re #2841 ");
         app.input.set("more #".into());
         assert_eq!(app.list()[0].0, "task 1");
+        // a message number written whole that the list has not: Enter sends
+        // it, not the PR its digits start
+        app.input.set("re #136".into());
+        assert_eq!(app.list()[0].0, "PR #1364");
+        assert!(!app.complete(true));
+        assert_eq!(app.input.text(), "re #136");
         // offline, no gh read was started; nothing for a word without #
         assert!(!app.gh_refs.borrow().reading);
         app.input.set("issue".into());

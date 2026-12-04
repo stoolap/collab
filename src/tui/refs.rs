@@ -108,6 +108,11 @@ fn ago(then: i64, now: i64) -> String {
 /// How many of each group the list shows.
 const SHOWN: usize = 8;
 
+/// Whether list item `item` ("task 12", "PR #12", "#12") is number `n`.
+pub(super) fn names(item: &str, n: &str) -> bool {
+    item.rsplit([' ', '#']).next() == Some(n)
+}
+
 /// The list for `typed` (what follows `#`): a number matches by its start,
 /// a word by the title, any case. Tasks are (id, state, title), messages
 /// (id, who, first line). After "re " a message is nearly always meant:
@@ -130,7 +135,10 @@ pub(super) fn items(
     let messages: Vec<_> =
         messages.iter().filter(|m| hit(m.0.to_string(), &m.2)).take(SHOWN).map(|(id, who, line)| (format!("#{id}"), format!("@{who} · {line}"))).collect();
     let rest = tasks.chain(gh);
-    if reply { messages.into_iter().chain(rest).collect() } else { rest.chain(messages).collect() }
+    let mut all: Vec<_> = if reply { messages.into_iter().chain(rest).collect() } else { rest.chain(messages).collect() };
+    // a number written whole first: "#13" is #13 before #1364
+    all.sort_by_key(|i| !names(&i.0, typed));
+    all
 }
 
 /// The board's tasks as (id, state, title), from its text: "task 12
@@ -186,5 +194,9 @@ mod tests {
         assert_eq!(items("12", false, &tasks, &gh, &msgs, now).iter().map(|i| i.0.as_str()).collect::<Vec<_>>(), ["issue #12"]);
         assert_eq!(items("INDEX", false, &tasks, &gh, &msgs, now).iter().map(|i| i.0.as_str()).collect::<Vec<_>>(), ["issue #12", "#2841"]);
         assert!(items("zzz", false, &tasks, &gh, &msgs, now).is_empty());
+        // a whole number first, whichever group it is in
+        let gh13 = [GhRef { kind: "PR", number: 1364, ..gh[0].clone() }, GhRef { kind: "issue", number: 13, ..gh[1].clone() }];
+        assert_eq!(items("13", false, &tasks, &gh13, &msgs, now).iter().map(|i| i.0.as_str()).collect::<Vec<_>>(), ["issue #13", "PR #1364"]);
+        assert!(names("PR #13", "13") && names("task 13", "13") && names("#13", "13") && !names("#1364", "13"));
     }
 }
