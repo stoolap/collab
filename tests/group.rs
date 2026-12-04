@@ -729,7 +729,7 @@ fn ready_marks_a_branch_that_fast_forwards() {
     let (t, err) = a.call("ready", json!({}));
     assert!(err && t.contains("does not fast-forward main: rebase"), "{t}");
     // the approved change, rebased, goes
-    git(&["rebase", "-q", "main", "collab/alice"]);
+    git(&["-c", "user.name=t", "-c", "user.email=t@t", "rebase", "-q", "main", "collab/alice"]);
     git(&["checkout", "-q", "main"]);
     let (t, err) = a.call("ready", json!({}));
     assert!(!err && t.starts_with("marked collab/alice ready"), "{t}");
