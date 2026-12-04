@@ -1973,8 +1973,6 @@ impl App {
             return;
         }
         self.recall = None;
-        // what was offered before the person wrote is past
-        self.ghosts.clear();
         if self.sent.last().is_none_or(|l| l != text) {
             if self.sent.len() == SENT {
                 self.sent.remove(0);
@@ -4589,14 +4587,13 @@ mod tests {
         assert!(app.ghosts.is_empty());
         app.input.clear();
         app.agent_event(0, AgentEvent::Suggestion("look at the lexer".into()));
-        app.input.set("x".into());
+        app.input.set("@bob x".into());
         app.key(tab);
-        assert_eq!(app.input.text(), "x");
-        // a message the person sends makes it past
+        assert_eq!(app.input.text(), "@bob x");
+        // a message to another member leaves alice's
         app.key(KeyEvent::from(KeyCode::Enter));
-        assert!(app.ghosts.is_empty());
-        // and so does its member's next turn, not another's
-        app.agent_event(0, AgentEvent::Suggestion("look at the lexer".into()));
+        assert_eq!(app.ghosts, ["@alice look at the lexer"]);
+        // its member's next turn makes it past, not another's
         app.agent_event(1, AgentEvent::Suggestion("merge it".into()));
         app.agents[0].status = Status::Working;
         app.agents[1].status = Status::Working;
