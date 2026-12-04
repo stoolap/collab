@@ -1400,6 +1400,8 @@ impl App {
                     line["detail"] = crate::tui::ci::summary(jobs).into();
                 } else if let Some(d) = &c.diags {
                     line["detail"] = crate::tui::diags::summary(d).into();
+                } else if let Some(m) = &c.matches {
+                    line["detail"] = m.summary().into();
                 } else if !l.why.is_empty() {
                     line["detail"] = l.why.into();
                 }
@@ -2216,6 +2218,10 @@ impl App {
                 let out = if self.carries(i) { output(&e.detail) } else { "" };
                 let tail = state == ToolState::Failed && e.diff.is_empty() && !out.is_empty();
                 let mut t = timed(tool_card(&e.who, &e.text, status, e.run, !tail).key(i), e.since, e.took).on_toggle(move |c| Msg::Unfold(i, !c));
+                // a search's head says what it found: "5 matches in 4 files"
+                if let Some(m) = &e.matches {
+                    t = t.prop("note", m.summary());
+                }
                 if !e.diff.is_empty() {
                     // numbered lines in the file's colors
                     let path = tool_line(&e.text).target;

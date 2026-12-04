@@ -1,0 +1,14 @@
+# ann's grep: its line says the matches and files; opened, the card shows
+# them by file with their line numbers, Raw the output itself
+type "@ann find the readers"
+key Return
+settle 1
+# real time for ann's play: settle's waits are app time
+split down
+run "sleep 3" done
+close
+settle 2
+shot matches
+click 300 248
+wait 800
+shot matches-open

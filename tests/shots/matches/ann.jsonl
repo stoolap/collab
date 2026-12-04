@@ -1,0 +1,5 @@
+{"type":"system","subtype":"init","session_id":"shot-ann"}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"grep -rn 'fn read' src | head -20"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":false,"content":"src/store.rs:88:    pub fn read(&self, member: &str) -> Result<Vec<Message>> {\nsrc/store.rs:142:    fn read_since(&self, id: i64) -> Result<Vec<Message>> {\nsrc/tui/testrun.rs:36:    pub(super) fn read(out: &str) -> Option<TestRun> {\nsrc/tui/matches.rs:49:    pub(super) fn read(out: &str) -> Option<Matches> {\nsrc/hub.rs:310:    pub fn read(&self, name: &str) -> Value {"}]}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"Five readers; the store's is the one to change."}]}}
+{"type":"result","subtype":"success","is_error":false,"result":"Five readers; the store's is the one to change."}

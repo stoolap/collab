@@ -43,6 +43,7 @@ use crate::store::Refusal;
 mod ci;
 mod diags;
 mod gitdiff;
+mod matches;
 mod testrun;
 mod tsp;
 
@@ -152,6 +153,8 @@ struct Entry {
     ci: Option<Vec<ci::Job>>,
     /// A cargo call's errors and warnings, read from its output once it ended.
     diags: Option<Vec<diags::Diag>>,
+    /// A grep's or rg's matches, read from its output once it ended.
+    matches: Option<matches::Matches>,
 }
 
 struct AskReq {
@@ -808,6 +811,7 @@ impl App {
             diffs: Vec::new(),
             ci: None,
             diags: None,
+            matches: None,
         })
     }
 
@@ -997,6 +1001,7 @@ impl App {
             let diffs = out.map(gitdiff::read).unwrap_or_default();
             let ci = out.filter(|_| k.text.contains("gh ")).and_then(ci::read);
             let diags = out.filter(|_| k.text.contains("cargo ")).and_then(diags::read);
+            let matches = out.filter(|_| k.text.strip_prefix("Bash ").is_some_and(matches::search)).and_then(matches::Matches::read);
             let ix = self.push(Entry {
                 at: k.at,
                 who: k.who,
@@ -1017,6 +1022,7 @@ impl App {
                 diffs,
                 ci,
                 diags,
+                matches,
             });
             if self.entries[ix].who == SYSTEM && kind == Kind::Notice {
                 if let Some((id, title)) = tsp::task_named(&self.entries[ix].text).filter(|_| matches!(self.entries[ix].topic.as_str(), "task" | "claim")) {
@@ -1450,6 +1456,7 @@ impl App {
                 e.diffs = out.map(gitdiff::read).unwrap_or_default();
                 e.ci = out.filter(|_| e.text.contains("gh ")).and_then(ci::read);
                 e.diags = out.filter(|_| e.text.contains("cargo ")).and_then(diags::read);
+                e.matches = out.filter(|_| e.text.strip_prefix("Bash ").is_some_and(matches::search)).and_then(matches::Matches::read);
             }
             AgentEvent::Ask { request_id, tool, input, suggestions } => {
                 let s = agents::summary(&tool, &input, &self.agents[i].dir);

@@ -18,6 +18,7 @@
 
 use super::*;
 use crate::tui::gitdiff::FileDiff;
+use crate::tui::matches::Matches;
 use crate::tui::{COMMANDS, Entry, ci, context_span, diags};
 
 /// A group of keys: its head, then each key's ids and what it does.
@@ -418,14 +419,39 @@ pub(super) fn output_node(e: &Entry, out: &str, key: String) -> Node<Msg> {
 }
 
 /// What collab reads a call's output as, and its view of it: a diff's
-/// files, a test run's counts and failed tests, a CI run's jobs, or a
-/// build's errors and warnings.
+/// files, a test run's counts and failed tests, a CI run's jobs, a
+/// build's errors and warnings, or a search's matches by file.
 fn native(e: &Entry) -> Option<(&'static str, Node<Msg>)> {
     (!e.diffs.is_empty())
         .then(|| ("git diff", diff_view(&e.diffs)))
         .or_else(|| e.tests.as_ref().map(|run| (run.lens, tests_view(run))))
         .or_else(|| e.ci.as_deref().map(|jobs| ("CI", ci_view(jobs))))
         .or_else(|| e.diags.as_deref().map(|d| ("Compiler diagnostics", diags_view(d))))
+        .or_else(|| e.matches.as_ref().map(|m| ("Matches", matches_view(m))))
+}
+
+/// How many files a search's view shows: the rest are under Raw.
+const MATCH_FILES: usize = 12;
+
+/// A search's matches: each file with its count, and its first lines under
+/// it, numbered when the output numbered them.
+fn matches_view(m: &Matches) -> Node<Msg> {
+    let mut native = ui::col().key("native");
+    for (k, f) in m.files.iter().take(MATCH_FILES).enumerate() {
+        let mut head = vec![ui::span(f.path.clone()).style(ui::Token::Path)];
+        if f.count > 0 {
+            head.push(ui::span(format!("  {}", f.count)).style(ui::Token::Dim));
+        }
+        native = native.child(ui::text(head).key(format!("file.{k}")));
+        for (j, (n, text)) in f.lines.iter().enumerate() {
+            let n = n.map_or(String::new(), |n| format!("{n:>5}  "));
+            native = native.child(ui::text(vec![ui::span(n).style(ui::Token::Dim), ui::span(text.clone())]).key(format!("line.{k}.{j}")));
+        }
+    }
+    if let Some(hidden) = m.files.len().checked_sub(MATCH_FILES).filter(|&n| n > 0) {
+        native = native.child(ui::text(vec![ui::span(format!("{hidden} more files (Raw shows everything)")).style(ui::Token::Dim)]).key("more"));
+    }
+    native.into()
 }
 
 /// A test run's counts, then each failed test and why.
