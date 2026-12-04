@@ -2240,8 +2240,7 @@ impl App {
                 let range = format!("{before}..{after}");
                 let stat = head(git(&["diff", "--shortstat", &range])).unwrap_or_default();
                 let _ = self.hub.post(SYSTEM, "merge", &format!("merged {branch} into {base} ({range}): {stat}"));
-                let unmerged = marked.is_some() && head(git(&["rev-parse", &branch])) != marked;
-                if unmerged {
+                if marked.is_some() && head(git(&["rev-parse", &branch])) != marked {
                     self.info(format!("{branch} has commits after the one marked ready; they were not merged"));
                 }
                 // its work is in: a context past half its window is compacted,
