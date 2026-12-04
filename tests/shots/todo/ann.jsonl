@@ -1,0 +1,7 @@
+{"type":"system","subtype":"init","session_id":"shot-ann"}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"TodoWrite","input":{"todos":[{"content":"Read how a tool card is drawn","activeForm":"Reading how a tool card is drawn","status":"completed"},{"content":"Draw TodoWrite as a checklist","activeForm":"Drawing TodoWrite as a checklist","status":"in_progress"},{"content":"Test the item states","activeForm":"Testing the item states","status":"pending"},{"content":"Take the shot and commit","activeForm":"Taking the shot","status":"pending"}]}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"Todos have been modified successfully."}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"Bash","input":{"command":"grep -n todo_view src/tui/tsp/cards.rs"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","content":"429:pub(super) fn todo_view(e: &Entry)"}]}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"Working on it."}]}}
+{"type":"result","subtype":"success","is_error":false,"result":"Working on it."}

@@ -2255,6 +2255,10 @@ impl App {
                 if let Some(m) = &e.matches {
                     t = t.prop("note", m.summary());
                 }
+                // a member's plan, open as a checklist: its items, not its output
+                if let Some((note, list)) = todo_view(e) {
+                    return t.prop("note", note).child(list);
+                }
                 if !e.diff.is_empty() {
                     // numbered lines in the file's colors
                     let path = tool_line(&e.text).target;
@@ -2423,6 +2427,31 @@ mod tests {
         let allocs = (crate::ALLOCS.load(std::sync::atomic::Ordering::Relaxed) - allocs) / u64::from(n);
         println!("{} entries: {took:?}, {allocs} allocations and {} bytes sent per streamed token", app.entries.len(), ops_bytes / n as usize);
         println!("view {:?}, tree {:?}, diff {:?}", parts[0] / n, parts[1] / n, parts[2] / n);
+    }
+
+    #[test]
+    fn a_todo_list_shows_as_a_checklist() {
+        use crate::agents::AgentEvent;
+        let mut app = app();
+        let todos = serde_json::json!({ "todos": [
+            { "content": "Read the code", "activeForm": "Reading the code", "status": "completed" },
+            { "content": "Run the tests", "activeForm": "Running the tests", "status": "in_progress" },
+            { "content": "Commit", "activeForm": "Committing", "status": "pending" },
+        ]});
+        app.agent_event(0, AgentEvent::ToolUse { id: "1".into(), name: "Bash".into(), input: serde_json::json!({ "command": "ls" }) });
+        app.agent_event(0, AgentEvent::ToolUse { id: "2".into(), name: "TodoWrite".into(), input: todos });
+        app.agent_event(0, AgentEvent::ToolResult { id: "2".into(), is_error: false, text: "Todos have been modified successfully".into() });
+        let n = app.entries.len() - 1;
+        // out of the run: the call before stays, the plan is not hidden by the next
+        app.agent_event(0, AgentEvent::ToolUse { id: "3".into(), name: "Bash".into(), input: serde_json::json!({ "command": "cargo test" }) });
+        assert!(!app.entries[n].hidden && app.entries[n].run == 0);
+        let c = app.node(n, false, false).to_json();
+        assert_eq!((&c["p"]["target"], &c["p"]["note"]), (&serde_json::json!("Running the tests"), &serde_json::json!("1/3 done")));
+        let list = c["c"].as_array().unwrap().iter().find(|k| k["k"] == "checklist").unwrap();
+        let status: Vec<_> = list["p"]["phases"][0]["items"].as_array().unwrap().iter().map(|i| i["status"].as_str().unwrap()).collect();
+        assert_eq!(status, ["done", "active", "pending"]);
+        // its result's words are not shown
+        assert!(!c.to_string().contains("modified successfully"));
     }
 
     #[test]

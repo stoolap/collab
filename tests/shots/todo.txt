@@ -1,0 +1,11 @@
+# ann writes its plan with TodoWrite: a checklist card, the item in hand
+# lit and in its head, "1/4 done"; the call after stays apart from it
+type "@ann plan it"
+key Return
+settle 1
+# real time for ann's play: settle's waits are app time
+split down
+run "sleep 3" done
+close
+settle 2
+shot todo

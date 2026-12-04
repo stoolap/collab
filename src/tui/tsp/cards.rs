@@ -413,6 +413,31 @@ pub(super) fn output(detail: &str) -> &str {
     tail.split_once('\n').map_or(tail, |(_, t)| t)
 }
 
+/// A TodoWrite's list as tern's checklist, and its head's count ("2/5
+/// done"): the member's plan, the item it works on lit.
+pub(super) fn todo_view(e: &Entry) -> Option<(String, Node<Msg>)> {
+    if tool_line(&e.text).name != "TodoWrite" {
+        return None;
+    }
+    let input = e.detail.split_once("\n\n── result ──\n").map_or(e.detail.as_str(), |(i, _)| i);
+    let todos: Vec<serde_json::Value> = serde_json::from_str::<serde_json::Value>(input).ok()?["todos"].as_array()?.clone();
+    let items: Vec<serde_json::Value> = todos
+        .iter()
+        .enumerate()
+        .map(|(k, t)| {
+            let status = match t["status"].as_str() {
+                Some("completed") => "done",
+                Some("in_progress") => "active",
+                _ => "pending",
+            };
+            serde_json::json!({ "id": k.to_string(), "text": t["content"].as_str().unwrap_or_default(), "status": status })
+        })
+        .collect();
+    let done = items.iter().filter(|i| i["status"] == "done").count();
+    let list = ui::node("checklist").key("todos").prop("mode", "full").prop("phases", serde_json::json!([{ "id": "todos", "items": items }]));
+    Some((format!("{done}/{} done", items.len()), list))
+}
+
 /// A call's output in its card: in tern's command block when collab reads
 /// it as something, its own view beside the output itself under Raw; else
 /// as it came.

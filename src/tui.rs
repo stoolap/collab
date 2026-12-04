@@ -1471,6 +1471,11 @@ impl App {
                     self.runs[i] = None;
                     return;
                 }
+                // so is the member's plan
+                if tool == "TodoWrite" {
+                    self.runs[i] = None;
+                    return;
+                }
                 // the run shows as its latest call; a failed call stays out of it
                 if let Some(prev) = self.runs[i].filter(|&p| self.entries[p].kind != Kind::Tool(ToolState::Failed)) {
                     self.entries[prev].hidden = true;

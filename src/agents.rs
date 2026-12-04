@@ -647,6 +647,13 @@ pub fn summary(name: &str, input: &Value, dir: &Path) -> String {
         "WebFetch" => field("url").to_owned(),
         "WebSearch" => field("query").to_owned(),
         "Task" | "Agent" => field("description").to_owned(),
+        // the plan's item in hand: "Running the tests"
+        "TodoWrite" => input["todos"]
+            .as_array()
+            .and_then(|t| t.iter().find(|t| t["status"] == "in_progress"))
+            .and_then(|t| t["activeForm"].as_str().or(t["content"].as_str()))
+            .unwrap_or_default()
+            .to_owned(),
         _ => {
             let mut s = input.to_string();
             if s == "{}" {
