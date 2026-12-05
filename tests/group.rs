@@ -509,12 +509,15 @@ fn stopping_keeps_what_members_hold() {
         g.hub.stop();
     }
     let deadline = Instant::now() + Duration::from_secs(5);
+    // the board shows whole once, perhaps a read before alice is gone
+    let mut reads = String::new();
     loop {
         let (t, _) = b.call("read", json!({}));
+        reads.push_str(&t);
         let online = t.lines().next().unwrap_or_default();
         if !online.contains("alice") {
             // no "left" line either: collab's "started again" says it
-            assert!(!t.contains("@alice left") && !t.contains("reopened") && t.contains("task 1 (@alice) one"), "{t}");
+            assert!(!reads.contains("@alice left") && !reads.contains("reopened") && reads.contains("task 1 (@alice) one"), "{reads}");
             break;
         }
         assert!(Instant::now() < deadline, "alice's leave never showed: {t}");
