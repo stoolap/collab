@@ -1997,10 +1997,6 @@ impl App {
         read.is_ok() && msgs.iter().any(|m| m.author != SYSTEM && m.author != name)
     }
 
-    /// Where the group's rules are and what a rule is, for /help: the file
-    /// is the group's, out of the project, so the person would not find it;
-    /// and where what the person allowed always is, to take
-    /// a rule back.
     /// Of the wakes held over a restart, those about a message the member
     /// read while the restart waited go, as a turn's end flushes none it
     /// read: else an old review's wake comes for a task done long before.

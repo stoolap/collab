@@ -33,6 +33,8 @@ pub(in crate::tui) const KEYS: &[KeyGroup] = &[
         &[
             (&["enter"], "send to the group; @name only to that member, !@name interrupts its turn"),
             (&["alt+enter", "ctrl+j"], "a new line"),
+            (&["$"], "a shell command of yours, run in the main checkout: its card shows here, no member spends on it (/stop $ ends it)"),
+            (&["paste"], "an image's path pasted goes to the members to open (.png .jpg .gif .webp)"),
             (&["up", "down"], "what you sent before; past the newest, your draft"),
             (&["ctrl+r"], "search what you sent: the line is the query, enter takes the pick, esc gives your draft back"),
             (&["alt+up"], "take back your newest message no member has yet, to edit"),
