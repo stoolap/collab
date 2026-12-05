@@ -4956,7 +4956,7 @@ impl App {
             if lanes.len() > fit { format!("lanes {}–{} of {} ↑↓ · ", top + 1, (top + fit).min(lanes.len()), lanes.len()) } else { String::new() };
         let title = format!(" Work Tape · {more}a member's name opens its stream · Esc closes ");
         f.render_widget(Clear, area);
-        f.render_widget(Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title(title)), area);
+        f.render_widget(Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title(hint(&title, area.width))), area);
     }
 
     /// Tells the hub what each member is doing, for the others' `read`.
@@ -11330,6 +11330,8 @@ mod tests {
         let rows: Vec<&str> = text.lines().filter(|l| l.contains('┐') || l.contains('┘')).collect();
         assert!(rows.len() == 2 && rows.iter().all(|l| l.trim_end().ends_with("─┐") || l.trim_end().ends_with("─┘")), "{text}");
         assert!(text.contains("└ Tab member · ↑↓ model · Enter switches it ─"), "{text}");
+        let text = screen("tape", 60, 24, false).unwrap();
+        assert!(text.contains("┌ Work Tape · a member's name opens its stream ─"), "{text}");
     }
 
     #[test]
