@@ -61,7 +61,7 @@ const KEY_W: &str = "20ch";
 /// omp's keys overlay: tern's keys, then the commands, each group rows of
 /// keycaps and what they do. Rows, not a table: a table cuts a long
 /// description, a row's text wraps.
-pub(super) fn keys_panel(rules: String) -> Node<Msg> {
+pub(super) fn keys_panel(rules: String, allowed: String) -> Node<Msg> {
     let rows = |rows: Vec<(Vec<Span>, &str)>| {
         ui::col().key("t").gap(ui::Gap::Sm).children(rows.into_iter().enumerate().map(|(n, (k, what))| {
             ui::row()
@@ -79,8 +79,18 @@ pub(super) fn keys_panel(rules: String) -> Node<Msg> {
             ui::section().key(head.to_lowercase()).head(*head).role("omp.hotkeys.group").child(rows(keys)).into()
         })
         .collect();
-    // where the group's rules are, for the person to edit; beside A member asks, so the commands start a row
-    groups.push(ui::section().key("rules").head("Rules").role("omp.hotkeys.group").child(ui::text(rules).key("t")).into());
+    // what a rule is, one to show its form, and where the two files are, for the person to edit; plain words, not
+    // the rules file's own dense line (semih #5020); beside A member asks, so the commands start a row
+    let example = vec![Span::new("Bash | git stash pop | Never pop the shared stash").style(ui::Token::Code)];
+    let files = rows(vec![(vec![Span::new("rules file")], &rules), (vec![Span::new("always allowed")], &allowed)]);
+    let rule = ui::col()
+        .key("t")
+        .gap(ui::Gap::Sm)
+        .child(ui::text("A rule refuses a member's tool call before it runs, and tells the member why. One a line: the tool | text its call holds | what to tell it. For example:").key("what"))
+        .child(ui::text(example).key("eg"))
+        .child(files.key("files"))
+        .child(ui::text("Ctrl+A adds to always allowed; delete a line to take it back.").key("ctrl-a"));
+    groups.push(ui::section().key("rules").head("Rules").role("omp.hotkeys.group").child(rule).into());
     // the commands in two halves side by side, so the long list takes the sheet's width, not one column (semih #5011)
     let commands = |c: &[(&str, &'static str)]| c.iter().map(|(c, what)| (vec![Span::new(*c).style(ui::Token::Code)], *what)).collect();
     let (first, second) = COMMANDS.split_at(COMMANDS.len().div_ceil(2));

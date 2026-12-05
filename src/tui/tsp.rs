@@ -1100,7 +1100,10 @@ impl App {
                 };
                 layer.push(inbox(vec![body], close_x().into()));
             }
-            Some((Panel::Keys, _)) => layer.push(keys_panel(self.rules_help())),
+            Some((Panel::Keys, _)) => layer.push(keys_panel(
+                self.paths.data.join(crate::rules::FILE).display().to_string(),
+                self.paths.data.join(crate::agents::ALLOWED).display().to_string(),
+            )),
             Some((Panel::Diff, _)) => layer.extend(self.diff_panel()),
             Some((Panel::Branch, _)) => layer.push(self.branch_picker()),
             Some((Panel::Copy, _)) => layer.push(self.copy_picker()),
@@ -4146,9 +4149,11 @@ mod tests {
         let count = |g: &serde_json::Value| g["c"][0]["c"].as_array().unwrap().len();
         assert_eq!(count(&groups[4]) + count(&groups[5]), crate::tui::COMMANDS.len());
         assert!(count(&groups[4]) - count(&groups[5]) <= 1);
-        // where the rules are, for the person to edit
+        // what a rule is, in plain words, and where the rules and the always allowed are, for the person to edit
         let rules = app.paths.data.join(crate::rules::FILE).display().to_string();
-        assert!(groups[3].to_string().contains(&rules), "{}", groups[3]);
+        let allowed = app.paths.data.join(crate::agents::ALLOWED).display().to_string();
+        let r = groups[3].to_string();
+        assert!(r.contains(&rules) && r.contains(&allowed) && r.contains("refuses a member's tool call") && r.contains("Bash | git stash pop"), "{r}");
         let s = o.to_string();
         assert!(s.contains(r#"{"t":"ctrl+t","s":"key"}"#) && s.contains("/restart"), "{s}");
         // Ctrl+D leaves, not Ctrl+C
@@ -6450,7 +6455,7 @@ mod tests {
         app.submit("/resume");
         assert!(app.entries.last().unwrap().text.contains("not paused"));
         // the Help sheet lists both
-        let help = super::keys_panel(String::new()).to_json().to_string();
+        let help = super::keys_panel(String::new(), String::new()).to_json().to_string();
         assert!(help.contains("/pause") && help.contains("/resume"));
     }
 
