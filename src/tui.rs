@@ -542,6 +542,9 @@ struct App {
     put_off: HashSet<i64>,
     /// The poll over the composer and the option its ❯ is on.
     poll_at: (i64, usize),
+    /// The why being written in the poll card's None of these row, and
+    /// its poll.
+    poll_why: Option<(i64, String)>,
     /// The permission ask over the composer (its entry) and the answer
     /// its ❯ is on.
     ask_at: (usize, usize),
@@ -865,6 +868,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         reached: HashSet::new(),
         put_off: HashSet::new(),
         poll_at: (0, 0),
+        poll_why: None,
         ask_at: (0, 0),
         claims: HashMap::new(),
         unpriced: Vec::new(),
@@ -3183,40 +3187,51 @@ impl App {
             }
         }
         // a poll not voted on takes the keys as Claude Code's question
-        // does (semih #5872): with nothing written, ↑↓ move its ❯, Enter
-        // or 1–n picks, Esc puts it off; picked, the composer is its why
-        // and Esc goes back to the options
+        // does (semih #5872, #5900), with nothing written: ↑↓ move its ❯,
+        // Enter or 1–n votes at once, ←→ go to the other polls, Esc puts
+        // it off; None of these first takes its why in its row
         if !ctrl
             && !alt
             && self.panel.is_none()
             && self.searching.is_none()
             && !self.tern
-            && let Some((id, .., options, _)) = self.ballot()
+            && self.input.is_empty()
+            && let Some((id, .., options, tabs)) = self.ballot()
         {
             let n = options.len();
             let at = if self.poll_at.0 == id { self.poll_at.1.min(n - 1) } else { 0 };
-            if self.input.is_empty() {
+            if let Some((w, mut why)) = self.poll_why.take()
+                && w == id
+            {
                 match k.code {
-                    KeyCode::Up => self.poll_at = (id, (at + n - 1) % n),
-                    KeyCode::Down => self.poll_at = (id, (at + 1) % n),
-                    KeyCode::Enter => self.input.set(format!("/vote {id} {} ", at + 1)),
-                    KeyCode::Esc => _ = self.put_off.insert(id),
-                    KeyCode::Char(c) => {
-                        if let Some(d) = c.to_digit(10).map(|d| d as usize).filter(|d| (1..=n).contains(d)) {
-                            self.poll_at = (id, d - 1);
-                            self.input.set(format!("/vote {id} {d} "));
-                        }
-                    }
-                    _ => return self.key_rest(k),
+                    KeyCode::Char(c) => why.push(c),
+                    KeyCode::Backspace if why.pop().is_none() => return,
+                    KeyCode::Enter if !why.trim().is_empty() => return self.vote_now(id, at + 1, why.trim()),
+                    KeyCode::Esc | KeyCode::Up | KeyCode::Down => return,
+                    _ => {}
                 }
+                self.poll_why = Some((w, why));
                 return;
             }
-            if k.code == KeyCode::Esc
-                && let Some(pick) = self.ballot_pick(id)
-            {
-                self.poll_at = (id, pick.saturating_sub(1).min(n - 1));
-                return self.input.set(String::new());
+            match k.code {
+                KeyCode::Up => self.poll_at = (id, (at + n - 1) % n),
+                KeyCode::Down => self.poll_at = (id, (at + 1) % n),
+                KeyCode::Left | KeyCode::Right if tabs.len() > 1 => {
+                    let i = tabs.iter().position(|&t| t == id).unwrap_or(0);
+                    let next = if k.code == KeyCode::Left { (i + tabs.len() - 1) % tabs.len() } else { (i + 1) % tabs.len() };
+                    self.put_off.remove(&tabs[next]);
+                    self.poll_at = (tabs[next], 0);
+                }
+                KeyCode::Enter => self.poll_pick(id, at + 1),
+                KeyCode::Esc => _ = self.put_off.insert(id),
+                KeyCode::Char(c) => {
+                    if let Some(d) = c.to_digit(10).map(|d| d as usize).filter(|d| (1..=n).contains(d)) {
+                        self.poll_pick(id, d);
+                    }
+                }
+                _ => return self.key_rest(k),
             }
+            return;
         }
         self.key_rest(k)
     }
@@ -3311,26 +3326,6 @@ impl App {
                     _ => Filter::All,
                 };
                 self.sel = None;
-            }
-            // the poll over the composer: Alt+N picks its Nth option, a why
-            // written stays; Alt+P puts it off for the next
-            KeyCode::Char(c @ '1'..='9') if alt && !ctrl && self.ballot().is_some() => {
-                if let Some((id, .., options, _)) = self.ballot()
-                    && let Some(n) = c.to_digit(10).filter(|&n| n as usize <= options.len())
-                {
-                    let why = self.voting().map(|(_, b)| self.input.text()[b..].to_owned()).unwrap_or_default();
-                    self.input.set(format!("/vote {id} {n} {why}"));
-                }
-            }
-            KeyCode::Char('p') if alt && !ctrl && self.ballot().is_some_and(|b| b.4 > 0) => {
-                if let Some((id, ..)) = self.ballot() {
-                    self.put_off.insert(id);
-                    // every one put off: from the first again, past this one
-                    if self.ballot().is_none() {
-                        self.put_off.clear();
-                        self.put_off.insert(id);
-                    }
-                }
             }
             KeyCode::Char(c) if !ctrl => self.input.insert(c),
             // a pick in the composer votes, the why after it if any
@@ -4363,7 +4358,9 @@ impl App {
         let width = f.area().width.saturating_sub(2) as usize;
         let (rows, cursor) = self.input.layout(width);
         // a rule, then the rows written, from 1 up to 8
-        let input_h = rows.len().clamp(1, 8) as u16 + 1;
+        // none while the poll card stands in its place
+        let card = self.poll_card();
+        let input_h = if card { 0 } else { rows.len().clamp(1, 8) as u16 + 1 };
         // a permission ask, and a poll the person has not voted on under it
         // (behind the ask it was never seen, semih #5843)
         let ask_h = (self.ask_lines(f.area().width).len() + self.ballot_lines(f.area().width).len()) as u16;
@@ -4450,7 +4447,9 @@ impl App {
         for n in 0..commands.len().min(LIST_ROWS) as u16 {
             self.hit(Rect { y: list.y + n, height: 1, ..list }, tsp::Msg::Pick(first + n as usize));
         }
-        self.draw_input(f, input, rows, cursor);
+        if !card {
+            self.draw_input(f, input, rows, cursor);
+        }
         let (line, buttons) = self.composer_line(rule.width as usize);
         for (x, w, m) in buttons {
             self.hit(Rect { x: rule.x + x, y: rule.y, width: w, height: 1 }, m);
@@ -5162,9 +5161,10 @@ impl App {
 
     /// The open poll the person has not voted on that shows over the
     /// composer, as tern's ballot: its id, how many voted, its question, its
-    /// options, and how many more wait behind it. Those put off by Alt+P
-    /// come after the rest.
-    fn ballot(&self) -> Option<(i64, String, String, Vec<String>, usize)> {
+    /// options, and every open one's id, for the card's tabs. It is the one
+    /// ←→ went to, else the first not put off by Esc.
+    #[allow(clippy::type_complexity)]
+    fn ballot(&self) -> Option<(i64, String, String, Vec<String>, Vec<i64>)> {
         if self.tern {
             return None;
         }
@@ -5178,41 +5178,88 @@ impl App {
                 open.push((id, voted, question.to_owned(), options));
             }
         }
-        let more = open.len().saturating_sub(1);
+        let tabs = open.iter().map(|b| b.0).collect();
         // every one put off (Esc): none, till its seg is clicked
-        let at = open.iter().position(|b| !self.put_off.contains(&b.0))?;
+        let at = open
+            .iter()
+            .position(|b| b.0 == self.poll_at.0 && !self.put_off.contains(&b.0))
+            .or_else(|| open.iter().position(|b| !self.put_off.contains(&b.0)))?;
         let (id, voted, q, o) = open.swap_remove(at);
-        Some((id, voted, q, o, more))
+        Some((id, voted, q, o, tabs))
     }
 
-    /// The option of poll `id` picked in the composer ("/vote 3 2 why"),
-    /// from 1.
-    fn ballot_pick(&self, id: i64) -> Option<usize> {
-        self.input.text().strip_prefix(&format!("/vote {id} ")).and_then(|r| r.split(' ').next()).and_then(|n| n.parse().ok())
+    /// Whether the poll card stands in the composer's place, as Claude
+    /// Code's question does (semih #5900): a poll is open and nothing is
+    /// written, no panel or search over it.
+    fn poll_card(&self) -> bool {
+        self.panel.is_none() && self.searching.is_none() && self.input.is_empty() && self.ballot().is_some()
     }
 
-    /// The poll over the composer as Claude Code's question: its question,
-    /// each option numbered and written whole, ❯ on the one picked or
-    /// about to be, and its keys; each row with the option it is of, for
-    /// its click. With the pick in the composer, the keys say the why.
-    fn ballot_lines(&self, width: u16) -> Vec<(Line<'static>, Option<usize>)> {
-        let Some((id, voted, question, options, more)) = self.ballot() else { return Vec::new() };
-        let dim = Style::default().fg(Color::DarkGray);
-        let picked = self.ballot_pick(id);
-        let at = picked.map_or(if self.poll_at.0 == id { self.poll_at.1 } else { 0 }, |n| n.saturating_sub(1));
-        let head = Line::from(vec![
-            Span::raw(" "),
-            Span::styled(format!(" poll {id} "), Style::default().fg(Color::Black).bg(Color::Cyan)),
-            Span::styled(format!(" {voted} voted"), dim),
-        ]);
-        let keys = match picked {
-            Some(n) => format!(" {n} picked · write why below, Enter votes · Esc the options again"),
-            None => {
-                let more = if more > 0 { " · Alt+P the next" } else { "" };
-                format!(" ↑↓ move · Enter, 1–{} or a click picks · Esc later{more}", options.len())
+    /// An option of poll `id` picked on its card (from 1): it votes at
+    /// once, as Claude Code's question answers; None of these first takes
+    /// its why in its row, as the group needs one.
+    pub(super) fn poll_pick(&mut self, id: i64, n: usize) {
+        let mut options = Vec::new();
+        if !self.hub.ballot(id, &self.opts.human, &mut options).unwrap_or(false) || n == 0 || n > options.len() {
+            return;
+        }
+        self.poll_at = (id, n - 1);
+        if options[n - 1] == crate::hub::NONE {
+            return self.poll_why = Some((id, String::new()));
+        }
+        self.vote_now(id, n, "");
+    }
+
+    /// The person's vote on poll `id`: its option (from 1) and why.
+    fn vote_now(&mut self, id: i64, n: usize, why: &str) {
+        let mut out = String::new();
+        match self.hub.vote(id, &self.opts.human, &n.to_string(), why, &mut out) {
+            Ok(voted) => {
+                // voted, the cards put off come back
+                if voted {
+                    self.poll_why = None;
+                    self.put_off.clear();
+                }
+                self.info(out);
             }
+            Err(e) => self.error(format!("database error: {e}")),
+        }
+    }
+
+    /// The poll card as Claude Code's question: a rule, the open polls as
+    /// tabs, its question, each option numbered and written whole, ❯ on
+    /// the one ↑↓ moved to, and its keys; each row with the option it is
+    /// of, for its click. None of these, picked, has its why written in it.
+    fn ballot_lines(&self, width: u16) -> Vec<(Line<'static>, Option<usize>)> {
+        let Some((id, voted, question, mut options, tabs)) = self.ballot() else { return Vec::new() };
+        let dim = Style::default().fg(Color::DarkGray);
+        let at = if self.poll_at.0 == id { self.poll_at.1.min(options.len() - 1) } else { 0 };
+        let mut head = vec![Span::raw(" ")];
+        for t in &tabs {
+            let style = if *t == id { Style::default().fg(Color::Black).bg(Color::Cyan) } else { dim };
+            head.push(Span::styled(format!(" poll {t} "), style));
+        }
+        head.push(Span::styled(format!("  {voted} voted"), dim));
+        let why = self.poll_why.as_ref().filter(|(w, _)| *w == id).map(|(_, why)| why);
+        if let Some(why) = why {
+            options[at] = format!("{} · why? {why}", options[at]);
+        }
+        let keys = if why.is_some() {
+            " write why · Enter votes · Esc back".to_owned()
+        } else if !self.input.is_empty() {
+            " a click on an option votes · with nothing written, the keys too".to_owned()
+        } else {
+            let tabs = if tabs.len() > 1 { " · ←→ polls" } else { "" };
+            format!(" Enter or 1–{} votes · ↑↓ move{tabs} · Esc later", options.len())
         };
-        picker(head, &question, &options, at, keys, width)
+        let mut lines = vec![(Line::styled("─".repeat(width as usize), dim), None)];
+        lines.extend(picker(Line::from(head), &question, &options, at, keys, width));
+        // in the composer's room, blank rows set the options apart, as
+        // Claude Code's
+        let first = lines.iter().position(|l| l.1.is_some()).unwrap_or(lines.len());
+        lines.insert(first, (Line::default(), None));
+        lines.insert(lines.len() - 1, (Line::default(), None));
+        lines
     }
 
     /// The oldest permission ask over the composer as Claude Code's
@@ -5233,19 +5280,32 @@ impl App {
         picker(head, &e.text, &ANSWERS.map(|a| a.0), at, keys.into(), width)
     }
 
-    /// The poll over the composer (ballot_lines), each option's rows a
-    /// click picking it: a Mac's Option is no Alt in most terminals
-    /// (semih #5845).
+    /// The poll card (ballot_lines), each option's rows a click voting it
+    /// (a Mac's Option is no Alt in most terminals, semih #5845), each tab
+    /// a click going to its poll; the cursor after a why being written.
     fn draw_ballot(&self, f: &mut Frame, area: Rect) {
         let Some((id, ..)) = self.ballot() else { return };
-        let mut lines = Vec::new();
-        for (y, (line, n)) in self.ballot_lines(area.width).into_iter().enumerate() {
-            if let Some(n) = n.filter(|_| (y as u16) < area.height) {
-                self.hit(Rect { x: area.x, y: area.y + y as u16, width: area.width, height: 1 }, tsp::Msg::Vote(id, n.to_string()));
+        let lines = self.ballot_lines(area.width);
+        let mut x = area.x;
+        for s in lines.get(1).map_or(&[][..], |l| &l.0.spans[..]) {
+            if let Some(t) = s.content.strip_prefix(" poll ").and_then(|r| r.trim().parse().ok()) {
+                self.hit(Rect { x, y: area.y + 1, width: s.width() as u16, height: 1 }, tsp::Msg::Ballot(t));
             }
-            lines.push(line);
+            x += s.width() as u16;
         }
-        f.render_widget(Paragraph::new(lines), area);
+        let why = self.poll_why.as_ref().is_some_and(|(w, _)| *w == id);
+        let mut rows = Vec::new();
+        for (y, (line, n)) in lines.into_iter().enumerate() {
+            let y = y as u16;
+            if let Some(n) = n.filter(|_| y < area.height) {
+                self.hit(Rect { x: area.x, y: area.y + y, width: area.width, height: 1 }, tsp::Msg::Poll(id, n));
+                if why && n == self.poll_at.1 + 1 {
+                    f.set_cursor_position(Position::new((area.x + line.width() as u16).min(area.right().saturating_sub(1)), area.y + y));
+                }
+            }
+            rows.push(line);
+        }
+        f.render_widget(Paragraph::new(rows), area);
     }
 
     /// The oldest permission ask (ask_lines), each answer's rows a click
@@ -7311,6 +7371,7 @@ impl App {
             reached: HashSet::new(),
             put_off: HashSet::new(),
             poll_at: (0, 0),
+            poll_why: None,
             ask_at: (0, 0),
             claims: HashMap::new(),
             unpriced: Vec::new(),
@@ -9463,39 +9524,39 @@ mod tests {
     }
 
     #[test]
-    fn a_poll_not_voted_on_is_a_box_over_the_composer_alt_picks_enter_votes() {
+    fn a_poll_not_voted_on_stands_in_the_composers_place_and_votes_at_once() {
         let mut app = app();
         app.submit("/poll Sub-agents? | yes | no");
         app.submit("/poll Tabs? | two | four");
-        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
         let mut draw = |app: &mut App| {
             term.draw(|f| app.draw(f)).unwrap();
             buffer_text(term.backend().buffer(), false)
         };
+        let open = |app: &App, id| {
+            let mut options = Vec::new();
+            app.hub.ballot(id, &app.opts.human, &mut options).unwrap()
+        };
+        // as Claude Code's question, in the composer's place: the polls as
+        // tabs, the question, the options and the keys
         let s = draw(&mut app);
-        assert!(s.contains("poll 1  0/0 voted\n Sub-agents?\n ❯ 1. yes\n   2. no\n   3. None of these\n ↑↓ move") && s.contains("Alt+P the next"), "{s}");
-        // as Claude Code's question: ↓ moves the ❯, Enter picks, and the
-        // composer is the why
+        assert!(
+            s.contains(
+                "poll 1  poll 2   0/0 voted\n Sub-agents?\n\n ❯ 1. yes\n   2. no\n   3. None of these\n\n Enter or 1–3 votes · ↑↓ move · ←→ polls · Esc later"
+            ),
+            "{s}"
+        );
+        assert!(!s.contains("\n> "), "{s}");
+        // ↓ moves the ❯; a letter goes nowhere
         let press = |app: &mut App, code| app.key(KeyEvent::from(code));
         press(&mut app, KeyCode::Down);
-        assert!(draw(&mut app).contains(" ❯ 2. no"));
-        press(&mut app, KeyCode::Enter);
-        assert_eq!(app.input.text(), "/vote 1 2 ");
-        assert!(draw(&mut app).contains(" 2 picked · write why below, Enter votes"));
-        // Esc, the options again, the ❯ where it was; a letter goes nowhere
-        press(&mut app, KeyCode::Esc);
         press(&mut app, KeyCode::Char('x'));
         assert!(app.input.is_empty() && draw(&mut app).contains(" ❯ 2. no"));
-        // a number picks
-        press(&mut app, KeyCode::Char('1'));
-        assert_eq!(app.input.text(), "/vote 1 1 ");
-        press(&mut app, KeyCode::Esc);
-        // a click on an option's row picks it (a Mac has no Alt)
-        let s = draw(&mut app);
-        let y = s.lines().position(|l| l.contains("2. no")).unwrap_or_else(|| panic!("{s}"));
-        app.click(Position::new(40, y as u16));
-        assert_eq!(app.input.text(), "/vote 1 2 ");
-        app.input.set(String::new());
+        // → the next poll, ← back
+        press(&mut app, KeyCode::Right);
+        assert!(draw(&mut app).contains(" Tabs?\n\n ❯ 1. two"));
+        press(&mut app, KeyCode::Left);
+        assert!(draw(&mut app).contains(" Sub-agents?"));
         // a member's ask does not hide it: the poll is under the ask
         app.agent_event(
             0,
@@ -9509,30 +9570,27 @@ mod tests {
         assert!(draw(&mut app).contains(" ❯ 2. Always allow") && app.input.is_empty());
         press(&mut app, KeyCode::Esc);
         assert!(app.asks.is_empty() && draw(&mut app).contains(" Sub-agents?"));
-        // Alt+P the next; past the last, the first again
-        let alt = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::ALT);
-        app.key(alt('p'));
-        assert!(draw(&mut app).contains(" Tabs?"));
-        app.key(alt('p'));
-        assert!(draw(&mut app).contains(" Sub-agents?"));
-        // Alt+2 picks, the why written stays with another pick
-        app.key(alt('2'));
-        assert_eq!(app.input.text(), "/vote 1 2 ");
-        for c in "too costly".chars() {
-            app.key(KeyEvent::from(KeyCode::Char(c)));
+        // None of these takes its why in its row, and votes only with one
+        press(&mut app, KeyCode::Char('3'));
+        let s = draw(&mut app);
+        assert!(s.contains(" ❯ 3. None of these · why?\n\n write why · Enter votes · Esc back"), "{s}");
+        press(&mut app, KeyCode::Enter);
+        assert!(open(&app, 1));
+        for c in "later?".chars() {
+            press(&mut app, KeyCode::Char(c));
         }
-        app.key(alt('1'));
-        assert_eq!(app.input.text(), "/vote 1 1 too costly");
-        // a number past the options picks nothing
-        app.key(alt('9'));
-        assert_eq!(app.input.text(), "/vote 1 1 too costly");
-        app.key(KeyEvent::from(KeyCode::Enter));
-        assert!(app.input.is_empty());
-        let mut options = Vec::new();
-        assert!(!app.hub.ballot(1, &app.opts.human, &mut options).unwrap());
+        press(&mut app, KeyCode::Backspace);
+        assert!(draw(&mut app).contains("None of these · why? later\n") && app.input.is_empty());
+        // Esc, the options again
+        press(&mut app, KeyCode::Esc);
+        assert!(draw(&mut app).contains(" ❯ 3. None of these\n\n Enter or 1–3"));
+        // Enter votes the one the ❯ is on, at once, no why asked
+        press(&mut app, KeyCode::Up);
+        press(&mut app, KeyCode::Enter);
+        assert!(!open(&app, 1) && app.input.is_empty());
         // voted, the other shows, alone
         let s = draw(&mut app);
-        assert!(s.contains("poll 2  0/0 voted\n Tabs?") && !s.contains("Alt+P"), "{s}");
+        assert!(s.contains("  poll 2   0/0 voted\n Tabs?") && !s.contains("←→"), "{s}");
         // Esc puts it off, and the composer is the person's again; its seg
         // on the dock brings it back
         press(&mut app, KeyCode::Esc);
@@ -9542,7 +9600,13 @@ mod tests {
         assert!(!s.contains("0/0 voted"), "{s}");
         let (y, line) = s.lines().enumerate().find(|(_, l)| l.contains(" poll 2 ")).unwrap_or_else(|| panic!("{s}"));
         app.click(Position::new(line[..line.find(" poll 2 ").unwrap()].chars().count() as u16 + 2, y as u16));
-        assert!(draw(&mut app).contains("poll 2  0/0 voted\n Tabs?"));
+        // with something written the card is over the composer, a click
+        // on an option votes it
+        let s = draw(&mut app);
+        assert!(s.contains("poll 2   0/0 voted\n Tabs?") && s.contains(" a click on an option votes") && s.contains("\n> h"), "{s}");
+        let y = s.lines().position(|l| l.contains("2. four")).unwrap_or_else(|| panic!("{s}"));
+        app.click(Position::new(40, y as u16));
+        assert!(!open(&app, 2) && app.input.text() == "h");
     }
 
     #[test]
@@ -9557,7 +9621,8 @@ mod tests {
         assert!(s.contains(" ❯ 1. the top line") && s.contains("\n     members, the top") && s.contains("\n     the members, end\n   2. short"), "{s}");
         let y = s.lines().position(|l| l.contains("2. short")).unwrap_or_else(|| panic!("{s}"));
         app.click(Position::new(3, y as u16));
-        assert_eq!(app.input.text(), "/vote 1 2 ");
+        let mut options = Vec::new();
+        assert!(!app.hub.ballot(1, &app.opts.human, &mut options).unwrap());
     }
 
     #[test]

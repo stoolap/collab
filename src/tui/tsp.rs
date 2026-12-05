@@ -359,6 +359,9 @@ pub(super) enum Msg {
     Cast,
     /// A poll card's ×: the card goes, its seg stays.
     Later(i64),
+    /// An option clicked on the TUI's poll card: the poll, the option's
+    /// number; it votes at once.
+    Poll(i64, usize),
     /// A poll's seg in the footer bar: its card over the composer, before
     /// any other's, and its post in the stream.
     Ballot(i64),
@@ -507,6 +510,7 @@ impl App {
             Msg::Later(id) => {
                 self.put_off.insert(id);
             }
+            Msg::Poll(id, n) => self.poll_pick(id, n),
             Msg::Ballot(id) => {
                 let i = self.bring(id);
                 self.goto(i);
