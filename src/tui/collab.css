@@ -60,8 +60,10 @@ box-shadow: 0 18px 48px light-dark(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.55)), 0 
 [data-role='collab.logo'] .sf-img-svg { width: 72px !important; height: 68px !important; }
 /* the working spinner is the bloom in pixels (semih #4928 #4936), round (#4985): its pixels light one by one from
    the centre out, in spiral order, then go out in the same order; steps, not a fade, so it stays crisp and draws few
-   frames. The delays are negative so every pixel is in its phase from the first frame */
-@keyframes collab-pix { 0% { opacity: 1; } 50%, 100% { opacity: 0; } }
+   frames. Each is lit 0.88s of 1.6s, longer than the 0.75s the lighting takes to reach the edge, so the centre comes
+   back before the edge goes out and the spinner is never empty (claude #4988). The delays are negative so every
+   pixel is in its phase from the first frame */
+@keyframes collab-pix { 0% { opacity: 1; } 55%, 100% { opacity: 0; } }
 [data-role='collab.spin'] { color: var(--sf-c-accent); flex: none; }
 [data-role='collab.spin'] .sf-img-frame { box-shadow: none; background: none; }
 [data-role='collab.spin'] .sf-img-svg { width: 18px !important; height: 18px !important; }
