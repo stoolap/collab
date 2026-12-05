@@ -6103,9 +6103,11 @@ mod tests {
         app.spin = Some("spin-blob".into());
         let r = row(&app);
         assert!(r.contains(r#""role":"collab.spin""#) && r.contains("spin-blob") && !r.contains(r#""k":"spinner""#), "{r}");
-        assert!(SHEET.contains("\n[data-role='collab.spin'] rect { animation: collab-pix 1.56s steps(1, end) infinite;"));
-        assert!(SHEET.contains("\n[data-role='collab.spin'] rect:nth-child(13) { animation-delay: -0.84s; }"));
-        assert_eq!(SPIN.matches("<rect ").count(), 13);
+        // round, and a pixel goes out completely (semih #4985)
+        assert!(SHEET.contains("\n[data-role='collab.spin'] rect { animation: collab-pix 1.6s steps(1, end) infinite;"));
+        assert!(SHEET.contains("\n[data-role='collab.spin'] rect:nth-child(16) { animation-delay: -0.85s; }"));
+        assert!(SHEET.contains("@keyframes collab-pix { 0% { opacity: 1; } 50%, 100% { opacity: 0; } }"));
+        assert_eq!(SPIN.matches("<rect ").count(), 16);
         app.spin = None;
         // on one line, a command's own line ends too
         let doing = app.agents[0].doing.replace("Bash cd x\ncargo test".into());
