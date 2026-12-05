@@ -396,6 +396,9 @@ struct App {
     copied: Option<(usize, String)>,
     /// The last /context reply read, the Context sheet's: whose it is.
     usage: Option<(String, Usage)>,
+    /// The account's usage limits, as the last call of any member left
+    /// them: the Spend sheet's.
+    limits: Vec<agents::Limit>,
     /// The Agent call whose subagent's steps the Steps sheet shows.
     steps: String,
     /// The pull requests members opened, newest first, for the Branch panel:
@@ -693,6 +696,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         copy_pick: String::new(),
         copied: None,
         usage: None,
+        limits: Vec::new(),
         steps: String::new(),
         prs: Vec::new(),
         pr_seen: HashMap::new(),
@@ -855,6 +859,24 @@ fn retry_after(error: &str, tries: u32) -> Option<Duration> {
 
 fn now() -> String {
     chrono::Local::now().format("%H:%M").to_string()
+}
+
+/// A usage limit's window as said: "five_hour" is "5-hour".
+fn limit_name(name: &str) -> String {
+    match name {
+        "five_hour" => "5-hour".into(),
+        "seven_day" => "7-day".into(),
+        _ => name.replace('_', " "),
+    }
+}
+
+/// When a usage limit resets (unix seconds), local time: its time within a
+/// day, its weekday and time after.
+fn resets_at(secs: i64) -> String {
+    let Some(at) = chrono::DateTime::from_timestamp(secs, 0) else { return "later".into() };
+    let at = at.with_timezone(&chrono::Local);
+    let fmt = if at - chrono::Local::now() < chrono::TimeDelta::hours(24) { "at %H:%M" } else { "%a %H:%M" };
+    at.format(fmt).to_string()
 }
 
 /// Sets the terminal's title; not from tests, which run in someone's terminal.
@@ -2235,6 +2257,19 @@ impl App {
                     self.error(format!("@{name}'s collab MCP server failed to connect: it cannot read, post or claim; /restart starts it again"));
                 }
                 self.agents[i].init = Some(init);
+            }
+            // one account's limits, so one word for the group: a window
+            // that leaves "allowed" is said as it does, not again each call
+            // that finds it so, though every member's calls report it
+            AgentEvent::Limits(limits) => {
+                for l in &limits {
+                    let was = self.limits.iter().find(|o| o.name == l.name).map(|o| o.status.as_str());
+                    if l.status != "allowed" && was != Some(l.status.as_str()) {
+                        let state = if l.status == "rejected" { "is reached".to_owned() } else { format!("is {:.0}% used", l.used * 100.0) };
+                        self.error(format!("the account's {} usage limit {state}; it resets {}", limit_name(&l.name), resets_at(l.resets)));
+                    }
+                }
+                self.limits = limits;
             }
             // what the person might write next, to the member that thought
             // of it: the empty composer offers it, Tab takes it;
@@ -4042,6 +4077,7 @@ impl App {
             copy_pick: String::new(),
             copied: None,
             usage: None,
+            limits: Vec::new(),
             steps: String::new(),
             prs: Vec::new(),
             pr_seen: HashMap::new(),

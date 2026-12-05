@@ -1,0 +1,4 @@
+{"type":"system","subtype":"init","session_id":"shot-ann"}
+{"type":"assistant","message":{"content":[{"type":"text","text":"On it."}],"usage":{"input_tokens":2,"cache_read_input_tokens":52000,"cache_creation_input_tokens":3000}}}
+{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","resetsAt":1796400000,"rateLimitType":"five_hour","unifiedWindows":{"five_hour":{"utilization":0.92,"resetsAt":1796400000,"status":"allowed_warning"},"seven_day":{"utilization":0.75,"resetsAt":1796482800,"status":"allowed"}}}}
+{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.61,"result":"On it."}

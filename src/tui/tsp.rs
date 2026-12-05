@@ -1681,6 +1681,21 @@ impl App {
             stats.push(stat("task", "Task", format!("${:.2}", mean(&tasks)), format!("mean of {}", tasks.len())));
         }
         let mut rows: Vec<Node<Msg>> = vec![ui::row().key("stats").role("omp.usage.stats").children(stats).into()];
+        // the account's usage limits, as the last call left them: a bar
+        // each, warning past 75% and bad past 90%
+        if !self.limits.is_empty() {
+            let bars = self.limits.iter().map(|l| {
+                ui::meter()
+                    .key(l.name.clone())
+                    .value(l.used)
+                    .thresholds(ui::Thresholds { warn: Some(0.75), bad: Some(0.9) })
+                    .style(ui::MeterStyle::Bar)
+                    .label(format!("{} limit · {:.0}%", super::limit_name(&l.name), l.used * 100.0))
+                    .total(format!("resets {}", super::resets_at(l.resets)))
+                    .into()
+            });
+            rows.push(ui::col().key("limits").gap("sm").children(bars.collect::<Vec<Node<Msg>>>()).into());
+        }
         if merges.len() > 1 {
             let points: Vec<_> = merges.iter().map(|&value| ui::Point { value, ..ui::Point::default() }).collect();
             let summary = format!("each merge's group cost, ${:.2} → ${:.2}", merges[0], merges[merges.len() - 1]);
@@ -3959,6 +3974,31 @@ mod tests {
         app.agent_event(0, init("failed"));
         assert_eq!(errors(&app), 1);
         assert!(app.entries.iter().any(|e| e.kind == Kind::Error && e.text.contains("@alice's collab MCP server failed")));
+    }
+
+    #[test]
+    fn the_usage_limits_are_in_the_spend_sheet_and_a_warning_is_said_once() {
+        use crate::agents::{AgentEvent, Limit};
+        let mut app = app();
+        let limits = |used: f64, status: &str| {
+            AgentEvent::Limits(vec![Limit { name: "seven_day".into(), used, resets: chrono::Local::now().timestamp() + 3600, status: status.into() }])
+        };
+        let errors = |app: &App| app.entries.iter().filter(|e| e.kind == Kind::Error).count();
+        app.agent_event(0, limits(0.75, "allowed"));
+        assert_eq!(errors(&app), 0);
+        app.panel = Some((Panel::Spend, 0));
+        let s = app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string();
+        for want in ["7-day limit · 75%", "resets at "] {
+            assert!(s.contains(want), "{want} missing: {s}");
+        }
+        // every member's calls report it: one word as it turns, another
+        // when it is reached
+        app.agent_event(0, limits(0.92, "allowed_warning"));
+        app.agent_event(0, limits(0.93, "allowed_warning"));
+        assert_eq!(errors(&app), 1);
+        assert!(app.entries.iter().any(|e| e.kind == Kind::Error && e.text.contains("the account's 7-day usage limit is 92% used; it resets at ")));
+        app.agent_event(0, limits(1.0, "rejected"));
+        assert_eq!(errors(&app), 2);
     }
 
     #[test]

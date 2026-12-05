@@ -162,6 +162,9 @@ pub enum AgentEvent {
     Session(String),
     /// What the process said of itself as it started.
     Init(Init),
+    /// The account's usage limits, as its last call left them: the
+    /// group's, every member runs on one account.
+    Limits(Vec<Limit>),
     /// Its context was compacted: on its own when full (or asked), and the
     /// tokens it held before and after (0 when not given).
     Compacted {
@@ -207,6 +210,17 @@ pub struct Init {
     pub version: String,
     pub mode: String,
     pub servers: Vec<(String, String)>,
+}
+
+/// One usage limit's window ("five_hour", "seven_day", …): the share of it
+/// used, 0 to 1, when it resets (unix seconds) and its status ("allowed",
+/// "allowed_warning", "rejected").
+#[derive(Clone, Debug, PartialEq)]
+pub struct Limit {
+    pub name: String,
+    pub used: f64,
+    pub resets: i64,
+    pub status: String,
 }
 
 /// A shell a member runs in the background.
@@ -818,6 +832,19 @@ fn events(m: Value) -> Vec<AgentEvent> {
                 servers: m["mcp_servers"].as_array().into_iter().flatten().map(|v| (s(&v["name"]), s(&v["status"]))).collect(),
             }));
         }
+        Some("rate_limit_event") => {
+            let windows = m["rate_limit_info"]["unifiedWindows"].as_object().into_iter().flatten();
+            out.push(AgentEvent::Limits(
+                windows
+                    .map(|(name, w)| Limit {
+                        name: name.clone(),
+                        used: w["utilization"].as_f64().unwrap_or(0.0),
+                        resets: w["resetsAt"].as_i64().unwrap_or(0),
+                        status: s(&w["status"]),
+                    })
+                    .collect(),
+            ));
+        }
         Some("system") if m["subtype"] == "compact_boundary" => out.push(AgentEvent::Compacted {
             auto: m["compact_metadata"]["trigger"] != "manual",
             before: m["compact_metadata"]["pre_tokens"].as_u64().unwrap_or(0),
@@ -1123,6 +1150,16 @@ mod tests {
         assert!(matches!(&ev[..], [AgentEvent::Session(s), AgentEvent::Init(i)] if s == "s"
             && (i.model.as_str(), i.version.as_str(), i.mode.as_str()) == ("claude-opus-5-5", "2.1.3", "acceptEdits")
             && i.servers == [("collab".to_owned(), "failed".to_owned())]));
+    }
+
+    #[test]
+    fn reads_the_usage_limits() {
+        // as Claude Code 2.x writes it after a call
+        let m = json!({"type": "rate_limit_event", "rate_limit_info": {"status": "allowed", "resetsAt": 1796482800,
+            "rateLimitType": "seven_day", "unifiedWindows": {"seven_day": {"utilization": 0.75, "resetsAt": 1796482800, "status": "allowed"}}},
+            "uuid": "u", "session_id": "s"});
+        let seven = Limit { name: "seven_day".into(), used: 0.75, resets: 1796482800, status: "allowed".into() };
+        assert!(matches!(&events(m)[..], [AgentEvent::Limits(l)] if l[..] == [seven]));
     }
 
     #[test]
