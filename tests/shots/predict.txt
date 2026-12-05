@@ -9,3 +9,12 @@ shot predict
 key Tab
 settle 1
 shot predict-taken
+key Return
+settle 1
+# a long message sent before: the ghost is its line's rest, cut with …
+type "@ann read this article about the lexer, its tokens, its spans, its errors and how each of them is recovered from"
+key Return
+settle 1
+type "@ann read"
+settle 1
+shot predict-long

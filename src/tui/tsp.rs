@@ -1238,7 +1238,13 @@ impl App {
         }
         // the rest of a message sent before, for Tab or →
         if !why_shown && let Some(g) = self.history_ghost() {
-            ed = ed.ghost(g.to_owned());
+            // only its line's rest, cut: a long paste sent before is not
+            // drawn whole past the box (Tab still takes all of it)
+            let mut shown: String = g.lines().next().unwrap_or_default().chars().take(60).collect();
+            if shown.len() < g.len() {
+                shown.push('…');
+            }
+            ed = ed.ghost(shown);
         }
         // a picked reference stands out in its kind's colour
         let decor = self.ref_decor(text);
@@ -3651,6 +3657,14 @@ mod tests {
         app.sent.push("@alice look".into());
         app.input.set("@al".into());
         assert_eq!(ghost(&app), None);
+        // a long paste sent before: its first line's rest, cut, not all of
+        // it; Tab takes it whole
+        let article = format!("article {}\n{}", "word ".repeat(30), "more lines\n".repeat(20));
+        app.sent.push(article.clone());
+        app.input.set("art".into());
+        assert_eq!(ghost(&app), Some(format!("{}…", &article[3..63])));
+        app.key(KeyEvent::from(KeyCode::Tab));
+        assert_eq!(app.input.text(), article);
     }
 
     #[test]
