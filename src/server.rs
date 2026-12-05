@@ -496,6 +496,8 @@ struct ReviewArgs<'a> {
     findings: Vec<Cow<'a, str>>,
     #[serde(borrow, default)]
     nits: Vec<Cow<'a, str>>,
+    #[serde(borrow, default)]
+    checked: Vec<Cow<'a, str>>,
 }
 
 #[derive(Deserialize)]
@@ -1069,6 +1071,7 @@ impl Conn {
                 }
                 let findings: Vec<&str> = a.findings.iter().map(|f| f.trim()).filter(|f| !f.is_empty()).collect();
                 let nits: Vec<&str> = a.nits.iter().map(|f| f.trim()).filter(|f| !f.is_empty()).collect();
+                let checked: Vec<&str> = a.checked.iter().map(|f| f.trim()).filter(|f| !f.is_empty()).collect();
                 // a finding is what must change before a merge, a nit what
                 // could be better: only findings cost the owner a round
                 if !a.approve && findings.is_empty() {
@@ -1079,7 +1082,7 @@ impl Conn {
                 if a.approve && !findings.is_empty() {
                     return Err("findings must change before a merge: send it back with them, or give them as nits if it can merge as it is".into());
                 }
-                review(&self.hub, &self.root, &self.name, a.id, a.approve, note, &findings, &nits, &mut b.text).map_err(db).map(Some)
+                review(&self.hub, &self.root, &self.name, a.id, a.approve, note, &findings, &checked, &nits, &mut b.text).map_err(db).map(Some)
             }
             "ready" => self.ready(&mut b.text, &mut b.scratch).map_err(db).map(Some),
             // a measurement kept with its task and its commit, said with the
@@ -1629,8 +1632,9 @@ fn patch_id(dir: &Path, commit: &str) -> Option<String> {
 
 /// `reviewer`'s review of task `id` (a member's `review` tool, or the
 /// person's /review): approves it or sends it back with `note`, the
-/// `findings` that must change before a merge and the `nits` that need not,
-/// keeps the commit approved for the owner's ready, and tells
+/// `findings` that must change before a merge, what it `checked` (looked at,
+/// ran: so the user's own look need not do it again) and the `nits` that
+/// need not change, keeps the commit approved for the owner's ready, and tells
 /// the group, waking the owner. `out` says what was done or why not; false
 /// when refused.
 #[allow(clippy::too_many_arguments)]
@@ -1642,6 +1646,7 @@ pub fn review(
     approve: bool,
     note: &str,
     findings: &[&str],
+    checked: &[&str],
     nits: &[&str],
     out: &mut String,
 ) -> stoolap::Result<bool> {
@@ -1685,6 +1690,9 @@ pub fn review(
     let mut text = format!("@{reviewer} {verb} task {id} by @{owner} ({title}): {note}");
     for f in findings {
         let _ = write!(text, "\n- {f}");
+    }
+    for c in checked {
+        let _ = write!(text, "\n- checked: {c}");
     }
     for n in nits {
         let _ = write!(text, "\n- nit: {n}");
@@ -1815,7 +1823,7 @@ fn run_check(hub: Arc<Hub>, root: Arc<Path>, data: Arc<Path>, id: i64, commit: S
                     true => format!("its check failed at {short} in {took}"),
                     false => format!("its check could not run at {short}, which is collab's, not the change's: call done again to run it"),
                 };
-                match review(&hub, &root, SYSTEM, id, false, &note, &[why.as_str()], &[], &mut out) {
+                match review(&hub, &root, SYSTEM, id, false, &note, &[why.as_str()], &[], &[], &mut out) {
                     Ok(true) => Ok(0),
                     _ => hub.notice_to("check", &format!("✗ task {id}: {note}, so it is not approved: {why}"), Some(&owner), about("check.fail")),
                 }

@@ -2777,7 +2777,7 @@ impl App {
                 let noted: Vec<&str> = noted.iter().map(String::as_str).collect();
                 let (findings, nits) = if verdict == "ok" { (&[][..], &noted[..]) } else { (&noted[..], &[][..]) };
                 let mut out = String::new();
-                match crate::server::review(&self.hub, &self.paths.root, &human, id, verdict == "ok", note, findings, nits, &mut out) {
+                match crate::server::review(&self.hub, &self.paths.root, &human, id, verdict == "ok", note, findings, &[], nits, &mut out) {
                     Ok(sent) => {
                         if sent {
                             self.notes.retain(|x| x.task != id);

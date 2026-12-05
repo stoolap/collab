@@ -585,10 +585,17 @@ fn a_review_wakes_the_owner_and_approves_or_sends_back() {
     let (t, _) = c.call("read", json!({}));
     let reviewer = if t.contains("@bob reviews it") { &mut b } else { &mut c };
     reviewer.call("read", json!({}));
-    // a nit goes with the approval, costing no round
-    assert_eq!(reviewer.call("review", json!({"id": 2, "approve": true, "note": "good", "nits": ["parser.rs:3 a clearer name"]})).0, "approved task 2");
+    // a nit goes with the approval, costing no round; what the reviewer
+    // checked goes before it, for the user's own look
+    let checked = json!(["ran cargo test -q lexer on the done commit"]);
+    let r = reviewer.call("review", json!({"id": 2, "approve": true, "note": "good", "checked": checked, "nits": ["parser.rs:3 a clearer name"]}));
+    assert_eq!(r.0, "approved task 2");
     let (t, _) = a.call("read", json!({}));
-    assert!(t.contains("approved task 2 by @alice: good\n- nit: parser.rs:3 a clearer name\n") && t.ends_with("Tasks:\ntask 1 (@carol) lexer\n"), "{t}");
+    assert!(
+        t.contains("approved task 2 by @alice: good\n- checked: ran cargo test -q lexer on the done commit\n- nit: parser.rs:3 a clearer name\n")
+            && t.ends_with("Tasks:\ntask 1 (@carol) lexer\n"),
+        "{t}"
+    );
 }
 
 #[test]
