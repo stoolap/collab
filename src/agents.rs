@@ -25,7 +25,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::Sender;
 use std::thread;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -147,8 +147,9 @@ pub enum AgentEvent {
     AskWithdrawn {
         request_id: String,
     },
-    /// The tokens the member's context holds, after one of its replies.
-    Context(u64),
+    /// The tokens the member's context holds, after one of its replies, and
+    /// how long the prompt cache it wrote lasts (none if it wrote none).
+    Context(u64, Option<Duration>),
     /// `window`: the model's context size in tokens, 0 if not given;
     /// `error`: what a failed turn ended on ("API Error: 529 …"), its first line.
     TurnEnd {
@@ -214,6 +215,9 @@ pub struct Agent {
     /// Its context at each turn's end since collab started, the last
     /// CONTEXTS of them: a compaction is a drop.
     pub contexts: Vec<u64>,
+    /// Its prompt cache: when a reply last read or wrote it, and how long
+    /// it lasts from then.
+    pub cache: Option<(Instant, Duration)>,
     /// The shells it runs in the background; its process ending ends them.
     pub jobs: Vec<Job>,
     /// Its plan as its last TodoWrite left it: "2/5 · Running the tests",
@@ -286,6 +290,7 @@ impl Agent {
             context: 0,
             window: 0,
             contexts: Vec::new(),
+            cache: None,
             jobs: Vec::new(),
             plan: None,
             queue: Vec::new(),
@@ -703,7 +708,15 @@ fn events(m: Value) -> Vec<AgentEvent> {
             let u = &m["message"]["usage"];
             let tokens: u64 = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"].iter().filter_map(|k| u[k].as_u64()).sum();
             if tokens > 0 {
-                out.push(AgentEvent::Context(tokens));
+                let wrote = |k: &str| u["cache_creation"][k].as_u64().is_some_and(|n| n > 0);
+                let ttl = if wrote("ephemeral_1h_input_tokens") {
+                    Some(Duration::from_secs(3600))
+                } else if wrote("ephemeral_5m_input_tokens") {
+                    Some(Duration::from_secs(300))
+                } else {
+                    None
+                };
+                out.push(AgentEvent::Context(tokens, ttl));
             }
             for b in m["message"]["content"].as_array().into_iter().flatten() {
                 match b["type"].as_str() {
@@ -1020,7 +1033,14 @@ mod tests {
     fn reads_context_and_window() {
         let reply = json!({"type": "assistant", "message": {"content": [], "usage": {
             "input_tokens": 2, "cache_read_input_tokens": 140_000, "cache_creation_input_tokens": 998, "output_tokens": 50}}});
-        assert!(matches!(events(reply)[..], [AgentEvent::Context(141_000)]));
+        assert!(matches!(events(reply)[..], [AgentEvent::Context(141_000, None)]));
+        // the cache it wrote, and for how long
+        let wrote = |k: &str| {
+            json!({"type": "assistant", "message": {"content": [], "usage": {
+                "input_tokens": 2, "cache_creation_input_tokens": 998, "cache_creation": {k: 998}}}})
+        };
+        assert!(matches!(events(wrote("ephemeral_1h_input_tokens"))[..], [AgentEvent::Context(1000, Some(d))] if d.as_secs() == 3600));
+        assert!(matches!(events(wrote("ephemeral_5m_input_tokens"))[..], [AgentEvent::Context(1000, Some(d))] if d.as_secs() == 300));
         let end = json!({"type": "result", "total_cost_usd": 0.5, "modelUsage": {
             "claude-haiku": {"contextWindow": 200_000}, "claude-opus": {"contextWindow": 1_000_000}}});
         assert!(matches!(events(end)[..], [AgentEvent::TurnEnd { window: 1_000_000, .. }]));

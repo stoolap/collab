@@ -228,7 +228,14 @@ pub(super) fn tray_card(a: &Agent, board: &str) -> Node<Msg> {
     let line = |t: String, key: &str, role: &str| ui::text(t).key(key.to_owned()).role(role.to_owned()).prop("wrap", "none").prop("truncate", "end");
     // a member in a loop says so first, its card in warning tone
     let (call, tone) = if a.looping() { (format!("loop · {}", activity(a)), "warning") } else { (activity(a), tone) };
-    let doing = ui::row().key("doing").role("omp.tray.doing").child(line(call.replace('\n', " "), "call", "omp.tray.call"));
+    let mut call = vec![ui::span(call.replace('\n', " "))];
+    // an idle member's prompt cache (omp's status line): how long it stays
+    // warm, then what its next wake costs to write again
+    if let Some((text, cold)) = cache_state(a) {
+        call.push(ui::span(format!(" · {text}")).style(if cold { ui::Token::Warning } else { ui::Token::Dim }));
+    }
+    let call = ui::text(call).key("call").role("omp.tray.call").prop("wrap", "none").prop("truncate", "end");
+    let doing = ui::row().key("doing").role("omp.tray.doing").child(call);
     let mut meta = ui::row().key("meta").role("omp.tray.meta");
     // the task it holds: its own, not one it reviews ("@bob, in review by @alice")
     let owned = board.lines().filter_map(board_item).find(|(_, state, _)| state.split([' ', ',']).next() == Some(me.as_str()));
@@ -282,6 +289,16 @@ pub(super) fn tray_card(a: &Agent, board: &str) -> Node<Msg> {
         card = card.prop("actions", serde_json::json!({ "menu": [{ "id": format!("tray.stop={}", a.name), "label": "Stop turn" }] }));
     }
     card.into()
+}
+
+/// An idle member's prompt cache: how long it stays warm, or, once cold
+/// (true), how much its next wake writes again.
+pub(super) fn cache_state(a: &Agent) -> Option<(String, bool)> {
+    let (t, ttl) = a.cache.filter(|_| a.status == Status::Idle)?;
+    Some(match ttl.checked_sub(t.elapsed()) {
+        Some(left) => (format!("cache warm · {}m left", left.as_secs().div_ceil(60)), false),
+        None => (format!("cache cold · next wake re-sends ~{}k", a.context.div_ceil(1000)), true),
+    })
 }
 
 /// The ref of a member's background shell in the tray: no member's name

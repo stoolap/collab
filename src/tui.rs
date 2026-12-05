@@ -1919,7 +1919,14 @@ impl App {
             // a resume that failed ends its turn before it starts: the
             // process's exit starts a new session
             AgentEvent::TurnEnd { .. } if self.agents[i].resuming => {}
-            AgentEvent::Context(tokens) => self.agents[i].context = tokens,
+            AgentEvent::Context(tokens, ttl) => {
+                let a = &mut self.agents[i];
+                a.context = tokens;
+                // a reply that only read the cache keeps it as long again
+                if let Some(ttl) = ttl.or(a.cache.map(|c| c.1)) {
+                    a.cache = Some((Instant::now(), ttl));
+                }
+            }
             AgentEvent::TurnEnd { is_error, cost, window, error } => {
                 // a failure nobody asked for, not a /stop
                 let failed = is_error && !self.agents[i].stopped && !error.is_empty();

@@ -357,7 +357,9 @@ impl App {
             s.open(SurfaceOptions::inline().title(self.opts.name.clone().unwrap_or_else(|| "Collab".into())).role("omp.session")).map_err(io::Error::other)?;
         // the hub's and the members' events wake the wait for keys
         let waker = s.waker();
-        let wait = if waker.is_some() { None } else { Some(Duration::from_millis(200)) };
+        // and a quiet group's screen is drawn again each 30 s, for what
+        // counts time on it (an idle member's cache)
+        let wait = Some(if waker.is_some() { Duration::from_secs(30) } else { Duration::from_millis(200) });
         let (tx, events) = mpsc::channel();
         thread::spawn(move || {
             for ev in rx {
@@ -1239,6 +1241,7 @@ impl App {
         let me = format!("@{}", a.name);
         let mut meta = vec![activity(a)];
         meta.extend(super::context_span(a.context, a.window).map(|(share, _)| format!("context {share}")));
+        meta.extend(cache_state(a).map(|c| c.0));
         let mut head = ui::row()
             .key("head")
             .role("omp.tray.peek.head")
@@ -4454,6 +4457,31 @@ mod tests {
         let m = stats(&app).unwrap();
         assert_eq!((&m["k"], &m["p"]["value"], &m["p"]["label"]), (&serde_json::json!("meter"), &serde_json::json!(0.45), &serde_json::json!("45%")));
         assert_eq!(m["p"]["thresholds"], serde_json::json!({ "warn": 0.7, "bad": 0.9 }));
+    }
+
+    #[test]
+    fn an_idle_tray_card_says_how_long_its_prompt_cache_stays_warm() {
+        use crate::agents::{AgentEvent, Status};
+        let mut app = app();
+        let card = |app: &App| tray_card(&app.agents[0], "").to_json().to_string();
+        let hour = Duration::from_secs(3600);
+        // a reply that wrote a 1h cache, then one that only read it
+        app.agent_event(0, AgentEvent::Context(150_000, Some(hour)));
+        app.agents[0].cache = app.agents[0].cache.map(|(t, d)| (t - Duration::from_secs(600), d));
+        app.agent_event(0, AgentEvent::Context(151_000, None));
+        assert!(app.agents[0].cache.is_some_and(|(t, d)| t.elapsed() < Duration::from_secs(5) && d == hour));
+        // working: not said
+        app.agents[0].status = Status::Working;
+        assert!(!card(&app).contains("cache"));
+        app.agents[0].status = Status::Idle;
+        assert!(card(&app).contains("cache warm · 60m left"), "{}", card(&app));
+        // near the end
+        app.agents[0].cache = Some((Instant::now() - Duration::from_secs(3590), hour));
+        assert!(card(&app).contains("cache warm · 1m left"));
+        // past it: what the next wake writes again, in warning
+        app.agents[0].cache = Some((Instant::now() - Duration::from_secs(3700), hour));
+        let c = card(&app);
+        assert!(c.contains("cache cold · next wake re-sends ~151k") && c.contains("warning"), "{c}");
     }
 
     #[test]

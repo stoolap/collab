@@ -1,0 +1,13 @@
+# ann's turn ends with its prompt cache written for an hour: its idle tray
+# card says how long the cache stays warm (the quiet tray opened with a click on ann's dot)
+type "@ann run the tests"
+key Return
+settle 1
+# real time for ann's play: settle's waits are app time
+split down
+run "sleep 3" done
+close
+settle 2
+click 247 565
+settle 1
+shot cache
