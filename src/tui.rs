@@ -5455,7 +5455,10 @@ impl App {
         let fit = |mut l: Line<'static>| {
             let over = l.width().saturating_sub(room);
             if let Some(s) = l.spans.iter_mut().max_by_key(|s| s.width()).filter(|_| over > 0) {
-                s.content = cut(&s.content, s.width().saturating_sub(over + 1)).into();
+                // by cells, so a wide character counts its two
+                let mut keep = s.width().saturating_sub(over + 1);
+                let head: String = s.content.chars().take_while(|c| keep.checked_sub(c.width().unwrap_or(0)).map(|k| keep = k).is_some()).collect();
+                s.content = format!("{head}…").into();
             }
             l
         };
@@ -9374,6 +9377,11 @@ mod tests {
         app.log.as_mut().unwrap().0[0][3] = format!("Cards (bob #9, task 56): {}", "a long title ".repeat(8));
         let s = draw(&mut app);
         let row = s.lines().find(|l| l.contains("a long title")).unwrap();
+        assert!(row.contains("…  @bob · task 56  5m"), "{s}");
+        // wide characters too: the row keeps to its column
+        app.log.as_mut().unwrap().0[0][3] = format!("Cards (bob #9, task 56): {}", "長い題名".repeat(12));
+        let s = draw(&mut app);
+        let row = s.lines().find(|l| l.contains('長')).unwrap();
         assert!(row.contains("…  @bob · task 56  5m"), "{s}");
         // the pull request's summary
         app.key(KeyEvent::from(KeyCode::Down));
