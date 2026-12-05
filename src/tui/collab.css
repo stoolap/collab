@@ -11,6 +11,7 @@
 .sf-status[data-role='collab.beside'] .sf-seg-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sf-col.sf-tray .sf-col[data-role='omp.tray.peek'] > .sf-col[data-role='omp.tray.tail'] { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 .sf-row[data-role='omp.hud.activity'] > [data-role='omp.hud.todo'] { margin-right: 0; }
+:where(*) { overflow-wrap: break-word; }
 [data-role='omp.queue.item'] > .sf-text[data-role='omp.queue.count'] { flex: none; position: relative; top: 3px; }
 .sf-trace[data-role='collab.thoughts'] .sf-trace-row .sf-trace-title { font-style: italic; }
 .sf-trace + .sf-trace { margin-top: -12px; }

@@ -4214,6 +4214,10 @@ mod tests {
         assert_eq!(bar["p"]["role"], "collab.beside");
         // the bar's segs sized for its 14px, so a hover has room
         assert!(SHEET.contains(".sf-status[data-id='dock.bar'] .sf-seg { height: 28px; padding: 0 10px;"));
+        // a word with no space ("open_branch/pick_branch_row/…") breaks in
+        // its box, the task list's popup too, rather than run past it
+        // (semih #5244); with no weight, any rule of the kit's wins
+        assert!(SHEET.contains("\n:where(*) { overflow-wrap: break-word; }"));
         app.submit("/help");
         assert!(app.panel == Some((Panel::Keys, 0)));
         let view = app.view();
