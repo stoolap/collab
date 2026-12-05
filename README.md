@@ -48,8 +48,9 @@ newer release (a `vX.Y.Z` tag) every hour, downloads its build in the
 background, puts it in place of its own file and offers the restart in the
 corner of the screen. `collab update` does it at once; `COLLAB_NO_UPDATE=1`
 turns the background update off, and a build in a checkout never does it.
-The first start on a new release shows its notes, the changes since the
-one before.
+The first start on a new release shows what it brings: the highlights
+written for it in `.github/highlights/vX.Y.Z.md` before its tag, else its
+first five changes since the one before and a link to the rest.
 
 `collab doctor` checks what collab needs in a directory, a line each with
 the fix for what is missing: Claude Code and its sign-in, git and whether the

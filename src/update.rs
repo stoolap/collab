@@ -177,7 +177,22 @@ pub fn news(last: &str, notes: impl FnOnce(Version) -> Option<String>) -> Option
     }
     let head = format!("Updated to collab {} (was {})", shown(now), shown(last));
     let link = format!("[Release page]({})", page(now));
-    Some((head, notes(now).map_or(link.clone(), |n| format!("{n}\n\n{link}"))))
+    Some((head, notes(now).map_or(link.clone(), |n| format!("{}\n\n{link}", short(&n)))))
+}
+
+/// The part of a release's notes the start shows: its Highlights, written
+/// by hand for it; else its first 5 changes, and how many more the
+/// release page has.
+fn short(notes: &str) -> String {
+    if let Some((_, rest)) = notes.split_once("## Highlights") {
+        return rest.split("\n## ").next().unwrap_or(rest).trim().to_owned();
+    }
+    let changes = notes.lines().filter(|l| l.starts_with("- ")).count();
+    if changes <= 5 {
+        return notes.to_owned();
+    }
+    let first: Vec<&str> = notes.lines().filter(|l| l.starts_with("- ")).take(5).collect();
+    format!("{}\n\n… {} more", first.join("\n"), changes - 5)
 }
 
 #[cfg(test)]
@@ -222,6 +237,13 @@ mod tests {
             news("0.0.1", |_| Some("- Diffs show as an edit's".into())),
             Some((format!("Updated to collab {now} (was 0.0.1)"), format!("- Diffs show as an edit's\n\n{link}")))
         );
+        // a long list: its first 5 and how many more
+        let list: String = (1..=8).map(|n| format!("- change {n}\n")).collect();
+        let (_, shown) = news("0.0.1", |_| Some(list.trim().to_owned())).unwrap();
+        assert_eq!(shown, format!("- change 1\n- change 2\n- change 3\n- change 4\n- change 5\n\n… 3 more\n\n{link}"));
+        // written Highlights: only they, not all the changes under them
+        let notes = format!("## Highlights\n\n- Context picker\n- Usage limit card\n\n## All changes\n\n{list}");
+        assert_eq!(news("0.0.1", |_| Some(notes)).unwrap().1, format!("- Context picker\n- Usage limit card\n\n{link}"));
         // offline: the link alone
         assert_eq!(news("0.0.1", |_| None).map(|n| n.1), Some(link));
         // the same version, a newer one or nothing known: nothing
