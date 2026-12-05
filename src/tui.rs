@@ -4274,30 +4274,34 @@ impl App {
         let picked = self.pick.min(commands.len().saturating_sub(1));
         let queue = self.queue_lines(width);
         let work = self.work_lines(width);
+        // the board's row and the status bar only when they say something
+        let board = self.tasks_line();
+        let footer = self.footer_line(f.area().width as usize);
+        let footer_h = u16::from(!footer.1.is_empty() || !footer.0.to_string().trim().is_empty());
         // blank rows keep the stream apart from the status line above and
         // the board below; a rule closes the message line
-        let [status, _, stream, _, working, tasks, queued, ask, list, input, rule, hints] = Layout::vertical([
+        let [status, gap, stream, _, working, tasks, queued, ask, list, input, rule, hints] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Length(1),
             Constraint::Min(3),
             Constraint::Length(1),
             Constraint::Length(work.len() as u16),
-            Constraint::Length(1),
+            Constraint::Length(u16::from(!board.spans.is_empty())),
             Constraint::Length(queue.len() as u16),
             Constraint::Length(ask_h),
             Constraint::Length(commands.len() as u16),
             Constraint::Length(input_h),
             Constraint::Length(1),
-            Constraint::Length(1),
+            Constraint::Length(footer_h),
         ])
         .areas(f.area());
         f.render_widget(Paragraph::new(self.status_line(status)), status);
         self.draw_stream(f, stream);
-        self.draw_toast(f, stream);
+        self.draw_toast(f, gap);
         // a peek asked for covers the toast
         self.draw_peek(f, stream);
         f.render_widget(Paragraph::new(work), working);
-        f.render_widget(Paragraph::new(self.tasks_line()), tasks);
+        f.render_widget(Paragraph::new(board), tasks);
         for (n, (_, buttons)) in queue.iter().enumerate() {
             for (x, w, m) in buttons {
                 self.hit(Rect { x: queued.x + x, y: queued.y + n as u16, width: *w, height: 1 }, m.clone());
@@ -4326,7 +4330,7 @@ impl App {
             self.hit(Rect { y: list.y + n, height: 1, ..list }, tsp::Msg::Pick(n as usize));
         }
         self.draw_input(f, input, rows, cursor);
-        for (area, (line, buttons)) in [(rule, self.composer_line(rule.width as usize)), (hints, self.footer_line(hints.width as usize))] {
+        for (area, (line, buttons)) in [(rule, self.composer_line(rule.width as usize)), (hints, footer)] {
             for (x, w, m) in buttons {
                 self.hit(Rect { x: area.x + x, y: area.y, width: w, height: 1 }, m);
             }
@@ -4759,10 +4763,13 @@ impl App {
         let mut board = String::new();
         let _ = self.hub.board(&mut board);
         let items: Vec<(&str, &str, &str)> = board.lines().filter_map(board_item).collect();
+        let ready = self.hub.ready();
+        // nothing open, voted on or ready: no row, the stream keeps it
+        if items.is_empty() && ready.is_empty() && !board.lines().any(|l| poll_item(l).is_some()) {
+            return Line::default();
+        }
         let mut spans = vec![Span::styled(" Tasks ", Style::default().fg(Color::Black).bg(Color::Gray)), Span::raw(" ")];
-        if items.is_empty() {
-            spans.push(Span::raw("no open tasks"));
-        } else {
+        if !items.is_empty() {
             spans.push(Span::styled("Ctrl+T ", Style::default().add_modifier(Modifier::BOLD)));
         }
         // each task short: its id, who has it, the start of its title
@@ -4783,7 +4790,6 @@ impl App {
             spans.push(Span::styled(format!(" poll {id} {voted} "), Style::default().fg(Color::Black).bg(Color::Cyan)));
             spans.push(Span::raw(format!(" {}", cut(question, 28))));
         }
-        let ready = self.hub.ready();
         if !ready.is_empty() {
             let list: Vec<String> = ready.iter().map(|(n, c)| format!("@{n} {}", &c[..c.len().min(7)])).collect();
             spans.push(Span::raw("   "));
@@ -4836,30 +4842,30 @@ impl App {
         lines
     }
 
-    /// The toast at the stream's top right, as tern's, for a few seconds
-    /// after it came: a message for the person, or a notice that moved
-    /// the work, its head over its line, in its tone.
-    fn draw_toast(&self, f: &mut Frame, stream: Rect) {
+    /// The toast, as tern's, for a few seconds after it came: a message for
+    /// the person, or a notice that moved the work, in its tone, on one
+    /// line at the right of `room`, the blank row under the status line,
+    /// so it covers nothing of the stream.
+    fn draw_toast(&self, f: &mut Frame, room: Rect) {
         let Some((i, head, sub, tone)) = self.toast().filter(|t| self.entries[t.0].since.elapsed() < TOAST_FOR) else { return };
         let color = match tone {
             "success" => Color::Green,
             "error" => Color::Yellow,
             _ => Color::Cyan,
         };
-        let w = (head.chars().count().max(sub.chars().count()) as u16 + 4).min(stream.width / 2).max(20);
-        let h = if sub.is_empty() { 3 } else { 4 };
-        if stream.width < w + 2 || stream.height < h {
-            return;
-        }
-        let area = Rect { x: stream.x + stream.width - w - 1, y: stream.y, width: w, height: h };
-        let inner = (w as usize).saturating_sub(4);
-        let mut lines = vec![Line::styled(cut(&head, inner), Style::default().fg(color).add_modifier(Modifier::BOLD))];
-        if !sub.is_empty() {
-            lines.push(Line::styled(cut(&sub, inner), Style::default().fg(Color::Gray)));
-        }
-        let block = Block::default().borders(Borders::ALL).border_style(Style::default().fg(color)).padding(ratatui::widgets::Padding::horizontal(1));
-        f.render_widget(Clear, area);
-        f.render_widget(Paragraph::new(lines).block(block), area);
+        // the row's right half, less the mark and a gap at the end
+        let inner = (room.width as usize / 2).saturating_sub(3);
+        let head = cut(&head, inner);
+        let left = inner.saturating_sub(head.chars().count());
+        let sub = if sub.is_empty() || left < 8 { String::new() } else { cut(&format!(" · {sub}"), left) };
+        let line = Line::from(vec![
+            Span::styled("● ", Style::default().fg(color)),
+            Span::styled(head, Style::default().fg(color).add_modifier(Modifier::BOLD)),
+            Span::styled(sub, Style::default().fg(Color::Gray)),
+        ]);
+        let w = line.width() as u16;
+        let area = Rect { x: room.x + room.width - w - 1, width: w, ..room };
+        f.render_widget(Paragraph::new(line), area);
         // a click shows it in the stream, as the inbox's Show in stream
         self.hit(area, tsp::Msg::Goto(i));
     }
@@ -5082,20 +5088,27 @@ impl App {
         let Some(&ix) = self.asks.front() else { return self.draw_ballot(f, area) };
         let e = &self.entries[ix];
         let more = if self.asks.len() > 1 { format!(" (+{} more)", self.asks.len() - 1) } else { String::new() };
-        let lines = vec![
+        let mut lines = vec![
             Line::from(vec![
                 Span::styled(format!(" @{} asks{more} ", e.who), Style::default().fg(Color::Black).bg(Color::Magenta)),
                 Span::raw(format!(" {}", e.text)),
             ]),
-            Line::from(vec![
-                Span::styled(" Ctrl+Y", Style::default().fg(Color::Magenta).add_modifier(Modifier::BOLD)),
-                Span::raw(" allow   "),
-                Span::styled("Ctrl+A", Style::default().fg(Color::Magenta).add_modifier(Modifier::BOLD)),
-                Span::raw(" always allow, every member   "),
-                Span::styled("Ctrl+N", Style::default().fg(Color::Magenta).add_modifier(Modifier::BOLD)),
-                Span::raw(" deny"),
-            ]),
+            Line::default(),
         ];
+        // its answers as buttons, as tern's, each with its key
+        let key = Style::default().fg(Color::Magenta).add_modifier(Modifier::BOLD);
+        for (label, keys, m) in [
+            ("Allow", "Ctrl+Y", tsp::Msg::Answer(ix, true, false)),
+            ("Always allow, every member", "Ctrl+A", tsp::Msg::Answer(ix, true, true)),
+            ("Deny", "Ctrl+N", tsp::Msg::Answer(ix, false, false)),
+        ] {
+            let x = lines[1].width() as u16 + 1;
+            let button =
+                [Span::raw(" "), Span::styled(format!(" {label} "), Style::default().fg(Color::Black).bg(Color::Gray)), Span::styled(format!(" {keys} "), key)];
+            let w = button[1..].iter().map(|s| s.width() as u16).sum();
+            lines[1].spans.extend(button);
+            self.hit(Rect { x: area.x + x, y: area.y + 1, width: w, height: 1 }, m);
+        }
         f.render_widget(Paragraph::new(lines), area);
     }
 
@@ -7693,7 +7706,8 @@ mod tests {
         let s = text(&app);
         assert!(s.contains("@bob sent back task 3 by @alice") && s.contains("Lexer") && s.contains("14m · $1.20"), "{s}");
         assert!(s.contains("more lines: a click on the head opens them") && !s.contains("five"), "{s}");
-        let row = s.lines().position(|l| l.contains("@bob sent back task 3")).unwrap() as u16;
+        // in the stream, not the toast under the status line
+        let row = s.lines().skip(2).position(|l| l.contains("@bob sent back task 3")).unwrap() as u16 + 2;
         app.handle(Ev::Click(40, row));
         assert!(app.opened.contains(&back) && text(&app).contains("five"));
         // the quiet ones in a row are one rail: a line each, joins on one
@@ -8253,9 +8267,11 @@ mod tests {
         let text = screen("group", 120, 30, false).unwrap();
         // what each busy member does, after a spinner and the time since the first began
         assert!(text.lines().any(|l| l.starts_with(" ⠋ 2m | @claude asks you · @alice Bash cargo test --release")), "{text}");
-        // a message for the person, at the stream's top right
-        let toast = text.lines().position(|l| l.contains("│ @bob wrote to you")).unwrap_or_else(|| panic!("no toast:\n{text}"));
-        assert!(text.lines().nth(toast + 1).is_some_and(|l| l.contains("│ @semih task 31 is ready")), "{text}");
+        // a message for the person, one line under the status line, at
+        // its right, over none of the stream
+        let rows: Vec<&str> = text.lines().collect();
+        assert!(rows[1].trim_start().starts_with("● @bob wrote to you · @semih task 31 is ready"), "{text}");
+        assert!(rows.iter().filter(|l| l.contains("@bob wrote to you")).count() == 1, "{text}");
         // a few seconds on, it is gone
         let mut app = App::offline(&["alice"]);
         app.posted(Posted {
@@ -8275,6 +8291,17 @@ mod tests {
         assert!(draw(&app).contains("@alice wrote to you"));
         app.entries[0].since -= Duration::from_secs(9);
         assert!(!draw(&app).contains("@alice wrote to you"));
+        // a permission ask's answers are buttons: a click on Deny answers it
+        app.agent_event(
+            0,
+            AgentEvent::Ask { request_id: "r1".into(), tool: "Bash".into(), input: serde_json::json!({ "command": "ls" }), suggestions: Value::Null },
+        );
+        let text = draw(&app);
+        let (y, line) = text.lines().enumerate().find(|(_, l)| l.contains(" Deny ")).unwrap_or_else(|| panic!("{text}"));
+        assert!(line.contains(" Allow  Ctrl+Y") && line.contains(" Always allow, every member  Ctrl+A"), "{text}");
+        let x = line[..line.find(" Deny ").unwrap()].chars().count() as u16 + 1;
+        app.handle(Ev::Click(x, y as u16));
+        assert!(app.asks.is_empty());
     }
 
     #[test]
@@ -8419,10 +8446,9 @@ mod tests {
         assert!(row(0).contains("alice"), "{}", row(0));
         assert_eq!(row(1).trim(), "");
         assert!(row(2).contains("first"), "{}", row(2));
-        // at the bottom: a blank row, the board, the rule, the
-        // message line, tern's composer bar, its status bar
-        assert_eq!(row(6).trim(), "", "{}", row(6));
-        assert!(row(7).contains("Tasks"), "{}", row(7));
+        // at the bottom: a blank row, no board with nothing on it, the
+        // rule, the message line, tern's composer bar, its status bar
+        assert_eq!(row(7).trim(), "", "{}", row(7));
         assert!(row(8).starts_with('─'), "{}", row(8));
         assert!(row(9).starts_with('>'), "{}", row(9));
         assert!(row(10).starts_with("─ 1 member ─") && row(10).ends_with("─ ⏎ Send"), "{}", row(10));
