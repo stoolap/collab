@@ -5235,9 +5235,16 @@ impl App {
         let dim = Style::default().fg(Color::DarkGray);
         let at = if self.poll_at.0 == id { self.poll_at.1.min(options.len() - 1) } else { 0 };
         let mut head = vec![Span::raw(" ")];
+        // the tabs as Claude Code's, the one shown lit among others
         for t in &tabs {
-            let style = if *t == id { Style::default().fg(Color::Black).bg(Color::Cyan) } else { dim };
-            head.push(Span::styled(format!(" poll {t} "), style));
+            let style = if *t != id {
+                dim
+            } else if tabs.len() > 1 {
+                Style::default().fg(Color::Black).bg(Color::Cyan)
+            } else {
+                Style::default().add_modifier(Modifier::BOLD)
+            };
+            head.push(Span::styled(format!(" ☐ poll {t} "), style));
         }
         head.push(Span::styled(format!("  {voted} voted"), dim));
         let why = self.poll_why.as_ref().filter(|(w, _)| *w == id).map(|(_, why)| why);
@@ -5288,7 +5295,7 @@ impl App {
         let lines = self.ballot_lines(area.width);
         let mut x = area.x;
         for s in lines.get(1).map_or(&[][..], |l| &l.0.spans[..]) {
-            if let Some(t) = s.content.strip_prefix(" poll ").and_then(|r| r.trim().parse().ok()) {
+            if let Some(t) = s.content.strip_prefix(" ☐ poll ").and_then(|r| r.trim().parse().ok()) {
                 self.hit(Rect { x, y: area.y + 1, width: s.width() as u16, height: 1 }, tsp::Msg::Ballot(t));
             }
             x += s.width() as u16;
@@ -7806,10 +7813,11 @@ fn picker(head: Line<'static>, text: &str, options: &[impl AsRef<str>], at: usiz
         } else {
             Style::default()
         };
-        let mark = if n == at { "❯" } else { " " };
+        // as Claude Code's: the ❯ in the accent, the number dim
+        let mark = Span::styled(if n == at { " ❯ " } else { "   " }, Style::default().fg(Color::Cyan));
         for (r, row) in wrap(o, width - 6).into_iter().enumerate() {
-            let head = if r == 0 { format!(" {mark} {}. ", n + 1) } else { "     ".to_owned() };
-            lines.push((Line::styled(format!("{head}{row}"), style), Some(n + 1)));
+            let head = if r == 0 { vec![mark.clone(), Span::styled(format!("{}. ", n + 1), dim)] } else { vec![Span::raw("     ")] };
+            lines.push((Line::from([head, vec![Span::styled(row, style)]].concat()), Some(n + 1)));
         }
     }
     lines.push((Line::styled(keys, dim), None));
@@ -9542,7 +9550,7 @@ mod tests {
         let s = draw(&mut app);
         assert!(
             s.contains(
-                "poll 1  poll 2   0/0 voted\n Sub-agents?\n\n ❯ 1. yes\n   2. no\n   3. None of these\n\n Enter or 1–3 votes · ↑↓ move · ←→ polls · Esc later"
+                "  ☐ poll 1  ☐ poll 2   0/0 voted\n Sub-agents?\n\n ❯ 1. yes\n   2. no\n   3. None of these\n\n Enter or 1–3 votes · ↑↓ move · ←→ polls · Esc later"
             ),
             "{s}"
         );
@@ -9590,7 +9598,7 @@ mod tests {
         assert!(!open(&app, 1) && app.input.is_empty());
         // voted, the other shows, alone
         let s = draw(&mut app);
-        assert!(s.contains("  poll 2   0/0 voted\n Tabs?") && !s.contains("←→"), "{s}");
+        assert!(s.contains("  ☐ poll 2   0/0 voted\n Tabs?") && !s.contains("←→"), "{s}");
         // Esc puts it off, and the composer is the person's again; its seg
         // on the dock brings it back
         press(&mut app, KeyCode::Esc);
@@ -9603,7 +9611,7 @@ mod tests {
         // with something written the card is over the composer, a click
         // on an option votes it
         let s = draw(&mut app);
-        assert!(s.contains("poll 2   0/0 voted\n Tabs?") && s.contains(" a click on an option votes") && s.contains("\n> h"), "{s}");
+        assert!(s.contains("☐ poll 2   0/0 voted\n Tabs?") && s.contains(" a click on an option votes") && s.contains("\n> h"), "{s}");
         let y = s.lines().position(|l| l.contains("2. four")).unwrap_or_else(|| panic!("{s}"));
         app.click(Position::new(40, y as u16));
         assert!(!open(&app, 2) && app.input.text() == "h");
