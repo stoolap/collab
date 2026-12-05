@@ -5176,7 +5176,7 @@ impl App {
             .skip(skip)
             .map(|(n, (path, _, stat))| {
                 let style = if n == *pick { Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD) } else { Style::default() };
-                Line::from(vec![Span::styled(path.clone(), style), Span::styled(format!(" {stat}"), dim)])
+                Line::from([vec![Span::styled(path.clone(), style)], stat_spans(stat)].concat())
             })
             .collect();
         f.render_widget(Paragraph::new(names).block(Block::default().borders(Borders::RIGHT).border_style(dim)), left);
@@ -5186,15 +5186,18 @@ impl App {
         // the picked file's lines, each its number; a task's picked one marked
         let mut lines = Vec::new();
         let mut at = 0;
-        for (n, (mark, num, text)) in tsp::patch_rows(patch).into_iter().enumerate() {
+        let rows = tsp::patch_rows(patch);
+        // the numbers' column as wide as the largest of them
+        let digits = rows.iter().filter_map(|r| r.1).max().unwrap_or(1).to_string().len();
+        for (n, (mark, num, text)) in rows.into_iter().enumerate() {
             if n == row {
                 at = lines.len();
             }
             let mut line = match num {
-                None => Line::styled(format!(" {text}"), Style::default().fg(Color::Cyan)),
+                None => hunk_head(&text),
                 Some(num) => {
-                    let mut line = diff_line(Mark::of(mark), text, (right.width as usize).saturating_sub(2 + 6), crate::syntax::lang(path));
-                    line.spans.insert(0, Span::styled(format!("{num:>5} "), dim));
+                    let mut line = diff_line(Mark::of(mark), text, (right.width as usize).saturating_sub(2 + digits + 1), crate::syntax::lang(path));
+                    line.spans.insert(0, Span::styled(format!("{num:>digits$} "), dim));
                     line
                 }
             };
@@ -5203,7 +5206,7 @@ impl App {
             }
             lines.push(line);
             for note in self.notes.iter().filter(|x| Some(x.task) == *id && x.path == *path && x.row == n) {
-                lines.push(Line::styled(format!("       ✎ {}", note.text), Style::default().fg(Color::Yellow)));
+                lines.push(Line::styled(format!("{}✎ {}", " ".repeat(digits + 3), note.text), Style::default().fg(Color::Yellow)));
             }
         }
         // a commit's scrolls; a task's keeps its picked line in view
@@ -5443,10 +5446,10 @@ impl App {
             }
             // each file's name over its change
             for (path, patch, stat) in files {
-                lines.push(Line::from(vec![Span::styled(path.clone(), Style::default().add_modifier(Modifier::BOLD)), Span::styled(format!("  {stat}"), dim)]));
+                lines.push(Line::from([vec![Span::styled(format!("{path} "), Style::default().add_modifier(Modifier::BOLD))], stat_spans(stat)].concat()));
                 for (mark, num, text) in tsp::patch_rows(patch) {
                     lines.push(match num {
-                        None => Line::styled(text, Style::default().fg(Color::Cyan)),
+                        None => hunk_head(&text),
                         Some(_) => diff_line(Mark::of(mark), text, (right.width as usize).saturating_sub(2), crate::syntax::lang(path)),
                     });
                 }
@@ -7353,6 +7356,21 @@ fn diff_line(mark: Mark, l: String, w: usize, lang: Option<crate::syntax::Lang>)
     Line::from(spans)
 }
 
+/// A hunk's "@@ -10,6 +10,7 @@ fn lex()" as Claude Code marks a gap: a dim
+/// "⋯ fn lex()", the numbers beside the lines saying where they are.
+fn hunk_head(text: &str) -> Line<'static> {
+    let at = text.strip_prefix("@@").and_then(|r| r.split_once("@@")).map_or(text, |(_, c)| c).trim();
+    Line::styled(if at.is_empty() { "⋯".to_owned() } else { format!("⋯ {at}") }, Style::default().fg(Color::DarkGray))
+}
+
+/// A file's "+3 −0" as its green and red counts, a side with none left out.
+fn stat_spans(stat: &str) -> Vec<Span<'static>> {
+    stat.split_whitespace()
+        .filter(|s| s.get(s.chars().next().map_or(0, char::len_utf8)..) != Some("0"))
+        .map(|s| Span::styled(format!(" {s}"), Style::default().fg(if s.starts_with('+') { Color::Green } else { Color::Red })))
+        .collect()
+}
+
 /// The grounds of a diff's added and removed lines, under their colours.
 const ADD_BG: Color = Color::Rgb(22, 62, 34);
 const DEL_BG: Color = Color::Rgb(72, 24, 28);
@@ -8093,6 +8111,12 @@ mod tests {
         assert_eq!((l.width(), l.spans[0].style.fg, l.spans[1].style.bg), (20, Some(Color::Green), Some(Color::Rgb(22, 62, 34))));
         let l = diff_line(Mark::of(' '), "x".into(), 20, None);
         assert_eq!((l.width(), l.spans[1].style.bg), (3, None));
+        // a hunk's head as a dim gap, its function kept; a file's counts without a zero side
+        assert_eq!(hunk_head("@@ -10,6 +10,7 @@ fn lex()").to_string(), "⋯ fn lex()");
+        assert_eq!(hunk_head("@@ -1 +1 @@").to_string(), "⋯");
+        let s = stat_spans("+3 −0");
+        assert_eq!((s.len(), s[0].content.as_ref(), s[0].style.fg), (1, " +3", Some(Color::Green)));
+        assert_eq!(stat_spans("+0 −2")[0].style.fg, Some(Color::Red));
         // a context line of known code in its colours too, on no ground
         let l = diff_line(Mark::of(' '), "let x".into(), 20, crate::syntax::lang("a.rs"));
         let word = l.spans.iter().find(|s| s.content == "let").unwrap_or_else(|| panic!("{l:?}"));
