@@ -121,16 +121,19 @@ nearest one above it: the open and claimed tasks, and the open polls.",
         "screen",
         "draw the screen with made-up data",
         "\
-usage: collab screen [SCENE] [--width W] [--height H]
+usage: collab screen [SCENE] [--width W] [--height H] [--live]
 
 Draws the screen with made-up data, to see a change to it without running the
 group: in color on a terminal, as text otherwise. W and H are at least 10
-(default 120x30).
+(default 120x30). --live opens it in this terminal instead, its keys, clicks
+and wheel working, still with no member running; Ctrl+D leaves.
 
-scenes: group (default), commands, tasks, members, welcome, help
+scenes: group (default), commands, tasks, members, messages, message, spend,
+tape, welcome, help
 
 example:
-  collab screen tasks --width 100",
+  collab screen tasks --width 100
+  collab screen group --live",
     ),
     (
         "Tools",
@@ -356,16 +359,20 @@ fn up(args: &[String]) -> std::io::Result<()> {
 
 fn screen(args: &[String]) -> std::io::Result<()> {
     use std::io::IsTerminal;
-    let (mut scene, mut width, mut height) = ("group", 120, 30);
+    let (mut scene, mut width, mut height, mut live) = ("group", 120, 30, false);
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let mut num = || it.next().and_then(|v| v.parse::<u16>().ok()).filter(|&n| n >= 10).ok_or_else(|| usage("screen"));
         match a.as_str() {
             "--width" => width = num()?,
             "--height" => height = num()?,
+            "--live" => live = true,
             s if !s.starts_with('-') => scene = s,
             _ => return Err(usage("screen")),
         }
+    }
+    if live {
+        return tui::try_screen(scene);
     }
     print!("{}", tui::screen(scene, width, height, std::io::stdout().is_terminal())?);
     Ok(())

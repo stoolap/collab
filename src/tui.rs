@@ -721,26 +721,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
     // in tern the session reads the keys
     let tsp = tsp::connect();
     if tsp.is_none() {
-        let keys = tx.clone();
-        thread::Builder::new().name("keys".into()).spawn(move || {
-            while let Ok(e) = event::read() {
-                let ev = match e {
-                    TermEvent::Key(k) if k.kind != KeyEventKind::Release => Ev::Key(k),
-                    TermEvent::Paste(s) => Ev::Paste(s),
-                    TermEvent::Resize(..) => Ev::Redraw,
-                    TermEvent::Mouse(m) => match m.kind {
-                        MouseEventKind::Down(MouseButton::Left) => Ev::Click(m.column, m.row),
-                        MouseEventKind::ScrollUp => Ev::Scroll(-1),
-                        MouseEventKind::ScrollDown => Ev::Scroll(1),
-                        _ => continue,
-                    },
-                    _ => continue,
-                };
-                if keys.send(ev).is_err() {
-                    break;
-                }
-            }
-        })?;
+        read_keys(tx.clone())?;
     }
     // a newer release, installed in the background, hourly till one is:
     // the restart seg then offers it
@@ -981,6 +962,30 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         let _ = std::fs::write(app.paths.data.join(WAKES_FILE), lines.join("\n"));
     }
     result.map(|()| app.restart)
+}
+
+/// The terminal's keys, pastes, clicks and wheel as events, on a thread.
+fn read_keys(tx: Sender<Ev>) -> io::Result<()> {
+    thread::Builder::new().name("keys".into()).spawn(move || {
+        while let Ok(e) = event::read() {
+            let ev = match e {
+                TermEvent::Key(k) if k.kind != KeyEventKind::Release => Ev::Key(k),
+                TermEvent::Paste(s) => Ev::Paste(s),
+                TermEvent::Resize(..) => Ev::Redraw,
+                TermEvent::Mouse(m) => match m.kind {
+                    MouseEventKind::Down(MouseButton::Left) => Ev::Click(m.column, m.row),
+                    MouseEventKind::ScrollUp => Ev::Scroll(-1),
+                    MouseEventKind::ScrollDown => Ev::Scroll(1),
+                    _ => continue,
+                },
+                _ => continue,
+            };
+            if tx.send(ev).is_err() {
+                break;
+            }
+        }
+    })?;
+    Ok(())
 }
 
 fn forward<T: Send + 'static>(rx: Receiver<T>, tx: Sender<Ev>, f: impl Fn(T) -> Ev + Send + 'static) {
@@ -4330,19 +4335,20 @@ impl App {
         if let Some((ix, scroll)) = self.detail {
             let e = &self.entries[ix];
             let area = f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 });
-            f.render_widget(Clear, area);
             let body = if e.detail.is_empty() && e.diff.is_empty() { &e.text } else { &e.detail };
+            let w = area.width.saturating_sub(2) as usize;
             let text: Text = match e.kind {
-                Kind::Mine | Kind::Post { .. } | Kind::Text => {
-                    let w = area.width.saturating_sub(2) as usize;
-                    md::render(body, w, Style::default()).into_iter().map(Line::from).collect::<Vec<_>>().into()
-                }
+                Kind::Mine | Kind::Post { .. } | Kind::Text => md::render(body, w, Style::default()).into_iter().map(Line::from).collect::<Vec<_>>().into(),
                 _ => {
                     let mut lines: Vec<Line> = e.diff.iter().map(|(mark, l)| diff_line(*mark, l.clone())).collect();
                     lines.extend(body.lines().map(|l| Line::raw(l.to_owned())));
                     lines.into()
                 }
             };
+            // as tall as what it holds, wrapped, up to the screen
+            let rows: usize = text.lines.iter().map(|l| l.width().max(1).div_ceil(w.max(1))).sum();
+            let area = Rect { height: area.height.min(rows as u16 + 2), ..area };
+            f.render_widget(Clear, area);
             let p = Paragraph::new(text)
                 .wrap(Wrap { trim: false })
                 .scroll((scroll, 0))
@@ -6295,7 +6301,22 @@ impl App {
         let mut walk = (0..self.entries.len().min(last + 1)).rev().filter(|&i| self.visible(&self.entries[i])).peekable();
         while used < room {
             let Some(ix) = walk.next() else { break };
-            let (lines, buttons) = self.block(ix, &mut walk, self.sel, who_w, body_w);
+            let (mut lines, mut buttons) = self.block(ix, &mut walk, self.sel, who_w, body_w);
+            // a click anywhere else on it selects it, as Shift+↑ would
+            let rest = (0..lines.len()).map(|row| (row, 0, u16::MAX, tsp::Msg::Goto(ix)));
+            buttons.splice(0..0, rest);
+            // the selected entry stands out across the stream's width
+            if Some(ix) == self.sel {
+                for l in &mut lines {
+                    l.spans.push(Span::raw(" ".repeat(width.saturating_sub(l.width()))));
+                    l.style = l.style.bg(SELECTED);
+                }
+            }
+            // a blank line where another starts, so each one's turn reads apart
+            if walk.peek().is_some_and(|&p| self.entries[p].who != self.entries[ix].who) {
+                lines.insert(0, Line::default());
+                buttons.iter_mut().for_each(|b| b.0 += 1);
+            }
             used += lines.len();
             blocks.push((lines, buttons));
         }
@@ -6597,6 +6618,10 @@ type Buttoned = (Line<'static>, Vec<(u16, u16, tsp::Msg)>);
 
 /// How long the toast shows what came.
 const TOAST_FOR: Duration = Duration::from_secs(8);
+
+/// The selected entry's background: a dark grey that every 256-colour
+/// terminal has.
+const SELECTED: Color = Color::Indexed(236);
 
 /// A seg of a bar: its text, and what a click on it sends.
 type Seg = (Span<'static>, Option<tsp::Msg>);
@@ -6911,6 +6936,40 @@ impl App {
 /// members running: a review sees a change to the screen without starting
 /// the group. `color` keeps the styles as ANSI escapes.
 pub fn screen(scene: &str, width: u16, height: u16, color: bool) -> io::Result<String> {
+    let app = staged(scene)?;
+    let Ok(mut term) = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height));
+    let Ok(_) = term.draw(|f| app.draw(f));
+    Ok(buffer_text(term.backend().buffer(), color))
+}
+
+/// `scene` in this terminal, as `screen` draws it, its keys, clicks and
+/// wheel working, still with no members running: to try the screen by
+/// hand, or drive it in tmux. Ctrl+D leaves.
+pub fn try_screen(scene: &str) -> io::Result<()> {
+    let mut app = staged(scene)?;
+    let (tx, rx) = mpsc::channel::<Ev>();
+    let mut term = ratatui::init();
+    let _ = crossterm::execute!(io::stdout(), crossterm::event::EnableBracketedPaste, crossterm::event::EnableMouseCapture);
+    read_keys(tx)?;
+    let mut result = Ok(());
+    while !app.quit {
+        if let Err(e) = term.draw(|f| app.draw(f)) {
+            result = Err(e);
+            break;
+        }
+        match rx.recv_timeout(Duration::from_millis(200)) {
+            Ok(ev) => app.handle(ev),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    let _ = crossterm::execute!(io::stdout(), crossterm::event::DisableMouseCapture, crossterm::event::DisableBracketedPaste);
+    ratatui::restore();
+    result
+}
+
+/// The group `screen` draws in `scene`, its times all one.
+fn staged(scene: &str) -> io::Result<App> {
     let mut app = App::offline(&["claude", "alice", "bob"]);
     let ago = |s| Some(std::time::Instant::now() - Duration::from_secs(s));
     let post = |id: i64, author: &str, kind: &str, body: &str| {
@@ -7026,9 +7085,7 @@ pub fn screen(scene: &str, width: u16, height: u16, color: bool) -> io::Result<S
     for e in &mut app.entries {
         e.at = "20:15".into();
     }
-    let Ok(mut term) = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height));
-    let Ok(_) = term.draw(|f| app.draw(f));
-    Ok(buffer_text(term.backend().buffer(), color))
+    Ok(app)
 }
 
 /// A drawn screen as lines of text, styled with ANSI escapes if `color`.
@@ -8207,6 +8264,35 @@ mod tests {
     }
 
     #[test]
+    fn each_ones_turn_reads_apart_and_the_selected_entry_stands_out() {
+        let mut app = app();
+        app.entry("bob", Some(1), Kind::Text, "one".into(), String::new());
+        app.entry("bob", Some(1), Kind::Text, "two".into(), String::new());
+        app.entry("alice", Some(0), Kind::Text, "three".into(), String::new());
+        let text: Vec<String> = app.stream_lines(10, 40).iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect()).collect();
+        let at = text.iter().position(|l| l.ends_with("two")).unwrap_or_else(|| panic!("{text:?}"));
+        // none between bob's two, one before alice's
+        assert!(text[at - 1].ends_with("one") && text[at + 1].is_empty() && text[at + 2].ends_with("three"), "{text:?}");
+        app.sel = Some(1);
+        let lines = app.stream_lines(10, 40);
+        let two = lines.iter().find(|l| l.spans.iter().any(|s| s.content == "two")).unwrap();
+        assert_eq!((two.width(), two.style.bg), (40, Some(SELECTED)));
+        // a click on an entry selects it; Enter opens it, the box as tall as it
+        let draw = |app: &App| -> String {
+            let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 20)).unwrap();
+            term.draw(|f| app.draw(f)).unwrap();
+            buffer_text(term.backend().buffer(), false)
+        };
+        let s = draw(&app);
+        let row = s.lines().position(|l| l.ends_with("one")).unwrap_or_else(|| panic!("{s}"));
+        app.handle(Ev::Click(30, row as u16));
+        assert_eq!(app.sel, Some(0));
+        app.key(KeyEvent::from(KeyCode::Enter));
+        let s = draw(&app);
+        assert!(s.lines().nth(3).is_some_and(|l| l.contains('└')), "{s}");
+    }
+
+    #[test]
     fn a_selected_post_stays_in_view_above_the_newer_line() {
         let mut app = app();
         for n in 0..10 {
@@ -8215,7 +8301,8 @@ mod tests {
         app.sel = Some(4);
         let text: Vec<String> = app.stream_lines(5, 80).iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect()).collect();
         assert_eq!(text.len(), 5);
-        assert!(text[3].ends_with("line 4"), "{text:?}");
+        // padded to the width, so its background spans it
+        assert!(text[3].trim_end().ends_with("line 4"), "{text:?}");
         assert!(text[4].contains("↓ 5 newer"), "{text:?}");
         // at the end there is no newer line
         app.sel = None;
@@ -9597,7 +9684,7 @@ mod tests {
 
     #[test]
     fn a_scene_draws_the_screen_without_running_anyone() {
-        let text = screen("group", 110, 26, false).unwrap();
+        let text = screen("group", 110, 30, false).unwrap();
         for want in [
             "claude asks you",
             "alice Bash 2m",
@@ -9617,7 +9704,7 @@ mod tests {
             assert!(text.contains(want), "{want:?} missing:\n{text}");
         }
         assert!(!text.contains("could not reach"), "a member was started:\n{text}");
-        assert_eq!(text.lines().count(), 26);
+        assert_eq!(text.lines().count(), 30);
         assert!(text.lines().all(|l| !l.ends_with(' ')));
         // the queue's row over the list: the person's post waits for the busy members
         assert!(screen("commands", 110, 34, false).unwrap().contains("/restart"));
