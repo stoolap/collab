@@ -507,6 +507,8 @@ struct ReviewArgs<'a> {
     nits: Vec<Cow<'a, str>>,
     #[serde(borrow, default)]
     checked: Vec<Cow<'a, str>>,
+    #[serde(default)]
+    plan: bool,
 }
 
 #[derive(Deserialize)]
@@ -1148,6 +1150,9 @@ impl Conn {
                 }
                 if a.approve && !findings.is_empty() {
                     return Err("findings must change before a merge: send it back with them, or give them as nits if it can merge as it is".into());
+                }
+                if a.plan {
+                    return review_plan(&self.hub, &self.name, a.id, a.approve, note, &findings, &nits, &mut b.text).map_err(db).map(Some);
                 }
                 review(&self.hub, &self.root, &self.name, a.id, a.approve, note, &findings, &checked, &nits, &mut b.text).map_err(db).map(Some)
             }
@@ -1821,6 +1826,71 @@ pub fn review(
         About { sha: done, whom: Some(owner.clone()), ..About::of(reviewer, Some(id), Some(if approve { "review.approve" } else { "review.back" })) },
     )?;
     let _ = write!(out, "{verb} task {id}");
+    Ok(true)
+}
+
+/// `author`'s plan from plan mode (its ExitPlanMode): a plan post from it,
+/// reviewed first by the member picked as for a task, then approved by the
+/// user; the answer its ExitPlanMode is refused with, so it stays in plan
+/// mode until then.
+pub fn plan(hub: &Hub, author: &str, plan: &str) -> stoolap::Result<String> {
+    let (members, warm) = (hub.members(), hub.warm());
+    let reviewer = hub.write(|s| pick_reviewer(s, members, &warm, author, ""))?;
+    let step = if reviewer.is_some() { "plan.review" } else { "plan.user" };
+    let about = About { step: Some(step.into()), whom: reviewer.clone(), ..About::default() };
+    let id = hub.post_about(author, "plan", plan, &about)?;
+    Ok(match reviewer {
+        Some(r) => {
+            let body = format!(
+                "@{author}'s plan #{id}: @{r} reviews it; read it, then call review with id {id} and plan true to approve it for the user or send it back"
+            );
+            hub.notice_to("review", &body, Some(&r), About { whom: Some(r.clone()), ..About::of(author, None, None) })?;
+            format!(
+                "collab posted your plan as #{id}: @{r} reviews it, then the user approves it. Stay in plan mode and end your turn; \
+                 you are woken with each verdict. A plan sent back: change it, then call ExitPlanMode again."
+            )
+        }
+        None => format!("collab posted your plan as #{id}: the user approves it. Stay in plan mode and end your turn; you are woken with the verdict."),
+    })
+}
+
+/// `reviewer`'s review of plan `id`: approved, it waits for the user's
+/// approval; sent back, its author changes it. False when refused.
+#[allow(clippy::too_many_arguments)]
+pub fn review_plan(hub: &Hub, reviewer: &str, id: i64, approve: bool, note: &str, findings: &[&str], nits: &[&str], out: &mut String) -> stoolap::Result<bool> {
+    let found = hub.write(|s| -> stoolap::Result<_> {
+        let Some((author, step, _)) = s.plan(id)? else { return Ok(Err(format!("#{id} is not a plan from plan mode"))) };
+        if step != "plan.review" {
+            return Ok(Err(format!("plan #{id} is not to review now ({step})")));
+        }
+        if author == reviewer {
+            return Ok(Err(format!("plan #{id} is yours: another member reviews it")));
+        }
+        s.set_plan(id, if approve { "plan.user" } else { "plan.back" })?;
+        Ok(Ok(author))
+    })?;
+    let author = match found {
+        Ok(a) => a,
+        Err(why) => {
+            out.push_str(&why);
+            return Ok(false);
+        }
+    };
+    let verb = if approve { "approved" } else { "sent back" };
+    let mut text = format!("@{reviewer} {verb} plan #{id} by @{author}: {note}");
+    for f in findings {
+        let _ = write!(text, "\n- {f}");
+    }
+    for n in nits {
+        let _ = write!(text, "\n- nit: {n}");
+    }
+    text.push_str(if approve {
+        "\nIt waits for the user's approval (Review on the plan); its author stays in plan mode until then."
+    } else {
+        "\nIt is back with its author: change it, then call ExitPlanMode again."
+    });
+    hub.notice_to("review", &text, Some(&author), About { whom: Some(author.clone()), ..About::of(reviewer, None, None) })?;
+    let _ = write!(out, "{verb} plan #{id}");
     Ok(true)
 }
 

@@ -454,6 +454,11 @@ impl Hub {
         Ok(self.insert(author, kind, body, i64::MAX, None, None, &About::default())?.expect("never behind"))
     }
 
+    /// `post` with what it is about: a plan from plan mode, its step and reviewer.
+    pub fn post_about(&self, author: &str, kind: &str, body: &str, about: &About) -> stoolap::Result<i64> {
+        Ok(self.insert(author, kind, body, i64::MAX, None, None, about)?.expect("never behind"))
+    }
+
     /// Takes back `author`'s message `id`: no `read` shows it any more.
     pub fn unpost(&self, id: i64, author: &str) -> stoolap::Result<()> {
         self.lock().session.unpost(id, author)

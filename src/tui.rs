@@ -732,6 +732,11 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
                 Ok(turns) => a.carry(&turns),
                 Err(e) => crate::log!("collab: @{n}'s turns: {e}"),
             }
+            // a plan waiting holds it in plan mode across a restart
+            a.planning = hub.write(|s| s.planning(n)).unwrap_or_else(|e| {
+                crate::log!("collab: @{n}'s plan: {e}");
+                false
+            });
             a
         })
         .collect();
@@ -1903,6 +1908,32 @@ impl App {
         self.tell(i, 0, text);
     }
 
+    /// The person's verdict on message `post`: when it is a plan from plan
+    /// mode not yet approved, approved its author leaves plan mode, sent back
+    /// it stays. Some(ok) then; None for any other message.
+    fn plan_settled(&mut self, post: i64, ok: bool) -> Option<bool> {
+        let found = self.hub.write(|s| -> stoolap::Result<_> {
+            let Some((author, ..)) = s.plan(post)?.filter(|p| p.1 != "plan.approved") else { return Ok(None) };
+            s.set_plan(post, if ok { "plan.approved" } else { "plan.back" })?;
+            Ok(Some(author))
+        });
+        let author = match found {
+            Ok(Some(author)) => author,
+            Ok(None) => return None,
+            Err(e) => {
+                self.error(format!("could not settle plan #{post}: {e}"));
+                return None;
+            }
+        };
+        if ok
+            && let Some(a) = self.agents.iter_mut().find(|a| a.name == author)
+            && let Err(e) = a.leave_plan(&self.opts)
+        {
+            self.error(format!("could not take @{author} out of plan mode: {e}"));
+        }
+        Some(ok)
+    }
+
     fn tell(&mut self, i: usize, about: i64, text: String) {
         let a = &mut self.agents[i];
         if a.removed {
@@ -2227,6 +2258,25 @@ impl App {
                     let _ = self.hub.notice_to("pr", &format!("@{name} opened PR #{n}: {url}"), None, about);
                 }
                 self.tool_ended(ix, is_error, &text);
+            }
+            // a plan goes to the group, not to a card: a member reviews it,
+            // then the person approves it, and the member waits in plan mode
+            AgentEvent::Ask { request_id, tool, input, .. } if tool == "ExitPlanMode" => {
+                // the plan itself, or the plan file Claude Code keeps it in
+                let file = || input["planFilePath"].as_str().and_then(|p| std::fs::read_to_string(p).ok());
+                let plan = input["plan"].as_str().map(str::to_owned).or_else(file).unwrap_or_default();
+                let answer = match Some(plan.trim()).filter(|p| !p.is_empty()).map(|p| crate::server::plan(&self.hub, &name, p)) {
+                    None => "collab found no plan in your ExitPlanMode: call it again with the plan".into(),
+                    Some(Ok(a)) => a,
+                    Some(Err(e)) => {
+                        self.error(format!("could not post @{name}'s plan: {e}"));
+                        "collab could not post your plan; post it yourself as a plan".into()
+                    }
+                };
+                self.agents[i].planning = true;
+                if let Err(e) = self.agents[i].refuse(&request_id, &answer) {
+                    self.error(format!("could not answer @{name}: {e}"));
+                }
             }
             AgentEvent::Ask { request_id, tool, input, suggestions } => {
                 let s = agents::summary(&tool, &input, &self.agents[i].dir);
@@ -5459,6 +5509,27 @@ mod tests {
         assert_eq!(shown(&app), ["Bash ls", "Edit /x/a.rs  +1 −1", "Bash cargo test"]);
         let lines = app.render_entry(&app.entries[1], false, 6, 80);
         assert_eq!(lines.len(), 3, "the call, then - a and + b");
+    }
+
+    #[test]
+    fn a_plan_mode_exit_is_a_plan_post_and_the_persons_approval_ends_plan_mode() {
+        let mut app = App::offline(&["alice", "bob"]);
+        let input = serde_json::json!({ "plan": "1. split the parser" });
+        app.agent_event(0, AgentEvent::Ask { request_id: "r".into(), tool: "ExitPlanMode".into(), input, suggestions: serde_json::Value::Null });
+        // no card: the plan went to the group, and alice waits in plan mode
+        assert!(app.asks.is_empty());
+        assert!(app.agents[0].planning);
+        let last = app.hub.write(|s| s.last_ids()).unwrap().0;
+        let id = (1..=last).rev().find(|&id| app.hub.write(|s| s.plan(id)).unwrap().is_some()).expect("no plan posted");
+        // no group joined here, so no reviewer: it waits for the person
+        assert_eq!(app.hub.write(|s| s.plan(id)).unwrap(), Some(("alice".into(), "plan.user".into(), None)));
+        // sent back she stays in it; approved she leaves it, once
+        assert_eq!(app.plan_settled(id, false), Some(false));
+        assert!(app.agents[0].planning && app.hub.write(|s| s.planning("alice")).unwrap());
+        assert_eq!(app.plan_settled(id, true), Some(true));
+        assert!(!app.agents[0].planning && !app.hub.write(|s| s.planning("alice")).unwrap());
+        assert_eq!(app.plan_settled(id, true), None);
+        assert_eq!(app.plan_settled(id - 1, true), None, "not a plan");
     }
 
     #[test]

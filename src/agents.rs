@@ -352,6 +352,9 @@ pub struct Agent {
     pub context_asked: bool,
     /// Its turn was interrupted (/stop, a steer): its end is no failure.
     pub stopped: bool,
+    /// Its plan from plan mode waits for its review and the user's
+    /// approval: a process starts in plan mode until then.
+    pub planning: bool,
 }
 
 struct Proc {
@@ -380,6 +383,7 @@ impl Agent {
             context_due: false,
             context_asked: false,
             stopped: false,
+            planning: false,
             removed: false,
             calls: HashMap::new(),
             repeat: None,
@@ -567,6 +571,28 @@ impl Agent {
         Ok(())
     }
 
+    /// Its permission mode: plan while its plan waits, else auto, where
+    /// Claude Code's classifier allows what is safe and the user answers
+    /// only the rest, or the one collab was started with.
+    fn mode<'a>(&self, opts: &'a Options) -> &'a str {
+        if self.planning { "plan" } else { opts.permission_mode.as_deref().unwrap_or("auto") }
+    }
+
+    /// Its plan approved: out of plan mode, a running process at once.
+    pub fn leave_plan(&mut self, opts: &Options) -> io::Result<()> {
+        self.planning = false;
+        if self.proc.is_none() {
+            return Ok(());
+        }
+        let mode = self.mode(opts);
+        self.write(&json!({"type": "control_request", "request_id": "mode", "request": {"subtype": "set_permission_mode", "mode": mode}}))
+    }
+
+    /// Refuses a permission request with `message`, which it reads.
+    pub fn refuse(&mut self, request_id: &str, message: &str) -> io::Result<()> {
+        self.write(&json!({"type": "control_response", "response": {"subtype": "success", "request_id": request_id, "response": {"behavior": "deny", "message": message}}}))
+    }
+
     /// Answers a permission request. `always` also applies Claude Code's
     /// suggested rules for the rest of the session; the group keeps them
     /// (see `ALLOWED`).
@@ -713,9 +739,7 @@ impl Agent {
         if let Some(n) = &opts.name {
             cmd.arg("--name").arg(format!("{n} · {}", self.name));
         }
-        // auto: Claude Code's classifier allows what is safe, the user
-        // answers only the rest
-        cmd.args(["--permission-mode", opts.permission_mode.as_deref().unwrap_or("auto")]);
+        cmd.args(["--permission-mode", self.mode(opts)]);
         let err = std::fs::File::create(paths.data.join(format!("{}.stderr", self.name)))?;
         let mut child = cmd
             .stdin(Stdio::piped())
@@ -1308,6 +1332,20 @@ mod tests {
             !alive()
         });
         assert!(gone, "sleep {pid} lives on");
+    }
+
+    #[test]
+    fn a_member_whose_plan_waits_starts_in_plan_mode() {
+        let opts = Options { model: None, permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None };
+        let mut a = Agent::new("alice", PathBuf::from("/x"), None, None);
+        assert_eq!(a.mode(&opts), "auto");
+        a.planning = true;
+        assert_eq!(a.mode(&opts), "plan");
+        // approved: out of it, to the mode collab was started with
+        let edits = Options { permission_mode: Some("acceptEdits".into()), ..opts };
+        a.leave_plan(&edits).unwrap();
+        assert!(!a.planning);
+        assert_eq!(a.mode(&edits), "acceptEdits");
     }
 
     #[test]

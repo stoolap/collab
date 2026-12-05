@@ -685,6 +685,63 @@ fn a_review_wakes_the_owner_and_approves_or_sends_back() {
 }
 
 #[test]
+fn a_plan_from_plan_mode_is_reviewed_then_waits_for_the_user() {
+    let g = group();
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    let mut c = Client::join(&g, "carol");
+    // carol already holds a task, so bob, with nothing in hand, reviews
+    c.call("task", json!({"title": "lexer"}));
+    c.call("claim", json!({"id": 1}));
+    let step = |id: i64| g.hub.write(|s| s.plan(id)).unwrap().map(|p| (p.1, p.2));
+    let planning = || g.hub.write(|s| s.planning("alice")).unwrap();
+    assert!(!planning());
+
+    // alice's ExitPlanMode: her plan is her post, and bob is woken for it
+    let answer = server::plan(&g.hub, "alice", "1. split the parser").unwrap();
+    assert!(answer.starts_with("collab posted your plan as #") && answer.contains("@bob reviews it"), "{answer}");
+    let id: i64 = answer["collab posted your plan as #".len()..].split(':').next().unwrap().parse().unwrap();
+    assert_eq!(step(id), Some(("plan.review".into(), Some("bob".into()))));
+    assert!(planning());
+    let (t, _) = b.call("read", json!({}));
+    assert!(
+        t.contains("1. split the parser") && t.contains(&format!("@alice's plan #{id}: @bob reviews it; read it, then call review with id {id} and plan true")),
+        "{t}"
+    );
+
+    // her own plan is not hers to review, nor a task's id a plan
+    let (t, err) = a.call("review", json!({"id": id, "plan": true, "approve": true, "note": "fine"}));
+    assert!(err && t == format!("plan #{id} is yours: another member reviews it"), "{t}");
+    let (t, err) = b.call("review", json!({"id": 1, "plan": true, "approve": true, "note": "fine"}));
+    assert!(err && t == "#1 is not a plan from plan mode", "{t}");
+
+    // approved by bob: it waits for the user, alice still in plan mode
+    a.call("read", json!({}));
+    let (t, err) = b.call("review", json!({"id": id, "plan": true, "approve": true, "note": "sound", "nits": ["name the module"]}));
+    assert!(!err && t == format!("approved plan #{id}"), "{t}");
+    assert_eq!(step(id).unwrap().0, "plan.user");
+    assert!(planning());
+    let (t, _) = a.call("read", json!({}));
+    assert!(t.contains(&format!("@bob approved plan #{id} by @alice: sound\n- nit: name the module\nIt waits for the user's approval")), "{t}");
+    let (t, err) = b.call("review", json!({"id": id, "plan": true, "approve": true, "note": "again"}));
+    assert!(err && t == format!("plan #{id} is not to review now (plan.user)"), "{t}");
+
+    // a plan sent back goes to its author to change
+    let answer = server::plan(&g.hub, "alice", "2. merge the lexer").unwrap();
+    let id: i64 = answer["collab posted your plan as #".len()..].split(':').next().unwrap().parse().unwrap();
+    b.call("read", json!({}));
+    let (t, err) = b.call("review", json!({"id": id, "plan": true, "approve": false, "note": "too wide", "findings": ["no tests named"]}));
+    assert!(!err && t == format!("sent back plan #{id}"), "{t}");
+    assert_eq!(step(id).unwrap().0, "plan.back");
+    let (t, _) = a.call("read", json!({}));
+    assert!(t.contains("too wide\n- no tests named\nIt is back with its author: change it, then call ExitPlanMode again."), "{t}");
+
+    // once the user approves it, she is out of plan mode
+    g.hub.write(|s| s.set_plan(id, "plan.approved")).unwrap();
+    assert!(!planning());
+}
+
+#[test]
 fn a_new_task_holds_back_a_post_written_without_it() {
     let g = group();
     let mut a = Client::join(&g, "alice");

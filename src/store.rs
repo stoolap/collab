@@ -215,6 +215,9 @@ pub struct Session {
     use_add: Statement,
     uses_all: Statement,
     last_done: Statement,
+    plan_get: Statement,
+    plan_set: Statement,
+    plan_last: Statement,
     last_poll: Statement,
     poll_add: Statement,
     poll_get: Statement,
@@ -345,6 +348,10 @@ impl Session {
             use_add: db.prepare("INSERT INTO uses (name, n) VALUES ($1, 1) ON CONFLICT (name) DO UPDATE SET n = n + 1")?,
             uses_all: db.prepare("SELECT name, n FROM uses ORDER BY n DESC, name")?,
             last_done: db.prepare("SELECT id FROM tasks WHERE owner = $1 AND status = 'done' ORDER BY id DESC LIMIT 1")?,
+            // a plan from plan mode: its step says where it is, whom who reviews it
+            plan_get: db.prepare("SELECT author, step, whom FROM messages WHERE id = $1 AND kind = 'plan' AND step IS NOT NULL")?,
+            plan_set: db.prepare("UPDATE messages SET step = $2 WHERE id = $1 AND kind = 'plan' AND step IS NOT NULL")?,
+            plan_last: db.prepare("SELECT step FROM messages WHERE author = $1 AND kind = 'plan' AND step IS NOT NULL ORDER BY id DESC LIMIT 1")?,
             db,
         })
     }
@@ -980,6 +987,28 @@ impl Session {
     pub fn set_reviewer(&self, id: i64, reviewer: Option<&str>) -> Result<()> {
         self.set_reviewer.execute((reviewer, id))?;
         Ok(())
+    }
+
+    /// Plan `id` from plan mode: its author, step (plan.review, plan.user,
+    /// plan.back, plan.approved) and reviewer. None for any other message.
+    pub fn plan(&self, id: i64) -> Result<Option<(String, String, Option<String>)>> {
+        let mut rows = self.plan_get.query((id,))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(None), Err);
+        }
+        let r = rows.current_row();
+        Ok(Some((text(r, 0).to_owned(), text(r, 1).to_owned(), r.get(2).and_then(Value::as_str).map(str::to_owned))))
+    }
+
+    pub fn set_plan(&self, id: i64, step: &str) -> Result<()> {
+        self.plan_set.execute((id, step))?;
+        Ok(())
+    }
+
+    /// Whether `author` waits in plan mode: its last plan from plan mode is
+    /// not approved yet.
+    pub fn planning(&self, author: &str) -> Result<bool> {
+        Ok(self.plan_last.query_opt::<String, _>((author,))?.is_some_and(|s| s != "plan.approved"))
     }
 
     /// The task `owner` finished last, if any: its newest done one (done_at

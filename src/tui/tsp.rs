@@ -2467,6 +2467,13 @@ impl App {
             let quoted: String = rows.get(*row).into_iter().flat_map(|r| r.lines()).map(|l| format!("> {l}\n")).collect();
             text.push_str(&format!("\n\n{quoted}{note}"));
         }
+        // a plan from plan mode: approved, its author leaves plan mode
+        let post = e.post;
+        match self.plan_settled(post, ok) {
+            Some(true) => text.push_str("\n\ncollab took you out of plan mode: go on with it."),
+            Some(false) => text.push_str("\n\nYou stay in plan mode: change the plan, then call ExitPlanMode again."),
+            None => {}
+        }
         self.panel = None;
         self.drop_note();
         self.submit(&text);
