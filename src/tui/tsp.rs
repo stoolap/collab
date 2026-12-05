@@ -3190,12 +3190,14 @@ impl App {
         }
         let head = head.child(ui::text(vec![ui::span("Effort · ").style(ui::Token::Muted), ui::span(named).style(ui::Token::Strong)]));
         // default first, then low .. max, as small joined buttons so the six
-        // fit the preview, the member's filled in the accent (semih #6062)
+        // fit the preview (semih #6062); each in its level's color, gray
+        // blue purple magenta pink orange, the member's pressed and filled
+        // with it (collab.css, semih #6070)
         let tabs = std::iter::once(&"default").chain(&super::EFFORTS[..super::EFFORTS.len() - 1]).fold(
             ui::buttons().key("effort").variant(ui::ButtonsVariant::Joined).size(ui::ButtonSize::Sm).label("Effort"),
             |b, &e| {
-                let look = if e == effort { ui::ButtonVariant::Primary } else { ui::ButtonVariant::Quiet };
-                b.child(ui::button(e).key(e).variant(look).size(ui::ButtonSize::Sm).on_click(Msg::SetEffort(i, e.to_owned())))
+                let button = ui::button(e).key(e).role(format!("collab.effort.{e}")).variant(ui::ButtonVariant::Quiet).size(ui::ButtonSize::Sm);
+                b.child(button.on(e == effort).on_click(Msg::SetEffort(i, e.to_owned())))
             },
         );
         let pick = ui::col().key("effort-pick").child(head).child(tabs);
@@ -7010,22 +7012,25 @@ mod tests {
         let effort = |app: &App| app.view().regions()[2].unwrap().child_nodes()[0].child_nodes()[0].child_nodes()[0].to_json().to_string();
         let s = effort(&app);
         assert!(s.contains("Effort · ") && s.contains("default, Claude Code's own") && !s.contains(r#""kind":"effort""#), "{s}");
-        // the levels as small joined buttons, the member's filled (semih #6062)
+        // the levels as small joined buttons (semih #6062), each with its
+        // role for its color, the member's pressed (semih #6070)
         let levels = |app: &App| {
             let pick = app.view().regions()[2].unwrap().child_nodes()[0].child_nodes()[0].child_nodes()[0].child_nodes()[1].clone();
-            pick.child_nodes()
-                .iter()
-                .map(|b| (b.props()["text"].as_str().unwrap().to_owned(), b.props()["variant"].as_str().unwrap().to_owned()))
-                .collect::<Vec<_>>()
+            pick.child_nodes().iter().map(|b| b.to_json()).collect::<Vec<_>>()
         };
-        let lit = |app: &App| levels(app).into_iter().filter(|(_, v)| v == "primary").map(|(t, _)| t).collect::<Vec<_>>();
-        assert_eq!(levels(&app).iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>(), ["default", "low", "medium", "high", "xhigh", "max"]);
-        assert_eq!(lit(&app), ["default"]);
+        let lit = |app: &App| levels(app).into_iter().filter(|b| b.to_string().contains(r#""on":true"#)).map(|b| b.to_string()).collect::<Vec<_>>();
+        let all = levels(&app);
+        for (b, e) in all.iter().zip(["default", "low", "medium", "high", "xhigh", "max"]) {
+            let b = b.to_string();
+            assert!(b.contains(&format!(r#""text":"{e}""#)) && b.contains(&format!(r#""collab.effort.{e}""#)), "{b}");
+        }
+        assert_eq!(all.len(), 6);
+        assert!(matches!(&lit(&app)[..], [b] if b.contains(r#""text":"default""#)), "{:?}", lit(&app));
         assert!(s.contains(r#""size":"sm""#) && !s.contains("slider"), "{s}");
         app.agents[0].effort = Some("high".into());
         let s = effort(&app);
         assert!(s.contains(r#""level":"high""#) && s.contains(r#""t":"high""#), "{s}");
-        assert_eq!(lit(&app), ["high"]);
+        assert!(matches!(&lit(&app)[..], [b] if b.contains(r#""text":"high""#)), "{:?}", lit(&app));
         let props = |app: &App| app.view().regions()[2].unwrap().child_nodes()[0].props().clone();
         let p = props(&app);
         let rail: Vec<_> = p["scopes"].as_array().unwrap().iter().map(|s| s["label"].as_str().unwrap().to_owned()).collect();
