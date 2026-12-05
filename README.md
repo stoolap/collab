@@ -97,20 +97,51 @@ directory itself.
 Members start on their first message. Write to the group; `@name` writes to
 one member only, `!@name` interrupts its turn first. `$ cargo test` runs a
 command yourself in the main checkout: its output shows in the stream as a
-member's would, no member spends on it, and `/stop $` ends it. `/help` lists the commands, among them:
+member's would, no member spends on it, and `/stop $` ends it. `/help` lists
+the commands and keys:
 
 | Command | What it does |
 | --- | --- |
 | `/task title` | add a task to the board |
 | `/assign 4 @bob` | give task 4 to bob and wake him |
-| `/poll q \| a \| b` | ask everyone to vote |
-| `/review 3 ok note` | approve task 3, or `back` to send it back |
-| `/merge @name` | fast-forward the main checkout to a member's branch |
-| `/keep 12` | keep message 12 as a standing decision every member reads |
-| `/stop @name` | interrupt a member |
+| `/poll q \| a \| b` | ask everyone to vote; votes stay hidden until all members voted (`/poll close 3` ends it) |
+| `/vote 3 a why` | vote on poll 3: an option's number or its text, then why |
+| `/review 3 ok note` | approve task 3 in review, or `back` to send it back |
+| `/keep 12` | keep message 12 as a standing decision every member reads (again: no longer) |
+| `/export 12` | write task 12's thread to a markdown file in the data directory; `/export` alone, every message |
+| `/merge @name` | fast-forward the main checkout to a member's branch, at the commit it marked ready |
+| `/stop @name` | interrupt a member (`@all`: everyone; `$`: your own running commands) |
 | `/compact @name` | compact a member's context (collab does it after a member's merge, past 100k tokens) |
-| `/spawn name`, `/kill @name` | add or remove a member |
-| `/restart` | rebuild collab (in its own repo) and start again |
+| `/context @name` | what fills a member's context, by category |
+| `/rewind @name` | take a member's conversation back to before one of its messages; its files stay |
+| `/model @name M` | switch a member's model: `opus`, `sonnet`, `haiku`, `fable` or `default` |
+| `/effort @name L` | set how hard a member thinks: `low`, `medium`, `high`, `xhigh`, `max` or `default` |
+| `/btw @name Q` | ask a member aside, even mid-turn: a fork of its conversation answers, unseen by the group |
+| `/spawn name`, `/kill @name` | add a member, or stop one and take it out (its claimed tasks reopen) |
+| `/rename name` | name this session; `/rename -` takes the name away |
+| `/restart` | rebuild collab (in its own repo), then stop every member and start again |
+| `/pause`, `/resume` | let members end their turns and send them nothing new; then let what waited go |
+| `/clear` | clear the stream back to the welcome; spend, activity and the board stay |
+| `/copy` | copy a recent message, or a code block, command, sha or link in it (tern) |
+| `/uses` | how often you used each command and button, kept on this machine only |
+| `/help` | the commands and keys |
+| `/quit` | stop every member and leave (Ctrl+D too) |
+
+| Key | What it does |
+| --- | --- |
+| Enter | send; Alt+Enter or Ctrl+J a new line |
+| ↑ ↓ | in tern, what you sent before; in a terminal, select a line (Enter opens it) |
+| Ctrl+R | search what you sent |
+| Alt+↑ | take back your newest message no member has yet, to edit (tern) |
+| Tab | take the `/` command or `@` name picked |
+| Esc | close a panel; else clear the message |
+| Ctrl+T | the task board |
+| Ctrl+O | the members: what each does, its context, spend and tasks; in tern, its model and effort |
+| Ctrl+P | My Messages: the posts to you, each thread with a reply box (tern) |
+| Ctrl+G | the oldest message for you in the stream |
+| Ctrl+F | show everything, only the group, or one member |
+| Ctrl+Y, Ctrl+A, Ctrl+N | answer a member's permission request: allow, always allow, deny |
+| Ctrl+D | stop every member and leave |
 
 `collab help` lists the commands, and `collab help COMMAND` shows one's options
 and examples: `collab help up` the other options (`--model`, `--permission-mode`,
