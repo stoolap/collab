@@ -339,6 +339,9 @@ pub struct Agent {
     /// The message the process was started with, to send it again to a new
     /// session if the resume fails.
     pub first: Option<String>,
+    /// Started for a wake that waits in `queue` until its collab server
+    /// joins, so the wake can carry its read.
+    pub joining: bool,
     /// Whether the brief still has to ride on the next message: a continued
     /// session may keep the system prompt it began with.
     brief_due: bool,
@@ -378,6 +381,7 @@ impl Agent {
             side: Vec::new(),
             resuming: false,
             first: None,
+            joining: false,
             brief_due: false,
             compact_due: false,
             context_due: false,
@@ -427,15 +431,25 @@ impl Agent {
     }
 
     /// Sends `text` as the member's next message: now if it is idle (starting
-    /// its process if need be), else when its turn ends.
+    /// its process if need be), else when its turn ends. A message's wake
+    /// that starts the process waits for its collab server (`joining`).
     pub fn tell(&mut self, about: i64, text: String, paths: &Paths, opts: &Options, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<()> {
         match self.status {
             Status::Working | Status::Asking => {
                 self.queue.push((about, text));
                 Ok(())
             }
+            Status::Idle if self.joining => {
+                self.queue.push((about, text));
+                Ok(())
+            }
             Status::NotStarted | Status::Exited => {
                 self.start(paths, opts, ix, tx)?;
+                if about > 0 {
+                    self.queue.push((about, text));
+                    self.joining = true;
+                    return Ok(());
+                }
                 if self.resuming {
                     self.first = Some(text.clone());
                 }

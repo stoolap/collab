@@ -117,6 +117,9 @@ enum Ev {
     /// A member's failed turn is due to be retried: its name, and which
     /// try this is, so a turn that went on meanwhile is not retried.
     Retry(String, u32),
+    /// A member started for a wake: its collab server joined, or waiting
+    /// for it gave up.
+    Joined(usize),
 }
 
 #[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -573,6 +576,10 @@ const WAKES_FILE: &str = "wakes";
 /// The file under `.collab/` that says collab restarted, not started:
 /// it holds who asked for the restart (empty for the person).
 const RESTARTED_FILE: &str = "restarted";
+
+/// How long a member started for a wake is given for its collab server to
+/// join, so the wake carries its read; Claude Code starts it at once.
+const JOIN_WAIT: Duration = Duration::from_secs(10);
 
 /// The file under `.collab/` that holds the version collab last ran as
 /// there, so a start on a newer one says what is new.
@@ -1373,6 +1380,7 @@ impl App {
                     self.retry(ix);
                 }
             }
+            Ev::Joined(i) => self.joined(i),
         }
     }
 
@@ -1967,8 +1975,41 @@ impl App {
             Some(read) => agents::woken(&[(about, text)], &read),
             None => text,
         };
+        let waited = a.joining;
         if let Err(e) = a.tell(about, text, &self.paths, &self.opts, i, &self.agent_tx) {
             let name = a.name.clone();
+            self.error(format!("could not reach @{name}: {e}"));
+        }
+        // just started for this wake: it goes once its collab server joins,
+        // with its read, or after JOIN_WAIT without
+        if self.agents[i].joining && !waited {
+            let (hub, name) = (self.hub.clone(), self.agents[i].name.clone());
+            match self.tx.clone() {
+                Some(tx) => {
+                    let _ = thread::Builder::new().name("join".into()).spawn(move || {
+                        let start = Instant::now();
+                        while hub.online_slot(&name).is_none() && start.elapsed() < JOIN_WAIT {
+                            thread::sleep(Duration::from_millis(100));
+                        }
+                        let _ = tx.send(Ev::Joined(i));
+                    });
+                }
+                None => self.joined(i),
+            }
+        }
+    }
+
+    /// Member `i`'s collab server joined, or waiting for it gave up: the
+    /// wakes that waited go, with its read when it has one.
+    fn joined(&mut self, i: usize) {
+        let a = &mut self.agents[i];
+        if !std::mem::take(&mut a.joining) {
+            return;
+        }
+        let name = a.name.clone();
+        let seen = self.hub.seen(&name);
+        let hub = &self.hub;
+        if let Err(e) = self.agents[i].flush(seen, || server::read_for(hub, &name)) {
             self.error(format!("could not reach @{name}: {e}"));
         }
     }
@@ -2568,6 +2609,12 @@ impl App {
                 self.info(format!("@{name}'s session could not be continued; it starts a new one"));
                 if let Some(text) = first {
                     self.tell(i, 0, text);
+                }
+                // a wake that waited for the old one's server goes to the new one
+                let a = &mut self.agents[i];
+                a.joining = false;
+                for (about, text) in std::mem::take(&mut a.queue) {
+                    self.tell(i, about, text);
                 }
             }
             AgentEvent::Exited => {
@@ -6585,6 +6632,21 @@ mod tests {
         assert_eq!(app.ghosts, ["@alice look at the lexer"]);
         app.tell(0, 0, "[collab] go on".into());
         assert!(app.ghosts.is_empty());
+    }
+
+    #[test]
+    fn a_wake_to_a_member_started_for_it_waits_for_its_server() {
+        let mut app = App::offline(&["alice"]);
+        // started for a wake, its server not yet joined: the next waits too
+        app.agents[0].status = Status::Idle;
+        app.agents[0].joining = true;
+        app.tell(0, 7, "[collab] #7 @bob wrote to you:\nlook\n\nCall `read` first".into());
+        assert_eq!(app.agents[0].queue.len(), 1);
+        // joined: they go, and a second word of it changes nothing
+        app.joined(0);
+        assert!(!app.agents[0].joining && app.agents[0].queue.is_empty());
+        app.joined(0);
+        assert!(app.agents[0].queue.is_empty());
     }
 
     #[test]
