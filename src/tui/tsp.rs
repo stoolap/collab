@@ -3896,6 +3896,8 @@ mod tests {
         assert!(picker.contains("40K of 1000K tokens; its table by category comes once @alice's turn ends") && picker.contains("\"asked\""), "{picker}");
         // its close is an X, as every picker's (semih #4341, #4792)
         assert!(picker.contains(r#""role":"collab.context""#) && SHEET.contains("\n.pk-esc::before { content: '×';"), "{picker}");
+        // and no bare count stands beside it, only Branch's "N rows" (semih #4801)
+        assert!(SHEET.contains("\n.pk-count { display: none;") && SHEET.contains("\n[data-role='collab.branch'] .pk-count { display: inline; }"));
         // a saved table shows at once, its messages at the count now
         let row = |c: &str, n: u64, s: f64| (c.to_owned(), n, s);
         let u = crate::tui::Usage {
