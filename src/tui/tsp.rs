@@ -1184,6 +1184,10 @@ impl App {
         if self.input.all() && !text.is_empty() {
             ed = ed.anchor(0usize);
         }
+        // the rest of a message sent before, for Tab or →
+        if !why_shown && let Some(g) = self.history_ghost() {
+            ed = ed.ghost(g.to_owned());
+        }
         // a picked reference stands out in its kind's colour
         let decor = self.ref_decor(text);
         if !decor.is_empty() {
@@ -3425,6 +3429,38 @@ impl App {
 mod tests {
     use super::super::tests::app;
     use super::*;
+
+    #[test]
+    fn what_is_typed_is_completed_from_what_was_sent() {
+        let mut app = app();
+        app.tern = true;
+        app.sent = vec!["run the tests again".into(), "review task 9".into(), "run the shots".into()];
+        let ghost = |app: &App| {
+            let view = app.view();
+            let all: String = view.regions().iter().flatten().map(|n| n.to_json().to_string()).collect();
+            all.split(r#""ghost":""#).nth(1).map(|g| g[..g.find('"').unwrap()].to_owned())
+        };
+        // the newest that starts with what is typed
+        app.input.set("run the ".into());
+        assert_eq!(ghost(&app).as_deref(), Some("shots"));
+        app.key(KeyEvent::from(KeyCode::Tab));
+        assert_eq!(app.input.text(), "run the shots");
+        // written whole, or matching none: no ghost
+        assert_eq!(ghost(&app), None);
+        app.input.set("deploy".into());
+        assert_eq!(ghost(&app), None);
+        // → at the end takes it too; not with the caret before the end
+        app.input.set("review".into());
+        app.input.left();
+        assert_eq!(ghost(&app), None);
+        app.input.end();
+        app.key(KeyEvent::from(KeyCode::Right));
+        assert_eq!(app.input.text(), "review task 9");
+        // an @ list open completes the name, not the history
+        app.sent.push("@alice look".into());
+        app.input.set("@al".into());
+        assert_eq!(ghost(&app), None);
+    }
 
     #[test]
     fn copy_offers_a_message_and_the_blocks_links_and_shas_in_it() {

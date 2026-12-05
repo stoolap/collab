@@ -2510,6 +2510,15 @@ impl App {
             }
         }
         self.pick = 0;
+        // Tab, or → at the end, takes the rest of a message sent before
+        if matches!(k.code, KeyCode::Tab | KeyCode::Right)
+            && !ctrl
+            && !alt
+            && let Some(rest) = self.history_ghost()
+        {
+            let text = format!("{}{rest}", self.input.text());
+            return self.input.set(text);
+        }
         // Tab on an empty composer takes what it offers
         if k.code == KeyCode::Tab
             && self.input.is_empty()
@@ -3652,6 +3661,10 @@ impl App {
         if let (true, Some(g), Some(line)) = (self.input.is_empty() && self.replying().is_none(), self.ghosts.last(), lines.first_mut()) {
             line.spans.push(Span::styled(format!("{g}  ⇥"), dim));
         }
+        // the rest of a message sent before, dim after the caret: its line
+        if let (Some(g), Some(line)) = (self.history_ghost().and_then(|g| g.lines().next()), lines.get_mut(cursor.1 - top)) {
+            line.spans.push(Span::styled(g.to_owned(), dim));
+        }
         f.render_widget(Paragraph::new(lines), area);
         if self.detail.is_none() {
             f.set_cursor_position(Position::new(area.x + 2 + cursor.0 as u16, area.y + (cursor.1 - top) as u16));
@@ -3761,6 +3774,20 @@ impl App {
     fn after_re(&self) -> bool {
         let before = &self.input.text()[..self.input.cursor() - self.input.word().len()];
         before.to_lowercase().strip_suffix("re ").is_some_and(|b| b.is_empty() || b.ends_with(char::is_whitespace))
+    }
+
+    /// The rest of the newest message the person sent that starts with what
+    /// is typed (omp's predict), while the caret is at its end and nothing
+    /// else offers a completion.
+    fn history_ghost(&self) -> Option<&str> {
+        let typed = self.input.text();
+        if typed.is_empty() || self.input.cursor() < typed.len() || self.input.all() || self.searching.is_some() || self.replying().is_some() {
+            return None;
+        }
+        if !self.list().is_empty() {
+            return None;
+        }
+        self.sent.iter().rev().find(|s| s.len() > typed.len() && s.starts_with(typed)).map(|s| &s[typed.len()..])
     }
 
     /// The list above the message line: the commands, else the members,

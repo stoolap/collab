@@ -1,0 +1,11 @@
+# the history ghost, as omp's predict: what is typed is completed dim
+# from the newest message sent that starts with it; Tab takes it
+type "@ann run the tests again"
+key Return
+settle 1
+type "@ann run"
+settle 1
+shot predict
+key Tab
+settle 1
+shot predict-taken
