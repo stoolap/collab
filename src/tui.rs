@@ -4385,32 +4385,58 @@ impl App {
         // a permission ask, and a poll the person has not voted on under it
         // (behind the ask it was never seen, semih #5843)
         // at most all but 8 rows, so the stream keeps a few (fit cuts the
-        // cards' options to it)
-        let ask_h = ((self.ask_lines(f.area().width).len() + self.ballot_lines(f.area().width).len()) as u16).min(f.area().height.saturating_sub(8));
+        // cards' options to it); on a short terminal 5 rows if the status
+        // line, the rule, the message line and a row of the stream leave
+        // them, its head, ❯, "… more" and keys (Fable #3)
+        let h = f.area().height;
+        let cards = (self.ask_lines(f.area().width).len() + self.ballot_lines(f.area().width).len()) as u16;
+        let ask_h = cards.min(h.saturating_sub(8).max(h.saturating_sub(input_h + 3).min(5)));
+        // what is left past the status line, the stream's row and the rule,
+        // for the list, the blank rows, the work, the board and the queue
+        // in turn
+        let mut left = h.saturating_sub(input_h + ask_h + 3) as usize;
         // what Tab completes: a command, or a member's name after @
         let commands = self.list();
         let picked = self.pick.min(commands.len().saturating_sub(1));
         // LIST_ROWS of it at most, the pick in them, and a row saying how
-        // many more, so the stream keeps its room; the window stays where it
-        // was until the pick leaves it
-        let first = self.list_top.get().min(commands.len().saturating_sub(LIST_ROWS)).clamp(picked.saturating_sub(LIST_ROWS - 1), picked);
+        // many more, so the stream keeps its room; fewer where the rows are
+        // not there, its "N of M" kept; the window stays where it was until
+        // the pick leaves it
+        let cap = left.min(LIST_ROWS + 1);
+        let list_rows = if commands.len() <= cap.min(LIST_ROWS) {
+            commands.len()
+        } else if cap >= 2 {
+            (cap - 1).min(LIST_ROWS)
+        } else {
+            cap
+        };
+        let first = self.list_top.get().min(commands.len().saturating_sub(list_rows)).clamp(picked.saturating_sub(list_rows.saturating_sub(1)), picked);
         self.list_top.set(first);
-        let more = commands.len().saturating_sub(LIST_ROWS);
-        let shown = commands.len().min(LIST_ROWS) + usize::from(more > 0);
+        let more = commands.len().saturating_sub(list_rows);
+        let counted = more > 0 && cap >= 2;
+        let shown = list_rows + usize::from(counted);
+        left -= shown;
+        let mut room = |n: usize| {
+            let n = n.min(left);
+            left -= n;
+            n as u16
+        };
+        let (top_h, under_h) = (room(1), room(1));
         let queue = self.queue_lines(width);
         let work = self.work_lines(width);
         // the board's row and the status bar only when they say something
         let board = self.tasks_line();
+        let (work_h, board_h, queue_h) = (room(work.len()), room(usize::from(!board.spans.is_empty())), room(queue.len()));
         // blank rows keep the stream apart from the status line above and
         // the board below; a rule closes the message line, the status bar on it
         let [status, _, stream, _, working, tasks, queued, ask, list, input, rule] = Layout::vertical([
             Constraint::Length(1),
-            Constraint::Length(1),
-            Constraint::Min(3),
-            Constraint::Length(1),
-            Constraint::Length(work.len() as u16),
-            Constraint::Length(u16::from(!board.spans.is_empty())),
-            Constraint::Length(queue.len() as u16),
+            Constraint::Length(top_h),
+            Constraint::Min(1),
+            Constraint::Length(under_h),
+            Constraint::Length(work_h),
+            Constraint::Length(board_h),
+            Constraint::Length(queue_h),
             Constraint::Length(ask_h),
             Constraint::Length(shown as u16),
             Constraint::Length(input_h),
@@ -4431,7 +4457,7 @@ impl App {
             x += s.width() as u16;
         }
         f.render_widget(Paragraph::new(board), tasks);
-        for (n, (_, buttons)) in queue.iter().enumerate() {
+        for (n, (_, buttons)) in queue.iter().enumerate().take(queued.height as usize) {
             for (x, w, m) in buttons {
                 self.hit(Rect { x: queued.x + x, y: queued.y + n as u16, width: *w, height: 1 }, m.clone());
             }
@@ -4446,7 +4472,7 @@ impl App {
             .iter()
             .enumerate()
             .skip(first)
-            .take(LIST_ROWS)
+            .take(list_rows)
             .map(|(n, (c, what))| {
                 let (mark, style) = if n == picked {
                     ("› ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD | Modifier::REVERSED))
@@ -4463,11 +4489,11 @@ impl App {
                 ])
             })
             .collect();
-        if more > 0 {
+        if counted {
             lines.push(Line::styled(format!("  {} of {} · ↑↓ for the rest", picked + 1, commands.len()), Style::default().fg(Color::DarkGray)));
         }
         f.render_widget(Paragraph::new(lines), list);
-        for n in 0..commands.len().min(LIST_ROWS) as u16 {
+        for n in 0..(list_rows as u16).min(list.height) {
             self.hit(Rect { y: list.y + n, height: 1, ..list }, tsp::Msg::Pick(first + n as usize));
         }
         if !card {
@@ -5321,9 +5347,11 @@ impl App {
         let Some((id, ..)) = self.ballot() else { return };
         let lines = fit(self.ballot_lines(area.width), area.height as usize);
         let mut x = area.x;
-        for s in lines.get(1).map_or(&[][..], |l| &l.0.spans[..]) {
+        // the head's row: the second, or the first once fit took the rule
+        let head = usize::from(!lines.first().is_some_and(|l| l.0.spans.iter().any(|s| s.content.starts_with(" ☐ poll "))));
+        for s in lines.get(head).map_or(&[][..], |l| &l.0.spans[..]) {
             if let Some(t) = s.content.strip_prefix(" ☐ poll ").and_then(|r| r.trim().parse().ok()) {
-                self.hit(Rect { x, y: area.y + 1, width: s.width() as u16, height: 1 }, tsp::Msg::Ballot(t));
+                self.hit(Rect { x, y: area.y + head as u16, width: s.width() as u16, height: 1 }, tsp::Msg::Ballot(t));
             }
             x += s.width() as u16;
         }
@@ -7886,10 +7914,24 @@ fn picker(head: Line<'static>, text: &str, options: &[impl AsRef<str>], at: usiz
 
 /// A picker's lines in `h` rows: past them, the options' rows are cut to
 /// those around the ❯ and a "… N more" row, so its head and its keys stay
-/// (on a short terminal the keys were cut, semih #5997).
+/// (on a short terminal the keys were cut, semih #5997). Its blank rows go
+/// first, and where even one option and its "… more" do not fit, the
+/// question's later rows, then the rule (Fable #3).
 fn fit(mut lines: Vec<(Line<'static>, Option<usize>)>, h: usize) -> Vec<(Line<'static>, Option<usize>)> {
-    let (Some(first), Some(last)) = (lines.iter().position(|l| l.1.is_some()), lines.iter().rposition(|l| l.1.is_some())) else { return lines };
+    while lines.len() > h
+        && let Some(b) = lines.iter().rposition(|l| l.1.is_none() && l.0.width() == 0)
+    {
+        lines.remove(b);
+    }
+    let (Some(mut first), Some(mut last)) = (lines.iter().position(|l| l.1.is_some()), lines.iter().rposition(|l| l.1.is_some())) else { return lines };
     let opts = last + 1 - first;
+    // the head stays, the first of the question's rows under it, the ❯'s
+    // option, its "… more" and the keys
+    while lines.len() > h && lines.len() - opts + 2 > h && first > 2 {
+        lines.remove(if first > 3 { first - 1 } else { 0 });
+        first -= 1;
+        last -= 1;
+    }
     // the rows the options may have, one of them the "… N more"
     let room = h.saturating_sub(lines.len() - opts + 1);
     if lines.len() <= h || room == 0 {
@@ -9802,7 +9844,7 @@ mod tests {
         assert!(s.contains(" ❯ 1. the top line") && s.contains("\n      members, the top") && s.contains("\n      the members, end\n   2. short"), "{s}");
         // on a short terminal its keys stay, the options cut around the ❯
         // (semih #5997)
-        let mut short = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 18)).unwrap();
+        let mut short = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 15)).unwrap();
         short.draw(|f| app.draw(f)).unwrap();
         let cut = buffer_text(short.backend().buffer(), false);
         assert!(cut.contains(" ❯ 1. the top line") && cut.contains("more rows below, ↑↓ to see them") && cut.contains("Enter or 1–3 votes"), "{cut}");
@@ -9810,9 +9852,24 @@ mod tests {
         short.draw(|f| app.draw(f)).unwrap();
         let cut = buffer_text(short.backend().buffer(), false);
         assert!(cut.contains(" ❯ 2. short") && !cut.contains("1. the top line") && cut.contains("Enter or 1–3 votes"), "{cut}");
-        // the cut rows are above the ❯ now, and the row says so over it
-        let above = cut.find("more rows above").unwrap_or_else(|| panic!("{cut}"));
-        assert!(above < cut.find(" ❯ 2. short").unwrap(), "{cut}");
+        assert!(cut.contains("3 more rows above, 1 below"), "{cut}");
+        // on the last, the cut rows are all above the ❯, and the row says so
+        // over it
+        app.key(KeyEvent::from(KeyCode::Down));
+        short.draw(|f| app.draw(f)).unwrap();
+        let cut = buffer_text(short.backend().buffer(), false);
+        let above = cut.find("4 more rows above").unwrap_or_else(|| panic!("{cut}"));
+        assert!(above < cut.find(" ❯ 3. None of these").unwrap(), "{cut}");
+        app.key(KeyEvent::from(KeyCode::Up));
+        // at 10 rows the blank rows, the question's later row and the rule
+        // go; its head, ❯, "… more" and keys stay (Fable #3)
+        let mut tiny = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 10)).unwrap();
+        tiny.draw(|f| app.draw(f)).unwrap();
+        let cut = buffer_text(tiny.backend().buffer(), false);
+        assert!(cut.contains("☐ poll 1") && cut.contains(" ❯ 2. short\n") && cut.contains("more rows") && cut.contains("Enter or 1–3 votes"), "{cut}");
+        // its tab's hit is on the head's row, the first now
+        let y = cut.lines().position(|l| l.contains("☐ poll 1")).unwrap() as u16;
+        assert!(app.hits.borrow().iter().any(|(r, m)| r.y == y && matches!(m, tsp::Msg::Ballot(1))));
         term.draw(|f| app.draw(f)).unwrap();
         let y = s.lines().position(|l| l.contains("2. short")).unwrap_or_else(|| panic!("{s}"));
         app.click(Position::new(3, y as u16));
@@ -10973,6 +11030,12 @@ mod tests {
         for w in [40, 80, 120] {
             screen("commands", w, 10, false).unwrap();
         }
+        // on a short terminal the ask keeps its keys and the list its
+        // "N of M" (Fable #3)
+        let text = screen("commands", 60, 16, false).unwrap();
+        assert!(text.contains("3. Deny") && text.contains("Ctrl+N denies") && text.contains("› /task title") && text.contains("1 of "), "{text}");
+        let text = screen("group", 80, 11, false).unwrap();
+        assert!(text.contains("@claude asks") && text.contains("❯ 1. Allow") && text.contains("Ctrl+N denies"), "{text}");
         // scrolled with the pick; a click takes the row it is on
         let mut app = App::offline(&["alice"]);
         app.input.insert_str("/");
@@ -10999,6 +11062,13 @@ mod tests {
         app.pick = 9;
         app.handle(Ev::Click(4, top as u16));
         assert!(app.input.text().starts_with(&fourth), "{} {fourth}", app.input.text());
+        // on a short terminal no row's Pick hit is over the message line
+        app.input.set("/".into());
+        let mut short = ratatui::Terminal::new(ratatui::backend::TestBackend::new(70, 9)).unwrap();
+        short.draw(|f| app.draw(f)).unwrap();
+        let text = buffer_text(short.backend().buffer(), false);
+        let input = text.lines().position(|l| l.starts_with("> /")).unwrap_or_else(|| panic!("{text}")) as u16;
+        assert!(app.hits.borrow().iter().all(|(r, m)| !matches!(m, tsp::Msg::Pick(_)) || r.y < input), "{text}");
         assert!(screen("nope", 110, 26, false).is_err());
         // in color, styles become ANSI escapes
         assert_eq!(sgr(Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)), "\x1b[1;33m");
