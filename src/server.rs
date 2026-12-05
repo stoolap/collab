@@ -485,6 +485,8 @@ struct IdArgs<'a> {
     /// drop: give the task back to the board, the note a handoff
     #[serde(default)]
     reopen: bool,
+    /// done: the pull request the work is, in place of the member's branch
+    pr: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -877,6 +879,24 @@ impl Conn {
                         return Ok(Some(false));
                     }
                 }
+                // the work as a pull request: its head, fetched, in place of
+                // the member's branch; a task done as one before is it again
+                let pr = match (claim, a.pr) {
+                    (true, _) => None,
+                    (false, Some(n)) => Some(n),
+                    (false, None) => self.hub.write(|s| s.pr(a.id)).map_err(db)?,
+                };
+                let branch = match pr {
+                    Some(n) => {
+                        let r = format!("refs/collab/pr/{n}");
+                        if git(&self.root, &["fetch", "--quiet", "origin", &format!("+pull/{n}/head:{r}")]).is_none() {
+                            let _ = write!(b.text, "PR #{n}: git fetch origin pull/{n}/head failed");
+                            return Ok(Some(false));
+                        }
+                        r
+                    }
+                    None => format!("collab/{}", self.name),
+                };
                 // done again on a done task: the branch changed after its
                 // approval, and the reviewer sees only what changed since
                 let mut since = None;
@@ -891,10 +911,10 @@ impl Conn {
                     && let Some((status, ..)) = self.hub.write(|s| s.task(a.id)).map_err(db)?
                     && status == "done"
                 {
-                    let commit = git(&self.root, &["rev-parse", "--verify", "--quiet", &format!("collab/{}", self.name)]);
+                    let commit = git(&self.root, &["rev-parse", "--verify", "--quiet", &branch]);
                     if let (Some(approved), Some(commit)) = (self.hub.approved_at(&self.name), commit) {
                         if approved == commit || patch_id(&self.root, &approved).is_some_and(|p| Some(p) == patch_id(&self.root, &commit)) {
-                            let _ = write!(b.text, "task {} is done and collab/{} has not changed since its approval: call ready", a.id, self.name);
+                            let _ = write!(b.text, "task {} is done and {branch} has not changed since its approval: call ready", a.id);
                             return Ok(Some(false));
                         }
                         let base = git(&self.root, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_else(|| "HEAD".into());
@@ -919,10 +939,10 @@ impl Conn {
                     let mut held = Vec::new();
                     self.hub.write(|s| s.held(&mut held)).map_err(db)?;
                     if let Some(h) = held.into_iter().find(|h| h.id == a.id && h.review && h.owner == self.name) {
-                        let commit = git(&self.root, &["rev-parse", "--verify", "--quiet", &format!("collab/{}", self.name)]).unwrap_or_default();
+                        let commit = git(&self.root, &["rev-parse", "--verify", "--quiet", &branch]).unwrap_or_default();
                         let (p, c) = (&prev[..prev.len().min(7)], &commit[..commit.len().min(7)]);
                         if commit == prev {
-                            let _ = write!(b.text, "task {} is in review at {p} and collab/{} has not changed since: its review goes on", a.id, self.name);
+                            let _ = write!(b.text, "task {} is in review at {p} and {branch} has not changed since: its review goes on", a.id);
                             return Ok(Some(false));
                         }
                         since = Some(format!("done before at {p}; what changed since: git diff {p}..{c}"));
@@ -955,7 +975,7 @@ impl Conn {
                         let title = std::mem::take(&mut b.scratch);
                         let verb = if claim { "claimed" } else { "finished" };
                         // what the review approves is the branch as it is now
-                        let head = if claim { None } else { git(&self.root, &["rev-parse", "--verify", "--quiet", &format!("collab/{}", self.name)]) };
+                        let head = if claim { None } else { git(&self.root, &["rev-parse", "--verify", "--quiet", &branch]) };
                         let _ = write!(b.scratch, "@{} {verb} task {}", self.name, a.id);
                         if claim {
                             let _ = write!(b.scratch, ": {title}");
@@ -963,6 +983,10 @@ impl Conn {
                         // the commit, said by collab: a note need not name it, nor name it wrong
                         if let Some(c) = &head {
                             let _ = write!(b.scratch, " at {}", &c[..c.len().min(7)]);
+                        }
+                        if let Some(n) = pr {
+                            let _ = write!(b.scratch, " as PR #{n}");
+                            self.hub.write(|s| s.set_pr(a.id, n)).map_err(db)?;
                         }
                         if let Some(n) = note {
                             let _ = write!(b.scratch, " ({n})");
@@ -1721,9 +1745,9 @@ pub fn review(
             return Ok(Err(format!("task {id} is yours: another member reviews it")));
         }
         s.review(id, approve, note)?;
-        Ok(Ok((owner, title)))
+        Ok(Ok((owner, title, s.pr(id)?)))
     })?;
-    let (owner, title) = match task {
+    let (owner, title, pr) = match task {
         Ok(t) => t,
         Err(why) => {
             out.push_str(&why);
@@ -1735,7 +1759,11 @@ pub fn review(
     // approved commit that has its change, as it was or rebased: git cherry
     // marks none of its commits "+", not in the later one
     let done = hub.done_at(id).or_else(|| git(root, &["rev-parse", "--verify", "--quiet", &format!("collab/{owner}")]));
-    if approve && let Some(c) = done.clone() {
+    // a pull request merges on GitHub: the owner's branch keeps its approval
+    if approve
+        && pr.is_none()
+        && let Some(c) = done.clone()
+    {
         let later = hub.approved_at(&owner).filter(|p| *p != c && git(root, &["cherry", p, &c]).is_some_and(|out| !out.lines().any(|l| l.starts_with('+'))));
         if later.is_none() {
             hub.set_approved(&owner, &c)?;
@@ -1754,7 +1782,12 @@ pub fn review(
     for n in nits {
         let _ = write!(text, "\n- nit: {n}");
     }
-    text.push_str(if approve { APPROVED_END } else { SENT_BACK_END });
+    match pr {
+        Some(n) if approve => {
+            let _ = write!(text, "\nIt is done; PR #{n} merges on GitHub, not with ready.");
+        }
+        _ => text.push_str(if approve { APPROVED_END } else { SENT_BACK_END }),
+    }
     hub.notice_to(
         "review",
         &text,

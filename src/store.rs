@@ -82,6 +82,8 @@ pub fn init_schema(db: &Database) -> Result<()> {
         "ALTER TABLE messages ADD COLUMN sha TEXT",
         "ALTER TABLE messages ADD COLUMN step TEXT",
         "ALTER TABLE messages ADD COLUMN whom TEXT",
+        // the pull request a task was done as
+        "ALTER TABLE tasks ADD COLUMN pr INTEGER",
     ] {
         match db.execute(sql, ()) {
             Ok(_) | Err(stoolap::Error::DuplicateColumn) => {}
@@ -179,6 +181,8 @@ pub struct Session {
     task_add: Statement,
     task_accept: Statement,
     task_handoff: Statement,
+    task_pr: Statement,
+    set_pr: Statement,
     claim: Statement,
     task_get: Statement,
     done: Statement,
@@ -277,6 +281,8 @@ impl Session {
             task_add: db.prepare("INSERT INTO tasks (id, title, author, parent, accept) VALUES ($1, $2, $3, $4, $5)")?,
             task_accept: db.prepare("SELECT accept FROM tasks WHERE id = $1")?,
             task_handoff: db.prepare("SELECT handoff FROM tasks WHERE id = $1")?,
+            task_pr: db.prepare("SELECT pr FROM tasks WHERE id = $1")?,
+            set_pr: db.prepare("UPDATE tasks SET pr = $2 WHERE id = $1")?,
             claim: db.prepare("UPDATE tasks SET status = 'claimed', owner = $1 WHERE id = $2 AND status = 'open'")?,
             task_get: db.prepare("SELECT status, owner, title, reviewer, parent FROM tasks WHERE id = $1")?,
             // to review when there is a reviewer, else done; a done task
@@ -825,6 +831,20 @@ impl Session {
             return rows.error().map_or(Ok(String::new()), Err);
         }
         Ok(text(rows.current_row(), 0).to_owned())
+    }
+
+    /// The pull request task `id` was done as, if any.
+    pub fn pr(&self, id: i64) -> Result<Option<i64>> {
+        let mut rows = self.task_pr.query((id,))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(None), Err);
+        }
+        Ok(rows.current_row().get(0).and_then(Value::as_int64))
+    }
+
+    pub fn set_pr(&self, id: i64, pr: i64) -> Result<()> {
+        self.set_pr.execute((id, pr))?;
+        Ok(())
     }
 
     /// What task `id`'s last owner left for the next one; empty without it.
