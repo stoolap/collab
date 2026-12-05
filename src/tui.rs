@@ -2535,7 +2535,15 @@ impl App {
                     self.error(format!("could not reach @{who}: {e}"));
                 }
             }
-            Ok(o) => self.error(format!("git merge {branch}: {}", String::from_utf8_lossy(&o.stderr).trim())),
+            Ok(o) => {
+                let why = format!("git merge {branch}: {}", String::from_utf8_lossy(&o.stderr).trim());
+                // its member, told collab merges now, hears it did not
+                if marked.is_some() {
+                    self.hub.clear_ready(who);
+                    let _ = self.hub.notice_to("merge", &format!("@{who} {branch} was not merged; call ready again once it is fixed:\n{why}"), Some(who));
+                }
+                self.error(why);
+            }
             Err(e) => self.error(format!("could not run git: {e}")),
         }
     }
@@ -4825,6 +4833,24 @@ mod tests {
         let mut kept = Vec::new();
         app.hub.metrics(&mut kept).unwrap();
         assert!(kept.iter().any(|m| m.task == 2 && m.name == "group cost" && m.last == 0.75), "{}", kept.len());
+        // a merge git refuses (a file of the main checkout's in the way):
+        // the mark is cleared and alice hears why
+        git(&["checkout", "-q", "collab/alice"]);
+        std::fs::write(dir.join("f"), "alice's").unwrap();
+        git(&["add", "f"]);
+        commit("alice's file");
+        let marked = git(&["rev-parse", "HEAD"]);
+        git(&["checkout", "-q", "main"]);
+        std::fs::write(dir.join("f"), "the person's").unwrap();
+        app.hub.set_ready("alice", &marked);
+        let body = "@alice marked collab/alice ready to merge into main: 2 commit(s), at y".to_owned();
+        app.posted(Posted { id: 2, author: SYSTEM.into(), kind: "ready".into(), body, mentions: Vec::new() });
+        assert_ne!(git(&["rev-parse", "HEAD"]), marked);
+        assert!(app.hub.ready().is_empty());
+        let mut last = Vec::new();
+        app.hub.read(|s| s.messages_before(i64::MAX, 1, &mut last)).unwrap();
+        let m = last.pop().unwrap();
+        assert!(m.kind == "merge" && m.body.starts_with("@alice collab/alice was not merged") && m.body.contains("git merge"), "{}", m.body);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
