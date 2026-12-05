@@ -4577,14 +4577,12 @@ impl App {
     }
 
     fn draw_stream(&self, f: &mut Frame, area: Rect) {
-        let (lines, heads) = self.stream_rows(area.height as usize, area.width as usize);
+        let (lines, buttons) = self.stream_rows(area.height as usize, area.width as usize);
         f.render_widget(Paragraph::new(lines), area);
-        // a tool card's head opens it, or closes it, as tern's does
-        for (row, i) in heads {
-            if matches!(self.entries[i].kind, Kind::Tool(_)) {
-                let open = self.opened.contains(&i);
-                self.hit(Rect { y: area.y + row as u16, height: 1, ..area }, tsp::Msg::Unfold(i, !open));
-            }
+        // a card's head opens it, or closes it, and its buttons click, as tern's
+        for (row, x, w, m) in buttons {
+            let x = x.min(area.width);
+            self.hit(Rect { x: area.x + x, y: area.y + row as u16, width: w.min(area.width - x), height: 1 }, m);
         }
     }
 
@@ -4626,9 +4624,9 @@ impl App {
         self.stream_rows(height, width).0
     }
 
-    /// The stream's lines, and the row each shown entry's head is on, with
-    /// the entry's index.
-    fn stream_rows(&self, height: usize, width: usize) -> (Vec<Line<'static>>, Vec<(usize, usize)>) {
+    /// The stream's lines, and the buttons in them: each one's row, where
+    /// it starts, how wide, what its click sends.
+    fn stream_rows(&self, height: usize, width: usize) -> (Vec<Line<'static>>, Vec<term::Button>) {
         if self.first_screen() {
             return (self.welcome_lines(height), Vec::new());
         }
@@ -4641,7 +4639,7 @@ impl App {
 
         // walk back from the selected entry (or the end) until the area is full
         let last = self.sel.unwrap_or(self.entries.len().saturating_sub(1));
-        let mut blocks: Vec<(usize, Vec<Line>)> = Vec::new();
+        let mut blocks: Vec<(Vec<Line>, Vec<term::Button>)> = Vec::new();
         let mut used = 0;
         let mut i = last as isize;
         while i >= 0 && used < room && !self.entries.is_empty() {
@@ -4652,25 +4650,36 @@ impl App {
             }
             let ix = (i + 1) as usize;
             let selected = Some(ix) == self.sel;
-            let lines = match e.kind {
-                // a call as tern's card; one standing for a run stays a
-                // line till the run trace comes
-                Kind::Tool(state) if !(e.run > 0 && self.filter == Filter::All) => self.tool_lines(ix, e, state, selected, who_w, body_w),
-                _ => self.render_entry(e, selected, who_w, body_w),
+            let (lines, buttons) = match e.kind {
+                // a call as tern's card, its head opening it; one standing
+                // for a run stays a line till the run trace comes
+                Kind::Tool(state) if !(e.run > 0 && self.filter == Filter::All) => {
+                    let open = self.opened.contains(&ix);
+                    (self.tool_lines(ix, e, state, selected, who_w, body_w), vec![(0, 0, u16::MAX, tsp::Msg::Unfold(ix, !open))])
+                }
+                _ => match self.special_lines(ix, e, selected, who_w, body_w) {
+                    Some(block) => block,
+                    None => {
+                        let mut lines = self.render_entry(e, selected, who_w, body_w);
+                        let (more, buttons) = self.post_extras(ix, e, &mut lines, body_w);
+                        lines.extend(more);
+                        (lines, buttons)
+                    }
+                },
             };
             used += lines.len();
-            blocks.push((ix, lines));
+            blocks.push((lines, buttons));
         }
         let mut lines = Vec::with_capacity(used);
         let mut heads = Vec::with_capacity(blocks.len());
-        for (ix, block) in blocks.into_iter().rev() {
-            heads.push((lines.len(), ix));
+        for (block, buttons) in blocks.into_iter().rev() {
+            heads.extend(buttons.into_iter().map(|(row, x, w, m)| (lines.len() + row, x, w, m)));
             lines.extend(block);
         }
         if lines.len() > room {
             let cut = lines.len() - room;
             lines.drain(..cut);
-            heads = heads.into_iter().filter(|&(row, _)| row >= cut).map(|(row, ix)| (row - cut, ix)).collect();
+            heads = heads.into_iter().filter(|b| b.0 >= cut).map(|(row, x, w, m)| (row - cut, x, w, m)).collect();
         }
         if newer > 0 {
             lines.push(Line::styled(format!("   ↓ {newer} newer: Esc returns to the end"), Style::default().fg(Color::Cyan)));
@@ -5688,6 +5697,48 @@ mod tests {
         app.agent_event(0, AgentEvent::ToolUse { id: "e".into(), name: "Edit".into(), input });
         let s = text(&app);
         assert!(s.contains("Edit /x/b.rs") && s.contains("5 more lines"), "{s}");
+    }
+
+    #[test]
+    fn terns_special_rows_are_drawn_as_its_cards_with_their_buttons() {
+        let mut app = app();
+        let text = |app: &App| -> String {
+            let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();
+            term.draw(|f| app.draw(f)).unwrap();
+            buffer_text(term.backend().buffer(), false)
+        };
+        // a done: its head, the task's title under it, a long note folded
+        // past three lines, its facts dim on their own line
+        let note = "one\n\ntwo\n\nthree\n\nfour\n\nfive\n· 14m · $1.20";
+        app.posted(Posted {
+            id: 5,
+            author: SYSTEM.into(),
+            kind: "done".into(),
+            body: format!("@alice finished task 3 (Lexer): {note}"),
+            mentions: Vec::new(),
+            about: Default::default(),
+        });
+        let done = app.entries.len() - 1;
+        let s = text(&app);
+        assert!(s.contains("@alice finished task 3") && s.contains("Lexer") && s.contains("14m · $1.20"), "{s}");
+        assert!(s.contains("more lines: a click on the head opens them") && !s.contains("five"), "{s}");
+        let row = s.lines().position(|l| l.contains("@alice finished task 3")).unwrap() as u16;
+        app.handle(Ev::Click(40, row));
+        assert!(app.opened.contains(&done) && text(&app).contains("five"));
+        // a compaction is a rule across the stream
+        let c = app.entry(SYSTEM, Some(0), Kind::Info, "@alice compacted".into(), String::new());
+        app.entries[c].topic = "compacted".into();
+        assert!(text(&app).lines().any(|l| l.contains("── @alice compacted · ")));
+        // a failed turn: why, when collab tries again, and Retry, which tells it to go on
+        let f = app.entry("alice", Some(0), Kind::Info, "@alice's turn failed; collab retries at 21:30".into(), "API Error: 529".into());
+        app.entries[f].topic = "failed".into();
+        let s = text(&app);
+        let (row, line) = s.lines().enumerate().find(|(_, l)| l.contains("turn failed")).unwrap();
+        assert!(line.contains("API Error: 529") && line.contains("retries at 21:30") && line.contains(" Retry"), "{s}");
+        let x = line[..line.find(" Retry").unwrap()].chars().count() as u16 + 2;
+        app.handle(Ev::Click(x, row as u16));
+        assert_eq!(app.entries[f].topic, "retried");
+        assert!(text(&app).contains("retried"));
     }
 
     #[test]

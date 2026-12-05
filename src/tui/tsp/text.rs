@@ -75,7 +75,7 @@ pub(super) fn presence(e: &Entry) -> Option<(&str, &str)> {
 }
 
 /// The png a done notice carries, by its path.
-pub(super) fn shot_of(e: &Entry) -> Option<&str> {
+pub(in crate::tui) fn shot_of(e: &Entry) -> Option<&str> {
     if e.topic != "done" {
         return None;
     }

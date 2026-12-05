@@ -18,8 +18,10 @@
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
 
-use super::tsp::{EDIT_LINES, ToolLine, diff_hunks, input, output, tool_line};
-use super::{App, Entry, Mark, ToolState, cut, elapsed, took};
+use tern_sdk::ui::Token;
+
+use super::tsp::{EDIT_LINES, Msg, ToolLine, diff_hunks, input, loud, notice_note, notice_parts, output, shot_of, tool_line};
+use super::{App, Entry, Kind, Mark, ToolState, cut, elapsed, took};
 
 /// How many of a call's last output lines an opened card shows; Enter
 /// opens the whole.
@@ -195,6 +197,205 @@ impl App {
         }
         lines
     }
+}
+
+/// A button in an entry's lines: its row in them, where it starts, how
+/// wide, and what its click sends, as tern's.
+pub(super) type Button = (usize, u16, u16, Msg);
+
+impl App {
+    /// The entries tern draws as more than a line of text, as it does: a
+    /// notice that moves the work as a card in its tone, a turn's receipt,
+    /// a compaction or restart as a rule across the stream, a release's
+    /// notes, the usage limit's gauge, a failed turn with Retry, closing
+    /// words folded under "after its post", a post to the person marked
+    /// "for you" while unread and a plan's Review. None for the rest.
+    pub(super) fn special_lines(&self, i: usize, e: &Entry, selected: bool, who_w: usize, body_w: usize) -> Option<(Vec<Line<'static>>, Vec<Button>)> {
+        let dim = Style::default().fg(Color::DarkGray);
+        let indent = 6 + who_w + 3;
+        let pad = || Span::raw(" ".repeat(indent));
+        let open = self.opened.contains(&i);
+        let head = |mark: &str, style: Style| -> Vec<Span<'static>> {
+            let head_style = if selected { Style::default().add_modifier(Modifier::REVERSED) } else { dim };
+            let who_style = if selected { head_style } else { Style::default().fg(super::name_color(&e.who)).add_modifier(Modifier::BOLD) };
+            vec![
+                Span::styled(format!("{} ", e.at), head_style),
+                Span::styled(format!("{:<who_w$}", e.who), who_style),
+                Span::styled(format!(" {mark} "), style),
+            ]
+        };
+        let button = |line: &Line, label: &str, m: Msg, row: usize| -> (Span<'static>, Button) {
+            let x = line.width() as u16 + 2;
+            let span = Span::styled(format!(" {label} "), Style::default().fg(Color::Cyan).add_modifier(Modifier::REVERSED));
+            (span, (row, x, label.chars().count() as u16 + 2, m))
+        };
+        let md = |text: &str, style: Style| -> Vec<Line<'static>> {
+            super::md::render(text, body_w, style).into_iter().map(|l| Line::from([vec![pad()], l].concat())).collect()
+        };
+        let mut lines = Vec::new();
+        let mut buttons = Vec::new();
+        match &e.kind {
+            Kind::Notice => {
+                let tone = loud(e)?;
+                let color = match tone {
+                    Token::Success => Color::Green,
+                    Token::Warning => Color::Yellow,
+                    _ => Color::Cyan,
+                };
+                let (said, title, _) = notice_parts(&e.text);
+                let mut first = head("◆", Style::default().fg(color));
+                first.push(Span::styled(said.to_owned(), Style::default().fg(color).add_modifier(Modifier::BOLD)));
+                lines.push(Line::from(first));
+                if !title.is_empty() {
+                    lines.push(Line::from(vec![pad(), Span::styled(cut(title, body_w), dim)]));
+                }
+                // its receipt ("· 14m · $1.20") and whom it reached ("→
+                // @bob") are facts, dim on their own line, not the note
+                let note = notice_note(&e.text);
+                let mut note: Vec<&str> = note.lines().collect();
+                let fact = |l: &str| (l.starts_with("· ") && l.contains(" · $")) || l.starts_with("→ @") || l.starts_with("→ after ");
+                let keep = note.iter().rposition(|l| !fact(l)).map_or(0, |n| n + 1);
+                let facts = note.split_off(keep);
+                let note = note.join("\n");
+                let mut body = md(note.trim(), Style::default());
+                // past three lines it folds, as tern's card; a click on its head opens it
+                if body.len() > 3 {
+                    buttons.push((0, 0, u16::MAX, Msg::Unfold(i, !open)));
+                    if !open {
+                        let more = body.len() - 3;
+                        body.truncate(3);
+                        body.push(Line::from(vec![pad(), Span::styled(format!("… {more} more lines: a click on the head opens them"), dim)]));
+                    }
+                }
+                lines.extend(body);
+                if !facts.is_empty() {
+                    let facts: Vec<&str> = facts.iter().map(|f| f.strip_prefix("· ").unwrap_or(f)).collect();
+                    lines.push(Line::from(vec![pad(), Span::styled(cut(&facts.join(" · "), body_w), dim)]));
+                }
+                // a done's png: tern shows it; a terminal says where it is
+                if let Some(path) = shot_of(e) {
+                    lines.push(Line::from(vec![pad(), Span::styled(format!("screenshot: {path}"), dim)]));
+                }
+            }
+            Kind::Info if e.topic == "compacted" || e.topic == "restarted" => {
+                // a labeled rule across the stream, where what came before ends
+                let label = format!(" {} · {} ", e.text, e.at);
+                let side = (indent + body_w).saturating_sub(label.chars().count()) / 2;
+                let rule = format!("{}{label}{}", "─".repeat(side), "─".repeat(side));
+                lines.push(Line::styled(rule, dim));
+            }
+            Kind::Info if e.topic.starts_with("receipt") => {
+                let (verb, color) = match e.topic.strip_prefix("receipt ") {
+                    Some("stopped") => ("stopped", Color::Yellow),
+                    Some("failed") => ("failed", Color::Red),
+                    _ => ("finished", Color::Green),
+                };
+                let (numbers, changed) = e.detail.split_once('\n').unwrap_or((&e.detail, ""));
+                let mut first = head("●", Style::default().fg(color));
+                first.push(Span::styled(format!("@{} ", e.who), Style::default().add_modifier(Modifier::BOLD)));
+                first.push(Span::styled(verb, Style::default().fg(color)));
+                first.push(Span::styled(format!("  {numbers}"), dim));
+                lines.push(Line::from(first));
+                if !changed.is_empty() {
+                    lines.push(Line::from(vec![pad(), Span::styled(cut(changed, body_w), Style::default().fg(Color::Gray))]));
+                }
+            }
+            Kind::Info if e.topic == "update" || e.topic == "news" => {
+                // collab's own release: an icon, the head in bold, its notes under it
+                let (said, rest) = e.text.split_once(" · ").unwrap_or((&e.text, ""));
+                let mut first = head(if e.topic == "update" { "↓" } else { "✦" }, Style::default().fg(Color::Cyan));
+                first.push(Span::styled(said.to_owned(), Style::default().add_modifier(Modifier::BOLD)));
+                if !rest.is_empty() {
+                    first.push(Span::raw(format!(" · {rest}")));
+                }
+                lines.push(Line::from(first));
+                if !e.detail.is_empty() {
+                    lines.extend(md(&e.detail, Style::default()));
+                }
+            }
+            Kind::Info if e.topic == "limit" => {
+                // the usage limit past its warning: a gauge, yellow, red once reached
+                let (said, rest) = e.text.split_once(" · ").unwrap_or((&e.text, ""));
+                let (used, status) = e.detail.split_once(' ').unwrap_or((&e.detail, ""));
+                let used: f64 = used.parse().unwrap_or(0.0);
+                let color = if status == "rejected" || used >= 0.9 {
+                    Color::Red
+                } else if used >= 0.75 {
+                    Color::Yellow
+                } else {
+                    Color::Cyan
+                };
+                let mut first = head("◔", Style::default().fg(color));
+                first.push(Span::styled(said.to_owned(), Style::default().add_modifier(Modifier::BOLD)));
+                first.push(Span::styled(format!(" · {rest}"), dim));
+                lines.push(Line::from(first));
+                lines.push(Line::from(vec![pad(), Span::styled(gauge(used, 24), Style::default().fg(color)), Span::raw(format!(" {:.0}%", used * 100.0))]));
+            }
+            Kind::Info if e.topic == "failed" || e.topic == "retried" => {
+                // why, in red, and Retry, which tells it to go on; once retried, said so
+                let mut first = head("✗", Style::default().fg(Color::Red));
+                first.push(Span::styled(format!("@{}'s turn failed", e.who), Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)));
+                first.push(Span::styled(format!(" · {}", e.detail), dim));
+                if let Some((_, at)) = e.text.split_once("; collab retries at ").filter(|_| e.topic == "failed") {
+                    first.push(Span::styled(format!(" · retries at {at}"), Style::default().fg(Color::Cyan)));
+                }
+                let mut line = Line::from(first);
+                if e.topic == "failed" {
+                    let (span, b) = button(&line, "Retry", Msg::Retry(i), 0);
+                    line.spans.push(Span::raw("  "));
+                    line.spans.push(span);
+                    buttons.push(b);
+                } else {
+                    line.spans.push(Span::styled("  retried", dim));
+                }
+                lines.push(line);
+            }
+            // closing words that repeat the member's post: folded under
+            // "after its post", its first two lines showing; a click opens it
+            Kind::Text if e.fold => {
+                let mut first = head(" ", Style::default());
+                first.push(Span::styled(if open { "after its post ▾" } else { "after its post ▸" }, dim));
+                lines.push(Line::from(first));
+                let mut body = md(&e.text, Style::default().fg(Color::Gray));
+                if !open {
+                    body.truncate(2);
+                }
+                lines.extend(body);
+                buttons.push((0, 0, u16::MAX, Msg::Unfold(i, !open)));
+            }
+            _ => return None,
+        }
+        Some((lines, buttons))
+    }
+
+    /// What a post's lines gain as tern's: "for you" on its head while
+    /// the person has not read it, Review under a plan.
+    pub(super) fn post_extras(&self, i: usize, e: &Entry, lines: &mut [Line<'static>], body_w: usize) -> (Option<Line<'static>>, Vec<Button>) {
+        let Kind::Post { to_me } = e.kind else { return (None, Vec::new()) };
+        if to_me
+            && self.unread.contains(&i)
+            && let Some(first) = lines.first_mut()
+        {
+            first.spans.push(Span::styled("  for you", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)));
+        }
+        if e.post > 0 && e.text.starts_with("[plan] ") {
+            let indent = lines.first().map_or(0, |l| l.spans.iter().take(3).map(|s| s.width()).sum());
+            let label = " Review ";
+            let line = Line::from(vec![
+                Span::raw(" ".repeat(indent)),
+                Span::styled(label, Style::default().fg(Color::Cyan).add_modifier(Modifier::REVERSED)),
+                Span::styled(cut("  its rows to note, then approve or send back", body_w.saturating_sub(label.len())), Style::default().fg(Color::DarkGray)),
+            ]);
+            return (Some(line), vec![(lines.len(), indent as u16, label.len() as u16, Msg::Plan(i))]);
+        }
+        (None, Vec::new())
+    }
+}
+
+/// A share from 0 to 1 as a bar `w` cells wide.
+fn gauge(share: f64, w: usize) -> String {
+    let full = ((share.clamp(0.0, 1.0) * w as f64).round() as usize).min(w);
+    format!("{}{}", "█".repeat(full), "░".repeat(w - full))
 }
 
 /// A TodoWrite's items: each one's state ("done", "active" or

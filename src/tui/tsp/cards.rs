@@ -117,7 +117,7 @@ pub(super) fn close_x() -> ui::Button<Msg> {
 /// The color of a notice of collab's that moves the work: a review's
 /// verdict, a task finished, a branch ready or merged, a restart, a poll's
 /// result. None for the rest (joins, claims), which stay quiet.
-pub(super) fn loud(e: &Entry) -> Option<ui::Token> {
+pub(in crate::tui) fn loud(e: &Entry) -> Option<ui::Token> {
     match e.topic.as_str() {
         // only what went through is green: a refused merge or a review
         // handed to another member is not
@@ -140,7 +140,7 @@ const FOR_MEMBERS: [&str; 3] = [
 
 /// A notice's head ("@bob approved task 92 by @claude"), the task's title
 /// and the note: "head (title): note", "head (note); …" or "head: note".
-pub(super) fn notice_parts(text: &str) -> (&str, &str, &str) {
+pub(in crate::tui) fn notice_parts(text: &str) -> (&str, &str, &str) {
     let first = text.lines().next().unwrap_or_default();
     match first.find(" (") {
         Some(open) => match closing(&text[open + 1..]).map(|c| open + 1 + c).filter(|&c| text[c + 1..].starts_with(": ")) {
@@ -157,7 +157,7 @@ pub(super) fn notice_parts(text: &str) -> (&str, &str, &str) {
 /// A notice's note for the person: without what collab tells the members
 /// and the png's path; a done's "; @x reviews it: look at the change…" cut
 /// to who reviews.
-pub(super) fn notice_note(text: &str) -> String {
+pub(in crate::tui) fn notice_note(text: &str) -> String {
     let (_, _, note) = notice_parts(text);
     let mut note: String = note.lines().filter(|l| !FOR_MEMBERS[1..].contains(&l.trim()) && !l.starts_with("shot: ")).collect::<Vec<_>>().join("\n");
     if let Some(at) = note.find(FOR_MEMBERS[0]) {
