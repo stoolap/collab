@@ -542,6 +542,9 @@ struct App {
     put_off: HashSet<i64>,
     /// The poll over the composer and the option its ❯ is on.
     poll_at: (i64, usize),
+    /// The permission ask over the composer (its entry) and the answer
+    /// its ❯ is on.
+    ask_at: (usize, usize),
     /// When each task was first claimed, and what its owner had spent
     /// then: the done notice gets how long it took and what it cost.
     claims: HashMap<i64, (Instant, f64)>,
@@ -862,6 +865,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         reached: HashSet::new(),
         put_off: HashSet::new(),
         poll_at: (0, 0),
+        ask_at: (0, 0),
         claims: HashMap::new(),
         unpriced: Vec::new(),
         spent_merged: 0.0,
@@ -3155,6 +3159,29 @@ impl App {
             return;
         }
         let alt = k.modifiers.contains(KeyModifiers::ALT);
+        // a member's permission ask takes them first, as Claude Code's
+        // (semih #5872), with nothing written: ↑↓ or 1–3 move its ❯, Enter
+        // answers with it, Esc denies; a number does not answer, so a
+        // message begun "1." as the ask comes allows nothing
+        if !ctrl
+            && !alt
+            && self.panel.is_none()
+            && self.searching.is_none()
+            && !self.tern
+            && self.input.is_empty()
+            && let Some(&ix) = self.asks.front()
+        {
+            let at = if self.ask_at.0 == ix { self.ask_at.1 } else { 0 };
+            let n = ANSWERS.len();
+            match k.code {
+                KeyCode::Up => return self.ask_at = (ix, (at + n - 1) % n),
+                KeyCode::Down => return self.ask_at = (ix, (at + 1) % n),
+                KeyCode::Char(c @ '1'..='3') => return self.ask_at = (ix, c as usize - '1' as usize),
+                KeyCode::Enter => return self.answer(ANSWERS[at].1, ANSWERS[at].2),
+                KeyCode::Esc => return self.answer(false, false),
+                _ => {}
+            }
+        }
         // a poll not voted on takes the keys as Claude Code's question
         // does (semih #5872): with nothing written, ↑↓ move its ❯, Enter
         // or 1–n picks, Esc puts it off; picked, the composer is its why
@@ -3245,7 +3272,8 @@ impl App {
             return self.input.set(g);
         }
         match k.code {
-            // permission requests take Ctrl keys only, so typing never answers one
+            // while something is written, permission requests take Ctrl keys
+            // only, so typing never answers one
             KeyCode::Char('y') if ctrl => self.answer(true, false),
             KeyCode::Char('a') if ctrl => self.answer(true, true),
             KeyCode::Char('n') if ctrl => self.answer(false, false),
@@ -4338,7 +4366,7 @@ impl App {
         let input_h = rows.len().clamp(1, 8) as u16 + 1;
         // a permission ask, and a poll the person has not voted on under it
         // (behind the ask it was never seen, semih #5843)
-        let ask_h = if self.asks.is_empty() { 0 } else { 2 } + self.ballot_lines(f.area().width).len() as u16;
+        let ask_h = (self.ask_lines(f.area().width).len() + self.ballot_lines(f.area().width).len()) as u16;
         // what Tab completes: a command, or a member's name after @
         let commands = self.list();
         let picked = self.pick.min(commands.len().saturating_sub(1));
@@ -5170,34 +5198,13 @@ impl App {
     fn ballot_lines(&self, width: u16) -> Vec<(Line<'static>, Option<usize>)> {
         let Some((id, voted, question, options, more)) = self.ballot() else { return Vec::new() };
         let dim = Style::default().fg(Color::DarkGray);
-        let width = (width as usize).max(12);
         let picked = self.ballot_pick(id);
         let at = picked.map_or(if self.poll_at.0 == id { self.poll_at.1 } else { 0 }, |n| n.saturating_sub(1));
-        let mut lines = vec![(
-            Line::from(vec![
-                Span::raw(" "),
-                Span::styled(format!(" poll {id} "), Style::default().fg(Color::Black).bg(Color::Cyan)),
-                Span::styled(format!(" {voted} voted"), dim),
-            ]),
-            None,
-        )];
-        for row in wrap(&question, width - 2) {
-            lines.push((Line::styled(format!(" {row}"), Style::default().add_modifier(Modifier::BOLD)), None));
-        }
-        for (n, o) in options.iter().enumerate() {
-            let style = if n == at {
-                Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)
-            } else if o == crate::hub::NONE {
-                dim
-            } else {
-                Style::default()
-            };
-            let mark = if n == at { "❯" } else { " " };
-            for (r, row) in wrap(o, width - 6).into_iter().enumerate() {
-                let head = if r == 0 { format!(" {mark} {}. ", n + 1) } else { "     ".to_owned() };
-                lines.push((Line::styled(format!("{head}{row}"), style), Some(n + 1)));
-            }
-        }
+        let head = Line::from(vec![
+            Span::raw(" "),
+            Span::styled(format!(" poll {id} "), Style::default().fg(Color::Black).bg(Color::Cyan)),
+            Span::styled(format!(" {voted} voted"), dim),
+        ]);
         let keys = match picked {
             Some(n) => format!(" {n} picked · write why below, Enter votes · Esc the options again"),
             None => {
@@ -5205,8 +5212,25 @@ impl App {
                 format!(" ↑↓ move · Enter, 1–{} or a click picks · Esc later{more}", options.len())
             }
         };
-        lines.push((Line::styled(keys, dim), None));
-        lines
+        picker(head, &question, &options, at, keys, width)
+    }
+
+    /// The oldest permission ask over the composer as Claude Code's
+    /// (semih #5872): who asks, its call, the answers numbered with ❯ on
+    /// the one ↑↓ moved to, and its keys; each row with the answer it is
+    /// of (from 1), for its click. With something written, Ctrl's keys.
+    fn ask_lines(&self, width: u16) -> Vec<(Line<'static>, Option<usize>)> {
+        let Some(&ix) = self.asks.front() else { return Vec::new() };
+        let e = &self.entries[ix];
+        let more = if self.asks.len() > 1 { format!(" (+{} more)", self.asks.len() - 1) } else { String::new() };
+        let head = Line::from(vec![Span::raw(" "), Span::styled(format!(" @{} asks{more} ", e.who), Style::default().fg(Color::Black).bg(Color::Magenta))]);
+        let at = if self.ask_at.0 == ix { self.ask_at.1 } else { 0 };
+        let keys = if self.input.is_empty() {
+            " ↑↓ or 1–3 move · Enter or a click answers · Esc denies"
+        } else {
+            " Ctrl+Y allows · Ctrl+A always · Ctrl+N denies · or a click"
+        };
+        picker(head, &e.text, &ANSWERS.map(|a| a.0), at, keys.into(), width)
     }
 
     /// The poll over the composer (ballot_lines), each option's rows a
@@ -5224,35 +5248,22 @@ impl App {
         f.render_widget(Paragraph::new(lines), area);
     }
 
-    /// The oldest permission request, with its keys; the poll under it.
+    /// The oldest permission ask (ask_lines), each answer's rows a click
+    /// answering with it; the poll under it (behind the ask it was never
+    /// seen, semih #5843).
     fn draw_ask(&self, f: &mut Frame, area: Rect) {
         let Some(&ix) = self.asks.front() else { return self.draw_ballot(f, area) };
-        let [area, poll] = Layout::vertical([Constraint::Length(2), Constraint::Min(0)]).areas(area);
+        let lines = self.ask_lines(area.width);
+        let [area, poll] = Layout::vertical([Constraint::Length(lines.len() as u16), Constraint::Min(0)]).areas(area);
         self.draw_ballot(f, poll);
-        let e = &self.entries[ix];
-        let more = if self.asks.len() > 1 { format!(" (+{} more)", self.asks.len() - 1) } else { String::new() };
-        let mut lines = vec![
-            Line::from(vec![
-                Span::styled(format!(" @{} asks{more} ", e.who), Style::default().fg(Color::Black).bg(Color::Magenta)),
-                Span::raw(format!(" {}", e.text)),
-            ]),
-            Line::default(),
-        ];
-        // its answers as buttons, as tern's, each with its key
-        let key = Style::default().fg(Color::Magenta).add_modifier(Modifier::BOLD);
-        for (label, keys, m) in [
-            ("Allow", "Ctrl+Y", tsp::Msg::Answer(ix, true, false)),
-            ("Always allow, every member", "Ctrl+A", tsp::Msg::Answer(ix, true, true)),
-            ("Deny", "Ctrl+N", tsp::Msg::Answer(ix, false, false)),
-        ] {
-            let x = lines[1].width() as u16 + 1;
-            let button =
-                [Span::raw(" "), Span::styled(format!(" {label} "), Style::default().fg(Color::Black).bg(Color::Gray)), Span::styled(format!(" {keys} "), key)];
-            let w = button[1..].iter().map(|s| s.width() as u16).sum();
-            lines[1].spans.extend(button);
-            self.hit(Rect { x: area.x + x, y: area.y + 1, width: w, height: 1 }, m);
+        let mut rows = Vec::new();
+        for (y, (line, n)) in lines.into_iter().enumerate() {
+            if let Some((_, allow, always)) = n.filter(|_| (y as u16) < area.height).map(|n| ANSWERS[n - 1]) {
+                self.hit(Rect { x: area.x, y: area.y + y as u16, width: area.width, height: 1 }, tsp::Msg::Answer(ix, allow, always));
+            }
+            rows.push(line);
         }
-        f.render_widget(Paragraph::new(lines), area);
+        f.render_widget(Paragraph::new(rows), area);
     }
 
     /// The Diff panel, as tern's: the files at the left with their +/−
@@ -7300,6 +7311,7 @@ impl App {
             reached: HashSet::new(),
             put_off: HashSet::new(),
             poll_at: (0, 0),
+            ask_at: (0, 0),
             claims: HashMap::new(),
             unpriced: Vec::new(),
             spent_merged: 0.0,
@@ -7708,6 +7720,39 @@ fn name_color(name: &str) -> Color {
     }
     let h = name.bytes().fold(0usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize));
     COLORS[h % COLORS.len()]
+}
+
+/// A permission ask's answers over the composer, in order: each its
+/// label, and whether it allows and allows always.
+const ANSWERS: [(&str, bool, bool); 3] = [("Allow", true, false), ("Always allow, every member", true, true), ("Deny", false, false)];
+
+/// A question over the composer as Claude Code's, a poll's or a
+/// permission ask's: its head, its text, each option numbered and written
+/// whole, wrapped under its number, ❯ on the one at `at`, and its keys;
+/// each row with the option it is of (from 1), for its click.
+fn picker(head: Line<'static>, text: &str, options: &[impl AsRef<str>], at: usize, keys: String, width: u16) -> Vec<(Line<'static>, Option<usize>)> {
+    let dim = Style::default().fg(Color::DarkGray);
+    let width = (width as usize).max(12);
+    let mut lines = vec![(head, None)];
+    for row in wrap(text, width - 2) {
+        lines.push((Line::styled(format!(" {row}"), Style::default().add_modifier(Modifier::BOLD)), None));
+    }
+    for (n, o) in options.iter().map(AsRef::as_ref).enumerate() {
+        let style = if n == at {
+            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)
+        } else if o == crate::hub::NONE {
+            dim
+        } else {
+            Style::default()
+        };
+        let mark = if n == at { "❯" } else { " " };
+        for (r, row) in wrap(o, width - 6).into_iter().enumerate() {
+            let head = if r == 0 { format!(" {mark} {}. ", n + 1) } else { "     ".to_owned() };
+            lines.push((Line::styled(format!("{head}{row}"), style), Some(n + 1)));
+        }
+    }
+    lines.push((Line::styled(keys, dim), None));
+    lines
 }
 
 /// Splits `text` into lines at most `width` columns wide, breaking at
@@ -8929,17 +8974,46 @@ mod tests {
         };
         let text = draw(&app);
         assert!(text.contains("@semih ok?") && !text.contains("@alice wrote to you"), "{text}");
-        // a permission ask's answers are buttons: a click on Deny answers it
-        app.agent_event(
-            0,
-            AgentEvent::Ask { request_id: "r1".into(), tool: "Bash".into(), input: serde_json::json!({ "command": "ls" }), suggestions: Value::Null },
-        );
+        // a permission ask as Claude Code's (semih #5872): its call, then
+        // the answers numbered, ❯ on the first
+        let ask = |app: &mut App, command: &str| {
+            let input = serde_json::json!({ "command": command });
+            app.agent_event(0, AgentEvent::Ask { request_id: command.into(), tool: "Bash".into(), input, suggestions: Value::Null });
+        };
+        ask(&mut app, "ls");
+        ask(&mut app, "pwd");
         let text = draw(&app);
-        let (y, line) = text.lines().enumerate().find(|(_, l)| l.contains(" Deny ")).unwrap_or_else(|| panic!("{text}"));
-        assert!(line.contains(" Allow  Ctrl+Y") && line.contains(" Always allow, every member  Ctrl+A"), "{text}");
-        let x = line[..line.find(" Deny ").unwrap()].chars().count() as u16 + 1;
-        app.handle(Ev::Click(x, y as u16));
-        assert!(app.asks.is_empty());
+        assert!(
+            text.contains("@alice asks (+1 more)\n Bash ls\n ❯ 1. Allow\n   2. Always allow, every member\n   3. Deny\n ↑↓ or 1–3 move · Enter or a click answers · Esc denies"),
+            "{text}"
+        );
+        // a click on an answer's row answers with it
+        let y = text.lines().position(|l| l.contains("3. Deny")).unwrap_or_else(|| panic!("{text}"));
+        app.handle(Ev::Click(40, y as u16));
+        assert_eq!(app.asks.len(), 1);
+        assert!(app.entries.iter().any(|e| e.text == "Bash ls" && e.kind == Kind::Ask(AskState::Denied)));
+        // ↓ and a number move the ❯ and do not answer; Enter answers with it
+        let press = |app: &mut App, code| app.key(KeyEvent::from(code));
+        press(&mut app, KeyCode::Down);
+        assert!(draw(&app).contains(" ❯ 2. Always allow"));
+        press(&mut app, KeyCode::Char('3'));
+        assert!(draw(&app).contains(" ❯ 3. Deny") && app.asks.len() == 1 && app.input.is_empty());
+        press(&mut app, KeyCode::Up);
+        press(&mut app, KeyCode::Up);
+        press(&mut app, KeyCode::Enter);
+        assert!(app.asks.is_empty() && app.entries.iter().any(|e| e.text == "Bash pwd" && e.kind == Kind::Ask(AskState::Allowed)));
+        // Esc denies
+        ask(&mut app, "date");
+        press(&mut app, KeyCode::Esc);
+        assert!(app.asks.is_empty() && app.entries.iter().any(|e| e.text == "Bash date" && e.kind == Kind::Ask(AskState::Denied)));
+        // with something written the keys are the message's, Ctrl's answer
+        ask(&mut app, "id");
+        press(&mut app, KeyCode::Char('h'));
+        press(&mut app, KeyCode::Char('1'));
+        press(&mut app, KeyCode::Down);
+        assert!(app.input.text() == "h1" && app.asks.len() == 1 && draw(&app).contains(" Ctrl+Y allows · Ctrl+A always · Ctrl+N denies"));
+        app.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL));
+        assert!(app.asks.is_empty() && app.input.text() == "h1");
     }
 
     #[test]
@@ -9428,7 +9502,13 @@ mod tests {
             AgentEvent::Ask { request_id: "r1".into(), tool: "Bash".into(), input: serde_json::json!({ "command": "ls" }), suggestions: Value::Null },
         );
         let s = draw(&mut app);
-        assert!(s.contains(" Deny ") && s.contains(" Sub-agents?"), "{s}");
+        assert!(s.contains("3. Deny") && s.contains(" Sub-agents?"), "{s}");
+        // the ask takes the keys first: ↓ moves its ❯, not the poll's, and
+        // Esc denies it; answered, the poll's are the poll's again
+        press(&mut app, KeyCode::Down);
+        assert!(draw(&mut app).contains(" ❯ 2. Always allow") && app.input.is_empty());
+        press(&mut app, KeyCode::Esc);
+        assert!(app.asks.is_empty() && draw(&mut app).contains(" Sub-agents?"));
         // Alt+P the next; past the last, the first again
         let alt = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::ALT);
         app.key(alt('p'));
