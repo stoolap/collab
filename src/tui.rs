@@ -5449,7 +5449,17 @@ impl App {
         let [left, right] = Layout::horizontal([Constraint::Percentage(42), Constraint::Percentage(58)]).areas(inner);
         let rows = self.branch_rows();
         let at = rows.iter().position(|(id, _)| id.as_deref() == Some(self.branch_pick.as_str())).unwrap_or(0);
-        let lines: Vec<Line> = rows.into_iter().enumerate().map(|(n, (_, l))| if n == at { l.patch_style(Modifier::REVERSED) } else { l }).collect();
+        // a row wider than its column cuts its longest part, the title,
+        // with "…", so who and when stay on it (the border takes a cell)
+        let room = (left.width as usize).saturating_sub(1);
+        let fit = |mut l: Line<'static>| {
+            let over = l.width().saturating_sub(room);
+            if let Some(s) = l.spans.iter_mut().max_by_key(|s| s.width()).filter(|_| over > 0) {
+                s.content = cut(&s.content, s.width().saturating_sub(over + 1)).into();
+            }
+            l
+        };
+        let lines: Vec<Line> = rows.into_iter().enumerate().map(|(n, (_, l))| if n == at { fit(l).patch_style(Modifier::REVERSED) } else { fit(l) }).collect();
         let top = at.saturating_sub(left.height.saturating_sub(1) as usize);
         f.render_widget(
             Paragraph::new(lines).scroll((top.min(u16::MAX as usize) as u16, 0)).block(Block::default().borders(Borders::RIGHT).border_style(dim)),
@@ -9342,6 +9352,11 @@ mod tests {
         app.key(KeyEvent::from(KeyCode::Enter));
         assert!(app.branch_all && app.branch_pick == "c:h1");
         assert!(draw(&mut app).contains("Cards: change 1"));
+        // a title too long for the column ends in "…": who and when stay
+        app.log.as_mut().unwrap().0[0][3] = format!("Cards (bob #9, task 56): {}", "a long title ".repeat(8));
+        let s = draw(&mut app);
+        let row = s.lines().find(|l| l.contains("a long title")).unwrap();
+        assert!(row.contains("…  @bob · task 56  5m"), "{s}");
         // the pull request's summary
         app.key(KeyEvent::from(KeyCode::Down));
         assert_eq!(app.branch_pick, "p:12");
