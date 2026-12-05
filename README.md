@@ -170,7 +170,9 @@ on an edit allows every edit. collab also refuses some calls itself, such as
 `sed -i` in place of an edit, with a message the member reads; `/help` says
 where these rules and what you allowed always are kept, to change them.
 
-The screen is a terminal UI. In the tern terminal (`TERM_PROGRAM=tern`)
+The screen is a terminal UI. A click takes the button under it, as in
+tern; Shift+drag selects text, and `COLLAB_MOUSE=0` leaves the mouse to the
+terminal. In the tern terminal (`TERM_PROGRAM=tern`)
 collab draws through tern's surface protocol instead, with
 [tern-sdk](https://github.com/stencil-hq/tern-sdk): the stream as a chat,
 panels for the board, the members and the branches.
