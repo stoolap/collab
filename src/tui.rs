@@ -4647,11 +4647,16 @@ impl App {
             let ix = (i + 1) as usize;
             let selected = Some(ix) == self.sel;
             let (lines, buttons) = match e.kind {
-                // a call as tern's card, its head opening it; one standing
-                // for a run stays a line till the run trace comes
-                Kind::Tool(state) if !(e.run > 0 && self.filter == Filter::All) => {
+                // a run of calls as tern's trace, a call as its card; the
+                // head opens either
+                Kind::Tool(state) => {
                     let open = self.opened.contains(&ix);
-                    (self.tool_lines(ix, e, state, selected, who_w, body_w), vec![(0, 0, u16::MAX, tsp::Msg::Unfold(ix, !open))])
+                    let lines = if e.run > 0 && self.filter == Filter::All {
+                        self.run_lines(ix, e, state, selected, who_w, body_w)
+                    } else {
+                        self.tool_lines(ix, e, state, selected, who_w, body_w)
+                    };
+                    (lines, vec![(0, 0, u16::MAX, tsp::Msg::Unfold(ix, !open))])
                 }
                 _ => match self.special_lines(ix, e, selected, who_w, body_w) {
                     Some(block) => block,
@@ -5693,6 +5698,37 @@ mod tests {
         app.agent_event(0, AgentEvent::ToolUse { id: "e".into(), name: "Edit".into(), input });
         let s = text(&app);
         assert!(s.contains("Edit /x/b.rs") && s.contains("5 more lines"), "{s}");
+    }
+
+    #[test]
+    fn a_run_is_terns_trace_and_a_test_runs_failures_show_as_its_view() {
+        let mut app = app();
+        let text = |app: &App| -> String {
+            let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(110, 40)).unwrap();
+            term.draw(|f| app.draw(f)).unwrap();
+            buffer_text(term.backend().buffer(), false)
+        };
+        let result = |id: &str, is_error: bool, text: &str| AgentEvent::ToolResult { id: id.into(), is_error, text: text.into() };
+        tool(&mut app, "1", "ls");
+        app.agent_event(0, result("1", false, "a.rs"));
+        tool(&mut app, "2", "git status");
+        app.agent_event(0, result("2", false, "clean"));
+        tool(&mut app, "3", "cargo test");
+        let out = "Exit code 101\nrunning 2 tests\ntest lex::a ... ok\ntest lex::b ... FAILED\n\nfailures:\n\n---- lex::b stdout ----\nboom\n\nfailures:\n    lex::b\n\ntest result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n";
+        app.agent_event(0, result("3", true, out));
+        let s = text(&app);
+        // the run is one line, which a click opens to a line per call
+        let (row, _) = s.lines().enumerate().find(|(_, l)| l.contains("3 tool calls · Bash")).unwrap_or_else(|| panic!("{s}"));
+        assert!(!s.contains("✓ Bash ls"), "{s}");
+        app.handle(Ev::Click(30, row as u16));
+        let s = text(&app);
+        assert!(s.contains("✓ Bash ls") && s.contains("✓ Bash git status") && s.contains("✗ Bash cargo test"), "{s}");
+        assert!(s.contains("1 passed, 1 failed") || s.contains("1 failed"), "{s}");
+        // under one member alone, the failed test run is a card that shows
+        // its counts and the failed test, open
+        app.filter = Filter::Agent(0);
+        let s = text(&app);
+        assert!(s.contains("1 passed") && s.contains("1 failed") && s.contains("lex::b"), "{s}");
     }
 
     #[test]

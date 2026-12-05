@@ -105,7 +105,7 @@ impl App {
         }
         let foldable = e.diff.is_empty() && (!out.is_empty() || multi_line(e).is_some()) && todos.is_none();
         if foldable {
-            meta.push(Span::styled(if open { "  ▾" } else { "  ▸" }, dim));
+            meta.push(Span::styled(if open || shows_failure(e, state) { "  ▾" } else { "  ▸" }, dim));
         }
         if e.run > 0 {
             meta.push(Span::styled(format!("  +{}", e.run), dim));
@@ -180,16 +180,21 @@ impl App {
             }
             return lines;
         }
-        if open {
+        if open || shows_failure(e, state) {
             if let Some(command) = multi_line(e) {
                 lines.extend(command.lines().map(|l| body(vec![Span::styled(cut(l, body_w), Style::default().fg(Color::Cyan))])));
             }
-            let all: Vec<&str> = out.lines().collect();
-            let from = all.len().saturating_sub(OUT_LINES);
-            if from > 0 {
-                lines.push(body(vec![Span::styled(format!("… {from} earlier lines: Enter opens all"), dim)]));
+            // what collab reads the output as, as tern's view of it; else its last lines
+            if let Some(view) = native_lines(e, body_w) {
+                lines.extend(view.into_iter().map(&body));
+            } else {
+                let all: Vec<&str> = out.lines().collect();
+                let from = all.len().saturating_sub(OUT_LINES);
+                if from > 0 {
+                    lines.push(body(vec![Span::styled(format!("… {from} earlier lines: Enter opens all"), dim)]));
+                }
+                lines.extend(all[from..].iter().map(|l| body(vec![Span::styled(cut(l, body_w), Style::default().fg(Color::Gray))])));
             }
-            lines.extend(all[from..].iter().map(|l| body(vec![Span::styled(cut(l, body_w), Style::default().fg(Color::Gray))])));
         } else if tail {
             let all: Vec<&str> = out.lines().filter(|l| !l.trim().is_empty()).collect();
             let red = Style::default().fg(Color::Red).add_modifier(Modifier::DIM);
@@ -390,6 +395,213 @@ impl App {
         }
         (None, Vec::new())
     }
+}
+
+impl App {
+    /// A member's run of tool calls, the latest at `i`, as tern's trace:
+    /// one line, "@who · N tool calls · the last", that a click opens into
+    /// a line per call, each with its state, time and what it found (a
+    /// test or CI run's counts, a diff's size, a build's errors, a
+    /// search's matches) or why it failed.
+    pub(super) fn run_lines(&self, i: usize, e: &Entry, state: ToolState, selected: bool, who_w: usize, body_w: usize) -> Vec<Line<'static>> {
+        let dim = Style::default().fg(Color::DarkGray);
+        let mut calls: Vec<usize> =
+            (0..i).rev().filter(|&j| self.entries[j].agent == e.agent && matches!(self.entries[j].kind, Kind::Tool(_))).take(e.run).collect();
+        calls.reverse();
+        calls.push(i);
+        let open = self.opened.contains(&i);
+        let last = tool_line(&e.text);
+        let head_style = if selected { Style::default().add_modifier(Modifier::REVERSED) } else { dim };
+        let who_style = if selected { head_style } else { Style::default().fg(super::name_color(&e.who)).add_modifier(Modifier::BOLD) };
+        let summary = format!("@{} · {} tool calls · {} ", e.who, calls.len(), last.name);
+        let room = body_w.saturating_sub(summary.chars().count() + 3);
+        let mut lines = vec![Line::from(vec![
+            Span::styled(format!("{} ", e.at), head_style),
+            Span::styled(format!("{:<who_w$}", e.who), who_style),
+            Span::styled(format!(" {} ", state_mark(state).0), state_mark(state).1),
+            Span::styled(summary, Style::default().fg(Color::Gray)),
+            Span::styled(cut(last.target, room.max(8)), Style::default().fg(Color::Cyan)),
+            Span::styled(if open { "  ▾" } else { "  ▸" }, dim),
+        ])];
+        if !open {
+            return lines;
+        }
+        let indent = " ".repeat(6 + who_w + 3);
+        for &j in &calls {
+            let c = &self.entries[j];
+            let Kind::Tool(s) = c.kind else { continue };
+            let l = tool_line(&c.text);
+            let time = match c.took {
+                Some(d) => took(d),
+                None if s == ToolState::Running => Some(elapsed(c.since.elapsed())),
+                None => None,
+            };
+            // a test or CI run's counts say more than its exit code
+            let detail = if let Some(run) = &c.tests {
+                run.summary()
+            } else if !c.diffs.is_empty() {
+                super::gitdiff::summary(&c.diffs)
+            } else if let Some(jobs) = &c.ci {
+                super::ci::summary(jobs)
+            } else if let Some(d) = &c.diags {
+                super::diags::summary(d)
+            } else if let Some(m) = &c.matches {
+                m.summary()
+            } else {
+                l.why.to_owned()
+            };
+            let (mark, style) = state_mark(s);
+            let mut spans = vec![Span::raw(indent.clone()), Span::styled(format!("{mark} "), style), Span::raw(format!("{} ", l.name))];
+            let fixed = l.name.chars().count() + 3 + time.as_ref().map_or(0, |t| t.chars().count() + 3) + detail.chars().count().min(40) + 2;
+            spans.push(Span::styled(cut(l.target, body_w.saturating_sub(fixed).max(8)), Style::default().fg(Color::Cyan)));
+            if let Some(t) = time {
+                spans.push(Span::styled(format!(" · {t}"), dim));
+            }
+            if !detail.is_empty() {
+                let style = if s == ToolState::Failed { Style::default().fg(Color::Red) } else { Style::default().fg(Color::Gray) };
+                spans.push(Span::styled(format!("  {}", cut(&detail, 40)), style));
+            }
+            lines.push(Line::from(spans));
+        }
+        lines
+    }
+}
+
+/// A call's state as its mark and color.
+fn state_mark(state: ToolState) -> (&'static str, Style) {
+    match state {
+        ToolState::Running => ("⚙", Style::default().fg(Color::Gray)),
+        ToolState::Ok => ("✓", Style::default().fg(Color::Green)),
+        ToolState::Failed => ("✗", Style::default().fg(Color::Red)),
+    }
+}
+
+/// A failed test, CI run or build shows what failed, open, as tern's.
+fn shows_failure(e: &Entry, state: ToolState) -> bool {
+    state == ToolState::Failed && (e.tests.is_some() || e.ci.is_some() || e.diags.is_some())
+}
+
+/// What collab reads a call's output as, in cells as tern's view of it:
+/// a diff's files with their lines, a test run's counts and failed tests,
+/// a CI run's jobs, a build's errors and warnings, a search's matches by
+/// file. None when it is none of them.
+fn native_lines(e: &Entry, w: usize) -> Option<Vec<Vec<Span<'static>>>> {
+    const MATCH_FILES: usize = 12;
+    const DIAGS: usize = 12;
+    let dim = Style::default().fg(Color::DarkGray);
+    let path = Style::default().fg(Color::Cyan);
+    let red = Style::default().fg(Color::Red);
+    let mut out: Vec<Vec<Span<'static>>> = Vec::new();
+    if !e.diffs.is_empty() {
+        for f in &e.diffs {
+            let mut head = vec![Span::styled(f.path.clone(), path)];
+            if f.added > 0 {
+                head.push(Span::styled(format!("  +{}", f.added), Style::default().fg(Color::Green)));
+            }
+            if f.removed > 0 {
+                head.push(Span::styled(format!("  −{}", f.removed), red));
+            }
+            out.push(head);
+            for h in &f.hunks {
+                for l in &h.lines {
+                    let (sign, text) = l.split_at(l.len().min(1));
+                    let mark = match sign {
+                        "-" => Mark::Del,
+                        "+" => Mark::Add,
+                        _ => Mark::Same,
+                    };
+                    out.push(super::diff_line(mark, cut(text, w.saturating_sub(2))).spans);
+                }
+            }
+        }
+    } else if let Some(run) = &e.tests {
+        let mut counts = Vec::new();
+        for (n, word) in &run.counts {
+            let style = match word.as_str() {
+                "failed" | "error" | "errors" | "packages failed" => red,
+                "passed" | "packages ok" => Style::default().fg(Color::Green),
+                _ => dim,
+            };
+            counts.push(Span::styled(format!("{n} {word}  "), style));
+        }
+        out.push(counts);
+        for (name, why) in &run.failed {
+            let mut spans = vec![Span::styled(cut(name, w), red)];
+            if !why.is_empty() {
+                spans.push(Span::styled(format!("  {}", cut(why, w.saturating_sub(name.chars().count() + 2))), dim));
+            }
+            out.push(spans);
+        }
+    } else if let Some(jobs) = &e.ci {
+        use super::ci::State::*;
+        out.push(
+            super::ci::counts(jobs)
+                .into_iter()
+                .map(|(n, state, word)| {
+                    let color = match state {
+                        Fail => Color::Red,
+                        Running => Color::Cyan,
+                        Queued => Color::Yellow,
+                        Pass => Color::Green,
+                        Skipped => Color::DarkGray,
+                    };
+                    Span::styled(format!("{n} {word}  "), Style::default().fg(color))
+                })
+                .collect(),
+        );
+        for j in jobs {
+            let (mark, color) = match j.state {
+                Pass => ("✓", Color::Green),
+                Fail => ("✗", Color::Red),
+                Running => ("●", Color::Cyan),
+                Queued => ("○", Color::Yellow),
+                Skipped => ("–", Color::DarkGray),
+            };
+            let mut spans = vec![Span::styled(format!("{mark} "), Style::default().fg(color)), Span::raw(j.name.clone())];
+            for s in [&j.took, &j.why].into_iter().filter(|s| !s.is_empty()) {
+                spans.push(Span::styled(format!("  {s}"), dim));
+            }
+            out.push(spans);
+        }
+    } else if let Some(diags) = &e.diags {
+        out.push(
+            super::diags::counts(diags)
+                .into_iter()
+                .map(|(error, text)| Span::styled(format!("{text}  "), if error { red } else { Style::default().fg(Color::Yellow) }))
+                .collect(),
+        );
+        for d in diags.iter().take(DIAGS) {
+            let color = if d.error { Color::Red } else { Color::Yellow };
+            let mut spans = vec![Span::styled(d.at.clone(), path), Span::raw("  ")];
+            if !d.code.is_empty() {
+                spans.push(Span::styled(format!("{} ", d.code), Style::default().fg(color)));
+            }
+            let room = w.saturating_sub(spans.iter().map(|s| s.width()).sum());
+            spans.push(Span::styled(cut(&d.message, room), if d.code.is_empty() { Style::default().fg(color) } else { Style::default().fg(Color::Gray) }));
+            out.push(spans);
+        }
+        if diags.len() > DIAGS {
+            out.push(vec![Span::styled(format!("{} more: Enter opens the whole output", diags.len() - DIAGS), dim)]);
+        }
+    } else if let Some(m) = &e.matches {
+        for f in m.files.iter().take(MATCH_FILES) {
+            let mut head = vec![Span::styled(f.path.clone(), path)];
+            if f.count > 0 {
+                head.push(Span::styled(format!("  {}", f.count), dim));
+            }
+            out.push(head);
+            for (n, text) in &f.lines {
+                let n = n.map_or(String::new(), |n| format!("{n:>5}  "));
+                out.push(vec![Span::styled(n, dim), Span::raw(cut(text, w.saturating_sub(7)))]);
+            }
+        }
+        if m.files.len() > MATCH_FILES {
+            out.push(vec![Span::styled(format!("{} more files: Enter opens the whole output", m.files.len() - MATCH_FILES), dim)]);
+        }
+    } else {
+        return None;
+    }
+    Some(out)
 }
 
 /// A share from 0 to 1 as a bar `w` cells wide.
