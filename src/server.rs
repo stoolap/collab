@@ -762,10 +762,12 @@ impl Conn {
                 }
                 let seen = self.seen();
                 let Some(n) = self.hub.post_unless_behind(&self.name, &a.kind, &a.body, seen).map_err(db)? else {
-                    // someone wrote since this member last read: show it
-                    // first; it is marked read, so posting again goes through
+                    // someone wrote since this member last read, to it or on
+                    // what it posts about: show it first; it is marked read,
+                    // so posting again goes through
                     b.text.push_str(
-                        "Not posted: the group has new messages since your last read. Read them; \
+                        "Not posted: the group has new messages since your last read that bear on it \
+                         (to you, answering the same message, or on the same task). Read them; \
                          then post again, changed or as it was, or not at all if they made it moot.\n\n",
                     );
                     self.news(&mut b.text).map_err(db)?;
@@ -832,9 +834,12 @@ impl Conn {
                     Some(m) => Cow::Owned(format!("{title} (from #{m})")),
                     None => Cow::Borrowed(title),
                 };
+                // someone wrote since its last read, before its own notice
+                let others = self.hub.said_since(&self.name, seen);
                 let Some(n) = self.hub.add_task(&title, &self.name, a.parent, &accept, seen, &mut b.scratch).map_err(db)? else {
                     b.text.push_str(
-                        "Not added: the group has new messages since your last read; someone may \
+                        "Not added: the group has new messages since your last read that bear on it \
+                         (to you, from the same message, or on the same task); someone may \
                          have taken this work already. Read them; then add the task again, or not \
                          at all if it is there.\n\n",
                     );
@@ -843,12 +848,24 @@ impl Conn {
                 };
                 let _ = write!(b.text, "added task {n}");
                 // claimed as a claim call claims it, its answer after this one
-                if a.claim {
+                let done = if a.claim {
                     b.text.push_str("; ");
                     let id_arg = RawValue::from_string(format!("{{\"id\":{n}}}")).map_err(bad)?;
-                    return self.tool(Call { name: "claim", arguments: Some(&id_arg) }, id, jobs, b);
+                    self.tool(Call { name: "claim", arguments: Some(&id_arg) }, id, jobs, b)?
+                } else {
+                    Some(true)
+                };
+                // what others wrote meanwhile, so it stays current
+                if others {
+                    let at = b.text.len();
+                    b.text.push_str("\n\nNew in the group since your last read:\n");
+                    let head = b.text.len();
+                    self.news(&mut b.text).map_err(db)?;
+                    if b.text.len() == head {
+                        b.text.truncate(at);
+                    }
                 }
-                Ok(Some(true))
+                Ok(done)
             }
             "claim" | "done" => {
                 let a: IdArgs = args(call.arguments).map_err(bad)?;

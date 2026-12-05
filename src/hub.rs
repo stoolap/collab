@@ -19,6 +19,7 @@
 //! ids then commit in order, so a reader that has seen id N never misses a
 //! smaller id committed later.
 
+use std::collections::VecDeque;
 use std::fmt::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
@@ -60,6 +61,9 @@ struct State {
     /// The last message a member or the user wrote (not collab), and its author.
     last_said: i64,
     last_said_by: String,
+    /// What the last `SAID` of those messages are about, oldest first: a
+    /// post or a task is held back only by one that bears on it.
+    said: VecDeque<Said>,
     /// Branches their members marked ready to merge: name and commit.
     ready: Vec<(String, String)>,
     /// The commit of each member's branch its last approved review saw.
@@ -110,6 +114,52 @@ struct Slot {
     board: String,
 }
 
+/// What a message a member or the user wrote is about, as `behind` weighs it.
+struct Said {
+    id: i64,
+    by: String,
+    /// The members it names or wakes; `all` for everyone.
+    names: Vec<String>,
+    /// The message it answers or comes from, and the tasks it names.
+    re: Option<i64>,
+    tasks: Vec<i64>,
+}
+
+/// How many of `Said` are kept: a member further behind is held back by any.
+const SAID: usize = 500;
+
+/// The message `text` answers ("re #N", re://N) or a task comes from
+/// ("(from #N)"), and the tasks it names ("task N", "part of N"), each
+/// as a word of its own.
+fn refs(text: &str) -> (Option<i64>, Vec<i64>) {
+    let numbers = |mark: &'static str| {
+        text.match_indices(mark).filter_map(move |(at, _)| {
+            let word = !text[..at].chars().next_back().is_some_and(char::is_alphanumeric);
+            let rest = &text[at + mark.len()..];
+            let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+            rest[..digits].parse::<i64>().ok().filter(|_| word).map(|n| (at, n))
+        })
+    };
+    let re = ["re #", "re://", "(from #"].into_iter().flat_map(numbers).min_by_key(|&(at, _)| at).map(|(_, n)| n);
+    let tasks = ["task ", "Task ", "part of "].into_iter().flat_map(numbers).map(|(_, n)| n).collect();
+    (re, tasks)
+}
+
+/// Whether `author`, who has read up to `seen`, must read first what others
+/// wrote since: one naming it, answering the message `re`, or naming one of
+/// `tasks`. Past what `said` keeps, anything.
+fn behind(st: &State, author: &str, seen: i64, re: Option<i64>, tasks: &[i64]) -> bool {
+    if st.last_said <= seen || st.last_said_by == author {
+        return false;
+    }
+    if st.said.len() == SAID && st.said.front().is_some_and(|m| m.id > seen) {
+        return true;
+    }
+    st.said.iter().rev().take_while(|m| m.id > seen).any(|m| {
+        m.by != author && (m.names.iter().any(|n| n == author || n == "all") || re.is_some() && m.re == re || m.tasks.iter().any(|t| tasks.contains(t)))
+    })
+}
+
 pub enum Woke {
     Mentioned,
     TimedOut,
@@ -141,6 +191,7 @@ impl Hub {
                 next_poll: poll + 1,
                 last_said: 0,
                 last_said_by: String::new(),
+                said: VecDeque::new(),
                 ready: Vec::new(),
                 approved,
                 done_at,
@@ -229,7 +280,10 @@ impl Hub {
     /// in the notice. `body` is scratch space for the notice.
     pub fn add_task(&self, title: &str, author: &str, parent: Option<i64>, accept: &[&str], seen: i64, body: &mut String) -> stoolap::Result<Option<i64>> {
         let mut st = self.lock();
-        if st.last_said > seen && st.last_said_by != author {
+        // the same work: what it comes from, or a part of the same task
+        let (re, mut tasks) = refs(title);
+        tasks.extend(parent);
+        if behind(&st, author, seen, re, &tasks) {
             return Ok(None);
         }
         st.board_ok = false;
@@ -482,7 +536,8 @@ impl Hub {
     #[allow(clippy::too_many_arguments)]
     fn insert(&self, author: &str, kind: &str, body: &str, seen: i64, actor: Option<&str>, wake: Option<&str>, about: &About) -> stoolap::Result<Option<i64>> {
         let st = self.lock();
-        if st.last_said > seen && st.last_said_by != author {
+        let (re, tasks) = refs(body);
+        if behind(&st, author, seen, re, &tasks) {
             return Ok(None);
         }
         self.insert_locked(st, author, kind, body, actor, wake, about).map(Some)
@@ -516,7 +571,7 @@ impl Hub {
         // other than the one it wakes
         let scan = if author == SYSTEM { "" } else { body };
         let mut each = |name: &str| {
-            if listener.is_some() && !mentions.iter().any(|m| m == name) {
+            if !mentions.iter().any(|m| m == name) {
                 mentions.push(name.to_owned());
             }
             for s in st.agents.iter_mut() {
@@ -529,6 +584,15 @@ impl Hub {
         for_each_mention(scan, &mut each);
         if let Some(name) = wake {
             each(name);
+        }
+        if st.last_said == id {
+            let (re, mut tasks) = refs(body);
+            tasks.extend(about.task);
+            let by = st.last_said_by.clone();
+            if st.said.len() == SAID {
+                st.said.pop_front();
+            }
+            st.said.push_back(Said { id, by, names: mentions.clone(), re, tasks });
         }
         drop(st);
         if woke {
@@ -641,6 +705,12 @@ impl Hub {
     /// Runs `f` on the session to read: unlike `write`, the board stays.
     pub fn read<T>(&self, f: impl FnOnce(&Session) -> T) -> T {
         f(&self.lock().session)
+    }
+
+    /// Whether someone other than `author` wrote last, after message `seen`.
+    pub fn said_since(&self, author: &str, seen: i64) -> bool {
+        let st = self.lock();
+        st.last_said > seen && st.last_said_by != author
     }
 
     /// The last message id member `name` has read, 0 if it never connected.
@@ -921,6 +991,14 @@ fn poll_voters(st: &State) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_message_answers_and_the_tasks_it_names() {
+        assert_eq!(refs("@semih re #12 (\"x\"): see task 4 and Task 5"), (Some(12), vec![4, 5]));
+        assert_eq!(refs("@alice added task 9 (part of 3): y (from #40)"), (Some(40), vec![9, 3]));
+        // as a word of its own
+        assert_eq!(refs("more #5, subtask 6"), (None, vec![]));
+    }
 
     fn mentions(body: &str) -> Vec<String> {
         let mut v = Vec::new();

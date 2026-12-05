@@ -754,7 +754,7 @@ fn a_new_task_holds_back_a_post_written_without_it() {
     a.call("task", json!({"title": "split the parser"}));
     // alice's own notice does not hold her back
     assert!(!a.call("post", json!({"kind": "plan", "body": "I add the tasks"})).1);
-    let (t, err) = b.call("post", json!({"kind": "plan", "body": "here is how to split it"}));
+    let (t, err) = b.call("post", json!({"kind": "plan", "body": "here is how to split task 1"}));
     assert!(err && t.contains("@alice added task 1: split the parser"), "{t}");
 }
 
@@ -918,21 +918,25 @@ fn a_post_waits_until_the_poster_has_read_the_others() {
     let mut a = Client::join(&g, "alice");
     let mut b = Client::join(&g, "bob");
     // collab's own notices (the joins) never hold a post back
-    assert!(a.call("post", json!({"kind": "plan", "body": "I take the parser"})).0.starts_with("posted #3"));
-    // bob has not read alice's plan: his post is refused and shows it
+    assert!(a.call("post", json!({"kind": "plan", "body": "@bob I take the parser"})).0.starts_with("posted #3"));
+    // bob has not read alice's plan to him: his post is refused and shows it
     let (t, err) = b.call("post", json!({"kind": "plan", "body": "I take the parser too"}));
-    assert!(err && t.starts_with("Not posted:") && t.contains("alice [plan] I take the parser"), "{t}");
+    assert!(err && t.starts_with("Not posted:") && t.contains("alice [plan] @bob I take the parser"), "{t}");
     // having seen it, he posts again
     let (t, err) = b.call("post", json!({"kind": "plan", "body": "then I take the lexer"}));
     assert!(!err && t.starts_with("posted #4"), "{t}");
-    // alice's own last post does not hold her back, bob's does
-    assert!(a.call("post", json!({"kind": "plan", "body": "again"})).1);
-    assert!(!a.call("post", json!({"kind": "plan", "body": "again"})).1);
-    assert!(!a.call("post", json!({"kind": "plan", "body": "and again"})).1);
-    // a new task holds a post back, someone may have taken the work; a done does not
+    // one not to her and on nothing she posts about does not hold her
+    // back: hers goes, and brings it
+    let (t, err) = a.call("post", json!({"kind": "finding", "body": "the lexer is slow"}));
+    assert!(!err && t.starts_with("posted #5") && t.contains("New in the group since your last read:") && t.contains("then I take the lexer"), "{t}");
+    // one answering the message hers answers does
+    b.call("post", json!({"kind": "answer", "body": "re #5 it is the regex"}));
+    let (t, err) = a.call("post", json!({"kind": "answer", "body": "re #5: and the allocations"}));
+    assert!(err && t.contains("re #5 it is the regex"), "{t}");
+    // a new task holds back a post on it, someone may have taken the work; a done does not
     b.call("read", json!({}));
     a.call("task", json!({"title": "parser"}));
-    let (t, err) = b.call("post", json!({"kind": "plan", "body": "the parser is mine"}));
+    let (t, err) = b.call("post", json!({"kind": "plan", "body": "task 1 is mine"}));
     assert!(err && t.contains("@alice added task 1"), "{t}");
     a.call("claim", json!({"id": 1}));
     a.call("done", json!({"id": 1, "note": "x"}));
@@ -1552,10 +1556,23 @@ fn a_task_added_without_reading_a_new_one_is_refused() {
     assert_eq!(a.call("task", json!({"title": "smaller composer"})).0, "added task 1");
     // alice's own task does not hold her back
     assert_eq!(a.call("task", json!({"title": "and its test"})).0, "added task 2");
-    let (t, err) = b.call("task", json!({"title": "composer smaller"}));
-    assert!(err && t.starts_with("Not added:") && t.contains("@alice added task 1: smaller composer"), "{t}");
-    // having read, he may add one
-    assert_eq!(b.call("task", json!({"title": "something else"})).0, "added task 3");
+    // one from the same message, or a part of the same task, may be the
+    // same work: refused, the new ones shown
+    let m = a.call("post", json!({"kind": "finding", "body": "the composer is too big"})).0;
+    let m: i64 = m.trim_start_matches("posted #").lines().next().and_then(|n| n.parse().ok()).expect(&m);
+    // both woken by it
+    b.call("read", json!({}));
+    a.call("task", json!({"title": "smaller composer", "from": m}));
+    let (t, err) = b.call("task", json!({"title": "composer smaller", "from": m}));
+    assert!(err && t.starts_with("Not added:") && t.contains(&format!("@alice added task 3: smaller composer (from #{m})")), "{t}");
+    a.call("task", json!({"title": "its test", "parent": 3}));
+    let (t, err) = b.call("task", json!({"title": "a test for it", "parent": 3}));
+    assert!(err && t.contains("(part of 3)"), "{t}");
+    // having read, he may add one; others' tasks on other work hold none back
+    assert_eq!(b.call("task", json!({"title": "something else"})).0, "added task 5");
+    a.call("task", json!({"title": "lexer"}));
+    let (t, err) = b.call("task", json!({"title": "docs"}));
+    assert!(!err && t.starts_with("added task 7\n\nNew in the group since your last read:") && t.contains("@alice added task 6: lexer"), "{t}");
 }
 
 #[test]
