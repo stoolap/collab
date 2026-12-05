@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 68" width="72" height="68">
+  <!-- co: two open Cs hooked into each other -->
+  <g fill="none" stroke="currentColor" stroke-width="6" stroke-linecap="round">
+    <path d="M33.7 23.7 A16 16 0 1 1 33.7 44.3" opacity="0.5"/>
+    <path d="M38.3 23.7 A16 16 0 1 0 38.3 44.3"/>
+  </g>
+</svg>

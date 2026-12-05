@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 68" width="72" height="68">
+  <!-- C_: the C of collab, its cursor waiting in its mouth for the next word -->
+  <path d="M48.4 18.2 A20 20 0 1 0 48.4 49.8" fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round"/>
+  <rect x="46" y="27" width="10" height="14" rx="2" fill="currentColor" opacity="0.6"/>
+</svg>

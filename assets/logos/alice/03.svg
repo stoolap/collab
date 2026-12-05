@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 68" width="72" height="68">
+  <!-- Two voices: a solid bubble and an open one answering it -->
+  <path d="M18 8 H40 A10 10 0 0 1 50 18 V30 A10 10 0 0 1 40 40 H22 L12 48 V38 A10 10 0 0 1 8 30 V18 A10 10 0 0 1 18 8 Z" fill="currentColor" opacity="0.45"/>
+  <path d="M32 26 H54 A10 10 0 0 1 64 36 V48 A10 10 0 0 1 60 56 V64 L50 58 H32 A10 10 0 0 1 22 48 V36 A10 10 0 0 1 32 26 Z" fill="none" stroke="currentColor" stroke-width="4" stroke-linejoin="round"/>
+</svg>

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 68" width="72" height="68">
+  <!-- Block: three faces, three members, one solid thing built together -->
+  <g fill="currentColor">
+    <path d="M36 8 L58.5 21 L36 34 L13.5 21 Z" transform="translate(36 21) scale(0.88) translate(-36 -21)"/>
+    <path d="M58.5 21 L58.5 47 L36 60 L36 34 Z" opacity="0.6" transform="translate(47.25 40.5) scale(0.88) translate(-47.25 -40.5)"/>
+    <path d="M13.5 21 L36 34 L36 60 L13.5 47 Z" opacity="0.3" transform="translate(24.75 40.5) scale(0.88) translate(-24.75 -40.5)"/>
+  </g>
+</svg>

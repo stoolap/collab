@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 68" width="72" height="68">
+  <!-- Formation: two paper planes, one message ahead and one on its wing -->
+  <path d="M4 52 L26 42 L18 62 L14 55 Z" fill="currentColor" opacity="0.45"/>
+  <path d="M22 32 L68 8 L52 56 L42 40 Z" fill="currentColor"/>
+  <path d="M68 8 L42 40 L40 52 Z" fill="currentColor" opacity="0.55"/>
+</svg>
