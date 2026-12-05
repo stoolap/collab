@@ -910,8 +910,9 @@ impl App {
             ui::overlay()
                 .key("inbox")
                 .head("My messages")
-                // one size, as big as Plan's, whether a list or a post
-                .size(ui::OverlaySize::Full)
+                // one size, Branch's (collab.css), whether a list or a post
+                .role("collab.inbox")
+                .size(ui::OverlaySize::Lg)
                 .modal(true)
                 .prop("actions", serde_json::json!({"outside": "close"}))
                 .on_action("close", Msg::ClosePanel)
@@ -4357,12 +4358,13 @@ mod tests {
         app.panel = Some((Panel::Inbox, 0));
         let view = app.view();
         let sheet = view.regions()[2].expect("the layer").child_nodes()[0].to_json();
-        // a big window in the middle, one size for the list and a post,
-        // not a sheet at a side
+        // a window in the middle at Branch's size, one for the list and a
+        // post, not a sheet at a side
         assert_eq!(
-            (&sheet["p"]["head"], sheet["p"].get("side"), &sheet["p"]["size"], &sheet["p"]["modal"]),
-            (&serde_json::json!("My messages"), None, &serde_json::json!("full"), &serde_json::json!(true))
+            (&sheet["p"]["head"], sheet["p"].get("side"), &sheet["p"]["role"], &sheet["p"]["modal"]),
+            (&serde_json::json!("My messages"), None, &serde_json::json!("collab.inbox"), &serde_json::json!(true))
         );
+        assert!(SHEET.contains(".sf-overlay[data-role='collab.inbox'] > .sf-ov-card { width: 100%; max-width: 1120px; height: 100%; max-height: 760px; }"));
         // Ctrl+P closes it, and opens it again
         let ctrl_p = KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL);
         app.tern_key(ctrl_p);

@@ -74,4 +74,7 @@ box-shadow: 0 18px 48px light-dark(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.55)), 0 
 [data-role='collab.activity'] .hm .rls { width: 52px; min-width: 52px; }
 [data-role='collab.activity'] .hm .rl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 [data-role='collab.activity'] .hm .mls { margin-left: 55px; padding-left: 0; }
+/* My messages stands where the Branch picker does, at its size (tern's .pk-sheet) */
+.sf-overlay[data-role='collab.inbox'] { justify-content: flex-start; padding: 28px 24px; }
+.sf-overlay[data-role='collab.inbox'] > .sf-ov-card { width: 100%; max-width: 1120px; height: 100%; max-height: 760px; }
 :is([data-role='collab.branch'], [data-role='collab.context']) .pk-esc::before { content: '×'; font-size: 20px; line-height: 1; }
