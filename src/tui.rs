@@ -1919,7 +1919,8 @@ impl App {
                 if tool == "TodoWrite" {
                     self.agents[i].plan = agents::plan(&input);
                 }
-                let diff: Vec<(Mark, String)> = edit_diff(&tool, &input).into_iter().map(|(m, l)| (m, secrets::mask(&l))).collect();
+                let mut diff = edit_diff(&tool, &input);
+                secrets::mask_lines(diff.iter_mut().map(|(_, l)| l));
                 if !diff.is_empty() {
                     let count = |m: Mark| diff.iter().filter(|(k, _)| *k == m).count();
                     s = format!("{s}  +{} −{}", count(Mark::Add), count(Mark::Del));

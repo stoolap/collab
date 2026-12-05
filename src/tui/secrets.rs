@@ -74,6 +74,23 @@ pub fn mask(s: &str) -> String {
     out
 }
 
+/// A diff's lines, each masked, and a PEM private key's body lines hidden
+/// whole, as `mask` hides it in one text; the count of lines stays.
+pub fn mask_lines<'a>(lines: impl Iterator<Item = &'a mut String>) {
+    let mut key = false;
+    for l in lines {
+        let t = l.trim();
+        if key && t.starts_with("-----END ") {
+            key = false;
+        } else if key {
+            HIDDEN.clone_into(l);
+        } else {
+            key = t.starts_with("-----BEGIN ") && t.ends_with("PRIVATE KEY-----");
+            *l = mask(l);
+        }
+    }
+}
+
 /// A credential `rest` starts with: how much of it stays shown and how
 /// long it is.
 fn secret(rest: &str, at_word: bool) -> Option<(usize, usize)> {
@@ -146,6 +163,13 @@ mod tests {
         ] {
             assert_eq!(mask(plain), plain);
         }
+        // a diff's lines: a key's body hidden line by line, the count kept
+        let mut lines: Vec<String> =
+            ["A=1", "-----BEGIN OPENSSH PRIVATE KEY-----", "b3BlbnNzaC1r", "ZXktdjEAAAAA", "-----END OPENSSH PRIVATE KEY-----", key, "B=2"]
+                .map(String::from)
+                .into();
+        mask_lines(lines.iter_mut());
+        assert_eq!(lines, ["A=1", "-----BEGIN OPENSSH PRIVATE KEY-----", HIDDEN, HIDDEN, "-----END OPENSSH PRIVATE KEY-----", "sk-ant-…[secret]", "B=2"]);
         // masking twice changes nothing more
         let once = mask(&format!("{key} https://u:p@h"));
         assert_eq!(mask(&once), once);
