@@ -263,11 +263,11 @@ struct DiffNote {
 /// model, the tokens used of its window, and each category's tokens and
 /// share of the window in percent.
 #[derive(Clone, Debug, PartialEq)]
-struct Usage {
-    model: String,
-    used: u64,
-    window: u64,
-    rows: Vec<(String, u64, f64)>,
+pub struct Usage {
+    pub model: String,
+    pub used: u64,
+    pub window: u64,
+    pub rows: Vec<(String, u64, f64)>,
 }
 
 /// A member's last /context table brought to its context now (`tokens`,
@@ -293,8 +293,9 @@ fn live(u: &Usage, tokens: u64) -> Usage {
 
 /// Reads /context's reply ("## Context Usage", a "**Tokens:** 14.6k / 1m
 /// (1%)" line, then a "| Category | Tokens | Percentage |" table); None
-/// for any other text.
-fn usage(text: &str) -> Option<Usage> {
+/// for any other text. Public for the real smoke test, which reads a real
+/// reply with it.
+pub fn usage(text: &str) -> Option<Usage> {
     let rest = text.strip_prefix("## Context Usage")?;
     // "14.6k", "1m", "~140", "823"
     let tokens = |s: &str| -> Option<u64> {

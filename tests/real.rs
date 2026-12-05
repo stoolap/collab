@@ -104,6 +104,14 @@ fn smoke() {
     hub.online(&mut online);
     assert!(online.contains("alice"), "alice is not online: {online:?}");
 
+    // /context: a local command, its reply a table collab reads (the
+    // Context picker's); a change of its text in Claude Code shows here
+    a.ask_context().unwrap();
+    let (text, failed) = turn(&mut a, &rx, |_, _| {});
+    assert!(!failed, "context: {text:?}");
+    let u = collab::tui::usage(&text).unwrap_or_else(|| panic!("an unread /context reply: {text:?}"));
+    assert!(u.used > 0 && u.window > u.used && u.rows.iter().any(|(c, ..)| c == "Messages"), "context: {u:?}");
+
     // /btw: a fork of its session answers from its conversation, joins nothing
     let out = a.btw(&paths, &opts, "Which word did you reply with just now? Answer with that word alone.").unwrap().unwrap().output().unwrap();
     assert!(out.status.success(), "btw: {}", String::from_utf8_lossy(&out.stderr));
