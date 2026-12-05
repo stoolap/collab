@@ -974,7 +974,9 @@ mod tests {
 
     #[test]
     fn a_members_spend_and_contexts_outlive_a_restart() {
-        let db = stoolap::Database::open("memory://").unwrap();
+        // its own: "memory://" is one database the whole process shares,
+        // and another test's turns would be read with these
+        let db = stoolap::Database::open_in_memory().unwrap();
         crate::store::init_schema(&db).unwrap();
         let hub = Hub::new(Session::new(db.clone()).unwrap()).unwrap();
         let mut a = crate::agents::Agent::new("alice", std::env::temp_dir(), None, None);
@@ -1002,7 +1004,7 @@ mod tests {
     #[test]
     fn the_groups_spend_is_summed_by_day() {
         use chrono::{Days, Local, TimeZone};
-        let db = stoolap::Database::open("memory://").unwrap();
+        let db = stoolap::Database::open_in_memory().unwrap();
         crate::store::init_schema(&db).unwrap();
         let noon = |back: u64| Local.from_local_datetime(&(Local::now().date_naive() - Days::new(back)).and_hms_opt(12, 0, 0).unwrap()).unwrap().to_utc();
         let turn = |name: &str, cost: f64, back: u64| {
