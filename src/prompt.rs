@@ -141,6 +141,31 @@ impl Prompt {
         self.cur = self.text[self.cur..].find('\n').map_or(self.text.len(), |i| self.cur + i);
     }
 
+    /// To the line above, at the same column or its end; false on the
+    /// first line, where it stays.
+    pub fn up(&mut self) -> bool {
+        let start = self.text[..self.cur].rfind('\n').map_or(0, |i| i + 1);
+        if start == 0 {
+            return false;
+        }
+        let col = self.text[start..self.cur].chars().count();
+        let above = self.text[..start - 1].rfind('\n').map_or(0, |i| i + 1);
+        self.cur = self.text[above..start - 1].char_indices().nth(col).map_or(start - 1, |(i, _)| above + i);
+        true
+    }
+
+    /// To the line below, at the same column or its end; false on the
+    /// last line, where it stays.
+    pub fn down(&mut self) -> bool {
+        let Some(end) = self.text[self.cur..].find('\n').map(|i| self.cur + i) else { return false };
+        let start = self.text[..self.cur].rfind('\n').map_or(0, |i| i + 1);
+        let col = self.text[start..self.cur].chars().count();
+        let below = end + 1;
+        let stop = self.text[below..].find('\n').map_or(self.text.len(), |i| below + i);
+        self.cur = self.text[below..stop].char_indices().nth(col).map_or(stop, |(i, _)| below + i);
+        true
+    }
+
     pub fn backspace(&mut self) {
         if let Some(i) = self.prev() {
             self.text.replace_range(i..self.cur, "");
@@ -277,6 +302,26 @@ mod tests {
         // past the end is clamped
         x.edit(99, 99, "", 99);
         assert_eq!(x.cursor(), x.text().len());
+    }
+
+    #[test]
+    fn up_and_down_move_between_lines_at_the_column() {
+        // at the end of "ça va" (col 5): up to "x"'s end (col 1), up again
+        // to col 1 of "hello", down to "x"'s end, down to col 1 of "ça va"
+        let mut x = p("hello\nx\nça va");
+        assert!(x.up());
+        assert_eq!(x.cursor(), "hello\nx".len());
+        assert!(x.up());
+        assert_eq!(x.cursor(), 1);
+        assert!(!x.up() && x.cursor() == 1);
+        assert!(x.down());
+        assert_eq!(x.cursor(), "hello\nx".len());
+        assert!(x.down());
+        assert_eq!(x.cursor(), "hello\nx\nç".len());
+        assert!(!x.down());
+        // one line: neither moves
+        let mut x = p("abc");
+        assert!(!x.up() && !x.down() && x.cursor() == 3);
     }
 
     #[test]

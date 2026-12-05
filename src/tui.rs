@@ -3388,6 +3388,11 @@ impl App {
                     self.pasted.clear();
                 }
             }
+            // in a draft of several lines they move the caret, past its
+            // first or last line they pick in the stream, as tern's own
+            // editor does (Fable #6)
+            KeyCode::Up if !self.tern && self.sel.is_none() && self.input.up() => {}
+            KeyCode::Down if !self.tern && self.sel.is_none() && self.input.down() => {}
             KeyCode::Up => self.select(-1),
             KeyCode::Down => self.select(1),
             KeyCode::PageUp => self.select(-10),
@@ -8456,6 +8461,16 @@ mod tests {
         app.detail = Some((ix, 0));
         app.handle(Ev::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
         assert!(app.detail.is_none() && app.peek.is_some());
+        // in a draft of two lines ↑ moves the caret to the first, a second
+        // ↑ picks in the stream; ↓ comes back down (Fable #6)
+        app.input.set("one\ntwo".into());
+        app.handle(Ev::Key(KeyEvent::from(KeyCode::Up)));
+        assert!(app.sel.is_none() && app.input.cursor() == 3);
+        app.handle(Ev::Key(KeyEvent::from(KeyCode::Up)));
+        assert!(app.sel.is_some() && app.input.cursor() == 3);
+        app.sel = None;
+        app.handle(Ev::Key(KeyEvent::from(KeyCode::Down)));
+        assert_eq!(app.input.cursor(), "one\ntwo".len());
     }
 
     #[test]
