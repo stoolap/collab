@@ -74,6 +74,9 @@ struct State {
     /// The person collab runs the members for: a poll waits on their vote
     /// too; none under `collab serve`.
     person: Option<String>,
+    /// The messages for the person not read yet on the screen, for
+    /// `collab status`.
+    unread: Vec<i64>,
 }
 
 struct Slot {
@@ -127,6 +130,7 @@ impl Hub {
                 checking: Vec::new(),
                 roster: None,
                 person: None,
+                unread: Vec::new(),
             }),
             wake: Condvar::new(),
             listener: Mutex::new(None),
@@ -641,6 +645,21 @@ impl Hub {
         let mut st = self.lock();
         st.person = Some(name.to_owned());
         st.board_ok = false;
+    }
+
+    /// The person collab runs the members for, if it runs them.
+    pub fn person(&self) -> Option<String> {
+        self.lock().person.clone()
+    }
+
+    /// Sets the messages for the person the screen shows unread.
+    pub fn set_unread(&self, ids: &[i64]) {
+        ids.clone_into(&mut self.lock().unread);
+    }
+
+    /// The messages for the person not read yet on the screen.
+    pub fn unread(&self) -> Vec<i64> {
+        self.lock().unread.clone()
     }
 
     /// Closes the open polls every member has voted on: one whose last

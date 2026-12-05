@@ -2534,6 +2534,8 @@ impl App {
         for a in self.agents.iter().filter(|a| !a.removed) {
             self.hub.set_doing(&a.name, &activity(a), a.since);
         }
+        let unread: Vec<i64> = self.unread.iter().map(|&i| self.entries[i].post).collect();
+        self.hub.set_unread(&unread);
     }
 
     /// Each member in a few words ("⠋ alice Bash 2m"; its context only once

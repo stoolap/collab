@@ -61,6 +61,58 @@ Runs the group for DIR (default .) without a screen: the database and the
 socket only, for members that join on their own (collab mcp --as NAME).",
     ),
     (
+        "Work with the group",
+        "status",
+        "whether the group runs, who does what, your unread, the board",
+        "\
+usage: collab status [DIR]
+
+Shows the group of the project in DIR (default .): from the running collab,
+who is online and what each does, the messages for you not read yet on its
+screen, and the open and claimed tasks; when it does not run, the members it
+last ran with and the board, read from its database without changing it.
+
+example:
+  collab status ~/src/app",
+    ),
+    (
+        "Work with the group",
+        "say",
+        "post a message to the group as you",
+        "\
+usage: collab say TEXT
+
+Posts TEXT to the group running for this directory, as you, the same as
+writing it on its screen: @name wakes that member. Prints the message's id.
+
+examples:
+  collab say @alice the build is green again
+  collab say \"$(cat notes.md)\"",
+    ),
+    (
+        "Work with the group",
+        "read",
+        "print the group's latest messages",
+        "\
+usage: collab read [-n N]
+
+Prints the latest N messages (default 20) of the group running for this
+directory, oldest first. It marks nothing read.
+
+example:
+  collab read -n 50",
+    ),
+    (
+        "Work with the group",
+        "tasks",
+        "print the open and claimed tasks and polls",
+        "\
+usage: collab tasks
+
+Prints the board of the group running for this directory: the open and
+claimed tasks, and the open polls.",
+    ),
+    (
         "Tools",
         "screen",
         "draw the screen with made-up data",
@@ -164,6 +216,8 @@ fn main() -> ExitCode {
         }
         Some(a) if a.starts_with("--") => up(&args),
         Some("serve") if args.len() <= 2 => serve(args.get(1).map_or(".", String::as_str)),
+        Some(c @ ("say" | "read" | "tasks")) => group(c, &args[1..]),
+        Some("status") if args.len() <= 2 => status(&args[1..]),
         Some("mcp") => mcp(&args[1..]),
         Some("screen") => screen(&args[1..]),
         Some("hook") if args.len() == 2 => hook(&args[1]),
@@ -251,7 +305,7 @@ fn up(args: &[String]) -> std::io::Result<()> {
             return Err(bad(format!("{n:?} is not a member name: use 1 to 32 of a-z 0-9 _ -")));
         }
     }
-    opts.human = std::env::var("USER").map(|u| u.to_lowercase()).ok().filter(|u| valid_name(u)).unwrap_or_else(|| "you".into());
+    opts.human = person();
     if names.contains(&opts.human) {
         return Err(bad(format!("a member cannot be named {}: that is you", opts.human)));
     }
@@ -278,6 +332,36 @@ fn screen(args: &[String]) -> std::io::Result<()> {
         }
     }
     print!("{}", tui::screen(scene, width, height, std::io::stdout().is_terminal())?);
+    Ok(())
+}
+
+/// The person's name in the group: the login name.
+fn person() -> String {
+    std::env::var("USER").map(|u| u.to_lowercase()).ok().filter(|u| valid_name(u)).unwrap_or_else(|| "you".into())
+}
+
+/// `collab say`, `read`, `tasks`: one command to the group running for this
+/// directory, as the person; prints its answer.
+fn group(cmd: &str, args: &[String]) -> std::io::Result<()> {
+    let (arg, body) = match (cmd, args) {
+        ("say", [_, ..]) => (String::new(), args.join(" ")),
+        ("read", []) | ("tasks", []) => (String::new(), String::new()),
+        ("read", [n, count]) if n == "-n" => (count.clone(), String::new()),
+        _ => return Err(usage(cmd)),
+    };
+    let out = shim::ask(&Paths::for_dir(Path::new("."))?, &person(), cmd, &arg, &body)?;
+    println!("{}", out.trim_end());
+    Ok(())
+}
+
+/// `collab status [DIR]`: from the running collab, else from its database.
+fn status(args: &[String]) -> std::io::Result<()> {
+    let paths = Paths::for_dir(Path::new(args.first().map_or(".", String::as_str)))?;
+    let out = match shim::ask(&paths, &person(), "status", "", "") {
+        Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused) => server::status_offline(&paths)?,
+        r => r?,
+    };
+    println!("{}", out.trim_end());
     Ok(())
 }
 

@@ -47,6 +47,10 @@ const CATCH_UP_LINE: usize = 200;
 /// The most messages one `read before=N` returns.
 const PAGE: i64 = 50;
 const HELLO: &[u8] = b"collab-hello ";
+/// The first line of a command from the shell: "collab-cli NAME CMD [ARG]".
+pub const CLI: &[u8] = b"collab-cli ";
+/// The messages `collab read` shows unless told how many.
+const READ_DEFAULT: i64 = 20;
 
 fn other(e: impl std::fmt::Display) -> io::Error {
     io::Error::other(e.to_string())
@@ -165,6 +169,10 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
     let mut reader = BufReader::with_capacity(64 << 10, stream.try_clone()?);
     let mut line = Vec::with_capacity(64 << 10);
     reader.read_until(b'\n', &mut line)?;
+    if let Some(cmd) = line.strip_prefix(CLI) {
+        let cmd = String::from_utf8_lossy(cmd).trim_end().to_owned();
+        return cli(&hub, db, &root, &cmd, reader, stream);
+    }
     let Some(hello) = line.strip_prefix(HELLO).and_then(|n| std::str::from_utf8(n).ok()) else {
         return Ok(()); // not a member: a probe from a second `collab up`
     };
@@ -239,6 +247,89 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
     let _ = waiter.join();
     conn.leave(&mut b);
     result
+}
+
+/// A command from the shell (`collab say`, `read`, `tasks`, `status`), as
+/// the person: never a member, so no slot and no join. `cmd` is "NAME CMD
+/// [ARG]", NAME the person's name when collab does not run the members; a
+/// say's text is the rest of the stream. Writes the answer, or "error: "
+/// and why, and closes.
+fn cli(hub: &Hub, db: Database, root: &Path, cmd: &str, mut reader: BufReader<UnixStream>, mut stream: UnixStream) -> io::Result<()> {
+    let mut it = cmd.splitn(3, ' ');
+    let (name, cmd, arg) = (it.next().unwrap_or(""), it.next().unwrap_or(""), it.next().unwrap_or(""));
+    let person = hub.person().unwrap_or_else(|| name.to_owned());
+    let mut out = String::new();
+    let done = match cmd {
+        _ if !hub::valid_name(&person) => Err(format!("{person:?} is not a name: use 1 to 32 of a-z 0-9 _ -")),
+        "say" => {
+            let mut body = String::new();
+            io::Read::read_to_string(&mut reader, &mut body)?;
+            match body.trim() {
+                "" => Err("nothing to say".into()),
+                body => hub.post(&person, "say", body).map(|id| _ = write!(out, "#{id}")).map_err(|e| e.to_string()),
+            }
+        }
+        "read" => match arg {
+            "" => Ok(READ_DEFAULT),
+            n => n.parse::<i64>().ok().filter(|n| *n > 0).ok_or_else(|| format!("{n:?} is not a count")),
+        }
+        .and_then(|n| {
+            let mut msgs = Vec::new();
+            Session::new(db).and_then(|s| s.messages_before(i64::MAX, n, &mut msgs)).map_err(|e| e.to_string())?;
+            for m in &msgs {
+                line(&mut out, m, usize::MAX);
+            }
+            Ok(())
+        }),
+        "tasks" => hub.board(&mut out).map_err(|e| e.to_string()),
+        "status" => status(hub, db, root, &person, &mut out).map_err(|e| e.to_string()),
+        c => Err(format!("no command {c:?}")),
+    };
+    if let Err(e) = done {
+        out = format!("error: {e}");
+    }
+    stream.write_all(out.as_bytes())
+}
+
+/// `collab status` while collab runs: who is online and what they do, the
+/// person's unread messages, the board.
+fn status(hub: &Hub, db: Database, root: &Path, person: &str, out: &mut String) -> stoolap::Result<()> {
+    let _ = writeln!(out, "collab runs for {}", root.display());
+    out.push_str("Online: ");
+    let start = out.len();
+    hub.online(out);
+    if out.len() == start {
+        out.push_str("nobody");
+    }
+    let unread = hub.unread();
+    let _ = writeln!(out, "\n\nUnread for {person}: {}", unread.len());
+    let session = Session::new(db)?;
+    let mut msgs = Vec::new();
+    for id in unread {
+        session.messages_after(id - 1, 1, &mut msgs)?;
+    }
+    for m in &msgs {
+        line(out, m, CATCH_UP_LINE);
+    }
+    out.push_str("\nTasks:\n");
+    hub.board(out)
+}
+
+/// `collab status` while collab does not run: the members it last ran
+/// with and the board, read from the database without changing it.
+pub fn status_offline(paths: &Paths) -> io::Result<String> {
+    let mut out = format!("collab is not running for {}", paths.root.display());
+    if !paths.data.join("db").exists() {
+        out.push_str("; no group has run there yet\n");
+        return Ok(out);
+    }
+    if let Some(m) = paths.last_members() {
+        let _ = write!(out, "\nMembers when it last ran: {m}");
+    }
+    out.push_str("\n\nTasks:\n");
+    let db = Database::open(&paths.dsn).map_err(other)?;
+    Hub::new(Session::new(db).map_err(other)?).map_err(other)?.board(&mut out).map_err(other)?;
+    Ok(out)
 }
 
 #[derive(Deserialize)]

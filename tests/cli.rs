@@ -26,7 +26,21 @@ fn collab(args: &[&str]) -> (i32, String, String) {
 fn help_lists_the_commands_and_shows_each() {
     let (code, out, _) = collab(&["help"]);
     assert_eq!(code, 0);
-    for want in ["Run the group:", "  up ", "  serve ", "  screen ", "  update ", "  version ", "Run by collab itself:", "collab help COMMAND"] {
+    for want in [
+        "Run the group:",
+        "  up ",
+        "  serve ",
+        "Work with the group:",
+        "  status ",
+        "  say ",
+        "  read ",
+        "  tasks ",
+        "  screen ",
+        "  update ",
+        "  version ",
+        "Run by collab itself:",
+        "collab help COMMAND",
+    ] {
         assert!(out.contains(want), "{want} missing: {out}");
     }
     assert_eq!(collab(&["--help"]).1, out);

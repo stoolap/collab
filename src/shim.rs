@@ -14,7 +14,8 @@
 
 //! `collab mcp --as NAME`: the MCP server a Claude Code member starts. It
 //! introduces itself to the main process and then only copies bytes between
-//! stdio and the socket; it parses nothing.
+//! stdio and the socket; it parses nothing. `ask` is the shell's commands'
+//! client: one command as the person, one answer.
 
 use std::io::{self, Write};
 use std::net::Shutdown;
@@ -23,9 +24,30 @@ use std::thread;
 
 use crate::paths::Paths;
 
+fn connect(paths: &Paths) -> io::Result<UnixStream> {
+    UnixStream::connect(&paths.sock)
+        .map_err(|e| io::Error::new(e.kind(), format!("collab is not running for {} (start it with `collab`): {e}", paths.root.display())))
+}
+
+/// `collab say`, `read`, `tasks`, `status`: sends command `cmd` with `arg`
+/// to the running collab as `name`, the person, and returns its answer.
+/// `body` follows the command (a say's text, which may have line ends).
+pub fn ask(paths: &Paths, name: &str, cmd: &str, arg: &str, body: &str) -> io::Result<String> {
+    let mut sock = connect(paths)?;
+    sock.write_all(crate::server::CLI)?;
+    sock.write_all(format!("{name} {cmd} {arg}\n").as_bytes())?;
+    sock.write_all(body.as_bytes())?;
+    sock.shutdown(Shutdown::Write)?;
+    let mut out = String::new();
+    io::Read::read_to_string(&mut sock, &mut out)?;
+    match out.strip_prefix("error: ") {
+        Some(e) => Err(io::Error::other(e.to_owned())),
+        None => Ok(out),
+    }
+}
+
 pub fn run(paths: &Paths, name: &str, managed: bool) -> io::Result<()> {
-    let sock = UnixStream::connect(&paths.sock)
-        .map_err(|e| io::Error::new(e.kind(), format!("collab is not running for {} (start it with `collab`): {e}", paths.root.display())))?;
+    let sock = connect(paths)?;
     let mut up = sock.try_clone()?;
     up.write_all(b"collab-hello ")?;
     up.write_all(name.as_bytes())?;

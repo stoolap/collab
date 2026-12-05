@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use collab::hub::Hub;
 use collab::paths::Paths;
-use collab::server;
+use collab::{server, shim};
 use serde_json::{Value, json};
 
 struct Group {
@@ -1159,4 +1159,44 @@ fn a_poll_is_voted_blind_and_closes_with_every_reason() {
     assert!(t.contains("poll 4 (open, 2 of 3 voted)"), "{t}");
     let mut out = String::new();
     assert!(g.hub.vote(4, "semih", "1", "", &mut out).unwrap() && out.contains("the poll is closed"), "{out}");
+}
+
+#[test]
+fn the_person_works_with_the_group_from_the_shell() {
+    let g = group();
+    let mut a = Client::join(&g, "alice");
+    g.hub.set_person("semih");
+    // the shell's name counts only when collab does not run the members
+    assert_eq!(shim::ask(&g.paths, "other", "say", "", "@alice the build\nis green\n").unwrap(), "#2");
+    a.read_until("#2 semih [say] @alice the build\nis green\n");
+    a.call("task", json!({"title": "Fix the parser"}));
+    assert_eq!(shim::ask(&g.paths, "semih", "read", "1", "").unwrap(), "#3 collab [task] @alice added task 1: Fix the parser\n");
+    assert!(shim::ask(&g.paths, "semih", "read", "", "").unwrap().starts_with("#1 collab [join] @alice joined\n#2 semih [say]"));
+    assert!(shim::ask(&g.paths, "semih", "tasks", "", "").unwrap().contains("task 1 (open) Fix the parser"));
+    // the person is never a member: no join, not online
+    g.hub.set_unread(&[2]);
+    let s = shim::ask(&g.paths, "semih", "status", "", "").unwrap();
+    assert!(s.contains("\nOnline: alice\n\nUnread for semih: 1\n#2 semih [say] @alice the build\nis green\n\nTasks:\ntask 1 (open) Fix the parser"), "{s}");
+    for (cmd, arg, body, why) in [("say", "", " \n", "nothing to say"), ("read", "0", "", "\"0\" is not a count"), ("hug", "", "", "no command \"hug\"")] {
+        let e = shim::ask(&g.paths, "semih", cmd, arg, body).unwrap_err();
+        assert_eq!(e.to_string(), why);
+    }
+}
+
+#[test]
+fn status_without_collab_reads_the_database() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::new(dir.path().to_owned(), dir.path().join("s.sock"));
+    let s = server::status_offline(&paths).unwrap();
+    assert!(s.ends_with("; no group has run there yet\n"), "{s}");
+    paths.make_data().unwrap();
+    paths.keep_members(&["ann".into(), "bob".into()]).unwrap();
+    {
+        let db = stoolap::Database::open(&paths.dsn).unwrap();
+        collab::store::init_schema(&db).unwrap();
+        let hub = Hub::new(collab::store::Session::new(db).unwrap()).unwrap();
+        hub.add_task("Fix the parser", "semih", None, &[], i64::MAX, &mut String::new()).unwrap();
+    }
+    let s = server::status_offline(&paths).unwrap();
+    assert!(s.contains("\nMembers when it last ran: ann,bob\n\nTasks:\ntask 1 (open) Fix the parser"), "{s}");
 }
