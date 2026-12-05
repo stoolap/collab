@@ -45,6 +45,7 @@ mod diags;
 mod gitdiff;
 mod matches;
 mod refs;
+mod secrets;
 mod testrun;
 mod tsp;
 
@@ -913,7 +914,13 @@ impl App {
         out.push_str("\x1b\\");
     }
 
-    fn push(&mut self, e: Entry) -> usize {
+    fn push(&mut self, mut e: Entry) -> usize {
+        // no key on screen; the person's own message keeps its detail, which
+        // taking it back puts in the composer again
+        e.text = secrets::mask(&e.text);
+        if e.kind != Kind::Mine {
+            e.detail = secrets::mask(&e.detail);
+        }
         // drop the oldest half, but never a pending ask: its member waits on
         // it; indexes held elsewhere move down with it
         let cut = self.asks.iter().copied().fold(MAX_ENTRIES / 2, usize::min);
@@ -1679,6 +1686,7 @@ impl App {
     /// took, why it failed, and what its output shows (tests, a diff, CI
     /// jobs, cargo's errors, matches).
     fn tool_ended(&mut self, ix: usize, is_error: bool, text: &str) {
+        let text = &secrets::mask(text);
         let e = &mut self.entries[ix];
         e.kind = Kind::Tool(if is_error { ToolState::Failed } else { ToolState::Ok });
         // a failure is worth seeing even after later calls
@@ -1810,6 +1818,8 @@ impl App {
                 // the whole text takes the place of the one written so far
                 let ix = match self.live[i].take() {
                     Some(ix) => {
+                        // its deltas showed a key a moment; the whole hides it
+                        let t = secrets::mask(&t);
                         self.entries[ix].text.clone_from(&t);
                         self.entries[ix].detail = t;
                         ix
@@ -4229,7 +4239,8 @@ fn export_md(all: &[crate::store::Recent], task: Option<(i64, &str)>, root: &str
         md.push_str(&format!("\n## #{} · {} · {} · {at}\n\n{}\n", m.id, m.author, m.kind, m.body.trim_end()));
         n += 1;
     }
-    (md, n)
+    // an export is for sharing: no key in it
+    (secrets::mask(&md), n)
 }
 
 /// `text` with each image path in it (tern's attachment, its spaces
@@ -4416,6 +4427,25 @@ mod tests {
         assert!(refused(&app));
         call(&mut app, "1", "cargo test", "collab's rule: you made this Bash call 3 times");
         assert!(!refused(&app));
+    }
+
+    #[test]
+    fn a_key_in_a_call_its_result_or_a_members_text_is_hidden_on_screen() {
+        let key = "ghp_0123456789abcdefABCDEF0123456789abcd";
+        let mut app = app();
+        tool(&mut app, "1", &format!("GH_TOKEN={key} gh pr list"));
+        app.agent_event(0, AgentEvent::ToolResult { id: "1".into(), is_error: false, text: format!("token: {key}") });
+        let e = app.entries.last().unwrap();
+        assert!(e.text.contains("GH_TOKEN=ghp_…[secret]") && !e.detail.contains(key), "{} {}", e.text, e.detail);
+        assert!(e.detail.ends_with("token: ghp_…[secret]"), "{}", e.detail);
+        // a member's text: its deltas, then the whole, which hides it
+        app.agent_event(0, AgentEvent::Delta(format!("it is {key}")));
+        app.agent_event(0, AgentEvent::Text(format!("it is {key}")));
+        let e = app.entries.last().unwrap();
+        assert_eq!((e.text.as_str(), e.detail.as_str()), ("it is ghp_…[secret]", "it is ghp_…[secret]"));
+        // the person's own message keeps its detail, for taking it back
+        let ix = app.entry("you", None, Kind::Mine, format!("@bob use {key}"), format!("@bob use {key}"));
+        assert_eq!((app.entries[ix].text.as_str(), app.entries[ix].detail.contains(key)), ("@bob use ghp_…[secret]", true));
     }
 
     #[test]
@@ -4941,7 +4971,7 @@ mod tests {
         app.paths = Paths::new(dir.path().into(), dir.path().join("unused.sock"));
         app.submit("/task Lexer");
         app.submit("/task Parser");
-        app.submit("@alice task 1 needs numbers too");
+        app.submit("@alice task 1 needs numbers too, with npm_0123456789abcdefghij");
         app.submit("@bob how is task 2?");
         // the thread: task 1's notice by its column, the post by its words
         app.submit("/export 1");
@@ -4949,6 +4979,8 @@ mod tests {
         let path = said.strip_prefix("wrote 2 messages to ").unwrap_or_else(|| panic!("{said}"));
         let md = std::fs::read_to_string(path).unwrap();
         assert!(md.starts_with("# Task 1: Lexer\n") && md.contains("added task 1: Lexer") && md.contains("task 1 needs numbers"), "{md}");
+        // no key in it
+        assert!(md.contains("with npm_…[secret]") && !md.contains("0123456789abcdefghij"), "{md}");
         assert!(!md.contains("Parser") && !md.contains("task 2?"), "{md}");
         // alone, every message
         app.submit("/export");
