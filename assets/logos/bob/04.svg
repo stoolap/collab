@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 68" width="72" height="68">
+  <!-- Merge: three branches flow into one line that lands as a commit -->
+  <g fill="none" stroke="currentColor" stroke-width="4.4" stroke-linecap="round">
+    <path d="M14 8 C14 26 36 24 36 40"/>
+    <path d="M36 8 V40"/>
+    <path d="M58 8 C58 26 36 24 36 40"/>
+  </g>
+  <circle cx="36" cy="52" r="7" fill="currentColor"/>
+</svg>

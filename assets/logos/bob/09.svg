@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 68" width="72" height="68">
+  <!-- Bloom: dots on a golden-angle spiral, each one added makes it grow -->
+  <g fill="currentColor">
+    <circle cx="31.87" cy="37.78" r="1"/>
+    <circle cx="36.69" cy="26.11" r="1.1"/>
+    <circle cx="41.9" cy="41.7" r="1.2"/>
+    <circle cx="24.97" cy="32.05" r="1.3"/>
+    <circle cx="46.57" cy="27.28" r="1.4"/>
+    <circle cx="32.44" cy="47.25" r="1.5"/>
+    <circle cx="29.17" cy="20.85" r="1.6"/>
+    <circle cx="50.88" cy="39.43" r="1.7"/>
+    <circle cx="20.47" cy="40.41" r="1.8"/>
+    <circle cx="43.51" cy="17.96" r="1.9"/>
+    <circle cx="41.56" cy="51.72" r="2"/>
+    <circle cx="19.22" cy="24.27" r="2.1"/>
+    <circle cx="55.72" cy="29.66" r="2.2"/>
+    <circle cx="23.95" cy="51.14" r="2.3"/>
+    <circle cx="33.21" cy="12.49" r="2.4"/>
+    <circle cx="53.13" cy="48.44" r="2.5"/>
+    <circle cx="12.93" cy="34.95" r="2.6"/>
+    <circle cx="52.84" cy="17.24" r="2.7"/>
+    <circle cx="34.87" cy="58.38" r="2.8"/>
+    <circle cx="19.95" cy="14.77" r="2.9"/>
+    <circle cx="61.43" cy="37.42" r="3"/>
+    <circle cx="14.44" cy="49" r="3.1"/>
+    <circle cx="41.89" cy="7.8" r="3.2"/>
+    <circle cx="49.64" cy="57.8" r="3.3"/>
+    <circle cx="9.32" cy="25.49" r="3.4"/>
+    <circle cx="61.92" cy="22.02" r="3.5"/>
+    <circle cx="24.77" cy="60.84" r="3.6"/>
+    <circle cx="25.97" cy="6.12" r="3.7"/>
+    <circle cx="62.69" cy="48.03" r="3.8"/>
+  </g>
+</svg>

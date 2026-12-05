@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 68" width="72" height="68">
+  <!-- Block: a cube of three faces, three members, one thing built -->
+  <g fill="currentColor" stroke="currentColor" stroke-width="0.6" stroke-linejoin="round">
+    <path d="M15.22 22 L36 10 L56.78 22 L36 34 Z"/>
+    <path d="M36 34 L56.78 22 L56.78 46 L36 58 Z" fill-opacity="0.6"/>
+    <path d="M15.22 22 L36 34 L36 58 L15.22 46 Z" fill-opacity="0.32"/>
+  </g>
+</svg>

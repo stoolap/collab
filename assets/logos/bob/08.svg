@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 68" width="72" height="68">
+  <!-- Hive: three cells of one comb, one of them full -->
+  <path d="M34.61 31.05 L25.09 36.55 L15.56 31.05 L15.56 20.05 L25.09 14.55 L34.61 20.05 Z" fill="currentColor"/>
+  <path d="M55.75 30.65 L46.91 35.75 L38.08 30.65 L38.08 20.45 L46.91 15.35 L55.75 20.45 Z" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linejoin="round"/>
+  <path d="M44.83 49.55 L36 54.65 L27.17 49.55 L27.17 39.35 L36 34.25 L44.83 39.35 Z" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linejoin="round"/>
+</svg>

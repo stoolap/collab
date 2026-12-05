@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 68" width="72" height="68">
+  <!-- Orbit: three members circle one shared core -->
+  <circle cx="36" cy="34" r="10" fill="currentColor"/>
+  <ellipse cx="36" cy="34" rx="31" ry="12" transform="rotate(-24 36 34)" fill="none" stroke="currentColor" stroke-width="2.4" stroke-opacity="0.55"/>
+  <circle cx="7.72" cy="42.1" r="4.6" fill="currentColor"/>
+  <circle cx="54.56" cy="17.29" r="3.6" fill="currentColor"/>
+  <circle cx="50.27" cy="39.99" r="4.0" fill="currentColor"/>
+</svg>

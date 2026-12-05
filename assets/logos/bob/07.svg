@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 68" width="72" height="68">
+  <!-- Two voices: two bubbles, and what they share filled in -->
+  <defs><clipPath id="l"><path d="M27 10 a17 17 0 1 1 -11.5 29.5 L8 46 L11 33.5 A17 17 0 0 1 27 10 Z"/></clipPath></defs>
+  <g fill="none" stroke="currentColor" stroke-width="3.4" stroke-linejoin="round">
+    <path d="M27 10 a17 17 0 1 1 -11.5 29.5 L8 46 L11 33.5 A17 17 0 0 1 27 10 Z"/>
+    <path d="M45 22 a17 17 0 1 0 11.5 29.5 L64 58 L61 45.5 A17 17 0 0 0 45 22 Z"/>
+  </g>
+  <path d="M45 22 a17 17 0 1 0 11.5 29.5 L64 58 L61 45.5 A17 17 0 0 0 45 22 Z" fill="currentColor" clip-path="url(#l)"/>
+</svg>
