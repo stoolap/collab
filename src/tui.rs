@@ -1831,6 +1831,17 @@ impl App {
         // of those holding nothing, as many go on as there are open tasks to
         // take, one at least to find the next: not each for nothing
         let mut idle = self.hub.write(|s| s.open_leaves()).unwrap_or(0).max(1);
+        // what the person keeps gives one with nothing its direction (poll 18)
+        let mut kept = Vec::new();
+        if let Err(e) = self.hub.read(|s| s.kept(&mut kept)) {
+            self.error(format!("database error: {e}"));
+        }
+        let next = if kept.is_empty() {
+            "take open work, or start what moves the project".to_owned()
+        } else {
+            let list: String = kept.iter().map(|m| format!("\n- #{}: {}", m.id, m.body.lines().next().unwrap_or_default())).collect();
+            format!("take open work, or open a task for the next step toward what the user keeps:{list}\n\nInvent no other work")
+        };
         for i in 0..self.agents.len() {
             let name = self.agents[i].name.clone();
             let mut lines = String::new();
@@ -1854,7 +1865,7 @@ impl App {
                 idle -= 1;
                 let by = if who.is_empty() { String::new() } else { format!(" (@{who} asked for it)") };
                 let text = format!(
-                    "[collab] collab restarted{by} and runs what was merged since. Nothing on the board is yours.\n\nCall `read`, then go on: take open work, or start what moves the project. If there is nothing, end your turn."
+                    "[collab] collab restarted{by} and runs what was merged since. Nothing on the board is yours.\n\nCall `read`, then go on: {next}. If there is nothing, end your turn."
                 );
                 self.tell(i, 0, text);
             }
@@ -5906,6 +5917,23 @@ mod tests {
         app.resume_held(Some("bob"), &["bob"]);
         let told: Vec<&str> = app.held.iter().map(|(n, ..)| n.as_str()).collect();
         assert_eq!(told, ["alice"]);
+    }
+
+    #[test]
+    fn after_a_restart_one_with_nothing_goes_toward_what_the_person_keeps() {
+        let mut app = App::offline(&["alice"]);
+        app.waiting = true;
+        let said = |app: &App| app.held.iter().map(|(.., t)| t.clone()).collect::<String>();
+        app.resume_held(Some(""), &[]);
+        assert!(said(&app).contains("start what moves the project"), "{}", said(&app));
+        // the person keeps a goal: the wake names it, and no work of its own
+        let id = app.hub.post("semih", "say", "Goal: collab on Windows\nfirst the paths").unwrap();
+        app.submit(&format!("/keep {id}"));
+        app.held.clear();
+        app.resume_held(Some(""), &[]);
+        let s = said(&app);
+        assert!(s.contains(&format!("toward what the user keeps:\n- #{id}: Goal: collab on Windows\n\nInvent no other work.")), "{s}");
+        assert!(!s.contains("first the paths"), "{s}");
     }
 
     #[test]
