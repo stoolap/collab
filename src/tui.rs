@@ -4800,8 +4800,11 @@ impl App {
             fit.push(Span::raw("   "));
             spans = fit;
         }
+        // what shows is clicked, not the pad after it: a member cut away
+        // has no click
+        let shown_w = width(&spans).saturating_sub(3);
         for (start, end, m) in hits {
-            let end = end.min(room).min(area.width);
+            let end = end.min(shown_w);
             if start < end {
                 self.hit(Rect { x: area.x + start, y: area.y, width: end - start, height: 1 }, m);
             }
@@ -8426,7 +8429,7 @@ mod tests {
         assert_eq!(shown(&app).last().map(String::as_str), Some("Write /x/new.rs  +2"));
         let ix = app.entries.len() - 1;
         let text: Vec<String> = app.tool_lines(ix, &app.entries[ix], ToolState::Ok, false, 6, 80).iter().map(|l| l.to_string()).collect();
-        assert!(text[0].contains("Write /x/new.rs  +2") && !text[0].contains(":1"), "{text:?}");
+        assert!(text[0].contains("Write /x/new.rs  +2") && !text[0].contains("rs:1"), "{text:?}");
         assert!(text[1].starts_with(&format!("{}1 + a", " ".repeat(15))), "{text:?}");
         // an edit that only removes: "−1", not "+0 −1", its target whole
         let input = serde_json::json!({ "file_path": "/x/b.rs", "old_string": "gone", "new_string": "" });
@@ -10070,7 +10073,12 @@ mod tests {
         // spend and the key stay whole at the right
         let narrow = |w| -> String { app.status_line(Rect::new(0, 0, w, 1)).spans.iter().map(|s| s.content.as_ref()).collect() };
         assert_eq!(narrow(74), "⠋ alice Bash 2m   ⠋ bob Bash 2m   ⠋ carol Bash 2m   $0.00 · Ctrl+O members".replace('⠋', &text[..3]));
+        app.hits.borrow_mut().clear();
         assert_eq!(narrow(50), "⠋ alice Bash 2m   ⠋ bob …   $0.00 · Ctrl+O members".replace('⠋', &text[..3]));
+        // a click on bob's "…" peeks at him; carol, cut away, has none
+        let peeks: Vec<String> =
+            app.hits.borrow().iter().filter(|(_, m)| matches!(m, tsp::Msg::Peek(_))).map(|(r, m)| format!("{}+{} {m:?}", r.x, r.width)).collect();
+        assert!(peeks.len() == 2 && peeks[1].starts_with("18+7 ") && peeks[1].contains("bob"), "{peeks:?}");
         // Ctrl+O shows the one picked in full, beside its models and
         // efforts; Ctrl+T switches to the tasks, Esc closes
         app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
