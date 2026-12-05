@@ -485,7 +485,8 @@ impl App {
                 self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Inbox)).then_some((Panel::Inbox, 0));
             }
             Msg::Members => {
-                self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Members)).then_some((Panel::Members, 0));
+                // the terminal's on the model the member runs on, as Ctrl+O
+                self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Members)).then_some((Panel::Members, self.members_at()));
             }
             Msg::Keys => {
                 self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Keys)).then_some((Panel::Keys, 0));
@@ -518,6 +519,10 @@ impl App {
             }
             Msg::Read(i) => {
                 self.read(i);
+                // the terminal's from its newest line, or its list's first row
+                if let Some((Panel::Inbox, scroll)) = &mut self.panel {
+                    *scroll = 0;
+                }
                 // a post opened: its reply has the keys; back, the composer
                 fx.caret = Some(if i.is_some() { REPLY } else { EDITOR });
             }
@@ -629,6 +634,10 @@ impl App {
                 if let Some(d) = &mut self.diff {
                     d.3 = n;
                 }
+                // the terminal's from the file's first line, as ←→
+                if let Some((Panel::Diff, row)) = &mut self.panel {
+                    *row = 0;
+                }
             }
             Msg::DiffLine(row) => {
                 self.note_on(row);
@@ -652,11 +661,21 @@ impl App {
                     self.set_effort(i, &e);
                 }
             }
-            Msg::Crew(name) => self.crew = Some(name),
+            // the terminal's window on the member's model, as Tab
+            Msg::Crew(name) => {
+                self.crew = Some(name);
+                let to = self.members_at();
+                if let Some((Panel::Members, at)) = &mut self.panel {
+                    *at = to;
+                }
+            }
             // a click on the one it is on already switches nothing
             Msg::SetModel(i, m) => {
                 if i < self.agents.len() && super::MODELS.contains(&m.as_str()) && self.agents[i].model.as_deref().unwrap_or("default") != m {
                     self.set_model(i, &m);
+                }
+                if let (Some((Panel::Members, at)), false) = (&mut self.panel, self.tern) {
+                    *at = super::MODELS.iter().position(|x| *x == m).unwrap_or(0) as u16;
                 }
             }
             Msg::SetEffort(i, e) => {
@@ -671,8 +690,19 @@ impl App {
             }
             Msg::PlanVerdict(ok) => self.plan_verdict(ok),
             Msg::Branch => self.open_branch(),
-            Msg::BranchPick(id) => self.pick_branch_row(&id),
-            Msg::CopyPick(id) => self.copy_pick = id,
+            // the terminal's change from its top, as ↑↓ leave it
+            Msg::BranchPick(id) => {
+                self.pick_branch_row(&id);
+                if let Some((Panel::Branch, scroll)) = &mut self.panel {
+                    *scroll = 0;
+                }
+            }
+            Msg::CopyPick(id) => {
+                self.copy_pick = id;
+                if let Some((Panel::Copy, scroll)) = &mut self.panel {
+                    *scroll = 0;
+                }
+            }
             Msg::ContextPick(name) => {
                 let ask = !self.usages.contains_key(&name);
                 self.pick_context(&name, ask);

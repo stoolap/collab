@@ -1141,6 +1141,11 @@ impl App {
             if !matches!(self.panel, Some((Panel::Inbox, _))) && self.reading.take().is_some() {
                 self.left_post();
             }
+            // a note half written goes with the Diff or Plan panel, the
+            // draft back, as in tern (Fable #11)
+            if !matches!(self.panel, Some((Panel::Diff | Panel::Plan, _))) {
+                self.drop_note();
+            }
             term.draw(|f| self.draw(f))?;
             // a working member's spinner and turn time move on their own,
             // and a check's bar
@@ -4359,6 +4364,20 @@ impl App {
         self.hits.borrow_mut().push((area, m));
     }
 
+    /// A list's rows drawn in `area` from its line `top` on, `h` lines
+    /// each: a click on a row sends its message; a row with none takes no click.
+    fn hit_rows(&self, area: Rect, top: usize, h: u16, rows: impl IntoIterator<Item = Option<tsp::Msg>>) {
+        for (n, m) in rows.into_iter().enumerate() {
+            let Some(y) = (n * h as usize).checked_sub(top) else { continue };
+            if y >= area.height as usize {
+                break;
+            }
+            if let Some(m) = m {
+                self.hit(Rect { y: area.y + y as u16, height: h.min(area.height - y as u16), ..area }, m);
+            }
+        }
+    }
+
     /// A click on the terminal screen: the button drawn last under it
     /// does what tern's click on it does.
     fn click(&mut self, at: Position) {
@@ -4810,6 +4829,11 @@ impl App {
             };
             f.render_widget(Clear, area);
             f.render_widget(p.scroll((top, 0)), area);
+            // a click on a conversation's two rows opens it, as Enter
+            if open == Panel::Inbox && self.reading.is_none() {
+                let rows = self.inbox().into_iter().map(|(i, ..)| Some(tsp::Msg::Read(Some(i))));
+                self.hit_rows(area.inner(ratatui::layout::Margin { horizontal: 1, vertical: 1 }), top as usize, 2, rows);
+            }
         }
         if self.tape {
             self.draw_tape(f);
@@ -5430,6 +5454,8 @@ impl App {
             })
             .collect();
         f.render_widget(Paragraph::new(names).block(Block::default().borders(Borders::RIGHT).border_style(dim)), left);
+        // a click on a file shows it, as ←→ do
+        self.hit_rows(left, skip, 1, (0..files.len()).map(|n| Some(tsp::Msg::DiffFile(n))));
         let Some((path, patch, _)) = files.get(*pick) else {
             return f.render_widget(Paragraph::new(Line::styled(" No change against the main checkout", dim)), right);
         };
@@ -5687,8 +5713,10 @@ impl App {
             }
             l
         };
-        let lines: Vec<Line> = rows.into_iter().enumerate().map(|(n, (_, l))| if n == at { fit(l).patch_style(Modifier::REVERSED) } else { fit(l) }).collect();
         let top = at.saturating_sub(left.height.saturating_sub(1) as usize);
+        // a click picks a row, as ↑↓ do; on "N more" it lists the rest
+        self.hit_rows(left, top, 1, rows.iter().map(|(id, _)| id.clone().map(tsp::Msg::BranchPick)));
+        let lines: Vec<Line> = rows.into_iter().enumerate().map(|(n, (_, l))| if n == at { fit(l).patch_style(Modifier::REVERSED) } else { fit(l) }).collect();
         f.render_widget(
             Paragraph::new(lines).scroll((top.min(u16::MAX as usize) as u16, 0)).block(Block::default().borders(Borders::RIGHT).border_style(dim)),
             left,
@@ -6099,6 +6127,9 @@ impl App {
         let [rail, models, facts_area] = Layout::horizontal([Constraint::Length(rail_w), Constraint::Length(models_w), Constraint::Min(10)]).areas(inner);
         f.render_widget(Paragraph::new(names).block(Block::default().borders(Borders::RIGHT).border_style(dim)), rail);
         f.render_widget(Paragraph::new(rows).block(Block::default().borders(Borders::RIGHT).border_style(dim)), models);
+        // a click on a member picks it, as Tab; on a model it switches to it
+        self.hit_rows(rail, 0, 1, members.iter().map(|(_, a)| Some(tsp::Msg::Crew(a.name.clone()))));
+        self.hit_rows(models, 0, 1, MODELS.iter().map(|m| Some(tsp::Msg::SetModel(i, (*m).to_owned()))));
         // a click on a level, on its bar or its name, sets it
         if bar_row + 2 <= models.height {
             for (n, &e) in EFFORTS.iter().enumerate() {
@@ -6227,6 +6258,8 @@ impl App {
             Paragraph::new(lines).scroll((top.min(u16::MAX as usize) as u16, 0)).block(Block::default().borders(Borders::RIGHT).border_style(dim)),
             left,
         );
+        // a click picks a row, as ↑↓ do
+        self.hit_rows(left, top, 1, rows.iter().map(|r| Some(tsp::Msg::CopyPick(r.0.clone()))));
         let preview = match rows.get(at) {
             Some((.., text)) => Paragraph::new(text.clone()).wrap(Wrap { trim: false }).scroll((scroll, 0)),
             None => Paragraph::new(Line::styled("nothing to copy yet", dim)),
@@ -9060,9 +9093,12 @@ mod tests {
             about: Default::default(),
         });
         app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
-        app.key(KeyEvent::from(KeyCode::Enter));
-        assert!(app.reading.is_some());
+        // a click on its row opens it, as Enter (Fable #11)
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 20)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        let s = buffer_text(term.backend().buffer(), false);
+        app.click(Position::new(6, s.lines().position(|l| l.contains("line 1")).unwrap() as u16));
+        assert!(app.reading.is_some());
         term.draw(|f| app.draw(f)).unwrap();
         assert!(app.panel_end.get() > 3 && app.panel == Some((Panel::Inbox, 0)));
         app.handle(Ev::Scroll(-1));
@@ -9694,6 +9730,11 @@ mod tests {
         assert_eq!((app.notes.len(), app.input.text()), (1, "my draft"));
         let s = draw(&mut app);
         assert!(s.contains("✎ why 2?") && s.contains("a Approve · 1 note   b Send back · 1 note"), "{s}");
+        // a click on a file shows it from its first line (Fable #11), as → does
+        app.key(KeyEvent::from(KeyCode::Down));
+        app.click(Position::new(3, s.lines().position(|l| l.contains("README.md +1")).unwrap() as u16));
+        assert!(app.panel == Some((Panel::Diff, 0)) && app.diff.as_ref().is_some_and(|d| d.3 == 1));
+        app.key(KeyEvent::from(KeyCode::Left));
         // → the next file, from its first line; b writes the verdict
         app.key(KeyEvent::from(KeyCode::Right));
         assert!(app.panel == Some((Panel::Diff, 0)) && app.diff.as_ref().is_some_and(|d| d.3 == 1));
@@ -9944,6 +9985,14 @@ mod tests {
         ] {
             assert!(s.contains(want), "{want:?} missing:\n{s}");
         }
+        // a click picks a row, the change from its top (Fable #11)
+        app.panel = Some((Panel::Branch, 5));
+        let y = s.lines().position(|l| l.contains("Cards: change 4")).unwrap();
+        app.click(Position::new(4, y as u16));
+        assert!(app.branch_pick == "c:h4" && app.panel == Some((Panel::Branch, 0)), "{}", app.branch_pick);
+        app.click(Position::new(4, s.lines().position(|l| l.contains("@alice  no task")).unwrap() as u16));
+        assert_eq!(app.branch_pick, "m:alice");
+        draw(&mut app);
         // ↓ the first commit; down to "N more", Enter lists the rest and
         // picks the first of them
         app.key(KeyEvent::from(KeyCode::Down));
@@ -10031,7 +10080,9 @@ mod tests {
             s.contains("  $ cd x &&") && !s.contains("$ $") && s.contains("◆ @bob: Merged at 22786fe") && s.contains("  · 22786fe") && s.contains("cargo test"),
             "{s}"
         );
-        app.key(KeyEvent::from(KeyCode::Down));
+        // a click picks a row (Fable #11)
+        app.click(Position::new(4, s.lines().position(|l| l.contains("◆ @bob")).unwrap() as u16));
+        assert_eq!(app.copy_pick, "0");
         app.key(KeyEvent::from(KeyCode::Down));
         assert_eq!(app.copy_pick, "0.0");
         app.key(KeyEvent::from(KeyCode::Enter));
@@ -10097,7 +10148,9 @@ mod tests {
         let bottom = rows.iter().position(|l| l.contains("Esc closes")).unwrap();
         assert!(bottom == 12 && !s.contains("bob says"), "{s}");
         assert!(rows[bottom + 1..].iter().take(10).all(|l| l.trim().is_empty()), "{s}");
-        assert!(app.hits.borrow().iter().all(|(r, m)| r.y < 2 || r.y > 20 || matches!(m, tsp::Msg::SetEffort(..))));
+        assert!(
+            app.hits.borrow().iter().all(|(r, m)| r.y < 2 || r.y > 20 || matches!(m, tsp::Msg::SetEffort(..) | tsp::Msg::Crew(_) | tsp::Msg::SetModel(..)))
+        );
         // Tab the next member; ↑ and Enter switch its model, → its effort
         app.key(KeyEvent::from(KeyCode::Tab));
         assert_eq!(app.crew.as_deref(), Some("bob"));
@@ -10120,8 +10173,30 @@ mod tests {
         // back on alice, on her own model
         app.key(KeyEvent::from(KeyCode::BackTab));
         assert!(app.crew.as_deref() == Some("alice") && app.panel == Some((Panel::Members, 4)));
+        // a click on bob in the rail picks him, on his model (Fable #11);
+        // one on a model row switches him to it
+        let at = |app: &mut App, term: &mut ratatui::Terminal<ratatui::backend::TestBackend>, text: &str| {
+            term.draw(|f| app.draw(f)).unwrap();
+            let s = buffer_text(term.backend().buffer(), false);
+            let y = s.lines().position(|l| l.contains(text)).unwrap_or_else(|| panic!("{text:?}:\n{s}"));
+            let x = s.lines().nth(y).unwrap().split(text).next().unwrap().chars().count();
+            Position::new(x as u16, y as u16)
+        };
+        let bob = at(&mut app, &mut term, "@bob");
+        app.click(bob);
+        assert!(app.crew.as_deref() == Some("bob") && app.panel == Some((Panel::Members, 3)), "{:?}", app.crew);
+        let opus = at(&mut app, &mut term, "opus ");
+        app.click(opus);
+        assert!(
+            app.agents[1].model.as_deref() == Some("opus") && app.panel == Some((Panel::Members, MODELS.iter().position(|m| *m == "opus").unwrap() as u16))
+        );
         app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
         assert!(app.panel.is_none());
+        // the status line's Members click opens it on the model too: alice's
+        // default, not the first row
+        app.crew = Some("alice".into());
+        app.on_msg(tsp::Msg::Members);
+        assert!(app.panel == Some((Panel::Members, 4)));
     }
 
     #[test]
