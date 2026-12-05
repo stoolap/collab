@@ -6485,16 +6485,24 @@ impl App {
             _ => match self.special_lines(ix, e, selected, who_w, body_w) {
                 Some(block) => block,
                 None => {
-                    let mut lines = self.render_entry(e, selected, who_w, body_w);
-                    let (more, buttons) = self.post_extras(ix, e, &mut lines, body_w);
+                    let open = self.opened.contains(&ix);
+                    let (mut lines, rest) = self.render_entry(e, selected, open, who_w, body_w);
+                    let (more, mut buttons) = self.post_extras(ix, e, &mut lines, body_w);
                     lines.extend(more);
+                    // a cut one opens whole on a click on its head or its
+                    // "… N lines" line, and folds again on its head
+                    if open || rest.is_some() {
+                        buttons.extend([0].into_iter().chain(rest).map(|row| (row, 0, u16::MAX, tsp::Msg::Unfold(ix, !open))));
+                    }
                     (lines, buttons)
                 }
             },
         }
     }
 
-    fn render_entry(&self, e: &Entry, selected: bool, who_w: usize, body_w: usize) -> Vec<Line<'static>> {
+    /// Entry `e`'s lines, whole when `open`, and the row of its "… N lines"
+    /// line when it was cut.
+    fn render_entry(&self, e: &Entry, selected: bool, open: bool, who_w: usize, body_w: usize) -> (Vec<Line<'static>>, Option<usize>) {
         let (mark, style, max_lines) = match e.kind {
             Kind::Mine => ("▶", Style::default().fg(Color::Cyan), 20),
             Kind::Post { to_me: true } => ("◆", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD), 20),
@@ -6516,7 +6524,13 @@ impl App {
             Kind::Tool(_) if e.run > 0 && self.filter == Filter::All => format!("+{} · {}", e.run, e.text),
             _ => e.text.clone(),
         };
-        let max_lines = if e.fold { 1 } else { max_lines };
+        let max_lines = if open {
+            usize::MAX
+        } else if e.fold {
+            1
+        } else {
+            max_lines
+        };
         // only the mark carries the color: messages read in the plain
         // color, a member's own talk a step quieter
         let body = match e.kind {
@@ -6527,8 +6541,8 @@ impl App {
         // what people write is markdown; the rest is shown as it is. Each
         // line written makes one shown line or more, so past the first
         // `max_lines` nothing can show: a long text costs no more (one line
-        // over, so the cut still gets its " …")
-        let keep = max_lines + 1;
+        // over, so the cut still gets its "… N lines")
+        let keep = max_lines.saturating_add(1);
         // a fence line (```) shows nothing, so a cut text may render short:
         // whether it was cut decides the mark, not only the count
         let mut cut = false;
@@ -6546,12 +6560,20 @@ impl App {
             Kind::Mine | Kind::Post { .. } | Kind::Text => md::render(&head(&text), body_w, body),
             _ => wrap(&head(&text), body_w).into_iter().map(|l| vec![Span::styled(l, body)]).collect(),
         };
-        if wrapped.len() > max_lines || cut {
+        // what was cut says how long the whole is, on a line of its own
+        let rest = (wrapped.len() > max_lines || cut).then(|| {
             wrapped.truncate(max_lines);
-            if let Some(l) = wrapped.last_mut() {
-                l.push(Span::styled(" …", body));
+            // no blank line the cut left between it and the text
+            while wrapped.len() > 1 && wrapped.last().is_some_and(|l| l.iter().all(|s| s.content.trim().is_empty())) {
+                wrapped.pop();
             }
-        }
+            let more = match text.lines().count() {
+                n @ 2.. => format!("… {n} lines in all: a click opens them"),
+                _ => "… a click opens the rest".to_owned(),
+            };
+            wrapped.push(vec![Span::styled(more, Style::default().fg(Color::DarkGray))]);
+            wrapped.len() - 1
+        });
         let head_style = if selected { Style::default().add_modifier(Modifier::REVERSED) } else { Style::default().fg(Color::DarkGray) };
         let who_style = if selected { head_style } else { Style::default().fg(name_color(&e.who)).add_modifier(Modifier::BOLD) };
         let mut out = Vec::with_capacity(wrapped.len());
@@ -6584,7 +6606,7 @@ impl App {
             let more = format!("{indent}… {} more lines: Enter opens the whole change", e.diff.len() - DIFF_LINES);
             out.push(Line::styled(more, Style::default().fg(Color::DarkGray)));
         }
-        out
+        (out, rest)
     }
 }
 
@@ -7700,9 +7722,39 @@ mod tests {
         let mut app = app();
         let text = "```\na\nb\nc\nd\ne\nf\ng\n```\nh\ni".to_owned();
         let ix = app.entry("alice", Some(0), Kind::Text, text, String::new());
-        let lines = app.render_entry(&app.entries[ix], false, 6, 80);
+        let (lines, rest) = app.render_entry(&app.entries[ix], false, false, 6, 80);
         let last: String = lines.last().unwrap().spans.iter().map(|s| s.content.as_ref()).collect();
-        assert!(last.ends_with(" …"), "{last:?}");
+        assert!(last.ends_with("… 11 lines in all: a click opens them") && rest == Some(lines.len() - 1), "{last:?}");
+        // a cut after a paragraph: no blank line before the mark
+        let ix = app.entry("alice", Some(0), Kind::Text, "1\n2\n3\n4\n5\n6\n7\n\n9".into(), String::new());
+        let (lines, _) = app.render_entry(&app.entries[ix], false, false, 6, 80);
+        assert!(lines[lines.len() - 2].to_string().ends_with('7'), "{lines:?}");
+    }
+
+    #[test]
+    fn a_text_cut_opens_whole_on_a_click_and_folds_again() {
+        let mut app = app();
+        let text = |app: &App| -> String {
+            let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();
+            term.draw(|f| app.draw(f)).unwrap();
+            buffer_text(term.backend().buffer(), false)
+        };
+        let long = (1..=12).map(|n| format!("row {n}")).collect::<Vec<_>>().join("\n");
+        let ix = app.entry("alice", Some(0), Kind::Text, long, String::new());
+        let short = app.entry("alice", Some(0), Kind::Text, "short".into(), String::new());
+        let s = text(&app);
+        assert!(s.contains("row 8") && !s.contains("row 9") && s.contains("… 12 lines in all: a click opens them"), "{s}");
+        // a click on that line shows the whole in place
+        let row = s.lines().position(|l| l.contains("12 lines in all")).unwrap() as u16;
+        app.handle(Ev::Click(40, row));
+        let s = text(&app);
+        assert!(app.opened.contains(&ix) && s.contains("row 12") && !s.contains("lines in all"), "{s}");
+        // one on its head folds it again
+        let row = s.lines().position(|l| l.contains("row 1")).unwrap() as u16;
+        app.handle(Ev::Click(40, row));
+        assert!(!app.opened.contains(&ix) && !text(&app).contains("row 12"));
+        // a short one is whole already: nothing to click
+        assert!(app.entry_lines(short, false, 6, 80).1.is_empty());
     }
 
     #[test]
@@ -8178,7 +8230,7 @@ mod tests {
         app.agent_event(0, AgentEvent::ToolUse { id: "2".into(), name: "Edit".into(), input });
         tool(&mut app, "3", "cargo test");
         assert_eq!(shown(&app), ["Bash ls", "Edit /x/a.rs  +1 −1", "Bash cargo test"]);
-        let lines = app.render_entry(&app.entries[1], false, 6, 80);
+        let (lines, _) = app.render_entry(&app.entries[1], false, false, 6, 80);
         assert_eq!(lines.len(), 3, "the call, then - a and + let b");
         // a Rust file's code in its colours, on the added line's green ground
         let word = lines[2].spans.iter().find(|s| s.content == "let").unwrap_or_else(|| panic!("{:?}", lines[2]));
@@ -8497,7 +8549,7 @@ mod tests {
         app.posted(post(2, "carol"));
         app.posted(post(3, "semih"));
         assert_eq!(app.unread, [0, 2]);
-        let lines = app.render_entry(&app.entries[0], false, 6, 80);
+        let (lines, _) = app.render_entry(&app.entries[0], false, false, 6, 80);
         let mark = lines[0].spans[2].style;
         assert!(mark.fg == Some(Color::Yellow) && mark.add_modifier.contains(Modifier::BOLD) && mark.bg.is_none());
         // Ctrl+G goes to the oldest, then the next
