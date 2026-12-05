@@ -1133,7 +1133,8 @@ impl App {
             // the welcome's logo blooms in frames of 34ms
             let bloom = self.blooming().is_some();
             let ev = if self.agents.iter().any(|a| a.since.is_some()) || !self.hub.checks().is_empty() || toast || bloom {
-                match rx.recv_timeout(Duration::from_millis(if bloom { 34 } else { 200 })) {
+                // the spinner's comet steps a dot each 100ms
+                match rx.recv_timeout(Duration::from_millis(if bloom { 34 } else { 100 })) {
                     Ok(ev) => ev,
                     Err(mpsc::RecvTimeoutError::Timeout) => {
                         // a waiting restart gives up on time, with no event
@@ -4931,7 +4932,7 @@ impl App {
         if let Some(since) = busy.iter().filter_map(|a| a.since).min() {
             // one line: what each does, its own line ends as spaces
             let label = busy.iter().map(|a| format!("@{} {}", a.name, activity(a).replace('\n', " "))).collect::<Vec<_>>().join(" · ");
-            let head = format!(" {} {} ", spin(since.elapsed().as_millis()), elapsed(since.elapsed()));
+            let head = format!(" {} {} ", spin(since.elapsed().as_millis(), true), elapsed(since.elapsed()));
             lines.push(Line::from(vec![
                 Span::styled(head.clone(), Style::default().fg(LOGO_BLUE)),
                 Span::styled("| ", dim),
@@ -6899,29 +6900,41 @@ fn ref_style(style: &str) -> Style {
 /// The blue tern's dark theme gives the welcome's logo (#00b4ff).
 const LOGO_BLUE: Color = Color::Rgb(0x00, 0xb4, 0xff);
 
-/// collab's mark, the bloom of logo.svg (semih #5668): each of its dots a
-/// round glyph, ● for a big one and • for a small one, in blues paler at
-/// the centre; only the first `shown` from the centre out, so it blooms.
-/// 19 columns by 10 rows, every row as wide.
+/// collab's mark, the bloom of logo.svg (semih #5668, #5698): each of its
+/// dots a filled disc as big as the svg draws it, in half blocks, so the
+/// spiral reads as one shape; in blues paler at the centre, only the first
+/// `shown` from the centre out, so it blooms. 25 columns by 13 rows.
 fn logo(shown: usize) -> Vec<Line<'static>> {
     let num = |s: &str, key: &str| -> Option<f64> { s.split(key).nth(1)?.split('"').nth(1)?.parse().ok() };
     let dots: Vec<(f64, f64, f64)> = include_str!("tui/logo.svg").lines().filter_map(|l| Some((num(l, "cx=")?, num(l, "cy=")?, num(l, " r=")?))).collect();
-    // each dot one round glyph in its own cell: a cell is twice as tall as
-    // wide, 3 of the svg's units across and 6 down, where no two dots meet
-    let cell = |&(x, y, _): &(f64, f64, f64)| ((y / 6.0).round() as usize, (x / 3.0).round() as usize);
-    let (top, left) = dots.iter().map(cell).fold((usize::MAX, usize::MAX), |(t, l), (y, x)| (t.min(y), l.min(x)));
-    let (bottom, right) = dots.iter().map(cell).fold((0, 0), |(b, r), (y, x)| (b.max(y), r.max(x)));
-    let mut grid = vec![vec![Span::raw(" "); right + 1 - left]; bottom + 1 - top];
+    // a pixel is 2.5 of the svg's units, a cell two of them high: square
+    const PX: f64 = 2.5;
+    let left = dots.iter().map(|d| d.0 - d.2).fold(f64::MAX, f64::min);
+    let top = dots.iter().map(|d| d.1 - d.2).fold(f64::MAX, f64::min);
+    let w = ((dots.iter().map(|d| d.0 + d.2).fold(0.0, f64::max) - left) / PX).ceil() as usize;
+    let h = ((dots.iter().map(|d| d.1 + d.2).fold(0.0, f64::max) - top) / PX).ceil() as usize;
     let last = dots.len().saturating_sub(1).max(1) as f64;
-    for (i, d) in dots.iter().enumerate().take(shown) {
-        let (y, x) = cell(d);
+    // the colour of the pixel at column x, row y: its disc's, if shown
+    let pixel = |x: usize, y: usize| {
+        let (px, py) = (left + (x as f64 + 0.5) * PX, top + (y as f64 + 0.5) * PX);
+        let i = dots.iter().take(shown).position(|&(cx, cy, r)| (px - cx).powi(2) + (py - cy).powi(2) <= r * r)?;
         // pale at the centre, a deeper blue at the edge
         let t = i as f64 / last;
         let mix = |a: u8, b: u8| (a as f64 + (b as f64 - a as f64) * t).round() as u8;
-        let color = Color::Rgb(mix(0x9d, 0x1e), mix(0xe4, 0x6e), mix(0xff, 0xf0));
-        grid[y - top][x - left] = Span::styled(if d.2 >= 2.9 { "●" } else { "•" }, Style::default().fg(color));
-    }
-    grid.into_iter().map(Line::from).collect()
+        Some(Color::Rgb(mix(0x9d, 0x1e), mix(0xe4, 0x6e), mix(0xff, 0xf0)))
+    };
+    (0..h.div_ceil(2))
+        .map(|row| {
+            let cells = (0..w).map(|x| match (pixel(x, row * 2), pixel(x, row * 2 + 1)) {
+                (Some(a), Some(b)) if a == b => Span::styled("█", Style::default().fg(a)),
+                (Some(a), Some(b)) => Span::styled("▀", Style::default().fg(a).bg(b)),
+                (Some(a), None) => Span::styled("▀", Style::default().fg(a)),
+                (None, Some(b)) => Span::styled("▄", Style::default().fg(b)),
+                (None, None) => Span::raw(" "),
+            });
+            Line::from(cells.collect::<Vec<_>>())
+        })
+        .collect()
 }
 
 /// How many of the logo's dots show `ms` after the welcome came: one more
@@ -6930,15 +6943,24 @@ fn logo_shown(ms: u128) -> usize {
     (ms / 34) as usize + 1
 }
 
-/// The working spinner, collab's bloom in one braille cell: its eight dots
-/// lit in turn from the centre out, each for a little over half of a 1.6s
-/// round, as tern's pixel spinner lights its sixteen.
-fn spin(ms: u128) -> char {
-    // (row, column) from the centre out, turning; and each one's bit (U+2800's order)
-    const ORDER: [(usize, usize); 8] = [(1, 0), (2, 1), (1, 1), (2, 0), (0, 1), (3, 0), (0, 0), (3, 1)];
+/// The working spinner (semih #5698): a ring of eight braille dots, three
+/// of them lit going round it as a comet, a step each 100ms. `wide`, the
+/// ring is two cells across, four dots by four, about round; else one
+/// cell's edge, as a member's mark beside the others' one-cell dots.
+fn spin(ms: u128, wide: bool) -> String {
+    // (row, column) round the ring, clockwise from the top
+    const ROUND: [(usize, usize); 8] = [(0, 1), (0, 2), (1, 3), (2, 3), (3, 2), (3, 1), (2, 0), (1, 0)];
+    const EDGE: [(usize, usize); 8] = [(0, 0), (0, 1), (1, 1), (2, 1), (3, 1), (3, 0), (2, 0), (1, 0)];
+    // each dot's bit in its cell (U+2800's order)
     const BITS: [[u32; 2]; 4] = [[0x01, 0x08], [0x02, 0x10], [0x04, 0x20], [0x40, 0x80]];
-    let lit = ORDER.iter().enumerate().filter(|(n, _)| (ms + 1600 - (*n as u128 * 100)) % 1600 < 880);
-    char::from_u32(0x2800 + lit.map(|(_, &(r, c))| BITS[r][c]).sum::<u32>()).unwrap_or(' ')
+    let ring = if wide { ROUND } else { EDGE };
+    let head = (ms / 100) as usize;
+    let mut cells = vec![0x2800; if wide { 2 } else { 1 }];
+    for back in 0..3 {
+        let (r, c) = ring[(head + 8 - back) % 8];
+        cells[c / 2] += BITS[r][c % 2];
+    }
+    cells.into_iter().filter_map(char::from_u32).collect()
 }
 
 /// A share from 0 to 1 as a bar `w` cells wide.
@@ -7197,7 +7219,7 @@ pub fn try_screen(scene: &str) -> io::Result<()> {
             result = Err(e);
             break;
         }
-        match rx.recv_timeout(Duration::from_millis(if app.blooming().is_some() { 34 } else { 200 })) {
+        match rx.recv_timeout(Duration::from_millis(if app.blooming().is_some() { 34 } else { 100 })) {
             Ok(ev) => app.handle(ev),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -7403,7 +7425,7 @@ fn dot(a: &Agent) -> (String, Color) {
         Status::NotStarted => ("◌", Color::DarkGray),
         Status::Idle => ("●", Color::Green),
         Status::Working => match a.since {
-            Some(t) => return (spin(t.elapsed().as_millis()).to_string(), Color::Yellow),
+            Some(t) => return (spin(t.elapsed().as_millis(), false), Color::Yellow),
             None => ("●", Color::Yellow),
         },
         Status::Asking => ("●", Color::Magenta),
@@ -8696,9 +8718,9 @@ mod tests {
     fn the_dock_says_who_works_and_a_toast_what_came_for_a_while() {
         let text = screen("group", 120, 30, false).unwrap();
         // what each busy member does, after a spinner and the time since the first began
-        let spun = |l: &str| l.chars().nth(1).is_some_and(|c| ('\u{2801}'..='\u{28ff}').contains(&c));
+        let spun = |l: &str| l.chars().skip(1).take(2).filter(|c| ('\u{2800}'..='\u{28ff}').contains(c)).count() == 2;
         assert!(
-            text.lines().any(|l| spun(l) && l.get(4..).is_some_and(|r| r.starts_with(" 2m | @claude asks you · @alice Bash cargo test --release"))),
+            text.lines().any(|l| spun(l) && l.get(7..).is_some_and(|r| r.starts_with(" 2m | @claude asks you · @alice Bash cargo test --release"))),
             "{text}"
         );
         // a message for the person, one line under the status line, at
@@ -10446,11 +10468,11 @@ mod tests {
         // in the middle: down from the top, in from the left
         let line = text.lines().nth(name).unwrap();
         assert!(name > 4 && line.len() - line.trim_start().len() > 40, "{text}");
-        // the bloom above it, each dot a round glyph, with room for it; none without
+        // the bloom above it, its dots discs in half blocks, with room for it; none without
         let mark: Vec<String> = logo(usize::MAX).iter().map(|l| l.to_string()).collect();
-        assert_eq!((mark.len(), mark.iter().map(|r| r.chars().count()).max()), (10, Some(19)));
-        assert_eq!(mark.concat().matches(['●', '•']).count(), 29, "one glyph a dot: {mark:#?}");
-        let tall = screen("welcome", 100, 30, false).unwrap();
+        assert!(mark.len() == 13 && mark.iter().all(|r| r.chars().count() == 25), "{mark:#?}");
+        assert!(mark.concat().chars().all(|c| " █▀▄".contains(c)), "{mark:#?}");
+        let tall = screen("welcome", 100, 36, false).unwrap();
         let at = tall.lines().position(|l| l.trim() == mark[0].trim()).unwrap_or_else(|| panic!("no logo:\n{tall}"));
         assert_eq!(tall.lines().nth(at + mark.len() + 1).map(str::trim), Some("Collab"));
         let short = screen("welcome", 100, 20, false).unwrap();
@@ -10465,8 +10487,12 @@ mod tests {
     }
 
     #[test]
-    fn the_logo_blooms_and_the_spinner_lights_its_dots_from_the_centre_out() {
-        let dots = |n| logo(n).iter().map(|l| l.spans.iter().filter(|s| s.content != " ").count()).sum::<usize>();
+    fn the_logo_blooms_from_the_centre_out_and_the_spinner_goes_round() {
+        // a dot's colour its own: as many colours as dots shown
+        let dots = |n| {
+            let spans = logo(n).into_iter().flat_map(|l| l.spans);
+            spans.flat_map(|s| [s.style.fg, s.style.bg]).flatten().collect::<std::collections::HashSet<_>>().len()
+        };
         // one dot at first, all 29 by about a second, the same rows all along
         assert_eq!((dots(logo_shown(0)), dots(logo_shown(500)), dots(logo_shown(1000))), (1, 15, 29));
         assert_eq!(logo(1).len(), logo(29).len());
@@ -10478,10 +10504,17 @@ mod tests {
         assert_eq!(app.blooming(), Some(1));
         app.entries[0].since -= Duration::from_secs(2);
         assert_eq!(app.blooming(), None);
-        // the spinner: the centre's dot first, then one more each 100ms, each lit 880ms
-        let lit = |ms| (spin(ms) as u32 - 0x2800).count_ones();
-        assert_eq!([0, 300, 700, 1000, 1500, 1600].map(lit), [1, 4, 8, 6, 1, 1]);
-        assert_eq!(spin(0), spin(1600));
+        // the spinner: three dots going round a ring, a step each 100ms,
+        // round in 800ms; two cells wide in the dock, one beside a member
+        let lit = |s: String| s.chars().map(|c| (c as u32 - 0x2800).count_ones()).sum::<u32>();
+        for wide in [true, false] {
+            let frames: Vec<String> = (0..8).map(|n| spin(n * 100, wide)).collect();
+            assert!(frames.iter().all(|f| lit(f.clone()) == 3 && f.chars().count() == if wide { 2 } else { 1 }), "{frames:?}");
+            assert_eq!(frames.iter().collect::<std::collections::HashSet<_>>().len(), 8, "{frames:?}");
+            assert_eq!((spin(0, wide), spin(50, wide)), (spin(800, wide), spin(0, wide)));
+        }
+        // its head goes clockwise from the top: up the left, then over it
+        assert_eq!((spin(0, true), spin(100, true)), ("⠎⠀".to_owned(), "⠊⠁".to_owned()));
     }
 
     #[test]
