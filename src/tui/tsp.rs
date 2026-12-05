@@ -35,8 +35,8 @@ use text::*;
 // the terminal's Help panel lists tern's keys, its tool cards read calls as tern's
 pub(super) use cards::{EDIT_LINES, KEYS, ToolLine, diff_hunks, input, loud, notice_note, notice_parts, output, tool_line};
 pub(super) use text::{closing, done_task, measure, presence, shot_of};
-// the TUI's Diff and Plan panels read their rows as tern's do
-pub(super) use text::{patch_rows, plan_rows};
+// the TUI's Diff, Plan and Branch panels read their rows as tern's do
+pub(super) use text::{commit_parts, patch_rows, plan_rows, pr_title, short_age};
 pub(super) use text::{subject, task_named};
 
 /// How many of the last entries the transcript holds.
@@ -44,7 +44,7 @@ const SHOWN: usize = 300;
 /// How many of a member's entries its sheet holds.
 const MEMBER_SHOWN: usize = 60;
 /// How many commits the Branch picker lists before its "N more".
-const COMMITS_SHOWN: usize = 5;
+pub(super) const COMMITS_SHOWN: usize = 5;
 /// How many of the stream's latest messages /copy lists.
 const COPY_SHOWN: usize = 20;
 /// The composer's id: `dock` region, key `ed`.
@@ -2784,7 +2784,7 @@ impl App {
 
     /// The branch seg's click: the Branch panel, read from git once as it
     /// opens; or none when it already shows.
-    fn open_branch(&mut self) {
+    pub(super) fn open_branch(&mut self) {
         if self.panel.is_some_and(|(p, _)| p == Panel::Branch) {
             self.panel = None;
             return;
@@ -2892,7 +2892,7 @@ impl App {
     /// A row picked in the Branch picker: a member's or a commit's change
     /// read once into the preview; a pull request's summary needs none;
     /// "c:more" lists every commit.
-    fn pick_branch_row(&mut self, id: &str) {
+    pub(super) fn pick_branch_row(&mut self, id: &str) {
         if id == "c:more" {
             self.branch_all = true;
             return;

@@ -137,6 +137,7 @@ the commands and keys:
 | Tab | take the `/` command or `@` name picked |
 | Esc | close a panel; else clear the message |
 | Ctrl+T | the task board |
+| Ctrl+B | the branches: each member's, the last commits and the pull requests, with the change picked |
 | Ctrl+O | the members: what each does, its context, spend and tasks; in tern, its model and effort |
 | Ctrl+P | My Messages: the posts to you, each thread with a reply box (tern) |
 | Ctrl+G | the oldest message for you in the stream |

@@ -685,6 +685,7 @@ const TERM_KEYS: &[(&str, &str)] = &[
     ("Shift+↑ ↓  PgUp PgDn", "select a line in the stream; Enter opens it; Esc goes back to the end"),
     ("← → Home End", "move in the message; Ctrl+W deletes a word, Ctrl+U the line"),
     ("a click", "takes the button under it; Shift+drag selects text"),
+    ("Ctrl+B", "the branches: each member's, the last commits and the pull requests, with the change picked"),
 ];
 
 /// A key id of tern's ("ctrl+r", "alt+up") as the terminal writes it:
@@ -2909,6 +2910,49 @@ impl App {
             }
             return;
         }
+        // Ctrl+B: the Branch panel, as the branch seg's click in tern
+        if !self.tern && ctrl && k.code == KeyCode::Char('b') {
+            return self.open_branch();
+        }
+        // its keys: ↑↓ a row and its change, Enter the rest of the commits,
+        // m merges a branch that waits, PgUp PgDn scroll the change
+        if !self.tern
+            && let Some((Panel::Branch, scroll)) = self.panel
+        {
+            let ids: Vec<String> = self.branch_rows().into_iter().filter_map(|(id, _)| id).collect();
+            let at = ids.iter().position(|id| *id == self.branch_pick);
+            let to = |by: isize| at.map_or(0, |a| a.saturating_add_signed(by).min(ids.len().saturating_sub(1)));
+            match k.code {
+                KeyCode::Up | KeyCode::Down if !ids.is_empty() => {
+                    let id = ids[to(if k.code == KeyCode::Up { -1 } else { 1 })].clone();
+                    // "N more" opens on Enter, not as it is passed
+                    if id == "c:more" {
+                        self.branch_pick = id;
+                    } else {
+                        self.pick_branch_row(&id);
+                    }
+                    self.panel = Some((Panel::Branch, 0));
+                }
+                KeyCode::Enter if self.branch_pick == "c:more" => {
+                    self.pick_branch_row("c:more");
+                    // on the first commit it did not list
+                    if let Some(id) = self.branch_rows().into_iter().filter_map(|(id, _)| id).filter(|id| id.starts_with("c:")).nth(tsp::COMMITS_SHOWN) {
+                        self.pick_branch_row(&id);
+                    }
+                }
+                KeyCode::PageUp => self.panel = Some((Panel::Branch, scroll.saturating_sub(20))),
+                KeyCode::PageDown => self.panel = Some((Panel::Branch, scroll.saturating_add(20))),
+                KeyCode::Char('m') if !ctrl => {
+                    if let Some(name) = self.branch_pick.strip_prefix("m:").filter(|n| self.hub.ready().iter().any(|(r, _)| r == n)).map(str::to_owned) {
+                        self.panel = None;
+                        self.merge(&format!("@{name}"));
+                    }
+                }
+                KeyCode::Esc | KeyCode::Char('q') => self.panel = None,
+                _ => {}
+            }
+            return;
+        }
         // a reply under a post in My messages takes the keys but Esc
         if let Some((open, scroll)) = self.panel
             && ((self.replying().is_none() && self.noting.is_none()) || k.code == KeyCode::Esc)
@@ -4161,6 +4205,9 @@ impl App {
         if let Some((Panel::Plan, row)) = self.panel {
             return self.draw_plan(f, f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 }), row as usize);
         }
+        if let Some((Panel::Branch, scroll)) = self.panel.filter(|_| !self.tern) {
+            return self.draw_branch(f, f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 }), scroll);
+        }
         if let Some((open, scroll)) = self.panel {
             let mut area = f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 });
             let mut board = String::new();
@@ -5039,6 +5086,158 @@ impl App {
             }
         };
         f.render_widget(Paragraph::new(foot_lines), foot_area);
+    }
+
+    /// The Branch panel's rows, as tern's picker lists them: the members'
+    /// branches (what each works on, ahead and behind, edited, ready), the
+    /// main checkout's last commits (whose, which task, how long ago; "N
+    /// more" for the rest) and the pull requests members opened. Each its
+    /// id, as `pick_branch_row` takes it, or none for a group's head.
+    fn branch_rows(&self) -> Vec<(Option<String>, Line<'static>)> {
+        let (commits, dirty) = match &self.log {
+            Some((c, d, _)) => (c.as_slice(), Some(d)),
+            None => (&[][..], None),
+        };
+        let now = chrono::Utc::now().timestamp();
+        let age = |at: &str| at.parse::<i64>().map_or(String::new(), |t| tsp::short_age(now - t));
+        let dim = Style::default().fg(Color::DarkGray);
+        let group = |label: &str, n: usize| (None, Line::styled(format!("{label} ({n})"), dim.add_modifier(Modifier::BOLD)));
+        let ready = self.hub.ready();
+        let mut board = String::new();
+        let _ = self.hub.board(&mut board);
+        let tasks: Vec<_> = board.lines().filter_map(board_item).collect();
+        let members: Vec<&Agent> = self.agents.iter().filter(|a| !a.removed).collect();
+        let mut rows = vec![group("Members", members.len())];
+        for a in members {
+            let me = format!("@{}", a.name);
+            let held: Vec<_> = tasks.iter().filter(|(_, state, _)| state.split([' ', ',']).next() == Some(me.as_str())).collect();
+            let reviews = tasks.iter().find(|(_, state, _)| state.ends_with(&format!("in review by {me}")));
+            let what = match (held.first(), reviews) {
+                (Some((n, _, title)), _) if held.len() > 1 => format!("task {n} · {} +{}", part_of(title).1, held.len() - 1),
+                (Some((n, _, title)), _) => format!("task {n} · {}", part_of(title).1),
+                (None, Some((n, state, _))) => format!("reviews task {n} of {}", state.split(',').next().unwrap_or_default()),
+                (None, None) => "no task".into(),
+            };
+            let mut spans =
+                vec![Span::styled(me.clone(), Style::default().fg(name_color(&a.name)).add_modifier(Modifier::BOLD)), Span::raw(format!("  {what}"))];
+            let mut badge = |text: String, color: Color| spans.push(Span::styled(format!("  {text}"), Style::default().fg(color)));
+            if let Some((_, by)) = held.first().and_then(|(_, state, _)| state.split_once(", in review by ")) {
+                badge(format!("review {by}"), Color::Cyan);
+            }
+            if let (Some(_), Some((n, _, _))) = (held.first(), reviews) {
+                badge(format!("reviews {n}"), Color::Cyan);
+            }
+            let (ahead, behind) = self.branches.get(&a.name).copied().unwrap_or_default();
+            let edited = dirty.and_then(|d| d.get(&a.name)).copied().unwrap_or(0);
+            let waits = ready.iter().any(|(n, _)| *n == a.name);
+            if ahead > 0 {
+                badge(format!("↑{ahead}"), Color::Green);
+            }
+            if behind > 0 {
+                badge(format!("↓{behind}"), Color::Yellow);
+            }
+            if edited > 0 {
+                badge(format!("{edited} edited"), Color::Yellow);
+            }
+            if waits {
+                badge("ready".into(), Color::Green);
+            }
+            if ahead == 0 && behind == 0 && edited == 0 && !waits && spans.len() == 2 {
+                spans.push(Span::styled("  up to date", dim));
+            }
+            rows.push((Some(format!("m:{}", a.name)), Line::from(spans)));
+        }
+        rows.push(group("Recent commits", commits.len()));
+        let shown = if self.branch_all { commits.len() } else { commits.len().min(tsp::COMMITS_SHOWN) };
+        for [hash, who, when, subject] in &commits[..shown] {
+            let (subject, task) = tsp::commit_parts(subject);
+            let who = task.map_or(who.clone(), |t| format!("{who} · {t}"));
+            let line = Line::from(vec![
+                Span::raw(subject),
+                Span::styled(format!("  {who}"), Style::default().fg(Color::Gray)),
+                Span::styled(format!("  {}", age(when)), dim),
+            ]);
+            rows.push((Some(format!("c:{hash}")), line));
+        }
+        if shown < commits.len() {
+            rows.push((Some("c:more".into()), Line::styled(format!("{} more", commits.len() - shown), Style::default().fg(Color::Cyan))));
+        }
+        if !self.prs.is_empty() {
+            rows.push(group("Pull requests", self.prs.len()));
+        }
+        for [n, who, url, when] in &self.prs {
+            let (title, state) = self.pr_seen.get(url).map_or((String::new(), String::new()), |(t, s)| (tsp::pr_title(t, who), s.to_lowercase()));
+            let color = match state.as_str() {
+                "open" => Color::Green,
+                "merged" => Color::Magenta,
+                _ => Color::Red,
+            };
+            let mut spans = vec![Span::raw(if title.is_empty() { format!("#{n}") } else { format!("#{n} {title}") })];
+            if !state.is_empty() {
+                spans.push(Span::styled(format!("  {state}"), Style::default().fg(color)));
+            }
+            spans.push(Span::styled(format!("  @{who}"), Style::default().fg(Color::Gray)));
+            spans.push(Span::styled(format!("  {}", age(when)), dim));
+            rows.push((Some(format!("p:{n}")), Line::from(spans)));
+        }
+        rows
+    }
+
+    /// The Branch panel, as tern's picker: the rows at the left, the picked
+    /// one's change file by file (or a pull request's summary) at the
+    /// right, `scroll` lines down; m merges a branch that waits.
+    fn draw_branch(&self, f: &mut Frame, area: Rect, scroll: u16) {
+        let dim = Style::default().fg(Color::DarkGray);
+        let head = self.log.as_ref().map_or(self.head.as_str(), |l| l.2.as_str());
+        let ready = self.branch_pick.strip_prefix("m:").is_some_and(|n| self.hub.ready().iter().any(|(r, _)| r == n));
+        let keys = if ready { " ↑↓ pick · m merge · PgUp PgDn the change · Esc closes " } else { " ↑↓ pick · PgUp PgDn the change · Esc closes " };
+        let block = Block::default().borders(Borders::ALL).title(format!(" {head} ")).title_bottom(Line::styled(keys, dim));
+        f.render_widget(Clear, area);
+        let inner = block.inner(area);
+        f.render_widget(block, area);
+        let [left, right] = Layout::horizontal([Constraint::Percentage(42), Constraint::Percentage(58)]).areas(inner);
+        let rows = self.branch_rows();
+        let at = rows.iter().position(|(id, _)| id.as_deref() == Some(self.branch_pick.as_str())).unwrap_or(0);
+        let lines: Vec<Line> = rows.into_iter().enumerate().map(|(n, (_, l))| if n == at { l.patch_style(Modifier::REVERSED) } else { l }).collect();
+        let top = at.saturating_sub(left.height.saturating_sub(1) as usize);
+        f.render_widget(
+            Paragraph::new(lines).scroll((top.min(u16::MAX as usize) as u16, 0)).block(Block::default().borders(Borders::RIGHT).border_style(dim)),
+            left,
+        );
+        let mut lines = Vec::new();
+        if let Some(n) = self.branch_pick.strip_prefix("p:") {
+            if let Some([_, who, url, _]) = self.prs.iter().find(|p| p[0] == n) {
+                let (title, state) = self.pr_seen.get(url).map_or((String::new(), String::new()), |(t, s)| (tsp::pr_title(t, who), s.to_lowercase()));
+                lines.push(Line::styled(format!("#{n} {title}"), Style::default().add_modifier(Modifier::BOLD)));
+                lines.push(Line::raw(if state.is_empty() { format!("@{who}") } else { format!("@{who} · {state}") }));
+                lines.push(Line::styled(url.clone(), Style::default().fg(Color::Cyan)));
+            }
+        } else {
+            let files = self.diff.as_ref().filter(|d| d.0.is_none() && d.1 == self.branch_pick).map_or(&[][..], |d| d.2.as_slice());
+            if files.is_empty() && self.branch_pick != "c:more" {
+                let what = if self.branch_pick.starts_with("m:") { "Nothing changed against the main checkout" } else { "This commit changes no file" };
+                lines.push(Line::styled(what, dim));
+            }
+            // each file's name over its change
+            for (path, patch, stat) in files {
+                lines.push(Line::from(vec![Span::styled(path.clone(), Style::default().add_modifier(Modifier::BOLD)), Span::styled(format!("  {stat}"), dim)]));
+                for (mark, num, text) in tsp::patch_rows(patch) {
+                    lines.push(match num {
+                        None => Line::styled(text, Style::default().fg(Color::Cyan)),
+                        Some(_) => {
+                            let color = match mark {
+                                '+' => Color::Green,
+                                '-' => Color::Red,
+                                _ => Color::Gray,
+                            };
+                            Line::styled(format!("{mark} {text}"), Style::default().fg(color))
+                        }
+                    });
+                }
+                lines.push(Line::raw(""));
+            }
+        }
+        f.render_widget(Paragraph::new(lines).scroll((scroll, 0)), right.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }));
     }
 
     fn draw_input(&self, f: &mut Frame, area: Rect, rows: Vec<String>, cursor: (usize, usize)) {
@@ -7694,6 +7893,62 @@ mod tests {
         // voted, the other shows, alone
         let s = draw(&mut app);
         assert!(s.contains("poll 2  Tabs?") && !s.contains("Alt+P"), "{s}");
+    }
+
+    #[test]
+    fn the_branch_panel_lists_branches_commits_and_prs_and_shows_the_picked_change() {
+        let mut app = app();
+        let now = chrono::Utc::now().timestamp();
+        let commits: Vec<Commit> =
+            (1..=6).rev().map(|n| [format!("h{n}"), "@bob".into(), (now - 300).to_string(), format!("Cards (bob #9, task 5{n}): change {n}")]).collect();
+        app.log = Some((commits, HashMap::from([("alice".to_owned(), 2)]), "main · even with origin/main".into()));
+        app.branches.insert("alice".into(), (1, 0));
+        app.prs = vec![["12".into(), "alice".into(), "https://github.com/o/r/pull/12".into(), now.to_string()]];
+        app.pr_seen.insert("https://github.com/o/r/pull/12".into(), ("Lexer (alice)".into(), "OPEN".into()));
+        app.panel = Some((Panel::Branch, 0));
+        app.branch_pick = "m:alice".into();
+        let patch = "diff --git a/src/lex.rs b/src/lex.rs\n@@ -1 +1 @@\n-let a = 1;\n+let a = 2;\n";
+        app.diff = Some((None, "m:alice".into(), vec![("src/lex.rs".into(), patch.into(), "+1 −1".into())], 0));
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 30)).unwrap();
+        let mut draw = |app: &mut App| {
+            term.draw(|f| app.draw(f)).unwrap();
+            buffer_text(term.backend().buffer(), false)
+        };
+        let s = draw(&mut app);
+        for want in [
+            "main · even with origin/main",
+            "Members (1)",
+            "@alice  no task  ↑1  2 edited",
+            "Recent commits (6)",
+            "Cards: change 6  @bob · task 56  5m",
+            "1 more",
+            "Pull requests (1)",
+            "#12 Lexer  open  @alice  now",
+            "src/lex.rs  +1 −1",
+            "+ let a = 2;",
+        ] {
+            assert!(s.contains(want), "{want:?} missing:\n{s}");
+        }
+        // ↓ the first commit; down to "N more", Enter lists the rest and
+        // picks the first of them
+        app.key(KeyEvent::from(KeyCode::Down));
+        assert_eq!(app.branch_pick, "c:h6");
+        for _ in 0..5 {
+            app.key(KeyEvent::from(KeyCode::Down));
+        }
+        assert_eq!(app.branch_pick, "c:more");
+        app.key(KeyEvent::from(KeyCode::Enter));
+        assert!(app.branch_all && app.branch_pick == "c:h1");
+        assert!(draw(&mut app).contains("Cards: change 1"));
+        // the pull request's summary
+        app.key(KeyEvent::from(KeyCode::Down));
+        assert_eq!(app.branch_pick, "p:12");
+        assert!(draw(&mut app).contains("https://github.com/o/r/pull/12"));
+        // m merges only a branch that waits; Ctrl+B closes it, as Esc does
+        app.key(KeyEvent::from(KeyCode::Char('m')));
+        assert!(app.panel.is_some());
+        app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+        assert!(app.panel.is_none());
     }
 
     #[test]

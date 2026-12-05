@@ -94,7 +94,7 @@ pub(super) fn png_size(d: &[u8]) -> Option<(u32, u32)> {
 /// A commit subject without the group's "(who #N, task T)" after its area,
 /// and the task it names: "Cards (ann #12, task 266): x" is "Cards: x"
 /// and "task 266".
-pub(super) fn commit_parts(subject: &str) -> (String, Option<&str>) {
+pub(in crate::tui) fn commit_parts(subject: &str) -> (String, Option<&str>) {
     let Some(open) = subject.find(" (") else { return (subject.to_owned(), None) };
     let Some(close) = closing(&subject[open + 1..]).map(|c| open + 1 + c).filter(|&c| subject[c + 1..].starts_with(':')) else {
         return (subject.to_owned(), None);
@@ -283,7 +283,7 @@ pub(super) fn numstat(out: &str) -> String {
 }
 
 /// How long ago, short: "now", "5m", "2h", "3d", "4w".
-pub(super) fn short_age(secs: i64) -> String {
+pub(in crate::tui) fn short_age(secs: i64) -> String {
     match secs.max(0) {
         s if s < 60 => "now".into(),
         s if s < 3600 => format!("{}m", s / 60),
@@ -295,7 +295,7 @@ pub(super) fn short_age(secs: i64) -> String {
 
 /// A pull request's title without its "(ann)" end, which its row's
 /// "@ann" says already.
-pub(super) fn pr_title(title: &str, who: &str) -> String {
+pub(in crate::tui) fn pr_title(title: &str, who: &str) -> String {
     title.strip_suffix(&format!(" ({who})")).unwrap_or(title).to_owned()
 }
 
