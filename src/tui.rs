@@ -2271,17 +2271,17 @@ impl App {
                     return;
                 };
                 // into the Context picker, open since it was asked: a reply
-                // after its turn does not open it minutes later
-                if self.tern {
-                    let file = context_file(&self.paths, &name);
-                    if let Err(e) = std::fs::create_dir_all(file.parent().unwrap_or(&self.paths.data)).and_then(|()| std::fs::write(&file, &t)) {
-                        crate::log!("collab: @{name}'s context table: {e}");
-                    }
-                    self.usages.insert(name, u);
-                } else {
+                // after its turn does not open it minutes later; the
+                // terminal's /context @name says it in the stream too
+                if !self.tern && !matches!(self.panel, Some((Panel::Context, _))) {
                     let rows = u.rows.iter().map(|(c, n, share)| format!("{c} {}K ({share}%)", n / 1000)).collect::<Vec<_>>().join(" · ");
                     self.info(format!("@{name}'s context: {}K of {}K · {rows}", u.used / 1000, u.window / 1000));
                 }
+                let file = context_file(&self.paths, &name);
+                if let Err(e) = std::fs::create_dir_all(file.parent().unwrap_or(&self.paths.data)).and_then(|()| std::fs::write(&file, &t)) {
+                    crate::log!("collab: @{name}'s context table: {e}");
+                }
+                self.usages.insert(name, u);
             }
             AgentEvent::Delta(d) => match self.live[i] {
                 Some(ix) => {
@@ -2910,6 +2910,25 @@ impl App {
             }
             return;
         }
+        // the Context picker's: ↑↓ a member (asked unless its table is
+        // kept), Enter asks it again
+        if !self.tern
+            && let Some((Panel::Context, _)) = self.panel
+        {
+            let names: Vec<String> = self.agents.iter().filter(|a| !a.removed).map(|a| a.name.clone()).collect();
+            let at = names.iter().position(|n| *n == self.context_pick).unwrap_or(0);
+            match k.code {
+                KeyCode::Up | KeyCode::Down if !names.is_empty() => {
+                    let to = if k.code == KeyCode::Up { at.saturating_sub(1) } else { (at + 1).min(names.len() - 1) };
+                    let ask = !self.usages.contains_key(&names[to]);
+                    self.pick_context(&names[to].clone(), ask);
+                }
+                KeyCode::Enter if !names.is_empty() => self.pick_context(&names[at].clone(), true),
+                KeyCode::Esc | KeyCode::Char('q') => self.panel = None,
+                _ => {}
+            }
+            return;
+        }
         // Ctrl+B: the Branch panel, as the branch seg's click in tern
         if !self.tern && ctrl && k.code == KeyCode::Char('b') {
             return self.open_branch();
@@ -3325,13 +3344,14 @@ impl App {
                 let mut named = Vec::new();
                 for_each_mention(rest, |n| named.push(n.to_owned()));
                 // tern: the Context picker at once, on the member named or
-                // the first, which is asked as it is picked
+                // the first, which is asked as it is picked; the terminal's
+                // too when no one is named
                 let mut members = self.agents.iter().filter(|a| !a.removed);
                 let pick = match named.first() {
                     Some(n) => members.find(|a| a.name == *n),
                     None => members.next(),
                 };
-                if let Some(name) = pick.filter(|_| self.tern).map(|a| a.name.clone()) {
+                if let Some(name) = pick.filter(|_| self.tern || named.is_empty()).map(|a| a.name.clone()) {
                     self.panel = Some((Panel::Context, 0));
                     return self.pick_context(&name, true);
                 }
@@ -4207,6 +4227,9 @@ impl App {
         }
         if let Some((Panel::Branch, scroll)) = self.panel.filter(|_| !self.tern) {
             return self.draw_branch(f, f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 }), scroll);
+        }
+        if let Some((Panel::Context, _)) = self.panel.filter(|_| !self.tern) {
+            return self.draw_context(f, f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 }));
         }
         if let Some((open, scroll)) = self.panel {
             let mut area = f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 });
@@ -5238,6 +5261,82 @@ impl App {
             }
         }
         f.render_widget(Paragraph::new(lines).scroll((scroll, 0)), right.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }));
+    }
+
+    /// The Context picker, as tern's: the members, each with how full its
+    /// context is and whether its /context was asked; the picked one's last
+    /// table, brought to now, a row and a bar a category.
+    fn draw_context(&self, f: &mut Frame, area: Rect) {
+        let dim = Style::default().fg(Color::DarkGray);
+        let block = Block::default().borders(Borders::ALL).title(" Context ").title_bottom(Line::styled(" ↑↓ pick · Enter asks again · Esc closes ", dim));
+        f.render_widget(Clear, area);
+        let inner = block.inner(area);
+        f.render_widget(block, area);
+        let [left, right] = Layout::horizontal([Constraint::Percentage(34), Constraint::Percentage(66)]).areas(inner);
+        let members: Vec<&Agent> = self.agents.iter().filter(|a| !a.removed).collect();
+        let picked = members.iter().position(|a| a.name == self.context_pick).unwrap_or(0);
+        let rows: Vec<Line> = members
+            .iter()
+            .enumerate()
+            .map(|(n, a)| {
+                let mut spans = vec![Span::styled(format!("@{}", a.name), Style::default().fg(name_color(&a.name)).add_modifier(Modifier::BOLD))];
+                if a.window > 0 {
+                    spans.push(Span::styled(format!("  {}K of {}K", a.context / 1000, a.window / 1000), dim));
+                }
+                if a.context_waits() {
+                    spans.push(Span::styled("  asked", Style::default().fg(Color::Cyan)));
+                }
+                let line = Line::from(spans);
+                if n == picked { line.patch_style(Modifier::REVERSED) } else { line }
+            })
+            .collect();
+        f.render_widget(Paragraph::new(rows).block(Block::default().borders(Borders::RIGHT).border_style(dim)), left);
+        let Some(a) = members.get(picked) else { return };
+        let saved = self.usages.get(&a.name);
+        let mut lines = Vec::new();
+        let wait = match a.status {
+            Status::NotStarted | Status::Exited => Some(format!("@{} is not running: it has no context", a.name)),
+            _ if saved.is_some() => None,
+            _ if a.window > 0 => {
+                Some(format!("{}K of {}K tokens; its table by category comes once @{}'s turn ends", a.context / 1000, a.window / 1000, a.name))
+            }
+            _ => Some(format!("its table by category comes once @{}'s turn ends", a.name)),
+        };
+        if let Some(w) = wait {
+            lines.push(Line::styled(w, dim));
+            lines.push(Line::raw(""));
+        }
+        if let Some(u) = saved.map(|u| live(u, a.context)) {
+            // "14.6k", as Claude Code writes them
+            let k = |n: u64| match n {
+                0..1000 => n.to_string(),
+                1000..1_000_000 => format!("{:.1}k", n as f64 / 1e3).replace(".0k", "k"),
+                _ => format!("{:.1}m", n as f64 / 1e6).replace(".0m", "m"),
+            };
+            lines.push(Line::from(vec![
+                Span::styled(u.model.clone(), Style::default().add_modifier(Modifier::BOLD)),
+                Span::styled(format!("  {} of {} tokens", k(u.used), k(u.window)), dim),
+            ]));
+            const TONES: [Color; 5] = [Color::Cyan, Color::Green, Color::Yellow, Color::Red, Color::Magenta];
+            let mut large = 0;
+            let bar_w = (right.width as usize).saturating_sub(40).clamp(4, 30);
+            for (c, n, share) in &u.rows {
+                let color = match c.as_str() {
+                    "Free space" | "Autocompact buffer" => Color::DarkGray,
+                    _ if *share < 1.0 => Color::DarkGray,
+                    _ => {
+                        large += 1;
+                        TONES[(large - 1) % TONES.len()]
+                    }
+                };
+                lines.push(Line::from(vec![
+                    Span::raw(format!("{c:<22}")),
+                    Span::styled(format!("{:>7} {share:>5.1}%  ", k(*n)), dim),
+                    Span::styled("█".repeat(((share / 100.0).clamp(0.0, 1.0) * bar_w as f64).round() as usize), Style::default().fg(color)),
+                ]));
+            }
+        }
+        f.render_widget(Paragraph::new(lines), right.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }));
     }
 
     fn draw_input(&self, f: &mut Frame, area: Rect, rows: Vec<String>, cursor: (usize, usize)) {
@@ -7948,6 +8047,28 @@ mod tests {
         app.key(KeyEvent::from(KeyCode::Char('m')));
         assert!(app.panel.is_some());
         app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+        assert!(app.panel.is_none());
+    }
+
+    #[test]
+    fn context_with_no_one_named_is_a_picker_with_the_picked_ones_table() {
+        let mut app = App::offline(&["alice", "bob"]);
+        app.submit("/context");
+        assert!(app.panel == Some((Panel::Context, 0)) && app.context_pick == "alice");
+        let rows = vec![("Messages".to_owned(), 30_000, 15.0), ("Free space".to_owned(), 150_000, 75.0)];
+        app.usages.insert("bob".into(), Usage { model: "opus".into(), used: 50_000, window: 200_000, rows });
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+        let mut draw = |app: &mut App| {
+            term.draw(|f| app.draw(f)).unwrap();
+            buffer_text(term.backend().buffer(), false)
+        };
+        assert!(draw(&mut app).contains("@alice is not running: it has no context"));
+        // ↓ the next member: one with a table kept is not asked again
+        app.key(KeyEvent::from(KeyCode::Down));
+        assert_eq!(app.context_pick, "bob");
+        let s = draw(&mut app);
+        assert!(s.contains("opus  50k of 200k tokens") && s.contains("Messages                  30k  15.0%  █") && s.contains("Free space"), "{s}");
+        app.key(KeyEvent::from(KeyCode::Esc));
         assert!(app.panel.is_none());
     }
 
