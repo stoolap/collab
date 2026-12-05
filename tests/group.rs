@@ -978,6 +978,11 @@ fn ready_marks_a_branch_that_fast_forwards() {
     b.call("read", json!({}));
     assert!(!b.call("review", json!({"id": 1, "approve": true, "note": "ok"})).1);
     let approved = git(&["rev-parse", "collab/alice"]);
+    // its approval marks it ready: it fast-forwards main, so it merges with
+    // no ready from its owner
+    assert_eq!(g.hub.ready_at("alice").as_deref(), Some(&*approved));
+    let (t, _) = a.call("read", json!({}));
+    assert!(t.contains("collab merges it now"), "{t}");
     // done again on an unchanged branch: nothing to review
     let (t, err) = a.call("done", json!({"id": 1, "note": "again"}));
     assert!(err && t.contains("has not changed since its approval: call ready"), "{t}");

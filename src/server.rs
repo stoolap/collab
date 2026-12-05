@@ -544,6 +544,7 @@ struct Cancelled<'a> {
 /// A review notice's last line, which the tools' own descriptions say too.
 const APPROVED_END: &str = "\nIt is done; its owner marks the branch ready when it is committed and rebased.";
 const SENT_BACK_END: &str = "\nIt is back with its owner: fix it, then call done again.";
+const MERGED_END: &str = "\nIt is done, and collab merges it now: its branch fast-forwards the main one. Ask for a restart if the person should see it.";
 
 /// A message as `reader` reads it new, or `None` when it is left out: its
 /// own posts, and collab's notices of what it did itself (its task, claim,
@@ -586,6 +587,7 @@ fn told<'a>(reader: &str, author: &str, kind: &str, body: &'a str) -> Option<Cow
         _ => return Some(Cow::Borrowed(body)),
     }
     let body = if others { body.lines().next().unwrap_or_default() } else { body };
+    // one that merges says so: its owner calls no ready
     let body = body.strip_suffix(APPROVED_END).or_else(|| body.strip_suffix(SENT_BACK_END)).unwrap_or(body);
     // "@bob approved task 7 by @alice (its title): note": the title goes
     let title = body.find(" by @").and_then(|at| {
@@ -1283,12 +1285,16 @@ impl Conn {
         }
     }
 
-    /// Marks this member's branch ready to merge at its current commit,
+    fn ready(&self, out: &mut String, notice: &mut String) -> stoolap::Result<bool> {
+        Conn::ready_for(&self.hub, &self.root, &self.name, out, notice)
+    }
+
+    /// Marks member `name`'s branch ready to merge at its current commit,
     /// once it fast-forwards the main checkout's branch. Returns false, with
     /// the reason in `out`, when it does not.
-    fn ready(&self, out: &mut String, notice: &mut String) -> stoolap::Result<bool> {
-        let git = |args: &[&str]| git(&self.root, args);
-        let branch = format!("collab/{}", self.name);
+    fn ready_for(hub: &Hub, root: &Path, name: &str, out: &mut String, notice: &mut String) -> stoolap::Result<bool> {
+        let git = |args: &[&str]| git(root, args);
+        let branch = format!("collab/{name}");
         let Some(commit) = git(&["rev-parse", "--verify", "--quiet", &branch]) else {
             let _ = write!(out, "there is no branch {branch}");
             return Ok(false);
@@ -1302,14 +1308,14 @@ impl Conn {
             return Ok(false);
         }
         // a member alone, or a carried approval, is approved by its check's pass
-        if let Some((id, _)) = self.hub.checks().into_iter().find(|(id, _)| self.hub.done_at(*id).as_deref() == Some(commit.as_str())) {
+        if let Some((id, _)) = hub.checks().into_iter().find(|(id, _)| hub.done_at(*id).as_deref() == Some(commit.as_str())) {
             let _ = write!(out, "task {id}'s check still runs: ready once it passes");
             return Ok(false);
         }
-        let Some(approved) = self.hub.approved_at(&self.name) else {
+        let Some(approved) = hub.approved_at(name) else {
             let _ = write!(out, "nothing on {branch} is approved: ");
             // a PR's approval is no branch's: it merges on GitHub
-            match self.hub.write(|s| s.last_pr(&self.name))? {
+            match hub.write(|s| s.last_pr(name))? {
                 Some((id, pr)) => {
                     let _ = write!(out, "task {id} is PR #{pr}, which merges on GitHub, not with ready");
                 }
@@ -1330,9 +1336,9 @@ impl Conn {
         // on a review or was sent back (held again after a done); one done
         // after the approved commit is left on the branch with it
         let mut held = Vec::new();
-        self.hub.write(|s| s.held(&mut held))?;
-        for h in held.iter().filter(|h| h.owner == self.name) {
-            let at = self.hub.done_at(h.id);
+        hub.write(|s| s.held(&mut held))?;
+        for h in held.iter().filter(|h| h.owner == name) {
+            let at = hub.done_at(h.id);
             if partial && at.as_deref().is_some_and(|c| git(&["merge-base", "--is-ancestor", c, &approved]).is_none()) {
                 continue;
             }
@@ -1346,7 +1352,7 @@ impl Conn {
             }
         }
         if approved != commit {
-            let change = |c: &str| patch_id(&self.root, c);
+            let change = |c: &str| patch_id(root, c);
             if change(&approved).is_none() || change(&approved) != change(&commit) {
                 let _ = write!(
                     out,
@@ -1362,10 +1368,10 @@ impl Conn {
             return Ok(false);
         }
         let head = git(&["log", "-1", "--format=%h %s", &commit]).unwrap_or_default();
-        self.hub.set_ready(&self.name, &commit);
+        hub.set_ready(name, &commit);
         notice.clear();
-        let _ = write!(notice, "@{} marked {branch} ready to merge into {base}: {count} commit(s), at {head}", self.name);
-        self.hub.notice_to("ready", notice, None, About { sha: Some(commit.clone()), ..About::of(&self.name, None, None) })?;
+        let _ = write!(notice, "@{name} marked {branch} ready to merge into {base}: {count} commit(s), at {head}");
+        hub.notice_to("ready", notice, None, About { sha: Some(commit.clone()), ..About::of(name, None, None) })?;
         let _ = write!(
             out,
             "marked {branch} ready at {}; collab merges that commit into {base} now. Commit again and you call ready again.",
@@ -1797,6 +1803,9 @@ pub fn review(
             hub.set_approved(&owner, &c)?;
         }
     }
+    // an approved branch that fast-forwards the main one merges now: its
+    // owner need not rebase and call ready
+    let merged = approve && pr.is_none() && Conn::ready_for(hub, root, &owner, &mut String::new(), &mut String::new())?;
     // reviewed: a change its reviewer was not woken for is not read now
     hub.forget_change(id);
     let verb = if approve { "approved" } else { "sent back" };
@@ -1817,6 +1826,7 @@ pub fn review(
         Some(n) if approve => {
             let _ = write!(text, "\nIt is done; PR #{n} merges on GitHub, not with ready.");
         }
+        _ if merged => text.push_str(MERGED_END),
         _ => text.push_str(if approve { APPROVED_END } else { SENT_BACK_END }),
     }
     hub.notice_to(
