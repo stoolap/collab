@@ -1,7 +1,8 @@
 #!/bin/sh
 # run.sh SCENARIO... : shoots collab's tern screen headless, each scenario in
 # a fresh repo with the members ann and bob ($MEMBERS changes them), into
-# target/shots/collab/<scenario>/ ($OUT changes it), in the dark theme
+# shots/<scenario>/ ($OUT changes it), out of target/ so a cargo clean or a
+# restart's cleanup leaves them, in the dark theme
 # ($THEME=light for the light one). Builds the release binary first.
 #
 # A scenario is tests/shots/NAME.txt: tern scenario commands that start once
@@ -20,7 +21,7 @@ SHOTS=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$SHOTS/../.." && pwd)
 (cd "$root" && cargo build --release -q)
 COLLAB=$root/target/release/collab
-out=${OUT:-$root/target/shots/collab}
+out=${OUT:-$root/shots}
 members=${MEMBERS:-ann,bob}
 for scenario in "$@"; do
   name=$(basename "$scenario" .txt)
