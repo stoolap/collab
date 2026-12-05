@@ -63,7 +63,18 @@ fn closed(data: &Path, name: Option<&str>, cwd: &Path, tool: &str, input: &serde
         "NotebookEdit" => input["notebook_path"].as_str()?,
         _ => return None,
     };
-    // as written, ../ and all: the file need not exist yet
+    let at = resolve(cwd, path);
+    let trees = data.join("worktrees");
+    let own = match name {
+        Some(n) => Some(trees.join(n)),
+        None => cwd.strip_prefix(&trees).ok().and_then(|r| r.components().next()).map(|c| trees.join(c)),
+    };
+    (at.starts_with(data) && !own.is_some_and(|o| at.starts_with(o)))
+        .then(|| format!("{} is collab's, not yours to change: post what should change in it, or ask the person", at.display()))
+}
+
+/// `path` from `cwd` as written, ../ and all: the file need not exist yet.
+fn resolve(cwd: &Path, path: &str) -> PathBuf {
     let mut at = PathBuf::new();
     for c in cwd.join(path).components() {
         match c {
@@ -74,13 +85,159 @@ fn closed(data: &Path, name: Option<&str>, cwd: &Path, tool: &str, input: &serde
             c => at.push(c),
         }
     }
-    let trees = data.join("worktrees");
-    let own = match name {
-        Some(n) => Some(trees.join(n)),
-        None => cwd.strip_prefix(&trees).ok().and_then(|r| r.components().next()).map(|c| trees.join(c)),
+    at
+}
+
+/// Why member `name`'s Bash `command` at `cwd` is refused: it writes a file
+/// in its worktree (or in collab's data `data`) with a redirect (`>`, `>>`,
+/// `&>`) or `tee`, a change no Edit shows, as `sed -i` is. Writing to
+/// /dev/null, outside the tree (/tmp) or to a `$variable`'s path goes on;
+/// so does fd plumbing (`2>&1`) and what a heredoc's body or a quote holds.
+fn redirected(data: &Path, name: Option<&str>, cwd: &Path, command: &str) -> Option<String> {
+    let words = shell_words(command);
+    let mut targets = Vec::new();
+    let mut tee = false;
+    let mut start = true;
+    for (i, w) in words.iter().enumerate() {
+        match w {
+            Word::Op(op) if matches!(op.as_str(), ">" | ">>" | ">|" | "&>" | "&>>") => {
+                if let Some(Word::Text(t)) = words.get(i + 1) {
+                    targets.push(t.as_str());
+                }
+            }
+            Word::Op(op) => {
+                start = matches!(op.as_str(), "|" | "||" | "&&" | ";" | "&" | "\n" | "(" | ")");
+                if start {
+                    tee = false;
+                }
+                continue;
+            }
+            Word::Text(t) if start => tee = t == "tee",
+            Word::Text(t) if tee && !t.starts_with('-') => targets.push(t),
+            Word::Text(_) => {}
+        }
+        start = false;
+    }
+    let own = name.map(|n| data.join("worktrees").join(n));
+    let t = targets.into_iter().find(|t| {
+        if t.starts_with(['$', '~']) || t.starts_with("/dev/") {
+            return false;
+        }
+        let at = resolve(cwd, t);
+        at.starts_with(cwd) || at.starts_with(data) || own.as_ref().is_some_and(|o| at.starts_with(o))
+    })?;
+    Some(format!(
+        "this writes {t} with a shell redirect or tee. Change files with your Edit or Write tool: each change then stays one exact, \
+         reviewable edit. Writing to /dev/null or outside your worktree (/tmp) is fine"
+    ))
+}
+
+/// A shell command's words and operators, as far as a redirect's target
+/// needs: quotes keep a word whole, a heredoc's body is left out, a
+/// digit before `>` (2>) is part of the operator, and `>&` takes its fd.
+enum Word {
+    Text(String),
+    Op(String),
+}
+
+fn shell_words(command: &str) -> Vec<Word> {
+    let mut out = Vec::new();
+    let mut word = String::new();
+    let mut in_word = false;
+    // heredoc delimiters whose bodies start at the next line end
+    let mut heredocs: Vec<String> = Vec::new();
+    let mut chars = command.chars().peekable();
+    let end = |out: &mut Vec<Word>, word: &mut String, in_word: &mut bool| {
+        if *in_word {
+            out.push(Word::Text(std::mem::take(word)));
+            *in_word = false;
+        }
     };
-    (at.starts_with(data) && !own.is_some_and(|o| at.starts_with(o)))
-        .then(|| format!("{} is collab's, not yours to change: post what should change in it, or ask the person", at.display()))
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' | '"' => {
+                in_word = true;
+                for q in chars.by_ref() {
+                    if q == c {
+                        break;
+                    }
+                    word.push(q);
+                }
+            }
+            '\\' => {
+                in_word = true;
+                if let Some(n) = chars.next() {
+                    word.push(n);
+                }
+            }
+            ' ' | '\t' => end(&mut out, &mut word, &mut in_word),
+            '\n' => {
+                end(&mut out, &mut word, &mut in_word);
+                out.push(Word::Op("\n".into()));
+                // each heredoc's body, in order, to its delimiter's line
+                for d in std::mem::take(&mut heredocs) {
+                    let mut line = String::new();
+                    for l in chars.by_ref() {
+                        if l != '\n' {
+                            line.push(l);
+                        } else if line.trim() == d {
+                            break;
+                        } else {
+                            line.clear();
+                        }
+                    }
+                }
+            }
+            '>' | '<' | '|' | '&' | ';' | '(' | ')' => {
+                // 2> and 1>>: the fd is the operator's
+                if c == '>' && in_word && word.chars().all(|d| d.is_ascii_digit()) {
+                    word.clear();
+                    in_word = false;
+                }
+                end(&mut out, &mut word, &mut in_word);
+                let mut op = c.to_string();
+                while let Some(&n) = chars.peek() {
+                    let two = matches!((op.as_str(), n), (">", '>' | '|' | '&') | ("&", '>' | '&') | ("&>", '>') | ("<", '<') | ("<<", '<' | '-') | ("|", '|'));
+                    if !two {
+                        break;
+                    }
+                    op.push(n);
+                    chars.next();
+                }
+                match op.as_str() {
+                    // >&2, >&-: an fd, no file
+                    ">&" => {
+                        while chars.peek().is_some_and(|n| n.is_ascii_digit() || *n == '-') {
+                            chars.next();
+                        }
+                    }
+                    "<<" | "<<-" => {
+                        while chars.peek() == Some(&' ') {
+                            chars.next();
+                        }
+                        let mut d = String::new();
+                        while let Some(&n) = chars.peek() {
+                            if n.is_whitespace() || matches!(n, ';' | '|' | '&' | '<' | '>' | ')') {
+                                break;
+                            }
+                            if n != '\'' && n != '"' {
+                                d.push(n);
+                            }
+                            chars.next();
+                        }
+                        heredocs.push(d);
+                    }
+                    _ => out.push(Word::Op(op)),
+                }
+            }
+            c => {
+                in_word = true;
+                word.push(c);
+            }
+        }
+    }
+    end(&mut out, &mut word, &mut in_word);
+    out
 }
 
 /// How many times in a row a member makes the same call with the same
@@ -133,7 +290,12 @@ fn looped(data: &Path, name: &str, tool: &str, input: &serde_json::Value) -> Opt
 pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
     let e: serde_json::Value = serde_json::from_str(event).ok()?;
     let tool = e["tool_name"].as_str()?;
-    let message = closed(data, name, Path::new(e["cwd"].as_str().unwrap_or("")), tool, &e["tool_input"])
+    let cwd = Path::new(e["cwd"].as_str().unwrap_or(""));
+    let message = closed(data, name, cwd, tool, &e["tool_input"])
+        .or_else(|| match (tool, e["tool_input"]["command"].as_str()) {
+            ("Bash", Some(c)) if !cwd.as_os_str().is_empty() => redirected(data, name, cwd, c),
+            _ => None,
+        })
         .or_else(|| looped(data, name?, tool, &e["tool_input"]))
         .or_else(|| {
             let rules = std::fs::read_to_string(data.join(FILE)).ok()?;
@@ -196,6 +358,46 @@ mod tests {
         assert_eq!(out["hookSpecificOutput"]["permissionDecision"], "deny");
         assert!(out["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().starts_with("collab's rule: Never pop"));
         assert_eq!(hook(dir.path(), None, "not json"), None);
+    }
+
+    #[test]
+    fn a_redirect_or_tee_into_the_worktree_is_a_change_refused() {
+        let data = Path::new("/h/.collab/p/1");
+        let cwd = Path::new("/h/.collab/p/1/worktrees/bob");
+        let said = |c: &str| redirected(data, Some("bob"), cwd, c);
+        for c in [
+            "cat >> src/x.rs <<EOF\nfn x() {}\nEOF",
+            "echo x > a.txt",
+            "echo x >a.txt",
+            "printf '%s' \"$x\" | tee -a f",
+            "cargo test 2> err.log",
+            "make &> build.log",
+            "cd src && ls; echo y >| ../b.txt",
+            "echo x > /h/.collab/p/1/worktrees/bob/c",
+            "echo x > ../../check",
+            "cat <<'EOF' > notes.md\na > b\nEOF",
+        ] {
+            assert!(said(c).is_some_and(|m| m.contains("Edit or Write")), "{c}");
+        }
+        for c in [
+            "cargo test 2>&1 | tail -5",
+            "cmd > /dev/null 2>&1",
+            "cargo build >/tmp/out 2>&1",
+            "echo x | tee /tmp/log",
+            "out=$(mktemp); echo x > \"$out\"",
+            "git commit -m \"a > b\"",
+            "echo 'x' >&2",
+            "cat > /tmp/p.rs <<EOF\nlet a = b > c;\necho > here.txt\nEOF\nrustc /tmp/p.rs",
+            "grep -n tee src/x.rs",
+            "cat a <<< \"x > y\"",
+        ] {
+            assert_eq!(said(c), None, "{c}");
+        }
+        // through the hook, as Claude Code gives it
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().join("worktrees/bob");
+        let event = json!({ "tool_name": "Bash", "cwd": cwd, "tool_input": { "command": "echo x >> src/a.rs" } }).to_string();
+        assert!(hook(dir.path(), Some("bob"), &event).is_some_and(|o| o.contains("deny") && o.contains("src/a.rs")));
     }
 
     #[test]

@@ -101,8 +101,9 @@ is finished only once its parts are.
 on your branch first). collab then picks another member to review it; you hear back.
 - When a task's result is a number (a benchmark, a size), record it with `metric`: once before \
 you change anything, again after; the numbers stay with the task, not lost in posts.
-- Change files with your Edit and Write tools, never with sed, python or another script: each \
-change then stays one exact, reviewable edit.
+- Change files with your Edit and Write tools, never with sed, python, another script or a shell \
+redirect (`>`, `>>`, `tee`) into your worktree: each change then stays one exact, reviewable edit. \
+Writing to /dev/null or outside your worktree (/tmp) is fine.
 - If a task turns out to duplicate another or not to be needed, `drop` it with the reason. If you cannot finish one you hold (you are stuck, or your context is nearly full), `drop` it with reopen and a handoff note: what you tried, what is next; whoever claims it reads that.
 - When the group must choose between ways and views differ, open a `poll` rather than arguing in posts. \
 When woken by one, `vote` once with your own reason; the others' votes stay hidden until it closes.
