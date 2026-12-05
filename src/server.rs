@@ -184,6 +184,10 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
     if !hub::valid_name(name) {
         return Err(other(format!("refused the name {name:?}")));
     }
+    // a name outside the roster could approve its own work and vote
+    if !hub.may_join(name) {
+        return Err(other(format!("@{name} is not one of the members")));
+    }
     let session = Session::new(db).map_err(other)?;
     let (agent, seen) = session.join(name).map_err(other)?;
     let Some(slot) = hub.join(name) else {

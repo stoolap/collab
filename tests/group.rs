@@ -299,6 +299,19 @@ fn a_name_joins_once() {
 }
 
 #[test]
+fn only_the_roster_joins() {
+    let g = group();
+    g.hub.set_roster(vec!["alice".into()]);
+    let _a = Client::join(&g, "alice");
+    let mut s = UnixStream::connect(&g.paths.sock).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    writeln!(s, "collab-hello zed").unwrap();
+    let mut line = String::new();
+    // the server closes a name outside the roster without a word
+    assert_eq!(BufReader::new(s).read_line(&mut line).unwrap(), 0);
+}
+
+#[test]
 fn a_mention_wakes_a_waiter() {
     let g = group();
     let mut a = Client::join(&g, "alice");

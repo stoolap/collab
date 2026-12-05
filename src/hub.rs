@@ -743,6 +743,12 @@ impl Hub {
         Ok(())
     }
 
+    /// Whether `name` may join: one of the members collab runs, or anyone
+    /// under `collab serve`, where members join on their own.
+    pub fn may_join(&self, name: &str) -> bool {
+        self.lock().roster.as_ref().is_none_or(|r| r.iter().any(|n| n == name))
+    }
+
     /// The members that can review: the roster, else those online.
     pub fn members(&self) -> Vec<String> {
         voters(&self.lock())

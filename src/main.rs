@@ -382,6 +382,10 @@ fn group(cmd: &str, args: &[String]) -> std::io::Result<()> {
         ("read", [n, count]) if n == "-n" => (count.clone(), String::new()),
         _ => return Err(usage(cmd)),
     };
+    // a say speaks as the person: a member posts with its own tool
+    if cmd == "say" && std::env::var_os("COLLAB_MEMBER").is_some() {
+        return Err(std::io::Error::other("a member cannot say as the person: use the post tool"));
+    }
     let paths = Paths::near(Path::new("."))?;
     // a group above here: say whose, so a say never lands there unseen
     if paths.root != Path::new(".").canonicalize()? {
