@@ -4320,6 +4320,10 @@ impl App {
         }
         f.render_widget(Paragraph::new(queue.into_iter().map(|(l, _)| l).collect::<Vec<_>>()), queued);
         self.draw_ask(f, ask);
+        // the longest name sets the column, two spaces after it, so a
+        // description never reads as part of a name
+        let col = commands.iter().map(|(c, _)| c.chars().count()).max().unwrap_or(0) + 1;
+        let room = (list.width as usize).saturating_sub(2 + col + 1);
         let mut lines: Vec<Line> = commands
             .iter()
             .enumerate()
@@ -4333,8 +4337,11 @@ impl App {
                 };
                 Line::from(vec![
                     Span::styled(mark, style.remove_modifier(Modifier::REVERSED)),
-                    Span::styled(format!("{c:<16}"), style),
-                    Span::styled(format!(" {what}"), Style::default().fg(Color::Gray)),
+                    Span::styled(format!("{c:<col$}"), style),
+                    Span::styled(
+                        format!(" {}", if what.chars().count() > room { cut(what, room.saturating_sub(1)) } else { what.to_string() }),
+                        Style::default().fg(Color::Gray),
+                    ),
                 ])
             })
             .collect();
@@ -9881,6 +9888,14 @@ mod tests {
         let text = buffer_text(term.backend().buffer(), false);
         assert!(text.lines().nth(top).is_some_and(|l| l.starts_with(&format!("  {fourth}"))), "{text}");
         assert!(text.lines().nth(top + LIST_ROWS - 2).is_some_and(|l| l.starts_with("› /")), "{text}");
+        // the longest name keeps two spaces before its description; a long one ends in … on its row
+        let mut narrow = ratatui::Terminal::new(ratatui::backend::TestBackend::new(70, 34)).unwrap();
+        app.pick = 5;
+        narrow.draw(|f| app.draw(f)).unwrap();
+        let text = buffer_text(narrow.backend().buffer(), false);
+        let row = text.lines().find(|l| l.contains("/review 3 ok note")).unwrap_or_else(|| panic!("{text}"));
+        assert!(row.contains("/review 3 ok note  approve") && row.ends_with('…') && row.chars().count() <= 70, "{text}");
+        app.pick = 9;
         app.handle(Ev::Click(4, top as u16));
         assert!(app.input.text().starts_with(&fourth), "{} {fourth}", app.input.text());
         assert!(screen("nope", 110, 26, false).is_err());
