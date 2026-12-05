@@ -4377,7 +4377,9 @@ impl App {
         let input_h = if card { 0 } else { rows.len().clamp(1, 8) as u16 + 1 };
         // a permission ask, and a poll the person has not voted on under it
         // (behind the ask it was never seen, semih #5843)
-        let ask_h = (self.ask_lines(f.area().width).len() + self.ballot_lines(f.area().width).len()) as u16;
+        // at most all but 8 rows, so the stream keeps a few (fit cuts the
+        // cards' options to it)
+        let ask_h = ((self.ask_lines(f.area().width).len() + self.ballot_lines(f.area().width).len()) as u16).min(f.area().height.saturating_sub(8));
         // what Tab completes: a command, or a member's name after @
         let commands = self.list();
         let picked = self.pick.min(commands.len().saturating_sub(1));
@@ -5304,7 +5306,7 @@ impl App {
     /// a click going to its poll; the cursor after a why being written.
     fn draw_ballot(&self, f: &mut Frame, area: Rect) {
         let Some((id, ..)) = self.ballot() else { return };
-        let lines = self.ballot_lines(area.width);
+        let lines = fit(self.ballot_lines(area.width), area.height as usize);
         let mut x = area.x;
         for s in lines.get(1).map_or(&[][..], |l| &l.0.spans[..]) {
             if let Some(t) = s.content.strip_prefix(" ☐ poll ").and_then(|r| r.trim().parse().ok()) {
@@ -5332,7 +5334,7 @@ impl App {
     /// seen, semih #5843).
     fn draw_ask(&self, f: &mut Frame, area: Rect) {
         let Some(&ix) = self.asks.front() else { return self.draw_ballot(f, area) };
-        let lines = self.ask_lines(area.width);
+        let lines = fit(self.ask_lines(area.width), area.height as usize);
         let [area, poll] = Layout::vertical([Constraint::Length(lines.len() as u16), Constraint::Min(0)]).areas(area);
         self.draw_ballot(f, poll);
         let mut rows = Vec::new();
@@ -7852,12 +7854,39 @@ fn picker(head: Line<'static>, text: &str, options: &[impl AsRef<str>], at: usiz
         // as Claude Code's: the ❯ in the accent, the number dim
         let mark = Span::styled(if n == at { " ❯ " } else { "   " }, Style::default().fg(Color::Cyan));
         for (r, row) in wrap(o, width - 6).into_iter().enumerate() {
-            let head = if r == 0 { vec![mark.clone(), Span::styled(format!("{}. ", n + 1), dim)] } else { vec![Span::raw("     ")] };
+            let head = if r == 0 { vec![mark.clone(), Span::styled(format!("{}. ", n + 1), dim)] } else { vec![Span::raw("      ")] };
             lines.push((Line::from([head, vec![Span::styled(row, style)]].concat()), Some(n + 1)));
         }
     }
     lines.push((Line::default(), None));
     lines.push((Line::styled(keys, dim), None));
+    lines
+}
+
+/// A picker's lines in `h` rows: past them, the options' rows are cut to
+/// those around the ❯ and a "… N more" row, so its head and its keys stay
+/// (on a short terminal the keys were cut, semih #5997).
+fn fit(mut lines: Vec<(Line<'static>, Option<usize>)>, h: usize) -> Vec<(Line<'static>, Option<usize>)> {
+    let (Some(first), Some(last)) = (lines.iter().position(|l| l.1.is_some()), lines.iter().rposition(|l| l.1.is_some())) else { return lines };
+    let opts = last + 1 - first;
+    // the rows the options may have, one of them the "… N more"
+    let room = h.saturating_sub(lines.len() - opts + 1);
+    if lines.len() <= h || room == 0 {
+        return lines;
+    }
+    let at = lines[first..=last].iter().position(|l| l.0.spans.first().is_some_and(|s| s.content.contains('❯'))).unwrap_or(0);
+    // from the ❯'s option, or as far up as the room lets, at an option's
+    // first row
+    let mut start = at.min(opts - room);
+    while start < at && lines[first + start].1 == lines[first + start - 1].1 {
+        start += 1;
+    }
+    let rest: Vec<_> = lines.split_off(last + 1);
+    let shown: Vec<_> = lines.drain(first..).skip(start).take(room).collect();
+    let more = opts - shown.len();
+    lines.extend(shown);
+    lines.push((Line::styled(format!("   … {more} more rows, ↑↓ to see them"), Style::default().fg(Color::DarkGray)), None));
+    lines.extend(rest);
     lines
 }
 
@@ -9702,8 +9731,19 @@ mod tests {
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 30)).unwrap();
         term.draw(|f| app.draw(f)).unwrap();
         let s = buffer_text(term.backend().buffer(), false);
-        // the option wrapped under its number, not cut
-        assert!(s.contains(" ❯ 1. the top line") && s.contains("\n     members, the top") && s.contains("\n     the members, end\n   2. short"), "{s}");
+        // the option wrapped under its label, not cut
+        assert!(s.contains(" ❯ 1. the top line") && s.contains("\n      members, the top") && s.contains("\n      the members, end\n   2. short"), "{s}");
+        // on a short terminal its keys stay, the options cut around the ❯
+        // (semih #5997)
+        let mut short = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 18)).unwrap();
+        short.draw(|f| app.draw(f)).unwrap();
+        let cut = buffer_text(short.backend().buffer(), false);
+        assert!(cut.contains(" ❯ 1. the top line") && cut.contains("more rows, ↑↓ to see them") && cut.contains("Enter or 1–3 votes"), "{cut}");
+        app.key(KeyEvent::from(KeyCode::Down));
+        short.draw(|f| app.draw(f)).unwrap();
+        let cut = buffer_text(short.backend().buffer(), false);
+        assert!(cut.contains(" ❯ 2. short") && !cut.contains("1. the top line") && cut.contains("Enter or 1–3 votes"), "{cut}");
+        term.draw(|f| app.draw(f)).unwrap();
         let y = s.lines().position(|l| l.contains("2. short")).unwrap_or_else(|| panic!("{s}"));
         app.click(Position::new(3, y as u16));
         let mut options = Vec::new();
