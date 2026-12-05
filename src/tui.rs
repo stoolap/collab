@@ -2290,6 +2290,13 @@ impl App {
                 self.entries[ix].topic = "compacted".into();
                 // the board it read may be gone from its context: whole again
                 self.hub.forget_board(&name);
+                // a summary may drop what it holds and owes: the board's word
+                // on it, after the turn under way (alive only: no start)
+                if let Some(note) = self.compacted_note(&name)
+                    && matches!(self.agents[i].status, Status::Idle | Status::Working | Status::Asking)
+                {
+                    self.tell(i, 0, note);
+                }
                 // one collab asked for, after a merge or /compact: its numbers
                 // stay with the member's last finished task, to weigh it later
                 if !auto && before > 0 && after > 0 {
@@ -3064,6 +3071,30 @@ impl App {
             }
             Some(_) => self.info(format!("/rewind @{name} N: N from 1 to {}", self.agents[i].turns.len())),
         }
+    }
+
+    /// What member `name` is told after its context is compacted: the
+    /// tasks it holds, with what they are accepted on, its own in review,
+    /// and the reviews it owes; none when it has none of them.
+    fn compacted_note(&self, name: &str) -> Option<String> {
+        let mut held = Vec::new();
+        self.hub.write(|s| s.held(&mut held)).ok()?;
+        let mut lines = String::new();
+        for h in &held {
+            if h.owner == name && !h.review {
+                lines.push_str(&format!("\n- task {} is yours: {}", h.id, h.title));
+                for c in self.hub.write(|s| s.accept(h.id)).unwrap_or_default().lines() {
+                    lines.push_str(&format!("\n  - accept: {c}"));
+                }
+            } else if h.owner == name {
+                lines.push_str(&format!("\n- task {} is yours, in review by @{}: {}", h.id, h.reviewer.as_deref().unwrap_or("?"), h.title));
+            } else if h.review && h.reviewer.as_deref() == Some(name) {
+                lines.push_str(&format!("\n- task {} by @{} waits on your review: {}", h.id, h.owner, h.title));
+            }
+        }
+        (!lines.is_empty()).then(|| {
+            format!("[collab] Your context was compacted, and its summary may have dropped some of this; the board says:{lines}\n\nCall `read` for the group's news, then go on.")
+        })
     }
 
     /// Goes back to before member `i`'s turn `k`: its process ends, the
@@ -4866,6 +4897,46 @@ mod tests {
 
     pub(super) fn app() -> App {
         App::offline(&["alice"])
+    }
+
+    #[test]
+    fn a_compacted_member_is_told_what_it_holds_and_owes() {
+        let mut app = App::offline(&["alice", "bob", "carol"]);
+        let compacted = |app: &mut App, i: usize| app.agent_event(i, AgentEvent::Compacted { auto: true, before: 0, after: 0 });
+        let mine = app.hub.add_task("lexer", "alice", None, &["a test for tabs"], i64::MAX, &mut String::new()).unwrap().unwrap();
+        let theirs = app.hub.add_task("parser", "bob", None, &[], i64::MAX, &mut String::new()).unwrap().unwrap();
+        let done = app.hub.add_task("planner", "alice", None, &[], i64::MAX, &mut String::new()).unwrap().unwrap();
+        app.hub
+            .write(|s| {
+                s.claim(mine, "alice", &mut String::new())?;
+                s.claim(theirs, "bob", &mut String::new())?;
+                s.done(theirs, "bob", Some("n"), Some("alice"), &mut String::new())?;
+                s.claim(done, "alice", &mut String::new())?;
+                s.done(done, "alice", Some("n"), Some("bob"), &mut String::new()).map(|_| ())
+            })
+            .unwrap();
+        app.agents[0].status = Status::Working;
+        compacted(&mut app, 0);
+        let note = &app.agents[0].queue.last().expect("no note").1;
+        assert_eq!(
+            note,
+            &format!(
+                "[collab] Your context was compacted, and its summary may have dropped some of this; the board says:\
+                 \n- task {mine} is yours: lexer\n  - accept: a test for tabs\
+                 \n- task {theirs} by @bob waits on your review: parser\
+                 \n- task {done} is yours, in review by @bob: planner\
+                 \n\nCall `read` for the group's news, then go on."
+            )
+        );
+        // a member that holds and owes nothing is told nothing; nor one not
+        // running, which this would start
+        app.agents[2].status = Status::Working;
+        compacted(&mut app, 2);
+        assert!(app.agents[2].queue.is_empty());
+        app.agents[0].status = Status::Exited;
+        app.agents[0].queue.clear();
+        compacted(&mut app, 0);
+        assert!(app.agents[0].queue.is_empty());
     }
 
     #[test]
