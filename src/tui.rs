@@ -811,9 +811,10 @@ impl App {
     }
 
     fn push(&mut self, e: Entry) -> usize {
-        if self.entries.len() >= MAX_ENTRIES {
-            // drop the oldest half; indexes held elsewhere move down with it
-            let cut = MAX_ENTRIES / 2;
+        // drop the oldest half, but never a pending ask: its member waits on
+        // it; indexes held elsewhere move down with it
+        let cut = self.asks.iter().copied().fold(MAX_ENTRIES / 2, usize::min);
+        if self.entries.len() >= MAX_ENTRIES && cut > 0 {
             self.entries.drain(..cut);
             self.tools.retain(|_, i| {
                 *i = i.wrapping_sub(cut);
@@ -4018,6 +4019,31 @@ mod tests {
         app.agent_event(0, AgentEvent::Ask { request_id: "r".into(), tool: "Bash".into(), input, suggestions: serde_json::Value::Null });
         assert_eq!(app.asks.len(), 1);
         assert_eq!(shown(&app), ["Bash rm x"]);
+    }
+
+    #[test]
+    fn a_pending_ask_outlives_the_streams_cut() {
+        let mut app = app();
+        while app.entries.len() < 100 {
+            app.info("x".into());
+        }
+        let input = serde_json::json!({ "command": "rm x" });
+        app.agent_event(0, AgentEvent::Ask { request_id: "r".into(), tool: "Bash".into(), input, suggestions: serde_json::Value::Null });
+        // the stream grows past its bound: it is cut up to the ask, not past it
+        while app.entries.len() < MAX_ENTRIES {
+            app.info("x".into());
+        }
+        app.info("x".into());
+        assert_eq!(app.asks.iter().copied().collect::<Vec<_>>(), [0]);
+        assert!(matches!(app.entries[0].kind, Kind::Ask(AskState::Pending)) && app.entries[0].ask.is_some());
+        // and once answered, the next cut drops it with the oldest half
+        app.asks.pop_front();
+        app.settle(0, AskState::Allowed);
+        while app.entries.len() < MAX_ENTRIES {
+            app.info("x".into());
+        }
+        app.info("x".into());
+        assert!(app.asks.is_empty() && app.entries.len() == MAX_ENTRIES / 2 + 1);
     }
 
     #[test]
