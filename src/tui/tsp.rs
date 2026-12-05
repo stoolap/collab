@@ -1186,7 +1186,7 @@ impl App {
             // the spinner is collab's bloom in pixels (semih #4928 #4936); tern's ring
             // until the blob is there
             let spin: Node<Msg> = match &self.spin {
-                Some(blob) => ui::image().blob(blob.clone()).w(16.0).h(16.0).alt("working").key("spin").role("collab.spin").into(),
+                Some(blob) => ui::image().blob(blob.clone()).w(18.0).h(18.0).alt("working").key("spin").role("collab.spin").into(),
                 None => ui::spinner().key("spin").style(ui::SpinnerStyle::Orbit).into(),
             };
             let working = ui::row()
