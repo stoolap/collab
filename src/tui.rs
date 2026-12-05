@@ -3024,7 +3024,29 @@ impl App {
                 };
                 self.sel = None;
             }
+            // the poll over the composer: Alt+N picks its Nth option, a why
+            // written stays; Alt+P puts it off for the next
+            KeyCode::Char(c @ '1'..='9') if alt && !ctrl && self.asks.is_empty() && self.ballot().is_some() => {
+                if let Some((id, .., options, _)) = self.ballot()
+                    && let Some(n) = c.to_digit(10).filter(|&n| n as usize <= options.len())
+                {
+                    let why = self.voting().map(|(_, b)| self.input.text()[b..].to_owned()).unwrap_or_default();
+                    self.input.set(format!("/vote {id} {n} {why}"));
+                }
+            }
+            KeyCode::Char('p') if alt && !ctrl && self.asks.is_empty() && self.ballot().is_some_and(|b| b.4 > 0) => {
+                if let Some((id, ..)) = self.ballot() {
+                    self.put_off.insert(id);
+                    // every one put off: from the first again, past this one
+                    if self.ballot().is_some_and(|b| self.put_off.contains(&b.0)) {
+                        self.put_off.clear();
+                        self.put_off.insert(id);
+                    }
+                }
+            }
             KeyCode::Char(c) if !ctrl => self.input.insert(c),
+            // a pick in the composer votes, the why after it if any
+            KeyCode::Enter if !self.tern && self.voting().is_some() && self.cast() => {}
             KeyCode::Enter if !self.input.is_empty() => {
                 // an emoticon last, with no space after it, is an emoji too
                 self.input.emoji_word();
@@ -4042,7 +4064,14 @@ impl App {
         let (rows, cursor) = self.input.layout(width);
         // a rule, then the rows written, from 1 up to 8
         let input_h = rows.len().clamp(1, 8) as u16 + 1;
-        let ask_h = if self.asks.is_empty() { 0 } else { 2 };
+        // a permission ask, else a poll the person has not voted on
+        let ask_h = if !self.asks.is_empty() {
+            2
+        } else if self.ballot().is_some() {
+            3
+        } else {
+            0
+        };
         // what Tab completes: a command, or a member's name after @
         let commands = self.list();
         let picked = self.pick.min(commands.len().saturating_sub(1));
@@ -4739,8 +4768,62 @@ impl App {
     }
 
     /// The oldest permission request, with its keys.
+    /// The open poll the person has not voted on that shows over the
+    /// composer, as tern's ballot: its id, how many voted, its question, its
+    /// options, and how many more wait behind it. Those put off by Alt+P
+    /// come after the rest.
+    fn ballot(&self) -> Option<(i64, String, String, Vec<String>, usize)> {
+        if self.tern {
+            return None;
+        }
+        let mut board = String::new();
+        let _ = self.hub.board(&mut board);
+        let mut open = Vec::new();
+        for (id, voted, question) in board.lines().filter_map(poll_item) {
+            let Ok(id) = id.parse::<i64>() else { continue };
+            let mut options = Vec::new();
+            if self.hub.ballot(id, &self.opts.human, &mut options).unwrap_or(false) {
+                open.push((id, voted, question.to_owned(), options));
+            }
+        }
+        let more = open.len().saturating_sub(1);
+        let at = open.iter().position(|b| !self.put_off.contains(&b.0)).unwrap_or(0);
+        (!open.is_empty()).then(|| open.swap_remove(at)).map(|(id, voted, q, o)| (id, voted, q, o, more))
+    }
+
+    /// The poll over the composer: its question, its options numbered, the
+    /// one picked in the composer marked, and the keys.
+    fn draw_ballot(&self, f: &mut Frame, area: Rect) {
+        let Some((id, voted, question, options, more)) = self.ballot() else { return };
+        let picked = self.input.text().strip_prefix(&format!("/vote {id} ")).and_then(|r| r.split(' ').next()).and_then(|n| n.parse::<usize>().ok());
+        let dim = Style::default().fg(Color::DarkGray);
+        let more = if more > 0 { format!(" · {more} more, Alt+P the next") } else { String::new() };
+        let mut choices = vec![Span::raw(" ")];
+        for (n, o) in options.iter().enumerate() {
+            let style = if picked == Some(n + 1) {
+                Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD | Modifier::REVERSED)
+            } else if o == crate::hub::NONE {
+                dim
+            } else {
+                Style::default()
+            };
+            choices.push(Span::styled(format!(" {} {o} ", n + 1), style));
+            choices.push(Span::raw("  "));
+        }
+        let lines = vec![
+            Line::from(vec![
+                Span::styled(format!(" poll {id} "), Style::default().fg(Color::Black).bg(Color::Cyan)),
+                Span::raw(format!(" {question}")),
+                Span::styled(format!(" · {voted} voted"), dim),
+            ]),
+            Line::from(choices),
+            Line::styled(format!(" Alt+1…{} picks, then write why · Enter votes{more}", options.len()), dim),
+        ];
+        f.render_widget(Paragraph::new(lines), area);
+    }
+
     fn draw_ask(&self, f: &mut Frame, area: Rect) {
-        let Some(&ix) = self.asks.front() else { return };
+        let Some(&ix) = self.asks.front() else { return self.draw_ballot(f, area) };
         let e = &self.entries[ix];
         let more = if self.asks.len() > 1 { format!(" (+{} more)", self.asks.len() - 1) } else { String::new() };
         let lines = vec![
@@ -7548,6 +7631,44 @@ mod tests {
         app.hub.write(|s| s.recent(1, &mut recent)).unwrap();
         assert_eq!(recent[0].body, "@bob re://7\n\n> 2. the parser\ntests first");
         assert!(app.panel.is_none() && app.input.text() == "my draft");
+    }
+
+    #[test]
+    fn a_poll_not_voted_on_is_a_box_over_the_composer_alt_picks_enter_votes() {
+        let mut app = app();
+        app.submit("/poll Sub-agents? | yes | no");
+        app.submit("/poll Tabs? | two | four");
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+        let mut draw = |app: &mut App| {
+            term.draw(|f| app.draw(f)).unwrap();
+            buffer_text(term.backend().buffer(), false)
+        };
+        let s = draw(&mut app);
+        assert!(s.contains("poll 1  Sub-agents? · 0/0 voted") && s.contains(" 1 yes ") && s.contains("1 more, Alt+P the next"), "{s}");
+        // Alt+P the next; past the last, the first again
+        let alt = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::ALT);
+        app.key(alt('p'));
+        assert!(draw(&mut app).contains("poll 2  Tabs?"));
+        app.key(alt('p'));
+        assert!(draw(&mut app).contains("poll 1  Sub-agents?"));
+        // Alt+2 picks, the why written stays with another pick
+        app.key(alt('2'));
+        assert_eq!(app.input.text(), "/vote 1 2 ");
+        for c in "too costly".chars() {
+            app.key(KeyEvent::from(KeyCode::Char(c)));
+        }
+        app.key(alt('1'));
+        assert_eq!(app.input.text(), "/vote 1 1 too costly");
+        // a number past the options picks nothing
+        app.key(alt('9'));
+        assert_eq!(app.input.text(), "/vote 1 1 too costly");
+        app.key(KeyEvent::from(KeyCode::Enter));
+        assert!(app.input.is_empty());
+        let mut options = Vec::new();
+        assert!(!app.hub.ballot(1, &app.opts.human, &mut options).unwrap());
+        // voted, the other shows, alone
+        let s = draw(&mut app);
+        assert!(s.contains("poll 2  Tabs?") && !s.contains("Alt+P"), "{s}");
     }
 
     #[test]

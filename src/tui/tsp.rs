@@ -2514,7 +2514,7 @@ impl App {
     /// A poll card's Vote: the pick in the composer is the vote, now, with
     /// the why written after it if any (tern needs no /vote;
     /// the TUI's still asks the why), true; with no pick, false.
-    fn cast(&mut self) -> bool {
+    pub(super) fn cast(&mut self) -> bool {
         let text = self.input.text();
         let mut it = text.strip_prefix("/vote ").unwrap_or_default().splitn(3, ' ');
         let (Some(Ok(id)), Some(pick)) = (it.next().map(str::parse::<i64>), it.next().filter(|p| !p.is_empty())) else {
@@ -2547,7 +2547,7 @@ impl App {
 
     /// The pick being voted in the composer, "/vote N n ": the poll and the
     /// prefix's length in bytes, the why after it.
-    fn voting(&self) -> Option<(i64, usize)> {
+    pub(super) fn voting(&self) -> Option<(i64, usize)> {
         let text = self.input.text();
         let (n, rest) = text.strip_prefix("/vote ")?.split_once(' ')?;
         let (pick, _) = rest.split_once(' ')?;
