@@ -7326,7 +7326,10 @@ fn diff_line(mark: Mark, l: String, w: usize) -> Line<'static> {
         Mark::Add => ("+ ", Color::Green, Color::Rgb(22, 62, 34)),
     };
     let ground = Style::default().bg(bg);
-    Line::from(vec![Span::styled(sign, ground.fg(sign_fg)), Span::styled(format!("{l:<0$}", w.saturating_sub(2)), ground)])
+    // padded by cells, not chars: a wide character takes two
+    let text = Span::styled(l, ground);
+    let pad = " ".repeat(w.saturating_sub(2 + text.width()));
+    Line::from(vec![Span::styled(sign, ground.fg(sign_fg)), text, Span::styled(pad, ground)])
 }
 
 /// How long a call took, for its line: none under a second.
@@ -8065,6 +8068,8 @@ mod tests {
         assert_eq!((l.width(), l.spans[0].style.fg, l.spans[1].style.bg), (20, Some(Color::Green), Some(Color::Rgb(22, 62, 34))));
         let l = diff_line(Mark::of(' '), "x".into(), 20);
         assert_eq!((l.width(), l.spans[1].style.bg), (3, None));
+        // a wide character takes two cells: the ground still ends at the width
+        assert_eq!(diff_line(Mark::of('+'), "日本".into(), 20).width(), 20);
     }
 
     #[test]
