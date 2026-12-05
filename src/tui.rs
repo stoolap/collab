@@ -4436,10 +4436,12 @@ impl App {
             self.hits.borrow_mut().retain(|(r, _)| !r.intersects(under));
             f.render_widget(Clear, under);
         }
-        // the panels' room: in from the sides, down to the ask, never over
-        // the composer
+        // the panels' room: in from the sides, a blank row under the status
+        // line (on it, a panel's top border ran into it, semih #5878), down
+        // to the ask, never over the composer
         let mut room = f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 });
-        room.height = room.height.min(ask.y.saturating_sub(room.y));
+        room.y += 1;
+        room.height = room.height.saturating_sub(1).min(ask.y.saturating_sub(room.y));
         if let Some((ix, scroll)) = self.detail {
             let e = &self.entries[ix];
             let area = room;
@@ -9017,7 +9019,8 @@ mod tests {
         assert_eq!(app.sel, Some(0));
         app.key(KeyEvent::from(KeyCode::Enter));
         let s = draw(&app);
-        assert!(s.lines().nth(3).is_some_and(|l| l.contains('└')), "{s}");
+        // a blank row between the status line and its top border
+        assert!(s.lines().nth(1).is_some_and(|l| l.trim().is_empty()) && s.lines().nth(4).is_some_and(|l| l.contains('└')), "{s}");
         // in a full stream a click selects in place: nothing moves
         app.key(KeyEvent::from(KeyCode::Esc));
         app.key(KeyEvent::from(KeyCode::Esc));
