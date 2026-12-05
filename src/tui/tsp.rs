@@ -363,10 +363,36 @@ pub(super) enum Msg {
     PlanVerdict(bool),
 }
 
-/// The name a click's use is counted by, its variant's ("Spend", "Peek");
-/// none for typing, sending and the caret.
+/// The name a click's use is counted by: the command's it does ("$" for
+/// Spend), else its variant's ("Peek"); none for typing, sending and the
+/// caret, nor for a click that writes a command to send or picks in a
+/// command's picker: that command is counted once, as it is sent.
 fn button(m: &Msg) -> Option<String> {
-    if matches!(m, Msg::Send(_) | Msg::Edit(..) | Msg::WhyEdit(..) | Msg::Submit | Msg::Focus) {
+    let command = match m {
+        Msg::Spend => "$",
+        Msg::Restart => "/restart",
+        Msg::Resume => "/resume",
+        Msg::StopAll => "/stop",
+        Msg::Cast => "/vote",
+        Msg::BranchMerge => "/merge",
+        _ => "",
+    };
+    if !command.is_empty() {
+        return Some(command.to_owned());
+    }
+    if matches!(
+        m,
+        Msg::Send(_)
+            | Msg::Edit(..)
+            | Msg::WhyEdit(..)
+            | Msg::Submit
+            | Msg::Focus
+            | Msg::Review(..)
+            | Msg::Model(_)
+            | Msg::Effort(_)
+            | Msg::Rewind(_)
+            | Msg::Copy(_)
+    ) {
         return None;
     }
     let name = format!("{m:?}");
@@ -4417,9 +4443,12 @@ mod tests {
 
     #[test]
     fn a_button_is_counted_by_its_name_and_typing_is_not() {
-        assert_eq!(button(&Msg::Spend).as_deref(), Some("Spend"));
         assert_eq!(button(&Msg::Peek("alice".into())).as_deref(), Some("Peek"));
-        assert_eq!(button(&Msg::Review(3, "ok".into())).as_deref(), Some("Review"));
+        // a button that does a command is counted as that command
+        assert_eq!(button(&Msg::Spend).as_deref(), Some("$"));
+        assert_eq!(button(&Msg::Resume).as_deref(), Some("/resume"));
+        // Approve writes /review into the composer: counted as it is sent
+        assert_eq!(button(&Msg::Review(3, "ok".into())), None);
         for typing in [Msg::Send("hi".into()), Msg::Edit(0, 0, "h".into(), 1, 0), Msg::Submit, Msg::Focus] {
             assert_eq!(button(&typing), None);
         }
