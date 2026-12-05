@@ -123,6 +123,7 @@ pub struct Session {
     open_leaves: Statement,
     prs: Statement,
     merges: Statement,
+    flow: Statement,
     kept_get: Statement,
     set_kept: Statement,
     kept: Statement,
@@ -206,6 +207,9 @@ impl Session {
             open_leaves: db.prepare("SELECT COUNT(*) FROM tasks t WHERE t.status = 'open' AND NOT EXISTS (SELECT 1 FROM tasks p WHERE p.parent = t.id)")?,
             prs: db.prepare("SELECT body, at FROM messages WHERE kind = 'pr' ORDER BY id DESC LIMIT $1")?,
             merges: db.prepare("SELECT body FROM messages WHERE kind = 'merge' AND body LIKE 'merged %' ORDER BY id DESC LIMIT $1")?,
+            flow: db.prepare(
+                "SELECT kind, body, at FROM messages WHERE author = 'collab' AND kind IN ('claim', 'done', 'check', 'review', 'merge', 'drop') ORDER BY id DESC LIMIT $1",
+            )?,
             kept_get: db.prepare("SELECT kept FROM messages WHERE id = $1")?,
             set_kept: db.prepare("UPDATE messages SET kept = $2 WHERE id = $1")?,
             kept: db.prepare("SELECT id, author, kind, body FROM messages WHERE kept = true ORDER BY id")?,
@@ -420,6 +424,20 @@ impl Session {
         while rows.advance() {
             out.push(text(rows.current_row(), 0).to_owned());
         }
+        rows.error().map_or(Ok(()), Err)
+    }
+
+    /// collab's last `limit` notices of a task's way to the main checkout
+    /// (claim, done, check, review, merge, drop), oldest first: kind, body,
+    /// and when, in ms since the epoch.
+    pub fn flow(&self, limit: i64, out: &mut Vec<(String, String, i64)>) -> Result<()> {
+        let mut rows = self.flow.query((limit,))?;
+        while rows.advance() {
+            let r = rows.current_row();
+            let at = r.get(2).and_then(Value::as_timestamp).map_or(0, |t| t.timestamp_millis());
+            out.push((text(r, 0).to_owned(), text(r, 1).to_owned(), at));
+        }
+        out.reverse();
         rows.error().map_or(Ok(()), Err)
     }
 

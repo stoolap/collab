@@ -1,0 +1,15 @@
+# the Tape: under the members' lanes a lane per task the group moved,
+# its stages from collab's notices: at work, its check, in review
+type "@ann go"
+key Return
+settle 1
+# real time for the tasks' notices
+split down
+run "sleep 18" done
+settle 1
+close
+settle 2
+# the tray's Tape button
+click 933 579
+settle 1
+shot tape

@@ -80,6 +80,125 @@ const PEEK_CALLS: usize = 8;
 const JOB_LINES: usize = 200;
 /// How many of a member's latest tool calls the Work Tape shows.
 const TAPE_SPANS: usize = 200;
+/// How many of collab's last task notices the Tape's task lanes read.
+const TAPE_FLOW: i64 = 400;
+/// How many tasks the Tape shows a lane for, the latest.
+const TAPE_TASKS: usize = 12;
+
+/// A task's way to the main checkout on the Tape: its owner, its stages
+/// (label, start, end once over, failed), and how it ended.
+#[derive(Debug, Default, PartialEq)]
+struct TaskLane {
+    id: i64,
+    owner: String,
+    stages: Vec<(String, i64, Option<i64>, bool)>,
+    merged: bool,
+    dropped: bool,
+}
+
+impl TaskLane {
+    /// Ends the stage it is in, named again when `label` says how it went.
+    fn end(&mut self, at: i64, failed: bool, label: Option<String>) {
+        if let Some(s) = self.stages.last_mut().filter(|s| s.2.is_none()) {
+            s.2 = Some(at);
+            s.3 = failed;
+            if let Some(l) = label {
+                s.0 = l;
+            }
+        }
+    }
+
+    fn begin(&mut self, label: String, at: i64) {
+        self.stages.push((label, at, None, false));
+    }
+}
+
+/// The tasks' lanes from collab's notices, oldest first: the owner works
+/// (claim, or a send-back, to done), the check runs (done to its result),
+/// the reviewer reads (check to approval), the branch waits (approval to
+/// its merge). A failed check or a send-back fails its stage.
+fn task_lanes(flow: &[(String, String, i64)]) -> Vec<TaskLane> {
+    let mut lanes: Vec<TaskLane> = Vec::new();
+    let first = |body: &str| body.split_whitespace().next().unwrap_or_default().trim_start_matches('@').to_owned();
+    for (kind, body, at) in flow {
+        let at = *at;
+        if kind == "merge" {
+            // the owner's approved tasks are what its branch brought
+            let Some(owner) = body.strip_prefix("merged collab/").and_then(|r| r.split(' ').next()) else { continue };
+            for l in lanes.iter_mut().filter(|l| l.owner == owner && l.stages.last().is_some_and(|s| s.2.is_none() && s.0 == "waits for merge")) {
+                l.end(at, false, Some("merged".into()));
+                l.merged = true;
+            }
+            continue;
+        }
+        let Some(id) = body
+            .lines()
+            .next()
+            .and_then(|l| l.split_once(" task "))
+            .and_then(|(_, r)| r[..r.find(|c: char| !c.is_ascii_digit()).unwrap_or(r.len())].parse().ok())
+        else {
+            continue;
+        };
+        let ix = match lanes.iter().position(|l| l.id == id) {
+            Some(ix) => ix,
+            None => {
+                lanes.push(TaskLane { id, ..Default::default() });
+                lanes.len() - 1
+            }
+        };
+        let l = &mut lanes[ix];
+        match kind.as_str() {
+            "claim" => {
+                l.owner = first(body);
+                l.begin(format!("@{} works on it", l.owner), at);
+            }
+            "done" => {
+                l.owner = first(body);
+                l.end(at, false, None);
+                // with no check its reviewer reads it now; alone, it is approved
+                let next = match body {
+                    b if b.contains(" once its check passes") => "check",
+                    b if b.contains(" reviews it") => "review",
+                    _ => "waits for merge",
+                };
+                l.begin(next.into(), at);
+            }
+            // a rebase's check: the approval holds
+            "check" if body.starts_with('✓') && body.contains("approval carries over") => {
+                l.end(at, false, None);
+                l.begin("waits for merge".into(), at);
+            }
+            // a check no one waits on to review (alone) changes no stage
+            "check" if body.starts_with('✓') => {
+                if l.stages.last().is_some_and(|s| s.2.is_none() && s.0 == "check") {
+                    l.end(at, false, None);
+                    l.begin("review".into(), at);
+                }
+            }
+            "check" => {
+                l.end(at, true, Some("check failed".into()));
+                l.begin(format!("@{} fixes it", l.owner), at);
+            }
+            "review" => {
+                let by = first(body);
+                if body.contains(" approved task ") {
+                    l.end(at, false, Some(format!("@{by} approved it")));
+                    l.begin("waits for merge".into(), at);
+                } else {
+                    // collab sends back a failed check
+                    let label = if by == crate::hub::SYSTEM { "check failed".to_owned() } else { format!("@{by} sent it back") };
+                    l.end(at, true, Some(label));
+                    l.begin(format!("@{} fixes it", l.owner), at);
+                }
+            }
+            _ => {
+                l.end(at, true, None);
+                l.dropped = body.contains(" dropped task ");
+            }
+        }
+    }
+    lanes
+}
 
 #[derive(Clone)]
 pub(super) enum Msg {
@@ -1272,7 +1391,8 @@ impl App {
 
     /// tern's Work Tape over the whole view: a lane per member, a span per
     /// tool call it made, from when it began to when it ended (open while
-    /// it runs), with its line as the label.
+    /// it runs), with its line as the label; under them a lane per task the
+    /// group moved, its stages from collab's notices.
     fn tape(&self) -> Node<Msg> {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
         let ms = |since: Instant| now.saturating_sub(since.elapsed().as_millis() as u64);
@@ -1324,6 +1444,48 @@ impl App {
             if a.cost() > 0.0 {
                 lane = lane.prop("meta", format!("${:.2}", a.cost()));
             }
+            lanes.push(lane.children(spans).into());
+        }
+        // a lane per task the group moved since the stream began: where its
+        // time went, at work, in its check, in review, waiting for its merge
+        let began = self.entries.first().map_or(now, |e| ms(e.since)) as i64;
+        let mut flow = Vec::new();
+        let _ = self.hub.flow(TAPE_FLOW, &mut flow);
+        let mut tasks = task_lanes(&flow);
+        tasks.retain(|l| l.stages.iter().any(|s| s.2.is_none_or(|t1| t1 >= began)));
+        tasks.sort_by_key(|l| l.id);
+        for l in &tasks[tasks.len().saturating_sub(TAPE_TASKS)..] {
+            let mut spans: Vec<Node<Msg>> = Vec::new();
+            for (n, (label, t0, t1, failed)) in l.stages.iter().enumerate() {
+                start = start.min(*t0 as u64);
+                let state = match (t1, failed) {
+                    (None, _) => "run",
+                    (_, true) => "err",
+                    _ => "ok",
+                };
+                let mut span = ui::row().key(n).role("omp.tape.span").prop("t0", t0).prop("state", state).prop("label", label.clone());
+                if let Some(t1) = t1 {
+                    span = span.prop("t1", t1);
+                }
+                spans.push(span.into());
+            }
+            let status = match l.stages.last() {
+                Some((_, _, None, _)) => "running",
+                _ if l.merged => "done",
+                _ if l.dropped => "stopped",
+                _ => "queued",
+            };
+            // a lane whose claim is older than the notices read has no owner yet
+            let owner = if l.owner.is_empty() { String::new() } else { format!("@{} · ", l.owner) };
+            let meta = format!("{owner}{}", self.titles.get(&l.id).map_or(String::new(), |t| cut(t, 48)));
+            let lane = ui::col()
+                .key(format!("task {}", l.id))
+                .role("omp.tape.lane")
+                .prop("ref", format!("task {}", l.id))
+                .prop("name", format!("task {}", l.id))
+                .prop("kind", "job")
+                .prop("status", status)
+                .prop("meta", meta.trim_end_matches(" · ").to_owned());
             lanes.push(lane.children(spans).into());
         }
         let value = |a: &tern_sdk::wire::Action| a.value.as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_owned();
@@ -4138,6 +4300,78 @@ mod tests {
         app.settle(ix, AskState::Denied);
         let span = tape(&app)["c"][0]["c"][1]["p"].clone();
         assert!(span["state"] == "err" && span["t1"].as_u64() >= span["t0"].as_u64(), "{span}");
+    }
+
+    #[test]
+    fn a_task_is_a_lane_of_its_stages_on_the_tape() {
+        let n = |kind: &str, body: &str, at: i64| (kind.to_owned(), body.to_owned(), at);
+        let flow = [
+            n("claim", "@ann claimed task 7: Lexer", 10),
+            n("done", "@ann finished task 7 at abc (x); @bob reviews it once its check passes", 20),
+            n("check", "✓ task 7's check passed at abc in 0m10s: @bob reviews it", 30),
+            n("review", "@bob sent back task 7 by @ann (Lexer): a.rs:1", 40),
+            n("done", "@ann finished task 7 at abd (y); @bob reviews it once its check passes", 50),
+            n("review", "@collab sent back task 7 by @ann (Lexer): its check failed at abd", 60),
+            n("done", "@ann finished task 7 at abe (z); @bob reviews it once its check passes", 70),
+            n("check", "✓ task 7's check passed at abe in 0m10s: @bob reviews it", 80),
+            n("review", "@bob approved task 7 by @ann (Lexer): ok", 90),
+            n("claim", "@bob claimed task 8: Parser", 95),
+            n("merge", "merged collab/bob into master (a..b): 1 file changed", 97),
+            n("merge", "merged collab/ann into master (a..c): 1 file changed", 100),
+            n("check", "✓ task 6's check passed at f00 in 0m09s: its approval carries over the rebase, @bob can call ready", 98),
+            // alone: approved as it is, its check no stage of its own
+            n("done", "@ann finished task 9 at f01 (w)", 99),
+            n("check", "✓ task 9's check passed at f01 in 0m09s", 99),
+        ];
+        let lanes = task_lanes(&flow);
+        fn s(l: &TaskLane) -> Vec<(&str, i64, Option<i64>, bool)> {
+            l.stages.iter().map(|(label, t0, t1, err)| (label.as_str(), *t0, *t1, *err)).collect()
+        }
+        assert_eq!(
+            s(&lanes[0]),
+            [
+                ("@ann works on it", 10, Some(20), false),
+                ("check", 20, Some(30), false),
+                ("@bob sent it back", 30, Some(40), true),
+                ("@ann fixes it", 40, Some(50), false),
+                ("check failed", 50, Some(60), true),
+                ("@ann fixes it", 60, Some(70), false),
+                ("check", 70, Some(80), false),
+                ("@bob approved it", 80, Some(90), false),
+                ("merged", 90, Some(100), false),
+            ]
+        );
+        assert!(lanes[0].merged && lanes[0].owner == "ann");
+        // bob's merge brings none of his: task 8 is still at work
+        assert_eq!((s(&lanes[1]), lanes[1].merged), (vec![("@bob works on it", 95, None, false)], false));
+        // a lane whose claim is older than the notices: no owner, a rebase's
+        // check leaves it waiting for its merge
+        assert_eq!((lanes[2].id, lanes[2].owner.as_str(), s(&lanes[2])), (6, "", vec![("waits for merge", 98, None, false)]));
+        assert_eq!((lanes[3].id, s(&lanes[3])), (9, vec![("waits for merge", 99, None, false)]));
+
+        // on the Tape, under the members: its spans, its owner and title
+        let mut app = app();
+        app.hub.post("collab", "claim", "@alice claimed task 3: Lexer: numbers").unwrap();
+        app.titles.insert(3, "Lexer: numbers".into());
+        app.hub.post("collab", "done", "@alice finished task 3 at abc (x); @bob reviews it: look at the change, then call review with task 3").unwrap();
+        app.hub.post("collab", "drop", "@alice dropped task 2 (Old): not needed").unwrap();
+        app.tape = true;
+        let layer = app.view().regions()[2].expect("the layer").to_json();
+        let t = layer["c"].as_array().unwrap().iter().find(|n| n["p"]["role"] == "omp.overlay.tape").cloned().unwrap()["c"][0].clone();
+        let lane = t["c"].as_array().unwrap().iter().find(|l| l["p"]["ref"] == "task 3").cloned().expect("task 3's lane");
+        assert_eq!(
+            (&lane["p"]["kind"], &lane["p"]["status"], &lane["p"]["meta"]),
+            (&serde_json::json!("job"), &serde_json::json!("running"), &serde_json::json!("@alice · Lexer: numbers"))
+        );
+        let spans: Vec<_> =
+            lane["c"].as_array().unwrap().iter().map(|s| (s["p"]["label"].clone(), s["p"]["state"].clone(), s["p"].get("t1").is_some())).collect();
+        assert_eq!(
+            spans,
+            [(serde_json::json!("@alice works on it"), serde_json::json!("ok"), true), (serde_json::json!("review"), serde_json::json!("run"), false)]
+        );
+        // a drop with no stage open: its lane is stopped, with nothing on it
+        // since the stream began
+        assert!(t["c"].as_array().unwrap().iter().all(|l| l["p"]["ref"] != "task 2"));
     }
 
     #[test]

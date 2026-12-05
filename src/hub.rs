@@ -378,6 +378,12 @@ impl Hub {
         self.lock().session.metrics(out)
     }
 
+    /// collab's last `limit` notices of tasks' ways to the main checkout,
+    /// for the Tape's task lanes.
+    pub fn flow(&self, limit: i64, out: &mut Vec<(String, String, i64)>) -> stoolap::Result<()> {
+        self.lock().session.flow(limit, out)
+    }
+
     /// Appends the task board to `out`, querying only after a change.
     pub fn board(&self, out: &mut String) -> stoolap::Result<()> {
         let mut st = self.lock();
