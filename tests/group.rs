@@ -1328,6 +1328,23 @@ fn a_task_added_without_reading_a_new_one_is_refused() {
 }
 
 #[test]
+fn a_task_from_a_message_names_it_and_is_claimed_at_once() {
+    let g = group();
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    a.call("post", json!({"kind": "finding", "body": "the lexer drops tabs"}));
+    let t = b.call("read", json!({})).0;
+    let m: i64 = t.split('#').nth(1).and_then(|s| s.split(' ').next()).and_then(|s| s.parse().ok()).expect(&t);
+    // one he has not read is not named
+    let (t, err) = b.call("task", json!({"title": "keep tabs", "from": m + 50}));
+    assert!(err && t.contains("not one you have read"), "{t}");
+    let (t, err) = b.call("task", json!({"title": "keep tabs", "from": m, "claim": true}));
+    assert!(!err && t.starts_with("added task 1; claimed task 1"), "{t}");
+    let t = a.call("read", json!({})).0;
+    assert!(t.contains(&format!("@bob added task 1: keep tabs (from #{m})")) && t.contains("@bob claimed task 1"), "{t}");
+}
+
+#[test]
 fn a_task_is_dropped_by_its_owner_or_its_author() {
     let g = group();
     let mut a = Client::join(&g, "alice");

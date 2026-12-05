@@ -462,6 +462,9 @@ struct TaskArgs<'a> {
     parent: Option<i64>,
     #[serde(borrow, default)]
     accept: Vec<Cow<'a, str>>,
+    from: Option<i64>,
+    #[serde(default)]
+    claim: bool,
 }
 
 #[derive(Deserialize)]
@@ -779,7 +782,14 @@ impl Conn {
                     return Err("an accept criterion is one line".into());
                 }
                 let seen = self.seen();
-                let Some(n) = self.hub.add_task(title, &self.name, a.parent, &accept, seen, &mut b.scratch).map_err(db)? else {
+                // the message it comes from, named in its title as the
+                // group names one: "(from #N)"
+                let title = match a.from {
+                    Some(m) if m < 1 || m > seen => return Err(format!("message {m} is not one you have read")),
+                    Some(m) => Cow::Owned(format!("{title} (from #{m})")),
+                    None => Cow::Borrowed(title),
+                };
+                let Some(n) = self.hub.add_task(&title, &self.name, a.parent, &accept, seen, &mut b.scratch).map_err(db)? else {
                     b.text.push_str(
                         "Not added: the group has new messages since your last read; someone may \
                          have taken this work already. Read them; then add the task again, or not \
@@ -789,6 +799,12 @@ impl Conn {
                     return Ok(Some(false));
                 };
                 let _ = write!(b.text, "added task {n}");
+                // claimed as a claim call claims it, its answer after this one
+                if a.claim {
+                    b.text.push_str("; ");
+                    let id_arg = RawValue::from_string(format!("{{\"id\":{n}}}")).map_err(bad)?;
+                    return self.tool(Call { name: "claim", arguments: Some(&id_arg) }, id, jobs, b);
+                }
                 Ok(Some(true))
             }
             "claim" | "done" => {
