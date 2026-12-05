@@ -5555,8 +5555,30 @@ impl App {
         f.render_widget(block, area);
         let foot = if self.noting.is_some() { 2 } else { 1 };
         let [body, foot_area] = Layout::vertical([Constraint::Min(1), Constraint::Length(foot)]).areas(inner);
+        // wrapped here, not by the Paragraph, so the picked row's place is
+        // counted in the rows drawn (Fable #7): prose at its words under its
+        // indent, code cut at the width
+        let width = (body.width as usize).saturating_sub(1).max(1);
+        let rows = |l: &str, code: bool| -> Vec<String> {
+            if code {
+                let mut out = vec![String::new()];
+                let mut w = 0;
+                for c in l.chars() {
+                    let cw = c.width().unwrap_or(0);
+                    if w + cw > width {
+                        out.push(String::new());
+                        w = 0;
+                    }
+                    out.last_mut().expect("one row").push(c);
+                    w += cw;
+                }
+                return out;
+            }
+            let indent = &l[..l.len() - l.trim_start().len()];
+            wrap(l.trim_start(), width.saturating_sub(indent.chars().count()).max(1)).into_iter().map(|r| format!("{indent}{r}")).collect()
+        };
         let mut lines = Vec::new();
-        let mut at = 0;
+        let (mut at, mut end) = (0, 0);
         for (n, text) in tsp::plan_rows(&e.detail).into_iter().enumerate() {
             if n == row {
                 at = lines.len();
@@ -5564,18 +5586,29 @@ impl App {
             // a code block's lines, not its fences
             let code = text.trim_start().starts_with("```");
             for l in text.lines().filter(|l| !(code && l.trim_start().starts_with("```"))) {
-                let mut line = Line::styled(format!(" {l}"), if code { Style::default().fg(Color::Cyan) } else { Style::default() });
-                if n == row {
-                    line = line.patch_style(Modifier::REVERSED);
+                for r in rows(l, code) {
+                    let mut line = Line::styled(format!(" {r}"), if code { Style::default().fg(Color::Cyan) } else { Style::default() });
+                    if n == row {
+                        line = line.patch_style(Modifier::REVERSED);
+                    }
+                    lines.push(line);
                 }
-                lines.push(line);
+            }
+            if n == row {
+                end = lines.len().saturating_sub(1).max(at);
             }
             for (_, note) in notes.iter().filter(|x| x.0 == n) {
-                lines.push(Line::styled(format!("   ✎ {note}"), Style::default().fg(Color::Yellow)));
+                lines.extend(
+                    wrap(note, width.saturating_sub(4).max(1))
+                        .into_iter()
+                        .enumerate()
+                        .map(|(k, r)| Line::styled(format!("{}{r}", if k == 0 { "   ✎ " } else { "     " }), Style::default().fg(Color::Yellow))),
+                );
             }
         }
-        let top = at.saturating_sub(body.height.saturating_sub(1) as usize);
-        f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).scroll((top.min(u16::MAX as usize) as u16, 0)), body);
+        // the picked row's last row on screen, and its first
+        let top = end.saturating_sub(body.height.saturating_sub(1) as usize).min(at);
+        f.render_widget(Paragraph::new(lines).scroll((top.min(u16::MAX as usize) as u16, 0)), body);
         let foot_lines = match self.noting {
             Some((noted, _)) => {
                 let (before, after) = self.input.text().split_at(self.input.cursor());
@@ -9829,6 +9862,16 @@ mod tests {
         app.hub.write(|s| s.recent(1, &mut recent)).unwrap();
         assert_eq!(recent[0].body, "@bob re://7\n\n> 2. the parser\ntests first");
         assert!(app.panel.is_none() && app.input.text() == "my draft");
+        // rows that wrap: the picked one is still on screen, whole (Fable #7)
+        let long = (1..=12).map(|n| format!("{n}. {}", "word ".repeat(40))).collect::<Vec<_>>().join("\n");
+        let plan = app.entry("bob", None, Kind::Post { to_me: false }, format!("[plan] {long}"), long.clone());
+        app.entries[plan].post = 8;
+        app.open_plan(plan);
+        for _ in 0..10 {
+            app.key(KeyEvent::from(KeyCode::Down));
+        }
+        let s = draw(&mut app);
+        assert!(s.contains("11. word") && !s.contains(" 1. word"), "{s}");
     }
 
     #[test]
