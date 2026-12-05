@@ -120,7 +120,7 @@ const SCHEMES: [&str; 4] = ["task", "pr", "issue", "re"];
 /// How a pick shows in the message line: a glyph for each scheme, a
 /// no-break space (one word to the line) and the number: "⇄ 1364". It is
 /// sent written out, as `written` makes it.
-const GLYPHS: [(&str, char); 4] = [("task", '☐'), ("pr", '⇄'), ("issue", '◉'), ("re", '↩')];
+const GLYPHS: [(&str, char); 4] = [("task", '☑'), ("pr", '⇄'), ("issue", '◉'), ("re", '↩')];
 
 /// List item `item` ("pr://1364") as the message line shows it picked;
 /// anything else as it is.
@@ -364,7 +364,7 @@ mod tests {
 
     #[test]
     fn a_pick_shows_with_its_glyph_and_is_sent_written() {
-        assert_eq!([shown("pr://1364"), shown("task://3"), shown("issue://12"), shown("re://2841")], ["⇄\u{a0}1364", "☐\u{a0}3", "◉\u{a0}12", "↩\u{a0}2841"]);
+        assert_eq!([shown("pr://1364"), shown("task://3"), shown("issue://12"), shown("re://2841")], ["⇄\u{a0}1364", "☑\u{a0}3", "◉\u{a0}12", "↩\u{a0}2841"]);
         // a mention, or more than a reference, as it is
         assert_eq!((shown("@bob"), shown("pr://1 x")), ("@bob".to_owned(), "pr://1 x".to_owned()));
         // both forms are references, in order; a glyph with a plain space or

@@ -3992,7 +3992,7 @@ mod tests {
         assert_eq!(refs::written(app.input.text()), "see pr://1364 ");
         app.input.set("#rel".into());
         app.key(tab);
-        assert_eq!(app.input.text(), "☐\u{a0}1 ");
+        assert_eq!(app.input.text(), "☑\u{a0}1 ");
         // after "re ", a message first, and re://2841 takes the "re " in
         let ix = app.entry("bob", None, Kind::Post { to_me: false }, "[finding] the index plan".into(), String::new());
         app.entries[ix].post = 2841;
