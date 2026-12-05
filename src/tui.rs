@@ -6962,22 +6962,40 @@ fn logo_shown(ms: u128) -> usize {
     (ms / 34) as usize + 1
 }
 
-/// The working spinner (semih #5698): a ring of eight braille dots, three
-/// of them lit going round it as a comet, a step each 100ms. `wide`, the
-/// ring is two cells across, four dots by four, about round; else one
-/// cell's edge, as a member's mark beside the others' one-cell dots.
+/// The working spinner, as tern's (semih #5783): the logo's bloom on a
+/// round disc of braille dots. They light one by one from the centre out in
+/// the golden-angle spiral's order, then go out in the same order, a round
+/// each 1.6s; each is lit 0.88s, longer than the lighting takes to reach
+/// the edge, so the disc is never empty. `wide`, it is two cells across,
+/// four dots by four without the corners; else one cell's eight dots, as a
+/// member's mark beside the others' one-cell dots.
 fn spin(ms: u128, wide: bool) -> String {
-    // (row, column) round the ring, clockwise from the top
-    const ROUND: [(usize, usize); 8] = [(0, 1), (0, 2), (1, 3), (2, 3), (3, 2), (3, 1), (2, 0), (1, 0)];
-    const EDGE: [(usize, usize); 8] = [(0, 0), (0, 1), (1, 1), (2, 1), (3, 1), (3, 0), (2, 0), (1, 0)];
     // each dot's bit in its cell (U+2800's order)
     const BITS: [[u32; 2]; 4] = [[0x01, 0x08], [0x02, 0x10], [0x04, 0x20], [0x40, 0x80]];
-    let ring = if wide { ROUND } else { EDGE };
-    let head = (ms / 100) as usize;
-    let mut cells = vec![0x2800; if wide { 2 } else { 1 }];
-    for back in 0..3 {
-        let (r, c) = ring[(head + 8 - back) % 8];
-        cells[c / 2] += BITS[r][c % 2];
+    const ROUND: u128 = 1600;
+    const LIT: u128 = 880;
+    let cols = if wide { 4 } else { 2 };
+    let (cx, cy) = ((cols - 1) as f64 / 2.0, 1.5);
+    let mut free: Vec<(usize, usize)> = (0..4).flat_map(|r| (0..cols).map(move |c| (r, c))).filter(|&(r, c)| !wide || (r % 3 != 0 || c % 3 != 0)).collect();
+    // the spiral's k-th point at radius √k, turning the golden angle each
+    // step, takes the free dot nearest it: the order they light in
+    let reach = free.iter().map(|&(r, c)| (r as f64 - cy).hypot(c as f64 - cx)).fold(0.0, f64::max);
+    let n = free.len();
+    let mut order = Vec::with_capacity(n);
+    for k in 0..n {
+        let (rad, turn) = (reach * ((k as f64 + 0.5) / n as f64).sqrt(), k as f64 * 137.508_f64.to_radians());
+        let (x, y) = (cx + rad * turn.cos(), cy + rad * turn.sin());
+        let near = |&(r, c): &(usize, usize)| (r as f64 - y).hypot(c as f64 - x);
+        let at = (0..free.len()).min_by(|&a, &b| near(&free[a]).total_cmp(&near(&free[b]))).unwrap_or(0);
+        order.push(free.swap_remove(at));
+    }
+    // the last lights by the time the first has been lit 0.75s, as tern's
+    let step = 750 / (n as u128 - 1);
+    let mut cells = vec![0x2800; cols / 2];
+    for (i, (r, c)) in order.into_iter().enumerate() {
+        if (ms + ROUND - i as u128 * step) % ROUND < LIT {
+            cells[c / 2] += BITS[r][c % 2];
+        }
     }
     cells.into_iter().filter_map(char::from_u32).collect()
 }
@@ -10596,17 +10614,22 @@ mod tests {
         assert_eq!(app.blooming(), Some(1));
         app.entries[0].since -= Duration::from_secs(2);
         assert_eq!(app.blooming(), None);
-        // the spinner: three dots going round a ring, a step each 100ms,
-        // round in 800ms; two cells wide in the dock, one beside a member
-        let lit = |s: String| s.chars().map(|c| (c as u32 - 0x2800).count_ones()).sum::<u32>();
-        for wide in [true, false] {
-            let frames: Vec<String> = (0..8).map(|n| spin(n * 100, wide)).collect();
-            assert!(frames.iter().all(|f| lit(f.clone()) == 3 && f.chars().count() == if wide { 2 } else { 1 }), "{frames:?}");
-            assert_eq!(frames.iter().collect::<std::collections::HashSet<_>>().len(), 8, "{frames:?}");
-            assert_eq!((spin(0, wide), spin(50, wide)), (spin(800, wide), spin(0, wide)));
+        // the spinner: the bloom on a disc of dots, lit from the centre out
+        // and out again in that order, round in 1.6s and never empty; two
+        // cells wide in the dock (12 dots), one beside a member (8)
+        let lit = |s: &String| s.chars().map(|c| (c as u32 - 0x2800).count_ones()).sum::<u32>();
+        for (wide, all) in [(true, 12), (false, 8)] {
+            let frames: Vec<String> = (0..16).map(|n| spin(n * 100, wide)).collect();
+            let counts: Vec<u32> = frames.iter().map(lit).collect();
+            assert!(frames.iter().all(|f| f.chars().count() == if wide { 2 } else { 1 }), "{frames:?}");
+            // one dot first, all of them at the full bloom, then fewer, never none
+            assert_eq!(lit(&spin(40, wide)), 1, "{frames:?}");
+            assert_eq!(counts.iter().max(), Some(&all), "{frames:?}");
+            assert!(counts.iter().all(|&n| n > 0) && counts[1] < counts[5] && counts[12] < all, "{counts:?}");
+            assert_eq!(spin(0, wide), spin(1600, wide));
         }
-        // its head goes clockwise from the top: up the left, then over it
-        assert_eq!((spin(0, true), spin(100, true)), ("⠎⠀".to_owned(), "⠊⠁".to_owned()));
+        // the first dot is at the disc's centre, not its edge
+        assert!(["⠐⠀", "⠠⠀", "⠀⠂", "⠀⠄"].contains(&spin(40, true).as_str()), "{}", spin(40, true));
     }
 
     #[test]
