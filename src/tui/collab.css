@@ -64,14 +64,14 @@ box-shadow: 0 18px 48px light-dark(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.55)), 0 
 [data-role='collab.tip'] { font-size: 13px; opacity: 0.6; }
 [data-role='collab.branch'] .pk-pv { flex: 0 0 52%; width: 52%; max-width: none; }
 /* its close is an X, not the esc keycap: Esc still closes it */
-[data-role='collab.branch'] .pk-esc > .kbd { display: none; }
-[data-role='collab.branch'] .pk-esc { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border-radius: 8px; color: var(--sf-c-muted, currentColor); cursor: pointer; }
+:is([data-role='collab.branch'], [data-role='collab.context']) .pk-esc > .kbd { display: none; }
+:is([data-role='collab.branch'], [data-role='collab.context']) .pk-esc { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border-radius: 8px; color: var(--sf-c-muted, currentColor); cursor: pointer; }
 /* the count says what it counts, and stands apart from the X */
-[data-role='collab.branch'] .pk-count { margin-right: 10px; }
+:is([data-role='collab.branch'], [data-role='collab.context']) .pk-count { margin-right: 10px; }
 [data-role='collab.branch'] .pk-count::after { content: ' rows'; }
-[data-role='collab.branch'] .pk-esc:hover { background: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.08)); color: inherit; }
+:is([data-role='collab.branch'], [data-role='collab.context']) .pk-esc:hover { background: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.08)); color: inherit; }
 /* the activity map's rows are members' names, wider than a weekday's */
 [data-role='collab.activity'] .hm .rls { width: 52px; min-width: 52px; }
 [data-role='collab.activity'] .hm .rl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 [data-role='collab.activity'] .hm .mls { margin-left: 55px; padding-left: 0; }
-[data-role='collab.branch'] .pk-esc::before { content: '×'; font-size: 20px; line-height: 1; }
+:is([data-role='collab.branch'], [data-role='collab.context']) .pk-esc::before { content: '×'; font-size: 20px; line-height: 1; }
