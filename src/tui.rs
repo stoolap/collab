@@ -4358,8 +4358,8 @@ impl App {
         let width = f.area().width.saturating_sub(2) as usize;
         let (rows, cursor) = self.input.layout(width);
         // a rule, then the rows written, from 1 up to 8
-        // none while the poll card stands in its place
-        let card = self.poll_card();
+        // none while a card stands in its place
+        let card = self.card();
         let input_h = if card { 0 } else { rows.len().clamp(1, 8) as u16 + 1 };
         // a permission ask, and a poll the person has not voted on under it
         // (behind the ask it was never seen, semih #5843)
@@ -5188,11 +5188,11 @@ impl App {
         Some((id, voted, q, o, tabs))
     }
 
-    /// Whether the poll card stands in the composer's place, as Claude
-    /// Code's question does (semih #5900): a poll is open and nothing is
-    /// written, no panel or search over it.
-    fn poll_card(&self) -> bool {
-        self.panel.is_none() && self.searching.is_none() && self.input.is_empty() && self.ballot().is_some()
+    /// Whether a card stands in the composer's place, as Claude Code's
+    /// question does (semih #5900): a permission ask or a poll is open and
+    /// nothing is written, no panel or search over it.
+    fn card(&self) -> bool {
+        self.panel.is_none() && self.searching.is_none() && self.input.is_empty() && (!self.asks.is_empty() || self.ballot().is_some())
     }
 
     /// An option of poll `id` picked on its card (from 1): it votes at
@@ -5255,18 +5255,14 @@ impl App {
             " write why · Enter votes · Esc back".to_owned()
         } else if !self.input.is_empty() {
             " a click on an option votes · with nothing written, the keys too".to_owned()
+        } else if !self.asks.is_empty() {
+            // the keys are the ask's over it
+            " a click on an option votes · the keys once the ask above is answered".to_owned()
         } else {
             let tabs = if tabs.len() > 1 { " · ←→ polls" } else { "" };
             format!(" Enter or 1–{} votes · ↑↓ move{tabs} · Esc later", options.len())
         };
-        let mut lines = vec![(Line::styled("─".repeat(width as usize), dim), None)];
-        lines.extend(picker(Line::from(head), &question, &options, at, keys, width));
-        // in the composer's room, blank rows set the options apart, as
-        // Claude Code's
-        let first = lines.iter().position(|l| l.1.is_some()).unwrap_or(lines.len());
-        lines.insert(first, (Line::default(), None));
-        lines.insert(lines.len() - 1, (Line::default(), None));
-        lines
+        picker(Line::from(head), &question, &options, at, keys, width)
     }
 
     /// The oldest permission ask over the composer as Claude Code's
@@ -7794,17 +7790,20 @@ fn name_color(name: &str) -> Color {
 /// label, and whether it allows and allows always.
 const ANSWERS: [(&str, bool, bool); 3] = [("Allow", true, false), ("Always allow, every member", true, true), ("Deny", false, false)];
 
-/// A question over the composer as Claude Code's, a poll's or a
-/// permission ask's: its head, its text, each option numbered and written
+/// A question's card as Claude Code's, a poll's or a permission ask's: a
+/// rule, its head, its text, each option numbered and written
 /// whole, wrapped under its number, ❯ on the one at `at`, and its keys;
 /// each row with the option it is of (from 1), for its click.
 fn picker(head: Line<'static>, text: &str, options: &[impl AsRef<str>], at: usize, keys: String, width: u16) -> Vec<(Line<'static>, Option<usize>)> {
     let dim = Style::default().fg(Color::DarkGray);
     let width = (width as usize).max(12);
-    let mut lines = vec![(head, None)];
+    // a rule over it, in the composer's room, and blank rows setting the
+    // options apart, as Claude Code's
+    let mut lines = vec![(Line::styled("─".repeat(width), dim), None), (head, None)];
     for row in wrap(text, width - 2) {
         lines.push((Line::styled(format!(" {row}"), Style::default().add_modifier(Modifier::BOLD)), None));
     }
+    lines.push((Line::default(), None));
     for (n, o) in options.iter().map(AsRef::as_ref).enumerate() {
         let style = if n == at {
             Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)
@@ -7820,6 +7819,7 @@ fn picker(head: Line<'static>, text: &str, options: &[impl AsRef<str>], at: usiz
             lines.push((Line::from([head, vec![Span::styled(row, style)]].concat()), Some(n + 1)));
         }
     }
+    lines.push((Line::default(), None));
     lines.push((Line::styled(keys, dim), None));
     lines
 }
@@ -9051,11 +9051,13 @@ mod tests {
         };
         ask(&mut app, "ls");
         ask(&mut app, "pwd");
+        // with nothing written, a card in the composer's place (semih #5900)
         let text = draw(&app);
         assert!(
-            text.contains("@alice asks (+1 more)\n Bash ls\n ❯ 1. Allow\n   2. Always allow, every member\n   3. Deny\n ↑↓ or 1–3 move · Enter or a click answers · Esc denies"),
+            text.contains("@alice asks (+1 more)\n Bash ls\n\n ❯ 1. Allow\n   2. Always allow, every member\n   3. Deny\n\n ↑↓ or 1–3 move · Enter or a click answers · Esc denies\n─"),
             "{text}"
         );
+        assert!(!text.lines().any(|l| l.starts_with('>')), "{text}");
         // a click on an answer's row answers with it
         let y = text.lines().position(|l| l.contains("3. Deny")).unwrap_or_else(|| panic!("{text}"));
         app.handle(Ev::Click(40, y as u16));
@@ -9080,7 +9082,10 @@ mod tests {
         press(&mut app, KeyCode::Char('h'));
         press(&mut app, KeyCode::Char('1'));
         press(&mut app, KeyCode::Down);
-        assert!(app.input.text() == "h1" && app.asks.len() == 1 && draw(&app).contains(" Ctrl+Y allows · Ctrl+A always · Ctrl+N denies"));
+        // and the composer is back under the ask
+        let text = draw(&app);
+        assert!(app.input.text() == "h1" && app.asks.len() == 1 && text.contains(" Ctrl+Y allows · Ctrl+A always · Ctrl+N denies"), "{text}");
+        assert!(text.lines().any(|l| l.starts_with("> h1")), "{text}");
         app.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL));
         assert!(app.asks.is_empty() && app.input.text() == "h1");
     }
@@ -10711,7 +10716,8 @@ mod tests {
 
     #[test]
     fn a_scene_draws_the_screen_without_running_anyone() {
-        let text = screen("group", 110, 30, false).unwrap();
+        // tall enough for the stream's cards over the ask's
+        let text = screen("group", 110, 36, false).unwrap();
         for want in [
             "@claude asks you · @alice Bash cargo test --release",
             "Ctrl+O members",
@@ -10729,7 +10735,7 @@ mod tests {
             assert!(text.contains(want), "{want:?} missing:\n{text}");
         }
         assert!(!text.contains("could not reach"), "a member was started:\n{text}");
-        assert_eq!(text.lines().count(), 30);
+        assert_eq!(text.lines().count(), 36);
         assert!(text.lines().all(|l| !l.ends_with(' ')));
         // the queue's row over the list: the person's post waits for the busy members
         // the / list: LIST_ROWS of it and how many more, the stream keeping its room
