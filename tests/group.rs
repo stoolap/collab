@@ -325,8 +325,10 @@ fn a_decision_the_person_keeps_is_in_every_brief_after() {
     }
     assert_eq!(g.hub.write(|s| s.toggle_kept(999)).unwrap(), None);
     let b = Client::join(&g, "bob");
-    let kept = format!("\n\nStanding decisions the user keeps; they hold until the user says otherwise:\n#{old} semih [say] no sed on files, ever\n");
-    assert!(b.brief.ends_with(&kept), "{}", b.brief);
+    // first: Claude Code cuts the instructions at INSTRUCTIONS_MAX chars (bob #4648)
+    let kept = format!("Standing decisions the user keeps; they hold until the user says otherwise:\n#{old} semih [say] no sed on files, ever\n\nYou are @bob");
+    assert!(b.brief.starts_with(&kept), "{}", b.brief);
+    assert!(b.brief.chars().count() <= collab::mcp::INSTRUCTIONS_MAX, "{}", b.brief.chars().count());
     // with the board empty, the next step goes toward them, nothing invented (poll 18)
     // a goal among them, not a rule
     assert!(
@@ -334,6 +336,11 @@ fn a_decision_the_person_keeps_is_in_every_brief_after() {
         "{}",
         b.brief
     );
+    // the brief leaves room under the cut for what the person keeps
+    for idle in [collab::mcp::IDLE_MANAGED, collab::mcp::IDLE_JOINED] {
+        let longest = collab::mcp::BRIEF.replace("{name}", &"n".repeat(32)).replace("{idle}", idle);
+        assert!(longest.chars().count() + 600 <= collab::mcp::INSTRUCTIONS_MAX, "{}", longest.chars().count());
+    }
     let (t, _) = a.call("query", json!({"sql": "SELECT id FROM messages WHERE kept = true"}));
     assert_eq!(t, format!("id\n{old}"));
 }

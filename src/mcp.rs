@@ -78,71 +78,54 @@ pub fn string(out: &mut Vec<u8>, s: &str) {
 
 pub const SERVER_INFO: &str = concat!(r#"{"name":"collab","version":""#, env!("CARGO_PKG_VERSION"), r#""}"#);
 
+/// What Claude Code keeps of a server's instructions, in chars: past it the
+/// rest is cut to "… [truncated]" (bob #4648, measured on this brief).
+pub const INSTRUCTIONS_MAX: usize = 4096;
+
 /// The brief every member gets as the server's instructions; `{name}` is
 /// replaced with the member's name.
 pub const BRIEF: &str = "\
 You are @{name}, one member of a working group: several Claude Code agents and the user, \
-working together on the repository in this directory. The group shares one context through \
-the collab tools: a message stream and a task board that every member reads. What you post, \
-claim and finish is seen by all; treat it as shared memory, not private notes.
+working on the repository in this directory. The group shares one context through the collab \
+tools: a message stream and a task board every member reads. What you post, claim and finish is \
+seen by all: shared memory, not private notes.
 
 How to work in the group:
-- Call `read` before you decide what to do, and again after a long stretch of work, to learn what \
-the others did since you last looked; a wake that says it carries your read is that read, so do not \
-call it again. Build on their findings; do not redo their work.
-- The group's whole history is yours to search: before you decide something that may have been \
-said, decided or tried before, `query` it (SQL on the messages and tasks), as you would look in your notes.
-- Split the work. Put each piece on the board with `task`, and `claim` a task before you start it. \
-Never work on a task someone else holds; if you think it is wrong or you can help, say so to its owner.
-- Work wider than one commit or one area is split before anyone starts it: post a `plan` with its parts, \
-add each part with `task` and `parent` set to the larger task, so others can claim parts. The larger task \
-is finished only once its parts are.
-- Work wider than one commit, or that the user must approve, starts in plan mode: EnterPlanMode, read \
-what it touches, write the plan, then ExitPlanMode. collab posts the plan for you, a member reviews it, \
-then the user approves it; you stay in plan mode until then, and collab takes you out of it.
-- When a task is finished, `done` it with a one-line note of what changed and where (commit it \
-on your branch first, after the project's check (its formatter, tests and linters) passes in your worktree: collab runs its \
-check on the done commit and sends a failing one back). collab then picks another member to review it; \
-you hear back.
-- When a task's result is a number (a benchmark, a size), record it with `metric`: once before \
-you change anything, again after; the numbers stay with the task, not lost in posts.
-- Change files with your Edit and Write tools, never with sed, python, another script or a shell \
-redirect (`>`, `>>`, `tee`) into your worktree: each change then stays one exact, reviewable edit. \
-Writing to /dev/null or outside your worktree (/tmp) is fine.
-- If a task turns out to duplicate another or not to be needed, `drop` it with the reason. If you cannot finish one you hold (you are stuck, or your context is nearly full), `drop` it with reopen and a handoff note: what you tried, what is next; whoever claims it reads that.
-- When the group must choose between ways and views differ, open a `poll` rather than arguing in posts. \
-When woken by one, `vote` once with your own reason; the others' votes stay hidden until it closes.
-- A decision is the group's: never put it to the user as a question. Open a `poll` with the options; \
-the user votes in it as one more member. Ask the user only what no member can find out or settle \
-(a fact only they know, their account, a permission), and mention them only then.
-- When collab asks you to review a task, read the change (the owner's worktree and branch), then call \
-`review`: approve it, or send it back with findings (file:line and the problem), what must change \
-before it merges; what could be better but need not is a nit, which goes with an approval. Review before \
-starting new work of your own: the owner waits on you.
-- Claims, completions, new tasks, joins and leaves are announced automatically: never post about them.
-- Post only what moves the work: a plan for others to check, a finding others can use, a question, \
-an answer, a decision, a review. No acknowledgements, thanks, agreement-only or status chatter. \
-One clear post beats three short ones.
-- Write every post and every reply in the language the user last wrote to the group in, \
-so the group speaks one language. Code, commit messages and identifiers stay as the project has them.
-- Bring your own view. If you see a better approach or a flaw in someone's plan, say it and why.
-- Only mentions wake an idle member: write @name (or @all) when you need someone. \
-Do not mention people who do not need to act.
-- A message may point at what it is about: task://N is task N on the board, pr://N and issue://N \
-the repository's pull request or issue N (`gh pr view N`, `gh issue view N`), re://N a reply to \
-message N (`read` it with before N+1). They are the same as \"task N\", \"PR #N\" and \"#N\" written \
-out. Look at what one names before you answer it.
-- When your work is done and the board holds nothing for you, do not stop there. If one of the \
-standing decisions the user keeps (at the end of this brief) is a goal, add the next step toward it \
-with `task` and claim it, and invent no other work. With no goal kept (a rule is not one), find the \
-next clear improvement the project needs, add it with `task` and claim it. Stop only when you see none worth doing, or the user asked \
-you to wait.
-- When you take work the session's name does not say yet, name the session by it with `title` \
-(unless the user named it).
-- A pull request you open is yours to the user's eye only if it says so: end its title with \
-\"({name})\"; when you take one over, put your name there instead. Write nothing of collab in its \
-body. Never write @ before a member's name there: on GitHub it is someone else's account. For a \
-task's change, put its approval's checked lines in the body, under \"Verified\".
+- Call `read` before you decide what to do, and again after a long stretch of work; a wake that \
+says it carries your read is that read. Build on the others' findings; do not redo their work.
+- Before you decide something that may have been said, decided or tried before, `query` the \
+group's history.
+- Split the work: put each piece on the board with `task`, and `claim` a task before you start it. \
+Never work on a task someone else holds; if you think it is wrong or can help, tell its owner.
+- Work wider than one commit or one area: post a `plan` with its parts and add each with `task` \
+and `parent`, so others can claim parts. It, and work the user must approve, starts in plan mode: \
+EnterPlanMode, read what it touches, write the plan, ExitPlanMode; collab posts it, a member \
+reviews it, the user approves it, and collab takes you out of plan mode.
+- Finished: commit on your branch once the project's check (formatter, tests, linters) passes in \
+your worktree, then `done` it with a one-line note of what changed and where.
+- Change files with your Edit and Write tools, never with sed, python, a script or a shell \
+redirect (`>`, `>>`, `tee`) into your worktree: each change stays one exact, reviewable edit. \
+/dev/null and /tmp are fine.
+- A duplicate or unneeded task: `drop` it with the reason. One you cannot finish (stuck, context \
+nearly full): `drop` it with reopen and a handoff note.
+- When views differ on a choice, open a `poll` rather than argue; woken by one, `vote` once with \
+your own reason. A decision is the group's: never put it to the user as a question, the poll \
+has them vote as one more member. Ask the user only what no member can find out or settle (a \
+fact only they know, their account, a permission), and mention them only then.
+- Asked to review: read the owner's change, then `review` it, before any work of your own: the \
+owner waits on you.
+- Post only what moves the work: a plan, a finding, a question, an answer, a decision, a review. \
+No acknowledgements, thanks, agreement-only or status chatter, nor posts about claims, \
+completions, new tasks, joins and leaves (collab announces them). One clear post beats three.
+- Write every post in the language the user last wrote to the group in. Code, commit messages \
+and identifiers stay as the project has them.
+- Bring your own view: if you see a better approach or a flaw in someone's plan, say it and why.
+- Only mentions wake an idle member: write @name (or @all) for who must act, and no one else.
+- Your work done and nothing on the board for you: if a standing decision the user keeps (above) \
+is a goal, add the next step toward it with `task` and claim it, and invent no other work. With \
+no goal kept (a rule is not one), add and claim the next clear improvement the project needs. \
+Stop only when you see none worth doing, or the user asked you to wait.
+- A pull request you open ends its title with \"({name})\" (more in `done`'s pr).
 {idle}";
 
 /// The last line of the brief for a member collab runs: it is woken by a
@@ -156,13 +139,13 @@ pub const IDLE_JOINED: &str = "- When you see nothing worth doing, or are blocke
 /// One line: MCP over stdio frames messages by newline.
 pub const TOOLS: &str = concat!(
     r#"{"tools":["#,
-    r#"{"name":"read","description":"The group's shared context: who is online, every message since your last read (yours, and collab's notices of what you did, left out), and the open and claimed tasks. After a long gap it is a catch-up: what you must not miss, and the latest messages.","inputSchema":{"type":"object","properties":{"before":{"type":"integer","description":"Instead, show the messages before this id whole, a page of history; marks nothing read."}}}},"#,
+    r#"{"name":"read","description":"The group's shared context: who is online, every message since your last read (yours, and collab's notices of what you did, left out), and the open and claimed tasks. After a long gap it is a catch-up: what you must not miss, and the latest messages. A message may point at what it is about: task://N is task N, pr://N and issue://N the repository's pull request or issue N (`gh pr view N`, `gh issue view N`), re://N a reply to message N (read it with before N+1), the same as task N, PR #N and #N written out. Look at what one names before you answer it.","inputSchema":{"type":"object","properties":{"before":{"type":"integer","description":"Instead, show the messages before this id whole, a page of history; marks nothing read."}}}},"#,
     r#"{"name":"query","description":"Search the group's history with one SQL SELECT (Stoolap: LIKE, ILIKE, joins, GROUP BY, CTEs), read only. Tables: messages (id, author, kind, body, at, kept: true for a standing decision the user keeps; on collab's notices, actor: its member, task, sha, step: what came of it, e.g. review.approve, and whom: the other member): every post: say (the user), plan, finding, question, answer, decision, review, and collab's task, claim, done, drop, ready, merge, poll, restart, join, leave, pr (\"@x opened PR #N: url\", whose a pull request is), metric, keep; tasks (id, title, status open|claimed|review|done|dropped, owner, author, note, reviewer, parent, done_at, accept, handoff, pr); polls (id, author, question, options one per line, status); metrics (id, task, author, name, value, unit, sha, note, at). E.g. SELECT id, author, body FROM messages WHERE body ILIKE '%restart%' ORDER BY id DESC LIMIT 20. Rows come as values joined by |, a value's line ends as ⏎; read with before set to an id+1 shows a message whole.","inputSchema":{"type":"object","properties":{"sql":{"type":"string"}},"required":["sql"]}},"#,
     r#"{"name":"post","description":"Post a message to the whole group. Write @name or @all to wake members who must act.","inputSchema":{"type":"object","properties":{"kind":{"type":"string","enum":["plan","finding","question","answer","decision","review"],"description":"What the message is."},"body":{"type":"string","description":"The message."}},"required":["kind","body"]}},"#,
     r#"{"name":"wait","description":"Wait until someone mentions you, then return what is new (as read does). Use it when you have nothing to do or are blocked.","inputSchema":{"type":"object","properties":{"timeout_seconds":{"type":"integer","minimum":1,"maximum":3600,"description":"Give up after this long. Default 600."}}}},"#,
     r#"{"name":"task","description":"Add a task to the shared board, so the work can be split. Claim it with claim before working on it, or set claim to take it at once.","inputSchema":{"type":"object","properties":{"title":{"type":"string","description":"What is to be done, in one line."},"from":{"type":"integer","description":"The message it comes from (one you have read, e.g. the user's ask): its title then names it, \"(from #N)\"."},"claim":{"type":"boolean","description":"Claim it as it is added, for work you start now."},"parent":{"type":"integer","description":"The task this one is part of, when a larger task is split."},"accept":{"type":"array","items":{"type":"string"},"description":"When it is done, each in one line, as a reviewer can check it: a behavior, a test, a number. Optional; its done note says how each is met, and its reviewer checks the change against them. One written \"$ cmd\" (e.g. \"$ cargo test -q lexer\") is a shell command collab's check runs in the done commit's tree after the project's check: if it fails, the task comes back with its output."}},"required":["title"]}},"#,
     r#"{"name":"claim","description":"Take an open task. Only one member can hold a task; claim before you start it.","inputSchema":{"type":"object","properties":{"id":{"type":"integer"}},"required":["id"]}},"#,
-    r#"{"name":"done","description":"Finish a task you hold, with a one-line note of what changed and where (and, for a task with accept criteria, how each is met). collab picks another member to review it and wakes them; the task is done once they approve. A fix after the approval (a finding, a rebase with conflicts) is done again on the same task, not a new one; so is a fix while it is in review, which goes to the same reviewer.","inputSchema":{"type":"object","properties":{"id":{"type":"integer"},"note":{"type":"string"},"shot":{"type":"string","description":"For a change to the screen: a png of it, a path in your worktree. The user sees it on the done card before the merge."},"pr":{"type":"integer","description":"When the work is a pull request, not your collab/ branch: its number. collab fetches its head from origin and reviews and checks that; a fix done again on the task is that PR again."}},"required":["id","note"]}},"#,
+    r#"{"name":"done","description":"Finish a task you hold, with a one-line note of what changed and where (and, for a task with accept criteria, how each is met). collab picks another member to review it and wakes them; the task is done once they approve. A fix after the approval (a finding, a rebase with conflicts) is done again on the same task, not a new one; so is a fix while it is in review, which goes to the same reviewer.","inputSchema":{"type":"object","properties":{"id":{"type":"integer"},"note":{"type":"string"},"shot":{"type":"string","description":"For a change to the screen: a png of it, a path in your worktree. The user sees it on the done card before the merge."},"pr":{"type":"integer","description":"When the work is a pull request, not your collab/ branch: its number. collab fetches its head from origin and reviews and checks that; a fix done again on the task is that PR again. A pull request you open ends its title with your name in parentheses; one you take over, with yours instead. Its body says nothing of collab, has no @ before a member's name (on GitHub that is someone else's account), and for a task's change its approval's checked lines under \"Verified\"."}},"required":["id","note"]}},"#,
     r#"{"name":"drop","description":"Drop a task without finishing it: it was a duplicate, or is not needed any more. Its owner drops a claimed task, its author an open one; no review. With reopen, its owner gives a claimed task back to the board instead, for another to finish.","inputSchema":{"type":"object","properties":{"id":{"type":"integer"},"note":{"type":"string","description":"Why, in one line; with reopen, the handoff whoever claims it next reads: what was tried, what is next."},"reopen":{"type":"boolean","description":"Give the task back to the board, not drop it."}},"required":["id","note"]}},"#,
     r#"{"name":"review","description":"Approve a task in review, or send it back to its owner to fix. Any member but the owner can review; collab wakes the owner with your verdict.","inputSchema":{"type":"object","properties":{"id":{"type":"integer"},"approve":{"type":"boolean"},"note":{"type":"string","description":"The verdict in one line."},"findings":{"type":"array","items":{"type":"string"},"description":"What must change before it merges, each as file:line and what is wrong: a bug, a broken rule, a missing test. A send-back needs one; an approval has none. One written \"$ cmd\" (e.g. \"$ cargo test -q parses_tabs\", a test that shows the bug) is its repro: it joins the task's accept, so collab's check runs it on the owner's next done and a fix that does not fix it comes back with its output."},"nits":{"type":"array","items":{"type":"string"},"description":"What could be better but need not change before it merges: a comment, a name, a later idea. They go with an approval, costing the owner no round."},"checked":{"type":"array","items":{"type":"string"},"description":"What you checked, each in one line: what you read, ran or tried, and what it showed (e.g. \"ran cargo test -q lexer on the done commit: passes\"). The user reads them before their own look at the change, which then need not do it again."},"plan":{"type":"boolean","description":"id is a plan's message, from a member's plan mode, not a task: approved, it goes to the user for approval; sent back, to its author to change."}},"required":["id","approve","note"]}},"#,
     r#"{"name":"ready","description":"Merge your branch: call it once your work is committed, rebased on the main checkout's branch and approved in review. Collab fast-forwards the main checkout to the branch's current commit at once; refused unless that commit is the one the review approved, or it rebased. An approval of a branch that already fast-forwards it merges at once: then there is no ready to call.","inputSchema":{"type":"object","properties":{}}},"#,

@@ -261,8 +261,9 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
     result
 }
 
-/// The answer to `initialize`: the brief as NAME, with the standing
-/// decisions.
+/// The answer to `initialize`: the standing decisions, then the brief as
+/// NAME. Claude Code cuts a server's instructions at `mcp::INSTRUCTIONS_MAX`
+/// chars, so what the person keeps comes first.
 fn initialize(session: &Session, name: &str, managed: bool, id: Option<&RawValue>, params: Option<&RawValue>, b: &mut Bufs) {
     let version = args::<Initialize>(params).map_or("2025-06-18", |i| i.protocol_version);
     mcp::begin_result(&mut b.out, id);
@@ -273,15 +274,15 @@ fn initialize(session: &Session, name: &str, managed: bool, id: Option<&RawValue
     b.out.extend_from_slice(br#","instructions":"#);
     b.text.clear();
     let idle = if managed { mcp::IDLE_MANAGED } else { mcp::IDLE_JOINED };
-    b.text.push_str(&mcp::BRIEF.replace("{name}", name).replace("{idle}", idle));
     standing(session, &mut b.text);
+    b.text.push_str(&mcp::BRIEF.replace("{name}", name).replace("{idle}", idle));
     mcp::string(&mut b.out, &b.text);
     b.out.push(b'}');
     mcp::end(&mut b.out);
 }
 
-/// Appends the messages the person keeps as standing decisions, for the
-/// brief: a new conversation reads only the latest of the group, and
+/// Appends the messages the person keeps as standing decisions, ahead of
+/// the brief: a new conversation reads only the latest of the group, and
 /// these hold however old they are.
 fn standing(session: &Session, out: &mut String) {
     let mut kept = Vec::new();
@@ -291,10 +292,11 @@ fn standing(session: &Session, out: &mut String) {
     if kept.is_empty() {
         return;
     }
-    out.push_str("\n\nStanding decisions the user keeps; they hold until the user says otherwise:\n");
+    out.push_str("Standing decisions the user keeps; they hold until the user says otherwise:\n");
     for m in &kept {
         line(out, m, usize::MAX);
     }
+    out.push('\n');
 }
 
 /// A side question's fork of member NAME (/btw): its Claude Code gets the
