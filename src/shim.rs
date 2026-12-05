@@ -46,13 +46,15 @@ pub fn ask(paths: &Paths, name: &str, cmd: &str, arg: &str, body: &str) -> io::R
     }
 }
 
-pub fn run(paths: &Paths, name: &str, managed: bool) -> io::Result<()> {
+/// `mode` is "managed" or "btw", said after the name in the hello.
+pub fn run(paths: &Paths, name: &str, mode: Option<&str>) -> io::Result<()> {
     let sock = connect(paths)?;
     let mut up = sock.try_clone()?;
     up.write_all(b"collab-hello ")?;
     up.write_all(name.as_bytes())?;
-    if managed {
-        up.write_all(b" managed")?;
+    if let Some(m) = mode {
+        up.write_all(b" ")?;
+        up.write_all(m.as_bytes())?;
     }
     up.write_all(b"\n")?;
     thread::spawn(move || {

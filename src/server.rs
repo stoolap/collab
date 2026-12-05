@@ -176,11 +176,13 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
     let Some(hello) = line.strip_prefix(HELLO).and_then(|n| std::str::from_utf8(n).ok()) else {
         return Ok(()); // not a member: a probe from a second `collab up`
     };
-    // "NAME" or "NAME managed" (collab runs the member's process)
-    let (name, managed) = match hello.trim_end().split_once(' ') {
-        Some((n, "managed")) => (n, true),
-        _ => (hello.trim_end(), false),
+    // "NAME", "NAME managed" (collab runs the member's process) or "NAME btw"
+    // (a side question's fork of it)
+    let (name, mode) = match hello.trim_end().split_once(' ') {
+        Some((n, m @ ("managed" | "btw"))) => (n, m),
+        _ => (hello.trim_end(), ""),
     };
+    let managed = mode == "managed";
     if !hub::valid_name(name) {
         return Err(other(format!("refused the name {name:?}")));
     }
@@ -189,6 +191,9 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
         return Err(other(format!("@{name} is not one of the members")));
     }
     let session = Session::new(db).map_err(other)?;
+    if mode == "btw" {
+        return serve_btw(&session, name, reader, stream);
+    }
     let (agent, seen) = session.join(name).map_err(other)?;
     let Some(slot) = hub.join(name) else {
         return Err(other(format!("@{name} is already connected")));
@@ -251,6 +256,70 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
     let _ = waiter.join();
     conn.leave(&mut b);
     result
+}
+
+/// The answer to `initialize`: the brief as NAME, with the standing
+/// decisions.
+fn initialize(session: &Session, name: &str, managed: bool, id: Option<&RawValue>, params: Option<&RawValue>, b: &mut Bufs) {
+    let version = args::<Initialize>(params).map_or("2025-06-18", |i| i.protocol_version);
+    mcp::begin_result(&mut b.out, id);
+    b.out.extend_from_slice(br#"{"protocolVersion":"#);
+    mcp::string(&mut b.out, version);
+    b.out.extend_from_slice(br#","capabilities":{"tools":{}},"serverInfo":"#);
+    b.out.extend_from_slice(mcp::SERVER_INFO.as_bytes());
+    b.out.extend_from_slice(br#","instructions":"#);
+    b.text.clear();
+    let idle = if managed { mcp::IDLE_MANAGED } else { mcp::IDLE_JOINED };
+    b.text.push_str(&mcp::BRIEF.replace("{name}", name).replace("{idle}", idle));
+    standing(session, &mut b.text);
+    mcp::string(&mut b.out, &b.text);
+    b.out.push(b'}');
+    mcp::end(&mut b.out);
+}
+
+/// Appends the messages the person keeps as standing decisions, for the
+/// brief: a new conversation reads only the latest of the group, and
+/// these hold however old they are.
+fn standing(session: &Session, out: &mut String) {
+    let mut kept = Vec::new();
+    if let Err(e) = session.kept(&mut kept) {
+        crate::log!("collab: reading the kept decisions: {e}");
+    }
+    if kept.is_empty() {
+        return;
+    }
+    out.push_str("\n\nStanding decisions the user keeps; they hold until the user says otherwise:\n");
+    for m in &kept {
+        line(out, m, usize::MAX);
+    }
+}
+
+/// A side question's fork of member NAME (/btw): its Claude Code gets the
+/// member's brief and tools, what its prompt cache is keyed on, but the
+/// fork joins nothing: no slot, no join or leave, so the member's tasks,
+/// reviews and read position stay; a tool call is refused, the fork runs
+/// none.
+fn serve_btw(session: &Session, name: &str, mut reader: BufReader<UnixStream>, mut stream: UnixStream) -> io::Result<()> {
+    let mut line = Vec::new();
+    let mut b = Bufs::new();
+    loop {
+        line.clear();
+        if reader.read_until(b'\n', &mut line)? == 0 {
+            return Ok(());
+        }
+        let Ok(msg) = serde_json::from_slice::<mcp::Message>(&line) else { continue };
+        let Some(method) = msg.method else { continue };
+        b.out.clear();
+        match method {
+            "initialize" => initialize(session, name, true, msg.id, msg.params, &mut b),
+            "ping" => mcp::result(&mut b.out, msg.id, "{}"),
+            "tools/list" => mcp::result(&mut b.out, msg.id, mcp::TOOLS),
+            "tools/call" => mcp::tool_text(&mut b.out, msg.id.map_or("null", RawValue::get), "a side question runs no tool", true),
+            _ if method.starts_with("notifications/") => {}
+            _ => mcp::error(&mut b.out, msg.id, mcp::METHOD_NOT_FOUND, "method not found"),
+        }
+        stream.write_all(&b.out)?;
+    }
 }
 
 /// A command from the shell (`collab say`, `read`, `tasks`, `status`), as
@@ -580,22 +649,7 @@ impl Conn {
         let Some(method) = msg.method else { return }; // a reply: we send no requests
         let id = msg.id;
         match method {
-            "initialize" => {
-                let version = args::<Initialize>(msg.params).map_or("2025-06-18", |i| i.protocol_version);
-                mcp::begin_result(&mut b.out, id);
-                b.out.extend_from_slice(br#"{"protocolVersion":"#);
-                mcp::string(&mut b.out, version);
-                b.out.extend_from_slice(br#","capabilities":{"tools":{}},"serverInfo":"#);
-                b.out.extend_from_slice(mcp::SERVER_INFO.as_bytes());
-                b.out.extend_from_slice(br#","instructions":"#);
-                b.text.clear();
-                let idle = if self.managed { mcp::IDLE_MANAGED } else { mcp::IDLE_JOINED };
-                b.text.push_str(&mcp::BRIEF.replace("{name}", &self.name).replace("{idle}", idle));
-                self.standing(&mut b.text);
-                mcp::string(&mut b.out, &b.text);
-                b.out.push(b'}');
-                mcp::end(&mut b.out);
-            }
+            "initialize" => initialize(&self.session, &self.name, self.managed, id, msg.params, b),
             "ping" => mcp::result(&mut b.out, id, "{}"),
             "tools/list" => mcp::result(&mut b.out, id, mcp::TOOLS),
             "tools/call" => self.call(id, msg.params, jobs, b),
@@ -1196,23 +1250,6 @@ impl Conn {
         let mut news = String::new();
         self.news(&mut news)?;
         digest(&self.hub, self.slot, &news, out)
-    }
-
-    /// Appends the messages the person keeps as standing decisions, for the
-    /// brief: a new conversation reads only the latest of the group, and
-    /// these hold however old they are.
-    fn standing(&self, out: &mut String) {
-        let mut kept = Vec::new();
-        if let Err(e) = self.session.kept(&mut kept) {
-            crate::log!("collab: reading the kept decisions: {e}");
-        }
-        if kept.is_empty() {
-            return;
-        }
-        out.push_str("\n\nStanding decisions the user keeps; they hold until the user says otherwise:\n");
-        for m in &kept {
-            line(out, m, usize::MAX);
-        }
     }
 
     /// Appends the others' messages since this member's last read, and marks

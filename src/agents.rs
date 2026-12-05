@@ -613,12 +613,13 @@ impl Agent {
 
     /// Claude Code as this member runs: its collab server, the group's
     /// hook, its system prompt, model and effort; what its prompt cache is
-    /// keyed on, so a side question (/btw) reads the same cache.
-    fn claude(&self, paths: &Paths, opts: &Options) -> io::Result<Command> {
+    /// keyed on, so a side question (/btw) reads the same cache. `mode` is
+    /// its server's: --managed, or --btw, which joins nothing.
+    fn claude(&self, paths: &Paths, opts: &Options, mode: &str) -> io::Result<Command> {
         let exe = crate::paths::exe()?;
         let mcp = json!({"mcpServers": {"collab": {
             "command": exe,
-            "args": ["mcp", "--as", self.name, "--managed", paths.root],
+            "args": ["mcp", "--as", self.name, mode, paths.root],
         }}});
         // every call is checked against the group's rules before it runs
         let hooks =
@@ -641,7 +642,9 @@ impl Agent {
     /// ends it. None before it has a session.
     pub fn btw(&self, paths: &Paths, opts: &Options, question: &str) -> io::Result<Option<Command>> {
         let Some(s) = &self.session else { return Ok(None) };
-        let mut cmd = self.claude(paths, opts)?;
+        // its collab server answers as the member but joins nothing: the
+        // member's slot, tasks and reviews stay as they are
+        let mut cmd = self.claude(paths, opts, "--btw")?;
         cmd.args(["-p", "--output-format", "json", "--resume", s, "--fork-session", "--no-session-persistence", "--max-turns", "1"])
             .args(["--permission-mode", "dontAsk"])
             .arg(format!(
@@ -653,7 +656,7 @@ impl Agent {
     }
 
     fn start(&mut self, paths: &Paths, opts: &Options, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<()> {
-        let mut cmd = self.claude(paths, opts)?;
+        let mut cmd = self.claude(paths, opts, "--managed")?;
         cmd.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
             .arg("--include-partial-messages")
             // after each turn, what its user would write next: the person's
@@ -1124,6 +1127,9 @@ mod tests {
         }
         // its cache's key as the member's: the same system prompt and server
         assert!(args.iter().any(|x| x == "--append-system-prompt") && args.iter().any(|x| x == "--mcp-config"));
+        // whose server joins nothing: the member's slot, tasks and reviews stay
+        let mcp = &args[args.iter().position(|x| x == "--mcp-config").unwrap() + 1];
+        assert!(mcp.contains(r#""--btw""#) && !mcp.contains("--managed"), "{mcp}");
         // nothing allowed: no tool runs, collab's own neither
         assert!(!args.iter().any(|x| x == "--allowedTools"));
         assert!(args.last().unwrap().ends_with("why so slow?"));

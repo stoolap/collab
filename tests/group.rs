@@ -664,6 +664,49 @@ fn leaving_reopens_claims() {
 }
 
 #[test]
+fn a_side_questions_fork_answers_as_the_member_and_joins_nothing() {
+    let g = group();
+    let mut b = Client::join(&g, "bob");
+    b.call("read", json!({}));
+    // alice is offline and holds task 1, as after a collab restart
+    g.hub
+        .write(|s| {
+            s.add_task(1, "one", "alice", None, None)?;
+            s.claim(1, "alice", &mut String::new())
+        })
+        .unwrap();
+    let tools = b.send("tools/list", json!({}));
+    let tools = {
+        let r = b.recv();
+        assert_eq!(r["id"], tools);
+        r["result"].clone()
+    };
+    for _ in 0..2 {
+        let w = UnixStream::connect(&g.paths.sock).unwrap();
+        w.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let mut f = Client { r: BufReader::new(w.try_clone().unwrap()), w, next: 0, brief: String::new() };
+        writeln!(f.w, "collab-hello alice btw").unwrap();
+        // the member's brief and tools: its prompt cache's key
+        f.send("initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}));
+        let r = f.recv();
+        assert!(r["result"]["instructions"].as_str().unwrap().contains("@alice"), "{r}");
+        f.send("tools/list", json!({}));
+        assert_eq!(f.recv()["result"], tools);
+        // and no tool runs
+        let (t, err) = f.call("claim", json!({"id": 1}));
+        assert!(err && t == "a side question runs no tool", "{t}");
+    }
+    // a leave would come as the fork's connection closes
+    thread::sleep(Duration::from_millis(300));
+    // alice is not online, her claim stays, no join or leave was said
+    let (t, _) = b.call("read", json!({}));
+    assert!(t.contains("Online: bob\n") && !t.contains("@alice joined") && !t.contains("@alice left"), "{t}");
+    assert_eq!(g.hub.write(|s| s.task(1)).unwrap().unwrap().1.as_deref(), Some("alice"));
+    // and alice herself still joins
+    Client::join(&g, "alice");
+}
+
+#[test]
 fn the_read_position_survives_a_reconnect() {
     let g = group();
     let mut b = Client::join(&g, "bob");

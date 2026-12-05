@@ -165,10 +165,11 @@ example:
         "mcp",
         "a member's MCP server",
         "\
-usage: collab mcp --as NAME [--managed] [DIR]
+usage: collab mcp --as NAME [--managed | --btw] [DIR]
 
 The MCP server of member NAME, for claude --mcp-config: it joins the group
-running for DIR (default .). --managed is a member collab started.",
+running for DIR (default .). --managed is a member collab started; --btw is
+a side question's fork of one, which joins nothing and runs no tool.",
     ),
     (
         "Run by collab itself",
@@ -422,9 +423,9 @@ fn mcp(args: &[String]) -> std::io::Result<()> {
         [flag, name, rest @ ..] if flag == "--as" => (name.as_str(), rest),
         _ => return Err(usage("mcp")),
     };
-    let (managed, rest) = match rest {
-        [m, rest @ ..] if m == "--managed" => (true, rest),
-        _ => (false, rest),
+    let (mode, rest) = match rest {
+        [m, rest @ ..] if m == "--managed" || m == "--btw" => (Some(&m[2..]), rest),
+        _ => (None, rest),
     };
     let dir = match rest {
         [] => ".",
@@ -434,5 +435,5 @@ fn mcp(args: &[String]) -> std::io::Result<()> {
     if !valid_name(name) {
         return Err(bad(format!("{name:?} is not a member name: use 1 to 32 of a-z 0-9 _ -")));
     }
-    shim::run(&Paths::for_dir(Path::new(dir))?, name, managed)
+    shim::run(&Paths::for_dir(Path::new(dir))?, name, mode)
 }
