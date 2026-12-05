@@ -481,7 +481,7 @@ fn told<'a>(reader: &str, author: &str, kind: &str, body: &'a str) -> Option<Cow
         "done" if others => {
             // the note goes, though it runs over lines, or never closes
             let first = |s: &'a str| s.lines().next().unwrap_or_default();
-            return Some(match body.find(" (") {
+            return Some(match first(body).find(" (") {
                 Some(open) => match closing(&body[open + 1..]) {
                     Some(close) => Cow::Owned(format!("{}{}", &body[..open], first(&body[open + 2 + close..]))),
                     None => Cow::Borrowed(&body[..open]),
@@ -1734,6 +1734,8 @@ mod tests {
         let lines = "@bob finished task 5 at 1a2b3c4 (one\ntwo (2)); @alice reviews it\n- accept: x";
         assert_eq!(t(SYSTEM, "done", lines).as_deref(), Some("@bob finished task 5 at 1a2b3c4; @alice reviews it"));
         assert_eq!(t(SYSTEM, "done", "@bob finished task 5 at 1a2b3c4 (open\nx").as_deref(), Some("@bob finished task 5 at 1a2b3c4"));
+        // without a note, a parenthesis further down is no note
+        assert_eq!(t(SYSTEM, "done", "@bob finished task 5; @alice reviews it\n- accept: x (y)").as_deref(), Some("@bob finished task 5; @alice reviews it"));
         let review = format!("@alice approved task 5 by @bob: ok\n- nit: a.rs:1 y{APPROVED_END}");
         assert_eq!(t(SYSTEM, "review", &review).as_deref(), Some("@alice approved task 5 by @bob: ok"));
         assert_eq!(t(SYSTEM, "ready", "@bob marked collab/bob ready to merge into master: 1 commit(s), at 1a2b3c4 x"), None);
