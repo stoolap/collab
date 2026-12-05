@@ -4292,7 +4292,7 @@ impl App {
         let input_h = rows.len().clamp(1, 8) as u16 + 1;
         // a permission ask, and a poll the person has not voted on under it
         // (behind the ask it was never seen, semih #5843)
-        let ask_h = if self.asks.is_empty() { 0 } else { 2 } + if self.ballot().is_some() { 3 } else { 0 };
+        let ask_h = if self.asks.is_empty() { 0 } else { 2 } + self.ballot().map_or(0, |b| b.3.len() as u16 + 2);
         // what Tab completes: a command, or a member's name after @
         let commands = self.list();
         let picked = self.pick.min(commands.len().saturating_sub(1));
@@ -5108,7 +5108,16 @@ impl App {
         let picked = self.input.text().strip_prefix(&format!("/vote {id} ")).and_then(|r| r.split(' ').next()).and_then(|n| n.parse::<usize>().ok());
         let dim = Style::default().fg(Color::DarkGray);
         let more = if more > 0 { format!(" · {more} more, Alt+P the next") } else { String::new() };
-        let mut choices = vec![Span::raw(" ")];
+        // each on its own row, cut to the width: a long one ran the rest off
+        // the screen (semih #5854)
+        let room = (area.width as usize).saturating_sub(6);
+        let head = format!(" {question}");
+        let tail = format!(" · {voted} voted");
+        let mut lines = vec![Line::from(vec![
+            Span::styled(format!(" poll {id} "), Style::default().fg(Color::Black).bg(Color::Cyan)),
+            Span::raw(cut(&head, room.saturating_sub(tail.chars().count() + 3))),
+            Span::styled(tail, dim),
+        ])];
         for (n, o) in options.iter().enumerate() {
             let style = if picked == Some(n + 1) {
                 Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD | Modifier::REVERSED)
@@ -5119,21 +5128,11 @@ impl App {
             };
             // a click picks it, as Alt+N: a Mac's Option is no Alt in most
             // terminals (semih #5845)
-            let x = Line::from(choices.clone()).width() as u16;
-            let choice = Span::styled(format!(" {} {o} ", n + 1), style);
-            self.hit(Rect { x: area.x + x, y: area.y + 1, width: choice.width() as u16, height: 1 }, tsp::Msg::Vote(id, (n + 1).to_string()));
-            choices.push(choice);
-            choices.push(Span::raw("  "));
+            let choice = Span::styled(format!(" {} {} ", n + 1, cut(o, room)), style);
+            self.hit(Rect { x: area.x + 1, y: area.y + 1 + n as u16, width: choice.width() as u16, height: 1 }, tsp::Msg::Vote(id, (n + 1).to_string()));
+            lines.push(Line::from(vec![Span::raw(" "), choice]));
         }
-        let lines = vec![
-            Line::from(vec![
-                Span::styled(format!(" poll {id} "), Style::default().fg(Color::Black).bg(Color::Cyan)),
-                Span::raw(format!(" {question}")),
-                Span::styled(format!(" · {voted} voted"), dim),
-            ]),
-            Line::from(choices),
-            Line::styled(format!(" a click or Alt+1…{} picks, then write why · Enter votes{more}", options.len()), dim),
-        ];
+        lines.push(Line::styled(format!(" a click or Alt+1…{} picks, then write why · Enter votes{more}", options.len()), dim));
         f.render_widget(Paragraph::new(lines), area);
     }
 
@@ -9310,10 +9309,10 @@ mod tests {
             buffer_text(term.backend().buffer(), false)
         };
         let s = draw(&mut app);
-        assert!(s.contains("poll 1  Sub-agents? · 0/0 voted") && s.contains(" 1 yes ") && s.contains("1 more, Alt+P the next"), "{s}");
+        assert!(s.contains("poll 1  Sub-agents? · 0/0 voted") && s.contains(" 1 yes") && s.contains("1 more, Alt+P the next"), "{s}");
         // a click on an option picks it, as Alt+N (a Mac has no Alt)
-        let (y, line) = s.lines().enumerate().find(|(_, l)| l.contains(" 2 no ")).unwrap_or_else(|| panic!("{s}"));
-        app.click(Position::new(line[..line.find(" 2 no ").unwrap()].chars().count() as u16 + 1, y as u16));
+        let (y, line) = s.lines().enumerate().find(|(_, l)| l.contains(" 2 no")).unwrap_or_else(|| panic!("{s}"));
+        app.click(Position::new(line[..line.find(" 2 no").unwrap()].chars().count() as u16 + 1, y as u16));
         assert_eq!(app.input.text(), "/vote 1 2 ");
         app.input.set(String::new());
         // a member's ask does not hide it: the poll is under the ask
@@ -9347,6 +9346,20 @@ mod tests {
         // voted, the other shows, alone
         let s = draw(&mut app);
         assert!(s.contains("poll 2  Tabs?") && !s.contains("Alt+P"), "{s}");
+    }
+
+    #[test]
+    fn a_poll_with_long_options_has_each_on_its_own_row_cut_to_the_width() {
+        let mut app = app();
+        let long = "the top line counts only the members, ".repeat(8);
+        app.submit(&format!("/poll {long}? | {long} | short"));
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        let s = buffer_text(term.backend().buffer(), false);
+        assert!(s.contains("0/0 voted") && s.contains("…") && s.contains(" 2 short"), "{s}");
+        let (y, line) = s.lines().enumerate().find(|(_, l)| l.contains(" 2 short")).unwrap_or_else(|| panic!("{s}"));
+        app.click(Position::new(line.find(" 2 short").unwrap() as u16 + 1, y as u16));
+        assert_eq!(app.input.text(), "/vote 1 2 ");
     }
 
     #[test]
