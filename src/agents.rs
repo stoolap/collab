@@ -559,6 +559,9 @@ impl Agent {
         thread::Builder::new().name(format!("read-{}", self.name)).spawn(move || read(stdout, ix, tx))?;
         self.proc = Some(Proc { child, stdin });
         self.status = Status::Idle;
+        // a new process says anew how it started: a collab server failing
+        // again after a restart is said again
+        self.init = None;
         Ok(())
     }
 
