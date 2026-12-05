@@ -662,6 +662,12 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
     for a in &mut app.agents {
         a.kill();
     }
+    // and nothing it started runs on: a check, the person's $ commands
+    crate::server::stop_check();
+    if !app.shells.is_empty() {
+        let groups: Vec<String> = app.shells.iter().map(|pid| format!("-{pid}")).collect();
+        let _ = std::process::Command::new("kill").arg("-KILL").arg("--").args(&groups).stderr(std::process::Stdio::null()).status();
+    }
     if app.restart && !app.input.is_empty() {
         let _ = std::fs::write(app.paths.data.join(DRAFT_FILE), app.input.text());
     }

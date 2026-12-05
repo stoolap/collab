@@ -1600,7 +1600,8 @@ fn run_check(hub: Arc<Hub>, root: Arc<Path>, data: Arc<Path>, id: i64, commit: S
             Some(_) => run_limited(&dir, &cmd, &data.join("check-target"), CHECK_LIMIT).map_err(|e| format!("sh: {e}")),
         };
         let _ = git(&root, &["worktree", "remove", "--force", &d]);
-        if !hub.check_end(id, &commit) {
+        // collab stopping killed it: it runs again when collab starts
+        if hub.is_stopping() || !hub.check_end(id, &commit) {
             return;
         }
         let took = start.elapsed().as_secs();
@@ -1681,6 +1682,17 @@ fn own_lines(root: &Path, commit: &str) -> Option<Vec<String>> {
 /// and every approval.
 const CHECK_LIMIT: Duration = Duration::from_secs(15 * 60);
 
+/// The process group of the check running now, for `stop_check`.
+static CHECK_GROUP: Mutex<Option<u32>> = Mutex::new(None);
+
+/// Ends the running check with every process it started, as collab stops:
+/// else it runs on after collab is gone. It runs again when collab starts.
+pub fn stop_check() {
+    if let Some(pid) = *CHECK_GROUP.lock().unwrap_or_else(|e| e.into_inner()) {
+        let _ = std::process::Command::new("kill").args(["-KILL", &format!("-{pid}")]).stderr(std::process::Stdio::null()).status();
+    }
+}
+
 /// Runs `cmd` in `dir` with cargo's target dir at `target`, its stdout and
 /// stderr together: how it exited and what it wrote. Past `limit` it is
 /// killed with every process it started, and the status is None.
@@ -1699,6 +1711,7 @@ fn run_limited(dir: &Path, cmd: &str, target: &Path, limit: Duration) -> io::Res
         .stderr(out)
         .process_group(0)
         .spawn()?;
+    *CHECK_GROUP.lock().unwrap_or_else(|e| e.into_inner()) = Some(child.id());
     let start = std::time::Instant::now();
     let status = loop {
         if let Some(s) = child.try_wait()? {
@@ -1711,6 +1724,7 @@ fn run_limited(dir: &Path, cmd: &str, target: &Path, limit: Duration) -> io::Res
         }
         thread::sleep(Duration::from_millis(200));
     };
+    *CHECK_GROUP.lock().unwrap_or_else(|e| e.into_inner()) = None;
     let text = String::from_utf8_lossy(&std::fs::read(&log).unwrap_or_default()).into_owned();
     let _ = std::fs::remove_file(&log);
     Ok((status, text))
@@ -1838,6 +1852,16 @@ mod tests {
         let start = std::time::Instant::now();
         let (status, text) = run_limited(&dir, "echo started; sleep 30 & sleep 30", &target, Duration::from_secs(1)).unwrap();
         assert!(status.is_none() && text == "started\n" && start.elapsed() < Duration::from_secs(5), "{status:?} {text:?}");
+        // collab stopping ends it before its limit
+        let start = std::time::Instant::now();
+        let (d, t) = (dir.clone(), target.clone());
+        let running = thread::spawn(move || run_limited(&d, "sleep 30 & sleep 30", &t, Duration::from_secs(60)).unwrap());
+        while CHECK_GROUP.lock().unwrap().is_none() {
+            thread::sleep(Duration::from_millis(10));
+        }
+        stop_check();
+        let (status, _) = running.join().unwrap();
+        assert!(status.is_some_and(|s| !s.success()) && start.elapsed() < Duration::from_secs(5), "{status:?}");
         // its log is gone
         assert_eq!(std::fs::read_dir(tmp.path()).unwrap().count(), 1);
     }
