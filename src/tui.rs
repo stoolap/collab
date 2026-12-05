@@ -2173,7 +2173,9 @@ impl App {
                 self.agents[i].on_turn_end(cost, window);
                 // kept, so a restart carries on from it
                 let (spent, context) = (self.agents[i].cost(), self.agents[i].context);
-                let _ = self.hub.write(|s| s.add_turn(&name, spent, context));
+                if let Err(e) = self.hub.write(|s| s.add_turn(&name, spent, context)) {
+                    crate::log!("collab: @{name}'s turn: {e}");
+                }
                 self.costed(&name);
                 self.over_budget(i);
                 // a turn ended since its last failure: that card's Retry and

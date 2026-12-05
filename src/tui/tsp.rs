@@ -1727,7 +1727,7 @@ impl App {
                 .into()
         };
         // short words: the sheet's tiles are narrow
-        let mut stats = vec![stat("total", "Spent", format!("${:.2}", members.iter().map(|a| a.cost()).sum::<f64>()), "since start".to_owned())];
+        let mut stats = vec![stat("total", "Spent", format!("${:.2}", members.iter().map(|a| a.cost()).sum::<f64>()), "in all".to_owned())];
         if !merges.is_empty() {
             stats.push(stat("merge", "Merge", format!("${:.2}", mean(&merges)), format!("mean of {}", merges.len())));
         }
@@ -3647,7 +3647,7 @@ mod tests {
         assert_eq!(
             said,
             [
-                (serde_json::json!("Spent"), serde_json::json!("$1.50"), serde_json::json!("since start")),
+                (serde_json::json!("Spent"), serde_json::json!("$1.50"), serde_json::json!("in all")),
                 (serde_json::json!("Merge"), serde_json::json!("$3.00"), serde_json::json!("mean of 2")),
                 (serde_json::json!("Task"), serde_json::json!("$1.00"), serde_json::json!("mean of 1")),
             ]
