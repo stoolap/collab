@@ -968,7 +968,7 @@ impl App {
                     .key("spend")
                     .head("Spend")
                     .size(ui::OverlaySize::Lg)
-                    .prop("modal", true)
+                    .modal(true)
                     .prop("actions", serde_json::json!({"outside": "close"}))
                     .on_action("close", Msg::ClosePanel)
                     .children(self.spend())
