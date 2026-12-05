@@ -3698,9 +3698,11 @@ fn pr_url(text: &str) -> Option<&str> {
 /// whole context, and with a 1M window half of it would be 500k, which a
 /// member's context rarely reaches: it would run on at 200k and more.
 fn compacts_after_merge(context: u64, window: u64) -> bool {
-    const AT: u64 = 100_000;
-    window > 0 && context >= AT.min(window / 2)
+    window > 0 && context >= COMPACT_AT.min(window / 2)
 }
+
+/// The context past which a member is compacted after a merge.
+const COMPACT_AT: u64 = 100_000;
 
 /// What a failed call's line says after its summary: a Bash call's exit
 /// code and the line of its output that most looks like the error, any

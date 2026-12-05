@@ -36,6 +36,9 @@ use crate::paths::Paths;
 /// member's session and holds for the whole group.
 pub const ALLOWED: &str = "allowed";
 
+/// How many turns' contexts a member keeps, for the Spend sheet's line.
+const CONTEXTS: usize = 200;
+
 /// The allow rules Claude Code suggests with a permission request, as
 /// `--allowedTools` takes them.
 pub fn allow_rules(suggestions: &Value) -> Vec<String> {
@@ -205,6 +208,9 @@ pub struct Agent {
     /// turn ends).
     pub context: u64,
     pub window: u64,
+    /// Its context at each turn's end since collab started, the last
+    /// CONTEXTS of them: a compaction is a drop.
+    pub contexts: Vec<u64>,
     /// The shells it runs in the background; its process ending ends them.
     pub jobs: Vec<Job>,
     /// Its plan as its last TodoWrite left it: "2/5 · Running the tests",
@@ -266,6 +272,7 @@ impl Agent {
             since: None,
             context: 0,
             window: 0,
+            contexts: Vec::new(),
             jobs: Vec::new(),
             plan: None,
             queue: Vec::new(),
@@ -389,6 +396,12 @@ impl Agent {
         self.cost_now = cost;
         if window > 0 {
             self.window = window;
+        }
+        if self.context > 0 {
+            if self.contexts.len() == CONTEXTS {
+                self.contexts.remove(0);
+            }
+            self.contexts.push(self.context);
         }
         self.since = None;
         if self.status != Status::Exited {

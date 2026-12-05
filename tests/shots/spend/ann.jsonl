@@ -1,3 +1,11 @@
 {"type":"system","subtype":"init","session_id":"shot-ann"}
-{"type":"assistant","message":{"content":[{"type":"text","text":"On it."}]}}
-{"type":"result","subtype":"success","is_error":false,"total_cost_usd":3.42,"result":"On it."}
+{"type":"assistant","message":{"content":[{"type":"text","text":"On it."}],"usage":{"input_tokens":2,"cache_read_input_tokens":52000,"cache_creation_input_tokens":3000}}}
+{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.61,"result":"On it."}
+{"type":"assistant","message":{"content":[{"type":"text","text":"Lexing numbers."}],"usage":{"input_tokens":2,"cache_read_input_tokens":88000,"cache_creation_input_tokens":4000}}}
+{"type":"result","subtype":"success","is_error":false,"total_cost_usd":1.35,"result":"Lexing numbers."}
+{"type":"assistant","message":{"content":[{"type":"text","text":"Lexing strings."}],"usage":{"input_tokens":2,"cache_read_input_tokens":121000,"cache_creation_input_tokens":6000}}}
+{"type":"result","subtype":"success","is_error":false,"total_cost_usd":2.28,"result":"Lexing strings."}
+{"type":"assistant","message":{"content":[{"type":"text","text":"Merged; compacted."}],"usage":{"input_tokens":2,"cache_read_input_tokens":36000,"cache_creation_input_tokens":2000}}}
+{"type":"result","subtype":"success","is_error":false,"total_cost_usd":2.71,"result":"Merged; compacted."}
+{"type":"assistant","message":{"content":[{"type":"text","text":"Parsing tabs."}],"usage":{"input_tokens":2,"cache_read_input_tokens":64000,"cache_creation_input_tokens":3000}}}
+{"type":"result","subtype":"success","is_error":false,"total_cost_usd":3.42,"result":"Parsing tabs.","modelUsage":{"claude-opus":{"contextWindow":1000000}}}

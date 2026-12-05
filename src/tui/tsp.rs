@@ -1375,6 +1375,26 @@ impl App {
             let summary = format!("each merge's group cost, ${:.2} → ${:.2}", merges[0], merges[merges.len() - 1]);
             rows.push(ui::chart(ui::ChartKind::Line).series(points).summary(summary).unit("$").last(true).key("merges").into());
         }
+        // each member's context at its turns' ends, in K: a compaction is a
+        // drop, and the dashed line is where a merge compacts it
+        if members.iter().any(|a| !a.contexts.is_empty()) {
+            let lines: Vec<_> = members
+                .iter()
+                .filter(|a| !a.contexts.is_empty())
+                .map(|a| ui::Series::new(a.contexts.iter().map(|&c| Some((c / 1000) as f64)).collect::<Vec<_>>()).label(format!("@{}", a.name)))
+                .collect();
+            let at =
+                ui::ChartMark { value: (super::COMPACT_AT / 1000) as f64, title: Some("compacted after a merge past this".into()), ..ui::ChartMark::default() };
+            rows.push(
+                ui::chart(ui::ChartKind::Line)
+                    .multi_series(lines)
+                    .marks(vec![at])
+                    .unit("K")
+                    .summary(format!("context at each turn's end; a merge compacts past {}K", super::COMPACT_AT / 1000))
+                    .key("contexts")
+                    .into(),
+            );
+        }
         let items = members
             .iter()
             .map(|a| {
@@ -2785,6 +2805,15 @@ mod tests {
         );
         let chart = o["c"][1].to_string();
         assert!(chart.contains("$4.00 → $2.00"), "{chart}");
+        // each member's context at its turns' ends: a compaction is a drop,
+        // the merge's threshold a mark
+        app.agents[0].on_turn_end(1.5, 0);
+        app.agents[0].context = 40_000;
+        app.agents[0].on_turn_end(1.6, 0);
+        let o = sheet(&app);
+        let p = &o["c"][2]["p"];
+        assert_eq!(p["series"], serde_json::json!([{"label": "@alice", "values": [130.0, 40.0]}]));
+        assert_eq!(p["marks"][0]["value"], serde_json::json!(100.0));
         app.key(KeyEvent::from(KeyCode::Esc));
         assert!(app.panel.is_none());
     }
