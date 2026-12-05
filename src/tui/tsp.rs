@@ -2301,6 +2301,10 @@ impl App {
     /// The Plan panel's verdict: one post to the plan's author answering
     /// it, each noted row quoted with its note; Send back needs a note.
     fn plan_verdict(&mut self, ok: bool) {
+        // a note written but not yet added goes with them
+        if self.noting.is_some() {
+            self.add_note();
+        }
         let Some((i, notes)) = self.plan.take_if(|p| ok || !p.1.is_empty()) else { return };
         let e = &self.entries[i];
         let rows = plan_rows(&e.detail);
@@ -4799,6 +4803,15 @@ mod tests {
         recent.clear();
         app.hub.write(|s| s.recent(1, &mut recent)).unwrap();
         assert_eq!(recent[0].body, "@bob re://7 approved.");
+        // a note written but not added goes with the verdict
+        app.open_plan(plan);
+        app.note_at(0);
+        app.input.set("why two".into());
+        app.plan_verdict(true);
+        recent.clear();
+        app.hub.write(|s| s.recent(1, &mut recent)).unwrap();
+        assert_eq!(recent[0].body, "@bob re://7 approved, with notes:\n\n> Two parts:\nwhy two");
+        assert_eq!(app.input.text(), "my draft");
     }
 
     #[test]
