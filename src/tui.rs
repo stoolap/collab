@@ -478,6 +478,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/vote 3 a why", "vote on poll 3: an option's number or its text, then why"),
     ("/review 3 ok note", "approve task 3 in review (back: send it back), as a member's review does"),
     ("/keep 12", "keep message 12 as a standing decision: every member's brief carries it from its next start (again: no longer)"),
+    ("/export 12", "write task 12's thread (its notices and the posts that name it) to a markdown file in the data dir; /export alone, every message"),
     ("/merge @name", "fast-forward the main checkout to collab/name, at the commit it marked ready (refused unless rebased)"),
     ("/stop @name", "interrupt a member (@all: everyone; $: your own running $ commands)"),
     (
@@ -2457,6 +2458,7 @@ impl App {
                     self.error(format!("database error: {e}"));
                 }
             }
+            "/export" => self.export(rest.trim()),
             "/assign" => self.assign(rest),
             "/merge" => self.merge(rest),
             "/spawn" => self.spawn(rest),
@@ -2738,6 +2740,40 @@ impl App {
         name.clone_into(&mut self.title);
         self.opts.name = Some(name.to_owned());
         self.info(format!("This session is now {name}. Members' Claude Code sessions take the name when they next start (/restart)."));
+    }
+
+    /// /export: every message, or task N's thread (the notices about it and
+    /// the posts that name it), as markdown in the data's exports/, to keep
+    /// or share a session.
+    fn export(&mut self, rest: &str) {
+        let task = match rest.trim_start_matches('#') {
+            "" => None,
+            n => match n.parse::<i64>() {
+                Ok(id) => match self.hub.write(|s| s.task(id)) {
+                    Ok(Some((_, _, title, _))) => Some((id, title)),
+                    Ok(None) => return self.info(format!("there is no task {id}")),
+                    Err(e) => return self.error(format!("database error: {e}")),
+                },
+                Err(_) => return self.info("/export 12: task 12's thread; /export alone: every message".into()),
+            },
+        };
+        let mut all = Vec::new();
+        if let Err(e) = self.hub.write(|s| s.recent(i64::MAX, &mut all)) {
+            return self.error(format!("database error: {e}"));
+        }
+        let now = chrono::Local::now();
+        let name = match &task {
+            Some((id, _)) => format!("task-{id}-{}.md", now.format("%Y%m%d-%H%M")),
+            None => format!("stream-{}.md", now.format("%Y%m%d-%H%M")),
+        };
+        let (md, n) =
+            export_md(&all, task.as_ref().map(|(id, t)| (*id, t.as_str())), &self.paths.root.display().to_string(), &now.format("%Y-%m-%d %H:%M").to_string());
+        let dir = self.paths.data.join("exports");
+        let path = dir.join(name);
+        match std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&path, md)) {
+            Ok(()) => self.info(format!("wrote {n} message{} to {}", if n == 1 { "" } else { "s" }, path.display())),
+            Err(e) => self.error(format!("could not write {}: {e}", path.display())),
+        }
     }
 
     fn assign(&mut self, rest: &str) {
@@ -4162,6 +4198,32 @@ fn image_path(paste: &str) -> Option<String> {
     (image && !p.contains('\n') && Path::new(p).is_file()).then(|| p.to_owned())
 }
 
+/// Whether `body` names task `id`: "task 12" or task://12, not "task 123".
+fn names_task(body: &str, id: i64) -> bool {
+    let lower = body.to_lowercase();
+    ["task ", "task://"].iter().any(|p| {
+        let at = format!("{p}{id}");
+        lower.match_indices(&at).any(|(i, m)| !lower[i + m.len()..].starts_with(|c: char| c.is_ascii_digit()))
+    })
+}
+
+/// The markdown /export writes: a head, then each message (of task
+/// `task`'s thread only, when given) with its number, author, kind and
+/// time; and how many messages it holds.
+fn export_md(all: &[crate::store::Recent], task: Option<(i64, &str)>, root: &str, now: &str) -> (String, usize) {
+    let mut md = match task {
+        Some((id, title)) => format!("# Task {id}: {title}\n\ncollab for {root}, exported {now}\n"),
+        None => format!("# collab for {root}\n\nexported {now}\n"),
+    };
+    let mut n = 0;
+    for m in all.iter().filter(|m| task.is_none_or(|(id, _)| m.about.task == Some(id) || names_task(&m.body, id))) {
+        let at = m.at.map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
+        md.push_str(&format!("\n## #{} · {} · {} · {at}\n\n{}\n", m.id, m.author, m.kind, m.body.trim_end()));
+        n += 1;
+    }
+    (md, n)
+}
+
 /// `text` with each image path in it (tern's attachment, its spaces
 /// escaped as `\ `) as an image a member opens with Read.
 fn attachments(text: &str) -> String {
@@ -4860,6 +4922,31 @@ mod tests {
         // "$" alone is a message
         app.submit("$");
         assert!(posted.try_recv().is_ok_and(|p| p.body == "$"));
+    }
+
+    #[test]
+    fn export_writes_the_stream_or_a_tasks_thread_as_markdown() {
+        assert!(names_task("see Task 12, then", 12) && names_task("task://12", 12) && !names_task("task 123", 12) && !names_task("task 1", 12));
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app();
+        app.paths = Paths::new(dir.path().into(), dir.path().join("unused.sock"));
+        app.submit("/task Lexer");
+        app.submit("/task Parser");
+        app.submit("@alice task 1 needs numbers too");
+        app.submit("@bob how is task 2?");
+        // the thread: task 1's notice by its column, the post by its words
+        app.submit("/export 1");
+        let said = app.entries.last().unwrap().text.clone();
+        let path = said.strip_prefix("wrote 2 messages to ").unwrap_or_else(|| panic!("{said}"));
+        let md = std::fs::read_to_string(path).unwrap();
+        assert!(md.starts_with("# Task 1: Lexer\n") && md.contains("added task 1: Lexer") && md.contains("task 1 needs numbers"), "{md}");
+        assert!(!md.contains("Parser") && !md.contains("task 2?"), "{md}");
+        // alone, every message
+        app.submit("/export");
+        let said = app.entries.last().unwrap().text.clone();
+        assert!(said.starts_with("wrote 4 messages to ") && said.contains("/exports/stream-"), "{said}");
+        app.submit("/export 9");
+        assert_eq!(app.entries.last().unwrap().text, "there is no task 9");
     }
 
     #[test]
