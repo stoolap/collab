@@ -1243,9 +1243,11 @@ impl App {
         {
             self.merge(&format!("@{who}"));
         }
+        // an ask, not the notice of a failed build, also kind restart
         if p.author == SYSTEM
             && p.kind == "restart"
-            && let Some((who, _)) = p.body.strip_prefix('@').and_then(|b| b.split_once(' '))
+            && let Some((who, rest)) = p.body.strip_prefix('@').and_then(|b| b.split_once(' '))
+            && rest.starts_with("asks collab to restart")
         {
             self.restart_asked(who);
         }
@@ -4991,6 +4993,13 @@ mod tests {
         app.handle(Ev::Built(Err("error[E0425]".into())));
         assert!(app.asked.is_none() && !app.waiting && !app.quit);
         assert!(app.entries.last().is_some_and(|e| e.kind == Kind::Error));
+        // its notice to bob, coming back, is no new ask: no build again
+        let mut last = Vec::new();
+        app.hub.read(|s| s.messages_before(i64::MAX, 1, &mut last)).unwrap();
+        let crate::store::Msg { id, body, .. } = last.pop().expect("the failure's notice");
+        assert!(body.starts_with("@bob the build for your restart failed"), "{body}");
+        app.posted(Posted { id, author: SYSTEM.into(), kind: "restart".into(), body, mentions: vec!["bob".into()] });
+        assert!(app.asked.is_none() && !app.building && !app.waiting);
         // a second ask while one is under way changes nothing
         let mut app = App::offline(&["alice", "bob"]);
         app.agents[0].status = Status::Working;
