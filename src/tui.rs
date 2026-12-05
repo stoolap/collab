@@ -1294,8 +1294,11 @@ impl App {
             // a task sent back and claimed again keeps its first clock
             self.claims.entry(id).or_insert((Instant::now(), spent));
         } else if let Some(&(at, before)) = self.claims.get(&id) {
+            let cost = (spent - before).max(0.0);
             let e = &mut self.entries[ix];
-            let _ = write!(e.text, "\n· {} · ${:.2}", elapsed(at.elapsed()), (spent - before).max(0.0));
+            let _ = write!(e.text, "\n· {} · ${cost:.2}", elapsed(at.elapsed()));
+            // kept with the task too, to weigh a change to what members spend
+            let _ = self.hub.write(|s| s.add_metric(id, SYSTEM, "cost", cost, Some("$"), None, None).map(drop));
         }
     }
 
@@ -4312,6 +4315,10 @@ mod tests {
         app.agents[0].on_turn_end(1.25, 0);
         app.posted(post(4, SYSTEM, "done", "@alice finished task 7 (x); @bob reviews it", &[]));
         assert!(app.entries.last().unwrap().text.ends_with("\n· 0s · $1.25"), "{}", app.entries.last().unwrap().text);
+        // and the task keeps it, as its cost metric
+        let mut kept = Vec::new();
+        app.hub.metrics(&mut kept).unwrap();
+        assert!(kept.iter().any(|m| m.task == 7 && m.name == "cost" && m.last == 1.25 && m.unit == "$"), "{}", kept.len());
     }
 
     #[test]
