@@ -96,6 +96,10 @@ impl Prompt {
     }
 
     pub fn insert(&mut self, c: char) {
+        // a space or a line end ends a word: an emoticon becomes its emoji
+        if c.is_whitespace() {
+            self.emoji_word();
+        }
         self.text.insert(self.cur, c);
         self.cur += c.len_utf8();
     }
@@ -174,6 +178,30 @@ impl Prompt {
         let start = self.cur - self.word().len();
         self.text.replace_range(start..self.cur, s);
         self.cur = start + s.len();
+    }
+
+    /// Turns the word the cursor ends into its emoji when it is an emoticon
+    /// (":-)", ":D", "<3"; ":-)))" as ":-)"), not inside `code`.
+    pub fn emoji_word(&mut self) {
+        let word = self.word();
+        let code = self.text[..self.cur - word.len()].matches('`').count() % 2 == 1;
+        let last = word.chars().last().unwrap_or(' ');
+        let face = word.trim_end_matches(last).to_owned() + &last.to_string();
+        let emoji = match face.as_str() {
+            _ if code => return,
+            // Unicode 6 faces: tern's fallback font has no 🙂 or 🙁
+            ":)" | ":-)" => "😊",
+            ":D" | ":-D" => "😀",
+            ";)" | ";-)" => "😉",
+            ":(" | ":-(" => "😞",
+            ":'(" => "😢",
+            ":P" | ":-P" | ":p" | ":-p" => "😛",
+            ":O" | ":-O" | ":o" | ":-o" => "😮",
+            ":*" | ":-*" => "😘",
+            "<3" => "❤️",
+            _ => return,
+        };
+        self.replace_word(emoji);
     }
 
     /// Deletes from the start of the cursor's line to the cursor.
@@ -285,6 +313,24 @@ mod tests {
         x.home();
         x.backspace();
         assert_eq!(x.text, "Şy!");
+    }
+
+    #[test]
+    fn an_emoticon_ended_by_a_space_is_its_emoji() {
+        let typed = |s: &str| {
+            let mut x = Prompt::default();
+            s.chars().for_each(|c| x.insert(c));
+            x.emoji_word();
+            x.text
+        };
+        assert_eq!(typed("ok :-) and :D :("), "ok 😊 and 😀 😞");
+        assert_eq!(typed(";)\n<3 :P :'("), "😉\n❤️ 😛 😢");
+        // a laugh drawn out is the one face
+        assert_eq!(typed("güzel :-)))))) "), "güzel 😊 ");
+        // only a whole word: not in a URL or a name, nor in `code`
+        assert_eq!(typed("http://x a:Dog f(:) `:)` x"), "http://x a:Dog f(:) `:)` x");
+        // pasted text stays as it is
+        assert_eq!(p(":) ").text, ":) ");
     }
 
     #[test]

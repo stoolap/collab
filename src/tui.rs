@@ -2761,6 +2761,8 @@ impl App {
             }
             KeyCode::Char(c) if !ctrl => self.input.insert(c),
             KeyCode::Enter if !self.input.is_empty() => {
+                // an emoticon last, with no space after it, is an emoji too
+                self.input.emoji_word();
                 // before the pasted ones are put in, which it would wrap again
                 let mut text = attachments(&self.input.take());
                 text = refs::written(&self.unmarked(text));
