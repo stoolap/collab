@@ -73,3 +73,26 @@ fn a_mistake_says_so_briefly() {
     let (code, _, err) = collab(&["screen", "--width", "3"]);
     assert!(code == 2 && err.starts_with("usage: collab screen") && !err.contains("collab serve"), "{err}");
 }
+
+#[test]
+fn a_second_collab_for_a_project_says_one_already_runs() {
+    use std::io::BufRead;
+    let home = tempfile::tempdir().unwrap();
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path().canonicalize().unwrap();
+    let run = || {
+        let mut c = Command::new(env!("CARGO_BIN_EXE_collab"));
+        c.env("COLLAB_HOME", home.path()).arg("serve").arg(&root);
+        c
+    };
+    let mut first = run().stderr(std::process::Stdio::piped()).spawn().unwrap();
+    let mut said = String::new();
+    std::io::BufReader::new(first.stderr.take().unwrap()).read_line(&mut said).unwrap();
+    assert!(said.starts_with("collab: serving"), "{said}");
+    // the database the first holds: not stoolap's "locked by another process"
+    let out = run().output().unwrap();
+    first.kill().unwrap();
+    first.wait().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(String::from_utf8(out.stderr).unwrap(), format!("collab: already running for {}\n", root.display()));
+}

@@ -65,7 +65,11 @@ pub fn start(paths: &Paths) -> io::Result<(Arc<Hub>, thread::JoinHandle<()>)> {
     paths.make_data()?;
     // which project the data is of, read as `ls ~/.collab/*/*/root`
     std::fs::write(paths.data.join("root"), format!("{}\n", paths.root.display()))?;
-    let db = Database::open(&paths.dsn).map_err(other)?;
+    // a second collab here finds the database the first holds
+    let db = Database::open(&paths.dsn).map_err(|e| match e {
+        stoolap::Error::DatabaseLocked => running(paths),
+        e => other(e),
+    })?;
     store::init_schema(&db).map_err(other)?;
     let hub = Arc::new(Hub::new(Session::new(db.clone()).map_err(other)?).map_err(other)?);
     let listener = bind(paths)?;
@@ -88,13 +92,19 @@ pub fn start(paths: &Paths) -> io::Result<(Arc<Hub>, thread::JoinHandle<()>)> {
     Ok((hub, accept))
 }
 
+/// Why a second collab for the same project does not start, read after
+/// "collab: ".
+fn running(paths: &Paths) -> io::Error {
+    other(format!("already running for {}", paths.root.display()))
+}
+
 /// Binds the socket. A socket file nobody answers on is left from a crash
 /// and replaced; one that answers means collab already runs here.
 fn bind(paths: &Paths) -> io::Result<UnixListener> {
     let listener = match UnixListener::bind(&paths.sock) {
         Err(e) if e.kind() == io::ErrorKind::AddrInUse => {
             if UnixStream::connect(&paths.sock).is_ok() {
-                return Err(other(format!("collab already runs for {} ({})", paths.root.display(), paths.sock.display())));
+                return Err(running(paths));
             }
             std::fs::remove_file(&paths.sock)?;
             UnixListener::bind(&paths.sock)?
