@@ -420,6 +420,8 @@ struct App {
     title: String,
     /// collab's mark as the blob tern holds it, for the first screen (tern only).
     logo: Option<String>,
+    /// Its spinner, the bloom in pixels, as tern holds it (tern only).
+    spin: Option<String>,
     /// The tasks in review, for Approve and Send back on tern's done
     /// notices: the task, its commit, what it changes. Refreshed with `stale`.
     reviews: Vec<(i64, String, String)>,
@@ -792,6 +794,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         head: String::new(),
         title: String::new(),
         logo: None,
+        spin: None,
         reviews: Vec::new(),
         diff: None,
         notes: Vec::new(),
@@ -4723,6 +4726,7 @@ impl App {
             head: String::new(),
             title: String::new(),
             logo: None,
+            spin: None,
             reviews: Vec::new(),
             diff: None,
             notes: Vec::new(),

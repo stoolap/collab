@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 9 9" width="16" height="16" shape-rendering="crispEdges">
+  <!-- The spinner: the logo's bloom in pixels, its first 13 dots on the same golden-angle spiral set on a 9x9 grid,
+       in order from the centre out; collab.css lights them in that order -->
+  <g fill="currentColor">
+    <rect x="4" y="4" width="1" height="1"/>
+    <rect x="3" y="5" width="1" height="1"/>
+    <rect x="4" y="2" width="1" height="1"/>
+    <rect x="5" y="6" width="1" height="1"/>
+    <rect x="2" y="4" width="1" height="1"/>
+    <rect x="6" y="3" width="1" height="1"/>
+    <rect x="3" y="7" width="1" height="1"/>
+    <rect x="3" y="1" width="1" height="1"/>
+    <rect x="7" y="5" width="1" height="1"/>
+    <rect x="1" y="5" width="1" height="1"/>
+    <rect x="5" y="1" width="1" height="1"/>
+    <rect x="5" y="7" width="1" height="1"/>
+    <rect x="1" y="2" width="1" height="1"/>
+  </g>
+</svg>

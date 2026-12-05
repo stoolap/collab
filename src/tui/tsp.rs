@@ -79,6 +79,8 @@ const SHEET: &str = include_str!("collab.css");
 /// collab's mark on the first screen: three members, overlapping; its
 /// classes are the ones tern animates on omp's welcome.
 const LOGO: &str = include_str!("logo.svg");
+/// The working spinner: the bloom in pixels, lit from the centre out (semih #4928 #4936).
+const SPIN: &str = include_str!("spin.svg");
 /// How many of a member's last tool calls its closer look in the tray shows.
 const PEEK_CALLS: usize = 8;
 /// How many of a background shell's last lines its closer look shows; it
@@ -451,6 +453,7 @@ impl App {
         s.focus(sf, Some(EDITOR)).map_err(io::Error::other)?;
         self.retitle();
         self.logo = s.blob(LOGO.as_bytes().to_vec(), Some("image/svg+xml")).ok();
+        self.spin = s.blob(SPIN.as_bytes().to_vec(), Some("image/svg+xml")).ok();
         let (mut reported, mut status, mut scratch) = (String::new(), String::new(), String::new());
         // a message for the person to scroll to, once the frame holds it
         let mut reveal: Option<usize> = None;
@@ -1180,12 +1183,16 @@ impl App {
             // one line: tern's label clips at the end, and a command's own
             // line ends would break it
             let label = busy.iter().map(|a| format!("@{} {}", a.name, super::activity(a).replace('\n', " "))).collect::<Vec<_>>().join(" · ");
+            // the spinner is collab's bloom in pixels (semih #4928 #4936); tern's ring
+            // until the blob is there
+            let spin: Node<Msg> = match &self.spin {
+                Some(blob) => ui::image().blob(blob.clone()).w(16.0).h(16.0).alt("working").key("spin").role("collab.spin").into(),
+                None => ui::spinner().key("spin").style(ui::SpinnerStyle::Orbit).into(),
+            };
             let working = ui::row()
                 .key("working")
                 .role("omp.working")
-                // braille dots sit high in their box, off the time's line;
-                // the ring is centered
-                .child(ui::spinner().key("spin").style(ui::SpinnerStyle::Orbit))
+                .child(spin)
                 .child(ui::node("elapsed").key("time").prop("age", since.elapsed().as_millis() as u64))
                 .child(ui::text("|").key("sep").role("omp.working.sep"))
                 .child(ui::text(label).key("label").role("omp.working.label"));
@@ -6091,6 +6098,14 @@ mod tests {
         for want in [r#""role":"omp.working""#, r#""k":"spinner""#, r#""k":"elapsed""#, "@alice Bash cargo build --release"] {
             assert!(r.contains(want), "{want} missing: {r}");
         }
+        // once tern holds the spinner's svg, the spinner is the bloom in pixels, lit from the centre out (semih #4928 #4936)
+        app.spin = Some("spin-blob".into());
+        let r = row(&app);
+        assert!(r.contains(r#""role":"collab.spin""#) && r.contains("spin-blob") && !r.contains(r#""k":"spinner""#), "{r}");
+        assert!(SHEET.contains("\n[data-role='collab.spin'] rect { animation: collab-pix 1.56s steps(1, end) infinite;"));
+        assert!(SHEET.contains("\n[data-role='collab.spin'] rect:nth-child(13) { animation-delay: -0.84s; }"));
+        assert_eq!(SPIN.matches("<rect ").count(), 13);
+        app.spin = None;
         // on one line, a command's own line ends too
         let doing = app.agents[0].doing.replace("Bash cd x\ncargo test".into());
         assert!(row(&app).contains("@alice Bash cd x cargo test"));
