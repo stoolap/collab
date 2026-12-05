@@ -23,7 +23,7 @@
 //! the input is its command, for another tool its arguments as JSON. Lines
 //! starting with `#` and blank lines are left out.
 
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 pub const FILE: &str = "rules";
 
@@ -52,13 +52,43 @@ pub fn broken(rules: &str, tool: &str, input: &serde_json::Value) -> Option<Stri
     })
 }
 
+/// Why an edit of a file in collab's data `data` is refused: its rules,
+/// check, allowed calls and database are the person's, and another
+/// member's worktree is that member's; a member at `cwd` changes only what
+/// is in its own worktree there. None for a call that edits no file in it.
+fn closed(data: &Path, cwd: &Path, tool: &str, input: &serde_json::Value) -> Option<String> {
+    let path = match tool {
+        "Edit" | "Write" | "MultiEdit" => input["file_path"].as_str()?,
+        "NotebookEdit" => input["notebook_path"].as_str()?,
+        _ => return None,
+    };
+    // as written, ../ and all: the file need not exist yet
+    let mut at = PathBuf::new();
+    for c in cwd.join(path).components() {
+        match c {
+            Component::ParentDir => {
+                at.pop();
+            }
+            Component::CurDir => {}
+            c => at.push(c),
+        }
+    }
+    let trees = data.join("worktrees");
+    let own = cwd.strip_prefix(&trees).ok().and_then(|r| r.components().next()).map(|c| trees.join(c));
+    (at.starts_with(data) && !own.is_some_and(|o| at.starts_with(o)))
+        .then(|| format!("{} is collab's, not yours to change: post what should change in it, or ask the person", at.display()))
+}
+
 /// The hook: Claude Code's PreToolUse event in, a refusal out when a rule
-/// is broken; nothing (the call goes on) otherwise, also when the rules or
+/// is broken or a file of collab's is edited; nothing (the call goes on) otherwise, also when the rules or
 /// the event cannot be read: a rule never stops the work by failing.
 pub fn hook(data: &Path, event: &str) -> Option<String> {
-    let rules = std::fs::read_to_string(data.join(FILE)).ok()?;
     let e: serde_json::Value = serde_json::from_str(event).ok()?;
-    let message = broken(&rules, e["tool_name"].as_str()?, &e["tool_input"])?;
+    let tool = e["tool_name"].as_str()?;
+    let message = closed(data, Path::new(e["cwd"].as_str().unwrap_or("")), tool, &e["tool_input"]).or_else(|| {
+        let rules = std::fs::read_to_string(data.join(FILE)).ok()?;
+        broken(&rules, tool, &e["tool_input"])
+    })?;
     Some(
         serde_json::json!({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
@@ -99,5 +129,30 @@ mod tests {
         assert_eq!(out["hookSpecificOutput"]["permissionDecision"], "deny");
         assert!(out["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().starts_with("collab's rule: Never pop"));
         assert_eq!(hook(dir.path(), "not json"), None);
+    }
+
+    #[test]
+    fn a_member_edits_only_its_own_worktree_of_collab_s_data() {
+        let data = Path::new("/h/.collab/p/1");
+        let cwd = Path::new("/h/.collab/p/1/worktrees/bob");
+        let edit = |p: &str| closed(data, cwd, "Edit", &json!({ "file_path": p }));
+        // collab's own files, however the path is written, and another's tree
+        for p in ["../../check", "/h/.collab/p/1/rules", "src/../../../db/x", "../alice/src/a.rs", "./../../worktrees/bob2/a"] {
+            assert!(edit(p).is_some_and(|m| m.contains("is collab's")), "{p}");
+        }
+        assert!(closed(data, cwd, "NotebookEdit", &json!({ "notebook_path": "../../allowed" })).is_some());
+        assert!(closed(data, cwd, "Write", &json!({ "file_path": "../../check" })).is_some());
+        // its own tree, and what is outside the data, go on; so do other tools
+        for p in ["src/a.rs", "/h/.collab/p/1/worktrees/bob/README.md", "/tmp/x", "../../../2/rules"] {
+            assert_eq!(edit(p), None, "{p}");
+        }
+        assert_eq!(closed(data, cwd, "Read", &json!({ "file_path": "../../check" })), None);
+        // a member working in the project itself has no tree in the data
+        assert!(closed(data, Path::new("/src/p"), "Edit", &json!({ "file_path": "/h/.collab/p/1/check" })).is_some());
+        // through the hook, with no rules file
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().join("worktrees/bob");
+        let event = json!({ "tool_name": "Edit", "cwd": cwd, "tool_input": { "file_path": "../../check" } }).to_string();
+        assert!(hook(dir.path(), &event).is_some_and(|o| o.contains("deny")));
     }
 }
