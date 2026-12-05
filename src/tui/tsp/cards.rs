@@ -318,7 +318,7 @@ pub(super) fn tray_card(a: &Agent, board: &str) -> Node<Msg> {
 
 /// An idle member's prompt cache: how long it stays warm, or, once cold
 /// (true), how much its next wake writes again.
-pub(super) fn cache_state(a: &Agent) -> Option<(String, bool)> {
+pub(in crate::tui) fn cache_state(a: &Agent) -> Option<(String, bool)> {
     let (t, ttl) = a.cache.filter(|_| a.status == Status::Idle)?;
     Some(match ttl.checked_sub(t.elapsed()) {
         Some(left) => (format!("cache warm · {}m left", left.as_secs().div_ceil(60)), false),
@@ -328,13 +328,13 @@ pub(super) fn cache_state(a: &Agent) -> Option<(String, bool)> {
 
 /// The ref of a member's background shell in the tray: no member's name
 /// has a '/'.
-pub(super) fn job_ref(a: &Agent, j: &Job) -> String {
+pub(in crate::tui) fn job_ref(a: &Agent, j: &Job) -> String {
     format!("{}/{}", a.name, j.id)
 }
 
 /// The last `n` lines a background shell wrote, from the end of its output
 /// file (what a progress bar redraws with '\r' as its latest state).
-fn tail(path: &std::path::Path, n: usize) -> Vec<String> {
+pub(in crate::tui) fn tail(path: &std::path::Path, n: usize) -> Vec<String> {
     use std::io::{Read, Seek, SeekFrom};
     let mut buf = Vec::new();
     if let Ok(mut f) = std::fs::File::open(path) {

@@ -1404,7 +1404,9 @@ impl App {
             Ev::Click(column, row) => self.click(Position { x: column, y: row }),
             Ev::Scroll(by) => match &mut self.panel {
                 // a member's sheet counts up from its newest
-                Some((Panel::Member(_), scroll)) if !self.tern => *scroll = scroll.saturating_add_signed(-by as i16 * 3).min(self.panel_end.get()),
+                Some((Panel::Member(_) | Panel::Steps, scroll)) if !self.tern => {
+                    *scroll = scroll.saturating_add_signed(-by as i16 * 3).min(self.panel_end.get())
+                }
                 Some((_, scroll)) => *scroll = scroll.saturating_add_signed(by as i16 * 3).min(self.panel_end.get()),
                 None => self.select(by * 3),
             },
@@ -2965,10 +2967,15 @@ impl App {
             }
             return;
         }
+        // Esc closes the tray's peek first, as its ×
+        if !self.tern && self.panel.is_none() && self.peek.is_some() && k.code == KeyCode::Esc {
+            self.peek = None;
+            return;
+        }
         // a member's sheet follows its newest; ↑↓ and PgUp/PgDn go back
         // from it and forth again
         if !self.tern
-            && let Some((open @ Panel::Member(_), up)) = self.panel
+            && let Some((open @ (Panel::Member(_) | Panel::Steps), up)) = self.panel
         {
             let end = self.panel_end.get();
             self.panel = match k.code {
@@ -4274,6 +4281,8 @@ impl App {
         f.render_widget(Paragraph::new(self.status_line(status)), status);
         self.draw_stream(f, stream);
         self.draw_toast(f, stream);
+        // a peek asked for covers the toast
+        self.draw_peek(f, stream);
         f.render_widget(Paragraph::new(work), working);
         f.render_widget(Paragraph::new(self.tasks_line()), tasks);
         for (n, (_, buttons)) in queue.iter().enumerate() {
@@ -4343,6 +4352,9 @@ impl App {
         }
         if let Some((Panel::Member(i), up)) = self.panel.filter(|_| !self.tern) {
             return self.draw_member(f, f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 }), i, up);
+        }
+        if let Some((Panel::Steps, up)) = self.panel.filter(|_| !self.tern) {
+            return self.draw_steps(f, f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 }), up);
         }
         if let Some((Panel::Members, at)) = self.panel.filter(|_| !self.tern) {
             return self.draw_members(f, f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 }), at as usize);
@@ -4664,13 +4676,22 @@ impl App {
     /// Each member in a few words ("⠋ alice Bash 2m"; its context only once
     /// it is 70% full), then the group's spend and the key to the members
     /// panel, which has the rest.
-    /// Drawn at `area`, where a click on a member opens its sheet, as a
-    /// click on its card in tern's tray.
+    /// Drawn at `area` as tern's tray, folded: each member, then each
+    /// shell and subagent a member runs in the background. A click on a
+    /// member or shell peeks at it, again closes the peek; on a subagent
+    /// opens its steps.
     fn status_line(&self, area: Rect) -> Line<'_> {
         let dim = Style::default().fg(Color::DarkGray);
         let shown: Vec<&Agent> = self.agents.iter().filter(|a| !a.removed).collect();
         let mut spans: Vec<Span> = Vec::new();
         let width = |spans: &[Span]| spans.iter().map(|s| s.width() as u16).sum::<u16>();
+        let hit = |start: u16, spans: &[Span], m: tsp::Msg| {
+            let end = width(spans).min(area.width);
+            if start < end {
+                self.hit(Rect { x: area.x + start, y: area.y, width: end - start, height: 1 }, m);
+            }
+        };
+        let peek = |r: String| tsp::Msg::Peek(if self.peek.as_ref() == Some(&r) { String::new() } else { r });
         for a in &shown {
             let start = width(&spans);
             let (dot, color) = dot(a);
@@ -4686,10 +4707,23 @@ impl App {
             if let Some((text, style)) = context_span(a.context, a.window).filter(|(_, s)| s.fg != Some(Color::DarkGray)) {
                 spans.push(Span::styled(format!(" context {text}"), style));
             }
-            let end = width(&spans).min(area.width);
-            if start < end {
-                self.hit(Rect { x: area.x + start, y: area.y, width: end - start, height: 1 }, tsp::Msg::Open(a.name.clone()));
-            }
+            hit(start, &spans, peek(a.name.clone()));
+            spans.push(Span::raw("   "));
+        }
+        let mut bg = Vec::new();
+        for a in &shown {
+            bg.extend(a.jobs.iter().map(|j| (j.what.clone(), &a.name, j.since, peek(tsp::job_ref(a, j)))));
+        }
+        for (id, e) in self.subs() {
+            let a = &self.agents[e.agent.unwrap_or_default()];
+            bg.push((tsp::tool_line(&e.text).target.to_owned(), &a.name, e.since, tsp::Msg::Open(format!("{}/{id}", a.name))));
+        }
+        for (what, name, since, m) in bg {
+            let start = width(&spans);
+            spans.push(Span::styled("⚙ ", Style::default().fg(Color::Cyan)));
+            spans.push(Span::raw(cut(&what, 24)));
+            spans.push(Span::styled(format!(" @{name} {}", elapsed(since.elapsed())), dim));
+            hit(start, &spans, m);
             spans.push(Span::raw("   "));
         }
         spans.push(Span::styled(format!("${:.2}", shown.iter().map(|a| a.cost()).sum::<f64>()), dim));
@@ -5414,6 +5448,136 @@ impl App {
         lines
     }
 
+    /// The tray's peek at the stream's top, as tern's: a member's state,
+    /// what it does, its context and cache, its turn's time, Open (its
+    /// sheet), Steer and Stop turn while it works, the task it holds, what
+    /// it has cost and its last calls timed; a background shell's head
+    /// with Stop, then its CI run's jobs or its last lines. × closes it.
+    fn draw_peek(&self, f: &mut Frame, stream: Rect) {
+        const SHELL_LINES: usize = 10;
+        let Some(r) = self.peek.as_deref() else { return };
+        let dim = Style::default().fg(Color::DarkGray);
+        let members: Vec<&Agent> = self.agents.iter().filter(|a| !a.removed).collect();
+        let mut lines: Vec<Line> = Vec::new();
+        let mut head: Vec<Span> = Vec::new();
+        let mut buttons: Vec<(&str, tsp::Msg)> = Vec::new();
+        if let Some(a) = members.iter().find(|a| a.name == r) {
+            let (dot, color) = dot(a);
+            let mut meta = vec![activity(a).replace('\n', " ")];
+            meta.extend(context_span(a.context, a.window).map(|(share, _)| format!("context {share}")));
+            meta.extend(tsp::cache_state(a).map(|c| c.0));
+            head.push(Span::styled(format!("{dot} "), Style::default().fg(color)));
+            head.push(Span::styled(format!("@{}", a.name), Style::default().add_modifier(Modifier::BOLD)));
+            head.push(Span::styled(format!("  {}", meta.join(" · ")), Style::default().fg(Color::Gray)));
+            let working = matches!(a.status, Status::Working | Status::Asking);
+            if let Some(t) = a.since.filter(|_| working) {
+                head.push(Span::styled(format!("  {}", elapsed(t.elapsed())), Style::default().fg(Color::Yellow)));
+            }
+            buttons.push(("Open", tsp::Msg::Open(a.name.clone())));
+            if working {
+                buttons.push(("Steer", tsp::Msg::Steer(a.name.clone())));
+                buttons.push(("Stop turn", tsp::Msg::Stop(a.name.clone())));
+            }
+            let mut board = String::new();
+            let _ = self.hub.board(&mut board);
+            let me = format!("@{}", a.name);
+            if let Some((id, _, title)) = board.lines().filter_map(board_item).find(|(_, state, _)| state.split([' ', ',']).next() == Some(me.as_str())) {
+                lines.push(Line::raw(format!("task {id} · {}", part_of(title).1)));
+            }
+            let i = crate::agents::find(&self.agents, &a.name);
+            let calls: Vec<usize> =
+                (0..self.entries.len()).rev().filter(|&n| self.entries[n].agent == i && matches!(self.entries[n].kind, Kind::Tool(_))).collect();
+            let mut facts = Vec::new();
+            if a.window > 0 {
+                facts.push(format!("{}K of {}K tokens", a.context / 1000, a.window / 1000));
+            }
+            if a.cost() > 0.0 {
+                facts.push(format!("${:.2}", a.cost()));
+            }
+            if !calls.is_empty() {
+                facts.push(format!("{} tool call{}", calls.len(), if calls.len() == 1 { "" } else { "s" }));
+            }
+            if let Some(&(ahead, behind)) = self.branches.get(&a.name) {
+                facts.push(format!("collab/{} {}", a.name, ahead_behind(ahead, behind)));
+            }
+            if !facts.is_empty() {
+                lines.push(Line::styled(facts.join(" · "), dim));
+            }
+            // its last calls, newest first, the running one timed live
+            for n in calls.into_iter().take(tsp::PEEK_CALLS) {
+                let e = &self.entries[n];
+                let line = tsp::tool_line(&e.text);
+                let (mark, color, time) = match (e.kind, e.took) {
+                    (Kind::Tool(ToolState::Running), _) => ("⚙", Color::Yellow, e.since.elapsed()),
+                    (Kind::Tool(ToolState::Failed), took) => ("✗", Color::Red, took.unwrap_or_default()),
+                    (_, took) => ("✓", Color::Green, took.unwrap_or_default()),
+                };
+                lines.push(Line::from(vec![
+                    Span::styled(format!("{mark} "), Style::default().fg(color)),
+                    Span::raw(format!("{} ", line.name)),
+                    Span::styled(
+                        cut(&line.target.replace('\n', " "), (stream.width as usize).saturating_sub(line.name.len() + 16)),
+                        Style::default().fg(Color::Cyan),
+                    ),
+                    Span::styled(format!("  {}", elapsed(time)), dim),
+                ]));
+            }
+        } else if let Some((a, j)) = members.iter().flat_map(|a| a.jobs.iter().map(move |j| (*a, j))).find(|(a, j)| tsp::job_ref(a, j) == r) {
+            head.push(Span::styled("● ", Style::default().fg(Color::Cyan)));
+            head.push(Span::styled(j.what.clone(), Style::default().add_modifier(Modifier::BOLD)));
+            head.push(Span::styled(format!("  @{} · {}  {}", a.name, j.id, elapsed(j.since.elapsed())), Style::default().fg(Color::Gray)));
+            buttons.push(("Stop", tsp::Msg::Stop(r.to_owned())));
+            match self.watched.get(r).and_then(|w| w.as_deref()) {
+                Some(jobs) => {
+                    lines.push(Line::styled(ci::summary(jobs), dim));
+                    for job in jobs {
+                        let (mark, color) = match job.state {
+                            ci::State::Pass => ("✓", Color::Green),
+                            ci::State::Fail => ("✗", Color::Red),
+                            ci::State::Running => ("●", Color::Cyan),
+                            ci::State::Queued => ("○", Color::Yellow),
+                            ci::State::Skipped => ("–", Color::DarkGray),
+                        };
+                        let after: Vec<&str> = [job.took.as_str(), job.why.as_str()].into_iter().filter(|s| !s.is_empty()).collect();
+                        lines.push(Line::from(vec![
+                            Span::styled(format!("{mark} "), Style::default().fg(color)),
+                            Span::raw(job.name.clone()),
+                            Span::styled(format!("  {}", after.join("  ")), dim),
+                        ]));
+                    }
+                }
+                None => {
+                    let out = j.out.as_deref().map(|p| tsp::tail(p, SHELL_LINES)).unwrap_or_default();
+                    if out.is_empty() {
+                        lines.push(Line::styled("no output yet", dim));
+                    }
+                    lines.extend(out.into_iter().map(|l| Line::styled(l, Style::default().fg(Color::Gray))));
+                }
+            }
+        } else {
+            return;
+        }
+        buttons.push(("×", tsp::Msg::Peek(String::new())));
+        // the buttons after the head, each a click
+        let inner_w = stream.width.saturating_sub(2);
+        let mut x = head.iter().map(|s| s.width() as u16).sum::<u16>();
+        let mut hits = Vec::new();
+        for (label, m) in buttons {
+            head.push(Span::raw("  "));
+            let label = format!(" {label} ");
+            hits.push((x + 2, label.chars().count() as u16, m));
+            x += 2 + label.chars().count() as u16;
+            head.push(Span::styled(label, Style::default().fg(Color::Cyan).add_modifier(Modifier::REVERSED)));
+        }
+        lines.insert(0, Line::from(head));
+        let area = Rect { height: (lines.len() as u16 + 2).min(stream.height), ..stream };
+        f.render_widget(Clear, area);
+        f.render_widget(Paragraph::new(lines).block(Block::default().borders(Borders::ALL).border_style(dim)), area);
+        for (x, w, m) in hits.into_iter().filter(|(x, w, _)| x + w <= inner_w) {
+            self.hit(Rect { x: area.x + 1 + x, y: area.y + 1, width: w, height: 1 }, m);
+        }
+    }
+
     /// A member's sheet, as tern's: its row (state, context, spend,
     /// branch, the tasks it holds), its session (model, version, mode and
     /// MCP servers), then what it said and ran, its last entries,
@@ -5423,11 +5587,6 @@ impl App {
         let Some(a) = self.agents.get(i) else { return };
         let mut board = String::new();
         let _ = self.hub.board(&mut board);
-        let block =
-            Block::default().borders(Borders::ALL).title(format!(" @{} ", a.name)).title_bottom(Line::styled(" ↑↓ PgUp PgDn scroll · Esc closes ", dim));
-        f.render_widget(Clear, area);
-        let inner = block.inner(area);
-        f.render_widget(block, area);
         let mut head = self.member_facts(a, &board);
         if let Some(n) = &a.init {
             let what: Vec<String> = [n.model.clone(), format!("v{}", n.version), n.mode.clone()].into_iter().filter(|s| !s.is_empty() && s != "v").collect();
@@ -5442,11 +5601,7 @@ impl App {
             }
             head.push(Line::from(session));
         }
-        head.push(Line::styled("─".repeat(inner.width as usize), dim));
-        let head_h = (head.len() as u16).min(inner.height);
-        let [top, rest] = Layout::vertical([Constraint::Length(head_h), Constraint::Min(0)]).areas(inner);
-        f.render_widget(Paragraph::new(head), top);
-        // its entries, as the stream draws them, oldest first
+        // its entries, oldest first
         let mut its: Vec<usize> = (0..self.entries.len())
             .rev()
             .filter(|&j| {
@@ -5456,7 +5611,47 @@ impl App {
             .take(tsp::MEMBER_SHOWN)
             .collect();
         its.reverse();
-        let who_w = a.name.len();
+        self.draw_sheet(f, area, &format!("@{}", a.name), head, its, up);
+    }
+
+    /// A subagent's steps, as tern's Steps sheet: whose it is, which kind
+    /// and what it was asked, then its steps following the newest.
+    fn draw_steps(&self, f: &mut Frame, area: Rect, up: u16) {
+        let title = match self.entries.iter().rfind(|e| e.call == self.steps) {
+            Some(e) => {
+                let kind = e.sub.as_ref().map_or("", |(k, _)| k.as_str());
+                [format!("@{}", e.who), kind.to_owned(), tsp::tool_line(&e.text).target.to_owned()]
+                    .into_iter()
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" · ")
+            }
+            None => "Subagent".to_owned(),
+        };
+        let mut its: Vec<usize> = (0..self.entries.len()).rev().filter(|&i| self.entries[i].under == self.steps).take(tsp::MEMBER_SHOWN).collect();
+        its.reverse();
+        self.draw_sheet(f, area, &title, Vec::new(), its, up);
+    }
+
+    /// A sheet over the screen: `head`'s lines over a rule, then entries
+    /// `its` as the stream draws them, oldest first, following the newest;
+    /// `up` rows back from it.
+    fn draw_sheet(&self, f: &mut Frame, area: Rect, title: &str, mut head: Vec<Line<'static>>, its: Vec<usize>, up: u16) {
+        let dim = Style::default().fg(Color::DarkGray);
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .title(format!(" {} ", cut(title, area.width.saturating_sub(4) as usize)))
+            .title_bottom(Line::styled(" ↑↓ PgUp PgDn scroll · Esc closes ", dim));
+        f.render_widget(Clear, area);
+        let inner = block.inner(area);
+        f.render_widget(block, area);
+        if !head.is_empty() {
+            head.push(Line::styled("─".repeat(inner.width as usize), dim));
+        }
+        let head_h = (head.len() as u16).min(inner.height);
+        let [top, rest] = Layout::vertical([Constraint::Length(head_h), Constraint::Min(0)]).areas(inner);
+        f.render_widget(Paragraph::new(head), top);
+        let who_w = its.iter().map(|&j| self.entries[j].who.len()).max().unwrap_or(6);
         let body_w = (rest.width as usize).saturating_sub(6 + who_w + 3).max(10);
         let lines: Vec<Line> = its.into_iter().flat_map(|j| self.entry_lines(j, false, who_w, body_w).0).collect();
         let end = lines.len().saturating_sub(rest.height as usize).min(u16::MAX as usize) as u16;
@@ -8525,8 +8720,10 @@ mod tests {
     }
 
     #[test]
-    fn a_click_on_a_member_in_the_status_line_opens_its_sheet() {
+    fn a_click_on_a_member_in_the_status_line_peeks_and_open_opens_its_sheet() {
         let mut app = App::offline(&["alice", "bob"]);
+        app.agents[1].status = Status::Working;
+        app.agents[1].since = Some(Instant::now());
         app.agents[1].init = Some(agents::Init {
             model: "claude-opus-5-5".into(),
             version: "2.1".into(),
@@ -8536,15 +8733,40 @@ mod tests {
         for n in 0..30 {
             app.entry("bob", Some(1), Kind::Text, format!("bob says {n}"), String::new());
         }
+        let call = app.entry("bob", Some(1), Kind::Tool(ToolState::Ok), "Bash cargo test".into(), String::new());
+        app.entries[call].took = Some(Duration::from_secs(5));
         app.entry("alice", Some(0), Kind::Text, "alice says hi".into(), String::new());
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
         let mut draw = |app: &mut App| {
             term.draw(|f| app.draw(f)).unwrap();
             buffer_text(term.backend().buffer(), false)
         };
+        // a click on what `label` says, on the first line that says it
+        let click = |app: &mut App, s: &str, label: &str| {
+            let (y, line) = s.lines().enumerate().find(|(_, l)| l.contains(label)).unwrap_or_else(|| panic!("no {label:?}:\n{s}"));
+            let x = line[..line.find(label).unwrap()].chars().count() as u16;
+            app.handle(Ev::Click(x + 1, y as u16));
+        };
         let s = draw(&mut app);
-        let x = s.lines().next().and_then(|l| l.find("bob")).unwrap() as u16;
-        app.handle(Ev::Click(x, 0));
+        click(&mut app, &s, "bob");
+        assert_eq!(app.peek.as_deref(), Some("bob"));
+        // the peek: its state, buttons, facts and last calls timed
+        let s = draw(&mut app);
+        for said in ["@bob", " Open    Steer    Stop turn    × ", "1 tool call", "✓ Bash cargo test  5s"] {
+            assert!(s.contains(said), "{said}\n{s}");
+        }
+        // Esc closes it, as a second click on the member does
+        app.key(KeyEvent::from(KeyCode::Esc));
+        assert!(app.peek.is_none());
+        let s = draw(&mut app);
+        click(&mut app, &s, "bob");
+        let s = draw(&mut app);
+        click(&mut app, &s, "bob");
+        assert!(app.peek.is_none());
+        let s = draw(&mut app);
+        click(&mut app, &s, "bob");
+        let s = draw(&mut app);
+        click(&mut app, &s, " Open ");
         assert!(app.panel == Some((Panel::Member(1), 0)));
         // its row, its session, then its newest entries, none of alice's
         let s = draw(&mut app);
@@ -8560,6 +8782,44 @@ mod tests {
         assert!(draw(&mut app).contains("bob says 29"));
         app.key(KeyEvent::from(KeyCode::Esc));
         assert!(app.panel.is_none());
+    }
+
+    #[test]
+    fn a_background_shell_and_subagent_are_in_the_status_line_to_peek_and_open() {
+        let mut app = App::offline(&["alice", "bob"]);
+        let out = std::env::temp_dir().join(format!("collab-shell-{}.out", std::process::id()));
+        std::fs::write(&out, "building\nstep 2 of 3\n").unwrap();
+        app.agents[0].jobs.push(agents::Job { id: "b1".into(), what: "cargo build".into(), since: Instant::now(), out: Some(out.clone()) });
+        // a subagent sent to the background, with a step under it
+        let sub = app.entry("bob", Some(1), Kind::Tool(ToolState::Running), "Agent Find the parser".into(), String::new());
+        app.entries[sub].call = "t1".into();
+        app.entries[sub].bg = Some("task1".into());
+        app.tools.insert("t1".into(), sub);
+        let step = app.entry("bob", Some(1), Kind::Text, "It is in tui.rs.".into(), String::new());
+        app.entries[step].under = "t1".into();
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 24)).unwrap();
+        let mut draw = |app: &mut App| {
+            term.draw(|f| app.draw(f)).unwrap();
+            buffer_text(term.backend().buffer(), false)
+        };
+        let click = |app: &mut App, s: &str, label: &str| {
+            let (y, line) = s.lines().enumerate().find(|(_, l)| l.contains(label)).unwrap_or_else(|| panic!("no {label:?}:\n{s}"));
+            let x = line[..line.find(label).unwrap()].chars().count() as u16;
+            app.handle(Ev::Click(x + 1, y as u16));
+        };
+        let s = draw(&mut app);
+        let status = s.lines().next().unwrap();
+        assert!(status.contains("⚙ cargo build @alice 0s") && status.contains("⚙ Find the parser @bob 0s"), "{s}");
+        // the shell's peek: its head, Stop, its last lines
+        click(&mut app, &s, "cargo build");
+        let s = draw(&mut app);
+        assert!(s.contains("cargo build  @alice · b1") && s.contains(" Stop ") && s.contains("step 2 of 3"), "{s}");
+        // the subagent's opens its steps
+        click(&mut app, &s, "Find the parser");
+        assert!(app.panel == Some((Panel::Steps, 0)));
+        let s = draw(&mut app);
+        assert!(s.contains("@bob · Find the parser") && s.contains("It is in tui.rs."), "{s}");
+        let _ = std::fs::remove_file(out);
     }
 
     #[test]

@@ -34,6 +34,8 @@ use cards::*;
 use text::*;
 // the terminal's Help panel lists tern's keys, its tool cards read calls as tern's
 pub(super) use cards::{EDIT_LINES, KEYS, ToolLine, diff_hunks, input, loud, notice_note, notice_parts, output, tool_line};
+// the TUI's tray reads a member's cache and a shell's output as tern's
+pub(super) use cards::{cache_state, job_ref, tail};
 pub(super) use text::{closing, done_task, measure, presence, shot_of};
 // the TUI's Diff, Plan and Branch panels read their rows as tern's do
 pub(super) use text::{commit_parts, patch_rows, plan_rows, pr_title, short_age};
@@ -87,7 +89,7 @@ const LOGO: &str = include_str!("logo.svg");
 /// The working spinner: the bloom in pixels, lit from the centre out (semih #4928 #4936).
 const SPIN: &str = include_str!("spin.svg");
 /// How many of a member's last tool calls its closer look in the tray shows.
-const PEEK_CALLS: usize = 8;
+pub(super) const PEEK_CALLS: usize = 8;
 /// How many of a background shell's last lines its closer look shows; it
 /// scrolls.
 const JOB_LINES: usize = 200;
@@ -1532,7 +1534,7 @@ impl App {
 
     /// The subagents members sent to the background that still run, each
     /// with its Agent call's id, oldest first; none of a removed member.
-    fn subs(&self) -> impl Iterator<Item = (&String, &super::Entry)> {
+    pub(super) fn subs(&self) -> impl Iterator<Item = (&String, &super::Entry)> {
         let mut subs: Vec<_> = self
             .tools
             .iter()
