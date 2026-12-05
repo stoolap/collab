@@ -182,6 +182,7 @@ pub struct Session {
     task_accept: Statement,
     task_handoff: Statement,
     task_pr: Statement,
+    last_pr: Statement,
     set_pr: Statement,
     claim: Statement,
     task_get: Statement,
@@ -282,6 +283,7 @@ impl Session {
             task_accept: db.prepare("SELECT accept FROM tasks WHERE id = $1")?,
             task_handoff: db.prepare("SELECT handoff FROM tasks WHERE id = $1")?,
             task_pr: db.prepare("SELECT pr FROM tasks WHERE id = $1")?,
+            last_pr: db.prepare("SELECT id, pr FROM tasks WHERE owner = $1 AND pr IS NOT NULL ORDER BY id DESC LIMIT 1")?,
             set_pr: db.prepare("UPDATE tasks SET pr = $2 WHERE id = $1")?,
             claim: db.prepare("UPDATE tasks SET status = 'claimed', owner = $1 WHERE id = $2 AND status = 'open'")?,
             task_get: db.prepare("SELECT status, owner, title, reviewer, parent FROM tasks WHERE id = $1")?,
@@ -843,6 +845,16 @@ impl Session {
             return rows.error().map_or(Ok(None), Err);
         }
         Ok(rows.current_row().get(0).and_then(Value::as_int64))
+    }
+
+    /// `owner`'s last task done as a pull request: its id and the PR's.
+    pub fn last_pr(&self, owner: &str) -> Result<Option<(i64, i64)>> {
+        let mut rows = self.last_pr.query((owner,))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(None), Err);
+        }
+        let r = rows.current_row();
+        Ok(Some((int(r, 0), int(r, 1))))
     }
 
     pub fn set_pr(&self, id: i64, pr: i64) -> Result<()> {

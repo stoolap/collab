@@ -1300,7 +1300,14 @@ impl Conn {
             return Ok(false);
         }
         let Some(approved) = self.hub.approved_at(&self.name) else {
-            let _ = write!(out, "nothing on {branch} is approved: call done so another member reviews it, then ready");
+            let _ = write!(out, "nothing on {branch} is approved: ");
+            // a PR's approval is no branch's: it merges on GitHub
+            match self.hub.write(|s| s.last_pr(&self.name))? {
+                Some((id, pr)) => {
+                    let _ = write!(out, "task {id} is PR #{pr}, which merges on GitHub, not with ready");
+                }
+                None => out.push_str("call done so another member reviews it, then ready"),
+            }
             return Ok(false);
         };
         // work committed after the approved commit stays on the branch, and
@@ -2056,7 +2063,8 @@ fn run_limited(dir: &Path, cmd: &str, target: &Path, limit: Duration) -> io::Res
 
 /// Runs git in `dir`; its trimmed output when it succeeds.
 pub(crate) fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let o = std::process::Command::new("git").arg("-C").arg(dir).args(args).output().ok()?;
+    // a fetch that wants credentials fails, never waits on a prompt
+    let o = std::process::Command::new("git").arg("-C").arg(dir).args(args).env("GIT_TERMINAL_PROMPT", "0").output().ok()?;
     o.status.success().then(|| String::from_utf8_lossy(&o.stdout).trim().to_owned())
 }
 

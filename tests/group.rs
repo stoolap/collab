@@ -1411,6 +1411,9 @@ fn a_task_done_as_a_pull_request_is_reviewed_at_its_head() {
     let (t, _) = a.call("read", json!({}));
     assert!(t.contains("It is done; PR #7 merges on GitHub, not with ready."), "{t}");
     assert_eq!(g.hub.approved_at("alice"), None);
+    git(&["branch", "collab/alice"]);
+    let (t, err) = a.call("ready", json!({}));
+    assert!(err && t == "nothing on collab/alice is approved: task 1 is PR #7, which merges on GitHub, not with ready", "{t}");
     // a change to the approved PR: since the PR's approved head, not
     // alice's branch
     let approved = git(&["rev-parse", "--short=7", "refs/pull/7/head"]);
