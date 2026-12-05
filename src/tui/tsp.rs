@@ -40,6 +40,8 @@ const SHOWN: usize = 300;
 const MEMBER_SHOWN: usize = 60;
 /// How many commits the Branch picker lists before its "N more".
 const COMMITS_SHOWN: usize = 5;
+/// How many of the stream's latest messages /copy lists.
+const COPY_SHOWN: usize = 20;
 /// The composer's id: `dock` region, key `ed`.
 const EDITOR: &str = "dock.line.ed";
 /// The reply under a post read in My messages.
@@ -331,6 +333,10 @@ pub(super) enum Msg {
     BranchPick(String),
     /// The Branch picker's Merge: the picked branch that waits for it.
     BranchMerge,
+    /// A row picked in the /copy picker, shown in its preview.
+    CopyPick(String),
+    /// A row of the /copy picker taken: its text goes to the clipboard.
+    Copy(String),
 }
 
 /// A session when collab runs in tern; none otherwise, or with COLLAB_TSP=0,
@@ -585,6 +591,15 @@ impl App {
                 }
                 Ok(Some(Input::Msg(Msg::Branch, _))) => self.open_branch(),
                 Ok(Some(Input::Msg(Msg::BranchPick(id), _))) => self.pick_branch_row(&id),
+                Ok(Some(Input::Msg(Msg::CopyPick(id), _))) => self.copy_pick = id,
+                // OSC 52, which tern puts on the clipboard as it lets programs
+                Ok(Some(Input::Msg(Msg::Copy(id), _))) => {
+                    if let Some(text) = self.copy_rows().into_iter().find(|r| r.0 == id).map(|r| r.3) {
+                        s.write_raw(osc52(&text).as_bytes()).map_err(io::Error::other)?;
+                        self.copied = Some((self.copied.as_ref().map_or(1, |c| c.0 + 1), text));
+                        self.panel = None;
+                    }
+                }
                 Ok(Some(Input::Msg(Msg::BranchMerge, _))) => {
                     if let Some(name) = self.branch_pick.strip_prefix("m:").map(str::to_owned) {
                         self.merge(&format!("@{name}"));
@@ -685,6 +700,11 @@ impl App {
             // tern's toast has no warning tone: error is the one with the warn icon
             let tone = if loud(e) == Some(ui::Token::Success) { "success" } else { "error" };
             dock.push(ui::node("toast").key(format!("toast{i}")).prop("text", head).prop("sub", title).prop("tone", tone));
+        }
+        // what /copy put on the clipboard, its first line
+        if let Some((n, text)) = &self.copied {
+            let line = cut(text.lines().next().unwrap_or_default(), 60);
+            dock.push(ui::node("toast").key(format!("copied{n}")).prop("text", "Copied").prop("sub", line).prop("tone", "success"));
         }
         if let Some(&i) = self.asks.front() {
             let e = &self.entries[i];
@@ -887,6 +907,7 @@ impl App {
             Some((Panel::Keys, _)) => layer.push(keys_panel(self.rules_help())),
             Some((Panel::Diff, _)) => layer.extend(self.diff_panel()),
             Some((Panel::Branch, _)) => layer.push(self.branch_picker()),
+            Some((Panel::Copy, _)) => layer.push(self.copy_picker()),
             Some((Panel::Spend, _)) => layer.push(sheet("spend", "Spend", self.spend())),
             None => {}
         }
@@ -2256,6 +2277,73 @@ impl App {
         self.diff = Some((None, id.to_owned(), split_diff(&out), 0));
     }
 
+    /// What /copy offers, newest first: the stream's last COPY_SHOWN
+    /// messages and shell commands, each followed by the code blocks, links
+    /// and commit shas in it; each its id, icon, label and the text copied.
+    fn copy_rows(&self) -> Vec<(String, &'static str, String, String)> {
+        let mut rows = Vec::new();
+        let said = (0..self.entries.len()).rev().filter(|&i| self.visible(&self.entries[i])).filter_map(|i| {
+            let e = &self.entries[i];
+            let text = match e.kind {
+                Kind::Mine | Kind::Text => e.text.clone(),
+                // a post's text after its kind: "[review] …"
+                Kind::Post { .. } => e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).map_or(e.text.as_str(), |(_, b)| b).to_owned(),
+                // a shell command whole, from its input: the card shows its first line
+                Kind::Tool(_) if e.text.starts_with("Bash ") => {
+                    let input = e.detail.split("\n\n── result ──\n").next().unwrap_or_default();
+                    let cmd = serde_json::from_str::<serde_json::Value>(input).ok()?["command"].as_str()?.to_owned();
+                    return Some((i, "terminal", format!("$ {}", cmd.lines().next().unwrap_or_default()), cmd));
+                }
+                _ => return None,
+            };
+            let who = if e.kind == Kind::Mine { "you".to_owned() } else { format!("@{}", e.who) };
+            Some((i, "message", format!("{who}: {}", text.lines().find(|l| !l.trim().is_empty()).unwrap_or_default()), text))
+        });
+        for (i, icon, label, text) in said.take(COPY_SHOWN) {
+            let inside = if icon == "message" { copy_pieces(&text) } else { Vec::new() };
+            rows.push((i.to_string(), icon, label, text));
+            for (k, (icon, piece)) in inside.into_iter().enumerate() {
+                rows.push((format!("{i}.{k}"), icon, piece.lines().next().unwrap_or_default().to_owned(), piece));
+            }
+        }
+        rows
+    }
+
+    /// The /copy panel, as tern's picker: what `copy_rows` offers, the
+    /// picked one whole in the preview; Enter or a click copies it.
+    fn copy_picker(&self) -> Node<Msg> {
+        use ui::PickerItem;
+        let rows = self.copy_rows();
+        let picked = rows.iter().find(|r| r.0 == self.copy_pick).or(rows.first());
+        let items: Vec<PickerItem> = rows
+            .iter()
+            .map(|(id, icon, label, _)| {
+                let mut item = PickerItem::new(id, label.clone());
+                item.icon = Some((*icon).into());
+                item
+            })
+            .collect();
+        let preview: Node<Msg> = match picked {
+            Some((_, _, _, text)) => ui::code(text.clone()).key("text").into(),
+            None => ui::empty("nothing to copy yet").key("none").into(),
+        };
+        ui::picker()
+            .key("copy")
+            .size(ui::PickerSize::Lg)
+            .preview(ui::PickerPreview::Side)
+            .title("Copy".to_owned())
+            .subtitle("Enter copies the picked row".to_owned())
+            .icon("copy")
+            .noun("rows")
+            .items(items)
+            .selected(picked.map(|r| r.0.clone()).unwrap_or_default())
+            .on_select(|id| Msg::CopyPick(id.to_owned()))
+            .on_activate(|id| Msg::Copy(id.to_owned()))
+            .on_action("close", Msg::ClosePanel)
+            .child(preview)
+            .into()
+    }
+
     /// The Branch panel, as tern's picker: the
     /// members' branches, the main checkout's last commits (the first few,
     /// "N more" for the rest) and the pull requests members opened, each a
@@ -2859,6 +2947,38 @@ impl App {
 mod tests {
     use super::super::tests::app;
     use super::*;
+
+    #[test]
+    fn copy_offers_a_message_and_the_blocks_links_and_shas_in_it() {
+        let text = "Merged at 22786fe, see https://github.com/stoolap/collab/pull/12.\n```\ncargo test -q\ncargo clippy\n```\nAgain 22786fe; not a sha: deadbeef, 1234567";
+        assert_eq!(
+            copy_pieces(text),
+            [
+                ("commit", "22786fe".to_owned()),
+                ("link", "https://github.com/stoolap/collab/pull/12".to_owned()),
+                ("code", "cargo test -q\ncargo clippy".to_owned())
+            ]
+        );
+        // base64 in OSC 52, padded
+        assert_eq!(osc52("hello"), "\x1b]52;c;aGVsbG8=\x1b\\");
+        assert_eq!((osc52("ab"), osc52("abc")), ("\x1b]52;c;YWI=\x1b\\".to_owned(), "\x1b]52;c;YWJj\x1b\\".to_owned()));
+        let mut app = app();
+        app.tern = true;
+        app.submit("/copy");
+        assert!(app.panel == Some((Panel::Copy, 0)));
+        app.entry("bob", Some(0), Kind::Post { to_me: false }, format!("[finding] {text}"), String::new());
+        let input = serde_json::to_string_pretty(&serde_json::json!({ "command": "cd x &&\ncargo test" })).unwrap();
+        app.entry("alice", Some(0), Kind::Tool(ToolState::Ok), "Bash cd x &&".into(), format!("{input}\n\n── result ──\nok"));
+        let rows = app.copy_rows();
+        // newest first: the command whole, then the post without its kind and what is in it
+        assert_eq!((rows[0].1, rows[0].2.as_str(), rows[0].3.as_str()), ("terminal", "$ cd x &&", "cd x &&\ncargo test"));
+        assert_eq!((rows[1].1, rows[1].2.as_str()), ("message", "@bob: Merged at 22786fe, see https://github.com/stoolap/collab/pull/12."));
+        assert!(rows[1].3.starts_with("Merged at"));
+        assert_eq!(rows[2..].iter().map(|r| (r.0.as_str(), r.1)).collect::<Vec<_>>(), [("0.0", "commit"), ("0.1", "link"), ("0.2", "code")]);
+        // the picker lists them, the first picked and shown whole
+        let picker = app.copy_picker().to_json().to_string();
+        assert!(picker.contains("cargo test") && picker.contains("\"copy\""), "{picker}");
+    }
 
     /// What one screen update costs with a full stream: the view built,
     /// diffed with the last one and written as tern gets it, once per

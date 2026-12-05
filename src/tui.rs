@@ -70,6 +70,9 @@ enum Panel {
     /// What the group spent, per merge, per task and per member (tern
     /// only: the $ seg's click).
     Spend,
+    /// The stream's latest messages and what is in them to copy (tern
+    /// only: /copy).
+    Copy,
 }
 
 enum Ev {
@@ -303,6 +306,10 @@ struct App {
     /// commit, not the first few.
     branch_pick: String,
     branch_all: bool,
+    /// The /copy picker's picked row, whose text its preview shows, and
+    /// the last copy, for its toast: how many there were, and what.
+    copy_pick: String,
+    copied: Option<(usize, String)>,
     /// The pull requests members opened, newest first, for the Branch panel:
     /// on GitHub each is the person's, so whose is said here.
     prs: Vec<Pr>,
@@ -464,6 +471,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/restart", "build collab if it is this project's, then stop every member and start again; members go on with their conversations"),
     ("/pause", "let members end the turns under way, then send them nothing new: posts and wakes wait; a restart ends the pause"),
     ("/resume", "end /pause: what waited goes to the members"),
+    ("/copy", "copy a recent message, or a code block, command, sha or link in it (tern)"),
     ("/help", "this list"),
     ("/quit", "stop every member and leave (Ctrl+D too)"),
 ];
@@ -589,6 +597,8 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         log: None,
         branch_pick: String::new(),
         branch_all: false,
+        copy_pick: String::new(),
+        copied: None,
         prs: Vec::new(),
         pr_seen: HashMap::new(),
         pr_reading: HashSet::new(),
@@ -2328,6 +2338,10 @@ impl App {
             "$" if !rest.is_empty() => self.shell(rest),
             // tern lists them in a panel
             "/help" if self.tern => self.panel = Some((Panel::Keys, 0)),
+            "/copy" if self.tern => {
+                self.copy_pick.clear();
+                self.panel = Some((Panel::Copy, 0));
+            }
             "/help" => {
                 let mut help = String::new();
                 for (c, what) in COMMANDS {
@@ -2902,7 +2916,7 @@ impl App {
                     }
                     " Tasks · ↑↓ scroll · Esc closes "
                 }
-                Panel::Members | Panel::Member(_) | Panel::Inbox | Panel::Keys | Panel::Diff | Panel::Branch | Panel::Spend => {
+                Panel::Members | Panel::Member(_) | Panel::Inbox | Panel::Keys | Panel::Diff | Panel::Branch | Panel::Spend | Panel::Copy => {
                     let dim = Style::default().fg(Color::DarkGray);
                     for a in self.agents.iter().filter(|a| !a.removed) {
                         let (dot, color) = dot(a);
@@ -3703,6 +3717,8 @@ impl App {
             log: None,
             branch_pick: String::new(),
             branch_all: false,
+            copy_pick: String::new(),
+            copied: None,
             prs: Vec::new(),
             pr_seen: HashMap::new(),
             pr_reading: HashSet::new(),

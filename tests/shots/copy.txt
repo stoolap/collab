@@ -1,0 +1,14 @@
+# /copy: the latest messages and commands, and the sha, link and code
+# block in ann's answer, each a row to copy; the picked one in the preview
+type "@ann which commit is the release?"
+key Return
+settle 1
+# real time for ann's play: settle's waits are app time
+split down
+run "sleep 3" done
+close
+settle 2
+type "/copy"
+key Return
+settle 1
+shot copy

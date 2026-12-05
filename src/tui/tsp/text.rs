@@ -323,3 +323,55 @@ pub(super) fn key_event(k: &Key) -> Option<KeyEvent> {
     }
     Some(KeyEvent::new(code, mods))
 }
+
+/// What /copy offers inside a message: its fenced code blocks, its links
+/// and its commit shas, each once, in order, with its icon.
+pub(super) fn copy_pieces(text: &str) -> Vec<(&'static str, String)> {
+    let mut out: Vec<(&'static str, String)> = Vec::new();
+    let mut add = |icon, s: String| {
+        if !s.trim().is_empty() && !out.iter().any(|(_, o)| *o == s) {
+            out.push((icon, s));
+        }
+    };
+    let mut block: Option<Vec<&str>> = None;
+    for line in text.lines() {
+        if line.trim_start().starts_with("```") {
+            match block.take() {
+                Some(b) => add("code", b.join("\n")),
+                None => block = Some(Vec::new()),
+            }
+            continue;
+        }
+        if let Some(b) = &mut block {
+            b.push(line);
+            continue;
+        }
+        for word in line.split_whitespace() {
+            let word = word.trim_matches(|c: char| "()<>[]{}\"'`,.;:!?".contains(c));
+            if word.starts_with("https://") || word.starts_with("http://") {
+                add("link", word.to_owned());
+            } else if (7..=40).contains(&word.len())
+                && word.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                && word.bytes().any(|b| b.is_ascii_digit())
+                && word.bytes().any(|b| b.is_ascii_alphabetic())
+            {
+                add("commit", word.to_owned());
+            }
+        }
+    }
+    out
+}
+
+/// OSC 52: `text` for the terminal to put on the clipboard.
+pub(super) fn osc52(text: &str) -> String {
+    const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::from("\x1b]52;c;");
+    for chunk in text.as_bytes().chunks(3) {
+        let n = chunk.iter().enumerate().fold(0u32, |n, (k, &b)| n | (b as u32) << (16 - 8 * k));
+        for k in 0..4 {
+            out.push(if k <= chunk.len() { B64[(n >> (18 - 6 * k) & 63) as usize] as char } else { '=' });
+        }
+    }
+    out.push_str("\x1b\\");
+    out
+}
