@@ -413,6 +413,9 @@ struct App {
     /// The entry the stream ended at, as last drawn: a click selects in
     /// place, the view staying.
     view: std::cell::Cell<Option<usize>>,
+    /// How many rows the wheel has lifted the stream above that entry's
+    /// end; kept under the stream's top where drawn.
+    lift: std::cell::Cell<usize>,
     /// The / or @ list's first row shown, as last drawn: it moves only when
     /// the pick leaves the window.
     list_top: std::cell::Cell<usize>,
@@ -807,6 +810,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         panel_end: std::cell::Cell::new(0),
         detail_end: std::cell::Cell::new(0),
         view: std::cell::Cell::new(None),
+        lift: std::cell::Cell::new(0),
         list_top: std::cell::Cell::new(0),
         pick: 0,
         filter: Filter::All,
@@ -1428,11 +1432,16 @@ impl App {
                 Some((_, scroll)) => *scroll = scroll.saturating_add_signed(by as i16 * 3).min(self.panel_end.get()),
                 // an entry's box scrolls as its arrows do
                 None if self.detail.is_some() => self.scroll_detail(by * 3),
-                // the wheel moves the view with the selection
-                None => {
-                    self.view.set(None);
-                    self.select(by * 3)
-                }
+                // the wheel moves the stream three rows a step, as a
+                // terminal's scrollback; down at its end it goes on with
+                // the selection, to the newest
+                None => match self.lift.get() {
+                    0 if by > 0 => {
+                        self.view.set(None);
+                        self.select(by * 3)
+                    }
+                    lift => self.lift.set(lift.saturating_add_signed(-by * 3)),
+                },
             },
             Ev::Paste(s) => {
                 // terminals paste line ends as \r, as insert_str mends them
@@ -3303,6 +3312,7 @@ impl App {
             }
             KeyCode::Esc => {
                 self.sel = None;
+                self.lift.set(0);
                 self.input.clear();
                 self.pasted.clear();
             }
@@ -3360,6 +3370,8 @@ impl App {
         };
         self.sel = if at >= shown.len() as isize { None } else { Some(shown[at.max(0) as usize]) };
         self.unread.retain(|&i| Some(i) != self.sel);
+        // the view goes with the selection, not where the wheel left it
+        self.lift.set(0);
     }
 
     /// Selects the oldest post that mentions the user and is not read yet.
@@ -6401,6 +6413,27 @@ impl App {
         let shown: Vec<usize> = (0..self.entries.len()).filter(|&i| self.visible(&self.entries[i])).collect();
         let Some(&newest) = shown.last() else { return (Vec::new(), Vec::new()) };
         let at = |i: usize| shown.partition_point(|&s| s < i);
+        // lifted by the wheel, the stream stays on the entry it ended at:
+        // what comes in does not move it, nor a click on what shows
+        let lift = self.lift.get();
+        if lift > 0 {
+            let last = self.view.get().filter(|&v| v <= newest).unwrap_or(newest);
+            let room = height.saturating_sub(1);
+            let (mut lines, mut buttons, _) = self.rows_from(last, 0, room + lift, width, who_w, body_w);
+            // never above the stream's first row
+            let lift = lift.min(lines.len().saturating_sub(room));
+            lines.truncate(lines.len() - lift);
+            buttons.retain(|b| b.0 < lines.len());
+            // a selection out of it, as a toast's click makes, brings the view to it
+            let shows = self.sel.is_none_or(|s| buttons.iter().any(|b| matches!(&b.3, tsp::Msg::Goto(i) if *i == s)));
+            self.lift.set(if shows { lift } else { 0 });
+            if lift > 0 && shows {
+                let newer = shown.len() - 1 - at(last);
+                let below = if newer > 0 { format!("{newer} newer") } else { "more".to_owned() };
+                lines.push(Line::styled(format!("   ↓ {below} below: Esc returns to the end"), Style::default().fg(Color::Cyan)));
+                return (lines, buttons);
+            }
+        }
         // the stream ends where it was last drawn while the selection is
         // in it, as a click leaves it; else at the selection, or the end
         let mut last = match self.sel {
@@ -7111,6 +7144,7 @@ impl App {
             panel_end: std::cell::Cell::new(0),
             detail_end: std::cell::Cell::new(0),
             view: std::cell::Cell::new(None),
+            lift: std::cell::Cell::new(0),
             list_top: std::cell::Cell::new(0),
             pick: 0,
             filter: Filter::All,
@@ -7948,6 +7982,48 @@ mod tests {
         assert!(!app.opened.contains(&ix) && !text(&app).contains("row 12"));
         // a short one is whole already: nothing to click
         assert!(app.entry_lines(short, false, 6, 80).1.is_empty());
+    }
+
+    #[test]
+    fn wheel_reads_a_tall_answer_from_its_head_and_holds_while_posts_come() {
+        let mut app = app();
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+        let mut text = |app: &App| -> String {
+            term.draw(|f| app.draw(f)).unwrap();
+            buffer_text(term.backend().buffer(), false)
+        };
+        let rows = |s: &str| s.lines().filter(|l| l.contains("row ")).map(str::to_owned).collect::<Vec<_>>();
+        let long = (1..=60).map(|n| format!("row {n}")).collect::<Vec<_>>().join("\n");
+        let ix = app.entry("alice", Some(0), Kind::Text, long, String::new());
+        app.entry("alice", Some(0), Kind::Text, "short".into(), String::new());
+        app.opened.push(ix);
+        let s = text(&app);
+        assert!(s.contains("row 60") && s.contains("short") && !s.contains("row 30"), "{s}");
+        // a step up: three rows higher, not the entry before it
+        app.handle(Ev::Scroll(-1));
+        let s = text(&app);
+        assert!(s.contains("row 58") && !s.contains("row 59") && !s.contains("short"), "{s}");
+        assert!(s.contains("↓ more below: Esc returns to the end") && app.sel.is_none(), "{s}");
+        // on up to its head, and no further: one step down moves at once
+        for _ in 0..30 {
+            app.handle(Ev::Scroll(-1));
+        }
+        let s = text(&app);
+        assert!(s.lines().any(|l| l.contains("alice") && l.trim_end().ends_with("row 1")), "{s}");
+        let top = app.lift.get();
+        app.handle(Ev::Scroll(1));
+        text(&app);
+        assert_eq!(app.lift.get(), top - 3);
+        // a post coming in does not move it; the last row counts it
+        let before = text(&app);
+        app.entry("bob", Some(1), Kind::Text, "new post".into(), String::new());
+        let after = text(&app);
+        assert_eq!(rows(&after), rows(&before));
+        assert!(after.contains("↓ 1 newer below: Esc returns to the end"), "{after}");
+        // Esc returns to the end
+        app.handle(Ev::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
+        let s = text(&app);
+        assert!(s.contains("new post") && !s.contains("below:"), "{s}");
     }
 
     #[test]
