@@ -4344,9 +4344,13 @@ impl App {
             self.hits.borrow_mut().retain(|(r, _)| !r.intersects(under));
             f.render_widget(Clear, under);
         }
+        // the panels' room: in from the sides, down to the ask, never over
+        // the composer
+        let mut room = f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 });
+        room.height = room.height.min(ask.y.saturating_sub(room.y));
         if let Some((ix, scroll)) = self.detail {
             let e = &self.entries[ix];
-            let area = f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 });
+            let area = room;
             let body = if e.detail.is_empty() && e.diff.is_empty() { &e.text } else { &e.detail };
             let w = area.width.saturating_sub(2) as usize;
             let text: Text = match e.kind {
@@ -4368,34 +4372,34 @@ impl App {
             f.render_widget(p, area);
         }
         if let Some((Panel::Diff, row)) = self.panel {
-            return self.draw_diff(f, f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 }), row as usize);
+            return self.draw_diff(f, room, row as usize);
         }
         if let Some((Panel::Plan, row)) = self.panel {
-            return self.draw_plan(f, f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 }), row as usize);
+            return self.draw_plan(f, room, row as usize);
         }
         if let Some((Panel::Branch, scroll)) = self.panel.filter(|_| !self.tern) {
-            return self.draw_branch(f, f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 }), scroll);
+            return self.draw_branch(f, room, scroll);
         }
         if let Some((Panel::Member(i), up)) = self.panel.filter(|_| !self.tern) {
-            return self.draw_member(f, f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 }), i, up);
+            return self.draw_member(f, room, i, up);
         }
         if let Some((Panel::Steps, up)) = self.panel.filter(|_| !self.tern) {
-            return self.draw_steps(f, f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 }), up);
+            return self.draw_steps(f, room, up);
         }
         if let Some((Panel::Members, at)) = self.panel.filter(|_| !self.tern) {
-            return self.draw_members(f, f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 }), at as usize);
+            return self.draw_members(f, room, at as usize);
         }
         if let Some((open @ (Panel::Model(_) | Panel::Effort(_) | Panel::Rewind(_)), at)) = self.panel.filter(|_| !self.tern) {
-            return self.draw_pick(f, f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 }), open, at as usize);
+            return self.draw_pick(f, room, open, at as usize);
         }
         if let Some((Panel::Copy, scroll)) = self.panel.filter(|_| !self.tern) {
-            return self.draw_copy(f, f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 }), scroll);
+            return self.draw_copy(f, room, scroll);
         }
         if let Some((Panel::Context, _)) = self.panel.filter(|_| !self.tern) {
-            return self.draw_context(f, f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 }));
+            return self.draw_context(f, room);
         }
         if let Some((open, scroll)) = self.panel {
-            let mut area = f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 });
+            let mut area = room;
             let mut board = String::new();
             let _ = self.hub.board(&mut board);
             let mut lines = Vec::new();
@@ -4606,10 +4610,6 @@ impl App {
                 }
             };
             let p = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(title));
-            // My messages leaves the composer in sight, for its reply
-            if open == Panel::Inbox {
-                area.height = area.height.min(ask.y.saturating_sub(area.y));
-            }
             // as high as the lines need, wrapped as drawn (borders in), up
             // to the screen; it scrolls as far as its last line
             let need = p.line_count(area.width).min(u16::MAX as usize) as u16;
@@ -8607,6 +8607,13 @@ mod tests {
         assert!(s.lines().any(|l| l.contains("/task title") && l.contains("/btw @name Q")), "{s}");
         // a long one wraps under its words, not under its key
         assert!(s.lines().any(|l| l.contains(&format!("│{}all members voted", " ".repeat(23)))), "{s}");
+        // longer than the screen, it ends over the composer, never on it
+        term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        let s = buffer_text(term.backend().buffer(), false);
+        let rows: Vec<&str> = s.lines().collect();
+        let prompt = rows.iter().rposition(|l| l.starts_with('>')).unwrap();
+        assert!(rows[prompt - 2].contains('┘') && !rows[prompt].contains('│') && !rows[prompt - 1].contains('│'), "{s}");
         app.key(KeyEvent::from(KeyCode::Esc));
         assert!(app.panel.is_none());
     }
@@ -9072,10 +9079,11 @@ mod tests {
         let end = app.panel.unwrap().1;
         assert!(end > 0 && end == app.panel_end.get(), "{end}");
         // the last task (the oldest: newest first) at the bottom, above its
-        // blank line and the border
+        // blank line and the border, over the composer
         let text = draw(&mut app);
         let lines: Vec<&str> = text.lines().collect();
-        assert!(text.contains("○ 1 · number 1 ") && lines[20].contains("word") && lines[22].contains("└"), "{text}");
+        let prompt = lines.iter().rposition(|l| l.starts_with('>')).unwrap();
+        assert!(text.contains("○ 1 · number 1 ") && lines[prompt - 4].contains("word") && lines[prompt - 2].contains("└"), "{text}");
         app.key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
         assert_eq!(app.panel.unwrap().1, end);
         app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
