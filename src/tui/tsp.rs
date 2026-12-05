@@ -535,12 +535,17 @@ impl App {
                     self.handle(Ev::Paste(k.text.unwrap_or_default()));
                 }
                 Ok(Some(Input::Key(k))) => {
+                    // a conversation left by Esc: its reply box goes, the composer has the keys
+                    let reading = self.reading.is_some();
                     if let Some(k) = key_event(&k)
                         && !self.edit_queued(&k)
                         && !self.recall(&k)
                         && let Some(i) = self.tern_key(k)
                     {
                         reveal = Some(i);
+                    }
+                    if reading && self.reading.is_none() {
+                        caret = Some(EDITOR);
                     }
                 }
                 Ok(Some(Input::Msg(Msg::Inbox, _))) => {
@@ -2075,6 +2080,12 @@ impl App {
         // tern's editor chords while something is written)
         if k.code == KeyCode::Char('p') && k.modifiers == KeyModifiers::CONTROL {
             self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Inbox)).then_some((Panel::Inbox, 0));
+            return None;
+        }
+        // Esc in a conversation of My messages goes back to the list, as
+        // ← Back does; on the list it closes the window (semih #4841)
+        if k.code == KeyCode::Esc && self.panel.map(|(p, _)| p) == Some(Panel::Inbox) && self.reading.is_some() {
+            self.read(None);
             return None;
         }
         // typing or deleting replaces the selection; any other key drops it
@@ -4645,10 +4656,12 @@ mod tests {
         // a post left unanswered gives the draft back too
         app.read(Some(newest));
         app.key(KeyEvent::from(KeyCode::Char('x')));
-        app.read(None);
+        // Esc in it goes back to the list, as ← Back does (semih #4841)
+        app.tern_key(KeyEvent::from(KeyCode::Esc));
+        assert!(app.reading.is_none() && app.panel == Some((Panel::Inbox, 0)));
         assert_eq!(app.input.text(), "half a draft");
-        // Esc still closes it
-        app.key(KeyEvent::from(KeyCode::Esc));
+        // Esc on the list closes it
+        app.tern_key(KeyEvent::from(KeyCode::Esc));
         assert!(app.panel.is_none());
     }
 

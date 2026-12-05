@@ -30,3 +30,10 @@ run "sleep 2" done
 close
 wait 800
 shot replied
+# Esc goes back to the list, a second Esc closes the window (semih #4841)
+key Escape
+wait 800
+shot back
+key Escape
+wait 800
+shot closed
