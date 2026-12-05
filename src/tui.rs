@@ -458,7 +458,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/kill @name", "stop a member and take it out; its claimed tasks reopen"),
     ("/rename name", "name this session: shown here, in the terminal's title and in the members' Claude Code sessions; /rename - takes your name away"),
     ("/restart", "build collab if it is this project's, then stop every member and start again; members go on with their conversations"),
-    ("/pause", "let members end the turns under way, then send them nothing new: posts and wakes wait"),
+    ("/pause", "let members end the turns under way, then send them nothing new: posts and wakes wait; a restart ends the pause"),
     ("/resume", "end /pause: what waited goes to the members"),
     ("/help", "this list"),
     ("/quit", "stop every member and leave (Ctrl+D too)"),
@@ -723,8 +723,17 @@ fn forward<T: Send + 'static>(rx: Receiver<T>, tx: Sender<Ev>, f: impl Fn(T) -> 
 /// 6 hours, as Claude Code says when it resets in words collab cannot count
 /// on; none for the rest (a bad request, a login), which a retry repeats.
 fn retry_after(error: &str, tries: u32) -> Option<Duration> {
-    const PASSING: &[&str] =
-        &["API Error: 5", "Overloaded", "Connection", "stopped arriving", "Can't reach the API", "Unable to connect", "went to sleep", "timed out"];
+    const PASSING: &[&str] = &[
+        "API Error: 5",
+        "Overloaded",
+        "Connection lost",
+        "Connection error",
+        "stopped arriving",
+        "Can't reach the API",
+        "Unable to connect",
+        "went to sleep",
+        "timed out",
+    ];
     let e = error.to_lowercase();
     if e.contains("limit reached") || e.contains("hit your") || error.starts_with("API Error: 429") {
         return (tries < 12).then_some(Duration::from_secs(30 * 60));
@@ -1847,6 +1856,11 @@ impl App {
                 }
                 self.agents[i].on_turn_end(cost, window);
                 self.costed(&name);
+                // a turn ended since its last failure: that card's Retry and
+                // its timer are past
+                if let Some(ix) = self.entries.iter().rposition(|e| e.agent == Some(i) && e.topic == "failed") {
+                    self.entries[ix].topic = "retried".into();
+                }
                 if failed {
                     // a failure nobody asked for: the member waits until told
                     // to go on, as Retry does; collab tells it on its own
@@ -4772,7 +4786,12 @@ mod tests {
             assert_eq!((retry_after(e, 0), retry_after(e, 11), retry_after(e, 12)), (min(30), min(30), None), "{e}");
         }
         // one a retry repeats
-        for e in ["API Error: 400 Prompt is too long", "API Error: 401 authentication_error", "Invalid API key · Please run /login"] {
+        for e in [
+            "API Error: 400 Prompt is too long",
+            "API Error: 401 authentication_error",
+            "Invalid API key · Please run /login",
+            "API Error: 400 Connection field is invalid",
+        ] {
             assert_eq!(retry_after(e, 0), None, "{e}");
         }
     }

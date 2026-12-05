@@ -3627,6 +3627,13 @@ mod tests {
         app.agents[0].status = Status::Working;
         app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
         assert!(!app.retries.contains_key("alice"));
+        // a turn of its own (a wake) ended since a failure: no retry comes, so
+        // the card offers none
+        let ix = failed(&mut app, "API Error: 529 Overloaded");
+        app.agents[0].status = Status::Working;
+        app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
+        let card = app.node(ix, false, false).to_json().to_string();
+        assert!(!card.contains("retries at") && !card.contains("\"Retry\""), "{card}");
         // an error a retry would repeat is left to the person
         let ix = failed(&mut app, "API Error: 400 Prompt is too long");
         assert!(!app.node(ix, false, false).to_json().to_string().contains("retries at"));
