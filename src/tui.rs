@@ -1436,8 +1436,11 @@ impl App {
             }
             Ev::Click(column, row) => self.click(Position { x: column, y: row }),
             Ev::Scroll(by) => match &mut self.panel {
-                // a member's sheet counts up from its newest
-                Some((Panel::Member(_) | Panel::Steps, scroll)) if !self.tern => {
+                // a member's sheet counts up from its newest, as does a
+                // conversation in My messages (Fable #5)
+                Some((open, scroll))
+                    if !self.tern && (matches!(open, Panel::Member(_) | Panel::Steps) || (*open == Panel::Inbox && self.reading.is_some())) =>
+                {
                     *scroll = scroll.saturating_add_signed(-by as i16 * 3).min(self.panel_end.get())
                 }
                 Some((_, scroll)) => *scroll = scroll.saturating_add_signed(by as i16 * 3).min(self.panel_end.get()),
@@ -9041,6 +9044,34 @@ mod tests {
         // taken away, the members' name or Collab comes back
         app.submit("/rename -");
         assert!(app.opts.name.is_none() && !app.paths.data.join(NAME_FILE).exists());
+    }
+
+    #[test]
+    fn the_wheel_scrolls_a_conversation_in_my_messages_as_pgup_and_pgdn_do() {
+        // Fable #5: it counts up from the newest, so the wheel up goes up
+        let mut app = app();
+        let body: String = (1..=40).map(|n| format!("line {n}\n\n")).collect();
+        app.posted(Posted {
+            id: 1,
+            author: "bob".into(),
+            kind: "question".into(),
+            body: format!("@semih {body}"),
+            mentions: vec!["semih".into()],
+            about: Default::default(),
+        });
+        app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+        app.key(KeyEvent::from(KeyCode::Enter));
+        assert!(app.reading.is_some());
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 20)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        assert!(app.panel_end.get() > 3 && app.panel == Some((Panel::Inbox, 0)));
+        app.handle(Ev::Scroll(-1));
+        assert!(app.panel == Some((Panel::Inbox, 3)));
+        term.draw(|f| app.draw(f)).unwrap();
+        app.key(KeyEvent::from(KeyCode::PageUp));
+        assert!(app.panel == Some((Panel::Inbox, 13)));
+        app.handle(Ev::Scroll(1));
+        assert!(app.panel == Some((Panel::Inbox, 10)));
     }
 
     #[test]
