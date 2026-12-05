@@ -86,7 +86,7 @@ pub(super) fn keys_panel(rules: String, allowed: String) -> Node<Msg> {
     let rule = ui::col()
         .key("t")
         .gap(ui::Gap::Sm)
-        .child(ui::text("A rule refuses a member's tool call before it runs, and tells the member why. One a line: the tool | text its call holds | what to tell it. For example:").key("what"))
+        .child(ui::text("A rule refuses a member's tool call before it runs, and tells the member why. Each line is a rule: the tool | text its call holds | what to tell it. For example:").key("what"))
         .child(ui::text(example).key("eg"))
         .child(files.key("files"))
         .child(ui::text("Ctrl+A adds to always allowed; delete a line to take it back.").key("ctrl-a"));
