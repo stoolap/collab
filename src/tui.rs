@@ -74,8 +74,9 @@ enum Panel {
     /// The stream's latest messages and what is in them to copy (tern
     /// only: /copy).
     Copy,
-    /// What fills a member's context, as its /context told it (tern only:
-    /// /context @name); what it shows is in `App::usage`.
+    /// What fills each member's context, as its /context told it (tern
+    /// only: /context): the members, the picked one's in the preview; what
+    /// it shows is in `App::usages`.
     Context,
     /// A subagent's steps, its calls and words (tern only: its card's
     /// click); whose is in `App::steps`.
@@ -411,8 +412,10 @@ struct App {
     /// the last copy, for its toast: how many there were, and what.
     copy_pick: String,
     copied: Option<(usize, String)>,
-    /// The last /context reply read, the Context sheet's: whose it is.
-    usage: Option<(String, Usage)>,
+    /// Each member's last /context reply read, the Context picker's, and
+    /// the member it shows.
+    usages: HashMap<String, Usage>,
+    context_pick: String,
     /// The account's usage limits, as the last call of any member left
     /// them: the Spend sheet's.
     limits: Vec<agents::Limit>,
@@ -741,7 +744,8 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         branch_all: false,
         copy_pick: String::new(),
         copied: None,
-        usage: None,
+        usages: HashMap::new(),
+        context_pick: String::new(),
         limits: Vec::new(),
         days: Vec::new(),
         rewind_pick: String::new(),
@@ -2028,9 +2032,10 @@ impl App {
                     self.entry(&name, Some(i), Kind::Text, t.clone(), t);
                     return;
                 };
+                // into the Context picker, open since it was asked: a reply
+                // after its turn does not open it minutes later
                 if self.tern {
-                    self.usage = Some((name, u));
-                    self.panel = Some((Panel::Context, 0));
+                    self.usages.insert(name, u);
                 } else {
                     let rows = u.rows.iter().map(|(c, n, share)| format!("{c} {}K ({share}%)", n / 1000)).collect::<Vec<_>>().join(" · ");
                     self.info(format!("@{name}'s context: {}K of {}K · {rows}", u.used / 1000, u.window / 1000));
@@ -2845,6 +2850,17 @@ impl App {
             "/context" => {
                 let mut named = Vec::new();
                 for_each_mention(rest, |n| named.push(n.to_owned()));
+                // tern: the Context picker at once, on the member named or
+                // the first, which is asked as it is picked
+                let mut members = self.agents.iter().filter(|a| !a.removed);
+                let pick = match named.first() {
+                    Some(n) => members.find(|a| a.name == *n),
+                    None => members.next(),
+                };
+                if let Some(name) = pick.filter(|_| self.tern).map(|a| a.name.clone()) {
+                    self.panel = Some((Panel::Context, 0));
+                    return self.pick_context(&name);
+                }
                 let Some(i) = named.first().and_then(|n| self.agents.iter().position(|a| !a.removed && a.name == *n)) else {
                     return self.info("/context @name: what fills that member's context".into());
                 };
@@ -4486,7 +4502,8 @@ impl App {
             branch_all: false,
             copy_pick: String::new(),
             copied: None,
-            usage: None,
+            usages: HashMap::new(),
+            context_pick: String::new(),
             limits: Vec::new(),
             days: Vec::new(),
             rewind_pick: String::new(),
@@ -5121,16 +5138,24 @@ mod tests {
         own.tern = true;
         own.agent_event(0, AgentEvent::Text(reply.into()));
         assert_eq!(own.entries.len(), 1);
-        assert!(own.usage.is_none());
-        // asked for: the sheet opens with it, the stream has nothing
+        assert!(own.usages.is_empty());
+        // asked mid-turn: the picker opens at once on it, asked once
         let mut app = app();
         app.tern = true;
+        app.agents[0].status = Status::Working;
+        app.submit("/context @alice");
+        assert!(app.panel == Some((Panel::Context, 0)) && app.context_pick == "alice");
+        assert!(app.agents[0].context_waits());
+        app.panel = None;
+        // its turn ends: the /context goes, and its reply fills the
+        // picker without opening it, the stream has nothing
+        app.agents[0].status = Status::Idle;
         app.agents[0].context_asked = true;
         app.agent_event(0, AgentEvent::Delta("## Context".into()));
         app.agent_event(0, AgentEvent::Text(reply.into()));
         assert!(app.entries.is_empty());
-        assert!(app.panel == Some((Panel::Context, 0)));
-        assert_eq!(app.usage, Some(("alice".into(), u)));
+        assert!(app.panel.is_none());
+        assert_eq!(app.usages.get("alice"), Some(&u));
         // its turn's end ends the asking
         app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
         assert!(!app.agents[0].context_asked);

@@ -489,12 +489,18 @@ impl Agent {
         }
     }
 
+    /// Whether a /context it was asked waits for its reply.
+    pub fn context_waits(&self) -> bool {
+        self.context_due || self.context_asked
+    }
+
     /// Asks Claude Code what fills its context: now if it is idle, else once
-    /// its turn ends. A member not running has no context.
+    /// its turn ends (not again when that turn is the /context). A member
+    /// not running has no context.
     pub fn ask_context(&mut self) -> io::Result<()> {
         match self.status {
             Status::Working | Status::Asking => {
-                self.context_due = true;
+                self.context_due = !self.context_asked;
                 Ok(())
             }
             Status::Idle => {

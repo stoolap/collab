@@ -344,6 +344,8 @@ pub(super) enum Msg {
     BranchMerge,
     /// A row picked in the /copy picker, shown in its preview.
     CopyPick(String),
+    /// A member picked in the Context picker: its /context is asked.
+    ContextPick(String),
     /// A row of the /copy picker taken: its text goes to the clipboard.
     Copy(String),
     /// A row picked in the /rewind picker, shown in its preview.
@@ -696,6 +698,7 @@ impl App {
                 Ok(Some(Input::Msg(Msg::Branch, _))) => self.open_branch(),
                 Ok(Some(Input::Msg(Msg::BranchPick(id), _))) => self.pick_branch_row(&id),
                 Ok(Some(Input::Msg(Msg::CopyPick(id), _))) => self.copy_pick = id,
+                Ok(Some(Input::Msg(Msg::ContextPick(name), _))) => self.pick_context(&name),
                 Ok(Some(Input::Msg(Msg::RewindPick(id), _))) => self.rewind_pick = id,
                 Ok(Some(Input::Msg(Msg::Rewind(id), _))) => {
                     if let (Some((Panel::Rewind(i), _)), Ok(k)) = (self.panel, id.parse::<usize>())
@@ -1061,11 +1064,7 @@ impl App {
                 let stream = ui::scroll().key("stream").prop("stick", "end").prop("grow", true).children(its.into_iter().map(|i| self.node(i, false, false)));
                 layer.push(sheet("steps", &head, vec![stream.into()]));
             }
-            Some((Panel::Context, _)) => {
-                if let Some((name, u)) = &self.usage {
-                    layer.push(sheet("context", &format!("Context · @{name}"), context_rows(u)));
-                }
-            }
+            Some((Panel::Context, _)) => layer.push(self.context_picker()),
             None => {}
         }
         // tern's composer, as omp builds it: the box is the col's role, the
@@ -2720,6 +2719,73 @@ impl App {
             .into()
     }
 
+    /// A member picked in the Context picker: its /context is asked, unless
+    /// one already waits; its reply comes once its turn ends.
+    pub(super) fn pick_context(&mut self, name: &str) {
+        self.context_pick = name.to_owned();
+        let Some(a) = self.agents.iter_mut().find(|a| !a.removed && a.name == name) else {
+            return;
+        };
+        if a.context_waits() {
+            return;
+        }
+        if let Err(e) = a.ask_context() {
+            self.error(format!("could not reach @{name}: {e}"));
+        }
+    }
+
+    /// The /context picker, as the Branch one: the members, each with how
+    /// full its context is; the picked one's last /context table in the
+    /// preview, and whether a newer one waits for its turn to end.
+    fn context_picker(&self) -> Node<Msg> {
+        use ui::{BadgeSpec, PickerItem, Tone};
+        let members: Vec<&Agent> = self.agents.iter().filter(|a| !a.removed).collect();
+        let items: Vec<PickerItem> = members
+            .iter()
+            .map(|a| {
+                let mut item = PickerItem::new(&a.name, format!("@{}", a.name));
+                item.mark = Some(serde_json::json!({"text": a.name, "seed": a.name}));
+                if a.window > 0 {
+                    item.detail = Some(format!("{}K of {}K tokens", a.context / 1000, a.window / 1000).into());
+                }
+                if a.context_waits() {
+                    item.badges.push(BadgeSpec::new("asked").tone(Tone::Info));
+                }
+                item
+            })
+            .collect();
+        let picked = members.iter().find(|a| a.name == self.context_pick).or(members.first());
+        let mut preview: Vec<Node<Msg>> = Vec::new();
+        if let Some(a) = picked {
+            let wait = match a.status {
+                Status::NotStarted | Status::Exited => Some(format!("@{} is not running: it has no context", a.name)),
+                Status::Working | Status::Asking if a.context_waits() => Some(format!("@{} is in a turn: its /context comes once the turn ends", a.name)),
+                _ if a.context_waits() => Some(format!("asked @{}", a.name)),
+                _ => None,
+            };
+            if let Some(w) = wait {
+                preview.push(ui::empty(w).key("wait").into());
+            }
+            if let Some(u) = self.usages.get(&a.name) {
+                preview.extend(context_rows(u));
+            }
+        }
+        ui::picker()
+            .key("context")
+            .size(ui::PickerSize::Lg)
+            .preview(ui::PickerPreview::Side)
+            .title("Context".to_owned())
+            .icon("gauge")
+            .noun("members")
+            .items(items)
+            .selected(picked.map(|a| a.name.clone()).unwrap_or_default())
+            .on_select(|id| Msg::ContextPick(id.to_owned()))
+            .on_activate(|id| Msg::ContextPick(id.to_owned()))
+            .on_action("close", Msg::ClosePanel)
+            .child(ui::col().key("preview").gap("md").children(preview))
+            .into()
+    }
+
     /// The /rewind panel, as omp's rewind selector: member `i`'s messages,
     /// newest first, each its time and first line; the picked one whole in
     /// the preview. Enter, or a click on a row, goes back to before it.
@@ -3578,6 +3644,16 @@ mod tests {
         // tern copies a click on the preview itself, with no OSC 52
         let preview = app.copy_picker().to_json()["c"][0].clone();
         assert_eq!((preview["k"].as_str(), preview["p"]["actions"].clone()), (Some("code"), serde_json::json!({"click": "copy", "dblclick": "copy"})));
+    }
+
+    #[test]
+    fn the_context_picker_says_a_member_in_a_turn_answers_after_it() {
+        let mut app = app();
+        app.tern = true;
+        app.agents[0].status = Status::Working;
+        app.submit("/context");
+        let picker = app.context_picker().to_json().to_string();
+        assert!(picker.contains("@alice is in a turn: its /context comes once the turn ends") && picker.contains("\"asked\""), "{picker}");
     }
 
     /// What one screen update costs with a full stream: the view built,
