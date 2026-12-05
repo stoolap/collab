@@ -274,8 +274,9 @@ fn initialize(session: &Session, name: &str, managed: bool, id: Option<&RawValue
     b.out.extend_from_slice(br#","instructions":"#);
     b.text.clear();
     let idle = if managed { mcp::IDLE_MANAGED } else { mcp::IDLE_JOINED };
-    standing(session, &mut b.text);
-    b.text.push_str(&mcp::BRIEF.replace("{name}", name).replace("{idle}", idle));
+    let brief = mcp::BRIEF.replace("{name}", name).replace("{idle}", idle);
+    standing(session, &mut b.text, mcp::INSTRUCTIONS_MAX.saturating_sub(brief.chars().count()));
+    b.text.push_str(&brief);
     mcp::string(&mut b.out, &b.text);
     b.out.push(b'}');
     mcp::end(&mut b.out);
@@ -283,8 +284,11 @@ fn initialize(session: &Session, name: &str, managed: bool, id: Option<&RawValue
 
 /// Appends the messages the person keeps as standing decisions, ahead of
 /// the brief: a new conversation reads only the latest of the group, and
-/// these hold however old they are.
-fn standing(session: &Session, out: &mut String) {
+/// these hold however old they are. They take at most `room` chars, so the
+/// brief after them is not cut: past it each is cut to its first line, and
+/// those that still do not fit are counted, not written.
+fn standing(session: &Session, out: &mut String, room: usize) {
+    const HEAD: &str = "Standing decisions the user keeps; they hold until the user says otherwise:\n";
     let mut kept = Vec::new();
     if let Err(e) = session.kept(&mut kept) {
         crate::log!("collab: reading the kept decisions: {e}");
@@ -292,9 +296,28 @@ fn standing(session: &Session, out: &mut String) {
     if kept.is_empty() {
         return;
     }
-    out.push_str("Standing decisions the user keeps; they hold until the user says otherwise:\n");
+    let start = out.len();
+    out.push_str(HEAD);
     for m in &kept {
         line(out, m, usize::MAX);
+    }
+    out.push('\n');
+    if out[start..].chars().count() <= room {
+        return;
+    }
+    // the last line's room: "+N more kept: …" and the blank line
+    const MORE: usize = 100;
+    out.truncate(start);
+    out.push_str(HEAD);
+    out.push_str("(A line ending in … is cut: `read` before=its id+1 shows it whole.)\n");
+    for (i, m) in kept.iter().enumerate() {
+        let at = out.len();
+        line(out, m, CATCH_UP_LINE);
+        if out[start..].chars().count() + MORE > room {
+            out.truncate(at);
+            let _ = writeln!(out, "+{} more kept: `query` messages WHERE kept shows them.", kept.len() - i);
+            break;
+        }
     }
     out.push('\n');
 }

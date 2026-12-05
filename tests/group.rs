@@ -352,6 +352,16 @@ fn a_decision_the_person_keeps_is_in_every_brief_after() {
     }
     let (t, _) = a.call("query", json!({"sql": "SELECT id FROM messages WHERE kept = true"}));
     assert_eq!(t, format!("id\n{old}"));
+    // kept past the room: each cut to its first line, the rest counted, the brief whole (Fable review 2, 3)
+    for _ in 0..30 {
+        let id = g.hub.post("semih", "say", &"a long goal ".repeat(40)).unwrap();
+        g.hub.write(|s| s.toggle_kept(id)).unwrap();
+    }
+    let c = Client::join(&g, "carol");
+    assert!(c.brief.chars().count() <= collab::mcp::INSTRUCTIONS_MAX, "{}", c.brief.chars().count());
+    assert!(c.brief.contains(&format!("#{old} semih [say] no sed on files, ever\n")), "{}", c.brief);
+    assert!(c.brief.contains("goal a long g…\n") && c.brief.contains(" more kept: `query` messages WHERE kept shows them.\n\nYou are @carol"), "{}", c.brief);
+    assert!(c.brief.ends_with(collab::mcp::BRIEF.replace("{name}", "carol").replace("{idle}", collab::mcp::IDLE_JOINED).as_str()), "{}", c.brief);
 }
 
 #[test]
