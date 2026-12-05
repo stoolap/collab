@@ -393,6 +393,10 @@ struct App {
 }
 
 const MAX_ENTRIES: usize = 20_000;
+/// A held task past this many times the median cost of a finished one is
+/// over its budget, once BUDGET_KNOWN tasks have a cost.
+const BUDGET: f64 = 3.0;
+const BUDGET_KNOWN: usize = 5;
 /// How many of the person's messages ↑ walks back through.
 const SENT: usize = 100;
 const MAX_DETAIL: usize = 256 << 10;
@@ -1461,6 +1465,40 @@ impl App {
         }
     }
 
+    /// The task budget (omp's goal budget): a task member `i` holds whose
+    /// spend since its claim passes BUDGET times the median cost of the
+    /// finished tasks (once BUDGET_KNOWN of them have one) has its owner
+    /// told, once, to wrap it up.
+    fn over_budget(&mut self, i: usize) {
+        let mut measured = Vec::new();
+        let _ = self.hub.metrics(&mut measured);
+        let mut costs: Vec<f64> = measured.iter().filter(|m| m.name == "cost").map(|m| m.last).collect();
+        if costs.len() < BUDGET_KNOWN {
+            return;
+        }
+        costs.sort_by(f64::total_cmp);
+        let line = BUDGET * costs[costs.len() / 2];
+        let mut board = String::new();
+        let _ = self.hub.board(&mut board);
+        let (name, spent) = (self.agents[i].name.clone(), self.agents[i].cost());
+        let me = format!("@{name}");
+        // its own claim, not one in review
+        let held = board.lines().filter_map(board_item).filter(|(_, state, _)| *state == me).filter_map(|(id, ..)| id.parse::<i64>().ok());
+        let over: Vec<(i64, f64)> = held.filter_map(|id| Some((id, spent - self.claims.get(&id)?.1))).filter(|&(_, cost)| cost > line).collect();
+        for &(id, cost) in &over {
+            if self.agents[i].over.iter().any(|&(t, _)| t == id) {
+                continue;
+            }
+            let body = format!(
+                "@{name}: task {id} has cost ${cost:.2}, more than {BUDGET} times a finished task's median (${:.2}). Start nothing new on it: \
+                 commit what works and done it, split what is left into tasks, or drop it with reopen and a handoff note",
+                line / BUDGET
+            );
+            let _ = self.hub.notice_to("budget", &body, Some(&name), About::of(&name, Some(id), None));
+        }
+        self.agents[i].over = over;
+    }
+
     /// Tells the hub who the members are, for picking reviewers, and keeps
     /// them for the next start.
     fn sync_roster(&self) {
@@ -1889,6 +1927,7 @@ impl App {
                 }
                 self.agents[i].on_turn_end(cost, window);
                 self.costed(&name);
+                self.over_budget(i);
                 // a turn ended since its last failure: that card's Retry and
                 // its timer are past
                 if let Some(ix) = self.entries.iter().rposition(|e| e.agent == Some(i) && e.topic == "failed") {
@@ -4183,6 +4222,39 @@ mod tests {
         call(&mut app, "6", "cargo test", "FAILED");
         call(&mut app, "7", "cargo test", "ok");
         assert!(!app.agents[0].looping());
+    }
+
+    #[test]
+    fn a_held_task_past_three_times_the_median_cost_tells_its_owner_once() {
+        let mut app = app();
+        for n in 1..=6 {
+            app.hub.add_task(&format!("t{n}"), "bob", None, &[], i64::MAX, &mut String::new()).unwrap();
+        }
+        app.hub.write(|s| s.claim(6, "alice", &mut String::new())).unwrap();
+        app.claims.insert(6, (Instant::now(), 0.5));
+        let end = |app: &mut App, cost| app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost, window: 0, error: String::new() });
+        let told = |app: &App| {
+            let mut out = String::new();
+            app.hub.read(|s| s.query("SELECT body FROM messages WHERE kind = 'budget'", 10_000, &mut out)).unwrap();
+            out.lines().skip(1).map(str::to_owned).collect::<Vec<_>>()
+        };
+        // four finished tasks are too few to know a median
+        for id in 1..=4 {
+            app.hub.write(|s| s.add_metric(id, SYSTEM, "cost", 1.0, Some("$"), None, None)).unwrap();
+        }
+        end(&mut app, 9.0);
+        assert!(told(&app).is_empty());
+        app.hub.write(|s| s.add_metric(5, SYSTEM, "cost", 2.0, Some("$"), None, None)).unwrap();
+        // $2.50 since the claim is under 3 × $1
+        end(&mut app, 3.0);
+        assert!(told(&app).is_empty() && app.agents[0].over.is_empty());
+        end(&mut app, 4.0);
+        end(&mut app, 5.0);
+        let told = told(&app);
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].starts_with("@alice: task 6 has cost $3.50, more than 3 times a finished task's median ($1.00)"), "{told:?}");
+        // what the tray card says: its last cost
+        assert_eq!(app.agents[0].over, [(6, 4.5)]);
     }
 
     #[test]

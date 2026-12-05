@@ -229,6 +229,8 @@ pub struct Agent {
     /// The call it last finished, its result, and how many times in a row
     /// it made that call with that result.
     pub repeat: Option<(String, String, u32)>,
+    /// The tasks it holds that are over their budget, with what each cost.
+    pub over: Vec<(i64, f64)>,
     /// Dollars spent by the processes before the current one.
     cost_before: f64,
     /// Dollars the current process reported.
@@ -274,6 +276,7 @@ impl Agent {
             removed: false,
             calls: HashMap::new(),
             repeat: None,
+            over: Vec::new(),
             brief_note: String::new(),
             name: name.to_owned(),
             dir,

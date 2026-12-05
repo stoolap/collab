@@ -232,8 +232,14 @@ pub(super) fn tray_card(a: &Agent, board: &str) -> Node<Msg> {
     let mut meta = ui::row().key("meta").role("omp.tray.meta");
     // the task it holds: its own, not one it reviews ("@bob, in review by @alice")
     let owned = board.lines().filter_map(board_item).find(|(_, state, _)| state.split([' ', ',']).next() == Some(me.as_str()));
+    let mut tone = tone;
     if let Some((id, _, title)) = owned {
-        meta = meta.child(line(format!("{id} · {}", part_of(title).1), "model", "omp.tray.model").prop("grow", 1).prop("shrink", 1));
+        // a task over its budget says what it cost so far
+        let over = a.over.iter().find(|(t, _)| t.to_string() == id).map_or(String::new(), |(_, cost)| format!(" · ${cost:.2} over budget"));
+        if !over.is_empty() {
+            tone = "warning";
+        }
+        meta = meta.child(line(format!("{id}{over} · {}", part_of(title).1), "model", "omp.tray.model").prop("grow", 1).prop("shrink", 1));
     }
     // the context as a bar of its window, warning past 70% and bad past
     // 90%, where a compaction nears, as the ratatui status line has it;

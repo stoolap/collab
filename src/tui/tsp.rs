@@ -4570,6 +4570,11 @@ mod tests {
         let card = serde_json::to_string(&tray_card(&app.agents[0], board).to_json()).unwrap();
         assert!(card.contains(r#""text":"98 · Tern: the tape""#) && !card.contains("97"), "{card}");
         assert!(card.contains(r#""wrap":"none""#), "{card}");
+        // a task over its budget says what it cost, the card in warning tone
+        app.agents[0].over = vec![(98, 4.5)];
+        let card = serde_json::to_string(&tray_card(&app.agents[0], board).to_json()).unwrap();
+        assert!(card.contains(r#""text":"98 · $4.50 over budget · Tern: the tape""#) && card.contains(r#""tone":"warning""#), "{card}");
+        app.agents[0].over.clear();
         // the Tape: a lane per member, a span per call, open while it runs
         app.tape = true;
         let tape = |app: &App| {
