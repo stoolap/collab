@@ -181,18 +181,19 @@ pub fn news(last: &str, notes: impl FnOnce(Version) -> Option<String>) -> Option
 }
 
 /// The part of a release's notes the start shows: its Highlights, written
-/// by hand for it; else its first 5 changes, and how many more the
-/// release page has.
+/// by hand for it; else its first 5 changes, each by its name, the
+/// subject before its first ": ", and how many more the release page has.
 fn short(notes: &str) -> String {
     if let Some((_, rest)) = notes.split_once("## Highlights") {
         return rest.split("\n## ").next().unwrap_or(rest).trim().to_owned();
     }
-    let changes = notes.lines().filter(|l| l.starts_with("- ")).count();
-    if changes <= 5 {
+    let changes: Vec<&str> = notes.lines().filter(|l| l.starts_with("- ")).map(|l| l.split_once(": ").map_or(l, |(name, _)| name)).collect();
+    if changes.is_empty() {
         return notes.to_owned();
     }
-    let first: Vec<&str> = notes.lines().filter(|l| l.starts_with("- ")).take(5).collect();
-    format!("{}\n\n… {} more", first.join("\n"), changes - 5)
+    let more = changes.len().saturating_sub(5);
+    let first = changes[..changes.len() - more].join("\n");
+    if more == 0 { first } else { format!("{first}\n\n… {more} more") }
 }
 
 #[cfg(test)]
@@ -241,6 +242,9 @@ mod tests {
         let list: String = (1..=8).map(|n| format!("- change {n}\n")).collect();
         let (_, shown) = news("0.0.1", |_| Some(list.trim().to_owned())).unwrap();
         assert_eq!(shown, format!("- change 1\n- change 2\n- change 3\n- change 4\n- change 5\n\n… 3 more\n\n{link}"));
+        // a change by its name, not the explanation after it
+        let (_, shown) = news("0.0.1", |_| Some("- Context picker: the long why, in detail\n- Help".into())).unwrap();
+        assert_eq!(shown, format!("- Context picker\n- Help\n\n{link}"));
         // written Highlights: only they, not all the changes under them
         let notes = format!("## Highlights\n\n- Context picker\n- Usage limit card\n\n## All changes\n\n{list}");
         assert_eq!(news("0.0.1", |_| Some(notes)).unwrap().1, format!("- Context picker\n- Usage limit card\n\n{link}"));
