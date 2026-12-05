@@ -5515,13 +5515,20 @@ impl App {
                 let what = if self.branch_pick.starts_with("m:") { "Nothing changed against the main checkout" } else { "This commit changes no file" };
                 lines.push(Line::styled(what, dim));
             }
-            // each file's name over its change
+            // each file's name over its change, its lines numbered as the
+            // Diff panel's
             for (path, patch, stat) in files {
                 lines.push(Line::from([vec![Span::styled(format!("{path} "), Style::default().add_modifier(Modifier::BOLD))], stat_spans(stat)].concat()));
-                for (mark, num, text) in tsp::patch_rows(patch) {
+                let rows = tsp::patch_rows(patch);
+                let digits = rows.iter().filter_map(|r| r.1).max().unwrap_or(1).to_string().len();
+                for (mark, num, text) in rows {
                     lines.push(match num {
                         None => hunk_head(&text),
-                        Some(_) => diff_line(Mark::of(mark), text, (right.width as usize).saturating_sub(2), crate::syntax::lang(path)),
+                        Some(n) => {
+                            let mut line = diff_line(Mark::of(mark), text, (right.width as usize).saturating_sub(digits + 3), crate::syntax::lang(path));
+                            line.spans.insert(0, Span::styled(format!("{n:>digits$} "), dim));
+                            line
+                        }
                     });
                 }
                 lines.push(Line::raw(""));
@@ -9269,7 +9276,9 @@ mod tests {
             "Pull requests (1)",
             "#12 Lexer  open  @alice  now",
             "src/lex.rs  +1 −1",
-            "+ let a = 2;",
+            // each line its number, as the Diff panel's
+            "1 - let a = 1;",
+            "1 + let a = 2;",
         ] {
             assert!(s.contains(want), "{want:?} missing:\n{s}");
         }
