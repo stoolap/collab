@@ -4840,6 +4840,14 @@ mod tests {
         app.agents[0].init = Some(Init { model: "claude-opus-5-5".into(), ..Init::default() });
         app.agent_event(0, AgentEvent::Model("claude-haiku-5-5".into()));
         assert_eq!(app.model_of(0), "claude-haiku-5-5");
+        // its tray card says it by its family, and a switch makes it cold
+        let runs =
+            |app: &App| tray_card(&app.agents[0], "").to_json()["c"][2]["c"].as_array().and_then(|c| c.iter().find(|c| c["p"]["key"] == "runs").cloned());
+        assert_eq!(runs(&app).unwrap()["p"]["text"], "haiku");
+        app.agents[0].cache = Some((std::time::Instant::now(), Duration::from_secs(3600)));
+        app.submit("/model @alice sonnet");
+        assert_eq!(runs(&app).unwrap()["p"]["text"], "sonnet");
+        assert!(app.agents[0].cache.is_none());
     }
 
     #[test]

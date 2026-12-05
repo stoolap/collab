@@ -493,7 +493,13 @@ impl Agent {
     /// a stopped one starts on it.
     pub fn set_model(&mut self, model: Option<String>, default: Option<&str>) -> io::Result<()> {
         self.model = model;
+        // a new model reads none of the old one's cache
+        self.cache = None;
         if self.proc.is_none() {
+            // its last process's model is not the one it starts on next
+            if let Some(init) = &mut self.init {
+                init.model.clear();
+            }
             return Ok(());
         }
         self.write(&set_model(self.model.as_deref().or(default)))
@@ -1224,9 +1230,13 @@ mod tests {
     #[test]
     fn a_members_model_switches_live_and_stays_for_its_next_process() {
         let mut a = Agent::new("bob", std::env::temp_dir(), None, None);
-        // not running: kept for its next start's --model
+        // not running: kept for its next start's --model; its cache and
+        // its last process's model go
+        a.cache = Some((Instant::now(), Duration::from_secs(3600)));
+        a.init = Some(Init { model: "claude-opus-5-5".into(), ..Init::default() });
         a.set_model(Some("haiku".into()), Some("opus")).unwrap();
         assert_eq!(a.model.as_deref(), Some("haiku"));
+        assert!(a.cache.is_none() && a.init.as_ref().unwrap().model.is_empty());
         // running: the request, its own model or collab's or Claude Code's
         assert_eq!(set_model(Some("haiku"))["request"], json!({"subtype": "set_model", "model": "haiku"}));
         assert_eq!(set_model(None)["request"]["model"], "default");
