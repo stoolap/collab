@@ -6791,7 +6791,7 @@ mod tests {
         for want in ["Writing", "Ctrl+R ", "A member asks", "In a terminal", "Shift+↑ ↓", "Rules", "Bash | git stash pop"] {
             assert!(s.contains(want), "{want}: {s}");
         }
-        assert!(s.lines().any(|l| l.contains("/task title") && l.contains("/effort @name L")), "{s}");
+        assert!(s.lines().any(|l| l.contains("/task title") && l.contains("/btw @name Q")), "{s}");
         // a long one wraps under its words, not under its key
         assert!(s.lines().any(|l| l.contains(&format!("│{}all members voted", " ".repeat(23)))), "{s}");
         app.key(KeyEvent::from(KeyCode::Esc));
