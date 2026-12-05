@@ -75,19 +75,21 @@ fn with_rule(suggestions: Value, tool: &str, input: &Value) -> Value {
     Value::Array(all)
 }
 
-/// The group's kept rules.
+/// The group's kept rules. Each goes to claude's argv after --allowedTools:
+/// a line starting with - would be a flag there, so it is not one.
 pub fn allowed(paths: &Paths) -> Vec<String> {
     std::fs::read_to_string(paths.data.join(ALLOWED))
-        .map(|t| t.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_owned).collect())
+        .map(|t| t.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('-')).map(str::to_owned).collect())
         .unwrap_or_default()
 }
 
-/// Keeps `rules` among the group's, each once.
+/// Keeps `rules` among the group's, each once; one with a line break is
+/// not kept, as its lines would read as rules of their own.
 pub fn keep_allowed(paths: &Paths, rules: &[String]) -> io::Result<()> {
     let mut all = allowed(paths);
     let before = all.len();
     for r in rules {
-        if !all.contains(r) {
+        if !r.contains(['\n', '\r']) && !all.contains(r) {
             all.push(r.clone());
         }
     }
@@ -826,6 +828,19 @@ mod tests {
         let cmd = cmd.replacen(" hook ", " '%s|' hook ", 1);
         let out = Command::new("sh").args(["-c", &cmd]).output().unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout), "hook|/h/.collab/it's a b/1|bob|");
+    }
+
+    #[test]
+    fn an_allowed_rule_never_becomes_a_flag() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
+        std::fs::create_dir(&paths.data).unwrap();
+        let rules = ["Bash(cargo test:*)".to_owned(), "Bash(x\n--dangerously-skip-permissions)".to_owned()];
+        keep_allowed(&paths, &rules).unwrap();
+        assert_eq!(allowed(&paths), ["Bash(cargo test:*)"]);
+        // one written in the file by hand
+        std::fs::write(paths.data.join(ALLOWED), "Read\n--dangerously-skip-permissions\n").unwrap();
+        assert_eq!(allowed(&paths), ["Read"]);
     }
 
     #[test]
