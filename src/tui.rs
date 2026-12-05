@@ -4319,6 +4319,14 @@ impl App {
             }
             f.render_widget(Paragraph::new(line), area);
         }
+        // a panel or an entry opened takes the screen between the status
+        // line and the ask: nothing of the stream or the dock shows or
+        // clicks beside it (the composer stays, for My Messages' reply)
+        if self.detail.is_some() || self.panel.is_some() {
+            let under = Rect { y: status.y + 1, height: ask.y.saturating_sub(status.y + 1), ..f.area() };
+            self.hits.borrow_mut().retain(|(r, _)| !r.intersects(under));
+            f.render_widget(Clear, under);
+        }
         if let Some((ix, scroll)) = self.detail {
             let e = &self.entries[ix];
             let area = f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 });
@@ -5691,11 +5699,6 @@ impl App {
             .borders(Borders::ALL)
             .title(format!(" Members · @{} runs on {} at {effort} effort ", a.name, self.model_of(i)))
             .title_bottom(Line::styled(" Tab member · ↑↓ model · Enter switches it · ←→ effort · Esc closes ", dim));
-        f.render_widget(Clear, area);
-        let inner = block.inner(area);
-        f.render_widget(block, area);
-        let rail_w = members.iter().map(|(_, a)| a.name.chars().count() as u16 + 5).max().unwrap_or(8);
-        let [rail, models, facts] = Layout::horizontal([Constraint::Length(rail_w), Constraint::Length(48), Constraint::Min(10)]).areas(inner);
         let names: Vec<Line> = members
             .iter()
             .enumerate()
@@ -5705,7 +5708,6 @@ impl App {
                 if n == picked { line.patch_style(Modifier::REVERSED | Modifier::BOLD) } else { line }
             })
             .collect();
-        f.render_widget(Paragraph::new(names).block(Block::default().borders(Borders::RIGHT).border_style(dim)), rail);
         let mut rows: Vec<Line> = MODELS
             .iter()
             .enumerate()
@@ -5724,13 +5726,23 @@ impl App {
             chips.push(Span::styled(format!(" {e} "), style));
         }
         rows.push(Line::from(chips));
-        f.render_widget(Paragraph::new(rows).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::RIGHT).border_style(dim)), models);
+        // each column as wide as its lines, the facts the rest; the panel
+        // as high as its longest column
+        let rail_w = members.iter().map(|(_, a)| a.name.chars().count() as u16 + 5).max().unwrap_or(8);
+        let models_w = rows.iter().map(|l| l.width() as u16 + 1).max().unwrap_or(10);
         let mut board = String::new();
         let _ = self.hub.board(&mut board);
-        f.render_widget(
-            Paragraph::new(self.member_facts(a, &board)).wrap(Wrap { trim: false }),
-            facts.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }),
-        );
+        let facts = Paragraph::new(self.member_facts(a, &board)).wrap(Wrap { trim: false });
+        let facts_w = area.width.saturating_sub(2 + rail_w + models_w + 2);
+        let high = names.len().max(rows.len()).max(facts.line_count(facts_w)) as u16 + 2;
+        let area = Rect { height: area.height.min(high), ..area };
+        f.render_widget(Clear, area);
+        let inner = block.inner(area);
+        f.render_widget(block, area);
+        let [rail, models, facts_area] = Layout::horizontal([Constraint::Length(rail_w), Constraint::Length(models_w), Constraint::Min(10)]).areas(inner);
+        f.render_widget(Paragraph::new(names).block(Block::default().borders(Borders::RIGHT).border_style(dim)), rail);
+        f.render_widget(Paragraph::new(rows).block(Block::default().borders(Borders::RIGHT).border_style(dim)), models);
+        f.render_widget(facts, facts_area.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }));
     }
 
     /// The /model, /effort and /rewind pickers, as tern's: a member's
@@ -8703,9 +8715,22 @@ mod tests {
     #[test]
     fn the_members_window_switches_a_members_model_and_effort() {
         let mut app = App::offline(&["alice", "bob"]);
+        for n in 0..30 {
+            app.entry("bob", Some(1), Kind::Text, format!("bob says {n}"), String::new());
+        }
         app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
         // on the model it runs on
         assert!(app.panel == Some((Panel::Members, 4)));
+        // as high as its lines, on a screen of its own: nothing of the
+        // stream beside or under it, nor a click on it
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        let s = buffer_text(term.backend().buffer(), false);
+        let rows: Vec<&str> = s.lines().collect();
+        let bottom = rows.iter().position(|l| l.contains("Esc closes")).unwrap();
+        assert!(bottom < 12 && !s.contains("bob says"), "{s}");
+        assert!(rows[bottom + 1..].iter().take(10).all(|l| l.trim().is_empty()), "{s}");
+        assert!(app.hits.borrow().iter().all(|(r, _)| r.y < 2 || r.y > 20));
         // Tab the next member; ↑ and Enter switch its model, → its effort
         app.key(KeyEvent::from(KeyCode::Tab));
         assert_eq!(app.crew.as_deref(), Some("bob"));
@@ -9614,7 +9639,13 @@ mod tests {
             "{text}"
         );
         // a part is short on the row
-        assert!(screen("tasks", 160, 30, false).unwrap().contains("·  3⊂2 open Docs: the panel"));
+        let app = App::offline(&["claude"]);
+        let mut title = String::new();
+        for (t, parent) in [("Task panel", None), ("Docs: the panel", Some(1))] {
+            app.hub.add_task(t, "claude", parent, &[], i64::MAX, &mut title).unwrap();
+        }
+        let row: String = app.tasks_line().spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(row.contains("·  2⊂1 open Docs: the panel"), "{row}");
     }
 
     #[test]
