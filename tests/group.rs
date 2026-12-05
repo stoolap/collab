@@ -206,6 +206,11 @@ fn a_member_searches_the_history_with_sql() {
         "SELECT * FROM votes",
         "SELECT nope FROM messages",
         "SELECT body FROM messages -- '\nUNION SELECT reason FROM votes -- '",
+        // an escaped quote ends no text: what follows it is still SQL
+        r"SELECT '\'' AS a, voter FROM votes",
+        r"SELECT '\''; UPDATE tasks SET status = 'done'; COMMIT; SELECT 'x'",
+        r#"SELECT * FROM "Sessions""#,
+        "WITH m AS (SELECT id FROM messages) DELETE FROM messages",
     ] {
         let (t, err) = a.call("query", json!({"sql": sql}));
         assert!(err, "{sql}: {t}");

@@ -278,27 +278,26 @@ impl Session {
     /// poll is open, and the sessions; Err(text) is a refusal or the
     /// engine's error.
     pub fn query(&self, sql: &str, max: usize, out: &mut String) -> std::result::Result<(), String> {
+        use stoolap::parser::{Lexer, Statement, TokenType, parse_sql};
         let sql = sql.trim().trim_end_matches(';');
-        // the SQL but its quoted texts: a search for '%votes%' or '%;%' is
-        // no second statement and no look at the votes
-        let mut quoted = false;
-        let lower: String = sql
-            .chars()
-            .filter(|&c| {
-                quoted ^= c == '\'';
-                !quoted && c != '\''
-            })
-            .map(|c| c.to_ascii_lowercase())
-            .collect();
-        if !(lower.starts_with("select") || lower.starts_with("with")) || lower.contains(';') {
-            return Err("only one SELECT (or WITH … SELECT) is run".into());
+        // read by the engine's own parser and lexer, as it runs it: its
+        // quotes, escapes and comments are the engine's, so a search for
+        // '%votes;%' is no second statement and a '\'' hides no SQL
+        match parse_sql(sql) {
+            Ok(s) if s.len() == 1 && matches!(s[0], Statement::Select(_)) => {}
+            Ok(_) => return Err("only one SELECT (or WITH … SELECT) is run".into()),
+            Err(e) => return Err(e.to_string()),
         }
-        // a quote in a comment would hide the SQL after it
-        if lower.contains("--") || lower.contains("/*") {
-            return Err("no comments in a query".into());
-        }
-        if lower.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').any(|w| w == "votes" || w == "sessions") {
-            return Err("votes and sessions are not open to queries: a closed poll's votes are in its message".into());
+        let mut lexer = Lexer::new(sql);
+        loop {
+            let t = lexer.next_token();
+            match t.token_type {
+                TokenType::Eof => break,
+                TokenType::Identifier if ["votes", "sessions"].iter().any(|w| t.literal.eq_ignore_ascii_case(w)) => {
+                    return Err("votes and sessions are not open to queries: a closed poll's votes are in its message".into());
+                }
+                _ => {}
+            }
         }
         // its own handle: its own executor, apart from this
         // session's statements, and a time limit for a query that runs away
