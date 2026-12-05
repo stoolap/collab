@@ -165,26 +165,14 @@ impl App {
             let mut all = 0;
             let hunks = diff_hunks(&e.diff);
             // the numbers' column as wide as the largest of them, as Claude Code's
-            let digits = hunks.iter().map(|h| h.old_start.max(h.new_start).unwrap_or(1) + h.lines.len() as u64).max().unwrap_or(1).to_string().len();
-            for h in hunks {
-                let (mut old, mut new) = (h.old_start, h.new_start);
-                for l in h.lines {
+            let digits = digits(&hunks);
+            for h in &hunks {
+                for (num, mark, text) in numbered(h) {
                     all += 1;
                     if !open && shown >= EDIT_LINES {
                         continue;
                     }
                     shown += 1;
-                    let (sign, text) = l.split_at(1);
-                    let (num, mark) = match sign {
-                        "-" => (old.inspect(|_| old = old.map(|n| n + 1)), Mark::Del),
-                        "+" => (new.inspect(|_| new = new.map(|n| n + 1)), Mark::Add),
-                        _ => {
-                            let n = new;
-                            old = old.map(|n| n + 1);
-                            new = new.map(|n| n + 1);
-                            (n, Mark::Same)
-                        }
-                    };
                     let mut line =
                         super::diff_line(mark, text.chars().take(body_w.saturating_sub(digits + 3)).collect(), body_w.saturating_sub(digits + 1), lang);
                     line.spans.insert(0, Span::styled(num.map_or(" ".repeat(digits + 1), |n| format!("{n:>digits$} ")), dim));
@@ -694,6 +682,33 @@ fn shows_failure(e: &Entry, state: ToolState) -> bool {
     state == ToolState::Failed && (e.tests.is_some() || e.ci.is_some() || e.diags.is_some())
 }
 
+/// A hunk's lines with each one's number in its file (the old one for a
+/// removed line, the new one else), its mark and its text.
+fn numbered(h: &tern_sdk::ui::Hunk) -> Vec<(Option<u64>, Mark, &str)> {
+    let (mut old, mut new) = (h.old_start, h.new_start);
+    h.lines
+        .iter()
+        .map(|l| {
+            let (sign, text) = l.split_at(l.len().min(1));
+            match sign {
+                "-" => (old.inspect(|_| old = old.map(|n| n + 1)), Mark::Del, text),
+                "+" => (new.inspect(|_| new = new.map(|n| n + 1)), Mark::Add, text),
+                _ => {
+                    let n = new;
+                    old = old.map(|n| n + 1);
+                    new = new.map(|n| n + 1);
+                    (n, Mark::Same, text)
+                }
+            }
+        })
+        .collect()
+}
+
+/// The numbers' column of hunks, as wide as the largest number in them.
+fn digits(hunks: &[tern_sdk::ui::Hunk]) -> usize {
+    hunks.iter().map(|h| h.old_start.max(h.new_start).unwrap_or(1) + h.lines.len() as u64).max().unwrap_or(1).to_string().len()
+}
+
 /// What collab reads a call's output as, in cells as tern's view of it:
 /// a diff's files with their lines, a test run's counts and failed tests,
 /// a CI run's jobs, a build's errors and warnings, a search's matches by
@@ -715,15 +730,17 @@ fn native_lines(e: &Entry, w: usize) -> Option<Vec<Vec<Span<'static>>>> {
                 head.push(Span::styled(format!("  −{}", f.removed), red));
             }
             out.push(head);
-            for h in &f.hunks {
-                for l in &h.lines {
-                    let (sign, text) = l.split_at(l.len().min(1));
-                    let mark = match sign {
-                        "-" => Mark::Del,
-                        "+" => Mark::Add,
-                        _ => Mark::Same,
-                    };
-                    out.push(super::diff_line(mark, cut(text, w.saturating_sub(3)), w, crate::syntax::lang(&f.path)).spans);
+            // numbered as an edit's lines, a dim ⋯ between two hunks
+            let digits = digits(&f.hunks);
+            for (i, h) in f.hunks.iter().enumerate() {
+                if i > 0 {
+                    out.push(vec![Span::styled(format!("{:>digits$}", "⋯"), dim)]);
+                }
+                for (num, mark, text) in numbered(h) {
+                    let mut spans =
+                        super::diff_line(mark, cut(text, w.saturating_sub(digits + 3)), w.saturating_sub(digits + 1), crate::syntax::lang(&f.path)).spans;
+                    spans.insert(0, Span::styled(num.map_or(" ".repeat(digits + 1), |n| format!("{n:>digits$} ")), dim));
+                    out.push(spans);
                 }
             }
         }

@@ -8250,6 +8250,13 @@ mod tests {
         let ix = app.entries.len() - 1;
         let head = app.tool_lines(ix, &app.entries[ix], ToolState::Ok, false, 6, 80)[0].to_string();
         assert!(head.contains("Edit /x/b.rs  −1"), "{head}");
+        // a git diff's lines numbered as an edit's, a ⋯ between two hunks
+        let patch = "diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n@@ -9,2 +9,2 @@\n-a\n+b\n c\n@@ -20 +20 @@\n-d\n+e\n";
+        app.entries[0].diffs = gitdiff::read(patch);
+        app.opened.push(0);
+        let text: Vec<String> = app.tool_lines(0, &app.entries[0], ToolState::Ok, false, 6, 80).iter().map(|l| l.to_string()).collect();
+        let body: Vec<&str> = text.iter().skip_while(|l| !l.contains("x.rs")).skip(1).map(|l| l.trim()).collect();
+        assert_eq!(&body[..6], ["9 - a", "9 + b", "10   c", "⋯", "20 - d", "20 + e"], "{text:?}");
     }
 
     #[test]
