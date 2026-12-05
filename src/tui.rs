@@ -1440,6 +1440,24 @@ impl App {
                 }
             }
             Ev::Click(column, row) => self.click(Position { x: column, y: row }),
+            // where a panel has a row picked the wheel moves it as ↑↓ do,
+            // to that panel's own end, not another's (Fable #8; the Diff
+            // panel's change did not scroll, semih #6133): 3 lines a step
+            // in a change or a plan, a row in a list
+            Ev::Scroll(by)
+                if !self.tern
+                    && match self.panel {
+                        Some((Panel::Diff | Panel::Plan, _)) => self.noting.is_none(),
+                        Some((Panel::Members | Panel::Model(_) | Panel::Effort(_) | Panel::Rewind(_), _)) => true,
+                        Some((Panel::Inbox, _)) => self.reading.is_none(),
+                        _ => false,
+                    } =>
+            {
+                let lines = if matches!(self.panel, Some((Panel::Diff | Panel::Plan, _))) { 3 } else { 1 };
+                for _ in 0..by.unsigned_abs() * lines {
+                    self.key(KeyEvent::from(if by < 0 { KeyCode::Up } else { KeyCode::Down }));
+                }
+            }
             Ev::Scroll(by) => match &mut self.panel {
                 // a member's sheet counts up from its newest, as does a
                 // conversation in My messages (Fable #5)
@@ -2885,6 +2903,11 @@ impl App {
                 // on the list ↑↓ pick a conversation and Enter opens it
                 (None, KeyCode::Up) => return self.panel = Some((Panel::Inbox, scroll.saturating_sub(1))),
                 (None, KeyCode::Down) => return self.panel = Some((Panel::Inbox, (scroll + 1).min(self.inbox().len().saturating_sub(1) as u16))),
+                // PgUp PgDn a page of them, never past the last (Fable #8)
+                (None, KeyCode::PageUp) => return self.panel = Some((Panel::Inbox, scroll.saturating_sub(10))),
+                (None, KeyCode::PageDown) => {
+                    return self.panel = Some((Panel::Inbox, scroll.saturating_add(10).min(self.inbox().len().saturating_sub(1) as u16)));
+                }
                 (None, KeyCode::Enter) => {
                     if let Some(&(i, ..)) = self.inbox().get(scroll as usize) {
                         self.read(Some(i));
@@ -2911,7 +2934,11 @@ impl App {
             && let (Some((Panel::Diff, row)), Some((id, _, files, pick))) = (self.panel, &self.diff)
         {
             let (id, n, pick) = (*id, files.len().max(1), *pick);
-            let last = files.get(pick).map_or(0, |f| tsp::patch_rows(&f.1).len().saturating_sub(1)) as u16;
+            let mut last = files.get(pick).map_or(0, |f| tsp::patch_rows(&f.1).len().saturating_sub(1)) as u16;
+            // a commit's scrolls no further than its last line in view
+            if id.is_none() {
+                last = last.min(self.panel_end.get());
+            }
             let file = |d: &mut Option<(Option<i64>, String, Vec<DiffFile>, usize)>, to: usize| {
                 if let Some(d) = d {
                     d.3 = to;
@@ -3086,7 +3113,7 @@ impl App {
                     self.panel = Some((Panel::Copy, 0));
                 }
                 KeyCode::PageUp => self.panel = Some((Panel::Copy, scroll.saturating_sub(10))),
-                KeyCode::PageDown => self.panel = Some((Panel::Copy, scroll.saturating_add(10))),
+                KeyCode::PageDown => self.panel = Some((Panel::Copy, scroll.saturating_add(10).min(self.panel_end.get()))),
                 KeyCode::Enter if !ids.is_empty() => {
                     if let Some(osc) = self.on_msg(tsp::Msg::Copy(ids[at].clone())).copy {
                         let mut out = io::stdout();
@@ -5504,8 +5531,15 @@ impl App {
                 lines.push(Line::styled(format!("{}✎ {}", " ".repeat(digits + 3), note.text), Style::default().fg(Color::Yellow)));
             }
         }
-        // a commit's scrolls; a task's keeps its picked line in view
-        let top = if id.is_some() { at.saturating_sub(right.height.saturating_sub(1) as usize) } else { row };
+        // a commit's scrolls, as far as its last line on the panel's last
+        // row (Fable #9); a task's keeps its picked line in view
+        let end = lines.len().saturating_sub(right.height as usize);
+        let top = if id.is_some() {
+            at.saturating_sub(right.height.saturating_sub(1) as usize)
+        } else {
+            self.panel_end.set(end.min(u16::MAX as usize) as u16);
+            row.min(end)
+        };
         f.render_widget(
             Paragraph::new(lines).scroll((top.min(u16::MAX as usize) as u16, 0)),
             right.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }),
@@ -6312,11 +6346,15 @@ impl App {
         );
         // a click picks a row, as ↑↓ do
         self.hit_rows(left, top, 1, rows.iter().map(|r| Some(tsp::Msg::CopyPick(r.0.clone()))));
+        let right = right.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 });
         let preview = match rows.get(at) {
-            Some((.., text)) => Paragraph::new(text.clone()).wrap(Wrap { trim: false }).scroll((scroll, 0)),
+            Some((.., text)) => Paragraph::new(text.clone()).wrap(Wrap { trim: false }),
             None => Paragraph::new(Line::styled("nothing to copy yet", dim)),
         };
-        f.render_widget(preview, right.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }));
+        // PgDn and the wheel scroll it as far as its last line (Fable #9)
+        let end = preview.line_count(right.width).saturating_sub(right.height as usize).min(u16::MAX as usize) as u16;
+        self.panel_end.set(end);
+        f.render_widget(preview.scroll((scroll.min(end), 0)), right);
     }
 
     /// The Context picker, as tern's: the members, each with how full its
@@ -9193,6 +9231,13 @@ mod tests {
         let key = |app: &mut App, code: KeyCode, m: KeyModifiers| app.key(KeyEvent::new(code, m));
         key(&mut app, KeyCode::Char('p'), KeyModifiers::CONTROL);
         assert!(matches!(app.panel, Some((Panel::Inbox, 0))));
+        // PgDn and the wheel stop on the last of the two (Fable #8)
+        app.panel_end.set(50);
+        key(&mut app, KeyCode::PageDown, KeyModifiers::NONE);
+        assert!(matches!(app.panel, Some((Panel::Inbox, 1))));
+        app.handle(Ev::Scroll(1));
+        assert!(matches!(app.panel, Some((Panel::Inbox, 1))));
+        key(&mut app, KeyCode::PageUp, KeyModifiers::NONE);
         // newest first: ↓ picks the first post, Enter opens it and reads it;
         // a draft waits aside
         app.input.insert_str("draft");
@@ -9783,6 +9828,15 @@ mod tests {
             s.contains("task 1 · 2 files") && s.contains("src/lex.rs +2 −1") && s.contains("10 + let a = 2;") && s.contains("a Approve   b Send back"),
             "{s}"
         );
+        // the wheel moves the line as ↓↑ do, to the change's last line, not
+        // where another panel's end was left (Fable #8, semih #6133)
+        app.panel_end.set(0);
+        app.handle(Ev::Scroll(1));
+        assert!(app.panel == Some((Panel::Diff, 3)));
+        app.handle(Ev::Scroll(1));
+        assert!(app.panel == Some((Panel::Diff, 3)));
+        app.handle(Ev::Scroll(-1));
+        assert!(app.panel == Some((Panel::Diff, 0)));
         // ↓ to a line, Enter writes a note on it, Enter adds it
         app.input.set("my draft".into());
         app.key(KeyEvent::from(KeyCode::Down));
@@ -10175,6 +10229,9 @@ mod tests {
         // a click picks a row (Fable #11)
         app.click(Position::new(4, s.lines().position(|l| l.contains("◆ @bob")).unwrap() as u16));
         assert_eq!(app.copy_pick, "0");
+        // a short preview: PgDn does not scroll it past its last line (Fable #9)
+        app.key(KeyEvent::from(KeyCode::PageDown));
+        assert!(app.panel == Some((Panel::Copy, 0)));
         app.key(KeyEvent::from(KeyCode::Down));
         assert_eq!(app.copy_pick, "0.0");
         app.key(KeyEvent::from(KeyCode::Enter));
