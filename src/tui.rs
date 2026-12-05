@@ -5253,9 +5253,9 @@ impl App {
         let n = self.unread.len();
         if !fresh || n > 0 {
             let inbox = if n == 0 {
-                Span::styled("✉ My Messages", Style::default().fg(Color::Cyan))
+                Span::styled("✉ messages", Style::default().fg(Color::Cyan))
             } else {
-                Span::styled(format!("✉ My Messages · {n} new"), Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))
+                Span::styled(format!("✉ messages · {n} new"), Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))
             };
             left.push((inbox, Some(tsp::Msg::Inbox)));
         }
@@ -9221,7 +9221,7 @@ mod tests {
         assert_eq!(app.opts.name.as_deref(), Some("lexer ideas"));
         assert_eq!(std::fs::read_to_string(app.paths.data.join(NAME_FILE)).unwrap(), "lexer ideas");
         let footer = app.composer_line(80).0.to_string();
-        assert!(footer.starts_with("─ ✉ My Messages ─ lexer ideas ───"), "{footer}");
+        assert!(footer.starts_with("─ ✉ messages ─ lexer ideas ───"), "{footer}");
         // taken away, the members' name or Collab comes back
         app.submit("/rename -");
         assert!(app.opts.name.is_none() && !app.paths.data.join(NAME_FILE).exists());
@@ -9424,7 +9424,7 @@ mod tests {
         // it new; no toast under the status line says it again
         let rows: Vec<&str> = text.lines().collect();
         assert!(rows[1].trim().is_empty() && !text.contains("wrote to you"), "{text}");
-        assert!(text.contains("task 31 is ready") && text.contains("My Messages · 1 new"), "{text}");
+        assert!(text.contains("task 31 is ready") && text.contains("messages · 1 new"), "{text}");
         let mut app = App::offline(&["alice"]);
         app.posted(Posted {
             id: 1,
@@ -9621,15 +9621,12 @@ mod tests {
         app.input.insert_str("@bob see task://3");
         let (bar, _) = app.composer_line(80);
         let text = bar.to_string();
-        assert!(text.starts_with("─ ✉ My Messages ─ → @bob ─ task 3 ───") && text.ends_with("─ Help ─ ⏎ Send") && text.chars().count() == 80, "{bar}");
+        assert!(text.starts_with("─ ✉ messages ─ → @bob ─ task 3 ───") && text.ends_with("─ Help ─ ⏎ Send") && text.chars().count() == 80, "{bar}");
         // My Messages first, its ✉ in color (semih #5976)
-        assert!(bar.spans.iter().any(|s| s.content == "✉ My Messages" && s.style.fg == Some(Color::Cyan)), "{bar:?}");
+        assert!(bar.spans.iter().any(|s| s.content == "✉ messages" && s.style.fg == Some(Color::Cyan)), "{bar:?}");
         // a narrow bar drops its last left segs, not Send
         let narrow = app.composer_line(32).0.to_string();
-        assert!(
-            narrow.starts_with("─ ✉ My Messages ─") && !narrow.contains("@bob") && narrow.ends_with("─ ⏎ Send") && narrow.chars().count() == 32,
-            "{narrow}"
-        );
+        assert!(narrow.starts_with("─ ✉ messages ─") && !narrow.contains("@bob") && narrow.ends_with("─ ⏎ Send") && narrow.chars().count() == 32, "{narrow}");
         // the reference picked in a task's yellow, in the bar and in the message line
         assert!(bar.spans.iter().any(|s| s.content.contains('3') && s.style.fg == Some(Color::Yellow)), "{bar:?}");
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 20)).unwrap();
@@ -9651,7 +9648,7 @@ mod tests {
         click(&mut app, "$0.00");
         assert!(matches!(app.panel, Some((Panel::Spend, _))));
         app.panel = None;
-        click(&mut app, "My Messages");
+        click(&mut app, "✉ messages");
         assert!(matches!(app.panel, Some((Panel::Inbox, _))));
         app.panel = None;
         click(&mut app, "Help");
@@ -9680,7 +9677,7 @@ mod tests {
         assert_eq!(row(8).trim(), "", "{}", row(8));
         assert!(row(9).starts_with('─'), "{}", row(9));
         assert!(row(10).starts_with('>'), "{}", row(10));
-        assert!(row(11).starts_with("─ ✉ My Messages ─") && row(11).ends_with("─ Help ─ ⏎ Send"), "{}", row(11));
+        assert!(row(11).starts_with("─ ✉ messages ─") && row(11).ends_with("─ Help ─ ⏎ Send"), "{}", row(11));
     }
 
     #[test]
@@ -11348,8 +11345,8 @@ mod tests {
             " exit 101 ",
             "error[E0425]: cannot find value `rows` in this scope",
             "@claude asks",
-            "My Messages · 1 new",
-            "─ ✉ My Messages · 1 new ─ → @bob ─",
+            "messages · 1 new",
+            "─ ✉ messages · 1 new ─ → @bob ─",
             "■ Stop all",
         ] {
             assert!(text.contains(want), "{want:?} missing:\n{text}");
@@ -11712,7 +11709,7 @@ mod tests {
         };
         assert!(row(&app).ends_with(" ⟳ Restart waits for @alice ─ ■ Stop all"), "{}", row(&app));
         app.input.insert_str("@bob hi");
-        assert!(row(&app).starts_with("─ ✉ My Messages ─ → @bob ─"), "{}", row(&app));
+        assert!(row(&app).starts_with("─ ✉ messages ─ → @bob ─"), "{}", row(&app));
         app.input = Prompt::default();
         app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
         assert!(app.agents[0].queue.is_empty());

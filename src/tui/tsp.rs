@@ -1743,7 +1743,7 @@ impl App {
         // text, through collab's sheet. Its key in its hover tip and in
         // /help, not on the bar (semih #5014).
         let n = self.unread.len();
-        let inbox = if n == 0 { ui::seg(format!("{ENVELOPE}My Messages")) } else { ui::seg(format!("{ENVELOPE}My Messages · {n} new")).tone(Tone::Warning) };
+        let inbox = if n == 0 { ui::seg(format!("{ENVELOPE}messages")) } else { ui::seg(format!("{ENVELOPE}messages · {n} new")).tone(Tone::Warning) };
         // on the welcome there is nothing in it, and the keys are in its tip's /help
         if !self.first_screen() || n > 0 {
             place = place.child(inbox.key("unread").prop("title", "My Messages  Ctrl+P").on_click(Msg::Inbox));
@@ -4722,7 +4722,7 @@ mod tests {
         let bar = app.composer_bar().to_json();
         let seg = &bar["c"][0]["c"][0];
         assert_eq!((&bar["c"][0]["p"]["key"], &seg["p"]["key"]), (&serde_json::json!("extras"), &serde_json::json!("unread")), "{bar}");
-        assert_eq!(seg["p"]["text"], format!("{ENVELOPE}My Messages · 1 new"));
+        assert_eq!(seg["p"]["text"], format!("{ENVELOPE}messages · 1 new"));
         // its key is in its hover tip, not on the bar (semih #5014)
         assert_eq!(seg["p"]["title"], "My Messages  Ctrl+P");
         // a click on it opens the person's inbox: the posts to it, newest first
@@ -4803,7 +4803,7 @@ mod tests {
         assert!(!view.regions()[0].unwrap().to_json().to_string().contains("for you"));
         let bar = app.composer_bar().to_json();
         let seg = &bar["c"][0]["c"][0];
-        assert_eq!((&seg["p"]["text"], seg["p"].get("tone")), (&serde_json::json!(format!("{ENVELOPE}My Messages")), None));
+        assert_eq!((&seg["p"]["text"], seg["p"].get("tone")), (&serde_json::json!(format!("{ENVELOPE}messages")), None));
         // the reply under a post read whole takes the keys; sent, it names
         // the post and quotes it without waking anyone
         // a draft in the composer waits aside, not sent as the reply, and
