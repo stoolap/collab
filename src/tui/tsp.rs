@@ -344,8 +344,12 @@ pub(super) enum Msg {
     BranchMerge,
     /// A row picked in the /copy picker, shown in its preview.
     CopyPick(String),
-    /// A member picked in the Context picker: its /context is asked.
+    /// A member picked in the Context picker: its /context is asked when
+    /// no table of it is saved.
     ContextPick(String),
+    /// A member taken in the Context picker (Enter, a click): its
+    /// /context is asked again.
+    ContextAsk(String),
     /// A row of the /copy picker taken: its text goes to the clipboard.
     Copy(String),
     /// A row picked in the /rewind picker, shown in its preview.
@@ -698,7 +702,11 @@ impl App {
                 Ok(Some(Input::Msg(Msg::Branch, _))) => self.open_branch(),
                 Ok(Some(Input::Msg(Msg::BranchPick(id), _))) => self.pick_branch_row(&id),
                 Ok(Some(Input::Msg(Msg::CopyPick(id), _))) => self.copy_pick = id,
-                Ok(Some(Input::Msg(Msg::ContextPick(name), _))) => self.pick_context(&name),
+                Ok(Some(Input::Msg(Msg::ContextPick(name), _))) => {
+                    let ask = !self.usages.contains_key(&name);
+                    self.pick_context(&name, ask);
+                }
+                Ok(Some(Input::Msg(Msg::ContextAsk(name), _))) => self.pick_context(&name, true),
                 Ok(Some(Input::Msg(Msg::RewindPick(id), _))) => self.rewind_pick = id,
                 Ok(Some(Input::Msg(Msg::Rewind(id), _))) => {
                     if let (Some((Panel::Rewind(i), _)), Ok(k)) = (self.panel, id.parse::<usize>())
@@ -2719,14 +2727,14 @@ impl App {
             .into()
     }
 
-    /// A member picked in the Context picker: its /context is asked, unless
-    /// one already waits; its reply comes once its turn ends.
-    pub(super) fn pick_context(&mut self, name: &str) {
+    /// A member picked in the Context picker; with `ask` its /context is
+    /// asked, unless one already waits; its reply comes once its turn ends.
+    pub(super) fn pick_context(&mut self, name: &str, ask: bool) {
         self.context_pick = name.to_owned();
         let Some(a) = self.agents.iter_mut().find(|a| !a.removed && a.name == name) else {
             return;
         };
-        if a.context_waits() {
+        if !ask || a.context_waits() {
             return;
         }
         if let Err(e) = a.ask_context() {
@@ -2757,17 +2765,21 @@ impl App {
         let picked = members.iter().find(|a| a.name == self.context_pick).or(members.first());
         let mut preview: Vec<Node<Msg>> = Vec::new();
         if let Some(a) = picked {
+            let saved = self.usages.get(&a.name);
             let wait = match a.status {
                 Status::NotStarted | Status::Exited => Some(format!("@{} is not running: it has no context", a.name)),
-                Status::Working | Status::Asking if a.context_waits() => Some(format!("@{} is in a turn: its /context comes once the turn ends", a.name)),
-                _ if a.context_waits() => Some(format!("asked @{}", a.name)),
-                _ => None,
+                // a saved table is shown meanwhile, brought to now
+                _ if saved.is_some() => None,
+                _ if a.window > 0 => {
+                    Some(format!("{}K of {}K tokens; its table by category comes once @{}'s turn ends", a.context / 1000, a.window / 1000, a.name))
+                }
+                _ => Some(format!("its table by category comes once @{}'s turn ends", a.name)),
             };
             if let Some(w) = wait {
                 preview.push(ui::empty(w).key("wait").into());
             }
-            if let Some(u) = self.usages.get(&a.name) {
-                preview.extend(context_rows(u));
+            if let Some(u) = saved {
+                preview.extend(context_rows(&super::live(u, a.context)));
             }
         }
         ui::picker()
@@ -2780,7 +2792,7 @@ impl App {
             .items(items)
             .selected(picked.map(|a| a.name.clone()).unwrap_or_default())
             .on_select(|id| Msg::ContextPick(id.to_owned()))
-            .on_activate(|id| Msg::ContextPick(id.to_owned()))
+            .on_activate(|id| Msg::ContextAsk(id.to_owned()))
             .on_action("close", Msg::ClosePanel)
             .child(ui::col().key("preview").gap("md").children(preview))
             .into()
@@ -3651,9 +3663,37 @@ mod tests {
         let mut app = app();
         app.tern = true;
         app.agents[0].status = Status::Working;
+        (app.agents[0].context, app.agents[0].window) = (40_000, 1_000_000);
         app.submit("/context");
         let picker = app.context_picker().to_json().to_string();
-        assert!(picker.contains("@alice is in a turn: its /context comes once the turn ends") && picker.contains("\"asked\""), "{picker}");
+        assert!(picker.contains("40K of 1000K tokens; its table by category comes once @alice's turn ends") && picker.contains("\"asked\""), "{picker}");
+        // a saved table shows at once, its messages at the count now
+        let row = |c: &str, n: u64, s: f64| (c.to_owned(), n, s);
+        let u = crate::tui::Usage {
+            model: "m".into(),
+            used: 30_000,
+            window: 1_000_000,
+            rows: vec![row("System prompt", 20_000, 2.0), row("Messages", 10_000, 1.0), row("Free space", 970_000, 97.0)],
+        };
+        app.usages.insert("alice".into(), u);
+        let picker = app.context_picker().to_json().to_string();
+        assert!(!picker.contains("its table by category") && picker.contains("40k of 1m") && picker.contains("20k · 2%"), "{picker}");
+    }
+
+    #[test]
+    fn a_saved_context_table_is_brought_to_the_count_now() {
+        let row = |c: &str, n: u64, s: f64| (c.to_owned(), n, s);
+        let u = crate::tui::Usage {
+            model: "m".into(),
+            used: 30_000,
+            window: 1_000_000,
+            rows: vec![row("System prompt", 20_000, 2.0), row("Messages", 10_000, 1.0), row("Free space", 970_000, 97.0)],
+        };
+        let now = super::super::live(&u, 45_000);
+        assert_eq!(now.used, 45_000);
+        assert_eq!(now.rows, [row("System prompt", 20_000, 2.0), row("Messages", 25_000, 2.5), row("Free space", 955_000, 95.5)]);
+        // no count yet: the table as it was
+        assert_eq!(super::super::live(&u, 0), u);
     }
 
     /// What one screen update costs with a full stream: the view built,

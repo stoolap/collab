@@ -270,6 +270,27 @@ struct Usage {
     rows: Vec<(String, u64, f64)>,
 }
 
+/// A member's last /context table brought to its context now (`tokens`,
+/// as each call tells it): what else fills it hardly moves in a session,
+/// so the difference is its messages', and less free space.
+fn live(u: &Usage, tokens: u64) -> Usage {
+    let mut u = u.clone();
+    if tokens == 0 || u.window == 0 {
+        return u;
+    }
+    let more = tokens as i64 - u.used as i64;
+    for (c, n, share) in &mut u.rows {
+        *n = match c.as_str() {
+            "Messages" => (*n as i64 + more).max(0) as u64,
+            "Free space" => (*n as i64 - more).max(0) as u64,
+            _ => continue,
+        };
+        *share = (*n as f64 * 1000.0 / u.window as f64).round() / 10.0;
+    }
+    u.used = tokens;
+    u
+}
+
 /// Reads /context's reply ("## Context Usage", a "**Tokens:** 14.6k / 1m
 /// (1%)" line, then a "| Category | Tokens | Percentage |" table); None
 /// for any other text.
@@ -2231,7 +2252,21 @@ impl App {
                     };
                     self.turn_receipt(i, since, verb);
                 }
+                let was_context = self.agents[i].context_asked;
                 self.agents[i].on_turn_end(cost, window);
+                // tern: a member's /context table once, after its first
+                // turn, so the Context picker has it at once from then on
+                if self.tern
+                    && !was_context
+                    && !is_error
+                    && !self.waiting
+                    && !self.paused
+                    && !self.usages.contains_key(&name)
+                    && !self.agents[i].context_waits()
+                    && let Err(e) = self.agents[i].ask_context()
+                {
+                    self.error(format!("could not reach @{name}: {e}"));
+                }
                 // kept, so a restart carries on from it
                 let (spent, context) = (self.agents[i].cost(), self.agents[i].context);
                 if let Err(e) = self.hub.write(|s| s.add_turn(&name, spent, context)) {
@@ -2859,7 +2894,7 @@ impl App {
                 };
                 if let Some(name) = pick.filter(|_| self.tern).map(|a| a.name.clone()) {
                     self.panel = Some((Panel::Context, 0));
-                    return self.pick_context(&name);
+                    return self.pick_context(&name, true);
                 }
                 let Some(i) = named.first().and_then(|n| self.agents.iter().position(|a| !a.removed && a.name == *n)) else {
                     return self.info("/context @name: what fills that member's context".into());
