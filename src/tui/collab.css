@@ -68,7 +68,10 @@ box-shadow: 0 18px 48px light-dark(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.55)), 0 
 .pk-esc { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border-radius: 8px; color: var(--sf-c-muted, currentColor); cursor: pointer; }
 /* a bare count beside the X says nothing (semih #4801): only Branch's shows, saying what it counts, apart from the X */
 .pk-count { display: none; margin-right: 10px; }
-[data-role='collab.branch'] .pk-count { display: inline; }
+[data-role='collab.branch'] .pk-count { display: inline; margin-left: auto; }
+/* the hidden count was what pushed the X to the right (semih #4812): the X pushes itself, or Branch's count before it */
+.pk-esc { margin-left: auto; }
+[data-role='collab.branch'] .pk-esc { margin-left: 0; }
 [data-role='collab.branch'] .pk-count::after { content: ' rows'; }
 /* the title stays whole ("Memb…" was cut); the subtitle beside it is what gives way */
 .pk-title .t { flex: none; min-width: max-content; }
