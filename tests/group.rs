@@ -1259,8 +1259,10 @@ fn status_without_collab_reads_the_database() {
     {
         let db = stoolap::Database::open(&paths.dsn).unwrap();
         collab::store::init_schema(&db).unwrap();
-        let hub = Hub::new(collab::store::Session::new(db).unwrap()).unwrap();
+        let hub = Hub::new(collab::store::Session::new(db.clone()).unwrap()).unwrap();
         hub.add_task("Fix the parser", "semih", None, &[], i64::MAX, &mut String::new()).unwrap();
+        // its file lock goes now, not whenever the engine's last owner drops
+        db.close().unwrap();
     }
     let s = server::status_offline(&paths).unwrap();
     assert!(s.contains("\nMembers when it last ran: ann,bob\n\nTasks:\ntask 1 (open) Fix the parser"), "{s}");
