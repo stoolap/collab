@@ -7893,9 +7893,22 @@ fn fit(mut lines: Vec<(Line<'static>, Option<usize>)>, h: usize) -> Vec<(Line<'s
     }
     let rest: Vec<_> = lines.split_off(last + 1);
     let shown: Vec<_> = lines.drain(first..).skip(start).take(room).collect();
-    let more = opts - shown.len();
-    lines.extend(shown);
-    lines.push((Line::styled(format!("   … {more} more rows, ↑↓ to see them"), Style::default().fg(Color::DarkGray)), None));
+    // the row says where the cut rows are, and stands above the window when
+    // they all are (alice's nit on 636)
+    let below = opts - start - shown.len();
+    let more = match (start, below) {
+        (0, b) => format!("   … {b} more rows below, ↑↓ to see them"),
+        (a, 0) => format!("   … {a} more rows above, ↑↓ to see them"),
+        (a, b) => format!("   … {a} more rows above, {b} below, ↑↓ to see them"),
+    };
+    let more = (Line::styled(more, Style::default().fg(Color::DarkGray)), None);
+    if below == 0 {
+        lines.push(more);
+        lines.extend(shown);
+    } else {
+        lines.extend(shown);
+        lines.push(more);
+    }
     lines.extend(rest);
     lines
 }
@@ -9764,11 +9777,14 @@ mod tests {
         let mut short = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 18)).unwrap();
         short.draw(|f| app.draw(f)).unwrap();
         let cut = buffer_text(short.backend().buffer(), false);
-        assert!(cut.contains(" ❯ 1. the top line") && cut.contains("more rows, ↑↓ to see them") && cut.contains("Enter or 1–3 votes"), "{cut}");
+        assert!(cut.contains(" ❯ 1. the top line") && cut.contains("more rows below, ↑↓ to see them") && cut.contains("Enter or 1–3 votes"), "{cut}");
         app.key(KeyEvent::from(KeyCode::Down));
         short.draw(|f| app.draw(f)).unwrap();
         let cut = buffer_text(short.backend().buffer(), false);
         assert!(cut.contains(" ❯ 2. short") && !cut.contains("1. the top line") && cut.contains("Enter or 1–3 votes"), "{cut}");
+        // the cut rows are above the ❯ now, and the row says so over it
+        let above = cut.find("more rows above").unwrap_or_else(|| panic!("{cut}"));
+        assert!(above < cut.find(" ❯ 2. short").unwrap(), "{cut}");
         term.draw(|f| app.draw(f)).unwrap();
         let y = s.lines().position(|l| l.contains("2. short")).unwrap_or_else(|| panic!("{s}"));
         app.click(Position::new(3, y as u16));
