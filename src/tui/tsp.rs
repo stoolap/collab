@@ -969,9 +969,28 @@ impl App {
             // a post read whole in the sheet: back to the list,
             // or to where it is in the stream
             Some((Panel::Inbox, _)) if let Some(i) = self.reading.filter(|&i| i < self.entries.len()) => {
-                let e = &self.entries[i];
-                let (kind, body) = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).unwrap_or(("", &e.text));
-                let time = if kind.is_empty() { e.at.clone() } else { format!("{} · {kind}", e.at) };
+                // its whole conversation, oldest first: what it answers and
+                // the answers to it, the person's own at the other side
+                let posts = self.thread(i).into_iter().map(|j| {
+                    let e = &self.entries[j];
+                    let (kind, body) = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).unwrap_or(("", &e.text));
+                    let time = if kind.is_empty() { e.at.clone() } else { format!("{} · {kind}", e.at) };
+                    // a reply's head, `@bob re #12 ("…"): `, says what the
+                    // conversation shows already
+                    let head = body.split_once("\"): ").filter(|(h, _)| e.kind == Kind::Mine && h.starts_with('@') && h.contains(" re #"));
+                    let body = head.map_or(body, |(_, rest)| rest);
+                    let m = ui::message().key(j).prop("time", time).prop("chatPart", "reply").child(ui::md(body.to_owned()).key("t"));
+                    match e.kind {
+                        Kind::Mine => m.prop("author", "you").prop("side", "end"),
+                        _ => m
+                            .prop("author", format!("@{}", e.who))
+                            .prop("side", "start")
+                            .avatar(ui::avatar(e.who.clone()).seed(e.who.clone()).size(ui::AvatarSize::Sm)),
+                    }
+                });
+                let posts = ui::scroll().key("thread").prop("stick", "end").prop("grow", true).children(posts);
+                // the reply answers its newest post not the person's
+                let e = self.replying().unwrap_or(&self.entries[i]);
                 // in the head, so a long post needs no scroll back up to them
                 let nav = ui::row()
                     .key("nav")
@@ -979,14 +998,6 @@ impl App {
                     .child(ui::button("← Back").key("back").size(ui::ButtonSize::Sm).on_click(Msg::Read(None)))
                     .child(ui::button("Show in stream").key("goto").size(ui::ButtonSize::Sm).on_click(Msg::Goto(i)))
                     .child(close_x().key("x"));
-                let post = ui::message()
-                    .key(i)
-                    .prop("author", format!("@{}", e.who))
-                    .prop("time", time)
-                    .prop("side", "start")
-                    .prop("chatPart", "reply")
-                    .avatar(ui::avatar(e.who.clone()).seed(e.who.clone()).size(ui::AvatarSize::Sm))
-                    .child(ui::md(body.to_owned()).key("t"));
                 // under it the reply, written in the composer's text: tern
                 // sends the keys, not which field has them
                 let text = self.input.text();
@@ -1001,7 +1012,7 @@ impl App {
                     .sendable(true)
                     .on_send(|t| Msg::Send(t.to_owned()))
                     .on_edit(|e| Msg::Edit(e.from, e.to, e.text.clone(), e.cursor, e.len));
-                let mut parts = vec![post.into()];
+                let mut parts = vec![posts.into()];
                 // what that member thinks the person answers, a chip to take
                 let theirs = format!("@{} ", e.who);
                 if let Some(g) = self.ghosts.iter().find(|g| g.starts_with(&theirs))
@@ -1018,20 +1029,29 @@ impl App {
                 // and its kind, its first line, its time and "new" while
                 // unread; a click shows it whole here
                 let me = format!("@{}", self.opts.human);
+                // a row a conversation, its newest post to the person, with
+                // how many posts it holds; unread while any of them is
+                let roots = self.threads();
+                let root = |j: usize| roots[j].unwrap_or(j);
+                let mut seen = std::collections::HashSet::new();
                 let mine: Vec<Node<Msg>> = (0..self.entries.len())
                     .rev()
-                    .filter(|&i| self.entries[i].kind == (Kind::Post { to_me: true }))
+                    .filter(|&i| self.entries[i].kind == (Kind::Post { to_me: true }) && seen.insert(root(i)))
                     .take(MEMBER_SHOWN)
                     .map(|i| {
                         let e = &self.entries[i];
+                        let thread: Vec<usize> = (0..roots.len()).filter(|&j| root(j) == root(i)).collect();
                         let (kind, body) = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).unwrap_or(("", &e.text));
                         let first = body.lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
                         // all of them are to the person: its name leading one says nothing
                         let first = first.strip_prefix(&me).map_or(first, |r| r.trim_start_matches([' ', ',', ':']));
-                        let who = if kind.is_empty() { format!("@{}", e.who) } else { format!("@{} · {kind}", e.who) };
+                        let mut who = if kind.is_empty() { format!("@{}", e.who) } else { format!("@{} · {kind}", e.who) };
+                        if thread.len() > 1 {
+                            who.push_str(&format!(" · {} messages", thread.len()));
+                        }
                         // unread with a dot, in bold and "new" in the seg's
                         // color, as a mail list's; read ones quiet
-                        let (who, when) = match self.unread.contains(&i) {
+                        let (who, when) = match thread.iter().any(|j| self.unread.contains(j)) {
                             true => (
                                 vec![ui::span("● ").style(ui::Token::Accent), ui::span(who).style(ui::Token::Strong)],
                                 vec![ui::span("new").style(ui::Token::Warning), ui::span(format!(" · {}", e.at))],
@@ -1967,7 +1987,9 @@ impl App {
     /// counts as read; none goes back to the list.
     fn read(&mut self, i: Option<usize>) {
         if let Some(i) = i {
-            self.unread.retain(|&u| u != i);
+            // the whole conversation shows, so all of it is read
+            let thread = self.thread(i);
+            self.unread.retain(|u| !thread.contains(u));
         }
         // a draft in the composer waits aside while a post is answered
         match (self.reading, i) {
@@ -1983,6 +2005,31 @@ impl App {
     pub(super) fn left_post(&mut self) {
         if let Some(d) = self.draft.take() {
             self.input.set(d);
+        }
+    }
+
+    /// Each entry's conversation, as the first post of its thread: what
+    /// each post answers followed back to one that answers none; none for
+    /// what is not a post.
+    fn threads(&self) -> Vec<Option<usize>> {
+        let said = |e: &super::Entry| e.post > 0 && matches!(e.kind, Kind::Mine | Kind::Post { .. });
+        let ids: std::collections::HashMap<i64, usize> = self.entries.iter().enumerate().filter(|(_, e)| said(e)).map(|(j, e)| (e.post, j)).collect();
+        let mut roots: Vec<Option<usize>> = Vec::with_capacity(self.entries.len());
+        for (j, e) in self.entries.iter().enumerate() {
+            // an answer comes after what it answers, so its root is known
+            let up = answers(&e.detail).and_then(|n| ids.get(&n).copied()).filter(|&p| p < j);
+            roots.push(said(e).then(|| up.and_then(|p| roots[p]).unwrap_or(j)));
+        }
+        roots
+    }
+
+    /// The posts of entry `i`'s conversation, oldest first, the person's
+    /// own too; `i` alone when it is no post.
+    pub(super) fn thread(&self, i: usize) -> Vec<usize> {
+        let roots = self.threads();
+        match roots.get(i).copied().flatten() {
+            Some(r) => (0..roots.len()).filter(|&j| roots[j] == Some(r)).collect(),
+            None => vec![i],
         }
     }
 
@@ -4451,9 +4498,28 @@ mod tests {
         app.key(KeyEvent::from(KeyCode::Enter));
         let sent: Vec<String> = rx.try_iter().map(|p| p.body).collect();
         assert_eq!(sent, ["@bob re #3 (\"and this?\"): yes, @carol"]);
-        // sent, the list again, the draft back
-        assert!(app.reading.is_none() && matches!(app.panel, Some((Panel::Inbox, _))));
+        // sent, the conversation stays open: the reply joins it, and so
+        // does bob's answer to that, read as it comes; the draft still aside
+        assert!(app.reading == Some(newest) && app.input.is_empty());
+        app.posted(crate::hub::Posted { author: "semih".into(), kind: "say".into(), ..post(4, "bob", &sent[0]) });
+        app.posted(post(5, "semih", "@semih re #4 carol agrees"));
+        assert_eq!(app.thread(newest), [newest, newest + 1, newest + 2]);
+        assert!(!app.unread.contains(&(newest + 2)));
+        let s = app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string();
+        for want in ["@semih and this?", r#""author":"you","side":"end""#, r#""text":"yes, @carol""#, "carol agrees"] {
+            assert!(s.contains(want), "{want} missing: {s}");
+        }
+        // the reply without its head: the conversation says what it answers
+        assert!(!s.contains("re #3 ("), "{s}");
+        // the next reply answers bob's newest
+        assert_eq!(app.replying().map(|e| e.post), Some(5));
+        // the list: a row a conversation, its newest post and how many
+        app.read(None);
         assert_eq!(app.input.text(), "half a draft");
+        let s = app.view().regions()[2].unwrap().to_json().to_string();
+        assert!(s.contains("@bob · question · 3 messages") && s.contains("carol agrees") && !s.contains("and this?"), "{s}");
+        // "re #N" and re://N name what a post answers, as a word of its own
+        assert_eq!([text::answers("ok, re #12 and re #3"), text::answers("x (re://7)"), text::answers("more #5")], [Some(12), Some(7), None]);
         // a post left unanswered gives the draft back too
         app.read(Some(newest));
         app.key(KeyEvent::from(KeyCode::Char('x')));

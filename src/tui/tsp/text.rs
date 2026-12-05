@@ -363,6 +363,24 @@ pub(super) fn opened(text: &str) -> Option<i64> {
     text.strip_prefix("[poll] ").unwrap_or(text).strip_prefix("@all poll ").and_then(|r| r.split(':').next()?.parse().ok())
 }
 
+/// The message a post answers: its first "re #N", or re://N as a pick
+/// writes it, as a word of its own ("more #5" is none).
+pub(super) fn answers(text: &str) -> Option<i64> {
+    let mut first: Option<(usize, i64)> = None;
+    for mark in ["re #", "re://"] {
+        let found = text.match_indices(mark).find_map(|(at, _)| {
+            let from = at + mark.len();
+            let digits = text[from..].bytes().take_while(u8::is_ascii_digit).count();
+            let word = !text[..at].chars().next_back().is_some_and(char::is_alphanumeric);
+            text[from..from + digits].parse().ok().filter(|_| word).map(|n| (at, n))
+        });
+        if let Some(f) = found.filter(|f| first.is_none_or(|g| f.0 < g.0)) {
+            first = Some(f);
+        }
+    }
+    first.map(|f| f.1)
+}
+
 /// A task at the top of the board: its id, its state and title when it is
 /// on the board, its parts as checklist items.
 pub(super) type Top<'a> = (&'a str, Option<(&'a str, &'a str)>, Vec<serde_json::Value>);

@@ -1591,7 +1591,9 @@ impl App {
                 self.titles.insert(id, title.to_owned());
             }
         }
-        if kind == (Kind::Post { to_me: true }) {
+        // one in the conversation open in My messages is read as it comes
+        let open = matches!(self.panel, Some((Panel::Inbox, _))) && self.reading.is_some_and(|r| self.thread(r).contains(&ix));
+        if kind == (Kind::Post { to_me: true }) && !open {
             self.unread.push(ix);
         }
         if let Some(i) = self.agents.iter().position(|a| a.name == p.author) {
@@ -2794,12 +2796,15 @@ impl App {
         }
     }
 
-    /// The post read whole in My messages, which what is written answers.
+    /// The post what is written answers: in the conversation read in My
+    /// messages, its newest not the person's.
     fn replying(&self) -> Option<&Entry> {
         if !matches!(self.panel, Some((Panel::Inbox, _))) {
             return None;
         }
-        self.reading.and_then(|i| self.entries.get(i)).filter(|e| e.post > 0)
+        let i = self.reading.filter(|&i| i < self.entries.len())?;
+        let newest = self.thread(i).into_iter().rev().find(|&j| self.entries[j].kind != Kind::Mine);
+        self.entries.get(newest.unwrap_or(i)).filter(|e| e.post > 0)
     }
 
     fn visible(&self, e: &Entry) -> bool {
@@ -3022,11 +3027,6 @@ impl App {
                 let reply = self.replying().map(|e| reply(e, &human, body));
                 if let Err(e) = self.hub.post(&human, "say", reply.as_deref().unwrap_or(body)) {
                     self.error(format!("database error: {e}"));
-                }
-                // sent, My messages is back on its list, the draft back
-                if reply.is_some() {
-                    self.reading = None;
-                    self.left_post();
                 }
             }
         }
