@@ -4626,7 +4626,7 @@ impl App {
                 | Panel::Steps
                 | Panel::Rewind(_) => {
                     for a in self.agents.iter().filter(|a| !a.removed) {
-                        lines.extend(self.member_facts(a, &board));
+                        lines.extend(self.member_facts(a, &board, room.width.saturating_sub(2) as usize));
                         lines.push(Line::raw(""));
                     }
                     " Members · ↑↓ scroll · Esc closes "
@@ -5472,8 +5472,9 @@ impl App {
     }
 
     /// Member `a` in full: what it does and for how long, its context,
-    /// spend and branch, and the tasks it holds or reviews on `board`.
-    fn member_facts(&self, a: &Agent, board: &str) -> Vec<Line<'static>> {
+    /// spend and branch, and the tasks it holds or reviews on `board`;
+    /// the facts a line each when one line of `width` holds them not.
+    fn member_facts(&self, a: &Agent, board: &str, width: usize) -> Vec<Line<'static>> {
         let dim = Style::default().fg(Color::DarkGray);
         let (dot, color) = dot(a);
         let mut head = vec![
@@ -5485,20 +5486,40 @@ impl App {
             head.push(Span::styled(format!("  for {}", elapsed(t.elapsed())), Style::default().fg(Color::Yellow)));
         }
         let mut lines = vec![Line::from(head)];
-        let mut facts = vec![Span::raw("  ")];
+        let mut facts: Vec<Vec<Span<'static>>> = Vec::new();
         if let Some((text, style)) = context_span(a.context, a.window) {
-            facts.push(Span::styled("context ", dim));
-            facts.push(Span::styled(text, style));
+            let mut context = vec![Span::styled("context ", dim), Span::styled(text, style)];
             if a.window > 0 {
-                facts.push(Span::styled(format!(" ({}K of {}K tokens)", a.context / 1000, a.window / 1000), dim));
+                context.push(Span::styled(format!(" ({}K of {}K tokens)", a.context / 1000, a.window / 1000), dim));
             }
-            facts.push(Span::styled(" · ", dim));
+            facts.push(context);
         }
-        facts.push(Span::styled(format!("spent ${:.2}", a.cost()), dim));
+        facts.push(vec![Span::styled(format!("spent ${:.2}", a.cost()), dim)]);
         if let Some(&(ahead, behind)) = self.branches.get(&a.name) {
-            facts.push(Span::styled(format!(" · collab/{} {}", a.name, ahead_behind(ahead, behind)), dim));
+            facts.push(vec![Span::styled(format!("collab/{}", a.name), dim), Span::styled(format!(" {}", ahead_behind(ahead, behind)), dim)]);
         }
-        lines.push(Line::from(facts));
+        // one line where it fits; else a fact a line, each under the name
+        // rather than wrapped to the column's edge, and a fact too long
+        // for its line has its last part on the next, further in
+        let one: usize = 2 + facts.iter().map(|f| f.iter().map(|s| s.width()).sum::<usize>()).sum::<usize>() + 3 * (facts.len() - 1);
+        if one <= width {
+            let mut line = vec![Span::raw("  ")];
+            for (n, f) in facts.into_iter().enumerate() {
+                if n > 0 {
+                    line.push(Span::styled(" · ", dim));
+                }
+                line.extend(f);
+            }
+            lines.push(Line::from(line));
+        } else {
+            for mut f in facts {
+                let last = (f.len() > 1 && 2 + f.iter().map(|s| s.width()).sum::<usize>() > width).then(|| f.pop()).flatten();
+                lines.push(Line::from([vec![Span::raw("  ")], f].concat()));
+                if let Some(s) = last {
+                    lines.push(Line::from(vec![Span::raw("    "), Span::styled(s.content.trim_start().to_owned(), s.style)]));
+                }
+            }
+        }
         let me = format!("@{}", a.name);
         for l in board.lines().filter(|l| board_item(l).is_some_and(|(_, state, _)| state.split([' ', ',']).any(|w| w == me))) {
             lines.push(Line::raw(format!("  {l}")));
@@ -5645,7 +5666,7 @@ impl App {
         let Some(a) = self.agents.get(i) else { return };
         let mut board = String::new();
         let _ = self.hub.board(&mut board);
-        let mut head = self.member_facts(a, &board);
+        let mut head = self.member_facts(a, &board, area.width.saturating_sub(2) as usize);
         if let Some(n) = &a.init {
             let what: Vec<String> = [n.model.clone(), format!("v{}", n.version), n.mode.clone()].into_iter().filter(|s| !s.is_empty() && s != "v").collect();
             let mut session = vec![Span::styled(format!("  {}", what.join(" · ")), dim)];
@@ -5782,8 +5803,8 @@ impl App {
         let models_w = rows.iter().map(|l| l.width() as u16 + 1).max().unwrap_or(10);
         let mut board = String::new();
         let _ = self.hub.board(&mut board);
-        let facts = Paragraph::new(self.member_facts(a, &board)).wrap(Wrap { trim: false });
         let facts_w = area.width.saturating_sub(2 + rail_w + models_w + 2);
+        let facts = Paragraph::new(self.member_facts(a, &board, facts_w as usize)).wrap(Wrap { trim: false });
         let high = names.len().max(rows.len()).max(facts.line_count(facts_w)) as u16 + 2;
         let area = Rect { height: area.height.min(high), ..area };
         f.render_widget(Clear, area);
@@ -9700,6 +9721,13 @@ mod tests {
             "✓ default  Claude Code's own",
             "Effort  low  medium  high  xhigh  max  default",
         ] {
+            assert!(shown.contains(want), "{want:?} missing:\n{shown}");
+        }
+        // narrower, a fact a line, each under the name, not wrapped to the edge
+        let Ok(mut term) = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30));
+        let Ok(_) = term.draw(|f| app.draw(f));
+        let shown = buffer_text(term.backend().buffer(), false);
+        for want in ["│   context 41% ", "│     (82K of 200K tokens) ", "│   spent $0.00 "] {
             assert!(shown.contains(want), "{want:?} missing:\n{shown}");
         }
         app.key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
