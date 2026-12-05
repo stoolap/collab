@@ -1738,22 +1738,24 @@ impl App {
 
     /// The loop guard: member `i` finished call `key` with `result`. The
     /// same call with the same result LOOP times in a row is kept for its
-    /// hook to refuse once more; another call forgets it.
+    /// hook to refuse once more; another call forgets it, also one kept by
+    /// an earlier run of collab. Results are compared without their digits:
+    /// a test's run says how long it took.
     fn repeated(&mut self, i: usize, key: String, result: &str) {
         let a = &mut self.agents[i];
-        let was = a.looping();
+        let same: String = result.chars().filter(|c| !c.is_ascii_digit()).collect();
         let n = match &a.repeat {
-            Some((k, r, n)) if *k == key && r == result => n + 1,
+            Some((k, r, n)) if *k == key && *r == same => n + 1,
             _ => 1,
         };
         let name = a.name.clone();
-        let kept = if n == crate::rules::LOOP {
-            Some((key.as_str(), result))
-        } else if was && n == 1 {
-            None
-        } else {
-            a.repeat = Some((key, result.to_owned(), n));
-            return;
+        let kept = match n {
+            1 => None,
+            n if n == crate::rules::LOOP => Some((key.as_str(), result)),
+            _ => {
+                a.repeat = Some((key, same, n));
+                return;
+            }
         };
         if let Err(e) = crate::rules::keep_loop(&self.paths.data, &name, kept) {
             self.error(format!("could not keep @{name}'s loop: {e}"));
@@ -1762,7 +1764,7 @@ impl App {
             let tool = key.split(' ').next().unwrap_or_default();
             self.info(format!("@{name} made the same {tool} call {} times with the same result: its hook refuses it if it comes again", crate::rules::LOOP));
         }
-        self.agents[i].repeat = Some((key, result.to_owned(), n));
+        self.agents[i].repeat = Some((key, same, n));
     }
 
     fn agent_event(&mut self, i: usize, e: AgentEvent) {
@@ -4233,11 +4235,21 @@ mod tests {
         // the refusal is another result: the loop is forgotten
         call(&mut app, "4", "cargo test", "collab's rule: you made this Bash call 3 times");
         assert!(!app.agents[0].looping() && !refused(&app));
-        // the same call with another result is no loop
+        // the same call with another result is no loop; other digits are no other result
         call(&mut app, "5", "cargo test", "FAILED");
         call(&mut app, "6", "cargo test", "FAILED");
         call(&mut app, "7", "cargo test", "ok");
         assert!(!app.agents[0].looping());
+        call(&mut app, "8", "cargo test", "FAILED in 0.41s");
+        call(&mut app, "9", "cargo test", "FAILED in 0.38s");
+        call(&mut app, "10", "cargo test", "FAILED in 0.40s");
+        assert!(app.agents[0].looping() && refused(&app));
+        // a loop kept by an earlier run of collab: its refusal forgets it
+        let mut app = super::tests::app();
+        app.paths = Paths::new(dir.path().into(), dir.path().join("unused.sock"));
+        assert!(refused(&app));
+        call(&mut app, "1", "cargo test", "collab's rule: you made this Bash call 3 times");
+        assert!(!refused(&app));
     }
 
     #[test]

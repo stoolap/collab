@@ -226,8 +226,8 @@ pub struct Agent {
     pub removed: bool,
     /// Its calls running, by id, as the loop guard compares them.
     pub calls: HashMap<String, String>,
-    /// The call it last finished, its result, and how many times in a row
-    /// it made that call with that result.
+    /// The call it last finished, its result without digits, and how many
+    /// times in a row it made that call with that result.
     pub repeat: Option<(String, String, u32)>,
     /// The tasks it holds that are over their budget, with what each cost.
     pub over: Vec<(i64, f64)>,
