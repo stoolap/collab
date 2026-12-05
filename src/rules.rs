@@ -42,7 +42,7 @@ Bash | git stash pop | Never pop the shared stash: another session's entry may b
 /// The message of the first rule `tool`'s call with `input` breaks.
 pub fn broken(rules: &str, tool: &str, input: &serde_json::Value) -> Option<String> {
     let text = match (tool, input["command"].as_str()) {
-        ("Bash", Some(c)) => c.to_owned(),
+        ("Bash", Some(c)) => said(c).unwrap_or_else(|| c.to_owned()),
         _ => input.to_string(),
     };
     rules.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).find_map(|l| {
@@ -50,6 +50,39 @@ pub fn broken(rules: &str, tool: &str, input: &serde_json::Value) -> Option<Stri
         let (t, needle, message) = (parts.next()?, parts.next()?, parts.next()?);
         (t == tool && text.contains(needle)).then(|| message.to_owned())
     })
+}
+
+/// A Bash `command` with git's or gh's text left out, its quoted words and
+/// heredoc bodies (a commit message, a PR body): what they say about sed is
+/// no call of it. None when it runs no git or gh: then all of it is read.
+fn said(command: &str) -> Option<String> {
+    let words = shell_words(command);
+    let mut out = String::new();
+    let (mut git, mut start, mut any) = (false, true, false);
+    for w in &words {
+        match w {
+            Word::Op(op) => {
+                start = matches!(op.as_str(), "|" | "||" | "&&" | ";" | "&" | "\n" | "(" | ")");
+                if start {
+                    git = false;
+                }
+                out.push_str(op);
+            }
+            Word::Text(t, quoted) => {
+                if start {
+                    git = t == "git" || t == "gh";
+                    any |= git;
+                }
+                start = false;
+                if git && *quoted {
+                    continue;
+                }
+                out.push_str(t);
+            }
+        }
+        out.push(' ');
+    }
+    any.then_some(out)
 }
 
 /// Why an edit of a file in collab's data `data` is refused: its rules,
@@ -104,7 +137,7 @@ fn redirected(data: &Path, name: Option<&str>, cwd: &Path, command: &str) -> Opt
     for (i, w) in words.iter().enumerate() {
         match w {
             Word::Op(op) if matches!(op.as_str(), ">" | ">>" | ">|" | "&>" | "&>>") => {
-                if let Some(Word::Text(t)) = words.get(i + 1) {
+                if let Some(Word::Text(t, _)) = words.get(i + 1) {
                     targets.push((here.clone(), t.as_str()));
                 }
             }
@@ -119,13 +152,13 @@ fn redirected(data: &Path, name: Option<&str>, cwd: &Path, command: &str) -> Opt
                 }
                 continue;
             }
-            Word::Text(t) if start => (tee, cd) = (t == "tee", t == "cd"),
-            Word::Text(t) if tee && !t.starts_with('-') => targets.push((here.clone(), t)),
-            Word::Text(t) if cd => {
+            Word::Text(t, _) if start => (tee, cd) = (t == "tee", t == "cd"),
+            Word::Text(t, _) if tee && !t.starts_with('-') => targets.push((here.clone(), t)),
+            Word::Text(t, _) if cd => {
                 here = here.filter(|_| !t.starts_with(['$', '~', '-'])).map(|h| resolve(&h, t));
                 cd = false;
             }
-            Word::Text(_) => {}
+            Word::Text(..) => {}
         }
         start = false;
     }
@@ -150,23 +183,24 @@ fn redirected(data: &Path, name: Option<&str>, cwd: &Path, command: &str) -> Opt
 
 /// A shell command's words and operators, as far as a redirect's target
 /// needs: quotes keep a word whole, a heredoc's body is left out, a
-/// digit before `>` (2>) is part of the operator, and `>&` takes its fd.
+/// digit before `>` (2>) is part of the operator, and `>&` takes its fd. A
+/// word says whether any of it was quoted.
 enum Word {
-    Text(String),
+    Text(String, bool),
     Op(String),
 }
 
 fn shell_words(command: &str) -> Vec<Word> {
     let mut out = Vec::new();
     let mut word = String::new();
-    let mut in_word = false;
+    let (mut in_word, mut quoted) = (false, false);
     // heredoc delimiters whose bodies start at the next line end
     let mut heredocs: Vec<String> = Vec::new();
     let mut chars = command.chars().peekable();
-    let end = |out: &mut Vec<Word>, word: &mut String, in_word: &mut bool| {
+    let end = |out: &mut Vec<Word>, word: &mut String, in_word: &mut bool, quoted: &mut bool| {
         if *in_word {
-            out.push(Word::Text(std::mem::take(word)));
-            *in_word = false;
+            out.push(Word::Text(std::mem::take(word), *quoted));
+            (*in_word, *quoted) = (false, false);
         }
     };
     while let Some(c) = chars.next() {
@@ -178,7 +212,7 @@ fn shell_words(command: &str) -> Vec<Word> {
                 }
             }
             '\'' | '"' => {
-                in_word = true;
+                (in_word, quoted) = (true, true);
                 for q in chars.by_ref() {
                     if q == c {
                         break;
@@ -192,9 +226,9 @@ fn shell_words(command: &str) -> Vec<Word> {
                     word.push(n);
                 }
             }
-            ' ' | '\t' => end(&mut out, &mut word, &mut in_word),
+            ' ' | '\t' => end(&mut out, &mut word, &mut in_word, &mut quoted),
             '\n' => {
-                end(&mut out, &mut word, &mut in_word);
+                end(&mut out, &mut word, &mut in_word, &mut quoted);
                 out.push(Word::Op("\n".into()));
                 // each heredoc's body, in order, to its delimiter's line
                 for d in std::mem::take(&mut heredocs) {
@@ -216,7 +250,7 @@ fn shell_words(command: &str) -> Vec<Word> {
                     word.clear();
                     in_word = false;
                 }
-                end(&mut out, &mut word, &mut in_word);
+                end(&mut out, &mut word, &mut in_word, &mut quoted);
                 let mut op = c.to_string();
                 while let Some(&n) = chars.peek() {
                     let two = matches!((op.as_str(), n), (">", '>' | '|' | '&') | ("&", '>' | '&') | ("&>", '>') | ("<", '<') | ("<<", '<' | '-') | ("|", '|'));
@@ -258,7 +292,7 @@ fn shell_words(command: &str) -> Vec<Word> {
             }
         }
     }
-    end(&mut out, &mut word, &mut in_word);
+    end(&mut out, &mut word, &mut in_word, &mut quoted);
     out
 }
 
@@ -344,6 +378,18 @@ mod tests {
         assert!(broken(DEFAULT, "Bash", &bash("sed -i 's/a/b/' src/x.rs")).is_some_and(|m| m.contains("not sed")));
         // reading with sed is no change
         assert_eq!(broken(DEFAULT, "Bash", &bash("sed -n 1,20p src/x.rs")), None);
+        // what git or gh is given to say is no call of sed: a commit
+        // message, a PR body; a call around it still is
+        for c in [
+            "git commit -qm \"hook: no sed -i on files\"",
+            "git add -A && git commit -m 'sed -i is refused'",
+            "gh pr create --title x --body-file - <<EOF\nwhy: sed -i was used\nEOF",
+        ] {
+            assert_eq!(broken(DEFAULT, "Bash", &bash(c)), None, "{c}");
+        }
+        for c in ["sed -i x f", "bash -c 'sed -i x f'", "git commit -qm x && sed -i x f", "git stash pop", "cd a; git stash pop"] {
+            assert!(broken(DEFAULT, "Bash", &bash(c)).is_some(), "{c}");
+        }
         // only the rule's tool: an edit whose text says "sed -i" goes on
         assert_eq!(broken(DEFAULT, "Edit", &json!({ "new_string": "sed -i" })), None);
         // an empty text refuses every call of its tool; comments are no rules
