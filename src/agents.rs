@@ -269,6 +269,9 @@ pub struct Job {
     pub out: Option<PathBuf>,
 }
 
+/// How many side questions (/btw) a member's next one carries.
+pub const SIDE: usize = 3;
+
 pub struct Agent {
     pub name: String,
     pub dir: PathBuf,
@@ -327,6 +330,9 @@ pub struct Agent {
     pub model: Option<String>,
     /// Its own effort (/effort); none: Claude Code's default.
     pub effort: Option<String>,
+    /// Its side thread (/btw): the last `SIDE` side questions and their
+    /// answers, oldest first, which the next side question carries.
+    pub side: Vec<(String, String)>,
     /// Whether the process goes on with `session` and has not yet said it
     /// could: if it ends first, the session is gone.
     pub resuming: bool,
@@ -366,6 +372,7 @@ impl Agent {
             rewound: None,
             model: None,
             effort: None,
+            side: Vec::new(),
             resuming: false,
             first: None,
             brief_due: false,
@@ -639,20 +646,39 @@ impl Agent {
     /// A side question to this member (/btw): one answer from a fork of its
     /// session that is not kept, so neither its conversation nor the group
     /// sees it; no tool runs (dontAsk with nothing allowed), and one turn
-    /// ends it. None before it has a session.
+    /// ends it. It carries the side thread, so a follow-up knows what was
+    /// asked aside before; the fork itself is always of the member's latest.
+    /// None before it has a session.
     pub fn btw(&self, paths: &Paths, opts: &Options, question: &str) -> io::Result<Option<Command>> {
         let Some(s) = &self.session else { return Ok(None) };
         // its collab server answers as the member but joins nothing: the
         // member's slot, tasks and reviews stay as they are
         let mut cmd = self.claude(paths, opts, "--btw")?;
+        let mut prompt = format!(
+            "[collab] A side question from @{}, asked aside while you work: answer it from what you already know, \
+             in a few lines, without any tool; it does not go into your conversation.",
+            opts.human
+        );
+        if !self.side.is_empty() {
+            prompt.push_str("\n\nEarlier side questions and your answers, oldest first:");
+            for (q, a) in &self.side {
+                prompt.push_str(&format!("\n\nQ: {q}\nA: {a}"));
+            }
+            prompt.push_str("\n\nThe question now:");
+        }
+        prompt.push_str("\n\n");
+        prompt.push_str(question);
         cmd.args(["-p", "--output-format", "json", "--resume", s, "--fork-session", "--no-session-persistence", "--max-turns", "1"])
             .args(["--permission-mode", "dontAsk"])
-            .arg(format!(
-                "[collab] A side question from @{}, asked aside while you work: answer it from what you already know, \
-                 in a few lines, without any tool; it does not go into your conversation.\n\n{question}",
-                opts.human
-            ));
+            .arg(prompt);
         Ok(Some(cmd))
+    }
+
+    /// A side answer joins the side thread, which keeps the last `SIDE`.
+    pub fn side_answer(&mut self, question: String, answer: String) {
+        self.side.push((question, answer));
+        let over = self.side.len().saturating_sub(SIDE);
+        self.side.drain(..over);
     }
 
     fn start(&mut self, paths: &Paths, opts: &Options, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<()> {
@@ -1133,7 +1159,38 @@ mod tests {
         // nothing allowed: no tool runs, collab's own neither
         assert!(!args.iter().any(|x| x == "--allowedTools"));
         assert!(args.last().unwrap().ends_with("why so slow?"));
+        assert!(!args.last().unwrap().contains("Earlier side questions"));
         assert_eq!(cmd.get_current_dir(), Some(tmp.path()));
+    }
+
+    #[test]
+    fn a_side_question_carries_the_members_last_three() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
+        let opts = Options { model: None, permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None };
+        let mut a = Agent::new("ann", tmp.path().to_owned(), None, None);
+        a.session = Some("s1".into());
+        for n in 1..=4 {
+            a.side_answer(format!("q{n}"), format!("a{n}"));
+        }
+        let cmd = a.btw(&paths, &opts, "and now?").unwrap().unwrap();
+        let prompt = cmd.get_args().last().unwrap().to_string_lossy().into_owned();
+        // the last three, oldest first, then the question
+        assert!(!prompt.contains("q1"), "{prompt}");
+        assert!(
+            prompt.contains(
+                "Earlier side questions and your answers, oldest first:\n\nQ: q2\nA: a2\n\nQ: q3\nA: a3\n\nQ: q4\nA: a4\n\nThe question now:\n\nand now?"
+            ),
+            "{prompt}"
+        );
+        // a fork still, of the member's latest, and none kept
+        let args: Vec<String> = cmd.get_args().map(|s| s.to_string_lossy().into_owned()).collect();
+        assert!(args.iter().any(|x| x == "--no-session-persistence") && args.iter().any(|x| x == "--fork-session"));
+        // another member's carries none of them
+        let mut b = Agent::new("bob", tmp.path().to_owned(), None, None);
+        b.session = Some("s2".into());
+        let cmd = b.btw(&paths, &opts, "and now?").unwrap().unwrap();
+        assert!(!cmd.get_args().last().unwrap().to_string_lossy().contains("Earlier"));
     }
 
     #[test]

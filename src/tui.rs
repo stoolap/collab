@@ -109,7 +109,7 @@ enum Ev {
     Run(String, Vec<String>, Option<Vec<ci::Job>>),
     /// A side question's (/btw) answer came: the member asked, and Claude
     /// Code's json result, or why there is none.
-    Btw(String, Result<serde_json::Value, String>),
+    Btw(String, String, Result<serde_json::Value, String>),
     /// The person's `$ command` ended: its card's id in `tools`, whether it
     /// succeeded, and its output as a member's Bash call gives it.
     Shell(String, bool, String),
@@ -587,7 +587,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/rewind @name", "take a member's conversation back to before one of its messages; its files stay as they are"),
     ("/model @name M", "switch a member's model: opus, sonnet, haiku, fable or default"),
     ("/effort @name L", "set how hard a member thinks: low, medium, high, xhigh, max or default"),
-    ("/btw @name Q", "ask a member aside, even mid-turn: a fork of its conversation answers without tools; neither it nor the group sees it"),
+    ("/btw @name Q", "ask a member aside, even mid-turn: a fork of its conversation answers without tools; neither it nor the group sees it; the next carries its last 3 (/btw @name alone forgets them)"),
     ("/spawn name", "add a member while the group runs"),
     ("/kill @name", "stop a member and take it out; its claimed tasks reopen"),
     ("/rename name", "name this session: shown here, in the terminal's title and in the members' Claude Code sessions; /rename - takes your name away"),
@@ -1262,7 +1262,7 @@ impl App {
                 }
                 self.read_run(r, args, RUN_EVERY);
             }
-            Ev::Btw(name, answer) => self.btw_answer(&name, answer),
+            Ev::Btw(name, question, answer) => self.btw_answer(&name, question, answer),
             // its card, unless it was dropped as the stream grew
             Ev::Shell(id, ok, text) => {
                 self.shells.retain(|pid| id != format!("$ {pid}"));
@@ -2920,14 +2920,25 @@ impl App {
     }
 
     /// /btw @name QUESTION: a fork of the member's session answers it in
-    /// the background; the answer comes as `Ev::Btw`.
+    /// the background; the answer comes as `Ev::Btw`. /btw @name alone
+    /// forgets the member's side thread.
     fn btw(&mut self, rest: &str) {
         let (name, question) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
         let name = name.trim_start_matches('@');
         let question = question.trim();
-        let Some(i) = agents::find(&self.agents, name).filter(|&i| !self.agents[i].removed && !question.is_empty()) else {
-            return self.info("/btw @name QUESTION: ask a member aside; a fork of its conversation answers, without tools".into());
+        let usage = "/btw @name QUESTION: ask a member aside; a fork of its conversation answers, without tools";
+        let Some(i) = agents::find(&self.agents, name).filter(|&i| !self.agents[i].removed) else {
+            return self.info(usage.into());
         };
+        if question.is_empty() {
+            let a = &mut self.agents[i];
+            if a.side.is_empty() {
+                return self.info(usage.into());
+            }
+            a.side.clear();
+            let name = a.name.clone();
+            return self.info(format!("@{name}'s side questions are forgotten: the next /btw starts afresh"));
+        }
         let cmd = match self.agents[i].btw(&self.paths, &self.opts, question) {
             Ok(Some(cmd)) => cmd,
             Ok(None) => return self.info(format!("@{name} has no conversation yet to ask aside")),
@@ -2936,19 +2947,21 @@ impl App {
         let Some(tx) = self.tx.clone() else { return };
         let name = self.agents[i].name.clone();
         self.info(format!("asking @{name} aside: {question}"));
+        let question = question.to_owned();
         let _ = thread::Builder::new().name("btw".into()).spawn(move || {
             let mut cmd = cmd;
             let answer = match cmd.stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output() {
                 Ok(o) => serde_json::from_slice(&o.stdout).map_err(|_| format!("Claude Code ended with {}", o.status)),
                 Err(e) => Err(e.to_string()),
             };
-            let _ = tx.send(Ev::Btw(name, answer));
+            let _ = tx.send(Ev::Btw(name, question, answer));
         });
     }
 
     /// A side question's answer: the member's, marked btw, then what it
     /// cost; a turn that ended without one (it reached for a tool) says so.
-    fn btw_answer(&mut self, name: &str, answer: Result<serde_json::Value, String>) {
+    /// An answer joins the member's side thread.
+    fn btw_answer(&mut self, name: &str, question: String, answer: Result<serde_json::Value, String>) {
         let i = agents::find(&self.agents, name);
         let r = match answer {
             Ok(r) => r,
@@ -2958,6 +2971,9 @@ impl App {
             let why = r["subtype"].as_str().unwrap_or("no answer");
             return self.error(format!("@{name} gave no side answer ({why})"));
         };
+        if let Some(i) = i {
+            self.agents[i].side_answer(question, text.to_owned());
+        }
         self.entry(name, i, Kind::Text, format!("**btw** {text}"), String::new());
         let cost = r["total_cost_usd"].as_f64().unwrap_or(0.0);
         let cached = r["usage"]["cache_read_input_tokens"].as_u64().unwrap_or(0);
@@ -4815,15 +4831,23 @@ mod tests {
         // its answer: alice's, marked, then what it cost and that it is aside
         let r = serde_json::json!({"type": "result", "subtype": "success", "is_error": false, "result": "The planner reads each key twice.",
             "total_cost_usd": 0.031, "usage": {"cache_read_input_tokens": 120400}});
-        app.btw_answer("alice", Ok(r));
+        app.btw_answer("alice", "why so slow?".into(), Ok(r));
         let n = app.entries.len();
         let answer = &app.entries[n - 2];
         assert!(answer.kind == Kind::Text && answer.agent == Some(0) && answer.text == "**btw** The planner reads each key twice.");
         assert_eq!(last(&app), "@alice's side answer: $0.03, 120k tokens read from its cache; not in its conversation");
-        // it reached for a tool, so one turn ended it with no answer
+        // it joins her side thread, which the next one carries
+        assert_eq!(app.agents[0].side, [("why so slow?".to_owned(), "The planner reads each key twice.".to_owned())]);
+        // it reached for a tool, so one turn ended it with no answer, which
+        // the thread does not keep
         let r = serde_json::json!({"type": "result", "subtype": "error_max_turns", "is_error": true});
-        app.btw_answer("alice", Ok(r));
+        app.btw_answer("alice", "and the lexer?".into(), Ok(r));
         assert_eq!(last(&app), "@alice gave no side answer (error_max_turns)");
+        assert_eq!(app.agents[0].side.len(), 1);
+        // /btw @alice alone forgets the thread
+        app.submit("/btw @alice");
+        assert_eq!(last(&app), "@alice's side questions are forgotten: the next /btw starts afresh");
+        assert!(app.agents[0].side.is_empty());
     }
 
     #[test]
