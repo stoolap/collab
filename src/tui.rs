@@ -650,6 +650,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/restart", "build collab if it is this project's, then stop every member and start again; members go on with their conversations"),
     ("/pause", "let members end the turns under way, then send them nothing new: posts and wakes wait; a restart ends the pause"),
     ("/resume", "end /pause: what waited goes to the members"),
+    ("/clear", "clear the stream back to the welcome; spend, activity and the board stay"),
     ("/copy", "copy a recent message, or a code block, command, sha or link in it (tern)"),
     ("/uses", "how often you used each command and button, kept on this machine only; the commands never used last"),
     ("/help", "this list"),
@@ -1137,10 +1138,19 @@ impl App {
         if e.kind != Kind::Mine {
             e.detail = secrets::mask(&e.detail);
         }
-        // drop the oldest half, but never a pending ask: its member waits on
-        // it; indexes held elsewhere move down with it
-        let cut = self.asks.iter().copied().fold(MAX_ENTRIES / 2, usize::min);
-        if self.entries.len() >= MAX_ENTRIES && cut > 0 {
+        // drop the oldest half
+        if self.entries.len() >= MAX_ENTRIES {
+            self.drop_oldest(MAX_ENTRIES / 2);
+        }
+        self.entries.push(e);
+        self.entries.len() - 1
+    }
+
+    /// Drops the oldest `n` entries, but never a pending ask or what follows
+    /// it: its member waits on it; indexes held elsewhere move down with them.
+    fn drop_oldest(&mut self, n: usize) {
+        let cut = self.asks.iter().copied().fold(n, usize::min);
+        if cut > 0 {
             self.entries.drain(..cut);
             self.tools.retain(|_, i| {
                 *i = i.wrapping_sub(cut);
@@ -1168,8 +1178,6 @@ impl App {
             self.detail = self.detail.and_then(|(d, s)| d.checked_sub(cut).map(|d| (d, s)));
             self.plan = self.plan.take().and_then(|(i, notes)| Some((i.checked_sub(cut)?, notes)));
         }
-        self.entries.push(e);
-        self.entries.len() - 1
     }
 
     fn entry(&mut self, who: &str, agent: Option<usize>, kind: Kind, text: String, detail: String) -> usize {
@@ -2951,6 +2959,8 @@ impl App {
             "/pause" => self.pause(true),
             "/resume" => self.pause(false),
             "/rename" => self.rename(rest),
+            // the stream starts over at the welcome; spend and activity stay
+            "/clear" => self.drop_oldest(self.entries.len()),
             "$" if !rest.is_empty() => self.shell(rest),
             // tern lists them in a panel
             "/help" if self.tern => self.panel = Some((Panel::Keys, 0)),
