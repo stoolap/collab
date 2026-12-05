@@ -124,5 +124,26 @@ fn smoke() {
     });
     assert!(stopped, "no text to stop");
     assert!(!text.contains("four hundred"), "the turn ran to its end: {} chars", text.len());
+
+    // a background shell's Stop (stop_task): its id from the jobs list, and
+    // the list without it after
+    a.tell(0, "Run the shell command `sleep 300` with the Bash tool, run_in_background set, then reply STARTED.".into(), &paths, &opts, 0, &tx).unwrap();
+    let mut job = None;
+    let (text, failed) = turn(&mut a, &rx, |a, e| match e {
+        AgentEvent::Ask { request_id, input, suggestions, .. } => a.answer(request_id, input, suggestions, true, false).unwrap(),
+        AgentEvent::Jobs(now) if job.is_none() => job = now.first().map(|(id, _)| id.clone()),
+        _ => {}
+    });
+    assert!(!failed, "background turn: {text:?}");
+    let job = job.expect("no background shell in the jobs list");
+    a.stop_job(&job).unwrap();
+    let end = Instant::now() + Duration::from_secs(60);
+    loop {
+        match rx.recv_timeout(end.saturating_duration_since(Instant::now())).expect("the job did not stop in time").1 {
+            AgentEvent::Jobs(now) if !now.iter().any(|(id, _)| *id == job) => break,
+            AgentEvent::StopRefused(why) => panic!("stop_task refused: {why}"),
+            _ => {}
+        }
+    }
     a.kill();
 }
