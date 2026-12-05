@@ -961,7 +961,20 @@ impl App {
             Some((Panel::Copy, _)) => layer.push(self.copy_picker()),
             Some((Panel::Rewind(i), _)) => layer.push(self.rewind_picker(i)),
             Some((Panel::Plan, _)) => layer.extend(self.plan_panel()),
-            Some((Panel::Spend, _)) => layer.push(sheet("spend", "Spend", self.spend())),
+            // a window of its own in the middle, as the Branch picker is,
+            // not a sheet at the stream's side
+            Some((Panel::Spend, _)) => layer.push(
+                ui::overlay()
+                    .key("spend")
+                    .head("Spend")
+                    .size(ui::OverlaySize::Lg)
+                    .prop("modal", true)
+                    .prop("actions", serde_json::json!({"outside": "close"}))
+                    .on_action("close", Msg::ClosePanel)
+                    .children(self.spend())
+                    .end(close_x())
+                    .into(),
+            ),
             // a subagent's steps, following the newest as they come; its
             // head the Agent call's: whose, which kind, what it was asked
             Some((Panel::Steps, _)) => {
@@ -3553,6 +3566,8 @@ mod tests {
             let view = app.view();
             let o = view.regions()[2].expect("the layer").child_nodes()[0].to_json();
             assert_eq!((&o["p"]["head"], &o["p"]["actions"]["outside"]), (&serde_json::json!("Spend"), &serde_json::json!("close")));
+            // a window in the middle, as the Branch picker: no side, large, dimmed behind
+            assert_eq!((&o["p"]["side"], &o["p"]["size"], &o["p"]["modal"]), (&serde_json::Value::Null, &serde_json::json!("lg"), &serde_json::json!(true)));
             o
         };
         // nothing measured yet: the spend tile and the members, no means
