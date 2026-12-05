@@ -2463,7 +2463,11 @@ impl App {
                     let was = self.limits.iter().position(|o| o.name == l.name);
                     if l.status != "allowed" && was.map(|w| &self.limits[w].status) != Some(&l.status) {
                         let state = if l.status == "rejected" { "is reached".to_owned() } else { format!("is {:.0}% used", l.used * 100.0) };
-                        self.error(format!("the account's {} usage limit {state}; it resets {}", limit_name(&l.name), resets_at(l.resets)));
+                        // a card: its share and whether it is reached in
+                        // the detail, for its bar and its tone
+                        let text = format!("The account's {} usage limit {state} · resets {}", limit_name(&l.name), resets_at(l.resets));
+                        let ix = self.entry("collab", None, Kind::Info, text, format!("{} {}", l.used, l.status));
+                        self.entries[ix].topic = "limit".into();
                     }
                     match was {
                         Some(w) => self.limits[w] = l,

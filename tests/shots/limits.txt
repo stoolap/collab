@@ -1,5 +1,5 @@
 # the account's usage limits, as Claude Code reports them after a call:
-# the 5-hour one past its warning is an error line, said once, and the
+# the 5-hour one past its warning is a card with its bar, said once, and the
 # Spend sheet has a bar per window with its reset
 type "@ann go"
 key Return

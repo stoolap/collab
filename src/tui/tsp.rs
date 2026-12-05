@@ -3556,6 +3556,34 @@ impl App {
                     .child(body)
                     .into()
             }
+            // the account's usage limit past its warning: a gauge, the head
+            // in bold, when it resets, and a bar of its share; red once
+            // reached
+            Kind::Info if e.topic == "limit" => {
+                let (head, rest) = e.text.split_once(" · ").unwrap_or((&e.text, ""));
+                let (used, status) = e.detail.split_once(' ').unwrap_or((&e.detail, ""));
+                let used: f64 = used.parse().unwrap_or(0.0);
+                let line = vec![ui::span(head.to_owned()).style(ui::Token::Strong), ui::span(format!(" · {rest}")).style(ui::Token::Dim)];
+                let bar = ui::meter()
+                    .key("bar")
+                    .value(used)
+                    .thresholds(ui::Thresholds { warn: Some(0.75), bad: Some(0.9) })
+                    .style(ui::MeterStyle::Bar)
+                    .size(ui::Size::Sm)
+                    .label(format!("{:.0}%", used * 100.0))
+                    .prop("max", serde_json::json!({"w": "48ch"}));
+                let body = ui::col().key("body").prop("grow", 1).gap(ui::Gap::Sm).child(ui::text(line).key("head")).child(bar);
+                ui::row()
+                    .key(i)
+                    .role("omp.notice.info")
+                    .prop("tone", if status == "rejected" { "error" } else { "warning" })
+                    .gap(ui::Gap::Sm)
+                    .prop("align", "start")
+                    .prop("chatPart", "notice")
+                    .child(ui::icon("gauge").key("icon"))
+                    .child(body)
+                    .into()
+            }
             // a member's turn that failed on its own: why, in red, and Retry,
             // which tells it to go on; once retried, the button is gone
             Kind::Info if e.topic == "failed" || e.topic == "retried" => {
@@ -4604,9 +4632,10 @@ mod tests {
         let limits = |used: f64, status: &str| {
             AgentEvent::Limits(vec![Limit { name: "seven_day".into(), used, resets: chrono::Local::now().timestamp() + 3600, status: status.into() }])
         };
-        let errors = |app: &App| app.entries.iter().filter(|e| e.kind == Kind::Error).count();
+        let cards = |app: &App| app.entries.iter().filter(|e| e.topic == "limit").count();
+        let card = |app: &App| app.node(app.entries.iter().rposition(|e| e.topic == "limit").unwrap(), false, false).to_json().to_string();
         app.agent_event(0, limits(0.75, "allowed"));
-        assert_eq!(errors(&app), 0);
+        assert_eq!(cards(&app), 0);
         app.panel = Some((Panel::Spend, 0));
         let s = app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string();
         for want in ["7-day limit · 75%", "resets at "] {
@@ -4616,16 +4645,22 @@ mod tests {
         // when it is reached
         app.agent_event(0, limits(0.92, "allowed_warning"));
         app.agent_event(0, limits(0.93, "allowed_warning"));
-        assert_eq!(errors(&app), 1);
-        assert!(app.entries.iter().any(|e| e.kind == Kind::Error && e.text.contains("the account's 7-day usage limit is 92% used; it resets at ")));
+        // a card: a gauge, the head in bold, when it resets, its bar
+        assert_eq!(cards(&app), 1);
+        let c = card(&app);
+        for want in ["The account's 7-day usage limit is 92% used", " · resets at ", "\"gauge\"", "\"92%\"", "\"warning\""] {
+            assert!(c.contains(want), "{want} missing: {c}");
+        }
         app.agent_event(0, limits(1.0, "rejected"));
-        assert_eq!(errors(&app), 2);
+        assert_eq!(cards(&app), 2);
+        let c = card(&app);
+        assert!(c.contains("The account's 7-day usage limit is reached") && c.contains("\"error\""), "{c}");
         // an event with only the other window keeps this one, and its
         // state, so it is not said again when it comes back
         app.agent_event(0, AgentEvent::Limits(vec![Limit { name: "five_hour".into(), used: 0.1, resets: 0, status: "allowed".into() }]));
         assert_eq!(app.limits.len(), 2);
         app.agent_event(0, limits(1.0, "rejected"));
-        assert_eq!(errors(&app), 2);
+        assert_eq!(cards(&app), 2);
     }
 
     #[test]
