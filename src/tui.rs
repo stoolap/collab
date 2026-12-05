@@ -5247,8 +5247,11 @@ impl App {
                 Style::default().add_modifier(Modifier::BOLD)
             };
             head.push(Span::styled(format!(" ☐ poll {t} "), style));
+            // its count by the poll shown, so it reads as that one's (bob's nit on 627)
+            if *t == id {
+                head.push(Span::styled(format!(" {voted} voted  "), dim));
+            }
         }
-        head.push(Span::styled(format!("  {voted} voted"), dim));
         let why = self.poll_why.as_ref().filter(|(w, _)| *w == id).map(|(_, why)| why);
         if let Some(why) = why {
             options[at] = format!("{} · why? {why}", options[at]);
@@ -5262,7 +5265,7 @@ impl App {
             " a click on an option votes · the keys once the ask above is answered".to_owned()
         } else {
             let tabs = if tabs.len() > 1 { " · ←→ polls" } else { "" };
-            format!(" Enter or 1–{} votes · ↑↓ move{tabs} · Esc later", options.len())
+            format!(" Enter or 1–{} votes · ↑↓ move{tabs} · Esc to write", options.len())
         };
         picker(Line::from(head), &question, &options, at, keys, width)
     }
@@ -9557,7 +9560,7 @@ mod tests {
         let s = draw(&mut app);
         assert!(
             s.contains(
-                "  ☐ poll 1  ☐ poll 2   0/0 voted\n Sub-agents?\n\n ❯ 1. yes\n   2. no\n   3. None of these\n\n Enter or 1–3 votes · ↑↓ move · ←→ polls · Esc later"
+                "  ☐ poll 1  0/0 voted   ☐ poll 2\n Sub-agents?\n\n ❯ 1. yes\n   2. no\n   3. None of these\n\n Enter or 1–3 votes · ↑↓ move · ←→ polls · Esc to write"
             ),
             "{s}"
         );
@@ -9610,7 +9613,7 @@ mod tests {
         assert!(!open(&app, 1) && app.input.is_empty());
         // voted, the other shows, alone
         let s = draw(&mut app);
-        assert!(s.contains("  ☐ poll 2   0/0 voted\n Tabs?") && !s.contains("←→"), "{s}");
+        assert!(s.contains("  ☐ poll 2  0/0 voted\n Tabs?") && !s.contains("←→"), "{s}");
         // Esc puts it off, and the composer is the person's again; its seg
         // on the dock brings it back
         press(&mut app, KeyCode::Esc);
@@ -9623,7 +9626,7 @@ mod tests {
         // with something written the card is over the composer, a click
         // on an option votes it
         let s = draw(&mut app);
-        assert!(s.contains("☐ poll 2   0/0 voted\n Tabs?") && s.contains(" a click on an option votes") && s.contains("\n> h"), "{s}");
+        assert!(s.contains("☐ poll 2  0/0 voted\n Tabs?") && s.contains(" a click on an option votes") && s.contains("\n> h"), "{s}");
         let y = s.lines().position(|l| l.contains("2. four")).unwrap_or_else(|| panic!("{s}"));
         app.click(Position::new(40, y as u16));
         assert!(!open(&app, 2) && app.input.text() == "h");
