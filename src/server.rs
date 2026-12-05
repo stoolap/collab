@@ -1109,13 +1109,14 @@ impl Conn {
                     let _ = write!(b.text, "there is no task {}", a.task);
                     return Ok(Some(false));
                 }
-                let at = match a.sha.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                let sha = a.sha.as_deref().map(str::trim).filter(|s| !s.is_empty());
+                let at = match sha {
                     Some(s) => format!("{s}^{{commit}}"),
                     None => format!("collab/{}", self.name),
                 };
                 let head = git(&self.root, &["rev-parse", "--verify", "--quiet", "--short=7", &at]);
                 if head.is_none()
-                    && let Some(s) = &a.sha
+                    && let Some(s) = sha
                 {
                     let _ = write!(b.text, "sha {s}: no such commit in the repository");
                     return Ok(Some(false));

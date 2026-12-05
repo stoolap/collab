@@ -281,6 +281,9 @@ fn a_measurement_is_kept_at_the_commit_it_names() {
     // one the repository does not have is not kept
     let (t, err) = a.call("metric", json!({"task": 1, "name": "q6", "value": 1, "sha": "f00ba47"}));
     assert!(err && t == "sha f00ba47: no such commit in the repository", "{t}");
+    // a blank one is none: the branch's commit, here none, and kept
+    let (t, err) = a.call("metric", json!({"task": 1, "name": "q6", "value": 2, "sha": "  "}));
+    assert!(!err && t.starts_with("measured task 1: q6 2"), "{t}");
 }
 
 #[test]
