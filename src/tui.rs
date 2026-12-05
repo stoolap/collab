@@ -905,6 +905,8 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
     }
     if app.restart {
         let _ = std::fs::write(app.paths.data.join(RESTARTED_FILE), app.asked.as_deref().unwrap_or_default());
+        // no member builds now: one grown too big goes
+        crate::agents::clean_builds(&app.paths, crate::agents::BUILD_LIMIT);
     }
     // the stream too, also on /quit: the next start shows it again
     if let Err(e) = app.keep() {

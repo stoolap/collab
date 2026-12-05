@@ -971,6 +971,38 @@ pub fn main_tree(paths: &Paths) {
     }
 }
 
+/// How big a build may grow before a restart removes it.
+pub const BUILD_LIMIT: u64 = 10 << 30;
+
+/// Removes the builds in the data that grew past `limit` bytes: each
+/// member's `target`, main's and the check's. Members never clean them,
+/// so each grew to tens of gigabytes; at a restart none of them runs,
+/// and the next build makes it again.
+pub fn clean_builds(paths: &Paths, limit: u64) {
+    let mut builds = vec![paths.data.join("main").join("target"), paths.data.join("check-target")];
+    if let Ok(dirs) = std::fs::read_dir(paths.data.join("worktrees")) {
+        builds.extend(dirs.flatten().map(|d| d.path().join("target")));
+    }
+    for dir in builds {
+        let size = size(&dir);
+        if size > limit {
+            match std::fs::remove_dir_all(&dir) {
+                Ok(()) => crate::log!("collab: removed {} ({} GB)", dir.display(), size >> 30),
+                Err(e) => crate::log!("collab: could not remove {}: {e}", dir.display()),
+            }
+        }
+    }
+}
+
+/// The bytes of the files under `path`, its links not followed.
+fn size(path: &Path) -> u64 {
+    let Ok(meta) = std::fs::symlink_metadata(path) else { return 0 };
+    if !meta.is_dir() {
+        return meta.len();
+    }
+    std::fs::read_dir(path).map_or(0, |dirs| dirs.flatten().map(|d| size(&d.path())).sum())
+}
+
 /// Turns one process's stdout into events until it ends.
 fn read(stdout: impl io::Read, ix: usize, tx: Sender<(usize, AgentEvent)>) {
     let mut r = BufReader::with_capacity(256 << 10, stdout);
@@ -1225,6 +1257,25 @@ mod tests {
         assert_eq!(git(&main, &["rev-parse", "HEAD"]), git(tmp.path(), &["rev-parse", "HEAD"]));
         assert_eq!(std::fs::read_to_string(main.join("f")).unwrap(), "2\n");
         assert!(main.join("built").exists());
+    }
+
+    #[test]
+    fn a_build_grown_past_the_limit_goes_at_a_restart() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
+        let build = |at: PathBuf, bytes: usize| {
+            std::fs::create_dir_all(at.join("debug")).unwrap();
+            std::fs::write(at.join("debug").join("lib"), vec![0u8; bytes]).unwrap();
+        };
+        let (big, small, check) = (paths.data.join("worktrees/ann/target"), paths.data.join("worktrees/bob/target"), paths.data.join("check-target"));
+        build(big.clone(), 200);
+        build(small.clone(), 50);
+        build(check.clone(), 300);
+        std::fs::write(paths.data.join("worktrees/ann/src.rs"), "kept").unwrap();
+        clean_builds(&paths, 100);
+        assert!(!big.exists() && !check.exists() && small.exists());
+        // the member's code stays
+        assert!(paths.data.join("worktrees/ann/src.rs").exists());
     }
 
     #[test]
