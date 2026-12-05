@@ -34,7 +34,7 @@ use serde_json::Value;
 use unicode_width::UnicodeWidthChar;
 
 use crate::agents::{self, Agent, AgentEvent, Options, Status};
-use crate::hub::{About, Hub, Posted, SYSTEM, elapsed, for_each_mention, valid_name};
+use crate::hub::{self, About, Hub, Posted, SYSTEM, cut, elapsed, for_each_mention, valid_name};
 use crate::paths::Paths;
 use crate::prompt::Prompt;
 use crate::store::Refusal;
@@ -3691,7 +3691,7 @@ impl App {
                 };
                 // written under a post read in My messages: a reply to it,
                 // which says what it answers
-                let reply = self.replying().map(|e| reply(e, &human, body));
+                let reply = self.replying().map(|e| hub::reply(&e.who, e.post, &e.detail, &human, body));
                 if let Err(e) = self.hub.post(&human, "say", reply.as_deref().unwrap_or(body)) {
                     self.error(format!("database error: {e}"));
                 }
@@ -7455,28 +7455,6 @@ fn hint(s: &str, w: u16) -> String {
         s.truncate(i);
     }
     format!(" {s} ")
-}
-
-/// `s` cut to `n` cells, with "…" when cut: a wide character counts its
-/// two (Fable #12).
-fn cut(s: &str, n: usize) -> String {
-    let mut w = 0;
-    match s.char_indices().find(|&(_, c)| {
-        w += c.width().unwrap_or(0);
-        w > n
-    }) {
-        Some((i, _)) => format!("{}…", &s[..i]),
-        None => s.to_owned(),
-    }
-}
-
-/// `text` as a reply to post `e`, which it names and quotes so its author
-/// knows what it answers: `@bob re #12 ("the first words…"): text`. The
-/// quote wakes no one: the person's name leading it goes, an @ in it too.
-fn reply(e: &Entry, human: &str, text: &str) -> String {
-    let first = e.detail.lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
-    let first = first.trim().strip_prefix(&format!("@{human}")).map_or(first, |r| r.trim_start_matches([' ', ',', ':']));
-    format!("@{} re #{} (\"{}\"): {text}", e.who, e.post, cut(first.trim(), 60).replace('@', ""))
 }
 
 /// Appends `s` to `out` in base64 (standard alphabet, padded).

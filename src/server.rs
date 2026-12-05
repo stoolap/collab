@@ -457,6 +457,7 @@ struct PostArgs<'a> {
     kind: Cow<'a, str>,
     #[serde(borrow)]
     body: Cow<'a, str>,
+    reply_to: Option<i64>,
 }
 
 #[derive(Deserialize)]
@@ -811,8 +812,21 @@ impl Conn {
                 if a.body.trim().is_empty() {
                     return Err("body is empty".into());
                 }
+                // a reply as the person's is: it names and quotes its post,
+                // and wakes the post's author only (GitHub #1)
+                let body = match a.reply_to {
+                    Some(id) => {
+                        let mut m = Vec::new();
+                        self.session.messages_before(id + 1, 1, &mut m).map_err(db)?;
+                        let Some(m) = m.pop().filter(|m| m.id == id) else {
+                            return Err(format!("reply_to: there is no message #{id}"));
+                        };
+                        Cow::Owned(hub::reply(&m.author, id, &m.body, &self.name, a.body.trim()))
+                    }
+                    None => a.body,
+                };
                 let seen = self.seen();
-                let Some(n) = self.hub.post_unless_behind(&self.name, &a.kind, &a.body, seen).map_err(db)? else {
+                let Some(n) = self.hub.post_unless_behind(&self.name, &a.kind, &body, seen).map_err(db)? else {
                     // someone wrote since this member last read, to it or on
                     // what it posts about: show it first; it is marked read,
                     // so posting again goes through

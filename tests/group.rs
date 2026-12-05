@@ -158,6 +158,22 @@ fn read_shows_others_once() {
 }
 
 #[test]
+fn a_reply_to_names_and_quotes_its_post() {
+    // GitHub #1
+    let g = group();
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    a.call("read", json!({}));
+    assert_eq!(a.call("post", json!({"kind": "question", "body": "@bob is the lexer done?"})).0, "posted #3");
+    b.call("read", json!({}));
+    assert_eq!(b.call("post", json!({"kind": "answer", "body": " yes ", "reply_to": 3})).0, "posted #4");
+    let (t, _) = a.call("read", json!({}));
+    assert!(t.contains("#4 bob [answer] @alice re #3 (\"is the lexer done?\"): yes\n"), "{t}");
+    let (t, err) = b.call("post", json!({"kind": "answer", "body": "x", "reply_to": 99}));
+    assert!(err && t == "reply_to: there is no message #99", "{t}");
+}
+
+#[test]
 fn a_long_post_to_others_is_read_as_its_start() {
     let g = group();
     let mut a = Client::join(&g, "alice");

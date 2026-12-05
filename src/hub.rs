@@ -1036,6 +1036,30 @@ fn unquoted(body: &str) -> String {
     out
 }
 
+/// `text` from `me` as a reply to post `id` by `to`, which it names and
+/// quotes so its author knows what it answers: `@bob re #12 ("the first
+/// words…"): text`. The quote wakes no one: `me`'s name leading it goes,
+/// an @ in it too.
+pub fn reply(to: &str, id: i64, quoted: &str, me: &str, text: &str) -> String {
+    let first = quoted.lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
+    let first = first.trim().strip_prefix(&format!("@{me}")).map_or(first, |r| r.trim_start_matches([' ', ',', ':']));
+    format!("@{to} re #{id} (\"{}\"): {text}", cut(first.trim(), 60).replace('@', ""))
+}
+
+/// `s` cut to `n` cells, with "…" when cut: a wide character counts its
+/// two (Fable #12).
+pub fn cut(s: &str, n: usize) -> String {
+    use unicode_width::UnicodeWidthChar;
+    let mut w = 0;
+    match s.char_indices().find(|&(_, c)| {
+        w += c.width().unwrap_or(0);
+        w > n
+    }) {
+        Some((i, _)) => format!("{}…", &s[..i]),
+        None => s.to_owned(),
+    }
+}
+
 pub fn is_name_byte(c: u8) -> bool {
     c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'-'
 }
@@ -1095,6 +1119,18 @@ mod tests {
         assert_eq!(to("@semih re #4 (\"@bob said\"): ok"), ["semih"]);
         // a quote that never closes hides nothing
         assert_eq!(to("a 5\" screen, @bob?"), ["bob"]);
+    }
+
+    #[test]
+    fn a_members_reply_names_its_post_and_wakes_its_author() {
+        // GitHub #1: bob answers the person's post to him, as the person answers one
+        let r = reply("semih", 12, "@bob, can you look at @carol's lexer?\nmore", "bob", "done");
+        assert_eq!(r, "@semih re #12 (\"can you look at carol's lexer?\"): done");
+        assert_eq!(mentions(&unquoted(&r)), ["semih"]);
+        // the quote is cut, and an @ the reply's own words write still wakes
+        let r = reply("alice", 3, &"x".repeat(80), "bob", "ok, @carol too");
+        assert!(r.starts_with(&format!("@alice re #3 (\"{}…\"): ok", "x".repeat(60))), "{r}");
+        assert_eq!(mentions(&unquoted(&r)), ["alice", "carol"]);
     }
 
     #[test]
