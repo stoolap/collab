@@ -1106,8 +1106,9 @@ impl App {
             }
             term.draw(|f| self.draw(f))?;
             // a working member's spinner and turn time move on their own,
-            // and a check's bar
-            let ev = if self.agents.iter().any(|a| a.since.is_some()) || !self.hub.checks().is_empty() {
+            // and a check's bar; a toast goes on its own
+            let toast = self.toast().is_some_and(|t| self.entries[t.0].since.elapsed() < TOAST_FOR);
+            let ev = if self.agents.iter().any(|a| a.since.is_some()) || !self.hub.checks().is_empty() || toast {
                 match rx.recv_timeout(Duration::from_millis(200)) {
                     Ok(ev) => ev,
                     Err(mpsc::RecvTimeoutError::Timeout) => {
@@ -4445,7 +4446,7 @@ impl App {
                 let bar: String = (0..BAR).map(|n| if (lit..lit + 4).contains(&n) { '━' } else { '─' }).collect();
                 let label = format!("check · task {id} ");
                 let time = format!(" {}", elapsed(t));
-                let pad = width.saturating_sub(label.len() + BAR + time.len());
+                let pad = width.saturating_sub(label.chars().count() + BAR + time.chars().count());
                 Line::from(vec![
                     Span::raw(" ".repeat(pad)),
                     Span::styled(label, dim),
@@ -4473,8 +4474,7 @@ impl App {
     /// after it came: a message for the person, or a notice that moved
     /// the work, its head over its line, in its tone.
     fn draw_toast(&self, f: &mut Frame, stream: Rect) {
-        const SHOWN_FOR: Duration = Duration::from_secs(8);
-        let Some((i, head, sub, tone)) = self.toast().filter(|t| self.entries[t.0].since.elapsed() < SHOWN_FOR) else { return };
+        let Some((i, head, sub, tone)) = self.toast().filter(|t| self.entries[t.0].since.elapsed() < TOAST_FOR) else { return };
         let color = match tone {
             "success" => Color::Green,
             "error" => Color::Yellow,
@@ -5334,6 +5334,9 @@ fn state_style(state: &str) -> Style {
 /// A line with its buttons: where each starts in it, how wide, what its
 /// click does.
 type Buttoned = (Line<'static>, Vec<(u16, u16, tsp::Msg)>);
+
+/// How long the toast shows what came.
+const TOAST_FOR: Duration = Duration::from_secs(8);
 
 /// A seg of a bar: its text, and what a click on it sends.
 type Seg = (Span<'static>, Option<tsp::Msg>);
