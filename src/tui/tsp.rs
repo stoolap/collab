@@ -1779,6 +1779,9 @@ impl App {
         if a.status == Status::Asking {
             badges.push(serde_json::json!({ "text": "asks you", "tone": "warning" }));
         }
+        if a.looping() {
+            badges.push(serde_json::json!({ "text": "loop", "tone": "warning" }));
+        }
         let mut stats = serde_json::Map::new();
         if a.window > 0 {
             stats.insert("context".into(), (a.context as f64 / a.window as f64).into());

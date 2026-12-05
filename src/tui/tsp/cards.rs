@@ -226,7 +226,9 @@ pub(super) fn tray_card(a: &Agent, board: &str) -> Node<Msg> {
     }
     // one line each, cut at the card's edge: a long command would run into the next
     let line = |t: String, key: &str, role: &str| ui::text(t).key(key.to_owned()).role(role.to_owned()).prop("wrap", "none").prop("truncate", "end");
-    let doing = ui::row().key("doing").role("omp.tray.doing").child(line(activity(a).replace('\n', " "), "call", "omp.tray.call"));
+    // a member in a loop says so first, its card in warning tone
+    let (call, tone) = if a.looping() { (format!("loop · {}", activity(a)), "warning") } else { (activity(a), tone) };
+    let doing = ui::row().key("doing").role("omp.tray.doing").child(line(call.replace('\n', " "), "call", "omp.tray.call"));
     let mut meta = ui::row().key("meta").role("omp.tray.meta");
     // the task it holds: its own, not one it reviews ("@bob, in review by @alice")
     let owned = board.lines().filter_map(board_item).find(|(_, state, _)| state.split([' ', ',']).next() == Some(me.as_str()));

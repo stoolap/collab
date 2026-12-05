@@ -19,6 +19,7 @@
 //! `AgentEvent`s on a reader thread; everything written to it (messages,
 //! permission answers, interrupts) is written from the UI thread.
 
+use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
@@ -223,6 +224,11 @@ pub struct Agent {
     pub queue: Vec<(i64, String)>,
     /// Taken out of the group with /kill: not woken, not shown.
     pub removed: bool,
+    /// Its calls running, by id, as the loop guard compares them.
+    pub calls: HashMap<String, String>,
+    /// The call it last finished, its result, and how many times in a row
+    /// it made that call with that result.
+    pub repeat: Option<(String, String, u32)>,
     /// Dollars spent by the processes before the current one.
     cost_before: f64,
     /// Dollars the current process reported.
@@ -266,6 +272,8 @@ impl Agent {
             compact_due: false,
             stopped: false,
             removed: false,
+            calls: HashMap::new(),
+            repeat: None,
             brief_note: String::new(),
             name: name.to_owned(),
             dir,
@@ -286,6 +294,12 @@ impl Agent {
 
     pub fn cost(&self) -> f64 {
         self.cost_before + self.cost_now
+    }
+
+    /// Whether its last calls were one call with one result, LOOP times or
+    /// more.
+    pub fn looping(&self) -> bool {
+        self.repeat.as_ref().is_some_and(|r| r.2 >= crate::rules::LOOP)
     }
 
     /// Sends `text` as the member's next message: now if it is idle (starting

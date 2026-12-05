@@ -1,0 +1,12 @@
+# ann runs the same failing test three times: the third makes it a loop,
+# a line in the stream says its hook refuses the call if it comes again,
+# and ann's tray card says loop
+type "@ann fix the lexer test"
+key Return
+settle 1
+# real time for ann's play: settle's waits are app time
+split down
+run "sleep 3" done
+close
+settle 2
+shot loop

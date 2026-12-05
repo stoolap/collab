@@ -1688,6 +1688,35 @@ impl App {
         }
     }
 
+    /// The loop guard: member `i` finished call `key` with `result`. The
+    /// same call with the same result LOOP times in a row is kept for its
+    /// hook to refuse once more; another call forgets it.
+    fn repeated(&mut self, i: usize, key: String, result: &str) {
+        let a = &mut self.agents[i];
+        let was = a.looping();
+        let n = match &a.repeat {
+            Some((k, r, n)) if *k == key && r == result => n + 1,
+            _ => 1,
+        };
+        let name = a.name.clone();
+        let kept = if n == crate::rules::LOOP {
+            Some((key.as_str(), result))
+        } else if was && n == 1 {
+            None
+        } else {
+            a.repeat = Some((key, result.to_owned(), n));
+            return;
+        };
+        if let Err(e) = crate::rules::keep_loop(&self.paths.data, &name, kept) {
+            self.error(format!("could not keep @{name}'s loop: {e}"));
+        }
+        if kept.is_some() {
+            let tool = key.split(' ').next().unwrap_or_default();
+            self.info(format!("@{name} made the same {tool} call {} times with the same result: its hook refuses it if it comes again", crate::rules::LOOP));
+        }
+        self.agents[i].repeat = Some((key, result.to_owned(), n));
+    }
+
     fn agent_event(&mut self, i: usize, e: AgentEvent) {
         let name = self.agents[i].name.clone();
         match e {
@@ -1727,6 +1756,7 @@ impl App {
                     self.agents[i].doing = Some(tool.trim_start_matches("mcp__collab__").to_owned());
                     return;
                 }
+                self.agents[i].calls.insert(id.clone(), crate::rules::call_key(&tool, &input));
                 let mut s = agents::summary(&tool, &input, &self.agents[i].dir);
                 self.agents[i].doing = Some(s.clone());
                 if tool == "TodoWrite" {
@@ -1772,6 +1802,9 @@ impl App {
                 self.runs[i] = Some(ix);
             }
             AgentEvent::ToolResult { id, is_error, text } => {
+                if let Some(key) = self.agents[i].calls.remove(&id) {
+                    self.repeated(i, key, &text);
+                }
                 // a shell sent to the background says where its output goes
                 if let Some((job, out)) =
                     text.strip_prefix("Command running in background with ID: ").and_then(|t| t.split_once(". Output is being written to: "))
@@ -4120,6 +4153,36 @@ mod tests {
         app.agent_event(0, AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: String::new() });
         delta(&mut app, "Later");
         assert_eq!(shown(&app), ["Rivers carry water.", "Next", "@alice's turn ended early (interrupted or failed)", "Later"]);
+    }
+
+    #[test]
+    fn the_same_call_with_the_same_result_three_times_is_a_loop_its_hook_refuses() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app();
+        app.paths = Paths::new(dir.path().into(), dir.path().join("unused.sock"));
+        let call = |app: &mut App, id: &str, cmd: &str, out: &str| {
+            tool(app, id, cmd);
+            app.agent_event(0, AgentEvent::ToolResult { id: id.into(), is_error: true, text: out.into() });
+        };
+        let event = serde_json::json!({ "tool_name": "Bash", "tool_input": { "command": "cargo test" } }).to_string();
+        let refused = |app: &App| crate::rules::hook(&app.paths.data, Some("alice"), &event).is_some();
+        call(&mut app, "1", "cargo test", "FAILED");
+        call(&mut app, "2", "cargo test", "FAILED");
+        // collab's own tools neither count nor break the run
+        app.agent_event(0, AgentEvent::ToolUse { id: "q".into(), name: "mcp__collab__read".into(), input: serde_json::json!({}) });
+        app.agent_event(0, AgentEvent::ToolResult { id: "q".into(), is_error: false, text: "news".into() });
+        assert!(!app.agents[0].looping() && !refused(&app));
+        call(&mut app, "3", "cargo test", "FAILED");
+        assert!(app.agents[0].looping() && refused(&app));
+        assert!(shown(&app).iter().any(|s| s.starts_with("@alice made the same Bash call 3 times")));
+        // the refusal is another result: the loop is forgotten
+        call(&mut app, "4", "cargo test", "collab's rule: you made this Bash call 3 times");
+        assert!(!app.agents[0].looping() && !refused(&app));
+        // the same call with another result is no loop
+        call(&mut app, "5", "cargo test", "FAILED");
+        call(&mut app, "6", "cargo test", "FAILED");
+        call(&mut app, "7", "cargo test", "ok");
+        assert!(!app.agents[0].looping());
     }
 
     #[test]
