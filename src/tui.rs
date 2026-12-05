@@ -9565,11 +9565,21 @@ mod tests {
             "{s}"
         );
         assert!(!s.contains("\n> "), "{s}");
-        // ↓ moves the ❯; a letter goes nowhere
-        let press = |app: &mut App, code| app.key(KeyEvent::from(code));
+        // ↓ moves the ❯; a letter goes nowhere; ↑ moves it back, not
+        // recalling what was sent, as the terminal's keys go recall first
+        app.sent.push("sent before".into());
+        let press = |app: &mut App, code| {
+            let k = KeyEvent::from(code);
+            if !app.recall(&k) {
+                app.key(k)
+            }
+        };
         press(&mut app, KeyCode::Down);
         press(&mut app, KeyCode::Char('x'));
         assert!(app.input.is_empty() && draw(&mut app).contains(" ❯ 2. no"));
+        press(&mut app, KeyCode::Up);
+        assert!(app.input.is_empty() && draw(&mut app).contains(" ❯ 1. yes"));
+        press(&mut app, KeyCode::Down);
         // → the next poll, ← back
         press(&mut app, KeyCode::Right);
         assert!(draw(&mut app).contains(" Tabs?\n\n ❯ 1. two"));
@@ -9586,6 +9596,8 @@ mod tests {
         // Esc denies it; answered, the poll's are the poll's again
         press(&mut app, KeyCode::Down);
         assert!(draw(&mut app).contains(" ❯ 2. Always allow") && app.input.is_empty());
+        press(&mut app, KeyCode::Up);
+        assert!(draw(&mut app).contains(" ❯ 1. Allow") && app.input.is_empty());
         // a letter the ask leaves starts a message, the poll under it not
         // swallowing it
         press(&mut app, KeyCode::Char('h'));

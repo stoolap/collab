@@ -1658,7 +1658,8 @@ impl App {
 
     /// ↑ and ↓ in the composer: what the person sent before, newest
     /// first; ↓ past the newest brings the draft back. Not while a list or
-    /// panel takes them, nor inside a draft of several lines.
+    /// panel takes them, nor inside a draft of several lines, nor while an
+    /// ask's or a poll's card stands in the composer's place: its ❯ takes them.
     pub(super) fn recall(&mut self, k: &KeyEvent) -> bool {
         let up = match (k.code, k.modifiers) {
             (KeyCode::Up, KeyModifiers::NONE) => true,
@@ -1669,7 +1670,13 @@ impl App {
         // not into the list
         let walking = self.recall.as_ref().is_some_and(|(at, _)| self.sent.get(*at).is_some_and(|s| s == self.input.text()));
         // an entry's open box takes the arrows to scroll
-        if self.sent.is_empty() || self.panel.is_some() || self.detail.is_some() || self.searching.is_some() || (!walking && !self.list().is_empty()) {
+        if self.sent.is_empty()
+            || self.panel.is_some()
+            || self.detail.is_some()
+            || self.searching.is_some()
+            || (!walking && !self.list().is_empty())
+            || (!self.tern && self.card())
+        {
             return false;
         }
         // a recalled message edited is the new draft: the walk starts again from it
