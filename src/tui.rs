@@ -91,6 +91,9 @@ enum Ev {
     /// The person's `$ command` ended: its card's id in `tools`, whether it
     /// succeeded, and its output as a member's Bash call gives it.
     Shell(String, bool, String),
+    /// A member's failed turn is due to be retried: its name, and which
+    /// try this is, so a turn that went on meanwhile is not retried.
+    Retry(String, u32),
 }
 
 #[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -372,6 +375,9 @@ struct App {
     /// turn starts: member, the message it is about, the text. They are
     /// delivered after the restart.
     held: Vec<(String, i64, String)>,
+    /// How many times in a row each member's turn failed and was set to
+    /// be retried by collab; gone once a turn ends otherwise.
+    retries: HashMap<String, u32>,
     /// tern's checklist of the board, kept with the board it was made from:
     /// it reads the parts done since, which only a new board changes.
     phases: std::cell::RefCell<(String, Option<serde_json::Value>)>,
@@ -600,6 +606,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         waiting: false,
         waited: None,
         held: Vec::new(),
+        retries: HashMap::new(),
         phases: Default::default(),
         measured: Default::default(),
         gh_refs: Default::default(),
@@ -702,6 +709,24 @@ fn forward<T: Send + 'static>(rx: Receiver<T>, tx: Sender<Ev>, f: impl Fn(T) -> 
             }
         }
     });
+}
+
+/// How long collab waits before it retries a turn that failed on `error`,
+/// `tries` retries already made in a row: a passing fault of the API or the
+/// network after 1, 5, then 15 minutes; a usage limit every 30 minutes, for
+/// 6 hours, as Claude Code says when it resets in words collab cannot count
+/// on; none for the rest (a bad request, a login), which a retry repeats.
+fn retry_after(error: &str, tries: u32) -> Option<Duration> {
+    const PASSING: &[&str] =
+        &["API Error: 5", "Overloaded", "Connection", "stopped arriving", "Can't reach the API", "Unable to connect", "went to sleep", "timed out"];
+    let e = error.to_lowercase();
+    if e.contains("limit reached") || e.contains("hit your") || error.starts_with("API Error: 429") {
+        return (tries < 12).then_some(Duration::from_secs(30 * 60));
+    }
+    if PASSING.iter().any(|p| e.contains(&p.to_lowercase())) {
+        return [1, 5, 15].get(tries as usize).map(|m| Duration::from_secs(m * 60));
+    }
+    None
 }
 
 fn now() -> String {
@@ -1039,6 +1064,15 @@ impl App {
             }
             Ev::Post(p) => self.posted(p),
             Ev::Agent(i, e) => self.agent_event(i, e),
+            // as Retry, unless the person pressed it or a turn ended since
+            Ev::Retry(name, n) => {
+                if self.retries.get(&name) == Some(&n)
+                    && let Some(i) = agents::find(&self.agents, &name)
+                    && let Some(ix) = self.entries.iter().rposition(|e| e.agent == Some(i))
+                {
+                    self.retry(ix);
+                }
+            }
         }
     }
 
@@ -1808,10 +1842,28 @@ impl App {
                 self.costed(&name);
                 if failed {
                     // a failure nobody asked for: the member waits until told
-                    // to go on, as Retry does
-                    let ix = self.entry(&name, Some(i), Kind::Info, format!("@{name}'s turn failed: {error}"), error);
+                    // to go on, as Retry does; collab tells it on its own
+                    // later when the error is one that passes
+                    let tries = self.retries.get(&name).copied().unwrap_or(0);
+                    let mut text = format!("@{name}'s turn failed: {error}");
+                    if let Some(after) = retry_after(&error, tries)
+                        && let Some(tx) = self.tx.clone()
+                    {
+                        self.retries.insert(name.clone(), tries + 1);
+                        let at = chrono::Local::now() + chrono::TimeDelta::from_std(after).unwrap_or_default();
+                        text = format!("{text}; collab retries at {}", at.format("%H:%M"));
+                        let who = name.clone();
+                        let _ = thread::Builder::new().name("retry".into()).spawn(move || {
+                            thread::sleep(after);
+                            let _ = tx.send(Ev::Retry(who, tries + 1));
+                        });
+                    }
+                    let ix = self.entry(&name, Some(i), Kind::Info, text, error);
                     self.entries[ix].topic = "failed".into();
-                } else if is_error {
+                } else {
+                    self.retries.remove(&name);
+                }
+                if is_error && !failed {
                     self.info(format!("@{name}'s turn ended early (interrupted or failed)"));
                 }
                 if self.waiting {
@@ -3550,6 +3602,7 @@ impl App {
             waiting: false,
             waited: None,
             held: Vec::new(),
+            retries: HashMap::new(),
             phases: Default::default(),
             measured: Default::default(),
             gh_refs: Default::default(),
@@ -4661,6 +4714,25 @@ mod tests {
         assert_eq!(next.titles.get(&7).map(String::as_str), Some("the lexer"));
         // read once: a second start finds none and replays the posts
         assert!(!dir.path().join(STREAM_FILE).exists());
+    }
+
+    #[test]
+    fn which_failures_collab_retries_and_when() {
+        let min = |m: u64| Some(Duration::from_secs(m * 60));
+        // a passing fault: 1, 5, 15 minutes, then the person's
+        for e in ["API Error: 529 Overloaded", "API Error: 500 Internal server error", "API Error: Connection lost mid-response."] {
+            assert_eq!([0, 1, 2, 3].map(|n| retry_after(e, n)), [min(1), min(5), min(15), None], "{e}");
+        }
+        assert_eq!(retry_after("API Error: The response stopped arriving.", 0), min(1));
+        assert_eq!(retry_after("API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)", 0), min(1));
+        // a usage limit: every 30 minutes for 6 hours
+        for e in ["Claude AI usage limit reached|1733400000", "You've hit your limit · resets 3pm (Europe/Istanbul)", "API Error: 429 rate_limit_error"] {
+            assert_eq!((retry_after(e, 0), retry_after(e, 11), retry_after(e, 12)), (min(30), min(30), None), "{e}");
+        }
+        // one a retry repeats
+        for e in ["API Error: 400 Prompt is too long", "API Error: 401 authentication_error", "Invalid API key · Please run /login"] {
+            assert_eq!(retry_after(e, 0), None, "{e}");
+        }
     }
 
     #[test]

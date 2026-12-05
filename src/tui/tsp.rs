@@ -2806,8 +2806,12 @@ impl App {
             // a member's turn that failed on its own: why, in red, and Retry,
             // which tells it to go on; once retried, the button is gone
             Kind::Info if e.topic == "failed" || e.topic == "retried" => {
-                let head =
+                let mut head =
                     vec![ui::span(format!("@{}'s turn failed", e.who)).style(ui::Token::Error), ui::span(format!(" · {}", e.detail)).style(ui::Token::Dim)];
+                // when collab tries again on its own
+                if let Some((_, at)) = e.text.split_once("; collab retries at ").filter(|_| e.topic == "failed") {
+                    head.push(ui::span(format!(" · retries at {at}")).style(ui::Token::Accent));
+                }
                 let mut row = ui::row()
                     .key(i)
                     .role("omp.notice.info")
@@ -3572,6 +3576,44 @@ mod tests {
         app.agents[0].removed = true;
         app.retry(ix);
         assert_eq!(app.entries[ix].topic, "failed");
+    }
+
+    #[test]
+    fn a_turn_failed_on_a_passing_error_is_retried_on_its_own() {
+        use crate::agents::{AgentEvent, Status};
+        let mut app = app();
+        let (tx, _rx) = std::sync::mpsc::channel();
+        app.tx = Some(tx);
+        let failed = |app: &mut App, error: &str| {
+            app.agents[0].status = Status::Working;
+            app.agent_event(0, AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: error.into() });
+            app.entries.iter().rposition(|e| e.topic == "failed").unwrap()
+        };
+        let ix = failed(&mut app, "API Error: 529 Overloaded");
+        let card = app.node(ix, false, false).to_json().to_string();
+        assert!(card.contains(" · retries at ") && card.contains("\"Retry\""), "{card}");
+        // its time comes: it is told to go on, as by Retry (queued: it works)
+        app.agents[0].status = Status::Working;
+        app.handle(super::super::Ev::Retry("alice".into(), 1));
+        assert_eq!((app.entries[ix].topic.as_str(), app.agents[0].queue.len()), ("retried", 1));
+        assert!(!app.node(ix, false, false).to_json().to_string().contains("retries at"));
+        // it fails again: the next try; the first's time coming late does nothing
+        let ix = failed(&mut app, "API Error: Connection lost mid-response.");
+        app.handle(super::super::Ev::Retry("alice".into(), 1));
+        assert_eq!(app.entries[ix].topic, "failed");
+        // the person pressed Retry first: the timer sends nothing more
+        app.agents[0].status = Status::Working;
+        app.retry(ix);
+        app.handle(super::super::Ev::Retry("alice".into(), 2));
+        assert_eq!(app.agents[0].queue.len(), 1);
+        // a turn that ends well starts the count again
+        app.agents[0].status = Status::Working;
+        app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
+        assert!(!app.retries.contains_key("alice"));
+        // an error a retry would repeat is left to the person
+        let ix = failed(&mut app, "API Error: 400 Prompt is too long");
+        assert!(!app.node(ix, false, false).to_json().to_string().contains("retries at"));
+        assert!(!app.retries.contains_key("alice"));
     }
 
     #[test]
