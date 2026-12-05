@@ -25,6 +25,7 @@ use std::sync::mpsc::Sender;
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+pub use crate::store::About;
 use crate::store::{Poll, Session};
 
 pub struct Hub {
@@ -44,6 +45,7 @@ pub struct Posted {
     pub body: String,
     /// The members it mentions (`all` stands for everyone); none for collab's notices.
     pub mentions: Vec<String>,
+    pub about: About,
 }
 
 struct State {
@@ -232,7 +234,8 @@ impl Hub {
         for c in accept {
             let _ = write!(body, "\n- accept: {c}");
         }
-        self.insert_locked(st, SYSTEM, "task", body, Some(author), None)?;
+        let about = About { actor: Some(author.to_owned()), task: Some(id), sha: None };
+        self.insert_locked(st, SYSTEM, "task", body, Some(author), None, &about)?;
         Ok(Some(id))
     }
 
@@ -257,7 +260,7 @@ impl Hub {
             let _ = write!(body, "\n{}. {o}", n + 1);
         }
         let _ = write!(body, "\nVote with vote({id}, option, reason). Votes stay hidden until everyone has voted or @{author} closes it.");
-        self.insert_locked(st, author, "poll", body, None, None)?;
+        self.insert_locked(st, author, "poll", body, None, None, &About::default())?;
         Ok(Some(id))
     }
 
@@ -363,7 +366,7 @@ impl Hub {
                 let _ = if why.is_empty() { write!(body, "\n  @{v}") } else { write!(body, "\n  @{v}: {why}") };
             }
         }
-        self.insert_locked(st, SYSTEM, "poll", &body, None, Some(&poll.author))?;
+        self.insert_locked(st, SYSTEM, "poll", &body, None, Some(&poll.author), &About::default())?;
         Ok(())
     }
 
@@ -436,7 +439,7 @@ impl Hub {
 
     /// Inserts a message, records whom it mentions and wakes them.
     pub fn post(&self, author: &str, kind: &str, body: &str) -> stoolap::Result<i64> {
-        Ok(self.insert(author, kind, body, i64::MAX, None, None)?.expect("never behind"))
+        Ok(self.insert(author, kind, body, i64::MAX, None, None, &About::default())?.expect("never behind"))
     }
 
     /// Takes back `author`'s message `id`: no `read` shows it any more.
@@ -451,24 +454,26 @@ impl Hub {
     /// review, a claim, a join) do not: a post rarely answers them, and each
     /// refusal sends the whole post again.
     pub fn post_unless_behind(&self, author: &str, kind: &str, body: &str, seen: i64) -> stoolap::Result<Option<i64>> {
-        self.insert(author, kind, body, seen, None, None)
+        self.insert(author, kind, body, seen, None, None, &About::default())
     }
 
-    /// collab's notice; it wakes `wake` and holds back no one's post.
-    pub fn notice_to(&self, kind: &str, body: &str, wake: Option<&str>) -> stoolap::Result<i64> {
-        Ok(self.insert(SYSTEM, kind, body, i64::MAX, None, wake)?.expect("never behind"))
+    /// collab's notice about `about`; it wakes `wake` and holds back no one's post.
+    pub fn notice_to(&self, kind: &str, body: &str, wake: Option<&str>, about: About) -> stoolap::Result<i64> {
+        Ok(self.insert(SYSTEM, kind, body, i64::MAX, None, wake, &about)?.expect("never behind"))
     }
 
-    fn insert(&self, author: &str, kind: &str, body: &str, seen: i64, actor: Option<&str>, wake: Option<&str>) -> stoolap::Result<Option<i64>> {
+    #[allow(clippy::too_many_arguments)]
+    fn insert(&self, author: &str, kind: &str, body: &str, seen: i64, actor: Option<&str>, wake: Option<&str>, about: &About) -> stoolap::Result<Option<i64>> {
         let st = self.lock();
         if st.last_said > seen && st.last_said_by != author {
             return Ok(None);
         }
-        self.insert_locked(st, author, kind, body, actor, wake).map(Some)
+        self.insert_locked(st, author, kind, body, actor, wake, about).map(Some)
     }
 
     /// Inserts a message while holding the lock `st`, which it releases
     /// before waking anyone.
+    #[allow(clippy::too_many_arguments)]
     fn insert_locked(
         &self,
         mut st: MutexGuard<'_, State>,
@@ -477,9 +482,10 @@ impl Hub {
         body: &str,
         actor: Option<&str>,
         wake: Option<&str>,
+        about: &About,
     ) -> stoolap::Result<i64> {
         let id = st.next_msg;
-        st.session.post(id, author, kind, body)?;
+        st.session.post(id, author, kind, body, about)?;
         st.next_msg += 1;
         if let Some(said_by) = if author == SYSTEM { actor } else { Some(author) } {
             st.last_said = id;
@@ -512,7 +518,7 @@ impl Hub {
             self.wake.notify_all();
         }
         if let Some(tx) = listener {
-            let _ = tx.send(Posted { id, author: author.to_owned(), kind: kind.to_owned(), body: body.to_owned(), mentions });
+            let _ = tx.send(Posted { id, author: author.to_owned(), kind: kind.to_owned(), body: body.to_owned(), mentions, about: about.clone() });
         }
         Ok(id)
     }

@@ -983,6 +983,39 @@ fn a_done_task_is_checked_before_it_is_approved() {
 }
 
 #[test]
+fn a_notice_keeps_its_member_task_and_commit_as_fields() {
+    let g = group();
+    let root = g.paths.root.clone();
+    let git = |args: &[&str]| {
+        let o = std::process::Command::new("git").arg("-C").arg(&root).args(args).output().unwrap();
+        assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).trim().to_owned()
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"]);
+    git(&["branch", "collab/alice"]);
+    let head = git(&["rev-parse", "collab/alice"]);
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    a.call("task", json!({"title": "parser"}));
+    a.call("claim", json!({"id": 1}));
+    a.call("done", json!({"id": 1, "note": "x"}));
+    b.call("review", json!({"id": 1, "approve": true, "note": "ok"}));
+    b.call("read", json!({}));
+    b.call("post", json!({"kind": "finding", "body": "task 1 is fine"}));
+    let mut rows = Vec::new();
+    g.hub.write(|s| s.recent(10, &mut rows)).unwrap();
+    let about = |kind: &str| rows.iter().find(|r| r.kind == kind).map(|r| r.about.clone()).unwrap();
+    let is = |actor: &str, sha: Option<&str>| collab::hub::About { actor: Some(actor.into()), task: Some(1), sha: sha.map(str::to_owned) };
+    assert_eq!(about("task"), is("alice", None));
+    assert_eq!(about("claim"), is("alice", None));
+    assert_eq!(about("done"), is("alice", Some(&head)));
+    assert_eq!(about("review"), is("bob", Some(&head)));
+    // a member's own post is about nothing collab says
+    assert_eq!(about("finding"), collab::hub::About::default());
+}
+
+#[test]
 fn a_check_a_restart_cut_short_runs_again_and_wakes_the_reviewer() {
     let g = group();
     let root = g.paths.root.clone();

@@ -3083,8 +3083,14 @@ mod tests {
         assert!(queue(&app).is_none());
         app.agents[0].status = Status::Working;
         app.agents[1].status = Status::Working;
-        let post =
-            |id: i64, author: &str, body: &str| crate::hub::Posted { id, author: author.into(), kind: "say".into(), body: body.into(), mentions: Vec::new() };
+        let post = |id: i64, author: &str, body: &str| crate::hub::Posted {
+            id,
+            author: author.into(),
+            kind: "say".into(),
+            body: body.into(),
+            mentions: Vec::new(),
+            about: Default::default(),
+        };
         app.posted(post(7, "semih", "hello all\nsecond line"));
         // a member's post is no queue of the person's
         app.posted(crate::hub::Posted { mentions: vec!["alice".into()], ..post(8, "bob", "@alice look") });
@@ -3122,7 +3128,14 @@ mod tests {
         let mut app = App::offline(&["alice", "bob"]);
         app.agents[0].status = Status::Working;
         let id = app.hub.post("semih", "say", "@alice wait, not that").unwrap();
-        app.posted(crate::hub::Posted { id, author: "semih".into(), kind: "say".into(), body: "@alice wait, not that".into(), mentions: vec!["alice".into()] });
+        app.posted(crate::hub::Posted {
+            id,
+            author: "semih".into(),
+            kind: "say".into(),
+            body: "@alice wait, not that".into(),
+            mentions: vec!["alice".into()],
+            about: Default::default(),
+        });
         app.held.push(("bob".into(), id, format!("[collab] #{id} @semih wrote to you:\n@alice wait, not that")));
         let q = app.view().regions()[1]
             .unwrap()
@@ -3157,6 +3170,7 @@ mod tests {
             kind: "say".into(),
             body: "@alice once more".into(),
             mentions: vec!["alice".into()],
+            about: Default::default(),
         });
         app.input.set("a draft".into());
         app.unsend(again);
@@ -3166,14 +3180,28 @@ mod tests {
         // Cancel and stays
         let cancel = |app: &App| app.view().regions()[1].unwrap().to_json().to_string().contains(r#""key":"edit""#);
         let to_all = app.hub.post("semih", "say", "both of you").unwrap();
-        app.posted(crate::hub::Posted { id: to_all, author: "semih".into(), kind: "say".into(), body: "both of you".into(), mentions: Vec::new() });
+        app.posted(crate::hub::Posted {
+            id: to_all,
+            author: "semih".into(),
+            kind: "say".into(),
+            body: "both of you".into(),
+            mentions: Vec::new(),
+            about: Default::default(),
+        });
         assert_eq!(app.queued().len(), 1);
         assert!(!cancel(&app));
         app.unsend(to_all);
         assert_eq!(app.agents[0].queue.len(), 1);
         app.agents[0].queue.clear();
         let read = app.hub.post("semih", "say", "@alice and this").unwrap();
-        app.posted(crate::hub::Posted { id: read, author: "semih".into(), kind: "say".into(), body: "@alice and this".into(), mentions: vec!["alice".into()] });
+        app.posted(crate::hub::Posted {
+            id: read,
+            author: "semih".into(),
+            kind: "say".into(),
+            body: "@alice and this".into(),
+            mentions: vec!["alice".into()],
+            about: Default::default(),
+        });
         assert!(cancel(&app));
         let slot = app.hub.join("alice").expect("a slot");
         app.hub.set_seen(slot, read);
@@ -3295,6 +3323,7 @@ mod tests {
             kind: "question".into(),
             body: body.into(),
             mentions: vec![to.into()],
+            about: Default::default(),
         };
         app.posted(post(1, "semih", "@semih which way?\nthe second line"));
         app.posted(post(2, "carol", "@carol ok"));
@@ -3633,9 +3662,17 @@ mod tests {
             kind: "poll".into(),
             body: "@all poll 1: Sub-agents?\n1. yes\n2. no".into(),
             mentions: vec!["all".into()],
+            about: Default::default(),
         };
         app.posted(opened);
-        app.posted(crate::hub::Posted { id: 6, author: "alice".into(), kind: "say".into(), body: "later".into(), mentions: Vec::new() });
+        app.posted(crate::hub::Posted {
+            id: 6,
+            author: "alice".into(),
+            kind: "say".into(),
+            body: "later".into(),
+            mentions: Vec::new(),
+            about: Default::default(),
+        });
         let view = app.view();
         assert!(!view.regions()[0].unwrap().to_json().to_string().contains("\"questions\""));
         let first = view.regions()[1].unwrap().child_nodes()[0].props().get("role").cloned();
@@ -3671,7 +3708,14 @@ mod tests {
         // a post past the last SHOWN is not drawn: its card, and the click,
         // go to the stream's end
         for n in 0..SHOWN {
-            app.posted(crate::hub::Posted { id: 7 + n as i64, author: "alice".into(), kind: "say".into(), body: format!("later {n}"), mentions: Vec::new() });
+            app.posted(crate::hub::Posted {
+                id: 7 + n as i64,
+                author: "alice".into(),
+                kind: "say".into(),
+                body: format!("later {n}"),
+                mentions: Vec::new(),
+                about: Default::default(),
+            });
         }
         assert_eq!(app.poll_at(1), app.entries.len() - 1);
         // a pick puts the vote in the composer, the chip shows it picked
@@ -3733,7 +3777,7 @@ mod tests {
         {
             if topic == "task" {
                 // as collab posts it: the task's title is kept
-                app.posted(super::super::Posted { id: 1, author: crate::hub::SYSTEM.into(), kind: topic.into(), body: text.into(), mentions: Vec::new() });
+                app.posted(super::super::Posted { id: 1, author: crate::hub::SYSTEM.into(), kind: topic.into(), body: text.into(), mentions: Vec::new(), about: Default::default() });
                 continue;
             }
             let n = app.entry("collab", None, Kind::Notice, text.into(), String::new());
@@ -3794,7 +3838,14 @@ mod tests {
         app.hub.write(|s| s.claim(1, "alice", &mut t)).unwrap();
         app.hub.write(|s| s.done(1, "alice", Some("x"), Some("bob"), &mut t)).unwrap();
         let body = "@alice finished task 1 (x); @bob reviews it: look at the change, then call review with task 1 to approve it or send it back";
-        app.posted(super::super::Posted { id: 9, author: crate::hub::SYSTEM.into(), kind: "done".into(), body: body.into(), mentions: Vec::new() });
+        app.posted(super::super::Posted {
+            id: 9,
+            author: crate::hub::SYSTEM.into(),
+            kind: "done".into(),
+            body: body.into(),
+            mentions: Vec::new(),
+            about: Default::default(),
+        });
         let ix = app.entries.len() - 1;
         app.reviews = app.in_review();
         // on the done notice in the stream, not over the composer
@@ -3807,7 +3858,14 @@ mod tests {
         app.input.set("/review 1 back ".into());
         assert!(card(&app).contains(r#""on":true"#));
         // done again after it was sent back: the buttons move to the new notice
-        app.posted(super::super::Posted { id: 10, author: crate::hub::SYSTEM.into(), kind: "done".into(), body: body.into(), mentions: Vec::new() });
+        app.posted(super::super::Posted {
+            id: 10,
+            author: crate::hub::SYSTEM.into(),
+            kind: "done".into(),
+            body: body.into(),
+            mentions: Vec::new(),
+            about: Default::default(),
+        });
         assert!(!card(&app).contains("Approve"));
         assert!(app.node(app.entries.len() - 1, false, false).to_json().to_string().contains("Approve"));
         // a note is needed, as from a member
@@ -3927,6 +3985,7 @@ mod tests {
             kind: "question".into(),
             body: "@semih which way?".into(),
             mentions: vec!["semih".into()],
+            about: Default::default(),
         });
         let ctrl_g = KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL);
         // Ctrl+G shows the message, and keeps it picked no more
@@ -4012,7 +4071,7 @@ mod tests {
         let bar = app.composer_bar().to_json().to_string();
         assert!(bar.contains(r#""text":"main""#) && bar.contains("git-branch"), "{bar}");
         // a pull request a member opened says whose it is
-        app.hub.notice_to("pr", "@alice opened PR #12: https://github.com/o/r/pull/12", None).unwrap();
+        app.hub.notice_to("pr", "@alice opened PR #12: https://github.com/o/r/pull/12", None, Default::default()).unwrap();
         // whose a commit is: the merge that brought it, not git's author
         let (base, head) = (rev("HEAD~1"), rev("HEAD"));
         app.hub.post("collab", "merge", &format!("merged collab/alice into main ({base}..{head}): 1 file changed")).unwrap();
@@ -4831,6 +4890,7 @@ mod tests {
             kind: "metric".into(),
             body: "@alice measured task 3".into(),
             mentions: vec![],
+            about: Default::default(),
         });
         let view = app.view();
         let list = view.regions()[2].unwrap().child_nodes()[0].child_nodes()[0].props().clone();
@@ -4853,6 +4913,7 @@ mod tests {
             kind: "metric".into(),
             body: "@alice measured task 9".into(),
             mentions: vec![],
+            about: Default::default(),
         });
         let later = app.entry("collab", None, Kind::Notice, "@alice finished task 9 (smaller); @bob reviews it".into(), String::new());
         app.entries[later].topic = "done".into();
@@ -4951,7 +5012,7 @@ mod tests {
         let mut app = app();
         let post = "**Task 22** is ready for review. The commit is on master: `dbc8d22`.\n\n- `done` moves the task to **review**.\n- A new tool, `review(id, approve, note, findings)`.";
         for i in 0..400 {
-            app.posted(Posted { id: i, author: "bob".into(), kind: "review".into(), body: post.into(), mentions: Vec::new() });
+            app.posted(Posted { id: i, author: "bob".into(), kind: "review".into(), body: post.into(), mentions: Vec::new(), about: Default::default() });
             let input = serde_json::json!({ "command": "cargo test 2>&1 | grep -E 'test result' | head -3" });
             app.agent_event(0, AgentEvent::ToolUse { id: format!("t{i}"), name: "Bash".into(), input });
             app.agent_event(0, AgentEvent::ToolResult { id: format!("t{i}"), is_error: false, text: "test result: ok. 47 passed\n".repeat(80) });

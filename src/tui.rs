@@ -34,7 +34,7 @@ use serde_json::Value;
 use unicode_width::UnicodeWidthChar;
 
 use crate::agents::{self, Agent, AgentEvent, Options, Status};
-use crate::hub::{Hub, Posted, SYSTEM, elapsed, for_each_mention, valid_name};
+use crate::hub::{About, Hub, Posted, SYSTEM, elapsed, for_each_mention, valid_name};
 use crate::paths::Paths;
 use crate::prompt::Prompt;
 use crate::store::Refusal;
@@ -968,7 +968,7 @@ impl App {
                         "@{who} the build for your restart failed; collab goes on as it is:\n{}",
                         tail.into_iter().rev().collect::<Vec<_>>().join("\n")
                     );
-                    let _ = self.hub.notice_to("restart", &body, Some(&who));
+                    let _ = self.hub.notice_to("restart", &body, Some(&who), About { actor: Some(who.clone()), ..About::default() });
                 }
                 self.entry(SYSTEM, None, Kind::Error, "/restart: the build failed; collab goes on as it is (Enter shows why)".into(), out);
             }
@@ -1729,7 +1729,8 @@ impl App {
                     && let Some(url) = pr_url(&text)
                 {
                     let n = url.rsplit('/').next().unwrap_or_default();
-                    let _ = self.hub.notice_to("pr", &format!("@{name} opened PR #{n}: {url}"), None);
+                    let about = About { actor: Some(name.clone()), ..About::default() };
+                    let _ = self.hub.notice_to("pr", &format!("@{name} opened PR #{n}: {url}"), None, about);
                 }
                 self.tool_ended(ix, is_error, &text);
             }
@@ -2204,7 +2205,7 @@ impl App {
                     Ok(Some(false)) => format!("@{human} no longer keeps #{id} as a standing decision"),
                     Err(e) => return self.error(format!("database error: {e}")),
                 };
-                if let Err(e) = self.hub.notice_to("keep", &said, None) {
+                if let Err(e) = self.hub.notice_to("keep", &said, None, About::default()) {
                     self.error(format!("database error: {e}"));
                 }
             }
@@ -2396,7 +2397,7 @@ impl App {
         let wait = elapsed(RESTART_WAIT);
         let body = format!("@{who} your restart waited {wait} for {} and was given up; collab goes on as it is: ask again", busy.join(" "));
         self.info(format!("the restart waited {wait} for {} and was given up", busy.join(" ")));
-        let _ = self.hub.notice_to("restart", &body, Some(&who));
+        let _ = self.hub.notice_to("restart", &body, Some(&who), About { actor: Some(who.clone()), ..About::default() });
         for (name, about, text) in std::mem::take(&mut self.held) {
             if let Some(i) = agents::find(&self.agents, &name) {
                 self.tell(i, about, text);
@@ -2529,6 +2530,7 @@ impl App {
                 "merge",
                 &format!("@{who} {branch} changed since you marked it ready; call ready again for what should be merged"),
                 Some(who),
+                About { actor: Some(who.to_owned()), task: None, sha: marked },
             );
             return;
         }
@@ -2540,6 +2542,7 @@ impl App {
                     "@{who} {branch} does not fast-forward {base}: rebase it on {base}, resolve the conflicts, ask for review again, then call ready again"
                 ),
                 Some(who),
+                About { actor: Some(who.to_owned()), task: None, sha: marked },
             );
             return;
         }
@@ -2553,15 +2556,16 @@ impl App {
                 }
                 let range = format!("{before}..{after}");
                 let stat = head(git(&["diff", "--shortstat", &range])).unwrap_or_default();
-                let _ = self.hub.post(SYSTEM, "merge", &format!("merged {branch} into {base} ({range}): {stat}"));
+                let task = self.hub.write(|s| s.last_done(who)).ok().flatten();
+                let about = About { actor: Some(who.to_owned()), task, sha: head(git(&["rev-parse", "HEAD"])) };
+                let _ = self.hub.notice_to("merge", &format!("merged {branch} into {base} ({range}): {stat}"), None, about);
                 // what the whole group spent since the last merge, reviews and
                 // reads too, stays with the merged task as its group cost
                 let spent: f64 = self.agents.iter().map(Agent::cost).sum();
                 let group = (spent - std::mem::replace(&mut self.spent_merged, spent)).max(0.0);
-                let _ = self.hub.write(|s| match s.last_done(who)? {
-                    Some(task) => s.add_metric(task, SYSTEM, "group cost", group, Some("$"), None, None).map(drop),
-                    None => Ok(()),
-                });
+                if let Some(task) = task {
+                    let _ = self.hub.write(|s| s.add_metric(task, SYSTEM, "group cost", group, Some("$"), None, None));
+                }
                 if marked.is_some() && head(git(&["rev-parse", &branch])) != marked {
                     self.info(format!("{branch} has commits after the one marked ready; they were not merged"));
                 }
@@ -2579,7 +2583,12 @@ impl App {
                 // its member, told collab merges now, hears it did not
                 if marked.is_some() {
                     self.hub.clear_ready(who);
-                    let _ = self.hub.notice_to("merge", &format!("@{who} {branch} was not merged; call ready again once it is fixed:\n{why}"), Some(who));
+                    let _ = self.hub.notice_to(
+                        "merge",
+                        &format!("@{who} {branch} was not merged; call ready again once it is fixed:\n{why}"),
+                        Some(who),
+                        About { actor: Some(who.to_owned()), task: None, sha: marked },
+                    );
                 }
                 self.error(why);
             }
@@ -3526,7 +3535,7 @@ pub fn screen(scene: &str, width: u16, height: u16, color: bool) -> io::Result<S
     let post = |id: i64, author: &str, kind: &str, body: &str| {
         let mut mentions = Vec::new();
         for_each_mention(body, |n| mentions.push(n.to_owned()));
-        Posted { id, author: author.into(), kind: kind.into(), body: body.into(), mentions }
+        Posted { id, author: author.into(), kind: kind.into(), body: body.into(), mentions, about: About::default() }
     };
     let call = |id: &str, name: &str, input: Value| AgentEvent::ToolUse { id: id.into(), name: name.into(), input };
     let done = |id: &str, is_error: bool, text: &str| AgentEvent::ToolResult { id: id.into(), is_error, text: text.into() };
@@ -3887,7 +3896,7 @@ mod tests {
         let mut app = app();
         let post = "**Task 22** is ready for review. The commit is on master: `dbc8d22`.\n\n            - `done` moves the task to **review**; the reviewer is the member other than its owner with the least work.\n            - A new tool, `review(id, approve, note, findings)`: anyone but the owner can review.\n            - `/quit` and `/restart` keep the claims; on start, a member holding a task is woken.";
         for i in 0..400 {
-            app.posted(Posted { id: i, author: "bob".into(), kind: "review".into(), body: post.into(), mentions: Vec::new() });
+            app.posted(Posted { id: i, author: "bob".into(), kind: "review".into(), body: post.into(), mentions: Vec::new(), about: Default::default() });
             tool(&mut app, &format!("t{i}"), "cargo test 2>&1 | grep -E 'test result' | head -3");
             app.agent_event(0, AgentEvent::Text(post.into()));
         }
@@ -4137,7 +4146,14 @@ mod tests {
     #[test]
     fn a_post_for_the_user_waits_until_seen() {
         let mut app = app();
-        let post = |id: i64, to: &str| Posted { id, author: "bob".into(), kind: "question".into(), body: format!("@{to} ok?"), mentions: vec![to.into()] };
+        let post = |id: i64, to: &str| Posted {
+            id,
+            author: "bob".into(),
+            kind: "question".into(),
+            body: format!("@{to} ok?"),
+            mentions: vec![to.into()],
+            about: Default::default(),
+        };
         app.posted(post(1, "semih"));
         app.posted(post(2, "carol"));
         app.posted(post(3, "semih"));
@@ -4553,8 +4569,8 @@ mod tests {
         assert_eq!(app.entries.len(), first);
         app.hub.post("semih", "say", "hello").unwrap();
         app.hub.post("alice", "question", "@semih tabs?").unwrap();
-        app.hub.notice_to("ready", "@alice marked collab/alice ready to merge into master", None).unwrap();
-        app.hub.notice_to("leave", "@alice left", None).unwrap();
+        app.hub.notice_to("ready", "@alice marked collab/alice ready to merge into master", None, About::default()).unwrap();
+        app.hub.notice_to("leave", "@alice left", None, About::default()).unwrap();
         assert!(app.replay());
         let shown: Vec<(&str, &str)> = app.entries[first..].iter().map(|e| (e.text.as_str(), e.topic.as_str())).collect();
         assert_eq!(
@@ -4647,6 +4663,7 @@ mod tests {
             kind: kind.into(),
             body: body.into(),
             mentions: mentions.iter().map(|m| m.to_string()).collect(),
+            about: Default::default(),
         };
         app.posted(post(1, "semih", "say", "@alice look", &["alice"]));
         assert!(app.entries.last().unwrap().text.ends_with("\n→ after their turn: @alice"), "{}", app.entries.last().unwrap().text);
@@ -4865,7 +4882,7 @@ mod tests {
         app.agents[0].on_turn_end(0.75, 0);
         app.hub.set_ready("alice", &marked);
         let body = "@alice marked collab/alice ready to merge into main: 1 commit(s), at x".to_owned();
-        app.posted(Posted { id: 1, author: SYSTEM.into(), kind: "ready".into(), body, mentions: Vec::new() });
+        app.posted(Posted { id: 1, author: SYSTEM.into(), kind: "ready".into(), body, mentions: Vec::new(), about: Default::default() });
         // the commit marked, not the one after it
         assert_eq!(git(&["rev-parse", "HEAD"]), marked);
         assert!(app.hub.ready().is_empty());
@@ -4873,6 +4890,10 @@ mod tests {
         let mut kept = Vec::new();
         app.hub.metrics(&mut kept).unwrap();
         assert!(kept.iter().any(|m| m.task == 2 && m.name == "group cost" && m.last == 0.75), "{}", kept.len());
+        // the merge notice says whose branch, which task and at what commit
+        let mut rows = Vec::new();
+        app.hub.read(|s| s.recent(1, &mut rows)).unwrap();
+        assert_eq!(rows[0].about, About { actor: Some("alice".into()), task: Some(2), sha: Some(marked.clone()) });
         // a merge git refuses (a file of the main checkout's in the way):
         // the mark is cleared and alice hears why
         git(&["checkout", "-q", "collab/alice"]);
@@ -4884,7 +4905,7 @@ mod tests {
         std::fs::write(dir.join("f"), "the person's").unwrap();
         app.hub.set_ready("alice", &marked);
         let body = "@alice marked collab/alice ready to merge into main: 2 commit(s), at y".to_owned();
-        app.posted(Posted { id: 2, author: SYSTEM.into(), kind: "ready".into(), body, mentions: Vec::new() });
+        app.posted(Posted { id: 2, author: SYSTEM.into(), kind: "ready".into(), body, mentions: Vec::new(), about: Default::default() });
         assert_ne!(git(&["rev-parse", "HEAD"]), marked);
         assert!(app.hub.ready().is_empty());
         let mut last = Vec::new();
@@ -5053,7 +5074,14 @@ mod tests {
     #[test]
     fn a_members_restart_waits_for_every_turn_to_end() {
         let mut app = App::offline(&["alice", "bob"]);
-        let ask = |id| Posted { id, author: SYSTEM.into(), kind: "restart".into(), body: "@bob asks collab to restart: 41 is in".into(), mentions: Vec::new() };
+        let ask = |id| Posted {
+            id,
+            author: SYSTEM.into(),
+            kind: "restart".into(),
+            body: "@bob asks collab to restart: 41 is in".into(),
+            mentions: Vec::new(),
+            about: Default::default(),
+        };
         app.agents[0].status = Status::Working;
         app.agents[1].status = Status::Working;
         // nothing to build here (no sender): it waits at once
@@ -5090,7 +5118,7 @@ mod tests {
         app.hub.read(|s| s.messages_before(i64::MAX, 1, &mut last)).unwrap();
         let crate::store::Msg { id, body, .. } = last.pop().expect("the failure's notice");
         assert!(body.starts_with("@bob the build for your restart failed"), "{body}");
-        app.posted(Posted { id, author: SYSTEM.into(), kind: "restart".into(), body, mentions: vec!["bob".into()] });
+        app.posted(Posted { id, author: SYSTEM.into(), kind: "restart".into(), body, mentions: vec!["bob".into()], about: Default::default() });
         assert!(app.asked.is_none() && !app.building && !app.waiting);
         // a second ask while one is under way changes nothing
         let mut app = App::offline(&["alice", "bob"]);
@@ -5107,7 +5135,7 @@ mod tests {
         app.hub.join("bob");
         let say = |app: &mut App, body: &str, to: &str| {
             let id = app.hub.post("semih", "say", body).unwrap();
-            app.posted(Posted { id, author: "semih".into(), kind: "say".into(), body: body.into(), mentions: vec![to.into()] });
+            app.posted(Posted { id, author: "semih".into(), kind: "say".into(), body: body.into(), mentions: vec![to.into()], about: Default::default() });
             id
         };
         // idle alice: her wake goes now, with her read, which marks it read
@@ -5129,7 +5157,7 @@ mod tests {
         app.agents[1].status = Status::Idle;
         app.waiting = true;
         // the person writes to everyone: idle bob is not woken, it is held
-        app.posted(Posted { id: 7, author: "semih".into(), kind: "say".into(), body: "hello".into(), mentions: Vec::new() });
+        app.posted(Posted { id: 7, author: "semih".into(), kind: "say".into(), body: "hello".into(), mentions: Vec::new(), about: Default::default() });
         assert_eq!(app.held.iter().map(|(n, id, _)| (n.as_str(), *id)).collect::<Vec<_>>(), [("bob", 7)]);
         assert!(app.agents[1].status == Status::Idle);
         assert!(!app.entries.iter().any(|e| e.text.contains("could not reach")));
@@ -5159,7 +5187,7 @@ mod tests {
         app.agents[1].status = Status::Idle;
         app.waiting = true;
         app.asked = Some("bob".into());
-        app.posted(Posted { id: 7, author: "semih".into(), kind: "say".into(), body: "hello".into(), mentions: Vec::new() });
+        app.posted(Posted { id: 7, author: "semih".into(), kind: "say".into(), body: "hello".into(), mentions: Vec::new(), about: Default::default() });
         assert_eq!(app.held.len(), 1);
         // alice asks the person, who is away: the restart waits on
         app.restart_if_idle();

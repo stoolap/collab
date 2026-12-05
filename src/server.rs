@@ -31,7 +31,7 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 use stoolap::Database;
 
-use crate::hub::{self, Hub, SYSTEM, Woke};
+use crate::hub::{self, About, Hub, SYSTEM, Woke};
 use crate::mcp;
 use crate::paths::Paths;
 use crate::store::{self, Msg, Refusal, Session};
@@ -855,8 +855,9 @@ impl Conn {
                         }
                         // with a check, its pass wakes the reviewer, once
                         let checked = check.is_some() && head.is_some() && !carry;
+                        let about = About { actor: Some(self.name.clone()), task: Some(a.id), sha: head.clone() };
                         if claim {
-                            self.hub.post(SYSTEM, call.name, &b.scratch).map_err(db)?;
+                            self.hub.notice_to(call.name, &b.scratch, None, about).map_err(db)?;
                         } else {
                             if let Some(r) = &reviewer {
                                 if checked {
@@ -886,7 +887,7 @@ impl Conn {
                                 let _ = write!(b.scratch, "\nshot: {}", to.display());
                             }
                             let wake = if checked { None } else { reviewer.as_deref() };
-                            self.hub.notice_to("done", &b.scratch, wake).map_err(db)?;
+                            self.hub.notice_to("done", &b.scratch, wake, about).map_err(db)?;
                         }
                         // alone, a finished task is approved as it is, or
                         // once its check passes
@@ -944,7 +945,8 @@ impl Conn {
                         let title = std::mem::take(&mut b.scratch);
                         let verb = if a.reopen { "gave back" } else { "dropped" };
                         let _ = write!(b.scratch, "@{} {verb} task {} ({title}): {reason}", self.name, a.id);
-                        self.hub.notice_to("drop", &b.scratch, None).map_err(db)?;
+                        let about = About { actor: Some(self.name.clone()), task: Some(a.id), sha: None };
+                        self.hub.notice_to("drop", &b.scratch, None, about).map_err(db)?;
                         let _ = write!(b.text, "{verb} task {}", a.id);
                         Ok(Some(true))
                     }
@@ -1016,7 +1018,8 @@ impl Conn {
                 if let Some(n) = note {
                     let _ = write!(b.scratch, ": {n}");
                 }
-                self.hub.notice_to("metric", &b.scratch, None).map_err(db)?;
+                let about = About { actor: Some(self.name.clone()), task: Some(a.task), sha: head };
+                self.hub.notice_to("metric", &b.scratch, None, about).map_err(db)?;
                 let _ = write!(b.text, "measured task {}: {said}", a.task);
                 Ok(Some(true))
             }
@@ -1083,7 +1086,8 @@ impl Conn {
                 }
                 b.scratch.clear();
                 let _ = write!(b.scratch, "@{} asks collab to restart: {reason}", self.name);
-                self.hub.notice_to("restart", &b.scratch, None).map_err(db)?;
+                let about = About { actor: Some(self.name.clone()), ..About::default() };
+                self.hub.notice_to("restart", &b.scratch, None, about).map_err(db)?;
                 b.text.push_str(
                     "collab builds itself, then restarts once every member's turn has ended (yours too): end your turn. \
                      You go on in the same conversation; a failed build comes back to you instead.",
@@ -1169,7 +1173,7 @@ impl Conn {
         self.hub.set_ready(&self.name, &commit);
         notice.clear();
         let _ = write!(notice, "@{} marked {branch} ready to merge into {base}: {count} commit(s), at {head}", self.name);
-        self.hub.post(SYSTEM, "ready", notice)?;
+        self.hub.notice_to("ready", notice, None, About { actor: Some(self.name.clone()), task: None, sha: Some(commit.clone()) })?;
         let _ = write!(
             out,
             "marked {branch} ready at {}; collab merges that commit into {base} now. Commit again and you call ready again.",
@@ -1460,7 +1464,7 @@ pub fn hand_over_reviews(hub: &Hub, gone: &str) -> stoolap::Result<Vec<i64>> {
             ),
             None => format!("@{gone} cannot review task {id} by @{owner}; no one else is here: any member may review it"),
         };
-        hub.notice_to("review", &body, to.as_deref())?;
+        hub.notice_to("review", &body, to.as_deref(), About { actor: Some(gone.to_owned()), task: Some(id), sha: None })?;
     }
     Ok(ids)
 }
@@ -1525,7 +1529,7 @@ pub fn review(
     // approved commit that has its change, as it was or rebased: git cherry
     // marks none of its commits "+", not in the later one
     let done = hub.done_at(id).or_else(|| git(root, &["rev-parse", "--verify", "--quiet", &format!("collab/{owner}")]));
-    if approve && let Some(c) = done {
+    if approve && let Some(c) = done.clone() {
         let later = hub.approved_at(&owner).filter(|p| *p != c && git(root, &["cherry", p, &c]).is_some_and(|out| !out.lines().any(|l| l.starts_with('+'))));
         if later.is_none() {
             hub.set_approved(&owner, &c)?;
@@ -1540,7 +1544,7 @@ pub fn review(
         let _ = write!(text, "\n- nit: {n}");
     }
     text.push_str(if approve { APPROVED_END } else { SENT_BACK_END });
-    hub.notice_to("review", &text, Some(&owner))?;
+    hub.notice_to("review", &text, Some(&owner), About { actor: Some(reviewer.to_owned()), task: Some(id), sha: done })?;
     let _ = write!(out, "{verb} task {id}");
     Ok(true)
 }
@@ -1621,18 +1625,19 @@ fn run_check(hub: Arc<Hub>, root: Arc<Path>, data: Arc<Path>, id: i64, commit: S
             }
             Err(why) => Some(why),
         };
+        let about = || About { actor: None, task: Some(id), sha: Some(commit.clone()) };
         let result = match failed {
             None if reviewer.is_none() => hub.set_approved(&owner, &commit).and_then(|()| {
                 let what = if carry { "its approval carries over the rebase" } else { "approved, as no member reviews it" };
                 let text = format!("✓ task {id}'s check passed at {short} in {took}: {what}, @{owner} can call ready");
-                hub.notice_to("check", &text, Some(&owner))
+                hub.notice_to("check", &text, Some(&owner), about())
             }),
             // the reviewer's one wake: its done note is in the done notice
             None => {
                 let to = reviewer
                     .as_deref()
                     .map_or(String::new(), |r| format!(": @{r} reviews it: look at the change, then call review with task {id} to approve it or send it back"));
-                hub.notice_to("check", &format!("✓ task {id}'s check passed at {short} in {took}{to}"), reviewer.as_deref())
+                hub.notice_to("check", &format!("✓ task {id}'s check passed at {short} in {took}{to}"), reviewer.as_deref(), about())
             }
             Some(why) => {
                 // sent back as a review would, so the reviewer is done with it
@@ -1643,7 +1648,7 @@ fn run_check(hub: Arc<Hub>, root: Arc<Path>, data: Arc<Path>, id: i64, commit: S
                 };
                 match review(&hub, &root, SYSTEM, id, false, &note, &[why.as_str()], &[], &mut out) {
                     Ok(true) => Ok(0),
-                    _ => hub.notice_to("check", &format!("✗ task {id}: {note}, so it is not approved: {why}"), Some(&owner)),
+                    _ => hub.notice_to("check", &format!("✗ task {id}: {note}, so it is not approved: {why}"), Some(&owner), about()),
                 }
             }
         };

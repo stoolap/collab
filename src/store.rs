@@ -68,6 +68,10 @@ pub fn init_schema(db: &Database) -> Result<()> {
         "ALTER TABLE messages ADD COLUMN kept BOOLEAN",
         // what its last owner left for the next one
         "ALTER TABLE tasks ADD COLUMN handoff TEXT",
+        // what a notice of collab's is about, read as fields, not from its text
+        "ALTER TABLE messages ADD COLUMN actor TEXT",
+        "ALTER TABLE messages ADD COLUMN task INTEGER",
+        "ALTER TABLE messages ADD COLUMN sha TEXT",
     ] {
         match db.execute(sql, ()) {
             Ok(_) | Err(stoolap::Error::DuplicateColumn) => {}
@@ -84,6 +88,18 @@ pub struct Recent {
     pub kind: String,
     pub body: String,
     pub at: Option<chrono::DateTime<chrono::Utc>>,
+    pub about: About,
+}
+
+/// What a notice of collab's is about: its member (the one who claimed,
+/// finished, reviewed, measured or asked, or whose branch it merged or
+/// did not), its task and its commit. Empty for a member's post, and for a
+/// notice from before collab stored it.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct About {
+    pub actor: Option<String>,
+    pub task: Option<i64>,
+    pub sha: Option<String>,
 }
 
 /// A task's status, owner, title and the task it is part of.
@@ -197,11 +213,11 @@ pub enum Refusal {
 impl Session {
     pub fn new(db: Database) -> Result<Session> {
         Ok(Session {
-            insert_msg: db.prepare("INSERT INTO messages (id, author, kind, body) VALUES ($1, $2, $3, $4)")?,
+            insert_msg: db.prepare("INSERT INTO messages (id, author, kind, body, actor, task, sha) VALUES ($1, $2, $3, $4, $5, $6, $7)")?,
             delete_msg: db.prepare("DELETE FROM messages WHERE id = $1 AND author = $2")?,
             read_msgs: db.prepare("SELECT id, author, kind, body FROM messages WHERE id > $1 ORDER BY id LIMIT $2")?,
             older_msgs: db.prepare("SELECT id, author, kind, body FROM messages WHERE id < $1 ORDER BY id DESC LIMIT $2")?,
-            recent_msgs: db.prepare("SELECT id, author, kind, body, at FROM messages WHERE kind <> 'join' AND kind <> 'leave' ORDER BY id DESC LIMIT $1")?,
+            recent_msgs: db.prepare("SELECT id, author, kind, body, at, actor, task, sha FROM messages WHERE kind <> 'join' AND kind <> 'leave' ORDER BY id DESC LIMIT $1")?,
             last_msg: db.prepare("SELECT MAX(id) FROM messages")?,
             last_task: db.prepare("SELECT MAX(id) FROM tasks")?,
             open_leaves: db.prepare("SELECT COUNT(*) FROM tasks t WHERE t.status = 'open' AND NOT EXISTS (SELECT 1 FROM tasks p WHERE p.parent = t.id)")?,
@@ -341,8 +357,9 @@ impl Session {
         done
     }
 
-    pub fn post(&self, id: i64, author: &str, kind: &str, body: &str) -> Result<()> {
-        self.insert_msg.execute((id, author, kind, body))?;
+    pub fn post(&self, id: i64, author: &str, kind: &str, body: &str, about: &About) -> Result<()> {
+        let About { actor, task, sha } = about;
+        self.insert_msg.execute((id, author, kind, body, actor.as_deref(), *task, sha.as_deref()))?;
         Ok(())
     }
 
@@ -365,6 +382,11 @@ impl Session {
                 kind: text(r, 2).to_owned(),
                 body: text(r, 3).to_owned(),
                 at: r.get(4).and_then(Value::as_timestamp),
+                about: About {
+                    actor: r.get(5).and_then(Value::as_str).map(str::to_owned),
+                    task: r.get(6).and_then(Value::as_int64),
+                    sha: r.get(7).and_then(Value::as_str).map(str::to_owned),
+                },
             });
         }
         out.reverse();
