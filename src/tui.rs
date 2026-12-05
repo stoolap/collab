@@ -1895,6 +1895,9 @@ impl App {
     /// Marks a request answered and puts its member back to work.
     fn settle(&mut self, ix: usize, state: AskState) {
         self.entries[ix].kind = Kind::Ask(state);
+        // how long the member waited on it, for the Tape
+        let e = &mut self.entries[ix];
+        e.took = e.took.or(Some(e.since.elapsed()));
         if let Some(a) = self.entries[ix].agent {
             let still = self.asks.iter().any(|&j| self.entries[j].agent == Some(a));
             if !still && self.agents[a].status == Status::Asking {

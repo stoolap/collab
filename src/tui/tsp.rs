@@ -1271,10 +1271,11 @@ impl App {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
         let ms = |since: Instant| now.saturating_sub(since.elapsed().as_millis() as u64);
         let mut start = now;
-        // each member's calls in one pass over the stream, its latest only
+        // each member's calls, and the permissions it waited on, in one pass
+        // over the stream, its latest only
         let mut calls: Vec<Vec<usize>> = vec![Vec::new(); self.agents.len()];
         for (n, e) in self.entries.iter().enumerate().rev() {
-            if let (Kind::Tool(_), Some(i)) = (e.kind, e.agent)
+            if let (Kind::Tool(_) | Kind::Ask(_), Some(i)) = (e.kind, e.agent)
                 && calls.get(i).is_some_and(|c| c.len() < TAPE_SPANS)
             {
                 calls[i].push(n);
@@ -1285,24 +1286,20 @@ impl App {
             let mut spans: Vec<Node<Msg>> = Vec::new();
             for &n in calls[i].iter().rev() {
                 let e = &self.entries[n];
-                let Kind::Tool(state) = e.kind else { continue };
                 let t0 = ms(e.since);
                 start = start.min(t0);
-                let state = match state {
-                    ToolState::Running => "run",
-                    ToolState::Failed => "err",
+                // a permission it waited on: open while it waits, red once denied
+                let state = match e.kind {
+                    Kind::Tool(ToolState::Running) | Kind::Ask(AskState::Pending) => "run",
+                    Kind::Tool(ToolState::Failed) | Kind::Ask(AskState::Denied | AskState::Withdrawn) => "err",
                     _ => "ok",
                 };
-                // the tool colors its category; a file it read or edited is a door
                 let line = tool_line(&e.text);
-                let mut span = ui::row()
-                    .key(n)
-                    .role("omp.tape.span")
-                    .prop("t0", t0)
-                    .prop("state", state)
-                    .prop("label", cut(&e.text, 80))
-                    .prop("tool", line.name.to_lowercase());
-                if matches!(line.name, "Read" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit") && !line.target.is_empty() {
+                let ask = matches!(e.kind, Kind::Ask(_));
+                let (label, tool) = if ask { (format!("asks: {}", cut(&e.text, 74)), "ask".to_owned()) } else { (cut(&e.text, 80), line.name.to_lowercase()) };
+                // the tool colors its category; a file it read or edited is a door
+                let mut span = ui::row().key(n).role("omp.tape.span").prop("t0", t0).prop("state", state).prop("label", label).prop("tool", tool);
+                if !ask && matches!(line.name, "Read" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit") && !line.target.is_empty() {
                     span = span.prop("target", serde_json::json!({ "kind": "file", "value": line.target }));
                 }
                 if let Some(took) = e.took {
@@ -1310,17 +1307,18 @@ impl App {
                 }
                 spans.push(span.into());
             }
-            lanes.push(
-                ui::col()
-                    .key(a.name.clone())
-                    .role("omp.tape.lane")
-                    .prop("ref", a.name.clone())
-                    .prop("name", format!("@{}", a.name))
-                    .prop("kind", "agent")
-                    .prop("status", tray_status(a).0)
-                    .children(spans)
-                    .into(),
-            );
+            // its spend beside its name, as omp's lanes have it
+            let mut lane = ui::col()
+                .key(a.name.clone())
+                .role("omp.tape.lane")
+                .prop("ref", a.name.clone())
+                .prop("name", format!("@{}", a.name))
+                .prop("kind", "agent")
+                .prop("status", tray_status(a).0);
+            if a.cost() > 0.0 {
+                lane = lane.prop("meta", format!("${:.2}", a.cost()));
+            }
+            lanes.push(lane.children(spans).into());
         }
         let value = |a: &tern_sdk::wire::Action| a.value.as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_owned();
         let tape = ui::col()
@@ -3995,6 +3993,18 @@ mod tests {
         assert!(t["p"]["start"].as_u64().unwrap() <= span["t0"].as_u64().unwrap());
         app.agent_event(0, AgentEvent::ToolResult { id: "1".into(), is_error: true, text: "error".into() });
         let span = tape(&app)["c"][0]["c"][0]["p"].clone();
+        assert!(span["state"] == "err" && span["t1"].as_u64() >= span["t0"].as_u64(), "{span}");
+        // a permission it waits on is a span too, open until answered; its
+        // spend is the lane's meta
+        assert!(tape(&app)["c"][0]["p"].get("meta").is_none());
+        let ix = app.entry("alice", Some(0), Kind::Ask(AskState::Pending), "Bash git push".into(), String::new());
+        app.agents[0].on_turn_end(1.2, 0);
+        let lane = tape(&app)["c"][0].clone();
+        let span = lane["c"][1]["p"].clone();
+        assert!(span["state"] == "run" && span.get("t1").is_none() && span["label"] == "asks: Bash git push" && span["tool"] == "ask", "{span}");
+        assert_eq!(lane["p"]["meta"], "$1.20");
+        app.settle(ix, AskState::Denied);
+        let span = tape(&app)["c"][0]["c"][1]["p"].clone();
         assert!(span["state"] == "err" && span["t1"].as_u64() >= span["t0"].as_u64(), "{span}");
     }
 
