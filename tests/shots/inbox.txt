@@ -1,12 +1,14 @@
 # ann's post to the person: the stream, My Messages' list, then the post read whole
 settle 5
 shot stream
-click 80 674
+click 120 664
 wait 1500
 move 600 300
 wait 800
 shot list
-click 200 118
+move 600 393
+wait 300
+click 600 393
 wait 1500
 move 600 300
 wait 800

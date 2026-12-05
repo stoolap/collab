@@ -895,13 +895,27 @@ impl App {
             ui::overlay()
                 .key(key.to_owned())
                 .head(head.to_owned())
-                .side(if key == "inbox" { ui::OverlaySide::Left } else { ui::OverlaySide::Right })
+                .side(ui::OverlaySide::Right)
                 .size(ui::OverlaySize::Md)
                 .prop("actions", serde_json::json!({"outside": "close"}))
                 .on_action("close", Msg::ClosePanel)
                 .children(rows)
                 // after the rows: a slot is a last child
                 .end(close_x())
+                .into()
+        };
+        // My messages: a wide window in the middle, as Spend, to read and
+        // write in; its head's end holds what it needs at hand
+        let inbox = |rows: Vec<Node<Msg>>, end: Node<Msg>| -> Node<Msg> {
+            ui::overlay()
+                .key("inbox")
+                .head("My messages")
+                .size(ui::OverlaySize::Lg)
+                .modal(true)
+                .prop("actions", serde_json::json!({"outside": "close"}))
+                .on_action("close", Msg::ClosePanel)
+                .children(rows)
+                .end(end)
                 .into()
         };
         match self.panel {
@@ -956,11 +970,13 @@ impl App {
                 let e = &self.entries[i];
                 let (kind, body) = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).unwrap_or(("", &e.text));
                 let time = if kind.is_empty() { e.at.clone() } else { format!("{} · {kind}", e.at) };
+                // in the head, so a long post needs no scroll back up to them
                 let nav = ui::row()
                     .key("nav")
                     .gap(ui::Gap::Sm)
                     .child(ui::button("← Back").key("back").size(ui::ButtonSize::Sm).on_click(Msg::Read(None)))
-                    .child(ui::button("Show in stream").key("goto").size(ui::ButtonSize::Sm).on_click(Msg::Goto(i)));
+                    .child(ui::button("Show in stream").key("goto").size(ui::ButtonSize::Sm).on_click(Msg::Goto(i)))
+                    .child(close_x().key("x"));
                 let post = ui::message()
                     .key(i)
                     .prop("author", format!("@{}", e.who))
@@ -983,7 +999,7 @@ impl App {
                     .sendable(true)
                     .on_send(|t| Msg::Send(t.to_owned()))
                     .on_edit(|e| Msg::Edit(e.from, e.to, e.text.clone(), e.cursor, e.len));
-                let mut parts = vec![nav.into(), post.into()];
+                let mut parts = vec![post.into()];
                 // what that member thinks the person answers, a chip to take
                 let theirs = format!("@{} ", e.who);
                 if let Some(g) = self.ghosts.iter().find(|g| g.starts_with(&theirs))
@@ -993,7 +1009,7 @@ impl App {
                     parts.push(ui::suggestions().key("next").items(vec![chip]).on_activate(|g| Msg::Suggest(g.to_owned())).into());
                 }
                 parts.push(reply.into());
-                layer.push(sheet("inbox", "My messages", parts));
+                layer.push(inbox(parts, nav.into()));
             }
             Some((Panel::Inbox, _)) => {
                 // the posts to the person as a mail list: a row a post, newest first, who
@@ -1029,7 +1045,7 @@ impl App {
                 } else {
                     ui::list().key("posts").children(mine).on_select(|id| Msg::Read(id.rsplit('.').next().and_then(|n| n.parse().ok()))).into()
                 };
-                layer.push(sheet("inbox", "My messages", vec![body]));
+                layer.push(inbox(vec![body], close_x().into()));
             }
             Some((Panel::Keys, _)) => layer.push(keys_panel(self.rules_help())),
             Some((Panel::Diff, _)) => layer.extend(self.diff_panel()),
@@ -4326,7 +4342,11 @@ mod tests {
         app.panel = Some((Panel::Inbox, 0));
         let view = app.view();
         let sheet = view.regions()[2].expect("the layer").child_nodes()[0].to_json();
-        assert_eq!((&sheet["p"]["head"], &sheet["p"]["side"]), (&serde_json::json!("My messages"), &serde_json::json!("left")));
+        // a wide window in the middle, as Spend, not a sheet at a side
+        assert_eq!(
+            (&sheet["p"]["head"], sheet["p"].get("side"), &sheet["p"]["size"], &sheet["p"]["modal"]),
+            (&serde_json::json!("My messages"), None, &serde_json::json!("lg"), &serde_json::json!(true))
+        );
         // an × at its head closes it
         assert!(sheet.to_string().contains(r#""icon":"x""#), "{sheet}");
         // a mail list: who and the kind, the first line, "new" while unread,
@@ -4361,6 +4381,12 @@ mod tests {
         for want in [r#""text":"← Back""#, r#""text":"Show in stream""#, r#""author":"@bob""#, "question", "@semih and this?"] {
             assert!(s.contains(want), "{want} missing: {s}");
         }
+        // Back, Show in stream and the × in its head, at hand however long
+        // the post: the head's end is its last child, the post its first
+        let kids = sheet["c"].as_array().unwrap();
+        let end = kids.last().unwrap().to_string();
+        assert!(end.contains("← Back") && end.contains("Show in stream") && end.contains(r#""icon":"x""#), "{end}");
+        assert!(!kids[0].to_string().contains("← Back"), "{}", kids[0]);
         let reply = &sheet["c"].as_array().unwrap().iter().find(|c| c["p"]["key"] == "reply").expect("a reply")["p"];
         assert_eq!(reply["placeholder"], "Reply to @bob");
         // bob's next-message guess is a chip over the reply, without the name
