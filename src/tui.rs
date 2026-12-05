@@ -1840,7 +1840,9 @@ impl App {
             "take open work, or start what moves the project".to_owned()
         } else {
             let list: String = kept.iter().map(|m| format!("\n- #{}: {}", m.id, m.body.lines().next().unwrap_or_default())).collect();
-            format!("take open work, or open a task for the next step toward what the user keeps:{list}\n\nInvent no other work")
+            format!(
+                "take open work; else, if one of these the user keeps is a goal, open a task for its next step and invent no other work:{list}\n\nWith no goal among them (a rule is not one), start what moves the project"
+            )
         };
         for i in 0..self.agents.len() {
             let name = self.agents[i].name.clone();
@@ -5932,7 +5934,8 @@ mod tests {
         app.held.clear();
         app.resume_held(Some(""), &[]);
         let s = said(&app);
-        assert!(s.contains(&format!("toward what the user keeps:\n- #{id}: Goal: collab on Windows\n\nInvent no other work.")), "{s}");
+        // a kept rule is no goal: the member then goes on as before
+        assert!(s.contains(&format!("is a goal, open a task for its next step and invent no other work:\n- #{id}: Goal: collab on Windows\n\nWith no goal among them (a rule is not one), start what moves the project.")), "{s}");
         assert!(!s.contains("first the paths"), "{s}");
     }
 

@@ -328,7 +328,12 @@ fn a_decision_the_person_keeps_is_in_every_brief_after() {
     let kept = format!("\n\nStanding decisions the user keeps; they hold until the user says otherwise:\n#{old} semih [say] no sed on files, ever\n");
     assert!(b.brief.ends_with(&kept), "{}", b.brief);
     // with the board empty, the next step goes toward them, nothing invented (poll 18)
-    assert!(b.brief.contains("add the next step toward them with `task` and claim it, and invent no other work"), "{}", b.brief);
+    // a goal among them, not a rule
+    assert!(
+        b.brief.contains("is a goal, add the next step toward it with `task` and claim it, and invent no other work. With no goal kept (a rule is not one)"),
+        "{}",
+        b.brief
+    );
     let (t, _) = a.call("query", json!({"sql": "SELECT id FROM messages WHERE kept = true"}));
     assert_eq!(t, format!("id\n{old}"));
 }
