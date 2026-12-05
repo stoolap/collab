@@ -1,5 +1,11 @@
-# ann's post to the person: the stream, My Messages' list, then the post read whole
-settle 5
+# ann's post to the person and a conversation on it: the stream, My Messages'
+# list, then the conversation read whole, long enough to fill the window
+settle 2
+# real time for inbox.sh's seven posts: waits are app time
+split down
+run "sleep 19" done
+close
+settle 3
 shot stream
 click 120 664
 wait 3000
