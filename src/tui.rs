@@ -3283,6 +3283,12 @@ impl App {
                             self.open_plan(s);
                             self.sel = None;
                         }
+                        // an edit opens in place, numbered as its card, as
+                        // a click on its head does
+                        None if !self.tern && matches!(self.entries[s].kind, Kind::Tool(_)) && !self.entries[s].diff.is_empty() => {
+                            let open = self.opened.contains(&s);
+                            self.on_msg(tsp::Msg::Unfold(s, !open));
+                        }
                         None => self.detail = Some((s, 0)),
                     }
                 }
@@ -7729,6 +7735,34 @@ mod tests {
         let ix = app.entry("alice", Some(0), Kind::Text, "1\n2\n3\n4\n5\n6\n7\n\n9".into(), String::new());
         let (lines, _) = app.render_entry(&app.entries[ix], false, false, 6, 80);
         assert!(lines[lines.len() - 2].to_string().ends_with('7'), "{lines:?}");
+    }
+
+    #[test]
+    fn enter_opens_an_edit_in_place_and_a_call_in_its_box() {
+        let mut app = app();
+        let text = |app: &App| -> String {
+            let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();
+            term.draw(|f| app.draw(f)).unwrap();
+            buffer_text(term.backend().buffer(), false)
+        };
+        let enter = |app: &mut App| app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+        let content = (1..=15).map(|n| format!("let x{n} = {n};")).collect::<Vec<_>>().join("\n");
+        let input = serde_json::json!({ "file_path": "/x/a.rs", "content": content });
+        app.agent_event(0, AgentEvent::ToolUse { id: "1".into(), name: "Write".into(), input });
+        let w = app.entries.len() - 1;
+        assert!(!text(&app).contains("let x15"));
+        app.sel = Some(w);
+        enter(&mut app);
+        let s = text(&app);
+        assert!(app.detail.is_none() && s.contains("15 + let x15 = 15;") && !s.contains("more lines"), "{s}");
+        enter(&mut app);
+        assert!(!app.opened.contains(&w) && !text(&app).contains("let x15"));
+        // a call's whole output is still its box
+        tool(&mut app, "2", "ls");
+        let b = app.entries.len() - 1;
+        app.sel = Some(b);
+        enter(&mut app);
+        assert_eq!(app.detail, Some((b, 0)));
     }
 
     #[test]
