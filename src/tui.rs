@@ -2847,6 +2847,44 @@ impl App {
                 _ => {}
             }
         }
+        // the Diff panel's keys, as tern's clicks: ←→ a file, ↑↓ a line,
+        // Enter a note on it, a or b the verdict, written in the composer
+        if !self.tern
+            && self.noting.is_none()
+            && let (Some((Panel::Diff, row)), Some((id, _, files, pick))) = (self.panel, &self.diff)
+        {
+            let (id, n, pick) = (*id, files.len().max(1), *pick);
+            let last = files.get(pick).map_or(0, |f| tsp::patch_rows(&f.1).len().saturating_sub(1)) as u16;
+            let file = |d: &mut Option<(Option<i64>, String, Vec<DiffFile>, usize)>, to: usize| {
+                if let Some(d) = d {
+                    d.3 = to;
+                }
+            };
+            match k.code {
+                KeyCode::Up => self.panel = Some((Panel::Diff, row.saturating_sub(1))),
+                KeyCode::Down => self.panel = Some((Panel::Diff, (row + 1).min(last))),
+                KeyCode::PageUp => self.panel = Some((Panel::Diff, row.saturating_sub(20))),
+                KeyCode::PageDown => self.panel = Some((Panel::Diff, row.saturating_add(20).min(last))),
+                KeyCode::Left | KeyCode::BackTab => {
+                    file(&mut self.diff, (pick + n - 1) % n);
+                    self.panel = Some((Panel::Diff, 0));
+                }
+                KeyCode::Right | KeyCode::Tab => {
+                    file(&mut self.diff, (pick + 1) % n);
+                    self.panel = Some((Panel::Diff, 0));
+                }
+                KeyCode::Enter => self.note_on(row as usize),
+                KeyCode::Char(c @ ('a' | 'b')) if !ctrl => {
+                    if let Some(id) = id {
+                        self.input.set(format!("/review {id} {} ", if c == 'a' { "ok" } else { "back" }));
+                        self.panel = None;
+                    }
+                }
+                KeyCode::Esc | KeyCode::Char('q') => self.panel = None,
+                _ => {}
+            }
+            return;
+        }
         // a reply under a post in My messages takes the keys but Esc
         if let Some((open, scroll)) = self.panel
             && ((self.replying().is_none() && self.noting.is_none()) || k.code == KeyCode::Esc)
@@ -2979,8 +3017,15 @@ impl App {
                 }
             }
             KeyCode::Enter => {
+                // a done notice waiting on a review opens its change
                 if let Some(s) = self.sel {
-                    self.detail = Some((s, 0));
+                    match self.review_of(&self.entries[s]).map(|r| r.0).filter(|_| !self.tern) {
+                        Some(id) => {
+                            self.open_diff(id);
+                            self.sel = None;
+                        }
+                        None => self.detail = Some((s, 0)),
+                    }
                 }
             }
             KeyCode::Esc => {
@@ -4052,6 +4097,9 @@ impl App {
                 .block(Block::default().borders(Borders::ALL).title(format!(" {} · {} · Esc closes ", e.at, e.who)));
             f.render_widget(p, area);
         }
+        if let Some((Panel::Diff, row)) = self.panel {
+            return self.draw_diff(f, f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 }), row as usize);
+        }
         if let Some((open, scroll)) = self.panel {
             let mut area = f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 });
             let mut board = String::new();
@@ -4680,6 +4728,109 @@ impl App {
         f.render_widget(Paragraph::new(lines), area);
     }
 
+    /// The Diff panel, as tern's: the files at the left with their +/−
+    /// lines, the picked one's lines at the right, `row` the line picked
+    /// (with a task's notes under their lines); the note being written and
+    /// the verdict's keys under them.
+    fn draw_diff(&self, f: &mut Frame, area: Rect, row: usize) {
+        let Some((id, head, files, pick)) = &self.diff else { return };
+        let dim = Style::default().fg(Color::DarkGray);
+        let keys = match id {
+            Some(_) => " ←→ file · ↑↓ line · Enter notes it · a approve · b send back · Esc closes ",
+            None => " ←→ file · ↑↓ scroll · Esc closes ",
+        };
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .title(format!(" {head} · {} file{} ", files.len(), if files.len() == 1 { "" } else { "s" }))
+            .title_bottom(Line::styled(keys, dim));
+        f.render_widget(Clear, area);
+        let inner = block.inner(area);
+        f.render_widget(block, area);
+        let foot = if id.is_none() {
+            0
+        } else if self.noting.is_some() {
+            2
+        } else {
+            1
+        };
+        let [split, foot_area] = Layout::vertical([Constraint::Min(1), Constraint::Length(foot)]).areas(inner);
+        let [left, right] = Layout::horizontal([Constraint::Percentage(28), Constraint::Percentage(72)]).areas(split);
+        // the files, the picked one in view
+        let skip = pick.saturating_sub(left.height.saturating_sub(1) as usize);
+        let names: Vec<Line> = files
+            .iter()
+            .enumerate()
+            .skip(skip)
+            .map(|(n, (path, _, stat))| {
+                let style = if n == *pick { Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD) } else { Style::default() };
+                Line::from(vec![Span::styled(path.clone(), style), Span::styled(format!(" {stat}"), dim)])
+            })
+            .collect();
+        f.render_widget(Paragraph::new(names).block(Block::default().borders(Borders::RIGHT).border_style(dim)), left);
+        let Some((path, patch, _)) = files.get(*pick) else {
+            return f.render_widget(Paragraph::new(Line::styled(" No change against the main checkout", dim)), right);
+        };
+        // the picked file's lines, each its number; a task's picked one marked
+        let mut lines = Vec::new();
+        let mut at = 0;
+        for (n, (mark, num, text)) in tsp::patch_rows(patch).into_iter().enumerate() {
+            if n == row {
+                at = lines.len();
+            }
+            let mut line = match num {
+                None => Line::styled(format!(" {text}"), Style::default().fg(Color::Cyan)),
+                Some(num) => {
+                    let color = match mark {
+                        '+' => Color::Green,
+                        '-' => Color::Red,
+                        _ => Color::Gray,
+                    };
+                    Line::from(vec![Span::styled(format!("{num:>5} "), dim), Span::styled(format!("{mark} {text}"), Style::default().fg(color))])
+                }
+            };
+            if n == row && id.is_some() {
+                line = line.patch_style(Modifier::REVERSED);
+            }
+            lines.push(line);
+            for note in self.notes.iter().filter(|x| Some(x.task) == *id && x.path == *path && x.row == n) {
+                lines.push(Line::styled(format!("       ✎ {}", note.text), Style::default().fg(Color::Yellow)));
+            }
+        }
+        // a commit's scrolls; a task's keeps its picked line in view
+        let top = if id.is_some() { at.saturating_sub(right.height.saturating_sub(1) as usize) } else { row };
+        f.render_widget(
+            Paragraph::new(lines).scroll((top.min(u16::MAX as usize) as u16, 0)),
+            right.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }),
+        );
+        let Some(task) = id else { return };
+        let mut foot_lines = Vec::new();
+        if let Some((noted, _)) = self.noting {
+            let at = tsp::patch_rows(patch).get(noted).and_then(|r| r.1).map_or(String::new(), |n| format!("{path}:{n}"));
+            let (before, after) = self.input.text().split_at(self.input.cursor());
+            foot_lines.push(Line::from(vec![
+                Span::styled(format!("✎ {at}: "), Style::default().fg(Color::Yellow)),
+                Span::raw(before.to_owned()),
+                Span::styled("▏", Style::default().fg(Color::Yellow)),
+                Span::raw(after.to_owned()),
+            ]));
+            foot_lines.push(Line::styled("Enter adds the note · Esc drops it", dim));
+        } else {
+            let with = match self.notes.iter().filter(|x| x.task == *task).count() {
+                0 => String::new(),
+                1 => " · 1 note".to_owned(),
+                n => format!(" · {n} notes"),
+            };
+            let key = Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD);
+            foot_lines.push(Line::from(vec![
+                Span::styled("a", key),
+                Span::raw(format!(" Approve{with}   ")),
+                Span::styled("b", key),
+                Span::raw(format!(" Send back{with}")),
+            ]));
+        }
+        f.render_widget(Paragraph::new(foot_lines), foot_area);
+    }
+
     fn draw_input(&self, f: &mut Frame, area: Rect, rows: Vec<String>, cursor: (usize, usize)) {
         let [rule, area] = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(area);
         // whom it goes to is the bar's under it; a reply's, its post's writer
@@ -5191,6 +5342,11 @@ impl App {
         }
         // an edit shows its first changed lines; Enter opens them all
         let indent = " ".repeat(6 + who_w + 3);
+        // a done waiting on a review: what it changes, and Enter opens it
+        if let Some((_, _, stat)) = self.review_of(e).filter(|_| !self.tern) {
+            let stat = if stat.is_empty() { String::new() } else { format!("{stat} · ") };
+            out.push(Line::styled(format!("{indent}{stat}Enter: its diff, to approve or send back"), Style::default().fg(Color::Yellow)));
+        }
         for (mark, l) in e.diff.iter().take(DIFF_LINES) {
             let l: String = l.chars().take(body_w.saturating_sub(2)).collect();
             let mut line = diff_line(*mark, l);
@@ -7191,6 +7347,62 @@ mod tests {
         assert!(app.sel.is_none());
         app.handle(Ev::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT)));
         assert!(app.sel.is_some());
+    }
+
+    #[test]
+    fn a_done_waiting_on_review_opens_its_diff_to_note_and_answer() {
+        let mut app = app();
+        app.submit("/task Lexer");
+        let mut t = String::new();
+        app.hub.write(|s| s.claim(1, "alice", &mut t)).unwrap();
+        app.hub.write(|s| s.done(1, "alice", Some("x"), Some("bob"), &mut t)).unwrap();
+        app.posted(Posted {
+            id: 9,
+            author: SYSTEM.into(),
+            kind: "done".into(),
+            body: "@alice finished task 1 (x); @bob reviews it".into(),
+            mentions: Vec::new(),
+            about: Default::default(),
+        });
+        let ix = app.entries.len() - 1;
+        app.reviews = vec![(1, "c1".into(), "lex.rs +2 −1".into())];
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+        let mut draw = |app: &mut App| {
+            term.draw(|f| app.draw(f)).unwrap();
+            buffer_text(term.backend().buffer(), false)
+        };
+        assert!(draw(&mut app).contains("lex.rs +2 −1 · Enter: its diff, to approve or send back"));
+        // Enter on the notice opens the Diff panel, not its detail
+        app.sel = Some(ix);
+        app.key(KeyEvent::from(KeyCode::Enter));
+        assert!(app.panel == Some((Panel::Diff, 0)) && app.detail.is_none());
+        let patch = "diff --git a/src/lex.rs b/src/lex.rs\n@@ -10,2 +10,3 @@\n-let a = 1;\n+let a = 2;\n+let b = 3;\n";
+        let files = vec![("src/lex.rs".to_owned(), patch.to_owned(), "+2 −1".to_owned()), ("README.md".to_owned(), String::new(), "+1 −0".to_owned())];
+        app.diff = Some((Some(1), "task 1".into(), files, 0));
+        let s = draw(&mut app);
+        assert!(
+            s.contains("task 1 · 2 files") && s.contains("src/lex.rs +2 −1") && s.contains("10 + let a = 2;") && s.contains("a Approve   b Send back"),
+            "{s}"
+        );
+        // ↓ to a line, Enter writes a note on it, Enter adds it
+        app.input.set("my draft".into());
+        app.key(KeyEvent::from(KeyCode::Down));
+        app.key(KeyEvent::from(KeyCode::Down));
+        app.key(KeyEvent::from(KeyCode::Enter));
+        assert!(app.noting.as_ref().is_some_and(|n| n.0 == 2) && app.input.is_empty());
+        for c in "why 2?".chars() {
+            app.key(KeyEvent::from(KeyCode::Char(c)));
+        }
+        assert!(draw(&mut app).contains("✎ src/lex.rs:10: why 2?"));
+        app.key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!((app.notes.len(), app.input.text()), (1, "my draft"));
+        let s = draw(&mut app);
+        assert!(s.contains("✎ why 2?") && s.contains("a Approve · 1 note   b Send back · 1 note"), "{s}");
+        // → the next file, from its first line; b writes the verdict
+        app.key(KeyEvent::from(KeyCode::Right));
+        assert!(app.panel == Some((Panel::Diff, 0)) && app.diff.as_ref().is_some_and(|d| d.3 == 1));
+        app.key(KeyEvent::from(KeyCode::Char('b')));
+        assert_eq!((app.input.text(), app.panel.is_none()), ("/review 1 back ", true));
     }
 
     #[test]

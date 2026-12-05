@@ -35,6 +35,8 @@ use text::*;
 // the terminal's Help panel lists tern's keys, its tool cards read calls as tern's
 pub(super) use cards::{EDIT_LINES, KEYS, ToolLine, diff_hunks, input, loud, notice_note, notice_parts, output, tool_line};
 pub(super) use text::{closing, done_task, measure, presence, shot_of};
+// the TUI's Diff panel reads a file's lines as tern's does
+pub(super) use text::patch_rows;
 pub(super) use text::{subject, task_named};
 
 /// How many of the last entries the transcript holds.
@@ -2604,7 +2606,7 @@ impl App {
     /// The tasks in review, each with what its commit (the one done, else
     /// the owner's branch) changes against the main checkout. Runs git:
     /// read with `stale`, not on every frame.
-    fn in_review(&self) -> Vec<(i64, String, String)> {
+    pub(super) fn in_review(&self) -> Vec<(i64, String, String)> {
         let mut board = String::new();
         let _ = self.hub.board(&mut board);
         let mut out = Vec::new();
@@ -2619,7 +2621,7 @@ impl App {
 
     /// Task `id`'s change for the Diff panel, a file at a time: read from
     /// git once, as it opens.
-    fn open_diff(&mut self, id: i64) {
+    pub(super) fn open_diff(&mut self, id: i64) {
         let Some((_, commit, _)) = self.reviews.iter().find(|r| r.0 == id) else { return };
         let out = crate::server::git(&self.paths.root, &["diff", &format!("HEAD...{commit}")]).unwrap_or_default();
         // notes on an earlier done of it: its lines are others now
@@ -2631,7 +2633,7 @@ impl App {
     /// A line of a task's diff picked: a note on it is written in the
     /// panel's field, the composer's draft put aside meanwhile. A hunk's
     /// head takes none.
-    fn note_on(&mut self, row: usize) {
+    pub(super) fn note_on(&mut self, row: usize) {
         let Some((Some(_), _, files, pick)) = &self.diff else { return };
         if !files.get(*pick).is_some_and(|(_, patch, _)| patch_rows(patch).get(row).is_some_and(|r| r.1.is_some())) {
             return;
@@ -3536,7 +3538,7 @@ impl App {
     }
 
     /// The review of the task a done notice is of, while it waits for one.
-    fn review_of(&self, e: &super::Entry) -> Option<&(i64, String, String)> {
+    pub(super) fn review_of(&self, e: &super::Entry) -> Option<&(i64, String, String)> {
         let task = done_task(e)?;
         let review = self.reviews.iter().find(|(id, ..)| *id == task)?;
         // a task sent back and done again: only its latest notice

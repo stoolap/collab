@@ -228,7 +228,7 @@ pub(super) fn md_spans(line: &str) -> Vec<Span> {
 /// '-' or ' '), its number (in the new file; in the old for a line taken
 /// out) and its text; a hunk's head is '@' with no number. The file's own
 /// head lines are not rows.
-pub(super) fn patch_rows(patch: &str) -> Vec<(char, Option<u64>, String)> {
+pub(in crate::tui) fn patch_rows(patch: &str) -> Vec<(char, Option<u64>, String)> {
     let (mut old, mut new) = (0, 0);
     let mut rows = Vec::new();
     for l in patch.lines() {
