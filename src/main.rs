@@ -67,10 +67,12 @@ socket only, for members that join on their own (collab mcp --as NAME).",
         "\
 usage: collab status [DIR]
 
-Shows the group of the project in DIR (default .): from the running collab,
-who is online and what each does, the messages for you not read yet on its
-screen, and the open and claimed tasks; when it does not run, the members it
-last ran with and the board, read from its database without changing it.
+Shows the group of the project in DIR (default .), or of the nearest
+directory above it where a group has run, as git finds its repository: from
+the running collab, who is online and what each does, the messages for you
+not read yet on its screen, and the open and claimed tasks; when it does not
+run, the members it last ran with and the board, read from its database
+without changing it.
 
 example:
   collab status ~/src/app",
@@ -82,8 +84,9 @@ example:
         "\
 usage: collab say TEXT
 
-Posts TEXT to the group running for this directory, as you, the same as
-writing it on its screen: @name wakes that member. Prints the message's id.
+Posts TEXT to the group running for this directory, or for the nearest one
+above it, as you, the same as writing it on its screen: @name wakes that
+member. Prints the message's id.
 
 examples:
   collab say @alice the build is green again
@@ -97,7 +100,8 @@ examples:
 usage: collab read [-n N]
 
 Prints the latest N messages (default 20) of the group running for this
-directory, oldest first. It marks nothing read.
+directory, or for the nearest one above it, oldest first. It marks nothing
+read.
 
 example:
   collab read -n 50",
@@ -109,8 +113,8 @@ example:
         "\
 usage: collab tasks
 
-Prints the board of the group running for this directory: the open and
-claimed tasks, and the open polls.",
+Prints the board of the group running for this directory, or for the
+nearest one above it: the open and claimed tasks, and the open polls.",
     ),
     (
         "Tools",
@@ -378,14 +382,14 @@ fn group(cmd: &str, args: &[String]) -> std::io::Result<()> {
         ("read", [n, count]) if n == "-n" => (count.clone(), String::new()),
         _ => return Err(usage(cmd)),
     };
-    let out = shim::ask(&Paths::for_dir(Path::new("."))?, &person(), cmd, &arg, &body)?;
+    let out = shim::ask(&Paths::near(Path::new("."))?, &person(), cmd, &arg, &body)?;
     println!("{}", out.trim_end());
     Ok(())
 }
 
 /// `collab status [DIR]`: from the running collab, else from its database.
 fn status(args: &[String]) -> std::io::Result<()> {
-    let paths = Paths::for_dir(Path::new(args.first().map_or(".", String::as_str)))?;
+    let paths = Paths::near(Path::new(args.first().map_or(".", String::as_str)))?;
     let out = match shim::ask(&paths, &person(), "status", "", "") {
         Err(e) if matches!(e.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused) => server::status_offline(&paths)?,
         r => r?,

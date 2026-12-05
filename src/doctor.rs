@@ -45,7 +45,7 @@ fn line(mark: Mark, what: impl Into<String>, fix: impl Into<String>) -> Line {
 /// Checks the project in `dir` and prints a line a check; false when one
 /// stops collab.
 pub fn run(dir: &Path) -> std::io::Result<bool> {
-    let paths = Paths::for_dir(dir)?;
+    let paths = Paths::near(dir)?;
     let root = paths.root.as_path();
     let key = std::env::var_os("ANTHROPIC_API_KEY").is_some_and(|k| !k.is_empty());
     let mut lines = claude(output("claude", &["--version"], None), output("claude", &["auth", "status"], None), key);

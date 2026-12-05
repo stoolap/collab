@@ -92,8 +92,8 @@ commands, among them:
 and examples: `collab help up` the other options (`--model`, `--permission-mode`,
 `--resume NAME=SESSION`). `collab serve` runs the group without a screen.
 
-From another shell, in the same directory, you work with the running group
-as yourself:
+From another shell, in the same directory or one below it, you work with the
+running group as yourself:
 
 ```sh
 collab status             # who is online and doing what, your unread, the board

@@ -43,6 +43,19 @@ impl Paths {
         Ok(Paths { root, data, dsn, sock })
     }
 
+    /// The group for a command from the shell in `dir`: of the nearest
+    /// directory at or above it where a group has run (its database is
+    /// there), as git finds its repository from a subdirectory; else `dir`'s.
+    pub fn near(dir: &Path) -> io::Result<Paths> {
+        for d in dir.canonicalize()?.ancestors() {
+            let p = Paths::for_dir(d)?;
+            if p.data.join("db").exists() {
+                return Ok(p);
+            }
+        }
+        Paths::for_dir(dir)
+    }
+
     /// Explicit socket path, the data in the project's `.collab/`: for tests.
     pub fn new(root: PathBuf, sock: PathBuf) -> Paths {
         let data = root.join(".collab");
@@ -129,6 +142,14 @@ mod tests {
         std::fs::set_permissions(&p.data, std::fs::Permissions::from_mode(0o775)).unwrap();
         p.make_data().unwrap();
         assert_eq!(std::fs::metadata(&p.data).unwrap().permissions().mode() & 0o777, 0o700);
+        // from a subdirectory, the shell's commands find the group above
+        // once one has run there, and the subdirectory itself before
+        let sub = root.join("src");
+        std::fs::create_dir(&sub).unwrap();
+        assert_eq!(Paths::near(&sub).unwrap().root, sub);
+        std::fs::write(p.data.join("db"), "").unwrap();
+        assert_eq!(Paths::near(&sub).unwrap().root, root);
+        assert_eq!(Paths::near(&root).unwrap().sock, p.sock);
         unsafe { std::env::remove_var("COLLAB_HOME") };
     }
 
