@@ -2270,11 +2270,12 @@ impl App {
         secrets::mask_lines(diff.iter_mut().map(|(_, l)| l));
         if !diff.is_empty() {
             let count = |m: Mark| diff.iter().filter(|(k, _)| *k == m).count();
-            // a Write's "+29", not "+29 −0"; tool_line splits the count off at its "  +"
-            s = match count(Mark::Del) {
-                0 => format!("{s}  +{}", count(Mark::Add)),
-                del => format!("{s}  +{} −{del}", count(Mark::Add)),
-            };
+            // a Write's "+29", not "+29 −0"; a removal's "−3", not "+0 −3"
+            let counts: Vec<String> =
+                [("+", count(Mark::Add)), ("−", count(Mark::Del))].into_iter().filter(|(_, n)| *n > 0).map(|(c, n)| format!("{c}{n}")).collect();
+            if !counts.is_empty() {
+                s = format!("{s}  {}", counts.join(" "));
+            }
         }
         let detail = if diff.is_empty() { serde_json::to_string_pretty(input).unwrap_or_default() } else { String::new() };
         let name = self.agents[i].name.clone();
@@ -7328,7 +7329,15 @@ fn context_span(tokens: u64, window: u64) -> Option<(String, Style)> {
 fn diff_line(mark: Mark, l: String, w: usize, lang: Option<crate::syntax::Lang>) -> Line<'static> {
     let (sign, sign_fg, bg) = match mark {
         Mark::At => return Line::styled(l, Style::default().fg(Color::Cyan)),
-        Mark::Same => return Line::from(vec![Span::raw("  "), Span::styled(l, Style::default().fg(Color::Gray))]),
+        // a context line of known code in its colours, as Claude Code's, on no ground
+        Mark::Same => {
+            let mut spans = vec![Span::raw("  ")];
+            match lang {
+                Some(lang) => spans.extend(crate::syntax::highlight(lang, &l, Style::default())),
+                None => spans.push(Span::styled(l, Style::default().fg(Color::Gray))),
+            }
+            return Line::from(spans);
+        }
         Mark::Del => ("- ", Color::Red, DEL_BG),
         Mark::Add => ("+ ", Color::Green, ADD_BG),
     };
@@ -8084,6 +8093,10 @@ mod tests {
         assert_eq!((l.width(), l.spans[0].style.fg, l.spans[1].style.bg), (20, Some(Color::Green), Some(Color::Rgb(22, 62, 34))));
         let l = diff_line(Mark::of(' '), "x".into(), 20, None);
         assert_eq!((l.width(), l.spans[1].style.bg), (3, None));
+        // a context line of known code in its colours too, on no ground
+        let l = diff_line(Mark::of(' '), "let x".into(), 20, crate::syntax::lang("a.rs"));
+        let word = l.spans.iter().find(|s| s.content == "let").unwrap_or_else(|| panic!("{l:?}"));
+        assert_eq!((word.style.fg, word.style.bg), (Some(Color::LightMagenta), None));
         // a wide character takes two cells: the ground still ends at the width
         assert_eq!(diff_line(Mark::of('+'), "日本".into(), 20, None).width(), 20);
         // in a language collab knows, its colours on the same ground, as wide
@@ -8154,6 +8167,13 @@ mod tests {
         let text: Vec<String> = app.tool_lines(ix, &app.entries[ix], ToolState::Ok, false, 6, 80).iter().map(|l| l.to_string()).collect();
         assert!(text[0].contains("Write /x/new.rs  +2") && !text[0].contains(":1"), "{text:?}");
         assert!(text[1].starts_with(&format!("{}1 + a", " ".repeat(15))), "{text:?}");
+        // an edit that only removes: "−1", not "+0 −1", its target whole
+        let input = serde_json::json!({ "file_path": "/x/b.rs", "old_string": "gone", "new_string": "" });
+        app.agent_event(0, AgentEvent::ToolUse { id: "5".into(), name: "Edit".into(), input });
+        assert_eq!(shown(&app).last().map(String::as_str), Some("Edit /x/b.rs  −1"));
+        let ix = app.entries.len() - 1;
+        let head = app.tool_lines(ix, &app.entries[ix], ToolState::Ok, false, 6, 80)[0].to_string();
+        assert!(head.contains("Edit /x/b.rs  −1"), "{head}");
     }
 
     #[test]

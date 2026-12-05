@@ -66,7 +66,7 @@ impl App {
         let todos = (name == "TodoWrite").then(|| todo_items(e)).flatten();
         let mut meta = Vec::new();
         if !size.is_empty() {
-            meta.push(Span::styled(format!("  +{size}"), dim));
+            meta.push(Span::styled(format!("  {size}"), dim));
         }
         let time = match e.took {
             Some(d) => took(d),

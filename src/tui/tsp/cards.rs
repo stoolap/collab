@@ -451,7 +451,7 @@ pub(super) fn tool_card(who: &str, text: &str, status: &str, run: usize, note: b
     };
     let mut meta = vec![format!("@{who}")];
     if !size.is_empty() {
-        meta.push(format!("+{size}"));
+        meta.push(size.to_owned());
     }
     let mut t = ui::node("tool")
         .prop("name", name.to_lowercase())
@@ -710,7 +710,11 @@ pub(in crate::tui) fn tool_line(text: &str) -> ToolLine<'_> {
         Some((r, t)) if t.len() <= 8 && t.ends_with(['s', 'm', 'h']) && t.starts_with(|c: char| c.is_ascii_digit()) => r,
         _ => rest,
     };
-    let (rest, size) = rest.rsplit_once("  +").map_or((rest, ""), |(r, n)| (r, n));
+    // an edit's count with its signs: "+2 −1", or "−3" when it only removes
+    let (rest, size) = match rest.rsplit_once("  +").or_else(|| rest.rsplit_once("  −")) {
+        Some((r, _)) => (r, &rest[r.len() + 2..]),
+        None => (rest, ""),
+    };
     let (name, target) = rest.split_once(' ').unwrap_or((rest, ""));
     ToolLine { name, target, size, why }
 }
