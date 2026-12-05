@@ -2376,7 +2376,9 @@ impl App {
     }
 
     /// The /copy panel, as tern's picker: what `copy_rows` offers, the
-    /// picked one whole in the preview; Enter or a click copies it.
+    /// picked one whole in the preview. A click on the preview is tern's
+    /// own copy; Enter, or a click on a row, writes OSC 52, which tern
+    /// takes only with Programs copy on.
     fn copy_picker(&self) -> Node<Msg> {
         use ui::PickerItem;
         let rows = self.copy_rows();
@@ -2390,7 +2392,8 @@ impl App {
             })
             .collect();
         let preview: Node<Msg> = match picked {
-            Some((_, _, _, text)) => ui::code(text.clone()).key("text").into(),
+            // tern copies a click on it itself, with no OSC 52 permission
+            Some((_, _, _, text)) => Node::from(ui::code(text.clone()).key("text")).prop("actions", serde_json::json!({"click": "copy", "dblclick": "copy"})),
             None => ui::empty("nothing to copy yet").key("none").into(),
         };
         ui::picker()
@@ -2398,7 +2401,7 @@ impl App {
             .size(ui::PickerSize::Lg)
             .preview(ui::PickerPreview::Side)
             .title("Copy".to_owned())
-            .subtitle("Enter copies the picked row".to_owned())
+            .subtitle("Click the preview to copy it".to_owned())
             .icon("copy")
             .noun("rows")
             .items(items)
@@ -3099,6 +3102,9 @@ mod tests {
         // the picker lists them, the first picked and shown whole
         let picker = app.copy_picker().to_json().to_string();
         assert!(picker.contains("cargo test") && picker.contains("\"copy\""), "{picker}");
+        // tern copies a click on the preview itself, with no OSC 52
+        let preview = app.copy_picker().to_json()["c"][0].clone();
+        assert_eq!((preview["k"].as_str(), preview["p"]["actions"].clone()), (Some("code"), serde_json::json!({"click": "copy", "dblclick": "copy"})));
     }
 
     /// What one screen update costs with a full stream: the view built,
