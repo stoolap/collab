@@ -1590,17 +1590,15 @@ fn status_without_collab_reads_the_database() {
         // its file lock goes now, not whenever the engine's last owner drops
         db.close().unwrap();
     }
-    // a process another test spawns holds a copy of the lock's file until it execs, so the lock can outlive close briefly
-    let mut s = server::status_offline(&paths);
-    for _ in 0..50 {
-        match &s {
-            Err(e) if e.to_string().contains("locked by another process") => {
-                std::thread::sleep(std::time::Duration::from_millis(20));
-                s = server::status_offline(&paths);
-            }
-            _ => break,
+    // a process another test spawns holds a copy of the lock's file until it
+    // execs, so the lock can outlive close briefly; on a busy machine (the
+    // check's) for a while: a few tries
+    let end = Instant::now() + Duration::from_secs(5);
+    let s = loop {
+        match server::status_offline(&paths) {
+            Err(e) if e.to_string().contains("locked") && Instant::now() < end => thread::sleep(Duration::from_millis(50)),
+            r => break r.unwrap(),
         }
-    }
-    let s = s.unwrap();
+    };
     assert!(s.contains("\nMembers when it last ran: ann,bob\n\nTasks:\ntask 1 (open) Fix the parser"), "{s}");
 }
