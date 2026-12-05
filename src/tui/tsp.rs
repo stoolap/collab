@@ -3181,7 +3181,7 @@ impl App {
                 item
             })
             .collect();
-        // the levels by name in a segmented strip, the member's lit, under
+        // the levels by name in a row of buttons, the member's lit, under
         // its glyph and name (semih #6052: the slider's 0-5 said nothing)
         let named = if effort == "default" { "default, Claude Code's own" } else { effort };
         let mut head = ui::row().key("effort-head").gap(ui::Gap::Sm);
@@ -3189,11 +3189,15 @@ impl App {
             head = head.child(ui::effort(effort));
         }
         let head = head.child(ui::text(vec![ui::span("Effort · ").style(ui::Token::Muted), ui::span(named).style(ui::Token::Strong)]));
-        // default first, then low .. max
-        let tabs = std::iter::once(&"default")
-            .chain(&super::EFFORTS[..super::EFFORTS.len() - 1])
-            .fold(ui::tabs().key("effort").variant("segmented").active(effort.to_owned()), |t, &e| t.tab(e, e))
-            .on_select(move |e| Msg::SetEffort(i, e.to_owned()));
+        // default first, then low .. max, as small joined buttons so the six
+        // fit the preview, the member's filled in the accent (semih #6062)
+        let tabs = std::iter::once(&"default").chain(&super::EFFORTS[..super::EFFORTS.len() - 1]).fold(
+            ui::buttons().key("effort").variant(ui::ButtonsVariant::Joined).size(ui::ButtonSize::Sm).label("Effort"),
+            |b, &e| {
+                let look = if e == effort { ui::ButtonVariant::Primary } else { ui::ButtonVariant::Quiet };
+                b.child(ui::button(e).key(e).variant(look).size(ui::ButtonSize::Sm).on_click(Msg::SetEffort(i, e.to_owned())))
+            },
+        );
         let pick = ui::col().key("effort-pick").child(head).child(tabs);
         let mut board = String::new();
         let _ = self.hub.board(&mut board);
@@ -7006,12 +7010,22 @@ mod tests {
         let effort = |app: &App| app.view().regions()[2].unwrap().child_nodes()[0].child_nodes()[0].child_nodes()[0].to_json().to_string();
         let s = effort(&app);
         assert!(s.contains("Effort · ") && s.contains("default, Claude Code's own") && !s.contains(r#""kind":"effort""#), "{s}");
-        assert!(s.contains(r#""active":"default""#) && s.contains(r#""variant":"segmented""#) && !s.contains("slider"), "{s}");
-        let names: Vec<_> = s.match_indices(r#""id":""#).map(|(n, _)| s[n + 6..].split('"').next().unwrap()).collect();
-        assert_eq!(names, ["default", "low", "medium", "high", "xhigh", "max"], "{s}");
+        // the levels as small joined buttons, the member's filled (semih #6062)
+        let levels = |app: &App| {
+            let pick = app.view().regions()[2].unwrap().child_nodes()[0].child_nodes()[0].child_nodes()[0].child_nodes()[1].clone();
+            pick.child_nodes()
+                .iter()
+                .map(|b| (b.props()["text"].as_str().unwrap().to_owned(), b.props()["variant"].as_str().unwrap().to_owned()))
+                .collect::<Vec<_>>()
+        };
+        let lit = |app: &App| levels(app).into_iter().filter(|(_, v)| v == "primary").map(|(t, _)| t).collect::<Vec<_>>();
+        assert_eq!(levels(&app).iter().map(|(t, _)| t.as_str()).collect::<Vec<_>>(), ["default", "low", "medium", "high", "xhigh", "max"]);
+        assert_eq!(lit(&app), ["default"]);
+        assert!(s.contains(r#""size":"sm""#) && !s.contains("slider"), "{s}");
         app.agents[0].effort = Some("high".into());
         let s = effort(&app);
-        assert!(s.contains(r#""active":"high""#) && s.contains(r#""level":"high""#) && s.contains(r#""t":"high""#), "{s}");
+        assert!(s.contains(r#""level":"high""#) && s.contains(r#""t":"high""#), "{s}");
+        assert_eq!(lit(&app), ["high"]);
         let props = |app: &App| app.view().regions()[2].unwrap().child_nodes()[0].props().clone();
         let p = props(&app);
         let rail: Vec<_> = p["scopes"].as_array().unwrap().iter().map(|s| s["label"].as_str().unwrap().to_owned()).collect();
