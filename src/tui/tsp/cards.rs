@@ -256,8 +256,9 @@ pub(super) fn tray_card(a: &Agent, board: &str) -> Node<Msg> {
         .prop("tone", tone)
         .child(head)
         .child(doing);
-    // where it is in its plan, as omp's todo HUD: "2/5 · Running the tests"
-    if let Some(plan) = &a.plan {
+    // where it is in its plan, as omp's todo HUD: "2/5 · Running the tests";
+    // only while it works, as a turn often ends with its plan left open
+    if let Some(plan) = a.plan.as_ref().filter(|_| matches!(a.status, Status::Working | Status::Asking)) {
         card = card.child(ui::row().key("plan").role("omp.tray.doing").child(line(plan.clone(), "plan", "omp.tray.call")));
     }
     let mut card = card.child(meta);
