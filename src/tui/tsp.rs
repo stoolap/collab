@@ -703,7 +703,7 @@ impl App {
     pub(super) fn run_tsp(&mut self, mut s: Session<Msg>, rx: Receiver<Ev>) -> io::Result<()> {
         self.tern = true;
         let sf =
-            s.open(SurfaceOptions::inline().title(self.opts.name.clone().unwrap_or_else(|| "Collab".into())).role("omp.session")).map_err(io::Error::other)?;
+            s.open(SurfaceOptions::inline().title(self.opts.name.clone().unwrap_or_else(|| "collab".into())).role("omp.session")).map_err(io::Error::other)?;
         // the hub's and the members' events wake the wait for keys
         let waker = s.waker();
         // and a quiet group's screen is drawn again each 30 s, for what
@@ -1704,7 +1704,7 @@ impl App {
         }
         let names: Vec<String> = self.agents.iter().filter(|a| !a.removed).map(|a| format!("@{}", a.name)).collect();
         welcome
-            .child(ui::text("Collab").key("word").role("collab.word"))
+            .child(ui::text("collab").key("word").role("collab.word"))
             .child(ui::text(format!("v{}", env!("CARGO_PKG_VERSION"))).key("version").role("collab.version"))
             .child(ui::text(names.join("  ")).key("members").role("collab.members"))
             .child(ui::text("a message wakes everyone, @name only that member · /help").key("tip").role("collab.tip"))
@@ -5813,7 +5813,7 @@ mod tests {
         app.info("collab for /r. Members: @alice.".into());
         let main = app.view().regions()[0].unwrap().to_json().to_string();
         // collab's own welcome, not omp's
-        assert!(main.contains(r#""role":"collab.welcome""#) && main.contains(r#""text":"Collab""#) && main.contains("@alice"), "{main}");
+        assert!(main.contains(r#""role":"collab.welcome""#) && main.contains(r#""text":"collab""#) && main.contains("@alice"), "{main}");
         assert!(!main.contains("collab for /r") && !main.contains("omp.welcome"), "{main}");
         // it names the members, so no tray yet, and no empty inbox or Keys beside it
         let dock = app.view().regions()[1].unwrap().to_json().to_string();
@@ -5855,7 +5855,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         app.paths.data = dir.path().to_path_buf();
         app.retitle();
-        assert_eq!(app.title, "Collab");
+        assert_eq!(app.title, "collab");
         std::fs::write(dir.path().join(super::super::TITLE_FILE), "Branch panel\n").unwrap();
         app.retitle();
         assert_eq!(app.title, "Branch panel");

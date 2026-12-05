@@ -1089,7 +1089,7 @@ impl App {
                 .ok()
                 .map(|t| t.trim().to_owned())
                 .filter(|t| !t.is_empty())
-                .unwrap_or_else(|| "Collab".into()),
+                .unwrap_or_else(|| "collab".into()),
         };
         if title != self.title {
             set_title(&title);
@@ -4007,12 +4007,12 @@ impl App {
             return;
         }
         // the person's name taken away: the members name the session by
-        // its work again, else it is Collab
+        // its work again, else it is collab
         if name == "-" {
             let _ = std::fs::remove_file(self.paths.data.join(NAME_FILE));
             self.opts.name = None;
             self.checked = None;
-            self.info("This session has no name of yours now: the members name it by their work, else it is Collab.".into());
+            self.info("This session has no name of yours now: the members name it by their work, else it is collab.".into());
             return;
         }
         if let Err(e) = std::fs::write(self.paths.data.join(NAME_FILE), name) {
@@ -6359,11 +6359,10 @@ impl App {
         let mark = logo(self.blooming().unwrap_or(usize::MAX));
         let mark = if height >= mark.len() + 12 { mark } else { Vec::new() };
         let gap = if mark.is_empty() { None } else { Some(Line::default()) };
-        let body: Vec<Line<'static>> = mark.into_iter().chain(gap).collect();
+        let body: Vec<Line<'static>> = mark.into_iter().chain(gap).chain(big_name()).collect();
         let body = [
             body,
             vec![
-                Line::styled("Collab", Style::default().add_modifier(Modifier::BOLD)),
                 Line::styled(format!("v{}", env!("CARGO_PKG_VERSION")), Style::default().add_modifier(Modifier::DIM)),
                 Line::default(),
                 Line::styled(names.join("  "), Style::default().fg(Color::Cyan)),
@@ -6895,6 +6894,35 @@ fn logo(shown: usize) -> Vec<Line<'static>> {
                 (None, None) => Span::raw(" "),
             });
             Line::from(cells.collect::<Vec<_>>())
+        })
+        .collect()
+}
+
+/// "collab" in letters four rows tall, under the welcome's logo (semih
+/// #5774): each letter eight pixels high, two to a cell in half blocks.
+fn big_name() -> Vec<Line<'static>> {
+    const C: [&str; 8] = ["....", "....", "....", ".###", "#...", "#...", "#...", ".###"];
+    const O: [&str; 8] = ["....", "....", "....", ".##.", "#..#", "#..#", "#..#", ".##."];
+    const L: [&str; 8] = ["#"; 8];
+    const A: [&str; 8] = ["....", "....", "....", ".###", "#..#", "#..#", "#..#", ".###"];
+    const B: [&str; 8] = ["#...", "#...", "#...", "###.", "#..#", "#..#", "#..#", "###."];
+    let word = [C, O, L, L, A, B];
+    // a pixel row: the letters' rows with a pixel between them
+    let row = |y: usize| -> Vec<bool> { word.iter().map(|g| g[y]).collect::<Vec<_>>().join(".").chars().map(|c| c == '#').collect() };
+    (0..4)
+        .map(|r| {
+            let (top, bottom) = (row(r * 2), row(r * 2 + 1));
+            let cells: String = top
+                .iter()
+                .zip(&bottom)
+                .map(|p| match p {
+                    (true, true) => '█',
+                    (true, false) => '▀',
+                    (false, true) => '▄',
+                    (false, false) => ' ',
+                })
+                .collect();
+            Line::styled(cells, Style::default().add_modifier(Modifier::BOLD))
         })
         .collect()
 }
@@ -10421,12 +10449,16 @@ mod tests {
 
     #[test]
     fn the_first_screen_is_a_welcome_in_the_middle_until_something_is_said() {
-        // as tern's: Collab, the version, the members, a tip, not the intro
+        // as tern's: collab in big letters, the version, the members, a tip, not the intro
+        let word: Vec<String> = big_name().iter().map(|l| l.to_string()).collect();
+        assert_eq!(word.len(), 4);
+        assert!(word.iter().all(|r| r.chars().count() == 23 && r.chars().all(|c| " █▀▄".contains(c))), "{word:#?}");
         let text = screen("welcome", 100, 24, false).unwrap();
         assert!(!text.contains("collab for /r"), "{text}");
         let row = |want: &str| text.lines().position(|l| l.trim() == want).unwrap_or_else(|| panic!("{want:?} missing:\n{text}"));
-        let (name, members) = (row("Collab"), row("@claude  @alice  @bob"));
-        assert_eq!(row(&format!("v{}", env!("CARGO_PKG_VERSION"))), name + 1);
+        let (name, members) = (row(word[0].trim()), row("@claude  @alice  @bob"));
+        assert!((1..4).all(|n| text.lines().nth(name + n).map(str::trim) == Some(word[n].trim())), "{text}");
+        assert_eq!(row(&format!("v{}", env!("CARGO_PKG_VERSION"))), name + 4);
         assert_eq!(row("a message wakes everyone, @name only that member · /help"), members + 1);
         // in the middle: down from the top, in from the left
         let line = text.lines().nth(name).unwrap();
@@ -10437,16 +10469,16 @@ mod tests {
         assert!(mark.concat().chars().all(|c| " █▀▄".contains(c)), "{mark:#?}");
         let tall = screen("welcome", 100, 36, false).unwrap();
         let at = tall.lines().position(|l| l.trim() == mark[0].trim()).unwrap_or_else(|| panic!("no logo:\n{tall}"));
-        assert_eq!(tall.lines().nth(at + mark.len() + 1).map(str::trim), Some("Collab"));
+        assert_eq!(tall.lines().nth(at + mark.len() + 1).map(str::trim), Some(word[0].trim()));
         let short = screen("welcome", 100, 20, false).unwrap();
-        assert!(!short.contains(mark[0].trim()) && short.contains("Collab"), "{short}");
+        assert!(!short.contains(mark[0].trim()) && short.contains(word[3].trim()), "{short}");
         // any other line ends it, as /help's answer
         let mut app = App::offline(&["alice"]);
         app.info("collab for /r. Members: @alice.".into());
-        assert!(app.stream_lines(20, 100).iter().any(|l| l.to_string() == "Collab"));
+        assert!(app.stream_lines(20, 100).iter().any(|l| l.to_string() == word[3]));
         app.info("/help: the commands".into());
         let lines: Vec<String> = app.stream_lines(20, 100).iter().map(|l| l.to_string()).collect();
-        assert!(!lines.contains(&"Collab".to_owned()) && lines.iter().any(|l| l.contains("/help: the commands")), "{lines:?}");
+        assert!(!lines.contains(&word[3]) && lines.iter().any(|l| l.contains("/help: the commands")), "{lines:?}");
     }
 
     #[test]

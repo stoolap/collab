@@ -127,8 +127,8 @@ box-shadow: 0 18px 48px light-dark(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.55)), 0 
 [data-role='collab.logo'] circle:nth-child(27) { animation-delay: 910ms; }
 [data-role='collab.logo'] circle:nth-child(28) { animation-delay: 945ms; }
 [data-role='collab.logo'] circle:nth-child(n+29) { animation-delay: 980ms; }
-/* a line as tall as its letters: the inherited 16.5px one let them spill out, and a fade clips them to it (alice #4904) */
-[data-role='collab.word'] { font-size: 30px; line-height: 1.15; font-weight: 600; letter-spacing: -0.01em; }
+/* a line as tall as its letters: the inherited 16.5px one let them spill out, and a fade clips them to it (alice #4904); 48px, as big as the logo is wide (semih #5774) */
+[data-role='collab.word'] { font-size: 48px; line-height: 1.15; font-weight: 700; letter-spacing: -0.02em; }
 [data-role='collab.version'] { font-size: 12px; opacity: 0.5; font-variant-numeric: tabular-nums; }
 [data-role='collab.members'] { margin-top: 14px; color: var(--sf-c-accent); font-weight: 500; }
 [data-role='collab.tip'] { font-size: 13px; opacity: 0.6; }
