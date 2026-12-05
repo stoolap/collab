@@ -517,7 +517,9 @@ fn stopping_keeps_what_members_hold() {
         let online = t.lines().next().unwrap_or_default();
         if !online.contains("alice") {
             // no "left" line either: collab's "started again" says it
-            assert!(!reads.contains("@alice left") && !reads.contains("reopened") && reads.contains("task 1 (@alice) one"), "{reads}");
+            // the last board given whole still has her claim
+            let board = reads.rsplit("Tasks:\n").find(|b| !b.starts_with("(unchanged")).unwrap_or_default();
+            assert!(!reads.contains("@alice left") && !reads.contains("reopened") && board.contains("task 1 (@alice) one"), "{reads}");
             break;
         }
         assert!(Instant::now() < deadline, "alice's leave never showed: {t}");
