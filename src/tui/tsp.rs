@@ -2156,8 +2156,7 @@ impl App {
                 let e = &self.entries[j];
                 let kind = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).map_or("", |(k, _)| k);
                 let time = if kind.is_empty() { e.at.clone() } else { format!("{} · {kind}", e.at) };
-                // the post as written, without the "→ @bob" whom it
-                // reached: the conversation shows who it is to; the
+                // the post as written, without its "[kind] "; the
                 // person's own is kept unmasked, to take back
                 let body = if e.kind == Kind::Mine { super::secrets::mask(&e.detail) } else { e.detail.clone() };
                 // a reply's head, `@bob re #12 ("…"): `, the person's or
@@ -4777,16 +4776,12 @@ mod tests {
         app.posted(post(5, "semih", "@semih re #4 carol agrees"));
         assert_eq!(app.thread(newest), [newest, newest + 1, newest + 2]);
         assert!(!app.unread.contains(&(newest + 2)));
-        // whom it reached, as collab notes it under a post a member got
-        app.entries[newest + 1].text.push_str("\n→ @bob");
         let s = app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string();
         for want in ["@semih and this?", r#""author":"you","side":"end""#, r#""text":"yes, @carol""#, "carol agrees"] {
             assert!(s.contains(want), "{want} missing: {s}");
         }
         // the reply without its head: the conversation says what it answers
         assert!(!s.contains("re #3 (") && s.contains(r#""text":"carol agrees""#), "{s}");
-        // nor whom it reached, which the stream's shows
-        assert!(!s.contains("→ @"), "{s}");
         // the next reply answers bob's newest
         assert_eq!(app.replying().map(|e| e.post), Some(5));
         // the list: a row a conversation, its newest post and how many
@@ -6683,14 +6678,14 @@ mod tests {
         assert!(c["p"]["preview"].is_null());
         let c = card(&mut app, "review", "@bob approved task 93 by @claude (t): one\ntwo\nthree\nfour");
         assert_eq!(c["p"]["preview"]["lines"], 3);
-        // a done's receipt and whom it reached are a dim facts line, not the note
-        let c = card(&mut app, "done", "@bob finished task 94 (fixed); @claude reviews it\n· 14m · $1.20\n→ @claude");
+        // a done's receipt is a dim facts line, not the note
+        let c = card(&mut app, "done", "@bob finished task 94 (fixed); @claude reviews it\n· 14m · $1.20");
         assert_eq!(c["c"][0]["p"]["text"], "(fixed); @claude reviews it");
-        assert_eq!(c["c"][1]["p"]["spans"], serde_json::json!([{"t": "14m · $1.20 · → @claude", "s": "dim"}]));
-        // only those collab put at its end: the note's own "→ next" stays
-        let c = card(&mut app, "review", "@bob sent back task 95 by @claude (t): the lexer\n→ next: the parser\n→ @claude");
+        assert_eq!(c["c"][1]["p"]["spans"], serde_json::json!([{"t": "14m · $1.20", "s": "dim"}]));
+        // a note's own "→ next" stays the note's
+        let c = card(&mut app, "review", "@bob sent back task 95 by @claude (t): the lexer\n→ next: the parser");
         assert_eq!(c["c"][1]["p"]["text"], "the lexer\n→ next: the parser");
-        assert_eq!(c["c"][2]["p"]["spans"][0]["t"], "→ @claude");
+        assert!(c["c"][2].is_null());
         // a done notice: what the members are told is cut to who reviews
         let c = card(
             &mut app,

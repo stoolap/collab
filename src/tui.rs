@@ -1582,7 +1582,7 @@ impl App {
         let Ok(text) = std::fs::read_to_string(&file) else { return false };
         let _ = std::fs::remove_file(&file);
         let mut any = false;
-        for k in text.lines().filter_map(|l| serde_json::from_str::<Kept>(l).ok()) {
+        for mut k in text.lines().filter_map(|l| serde_json::from_str::<Kept>(l).ok()) {
             // a start's own lines come again with this one, not once per restart
             if k.who == SYSTEM && k.kind == Kind::Info && (k.topic == "restarted" || k.text.starts_with("collab for ")) {
                 continue;
@@ -1593,6 +1593,15 @@ impl App {
                 kind => kind,
             };
             let agent = k.agent.and_then(|n| agents::find(&self.agents, &n));
+            // whom a post reached ("→ after their turn: @bob"), a line collab
+            // no longer adds: a stream kept with it shows the post without
+            if k.post > 0
+                && let Some(n) = k.text.rfind("\n→ ")
+                && !k.text[n + 1..].contains('\n')
+                && (k.text[n + 5..].starts_with('@') || k.text[n + 5..].starts_with("after "))
+            {
+                k.text.truncate(n);
+            }
             let out = shell_output(&k.text, &k.detail);
             let tests = out.and_then(testrun::TestRun::read);
             let diffs = out.map(gitdiff::read).unwrap_or_default();
@@ -1783,37 +1792,11 @@ impl App {
                 }
             }
         }
-        // whom it reached, and when: a working member hears it once its turn
-        // ends, an idle one while a restart waits after it
-        if !targets.is_empty() {
-            let (mut now, mut turn, mut restart) = (Vec::new(), Vec::new(), Vec::new());
-            for &i in &targets {
-                let a = &self.agents[i];
-                let busy = matches!(a.status, Status::Working | Status::Asking);
-                let to = if busy {
-                    &mut turn
-                } else if self.waiting || self.paused {
-                    &mut restart
-                } else {
-                    &mut now
-                };
-                to.push(format!("@{}", a.name));
-            }
-            let got = !now.is_empty();
-            let mut line = String::new();
-            let later = if self.paused { "after /resume: " } else { "after the restart: " };
-            for (who, when) in [(now, ""), (turn, "after their turn: "), (restart, later)] {
-                if !who.is_empty() {
-                    line.push_str(if line.is_empty() { "\n→ " } else { " · " });
-                    line.push_str(when);
-                    line.push_str(&who.join(" "));
-                }
-            }
-            self.entries[ix].text.push_str(&line);
-            // a post an idle member got at once cannot be taken back
-            if p.author == human && got {
-                self.reached.insert(p.id);
-            }
+        // a post an idle member got at once cannot be taken back; one that
+        // waits (a turn under way, a restart) the dock's queue row shows
+        let got = !self.waiting && !self.paused && targets.iter().any(|&i| !matches!(self.agents[i].status, Status::Working | Status::Asking));
+        if p.author == human && got {
+            self.reached.insert(p.id);
         }
         for i in targets {
             let text = format!(
@@ -10040,7 +10023,22 @@ mod tests {
     }
 
     #[test]
-    fn a_post_says_whom_it_reached_and_a_done_task_what_it_took() {
+    fn a_kept_post_loses_the_old_line_of_whom_it_reached() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::offline(&["alice"]);
+        app.paths.data = dir.path().to_path_buf();
+        let ix = app.entry("semih", None, Kind::Mine, "look\n→ next: this\n→ after their turn: @alice".into(), String::new());
+        app.entries[ix].post = 1;
+        app.keep().unwrap();
+        // the next start shows it as written: the post's own "→" line stays
+        let mut next = App::offline(&["alice"]);
+        next.paths.data = dir.path().to_path_buf();
+        assert!(next.restore());
+        assert_eq!(next.entries.last().unwrap().text, "look\n→ next: this");
+    }
+
+    #[test]
+    fn a_post_has_no_line_of_whom_it_reached_and_a_done_task_says_what_it_took() {
         let mut app = App::offline(&["alice", "bob"]);
         for a in &mut app.agents {
             a.status = Status::Working;
@@ -10053,8 +10051,10 @@ mod tests {
             mentions: mentions.iter().map(|m| m.to_string()).collect(),
             about: Default::default(),
         };
+        // to a member at work it waits, as the dock's queue row says: no
+        // line under it says so again
         app.posted(post(1, "semih", "say", "@alice look", &["alice"]));
-        assert!(app.entries.last().unwrap().text.ends_with("\n→ after their turn: @alice"), "{}", app.entries.last().unwrap().text);
+        assert!(!app.entries.last().unwrap().text.contains('→') && !app.reached.contains(&1), "{}", app.entries.last().unwrap().text);
         // a member's post without a mention wakes no one, and says nothing
         app.posted(post(2, "bob", "finding", "noted", &[]));
         assert!(!app.entries.last().unwrap().text.contains('→'));

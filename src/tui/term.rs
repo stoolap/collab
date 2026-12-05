@@ -247,11 +247,11 @@ impl App {
                 if !title.is_empty() {
                     lines.push(Line::from(vec![pad(), Span::styled(cut(title, body_w), dim)]));
                 }
-                // its receipt ("· 14m · $1.20") and whom it reached ("→
-                // @bob") are facts, dim on their own line, not the note
+                // its receipt ("· 14m · $1.20") is a fact, dim on its own
+                // line, not the note
                 let note = notice_note(&e.text);
                 let mut note: Vec<&str> = note.lines().collect();
-                let fact = |l: &str| (l.starts_with("· ") && l.contains(" · $")) || l.starts_with("→ @") || l.starts_with("→ after ");
+                let fact = |l: &str| l.starts_with("· ") && l.contains(" · $");
                 let keep = note.iter().rposition(|l| !fact(l)).map_or(0, |n| n + 1);
                 let facts = note.split_off(keep);
                 let note = note.join("\n");
