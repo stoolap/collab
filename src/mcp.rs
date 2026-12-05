@@ -98,7 +98,7 @@ Never work on a task someone else holds; if you think it is wrong or you can hel
 add each part with `task` and `parent` set to the larger task, so others can claim parts. The larger task \
 is finished only once its parts are.
 - When a task is finished, `done` it with a one-line note of what changed and where (commit it \
-on your branch first, after the project's formatter and tests pass in your worktree: collab runs its \
+on your branch first, after the project's check (its formatter, tests and linters) passes in your worktree: collab runs its \
 check on the done commit and sends a failing one back). collab then picks another member to review it; \
 you hear back.
 - When a task's result is a number (a benchmark, a size), record it with `metric`: once before \
