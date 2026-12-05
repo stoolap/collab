@@ -1,0 +1,22 @@
+# /rewind @ann: ann's messages since its first reply, newest first, to go
+# back to before one; the picked one whole beside
+type "@ann go on with the lexer"
+key Return
+settle 1
+# real time for ann's play
+split down
+run "sleep 2" done
+close
+type "@ann the parser can be a state machine"
+key Return
+settle 1
+split down
+run "sleep 2" done
+close
+type "@ann one more: keep the tokens small"
+key Return
+settle 1
+type "/rewind @ann"
+key Return
+settle 1
+shot picker

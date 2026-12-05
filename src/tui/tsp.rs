@@ -342,6 +342,10 @@ pub(super) enum Msg {
     CopyPick(String),
     /// A row of the /copy picker taken: its text goes to the clipboard.
     Copy(String),
+    /// A row picked in the /rewind picker, shown in its preview.
+    RewindPick(String),
+    /// A row of the /rewind picker taken: the member goes back to before it.
+    Rewind(String),
 }
 
 /// A session when collab runs in tern; none otherwise, or with COLLAB_TSP=0,
@@ -612,6 +616,15 @@ impl App {
                 Ok(Some(Input::Msg(Msg::Branch, _))) => self.open_branch(),
                 Ok(Some(Input::Msg(Msg::BranchPick(id), _))) => self.pick_branch_row(&id),
                 Ok(Some(Input::Msg(Msg::CopyPick(id), _))) => self.copy_pick = id,
+                Ok(Some(Input::Msg(Msg::RewindPick(id), _))) => self.rewind_pick = id,
+                Ok(Some(Input::Msg(Msg::Rewind(id), _))) => {
+                    if let (Some((Panel::Rewind(i), _)), Ok(k)) = (self.panel, id.parse::<usize>())
+                        && k < self.agents[i].turns.len()
+                    {
+                        self.panel = None;
+                        self.rewind_to(i, k);
+                    }
+                }
                 // OSC 52, which tern puts on the clipboard as it lets programs
                 Ok(Some(Input::Msg(Msg::Copy(id), _))) => {
                     if let Some(text) = self.copy_rows().into_iter().find(|r| r.0 == id).map(|r| r.3) {
@@ -931,6 +944,7 @@ impl App {
             Some((Panel::Diff, _)) => layer.extend(self.diff_panel()),
             Some((Panel::Branch, _)) => layer.push(self.branch_picker()),
             Some((Panel::Copy, _)) => layer.push(self.copy_picker()),
+            Some((Panel::Rewind(i), _)) => layer.push(self.rewind_picker(i)),
             Some((Panel::Spend, _)) => layer.push(sheet("spend", "Spend", self.spend())),
             // a subagent's steps, following the newest as they come; its
             // head the Agent call's: whose, which kind, what it was asked
@@ -2463,6 +2477,43 @@ impl App {
             .into()
     }
 
+    /// The /rewind panel, as omp's rewind selector: member `i`'s messages,
+    /// newest first, each its time and first line; the picked one whole in
+    /// the preview. Enter, or a click on a row, goes back to before it.
+    fn rewind_picker(&self, i: usize) -> Node<Msg> {
+        use ui::PickerItem;
+        let a = &self.agents[i];
+        let items: Vec<PickerItem> = (0..a.turns.len())
+            .rev()
+            .map(|k| {
+                let t = &a.turns[k];
+                let mut item = PickerItem::new(k.to_string(), format!("{} · {}", t.at, super::first_line(&t.text)));
+                item.icon = Some("history".into());
+                item
+            })
+            .collect();
+        let picked = self.rewind_pick.parse::<usize>().ok().filter(|&k| k < a.turns.len()).or(a.turns.len().checked_sub(1));
+        let preview: Node<Msg> = match picked {
+            Some(k) => ui::code(a.turns[k].text.clone()).key("text").into(),
+            None => ui::empty("no message to go back to").key("none").into(),
+        };
+        ui::picker()
+            .key("rewind")
+            .size(ui::PickerSize::Lg)
+            .preview(ui::PickerPreview::Side)
+            .title(format!("Rewind @{}", a.name))
+            .subtitle("Back to before a message; files stay as they are".to_owned())
+            .icon("history")
+            .noun("messages")
+            .items(items)
+            .selected(picked.map(|k| k.to_string()).unwrap_or_default())
+            .on_select(|id| Msg::RewindPick(id.to_owned()))
+            .on_activate(|id| Msg::Rewind(id.to_owned()))
+            .on_action("close", Msg::ClosePanel)
+            .child(preview)
+            .into()
+    }
+
     /// The Branch panel, as tern's picker: the
     /// members' branches, the main checkout's last commits (the first few,
     /// "N more" for the rest) and the pull requests members opened, each a
@@ -3974,6 +4025,43 @@ mod tests {
         app.agent_event(0, init("failed"));
         assert_eq!(errors(&app), 1);
         assert!(app.entries.iter().any(|e| e.kind == Kind::Error && e.text.contains("@alice's collab MCP server failed")));
+    }
+
+    #[test]
+    fn rewind_goes_back_to_before_a_message_with_a_note_and_the_read_then() {
+        use crate::agents::{AgentEvent, Status};
+        let mut app = app();
+        app.tern = true;
+        // its read: up to 5 when it was told "first", 9 since
+        app.hub.rewind_to("alice", 0);
+        app.hub.set_seen(0, 5);
+        app.agents[0].status = Status::Working;
+        // before any reply of its own there is nothing to fork at
+        app.tell(0, 0, "zero".into());
+        app.agent_event(0, AgentEvent::Reply("u1".into()));
+        app.tell(0, 0, "first\nmore".into());
+        app.agent_event(0, AgentEvent::Reply("u2".into()));
+        app.hub.set_seen(0, 9);
+        app.tell(0, 0, "[collab] #3 @semih wrote to you:\nsecond".into());
+        assert_eq!(app.agents[0].turns.iter().map(|t| t.uuid.as_str()).collect::<Vec<_>>(), ["u1", "u2"]);
+        // the picker lists them newest first
+        app.submit("/rewind @alice");
+        assert!(app.panel == Some((Panel::Rewind(0), 0)));
+        let s = app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string();
+        // a wake by what was said, not its head
+        let (second, first) = (s.find("· #3 @semih: second").expect("second"), s.find("· first").expect("first"));
+        assert!(second < first, "{s}");
+        // 2: before "first"; it is mid-turn, so the fork waits for its end
+        app.submit("/rewind @alice 2");
+        let a = &app.agents[0];
+        assert_eq!((a.rewind_at.as_deref(), a.turns.len()), (Some("u1"), 0));
+        let note = a.rewound.as_deref().unwrap();
+        assert!(
+            note.contains("just before this message of") && note.contains("\"first\"") && note.contains("You hold no task.") && note.contains("HEAD is"),
+            "{note}"
+        );
+        assert_eq!(app.hub.seen("alice"), 5);
+        assert!(app.entries.last().unwrap().text.contains("its files stay as they are"));
     }
 
     #[test]

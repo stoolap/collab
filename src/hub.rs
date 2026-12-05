@@ -578,8 +578,14 @@ impl Hub {
     /// Makes member `name`'s next connection read again the last `back`
     /// messages: it starts a conversation that has not read them.
     pub fn rewind(&self, name: &str, back: i64) {
+        let to = (self.lock().next_msg - 1 - back).max(0);
+        self.rewind_to(name, to);
+    }
+
+    /// Makes member `name`'s next connection read again what came after
+    /// message `to` (/rewind: a conversation that had read only that far).
+    pub fn rewind_to(&self, name: &str, to: i64) {
         let mut st = self.lock();
-        let to = (st.next_msg - 1 - back).max(0);
         let i = match st.agents.iter().position(|s| s.name == name) {
             Some(i) => i,
             None => {

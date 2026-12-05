@@ -162,6 +162,9 @@ pub enum AgentEvent {
     Session(String),
     /// What the process said of itself as it started.
     Init(Init),
+    /// The uuid of a message of its own, the last of which a rewind goes
+    /// back to.
+    Reply(String),
     /// The account's usage limits, as its last call left them: the
     /// group's, every member runs on one account.
     Limits(Vec<Limit>),
@@ -223,6 +226,18 @@ pub struct Limit {
     pub status: String,
 }
 
+/// A message a member was told, as a point to rewind to: its conversation
+/// just before it.
+pub struct Turn {
+    pub text: String,
+    /// When it was told, "HH:MM".
+    pub at: String,
+    /// The last group message it had read then.
+    pub seen: i64,
+    /// Its last reply before it, where the forked conversation ends.
+    pub uuid: String,
+}
+
 /// A shell a member runs in the background.
 pub struct Job {
     pub id: String,
@@ -279,6 +294,14 @@ pub struct Agent {
     pub session: Option<String>,
     /// A session from outside collab this member was forked from.
     pub origin: Option<String>,
+    /// What it was told in this collab's run, oldest first, and its last
+    /// reply's uuid so far: /rewind's points.
+    pub turns: Vec<Turn>,
+    pub last_reply: String,
+    /// The next process forks `session` at this reply (/rewind), and is
+    /// told this note first once the one running ends.
+    pub rewind_at: Option<String>,
+    pub rewound: Option<String>,
     /// Whether the process goes on with `session` and has not yet said it
     /// could: if it ends first, the session is gone.
     pub resuming: bool,
@@ -312,6 +335,10 @@ impl Agent {
         Agent {
             session,
             origin,
+            turns: Vec::new(),
+            last_reply: String::new(),
+            rewind_at: None,
+            rewound: None,
             resuming: false,
             first: None,
             brief_due: false,
@@ -543,7 +570,7 @@ impl Agent {
             .arg(self.place(paths, &opts.human));
         self.resuming = self.session.is_some();
         if let Some(s) = &self.session {
-            cmd.args(["--resume", s]);
+            cmd.args(resume_args(s, self.rewind_at.take().as_deref()));
         } else if let Some(s) = &self.origin {
             cmd.args(["--resume", s, "--fork-session"]);
             self.brief_note = self.joining_note(paths, &opts.human);
@@ -656,6 +683,16 @@ impl Agent {
             kill_tree(&mut p.child);
         }
     }
+}
+
+/// How a process goes on with `session`: whole, or (/rewind) a copy of it
+/// that ends at reply `at`, so the session stays as it was.
+fn resume_args(session: &str, at: Option<&str>) -> Vec<String> {
+    let mut args = vec!["--resume".to_owned(), session.to_owned()];
+    if let Some(u) = at {
+        args.extend(["--resume-session-at".to_owned(), u.to_owned(), "--fork-session".to_owned()]);
+    }
+    args
 }
 
 /// Stops `child` and every process under it. Claude Code runs each Bash
@@ -804,6 +841,9 @@ fn events(m: Value) -> Vec<AgentEvent> {
                     Some("tool_use") => out.push(AgentEvent::ToolUse { id: s(&b["id"]), name: s(&b["name"]), input: b["input"].clone() }),
                     _ => {}
                 }
+            }
+            if let Some(u) = m["uuid"].as_str() {
+                out.push(AgentEvent::Reply(u.to_owned()));
             }
         }
         Some("stream_event") if m["event"]["delta"]["type"] == "text_delta" => out.push(AgentEvent::Delta(s(&m["event"]["delta"]["text"]))),
@@ -1150,6 +1190,15 @@ mod tests {
         assert!(matches!(&ev[..], [AgentEvent::Session(s), AgentEvent::Init(i)] if s == "s"
             && (i.model.as_str(), i.version.as_str(), i.mode.as_str()) == ("claude-opus-5-5", "2.1.3", "acceptEdits")
             && i.servers == [("collab".to_owned(), "failed".to_owned())]));
+    }
+
+    #[test]
+    fn a_rewind_forks_the_session_at_its_reply() {
+        assert_eq!(resume_args("s", None), ["--resume", "s"]);
+        assert_eq!(resume_args("s", Some("u")), ["--resume", "s", "--resume-session-at", "u", "--fork-session"]);
+        // each reply of its own is a point to rewind to
+        let m = json!({"type": "assistant", "uuid": "u1", "message": {"content": [{"type": "text", "text": "hi"}]}});
+        assert!(matches!(&events(m)[..], [AgentEvent::Text(_), AgentEvent::Reply(u)] if u == "u1"));
     }
 
     #[test]

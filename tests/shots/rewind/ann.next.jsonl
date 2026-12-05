@@ -1,0 +1,2 @@
+{"type":"assistant","uuid":"u2","message":{"content":[{"type":"text","text":"Rewriting the parser as a state machine."}]}}
+{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.4,"result":"ok"}

@@ -80,6 +80,8 @@ enum Panel {
     /// A subagent's steps, its calls and words (tern only: its card's
     /// click); whose is in `App::steps`.
     Steps,
+    /// A member's messages to go back to before (tern only: /rewind @name).
+    Rewind(usize),
 }
 
 enum Ev {
@@ -399,6 +401,8 @@ struct App {
     /// The account's usage limits, as the last call of any member left
     /// them: the Spend sheet's.
     limits: Vec<agents::Limit>,
+    /// The /rewind picker's picked row: a turn's index.
+    rewind_pick: String,
     /// The Agent call whose subagent's steps the Steps sheet shows.
     steps: String,
     /// The pull requests members opened, newest first, for the Branch panel:
@@ -558,6 +562,7 @@ const COMMANDS: &[(&str, &str)] = &[
         "compact a member's context, after its turn if it is in one (@all: everyone); collab does it on its own when a member's merge leaves it past 100k tokens",
     ),
     ("/context @name", "what fills a member's context, by category, after its turn if it is in one"),
+    ("/rewind @name", "take a member's conversation back to before one of its messages; its files stay as they are"),
     ("/spawn name", "add a member while the group runs"),
     ("/kill @name", "stop a member and take it out; its claimed tasks reopen"),
     ("/rename name", "name this session: shown here, in the terminal's title and in the members' Claude Code sessions; /rename - takes your name away"),
@@ -697,6 +702,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         copied: None,
         usage: None,
         limits: Vec::new(),
+        rewind_pick: String::new(),
         steps: String::new(),
         prs: Vec::new(),
         pr_seen: HashMap::new(),
@@ -859,6 +865,18 @@ fn retry_after(error: &str, tries: u32) -> Option<Duration> {
 
 fn now() -> String {
     chrono::Local::now().format("%H:%M").to_string()
+}
+
+/// A message to a member in a line, for a list of them: its first line
+/// with words; a wake's "[collab] #3 @semih wrote to you:" head is
+/// "#3 @semih:" before the line under it.
+fn first_line(text: &str) -> String {
+    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    let first = lines.next().unwrap_or_default();
+    match first.strip_prefix("[collab] ").and_then(|h| h.strip_suffix(" wrote to you:")) {
+        Some(who) => format!("{who}: {}", lines.next().unwrap_or_default()),
+        None => first.to_owned(),
+    }
 }
 
 /// A usage limit's window as said: "five_hour" is "5-hour".
@@ -1769,6 +1787,12 @@ impl App {
         }
         // its new turn makes what it thought comes next past
         self.ghosts.retain(|g| !g.strip_prefix('@').and_then(|g| g.strip_prefix(a.name.as_str())).is_some_and(|g| g.starts_with(' ')));
+        // a point to rewind to: its conversation and its read just before
+        // this, once it has a reply to fork at
+        if !a.last_reply.is_empty() {
+            let turn = agents::Turn { text: text.clone(), at: now(), seen: self.hub.seen(&a.name), uuid: a.last_reply.clone() };
+            a.turns.push(turn);
+        }
         // an idle member's wake goes now, with its read
         let text = match (about > 0 && a.status == Status::Idle).then(|| server::read_for(&self.hub, &a.name)).flatten() {
             Some(read) => agents::woken(&[(about, text)], &read),
@@ -2258,6 +2282,7 @@ impl App {
                 }
                 self.agents[i].init = Some(init);
             }
+            AgentEvent::Reply(u) => self.agents[i].last_reply = u,
             // one account's limits, so one word for the group: a window
             // that leaves "allowed" is said as it does, not again each call
             // that finds it so, though every member's calls report it; an
@@ -2317,7 +2342,10 @@ impl App {
                 self.runs[i] = None;
                 self.live[i] = None;
                 self.agents[i].on_exit();
-                if !self.agents[i].removed {
+                // a rewind waited for it to end: the fork starts on its note
+                if let Some(note) = self.agents[i].rewound.take() {
+                    self.tell(i, 0, note);
+                } else if !self.agents[i].removed {
                     self.info(format!("@{name}'s process ended; a message to @{name} starts it again"));
                 }
             }
@@ -2664,6 +2692,7 @@ impl App {
             "/merge" => self.merge(rest),
             "/spawn" => self.spawn(rest),
             "/kill" => self.remove(rest),
+            "/rewind" => self.rewind(rest),
             "/stop" if rest == "$" => self.stop_shells(),
             "/stop" => {
                 let mut named = Vec::new();
@@ -2756,6 +2785,69 @@ impl App {
     }
 
     /// Takes a member out: its process stops and its claimed tasks reopen.
+    /// /rewind @name: its points to rewind to, newest first (tern: a
+    /// picker); /rewind @name N goes back to the Nth, its conversation
+    /// forked just before that message. Files are not rewound.
+    fn rewind(&mut self, rest: &str) {
+        let mut words = rest.split_whitespace();
+        let name = words.next().unwrap_or_default().trim_start_matches('@');
+        let Some(i) = agents::find(&self.agents, name).filter(|&i| !self.agents[i].removed) else {
+            return self.info("/rewind @name: that member's messages, to go back to before one".into());
+        };
+        if self.agents[i].turns.is_empty() {
+            return self.info(format!("@{name} has no message to go back to before yet in this run of collab"));
+        }
+        match words.next().map(str::parse::<usize>) {
+            None if self.tern => {
+                self.rewind_pick.clear();
+                self.panel = Some((Panel::Rewind(i), 0));
+            }
+            None => {
+                let mut list = format!("/rewind @{name} N goes back to before the Nth; its files stay as they are");
+                for (n, t) in self.agents[i].turns.iter().rev().enumerate() {
+                    list.push_str(&format!("\n{:>3} · {} · {}", n + 1, t.at, first_line(&t.text)));
+                }
+                self.info(list);
+            }
+            Some(Ok(n)) if (1..=self.agents[i].turns.len()).contains(&n) => {
+                let k = self.agents[i].turns.len() - n;
+                self.rewind_to(i, k);
+            }
+            Some(_) => self.info(format!("/rewind @{name} N: N from 1 to {}", self.agents[i].turns.len())),
+        }
+    }
+
+    /// Goes back to before member `i`'s turn `k`: its process ends, the
+    /// next forks its session at the reply before it, with its read back
+    /// there too, and is first told what stays done since (bob #3969).
+    fn rewind_to(&mut self, i: usize, k: usize) {
+        let name = self.agents[i].name.clone();
+        let Some(turn) = self.agents[i].turns.drain(k..).next() else { return };
+        let mut held = Vec::new();
+        let _ = self.hub.write(|s| s.held(&mut held));
+        let tasks: Vec<String> = held.iter().filter(|h| !h.review && h.owner == name).map(|h| format!("\n- task {} is yours: {}", h.id, h.title)).collect();
+        let tasks = if tasks.is_empty() { "\nYou hold no task.".to_owned() } else { tasks.concat() };
+        let head = server::git(&self.agents[i].dir, &["log", "-1", "--format=%h %s"]).unwrap_or_default();
+        let note = format!(
+            "[collab] @{} rewound your conversation to just before this message of {}: \"{}\". What you did after it is gone from your memory, not from the group or your worktree:{tasks}\nYour worktree's HEAD is {head}.\n\nThe group's messages since are unread again: call `read`, then go on.",
+            self.opts.human,
+            turn.at,
+            first_line(&turn.text)
+        );
+        self.hub.rewind_to(&name, turn.seen);
+        self.info(format!("@{name} goes back to before its message of {}; its files stay as they are", turn.at));
+        let a = &mut self.agents[i];
+        a.rewind_at = Some(turn.uuid);
+        a.last_reply.clear();
+        a.queue.clear();
+        if matches!(a.status, Status::NotStarted | Status::Exited) {
+            self.tell(i, 0, note);
+        } else {
+            a.rewound = Some(note);
+            a.kill();
+        }
+    }
+
     fn remove(&mut self, rest: &str) {
         let name = rest.trim_start_matches('@');
         let Some(i) = agents::find(&self.agents, name).filter(|&i| !self.agents[i].removed) else {
@@ -3240,7 +3332,8 @@ impl App {
                 | Panel::Spend
                 | Panel::Copy
                 | Panel::Context
-                | Panel::Steps => {
+                | Panel::Steps
+                | Panel::Rewind(_) => {
                     let dim = Style::default().fg(Color::DarkGray);
                     for a in self.agents.iter().filter(|a| !a.removed) {
                         let (dot, color) = dot(a);
@@ -4082,6 +4175,7 @@ impl App {
             copied: None,
             usage: None,
             limits: Vec::new(),
+            rewind_pick: String::new(),
             steps: String::new(),
             prs: Vec::new(),
             pr_seen: HashMap::new(),
