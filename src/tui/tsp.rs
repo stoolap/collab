@@ -766,6 +766,24 @@ impl App {
         if let Some(hud) = self.checklist(&board, "hud").filter(|_| self.panel.is_none()) {
             activity = activity.child(hud.role("omp.hud.todo"));
         }
+        // omp's progress rows over the activity: each check collab runs, and
+        // for how long, where it was silent until it passed or failed
+        let checks = self.hub.checks();
+        if !checks.is_empty() {
+            let rows = checks.into_iter().map(|(id, at)| -> Node<Msg> {
+                ui::row()
+                    .key(format!("c{id}"))
+                    .role("omp.hud.progress")
+                    .prop("justify", "end")
+                    .prop("gap", "sm")
+                    .prop("align", "center")
+                    .child(ui::text(ui::span(format!("check · task {id}")).style(ui::Token::Dim)).key("label").prop("wrap", "none"))
+                    .child(ui::progress().key("bar").prop("value", serde_json::Value::Null).prop("max", serde_json::json!({"w": "18ch"})))
+                    .child(ui::node("elapsed").key("time").prop("age", at.elapsed().as_millis() as u64).prop("format", "short"))
+                    .into()
+            });
+            dock.push(ui::col().key("checks").role("collab.checks").children(rows).into());
+        }
         // the members as tern's tray joined to the composer, under its
         // status row
         dock.push(activity.into());
@@ -2661,6 +2679,26 @@ mod tests {
         // Esc closes it, as any panel
         app.key(KeyEvent::from(KeyCode::Esc));
         assert!(app.panel.is_none());
+    }
+
+    #[test]
+    fn a_running_check_has_its_row_over_the_composer() {
+        let app = App::offline(&["alice"]);
+        let checks = |app: &App| {
+            app.view().regions()[1]
+                .unwrap()
+                .child_nodes()
+                .iter()
+                .find(|n| n.props().get("role") == Some(&serde_json::json!("collab.checks")))
+                .map(|n| n.to_json())
+        };
+        assert!(checks(&app).is_none());
+        app.hub.check_start(4, "1a2b3c4");
+        let s = checks(&app).unwrap().to_string();
+        assert!(s.contains("omp.hud.progress") && s.contains("check · task 4") && s.contains("\"elapsed\""), "{s}");
+        // gone once it ends
+        assert!(app.hub.check_end(4, "1a2b3c4"));
+        assert!(checks(&app).is_none());
     }
 
     #[test]

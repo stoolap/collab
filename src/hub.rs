@@ -65,9 +65,9 @@ struct State {
     /// The commit of its owner's branch when each task was last done: what
     /// its review approves.
     done_at: Vec<(i64, String)>,
-    /// The tasks whose check runs, and the commit it checks. Not stored: a
-    /// restart forgets them, so no task waits on a check that is gone.
-    checking: Vec<(i64, String)>,
+    /// The tasks whose check runs, the commit it checks and since when. Not
+    /// stored: a restart forgets them, so no task waits on a check that is gone.
+    checking: Vec<(i64, String, std::time::Instant)>,
     /// The members collab runs, started or not; none when members join on
     /// their own (`collab serve`).
     roster: Option<Vec<String>>,
@@ -607,21 +607,26 @@ impl Hub {
     /// then stale.
     pub fn check_start(&self, id: i64, commit: &str) {
         let mut st = self.lock();
-        st.checking.retain(|(t, _)| *t != id);
-        st.checking.push((id, commit.to_owned()));
+        st.checking.retain(|(t, ..)| *t != id);
+        st.checking.push((id, commit.to_owned(), std::time::Instant::now()));
     }
 
     /// Task `id`'s check of `commit` ended: false when it is stale, a later
     /// done having started another.
     pub fn check_end(&self, id: i64, commit: &str) -> bool {
         let mut st = self.lock();
-        let at = st.checking.iter().position(|(t, c)| *t == id && c == commit);
+        let at = st.checking.iter().position(|(t, c, _)| *t == id && c == commit);
         at.map(|i| st.checking.remove(i)).is_some()
     }
 
     /// Whether task `id`'s check still runs.
     pub fn checking(&self, id: i64) -> bool {
-        self.lock().checking.iter().any(|(t, _)| *t == id)
+        self.lock().checking.iter().any(|(t, ..)| *t == id)
+    }
+
+    /// The checks running now: each task and since when.
+    pub fn checks(&self) -> Vec<(i64, std::time::Instant)> {
+        self.lock().checking.iter().map(|(t, _, at)| (*t, *at)).collect()
     }
 
     /// The commit of member `name`'s branch last approved, if any.
