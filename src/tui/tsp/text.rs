@@ -185,6 +185,45 @@ pub(super) fn marked(label: &str, words: &[&str]) -> Vec<Span> {
     spans.into_iter().map(|(on, s)| if on { Span::new(s).style(ui::Token::Strong) } else { Span::new(s) }).collect()
 }
 
+/// A plan post as the rows a note can go on: each line with text, a fenced
+/// code block one row whole.
+pub(super) fn plan_rows(body: &str) -> Vec<String> {
+    let mut rows: Vec<String> = Vec::new();
+    let mut fence = false;
+    for line in body.lines() {
+        let mark = line.trim_start().starts_with("```");
+        match rows.last_mut() {
+            Some(last) if fence => {
+                last.push('\n');
+                last.push_str(line);
+                fence = !mark;
+            }
+            _ if mark => {
+                rows.push(line.to_owned());
+                fence = true;
+            }
+            _ if !line.trim().is_empty() => rows.push(line.to_owned()),
+            _ => {}
+        }
+    }
+    rows
+}
+
+/// A line's **bold** and `code` as spans, their marks gone.
+pub(super) fn md_spans(line: &str) -> Vec<Span> {
+    let mut spans = Vec::new();
+    for (i, part) in line.split('`').enumerate() {
+        if i % 2 == 1 {
+            spans.push(Span::new(part).style(ui::Token::Code));
+            continue;
+        }
+        for (k, s) in part.split("**").enumerate().filter(|(_, s)| !s.is_empty()) {
+            spans.push(if k % 2 == 1 { Span::new(s).style(ui::Token::Strong) } else { Span::new(s) });
+        }
+    }
+    spans
+}
+
 /// A file's patch as the rows a note can go on: each line's mark ('+',
 /// '-' or ' '), its number (in the new file; in the old for a line taken
 /// out) and its text; a hunk's head is '@' with no number. The file's own

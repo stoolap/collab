@@ -1,0 +1,21 @@
+# ann's plan in the stream has Review: its sheet is the plan line by line,
+# a click on one writes a note under it; Send back answers with them
+settle 5
+shot stream
+click 188 450
+settle 1
+click 300 172
+settle 1
+# the note's field, to type in
+click 400 616
+wait 800
+type "Keep the spans in the tokens, so errors need no lookup"
+key Return
+settle 1
+click 300 217
+settle 1
+click 400 640
+wait 800
+type "Which state does an unclosed paren end in?"
+settle 1
+shot sheet

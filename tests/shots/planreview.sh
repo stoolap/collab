@@ -1,0 +1,1 @@
+exec sh "$SHOTS/mcp.sh" ann post '{"kind":"plan","body":"The lexer and the parser, in two parts:\n\n1. **Lexer**: tokens as a flat enum, spans as byte offsets\n2. **Parser**: a state machine over the tokens, errors kept with their spans\n```\nenum State { Expr, Call, Args }\n```\n3. Tests for each, the EOF case first\n\n@bob takes 2 once 1 is merged."}'

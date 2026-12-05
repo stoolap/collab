@@ -52,6 +52,8 @@ const WHY: &str = "dock.ballot.why";
 const LIST: &str = "layer.ac.sel.list";
 /// The field of a note on a line of the Diff panel.
 const NOTE: &str = "layer.diff.body.note";
+/// The same in the Plan panel.
+const PLAN_NOTE: &str = "layer.plan.body.note";
 /// How tall the / and @ list grows at most.
 const LIST_LINES: u32 = 8;
 /// The Nerd Font envelope (nf-fa-envelope) before the person's messages.
@@ -346,6 +348,13 @@ pub(super) enum Msg {
     RewindPick(String),
     /// A row of the /rewind picker taken: the member goes back to before it.
     Rewind(String),
+    /// Review on a plan post (its entry): the Plan panel opens on it.
+    Plan(usize),
+    /// A row of the Plan panel clicked: a note is written on it.
+    PlanLine(usize),
+    /// The Plan panel's Approve (true) or Send back: its notes go to the
+    /// plan's author as one post.
+    PlanVerdict(bool),
 }
 
 /// A session when collab runs in tern; none otherwise, or with COLLAB_TSP=0,
@@ -405,8 +414,8 @@ impl App {
             if !matches!(self.panel, Some((Panel::Diff | Panel::Branch, _))) {
                 self.diff = None;
             }
-            // a note half written goes with the Diff panel, the draft back
-            if !matches!(self.panel, Some((Panel::Diff, _))) {
+            // a note half written goes with the Diff or Plan panel, the draft back
+            if !matches!(self.panel, Some((Panel::Diff | Panel::Plan, _))) {
                 self.drop_note();
             }
             if !matches!(self.panel, Some((Panel::Branch, _))) {
@@ -613,6 +622,12 @@ impl App {
                         caret = Some(NOTE);
                     }
                 }
+                Ok(Some(Input::Msg(Msg::Plan(i), _))) => self.open_plan(i),
+                Ok(Some(Input::Msg(Msg::PlanLine(row), _))) => {
+                    self.note_at(row);
+                    caret = Some(PLAN_NOTE);
+                }
+                Ok(Some(Input::Msg(Msg::PlanVerdict(ok), _))) => self.plan_verdict(ok),
                 Ok(Some(Input::Msg(Msg::Branch, _))) => self.open_branch(),
                 Ok(Some(Input::Msg(Msg::BranchPick(id), _))) => self.pick_branch_row(&id),
                 Ok(Some(Input::Msg(Msg::CopyPick(id), _))) => self.copy_pick = id,
@@ -945,6 +960,7 @@ impl App {
             Some((Panel::Branch, _)) => layer.push(self.branch_picker()),
             Some((Panel::Copy, _)) => layer.push(self.copy_picker()),
             Some((Panel::Rewind(i), _)) => layer.push(self.rewind_picker(i)),
+            Some((Panel::Plan, _)) => layer.extend(self.plan_panel()),
             Some((Panel::Spend, _)) => layer.push(sheet("spend", "Spend", self.spend())),
             // a subagent's steps, following the newest as they come; its
             // head the Agent call's: whose, which kind, what it was asked
@@ -2234,6 +2250,12 @@ impl App {
         if !files.get(*pick).is_some_and(|(_, patch, _)| patch_rows(patch).get(row).is_some_and(|r| r.1.is_some())) {
             return;
         }
+        self.note_at(row);
+    }
+
+    /// A note on row `row` is written in the open panel's field, the
+    /// composer's draft put aside meanwhile.
+    fn note_at(&mut self, row: usize) {
         let draft = match self.noting.take() {
             Some((_, draft)) => draft,
             None => self.input.text().to_owned(),
@@ -2246,6 +2268,14 @@ impl App {
     /// task's next /review; the draft comes back.
     pub(super) fn add_note(&mut self) {
         let text = self.input.text().trim().to_owned();
+        // a plan's row: its notes in row order
+        if let (Some((Panel::Plan, _)), Some((row, _)), Some((_, notes))) = (self.panel, &self.noting, &mut self.plan) {
+            if !text.is_empty() {
+                let at = notes.partition_point(|n| n.0 <= *row);
+                notes.insert(at, (*row, text));
+            }
+            return self.drop_note();
+        }
         if let (Some((row, _)), Some((Some(task), _, files, pick))) = (&self.noting, &self.diff)
             && let Some((path, patch, _)) = files.get(*pick)
             && let Some((mark, Some(n), _)) = patch_rows(patch).get(*row).cloned()
@@ -2257,6 +2287,93 @@ impl App {
             self.notes.push(super::DiffNote { task: *task, commit, path: path.clone(), row: *row, at, text });
         }
         self.drop_note();
+    }
+
+    /// Review on plan post `i`: the Plan panel, with the notes written on
+    /// it before; another plan's go.
+    fn open_plan(&mut self, i: usize) {
+        if self.plan.as_ref().is_none_or(|p| p.0 != i) {
+            self.plan = Some((i, Vec::new()));
+        }
+        self.panel = Some((Panel::Plan, 0));
+    }
+
+    /// The Plan panel's verdict: one post to the plan's author answering
+    /// it, each noted row quoted with its note; Send back needs a note.
+    fn plan_verdict(&mut self, ok: bool) {
+        let Some((i, notes)) = self.plan.take_if(|p| ok || !p.1.is_empty()) else { return };
+        let e = &self.entries[i];
+        let rows = plan_rows(&e.detail);
+        let mut text = format!("@{} re://{}", e.who, e.post);
+        if ok {
+            text.push_str(if notes.is_empty() { " approved." } else { " approved, with notes:" });
+        }
+        for (row, note) in &notes {
+            let quoted: String = rows.get(*row).into_iter().flat_map(|r| r.lines()).map(|l| format!("> {l}\n")).collect();
+            text.push_str(&format!("\n\n{quoted}{note}"));
+        }
+        self.panel = None;
+        self.drop_note();
+        self.submit(&text);
+    }
+
+    /// The Plan panel: the plan's rows, a click on one writes a note on
+    /// it, shown under it; Approve and Send back answer it.
+    fn plan_panel(&self) -> Option<Node<Msg>> {
+        let (i, notes) = self.plan.as_ref()?;
+        let e = &self.entries[*i];
+        let mut items: Vec<Node<Msg>> = Vec::new();
+        for (n, row) in plan_rows(&e.detail).into_iter().enumerate() {
+            let label = match row.trim_start().starts_with("```") {
+                // a code block's lines, not its fences
+                true => vec![Span::new(row.lines().filter(|l| !l.trim_start().starts_with("```")).collect::<Vec<_>>().join("\n")).style(ui::Token::Code)],
+                false => md_spans(&row),
+            };
+            items.push(ui::item(label).key(format!("l{n}")).on_click(Msg::PlanLine(n)).into());
+            for (k, (_, note)) in notes.iter().filter(|x| x.0 == n).enumerate() {
+                items.push(ui::item(note.clone()).key(format!("n{n}.{k}")).disabled(true).prop("icon", "pen").prop("tone", "warning").into());
+            }
+        }
+        let mut lines = ui::list().key("lines").prop("grow", 1).children(items);
+        if let Some((row, _)) = self.noting {
+            lines = lines.selected(format!("layer.plan.body.lines.l{row}"));
+        }
+        let mut body = ui::col().key("body").prop("grow", 1).gap(ui::Gap::Md).child(lines);
+        if let Some((row, _)) = self.noting {
+            let field = ui::editor()
+                .key("note")
+                .text(self.input.text().to_owned())
+                .cursor(self.input.text()[..self.input.cursor()].encode_utf16().count())
+                .placeholder(format!("A note on line {}: Enter adds it, Esc drops it", row + 1))
+                .variant(ui::InputVariant::Field)
+                .max_lines(4u32)
+                .sendable(true)
+                .on_send(|t| Msg::Send(t.to_owned()))
+                .on_edit(|e| Msg::Edit(e.from, e.to, e.text.clone(), e.cursor, e.len));
+            body = body.child(field);
+        }
+        let with = match notes.len() {
+            0 => String::new(),
+            1 => " · 1 note".to_owned(),
+            n => format!(" · {n} notes"),
+        };
+        let acts = ui::row()
+            .key("acts")
+            .gap(ui::Gap::Sm)
+            .child(ui::button(format!("Approve{with}")).key("ok").on_click(Msg::PlanVerdict(true)))
+            .child(ui::button(format!("Send back{with}")).key("back").disabled(notes.is_empty()).on_click(Msg::PlanVerdict(false)));
+        Some(
+            ui::overlay()
+                .key("plan")
+                .head(format!("Plan · @{} · #{}", e.who, e.post))
+                .size(ui::OverlaySize::Full)
+                .modal(true)
+                .prop("actions", serde_json::json!({"outside": "close"}))
+                .on_action("close", Msg::ClosePanel)
+                .child(body.child(acts))
+                .end(close_x())
+                .into(),
+        )
     }
 
     /// Esc in the note's field, or the panel closed: no note, the draft back.
@@ -2969,11 +3086,19 @@ impl App {
             Kind::Post { to_me } => {
                 // the post's kind goes by the time, quiet: "21:25 · finding"
                 let m: Node<Msg> = match e.text.strip_prefix('[').and_then(|t| t.split_once("] ")) {
-                    Some((kind, body)) => head(ui::message(), "reply")
-                        .prop("side", "start")
-                        .prop("time", format!("{} · {kind}", e.at))
-                        .child(ui::md(body.to_owned()).key("t"))
-                        .into(),
+                    Some((kind, body)) => {
+                        let m = head(ui::message(), "reply")
+                            .prop("side", "start")
+                            .prop("time", format!("{} · {kind}", e.at))
+                            .child(ui::md(body.to_owned()).key("t"));
+                        // a plan, line by line to note and answer
+                        if kind == "plan" && e.post > 0 {
+                            let review = ui::button("Review").key("review").size(ui::ButtonSize::Sm).on_click(Msg::Plan(i));
+                            m.child(ui::row().key("plan").child(review)).into()
+                        } else {
+                            m.into()
+                        }
+                    }
                     None => message("start", "reply"),
                 };
                 // a bar down a post to the person, as the ratatui screen has (collab's sheet)
@@ -4620,6 +4745,58 @@ mod tests {
         app.reviews = vec![(1, "c2".into(), String::new())];
         app.open_diff(1);
         assert_eq!(app.notes, [note("c2")]);
+    }
+
+    #[test]
+    fn a_plan_is_noted_line_by_line_and_answered_in_one_post() {
+        let body = "Two parts:\n\n1. the lexer\n```\nfn lex()\n\n```\n2. the parser";
+        assert_eq!(plan_rows(body), ["Two parts:", "1. the lexer", "```\nfn lex()\n\n```", "2. the parser"]);
+        let mut app = app();
+        app.tern = true;
+        let plan = app.entry("bob", None, Kind::Post { to_me: false }, format!("[plan] {body}"), body.into());
+        app.entries[plan].post = 7;
+        let finding = app.entry("bob", None, Kind::Post { to_me: false }, "[finding] x".into(), "x".into());
+        app.entries[finding].post = 8;
+        // only a plan's card has Review
+        let has = |app: &App, i| app.node(i, false, false).to_json().to_string().contains(r#""text":"Review""#);
+        assert!(has(&app, plan) && !has(&app, finding));
+        app.input.set("my draft".into());
+        app.open_plan(plan);
+        assert!(app.panel == Some((Panel::Plan, 0)));
+        // nothing to send back yet
+        app.plan_verdict(false);
+        assert!(app.plan.is_some() && app.panel.is_some());
+        // a row clicked: its field, Enter adds the note; in row order
+        app.note_at(3);
+        assert_eq!(app.input.text(), "");
+        let p = app.plan_panel().unwrap().to_json().to_string();
+        assert!(
+            p.contains(r#""placeholder":"A note on line 4: Enter adds it, Esc drops it""#) && p.contains(r#""selected":"layer.plan.body.lines.l3""#),
+            "{p}"
+        );
+        app.input.set("after the lexer's tests".into());
+        app.key(KeyEvent::from(KeyCode::Enter));
+        app.note_at(2);
+        app.input.set("keep it small".into());
+        app.key(KeyEvent::from(KeyCode::Enter));
+        app.note_at(0);
+        app.input.set("not this".into());
+        app.key(KeyEvent::from(KeyCode::Esc));
+        assert_eq!((app.input.text(), app.panel.is_some()), ("my draft", true));
+        let p = app.plan_panel().unwrap().to_json().to_string();
+        assert!(p.contains("keep it small") && p.contains(r#""text":"Send back · 2 notes""#), "{p}");
+        // one post to its author, each noted row quoted above its note
+        app.plan_verdict(false);
+        let mut recent = Vec::new();
+        app.hub.write(|s| s.recent(1, &mut recent)).unwrap();
+        assert_eq!(recent[0].body, "@bob re://7\n\n> ```\n> fn lex()\n> \n> ```\nkeep it small\n\n> 2. the parser\nafter the lexer's tests");
+        assert!(app.plan.is_none() && app.panel.is_none() && app.input.text() == "my draft");
+        // Approve with none
+        app.open_plan(plan);
+        app.plan_verdict(true);
+        recent.clear();
+        app.hub.write(|s| s.recent(1, &mut recent)).unwrap();
+        assert_eq!(recent[0].body, "@bob re://7 approved.");
     }
 
     #[test]

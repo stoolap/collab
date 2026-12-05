@@ -82,6 +82,9 @@ enum Panel {
     Steps,
     /// A member's messages to go back to before (tern only: /rewind @name).
     Rewind(usize),
+    /// A plan post line by line, to note and answer (tern only: Review on
+    /// its card); which and its notes are in `App::plan`.
+    Plan,
 }
 
 enum Ev {
@@ -380,8 +383,12 @@ struct App {
     /// (as findings when sent back, nits when approved).
     notes: Vec<DiffNote>,
     /// While a note is written on a line of the Diff panel: the line's row
-    /// in its file's patch, and the composer's draft it put aside.
+    /// in its file's patch, and the composer's draft it put aside. In the
+    /// Plan panel the row is the plan's.
     noting: Option<(usize, String)>,
+    /// The plan post the Plan panel shows (its entry), and the person's
+    /// notes on its rows (`plan_rows`), for one answer to its author.
+    plan: Option<(usize, Vec<(usize, String)>)>,
     /// What the Branch panel shows: the main checkout's last commits (hash,
     /// author, when as unix seconds, subject), each member's count of files
     /// not committed and its head: the main checkout's branch and state.
@@ -695,6 +702,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         diff: None,
         notes: Vec::new(),
         noting: None,
+        plan: None,
         log: None,
         branch_pick: String::new(),
         branch_all: false,
@@ -1059,6 +1067,7 @@ impl App {
             }
             self.sel = self.sel.and_then(|s| s.checked_sub(cut));
             self.detail = self.detail.and_then(|(d, s)| d.checked_sub(cut).map(|d| (d, s)));
+            self.plan = self.plan.take().and_then(|(i, notes)| Some((i.checked_sub(cut)?, notes)));
         }
         self.entries.push(e);
         self.entries.len() - 1
@@ -3342,6 +3351,7 @@ impl App {
                 | Panel::Inbox
                 | Panel::Keys
                 | Panel::Diff
+                | Panel::Plan
                 | Panel::Branch
                 | Panel::Spend
                 | Panel::Copy
@@ -4182,6 +4192,7 @@ impl App {
             diff: None,
             notes: Vec::new(),
             noting: None,
+            plan: None,
             log: None,
             branch_pick: String::new(),
             branch_all: false,
