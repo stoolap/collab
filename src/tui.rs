@@ -122,6 +122,11 @@ enum Ev {
     Joined(usize),
 }
 
+/// collab's notice of a release's notes or an installed update.
+fn is_update(e: &Entry) -> bool {
+    e.who == SYSTEM && e.kind == Kind::Info && matches!(e.topic.as_str(), "news" | "update")
+}
+
 #[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 enum Kind {
     /// The user's own message.
@@ -4316,9 +4321,10 @@ impl App {
 
     /// Nothing said yet: the stream holds only collab's intro, so both
     /// screens show the welcome in its place; any other line, as /help's
-    /// answer, ends it.
+    /// answer, ends it. A release's notes or an installed update do not:
+    /// they show under it (semih #5138).
     fn first_screen(&self) -> bool {
-        self.entries.iter().all(|e| e.who == SYSTEM && e.kind == Kind::Info && e.text.starts_with("collab for "))
+        self.entries.iter().all(|e| e.who == SYSTEM && e.kind == Kind::Info && (e.text.starts_with("collab for ") || is_update(e)))
     }
 
     /// The welcome as tern draws it, in the middle of the stream: Collab,
@@ -4332,8 +4338,14 @@ impl App {
             Line::styled(names.join("  "), Style::default().fg(Color::Cyan)),
             Line::styled("a message wakes everyone, @name only that member · /help", Style::default().add_modifier(Modifier::DIM)),
         ];
-        let mut lines = vec![Line::default(); height.saturating_sub(body.len()) / 2];
+        let news: Vec<Line<'static>> =
+            self.entries.iter().filter(|e| is_update(e)).map(|e| Line::styled(e.text.clone(), Style::default().add_modifier(Modifier::DIM))).collect();
+        let mut lines = vec![Line::default(); height.saturating_sub(body.len() + news.len() * 2) / 2];
         lines.extend(body.into_iter().map(Line::centered));
+        for line in news {
+            lines.push(Line::default());
+            lines.push(line.centered());
+        }
         lines
     }
 

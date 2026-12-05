@@ -1411,7 +1411,9 @@ impl App {
             layer.push(self.tape());
         }
         if fresh {
-            main = vec![self.welcome()];
+            // a release's notes stay, under it
+            let news = (0..self.entries.len()).filter(|&i| super::is_update(&self.entries[i])).map(|i| self.node(i, false, false));
+            main = std::iter::once(self.welcome()).chain(news).collect();
         }
         let view = View::new().main(ui::col().children(main)).dock(dock);
         if layer.is_empty() { view } else { view.layer(ui::col().children(layer)) }
@@ -5692,6 +5694,10 @@ mod tests {
         // it names the members, so no tray yet, and no empty inbox or Keys beside it
         let dock = app.view().regions()[1].unwrap().to_json().to_string();
         assert!(!dock.contains("omp.tray") && !dock.contains(r#""key":"unread""#) && !dock.contains(r#""key":"keys""#), "{dock}");
+        // a release's notes do not end it: they show under it (semih #5138)
+        app.update_notice("news", "Updated to collab 9.9.9 (was 0.1.5)".into(), "- A new logo".into());
+        let main = app.view().regions()[0].unwrap().to_json().to_string();
+        assert!(main.contains(r#""role":"collab.welcome""#) && main.contains("Updated to collab 9.9.9") && !main.contains("collab for /r"), "{main}");
         // collab's own answer is said, not hidden behind it
         app.submit("/help");
         let main = app.view().regions()[0].unwrap().to_json().to_string();
