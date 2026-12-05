@@ -587,7 +587,10 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/rewind @name", "take a member's conversation back to before one of its messages; its files stay as they are"),
     ("/model @name M", "switch a member's model: opus, sonnet, haiku, fable or default"),
     ("/effort @name L", "set how hard a member thinks: low, medium, high, xhigh, max or default"),
-    ("/btw @name Q", "ask a member aside, even mid-turn: a fork of its conversation answers without tools; neither it nor the group sees it; the next carries its last 3 (/btw @name alone forgets them)"),
+    (
+        "/btw @name Q",
+        "ask a member aside, even mid-turn: a fork of its conversation answers without tools; neither it nor the group sees it; the next carries its last 3 (/btw @name alone forgets them)",
+    ),
     ("/spawn name", "add a member while the group runs"),
     ("/kill @name", "stop a member and take it out; its claimed tasks reopen"),
     ("/rename name", "name this session: shown here, in the terminal's title and in the members' Claude Code sessions; /rename - takes your name away"),
