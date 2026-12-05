@@ -256,6 +256,11 @@ pub struct Agent {
     brief_note: String,
     /// A /compact waits for the turn running to end.
     compact_due: bool,
+    /// A /context waits for the turn running to end.
+    context_due: bool,
+    /// Its turn is a /context the person asked for: its reply is read into
+    /// the sheet, not the stream.
+    pub context_asked: bool,
     /// Its turn was interrupted (/stop, a steer): its end is no failure.
     pub stopped: bool,
 }
@@ -276,6 +281,8 @@ impl Agent {
             first: None,
             brief_due: false,
             compact_due: false,
+            context_due: false,
+            context_asked: false,
             stopped: false,
             removed: false,
             calls: HashMap::new(),
@@ -342,6 +349,9 @@ impl Agent {
         if std::mem::take(&mut self.compact_due) {
             return self.compact();
         }
+        if std::mem::take(&mut self.context_due) {
+            return self.ask_context();
+        }
         let mut fresh = std::mem::take(&mut self.queue);
         // 0: collab's own word, about no message, always goes
         fresh.retain(|(id, _)| *id == 0 || *id > seen);
@@ -367,6 +377,26 @@ impl Agent {
                 // Claude Code's command, alone in its message: the brief waits
                 self.write(&json!({"type": "user", "message": {"role": "user", "content": "/compact"}}))?;
                 self.status = Status::Working;
+                self.since.get_or_insert_with(Instant::now);
+                Ok(())
+            }
+            Status::NotStarted | Status::Exited => Ok(()),
+        }
+    }
+
+    /// Asks Claude Code what fills its context: now if it is idle, else once
+    /// its turn ends. A member not running has no context.
+    pub fn ask_context(&mut self) -> io::Result<()> {
+        match self.status {
+            Status::Working | Status::Asking => {
+                self.context_due = true;
+                Ok(())
+            }
+            Status::Idle => {
+                // a local command: no model call, its table is the reply
+                self.write(&json!({"type": "user", "message": {"role": "user", "content": "/context"}}))?;
+                self.status = Status::Working;
+                self.context_asked = true;
                 self.since.get_or_insert_with(Instant::now);
                 Ok(())
             }
@@ -418,6 +448,7 @@ impl Agent {
 
     pub fn on_turn_end(&mut self, cost: f64, window: u64) {
         self.cost_now = cost;
+        self.context_asked = false;
         if window > 0 {
             self.window = window;
         }
@@ -999,6 +1030,20 @@ mod tests {
         a.on_turn_end(0.0, 0);
         assert!(a.flush(0, || None).is_err());
         assert!(!a.compact_due && a.queue.len() == 1);
+    }
+
+    #[test]
+    fn a_context_asked_mid_turn_waits_for_its_end() {
+        let mut a = Agent::new("bob", std::env::temp_dir(), None, None);
+        // not running: no context to ask about
+        assert!(a.ask_context().is_ok() && !a.context_due && !a.context_asked);
+        a.status = Status::Working;
+        a.ask_context().unwrap();
+        assert!(a.context_due && !a.context_asked);
+        // the turn ends: it goes then (here no process takes it)
+        a.on_turn_end(0.0, 0);
+        assert!(a.flush(0, || None).is_err());
+        assert!(!a.context_due);
     }
 
     #[test]

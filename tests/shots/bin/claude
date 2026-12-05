@@ -13,4 +13,12 @@ if [ -n "$SHOTS_PLAYS" ] && [ -f "$play" ]; then
 else
   printf '%s\n' '{"type":"system","subtype":"init","session_id":"shot"}' '{"type":"result","is_error":false,"total_cost_usd":0}'
 fi
+# $COLLAB_MEMBER.next.jsonl, if there, is its reply to the next message
+next="$SHOTS_PLAYS/$COLLAB_MEMBER.next.jsonl"
+if [ -n "$SHOTS_PLAYS" ] && [ -f "$next" ] && read -r second; then
+  while IFS= read -r line; do
+    printf '%s\n' "$line"
+    sleep "${SHOTS_DELAY:-0.3}"
+  done < "$next"
+fi
 cat > /dev/null

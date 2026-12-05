@@ -10,7 +10,8 @@
 #              mcp.sh ($SHOTS/mcp.sh) to have members post, add tasks, vote
 #   NAME/      holds MEMBER.jsonl, the stream-json events that member's fake
 #              claude plays (bin/claude), $SHOTS_DELAY seconds apart (0.3;
-#              2 shows the calls' times, the scenario's waits then longer)
+#              2 shows the calls' times, the scenario's waits then longer);
+#              MEMBER.next.jsonl, its reply to the next message it is sent
 # `settle N` in a scenario gives collab N rounds of 3 s to catch up: headless
 # waits are app time, and the screen follows the hub only between inputs.
 # Shots are 1200x700: a scenario's clicks are at points of that size.

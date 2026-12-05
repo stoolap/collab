@@ -1,0 +1,18 @@
+# /context @ann: ann's reply is read into the Context sheet, a stacked bar
+# and a row per category, and is not ann's message in the stream
+type "@ann are you up?"
+key Return
+settle 1
+# real time for ann's plays: settle's waits are app time
+split down
+run "sleep 3" done
+close
+settle 1
+type "/context @ann"
+key Return
+settle 1
+split down
+run "sleep 3" done
+close
+settle 1
+shot context

@@ -753,3 +753,44 @@ pub(super) fn diff_hunks(diff: &[(Mark, String)]) -> Vec<ui::Hunk> {
     }
     hunks
 }
+
+/// The Context sheet's rows: what fills the window as one stacked bar (the
+/// free space its track, the buffer kept for a compaction hatched), then a
+/// row per category with its tokens and share.
+pub(super) fn context_rows(u: &crate::tui::Usage) -> Vec<Node<Msg>> {
+    // "14.6k", "1m": as Claude Code writes them
+    let k = |n: u64| match n {
+        0..1000 => n.to_string(),
+        1000..1_000_000 => format!("{:.1}k", n as f64 / 1e3).replace(".0k", "k"),
+        _ => format!("{:.1}m", n as f64 / 1e6).replace(".0m", "m"),
+    };
+    // each category its tone, the same in the bar and on its row; the
+    // free space is the bar's track, the buffer quiet and hatched
+    const TONES: [&str; 5] = ["accent", "success", "warning", "error", "user"];
+    let tone = |n: usize, c: &str| match c {
+        "Free space" => None,
+        "Autocompact buffer" => Some("muted"),
+        _ => Some(TONES[n % TONES.len()]),
+    };
+    let parts: Vec<ui::Part> = u
+        .rows
+        .iter()
+        .enumerate()
+        .filter_map(|(n, (c, _, share))| {
+            let token = tone(n, c)?;
+            Some(ui::Part { value: share / 100.0, token: Some(token.to_owned()), label: Some(c.clone()), hatch: (token == "muted").then_some(true) })
+        })
+        .collect();
+    let meter = ui::meter().key("meter").parts(parts).style(ui::MeterStyle::Bar).label(format!("{} of {}", k(u.used), k(u.window))).total(u.model.clone());
+    let rows: Vec<Node<Msg>> = u
+        .rows
+        .iter()
+        .enumerate()
+        .map(|(n, (c, tokens, share))| {
+            let dot = ui::span("● ").style(tone(n, c).unwrap_or("muted"));
+            ui::item(vec![dot, ui::span(c.clone())]).key(n).value(format!("{} · {share}%", k(*tokens))).into()
+        })
+        .collect();
+    // one column: the bar over its rows, not spread down the sheet
+    vec![ui::col().key("usage").gap("md").child(meter).child(ui::list().key("rows").children(rows)).into()]
+}

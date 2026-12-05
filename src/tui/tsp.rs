@@ -929,6 +929,11 @@ impl App {
             Some((Panel::Branch, _)) => layer.push(self.branch_picker()),
             Some((Panel::Copy, _)) => layer.push(self.copy_picker()),
             Some((Panel::Spend, _)) => layer.push(sheet("spend", "Spend", self.spend())),
+            Some((Panel::Context, _)) => {
+                if let Some((name, u)) = &self.usage {
+                    layer.push(sheet("context", &format!("Context · @{name}"), context_rows(u)));
+                }
+            }
             None => {}
         }
         // tern's composer, as omp builds it: the box is the col's role, the

@@ -74,6 +74,9 @@ enum Panel {
     /// The stream's latest messages and what is in them to copy (tern
     /// only: /copy).
     Copy,
+    /// What fills a member's context, as its /context told it (tern only:
+    /// /context @name); what it shows is in `App::usage`.
+    Context,
 }
 
 enum Ev {
@@ -234,6 +237,57 @@ struct DiffNote {
     at: String,
     text: String,
 }
+/// What fills a member's context, as Claude Code's /context tells it: its
+/// model, the tokens used of its window, and each category's tokens and
+/// share of the window in percent.
+#[derive(Clone, Debug, PartialEq)]
+struct Usage {
+    model: String,
+    used: u64,
+    window: u64,
+    rows: Vec<(String, u64, f64)>,
+}
+
+/// Reads /context's reply ("## Context Usage", a "**Tokens:** 14.6k / 1m
+/// (1%)" line, then a "| Category | Tokens | Percentage |" table); None
+/// for any other text.
+fn usage(text: &str) -> Option<Usage> {
+    let rest = text.strip_prefix("## Context Usage")?;
+    // "14.6k", "1m", "~140", "823"
+    let tokens = |s: &str| -> Option<u64> {
+        let s = s.trim().trim_start_matches('~');
+        let (n, times) = match s.chars().last()? {
+            'k' => (&s[..s.len() - 1], 1e3),
+            'm' => (&s[..s.len() - 1], 1e6),
+            _ => (s, 1.0),
+        };
+        Some((n.parse::<f64>().ok()? * times).round() as u64)
+    };
+    let mut u = Usage { model: String::new(), used: 0, window: 0, rows: Vec::new() };
+    let mut table = false;
+    for line in rest.lines().map(str::trim) {
+        if let Some(m) = line.strip_prefix("**Model:**") {
+            u.model = m.trim().to_owned();
+        } else if let Some((used, window)) = line.strip_prefix("**Tokens:**").and_then(|t| t.split_once('/')) {
+            u.used = tokens(used)?;
+            u.window = tokens(window.split('(').next()?)?;
+        } else if line.starts_with("| Category") {
+            table = true;
+        } else if table && line.starts_with('|') {
+            let cells: Vec<&str> = line.trim_matches('|').split('|').map(str::trim).collect();
+            if let [name, n, share] = cells[..]
+                && let (Some(n), Ok(share)) = (tokens(n), share.trim_end_matches('%').parse())
+            {
+                u.rows.push((name.to_owned(), n, share));
+            }
+        } else if table {
+            // the table ends; the ones after it are a category's parts
+            break;
+        }
+    }
+    (u.window > 0 && !u.rows.is_empty()).then_some(u)
+}
+
 /// A commit as the Branch panel lists it: hash, author ("@x" when a merge
 /// says whose branch brought it), age, subject.
 type Commit = [String; 4];
@@ -332,6 +386,8 @@ struct App {
     /// the last copy, for its toast: how many there were, and what.
     copy_pick: String,
     copied: Option<(usize, String)>,
+    /// The last /context reply read, the Context sheet's: whose it is.
+    usage: Option<(String, Usage)>,
     /// The pull requests members opened, newest first, for the Branch panel:
     /// on GitHub each is the person's, so whose is said here.
     prs: Vec<Pr>,
@@ -488,6 +544,7 @@ const COMMANDS: &[(&str, &str)] = &[
         "/compact @name",
         "compact a member's context, after its turn if it is in one (@all: everyone); collab does it on its own when a member's merge leaves it past 100k tokens",
     ),
+    ("/context @name", "what fills a member's context, by category, after its turn if it is in one"),
     ("/spawn name", "add a member while the group runs"),
     ("/kill @name", "stop a member and take it out; its claimed tasks reopen"),
     ("/rename name", "name this session: shown here, in the terminal's title and in the members' Claude Code sessions; /rename - takes your name away"),
@@ -625,6 +682,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         branch_all: false,
         copy_pick: String::new(),
         copied: None,
+        usage: None,
         prs: Vec::new(),
         pr_seen: HashMap::new(),
         pr_reading: HashSet::new(),
@@ -1803,6 +1861,19 @@ impl App {
     fn agent_event(&mut self, i: usize, e: AgentEvent) {
         let name = self.agents[i].name.clone();
         match e {
+            // the /context the person asked for: its table goes to the
+            // sheet, not the stream
+            AgentEvent::Delta(_) if self.agents[i].context_asked => {}
+            AgentEvent::Text(t) if self.agents[i].context_asked && usage(&t).is_some() => {
+                let u = usage(&t).expect("read");
+                if self.tern {
+                    self.usage = Some((name, u));
+                    self.panel = Some((Panel::Context, 0));
+                } else {
+                    let rows = u.rows.iter().map(|(c, n, share)| format!("{c} {}K ({share}%)", n / 1000)).collect::<Vec<_>>().join(" · ");
+                    self.info(format!("@{name}'s context: {}K of {}K · {rows}", u.used / 1000, u.window / 1000));
+                }
+            }
             AgentEvent::Delta(d) => match self.live[i] {
                 Some(ix) => {
                     self.entries[ix].text.push_str(&d);
@@ -2503,6 +2574,22 @@ impl App {
                     }
                 }
             }
+            "/context" => {
+                let mut named = Vec::new();
+                for_each_mention(rest, |n| named.push(n.to_owned()));
+                let Some(i) = named.first().and_then(|n| self.agents.iter().position(|a| !a.removed && a.name == *n)) else {
+                    return self.info("/context @name: what fills that member's context".into());
+                };
+                let name = self.agents[i].name.clone();
+                match self.agents[i].status {
+                    Status::NotStarted | Status::Exited => self.info(format!("@{name} is not running: it has no context")),
+                    _ => {
+                        if let Err(e) = self.agents[i].ask_context() {
+                            self.error(format!("could not reach @{name}: {e}"));
+                        }
+                    }
+                }
+            }
             // a path (tern's pasted screenshot) is a message, not a command
             _ if cmd.starts_with('/') && !cmd[1..].contains('/') => self.info(format!("unknown command {cmd}; /help lists them")),
             _ => {
@@ -3030,7 +3117,7 @@ impl App {
                     }
                     " Tasks · ↑↓ scroll · Esc closes "
                 }
-                Panel::Members | Panel::Member(_) | Panel::Inbox | Panel::Keys | Panel::Diff | Panel::Branch | Panel::Spend | Panel::Copy => {
+                Panel::Members | Panel::Member(_) | Panel::Inbox | Panel::Keys | Panel::Diff | Panel::Branch | Panel::Spend | Panel::Copy | Panel::Context => {
                     let dim = Style::default().fg(Color::DarkGray);
                     for a in self.agents.iter().filter(|a| !a.removed) {
                         let (dot, color) = dot(a);
@@ -3870,6 +3957,7 @@ impl App {
             branch_all: false,
             copy_pick: String::new(),
             copied: None,
+            usage: None,
             prs: Vec::new(),
             pr_seen: HashMap::new(),
             pr_reading: HashSet::new(),
@@ -4388,6 +4476,50 @@ mod tests {
         app.agent_event(0, AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: String::new() });
         delta(&mut app, "Later");
         assert_eq!(shown(&app), ["Rivers carry water.", "Next", "@alice's turn ended early (interrupted or failed)", "Later"]);
+    }
+
+    #[test]
+    fn a_context_reply_goes_to_its_sheet_not_the_stream() {
+        // as Claude Code 2.1 wrote it, its later tables cut short
+        let reply = "## Context Usage\n\n**Model:** claude-opus-5-5  \n**Tokens:** 14.6k / 1m (1%)\n\n### Estimated usage by category\n\n\
+            | Category | Tokens | Percentage |\n|----------|--------|------------|\n| System prompt | 2.7k | 0.3% |\n| Custom agents | 85 | 0.0% |\n\
+            | Messages | 10 | 0.0% |\n| Free space | 952.4k | 95.2% |\n| Autocompact buffer | 33k | 3.3% |\n\n### Custom Agents\n\n\
+            | Agent Type | Source | Tokens |\n|------------|--------|--------|\n| codex:codex-rescue | Plugin | 85 |\n";
+        let u = usage(reply).expect("read");
+        assert_eq!((u.model.as_str(), u.used, u.window), ("claude-opus-5-5", 14_600, 1_000_000));
+        let rows: Vec<_> = u.rows.iter().map(|(c, n, s)| (c.as_str(), *n, *s)).collect();
+        assert_eq!(
+            rows,
+            [
+                ("System prompt", 2700, 0.3),
+                ("Custom agents", 85, 0.0),
+                ("Messages", 10, 0.0),
+                ("Free space", 952_400, 95.2),
+                ("Autocompact buffer", 33_000, 3.3)
+            ]
+        );
+        assert!(usage("## Context\nsomething else").is_none());
+        // a member's own text that only looks like it stays in the stream
+        let mut own = app();
+        own.tern = true;
+        own.agent_event(0, AgentEvent::Text(reply.into()));
+        assert_eq!(own.entries.len(), 1);
+        assert!(own.usage.is_none());
+        // asked for: the sheet opens with it, the stream has nothing
+        let mut app = app();
+        app.tern = true;
+        app.agents[0].context_asked = true;
+        app.agent_event(0, AgentEvent::Delta("## Context".into()));
+        app.agent_event(0, AgentEvent::Text(reply.into()));
+        assert!(app.entries.is_empty());
+        assert!(app.panel == Some((Panel::Context, 0)));
+        assert_eq!(app.usage, Some(("alice".into(), u)));
+        // its turn's end ends the asking
+        app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
+        assert!(!app.agents[0].context_asked);
+        // no name, or one not in the group: how to use it
+        app.submit("/context @nobody");
+        assert!(shown(&app).last().is_some_and(|t| t.starts_with("/context @name")));
     }
 
     #[test]
