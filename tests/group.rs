@@ -733,7 +733,10 @@ fn ready_marks_a_branch_that_fast_forwards() {
     git(&["checkout", "-q", "main"]);
     let (t, err) = a.call("ready", json!({}));
     assert!(!err && t.starts_with("marked collab/alice ready"), "{t}");
+    // the others are not told (the merge says it), the history keeps it
     let (t, _) = b.call("read", json!({}));
+    assert!(!t.contains("marked collab/alice ready"), "{t}");
+    let (t, _) = b.call("read", json!({"before": 1000}));
     assert!(t.contains("@alice marked collab/alice ready to merge into main: 7 commit(s)"), "{t}");
 }
 
@@ -802,8 +805,8 @@ fn a_fix_in_review_goes_to_the_same_reviewer_with_what_changed() {
     git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"]);
     git(&["branch", "collab/alice"]);
     let mut a = Client::join(&g, "alice");
-    let _b = Client::join(&g, "bob");
-    let mut c = Client::join(&g, "carol");
+    let b = Client::join(&g, "bob");
+    let c = Client::join(&g, "carol");
     a.call("task", json!({"title": "parser"}));
     a.call("claim", json!({"id": 1}));
     let first = commit("parser");
@@ -815,7 +818,11 @@ fn a_fix_in_review_goes_to_the_same_reviewer_with_what_changed() {
     let second = commit("fix");
     let (t, err) = a.call("done", json!({"id": 1, "note": "the fix"}));
     assert!(!err && t.contains(&format!("@{reviewer} reviews it")), "{t}");
-    let (t, _) = c.call("read", json!({}));
+    // its reviewer reads it whole; the other member only that it happened
+    let (mut r, mut other) = if reviewer == "bob" { (b, c) } else { (c, b) };
+    let (o, _) = other.call("read", json!({}));
+    assert!(o.contains(&format!("@alice finished task 1 at {second}; @{reviewer} reviews it")) && !o.contains("the fix"), "{o}");
+    let (t, _) = r.call("read", json!({}));
     assert!(
         // collab names the commit itself
         t.contains(&format!("@alice finished task 1 at {second} (the fix); @{reviewer} reviews it"))

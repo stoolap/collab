@@ -471,9 +471,24 @@ fn told<'a>(reader: &str, author: &str, kind: &str, body: &'a str) -> Option<Cow
     if by_reader && matches!(kind, "task" | "claim" | "done" | "ready" | "drop" | "join" | "leave" | "restart" | "title" | "review" | "metric") {
         return None;
     }
-    if kind != "review" {
-        return Some(Cow::Borrowed(body));
+    // another's work the reader neither reviews nor owns: what happened, not
+    // the note or the findings, which its reviewer or owner reads whole; a
+    // ready and a passed check not at all, as the merge or the review says it
+    let others = !mentions(body, reader);
+    match kind {
+        "ready" if others => return None,
+        "check" if others && body.starts_with('✓') => return None,
+        "done" if others => {
+            let head = body.lines().next().unwrap_or_default();
+            return Some(match head.find(" (").and_then(|at| Some((at, at + 1 + closing(&head[at + 1..])?))) {
+                Some((open, close)) => Cow::Owned(format!("{}{}", &head[..open], &head[close + 1..])),
+                None => Cow::Borrowed(head),
+            });
+        }
+        "review" => {}
+        _ => return Some(Cow::Borrowed(body)),
     }
+    let body = if others { body.lines().next().unwrap_or_default() } else { body };
     let body = body.strip_suffix(APPROVED_END).or_else(|| body.strip_suffix(SENT_BACK_END)).unwrap_or(body);
     // "@bob approved task 7 by @alice (its title): note": the title goes
     let title = body.find(" by @").and_then(|at| {
@@ -489,6 +504,12 @@ fn told<'a>(reader: &str, author: &str, kind: &str, body: &'a str) -> Option<Cow
         Some((open, close)) => Cow::Owned(format!("{}{}", &body[..open], &body[close + 1..])),
         None => Cow::Borrowed(body),
     })
+}
+
+/// Whether `body` names `who` as @who, not as the start of a longer name.
+fn mentions(body: &str, who: &str) -> bool {
+    body.match_indices('@')
+        .any(|(at, _)| body[at + 1..].strip_prefix(who).is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-')))
 }
 
 /// Where the ')' closing the '(' that `s` starts with is, if any.
@@ -1668,6 +1689,20 @@ mod tests {
         assert_eq!(t(SYSTEM, "review", &back).as_deref(), Some("@collab sent back task 2 by @alice: its check failed"));
         // one it cannot read the title of stays as it is
         assert_eq!(t(SYSTEM, "review", "@alice approved task 3 by @bob (open: x").as_deref(), Some("@alice approved task 3 by @bob (open: x"));
+        // another's work it neither reviews nor owns: what happened only
+        let done = "@bob finished task 5 at 1a2b3c4 (lexer.rs: the EOF case (tested)); @alice reviews it once its check passes\n- accept: x\nshot: a.png";
+        assert_eq!(t(SYSTEM, "done", done).as_deref(), Some("@bob finished task 5 at 1a2b3c4; @alice reviews it once its check passes"));
+        let review = format!("@alice approved task 5 by @bob: ok\n- nit: a.rs:1 y{APPROVED_END}");
+        assert_eq!(t(SYSTEM, "review", &review).as_deref(), Some("@alice approved task 5 by @bob: ok"));
+        assert_eq!(t(SYSTEM, "ready", "@bob marked collab/bob ready to merge into master: 1 commit(s), at 1a2b3c4 x"), None);
+        assert_eq!(t(SYSTEM, "check", "✓ task 5's check passed at 1a2b3c4 in 0m10s: @alice reviews it"), None);
+        // ... but whole for its reviewer, and a failed check for everyone
+        let mine = done.replace("@alice", "@claude");
+        assert_eq!(t(SYSTEM, "done", &mine).as_deref(), Some(mine.as_str()));
+        assert!(t(SYSTEM, "check", "✓ task 5's check passed at 1a2b3c4 in 0m10s: @claude reviews it").is_some());
+        assert!(t(SYSTEM, "check", "✗ task 5's check failed: a test").is_some());
+        // @claudette is not @claude
+        assert!(!mentions("@claudette reviews it", "claude") && mentions("by @claude: ok", "claude"));
     }
 
     #[test]
