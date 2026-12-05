@@ -2507,10 +2507,12 @@ impl App {
             (false, false) => self.info("/resume: not paused".into()),
             (true, false) => {
                 self.paused = true;
+                self.hub.set_paused(true);
                 self.info("paused: members end the turns under way; nothing new goes to them until /resume".into());
             }
             (false, true) => {
                 self.paused = false;
+                self.hub.set_paused(false);
                 let n = self.held.len();
                 self.info(format!("resumed: {n} held message(s) go to the members"));
                 // a waiting restart keeps them for after it

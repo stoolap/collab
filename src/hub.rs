@@ -79,6 +79,9 @@ struct State {
     /// The messages for the person not read yet on the screen, for
     /// `collab status`.
     unread: Vec<i64>,
+    /// The person paused the members (/pause): a mention wakes no wait
+    /// until /resume.
+    paused: bool,
 }
 
 struct Slot {
@@ -139,6 +142,7 @@ impl Hub {
                 roster: None,
                 person: None,
                 unread: Vec::new(),
+                paused: false,
             }),
             wake: Condvar::new(),
             listener: Mutex::new(None),
@@ -534,7 +538,7 @@ impl Hub {
             if s.cancelled >= nr {
                 return Woke::Cancelled;
             }
-            if s.mentioned > seen {
+            if s.mentioned > seen && !st.paused {
                 return Woke::Mentioned;
             }
             let now = Instant::now();
@@ -543,6 +547,13 @@ impl Hub {
             }
             st = self.wake.wait_timeout(st, deadline - now).unwrap_or_else(|e| e.into_inner()).0;
         }
+    }
+
+    /// Pauses the members' waits (/pause), or lets them wake with what
+    /// mentioned them meanwhile (/resume).
+    pub fn set_paused(&self, on: bool) {
+        self.lock().paused = on;
+        self.wake.notify_all();
     }
 
     /// Cancels wait number `nr` of the agent in `slot`, and any before it.
@@ -906,6 +917,26 @@ mod tests {
         assert_eq!(hub.done_at(1).as_deref(), Some("c1"));
         assert_eq!(hub.approved_at("alice").as_deref(), Some("c2"));
         assert_eq!(hub.approved_at("bob"), None);
+    }
+
+    #[test]
+    fn a_pause_keeps_a_mentioned_wait_blocked_until_resume() {
+        let db = stoolap::Database::open("memory://").unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let hub = std::sync::Arc::new(Hub::new(Session::new(db).unwrap()).unwrap());
+        let slot = hub.join("alice").unwrap();
+        hub.join("bob");
+        hub.set_paused(true);
+        let waiter = {
+            let hub = hub.clone();
+            std::thread::spawn(move || hub.wait(slot, 1, 0, Duration::from_secs(10)))
+        };
+        hub.post("bob", "say", "@alice look").unwrap();
+        // mentioned, but paused: it does not return
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!waiter.is_finished());
+        hub.set_paused(false);
+        assert!(matches!(waiter.join().unwrap(), Woke::Mentioned));
     }
 
     #[test]
