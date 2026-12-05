@@ -2996,7 +2996,7 @@ impl App {
         let _ = thread::Builder::new().name("btw".into()).spawn(move || {
             let mut cmd = cmd;
             let answer = match cmd.stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output() {
-                Ok(o) => serde_json::from_slice(&o.stdout).map_err(|_| format!("Claude Code ended with {}", o.status)),
+                Ok(o) => agents::btw_result(&o.stdout).ok_or_else(|| format!("Claude Code ended with {}", o.status)),
                 Err(e) => Err(e.to_string()),
             };
             let _ = tx.send(Ev::Btw(name, question, answer));

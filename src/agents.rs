@@ -875,6 +875,16 @@ pub fn woken(items: &[(i64, String)], read: &str) -> String {
 
 /// The members' PreToolUse hook, a line sh runs: `exe hook DATA NAME`, each
 /// word quoted so a path with a space or a ' in it is still one word.
+/// A side question's result, from its command's output (`btw`): one
+/// object, or, as Claude Code writes it with verbose on (its settings may
+/// turn it on), the turn's every event, the result last.
+pub fn btw_result(out: &[u8]) -> Option<Value> {
+    match serde_json::from_slice(out).ok()? {
+        Value::Array(events) => events.into_iter().rfind(|e| e["type"] == "result"),
+        r => Some(r),
+    }
+}
+
 fn hook_command(exe: &Path, data: &Path, name: &str) -> String {
     let q = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
     format!("{} hook {} {}", q(&exe.to_string_lossy()), q(&data.to_string_lossy()), q(name))
@@ -1161,6 +1171,17 @@ mod tests {
         assert!(args.last().unwrap().ends_with("why so slow?"));
         assert!(!args.last().unwrap().contains("Earlier side questions"));
         assert_eq!(cmd.get_current_dir(), Some(tmp.path()));
+    }
+
+    #[test]
+    fn a_side_answer_is_the_result_alone_or_last_of_the_events() {
+        let r = json!({"type": "result", "result": "PONG"});
+        assert_eq!(btw_result(r.to_string().as_bytes()), Some(r.clone()));
+        // verbose on: every event, the result last
+        let events = json!([{"type": "system", "subtype": "init"}, {"type": "assistant"}, r]);
+        assert_eq!(btw_result(events.to_string().as_bytes()), Some(r));
+        assert_eq!(btw_result(b"[{\"type\": \"system\"}]"), None);
+        assert_eq!(btw_result(b"not json"), None);
     }
 
     #[test]

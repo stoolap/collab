@@ -24,3 +24,8 @@ unicode-width = { version = "0.2.3", default-features = false }
 [dev-dependencies]
 libc = "0.2.191"
 tempfile = "3.27.0"
+
+# a real Claude Code, on haiku, as a member: `cargo test --test real -- --ignored`
+[[test]]
+name = "real"
+harness = false
