@@ -96,6 +96,31 @@ const TAPE_FLOW: i64 = 400;
 /// How many tasks the Tape shows a lane for, the latest.
 const TAPE_TASKS: usize = 12;
 
+/// A lane of the Work Tape: its ref (a member's name, "task N"), the name
+/// it shows, whether a member's, its state as tern's lanes have it, what
+/// its row says beside the name, and its spans, oldest first.
+pub(super) struct TapeLane {
+    pub(super) key: String,
+    pub(super) name: String,
+    pub(super) member: bool,
+    pub(super) status: &'static str,
+    pub(super) meta: String,
+    pub(super) spans: Vec<TapeSpan>,
+}
+
+/// A span of a lane: from `t0` to `t1` (ms since the epoch; open while it
+/// runs), "run", "ok" or "err", its label; a call's tool and the file it
+/// read or edited.
+pub(super) struct TapeSpan {
+    pub(super) key: usize,
+    pub(super) t0: u64,
+    pub(super) t1: Option<u64>,
+    pub(super) state: &'static str,
+    pub(super) label: String,
+    pub(super) tool: Option<String>,
+    pub(super) file: Option<String>,
+}
+
 /// Slots of the stream's time ("20:10"), each with every member's count.
 type Slots = Vec<(String, Vec<u32>)>;
 
@@ -1781,11 +1806,55 @@ impl App {
         ui::row().key("bar").role("omp.composer.bar").prop("align", "center").prop("gap", "sm").child(place).child(end).into()
     }
 
-    /// tern's Work Tape over the whole view: a lane per member, a span per
-    /// tool call it made, from when it began to when it ended (open while
-    /// it runs), with its line as the label; under them a lane per task the
-    /// group moved, its stages from collab's notices.
+    /// tern's Work Tape over the whole view, its lanes `tape_lanes`'.
     fn tape(&self) -> Node<Msg> {
+        let (start, now, lanes) = self.tape_lanes();
+        let lanes = lanes.into_iter().map(|l| -> Node<Msg> {
+            let spans = l.spans.into_iter().map(|s| -> Node<Msg> {
+                let mut span = ui::row().key(s.key).role("omp.tape.span").prop("t0", s.t0).prop("state", s.state).prop("label", s.label);
+                // the tool colors its category; a file it read or edited is a door
+                if let Some(tool) = s.tool {
+                    span = span.prop("tool", tool);
+                }
+                if let Some(file) = s.file {
+                    span = span.prop("target", serde_json::json!({ "kind": "file", "value": file }));
+                }
+                if let Some(t1) = s.t1 {
+                    span = span.prop("t1", t1);
+                }
+                span.into()
+            });
+            let mut lane = ui::col()
+                .key(l.key.clone())
+                .role("omp.tape.lane")
+                .prop("ref", l.key)
+                .prop("name", l.name)
+                .prop("kind", if l.member { "agent" } else { "job" })
+                .prop("status", l.status);
+            if !l.meta.is_empty() {
+                lane = lane.prop("meta", l.meta);
+            }
+            lane.children(spans).into()
+        });
+        let value = |a: &tern_sdk::wire::Action| a.value.as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_owned();
+        let tape = ui::col()
+            .key("tape")
+            .role("omp.tape")
+            .prop("start", start)
+            .prop("now", now)
+            .prop("follow", true)
+            .children(lanes)
+            .on_action_with("fleet.tape", move |a| Msg::Tape(value(a) == "on"))
+            .on_action_with("tray.thread", move |a| Msg::Thread(value(a)));
+        ui::overlay().key("tape").role("omp.overlay.tape").size(ui::OverlaySize::Full).prop("modal", true).child(tape).into()
+    }
+
+    /// The Work Tape's lanes, from its start to now (ms since the epoch):
+    /// a lane per member, a span per tool call it made, from when it began
+    /// to when it ended (open while it runs), with its line as the label;
+    /// under them a lane per task the group moved, its stages from
+    /// collab's notices.
+    pub(super) fn tape_lanes(&self) -> (u64, u64, Vec<TapeLane>) {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
         let ms = |since: Instant| now.saturating_sub(since.elapsed().as_millis() as u64);
         let mut start = now;
@@ -1799,9 +1868,9 @@ impl App {
                 calls[i].push(n);
             }
         }
-        let mut lanes: Vec<Node<Msg>> = Vec::new();
+        let mut lanes: Vec<TapeLane> = Vec::new();
         for (i, a) in self.agents.iter().enumerate().filter(|(_, a)| !a.removed) {
-            let mut spans: Vec<Node<Msg>> = Vec::new();
+            let mut spans: Vec<TapeSpan> = Vec::new();
             for &n in calls[i].iter().rev() {
                 let e = &self.entries[n];
                 let t0 = ms(e.since);
@@ -1815,28 +1884,13 @@ impl App {
                 let line = tool_line(&e.text);
                 let ask = matches!(e.kind, Kind::Ask(_));
                 let (label, tool) = if ask { (format!("asks: {}", cut(&e.text, 74)), "ask".to_owned()) } else { (cut(&e.text, 80), line.name.to_lowercase()) };
-                // the tool colors its category; a file it read or edited is a door
-                let mut span = ui::row().key(n).role("omp.tape.span").prop("t0", t0).prop("state", state).prop("label", label).prop("tool", tool);
-                if !ask && matches!(line.name, "Read" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit") && !line.target.is_empty() {
-                    span = span.prop("target", serde_json::json!({ "kind": "file", "value": line.target }));
-                }
-                if let Some(took) = e.took {
-                    span = span.prop("t1", t0 + took.as_millis() as u64);
-                }
-                spans.push(span.into());
+                let file = (!ask && matches!(line.name, "Read" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit") && !line.target.is_empty())
+                    .then(|| line.target.to_owned());
+                spans.push(TapeSpan { key: n, t0, t1: e.took.map(|took| t0 + took.as_millis() as u64), state, label, tool: Some(tool), file });
             }
             // its spend beside its name, as omp's lanes have it
-            let mut lane = ui::col()
-                .key(a.name.clone())
-                .role("omp.tape.lane")
-                .prop("ref", a.name.clone())
-                .prop("name", format!("@{}", a.name))
-                .prop("kind", "agent")
-                .prop("status", tray_status(a).0);
-            if a.cost() > 0.0 {
-                lane = lane.prop("meta", format!("${:.2}", a.cost()));
-            }
-            lanes.push(lane.children(spans).into());
+            let meta = if a.cost() > 0.0 { format!("${:.2}", a.cost()) } else { String::new() };
+            lanes.push(TapeLane { key: a.name.clone(), name: format!("@{}", a.name), member: true, status: tray_status(a).0, meta, spans });
         }
         // a lane per task the group moved since the stream began: where its
         // time went, at work, in its check, in review, waiting for its merge
@@ -1847,7 +1901,7 @@ impl App {
         tasks.retain(|l| l.stages.iter().any(|s| s.2.is_none_or(|t1| t1 >= began)));
         tasks.sort_by_key(|l| l.id);
         for l in &tasks[tasks.len().saturating_sub(TAPE_TASKS)..] {
-            let mut spans: Vec<Node<Msg>> = Vec::new();
+            let mut spans: Vec<TapeSpan> = Vec::new();
             // what began before the stream is drawn from its start, so an old
             // claim does not squeeze every lane; what ended before is not
             for (n, (label, t0, t1, failed)) in l.stages.iter().enumerate().filter(|(_, (_, _, t1, _))| t1.is_none_or(|t1| t1 >= began)) {
@@ -1858,11 +1912,7 @@ impl App {
                     (_, true) => "err",
                     _ => "ok",
                 };
-                let mut span = ui::row().key(n).role("omp.tape.span").prop("t0", t0).prop("state", state).prop("label", label.clone());
-                if let Some(t1) = t1 {
-                    span = span.prop("t1", t1);
-                }
-                spans.push(span.into());
+                spans.push(TapeSpan { key: n, t0: t0 as u64, t1: t1.map(|t| t as u64), state, label: label.clone(), tool: None, file: None });
             }
             let status = match l.stages.last() {
                 Some((_, _, None, _)) => "running",
@@ -1873,27 +1923,10 @@ impl App {
             // a lane whose claim is older than the notices read has no owner yet
             let owner = if l.owner.is_empty() { String::new() } else { format!("@{} · ", l.owner) };
             let meta = format!("{owner}{}", self.titles.get(&l.id).map_or(String::new(), |t| cut(t, 48)));
-            let lane = ui::col()
-                .key(format!("task {}", l.id))
-                .role("omp.tape.lane")
-                .prop("ref", format!("task {}", l.id))
-                .prop("name", format!("task {}", l.id))
-                .prop("kind", "job")
-                .prop("status", status)
-                .prop("meta", meta.trim_end_matches(" · ").to_owned());
-            lanes.push(lane.children(spans).into());
+            let key = format!("task {}", l.id);
+            lanes.push(TapeLane { key: key.clone(), name: key, member: false, status, meta: meta.trim_end_matches(" · ").to_owned(), spans });
         }
-        let value = |a: &tern_sdk::wire::Action| a.value.as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_owned();
-        let tape = ui::col()
-            .key("tape")
-            .role("omp.tape")
-            .prop("start", start)
-            .prop("now", now)
-            .prop("follow", true)
-            .children(lanes)
-            .on_action_with("fleet.tape", move |a| Msg::Tape(value(a) == "on"))
-            .on_action_with("tray.thread", move |a| Msg::Thread(value(a)));
-        ui::overlay().key("tape").role("omp.overlay.tape").size(ui::OverlaySize::Full).prop("modal", true).child(tape).into()
+        (start, now, lanes)
     }
 
     /// Each merge's group cost and each task's cost, in task order.

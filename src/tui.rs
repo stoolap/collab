@@ -669,6 +669,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/copy", "copy a recent message, or a code block, command, sha or link in it (tern)"),
     ("/uses", "how often you used each command and button, kept on this machine only; the commands never used last"),
     ("/spend", "what the group spent: in all, a merge and a task on average, the limits, each day, each member's context, who worked when"),
+    ("/tape", "the Work Tape: each member's calls and each task's stages in time; a member's name opens its stream"),
     ("/help", "this list"),
     ("/quit", "stop every member and leave (Ctrl+D too)"),
 ];
@@ -2802,6 +2803,10 @@ impl App {
             self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Inbox)).then_some((Panel::Inbox, 0));
             return;
         }
+        if self.tape && k.code == KeyCode::Esc {
+            self.tape = false;
+            return;
+        }
         if let Some((Panel::Inbox, scroll)) = self.panel {
             match (self.reading, k.code) {
                 // Esc in a conversation goes back to the list, as ← Back
@@ -3069,6 +3074,7 @@ impl App {
             "/quit" | "/exit" => self.quit = true,
             "/uses" => self.uses(),
             "/spend" => self.panel = Some((Panel::Spend, 0)),
+            "/tape" => self.tape = true,
             "/restart" => self.restart(),
             "/pause" => self.pause(true),
             "/resume" => self.pause(false),
@@ -4275,6 +4281,67 @@ impl App {
             f.render_widget(Clear, area);
             f.render_widget(p.scroll((top, 0)), area);
         }
+        if self.tape {
+            self.draw_tape(f);
+        }
+    }
+
+    /// tern's Work Tape over the screen: a lane per member, its calls as
+    /// cells in time (yellow while one runs, red where one failed), then a
+    /// lane per task with its stages; under each its state, what it says
+    /// beside its name and its latest span. A member's name opens its
+    /// stream, as a click on its lane in tern.
+    fn draw_tape(&self, f: &mut Frame) {
+        let area = f.area();
+        // it takes every click over it, as tern's modal does
+        self.hit(area, tsp::Msg::Tape(true));
+        let (start, now, lanes) = self.tape_lanes();
+        let dim = Style::default().fg(Color::DarkGray);
+        let name_w = lanes.iter().map(|l| l.name.chars().count()).max().unwrap_or(0) + 2;
+        let w = (area.width as usize).saturating_sub(name_w + 2).max(4);
+        let total = now.saturating_sub(start).max(1);
+        let col = |t: u64| ((t.saturating_sub(start) as u128 * w as u128 / total as u128) as usize).min(w - 1);
+        let ago = format!("{} ago", elapsed(Duration::from_millis(total)));
+        let mut lines = vec![Line::from(vec![Span::raw(" ".repeat(name_w)), Span::styled(format!("{ago:<0$}now", w - 3), dim)])];
+        // a failure shows over a run, a run over what went well
+        let rank = |s: Option<&str>| match s {
+            Some("err") => 3,
+            Some("run") => 2,
+            Some(_) => 1,
+            None => 0,
+        };
+        for (n, l) in lanes.iter().enumerate() {
+            let mut cells: Vec<Option<&str>> = vec![None; w];
+            for s in &l.spans {
+                for c in &mut cells[col(s.t0)..=col(s.t1.unwrap_or(now))] {
+                    if rank(Some(s.state)) > rank(*c) {
+                        *c = Some(s.state);
+                    }
+                }
+            }
+            let name_style = if l.member { Style::default().fg(name_color(&l.key)) } else { Style::default() }.add_modifier(Modifier::BOLD);
+            let mut row = vec![Span::styled(format!("{:<name_w$}", l.name), name_style)];
+            row.extend(cells.into_iter().map(|c| match c {
+                Some("err") => Span::styled("█", Style::default().fg(Color::Red)),
+                Some("run") => Span::styled("█", Style::default().fg(Color::Yellow)),
+                Some(_) => Span::styled("█", Style::default().fg(if l.member { Color::Green } else { Color::Cyan })),
+                None => Span::styled("·", dim),
+            }));
+            lines.push(Line::from(row));
+            let mut said = vec![l.status.to_owned()];
+            said.extend([l.meta.clone()].into_iter().filter(|m| !m.is_empty()));
+            said.extend(l.spans.last().map(|s| s.label.clone()));
+            lines.push(Line::from(vec![Span::raw(" ".repeat(name_w)), Span::styled(cut(&said.join(" · "), w), dim)]));
+            if l.member {
+                let y = area.y + 2 + n as u16 * 2;
+                if y < area.bottom() {
+                    self.hit(Rect { x: area.x + 1, y, width: name_w as u16, height: 1 }, tsp::Msg::Thread(l.key.clone()));
+                }
+            }
+        }
+        let title = " Work Tape · a member's name opens its stream · Esc closes ";
+        f.render_widget(Clear, area);
+        f.render_widget(Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title(title)), area);
     }
 
     /// Tells the hub what each member is doing, for the others' `read`.
@@ -5463,7 +5530,7 @@ pub fn screen(scene: &str, width: u16, height: u16, color: bool) -> io::Result<S
         a.status = Status::Working;
     }
     match scene {
-        "group" | "commands" | "tasks" | "members" | "messages" | "message" | "spend" => {
+        "group" | "commands" | "tasks" | "members" | "messages" | "message" | "spend" | "tape" => {
             // an edit is placed by the file it changes
             let dir = std::env::temp_dir().join(format!("collab-screen-{}", std::process::id()));
             let file = dir.join("src/tui.rs");
@@ -5539,6 +5606,17 @@ pub fn screen(scene: &str, width: u16, height: u16, color: bool) -> io::Result<S
                     a.carry(&contexts.into_iter().map(|k| (cost, k * 1000)).collect::<Vec<_>>());
                 }
                 app.panel = Some((Panel::Spend, 0));
+            }
+            // the calls spread over the last five minutes, the task's claim before them
+            if scene == "tape" {
+                let calls = app.entries.iter_mut().filter(|e| matches!(e.kind, Kind::Tool(_) | Kind::Ask(_)));
+                for (n, e) in calls.enumerate() {
+                    e.since = ago(300 - n as u64 * 60).unwrap_or(e.since);
+                    e.took = e.took.map(|_| Duration::from_secs(40));
+                }
+                app.hub.post(SYSTEM, "claim", "@bob claimed task 1: Composer: a rule above the message line").map_err(io::Error::other)?;
+                app.input.clear();
+                app.tape = true;
             }
         }
         // nothing said yet
@@ -6616,6 +6694,29 @@ mod tests {
         {
             assert!(text.contains(said), "{said}\n{text}");
         }
+    }
+
+    #[test]
+    fn the_tape_draws_each_lane_in_time_and_a_member_s_name_opens_its_stream() {
+        let text = screen("tape", 100, 30, false).unwrap();
+        let lane = |name: &str| text.lines().find(|l| l.contains(name)).unwrap_or_else(|| panic!("no {name}:\n{text}")).to_owned();
+        assert!(text.contains("Work Tape") && text.contains("5m ago"), "{text}");
+        // alice's cargo test failed, her next still runs; bob's edit went well
+        assert!(lane("@alice").contains("█·") && lane("@alice").ends_with("██│") && text.contains("running · Bash cargo test --release"), "{text}");
+        assert!(lane("@bob").starts_with("│@bob     ███") && text.contains("done · Edit src/tui.rs"), "{text}");
+        assert!(lane("task 1").ends_with("█│") && text.contains("running · @bob · @bob works on it"), "{text}");
+        let mut app = App::offline(&["alice", "bob"]);
+        app.submit("/tape");
+        assert!(app.tape);
+        app.key(KeyEvent::from(KeyCode::Esc));
+        assert!(!app.tape);
+        app.submit("/tape");
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        let text = buffer_text(term.backend().buffer(), false);
+        let y = text.lines().position(|l| l.contains("│@bob")).unwrap() as u16;
+        app.handle(Ev::Click(2, y));
+        assert!(!app.tape && app.filter == Filter::Agent(1), "{text}");
     }
 
     #[test]
