@@ -24,7 +24,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{self, Event as TermEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use crossterm::event::{self, Event as TermEvent, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Position, Rect};
 use ratatui::style::{Color, Modifier, Style};
@@ -95,6 +95,10 @@ enum Panel {
 enum Ev {
     Key(KeyEvent),
     Paste(String),
+    /// A left click in the terminal, at its column and row.
+    Click(u16, u16),
+    /// The mouse wheel: -1 up, 1 down.
+    Scroll(isize),
     Redraw,
     Post(Posted),
     Agent(usize, AgentEvent),
@@ -392,6 +396,9 @@ struct App {
     tape: bool,
     /// The member whose closer look shows in tern's tray (a click on its card).
     peek: Option<String>,
+    /// The terminal screen's buttons as last drawn: where each is and the
+    /// message its click sends, as tern's do; the last drawn is on top.
+    hits: std::cell::RefCell<Vec<(Rect, tsp::Msg)>>,
     /// How far the open panel scrolls, as last drawn: its wrapped lines
     /// past its height.
     panel_end: std::cell::Cell<u16>,
@@ -673,7 +680,8 @@ a pasted image path (.png .jpg .gif .webp) is sent to the members to open
 Ctrl+Y Ctrl+A Ctrl+N   answer a permission request: allow, always allow (every member), deny
 Alt+Enter, Ctrl+J      a new line in the message; a paste keeps its lines
 ← → Home End           move in the message; Ctrl+W deletes a word, Ctrl+U the line
-↑ ↓ PgUp PgDn          select a line; Enter opens it; Esc goes back to the end
+↑ ↓                    what you sent before; Alt+↑ takes back your newest message no member has yet
+Shift+↑ ↓ PgUp PgDn    select a line; Enter opens it; Esc goes back to the end; a click takes a button
 Ctrl+F                 show everything / only the group / one member
 Ctrl+T                 the task board in full
 Ctrl+O                 the members in full: what each does, context, spend, tasks; in tern, each one's model and effort to switch";
@@ -703,6 +711,12 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
                     TermEvent::Key(k) if k.kind != KeyEventKind::Release => Ev::Key(k),
                     TermEvent::Paste(s) => Ev::Paste(s),
                     TermEvent::Resize(..) => Ev::Redraw,
+                    TermEvent::Mouse(m) => match m.kind {
+                        MouseEventKind::Down(MouseButton::Left) => Ev::Click(m.column, m.row),
+                        MouseEventKind::ScrollUp => Ev::Scroll(-1),
+                        MouseEventKind::ScrollDown => Ev::Scroll(1),
+                        _ => continue,
+                    },
                     _ => continue,
                 };
                 if keys.send(ev).is_err() {
@@ -783,6 +797,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         crew: None,
         tape: false,
         peek: None,
+        hits: Default::default(),
         panel_end: std::cell::Cell::new(0),
         pick: 0,
         filter: Filter::All,
@@ -902,10 +917,11 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         app.run_tsp(session, rx)
     } else {
         let mut term = ratatui::init();
-        // a paste arrives whole, not as keys that would send each line
-        let _ = crossterm::execute!(io::stdout(), crossterm::event::EnableBracketedPaste);
+        // a paste arrives whole, not as keys that would send each line; a
+        // click reaches the buttons, as tern's do (Shift+drag still selects)
+        let _ = crossterm::execute!(io::stdout(), crossterm::event::EnableBracketedPaste, crossterm::event::EnableMouseCapture);
         let result = app.run(&mut term, rx);
-        let _ = crossterm::execute!(io::stdout(), crossterm::event::DisableBracketedPaste);
+        let _ = crossterm::execute!(io::stdout(), crossterm::event::DisableMouseCapture, crossterm::event::DisableBracketedPaste);
         ratatui::restore();
         result
     };
@@ -1059,6 +1075,7 @@ impl App {
                 self.stale = stale(&self.paths.root);
                 self.announce_update();
                 self.branches = branches(&self.paths.root, &self.agents);
+                self.refresh_git();
                 self.retitle();
                 // kept as it goes too, so a crash loses no more than this
                 let _ = self.keep();
@@ -1350,7 +1367,18 @@ impl App {
                 }
                 self.entry(SYSTEM, None, Kind::Error, "/restart: the build failed; collab goes on as it is (Enter shows why)".into(), out);
             }
-            Ev::Key(k) => self.key(k),
+            // as in tern: ↑↓ walk what was sent, Alt+↑ takes back a queued
+            // post; Shift+↑↓ and PgUp/PgDn pick an entry
+            Ev::Key(k) => {
+                if !self.edit_queued(&k) && !self.recall(&k) {
+                    self.key(k)
+                }
+            }
+            Ev::Click(column, row) => self.click(Position { x: column, y: row }),
+            Ev::Scroll(by) => match &mut self.panel {
+                Some((_, scroll)) => *scroll = scroll.saturating_add_signed(by as i16 * 3).min(self.panel_end.get()),
+                None => self.select(by * 3),
+            },
             Ev::Paste(s) => {
                 // terminals paste line ends as \r, as insert_str mends them
                 let s = s.replace("\r\n", "\n").replace('\r', "\n");
@@ -3839,7 +3867,31 @@ impl App {
         }
     }
 
+    /// A button drawn at `area`: a click there sends `m`.
+    fn hit(&self, area: Rect, m: tsp::Msg) {
+        self.hits.borrow_mut().push((area, m));
+    }
+
+    /// A click on the terminal screen: the button drawn last under it
+    /// does what tern's click on it does.
+    fn click(&mut self, at: Position) {
+        let Some(m) = self.hits.borrow().iter().rev().find(|(r, _)| r.contains(at)).map(|(_, m)| m.clone()) else { return };
+        if let Some(name) = tsp::button(&m) {
+            self.used(&name);
+        }
+        let fx = self.on_msg(m);
+        if let Some(osc) = fx.copy {
+            let mut out = io::stdout();
+            let _ = out.write_all(osc.as_bytes());
+            let _ = out.flush();
+        }
+        if let Some(i) = fx.reveal {
+            self.sel = Some(i);
+        }
+    }
+
     fn draw(&self, f: &mut Frame) {
+        self.hits.borrow_mut().clear();
         let width = f.area().width.saturating_sub(2) as usize;
         let (rows, cursor) = self.input.layout(width);
         // a rule, then the rows written, from 1 up to 8
@@ -3884,6 +3936,9 @@ impl App {
             })
             .collect();
         f.render_widget(Paragraph::new(lines), list);
+        for n in 0..commands.len() as u16 {
+            self.hit(Rect { y: list.y + n, height: 1, ..list }, tsp::Msg::Pick(n as usize));
+        }
         self.draw_input(f, input, rows, cursor);
         f.render_widget(Paragraph::new(Span::styled("─".repeat(rule.width as usize), Style::default().fg(Color::DarkGray))), rule);
         f.render_widget(Paragraph::new(self.hints_line()), hints);
@@ -4449,7 +4504,7 @@ impl App {
             Filter::Agent(i) => format!("@{} only", self.agents[i].name),
         };
         let name = self.opts.name.as_ref().map_or(String::new(), |n| format!(" {n} ·"));
-        let s = format!("{name} Enter send · Alt+Enter new line · ↑↓ select, Enter opens · Ctrl+F {filter} · /help · Ctrl+D quit");
+        let s = format!("{name} Enter send · Alt+Enter new line · ↑↓ sent · Shift+↑↓ select, Enter opens · Ctrl+F {filter} · /help · Ctrl+D quit");
         Line::styled(s, Style::default().fg(Color::DarkGray))
     }
 
@@ -4865,6 +4920,7 @@ impl App {
             crew: None,
             tape: false,
             peek: None,
+            hits: Default::default(),
             panel_end: std::cell::Cell::new(0),
             pick: 0,
             filter: Filter::All,
@@ -6122,6 +6178,35 @@ mod tests {
         app.input.set("/hel".into());
         app.key(key(KeyCode::Enter));
         assert!(app.input.is_empty());
+    }
+
+    #[test]
+    fn a_click_on_the_terminal_screen_does_what_terns_does() {
+        let mut app = app();
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        app.input.set("/re".into());
+        term.draw(|f| app.draw(f)).unwrap();
+        let text = buffer_text(term.backend().buffer(), false);
+        // the / list's second item, clicked: taken as Tab takes it
+        let (row, line) = text.lines().enumerate().filter(|(_, l)| l.contains("/re")).nth(1).unwrap();
+        let name = line.split_whitespace().find(|w| w.starts_with("/re")).unwrap().to_owned();
+        app.handle(Ev::Click(10, row as u16));
+        assert_eq!(app.input.text().trim_end(), name, "{text}");
+        // where nothing was drawn to click, nothing happens
+        app.handle(Ev::Click(0, 0));
+        assert_eq!(app.input.text().trim_end(), name);
+    }
+
+    #[test]
+    fn up_walks_what_was_sent_and_shift_up_picks_an_entry() {
+        let mut app = app();
+        app.entry("bob", None, Kind::Info, "a line".into(), String::new());
+        app.sent = vec!["run the tests".into()];
+        app.handle(Ev::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE)));
+        assert_eq!(app.input.text(), "run the tests");
+        assert!(app.sel.is_none());
+        app.handle(Ev::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT)));
+        assert!(app.sel.is_some());
     }
 
     #[test]

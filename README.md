@@ -130,9 +130,10 @@ the commands and keys:
 | Key | What it does |
 | --- | --- |
 | Enter | send; Alt+Enter or Ctrl+J a new line |
-| ↑ ↓ | in tern, what you sent before; in a terminal, select a line (Enter opens it) |
+| ↑ ↓ | what you sent before |
+| Shift+↑ ↓ | in a terminal, select a line (Enter opens it) |
 | Ctrl+R | search what you sent |
-| Alt+↑ | take back your newest message no member has yet, to edit (tern) |
+| Alt+↑ | take back your newest message no member has yet, to edit |
 | Tab | take the `/` command or `@` name picked |
 | Esc | close a panel; else clear the message |
 | Ctrl+T | the task board |

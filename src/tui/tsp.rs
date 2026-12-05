@@ -383,7 +383,7 @@ pub(super) enum Msg {
 /// Spend), else its variant's ("Peek"); none for typing, sending and the
 /// caret, nor for a click that writes a command to send or picks in a
 /// command's picker: that command is counted once, as it is sent.
-fn button(m: &Msg) -> Option<String> {
+pub(super) fn button(m: &Msg) -> Option<String> {
     let command = match m {
         Msg::Spend => "$",
         Msg::Restart => "/restart",
@@ -426,7 +426,242 @@ pub(super) fn connect() -> Option<Session<Msg>> {
         .flatten()
 }
 
+/// What a button's message asks of the screen beside the app's state: a
+/// field to have the keys now, or after the next frame, an entry to scroll
+/// to, the OSC 52 sequence that puts text on the clipboard.
+#[derive(Default)]
+pub(super) struct Effect {
+    pub(super) focus: Option<&'static str>,
+    pub(super) caret: Option<&'static str>,
+    pub(super) reveal: Option<usize>,
+    pub(super) copy: Option<String>,
+}
+
 impl App {
+    /// A button's message, from a tern click or a terminal one: the app's
+    /// state changes, and what the screen must do comes back.
+    pub(super) fn on_msg(&mut self, m: Msg) -> Effect {
+        let mut fx = Effect::default();
+        match m {
+            Msg::Inbox => {
+                self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Inbox)).then_some((Panel::Inbox, 0));
+            }
+            Msg::Members => {
+                self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Members)).then_some((Panel::Members, 0));
+            }
+            Msg::Keys => {
+                self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Keys)).then_some((Panel::Keys, 0));
+            }
+            Msg::Spend => {
+                self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Spend)).then_some((Panel::Spend, 0));
+            }
+            Msg::Goto(i) => {
+                self.goto(i);
+                fx.reveal = Some(i);
+            }
+            // kept once opened: a run's toggle does not say which of its
+            // lines closed, so another may still be open
+            Msg::Unfold(i, open) => {
+                if open && !self.opened.contains(&i) {
+                    self.opened.push(i);
+                }
+            }
+            Msg::Later(id) => {
+                self.put_off.insert(id);
+            }
+            Msg::Ballot(id) => {
+                let i = self.bring(id);
+                self.goto(i);
+                fx.reveal = Some(i);
+            }
+            Msg::Read(i) => {
+                self.read(i);
+                // a post opened: its reply has the keys; back, the composer
+                fx.caret = Some(if i.is_some() { REPLY } else { EDITOR });
+            }
+            // with a vote's why in its card, the composer shows none
+            // and sending is Vote, not the TUI's /vote
+            Msg::Send(_) | Msg::Submit if self.why_open() => {
+                self.cast();
+            }
+            Msg::Send(text) => {
+                self.input.set(text);
+                self.key(KeyEvent::from(KeyCode::Enter));
+            }
+            // a click placing the caret, or a selection typed over; one
+            // measured on text that has changed since is stale
+            Msg::Edit(from, to, text, cursor, len) => {
+                if len == self.input.text().encode_utf16().count() {
+                    // a Backspace into a reference ("pr://1364") takes it whole
+                    let (from, to, cursor) = match text.is_empty() {
+                        true => {
+                            let (f, t) = super::refs::whole(self.input.text(), from, to);
+                            (f, t, f)
+                        }
+                        false => (from, to, cursor),
+                    };
+                    self.input.edit(from, to, &text, cursor);
+                }
+            }
+            Msg::WhyEdit(from, to, text, cursor, len) => {
+                if let Some((_, b)) = self.voting() {
+                    let p = self.input.text()[..b].encode_utf16().count();
+                    if len + p == self.input.text().encode_utf16().count() {
+                        self.input.edit(from + p, to + p, &text, cursor + p);
+                    }
+                }
+            }
+            Msg::Focus => fx.focus = Some(EDITOR),
+            // a click answers the ask it was drawn for, not one that took its place
+            Msg::Answer(i, allow, always) => {
+                if self.asks.front() == Some(&i) {
+                    self.answer(allow, always);
+                }
+            }
+            Msg::Open(name) => self.open(&name),
+            Msg::Stop(r) => self.stop(r),
+            Msg::SteerQueued(names) => self.interrupt(&names),
+            Msg::CancelQueued(id) => self.unsend(id),
+            Msg::Steer(name) => {
+                self.input.set(format!("!@{name} "));
+                fx.focus = Some(EDITOR);
+            }
+            Msg::Suggest(g) => {
+                self.ghosts.retain(|o| *o != g);
+                // a reply names its member itself
+                let (text, at) = match self.replying().map(|e| format!("@{} ", e.who)) {
+                    Some(who) => (g.strip_prefix(&who).unwrap_or(&g).to_owned(), REPLY),
+                    None => (g, EDITOR),
+                };
+                self.input.set(text);
+                fx.focus = Some(at);
+            }
+            Msg::Tape(on) => self.tape = on,
+            Msg::Peek(name) => self.peek = Some(name).filter(|n| !n.is_empty()),
+            Msg::Thread(name) => {
+                self.tape = false;
+                if let Some(i) = crate::agents::find(&self.agents, &name) {
+                    self.filter = Filter::Agent(i);
+                }
+            }
+            Msg::ClosePanel => {
+                self.panel = None;
+            }
+            Msg::StopAll => self.interrupt(&["all".to_owned()]),
+            Msg::Submit => self.key(KeyEvent::from(KeyCode::Enter)),
+            Msg::ShowAll => self.filter = Filter::All,
+            // a click takes the item, as Tab takes the picked one
+            Msg::Pick(n) => {
+                self.pick = n;
+                self.key(KeyEvent::from(KeyCode::Tab));
+                fx.focus = Some(EDITOR);
+            }
+            Msg::Restart => self.restart(),
+            Msg::Resume => self.pause(false),
+            Msg::Retry(ix) => self.retry(ix),
+            // the pick goes to the composer, where the person writes why
+            Msg::Vote(id, n) => {
+                // a why written already stays with the new pick
+                let why = self.voting().map(|(_, b)| self.input.text()[b..].to_owned()).unwrap_or_default();
+                self.input.set(format!("/vote {id} {n} {why}"));
+                fx.focus = Some(WHY);
+            }
+            // Vote votes the pick; with none it waits in the composer
+            Msg::Cast => {
+                if !self.cast() {
+                    fx.focus = Some(EDITOR);
+                }
+            }
+            // as a vote: the person writes the note in the composer
+            Msg::Review(id, verdict) => {
+                // a note half written is dropped first, not over the command
+                self.drop_note();
+                self.input.set(format!("/review {id} {verdict} "));
+                // from the Diff panel too: it closes for the note
+                self.panel = None;
+                fx.focus = Some(EDITOR);
+            }
+            Msg::Diff(id) => self.open_diff(id),
+            Msg::DiffFile(n) => {
+                self.drop_note();
+                if let Some(d) = &mut self.diff {
+                    d.3 = n;
+                }
+            }
+            Msg::DiffLine(row) => {
+                self.note_on(row);
+                if self.noting.is_some() {
+                    fx.caret = Some(NOTE);
+                }
+            }
+            Msg::Model(m) => {
+                if let Some((Panel::Model(i), _)) = self.panel
+                    && super::MODELS.contains(&m.as_str())
+                {
+                    self.panel = None;
+                    self.set_model(i, &m);
+                }
+            }
+            Msg::Effort(e) => {
+                if let Some((Panel::Effort(i), _)) = self.panel
+                    && super::EFFORTS.contains(&e.as_str())
+                {
+                    self.panel = None;
+                    self.set_effort(i, &e);
+                }
+            }
+            Msg::Crew(name) => self.crew = Some(name),
+            // a click on the one it is on already switches nothing
+            Msg::SetModel(i, m) => {
+                if i < self.agents.len() && super::MODELS.contains(&m.as_str()) && self.agents[i].model.as_deref().unwrap_or("default") != m {
+                    self.set_model(i, &m);
+                }
+            }
+            Msg::SetEffort(i, e) => {
+                if i < self.agents.len() && super::EFFORTS.contains(&e.as_str()) && self.agents[i].effort.as_deref().unwrap_or("default") != e {
+                    self.set_effort(i, &e);
+                }
+            }
+            Msg::Plan(i) => self.open_plan(i),
+            Msg::PlanLine(row) => {
+                self.note_at(row);
+                fx.caret = Some(PLAN_NOTE);
+            }
+            Msg::PlanVerdict(ok) => self.plan_verdict(ok),
+            Msg::Branch => self.open_branch(),
+            Msg::BranchPick(id) => self.pick_branch_row(&id),
+            Msg::CopyPick(id) => self.copy_pick = id,
+            Msg::ContextPick(name) => {
+                let ask = !self.usages.contains_key(&name);
+                self.pick_context(&name, ask);
+            }
+            Msg::ContextAsk(name) => self.pick_context(&name, true),
+            Msg::RewindPick(id) => self.rewind_pick = id,
+            Msg::Rewind(id) => {
+                if let (Some((Panel::Rewind(i), _)), Ok(k)) = (self.panel, id.parse::<usize>())
+                    && k < self.agents[i].turns.len()
+                {
+                    self.panel = None;
+                    self.rewind_to(i, k);
+                }
+            }
+            Msg::Copy(id) => {
+                if let Some(text) = self.copy_rows().into_iter().find(|r| r.0 == id).map(|r| r.3) {
+                    fx.copy = Some(osc52(&text));
+                    self.copied = Some((self.copied.as_ref().map_or(1, |c| c.0 + 1), text));
+                    self.panel = None;
+                }
+            }
+            Msg::BranchMerge => {
+                if let Some(name) = self.branch_pick.strip_prefix("m:").map(str::to_owned) {
+                    self.merge(&format!("@{name}"));
+                    self.panel = None;
+                }
+            }
+        }
+        fx
+    }
+
     pub(super) fn run_tsp(&mut self, mut s: Session<Msg>, rx: Receiver<Ev>) -> io::Result<()> {
         self.tern = true;
         let sf =
@@ -551,217 +786,17 @@ impl App {
                         caret = Some(EDITOR);
                     }
                 }
-                Ok(Some(Input::Msg(Msg::Inbox, _))) => {
-                    self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Inbox)).then_some((Panel::Inbox, 0));
-                }
-                Ok(Some(Input::Msg(Msg::Members, _))) => {
-                    self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Members)).then_some((Panel::Members, 0));
-                }
-                Ok(Some(Input::Msg(Msg::Keys, _))) => {
-                    self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Keys)).then_some((Panel::Keys, 0));
-                }
-                Ok(Some(Input::Msg(Msg::Spend, _))) => {
-                    self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Spend)).then_some((Panel::Spend, 0));
-                }
-                Ok(Some(Input::Msg(Msg::Goto(i), _))) => {
-                    self.goto(i);
-                    reveal = Some(i);
-                }
-                // kept once opened: a run's toggle does not say which of its
-                // lines closed, so another may still be open
-                Ok(Some(Input::Msg(Msg::Unfold(i, open), _))) => {
-                    if open && !self.opened.contains(&i) {
-                        self.opened.push(i);
+                Ok(Some(Input::Msg(m, _))) => {
+                    let fx = self.on_msg(m);
+                    // OSC 52, which tern puts on the clipboard as it lets programs
+                    if let Some(osc) = &fx.copy {
+                        s.write_raw(osc.as_bytes()).map_err(io::Error::other)?;
                     }
-                }
-                Ok(Some(Input::Msg(Msg::Later(id), _))) => {
-                    self.put_off.insert(id);
-                }
-                Ok(Some(Input::Msg(Msg::Ballot(id), _))) => {
-                    let i = self.bring(id);
-                    self.goto(i);
-                    reveal = Some(i);
-                }
-                Ok(Some(Input::Msg(Msg::Read(i), _))) => {
-                    self.read(i);
-                    // a post opened: its reply has the keys; back, the composer
-                    caret = Some(if i.is_some() { REPLY } else { EDITOR });
-                }
-                // with a vote's why in its card, the composer shows none
-                // and sending is Vote, not the TUI's /vote
-                Ok(Some(Input::Msg(Msg::Send(_) | Msg::Submit, _))) if self.why_open() => {
-                    self.cast();
-                }
-                Ok(Some(Input::Msg(Msg::Send(text), _))) => {
-                    self.input.set(text);
-                    self.key(KeyEvent::from(KeyCode::Enter));
-                }
-                // a click placing the caret, or a selection typed over; one
-                // measured on text that has changed since is stale
-                Ok(Some(Input::Msg(Msg::Edit(from, to, text, cursor, len), _))) => {
-                    if len == self.input.text().encode_utf16().count() {
-                        // a Backspace into a reference ("pr://1364") takes it whole
-                        let (from, to, cursor) = match text.is_empty() {
-                            true => {
-                                let (f, t) = super::refs::whole(self.input.text(), from, to);
-                                (f, t, f)
-                            }
-                            false => (from, to, cursor),
-                        };
-                        self.input.edit(from, to, &text, cursor);
+                    if let Some(id) = fx.focus {
+                        s.focus(sf, Some(id)).map_err(io::Error::other)?;
                     }
-                }
-                Ok(Some(Input::Msg(Msg::WhyEdit(from, to, text, cursor, len), _))) => {
-                    if let Some((_, b)) = self.voting() {
-                        let p = self.input.text()[..b].encode_utf16().count();
-                        if len + p == self.input.text().encode_utf16().count() {
-                            self.input.edit(from + p, to + p, &text, cursor + p);
-                        }
-                    }
-                }
-                Ok(Some(Input::Msg(Msg::Focus, _))) => s.focus(sf, Some(EDITOR)).map_err(io::Error::other)?,
-                // a click answers the ask it was drawn for, not one that took its place
-                Ok(Some(Input::Msg(Msg::Answer(i, allow, always), _))) if self.asks.front() == Some(&i) => self.answer(allow, always),
-                Ok(Some(Input::Msg(Msg::Open(name), _))) => self.open(&name),
-                Ok(Some(Input::Msg(Msg::Stop(r), _))) => self.stop(r),
-                Ok(Some(Input::Msg(Msg::SteerQueued(names), _))) => self.interrupt(&names),
-                Ok(Some(Input::Msg(Msg::CancelQueued(id), _))) => self.unsend(id),
-                Ok(Some(Input::Msg(Msg::Steer(name), _))) => {
-                    self.input.set(format!("!@{name} "));
-                    s.focus(sf, Some(EDITOR)).map_err(io::Error::other)?;
-                }
-                Ok(Some(Input::Msg(Msg::Suggest(g), _))) => {
-                    self.ghosts.retain(|o| *o != g);
-                    // a reply names its member itself
-                    let (text, at) = match self.replying().map(|e| format!("@{} ", e.who)) {
-                        Some(who) => (g.strip_prefix(&who).unwrap_or(&g).to_owned(), REPLY),
-                        None => (g, EDITOR),
-                    };
-                    self.input.set(text);
-                    s.focus(sf, Some(at)).map_err(io::Error::other)?;
-                }
-                Ok(Some(Input::Msg(Msg::Tape(on), _))) => self.tape = on,
-                Ok(Some(Input::Msg(Msg::Peek(name), _))) => self.peek = Some(name).filter(|n| !n.is_empty()),
-                Ok(Some(Input::Msg(Msg::Thread(name), _))) => {
-                    self.tape = false;
-                    if let Some(i) = crate::agents::find(&self.agents, &name) {
-                        self.filter = Filter::Agent(i);
-                    }
-                }
-                Ok(Some(Input::Msg(Msg::ClosePanel, _))) => {
-                    self.panel = None;
-                }
-                Ok(Some(Input::Msg(Msg::StopAll, _))) => self.interrupt(&["all".to_owned()]),
-                Ok(Some(Input::Msg(Msg::Submit, _))) => self.key(KeyEvent::from(KeyCode::Enter)),
-                Ok(Some(Input::Msg(Msg::ShowAll, _))) => self.filter = Filter::All,
-                // a click takes the item, as Tab takes the picked one
-                Ok(Some(Input::Msg(Msg::Pick(n), _))) => {
-                    self.pick = n;
-                    self.key(KeyEvent::from(KeyCode::Tab));
-                    s.focus(sf, Some(EDITOR)).map_err(io::Error::other)?;
-                }
-                Ok(Some(Input::Msg(Msg::Restart, _))) => self.restart(),
-                Ok(Some(Input::Msg(Msg::Resume, _))) => self.pause(false),
-                Ok(Some(Input::Msg(Msg::Retry(ix), _))) => self.retry(ix),
-                // the pick goes to the composer, where the person writes why
-                Ok(Some(Input::Msg(Msg::Vote(id, n), _))) => {
-                    // a why written already stays with the new pick
-                    let why = self.voting().map(|(_, b)| self.input.text()[b..].to_owned()).unwrap_or_default();
-                    self.input.set(format!("/vote {id} {n} {why}"));
-                    s.focus(sf, Some(WHY)).map_err(io::Error::other)?;
-                }
-                // Vote votes the pick; with none it waits in the composer
-                Ok(Some(Input::Msg(Msg::Cast, _))) => {
-                    if !self.cast() {
-                        s.focus(sf, Some(EDITOR)).map_err(io::Error::other)?;
-                    }
-                }
-                // as a vote: the person writes the note in the composer
-                Ok(Some(Input::Msg(Msg::Review(id, verdict), _))) => {
-                    // a note half written is dropped first, not over the command
-                    self.drop_note();
-                    self.input.set(format!("/review {id} {verdict} "));
-                    // from the Diff panel too: it closes for the note
-                    self.panel = None;
-                    s.focus(sf, Some(EDITOR)).map_err(io::Error::other)?;
-                }
-                Ok(Some(Input::Msg(Msg::Diff(id), _))) => self.open_diff(id),
-                Ok(Some(Input::Msg(Msg::DiffFile(n), _))) => {
-                    self.drop_note();
-                    if let Some(d) = &mut self.diff {
-                        d.3 = n;
-                    }
-                }
-                Ok(Some(Input::Msg(Msg::DiffLine(row), _))) => {
-                    self.note_on(row);
-                    if self.noting.is_some() {
-                        caret = Some(NOTE);
-                    }
-                }
-                Ok(Some(Input::Msg(Msg::Model(m), _))) => {
-                    if let Some((Panel::Model(i), _)) = self.panel
-                        && super::MODELS.contains(&m.as_str())
-                    {
-                        self.panel = None;
-                        self.set_model(i, &m);
-                    }
-                }
-                Ok(Some(Input::Msg(Msg::Effort(e), _))) => {
-                    if let Some((Panel::Effort(i), _)) = self.panel
-                        && super::EFFORTS.contains(&e.as_str())
-                    {
-                        self.panel = None;
-                        self.set_effort(i, &e);
-                    }
-                }
-                Ok(Some(Input::Msg(Msg::Crew(name), _))) => self.crew = Some(name),
-                // a click on the one it is on already switches nothing
-                Ok(Some(Input::Msg(Msg::SetModel(i, m), _))) => {
-                    if i < self.agents.len() && super::MODELS.contains(&m.as_str()) && self.agents[i].model.as_deref().unwrap_or("default") != m {
-                        self.set_model(i, &m);
-                    }
-                }
-                Ok(Some(Input::Msg(Msg::SetEffort(i, e), _))) => {
-                    if i < self.agents.len() && super::EFFORTS.contains(&e.as_str()) && self.agents[i].effort.as_deref().unwrap_or("default") != e {
-                        self.set_effort(i, &e);
-                    }
-                }
-                Ok(Some(Input::Msg(Msg::Plan(i), _))) => self.open_plan(i),
-                Ok(Some(Input::Msg(Msg::PlanLine(row), _))) => {
-                    self.note_at(row);
-                    caret = Some(PLAN_NOTE);
-                }
-                Ok(Some(Input::Msg(Msg::PlanVerdict(ok), _))) => self.plan_verdict(ok),
-                Ok(Some(Input::Msg(Msg::Branch, _))) => self.open_branch(),
-                Ok(Some(Input::Msg(Msg::BranchPick(id), _))) => self.pick_branch_row(&id),
-                Ok(Some(Input::Msg(Msg::CopyPick(id), _))) => self.copy_pick = id,
-                Ok(Some(Input::Msg(Msg::ContextPick(name), _))) => {
-                    let ask = !self.usages.contains_key(&name);
-                    self.pick_context(&name, ask);
-                }
-                Ok(Some(Input::Msg(Msg::ContextAsk(name), _))) => self.pick_context(&name, true),
-                Ok(Some(Input::Msg(Msg::RewindPick(id), _))) => self.rewind_pick = id,
-                Ok(Some(Input::Msg(Msg::Rewind(id), _))) => {
-                    if let (Some((Panel::Rewind(i), _)), Ok(k)) = (self.panel, id.parse::<usize>())
-                        && k < self.agents[i].turns.len()
-                    {
-                        self.panel = None;
-                        self.rewind_to(i, k);
-                    }
-                }
-                // OSC 52, which tern puts on the clipboard as it lets programs
-                Ok(Some(Input::Msg(Msg::Copy(id), _))) => {
-                    if let Some(text) = self.copy_rows().into_iter().find(|r| r.0 == id).map(|r| r.3) {
-                        s.write_raw(osc52(&text).as_bytes()).map_err(io::Error::other)?;
-                        self.copied = Some((self.copied.as_ref().map_or(1, |c| c.0 + 1), text));
-                        self.panel = None;
-                    }
-                }
-                Ok(Some(Input::Msg(Msg::BranchMerge, _))) => {
-                    if let Some(name) = self.branch_pick.strip_prefix("m:").map(str::to_owned) {
-                        self.merge(&format!("@{name}"));
-                        self.panel = None;
-                    }
+                    reveal = fx.reveal.or(reveal);
+                    caret = fx.caret.or(caret);
                 }
                 Ok(_) => {}
                 Err(tern_sdk::Error::InputClosed) => break,
@@ -775,8 +810,7 @@ impl App {
                 self.stale = stale(&self.paths.root);
                 self.announce_update();
                 self.branches = super::branches(&self.paths.root, &self.agents);
-                self.head = head(&self.paths.root);
-                self.reviews = self.in_review();
+                self.refresh_git();
                 self.retitle();
                 // kept as it goes too, so a crash loses no more than this
                 let _ = self.keep();
@@ -1589,7 +1623,7 @@ impl App {
 
     /// Alt+↑ in an empty composer: the newest of the person's posts no
     /// member has yet back in it, to mend and send again.
-    fn edit_queued(&mut self, k: &KeyEvent) -> bool {
+    pub(super) fn edit_queued(&mut self, k: &KeyEvent) -> bool {
         if (k.code, k.modifiers) != (KeyCode::Up, KeyModifiers::ALT) || !self.input.is_empty() || self.panel.is_some() {
             return false;
         }
@@ -1601,7 +1635,7 @@ impl App {
     /// ↑ and ↓ in the composer: what the person sent before, newest
     /// first; ↓ past the newest brings the draft back. Not while a list or
     /// panel takes them, nor inside a draft of several lines.
-    fn recall(&mut self, k: &KeyEvent) -> bool {
+    pub(super) fn recall(&mut self, k: &KeyEvent) -> bool {
         let up = match (k.code, k.modifiers) {
             (KeyCode::Up, KeyModifiers::NONE) => true,
             (KeyCode::Down, KeyModifiers::NONE) => false,
@@ -2496,6 +2530,13 @@ impl App {
             cards.push((id, card.into(), none));
         }
         cards
+    }
+
+    /// The main checkout's branch and the tasks in review, read again with
+    /// `stale`, on either screen.
+    pub(super) fn refresh_git(&mut self) {
+        self.head = head(&self.paths.root);
+        self.reviews = self.in_review();
     }
 
     /// The tasks in review, each with what its commit (the one done, else
