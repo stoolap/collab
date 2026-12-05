@@ -1842,12 +1842,13 @@ impl App {
                     return;
                 }
                 self.agents[i].calls.insert(id.clone(), crate::rules::call_key(&tool, &input));
-                let mut s = agents::summary(&tool, &input, &self.agents[i].dir);
+                // no key on its card, nor in a change it writes
+                let mut s = secrets::mask(&agents::summary(&tool, &input, &self.agents[i].dir));
                 self.agents[i].doing = Some(s.clone());
                 if tool == "TodoWrite" {
                     self.agents[i].plan = agents::plan(&input);
                 }
-                let diff = edit_diff(&tool, &input);
+                let diff: Vec<(Mark, String)> = edit_diff(&tool, &input).into_iter().map(|(m, l)| (m, secrets::mask(&l))).collect();
                 if !diff.is_empty() {
                     let count = |m: Mark| diff.iter().filter(|(k, _)| *k == m).count();
                     s = format!("{s}  +{} −{}", count(Mark::Add), count(Mark::Del));
@@ -4434,6 +4435,8 @@ mod tests {
         let key = "ghp_0123456789abcdefABCDEF0123456789abcd";
         let mut app = app();
         tool(&mut app, "1", &format!("GH_TOKEN={key} gh pr list"));
+        // what it does, on its tray card and the bar
+        assert_eq!(app.agents[0].doing.as_deref(), Some("Bash GH_TOKEN=ghp_…[secret] gh pr list"));
         app.agent_event(0, AgentEvent::ToolResult { id: "1".into(), is_error: false, text: format!("token: {key}") });
         let e = app.entries.last().unwrap();
         assert!(e.text.contains("GH_TOKEN=ghp_…[secret]") && !e.detail.contains(key), "{} {}", e.text, e.detail);
@@ -4443,6 +4446,12 @@ mod tests {
         app.agent_event(0, AgentEvent::Text(format!("it is {key}")));
         let e = app.entries.last().unwrap();
         assert_eq!((e.text.as_str(), e.detail.as_str()), ("it is ghp_…[secret]", "it is ghp_…[secret]"));
+        // a key a member writes into a file: its diff's lines
+        let dir = tempfile::tempdir().unwrap();
+        let input = serde_json::json!({ "file_path": dir.path().join(".env").to_str().unwrap(), "content": format!("A=1\nGH_TOKEN={key}\n") });
+        app.agent_event(0, AgentEvent::ToolUse { id: "2".into(), name: "Write".into(), input });
+        let e = app.entries.last().unwrap();
+        assert!(e.diff.iter().any(|(_, l)| l == "GH_TOKEN=ghp_…[secret]") && e.diff.iter().all(|(_, l)| !l.contains(key)), "{:?}", e.diff);
         // the person's own message keeps its detail, for taking it back
         let ix = app.entry("you", None, Kind::Mine, format!("@bob use {key}"), format!("@bob use {key}"));
         assert_eq!((app.entries[ix].text.as_str(), app.entries[ix].detail.contains(key)), ("@bob use ghp_…[secret]", true));
