@@ -1914,9 +1914,6 @@ impl App {
         ui::overlay().key("tape").role("omp.overlay.tape").size(ui::OverlaySize::Full).prop("modal", true).child(tape).into()
     }
 
-    /// The Spend sheet, as omp's /usage has it: the group's spend, the mean
-    /// cost of a merge and of a task as tiles; each merge's group cost in
-    /// task order as a line, a saving's before and after; a row per member.
     /// Each merge's group cost and each task's cost, in task order.
     pub(super) fn costs(&self) -> (Vec<f64>, Vec<f64>) {
         let mut measured = Vec::new();
@@ -1928,6 +1925,9 @@ impl App {
         (of("group cost"), of("cost"))
     }
 
+    /// The Spend sheet, as omp's /usage has it: the group's spend, the mean
+    /// cost of a merge and of a task as tiles; each merge's group cost in
+    /// task order as a line, a saving's before and after; a row per member.
     fn spend(&self) -> Vec<Node<Msg>> {
         let (merges, tasks) = self.costs();
         let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;

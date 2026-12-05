@@ -5104,7 +5104,6 @@ fn state_style(state: &str) -> Style {
     }
 }
 
-/// `s` cut to `n` characters, with "…" when cut.
 /// A line with its buttons: where each starts in it, how wide, what its
 /// click does.
 type Buttoned = (Line<'static>, Vec<(u16, u16, tsp::Msg)>);
@@ -5180,6 +5179,7 @@ fn shade(n: u32, most: u32) -> &'static str {
     }
 }
 
+/// `s` cut to `n` characters, with "…" when cut.
 fn cut(s: &str, n: usize) -> String {
     match s.char_indices().nth(n) {
         Some((i, _)) => format!("{}…", &s[..i]),
