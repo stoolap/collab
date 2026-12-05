@@ -7830,6 +7830,12 @@ mod tests {
         assert_eq!(app.agents[0].doing.as_deref(), Some("Bash pwd"), "a call still runs");
         result(&mut app, "2");
         assert_eq!(app.agents[0].doing, None);
+        // a call cut off with its turn does not hold the next turn's status
+        tool(&mut app, "3", "sleep 9");
+        app.agents[0].on_turn_end(0.0, 0);
+        tool(&mut app, "4", "ls");
+        result(&mut app, "4");
+        assert_eq!(app.agents[0].doing, None);
     }
 
     fn shown(app: &App) -> Vec<String> {

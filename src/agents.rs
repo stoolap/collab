@@ -653,6 +653,8 @@ impl Agent {
             self.status = Status::Idle;
         }
         self.doing = None;
+        // a call cut off with its turn gets no result
+        self.calls.clear();
         self.stopped = false;
     }
 
@@ -665,6 +667,7 @@ impl Agent {
         self.stopped = false;
         self.status = Status::Exited;
         self.doing = None;
+        self.calls.clear();
         self.since = None;
         self.jobs.clear();
     }
