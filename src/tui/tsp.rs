@@ -3129,10 +3129,11 @@ impl App {
     /// The Members window, as omp's model selector (semih #4742, #4779):
     /// the members in the rail at the left, each by its avatar and a dot
     /// of its state; the picked one's models as rows, the one it runs on
-    /// checked; its efforts as the chips at the foot; its row (state,
-    /// task, context, spend) in the preview. A click switches at once.
+    /// checked; in the preview its effort as a slider of steps, default
+    /// then low to max (semih #6008), over its row (state, task, context,
+    /// spend). A click or a drag switches at once.
     fn members_picker(&self) -> Node<Msg> {
-        use ui::{PickerItem, Scope, Strip, StripItem};
+        use ui::{PickerItem, Scope};
         let members: Vec<(usize, &Agent)> = self.agents.iter().enumerate().filter(|(_, a)| !a.removed).collect();
         let picked = members.iter().find(|(_, a)| Some(&a.name) == self.crew.as_ref()).or(members.first()).copied();
         let scopes: Vec<Scope> = members
@@ -3180,7 +3181,23 @@ impl App {
                 item
             })
             .collect();
-        let chips = super::EFFORTS.iter().map(|&e| StripItem { id: e.into(), label: e.into(), on: Some(e == effort), dot: None }).collect();
+        // the slider's steps: 0 default, Claude Code's own, then low .. max
+        let levels = super::EFFORTS.len() - 1;
+        let step = super::EFFORTS.iter().position(|&e| e == effort).filter(|&n| n < levels).map_or(0, |n| n + 1);
+        let named = if step == 0 { "default, Claude Code's own".to_owned() } else { effort.to_owned() };
+        let slider = ui::slider()
+            .key("effort")
+            .label(format!("Effort · {named}"))
+            .min(0.0)
+            .max(levels as f64)
+            .step(1.0)
+            .ticks(true)
+            .variant(ui::SliderVariant::Accent)
+            .value(step as f64)
+            .on_change(move |c| {
+                let n = c.value.as_f64().unwrap_or_default() as usize;
+                Msg::SetEffort(i, if n == 0 { "default" } else { super::EFFORTS[(n - 1).min(levels - 1)] }.to_owned())
+            });
         let mut board = String::new();
         let _ = self.hub.board(&mut board);
         picker = picker
@@ -3189,10 +3206,8 @@ impl App {
             .items(items)
             .current(vec![model.to_owned()])
             .selected(model.to_owned())
-            .strip(Strip { label: Some("Effort".into()), items: chips, selected: Some(effort.to_owned()) })
             .on_select(move |m| Msg::SetModel(i, m.to_owned()))
-            .on_action_with("strip", move |c| Msg::SetEffort(i, c.value.as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_owned()))
-            .child(self.agent_row(a, &board));
+            .child(ui::col().key("member").gap(ui::Gap::Sm).child(slider).child(self.agent_row(a, &board)));
         picker.into()
     }
 
@@ -6970,7 +6985,8 @@ mod tests {
         // a branch even with the main checkout says so too, as the ratatui panel
         app.branches.insert("alice".into(), (0, 0));
         let view = app.view();
-        let alice = &view.regions()[2].unwrap().child_nodes()[0].child_nodes()[0];
+        let preview = &view.regions()[2].unwrap().child_nodes()[0].child_nodes()[0];
+        let alice = &preview.child_nodes()[1];
         assert_eq!(alice.kind(), "agent");
         let p = serde_json::to_string(alice.props()).unwrap();
         for want in [
@@ -6987,9 +7003,17 @@ mod tests {
         // its other task under it, dim too
         assert!(row.contains(r#"{"t":"task 3 ⊂ 1 (@alice) Docs: the poll","s":"dim"}"#), "{row}");
         // as omp's model selector (semih #4779): the members in the rail,
-        // the picked one's models as rows, the one it runs on checked, its
-        // efforts as the chips at the foot, the one it thinks at on
+        // the picked one's models as rows, the one it runs on checked; its
+        // effort a slider over its row, default 0 then low 1 .. max 5
+        let effort = |app: &App| app.view().regions()[2].unwrap().child_nodes()[0].child_nodes()[0].child_nodes()[0].props().clone();
+        let s = effort(&app);
+        assert_eq!(
+            (&s["label"], &s["value"], &s["max"], &s["ticks"]),
+            (&serde_json::json!("Effort · default, Claude Code's own"), &serde_json::json!(0.0), &serde_json::json!(5.0), &serde_json::json!(true))
+        );
         app.agents[0].effort = Some("high".into());
+        let s = effort(&app);
+        assert_eq!((&s["label"], &s["value"]), (&serde_json::json!("Effort · high"), &serde_json::json!(3.0)));
         let props = |app: &App| app.view().regions()[2].unwrap().child_nodes()[0].props().clone();
         let p = props(&app);
         let rail: Vec<_> = p["scopes"].as_array().unwrap().iter().map(|s| s["label"].as_str().unwrap().to_owned()).collect();
@@ -6997,8 +7021,7 @@ mod tests {
         assert_eq!((&p["scope"], &p["current"], &p["selected"]), (&serde_json::json!("alice"), &serde_json::json!(["default"]), &serde_json::json!("default")));
         let models: Vec<_> = p["items"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
         assert_eq!(models, crate::tui::MODELS);
-        let on: Vec<_> = p["strip"]["items"].as_array().unwrap().iter().filter(|c| c["on"] == true).map(|c| c["id"].as_str().unwrap()).collect();
-        assert_eq!((on, &p["strip"]["selected"]), (vec!["high"], &serde_json::json!("high")));
+        assert!(p.get("strip").is_none(), "{p:?}");
         // a member picked in the rail that is gone: the first again
         app.agents[0].model = Some("opus".into());
         app.crew = Some("gone".into());
