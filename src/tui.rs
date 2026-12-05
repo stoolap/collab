@@ -665,7 +665,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/task title", "add a task to the board"),
     ("/assign 4 @bob", "give task 4 to bob and wake him"),
     ("/poll q | a | b", "ask everyone to vote; votes stay hidden until all members voted (/poll close 3 ends it)"),
-    ("/vote 3 a why", "vote on poll 3: an option's number or its text, then why"),
+    ("/vote 3 a why", "vote on poll 3: an option's number or its text, then why; /vote alone brings back the polls put off"),
     ("/review 3 ok note", "approve task 3 in review (back: send it back), as a member's review does"),
     ("/keep 12", "keep message 12 as a standing decision: every member's brief carries it from its next start (again: no longer)"),
     ("/export 12", "write task 12's thread (its notices and the posts that name it) to a markdown file in the data dir; /export alone, every message"),
@@ -3492,6 +3492,13 @@ impl App {
                 }
             }
             "/poll" => self.poll(rest),
+            // alone, the polls put off with Esc come back; with a poll's id
+            // alone, that one's card (semih #5949: once put off, none came back)
+            "/vote" if rest.trim().is_empty() => self.put_off.clear(),
+            "/vote" if let Ok(id) = rest.trim().parse::<i64>() => {
+                self.put_off.remove(&id);
+                self.poll_at = (id, 0);
+            }
             "/vote" => {
                 let mut it = rest.splitn(3, ' ');
                 let (Some(Ok(id)), Some(choice), Some(why)) = (it.next().map(str::parse::<i64>), it.next(), it.next().map(str::trim).filter(|w| !w.is_empty()))
@@ -9626,8 +9633,17 @@ mod tests {
         // voted, the other shows, alone
         let s = draw(&mut app);
         assert!(s.contains("  ☐ poll 2  0/0 voted\n Tabs?") && !s.contains("←→"), "{s}");
-        // Esc puts it off, and the composer is the person's again; its seg
-        // on the dock brings it back
+        // Esc puts it off; /vote alone, or with its id, brings it back from
+        // the keyboard (semih #5949)
+        press(&mut app, KeyCode::Esc);
+        assert!(!draw(&mut app).contains("0/0 voted"));
+        app.submit("/vote");
+        assert!(draw(&mut app).contains("☐ poll 2  0/0 voted\n Tabs?"));
+        press(&mut app, KeyCode::Esc);
+        app.submit("/vote 2");
+        assert!(draw(&mut app).contains("☐ poll 2  0/0 voted\n Tabs?"));
+        // Esc again, and the composer is the person's; its seg on the dock
+        // brings it back
         press(&mut app, KeyCode::Esc);
         press(&mut app, KeyCode::Char('h'));
         assert_eq!(app.input.text(), "h");
