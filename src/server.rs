@@ -1606,6 +1606,8 @@ fn run_check(hub: Arc<Hub>, root: Arc<Path>, data: Arc<Path>, id: i64, commit: S
         }
         let took = start.elapsed().as_secs();
         let took = format!("{}m{:02}s", took / 60, took % 60);
+        // one that could not run is collab's, not the change's
+        let ran = run.is_ok();
         let failed = match run {
             Ok((Some(status), _)) if status.success() => None,
             Ok((status, text)) => {
@@ -1635,7 +1637,10 @@ fn run_check(hub: Arc<Hub>, root: Arc<Path>, data: Arc<Path>, id: i64, commit: S
             Some(why) => {
                 // sent back as a review would, so the reviewer is done with it
                 let mut out = String::new();
-                let note = format!("its check failed at {short} in {took}");
+                let note = match ran {
+                    true => format!("its check failed at {short} in {took}"),
+                    false => format!("its check could not run at {short}, which is collab's, not the change's: call done again to run it"),
+                };
                 match review(&hub, &root, SYSTEM, id, false, &note, &[why.as_str()], &[], &mut out) {
                     Ok(true) => Ok(0),
                     _ => hub.notice_to("check", &format!("✗ task {id}: {note}, so it is not approved: {why}"), Some(&owner)),

@@ -970,6 +970,16 @@ fn a_done_task_is_checked_before_it_is_approved() {
     assert!(err && t.contains("not in review"), "{t}");
     // its worktree is gone
     assert_eq!(std::fs::read_dir(g.paths.data.join("checks")).unwrap().count(), 0);
+    // a check whose worktree cannot be made is not the change's failure
+    std::fs::remove_dir(g.paths.data.join("checks")).unwrap();
+    std::fs::write(g.paths.data.join("checks"), "in the way").unwrap();
+    a.call("read", json!({}));
+    a.call("claim", json!({"id": 2}));
+    commit("lexer-fixed");
+    a.call("done", json!({"id": 2, "note": "fixed"}));
+    let (t, _) = a.call("wait", json!({"timeout_seconds": 30}));
+    assert!(t.contains("its check could not run at") && t.contains("not the change's: call done again") && t.contains("git worktree add"), "{t}");
+    assert!(!t.contains("its check failed"), "{t}");
 }
 
 #[test]
