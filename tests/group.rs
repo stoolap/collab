@@ -504,6 +504,42 @@ fn alone_a_finished_task_is_approved_once_its_check_passes() {
 }
 
 #[test]
+fn accept_commands_run_after_the_check_in_the_done_commits_tree() {
+    let g = group();
+    let root = g.paths.root.clone();
+    let git = |args: &[&str]| {
+        let o = std::process::Command::new("git").arg("-C").arg(&root).args(args).output().unwrap();
+        assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+    };
+    let commit = |file: &str, body: &str| {
+        git(&["checkout", "-q", "collab/alice"]);
+        std::fs::write(root.join(file), body).unwrap();
+        git(&["add", file]);
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", file]);
+        git(&["checkout", "-q", "main"]);
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"]);
+    git(&["branch", "collab/alice"]);
+    std::fs::write(g.paths.data.join("check"), "true\n").unwrap();
+    let mut a = Client::join(&g, "alice");
+    // a "$ " line is run; the others are read by a reviewer
+    let accept = ["lexes numbers", "$ test -f lexer", "$ grep -q numbers lexer || { echo no numbers in lexer; exit 4; }"];
+    a.call("task", json!({"title": "lexer", "accept": accept}));
+    a.call("claim", json!({"id": 1}));
+    commit("lexer", "words");
+    a.call("done", json!({"id": 1, "note": "x"}));
+    let (t, _) = a.call("wait", json!({"timeout_seconds": 30}));
+    assert!(t.contains("✗ task 1: its check failed at") && t.contains("`grep -q numbers lexer || { echo no numbers in lexer; exit 4; }` failed"), "{t}");
+    assert!(t.contains("no numbers in lexer"), "{t}");
+    // fixed: every line passes, so the check does
+    commit("lexer", "words numbers");
+    a.call("done", json!({"id": 1, "note": "numbers"}));
+    let (t, _) = a.call("wait", json!({"timeout_seconds": 30}));
+    assert!(t.contains("✓ task 1's check passed at") && t.contains("approved, as no member reviews it"), "{t}");
+}
+
+#[test]
 fn a_review_wakes_the_owner_and_approves_or_sends_back() {
     let g = group();
     let mut a = Client::join(&g, "alice");

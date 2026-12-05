@@ -1591,7 +1591,8 @@ pub fn resume_checks(hub: &Arc<Hub>, root: &Arc<Path>, data: &Arc<Path>) {
 const CHECK_TAIL: usize = 15;
 
 /// Runs the project's check on task `id`'s `commit` in a worktree of its
-/// own, one check at a time, and says how it went: a pass wakes the
+/// own, then the task's "$ cmd" accept lines, one check at a time, and
+/// says how it went: a pass wakes the
 /// reviewer, a failure sends the task back to `owner` with the output's
 /// last lines. With no reviewer, a member alone or `carry` (a rebase of an
 /// approved change with none of its own lines changed), a pass approves
@@ -1611,9 +1612,23 @@ fn run_check(hub: Arc<Hub>, root: Arc<Path>, data: Arc<Path>, id: i64, commit: S
         let _ = git(&root, &["worktree", "remove", "--force", &d]);
         let _ = std::fs::remove_dir_all(&dir);
         let _ = git(&root, &["worktree", "prune"]);
+        // the task's own accept lines written "$ cmd" run after the
+        // project's check, in the same tree, until one fails
+        let accept = hub.write(|s| s.accept(id)).unwrap_or_default();
+        let mut cmd = cmd.as_str();
         let run = match git(&root, &["worktree", "add", "--detach", "--force", &d, &commit]) {
             None => Err(format!("git worktree add {d} {short} failed")),
-            Some(_) => run_limited(&dir, &cmd, &data.join("check-target"), CHECK_LIMIT).map_err(|e| format!("sh: {e}")),
+            Some(_) => {
+                let mut run = run_limited(&dir, cmd, &data.join("check-target"), CHECK_LIMIT);
+                for c in accept.lines().filter_map(|l| l.strip_prefix("$ ")) {
+                    if !matches!(&run, Ok((Some(s), _)) if s.success()) {
+                        break;
+                    }
+                    cmd = c;
+                    run = run_limited(&dir, cmd, &data.join("check-target"), CHECK_LIMIT);
+                }
+                run.map_err(|e| format!("sh: {e}"))
+            }
         };
         let _ = git(&root, &["worktree", "remove", "--force", &d]);
         // collab stopping killed it: it runs again when collab starts
