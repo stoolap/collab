@@ -1346,7 +1346,9 @@ impl App {
         let mut measured = Vec::new();
         let _ = self.hub.metrics(&mut measured);
         // a metric's last value per task, in task order
-        let of = |name: &str| measured.iter().filter(|m| m.name == name).map(|m| m.last).collect::<Vec<f64>>();
+        // none of $0: no turn costs nothing, so it is a cost never counted,
+        // as before 359 every one was
+        let of = |name: &str| measured.iter().filter(|m| m.name == name && m.last > 0.0).map(|m| m.last).collect::<Vec<f64>>();
         let (merges, tasks) = (of("group cost"), of("cost"));
         let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
         let members: Vec<_> = self.agents.iter().filter(|a| !a.removed).collect();
@@ -1360,7 +1362,7 @@ impl App {
                 .into()
         };
         // short words: the sheet's tiles are narrow
-        let mut stats = vec![stat("total", "Spent", format!("${:.2}", members.iter().map(|a| a.cost()).sum::<f64>()), "so far".to_owned())];
+        let mut stats = vec![stat("total", "Spent", format!("${:.2}", members.iter().map(|a| a.cost()).sum::<f64>()), "since start".to_owned())];
         if !merges.is_empty() {
             stats.push(stat("merge", "Merge", format!("${:.2}", mean(&merges)), format!("mean of {}", merges.len())));
         }
@@ -2764,7 +2766,10 @@ mod tests {
             .write(|s| {
                 s.add_metric(7, "collab", "group cost", 4.0, Some("$"), None, None)?;
                 s.add_metric(8, "collab", "group cost", 2.0, Some("$"), None, None)?;
-                s.add_metric(8, "collab", "cost", 1.0, Some("$"), None, None).map(drop)
+                s.add_metric(8, "collab", "cost", 1.0, Some("$"), None, None)?;
+                // a cost never counted, $0, is no task's cost
+                s.add_metric(9, "collab", "cost", 0.0, Some("$"), None, None)?;
+                s.add_metric(9, "collab", "group cost", 0.0, Some("$"), None, None).map(drop)
             })
             .unwrap();
         let o = sheet(&app);
@@ -2773,7 +2778,7 @@ mod tests {
         assert_eq!(
             said,
             [
-                (serde_json::json!("Spent"), serde_json::json!("$1.50"), serde_json::json!("so far")),
+                (serde_json::json!("Spent"), serde_json::json!("$1.50"), serde_json::json!("since start")),
                 (serde_json::json!("Merge"), serde_json::json!("$3.00"), serde_json::json!("mean of 2")),
                 (serde_json::json!("Task"), serde_json::json!("$1.00"), serde_json::json!("mean of 1")),
             ]
