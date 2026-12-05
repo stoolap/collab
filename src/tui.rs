@@ -5078,13 +5078,15 @@ impl App {
         lines
     }
 
-    /// tern's composer bar, under the message: the branch (a click opens
-    /// the Branch panel), whom the message goes to, each reference picked
-    /// in its colour, the members (their window) and the spend (the Spend
-    /// panel); at the right Stop all while a member works, else Send.
+    /// tern's composer bar, under the message: My Messages first (semih
+    /// #5976), the branch (a click opens the Branch panel), whom the
+    /// message goes to, each reference picked in its colour, the session's
+    /// name last; at the right Stop all while a member works, else Send.
     fn composer_line(&self, width: usize) -> Buttoned {
         let dim = Style::default().fg(Color::DarkGray);
-        let mut left: Vec<Seg> = Vec::new();
+        // the status bar's, on the same line (semih #5734): the members and
+        // the spend are the status line's, at the top
+        let (mut left, mut right) = self.footer_segs();
         if !self.head.is_empty() {
             left.push((Span::styled(format!("⎇ {}", self.head), dim), Some(tsp::Msg::Branch)));
         }
@@ -5105,10 +5107,9 @@ impl App {
         for (_, _, scheme, n) in refs::tokens(self.input.text()) {
             left.push((Span::styled(refs::chip(scheme, n).1, ref_style(refs::style(scheme, n, &gh.refs))), None));
         }
-        // the status bar's, on the same line (semih #5734): the members and
-        // the spend are the status line's, at the top
-        let (more, mut right) = self.footer_segs();
-        left.extend(more);
+        if let Some(name) = &self.opts.name {
+            left.push((Span::styled(name.clone(), dim), None));
+        }
         let working = self.agents.iter().any(|a| !a.removed && matches!(a.status, Status::Working | Status::Asking));
         right.push(if working {
             (Span::styled("■ Stop all", Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)), Some(tsp::Msg::StopAll))
@@ -5125,8 +5126,15 @@ impl App {
     fn footer_segs(&self) -> (Vec<Seg>, Vec<Seg>) {
         let fresh = self.first_screen();
         let mut left: Vec<Seg> = Vec::new();
-        if let Some(name) = &self.opts.name {
-            left.push((Span::styled(name.clone(), Style::default().fg(Color::DarkGray)), None));
+        // first on the bar, in color so its ✉ shows (semih #5976)
+        let n = self.unread.len();
+        if !fresh || n > 0 {
+            let inbox = if n == 0 {
+                Span::styled("✉ My Messages", Style::default().fg(Color::Cyan))
+            } else {
+                Span::styled(format!("✉ My Messages · {n} new"), Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))
+            };
+            left.push((inbox, Some(tsp::Msg::Inbox)));
         }
         let only = match self.filter {
             Filter::All => None,
@@ -5135,15 +5143,6 @@ impl App {
         };
         if let Some(only) = only {
             left.push((Span::styled(format!("{only} · click for all"), Style::default().fg(Color::Magenta)), Some(tsp::Msg::ShowAll)));
-        }
-        let n = self.unread.len();
-        if !fresh || n > 0 {
-            let inbox = if n == 0 {
-                Span::raw("✉ My Messages")
-            } else {
-                Span::styled(format!("✉ My Messages · {n} new"), Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))
-            };
-            left.push((inbox, Some(tsp::Msg::Inbox)));
         }
         let mut right: Vec<Seg> = Vec::new();
         let mut board = String::new();
@@ -8901,7 +8900,7 @@ mod tests {
         assert_eq!(app.opts.name.as_deref(), Some("lexer ideas"));
         assert_eq!(std::fs::read_to_string(app.paths.data.join(NAME_FILE)).unwrap(), "lexer ideas");
         let footer = app.composer_line(80).0.to_string();
-        assert!(footer.starts_with("─ lexer ideas"), "{footer}");
+        assert!(footer.starts_with("─ ✉ My Messages ─ lexer ideas ───"), "{footer}");
         // taken away, the members' name or Collab comes back
         app.submit("/rename -");
         assert!(app.opts.name.is_none() && !app.paths.data.join(NAME_FILE).exists());
@@ -9224,10 +9223,15 @@ mod tests {
         app.input.insert_str("@bob see task://3");
         let (bar, _) = app.composer_line(80);
         let text = bar.to_string();
-        assert!(text.starts_with("─ → @bob ─ task 3 ─ ✉ My Messages ───") && text.ends_with("─ Help ─ ⏎ Send") && text.chars().count() == 80, "{bar}");
+        assert!(text.starts_with("─ ✉ My Messages ─ → @bob ─ task 3 ───") && text.ends_with("─ Help ─ ⏎ Send") && text.chars().count() == 80, "{bar}");
+        // My Messages first, its ✉ in color (semih #5976)
+        assert!(bar.spans.iter().any(|s| s.content == "✉ My Messages" && s.style.fg == Some(Color::Cyan)), "{bar:?}");
         // a narrow bar drops its last left segs, not Send
-        let narrow = app.composer_line(24).0.to_string();
-        assert!(narrow.starts_with("─ → @bob ─") && !narrow.contains("task 3") && narrow.ends_with("─ ⏎ Send") && narrow.chars().count() == 24, "{narrow}");
+        let narrow = app.composer_line(32).0.to_string();
+        assert!(
+            narrow.starts_with("─ ✉ My Messages ─") && !narrow.contains("@bob") && narrow.ends_with("─ ⏎ Send") && narrow.chars().count() == 32,
+            "{narrow}"
+        );
         // the reference picked in a task's yellow, in the bar and in the message line
         assert!(bar.spans.iter().any(|s| s.content.contains('3') && s.style.fg == Some(Color::Yellow)), "{bar:?}");
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 20)).unwrap();
@@ -10776,7 +10780,7 @@ mod tests {
             "error[E0425]: cannot find value `rows` in this scope",
             "@claude asks",
             "My Messages · 1 new",
-            "─ → @bob ─ ✉ My Messages · 1 new ─",
+            "─ ✉ My Messages · 1 new ─ → @bob ─",
             "■ Stop all",
         ] {
             assert!(text.contains(want), "{want:?} missing:\n{text}");
@@ -11122,7 +11126,7 @@ mod tests {
         };
         assert!(row(&app).ends_with(" ⟳ Restart waits for @alice ─ ■ Stop all"), "{}", row(&app));
         app.input.insert_str("@bob hi");
-        assert!(row(&app).starts_with("─ → @bob ─ "), "{}", row(&app));
+        assert!(row(&app).starts_with("─ ✉ My Messages ─ → @bob ─"), "{}", row(&app));
         app.input = Prompt::default();
         app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
         assert!(app.agents[0].queue.is_empty());
