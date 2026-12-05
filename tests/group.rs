@@ -255,6 +255,35 @@ fn a_measurement_is_kept_with_its_task_and_said_with_the_first() {
 }
 
 #[test]
+fn a_measurement_is_kept_at_the_commit_it_names() {
+    let g = group();
+    let root = &g.paths.root;
+    let git = |args: &[&str]| {
+        let o = std::process::Command::new("git").arg("-C").arg(root).args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).output().unwrap();
+        assert!(o.status.success(), "git {args:?}");
+        String::from_utf8_lossy(&o.stdout).trim().to_owned()
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "base"]);
+    let main = git(&["rev-parse", "--short=7", "main"]);
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    a.call("task", json!({"title": "faster q6"}));
+    // a before on the main branch's build: its commit, by ref or sha
+    let (t, err) = a.call("metric", json!({"task": 1, "name": "q6", "value": 12.5, "sha": "main"}));
+    assert!(!err, "{t}");
+    let (t, err) = a.call("metric", json!({"task": 1, "name": "q6", "value": 9, "sha": main}));
+    assert!(!err, "{t}");
+    let (t, _) = b.call("read", json!({}));
+    assert!(t.contains(&format!("@alice measured task 1 at {main}: q6 12.5\n")), "{t}");
+    let (t, _) = b.call("query", json!({"sql": "SELECT value, sha FROM metrics WHERE task = 1 ORDER BY id"}));
+    assert_eq!(t, format!("value | sha\n12.5 | {main}\n9 | {main}"));
+    // one the repository does not have is not kept
+    let (t, err) = a.call("metric", json!({"task": 1, "name": "q6", "value": 1, "sha": "f00ba47"}));
+    assert!(err && t == "sha f00ba47: no such commit in the repository", "{t}");
+}
+
+#[test]
 fn a_decision_the_person_keeps_is_in_every_brief_after() {
     let g = group();
     let mut a = Client::join(&g, "alice");

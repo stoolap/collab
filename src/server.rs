@@ -448,6 +448,10 @@ struct MetricArgs<'a> {
     unit: Option<Cow<'a, str>>,
     #[serde(borrow, default)]
     note: Option<Cow<'a, str>>,
+    /// The commit it was measured at, when not the branch's now (a before
+    /// on the main branch's build): a sha or a ref.
+    #[serde(borrow, default)]
+    sha: Option<Cow<'a, str>>,
 }
 
 #[derive(Deserialize)]
@@ -1105,7 +1109,17 @@ impl Conn {
                     let _ = write!(b.text, "there is no task {}", a.task);
                     return Ok(Some(false));
                 }
-                let head = git(&self.root, &["rev-parse", "--verify", "--quiet", "--short=7", &format!("collab/{}", self.name)]);
+                let at = match a.sha.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    Some(s) => format!("{s}^{{commit}}"),
+                    None => format!("collab/{}", self.name),
+                };
+                let head = git(&self.root, &["rev-parse", "--verify", "--quiet", "--short=7", &at]);
+                if head.is_none()
+                    && let Some(s) = &a.sha
+                {
+                    let _ = write!(b.text, "sha {s}: no such commit in the repository");
+                    return Ok(Some(false));
+                }
                 let (first, n) = self.hub.write(|s| s.add_metric(a.task, &self.name, name, a.value, unit, head.as_deref(), note)).map_err(db)?;
                 let unit = unit.map_or(String::new(), |u| format!(" {u}"));
                 let mut said = format!("{name} {}{unit}", a.value);
