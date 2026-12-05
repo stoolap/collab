@@ -3456,6 +3456,11 @@ impl App {
             return;
         }
         self.recall = None;
+        // what Esc was put off for is written: the polls put off come back,
+        // as Claude Code's question stays till it is answered (bob #5956)
+        if !self.tern {
+            self.put_off.clear();
+        }
         if self.sent.last().is_none_or(|l| l != text) {
             if self.sent.len() == SENT {
                 self.sent.remove(0);
@@ -9641,6 +9646,10 @@ mod tests {
         assert!(draw(&mut app).contains("☐ poll 2  0/0 voted\n Tabs?"));
         press(&mut app, KeyCode::Esc);
         app.submit("/vote 2");
+        assert!(draw(&mut app).contains("☐ poll 2  0/0 voted\n Tabs?"));
+        // and a message sent, what Esc was for, brings it back too (bob #5956)
+        press(&mut app, KeyCode::Esc);
+        app.submit("@claude hi");
         assert!(draw(&mut app).contains("☐ poll 2  0/0 voted\n Tabs?"));
         // Esc again, and the composer is the person's; its seg on the dock
         // brings it back
