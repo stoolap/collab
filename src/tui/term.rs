@@ -285,6 +285,20 @@ impl App {
                 if let Some(path) = shot_of(e) {
                     lines.push(Line::from(vec![pad(), Span::styled(format!("screenshot: {path}"), dim)]));
                 }
+                // a done still in review: what it changes, then its Diff,
+                // Approve and Send back, as tern's card
+                if let Some((id, _, stat)) = self.review_of(e) {
+                    let id = *id;
+                    let stat = if stat.is_empty() { String::new() } else { format!("{stat} ·") };
+                    let mut line = Line::from(vec![pad(), Span::styled(stat, dim)]);
+                    for (label, m) in [("Diff", Msg::Diff(id)), ("Approve", Msg::Review(id, "ok".into())), ("Send back", Msg::Review(id, "back".into()))] {
+                        let (span, b) = button(&line, label, m, lines.len());
+                        line.spans.push(Span::raw("  "));
+                        line.spans.push(span);
+                        buttons.push(b);
+                    }
+                    lines.push(line);
+                }
             }
             Kind::Info if e.topic == "compacted" || e.topic == "restarted" => {
                 // a labeled rule across the stream, where what came before ends

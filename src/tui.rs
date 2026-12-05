@@ -1403,6 +1403,8 @@ impl App {
             }
             Ev::Click(column, row) => self.click(Position { x: column, y: row }),
             Ev::Scroll(by) => match &mut self.panel {
+                // a member's sheet counts up from its newest
+                Some((Panel::Member(_), scroll)) if !self.tern => *scroll = scroll.saturating_add_signed(-by as i16 * 3).min(self.panel_end.get()),
                 Some((_, scroll)) => *scroll = scroll.saturating_add_signed(by as i16 * 3).min(self.panel_end.get()),
                 None => self.select(by * 3),
             },
@@ -2963,6 +2965,24 @@ impl App {
             }
             return;
         }
+        // a member's sheet follows its newest; ↑↓ and PgUp/PgDn go back
+        // from it and forth again
+        if !self.tern
+            && let Some((open @ Panel::Member(_), up)) = self.panel
+        {
+            let end = self.panel_end.get();
+            self.panel = match k.code {
+                KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => None,
+                KeyCode::Char('t') if ctrl => Some((Panel::Tasks, 0)),
+                KeyCode::Char('o') if ctrl => Some((Panel::Members, self.members_at())),
+                KeyCode::Up => Some((open, up.saturating_add(1).min(end))),
+                KeyCode::Down => Some((open, up.saturating_sub(1))),
+                KeyCode::PageUp => Some((open, up.saturating_add(20).min(end))),
+                KeyCode::PageDown => Some((open, up.saturating_sub(20))),
+                _ => Some((open, up)),
+            };
+            return;
+        }
         // the /model, /effort and /rewind pickers': ↑↓ a row, Enter takes
         // it, as tern's click does
         if !self.tern
@@ -4251,7 +4271,7 @@ impl App {
             Constraint::Length(1),
         ])
         .areas(f.area());
-        f.render_widget(Paragraph::new(self.status_line()), status);
+        f.render_widget(Paragraph::new(self.status_line(status)), status);
         self.draw_stream(f, stream);
         self.draw_toast(f, stream);
         f.render_widget(Paragraph::new(work), working);
@@ -4320,6 +4340,9 @@ impl App {
         }
         if let Some((Panel::Branch, scroll)) = self.panel.filter(|_| !self.tern) {
             return self.draw_branch(f, f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 }), scroll);
+        }
+        if let Some((Panel::Member(i), up)) = self.panel.filter(|_| !self.tern) {
+            return self.draw_member(f, f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 }), i, up);
         }
         if let Some((Panel::Members, at)) = self.panel.filter(|_| !self.tern) {
             return self.draw_members(f, f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 }), at as usize);
@@ -4641,11 +4664,15 @@ impl App {
     /// Each member in a few words ("⠋ alice Bash 2m"; its context only once
     /// it is 70% full), then the group's spend and the key to the members
     /// panel, which has the rest.
-    fn status_line(&self) -> Line<'_> {
+    /// Drawn at `area`, where a click on a member opens its sheet, as a
+    /// click on its card in tern's tray.
+    fn status_line(&self, area: Rect) -> Line<'_> {
         let dim = Style::default().fg(Color::DarkGray);
         let shown: Vec<&Agent> = self.agents.iter().filter(|a| !a.removed).collect();
-        let mut spans = Vec::new();
+        let mut spans: Vec<Span> = Vec::new();
+        let width = |spans: &[Span]| spans.iter().map(|s| s.width() as u16).sum::<u16>();
         for a in &shown {
+            let start = width(&spans);
             let (dot, color) = dot(a);
             // the tool, not its input: "Bash", not "Bash cargo test …"
             let state = activity(a);
@@ -4658,6 +4685,10 @@ impl App {
             }
             if let Some((text, style)) = context_span(a.context, a.window).filter(|(_, s)| s.fg != Some(Color::DarkGray)) {
                 spans.push(Span::styled(format!(" context {text}"), style));
+            }
+            let end = width(&spans).min(area.width);
+            if start < end {
+                self.hit(Rect { x: area.x + start, y: area.y, width: end - start, height: 1 }, tsp::Msg::Open(a.name.clone()));
             }
             spans.push(Span::raw("   "));
         }
@@ -5383,6 +5414,56 @@ impl App {
         lines
     }
 
+    /// A member's sheet, as tern's: its row (state, context, spend,
+    /// branch, the tasks it holds), its session (model, version, mode and
+    /// MCP servers), then what it said and ran, its last entries,
+    /// following the newest; `up` rows back from it.
+    fn draw_member(&self, f: &mut Frame, area: Rect, i: usize, up: u16) {
+        let dim = Style::default().fg(Color::DarkGray);
+        let Some(a) = self.agents.get(i) else { return };
+        let mut board = String::new();
+        let _ = self.hub.board(&mut board);
+        let block =
+            Block::default().borders(Borders::ALL).title(format!(" @{} ", a.name)).title_bottom(Line::styled(" ↑↓ PgUp PgDn scroll · Esc closes ", dim));
+        f.render_widget(Clear, area);
+        let inner = block.inner(area);
+        f.render_widget(block, area);
+        let mut head = self.member_facts(a, &board);
+        if let Some(n) = &a.init {
+            let what: Vec<String> = [n.model.clone(), format!("v{}", n.version), n.mode.clone()].into_iter().filter(|s| !s.is_empty() && s != "v").collect();
+            let mut session = vec![Span::styled(format!("  {}", what.join(" · ")), dim)];
+            for (name, status) in &n.servers {
+                let (text, color) = match status.as_str() {
+                    "connected" => (name.clone(), Color::Green),
+                    "failed" => (format!("{name} {status}"), Color::Red),
+                    _ => (format!("{name} {status}"), Color::Yellow),
+                };
+                session.push(Span::styled(format!("  {text}"), Style::default().fg(color)));
+            }
+            head.push(Line::from(session));
+        }
+        head.push(Line::styled("─".repeat(inner.width as usize), dim));
+        let head_h = (head.len() as u16).min(inner.height);
+        let [top, rest] = Layout::vertical([Constraint::Length(head_h), Constraint::Min(0)]).areas(inner);
+        f.render_widget(Paragraph::new(head), top);
+        // its entries, as the stream draws them, oldest first
+        let mut its: Vec<usize> = (0..self.entries.len())
+            .rev()
+            .filter(|&j| {
+                let e = &self.entries[j];
+                (e.agent == Some(i) || e.who == a.name) && !matches!(e.kind, Kind::Ask(_)) && e.under.is_empty()
+            })
+            .take(tsp::MEMBER_SHOWN)
+            .collect();
+        its.reverse();
+        let who_w = a.name.len();
+        let body_w = (rest.width as usize).saturating_sub(6 + who_w + 3).max(10);
+        let lines: Vec<Line> = its.into_iter().flat_map(|j| self.entry_lines(j, false, who_w, body_w).0).collect();
+        let end = lines.len().saturating_sub(rest.height as usize).min(u16::MAX as usize) as u16;
+        self.panel_end.set(end);
+        f.render_widget(Paragraph::new(lines).scroll((end - up.min(end), 0)), rest);
+    }
+
     /// The Members window, as tern's: the members at the left, each by a
     /// dot of its state; the picked one's models, the one it runs on
     /// checked and `at` the row picked; its effort levels under them, the
@@ -6031,26 +6112,7 @@ impl App {
                     run.reverse();
                     self.thought_lines(&run, self.sel, who_w, body_w)
                 }
-                // a run of calls as tern's trace, a call as its card; the
-                // head opens either
-                Kind::Tool(state) => {
-                    let open = self.opened.contains(&ix);
-                    let lines = if e.run > 0 && self.filter == Filter::All {
-                        self.run_lines(ix, e, state, selected, who_w, body_w)
-                    } else {
-                        self.tool_lines(ix, e, state, selected, who_w, body_w)
-                    };
-                    (lines, vec![(0, 0, u16::MAX, tsp::Msg::Unfold(ix, !open))])
-                }
-                _ => match self.special_lines(ix, e, selected, who_w, body_w) {
-                    Some(block) => block,
-                    None => {
-                        let mut lines = self.render_entry(e, selected, who_w, body_w);
-                        let (more, buttons) = self.post_extras(ix, e, &mut lines, body_w);
-                        lines.extend(more);
-                        (lines, buttons)
-                    }
-                },
+                _ => self.entry_lines(ix, selected, who_w, body_w),
             };
             used += lines.len();
             blocks.push((lines, buttons));
@@ -6070,6 +6132,33 @@ impl App {
             lines.push(Line::styled(format!("   ↓ {newer} newer: Esc returns to the end"), Style::default().fg(Color::Cyan)));
         }
         (lines, heads)
+    }
+
+    /// Entry `ix`'s lines and their buttons.
+    fn entry_lines(&self, ix: usize, selected: bool, who_w: usize, body_w: usize) -> (Vec<Line<'static>>, Vec<term::Button>) {
+        let e = &self.entries[ix];
+        match e.kind {
+            // a run of calls as tern's trace, a call as its card; the
+            // head opens either
+            Kind::Tool(state) => {
+                let open = self.opened.contains(&ix);
+                let lines = if e.run > 0 && self.filter == Filter::All {
+                    self.run_lines(ix, e, state, selected, who_w, body_w)
+                } else {
+                    self.tool_lines(ix, e, state, selected, who_w, body_w)
+                };
+                (lines, vec![(0, 0, u16::MAX, tsp::Msg::Unfold(ix, !open))])
+            }
+            _ => match self.special_lines(ix, e, selected, who_w, body_w) {
+                Some(block) => block,
+                None => {
+                    let mut lines = self.render_entry(e, selected, who_w, body_w);
+                    let (more, buttons) = self.post_extras(ix, e, &mut lines, body_w);
+                    lines.extend(more);
+                    (lines, buttons)
+                }
+            },
+        }
     }
 
     fn render_entry(&self, e: &Entry, selected: bool, who_w: usize, body_w: usize) -> Vec<Line<'static>> {
@@ -6151,14 +6240,6 @@ impl App {
         }
         // an edit shows its first changed lines; Enter opens them all
         let indent = " ".repeat(6 + who_w + 3);
-        // a done waiting on a review: what it changes, and Enter opens it
-        if let Some((_, _, stat)) = self.review_of(e).filter(|_| !self.tern) {
-            let stat = if stat.is_empty() { String::new() } else { format!("{stat} · ") };
-            out.push(Line::styled(format!("{indent}{stat}Enter: its diff, to approve or send back"), Style::default().fg(Color::Yellow)));
-        }
-        if !self.tern && is_plan(e) {
-            out.push(Line::styled(format!("{indent}Enter: review it line by line"), Style::default().fg(Color::Yellow)));
-        }
         for (mark, l) in e.diff.iter().take(DIFF_LINES) {
             let l: String = l.chars().take(body_w.saturating_sub(2)).collect();
             let mut line = diff_line(*mark, l);
@@ -8183,7 +8264,8 @@ mod tests {
             term.draw(|f| app.draw(f)).unwrap();
             buffer_text(term.backend().buffer(), false)
         };
-        assert!(draw(&mut app).contains("lex.rs +2 −1 · Enter: its diff, to approve or send back"));
+        let s = draw(&mut app);
+        assert!(s.contains("lex.rs +2 −1 ·   Diff    Approve    Send back"), "{s}");
         // Enter on the notice opens the Diff panel, not its detail
         app.sel = Some(ix);
         app.key(KeyEvent::from(KeyCode::Enter));
@@ -8228,7 +8310,7 @@ mod tests {
             term.draw(|f| app.draw(f)).unwrap();
             buffer_text(term.backend().buffer(), false)
         };
-        assert!(draw(&mut app).contains("Enter: review it line by line"));
+        assert!(draw(&mut app).contains(" Review   its rows to note, then approve or send back"));
         app.sel = Some(plan);
         app.key(KeyEvent::from(KeyCode::Enter));
         assert!(app.panel == Some((Panel::Plan, 0)) && app.detail.is_none());
@@ -8439,6 +8521,44 @@ mod tests {
         app.key(KeyEvent::from(KeyCode::BackTab));
         assert!(app.crew.as_deref() == Some("alice") && app.panel == Some((Panel::Members, 4)));
         app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+        assert!(app.panel.is_none());
+    }
+
+    #[test]
+    fn a_click_on_a_member_in_the_status_line_opens_its_sheet() {
+        let mut app = App::offline(&["alice", "bob"]);
+        app.agents[1].init = Some(agents::Init {
+            model: "claude-opus-5-5".into(),
+            version: "2.1".into(),
+            mode: "auto".into(),
+            servers: vec![("collab".into(), "connected".into()), ("docs".into(), "failed".into())],
+        });
+        for n in 0..30 {
+            app.entry("bob", Some(1), Kind::Text, format!("bob says {n}"), String::new());
+        }
+        app.entry("alice", Some(0), Kind::Text, "alice says hi".into(), String::new());
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+        let mut draw = |app: &mut App| {
+            term.draw(|f| app.draw(f)).unwrap();
+            buffer_text(term.backend().buffer(), false)
+        };
+        let s = draw(&mut app);
+        let x = s.lines().next().and_then(|l| l.find("bob")).unwrap() as u16;
+        app.handle(Ev::Click(x, 0));
+        assert!(app.panel == Some((Panel::Member(1), 0)));
+        // its row, its session, then its newest entries, none of alice's
+        let s = draw(&mut app);
+        for said in ["@bob", "spent $0.00", "claude-opus-5-5 · v2.1 · auto  collab  docs failed", "bob says 29"] {
+            assert!(s.contains(said), "{said}\n{s}");
+        }
+        assert!(!s.contains("alice says hi") && !s.contains("bob says 0 "), "{s}");
+        // ↑ goes back from the newest, ↓ forth again
+        app.key(KeyEvent::from(KeyCode::PageUp));
+        let s = draw(&mut app);
+        assert!(s.contains("bob says 0") && !s.contains("bob says 29"), "{s}");
+        app.key(KeyEvent::from(KeyCode::PageDown));
+        assert!(draw(&mut app).contains("bob says 29"));
+        app.key(KeyEvent::from(KeyCode::Esc));
         assert!(app.panel.is_none());
     }
 
@@ -9018,7 +9138,7 @@ mod tests {
             a.doing = Some("Bash cargo test --release --all-targets 2>&1 | tail".into());
             (a.context, a.window) = (ctx, 200_000);
         }
-        let text: String = app.status_line().spans.iter().map(|s| s.content.as_ref()).collect();
+        let text: String = app.status_line(Rect::default()).spans.iter().map(|s| s.content.as_ref()).collect();
         // the tool, not its input; the context only once it fills up
         assert_eq!(text, "⠋ alice Bash 2m   ⠋ bob Bash 2m context 75%   ⠋ carol Bash 2m   $0.00 · Ctrl+O members".replace('⠋', &text[..3]), "{text}");
         // Ctrl+O shows the one picked in full, beside its models and

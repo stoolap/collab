@@ -42,7 +42,7 @@ pub(super) use text::{subject, task_named};
 /// How many of the last entries the transcript holds.
 const SHOWN: usize = 300;
 /// How many of a member's entries its sheet holds.
-const MEMBER_SHOWN: usize = 60;
+pub(super) const MEMBER_SHOWN: usize = 60;
 /// How many commits the Branch picker lists before its "N more".
 pub(super) const COMMITS_SHOWN: usize = 5;
 /// How many of the stream's latest messages /copy lists.
