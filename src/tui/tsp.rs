@@ -1362,10 +1362,17 @@ impl App {
         // which tern draws as an icon in the text; with no icon slot the
         // tone shows on the text, through collab's sheet.
         let n = self.unread.len();
-        // its key always, as it is how one learns it; beside the composer
-        // the room is short, so with news its name goes, the count stays
-        let name = if self.wide && n > 0 { "" } else { "My Messages · " };
-        let inbox = if n == 0 { ui::seg(format!("{ENVELOPE}{name}Ctrl+P")) } else { ui::seg(format!("{ENVELOPE}{name}{n} new · Ctrl+P")).tone(Tone::Warning) };
+        // its key in its hover tip and in /help, not on the bar (semih
+        // #5014); beside the composer the room is short, so with news its
+        // name goes, the count stays
+        let name = if self.wide && n > 0 { "" } else { "My Messages" };
+        let inbox = if n == 0 {
+            ui::seg(format!("{ENVELOPE}{name}"))
+        } else {
+            let sep = if name.is_empty() { "" } else { " · " };
+            ui::seg(format!("{ENVELOPE}{name}{sep}{n} new")).tone(Tone::Warning)
+        };
+        let inbox = inbox.prop("title", "My Messages: Ctrl+P");
         // on the welcome there is nothing in it, and the keys are in its tip's /help
         if !fresh || n > 0 {
             bar = bar.child(inbox.key("unread").prop("priority", 3).on_click(Msg::Inbox));
@@ -4525,13 +4532,14 @@ mod tests {
         // the bar's seg shows its tone on a bell, and a click goes to it
         let bar = dock.child_nodes().iter().find(|n| n.kind() == "status").unwrap().to_json();
         let seg = bar["c"].as_array().unwrap().iter().find(|s| s["p"]["key"] == "unread").expect("the seg");
-        assert_eq!(seg["p"]["text"], format!("{ENVELOPE}My Messages · 1 new · Ctrl+P"));
-        // beside the composer the key stays too, as it is how one learns
-        // it; the name goes for the room
+        assert_eq!(seg["p"]["text"], format!("{ENVELOPE}My Messages · 1 new"));
+        // its key is in its hover tip, not on the bar (semih #5014)
+        assert_eq!(seg["p"]["title"], "My Messages: Ctrl+P");
+        // beside the composer the name goes for the room
         app.wide = true;
         let bar = app.view().regions()[1].unwrap().child_nodes().iter().find(|n| n.kind() == "status").unwrap().to_json();
         let seg = bar["c"].as_array().unwrap().iter().find(|s| s["p"]["key"] == "unread").expect("the seg").clone();
-        assert_eq!(seg["p"]["text"], format!("{ENVELOPE}1 new · Ctrl+P"));
+        assert_eq!(seg["p"]["text"], format!("{ENVELOPE}1 new"));
         app.wide = false;
         // a click on it opens the person's inbox: the posts to it, newest first
         app.posted(post(3, "semih", "@semih and this?"));
@@ -4611,7 +4619,7 @@ mod tests {
         assert!(!view.regions()[0].unwrap().to_json().to_string().contains("for you"));
         let bar = view.regions()[1].unwrap().child_nodes().iter().find(|n| n.kind() == "status").unwrap().to_json();
         let seg = bar["c"].as_array().unwrap().iter().find(|s| s["p"]["key"] == "unread").expect("the seg");
-        assert_eq!((&seg["p"]["text"], seg["p"].get("tone")), (&serde_json::json!(format!("{ENVELOPE}My Messages · Ctrl+P")), None));
+        assert_eq!((&seg["p"]["text"], seg["p"].get("tone")), (&serde_json::json!(format!("{ENVELOPE}My Messages")), None));
         // the reply under a post read whole takes the keys; sent, it names
         // the post and quotes it without waking anyone
         // a draft in the composer waits aside, not sent as the reply, and
