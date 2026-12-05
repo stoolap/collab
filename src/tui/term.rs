@@ -50,9 +50,10 @@ impl App {
             ToolState::Ok => ("✓", Style::default().fg(Color::Green)),
             ToolState::Failed => ("✗", Style::default().fg(Color::Red)),
         };
-        // the edit's head names the line it starts at: "lib.rs:5"
+        // the edit's head names the line it starts at: "lib.rs:5"; a Write's
+        // whole file starts at 1, so not it
         let target = match e.diff.first() {
-            Some((Mark::At, at)) => at.strip_prefix("@@ line ").map_or(target.to_owned(), |n| format!("{target}:{n}")),
+            Some((Mark::At, at)) if name != "Write" => at.strip_prefix("@@ line ").map_or(target.to_owned(), |n| format!("{target}:{n}")),
             _ => target.to_owned(),
         };
         let target_style = match name {
@@ -162,7 +163,10 @@ impl App {
         if !e.diff.is_empty() {
             let mut shown = 0;
             let mut all = 0;
-            for h in diff_hunks(&e.diff) {
+            let hunks = diff_hunks(&e.diff);
+            // the numbers' column as wide as the largest of them, as Claude Code's
+            let digits = hunks.iter().map(|h| h.old_start.max(h.new_start).unwrap_or(1) + h.lines.len() as u64).max().unwrap_or(1).to_string().len();
+            for h in hunks {
                 let (mut old, mut new) = (h.old_start, h.new_start);
                 for l in h.lines {
                     all += 1;
@@ -181,8 +185,9 @@ impl App {
                             (n, Mark::Same)
                         }
                     };
-                    let mut line = super::diff_line(mark, text.chars().take(body_w.saturating_sub(8)).collect(), body_w.saturating_sub(6), lang);
-                    line.spans.insert(0, Span::styled(num.map_or("      ".to_owned(), |n| format!("{n:>5} ")), dim));
+                    let mut line =
+                        super::diff_line(mark, text.chars().take(body_w.saturating_sub(digits + 3)).collect(), body_w.saturating_sub(digits + 1), lang);
+                    line.spans.insert(0, Span::styled(num.map_or(" ".repeat(digits + 1), |n| format!("{n:>digits$} ")), dim));
                     line.spans.insert(0, Span::raw(indent.clone()));
                     lines.push(line);
                 }

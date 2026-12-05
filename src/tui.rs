@@ -2270,7 +2270,11 @@ impl App {
         secrets::mask_lines(diff.iter_mut().map(|(_, l)| l));
         if !diff.is_empty() {
             let count = |m: Mark| diff.iter().filter(|(k, _)| *k == m).count();
-            s = format!("{s}  +{} −{}", count(Mark::Add), count(Mark::Del));
+            // a Write's "+29", not "+29 −0"; tool_line splits the count off at its "  +"
+            s = match count(Mark::Del) {
+                0 => format!("{s}  +{}", count(Mark::Add)),
+                del => format!("{s}  +{} −{del}", count(Mark::Add)),
+            };
         }
         let detail = if diff.is_empty() { serde_json::to_string_pretty(input).unwrap_or_default() } else { String::new() };
         let name = self.agents[i].name.clone();
@@ -8142,6 +8146,14 @@ mod tests {
         // a Rust file's code in its colours, on the added line's green ground
         let word = lines[2].spans.iter().find(|s| s.content == "let").unwrap_or_else(|| panic!("{:?}", lines[2]));
         assert_eq!((word.style.fg, word.style.bg), (Some(Color::LightMagenta), Some(ADD_BG)));
+        // a Write: its count without "−0", its head without ":1", its numbers one digit wide
+        let input = serde_json::json!({ "file_path": "/x/new.rs", "content": "a\nb" });
+        app.agent_event(0, AgentEvent::ToolUse { id: "4".into(), name: "Write".into(), input });
+        assert_eq!(shown(&app).last().map(String::as_str), Some("Write /x/new.rs  +2"));
+        let ix = app.entries.len() - 1;
+        let text: Vec<String> = app.tool_lines(ix, &app.entries[ix], ToolState::Ok, false, 6, 80).iter().map(|l| l.to_string()).collect();
+        assert!(text[0].contains("Write /x/new.rs  +2") && !text[0].contains(":1"), "{text:?}");
+        assert!(text[1].starts_with(&format!("{}1 + a", " ".repeat(15))), "{text:?}");
     }
 
     #[test]
