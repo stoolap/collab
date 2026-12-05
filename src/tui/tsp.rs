@@ -2191,6 +2191,12 @@ impl App {
         }
     }
 
+    /// Whether `body` answers a post of the person's (its re://N): a
+    /// member's answer to them is to them, an @name or not (semih #5831).
+    pub(super) fn answers_mine(&self, body: &str) -> bool {
+        answers(body).is_some_and(|n| self.entries.iter().any(|e| e.post == n && e.kind == Kind::Mine))
+    }
+
     /// Each entry's conversation, as the first post of its thread: what
     /// each post answers followed back to one that answers none; none for
     /// what is not a post.

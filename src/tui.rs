@@ -1668,7 +1668,7 @@ impl App {
         } else {
             let mut to_me = false;
             for_each_mention(&p.body, |m| to_me |= m == human || m == "all");
-            Kind::Post { to_me }
+            Kind::Post { to_me: to_me || self.answers_mine(&p.body) }
         };
         let text = match kind {
             Kind::Post { .. } => format!("[{}] {}", p.kind, p.body),
@@ -1721,7 +1721,7 @@ impl App {
         } else if p.author == SYSTEM {
             Kind::Notice
         } else {
-            let to_me = p.mentions.iter().any(|m| *m == human || m == "all");
+            let to_me = p.mentions.iter().any(|m| *m == human || m == "all") || self.answers_mine(&p.body);
             if to_me {
                 self.bell();
             }
@@ -8726,6 +8726,15 @@ mod tests {
         key(&mut app, KeyCode::Char('p'), KeyModifiers::CONTROL);
         key(&mut app, KeyCode::Char('p'), KeyModifiers::CONTROL);
         assert!(app.panel.is_none());
+        // an answer to the person's post is to them without their @name
+        // (semih #5831); one to another's is not
+        let mine = 10;
+        app.posted(Posted { author: "semih".into(), kind: "say".into(), mentions: Vec::new(), ..post(mine, "how does it look?") });
+        let answer = |id: i64, to: i64| Posted { mentions: Vec::new(), ..post(id, &format!("re://{to} it reads well")) };
+        app.posted(answer(mine + 1, mine));
+        app.posted(answer(mine + 2, 1));
+        let inbox: Vec<String> = app.inbox().into_iter().map(|(_, _, first, _)| first).collect();
+        assert_eq!(inbox.iter().filter(|f| f.contains("it reads well")).count(), 1, "{inbox:?}");
     }
 
     #[test]
