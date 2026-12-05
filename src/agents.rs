@@ -1221,7 +1221,7 @@ pub fn summary(name: &str, input: &Value, dir: &Path) -> String {
         Path::new(p).strip_prefix(dir).map_or(p.to_owned(), |r| r.display().to_string())
     };
     let what = match name {
-        "Bash" => field("command").to_owned(),
+        "Bash" => heredoc_arg(field("command")).unwrap_or_else(|| field("command").to_owned()),
         "Read" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit" => path("file_path"),
         "Grep" | "Glob" => field("pattern").to_owned(),
         "WebFetch" => field("url").to_owned(),
@@ -1246,6 +1246,22 @@ pub fn summary(name: &str, input: &Value, dir: &Path) -> String {
     if what.is_empty() { name.to_owned() } else { format!("{name} {what}") }
 }
 
+/// A command that passes a heredoc as an argument as one line, the
+/// heredoc's first line in its place: `git commit -m "$(cat <<'EOF'⏎Fix
+/// it⏎⏎Why.⏎EOF⏎)" && git log` reads `git commit -m "Fix it" && git log`.
+fn heredoc_arg(cmd: &str) -> Option<String> {
+    let mut lines = cmd.lines();
+    let (pre, tag) = lines.next()?.split_once("\"$(cat <<")?;
+    let tag = tag.trim().trim_start_matches('-').trim_matches(['\'', '"']);
+    let text = lines.next()?;
+    if text.trim() == tag {
+        return None;
+    }
+    let after = lines.skip_while(|l| l.trim() != tag).nth(1)?;
+    let after = after.trim_start().strip_prefix(")\"")?;
+    Some(format!("{pre}\"{text}\"{after}"))
+}
+
 /// Calls the stream leaves out: collab's own tools, whose effect shows in
 /// the group stream already, and Claude Code loading tool definitions.
 pub fn is_quiet_tool(name: &str) -> bool {
@@ -1260,6 +1276,17 @@ pub fn find(agents: &[Agent], name: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_heredoc_argument_reads_as_its_first_line() {
+        let dir = Path::new("/w");
+        let cmd = "git commit -q -m \"$(cat <<'EOF'\nIndex: read each key once\n\nThe why.\nEOF\n)\" && git log --oneline -1";
+        assert_eq!(summary("Bash", &json!({"command": cmd}), dir), "Bash git commit -q -m \"Index: read each key once\" && git log --oneline -1");
+        // a heredoc into a file, or one cut short, stays as it is
+        for cmd in ["cat > a.txt <<'EOF'\nhi\nEOF", "git commit -m \"$(cat <<EOF\nFix"] {
+            assert_eq!(summary("Bash", &json!({"command": cmd}), dir), format!("Bash {}", cmd.lines().next().unwrap_or_default()));
+        }
+    }
 
     #[test]
     fn the_hook_command_gives_its_words_as_they_are() {

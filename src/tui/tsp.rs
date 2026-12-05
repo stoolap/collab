@@ -6160,8 +6160,9 @@ mod tests {
         app.agent_event(0, AgentEvent::ToolUse { id: "x".into(), name: "Bash".into(), input: serde_json::json!({ "command": commit }) });
         app.agent_event(0, AgentEvent::ToolUse { id: "y".into(), name: "Bash".into(), input: serde_json::json!({ "command": "git log -1" }) });
         let n = app.entries.len();
-        // the head has its first line; the card's body the whole of it
-        assert_eq!(tool_line(&app.entries[n - 2].text).target, "git commit -m \"$(cat <<'EOF'");
+        // the head has it as one line, the heredoc's first line in its place;
+        // the card's body the whole of it
+        assert_eq!(tool_line(&app.entries[n - 2].text).target, "git commit -m \"Index: one read\"");
         let cmd = command_node(&app.entries[n - 2]).expect("its command").to_json();
         assert_eq!((&cmd["k"], &cmd["p"]["text"], &cmd["p"]["lang"]), (&serde_json::json!("code"), &serde_json::json!(commit), &serde_json::json!("bash")));
         // one line: the head says it all
