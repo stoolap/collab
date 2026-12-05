@@ -1423,7 +1423,12 @@ impl App {
         // the stream as the last collab left it, the members' work too;
         // none is posted while no collab runs, so its posts
         // are all there are
+        let kept = self.paths.data.join(STREAM_FILE).exists();
         if !self.restore() {
+            // kept empty: it was cleared, so it starts at the welcome
+            if kept {
+                return false;
+            }
             let mut recent = Vec::new();
             if let Err(e) = self.hub.write(|s| s.recent(REPLAY, &mut recent)) {
                 crate::log!("collab: the posts before: {e}");
@@ -6306,6 +6311,23 @@ mod tests {
         let sub = |text: &str| next.entries.iter().find(|e| e.text.starts_with(text)).unwrap().sub.clone();
         assert_eq!(sub("Agent Read a file"), Some(("Explore".to_owned(), String::new())));
         assert_eq!(sub("Bash ls"), None);
+    }
+
+    #[test]
+    fn a_cleared_stream_stays_cleared_after_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = App::offline(&["alice"]);
+        app.paths.data = dir.path().to_path_buf();
+        app.info("hello".into());
+        app.submit("/clear");
+        app.keep().unwrap();
+        // the next start: the welcome, not the posts from before the clear
+        let mut next = App::offline(&["alice"]);
+        next.paths.data = dir.path().to_path_buf();
+        next.hub.post("semih", "say", "hello").unwrap();
+        let first = next.entries.len();
+        assert!(!next.replay());
+        assert_eq!(next.entries.len(), first);
     }
 
     #[test]
