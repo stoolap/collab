@@ -218,6 +218,11 @@ fn set_effort(effort: Option<&str>) -> Value {
     json!({"type": "control_request", "request_id": "effort", "request": {"subtype": "apply_flag_settings", "settings": {"effortLevel": effort}}})
 }
 
+/// Claude Code's request to stop the background task `id`.
+fn stop_task(id: &str) -> Value {
+    json!({"type": "control_request", "request_id": "stop_task", "request": {"subtype": "stop_task", "task_id": id}})
+}
+
 /// What a process says of itself as it starts: its model, Claude Code's
 /// version, its permission mode and its MCP servers with their status
 /// ("connected", "failed", …).
@@ -531,6 +536,12 @@ impl Agent {
             return Ok(());
         }
         self.write(&set_effort(self.effort.as_deref()))
+    }
+
+    /// Stops the shell `id` it runs in the background; its next
+    /// background_tasks_changed leaves it out.
+    pub fn stop_job(&mut self, id: &str) -> io::Result<()> {
+        self.write(&stop_task(id))
     }
 
     pub fn interrupt(&mut self) -> io::Result<()> {
@@ -1287,6 +1298,11 @@ mod tests {
         // running: the request; none goes back to Claude Code's default
         assert_eq!(set_effort(Some("max"))["request"], json!({"subtype": "apply_flag_settings", "settings": {"effortLevel": "max"}}));
         assert_eq!(set_effort(None)["request"]["settings"]["effortLevel"], Value::Null);
+    }
+
+    #[test]
+    fn a_background_shell_stops_by_its_task_id() {
+        assert_eq!(stop_task("bim00vk1q")["request"], json!({"subtype": "stop_task", "task_id": "bim00vk1q"}));
     }
 
     #[test]

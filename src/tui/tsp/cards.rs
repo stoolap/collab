@@ -378,6 +378,7 @@ pub(super) fn job_peek(a: &Agent, j: &Job, run: Option<&[ci::Job]>) -> Node<Msg>
                 .prop("shrink", 1),
         )
         .child(ui::node("elapsed").key("time").role("omp.tray.time").prop("age", j.since.elapsed().as_millis() as u64))
+        .child(ui::button("Stop").key("stop").on_click(Msg::Stop(job_ref(a, j))))
         .child(ui::button("×").key("close").on_click(Msg::Peek(String::new())));
     let body = match run {
         Some(jobs) => ci_view(jobs),

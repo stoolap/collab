@@ -1,0 +1,21 @@
+# ann leaves a shell in the background; its closer look has Stop, which
+# asks ann's Claude Code to stop it, and its card goes with the list that
+# then comes
+type "@ann serve the docs"
+key Return
+settle 1
+# real time for ann's play: settle's waits are app time
+split down
+run "sleep 3" done
+close
+settle 2
+click 845 532
+settle 1
+shot peek
+click 900 375
+settle 1
+split down
+run "sleep 2" done
+close
+settle 2
+shot stopped

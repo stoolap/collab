@@ -1,0 +1,2 @@
+{"type":"control_response","response":{"subtype":"success","request_id":"stop_task","response":{}}}
+{"type":"system","subtype":"background_tasks_changed","tasks":[]}

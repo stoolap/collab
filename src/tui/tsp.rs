@@ -271,7 +271,8 @@ pub(super) enum Msg {
     Answer(usize, bool, bool),
     /// A member's card in the tray: its stream, or everything again.
     Open(String),
-    /// Stop turn in a member card's menu.
+    /// Stop turn in a member card's menu, or Stop on a background shell's
+    /// (its ref, name/id).
     Stop(String),
     /// Steer in a member card's menu: "!@name " in the composer, to cut in.
     Steer(String),
@@ -553,7 +554,7 @@ impl App {
                 // a click answers the ask it was drawn for, not one that took its place
                 Ok(Some(Input::Msg(Msg::Answer(i, allow, always), _))) if self.asks.front() == Some(&i) => self.answer(allow, always),
                 Ok(Some(Input::Msg(Msg::Open(name), _))) => self.open(&name),
-                Ok(Some(Input::Msg(Msg::Stop(name), _))) => self.interrupt(&[name]),
+                Ok(Some(Input::Msg(Msg::Stop(r), _))) => self.stop(r),
                 Ok(Some(Input::Msg(Msg::SteerQueued(names), _))) => self.interrupt(&names),
                 Ok(Some(Input::Msg(Msg::CancelQueued(id), _))) => self.unsend(id),
                 Ok(Some(Input::Msg(Msg::Steer(name), _))) => {
@@ -1334,6 +1335,19 @@ impl App {
             .on_action_with("agent.steer", move |a| Msg::Steer(value(a)))
             .on_action_with("fleet.tape", move |a| Msg::Tape(value(a) == "on"))
             .into()
+    }
+
+    /// A tray card's Stop: a member's ends its turn; a background shell's
+    /// (name/id) asks its member's Claude Code to stop it, its card going
+    /// with the list that then comes.
+    fn stop(&mut self, r: String) {
+        let Some((name, id)) = r.split_once('/') else { return self.interrupt(&[r]) };
+        let Some(i) = crate::agents::find(&self.agents, name) else { return };
+        let Some(what) = self.agents[i].jobs.iter().find(|j| j.id == id).map(|j| j.what.clone()) else { return };
+        match self.agents[i].stop_job(id) {
+            Ok(()) => self.info(format!("stopping @{name}'s {what}")),
+            Err(err) => self.error(format!("could not stop @{name}'s {what}: {err}")),
+        }
     }
 
     /// Whether the tray is folded to its dots: no member works, asks or
@@ -5374,6 +5388,15 @@ mod tests {
         let peek = t["c"].as_array().unwrap().last().unwrap();
         assert_eq!((&peek["p"]["role"], &peek["p"]["ref"]), (&serde_json::json!("omp.tray.peek"), &serde_json::json!("alice/b1")));
         assert!(peek.to_string().contains(r#""text":"Compiling collab\n   Running tests\n100%""#), "{peek}");
+        // its Stop: the request to its member, whose process here is gone
+        let stop = &peek["c"][0]["c"].as_array().unwrap().iter().find(|n| n["p"]["key"] == "stop").expect("Stop");
+        assert_eq!(stop["p"]["text"], "Stop", "{stop}");
+        app.stop("alice/b1".into());
+        assert!(app.entries.last().unwrap().text.contains("could not stop @alice's Watch the tests: not running"));
+        // a job gone already: nothing
+        let n = app.entries.len();
+        app.stop("alice/b9".into());
+        assert_eq!(app.entries.len(), n);
         // a list that changes keeps the start; an ended shell's card goes
         let since = app.agents[0].jobs[0].since;
         app.agent_event(0, AgentEvent::Jobs(vec![("b1".into(), "Watch the tests".into()), ("b2".into(), "Serve".into())]));
