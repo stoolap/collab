@@ -2390,6 +2390,10 @@ impl App {
                 if let Some(key) = self.agents[i].calls.remove(&id) {
                     self.repeated(i, key, &text);
                 }
+                // every call answered: it thinks again, not runs its last tool
+                if self.agents[i].calls.is_empty() {
+                    self.agents[i].doing = None;
+                }
                 // a shell sent to the background says where its output goes
                 if let Some((job, out)) =
                     text.strip_prefix("Command running in background with ID: ").and_then(|t| t.split_once(". Output is being written to: "))
@@ -7814,6 +7818,18 @@ mod tests {
     fn tool(app: &mut App, id: &str, cmd: &str) {
         let input = serde_json::json!({ "command": cmd });
         app.agent_event(0, AgentEvent::ToolUse { id: id.into(), name: "Bash".into(), input });
+    }
+
+    #[test]
+    fn a_member_thinks_again_once_its_calls_are_answered() {
+        let mut app = app();
+        let result = |app: &mut App, id: &str| app.agent_event(0, AgentEvent::ToolResult { id: id.into(), is_error: false, text: "ok".into() });
+        tool(&mut app, "1", "ls");
+        tool(&mut app, "2", "pwd");
+        result(&mut app, "1");
+        assert_eq!(app.agents[0].doing.as_deref(), Some("Bash pwd"), "a call still runs");
+        result(&mut app, "2");
+        assert_eq!(app.agents[0].doing, None);
     }
 
     fn shown(app: &App) -> Vec<String> {
