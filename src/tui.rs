@@ -2929,6 +2929,40 @@ impl App {
             }
             return;
         }
+        // the Members window's: Tab a member, ↑↓ a model and Enter switches
+        // to it, ←→ its effort at once, as tern's clicks
+        if !self.tern
+            && let Some((Panel::Members, at)) = self.panel
+        {
+            let members: Vec<usize> = (0..self.agents.len()).filter(|&i| !self.agents[i].removed).collect();
+            let picked = members.iter().position(|&i| Some(&self.agents[i].name) == self.crew.as_ref()).unwrap_or(0);
+            let Some(&i) = members.get(picked) else {
+                self.panel = None;
+                return;
+            };
+            let effort = EFFORTS.iter().position(|e| *e == self.agents[i].effort.as_deref().unwrap_or("default")).unwrap_or(0);
+            match k.code {
+                KeyCode::Tab | KeyCode::BackTab => {
+                    let to = if k.code == KeyCode::Tab { (picked + 1) % members.len() } else { (picked + members.len() - 1) % members.len() };
+                    self.crew = Some(self.agents[members[to]].name.clone());
+                    self.panel = Some((Panel::Members, self.members_at()));
+                }
+                KeyCode::Up => self.panel = Some((Panel::Members, at.saturating_sub(1))),
+                KeyCode::Down => self.panel = Some((Panel::Members, (at + 1).min(MODELS.len() as u16 - 1))),
+                KeyCode::Enter => {
+                    self.on_msg(tsp::Msg::SetModel(i, MODELS[(at as usize).min(MODELS.len() - 1)].to_owned()));
+                }
+                KeyCode::Left | KeyCode::Right => {
+                    let to = if k.code == KeyCode::Left { effort.saturating_sub(1) } else { (effort + 1).min(EFFORTS.len() - 1) };
+                    self.on_msg(tsp::Msg::SetEffort(i, EFFORTS[to].to_owned()));
+                }
+                KeyCode::Char('t') if ctrl => self.panel = Some((Panel::Tasks, 0)),
+                KeyCode::Esc | KeyCode::Char('q') => self.panel = None,
+                KeyCode::Char('o') if ctrl => self.panel = None,
+                _ => {}
+            }
+            return;
+        }
         // the /model, /effort and /rewind pickers': ↑↓ a row, Enter takes
         // it, as tern's click does
         if !self.tern
@@ -3042,7 +3076,7 @@ impl App {
                 KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => None,
                 // its own key closes a panel, the other's switches to it
                 KeyCode::Char('t') if ctrl => (open != Panel::Tasks).then_some((Panel::Tasks, 0)),
-                KeyCode::Char('o') if ctrl => (open != Panel::Members).then_some((Panel::Members, 0)),
+                KeyCode::Char('o') if ctrl => (open != Panel::Members).then_some((Panel::Members, self.members_at())),
                 KeyCode::Up => Some((open, scroll.saturating_sub(1))),
                 KeyCode::Down => Some((open, scroll.saturating_add(1).min(self.panel_end.get()))),
                 KeyCode::PageUp => Some((open, scroll.saturating_sub(20))),
@@ -3139,7 +3173,7 @@ impl App {
                 self.input.clear();
             }
             KeyCode::Char('t') if ctrl => self.panel = Some((Panel::Tasks, 0)),
-            KeyCode::Char('o') if ctrl => self.panel = Some((Panel::Members, 0)),
+            KeyCode::Char('o') if ctrl => self.panel = Some((Panel::Members, self.members_at())),
             KeyCode::Char('f') if ctrl => {
                 self.filter = match self.filter {
                     Filter::All => Filter::Group,
@@ -4287,6 +4321,9 @@ impl App {
         if let Some((Panel::Branch, scroll)) = self.panel.filter(|_| !self.tern) {
             return self.draw_branch(f, f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 }), scroll);
         }
+        if let Some((Panel::Members, at)) = self.panel.filter(|_| !self.tern) {
+            return self.draw_members(f, f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 }), at as usize);
+        }
         if let Some((open @ (Panel::Model(_) | Panel::Effort(_) | Panel::Rewind(_)), at)) = self.panel.filter(|_| !self.tern) {
             return self.draw_pick(f, f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 }), open, at as usize);
         }
@@ -4500,36 +4537,8 @@ impl App {
                 | Panel::Context
                 | Panel::Steps
                 | Panel::Rewind(_) => {
-                    let dim = Style::default().fg(Color::DarkGray);
                     for a in self.agents.iter().filter(|a| !a.removed) {
-                        let (dot, color) = dot(a);
-                        let mut head = vec![
-                            Span::styled(format!("{dot} "), Style::default().fg(color)),
-                            Span::styled(a.name.clone(), Style::default().add_modifier(Modifier::BOLD)),
-                            Span::styled(format!("  {}", activity(a)), Style::default().fg(Color::Gray)),
-                        ];
-                        if let Some(t) = a.since {
-                            head.push(Span::styled(format!("  for {}", elapsed(t.elapsed())), Style::default().fg(Color::Yellow)));
-                        }
-                        lines.push(Line::from(head));
-                        let mut facts = vec![Span::raw("  ")];
-                        if let Some((text, style)) = context_span(a.context, a.window) {
-                            facts.push(Span::styled("context ", dim));
-                            facts.push(Span::styled(text, style));
-                            if a.window > 0 {
-                                facts.push(Span::styled(format!(" ({}K of {}K tokens)", a.context / 1000, a.window / 1000), dim));
-                            }
-                            facts.push(Span::styled(" · ", dim));
-                        }
-                        facts.push(Span::styled(format!("spent ${:.2}", a.cost()), dim));
-                        if let Some(&(ahead, behind)) = self.branches.get(&a.name) {
-                            facts.push(Span::styled(format!(" · collab/{} {}", a.name, ahead_behind(ahead, behind)), dim));
-                        }
-                        lines.push(Line::from(facts));
-                        let me = format!("@{}", a.name);
-                        for l in board.lines().filter(|l| board_item(l).is_some_and(|(_, state, _)| state.split([' ', ',']).any(|w| w == me))) {
-                            lines.push(Line::raw(format!("  {l}")));
-                        }
+                        lines.extend(self.member_facts(a, &board));
                         lines.push(Line::raw(""));
                     }
                     " Members · ↑↓ scroll · Esc closes "
@@ -5326,6 +5335,109 @@ impl App {
             }
         }
         f.render_widget(Paragraph::new(lines).scroll((scroll, 0)), right.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }));
+    }
+
+    /// Where the terminal's Members window opens: on the model the member
+    /// picked in it runs on; tern's keeps 0.
+    fn members_at(&self) -> u16 {
+        if self.tern {
+            return 0;
+        }
+        let a = self.agents.iter().filter(|a| !a.removed).find(|a| Some(&a.name) == self.crew.as_ref()).or(self.agents.iter().find(|a| !a.removed));
+        let on = a.and_then(|a| a.model.as_deref()).unwrap_or("default");
+        MODELS.iter().position(|m| *m == on).unwrap_or(0) as u16
+    }
+
+    /// Member `a` in full: what it does and for how long, its context,
+    /// spend and branch, and the tasks it holds or reviews on `board`.
+    fn member_facts(&self, a: &Agent, board: &str) -> Vec<Line<'static>> {
+        let dim = Style::default().fg(Color::DarkGray);
+        let (dot, color) = dot(a);
+        let mut head = vec![
+            Span::styled(format!("{dot} "), Style::default().fg(color)),
+            Span::styled(a.name.clone(), Style::default().add_modifier(Modifier::BOLD)),
+            Span::styled(format!("  {}", activity(a)), Style::default().fg(Color::Gray)),
+        ];
+        if let Some(t) = a.since {
+            head.push(Span::styled(format!("  for {}", elapsed(t.elapsed())), Style::default().fg(Color::Yellow)));
+        }
+        let mut lines = vec![Line::from(head)];
+        let mut facts = vec![Span::raw("  ")];
+        if let Some((text, style)) = context_span(a.context, a.window) {
+            facts.push(Span::styled("context ", dim));
+            facts.push(Span::styled(text, style));
+            if a.window > 0 {
+                facts.push(Span::styled(format!(" ({}K of {}K tokens)", a.context / 1000, a.window / 1000), dim));
+            }
+            facts.push(Span::styled(" · ", dim));
+        }
+        facts.push(Span::styled(format!("spent ${:.2}", a.cost()), dim));
+        if let Some(&(ahead, behind)) = self.branches.get(&a.name) {
+            facts.push(Span::styled(format!(" · collab/{} {}", a.name, ahead_behind(ahead, behind)), dim));
+        }
+        lines.push(Line::from(facts));
+        let me = format!("@{}", a.name);
+        for l in board.lines().filter(|l| board_item(l).is_some_and(|(_, state, _)| state.split([' ', ',']).any(|w| w == me))) {
+            lines.push(Line::raw(format!("  {l}")));
+        }
+        lines
+    }
+
+    /// The Members window, as tern's: the members at the left, each by a
+    /// dot of its state; the picked one's models, the one it runs on
+    /// checked and `at` the row picked; its effort levels under them, the
+    /// one it is at marked; what it does in full at the right.
+    fn draw_members(&self, f: &mut Frame, area: Rect, at: usize) {
+        let dim = Style::default().fg(Color::DarkGray);
+        let members: Vec<(usize, &Agent)> = self.agents.iter().enumerate().filter(|(_, a)| !a.removed).collect();
+        let picked = members.iter().position(|(_, a)| Some(&a.name) == self.crew.as_ref()).unwrap_or(0);
+        let Some(&(i, a)) = members.get(picked) else { return };
+        let model = a.model.as_deref().unwrap_or("default");
+        let effort = a.effort.as_deref().unwrap_or("default");
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .title(format!(" Members · @{} runs on {} at {effort} effort ", a.name, self.model_of(i)))
+            .title_bottom(Line::styled(" Tab member · ↑↓ model · Enter switches it · ←→ effort · Esc closes ", dim));
+        f.render_widget(Clear, area);
+        let inner = block.inner(area);
+        f.render_widget(block, area);
+        let rail_w = members.iter().map(|(_, a)| a.name.chars().count() as u16 + 5).max().unwrap_or(8);
+        let [rail, models, facts] = Layout::horizontal([Constraint::Length(rail_w), Constraint::Length(48), Constraint::Min(10)]).areas(inner);
+        let names: Vec<Line> = members
+            .iter()
+            .enumerate()
+            .map(|(n, (_, a))| {
+                let (dot, color) = dot(a);
+                let line = Line::from(vec![Span::styled(format!("{dot} "), Style::default().fg(color)), Span::raw(format!("@{}", a.name))]);
+                if n == picked { line.patch_style(Modifier::REVERSED | Modifier::BOLD) } else { line }
+            })
+            .collect();
+        f.render_widget(Paragraph::new(names).block(Block::default().borders(Borders::RIGHT).border_style(dim)), rail);
+        let mut rows: Vec<Line> = MODELS
+            .iter()
+            .enumerate()
+            .map(|(n, &m)| {
+                let mark = if m == model { Span::styled(" ✓ ", Style::default().fg(Color::Green)) } else { Span::raw("   ") };
+                let detail =
+                    if m == "default" { self.opts.model.as_ref().map_or("Claude Code's own".to_owned(), |d| format!("collab's: {d}")) } else { String::new() };
+                let line = Line::from(vec![mark, Span::raw(format!("{m:<9}")), Span::styled(detail, dim)]);
+                if n == at { line.patch_style(Modifier::REVERSED) } else { line }
+            })
+            .collect();
+        rows.push(Line::raw(""));
+        let mut chips = vec![Span::styled(" Effort ", dim)];
+        for &e in &EFFORTS {
+            let style = if e == effort { Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD | Modifier::REVERSED) } else { Style::default() };
+            chips.push(Span::styled(format!(" {e} "), style));
+        }
+        rows.push(Line::from(chips));
+        f.render_widget(Paragraph::new(rows).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::RIGHT).border_style(dim)), models);
+        let mut board = String::new();
+        let _ = self.hub.board(&mut board);
+        f.render_widget(
+            Paragraph::new(self.member_facts(a, &board)).wrap(Wrap { trim: false }),
+            facts.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }),
+        );
     }
 
     /// The /model, /effort and /rewind pickers, as tern's: a member's
@@ -8309,6 +8421,28 @@ mod tests {
     }
 
     #[test]
+    fn the_members_window_switches_a_members_model_and_effort() {
+        let mut app = App::offline(&["alice", "bob"]);
+        app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+        // on the model it runs on
+        assert!(app.panel == Some((Panel::Members, 4)));
+        // Tab the next member; ↑ and Enter switch its model, → its effort
+        app.key(KeyEvent::from(KeyCode::Tab));
+        assert_eq!(app.crew.as_deref(), Some("bob"));
+        app.key(KeyEvent::from(KeyCode::Up));
+        app.key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!((app.agents[1].model.as_deref(), app.agents[0].model.as_deref()), (Some("fable"), None));
+        // effort runs low .. max, default: ← from default is max
+        app.key(KeyEvent::from(KeyCode::Left));
+        assert_eq!(app.agents[1].effort.as_deref(), Some("max"));
+        // back on alice, on her own model
+        app.key(KeyEvent::from(KeyCode::BackTab));
+        assert!(app.crew.as_deref() == Some("alice") && app.panel == Some((Panel::Members, 4)));
+        app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+        assert!(app.panel.is_none());
+    }
+
+    #[test]
     fn context_with_no_one_named_is_a_picker_with_the_picked_ones_table() {
         let mut app = App::offline(&["alice", "bob"]);
         app.submit("/context");
@@ -8887,14 +9021,19 @@ mod tests {
         let text: String = app.status_line().spans.iter().map(|s| s.content.as_ref()).collect();
         // the tool, not its input; the context only once it fills up
         assert_eq!(text, "⠋ alice Bash 2m   ⠋ bob Bash 2m context 75%   ⠋ carol Bash 2m   $0.00 · Ctrl+O members".replace('⠋', &text[..3]), "{text}");
-        // Ctrl+O shows each in full; Ctrl+T switches to the tasks, Esc closes
+        // Ctrl+O shows the one picked in full, beside its models and
+        // efforts; Ctrl+T switches to the tasks, Esc closes
         app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
-        let Ok(mut term) = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30));
+        let Ok(mut term) = ratatui::Terminal::new(ratatui::backend::TestBackend::new(140, 30));
         let Ok(_) = term.draw(|f| app.draw(f));
         let shown = buffer_text(term.backend().buffer(), false);
-        for want in
-            ["Members · ↑↓ scroll", "alice  Bash cargo test --release --all-targets 2>&1 | tail  for 2m", "context 41% (82K of 200K tokens) · spent $0.00"]
-        {
+        for want in [
+            "Members · @alice runs on Claude Code's default at default effort",
+            "alice  Bash cargo test --release --all-targets 2>&1 | tail  for 2m",
+            "context 41% (82K of 200K tokens) · spent $0.00",
+            "✓ default  Claude Code's own",
+            "Effort  low  medium  high  xhigh  max  default",
+        ] {
             assert!(shown.contains(want), "{want:?} missing:\n{shown}");
         }
         app.key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));

@@ -138,7 +138,7 @@ the commands and keys:
 | Esc | close a panel; else clear the message |
 | Ctrl+T | the task board |
 | Ctrl+B | the branches: each member's, the last commits and the pull requests, with the change picked |
-| Ctrl+O | the members: what each does, its context, spend and tasks; in tern, its model and effort |
+| Ctrl+O | the members: what each does, its context, spend and tasks, and its model and effort to switch |
 | Ctrl+P | My Messages: the posts to you, each thread with a reply box (tern) |
 | Ctrl+G | the oldest message for you in the stream |
 | Ctrl+F | show everything, only the group, or one member |
