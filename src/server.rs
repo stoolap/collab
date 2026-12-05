@@ -876,7 +876,7 @@ impl Conn {
                             if carry {
                                 b.scratch.push_str("; its rebase changed none of its own lines since its approval: collab runs its check, and the approval carries over once that passes");
                             } else if checked && reviewer.is_none() {
-                                b.scratch.push_str("; collab runs its check");
+                                b.scratch.push_str("; collab runs its check, and approves it once that passes");
                             }
                             if let Some(to) = &shot {
                                 let _ = write!(b.scratch, "\nshot: {}", to.display());
@@ -884,10 +884,11 @@ impl Conn {
                             let wake = if checked { None } else { reviewer.as_deref() };
                             self.hub.notice_to("done", &b.scratch, wake).map_err(db)?;
                         }
-                        // alone, a finished task is approved as it is
+                        // alone, a finished task is approved as it is, or
+                        // once its check passes
                         if let Some(c) = head {
                             self.hub.set_done_at(a.id, &c).map_err(db)?;
-                            if reviewer.is_none() && !carry {
+                            if reviewer.is_none() && !carry && check.is_none() {
                                 self.hub.set_approved(&self.name, &c).map_err(db)?;
                             }
                             if let Some(cmd) = check {
@@ -1105,6 +1106,11 @@ impl Conn {
         };
         if git(&["merge-base", "--is-ancestor", "HEAD", &commit]).is_none() {
             let _ = write!(out, "{branch} does not fast-forward {base}: rebase it on {base}, resolve the conflicts, then call ready again");
+            return Ok(false);
+        }
+        // a member alone, or a carried approval, is approved by its check's pass
+        if let Some((id, _)) = self.hub.checks().into_iter().find(|(id, _)| self.hub.done_at(*id).as_deref() == Some(commit.as_str())) {
+            let _ = write!(out, "task {id}'s check still runs: ready once it passes");
             return Ok(false);
         }
         let Some(approved) = self.hub.approved_at(&self.name) else {
@@ -1567,8 +1573,9 @@ const CHECK_TAIL: usize = 15;
 /// Runs the project's check on task `id`'s `commit` in a worktree of its
 /// own, one check at a time, and says how it went: a pass wakes the
 /// reviewer, a failure sends the task back to `owner` with the output's
-/// last lines. With `carry`, a rebase of an approved change with none of its
-/// own lines changed, a pass approves `commit` and wakes the owner instead.
+/// last lines. With no reviewer, a member alone or `carry` (a rebase of an
+/// approved change with none of its own lines changed), a pass approves
+/// `commit` and wakes the owner instead.
 /// A check a later done made stale says nothing.
 #[allow(clippy::too_many_arguments)]
 fn run_check(hub: Arc<Hub>, root: Arc<Path>, data: Arc<Path>, id: i64, commit: String, cmd: String, owner: String, reviewer: Option<String>, carry: bool) {
@@ -1608,8 +1615,9 @@ fn run_check(hub: Arc<Hub>, root: Arc<Path>, data: Arc<Path>, id: i64, commit: S
             Err(why) => Some(why),
         };
         let result = match failed {
-            None if carry => hub.set_approved(&owner, &commit).and_then(|()| {
-                let text = format!("✓ task {id}'s check passed at {short} in {took}: its approval carries over the rebase, @{owner} can call ready");
+            None if reviewer.is_none() => hub.set_approved(&owner, &commit).and_then(|()| {
+                let what = if carry { "its approval carries over the rebase" } else { "approved, as no member reviews it" };
+                let text = format!("✓ task {id}'s check passed at {short} in {took}: {what}, @{owner} can call ready");
                 hub.notice_to("check", &text, Some(&owner))
             }),
             // the reviewer's one wake: its done note is in the done notice
@@ -1625,7 +1633,7 @@ fn run_check(hub: Arc<Hub>, root: Arc<Path>, data: Arc<Path>, id: i64, commit: S
                 let note = format!("its check failed at {short} in {took}");
                 match review(&hub, &root, SYSTEM, id, false, &note, &[why.as_str()], &[], &mut out) {
                     Ok(true) => Ok(0),
-                    _ => hub.notice_to("check", &format!("✗ task {id}'s {note}: {why}"), Some(&owner)),
+                    _ => hub.notice_to("check", &format!("✗ task {id}: {note}, so it is not approved: {why}"), Some(&owner)),
                 }
             }
         };

@@ -452,6 +452,50 @@ fn alone_a_finished_task_is_done() {
 }
 
 #[test]
+fn alone_a_finished_task_is_approved_once_its_check_passes() {
+    let g = group();
+    let root = g.paths.root.clone();
+    let git = |args: &[&str]| {
+        let o = std::process::Command::new("git").arg("-C").arg(&root).args(args).output().unwrap();
+        assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+    };
+    let commit = |file: &str| {
+        git(&["checkout", "-q", "collab/alice"]);
+        std::fs::write(root.join(file), file).unwrap();
+        git(&["add", file]);
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", file]);
+        git(&["checkout", "-q", "main"]);
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"]);
+    git(&["branch", "collab/alice"]);
+    std::fs::write(g.paths.data.join("check"), "sleep 1; test -f parser || exit 3\n").unwrap();
+    let mut a = Client::join(&g, "alice");
+    a.call("task", json!({"title": "parser"}));
+    a.call("claim", json!({"id": 1}));
+    commit("parser");
+    let (t, _) = a.call("done", json!({"id": 1, "note": "x"}));
+    assert_eq!(t, "finished task 1");
+    // not merged while its check runs
+    let (t, err) = a.call("ready", json!({}));
+    assert!(err && t == "task 1's check still runs: ready once it passes", "{t}");
+    let (t, _) = a.call("wait", json!({"timeout_seconds": 30}));
+    assert!(t.contains("✓ task 1's check passed at") && t.contains("approved, as no member reviews it, @alice can call ready"), "{t}");
+    assert!(!a.call("ready", json!({})).1);
+    // a failed check approves nothing, and says so
+    a.call("task", json!({"title": "lexer"}));
+    a.call("claim", json!({"id": 2}));
+    commit("lexer");
+    std::fs::write(g.paths.data.join("check"), "echo boom; exit 1\n").unwrap();
+    a.call("done", json!({"id": 2, "note": "x"}));
+    let (t, _) = a.call("wait", json!({"timeout_seconds": 30}));
+    assert!(t.contains("✗ task 2: its check failed at") && t.contains("so it is not approved") && t.contains("boom"), "{t}");
+    // only the approved parser goes; the lexer stays on the branch
+    let (t, _) = a.call("ready", json!({}));
+    assert!(t.ends_with("The 1 commit(s) after it were not approved yet and stay on collab/alice."), "{t}");
+}
+
+#[test]
 fn a_review_wakes_the_owner_and_approves_or_sends_back() {
     let g = group();
     let mut a = Client::join(&g, "alice");
