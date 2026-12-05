@@ -128,6 +128,11 @@ enum Ev {
 }
 
 /// collab's notice of a release's notes or an installed update.
+/// A member's plan post, which the Plan panel reviews row by row.
+fn is_plan(e: &Entry) -> bool {
+    matches!(e.kind, Kind::Post { .. }) && e.post > 0 && e.text.starts_with("[plan] ")
+}
+
 fn is_update(e: &Entry) -> bool {
     e.who == SYSTEM && e.kind == Kind::Info && matches!(e.topic.as_str(), "news" | "update")
 }
@@ -2885,6 +2890,25 @@ impl App {
             }
             return;
         }
+        // the Plan panel's: ↑↓ a row, Enter a note on it, a approves, b
+        // sends back (with a note), in one post to its author
+        if !self.tern
+            && self.noting.is_none()
+            && let (Some((Panel::Plan, row)), Some((i, _))) = (self.panel, &self.plan)
+        {
+            let last = tsp::plan_rows(&self.entries[*i].detail).len().saturating_sub(1) as u16;
+            match k.code {
+                KeyCode::Up => self.panel = Some((Panel::Plan, row.saturating_sub(1))),
+                KeyCode::Down => self.panel = Some((Panel::Plan, (row + 1).min(last))),
+                KeyCode::PageUp => self.panel = Some((Panel::Plan, row.saturating_sub(20))),
+                KeyCode::PageDown => self.panel = Some((Panel::Plan, row.saturating_add(20).min(last))),
+                KeyCode::Enter => self.note_at(row as usize),
+                KeyCode::Char(c @ ('a' | 'b')) if !ctrl => self.plan_verdict(c == 'a'),
+                KeyCode::Esc | KeyCode::Char('q') => self.panel = None,
+                _ => {}
+            }
+            return;
+        }
         // a reply under a post in My messages takes the keys but Esc
         if let Some((open, scroll)) = self.panel
             && ((self.replying().is_none() && self.noting.is_none()) || k.code == KeyCode::Esc)
@@ -3018,10 +3042,15 @@ impl App {
             }
             KeyCode::Enter => {
                 // a done notice waiting on a review opens its change
+                // and a plan post, its rows to note
                 if let Some(s) = self.sel {
                     match self.review_of(&self.entries[s]).map(|r| r.0).filter(|_| !self.tern) {
                         Some(id) => {
                             self.open_diff(id);
+                            self.sel = None;
+                        }
+                        None if !self.tern && is_plan(&self.entries[s]) => {
+                            self.open_plan(s);
                             self.sel = None;
                         }
                         None => self.detail = Some((s, 0)),
@@ -4100,6 +4129,9 @@ impl App {
         if let Some((Panel::Diff, row)) = self.panel {
             return self.draw_diff(f, f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 }), row as usize);
         }
+        if let Some((Panel::Plan, row)) = self.panel {
+            return self.draw_plan(f, f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 }), row as usize);
+        }
         if let Some((open, scroll)) = self.panel {
             let mut area = f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 });
             let mut board = String::new();
@@ -4831,6 +4863,76 @@ impl App {
         f.render_widget(Paragraph::new(foot_lines), foot_area);
     }
 
+    /// The Plan panel, as tern's: the plan's rows, `row` the one picked,
+    /// each row's notes under it; the note being written, or the verdict's
+    /// keys, under them.
+    fn draw_plan(&self, f: &mut Frame, area: Rect, row: usize) {
+        let Some((i, notes)) = &self.plan else { return };
+        let e = &self.entries[*i];
+        let dim = Style::default().fg(Color::DarkGray);
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .title(format!(" Plan · @{} · #{} ", e.who, e.post))
+            .title_bottom(Line::styled(" ↑↓ line · Enter notes it · a approve · b send back · Esc closes ", dim));
+        f.render_widget(Clear, area);
+        let inner = block.inner(area);
+        f.render_widget(block, area);
+        let foot = if self.noting.is_some() { 2 } else { 1 };
+        let [body, foot_area] = Layout::vertical([Constraint::Min(1), Constraint::Length(foot)]).areas(inner);
+        let mut lines = Vec::new();
+        let mut at = 0;
+        for (n, text) in tsp::plan_rows(&e.detail).into_iter().enumerate() {
+            if n == row {
+                at = lines.len();
+            }
+            // a code block's lines, not its fences
+            let code = text.trim_start().starts_with("```");
+            for l in text.lines().filter(|l| !(code && l.trim_start().starts_with("```"))) {
+                let mut line = Line::styled(format!(" {l}"), if code { Style::default().fg(Color::Cyan) } else { Style::default() });
+                if n == row {
+                    line = line.patch_style(Modifier::REVERSED);
+                }
+                lines.push(line);
+            }
+            for (_, note) in notes.iter().filter(|x| x.0 == n) {
+                lines.push(Line::styled(format!("   ✎ {note}"), Style::default().fg(Color::Yellow)));
+            }
+        }
+        let top = at.saturating_sub(body.height.saturating_sub(1) as usize);
+        f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }).scroll((top.min(u16::MAX as usize) as u16, 0)), body);
+        let foot_lines = match self.noting {
+            Some((noted, _)) => {
+                let (before, after) = self.input.text().split_at(self.input.cursor());
+                vec![
+                    Line::from(vec![
+                        Span::styled(format!("✎ line {}: ", noted + 1), Style::default().fg(Color::Yellow)),
+                        Span::raw(before.to_owned()),
+                        Span::styled("▏", Style::default().fg(Color::Yellow)),
+                        Span::raw(after.to_owned()),
+                    ]),
+                    Line::styled("Enter adds the note · Esc drops it", dim),
+                ]
+            }
+            None => {
+                let with = match notes.len() {
+                    0 => String::new(),
+                    1 => " · 1 note".to_owned(),
+                    n => format!(" · {n} notes"),
+                };
+                let key = Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD);
+                // sending back needs a note
+                let back = if notes.is_empty() { dim } else { Style::default() };
+                vec![Line::from(vec![
+                    Span::styled("a", key),
+                    Span::raw(format!(" Approve{with}   ")),
+                    Span::styled("b", if notes.is_empty() { dim } else { key }),
+                    Span::styled(format!(" Send back{with}"), back),
+                ])]
+            }
+        };
+        f.render_widget(Paragraph::new(foot_lines), foot_area);
+    }
+
     fn draw_input(&self, f: &mut Frame, area: Rect, rows: Vec<String>, cursor: (usize, usize)) {
         let [rule, area] = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(area);
         // whom it goes to is the bar's under it; a reply's, its post's writer
@@ -5346,6 +5448,9 @@ impl App {
         if let Some((_, _, stat)) = self.review_of(e).filter(|_| !self.tern) {
             let stat = if stat.is_empty() { String::new() } else { format!("{stat} · ") };
             out.push(Line::styled(format!("{indent}{stat}Enter: its diff, to approve or send back"), Style::default().fg(Color::Yellow)));
+        }
+        if !self.tern && is_plan(e) {
+            out.push(Line::styled(format!("{indent}Enter: review it line by line"), Style::default().fg(Color::Yellow)));
         }
         for (mark, l) in e.diff.iter().take(DIFF_LINES) {
             let l: String = l.chars().take(body_w.saturating_sub(2)).collect();
@@ -7403,6 +7508,46 @@ mod tests {
         assert!(app.panel == Some((Panel::Diff, 0)) && app.diff.as_ref().is_some_and(|d| d.3 == 1));
         app.key(KeyEvent::from(KeyCode::Char('b')));
         assert_eq!((app.input.text(), app.panel.is_none()), ("/review 1 back ", true));
+    }
+
+    #[test]
+    fn a_plan_post_opens_to_note_its_rows_and_answer_in_one_post() {
+        let mut app = app();
+        let body = "Two parts:\n\n1. the lexer\n2. the parser";
+        let plan = app.entry("bob", None, Kind::Post { to_me: false }, format!("[plan] {body}"), body.into());
+        app.entries[plan].post = 7;
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+        let mut draw = |app: &mut App| {
+            term.draw(|f| app.draw(f)).unwrap();
+            buffer_text(term.backend().buffer(), false)
+        };
+        assert!(draw(&mut app).contains("Enter: review it line by line"));
+        app.sel = Some(plan);
+        app.key(KeyEvent::from(KeyCode::Enter));
+        assert!(app.panel == Some((Panel::Plan, 0)) && app.detail.is_none());
+        // a draft written meanwhile comes back after the note
+        app.input.set("my draft".into());
+        let s = draw(&mut app);
+        assert!(s.contains("Plan · @bob · #7") && s.contains("1. the lexer") && s.contains("a Approve   b Send back"), "{s}");
+        // with no note, b sends nothing back
+        app.key(KeyEvent::from(KeyCode::Char('b')));
+        assert!(app.panel.is_some() && app.plan.is_some());
+        // ↓ to a row, Enter writes a note on it, Enter adds it
+        app.key(KeyEvent::from(KeyCode::Down));
+        app.key(KeyEvent::from(KeyCode::Down));
+        app.key(KeyEvent::from(KeyCode::Enter));
+        for c in "tests first".chars() {
+            app.key(KeyEvent::from(KeyCode::Char(c)));
+        }
+        assert!(draw(&mut app).contains("✎ line 3: tests first"));
+        app.key(KeyEvent::from(KeyCode::Enter));
+        let s = draw(&mut app);
+        assert!(s.contains("✎ tests first") && s.contains("b Send back · 1 note"), "{s}");
+        app.key(KeyEvent::from(KeyCode::Char('b')));
+        let mut recent = Vec::new();
+        app.hub.write(|s| s.recent(1, &mut recent)).unwrap();
+        assert_eq!(recent[0].body, "@bob re://7\n\n> 2. the parser\ntests first");
+        assert!(app.panel.is_none() && app.input.text() == "my draft");
     }
 
     #[test]

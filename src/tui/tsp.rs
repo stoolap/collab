@@ -35,8 +35,8 @@ use text::*;
 // the terminal's Help panel lists tern's keys, its tool cards read calls as tern's
 pub(super) use cards::{EDIT_LINES, KEYS, ToolLine, diff_hunks, input, loud, notice_note, notice_parts, output, tool_line};
 pub(super) use text::{closing, done_task, measure, presence, shot_of};
-// the TUI's Diff panel reads a file's lines as tern's does
-pub(super) use text::patch_rows;
+// the TUI's Diff and Plan panels read their rows as tern's do
+pub(super) use text::{patch_rows, plan_rows};
 pub(super) use text::{subject, task_named};
 
 /// How many of the last entries the transcript holds.
@@ -2643,7 +2643,7 @@ impl App {
 
     /// A note on row `row` is written in the open panel's field, the
     /// composer's draft put aside meanwhile.
-    fn note_at(&mut self, row: usize) {
+    pub(super) fn note_at(&mut self, row: usize) {
         let draft = match self.noting.take() {
             Some((_, draft)) => draft,
             None => self.input.text().to_owned(),
@@ -2679,7 +2679,7 @@ impl App {
 
     /// Review on plan post `i`: the Plan panel, with the notes written on
     /// it before; another plan's go.
-    fn open_plan(&mut self, i: usize) {
+    pub(super) fn open_plan(&mut self, i: usize) {
         if self.plan.as_ref().is_none_or(|p| p.0 != i) {
             self.plan = Some((i, Vec::new()));
         }
@@ -2688,7 +2688,7 @@ impl App {
 
     /// The Plan panel's verdict: one post to the plan's author answering
     /// it, each noted row quoted with its note; Send back needs a note.
-    fn plan_verdict(&mut self, ok: bool) {
+    pub(super) fn plan_verdict(&mut self, ok: bool) {
         // a note written but not yet added goes with them
         if self.noting.is_some() {
             self.add_note();

@@ -187,7 +187,7 @@ pub(super) fn marked(label: &str, words: &[&str]) -> Vec<Span> {
 
 /// A plan post as the rows a note can go on: each line with text, a fenced
 /// code block one row whole.
-pub(super) fn plan_rows(body: &str) -> Vec<String> {
+pub(in crate::tui) fn plan_rows(body: &str) -> Vec<String> {
     let mut rows: Vec<String> = Vec::new();
     let mut fence = false;
     for line in body.lines() {
