@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="72" height="68">
+  <!-- hive: three cells of one comb -->
+  <path fill="currentColor" d="M50 12.8 L64.9 21.4 L64.9 38.6 L50 47.2 L35.1 38.6 L35.1 21.4Z"/>
+  <path fill="currentColor" fill-opacity="0.62" d="M33.55 41.3 L48.44 49.9 L48.44 67.1 L33.55 75.7 L18.65 67.1 L18.65 49.9Z"/>
+  <path fill="currentColor" fill-opacity="0.32" d="M66.45 41.3 L81.35 49.9 L81.35 67.1 L66.45 75.7 L51.56 67.1 L51.56 49.9Z"/>
+</svg>

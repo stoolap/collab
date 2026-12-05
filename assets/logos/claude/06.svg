@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="72" height="68">
+  <!-- talk: two voices, the front one typing -->
+  <path fill="currentColor" fill-opacity="0.38" d="M14 14 H62 Q70 14 70 22 V46 Q70 54 62 54 H30 L18 64 V54 H14 Q6 54 6 46 V22 Q6 14 14 14Z"/>
+  <path fill="currentColor" fill-rule="evenodd" d="M38 38 H86 Q94 38 94 46 V70 Q94 78 86 78 H82 V88 L70 78 H38 Q30 78 30 70 V46 Q30 38 38 38Z M43.5 58 a4.5 4.5 0 1 0 9 0 a4.5 4.5 0 1 0 -9 0Z M57.5 58 a4.5 4.5 0 1 0 9 0 a4.5 4.5 0 1 0 -9 0Z M71.5 58 a4.5 4.5 0 1 0 9 0 a4.5 4.5 0 1 0 -9 0Z"/>
+</svg>

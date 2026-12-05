@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="72" height="68">
+  <!-- bloom: three petals, brightest where all three meet -->
+  <g fill="currentColor" fill-opacity="0.42">
+    <path d="M50 68 A28 28 0 0 1 50 14 A28 28 0 0 1 50 68Z"/>
+    <path transform="rotate(120 50 50)" d="M50 68 A28 28 0 0 1 50 14 A28 28 0 0 1 50 68Z"/>
+    <path transform="rotate(240 50 50)" d="M50 68 A28 28 0 0 1 50 14 A28 28 0 0 1 50 68Z"/>
+  </g>
+</svg>

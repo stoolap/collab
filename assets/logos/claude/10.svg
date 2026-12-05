@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="72" height="68">
+  <!-- loop: three arrows chase each other: task, done, review -->
+  <g fill="none" stroke="currentColor" stroke-width="7" stroke-linecap="round">
+    <path d="M57.07 16.74 A34 34 0 0 1 83.81 53.55"/>
+    <path stroke-opacity="0.7" d="M75.27 72.75 A34 34 0 0 1 30.02 77.51"/>
+    <path stroke-opacity="0.45" d="M17.66 60.51 A34 34 0 0 1 36.17 18.94"/>
+  </g>
+  <path fill="currentColor" d="M82.66 64.49 L76.97 51.7 L90.89 53.17Z"/>
+  <path fill="currentColor" fill-opacity="0.7" d="M21.12 71.04 L35.04 72.5 L26.81 83.83Z"/>
+  <path fill="currentColor" fill-opacity="0.45" d="M46.22 14.47 L37.99 25.79 L32.3 13Z"/>
+</svg>

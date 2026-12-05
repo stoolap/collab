@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="72" height="68">
+  <!-- facets: three faces, one solid -->
+  <path fill="currentColor" d="M50 12 L81.18 30 L50 48 L18.82 30Z"/>
+  <path fill="currentColor" fill-opacity="0.62" d="M82.91 33 L82.91 69 L51.73 87 L51.73 51Z"/>
+  <path fill="currentColor" fill-opacity="0.32" d="M17.09 33 L48.27 51 L48.27 87 L17.09 69Z"/>
+</svg>
