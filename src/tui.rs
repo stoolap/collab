@@ -3351,6 +3351,9 @@ impl App {
         self.withdraw_asks(i);
         self.agents[i].remove();
         self.sync_roster();
+        // its dropped connection keeps what it held: this takes it
+        let gone = self.agents[i].name.clone();
+        crate::server::give_back(&self.hub, &gone, &format!("@{gone} is not a member"));
         if let Filter::Agent(f) = self.filter
             && f == i
         {

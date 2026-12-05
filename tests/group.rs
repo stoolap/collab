@@ -856,6 +856,35 @@ fn stopping_keeps_what_members_hold() {
 }
 
 #[test]
+fn a_managed_members_dropped_connection_keeps_its_claims() {
+    let g = group();
+    let mut b = Client::join(&g, "bob");
+    {
+        let mut a = Client::managed(&g, "alice");
+        a.call("task", json!({"title": "one"}));
+        a.call("claim", json!({"id": 1}));
+    }
+    // a /rewind or a crash: it comes back to its task; only /kill takes it
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut reads = String::new();
+    loop {
+        let (t, _) = b.call("read", json!({}));
+        reads.push_str(&t);
+        if t.contains("@alice left") {
+            let board = reads.rsplit("Tasks:\n").find(|b| !b.starts_with("(unchanged")).unwrap_or_default();
+            assert!(!reads.contains("reopened") && !reads.contains("back on the board") && board.contains("task 1 (@alice) one"), "{reads}");
+            break;
+        }
+        assert!(Instant::now() < deadline, "alice's leave never showed: {t}");
+        thread::sleep(Duration::from_millis(20));
+    }
+    // the person's /kill gives it back, and wakes bob to take it
+    server::give_back(&g.hub, "alice", "@alice is not a member");
+    let (t, _) = b.call("read", json!({}));
+    assert!(t.contains("@alice is not a member; reopened task 1\n@bob: it is back on the board"), "{t}");
+}
+
+#[test]
 fn leaving_reopens_claims() {
     let g = group();
     let mut b = Client::join(&g, "bob");

@@ -1694,39 +1694,48 @@ impl Conn {
         self.write(&b.out);
     }
 
-    /// Reopens what this member held and tells the group it left. When
-    /// collab is shutting down it keeps what it held, to go on with it.
+    /// Tells the group this member left and, for one joined by hand,
+    /// reopens what it held. When collab is shutting down it keeps what it
+    /// held, to go on with it; a member collab runs keeps it too, as its
+    /// connection drops on a /rewind or a crash and it comes back: only
+    /// the person's /kill takes it (`give_back`).
     fn leave(&self, b: &mut Bufs) {
         if let Err(e) = self.session.set_seen(self.agent, self.seen()) {
             crate::log!("collab: storing @{}'s read position: {e}", self.name);
         }
-        let mut ids = Vec::new();
-        let released = match self.hub.is_stopping() {
-            true => Ok(()),
-            false => self.hub.write(|s| s.release(&self.name, &mut ids)),
-        };
+        // collab stopping takes everyone: its "collab started again" says so
+        if self.hub.is_stopping() {
+            return;
+        }
         b.scratch.clear();
         let _ = write!(b.scratch, "@{} left", self.name);
-        match released {
-            Ok(()) if !ids.is_empty() => {
-                b.scratch.push_str("; reopened task");
-                for (i, id) in ids.iter().enumerate() {
-                    let _ = write!(b.scratch, "{}{id}", if i == 0 { " " } else { ", " });
-                }
+        match self.managed {
+            true => drop(self.hub.post(SYSTEM, "leave", &b.scratch)),
+            false => give_back(&self.hub, &self.name, &b.scratch),
+        }
+    }
+}
+
+/// Reopens the tasks `gone` held, wakes one member to take them, and
+/// gives its reviews to others: it left the group. `left` starts the
+/// notice, e.g. "@x left".
+pub fn give_back(hub: &Hub, gone: &str, left: &str) {
+    let mut ids = Vec::new();
+    let mut body = left.to_owned();
+    match hub.write(|s| s.release(gone, &mut ids)) {
+        Ok(()) if !ids.is_empty() => {
+            body.push_str("; reopened task");
+            for (i, id) in ids.iter().enumerate() {
+                let _ = write!(body, "{}{id}", if i == 0 { " " } else { ", " });
             }
-            Ok(()) => {}
-            Err(e) => crate::log!("collab: releasing @{}'s tasks: {e}", self.name),
         }
-        // collab stopping takes everyone: its "collab started again" says so
-        if !self.hub.is_stopping() {
-            let to = if ids.is_empty() { None } else { taker(&self.hub, &self.name, &mut b.scratch) };
-            let _ = self.hub.notice_to("leave", &b.scratch, to.as_deref(), About { whom: to.clone(), ..About::default() });
-        }
-        if !self.hub.is_stopping()
-            && let Err(e) = hand_over_reviews(&self.hub, &self.name).map(drop)
-        {
-            crate::log!("collab: handing over @{}'s reviews: {e}", self.name);
-        }
+        Ok(()) => {}
+        Err(e) => crate::log!("collab: releasing @{gone}'s tasks: {e}"),
+    }
+    let to = if ids.is_empty() { None } else { taker(hub, gone, &mut body) };
+    let _ = hub.notice_to("leave", &body, to.as_deref(), About { whom: to.clone(), ..About::default() });
+    if let Err(e) = hand_over_reviews(hub, gone).map(drop) {
+        crate::log!("collab: handing over @{gone}'s reviews: {e}");
     }
 }
 
