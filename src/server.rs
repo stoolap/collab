@@ -574,6 +574,10 @@ fn told<'a>(reader: &str, author: &str, kind: &str, body: &'a str) -> Option<Cow
         if kind == "leave" && body.contains("; reopened task") {
             return Some(Cow::Borrowed(body));
         }
+        // its restart's failed build or give-up comes back to it: only its ask is its own
+        if kind == "restart" && !body[1 + reader.len()..].starts_with(" asks collab to restart") {
+            return Some(Cow::Borrowed(body));
+        }
         return None;
     }
     // another's work the reader neither reviews nor owns: what happened, not
@@ -2260,6 +2264,14 @@ mod tests {
         }
         // a dropped connection reopened what it held: that it reads
         assert_eq!(t(SYSTEM, "leave", "@claude left; reopened task 3, 4").as_deref(), Some("@claude left; reopened task 3, 4"));
+        // its restart's ask it made; what came of it it reads
+        assert_eq!(t(SYSTEM, "restart", "@claude asks collab to restart: 41 is in"), None);
+        for body in [
+            "@claude the build for your restart failed; collab goes on as it is:\nerror",
+            "@claude your restart waited 10m for bob and was given up; collab goes on as it is: ask again",
+        ] {
+            assert_eq!(t(SYSTEM, "restart", body).as_deref(), Some(body));
+        }
         // its own review it wrote; another's, or a review of its task, it reads
         assert_eq!(t(SYSTEM, "review", "@claude approved task 9 by @bob: ok"), None);
         assert_eq!(t(SYSTEM, "claim", "@claudette claimed task 9: x").as_deref(), Some("@claudette claimed task 9: x"));
