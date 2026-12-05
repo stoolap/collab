@@ -17,6 +17,7 @@
 
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::{Line, Span};
+use unicode_width::UnicodeWidthChar;
 
 use tern_sdk::ui::Token;
 
@@ -703,20 +704,42 @@ pub(super) fn edit_lines(diff: &[(Mark, String)], w: usize, lang: Option<crate::
     let rows: Vec<_> = hunks.iter().flat_map(numbered).collect();
     let mut lines = Vec::new();
     for &(num, mark, text) in rows.iter().take(n) {
-        let chars: Vec<char> = text.chars().collect();
-        let pieces = if whole { chars.len().div_ceil(room).max(1) } else { 1 };
-        for k in 0..pieces {
-            let mut line = super::diff_line(mark, chars.iter().skip(k * room).take(room).collect(), w.saturating_sub(digits + 1), lang);
+        // highlighted whole, then cut into rows by cells: a string a row
+        // break cuts keeps its colour, a wide character takes two
+        let mut spans = super::diff_line(mark, text.to_owned(), 0, lang).spans.into_iter();
+        let sign = spans.next().unwrap_or_default();
+        let mut pieces: Vec<(Vec<Span<'static>>, usize)> = vec![(Vec::new(), 0)];
+        for s in spans {
+            for c in s.content.chars() {
+                let cw = c.width().unwrap_or(0);
+                if pieces.last().is_some_and(|&(_, used)| used > 0 && used + cw > room) {
+                    pieces.push((Vec::new(), 0));
+                }
+                let (row, used) = pieces.last_mut().expect("a row");
+                match row.last_mut() {
+                    Some(last) if last.style == s.style => last.content.to_mut().push(c),
+                    _ => row.push(Span::styled(c.to_string(), s.style)),
+                }
+                *used += cw;
+            }
+        }
+        if !whole {
+            pieces.truncate(1);
+        }
+        for (k, (row, used)) in pieces.into_iter().enumerate() {
             let col = match num {
                 Some(n) if k == 0 => format!("{n:>digits$} "),
                 _ => " ".repeat(digits + 1),
             };
             // the rest goes on under the text, not the sign
-            if k > 0 {
-                line.spans[0].content = "  ".into();
+            let lead = if k == 0 { sign.clone() } else { Span::styled("  ", sign.style) };
+            let mut line = vec![Span::styled(col, dim), lead];
+            line.extend(row);
+            // an added or removed line on its ground to the edge
+            if let Some(bg) = sign.style.bg {
+                line.push(Span::styled(" ".repeat(room.saturating_sub(used)), Style::default().bg(bg)));
             }
-            line.spans.insert(0, Span::styled(col, dim));
-            lines.push(line);
+            lines.push(Line::from(line));
         }
     }
     (lines, rows.len())

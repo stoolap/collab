@@ -7897,6 +7897,22 @@ mod tests {
     }
 
     #[test]
+    fn a_long_edit_line_goes_on_by_cells_in_its_colours() {
+        // a wide character takes two cells: no row is wider than the box
+        let diff = vec![(Mark::Add, "日本".repeat(20))];
+        let (lines, _) = term::edit_lines(&diff, 30, None, usize::MAX, true);
+        assert!(lines.len() == 4 && lines.iter().all(|l| l.width() == 30), "{lines:?}");
+        // a string a row break cuts keeps its colour on the next row
+        let diff = vec![(Mark::Add, format!("let s = \"{}\";", "word ".repeat(10)))];
+        let lang = crate::syntax::lang("a.rs");
+        let (lines, _) = term::edit_lines(&diff, 30, lang, usize::MAX, true);
+        let fg = |l: &Line, word: &str| l.spans.iter().find(|s| s.content.contains(word)).and_then(|s| s.style.fg);
+        assert!(fg(&lines[0], "word").is_some() && fg(&lines[1], "word") == fg(&lines[0], "word"), "{lines:?}");
+        // the card cuts it at its first row
+        assert_eq!(term::edit_lines(&diff, 30, lang, usize::MAX, false).0, lines[..1]);
+    }
+
+    #[test]
     fn a_text_cut_opens_whole_on_a_click_and_folds_again() {
         let mut app = app();
         let text = |app: &App| -> String {
