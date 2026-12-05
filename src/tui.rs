@@ -127,12 +127,12 @@ enum Ev {
     Joined(usize),
 }
 
-/// collab's notice of a release's notes or an installed update.
 /// A member's plan post, which the Plan panel reviews row by row.
 fn is_plan(e: &Entry) -> bool {
     matches!(e.kind, Kind::Post { .. }) && e.post > 0 && e.text.starts_with("[plan] ")
 }
 
+/// collab's notice of a release's notes or an installed update.
 fn is_update(e: &Entry) -> bool {
     e.who == SYSTEM && e.kind == Kind::Info && matches!(e.topic.as_str(), "news" | "update")
 }
@@ -4839,7 +4839,6 @@ impl App {
         bar(left, " ", right, width)
     }
 
-    /// The oldest permission request, with its keys.
     /// The open poll the person has not voted on that shows over the
     /// composer, as tern's ballot: its id, how many voted, its question, its
     /// options, and how many more wait behind it. Those put off by Alt+P
@@ -4894,6 +4893,7 @@ impl App {
         f.render_widget(Paragraph::new(lines), area);
     }
 
+    /// The oldest permission request, with its keys; with none, the poll.
     fn draw_ask(&self, f: &mut Frame, area: Rect) {
         let Some(&ix) = self.asks.front() else { return self.draw_ballot(f, area) };
         let e = &self.entries[ix];
