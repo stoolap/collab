@@ -366,10 +366,14 @@ impl App {
             Kind::Info if e.topic == "failed" || e.topic == "retried" => {
                 // why, in red, and Retry, which tells it to go on; once retried, said so
                 let mut first = head("✗", Style::default().fg(Color::Red));
-                first.push(Span::styled(format!("@{}'s turn failed", e.who), Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)));
-                first.push(Span::styled(format!(" · {}", e.detail), dim));
-                if let Some((_, at)) = e.text.split_once("; collab retries at ").filter(|_| e.topic == "failed") {
-                    first.push(Span::styled(format!(" · retries at {at}"), Style::default().fg(Color::Cyan)));
+                let said = format!("@{}'s turn failed", e.who);
+                let at = e.text.split_once("; collab retries at ").filter(|_| e.topic == "failed").map(|(_, at)| format!(" · retries at {at}"));
+                // why gives way, so Retry stays on the line
+                let room = body_w.saturating_sub(said.chars().count() + at.as_ref().map_or(0, |a| a.chars().count()) + 9 + 3);
+                first.push(Span::styled(said, Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)));
+                first.push(Span::styled(format!(" · {}", cut(&e.detail, room.saturating_sub(1))), dim));
+                if let Some(at) = at {
+                    first.push(Span::styled(at, Style::default().fg(Color::Cyan)));
                 }
                 let mut line = Line::from(first);
                 if e.topic == "failed" {

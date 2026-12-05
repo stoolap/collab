@@ -7766,6 +7766,15 @@ mod tests {
         app.handle(Ev::Click(x, row as u16));
         assert_eq!(app.entries[f].topic, "retried");
         assert!(text(&app).contains("retried"));
+        // a long why is cut, Retry stays on the line and clicks
+        let f = app.entry("alice", Some(0), Kind::Info, "@alice's turn failed".into(), format!("API Error: 500 {}", "the server said more ".repeat(10)));
+        app.entries[f].topic = "failed".into();
+        let s = text(&app);
+        let (row, line) = s.lines().enumerate().find(|(_, l)| l.contains("API Error: 500")).unwrap();
+        assert!(line.contains("…") && line.trim_end().ends_with(" Retry"), "{s}");
+        let x = line[..line.find(" Retry").unwrap()].chars().count() as u16 + 2;
+        app.handle(Ev::Click(x, row as u16));
+        assert_eq!(app.entries[f].topic, "retried");
     }
 
     #[test]

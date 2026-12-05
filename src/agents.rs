@@ -1076,9 +1076,12 @@ fn events(m: Value) -> Vec<AgentEvent> {
                 };
                 out.push(AgentEvent::Context(tokens, ttl));
             }
+            // Claude Code's own "API Error: …" line, which the failed turn's
+            // card says again, read
+            let api_error = |t: &str| m["message"]["model"] == "<synthetic>" && t.starts_with("API Error");
             for b in m["message"]["content"].as_array().into_iter().flatten() {
                 match b["type"].as_str() {
-                    Some("text") if !s(&b["text"]).trim().is_empty() => out.push(AgentEvent::Text(s(&b["text"]))),
+                    Some("text") if !s(&b["text"]).trim().is_empty() && !api_error(&s(&b["text"])) => out.push(AgentEvent::Text(s(&b["text"]))),
                     // the whole block, not its deltas: a line per thought
                     Some("thinking") if !s(&b["thinking"]).trim().is_empty() => out.push(AgentEvent::Thinking(s(&b["thinking"]))),
                     Some("tool_use") => out.push(AgentEvent::ToolUse { id: s(&b["id"]), name: s(&b["name"]), input: b["input"].clone() }),
@@ -1162,13 +1165,25 @@ fn events(m: Value) -> Vec<AgentEvent> {
             cost: m["total_cost_usd"].as_f64().unwrap_or(0.0),
             window: m["modelUsage"].as_object().into_iter().flatten().filter_map(|(_, u)| u["contextWindow"].as_u64()).max().unwrap_or(0),
             error: match m["is_error"] == true {
-                true => s(&m["result"]).lines().find(|l| !l.trim().is_empty()).unwrap_or_default().trim().to_owned(),
+                true => api_error(s(&m["result"]).lines().find(|l| !l.trim().is_empty()).unwrap_or_default().trim()),
                 false => String::new(),
             },
         }),
         _ => {}
     }
     out
+}
+
+/// "API Error: 529 {json}", as Claude Code ends a failed turn, read as
+/// "API Error: 529 Overloaded": the body's message in place of its JSON.
+fn api_error(line: &str) -> String {
+    if let Some((head, body)) = line.split_once(" {")
+        && let Ok(v) = serde_json::from_str::<Value>(&format!("{{{body}"))
+        && let Some(message) = v["error"]["message"].as_str()
+    {
+        return format!("{head} {message}");
+    }
+    line.to_owned()
 }
 
 fn result_text(c: &Value) -> String {
@@ -1686,6 +1701,12 @@ mod tests {
         // a failed turn says what it ended on, its first line; a good one nothing
         let failed = json!({"type": "result", "subtype": "success", "is_error": true, "result": "\nAPI Error: 529 Overloaded\n{\"type\":\"error\"}"});
         assert!(matches!(&events(failed)[..], [AgentEvent::TurnEnd { is_error: true, error, .. }] if error == "API Error: 529 Overloaded"));
+        // its JSON body, on the same line, read as its message
+        let body = json!({"type": "result", "is_error": true, "result": "API Error: 529 {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}"});
+        assert!(matches!(&events(body)[..], [AgentEvent::TurnEnd { error, .. }] if error == "API Error: 529 Overloaded"));
+        // Claude Code's own text of it is not the member's: the card says it
+        let said = json!({"type": "assistant", "message": {"model": "<synthetic>", "content": [{"type": "text", "text": "API Error: 529 {}"}]}});
+        assert!(events(said).is_empty());
         let good = json!({"type": "result", "is_error": false, "result": "Done."});
         assert!(matches!(&events(good)[..], [AgentEvent::TurnEnd { error, .. }] if error.is_empty()));
     }
