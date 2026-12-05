@@ -630,9 +630,12 @@ impl Agent {
     /// its server's: --managed, or --btw, which joins nothing.
     fn claude(&self, paths: &Paths, opts: &Options, mode: &str) -> io::Result<Command> {
         let exe = crate::paths::exe()?;
+        // its tools in the prompt from the start, not deferred behind tool
+        // search: every wake would cost a ToolSearch first
         let mcp = json!({"mcpServers": {"collab": {
             "command": exe,
             "args": ["mcp", "--as", self.name, mode, paths.root],
+            "alwaysLoad": true,
         }}});
         // every call is checked against the group's rules before it runs
         let hooks =
@@ -1227,6 +1230,8 @@ mod tests {
         // whose server joins nothing: the member's slot, tasks and reviews stay
         let mcp = &args[args.iter().position(|x| x == "--mcp-config").unwrap() + 1];
         assert!(mcp.contains(r#""--btw""#) && !mcp.contains("--managed"), "{mcp}");
+        // its tools never deferred behind tool search
+        assert!(mcp.contains(r#""alwaysLoad":true"#), "{mcp}");
         // nothing allowed: no tool runs, collab's own neither
         assert!(!args.iter().any(|x| x == "--allowedTools"));
         assert!(args.last().unwrap().ends_with("why so slow?"));
