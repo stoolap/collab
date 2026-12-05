@@ -221,11 +221,13 @@ enum Filter {
 /// A file of a change: its path, its patch and its "+3 −1".
 type DiffFile = (String, String, String);
 
-/// A note on a line of a task's diff: the task, the file, the line's row in
-/// the file's patch, where it is ("src/lex.rs:12"), and what it says.
+/// A note on a line of a task's diff: the task, the commit it was done at,
+/// the file, the line's row in the file's patch, where it is
+/// ("src/lex.rs:12"), and what it says.
 #[derive(Clone, Debug, PartialEq)]
 struct DiffNote {
     task: i64,
+    commit: String,
     path: String,
     row: usize,
     at: String,
@@ -2429,7 +2431,10 @@ impl App {
                 else {
                     return self.info("/review 3 ok note, or /review 3 back what to fix: the note too, as members give".into());
                 };
-                // the notes on the task's lines: what to fix, or nits with an approval
+                // the notes on the task's lines: what to fix, or nits with an
+                // approval; not those on an earlier done of it
+                let done = self.hub.done_at(id);
+                self.notes.retain(|x| x.task != id || done.as_ref().is_none_or(|d| *d == x.commit));
                 let noted: Vec<String> = self.notes.iter().filter(|x| x.task == id).map(|x| format!("{} {}", x.at, x.text)).collect();
                 let noted: Vec<&str> = noted.iter().map(String::as_str).collect();
                 let (findings, nits) = if verdict == "ok" { (&[][..], &noted[..]) } else { (&noted[..], &[][..]) };
@@ -2763,8 +2768,8 @@ impl App {
         }
         let now = chrono::Local::now();
         let name = match &task {
-            Some((id, _)) => format!("task-{id}-{}.md", now.format("%Y%m%d-%H%M")),
-            None => format!("stream-{}.md", now.format("%Y%m%d-%H%M")),
+            Some((id, _)) => format!("task-{id}-{}.md", now.format("%Y%m%d-%H%M%S")),
+            None => format!("stream-{}.md", now.format("%Y%m%d-%H%M%S")),
         };
         let (md, n) =
             export_md(&all, task.as_ref().map(|(id, t)| (*id, t.as_str())), &self.paths.root.display().to_string(), &now.format("%Y-%m-%d %H:%M").to_string());
@@ -4203,7 +4208,9 @@ fn names_task(body: &str, id: i64) -> bool {
     let lower = body.to_lowercase();
     ["task ", "task://"].iter().any(|p| {
         let at = format!("{p}{id}");
-        lower.match_indices(&at).any(|(i, m)| !lower[i + m.len()..].starts_with(|c: char| c.is_ascii_digit()))
+        lower
+            .match_indices(&at)
+            .any(|(i, m)| !lower[i + m.len()..].starts_with(|c: char| c.is_ascii_digit()) && !lower[..i].ends_with(|c: char| c.is_alphanumeric()))
     })
 }
 
@@ -4927,6 +4934,7 @@ mod tests {
     #[test]
     fn export_writes_the_stream_or_a_tasks_thread_as_markdown() {
         assert!(names_task("see Task 12, then", 12) && names_task("task://12", 12) && !names_task("task 123", 12) && !names_task("task 1", 12));
+        assert!(!names_task("subtask 12", 12) && names_task("(task 12)", 12));
         let dir = tempfile::tempdir().unwrap();
         let mut app = app();
         app.paths = Paths::new(dir.path().into(), dir.path().join("unused.sock"));

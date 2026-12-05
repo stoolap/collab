@@ -2157,6 +2157,8 @@ impl App {
     fn open_diff(&mut self, id: i64) {
         let Some((_, commit, _)) = self.reviews.iter().find(|r| r.0 == id) else { return };
         let out = crate::server::git(&self.paths.root, &["diff", &format!("HEAD...{commit}")]).unwrap_or_default();
+        // notes on an earlier done of it: its lines are others now
+        self.notes.retain(|x| x.task != id || x.commit == *commit);
         self.diff = Some((Some(id), format!("task {id}"), split_diff(&out), 0));
         self.panel = Some((Panel::Diff, 0));
     }
@@ -2187,7 +2189,8 @@ impl App {
             && !text.is_empty()
         {
             let at = if mark == '-' { format!("{path}:{n} (a line taken out)") } else { format!("{path}:{n}") };
-            self.notes.push(super::DiffNote { task: *task, path: path.clone(), row: *row, at, text });
+            let commit = self.reviews.iter().find(|r| r.0 == *task).map(|r| r.1.clone()).unwrap_or_default();
+            self.notes.push(super::DiffNote { task: *task, commit, path: path.clone(), row: *row, at, text });
         }
         self.drop_note();
     }
@@ -4342,6 +4345,12 @@ mod tests {
         let text = &recent[0].body;
         assert!(text.contains("two things\n- src/lex.rs:10 2 breaks the tests\n- src/lex.rs:10 (a line taken out) why 1?"), "{text}");
         assert!(app.notes.is_empty());
+        // done again at another commit: the notes on the old one's lines go
+        let note = |commit: &str| super::super::DiffNote { task: 1, commit: commit.into(), path: "a".into(), row: 1, at: "a:1".into(), text: "x".into() };
+        app.notes = vec![note("c1"), note("c2")];
+        app.reviews = vec![(1, "c2".into(), String::new())];
+        app.open_diff(1);
+        assert_eq!(app.notes, [note("c2")]);
     }
 
     #[test]
