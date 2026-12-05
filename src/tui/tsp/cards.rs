@@ -45,7 +45,7 @@ const KEYS: &[KeyGroup] = &[
         &[
             (&["ctrl+t"], "the task board (the pill over the composer too)"),
             (&["ctrl+o"], "the members (a tray card's click: its closer look)"),
-            (&["ctrl+k"], "My Messages, the posts to you, opened or closed"),
+            (&["ctrl+p"], "My Messages, the posts to you, opened or closed"),
             (&["ctrl+g"], "the oldest message for you in the stream; with something written, tern's draft editor"),
             (&["ctrl+f"], "show everything, only the group, or one member"),
             (&["ctrl+d"], "stop every member and leave, as /quit (with nothing written)"),
