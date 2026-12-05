@@ -32,8 +32,8 @@ mod cards;
 mod text;
 use cards::*;
 use text::*;
-// the terminal's Help panel lists tern's keys
-pub(super) use cards::KEYS;
+// the terminal's Help panel lists tern's keys, its tool cards read calls as tern's
+pub(super) use cards::{EDIT_LINES, KEYS, ToolLine, diff_hunks, input, output, tool_line};
 pub(super) use text::{subject, task_named};
 
 /// How many of the last entries the transcript holds.
@@ -463,9 +463,12 @@ impl App {
             }
             // kept once opened: a run's toggle does not say which of its
             // lines closed, so another may still be open
+            // the terminal draws the fold itself: its card closes again
             Msg::Unfold(i, open) => {
                 if open && !self.opened.contains(&i) {
                     self.opened.push(i);
+                } else if !open && !self.tern {
+                    self.opened.retain(|&o| o != i);
                 }
             }
             Msg::Later(id) => {

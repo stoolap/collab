@@ -46,6 +46,7 @@ mod gitdiff;
 mod matches;
 mod refs;
 mod secrets;
+mod term;
 mod testrun;
 mod tsp;
 
@@ -4568,7 +4569,15 @@ impl App {
     }
 
     fn draw_stream(&self, f: &mut Frame, area: Rect) {
-        f.render_widget(Paragraph::new(self.stream_lines(area.height as usize, area.width as usize)), area);
+        let (lines, heads) = self.stream_rows(area.height as usize, area.width as usize);
+        f.render_widget(Paragraph::new(lines), area);
+        // a tool card's head opens it, or closes it, as tern's does
+        for (row, i) in heads {
+            if matches!(self.entries[i].kind, Kind::Tool(_)) {
+                let open = self.opened.contains(&i);
+                self.hit(Rect { y: area.y + row as u16, height: 1, ..area }, tsp::Msg::Unfold(i, !open));
+            }
+        }
     }
 
     /// Nothing said yet: the stream holds only collab's intro, so both
@@ -4604,9 +4613,16 @@ impl App {
     /// The stream's lines for an area `height` rows high: the newest, or
     /// the selected entry and what precedes it, then a line saying how many
     /// newer ones are below.
+    #[cfg(test)]
     fn stream_lines(&self, height: usize, width: usize) -> Vec<Line<'static>> {
+        self.stream_rows(height, width).0
+    }
+
+    /// The stream's lines, and the row each shown entry's head is on, with
+    /// the entry's index.
+    fn stream_rows(&self, height: usize, width: usize) -> (Vec<Line<'static>>, Vec<(usize, usize)>) {
         if self.first_screen() {
-            return self.welcome_lines(height);
+            return (self.welcome_lines(height), Vec::new());
         }
         let who_w = self.agents.iter().map(|a| a.name.len()).chain([self.opts.human.len(), SYSTEM.len()]).max().unwrap_or(6);
         let prefix_w = 6 + who_w + 3; // "HH:MM " + who + " ◆ "
@@ -4617,7 +4633,7 @@ impl App {
 
         // walk back from the selected entry (or the end) until the area is full
         let last = self.sel.unwrap_or(self.entries.len().saturating_sub(1));
-        let mut blocks: Vec<Vec<Line>> = Vec::new();
+        let mut blocks: Vec<(usize, Vec<Line>)> = Vec::new();
         let mut used = 0;
         let mut i = last as isize;
         while i >= 0 && used < room && !self.entries.is_empty() {
@@ -4626,18 +4642,32 @@ impl App {
             if !self.visible(e) {
                 continue;
             }
-            let lines = self.render_entry(e, Some((i + 1) as usize) == self.sel, who_w, body_w);
+            let ix = (i + 1) as usize;
+            let selected = Some(ix) == self.sel;
+            let lines = match e.kind {
+                // a call as tern's card; one standing for a run stays a
+                // line till the run trace comes
+                Kind::Tool(state) if !(e.run > 0 && self.filter == Filter::All) => self.tool_lines(ix, e, state, selected, who_w, body_w),
+                _ => self.render_entry(e, selected, who_w, body_w),
+            };
             used += lines.len();
-            blocks.push(lines);
+            blocks.push((ix, lines));
         }
-        let mut lines: Vec<Line> = blocks.into_iter().rev().flatten().collect();
+        let mut lines = Vec::with_capacity(used);
+        let mut heads = Vec::with_capacity(blocks.len());
+        for (ix, block) in blocks.into_iter().rev() {
+            heads.push((lines.len(), ix));
+            lines.extend(block);
+        }
         if lines.len() > room {
-            lines.drain(..lines.len() - room);
+            let cut = lines.len() - room;
+            lines.drain(..cut);
+            heads = heads.into_iter().filter(|&(row, _)| row >= cut).map(|(row, ix)| (row - cut, ix)).collect();
         }
         if newer > 0 {
             lines.push(Line::styled(format!("   ↓ {newer} newer: Esc returns to the end"), Style::default().fg(Color::Cyan)));
         }
-        lines
+        (lines, heads)
     }
 
     fn render_entry(&self, e: &Entry, selected: bool, who_w: usize, body_w: usize) -> Vec<Line<'static>> {
@@ -5609,6 +5639,47 @@ mod tests {
 
     fn shown(app: &App) -> Vec<String> {
         app.entries.iter().filter(|e| app.visible(e)).map(|e| e.text.clone()).collect()
+    }
+
+    #[test]
+    fn a_tool_call_is_terns_card_and_a_click_on_its_head_opens_it() {
+        let mut app = app();
+        let result = |id: &str, is_error: bool, text: String| AgentEvent::ToolResult { id: id.into(), is_error, text };
+        let text = |app: &App| -> String {
+            let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();
+            term.draw(|f| app.draw(f)).unwrap();
+            buffer_text(term.backend().buffer(), false)
+        };
+        // a member's plan: its items, the count in the head
+        let todos = serde_json::json!({ "todos": [
+            { "content": "read the code", "status": "completed" },
+            { "content": "write the card", "status": "in_progress" },
+            { "content": "test it", "status": "pending" },
+        ] });
+        app.agent_event(0, AgentEvent::ToolUse { id: "t".into(), name: "TodoWrite".into(), input: todos });
+        app.agent_event(0, result("t", false, "ok".into()));
+        let s = text(&app);
+        assert!(s.contains("TodoWrite") && s.contains("1/3 done") && s.contains("✓ read the code") && s.contains("◐ write the card"), "{s}");
+        // a failure: its exit as a chip, its last 3 lines under it, folded
+        tool(&mut app, "b", "cargo test");
+        let out: String = (1..=30).map(|n| format!("line {n}\n")).collect();
+        app.agent_event(0, result("b", true, format!("Exit code 101\n{out}")));
+        let s = text(&app);
+        assert!(s.contains("Bash cargo test") && s.contains(" exit 101 ") && s.contains("▸"), "{s}");
+        assert!(s.contains("line 28") && s.contains("line 30") && !s.contains("line 27"), "{s}");
+        // a click on its head opens its output's last lines; again, closes it
+        let row = s.lines().position(|l| l.contains("Bash cargo test")).unwrap() as u16;
+        app.handle(Ev::Click(30, row));
+        let s = text(&app);
+        assert!(s.contains("▾") && s.contains("line 11") && !s.contains("line 10\n") && s.contains("10 earlier lines"), "{s}");
+        app.handle(Ev::Click(30, row));
+        assert!(!text(&app).contains("line 11"));
+        // a long edit's lines numbered, folded past EDIT_LINES
+        let old: String = (0..14).map(|n| format!("a{n}\n")).collect();
+        let input = serde_json::json!({ "file_path": "/x/b.rs", "old_string": old, "new_string": "b\n" });
+        app.agent_event(0, AgentEvent::ToolUse { id: "e".into(), name: "Edit".into(), input });
+        let s = text(&app);
+        assert!(s.contains("Edit /x/b.rs") && s.contains("5 more lines"), "{s}");
     }
 
     #[test]
@@ -7007,9 +7078,12 @@ mod tests {
             "claude asks you",
             "alice Bash 2m",
             "Ctrl+O members",
-            "Edit src/tui.rs  +1 −1",
-            "@@ line 3",
-            "exit 101: error[E0425]",
+            // tern's tool cards: the edit's line in its head, its lines
+            // numbered; the failure's exit a chip, its last lines under it
+            "Edit src/tui.rs:3  +1 −1",
+            "    3 -     let h = rows.len().clamp(3, 10);",
+            " exit 101 ",
+            "error[E0425]: cannot find value `rows` in this scope",
             "@claude asks",
             "● 1 message for you",
             "→ @bob",

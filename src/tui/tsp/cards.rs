@@ -488,7 +488,7 @@ pub(super) const WITH_OUTPUT: usize = 40;
 
 /// The end of a tool call's output in its entry's detail ("── result ──"),
 /// without Bash's "Exit code N" line, from a line start.
-pub(super) fn output(detail: &str) -> &str {
+pub(in crate::tui) fn output(detail: &str) -> &str {
     let Some((_, out)) = detail.split_once("\n\n── result ──\n") else { return "" };
     let out = out.strip_prefix("Exit code ").and_then(|o| o.split_once('\n')).map_or(out, |(_, rest)| rest);
     let out = out.trim_end();
@@ -546,7 +546,7 @@ pub(super) fn command_node(e: &Entry) -> Option<Node<Msg>> {
 }
 
 /// A tool call's input, as its detail holds it before the result.
-fn input(e: &Entry) -> Option<serde_json::Value> {
+pub(in crate::tui) fn input(e: &Entry) -> Option<serde_json::Value> {
     let input = e.detail.split_once("\n\n── result ──\n").map_or(e.detail.as_str(), |(i, _)| i);
     serde_json::from_str(input).ok()
 }
@@ -694,14 +694,14 @@ fn ci_view(jobs: &[ci::Job]) -> Node<Msg> {
 
 /// The parts of a tool call's line in the stream: "Bash cargo test  +2 −1
 /// · 5.1s → exit 101: error…".
-pub(super) struct ToolLine<'a> {
-    pub(super) name: &'a str,
-    pub(super) target: &'a str,
-    pub(super) size: &'a str,
-    pub(super) why: &'a str,
+pub(in crate::tui) struct ToolLine<'a> {
+    pub(in crate::tui) name: &'a str,
+    pub(in crate::tui) target: &'a str,
+    pub(in crate::tui) size: &'a str,
+    pub(in crate::tui) why: &'a str,
 }
 
-pub(super) fn tool_line(text: &str) -> ToolLine<'_> {
+pub(in crate::tui) fn tool_line(text: &str) -> ToolLine<'_> {
     let (rest, why) = text.split_once(" → ").unwrap_or((text, ""));
     // the time it took, which tern draws from the numbers
     let rest = match rest.rsplit_once(" · ") {
@@ -735,12 +735,12 @@ pub(super) fn tool_status(state: ToolState) -> &'static str {
 }
 
 /// How many lines of a long edit's diff its card shows folded.
-pub(super) const EDIT_LINES: usize = 10;
+pub(in crate::tui) const EDIT_LINES: usize = 10;
 
 /// An edit's diff as tern's hunks: one per "@@ line N", numbered from the
 /// first line it shows (the context before N). A change not found in its
 /// file is one hunk without numbers.
-pub(super) fn diff_hunks(diff: &[(Mark, String)]) -> Vec<ui::Hunk> {
+pub(in crate::tui) fn diff_hunks(diff: &[(Mark, String)]) -> Vec<ui::Hunk> {
     let mut hunks: Vec<ui::Hunk> = Vec::new();
     // the lines the hunks so far added less those they took out: a
     // MultiEdit's later hunk starts that much further on its new side
