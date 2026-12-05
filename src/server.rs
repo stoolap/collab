@@ -912,9 +912,15 @@ impl Conn {
                     && status == "done"
                 {
                     let commit = git(&self.root, &["rev-parse", "--verify", "--quiet", &branch]);
-                    if let (Some(approved), Some(commit)) = (self.hub.approved_at(&self.name), commit) {
+                    // a PR's approval is its task's, not the member's branch's
+                    let approved = match pr {
+                        Some(_) => self.hub.done_at(a.id),
+                        None => self.hub.approved_at(&self.name),
+                    };
+                    if let (Some(approved), Some(commit)) = (approved, commit) {
                         if approved == commit || patch_id(&self.root, &approved).is_some_and(|p| Some(p) == patch_id(&self.root, &commit)) {
-                            let _ = write!(b.text, "task {} is done and {branch} has not changed since its approval: call ready", a.id);
+                            let next = pr.map_or("call ready".into(), |n| format!("PR #{n} merges on GitHub"));
+                            let _ = write!(b.text, "task {} is done and {branch} has not changed since its approval: {next}", a.id);
                             return Ok(Some(false));
                         }
                         let base = git(&self.root, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_else(|| "HEAD".into());
@@ -1891,10 +1897,13 @@ fn run_check(hub: Arc<Hub>, root: Arc<Path>, data: Arc<Path>, id: i64, commit: S
         };
         // its member is the task's owner
         let about = |step: &str| About { sha: Some(commit.clone()), whom: reviewer.clone(), ..About::of(&owner, Some(id), Some(step)) };
+        // a PR merges on GitHub: the owner's branch keeps its approval
+        let pr = if failed.is_none() && reviewer.is_none() { hub.write(|s| s.pr(id)).unwrap_or(None) } else { None };
         let result = match failed {
-            None if reviewer.is_none() => hub.set_approved(&owner, &commit).and_then(|()| {
+            None if reviewer.is_none() => pr.map_or_else(|| hub.set_approved(&owner, &commit), |_| Ok(())).and_then(|()| {
                 let what = if carry { "its approval carries over the rebase" } else { "approved, as no member reviews it" };
-                let text = format!("✓ task {id}'s check passed at {short} in {took}: {what}, @{owner} can call ready");
+                let next = pr.map_or(format!("@{owner} can call ready"), |n| format!("PR #{n} merges on GitHub"));
+                let text = format!("✓ task {id}'s check passed at {short} in {took}: {what}, {next}");
                 hub.notice_to("check", &text, Some(&owner), about(if carry { "check.carry" } else { "check.alone" }))
             }),
             // the reviewer's one wake: its done note is in the done notice

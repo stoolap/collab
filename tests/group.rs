@@ -1366,6 +1366,7 @@ fn a_task_done_as_a_pull_request_is_reviewed_at_its_head() {
     let git = |args: &[&str]| {
         let o = std::process::Command::new("git").arg("-C").arg(&root).args(args).output().unwrap();
         assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).trim().to_owned()
     };
     // PR 7's head: a commit on its own branch, as GitHub keeps it in
     // refs/pull/7/head of origin (here the repository itself)
@@ -1395,6 +1396,7 @@ fn a_task_done_as_a_pull_request_is_reviewed_at_its_head() {
     let (t, _) = b.call("read", json!({}));
     assert!(t.contains("@alice finished task 1 at ") && t.contains(" as PR #7 (x)"), "{t}");
     assert!(t.contains("The change of task 1 to review:") && t.contains("+fn pr() {}"), "{t}");
+    assert!(t.contains("task 1 (@alice, in review by @bob) [PR #7] pr"), "{t}");
     let (t, _) = b.call("query", json!({"sql": "SELECT pr FROM tasks WHERE id = 1"}));
     assert_eq!(t, "pr\n7");
     // a fix pushed to the PR, done again without naming it: only what changed
@@ -1409,6 +1411,16 @@ fn a_task_done_as_a_pull_request_is_reviewed_at_its_head() {
     let (t, _) = a.call("read", json!({}));
     assert!(t.contains("It is done; PR #7 merges on GitHub, not with ready."), "{t}");
     assert_eq!(g.hub.approved_at("alice"), None);
+    // a change to the approved PR: since the PR's approved head, not
+    // alice's branch
+    let approved = git(&["rev-parse", "--short=7", "refs/pull/7/head"]);
+    let (t, _) = a.call("done", json!({"id": 1, "note": "same"}));
+    assert_eq!(t, "task 1 is done and refs/collab/pr/7 has not changed since its approval: PR #7 merges on GitHub");
+    push("fn pr() { again() }\n");
+    let (t, err) = a.call("done", json!({"id": 1, "note": "again"}));
+    assert!(!err && t.contains("@bob reviews it"), "{t}");
+    let (t, _) = b.call("read", json!({}));
+    assert!(t.contains(&format!("(it was approved at {approved}; ")) && t.contains("+fn pr() { again() }") && !t.contains("+fn pr() {}"), "{t}");
 }
 
 #[test]

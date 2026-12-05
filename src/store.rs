@@ -297,7 +297,7 @@ impl Session {
             )?,
             release: db.prepare("UPDATE tasks SET status = 'open', owner = NULL WHERE owner = $1 AND status = 'claimed' RETURNING id")?,
             board: db.prepare(
-                "SELECT id, status, owner, title, reviewer, parent FROM tasks \
+                "SELECT id, status, owner, title, reviewer, parent, pr FROM tasks \
                  WHERE status = 'open' OR status = 'claimed' OR status = 'review' ORDER BY COALESCE(parent, id), id",
             )?,
             held: db.prepare("SELECT id, status, owner, reviewer, title FROM tasks WHERE status = 'claimed' OR status = 'review' ORDER BY id")?,
@@ -717,6 +717,9 @@ impl Session {
             }
             if let Some(p) = r.get(5).and_then(Value::as_int64) {
                 let _ = write!(out, " [part of {p}]");
+            }
+            if let Some(n) = r.get(6).and_then(Value::as_int64) {
+                let _ = write!(out, " [PR #{n}]");
             }
             let _ = writeln!(out, " {}", text(r, 3));
         }
