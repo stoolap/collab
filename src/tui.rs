@@ -6327,9 +6327,13 @@ impl App {
 
     /// While the welcome's logo blooms, how many of its dots show.
     fn blooming(&self) -> Option<usize> {
+        // past the first screen, its first entry that is no intro ends this at once
+        if !self.first_screen() {
+            return None;
+        }
         let intro = self.entries.iter().find(|e| e.who == SYSTEM && e.text.starts_with("collab for "))?;
         let shown = logo_shown(intro.since.elapsed().as_millis());
-        (self.first_screen() && shown <= include_str!("tui/logo.svg").matches("<circle").count()).then_some(shown)
+        (shown <= include_str!("tui/logo.svg").matches("<circle").count()).then_some(shown)
     }
 
     /// The welcome as tern draws it, in the middle of the stream: Collab,
