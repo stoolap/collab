@@ -3006,8 +3006,9 @@ impl App {
             }
             return;
         }
-        // Esc closes the tray's peek first, as its ×
-        if !self.tern && self.panel.is_none() && self.peek.is_some() && k.code == KeyCode::Esc {
+        // Esc closes the tray's peek first, as its ×, but an entry's box
+        // over it first (Fable #10)
+        if !self.tern && self.panel.is_none() && self.detail.is_none() && self.peek.is_some() && k.code == KeyCode::Esc {
             self.peek = None;
             return;
         }
@@ -3163,6 +3164,11 @@ impl App {
             return;
         }
         let alt = k.modifiers.contains(KeyModifiers::ALT);
+        // with the stream lifted or an entry picked, Esc returns it to its
+        // end, as its last row says, and denies or puts off nothing (Fable #1)
+        if k.code == KeyCode::Esc && (self.sel.is_some() || self.lift.get() != 0) {
+            return self.key_rest(k);
+        }
         // a member's permission ask takes them first, as Claude Code's
         // (semih #5872), with nothing written: ↑↓ or 1–3 move its ❯, Enter
         // answers with it, Esc denies; a number does not answer, so a
@@ -3365,10 +3371,11 @@ impl App {
                 }
             }
             KeyCode::Esc => {
-                self.sel = None;
-                // lifted, it returns the stream to its end, as the stream's
-                // last row says, and keeps what is written
-                if self.lift.replace(0) == 0 {
+                // lifted or with an entry picked, it returns the stream to
+                // its end, as the stream's last row says, and keeps what is
+                // written (Fable #2)
+                let picked = self.sel.take().is_some();
+                if self.lift.replace(0) == 0 && !picked {
                     self.input.clear();
                     self.pasted.clear();
                 }
@@ -8341,6 +8348,17 @@ mod tests {
         assert!(s.contains("new post") && !s.contains("below:") && app.input.text() == "draft", "{s}");
         app.handle(Ev::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
         assert_eq!(app.input.text(), "");
+        // an entry picked, Esc drops the pick and keeps the draft too (Fable #2)
+        app.input.insert_str("draft");
+        app.handle(Ev::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT)));
+        app.sel = app.sel.or(Some(ix));
+        app.handle(Ev::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
+        assert!(app.sel.is_none() && app.input.text() == "draft");
+        // an entry's box open over a peek: one Esc closes the box (Fable #10)
+        app.peek = Some("alice".into());
+        app.detail = Some((ix, 0));
+        app.handle(Ev::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
+        assert!(app.detail.is_none() && app.peek.is_some());
     }
 
     #[test]
@@ -9166,8 +9184,14 @@ mod tests {
         press(&mut app, KeyCode::Up);
         press(&mut app, KeyCode::Enter);
         assert!(app.asks.is_empty() && app.entries.iter().any(|e| e.text == "Bash pwd" && e.kind == Kind::Ask(AskState::Allowed)));
-        // Esc denies
+        // Esc denies; but with the stream lifted or an entry picked it
+        // returns the stream to its end first (Fable #1)
         ask(&mut app, "date");
+        app.lift.set(3);
+        press(&mut app, KeyCode::Esc);
+        app.sel = Some(0);
+        press(&mut app, KeyCode::Esc);
+        assert!(app.asks.len() == 1 && app.lift.get() == 0 && app.sel.is_none());
         press(&mut app, KeyCode::Esc);
         assert!(app.asks.is_empty() && app.entries.iter().any(|e| e.text == "Bash date" && e.kind == Kind::Ask(AskState::Denied)));
         // with something written the keys are the message's, Ctrl's answer
