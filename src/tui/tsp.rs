@@ -116,27 +116,36 @@ impl TaskLane {
 /// The tasks' lanes from collab's notices, oldest first: the owner works
 /// (claim, or a send-back, to done), the check runs (done to its result),
 /// the reviewer reads (check to approval), the branch waits (approval to
-/// its merge). A failed check or a send-back fails its stage.
-fn task_lanes(flow: &[(String, String, i64)]) -> Vec<TaskLane> {
+/// its merge). A failed check or a send-back fails its stage. Whose, which
+/// task and which step each is, is read from what it is about; from its
+/// text when it is from before collab kept that.
+fn task_lanes(flow: &[(String, String, i64, crate::hub::About)]) -> Vec<TaskLane> {
     let mut lanes: Vec<TaskLane> = Vec::new();
-    let first = |body: &str| body.split_whitespace().next().unwrap_or_default().trim_start_matches('@').to_owned();
-    for (kind, body, at) in flow {
+    let first = |body: &str, about: &crate::hub::About| {
+        about.actor.clone().unwrap_or_else(|| body.split_whitespace().next().unwrap_or_default().trim_start_matches('@').to_owned())
+    };
+    for (kind, body, at, about) in flow {
         let at = *at;
+        let step = about.step.as_deref().unwrap_or_else(|| step_said(kind, body));
         if kind == "merge" {
-            // the owner's approved tasks are what its branch brought
-            let Some(owner) = body.strip_prefix("merged collab/").and_then(|r| r.split(' ').next()) else { continue };
+            // the owner's approved tasks are what its branch brought; a merge
+            // that failed brought none
+            if step != "merge.ok" {
+                continue;
+            }
+            let Some(owner) = about.actor.as_deref().or_else(|| body.strip_prefix("merged collab/").and_then(|r| r.split(' ').next())) else { continue };
             for l in lanes.iter_mut().filter(|l| l.owner == owner && l.stages.last().is_some_and(|s| s.2.is_none() && s.0 == "waits for merge")) {
                 l.end(at, false, Some("merged".into()));
                 l.merged = true;
             }
             continue;
         }
-        let Some(id) = body
-            .lines()
-            .next()
-            .and_then(|l| l.split_once(" task "))
-            .and_then(|(_, r)| r[..r.find(|c: char| !c.is_ascii_digit()).unwrap_or(r.len())].parse().ok())
-        else {
+        let Some(id) = about.task.or_else(|| {
+            body.lines()
+                .next()
+                .and_then(|l| l.split_once(" task "))
+                .and_then(|(_, r)| r[..r.find(|c: char| !c.is_ascii_digit()).unwrap_or(r.len())].parse().ok())
+        }) else {
             continue;
         };
         let ix = match lanes.iter().position(|l| l.id == id) {
@@ -147,63 +156,94 @@ fn task_lanes(flow: &[(String, String, i64)]) -> Vec<TaskLane> {
             }
         };
         let l = &mut lanes[ix];
-        match kind.as_str() {
+        match step {
             "claim" => {
-                l.owner = first(body);
+                l.owner = first(body, about);
                 l.begin(format!("@{} works on it", l.owner), at);
             }
-            "done" => {
-                l.owner = first(body);
+            // a check runs first; with none its reviewer reads it now; alone,
+            // it is approved
+            "done.check" | "done.review" | "done.alone" => {
+                l.owner = first(body, about);
                 l.end(at, false, None);
-                // with no check its reviewer reads it now; alone, it is approved.
-                // What collab says comes after the member's note, "(…); @bob
-                // reviews it", which may itself say "@x reviews it"; with no
-                // note its first "; " is collab's, as one done again goes on
-                // "(it was approved at x; only …)"
-                let said = body.split("\n- accept:").next().unwrap_or_default();
-                let said = said.rsplit_once("); ").or_else(|| said.split_once("; ")).map_or("", |(_, s)| s);
-                let next = match said {
-                    s if s.starts_with('@') && s.contains(" reviews it once its check passes") => "check",
-                    s if s.starts_with('@') && s.contains(" reviews it") => "review",
-                    _ => "waits for merge",
-                };
-                l.begin(next.into(), at);
+                l.begin(
+                    if step == "done.check" {
+                        "check"
+                    } else if step == "done.review" {
+                        "review"
+                    } else {
+                        "waits for merge"
+                    }
+                    .into(),
+                    at,
+                );
             }
             // a rebase's check: the approval holds
-            "check" if body.starts_with('✓') && body.contains("approval carries over") => {
+            "check.carry" => {
                 l.end(at, false, None);
                 l.begin("waits for merge".into(), at);
             }
-            // a check no one waits on to review (alone) changes no stage
-            "check" if body.starts_with('✓') => {
+            // its reviewer reads it now; alone, it is approved. A check whose
+            // stage is over (an alone done from before steps) changes none
+            "check.pass" | "check.alone" => {
                 if l.stages.last().is_some_and(|s| s.2.is_none() && s.0 == "check") {
                     l.end(at, false, None);
-                    l.begin("review".into(), at);
+                    l.begin(if step == "check.pass" { "review" } else { "waits for merge" }.into(), at);
                 }
             }
-            "check" => {
+            "check.fail" => {
                 l.end(at, true, Some("check failed".into()));
                 l.begin(format!("@{} fixes it", l.owner), at);
             }
-            "review" => {
-                let by = first(body);
-                if body.contains(" approved task ") {
-                    l.end(at, false, Some(format!("@{by} approved it")));
-                    l.begin("waits for merge".into(), at);
-                } else {
-                    // collab sends back a failed check
-                    let label = if by == crate::hub::SYSTEM { "check failed".to_owned() } else { format!("@{by} sent it back") };
-                    l.end(at, true, Some(label));
-                    l.begin(format!("@{} fixes it", l.owner), at);
-                }
+            "review.approve" => {
+                l.end(at, false, Some(format!("@{} approved it", first(body, about))));
+                l.begin("waits for merge".into(), at);
             }
-            _ => {
+            "review.back" => {
+                // collab sends back a failed check
+                let by = first(body, about);
+                let label = if by == crate::hub::SYSTEM { "check failed".to_owned() } else { format!("@{by} sent it back") };
+                l.end(at, true, Some(label));
+                l.begin(format!("@{} fixes it", l.owner), at);
+            }
+            "drop.drop" | "drop.give" => {
                 l.end(at, true, None);
-                l.dropped = body.contains(" dropped task ");
+                l.dropped = step == "drop.drop";
             }
+            // a review handed to another member is still in review
+            _ => {}
         }
     }
     lanes
+}
+
+/// A flow notice's step from its text, for one from before collab kept it.
+fn step_said(kind: &str, body: &str) -> &'static str {
+    match kind {
+        "claim" => "claim",
+        "merge" if body.starts_with("merged ") => "merge.ok",
+        "merge" => "merge.fail",
+        "done" => {
+            // What collab says comes after the member's note, "(…); @bob
+            // reviews it", which may itself say "@x reviews it"; with no
+            // note its first "; " is collab's, as one done again goes on
+            // "(it was approved at x; only …)"
+            let said = body.split("\n- accept:").next().unwrap_or_default();
+            let said = said.rsplit_once("); ").or_else(|| said.split_once("; ")).map_or("", |(_, s)| s);
+            match said {
+                s if s.starts_with('@') && s.contains(" reviews it once its check passes") => "done.check",
+                s if s.starts_with('@') && s.contains(" reviews it") => "done.review",
+                _ => "done.alone",
+            }
+        }
+        "check" if body.starts_with('✓') && body.contains("approval carries over") => "check.carry",
+        "check" if body.starts_with('✓') => "check.pass",
+        "check" => "check.fail",
+        "review" if body.contains(" approved task ") => "review.approve",
+        "review" => "review.back",
+        _ if body.contains(" dropped task ") => "drop.drop",
+        _ => "drop.give",
+    }
 }
 
 #[derive(Clone)]
@@ -2065,12 +2105,15 @@ impl App {
         let mut merges = Vec::new();
         let _ = self.hub.write(|s| s.merges(40, &mut merges));
         let mut left = commits.len();
-        for m in &merges {
+        for (m, about) in &merges {
             if left == 0 {
                 break;
             }
-            let Some((who, range)) =
-                m.strip_prefix("merged collab/").and_then(|r| r.split_once(" into ")).and_then(|(w, r)| Some((w, r.split_once(" (")?.1.split_once(')')?.0)))
+            // whose, from what it is about; from its text before collab kept that
+            let Some((who, range)) = m
+                .strip_prefix("merged collab/")
+                .and_then(|r| r.split_once(" into "))
+                .and_then(|(w, r)| Some((about.actor.as_deref().unwrap_or(w), r.split_once(" (")?.1.split_once(')')?.0)))
             else {
                 continue;
             };
@@ -2106,8 +2149,9 @@ impl App {
         let _ = self.hub.write(|s| s.prs(20, &mut said));
         self.prs = said
             .into_iter()
-            .filter_map(|(body, at)| {
+            .filter_map(|(body, at, about)| {
                 let (who, rest) = body.strip_prefix('@')?.split_once(" opened PR #")?;
+                let who = about.actor.as_deref().unwrap_or(who);
                 let (n, url) = rest.split_once(": ")?;
                 // unix seconds, said short as the commits' are
                 let when = at.map_or(String::new(), |t| t.timestamp().to_string());
@@ -3826,8 +3870,13 @@ mod tests {
         let view = app.view();
         let lines = &view.regions()[0].unwrap().child_nodes()[0].props()["lines"];
         assert_eq!(lines[5].get("status"), None);
-        assert_eq!(subject("poll", "poll 4 closed: x"), None);
-        assert_eq!(subject("merge", "@ann collab/ann does not fast-forward master"), Some("collab/ann".into()));
+        let none = crate::hub::About::default();
+        assert_eq!(subject("poll", "poll 4 closed: x", &none), None);
+        assert_eq!(subject("merge", "@ann collab/ann does not fast-forward master", &none), Some("collab/ann".into()));
+        // what a notice is about comes before its text
+        let about = crate::hub::About::of("cy", Some(12), None);
+        assert_eq!(subject("merge", "@ann collab/ann does not fast-forward master", &about), Some("collab/cy".into()));
+        assert_eq!(subject("review", "@bob approved task 165 by @alice", &about), Some("task 12".into()));
     }
 
     #[test]
@@ -4437,7 +4486,10 @@ mod tests {
 
     #[test]
     fn a_task_is_a_lane_of_its_stages_on_the_tape() {
-        let n = |kind: &str, body: &str, at: i64| (kind.to_owned(), body.to_owned(), at);
+        let n = |kind: &str, body: &str, at: i64| (kind.to_owned(), body.to_owned(), at, crate::hub::About::default());
+        // a notice that says whose and which task it is: those, not its text
+        let about =
+            |kind: &str, body: &str, at: i64, who: &str, step: Option<&str>| (kind.to_owned(), body.to_owned(), at, crate::hub::About::of(who, Some(13), step));
         let flow = [
             n("claim", "@ann claimed task 7: Lexer", 10),
             n("done", "@ann finished task 7 at abc (x); @bob reviews it once its check passes", 20),
@@ -4464,6 +4516,11 @@ mod tests {
                 "@ann finished task 12 at f04; @bob reviews it once its check passes (it was approved at f01; only what changed since: git range-diff)",
                 99,
             ),
+            about("claim", "@ann claimed task 1: x", 101, "cy", None),
+            about("done", "@ann finished task 1 at f05 (x)", 102, "cy", Some("done.check")),
+            about("check", "✓ task 1's check passed: @bob reviews it", 103, "cy", Some("check.alone")),
+            about("merge", "@ann collab/ann does not fast-forward master", 104, "cy", Some("merge.fail")),
+            about("merge", "merged collab/ann into master (a..d): 1 file changed", 105, "cy", Some("merge.ok")),
         ];
         let lanes = task_lanes(&flow);
         fn s(l: &TaskLane) -> Vec<(&str, i64, Option<i64>, bool)> {
@@ -4493,6 +4550,10 @@ mod tests {
         assert_eq!((lanes[4].id, s(&lanes[4])), (10, vec![("waits for merge", 99, None, false)]));
         assert_eq!((lanes[5].id, s(&lanes[5])), (11, vec![("review", 99, None, false)]));
         assert_eq!((lanes[6].id, s(&lanes[6])), (12, vec![("check", 99, None, false)]));
+        assert_eq!(
+            (lanes[7].id, lanes[7].owner.as_str(), s(&lanes[7]), lanes[7].merged),
+            (13, "cy", vec![("@cy works on it", 101, Some(102), false), ("check", 102, Some(103), false), ("merged", 103, Some(105), false)], true)
+        );
 
         // on the Tape, under the members: its spans, its owner and title
         let mut app = app();

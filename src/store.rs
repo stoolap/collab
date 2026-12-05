@@ -98,7 +98,7 @@ pub struct Recent {
 /// did not), its task and its commit, the step it tells of and the other
 /// member it concerns. Empty for a member's post, and for a notice from
 /// before collab stored it.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct About {
     pub actor: Option<String>,
     pub task: Option<i64>,
@@ -243,10 +243,10 @@ impl Session {
             last_msg: db.prepare("SELECT MAX(id) FROM messages")?,
             last_task: db.prepare("SELECT MAX(id) FROM tasks")?,
             open_leaves: db.prepare("SELECT COUNT(*) FROM tasks t WHERE t.status = 'open' AND NOT EXISTS (SELECT 1 FROM tasks p WHERE p.parent = t.id)")?,
-            prs: db.prepare("SELECT body, at FROM messages WHERE kind = 'pr' ORDER BY id DESC LIMIT $1")?,
-            merges: db.prepare("SELECT body FROM messages WHERE kind = 'merge' AND body LIKE 'merged %' ORDER BY id DESC LIMIT $1")?,
+            prs: db.prepare("SELECT body, at, actor, task, sha, step, whom FROM messages WHERE kind = 'pr' ORDER BY id DESC LIMIT $1")?,
+            merges: db.prepare("SELECT body, actor, task, sha, step, whom FROM messages WHERE kind = 'merge' AND body LIKE 'merged %' ORDER BY id DESC LIMIT $1")?,
             flow: db.prepare(
-                "SELECT kind, body, at FROM messages WHERE author = 'collab' AND kind IN ('claim', 'done', 'check', 'review', 'merge', 'drop') ORDER BY id DESC LIMIT $1",
+                "SELECT kind, body, at, actor, task, sha, step, whom FROM messages WHERE author = 'collab' AND kind IN ('claim', 'done', 'check', 'review', 'merge', 'drop') ORDER BY id DESC LIMIT $1",
             )?,
             kept_get: db.prepare("SELECT kept FROM messages WHERE id = $1")?,
             set_kept: db.prepare("UPDATE messages SET kept = $2 WHERE id = $1")?,
@@ -404,13 +404,7 @@ impl Session {
                 kind: text(r, 2).to_owned(),
                 body: text(r, 3).to_owned(),
                 at: r.get(4).and_then(Value::as_timestamp),
-                about: About {
-                    actor: r.get(5).and_then(Value::as_str).map(str::to_owned),
-                    task: r.get(6).and_then(Value::as_int64),
-                    step: r.get(8).and_then(Value::as_str).map(str::to_owned),
-                    whom: r.get(9).and_then(Value::as_str).map(str::to_owned),
-                    sha: r.get(7).and_then(Value::as_str).map(str::to_owned),
-                },
+                about: about(r, 5),
             });
         }
         out.reverse();
@@ -453,35 +447,36 @@ impl Session {
     }
 
     /// The last `limit` pull requests members opened, newest first: the
-    /// "@x opened PR #N: url" notice and when it was said.
-    pub fn prs(&self, limit: i64, out: &mut Vec<(String, Option<chrono::DateTime<chrono::Utc>>)>) -> Result<()> {
+    /// "@x opened PR #N: url" notice, when it was said and what it is about.
+    pub fn prs(&self, limit: i64, out: &mut Vec<(String, Option<chrono::DateTime<chrono::Utc>>, About)>) -> Result<()> {
         let mut rows = self.prs.query((limit,))?;
         while rows.advance() {
             let r = rows.current_row();
-            out.push((text(r, 0).to_owned(), r.get(1).and_then(Value::as_timestamp)));
+            out.push((text(r, 0).to_owned(), r.get(1).and_then(Value::as_timestamp), about(r, 2)));
         }
         rows.error().map_or(Ok(()), Err)
     }
 
     /// The last `limit` merges into the main checkout's branch, newest
-    /// first: "merged collab/x into master (a..b): …".
-    pub fn merges(&self, limit: i64, out: &mut Vec<String>) -> Result<()> {
+    /// first: "merged collab/x into master (a..b): …" and what it is about.
+    pub fn merges(&self, limit: i64, out: &mut Vec<(String, About)>) -> Result<()> {
         let mut rows = self.merges.query((limit,))?;
         while rows.advance() {
-            out.push(text(rows.current_row(), 0).to_owned());
+            let r = rows.current_row();
+            out.push((text(r, 0).to_owned(), about(r, 1)));
         }
         rows.error().map_or(Ok(()), Err)
     }
 
     /// collab's last `limit` notices of a task's way to the main checkout
     /// (claim, done, check, review, merge, drop), oldest first: kind, body,
-    /// and when, in ms since the epoch.
-    pub fn flow(&self, limit: i64, out: &mut Vec<(String, String, i64)>) -> Result<()> {
+    /// when, in ms since the epoch, and what it is about.
+    pub fn flow(&self, limit: i64, out: &mut Vec<(String, String, i64, About)>) -> Result<()> {
         let mut rows = self.flow.query((limit,))?;
         while rows.advance() {
             let r = rows.current_row();
             let at = r.get(2).and_then(Value::as_timestamp).map_or(0, |t| t.timestamp_millis());
-            out.push((text(r, 0).to_owned(), text(r, 1).to_owned(), at));
+            out.push((text(r, 0).to_owned(), text(r, 1).to_owned(), at, about(r, 3)));
         }
         out.reverse();
         rows.error().map_or(Ok(()), Err)
@@ -923,4 +918,10 @@ fn int(r: &Row, i: usize) -> i64 {
 
 fn text(r: &Row, i: usize) -> &str {
     r.get(i).and_then(Value::as_str).unwrap_or("")
+}
+
+/// The actor, task, sha, step and whom columns from `i` on.
+fn about(r: &Row, i: usize) -> About {
+    let text = |at: usize| r.get(at).and_then(Value::as_str).map(str::to_owned);
+    About { actor: text(i), task: r.get(i + 1).and_then(Value::as_int64), sha: text(i + 2), step: text(i + 3), whom: text(i + 4) }
 }

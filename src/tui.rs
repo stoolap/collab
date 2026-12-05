@@ -153,6 +153,9 @@ struct Entry {
     since: Instant,
     /// What a notice of collab's is about: "review", "merge", "join"…
     topic: String,
+    /// Whom, which task and which commit a notice of collab's is about;
+    /// empty for the rest, and for a notice from before collab kept it.
+    about: About,
     /// How long a tool call took, once it ended.
     took: Option<std::time::Duration>,
     /// A message's id in the group, 0 for the rest: a reply names it.
@@ -195,6 +198,8 @@ struct Kept {
     topic: String,
     took: Option<Duration>,
     post: i64,
+    #[serde(default)]
+    about: About,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -876,6 +881,7 @@ impl App {
             diff: Vec::new(),
             since: Instant::now(),
             topic: String::new(),
+            about: About::default(),
             took: None,
             post: 0,
             tests: None,
@@ -1080,6 +1086,7 @@ impl App {
                 topic: e.topic.clone(),
                 took: e.took,
                 post: e.post,
+                about: e.about.clone(),
             };
             out.push_str(&serde_json::to_string(&kept)?);
             out.push('\n');
@@ -1136,6 +1143,7 @@ impl App {
                 diff: k.diff,
                 since: Instant::now(),
                 topic: k.topic,
+                about: k.about,
                 took: k.took,
                 post: k.post,
                 tests,
@@ -1181,6 +1189,7 @@ impl App {
         }
         if p.author == SYSTEM {
             e.topic = p.kind;
+            e.about = p.about;
             if (e.topic == "task" || e.topic == "claim")
                 && let Some((id, title)) = tsp::task_named(&e.text)
             {
@@ -1194,7 +1203,7 @@ impl App {
     /// on; a restart asked or a poll closed waits on no one.
     fn answered(&mut self, ix: usize) {
         let e = &self.entries[ix];
-        match tsp::subject(&e.topic, &e.text) {
+        match tsp::subject(&e.topic, &e.text, &e.about) {
             Some(s) => {
                 if let Some(before) = self.waits.insert(s, e.post) {
                     self.settled.insert(before);
@@ -1233,6 +1242,7 @@ impl App {
         self.entries[ix].post = p.id;
         if p.author == SYSTEM {
             self.entries[ix].topic.clone_from(&p.kind);
+            self.entries[ix].about = p.about.clone();
             self.receipt(ix, &p);
             self.answered(ix);
             if (p.kind == "task" || p.kind == "claim")

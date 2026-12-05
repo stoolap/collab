@@ -18,6 +18,7 @@
 use std::fmt::Write as _;
 
 use super::*;
+use crate::hub::About;
 use crate::tui::{DiffFile, Entry};
 
 /// The task and its title of a notice of one added or claimed: "@ann
@@ -34,8 +35,14 @@ pub(in crate::tui) fn task_named(text: &str) -> Option<(i64, &str)> {
 
 /// What a done, review, ready or merge notice waits on or answers: its
 /// task ("task 12") or its branch ("collab/ann"). A later notice of the
-/// same settles it.
-pub(in crate::tui) fn subject(topic: &str, text: &str) -> Option<String> {
+/// same settles it. Read from what it is about; from its text when it is
+/// from before collab kept that.
+pub(in crate::tui) fn subject(topic: &str, text: &str, about: &About) -> Option<String> {
+    match topic {
+        "done" | "review" if let Some(n) = about.task => return Some(format!("task {n}")),
+        "ready" | "merge" if let Some(who) = &about.actor => return Some(format!("collab/{who}")),
+        _ => {}
+    }
     let first = text.lines().next()?;
     match topic {
         "done" | "review" => {
@@ -50,6 +57,9 @@ pub(in crate::tui) fn subject(topic: &str, text: &str) -> Option<String> {
 
 /// The task a done notice is of.
 pub(super) fn done_task(e: &Entry) -> Option<i64> {
+    if e.topic == "done" && e.about.task.is_some() {
+        return e.about.task;
+    }
     let (_, t) = e.text.split_once(" finished task ")?;
     t.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
 }

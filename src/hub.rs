@@ -383,7 +383,7 @@ impl Hub {
 
     /// collab's last `limit` notices of tasks' ways to the main checkout,
     /// for the Tape's task lanes.
-    pub fn flow(&self, limit: i64, out: &mut Vec<(String, String, i64)>) -> stoolap::Result<()> {
+    pub fn flow(&self, limit: i64, out: &mut Vec<(String, String, i64, About)>) -> stoolap::Result<()> {
         self.lock().session.flow(limit, out)
     }
 
