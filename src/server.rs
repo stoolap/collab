@@ -1850,8 +1850,20 @@ pub fn plan(hub: &Hub, author: &str, plan: &str) -> stoolap::Result<String> {
                  you are woken with each verdict. A plan sent back: change it, then call ExitPlanMode again."
             )
         }
-        None => format!("collab posted your plan as #{id}: the user approves it. Stay in plan mode and end your turn; you are woken with the verdict."),
+        None => {
+            to_approve(hub, author, id, author)?;
+            format!("collab posted your plan as #{id}: the user approves it. Stay in plan mode and end your turn; you are woken with the verdict.")
+        }
     })
+}
+
+/// Tells the person plan `id` by `author` waits for their approval: a post
+/// from `actor` (its reviewer, or its author when no one reviews it) naming
+/// them, so it is a message for them, as collab's notices are not.
+fn to_approve(hub: &Hub, author: &str, id: i64, actor: &str) -> stoolap::Result<i64> {
+    let who = hub.person().map_or("The user".to_owned(), |p| format!("@{p}"));
+    // its author, not named with @, is not woken again
+    hub.post(actor, "review", &format!("{who} {author}'s plan #{id} waits for your approval: Review on it approves it or sends it back"))
 }
 
 /// `reviewer`'s review of plan `id`: approved, it waits for the user's
@@ -1890,6 +1902,9 @@ pub fn review_plan(hub: &Hub, reviewer: &str, id: i64, approve: bool, note: &str
         "\nIt is back with its author: change it, then call ExitPlanMode again."
     });
     hub.notice_to("review", &text, Some(&author), About { whom: Some(author.clone()), ..About::of(reviewer, None, None) })?;
+    if approve {
+        to_approve(hub, &author, id, reviewer)?;
+    }
     let _ = write!(out, "{verb} plan #{id}");
     Ok(true)
 }

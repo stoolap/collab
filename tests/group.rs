@@ -693,6 +693,7 @@ fn a_plan_from_plan_mode_is_reviewed_then_waits_for_the_user() {
     // carol already holds a task, so bob, with nothing in hand, reviews
     c.call("task", json!({"title": "lexer"}));
     c.call("claim", json!({"id": 1}));
+    g.hub.set_person("semih");
     let step = |id: i64| g.hub.write(|s| s.plan(id)).unwrap().map(|p| (p.1, p.2));
     let planning = || g.hub.write(|s| s.planning("alice")).unwrap();
     assert!(!planning());
@@ -723,6 +724,9 @@ fn a_plan_from_plan_mode_is_reviewed_then_waits_for_the_user() {
     assert!(planning());
     let (t, _) = a.call("read", json!({}));
     assert!(t.contains(&format!("@bob approved plan #{id} by @alice: sound\n- nit: name the module\nIt waits for the user's approval")), "{t}");
+    // and the person is told by name, so it is a message for them
+    let (t, _) = c.call("read", json!({}));
+    assert!(t.contains(&format!("bob [review] @semih alice's plan #{id} waits for your approval: Review on it")), "{t}");
     let (t, err) = b.call("review", json!({"id": id, "plan": true, "approve": true, "note": "again"}));
     assert!(err && t == format!("plan #{id} is not to review now (plan.user)"), "{t}");
 

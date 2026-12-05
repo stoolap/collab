@@ -2267,13 +2267,16 @@ impl App {
                 let plan = input["plan"].as_str().map(str::to_owned).or_else(file).unwrap_or_default();
                 let answer = match Some(plan.trim()).filter(|p| !p.is_empty()).map(|p| crate::server::plan(&self.hub, &name, p)) {
                     None => "collab found no plan in your ExitPlanMode: call it again with the plan".into(),
-                    Some(Ok(a)) => a,
+                    // only a plan posted waits for an approval
+                    Some(Ok(a)) => {
+                        self.agents[i].planning = true;
+                        a
+                    }
                     Some(Err(e)) => {
                         self.error(format!("could not post @{name}'s plan: {e}"));
                         "collab could not post your plan; post it yourself as a plan".into()
                     }
                 };
-                self.agents[i].planning = true;
                 if let Err(e) = self.agents[i].refuse(&request_id, &answer) {
                     self.error(format!("could not answer @{name}: {e}"));
                 }
@@ -5514,6 +5517,11 @@ mod tests {
     #[test]
     fn a_plan_mode_exit_is_a_plan_post_and_the_persons_approval_ends_plan_mode() {
         let mut app = App::offline(&["alice", "bob"]);
+        app.hub.set_person("semih");
+        // no plan in it: refused, and no plan mode held for it
+        let input = serde_json::json!({ "plan": " " });
+        app.agent_event(0, AgentEvent::Ask { request_id: "r".into(), tool: "ExitPlanMode".into(), input, suggestions: serde_json::Value::Null });
+        assert!(!app.agents[0].planning);
         let input = serde_json::json!({ "plan": "1. split the parser" });
         app.agent_event(0, AgentEvent::Ask { request_id: "r".into(), tool: "ExitPlanMode".into(), input, suggestions: serde_json::Value::Null });
         // no card: the plan went to the group, and alice waits in plan mode
@@ -5521,8 +5529,15 @@ mod tests {
         assert!(app.agents[0].planning);
         let last = app.hub.write(|s| s.last_ids()).unwrap().0;
         let id = (1..=last).rev().find(|&id| app.hub.write(|s| s.plan(id)).unwrap().is_some()).expect("no plan posted");
-        // no group joined here, so no reviewer: it waits for the person
+        // no group joined here, so no reviewer: it waits for the person,
+        // who is told by name
         assert_eq!(app.hub.write(|s| s.plan(id)).unwrap(), Some(("alice".into(), "plan.user".into(), None)));
+        let mut told = Vec::new();
+        app.hub.write(|s| s.recent(1, &mut told)).unwrap();
+        assert_eq!(
+            (told[0].author.as_str(), told[0].body.as_str()),
+            ("alice", &*format!("@semih alice's plan #{id} waits for your approval: Review on it approves it or sends it back"))
+        );
         // sent back she stays in it; approved she leaves it, once
         assert_eq!(app.plan_settled(id, false), Some(false));
         assert!(app.agents[0].planning && app.hub.write(|s| s.planning("alice")).unwrap());
