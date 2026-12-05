@@ -200,7 +200,7 @@ panels for the board, the members and the branches.
 cargo fmt --check && cargo test -q && cargo clippy --all-targets -- -D warnings
 ```
 
-`collab screen [group|commands|tasks|members|welcome]` draws the screen with
+`collab screen [group|commands|tasks|members|welcome|help]` draws the screen with
 made-up data, with no member and no model running. `tests/shots/run.sh`
 takes screenshots of the tern screen from scripted scenarios; it needs the
 `tern` command.

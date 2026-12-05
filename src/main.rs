@@ -127,7 +127,7 @@ Draws the screen with made-up data, to see a change to it without running the
 group: in color on a terminal, as text otherwise. W and H are at least 10
 (default 120x30).
 
-scenes: group (default), commands, tasks, members, welcome
+scenes: group (default), commands, tasks, members, welcome, help
 
 example:
   collab screen tasks --width 100",

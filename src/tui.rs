@@ -671,20 +671,28 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/quit", "stop every member and leave (Ctrl+D too)"),
 ];
 
-const HELP: &str = "\
-text           write to the group; wakes every member
-@name text     wakes only the members mentioned (@all: everyone)
-!@name text    urgent: interrupts the member's turn, then delivers the message
-$ command      run a shell command yourself, in the main checkout: its card shows here, no member spends on it (/stop $ ends it)
-a pasted image path (.png .jpg .gif .webp) is sent to the members to open
-Ctrl+Y Ctrl+A Ctrl+N   answer a permission request: allow, always allow (every member), deny
-Alt+Enter, Ctrl+J      a new line in the message; a paste keeps its lines
-← → Home End           move in the message; Ctrl+W deletes a word, Ctrl+U the line
-↑ ↓                    what you sent before; Alt+↑ takes back your newest message no member has yet
-Shift+↑ ↓ PgUp PgDn    select a line; Enter opens it; Esc goes back to the end; a click takes a button
-Ctrl+F                 show everything / only the group / one member
-Ctrl+T                 the task board in full
-Ctrl+O                 the members in full: what each does, context, spend, tasks; in tern, each one's model and effort to switch";
+/// The terminal's own keys, under tern's in its Help panel: what tern
+/// does with a click or its native editor.
+const TERM_KEYS: &[(&str, &str)] = &[
+    ("Shift+↑ ↓  PgUp PgDn", "select a line in the stream; Enter opens it; Esc goes back to the end"),
+    ("← → Home End", "move in the message; Ctrl+W deletes a word, Ctrl+U the line"),
+    ("a click", "takes the button under it; Shift+drag selects text"),
+];
+
+/// A key id of tern's ("ctrl+r", "alt+up") as the terminal writes it:
+/// "Ctrl+R", "Alt+↑".
+fn keycap(id: &str) -> String {
+    let caps: Vec<String> = id
+        .split('+')
+        .map(|k| match k {
+            "up" => "↑".to_owned(),
+            "down" => "↓".to_owned(),
+            k if k.chars().count() == 1 => k.to_uppercase(),
+            k => k[..1].to_uppercase() + &k[1..],
+        })
+        .collect();
+    caps.join("+")
+}
 
 /// Runs the screen until the user quits. Returns whether the user asked
 /// for /restart.
@@ -1984,14 +1992,6 @@ impl App {
     /// is the group's, out of the project, so the person would not find it;
     /// and where what the person allowed always is, to take
     /// a rule back.
-    fn rules_help(&self) -> String {
-        format!(
-            "{} — a line TOOL | TEXT | MESSAGE refuses a member's call of TOOL that holds TEXT, with MESSAGE. Allowed always (Ctrl+A), for every member: {}, a rule a line",
-            self.paths.data.join(crate::rules::FILE).display(),
-            self.paths.data.join(agents::ALLOWED).display()
-        )
-    }
-
     /// Of the wakes held over a restart, those about a message the member
     /// read while the restart waited go, as a turn's end flushes none it
     /// read: else an old review's wake comes for a task done long before.
@@ -3068,18 +3068,11 @@ impl App {
             // the stream starts over at the welcome; spend and activity stay
             "/clear" => self.drop_oldest(self.entries.len()),
             "$" if !rest.is_empty() => self.shell(rest),
-            // tern lists them in a panel
-            "/help" if self.tern => self.panel = Some((Panel::Keys, 0)),
+            // both screens list them in a panel
+            "/help" => self.panel = Some((Panel::Keys, 0)),
             "/copy" if self.tern => {
                 self.copy_pick.clear();
                 self.panel = Some((Panel::Copy, 0));
-            }
-            "/help" => {
-                let mut help = String::new();
-                for (c, what) in COMMANDS {
-                    help.push_str(&format!("{c:<15}{what}\n"));
-                }
-                self.info(help + HELP + "\nRules: " + &self.rules_help());
             }
             // the user sees everything, so is never behind
             "/task" if !rest.is_empty() => {
@@ -3867,6 +3860,69 @@ impl App {
         }
     }
 
+    /// The Help panel, as tern's: its keys a group each, the terminal's
+    /// own after them, what a rule is and where the two files are, then
+    /// the commands, in two columns when `width` holds them.
+    fn keys_lines(&self, width: usize) -> Vec<Line<'static>> {
+        const KEY_W: usize = 22;
+        let head = |h: &str| Line::styled(h.to_owned(), Style::default().add_modifier(Modifier::BOLD));
+        let key = Style::default().fg(Color::Cyan);
+        // a row whose words wrap under its words, not under its key, in
+        // `w` cells; each line its key's cell and its words', unpadded
+        let cells = |k: &str, what: &str, w: usize| -> Vec<(String, String)> {
+            let words = wrap(what, w.saturating_sub(KEY_W + 1).max(20));
+            let mut out = vec![(format!("{k:<KEY_W$} "), words.first().cloned().unwrap_or_default())];
+            out.extend(words.into_iter().skip(1).map(|w| (" ".repeat(KEY_W + 1), w)));
+            out
+        };
+        let line = |(k, what): (String, String)| vec![Span::styled(k, key), Span::raw(what)];
+        let rows = |k: String, what: &str| -> Vec<Line<'static>> { cells(&k, what, width).into_iter().map(|c| Line::from(line(c))).collect() };
+        let mut lines = Vec::new();
+        for (group, keys) in tsp::KEYS {
+            lines.push(head(group));
+            for (ids, what) in *keys {
+                let caps: Vec<String> = ids.iter().map(|id| keycap(id)).collect();
+                lines.extend(rows(caps.join(" "), what));
+            }
+            lines.push(Line::default());
+        }
+        lines.push(head("In a terminal"));
+        lines.extend(TERM_KEYS.iter().flat_map(|(k, what)| rows((*k).to_owned(), what)));
+        lines.push(Line::default());
+        let dim = Style::default().fg(Color::DarkGray);
+        lines.push(head("Rules"));
+        lines.push(Line::raw(
+            "A rule refuses a member's tool call before it runs, and tells the member why. Each line is a rule: the tool | text its call holds | what to tell it. For example:",
+        ));
+        lines.push(Line::styled("  Bash | git stash pop | Never pop the shared stash", key));
+        lines.extend(rows("rules file".into(), &self.paths.data.join(crate::rules::FILE).display().to_string()));
+        lines.extend(rows("always allowed".into(), &self.paths.data.join(agents::ALLOWED).display().to_string()));
+        lines.push(Line::styled("Ctrl+A adds to always allowed; delete a line to take it back.", dim));
+        lines.push(Line::default());
+        lines.push(head("Commands"));
+        // two halves side by side when each has room for its words, as tern's
+        let half = width / 2;
+        if half >= KEY_W + 30 {
+            let (first, second) = COMMANDS.split_at(COMMANDS.len().div_ceil(2));
+            for (n, (c, what)) in first.iter().enumerate() {
+                let left = cells(c, what, half - 1);
+                let right = second.get(n).map_or(Vec::new(), |(c, what)| cells(c, what, half - 1));
+                for k in 0..left.len().max(right.len()) {
+                    let (key_cell, words) = left.get(k).cloned().unwrap_or_else(|| (" ".repeat(KEY_W + 1), String::new()));
+                    let pad = half.saturating_sub(key_cell.chars().count() + words.chars().count());
+                    let mut spans = line((key_cell, words + &" ".repeat(pad)));
+                    if let Some(c) = right.get(k) {
+                        spans.extend(line(c.clone()));
+                    }
+                    lines.push(Line::from(spans));
+                }
+            }
+        } else {
+            lines.extend(COMMANDS.iter().flat_map(|(c, what)| rows((*c).to_owned(), what)));
+        }
+        lines
+    }
+
     /// A button drawn at `area`: a click there sends `m`.
     fn hit(&self, area: Rect, m: tsp::Msg) {
         self.hits.borrow_mut().push((area, m));
@@ -4043,9 +4099,12 @@ impl App {
                     }
                     " My messages · ↑↓ pick · Enter opens · Esc closes "
                 }
+                Panel::Keys => {
+                    lines = self.keys_lines(area.width.saturating_sub(2) as usize);
+                    " Help · ↑↓ scroll · Esc closes "
+                }
                 Panel::Members
                 | Panel::Member(_)
-                | Panel::Keys
                 | Panel::Diff
                 | Panel::Plan
                 | Panel::Model(_)
@@ -5074,6 +5133,10 @@ pub fn screen(scene: &str, width: u16, height: u16, color: bool) -> io::Result<S
         }
         // nothing said yet
         "welcome" => app.info("collab for /r. Members: @claude, @alice, @bob.".into()),
+        "help" => {
+            app.info("collab for /r. Members: @claude, @alice, @bob.".into());
+            app.panel = Some((Panel::Keys, 0));
+        }
         _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("no scene {scene:?}"))),
     }
     // the same frame each time: no clock in it
@@ -6195,6 +6258,26 @@ mod tests {
         // where nothing was drawn to click, nothing happens
         app.handle(Ev::Click(0, 0));
         assert_eq!(app.input.text().trim_end(), name);
+    }
+
+    #[test]
+    fn help_is_terns_keys_panel_in_the_terminal_too() {
+        assert_eq!((keycap("ctrl+r"), keycap("alt+up"), keycap("enter")), ("Ctrl+R".into(), "Alt+↑".into(), "Enter".into()));
+        let mut app = app();
+        app.submit("/help");
+        assert!(app.panel == Some((Panel::Keys, 0)));
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(150, 80)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        let s = buffer_text(term.backend().buffer(), false);
+        // tern's groups, the terminal's own, the rules, and the commands two a row
+        for want in ["Writing", "Ctrl+R ", "A member asks", "In a terminal", "Shift+↑ ↓", "Rules", "Bash | git stash pop"] {
+            assert!(s.contains(want), "{want}: {s}");
+        }
+        assert!(s.lines().any(|l| l.contains("/task title") && l.contains("/effort @name L")), "{s}");
+        // a long one wraps under its words, not under its key
+        assert!(s.lines().any(|l| l.contains(&format!("│{}all members voted", " ".repeat(23)))), "{s}");
+        app.key(KeyEvent::from(KeyCode::Esc));
+        assert!(app.panel.is_none());
     }
 
     #[test]

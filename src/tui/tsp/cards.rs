@@ -23,11 +23,11 @@ use crate::tui::{COMMANDS, Entry, ci, context_span, diags};
 use tern_sdk::ui::Span;
 
 /// A group of keys: its head, then each key's ids and what it does.
-type KeyGroup = (&'static str, &'static [(&'static [&'static str], &'static str)]);
+pub(in crate::tui) type KeyGroup = (&'static str, &'static [(&'static [&'static str], &'static str)]);
 
 /// What tern's keys do in collab, a group each: the key ids tern draws as
 /// its platform's keycaps, and what they do.
-const KEYS: &[KeyGroup] = &[
+pub(in crate::tui) const KEYS: &[KeyGroup] = &[
     (
         "Writing",
         &[

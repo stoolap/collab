@@ -32,6 +32,8 @@ mod cards;
 mod text;
 use cards::*;
 use text::*;
+// the terminal's Help panel lists tern's keys
+pub(super) use cards::KEYS;
 pub(super) use text::{subject, task_named};
 
 /// How many of the last entries the transcript holds.
@@ -5752,7 +5754,7 @@ mod tests {
         let main = app.view().regions()[0].unwrap().to_json().to_string();
         assert!(main.contains(r#""role":"collab.welcome""#) && main.contains("Updated to collab 9.9.9") && !main.contains("collab for /r"), "{main}");
         // collab's own answer is said, not hidden behind it
-        app.submit("/help");
+        app.submit("/uses");
         let main = app.view().regions()[0].unwrap().to_json().to_string();
         assert!(!main.contains("collab.welcome") && main.contains("/rename"), "{main}");
         let dock = app.view().regions()[1].unwrap().to_json().to_string();
