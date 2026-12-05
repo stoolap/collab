@@ -2187,9 +2187,10 @@ impl App {
             && let Some((path, patch, _)) = files.get(*pick)
             && let Some((mark, Some(n), _)) = patch_rows(patch).get(*row).cloned()
             && !text.is_empty()
+            // a task no longer in review takes no note: its /review would drop it
+            && let Some(commit) = self.reviews.iter().find(|r| r.0 == *task).map(|r| r.1.clone())
         {
             let at = if mark == '-' { format!("{path}:{n} (a line taken out)") } else { format!("{path}:{n}") };
-            let commit = self.reviews.iter().find(|r| r.0 == *task).map(|r| r.1.clone()).unwrap_or_default();
             self.notes.push(super::DiffNote { task: *task, commit, path: path.clone(), row: *row, at, text });
         }
         self.drop_note();
@@ -4318,6 +4319,12 @@ mod tests {
         // a hunk's head takes no note
         app.note_on(0);
         assert!(app.noting.is_none());
+        // nor a task no longer in review: its /review would drop the note
+        app.note_on(2);
+        app.input.set("lost".into());
+        app.add_note();
+        assert!(app.notes.is_empty() && app.input.text() == "my draft");
+        app.reviews = app.in_review();
         // a line picked: its field opens, the keys write there, Enter adds it
         app.note_on(2);
         assert_eq!(app.input.text(), "");
