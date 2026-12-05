@@ -1282,6 +1282,15 @@ fn a_reviewers_read_carries_the_change_once() {
     a.call("done", json!({"id": 1, "note": "again"}));
     let (t, _) = b.call("read", json!({}));
     assert!(t.contains("The change of task 1 to review:") && t.contains("+fn lex() { again() }") && !t.contains("+fn lex_test() {}"), "{t}");
+    // a large change: past 1500 lines in all, the files after are named
+    let files: Vec<(String, String)> = (0..7).map(|k| (format!("src/f{k}.rs"), (0..290).map(|n| format!("f{k} {n}\n")).collect())).collect();
+    let files: Vec<(&str, String)> = files.iter().map(|(f, t)| (f.as_str(), t.clone())).collect();
+    commit(&files);
+    a.call("task", json!({"title": "big"}));
+    a.call("claim", json!({"id": 2}));
+    a.call("done", json!({"id": 2, "note": "big"}));
+    let (t, _) = b.call("read", json!({}));
+    assert!(t.contains("+f5 289") && !t.contains("+f6 0") && t.contains("Not shown, past 1500 lines: src/f6.rs ("), "{t}");
 }
 
 #[test]

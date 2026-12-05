@@ -694,6 +694,11 @@ impl Hub {
         }
     }
 
+    /// Task `id` is reviewed or dropped: its change is read by no one.
+    pub fn forget_change(&self, id: i64) {
+        self.lock().changes.retain(|c| c.0 != id);
+    }
+
     /// The changes due for the member in `slot`, taken: (task, diff).
     pub fn take_changes(&self, slot: usize) -> Vec<(i64, String)> {
         let mut st = self.lock();
@@ -1025,6 +1030,26 @@ mod tests {
         turn("carol", 1.0, 0);
         let hub = Hub::new(Session::new(db.clone()).unwrap()).unwrap();
         assert_eq!(hub.write(|s| s.days(3)).unwrap(), vec![0.0, 2.0, 2.5]);
+    }
+
+    #[test]
+    fn a_change_is_read_once_due_and_never_once_reviewed() {
+        // its own database: memory:// is one the process's tests share
+        let db = stoolap::Database::open_in_memory().unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let hub = Hub::new(Session::new(db).unwrap()).unwrap();
+        let bob = hub.join("bob").unwrap();
+        hub.set_change(1, "bob", "d1".into(), false);
+        hub.set_change(2, "bob", "d2".into(), false);
+        // not due till its reviewer is woken
+        assert!(hub.take_changes(bob).is_empty());
+        hub.change_due(1);
+        assert_eq!(hub.take_changes(bob), [(1, "d1".to_owned())]);
+        assert!(hub.take_changes(bob).is_empty());
+        // reviewed (or dropped) before its wake: gone
+        hub.forget_change(2);
+        hub.change_due(2);
+        assert!(hub.take_changes(bob).is_empty());
     }
 
     #[test]

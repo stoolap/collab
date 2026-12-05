@@ -1022,6 +1022,7 @@ impl Conn {
                 };
                 match refused.map_err(db)? {
                     None => {
+                        self.hub.forget_change(a.id);
                         let title = std::mem::take(&mut b.scratch);
                         let verb = if a.reopen { "gave back" } else { "dropped" };
                         let _ = write!(b.scratch, "@{} {verb} task {} ({title}): {reason}", self.name, a.id);
@@ -1348,6 +1349,10 @@ fn digest(hub: &Hub, slot: usize, news: &str, out: &mut String) -> stoolap::Resu
 /// The most lines of one file's diff a review is given whole.
 const CHANGE_LINES: usize = 300;
 
+/// The most lines of a change a review is given in all: the files after
+/// are only named, so a large change does not fill its reviewer's context.
+const CHANGE_TOTAL: usize = 1500;
+
 /// What a reviewer reads of a change, `git args`' output: a file at a time,
 /// the code before the tests, a file cut past `CHANGE_LINES` with the
 /// command that shows it whole. None when git gives nothing.
@@ -1360,21 +1365,31 @@ fn change(root: &Path, args: &[&str]) -> Option<String> {
         start = at + 1;
     }
     files.push(&out[start..]);
-    let test = |f: &str| f.lines().next().is_some_and(|h| h.contains(" a/tests/") || h.contains("/tests/"));
+    let test = |f: &str| f.lines().next().is_some_and(|h| h.contains("/tests/"));
     files.sort_by_key(|f| test(f));
+    fn path(f: &str) -> Option<&str> {
+        f.lines().next()?.strip_prefix("diff --git ")?.rsplit(" b/").next()
+    }
     let mut text = String::from("```diff\n");
+    let (mut shown, mut rest) = (0, Vec::new());
     for f in files {
         let n = f.lines().count();
+        // past the whole's limit a file is only named
+        if shown >= CHANGE_TOTAL {
+            rest.push(format!("{} ({n} lines)", path(f).unwrap_or("?")));
+            continue;
+        }
         if n <= CHANGE_LINES {
             text.push_str(f);
+            shown += n;
         } else {
             for l in f.lines().take(CHANGE_LINES) {
                 text.push_str(l);
                 text.push('\n');
             }
-            let path = f.lines().next().and_then(|h| h.strip_prefix("diff --git ")).and_then(|h| h.rsplit(" b/").next());
+            shown += CHANGE_LINES;
             let _ = write!(text, "… {} more lines: git {}", n - CHANGE_LINES, args.join(" "));
-            if let Some(p) = path {
+            if let Some(p) = path(f) {
                 let _ = write!(text, " -- {p}");
             }
         }
@@ -1383,6 +1398,9 @@ fn change(root: &Path, args: &[&str]) -> Option<String> {
         }
     }
     text.push_str("```");
+    if !rest.is_empty() {
+        let _ = write!(text, "\nNot shown, past {CHANGE_TOTAL} lines: {}; git {} shows them", rest.join(", "), args.join(" "));
+    }
     Some(text)
 }
 
@@ -1645,6 +1663,8 @@ pub fn review(
             hub.set_approved(&owner, &c)?;
         }
     }
+    // reviewed: a change its reviewer was not woken for is not read now
+    hub.forget_change(id);
     let verb = if approve { "approved" } else { "sent back" };
     let mut text = format!("@{reviewer} {verb} task {id} by @{owner} ({title}): {note}");
     for f in findings {
