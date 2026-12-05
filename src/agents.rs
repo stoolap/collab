@@ -780,9 +780,11 @@ impl Agent {
             "You work in your own git worktree, on the branch collab/{name}.{base} Every member has one \
              next to yours: ../<name> is theirs. Commit finished work on your branch so the others can \
              review it, and read their work in their worktree. The main checkout is {root}: do not change \
-             it unless the user asks.",
+             it unless the user asks. {data}/main is the main checkout's last commit, kept by collab: \
+             build, measure or try the main branch there (a before, a review's compare), never change it.",
             name = self.name,
-            root = paths.root.display()
+            root = paths.root.display(),
+            data = paths.data.display()
         )
     }
 
@@ -910,6 +912,27 @@ pub fn workdir(paths: &Paths, name: &str) -> PathBuf {
     } else {
         crate::log!("collab: no worktree for @{name}; it works in the root");
         paths.root.clone()
+    }
+}
+
+/// Puts `main` in the data, a detached worktree, at the main checkout's
+/// HEAD: where members build, measure or try the main branch without a
+/// build of their own. Made at start, moved on each merge; its untracked
+/// files (a build) stay. Outside a git repository there is none.
+pub fn main_tree(paths: &Paths) {
+    let dir = paths.data.join("main");
+    let git = |at: &Path, args: &[&str]| Command::new("git").arg("-C").arg(at).args(args).stderr(Stdio::null()).output().ok().filter(|o| o.status.success());
+    let Some(head) = git(&paths.root, &["rev-parse", "--verify", "HEAD"]) else {
+        return;
+    };
+    let head = String::from_utf8_lossy(&head.stdout).trim().to_owned();
+    let moved = if dir.exists() {
+        git(&dir, &["checkout", "--quiet", "--force", "--detach", &head])
+    } else {
+        git(&paths.root, &["worktree", "add", "--quiet", "--detach", &dir.to_string_lossy(), &head])
+    };
+    if moved.is_none() {
+        crate::log!("collab: {} could not be put at {head}", dir.display());
     }
 }
 
@@ -1137,6 +1160,36 @@ mod tests {
         let cmd = cmd.replacen(" hook ", " '%s|' hook ", 1);
         let out = Command::new("sh").args(["-c", &cmd]).output().unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout), "hook|/h/.collab/it's a b/1|bob|");
+    }
+
+    #[test]
+    fn the_main_tree_is_made_at_head_and_moved_with_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
+        let git = |at: &Path, args: &[&str]| {
+            let o = Command::new("git").arg("-C").arg(at).args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(args).output().unwrap();
+            assert!(o.status.success(), "git {args:?}");
+            String::from_utf8_lossy(&o.stdout).trim().to_owned()
+        };
+        // none outside a repository
+        main_tree(&paths);
+        let main = paths.data.join("main");
+        assert!(!main.exists());
+        git(tmp.path(), &["init", "-q", "-b", "main"]);
+        std::fs::write(tmp.path().join(".gitignore"), ".collab\n").unwrap();
+        std::fs::write(tmp.path().join("f"), "1\n").unwrap();
+        git(tmp.path(), &["add", "-A"]);
+        git(tmp.path(), &["commit", "-q", "-m", "one"]);
+        main_tree(&paths);
+        assert_eq!(git(&main, &["rev-parse", "HEAD"]), git(tmp.path(), &["rev-parse", "HEAD"]));
+        // a build there stays as it moves
+        std::fs::write(main.join("built"), "").unwrap();
+        std::fs::write(tmp.path().join("f"), "2\n").unwrap();
+        git(tmp.path(), &["commit", "-q", "-am", "two"]);
+        main_tree(&paths);
+        assert_eq!(git(&main, &["rev-parse", "HEAD"]), git(tmp.path(), &["rev-parse", "HEAD"]));
+        assert_eq!(std::fs::read_to_string(main.join("f")).unwrap(), "2\n");
+        assert!(main.join("built").exists());
     }
 
     #[test]

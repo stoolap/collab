@@ -669,6 +669,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         })?;
     }
 
+    agents::main_tree(&paths);
     let agents = names
         .iter()
         .map(|n| {
@@ -3473,6 +3474,7 @@ impl App {
                 let task = self.hub.write(|s| s.last_done(who)).ok().flatten();
                 let about = About { sha: head(git(&["rev-parse", "HEAD"])), ..About::of(who, task, Some("merge.ok")) };
                 let _ = self.hub.notice_to("merge", &format!("merged {branch} into {base} ({range}): {stat}"), None, about);
+                agents::main_tree(&self.paths);
                 // what the whole group spent since the last merge, reviews and
                 // reads too, stays with the merged task as its group cost
                 let spent: f64 = self.agents.iter().map(Agent::cost).sum();

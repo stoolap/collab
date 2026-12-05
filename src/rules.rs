@@ -440,7 +440,7 @@ mod tests {
         let bob = Some("bob");
         let edit = |p: &str| closed(data, bob, cwd, "Edit", &json!({ "file_path": p }));
         // collab's own files, however the path is written, and another's tree
-        for p in ["../../check", "/h/.collab/p/1/rules", "src/../../../db/x", "../alice/src/a.rs", "./../../worktrees/bob2/a"] {
+        for p in ["../../check", "/h/.collab/p/1/rules", "src/../../../db/x", "../alice/src/a.rs", "./../../worktrees/bob2/a", "../../main/src/a.rs"] {
             assert!(edit(p).is_some_and(|m| m.contains("is collab's")), "{p}");
         }
         assert!(closed(data, bob, cwd, "NotebookEdit", &json!({ "notebook_path": "../../allowed" })).is_some());
