@@ -535,7 +535,7 @@ struct App {
     /// them back.
     reached: HashSet<i64>,
     /// Polls whose card over the composer the person closed: their seg
-    /// in the footer bar brings one back.
+    /// on the composer's rule brings one back.
     put_off: HashSet<i64>,
     /// When each task was first claimed, and what its owner had spent
     /// then: the done notice gets how long it took and what it cost.
@@ -4314,11 +4314,9 @@ impl App {
         let work = self.work_lines(width);
         // the board's row and the status bar only when they say something
         let board = self.tasks_line();
-        let footer = self.footer_line(f.area().width as usize);
-        let footer_h = u16::from(!footer.1.is_empty() || !footer.0.to_string().trim().is_empty());
         // blank rows keep the stream apart from the status line above and
-        // the board below; a rule closes the message line
-        let [status, _, stream, _, working, tasks, queued, ask, list, input, rule, hints] = Layout::vertical([
+        // the board below; a rule closes the message line, the status bar on it
+        let [status, _, stream, _, working, tasks, queued, ask, list, input, rule] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Length(1),
             Constraint::Min(3),
@@ -4330,7 +4328,6 @@ impl App {
             Constraint::Length(shown as u16),
             Constraint::Length(input_h),
             Constraint::Length(1),
-            Constraint::Length(footer_h),
         ])
         .areas(f.area());
         f.render_widget(Paragraph::new(self.status_line(status)), status);
@@ -4379,12 +4376,11 @@ impl App {
             self.hit(Rect { y: list.y + n, height: 1, ..list }, tsp::Msg::Pick(first + n as usize));
         }
         self.draw_input(f, input, rows, cursor);
-        for (area, (line, buttons)) in [(rule, self.composer_line(rule.width as usize)), (hints, footer)] {
-            for (x, w, m) in buttons {
-                self.hit(Rect { x: area.x + x, y: area.y, width: w, height: 1 }, m);
-            }
-            f.render_widget(Paragraph::new(line), area);
+        let (line, buttons) = self.composer_line(rule.width as usize);
+        for (x, w, m) in buttons {
+            self.hit(Rect { x: rule.x + x, y: rule.y, width: w, height: 1 }, m);
         }
+        f.render_widget(Paragraph::new(line), rule);
         // a panel or an entry opened takes the screen between the status
         // line and the ask: nothing of the stream or the dock shows or
         // clicks beside it (the composer stays, for My Messages' reply)
@@ -4808,6 +4804,14 @@ impl App {
                 self.hit(Rect { x: area.x + start, y: area.y, width: end - start, height: 1 }, m);
             }
         }
+        // the spend opens its panel, "Ctrl+O members" the members', as the
+        // composer's rule did
+        let x = area.x + width(&spans);
+        let spend = tail[0].width() as u16;
+        if area.width > 0 {
+            self.hit(Rect { x, y: area.y, width: spend, height: 1 }, tsp::Msg::Spend);
+            self.hit(Rect { x: x + spend + 3, y: area.y, width: width(&tail[2..]), height: 1 }, tsp::Msg::Members);
+        }
         spans.extend(tail);
         Line::from(spans)
     }
@@ -5026,29 +5030,24 @@ impl App {
         for (_, _, scheme, n) in refs::tokens(self.input.text()) {
             left.push((Span::styled(refs::chip(scheme, n).1, ref_style(refs::style(scheme, n, &gh.refs))), None));
         }
-        let members = self.agents.iter().filter(|a| !a.removed).count();
-        if members > 0 {
-            let label = if members == 1 { "1 member".to_owned() } else { format!("{members} members") };
-            left.push((Span::styled(label, dim), Some(tsp::Msg::Members)));
-        }
-        let spend: f64 = self.agents.iter().filter(|a| !a.removed).map(|a| a.cost()).sum();
-        if spend > 0.0 {
-            left.push((Span::styled(format!("${spend:.2}"), dim), Some(tsp::Msg::Spend)));
-        }
+        // the status bar's, on the same line (semih #5734): the members and
+        // the spend are the status line's, at the top
+        let (more, mut right) = self.footer_segs();
+        left.extend(more);
         let working = self.agents.iter().any(|a| !a.removed && matches!(a.status, Status::Working | Status::Asking));
-        let end = if working {
+        right.push(if working {
             (Span::styled("■ Stop all", Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)), Some(tsp::Msg::StopAll))
         } else {
             (Span::styled("⏎ Send", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)), Some(tsp::Msg::Submit))
-        };
-        bar(left, "─", vec![end], width)
+        });
+        bar(left, "─", right, width)
     }
 
-    /// tern's status bar, the screen's last line: a narrowed stream, My
+    /// tern's status bar, on the composer's rule: a narrowed stream, My
     /// Messages with what is unread; at the right each open poll (to vote
     /// on, in yellow), a pause and what waits on it, then the restart to
     /// run or Help. Each a click does what tern's does.
-    fn footer_line(&self, width: usize) -> Buttoned {
+    fn footer_segs(&self) -> (Vec<Seg>, Vec<Seg>) {
         let fresh = self.first_screen();
         let mut left: Vec<Seg> = Vec::new();
         if let Some(name) = &self.opts.name {
@@ -5096,7 +5095,7 @@ impl App {
         } else if !fresh {
             right.push((Span::raw("Help"), Some(tsp::Msg::Keys)));
         }
-        bar(left, " ", right, width)
+        (left, right)
     }
 
     /// The open poll the person has not voted on that shows over the
@@ -6848,7 +6847,9 @@ fn bar(left: Vec<Seg>, fill: &str, right: Vec<Seg>, width: usize) -> Buttoned {
         push(&mut line, seg);
     }
     let gap = width.saturating_sub(line.0.width() + 1 + right_w);
-    push(&mut line, (Span::styled(format!(" {}", fill.repeat(gap)), dim), None));
+    // with no left segs the fill starts the bar, not a space
+    let lead = if line.0.width() == 0 { fill } else { " " };
+    push(&mut line, (Span::styled(format!("{lead}{}", fill.repeat(gap)), dim), None));
     for (n, seg) in right.into_iter().enumerate() {
         push(&mut line, (Span::styled(if n == 0 { " ".to_owned() } else { sep.clone() }, dim), None));
         push(&mut line, seg);
@@ -8567,8 +8568,8 @@ mod tests {
         app.submit("/rename lexer ideas");
         assert_eq!(app.opts.name.as_deref(), Some("lexer ideas"));
         assert_eq!(std::fs::read_to_string(app.paths.data.join(NAME_FILE)).unwrap(), "lexer ideas");
-        let footer = app.footer_line(80).0.to_string();
-        assert!(footer.starts_with("  lexer ideas"), "{footer}");
+        let footer = app.composer_line(80).0.to_string();
+        assert!(footer.starts_with("─ lexer ideas"), "{footer}");
         // taken away, the members' name or Collab comes back
         app.submit("/rename -");
         assert!(app.opts.name.is_none() && !app.paths.data.join(NAME_FILE).exists());
@@ -8847,7 +8848,7 @@ mod tests {
         app.input.insert_str("@bob see task://3");
         let (bar, _) = app.composer_line(80);
         let text = bar.to_string();
-        assert!(text.starts_with("─ → @bob ─ task 3 ─ 2 members ───") && text.ends_with("─ ⏎ Send") && text.chars().count() == 80, "{bar}");
+        assert!(text.starts_with("─ → @bob ─ task 3 ─ ✉ My Messages ───") && text.ends_with("─ Help ─ ⏎ Send") && text.chars().count() == 80, "{bar}");
         // a narrow bar drops its last left segs, not Send
         let narrow = app.composer_line(24).0.to_string();
         assert!(narrow.starts_with("─ → @bob ─") && !narrow.contains("task 3") && narrow.ends_with("─ ⏎ Send") && narrow.chars().count() == 24, "{narrow}");
@@ -8865,8 +8866,12 @@ mod tests {
             let x = line[..line.find(label).unwrap()].chars().count() as u16;
             app.handle(Ev::Click(x + 1, y as u16));
         };
-        click(&mut app, "2 members");
+        // the members and the spend are the status line's, at the top
+        click(&mut app, "Ctrl+O members");
         assert!(matches!(app.panel, Some((Panel::Members, _))));
+        app.panel = None;
+        click(&mut app, "$0.00");
+        assert!(matches!(app.panel, Some((Panel::Spend, _))));
         app.panel = None;
         click(&mut app, "My Messages");
         assert!(matches!(app.panel, Some((Panel::Inbox, _))));
@@ -8892,12 +8897,12 @@ mod tests {
         assert_eq!(row(1).trim(), "");
         assert!(row(2).contains("first"), "{}", row(2));
         // at the bottom: a blank row, no board with nothing on it, the
-        // rule, the message line, tern's composer bar, its status bar
-        assert_eq!(row(7).trim(), "", "{}", row(7));
-        assert!(row(8).starts_with('─'), "{}", row(8));
-        assert!(row(9).starts_with('>'), "{}", row(9));
-        assert!(row(10).starts_with("─ 1 member ─") && row(10).ends_with("─ ⏎ Send"), "{}", row(10));
-        assert!(row(11).contains("✉ My Messages") && row(11).ends_with("  Help"), "{}", row(11));
+        // rule, the message line, tern's composer bar with its status bar
+        // on it, the screen's last line
+        assert_eq!(row(8).trim(), "", "{}", row(8));
+        assert!(row(9).starts_with('─'), "{}", row(9));
+        assert!(row(10).starts_with('>'), "{}", row(10));
+        assert!(row(11).starts_with("─ ✉ My Messages ─") && row(11).ends_with("─ Help ─ ⏎ Send"), "{}", row(11));
     }
 
     #[test]
@@ -10269,7 +10274,7 @@ mod tests {
             "error[E0425]: cannot find value `rows` in this scope",
             "@claude asks",
             "My Messages · 1 new",
-            "─ → @bob ─ 3 members ─",
+            "─ → @bob ─ ✉ My Messages · 1 new ─",
             "■ Stop all",
             "1 @bob Composer",
         ] {
@@ -10599,16 +10604,16 @@ mod tests {
         assert!(!app.entries.iter().any(|e| e.text.contains("could not reach")));
         // alice, working, queues it; when her turn ends it is held too, not sent
         assert_eq!(app.agents[0].queue.len(), 1);
-        // the footer says it, at its right; whom a message goes to is the
-        // composer bar's
-        let row = |app: &App, n: usize| {
+        // the composer's rule says it, at its right, before Stop all; and
+        // whom a message goes to at its left
+        let row = |app: &App| {
             let Ok(mut term) = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 20));
             let Ok(_) = term.draw(|f| app.draw(f));
-            buffer_text(term.backend().buffer(), false).lines().rev().nth(n).unwrap_or_default().to_owned()
+            buffer_text(term.backend().buffer(), false).lines().last().unwrap_or_default().to_owned()
         };
-        assert!(row(&app, 0).ends_with("  ⟳ Restart waits for @alice"), "{}", row(&app, 0));
+        assert!(row(&app).ends_with(" ⟳ Restart waits for @alice ─ ■ Stop all"), "{}", row(&app));
         app.input.insert_str("@bob hi");
-        assert!(row(&app, 1).starts_with("─ → @bob ─ "), "{}", row(&app, 1));
+        assert!(row(&app).starts_with("─ → @bob ─ "), "{}", row(&app));
         app.input = Prompt::default();
         app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
         assert!(app.agents[0].queue.is_empty());
