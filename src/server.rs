@@ -473,6 +473,10 @@ fn told<'a>(reader: &str, author: &str, kind: &str, body: &'a str) -> Option<Cow
     }
     let by_reader = body.strip_prefix('@').and_then(|b| b.strip_prefix(reader)).is_some_and(|b| b.starts_with(' '));
     if by_reader && matches!(kind, "task" | "claim" | "done" | "ready" | "drop" | "join" | "leave" | "restart" | "title" | "review" | "metric") {
+        // a dropped connection reopened what it held: it did not do that itself
+        if kind == "leave" && body.contains("; reopened task") {
+            return Some(Cow::Borrowed(body));
+        }
         return None;
     }
     // another's work the reader neither reviews nor owns: what happened, not
@@ -1730,6 +1734,8 @@ mod tests {
         for kind in ["task", "claim", "done", "ready", "join", "leave", "review"] {
             assert_eq!(t(SYSTEM, kind, "@claude claimed task 9: x"), None, "{kind}");
         }
+        // a dropped connection reopened what it held: that it reads
+        assert_eq!(t(SYSTEM, "leave", "@claude left; reopened task 3, 4").as_deref(), Some("@claude left; reopened task 3, 4"));
         // its own review it wrote; another's, or a review of its task, it reads
         assert_eq!(t(SYSTEM, "review", "@claude approved task 9 by @bob: ok"), None);
         assert_eq!(t(SYSTEM, "claim", "@claudette claimed task 9: x").as_deref(), Some("@claudette claimed task 9: x"));
