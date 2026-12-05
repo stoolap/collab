@@ -392,8 +392,10 @@ pub(super) fn unheaded(text: &str) -> &str {
         return text;
     }
     let rest = &rest[digits..];
-    // the quote is one line: its end is the last `"): ` on it
+    // the quote is one line of at most 60 chars and a …: its end is the
+    // last `"): ` within its reach, so a reply's own `"): ` past it stays
     let line = rest.lines().next().unwrap_or_default();
+    let line = line.char_indices().nth(3 + 61 + 4).map_or(line, |(i, _)| &line[..i]);
     let rest = match rest.strip_prefix(" (\"").and(line.rfind("\"): ")) {
         Some(at) => &rest[at + 4..],
         None => rest.strip_prefix(':').unwrap_or(rest),

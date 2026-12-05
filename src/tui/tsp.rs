@@ -4528,9 +4528,12 @@ mod tests {
         // "re #N" and re://N name what a post answers, as a word of its own
         assert_eq!([text::answers("ok, re #12 and re #3"), text::answers("x (re://7)"), text::answers("more #5")], [Some(12), Some(7), None]);
         // a reply's head, of one name, goes in a conversation; the quote's
-        // end is the last `"): ` on its line
-        let heads = ["@semih re #4547: yes", "@bob re #3 (\"a \"): b\"): yes", "@semih re #4 yes", "@semih @bob re #4: yes", "@semih yes", "@semih re #x: yes"];
-        assert_eq!(heads.map(text::unheaded), ["yes", "yes", "yes", "@semih @bob re #4: yes", "@semih yes", "@semih re #x: yes"]);
+        // end is the last `"): ` within its reach, a reply's own stays
+        let long = format!("@bob re #3 (\"{}…\"): {}f(\"x\"): ok", "q".repeat(60), "w".repeat(10));
+        let heads =
+            ["@semih re #4547: yes", "@bob re #3 (\"a \"): b\"): yes", "@semih re #4 yes", "@semih @bob re #4: yes", "@semih yes", "@semih re #x: yes", &long];
+        let want = ["yes", "yes", "yes", "@semih @bob re #4: yes", "@semih yes", "@semih re #x: yes", &format!("{}f(\"x\"): ok", "w".repeat(10))];
+        assert_eq!(heads.map(text::unheaded), want);
         // a post left unanswered gives the draft back too
         app.read(Some(newest));
         app.key(KeyEvent::from(KeyCode::Char('x')));
