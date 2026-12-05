@@ -709,7 +709,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
     }
 
     agents::main_tree(&paths);
-    let agents = names
+    let agents: Vec<Agent> = names
         .iter()
         .map(|n| {
             let saved = hub.write(|s| s.saved_session(n)).unwrap_or_else(|e| {
@@ -735,7 +735,9 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
             a
         })
         .collect();
-    let usages = kept_usages(&paths, &names);
+    // only a member going on with its session: a new one's table is not it
+    let resumed: Vec<String> = agents.iter().filter(|a| a.session.is_some()).map(|a| a.name.clone()).collect();
+    let usages = kept_usages(&paths, &resumed);
     let mut app = App {
         hub,
         paths,
