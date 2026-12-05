@@ -5687,9 +5687,11 @@ mod tests {
         assert!(SHEET.contains("\n[data-role='collab.word'] { animation-delay: 1.2s; }"));
         assert!(SHEET.contains("\n[data-role='collab.tip'] { animation-delay: 1.65s; }"));
         assert!(SHEET.contains("\n@media (prefers-reduced-motion: reduce) { [data-role='collab.welcome']"));
-        // the logo's dots bloom from the centre out, the last at 980ms (task 517)
-        assert!(SHEET.contains("\n[data-role='collab.logo'] circle { transform-box: fill-box; transform-origin: center; animation: collab-bloom"));
+        // the logo's dots gather from the centre out, the last at 980ms (task 517), along their rays about the
+        // logo's centre, then it turns without end in steps (semih #4928)
+        assert!(SHEET.contains("\n[data-role='collab.logo'] circle { transform-box: view-box; transform-origin: 36px 34px; animation: collab-bloom"));
         assert!(SHEET.contains("\n[data-role='collab.logo'] circle:nth-child(n+29) { animation-delay: 980ms; }"));
+        assert!(SHEET.contains("animation: collab-turn 60s steps(600) 1.5s infinite; }"));
     }
 
     #[test]
