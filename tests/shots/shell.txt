@@ -1,0 +1,9 @@
+# the person's own shell command: "$ " and a command runs in the project,
+# its card in the stream as a member's Bash call, no member woken
+type "$ git log --oneline"
+key Return
+settle 1
+type "$ ls nothing-here"
+key Return
+settle 2
+shot shell

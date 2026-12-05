@@ -85,6 +85,9 @@ enum Ev {
     /// What gh read of the CI run a background shell waits on: the shell's
     /// ref, its gh arguments and the jobs, None when gh failed.
     Run(String, Vec<String>, Option<Vec<ci::Job>>),
+    /// The person's `$ command` ended: its card, whether it succeeded, and
+    /// its output as a member's Bash call gives it.
+    Shell(usize, bool, String),
 }
 
 #[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -432,6 +435,7 @@ const HELP: &str = "\
 text           write to the group; wakes every member
 @name text     wakes only the members mentioned (@all: everyone)
 !@name text    urgent: interrupts the member's turn, then delivers the message
+$ command      run a shell command in the project yourself: its card shows here, no member spends on it
 a pasted image path (.png .jpg .gif .webp) is sent to the members to open
 Ctrl+Y Ctrl+A Ctrl+N   answer a permission request: allow, always allow (every member), deny
 Alt+Enter, Ctrl+J      a new line in the message; a paste keeps its lines
@@ -988,6 +992,7 @@ impl App {
                 }
                 self.read_run(r, args, RUN_EVERY);
             }
+            Ev::Shell(ix, ok, text) => self.tool_ended(ix, !ok, &text),
             Ev::Post(p) => self.posted(p),
             Ev::Agent(i, e) => self.agent_event(i, e),
         }
@@ -1460,6 +1465,60 @@ impl App {
         }
     }
 
+    /// A tool call's card `ix` ended with `text`: its state, how long it
+    /// took, why it failed, and what its output shows (tests, a diff, CI
+    /// jobs, cargo's errors, matches).
+    fn tool_ended(&mut self, ix: usize, is_error: bool, text: &str) {
+        let e = &mut self.entries[ix];
+        e.kind = Kind::Tool(if is_error { ToolState::Failed } else { ToolState::Ok });
+        // a failure is worth seeing even after later calls
+        e.hidden &= !is_error;
+        e.took = Some(e.since.elapsed());
+        if let Some(t) = took(e.since.elapsed()) {
+            e.text.push_str(" · ");
+            e.text.push_str(&t);
+        }
+        if is_error {
+            let why = failure(text);
+            if !why.is_empty() {
+                e.text.push_str(" → ");
+                e.text.push_str(&why);
+            }
+        }
+        e.detail.push_str("\n\n── result ──\n");
+        let room = MAX_DETAIL.saturating_sub(e.detail.len());
+        let cut = text.floor_char_boundary(room.min(text.len()));
+        e.detail.push_str(&text[..cut]);
+        let out = shell_output(&e.text, &e.detail);
+        e.tests = out.and_then(testrun::TestRun::read);
+        e.diffs = out.map(gitdiff::read).unwrap_or_default();
+        e.ci = out.filter(|_| e.text.contains("gh ")).and_then(ci::read);
+        e.diags = out.filter(|_| e.text.contains("cargo ")).and_then(diags::read);
+        e.matches = out.filter(|_| e.text.strip_prefix("Bash ").is_some_and(matches::search)).and_then(matches::Matches::read);
+    }
+
+    /// `$ command`: the person's own shell command, run in the project; its
+    /// card shows in the stream as a member's Bash call does, its output
+    /// read the same way. No member is told or spends on it.
+    fn shell(&mut self, cmd: &str) {
+        let human = self.opts.human.clone();
+        let detail = serde_json::to_string_pretty(&serde_json::json!({ "command": cmd })).unwrap_or_default();
+        let ix = self.entry(&human, None, Kind::Tool(ToolState::Running), format!("Bash {cmd}"), detail);
+        let Some(tx) = self.tx.clone() else { return };
+        let (root, cmd) = (self.paths.root.clone(), cmd.to_owned());
+        let _ = thread::Builder::new().name("shell".into()).spawn(move || {
+            // its errors in order with its output, as a member's shell gives them
+            let out =
+                std::process::Command::new("sh").arg("-c").arg(format!("exec 2>&1\n{cmd}")).current_dir(&root).stdin(std::process::Stdio::null()).output();
+            let (ok, text) = match out {
+                Ok(o) if o.status.success() => (true, String::from_utf8_lossy(&o.stdout).into_owned()),
+                Ok(o) => (false, format!("Exit code {}\n{}", o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout))),
+                Err(e) => (false, format!("could not run sh: {e}")),
+            };
+            let _ = tx.send(Ev::Shell(ix, ok, text));
+        });
+    }
+
     fn agent_event(&mut self, i: usize, e: AgentEvent) {
         let name = self.agents[i].name.clone();
         match e {
@@ -1571,32 +1630,7 @@ impl App {
                     let n = url.rsplit('/').next().unwrap_or_default();
                     let _ = self.hub.notice_to("pr", &format!("@{name} opened PR #{n}: {url}"), None);
                 }
-                let e = &mut self.entries[ix];
-                e.kind = Kind::Tool(if is_error { ToolState::Failed } else { ToolState::Ok });
-                // a failure is worth seeing even after later calls
-                e.hidden &= !is_error;
-                e.took = Some(e.since.elapsed());
-                if let Some(t) = took(e.since.elapsed()) {
-                    e.text.push_str(" · ");
-                    e.text.push_str(&t);
-                }
-                if is_error {
-                    let why = failure(&text);
-                    if !why.is_empty() {
-                        e.text.push_str(" → ");
-                        e.text.push_str(&why);
-                    }
-                }
-                e.detail.push_str("\n\n── result ──\n");
-                let room = MAX_DETAIL.saturating_sub(e.detail.len());
-                let cut = text.floor_char_boundary(room.min(text.len()));
-                e.detail.push_str(&text[..cut]);
-                let out = shell_output(&e.text, &e.detail);
-                e.tests = out.and_then(testrun::TestRun::read);
-                e.diffs = out.map(gitdiff::read).unwrap_or_default();
-                e.ci = out.filter(|_| e.text.contains("gh ")).and_then(ci::read);
-                e.diags = out.filter(|_| e.text.contains("cargo ")).and_then(diags::read);
-                e.matches = out.filter(|_| e.text.strip_prefix("Bash ").is_some_and(matches::search)).and_then(matches::Matches::read);
+                self.tool_ended(ix, is_error, &text);
             }
             AgentEvent::Ask { request_id, tool, input, suggestions } => {
                 let s = agents::summary(&tool, &input, &self.agents[i].dir);
@@ -2011,6 +2045,7 @@ impl App {
             "/quit" | "/exit" => self.quit = true,
             "/restart" => self.restart(),
             "/rename" => self.rename(rest),
+            "$" if !rest.is_empty() => self.shell(rest),
             // tern lists them in a panel
             "/help" if self.tern => self.panel = Some((Panel::Keys, 0)),
             "/help" => {
@@ -4143,6 +4178,43 @@ mod tests {
         app.hub.set_listener(tx);
         app.submit("/tmp/shots/Screenshot\\ 1.png bu ne?");
         assert!(rx.try_recv().is_ok_and(|p| p.body.starts_with("/tmp/shots/Screenshot")));
+    }
+
+    #[test]
+    fn a_dollar_line_runs_in_the_project_as_the_persons_own_card() {
+        let mut app = app();
+        let (posts, posted) = std::sync::mpsc::channel();
+        app.hub.set_listener(posts);
+        let (tx, rx) = std::sync::mpsc::channel();
+        app.tx = Some(tx);
+        app.submit("$ echo hi; echo oops >&2; exit 3");
+        let ix = app.entries.len() - 1;
+        let e = &app.entries[ix];
+        assert!(e.kind == Kind::Tool(ToolState::Running));
+        assert_eq!((e.who.as_str(), e.agent, e.text.as_str()), (app.opts.human.as_str(), None, "Bash echo hi; echo oops >&2; exit 3"));
+        // no member is told
+        assert!(posted.try_recv().is_err());
+        // it ran in the project: its output in order, its exit code read
+        let ev = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert!(
+            matches!(&ev, Ev::Shell(i, false, t) if *i == ix && t == "Exit code 3\nhi\noops\n"),
+            "{}",
+            match &ev {
+                Ev::Shell(_, _, t) => t.as_str(),
+                _ => "",
+            }
+        );
+        app.handle(ev);
+        let e = &app.entries[ix];
+        assert!(e.kind == Kind::Tool(ToolState::Failed) && e.text.ends_with("→ exit 3: oops"), "{}", e.text);
+        // a test run is read as a member's is
+        app.submit("$ printf 'test result: ok. 3 passed; 0 failed; 0 ignored'");
+        let ev = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        app.handle(ev);
+        assert!(app.entries.last().unwrap().tests.is_some());
+        // "$" alone is a message
+        app.submit("$");
+        assert!(posted.try_recv().is_ok_and(|p| p.body == "$"));
     }
 
     #[test]
