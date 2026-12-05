@@ -80,7 +80,7 @@ box-shadow: 0 18px 48px light-dark(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.55)), 0 
 /* a conversation fills the window and scrolls above its reply box, which stays at the foot */
 .sf-overlay[data-role='collab.inbox'] .sf-ov-body { display: flex; flex-direction: column; min-height: 0; }
 .sf-overlay[data-role='collab.inbox'] .sf-ov-body > * { flex: none; }
-.sf-overlay[data-role='collab.inbox'] .sf-ov-body > .sf-scroll { flex: 1 1 0; min-height: 0; }
+.sf-overlay[data-role='collab.inbox'] .sf-ov-body > .sf-scroll { flex: 1 1 0; min-height: 0; margin-bottom: 16px; }
 /* its reply box is two lines high from the start */
 .sf-overlay[data-role='collab.inbox'] .sf-editor .sf-ed-text { min-height: 2.8em; }
 :is([data-role='collab.branch'], [data-role='collab.context']) .pk-esc::before { content: '×'; font-size: 20px; line-height: 1; }
