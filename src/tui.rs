@@ -4647,6 +4647,40 @@ impl App {
             let ix = (i + 1) as usize;
             let selected = Some(ix) == self.sel;
             let (lines, buttons) = match e.kind {
+                // a run of collab's quiet notices is one rail, as tern's:
+                // with those right before it, while each shows
+                Kind::Notice if !self.boxed(e) => {
+                    let mut run = vec![ix];
+                    while i >= 0
+                        && self.entries[i as usize].kind == Kind::Notice
+                        && self.visible(&self.entries[i as usize])
+                        && !self.boxed(&self.entries[i as usize])
+                    {
+                        run.push(i as usize);
+                        i -= 1;
+                    }
+                    run.reverse();
+                    self.rail_lines(&run, self.sel, who_w, body_w)
+                }
+                // a member's thoughts in a row are one rail, the shown
+                // ones before it of the same member
+                Kind::Thinking => {
+                    let mut run = vec![ix];
+                    while i >= 0 {
+                        let p = &self.entries[i as usize];
+                        if !self.visible(p) {
+                            i -= 1;
+                            continue;
+                        }
+                        if p.kind != Kind::Thinking || p.agent != e.agent {
+                            break;
+                        }
+                        run.push(i as usize);
+                        i -= 1;
+                    }
+                    run.reverse();
+                    self.thought_lines(&run, self.sel, who_w, body_w)
+                }
                 // a run of calls as tern's trace, a call as its card; the
                 // head opens either
                 Kind::Tool(state) => {
@@ -5739,24 +5773,46 @@ mod tests {
             term.draw(|f| app.draw(f)).unwrap();
             buffer_text(term.backend().buffer(), false)
         };
-        // a done: its head, the task's title under it, a long note folded
-        // past three lines, its facts dim on their own line
+        // a task sent back stays a card: its head, the task's title under
+        // it, a long note folded past three lines, its facts dim on their own line
         let note = "one\n\ntwo\n\nthree\n\nfour\n\nfive\n· 14m · $1.20";
         app.posted(Posted {
             id: 5,
             author: SYSTEM.into(),
-            kind: "done".into(),
-            body: format!("@alice finished task 3 (Lexer): {note}"),
+            kind: "review".into(),
+            body: format!("@bob sent back task 3 by @alice (Lexer): {note}"),
             mentions: Vec::new(),
             about: Default::default(),
         });
+        let back = app.entries.len() - 1;
+        let s = text(&app);
+        assert!(s.contains("@bob sent back task 3 by @alice") && s.contains("Lexer") && s.contains("14m · $1.20"), "{s}");
+        assert!(s.contains("more lines: a click on the head opens them") && !s.contains("five"), "{s}");
+        let row = s.lines().position(|l| l.contains("@bob sent back task 3")).unwrap() as u16;
+        app.handle(Ev::Click(40, row));
+        assert!(app.opened.contains(&back) && text(&app).contains("five"));
+        // the quiet ones in a row are one rail: a line each, joins on one
+        // line, a done with its title and a dot; a click opens its note
+        for (id, kind, body) in
+            [(6, "join", "@carol joined"), (7, "join", "@dan joined"), (8, "done", "@alice finished task 4 (Parser): (tests pass); @bob reviews it")]
+        {
+            app.posted(Posted { id, author: SYSTEM.into(), kind: kind.into(), body: body.into(), mentions: Vec::new(), about: Default::default() });
+        }
         let done = app.entries.len() - 1;
         let s = text(&app);
-        assert!(s.contains("@alice finished task 3") && s.contains("Lexer") && s.contains("14m · $1.20"), "{s}");
-        assert!(s.contains("more lines: a click on the head opens them") && !s.contains("five"), "{s}");
-        let row = s.lines().position(|l| l.contains("@alice finished task 3")).unwrap() as u16;
+        assert!(s.contains("┊ · @carol, @dan joined") && s.contains("┊ ○ @alice finished task 4 · Parser ▸"), "{s}");
+        let row = s.lines().position(|l| l.contains("finished task 4")).unwrap() as u16;
         app.handle(Ev::Click(40, row));
-        assert!(app.opened.contains(&done) && text(&app).contains("five"));
+        assert!(app.opened.contains(&done) && text(&app).contains("tests pass; @bob reviews it"), "{}", text(&app));
+        // a member's thoughts in a row: one rail, who once, a line each,
+        // in full on a click
+        let t = app.entry("alice", Some(0), Kind::Thinking, "the lexer first\nthen the parser".into(), String::new());
+        app.entry("alice", Some(0), Kind::Thinking, "tests after".into(), String::new());
+        let s = text(&app);
+        let at = s.lines().position(|l| l.contains("alice  ∴ the lexer first ▸")).unwrap_or_else(|| panic!("{s}"));
+        assert!(s.lines().nth(at + 1).is_some_and(|l| l.trim_start().starts_with("∴ tests after")), "{s}");
+        app.handle(Ev::Click(40, at as u16));
+        assert!(app.opened.contains(&t) && text(&app).contains("then the parser"));
         // a compaction is a rule across the stream
         let c = app.entry(SYSTEM, Some(0), Kind::Info, "@alice compacted".into(), String::new());
         app.entries[c].topic = "compacted".into();

@@ -34,7 +34,7 @@ use cards::*;
 use text::*;
 // the terminal's Help panel lists tern's keys, its tool cards read calls as tern's
 pub(super) use cards::{EDIT_LINES, KEYS, ToolLine, diff_hunks, input, loud, notice_note, notice_parts, output, tool_line};
-pub(super) use text::shot_of;
+pub(super) use text::{closing, done_task, measure, presence, shot_of};
 pub(super) use text::{subject, task_named};
 
 /// How many of the last entries the transcript holds.
@@ -3494,7 +3494,7 @@ impl App {
     /// Whether a notice of collab's stays a card: one that went wrong (a
     /// review sent back, a merge refused), a done waiting for the person's
     /// review or with a png. The rest are lines on a rail.
-    fn boxed(&self, e: &super::Entry) -> bool {
+    pub(super) fn boxed(&self, e: &super::Entry) -> bool {
         loud(e) == Some(ui::Token::Warning) || shot_of(e).is_some() || self.review_of(e).is_some()
     }
 

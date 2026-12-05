@@ -56,7 +56,7 @@ pub(in crate::tui) fn subject(topic: &str, text: &str, about: &About) -> Option<
 }
 
 /// The task a done notice is of.
-pub(super) fn done_task(e: &Entry) -> Option<i64> {
+pub(in crate::tui) fn done_task(e: &Entry) -> Option<i64> {
     if e.topic == "done" && e.about.task.is_some() {
         return e.about.task;
     }
@@ -66,7 +66,7 @@ pub(super) fn done_task(e: &Entry) -> Option<i64> {
 
 /// "@ann" and "joined" of a bare join or leave notice, which a rail puts
 /// on one line with the ones next to it.
-pub(super) fn presence(e: &Entry) -> Option<(&str, &str)> {
+pub(in crate::tui) fn presence(e: &Entry) -> Option<(&str, &str)> {
     if e.topic != "join" && e.topic != "leave" {
         return None;
     }
@@ -104,7 +104,7 @@ pub(super) fn commit_parts(subject: &str) -> (String, Option<&str>) {
 }
 
 /// Where the ')' closing the '(' that `s` starts with is, if any.
-pub(super) fn closing(s: &str) -> Option<usize> {
+pub(in crate::tui) fn closing(s: &str) -> Option<usize> {
     let mut depth = 0;
     for (i, c) in s.char_indices() {
         match c {
@@ -419,7 +419,7 @@ pub(super) fn check_item(id: &str, state: &str, title: &str) -> serde_json::Valu
 
 /// A task's measurements by one name, first to last: "q6 12.5 → 7.25 ms
 /// (3)"; one alone, "q6 12.5 ms".
-pub(super) fn measure(m: &crate::store::Measured) -> String {
+pub(in crate::tui) fn measure(m: &crate::store::Measured) -> String {
     let unit = if m.unit.is_empty() { String::new() } else { format!(" {}", m.unit) };
     match m.n {
         1 => format!("{} {}{unit}", m.name, m.last),

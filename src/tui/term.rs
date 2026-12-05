@@ -20,7 +20,9 @@ use ratatui::text::{Line, Span};
 
 use tern_sdk::ui::Token;
 
-use super::tsp::{EDIT_LINES, Msg, ToolLine, diff_hunks, input, loud, notice_note, notice_parts, output, shot_of, tool_line};
+use super::tsp::{
+    EDIT_LINES, Msg, ToolLine, closing, diff_hunks, done_task, input, loud, measure, notice_note, notice_parts, output, presence, shot_of, tool_line,
+};
 use super::{App, Entry, Kind, Mark, ToolState, cut, elapsed, took};
 
 /// How many of a call's last output lines an opened card shows; Enter
@@ -277,6 +279,8 @@ impl App {
                     let facts: Vec<&str> = facts.iter().map(|f| f.strip_prefix("· ").unwrap_or(f)).collect();
                     lines.push(Line::from(vec![pad(), Span::styled(cut(&facts.join(" · "), body_w), dim)]));
                 }
+                // what the change did, measured, before the review
+                lines.extend(self.metric_lines(e, body_w).into_iter().map(|m| Line::from([vec![pad()], m].concat())));
                 // a done's png: tern shows it; a terminal says where it is
                 if let Some(path) = shot_of(e) {
                     lines.push(Line::from(vec![pad(), Span::styled(format!("screenshot: {path}"), dim)]));
@@ -465,6 +469,170 @@ impl App {
         }
         lines
     }
+}
+
+impl App {
+    /// A run of collab's quiet notices as tern's rail: a line each, its
+    /// head and the task's title cut to the line, a dot of its state (done
+    /// for what went through, pending for what waits on someone until a
+    /// later notice answers it); joins and leaves next to each other one
+    /// line. A line with a note opens to it on a click.
+    pub(super) fn rail_lines(&self, run: &[usize], selected: Option<usize>, who_w: usize, body_w: usize) -> (Vec<Line<'static>>, Vec<Button>) {
+        let dim = Style::default().fg(Color::DarkGray);
+        let first = &self.entries[run[0]];
+        let rail = |n: usize, at: Option<usize>| -> Vec<Span<'static>> {
+            let style = if at.is_some() && at == selected { Style::default().add_modifier(Modifier::REVERSED) } else { dim };
+            let time = if n == 0 { format!("{} {:<who_w$}", first.at, first.who) } else { " ".repeat(6 + who_w - 1) };
+            vec![Span::styled(time, style), Span::styled(" ┊ ", dim)]
+        };
+        let mut lines: Vec<Line<'static>> = Vec::new();
+        let mut buttons = Vec::new();
+        let mut crowd: Vec<(&str, Vec<&str>)> = Vec::new();
+        let mut crowd_at = 0;
+        let said = |crowd: &[(&str, Vec<&str>)]| crowd.iter().map(|(verb, who)| format!("{} {verb}", who.join(", "))).collect::<Vec<_>>().join("; ");
+        let flush = |crowd: &mut Vec<(&str, Vec<&str>)>, lines: &mut Vec<Line<'static>>, at: usize| {
+            if !crowd.is_empty() {
+                let mut l = rail(lines.len(), Some(at));
+                l.push(Span::styled(format!("· {}", cut(&said(crowd), body_w.saturating_sub(2))), dim));
+                lines.push(Line::from(l));
+                crowd.clear();
+            }
+        };
+        for &i in run {
+            let e = &self.entries[i];
+            if let Some((who, verb)) = presence(e) {
+                if crowd.is_empty() {
+                    crowd_at = i;
+                }
+                match crowd.last_mut() {
+                    Some((v, names)) if *v == verb => names.push(who),
+                    _ => crowd.push((verb, vec![who])),
+                }
+                continue;
+            }
+            flush(&mut crowd, &mut lines, crowd_at);
+            // the head and the task's title; a quiet one as it is
+            let (head, title, _) = notice_parts(&e.text);
+            let tone = loud(e);
+            let note = if tone.is_none() { String::new() } else { notice_note(&e.text) };
+            // a done's text has no title: the task's own
+            let title = done_task(e).and_then(|id| self.titles.get(&id)).map_or(title, String::as_str);
+            let (text, rest) = match (tone.is_some(), title.is_empty()) {
+                (false, _) => {
+                    let (first, rest) = e.text.split_once('\n').unwrap_or((&e.text, ""));
+                    (first.to_owned(), rest.to_owned())
+                }
+                (true, false) => (format!("{head} · {title}"), note.clone()),
+                (true, true) => match note.split_once('\n').unwrap_or((&note, "")) {
+                    ("", rest) => (head.to_owned(), rest.to_owned()),
+                    (first, rest) => (format!("{head} · {first}"), rest.to_owned()),
+                },
+            };
+            let (dot, style) = match tone {
+                Some(Token::Success) => ("●", Style::default().fg(Color::Green)),
+                // only while no later notice answered it
+                Some(_) if !self.settled.contains(&e.post) => ("○", Style::default().fg(Color::Yellow)),
+                Some(_) => ("●", Style::default().fg(Color::Cyan)),
+                None => ("·", dim),
+            };
+            // a done's "(the note); @x reviews it" without the parentheses
+            let rest = rest.trim();
+            let rest = match closing(rest) {
+                Some(c) if e.topic == "done" && rest.starts_with('(') => format!("{}{}", &rest[1..c], &rest[c + 1..]),
+                _ => rest.to_owned(),
+            };
+            let open = self.opened.contains(&i);
+            let mut l = rail(lines.len(), Some(i));
+            l.push(Span::styled(format!("{dot} "), style));
+            l.push(Span::styled(cut(&text, body_w.saturating_sub(4)), if tone.is_some() { Style::default() } else { dim }));
+            if !rest.is_empty() {
+                l.push(Span::styled(if open { " ▾" } else { " ▸" }, dim));
+                buttons.push((lines.len(), 0, u16::MAX, Msg::Unfold(i, !open)));
+            }
+            lines.push(Line::from(l));
+            if open && !rest.is_empty() {
+                for md in super::md::render(&rest, body_w.saturating_sub(2), Style::default().fg(Color::Gray)) {
+                    let mut l = rail(lines.len(), None);
+                    l.push(Span::raw("  "));
+                    l.extend(md);
+                    lines.push(Line::from(l));
+                }
+            }
+        }
+        flush(&mut crowd, &mut lines, crowd_at);
+        (lines, buttons)
+    }
+
+    /// A member's thoughts in a row as tern's: a line each in italics on a
+    /// rail, cut to the line, the first after who thought it; one opens to
+    /// the whole of it on a click.
+    pub(super) fn thought_lines(&self, run: &[usize], selected: Option<usize>, who_w: usize, body_w: usize) -> (Vec<Line<'static>>, Vec<Button>) {
+        let dim = Style::default().fg(Color::DarkGray);
+        let quiet = dim.add_modifier(Modifier::ITALIC);
+        let mut lines: Vec<Line<'static>> = Vec::new();
+        let mut buttons = Vec::new();
+        for &i in run {
+            let e = &self.entries[i];
+            let head_style = if Some(i) == selected { Style::default().add_modifier(Modifier::REVERSED) } else { dim };
+            let mut l = if lines.is_empty() {
+                let who = Style::default().fg(super::name_color(&e.who)).add_modifier(Modifier::BOLD);
+                vec![Span::styled(format!("{} ", e.at), head_style), Span::styled(format!("{:<who_w$}", e.who), who), Span::styled(" ∴ ", dim)]
+            } else {
+                vec![Span::styled(" ".repeat(6 + who_w), head_style), Span::styled(" ∴ ", dim)]
+            };
+            let text = e.text.trim();
+            let open = self.opened.contains(&i);
+            buttons.push((lines.len(), 0, u16::MAX, Msg::Unfold(i, !open)));
+            if open {
+                let body: Vec<_> = super::md::render(text, body_w, quiet).into_iter().collect();
+                for (n, md) in body.into_iter().enumerate() {
+                    if n > 0 {
+                        l = vec![Span::raw(" ".repeat(6 + who_w)), Span::styled(" ┊ ", dim)];
+                    }
+                    l.extend(md);
+                    lines.push(Line::from(std::mem::take(&mut l)));
+                }
+            } else {
+                let more = text.lines().count() > 1;
+                l.push(Span::styled(cut(text.lines().next().unwrap_or_default(), body_w.saturating_sub(2)), quiet));
+                if more {
+                    l.push(Span::styled(" ▸", dim));
+                }
+                lines.push(Line::from(l));
+            }
+        }
+        (lines, buttons)
+    }
+
+    /// A done's measurements, each its task has more than one of: a small
+    /// chart first to last and "q6 12.5 → 7.25 ms (3)", as tern's card.
+    pub(super) fn metric_lines(&self, e: &Entry, body_w: usize) -> Vec<Vec<Span<'static>>> {
+        let Some(task) = done_task(e) else { return Vec::new() };
+        let mut cache = self.measured.borrow_mut();
+        let measured = cache.get_or_insert_with(|| {
+            let mut m = Vec::new();
+            let _ = self.hub.metrics(&mut m);
+            m
+        });
+        measured
+            .iter()
+            .filter(|m| m.task == task && m.values.len() > 1)
+            .map(|m| {
+                vec![
+                    Span::styled(spark(&m.values, 24.min(body_w / 3)), Style::default().fg(Color::Cyan)),
+                    Span::styled(format!("  {}", measure(m)), Style::default().fg(Color::Gray)),
+                ]
+            })
+            .collect()
+    }
+}
+
+/// Values as a line of block heights, the last `w` of them, lowest to highest.
+fn spark(values: &[f64], w: usize) -> String {
+    const BARS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+    let values = &values[values.len().saturating_sub(w.max(1))..];
+    let (lo, hi) = values.iter().fold((f64::MAX, f64::MIN), |(lo, hi), &v| (lo.min(v), hi.max(v)));
+    values.iter().map(|&v| if hi > lo { BARS[(((v - lo) / (hi - lo)) * 7.0).round() as usize] } else { BARS[3] }).collect()
 }
 
 /// A call's state as its mark and color.
