@@ -1421,6 +1421,8 @@ impl App {
                     *scroll = scroll.saturating_add_signed(-by as i16 * 3).min(self.panel_end.get())
                 }
                 Some((_, scroll)) => *scroll = scroll.saturating_add_signed(by as i16 * 3).min(self.panel_end.get()),
+                // an entry's box scrolls as its arrows do
+                None if let Some((_, scroll)) = &mut self.detail => *scroll = scroll.saturating_add_signed(by as i16 * 3),
                 // the wheel moves the view with the selection
                 None => {
                     self.view.set(None);
@@ -3287,16 +3289,6 @@ impl App {
                             self.open_plan(s);
                             self.sel = None;
                         }
-                        // an edit opens in place, numbered as its card, as
-                        // a click on its head does; a failed one opens its
-                        // error in the box
-                        None if !self.tern
-                            && matches!(self.entries[s].kind, Kind::Tool(ToolState::Ok | ToolState::Running))
-                            && !self.entries[s].diff.is_empty() =>
-                        {
-                            let open = self.opened.contains(&s);
-                            self.on_msg(tsp::Msg::Unfold(s, !open));
-                        }
                         None => self.detail = Some((s, 0)),
                     }
                 }
@@ -4398,11 +4390,20 @@ impl App {
             let text: Text = match e.kind {
                 Kind::Mine | Kind::Post { .. } | Kind::Text => md::render(body, w, Style::default()).into_iter().map(Line::from).collect::<Vec<_>>().into(),
                 _ => {
+                    // an edit numbered and whole, as its card opened
                     let lang = crate::syntax::lang(tsp::tool_line(&e.text).target);
-                    let mut lines: Vec<Line> = e.diff.iter().map(|(mark, l)| diff_line(*mark, l.clone(), w, lang)).collect();
+                    let mut lines = term::edit_lines(&e.diff, w, lang, usize::MAX).0;
                     lines.extend(body.lines().map(|l| Line::raw(l.to_owned())));
                     lines.into()
                 }
+            };
+            // a call's box names it: "Write paths.rs"
+            let call = match e.kind {
+                Kind::Tool(_) => {
+                    let t = tsp::tool_line(&e.text);
+                    format!("{} {} · ", t.name, t.target)
+                }
+                _ => String::new(),
             };
             // as tall as what it holds, wrapped, up to the screen
             let rows: usize = text.lines.iter().map(|l| l.width().max(1).div_ceil(w.max(1))).sum();
@@ -4411,7 +4412,7 @@ impl App {
             let p = Paragraph::new(text)
                 .wrap(Wrap { trim: false })
                 .scroll((scroll, 0))
-                .block(Block::default().borders(Borders::ALL).title(format!(" {} · {} · Esc closes ", e.at, e.who)));
+                .block(Block::default().borders(Borders::ALL).title(format!(" {} · {} · {call}Esc closes ", e.at, e.who)));
             f.render_widget(p, area);
         }
         if let Some((Panel::Diff, row)) = self.panel {
@@ -7746,40 +7747,28 @@ mod tests {
     }
 
     #[test]
-    fn enter_opens_an_edit_in_place_and_a_call_in_its_box() {
+    fn enter_opens_an_edit_numbered_in_its_box() {
         let mut app = app();
         let text = |app: &App| -> String {
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();
             term.draw(|f| app.draw(f)).unwrap();
             buffer_text(term.backend().buffer(), false)
         };
-        let enter = |app: &mut App| app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         let content = (1..=15).map(|n| format!("let x{n} = {n};")).collect::<Vec<_>>().join("\n");
         let input = serde_json::json!({ "file_path": "/x/a.rs", "content": content });
         app.agent_event(0, AgentEvent::ToolUse { id: "1".into(), name: "Write".into(), input });
         let w = app.entries.len() - 1;
         assert!(!text(&app).contains("let x15"));
+        // its box: the card's lines, whole, and the call in its title
         app.sel = Some(w);
-        enter(&mut app);
+        app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         let s = text(&app);
-        assert!(app.detail.is_none() && s.contains("15 + let x15 = 15;") && !s.contains("more lines"), "{s}");
-        enter(&mut app);
-        assert!(!app.opened.contains(&w) && !text(&app).contains("let x15"));
-        // a call's whole output is still its box, and a failed edit's error
-        tool(&mut app, "2", "ls");
-        let b = app.entries.len() - 1;
-        app.sel = Some(b);
-        enter(&mut app);
-        assert_eq!(app.detail, Some((b, 0)));
-        app.detail = None;
-        let input = serde_json::json!({ "file_path": "/x/a.rs", "old_string": "a", "new_string": "b" });
-        app.agent_event(0, AgentEvent::ToolUse { id: "3".into(), name: "Edit".into(), input });
-        app.agent_event(0, AgentEvent::ToolResult { id: "3".into(), is_error: true, text: "String to replace not found in file.".into() });
-        let f = app.entries.len() - 1;
-        assert!(!app.entries[f].diff.is_empty() && app.entries[f].kind == Kind::Tool(ToolState::Failed));
-        app.sel = Some(f);
-        enter(&mut app);
-        assert_eq!(app.detail, Some((f, 0)));
+        assert!(app.detail == Some((w, 0)) && s.contains(" 1 + let x1 = 1;") && s.contains("15 + let x15 = 15;"), "{s}");
+        assert!(s.contains("· Write /x/a.rs · Esc closes") && !s.contains("@@"), "{s}");
+        // the wheel scrolls it, the selection behind stays
+        app.handle(Ev::Scroll(1));
+        assert_eq!((app.detail, app.sel), (Some((w, 3)), Some(w)));
+        assert!(!text(&app).contains("let x1 = 1;"));
     }
 
     #[test]

@@ -161,24 +161,11 @@ impl App {
         }
         // an edit's lines, numbered as in its file; a long one folded
         if !e.diff.is_empty() {
-            let mut shown = 0;
-            let mut all = 0;
-            let hunks = diff_hunks(&e.diff);
-            // the numbers' column as wide as the largest of them, as Claude Code's
-            let digits = digits(&hunks);
-            for h in &hunks {
-                for (num, mark, text) in numbered(h) {
-                    all += 1;
-                    if !open && shown >= EDIT_LINES {
-                        continue;
-                    }
-                    shown += 1;
-                    let mut line =
-                        super::diff_line(mark, text.chars().take(body_w.saturating_sub(digits + 3)).collect(), body_w.saturating_sub(digits + 1), lang);
-                    line.spans.insert(0, Span::styled(num.map_or(" ".repeat(digits + 1), |n| format!("{n:>digits$} ")), dim));
-                    line.spans.insert(0, Span::raw(indent.clone()));
-                    lines.push(line);
-                }
+            let (rows, all) = edit_lines(&e.diff, body_w, lang, if open { usize::MAX } else { EDIT_LINES });
+            let shown = rows.len();
+            for mut line in rows {
+                line.spans.insert(0, Span::raw(indent.clone()));
+                lines.push(line);
             }
             if all > shown {
                 lines.push(body(vec![Span::styled(format!("… {} more lines: a click on the head opens them", all - shown), dim)]));
@@ -702,6 +689,26 @@ fn numbered(h: &tern_sdk::ui::Hunk) -> Vec<(Option<u64>, Mark, &str)> {
             }
         })
         .collect()
+}
+
+/// An edit's lines numbered as in its file, `w` wide, the first `n` of
+/// them; and how many it has. Its card and its box both draw them.
+pub(super) fn edit_lines(diff: &[(Mark, String)], w: usize, lang: Option<crate::syntax::Lang>, n: usize) -> (Vec<Line<'static>>, usize) {
+    let dim = Style::default().fg(Color::DarkGray);
+    let hunks = diff_hunks(diff);
+    // the numbers' column as wide as the largest of them, as Claude Code's
+    let digits = digits(&hunks);
+    let rows: Vec<_> = hunks.iter().flat_map(numbered).collect();
+    let lines = rows
+        .iter()
+        .take(n)
+        .map(|&(num, mark, text)| {
+            let mut line = super::diff_line(mark, text.chars().take(w.saturating_sub(digits + 3)).collect(), w.saturating_sub(digits + 1), lang);
+            line.spans.insert(0, Span::styled(num.map_or(" ".repeat(digits + 1), |n| format!("{n:>digits$} ")), dim));
+            line
+        })
+        .collect();
+    (lines, rows.len())
 }
 
 /// The numbers' column of hunks, as wide as the largest number in them.
