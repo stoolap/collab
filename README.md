@@ -122,7 +122,7 @@ the commands and keys:
 | `/restart` | rebuild collab (in its own repo), then stop every member and start again |
 | `/pause`, `/resume` | let members end their turns and send them nothing new; then let what waited go |
 | `/clear` | clear the stream back to the welcome; spend, activity and the board stay |
-| `/copy` | copy a recent message, or a code block, command, sha or link in it (tern) |
+| `/copy` | copy a recent message, or a code block, command, sha or link in it |
 | `/uses` | how often you used each command and button, kept on this machine only |
 | `/help` | the commands and keys |
 | `/quit` | stop every member and leave (Ctrl+D too) |

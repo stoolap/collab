@@ -671,7 +671,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/pause", "let members end the turns under way, then send them nothing new: posts and wakes wait; a restart ends the pause"),
     ("/resume", "end /pause: what waited goes to the members"),
     ("/clear", "clear the stream back to the welcome; spend, activity and the board stay"),
-    ("/copy", "copy a recent message, or a code block, command, sha or link in it (tern)"),
+    ("/copy", "copy a recent message, or a code block, command, sha or link in it"),
     ("/uses", "how often you used each command and button, kept on this machine only; the commands never used last"),
     ("/spend", "what the group spent: in all, a merge and a task on average, the limits, each day, each member's context, who worked when"),
     ("/tape", "the Work Tape: each member's calls and each task's stages in time; a member's name opens its stream"),
@@ -2929,6 +2929,34 @@ impl App {
             }
             return;
         }
+        // the Copy picker's: ↑↓ a row, Enter copies it by OSC 52 (as a
+        // click on it in tern), PgUp PgDn scroll its preview
+        if !self.tern
+            && let Some((Panel::Copy, scroll)) = self.panel
+        {
+            let ids: Vec<String> = self.copy_rows().into_iter().map(|r| r.0).collect();
+            let at = ids.iter().position(|id| *id == self.copy_pick).unwrap_or(0);
+            match k.code {
+                KeyCode::Up | KeyCode::Down if !ids.is_empty() => {
+                    let to = if k.code == KeyCode::Up { at.saturating_sub(1) } else { (at + 1).min(ids.len() - 1) };
+                    self.copy_pick = ids[to].clone();
+                    self.panel = Some((Panel::Copy, 0));
+                }
+                KeyCode::PageUp => self.panel = Some((Panel::Copy, scroll.saturating_sub(10))),
+                KeyCode::PageDown => self.panel = Some((Panel::Copy, scroll.saturating_add(10))),
+                KeyCode::Enter if !ids.is_empty() => {
+                    if let Some(osc) = self.on_msg(tsp::Msg::Copy(ids[at].clone())).copy {
+                        let mut out = io::stdout();
+                        let _ = out.write_all(osc.as_bytes());
+                        let _ = out.flush();
+                        self.info("copied: the terminal puts it on the clipboard if it takes OSC 52".into());
+                    }
+                }
+                KeyCode::Esc | KeyCode::Char('q') => self.panel = None,
+                _ => {}
+            }
+            return;
+        }
         // Ctrl+B: the Branch panel, as the branch seg's click in tern
         if !self.tern && ctrl && k.code == KeyCode::Char('b') {
             return self.open_branch();
@@ -3245,7 +3273,7 @@ impl App {
             "$" if !rest.is_empty() => self.shell(rest),
             // both screens list them in a panel
             "/help" => self.panel = Some((Panel::Keys, 0)),
-            "/copy" if self.tern => {
+            "/copy" => {
                 self.copy_pick.clear();
                 self.panel = Some((Panel::Copy, 0));
             }
@@ -4227,6 +4255,9 @@ impl App {
         }
         if let Some((Panel::Branch, scroll)) = self.panel.filter(|_| !self.tern) {
             return self.draw_branch(f, f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 }), scroll);
+        }
+        if let Some((Panel::Copy, scroll)) = self.panel.filter(|_| !self.tern) {
+            return self.draw_copy(f, f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 }), scroll);
         }
         if let Some((Panel::Context, _)) = self.panel.filter(|_| !self.tern) {
             return self.draw_context(f, f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 }));
@@ -5261,6 +5292,50 @@ impl App {
             }
         }
         f.render_widget(Paragraph::new(lines).scroll((scroll, 0)), right.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }));
+    }
+
+    /// The Copy picker, as tern's: the stream's latest messages and shell
+    /// commands, each followed by the code blocks, links and shas in it;
+    /// the picked one whole at the right, `scroll` lines down.
+    fn draw_copy(&self, f: &mut Frame, area: Rect, scroll: u16) {
+        let dim = Style::default().fg(Color::DarkGray);
+        let block = Block::default()
+            .borders(Borders::ALL)
+            .title(" Copy ")
+            .title_bottom(Line::styled(" ↑↓ pick · Enter copies it · PgUp PgDn scroll · Esc closes ", dim));
+        f.render_widget(Clear, area);
+        let inner = block.inner(area);
+        f.render_widget(block, area);
+        let [left, right] = Layout::horizontal([Constraint::Percentage(45), Constraint::Percentage(55)]).areas(inner);
+        let rows = self.copy_rows();
+        let at = rows.iter().position(|r| r.0 == self.copy_pick).unwrap_or(0);
+        let w = left.width.saturating_sub(5) as usize;
+        let lines: Vec<Line> = rows
+            .iter()
+            .enumerate()
+            .map(|(n, (id, icon, label, _))| {
+                // a piece of a message under it, indented
+                let (pad, mark) = match *icon {
+                    // its label starts "$ " already
+                    "terminal" => ("", " "),
+                    "message" => ("", "◆"),
+                    _ if id.contains('.') => ("  ", "·"),
+                    _ => ("", "·"),
+                };
+                let line = Line::from(vec![Span::styled(format!("{pad}{mark} "), dim), Span::raw(cut(label, w.saturating_sub(pad.len())))]);
+                if n == at { line.patch_style(Modifier::REVERSED) } else { line }
+            })
+            .collect();
+        let top = at.saturating_sub(left.height.saturating_sub(1) as usize);
+        f.render_widget(
+            Paragraph::new(lines).scroll((top.min(u16::MAX as usize) as u16, 0)).block(Block::default().borders(Borders::RIGHT).border_style(dim)),
+            left,
+        );
+        let preview = match rows.get(at) {
+            Some((.., text)) => Paragraph::new(text.clone()).wrap(Wrap { trim: false }).scroll((scroll, 0)),
+            None => Paragraph::new(Line::styled("nothing to copy yet", dim)),
+        };
+        f.render_widget(preview, right.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }));
     }
 
     /// The Context picker, as tern's: the members, each with how full its
@@ -8047,6 +8122,35 @@ mod tests {
         app.key(KeyEvent::from(KeyCode::Char('m')));
         assert!(app.panel.is_some());
         app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+        assert!(app.panel.is_none());
+    }
+
+    #[test]
+    fn copy_lists_the_latest_messages_and_their_pieces_and_enter_copies_one() {
+        let mut app = app();
+        let text = "Merged at 22786fe, see https://github.com/stoolap/collab/pull/12.\n```\ncargo test\n```";
+        app.entry("bob", Some(0), Kind::Post { to_me: false }, format!("[finding] {text}"), String::new());
+        let input = serde_json::to_string_pretty(&serde_json::json!({ "command": "cd x &&\ncargo test" })).unwrap();
+        app.entry("alice", Some(0), Kind::Tool(ToolState::Ok), "Bash cd x &&".into(), format!("{input}\n\n── result ──\nok"));
+        app.submit("/copy");
+        assert!(app.panel == Some((Panel::Copy, 0)));
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+        let mut draw = |app: &mut App| {
+            term.draw(|f| app.draw(f)).unwrap();
+            buffer_text(term.backend().buffer(), false)
+        };
+        // newest first: the command whole in the preview; the post, then
+        // what is in it under it
+        let s = draw(&mut app);
+        assert!(
+            s.contains("  $ cd x &&") && !s.contains("$ $") && s.contains("◆ @bob: Merged at 22786fe") && s.contains("  · 22786fe") && s.contains("cargo test"),
+            "{s}"
+        );
+        app.key(KeyEvent::from(KeyCode::Down));
+        app.key(KeyEvent::from(KeyCode::Down));
+        assert_eq!(app.copy_pick, "0.0");
+        app.key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(app.copied.as_ref().map(|c| c.1.as_str()), Some("22786fe"));
         assert!(app.panel.is_none());
     }
 

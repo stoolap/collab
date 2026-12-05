@@ -2926,7 +2926,7 @@ impl App {
     /// What /copy offers, newest first: the stream's last COPY_SHOWN
     /// messages and shell commands, each followed by the code blocks, links
     /// and commit shas in it; each its id, icon, label and the text copied.
-    fn copy_rows(&self) -> Vec<(String, &'static str, String, String)> {
+    pub(super) fn copy_rows(&self) -> Vec<(String, &'static str, String, String)> {
         let mut rows = Vec::new();
         let said = (0..self.entries.len()).rev().filter(|&i| self.visible(&self.entries[i])).filter_map(|i| {
             let e = &self.entries[i];
