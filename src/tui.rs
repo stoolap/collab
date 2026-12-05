@@ -408,6 +408,8 @@ struct App {
     /// How far the open panel scrolls, as last drawn: its wrapped lines
     /// past its height.
     panel_end: std::cell::Cell<u16>,
+    /// How far an entry's open box scrolls, as last drawn.
+    detail_end: std::cell::Cell<u16>,
     /// The entry the stream ended at, as last drawn: a click selects in
     /// place, the view staying.
     view: std::cell::Cell<Option<usize>>,
@@ -803,6 +805,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         peek: None,
         hits: Default::default(),
         panel_end: std::cell::Cell::new(0),
+        detail_end: std::cell::Cell::new(0),
         view: std::cell::Cell::new(None),
         list_top: std::cell::Cell::new(0),
         pick: 0,
@@ -1424,7 +1427,7 @@ impl App {
                 }
                 Some((_, scroll)) => *scroll = scroll.saturating_add_signed(by as i16 * 3).min(self.panel_end.get()),
                 // an entry's box scrolls as its arrows do
-                None if let Some((_, scroll)) = &mut self.detail => *scroll = scroll.saturating_add_signed(by as i16 * 3),
+                None if self.detail.is_some() => self.scroll_detail(by * 3),
                 // the wheel moves the view with the selection
                 None => {
                     self.view.set(None);
@@ -3145,13 +3148,13 @@ impl App {
             };
             return;
         }
-        if let Some((ix, scroll)) = self.detail {
+        if self.detail.is_some() {
             match k.code {
                 KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => self.detail = None,
-                KeyCode::Up => self.detail = Some((ix, scroll.saturating_sub(1))),
-                KeyCode::Down => self.detail = Some((ix, scroll.saturating_add(1))),
-                KeyCode::PageUp => self.detail = Some((ix, scroll.saturating_sub(20))),
-                KeyCode::PageDown => self.detail = Some((ix, scroll.saturating_add(20))),
+                KeyCode::Up => self.scroll_detail(-1),
+                KeyCode::Down => self.scroll_detail(1),
+                KeyCode::PageUp => self.scroll_detail(-20),
+                KeyCode::PageDown => self.scroll_detail(20),
                 _ => {}
             }
             return;
@@ -3334,6 +3337,14 @@ impl App {
             Filter::All => !e.hidden,
             Filter::Group => matches!(e.kind, Kind::Mine | Kind::Post { .. } | Kind::Notice),
             Filter::Agent(i) => e.agent == Some(i) || e.who == self.agents[i].name,
+        }
+    }
+
+    /// The open box scrolled `by` rows, never past its last line.
+    fn scroll_detail(&mut self, by: isize) {
+        let end = self.detail_end.get();
+        if let Some((_, scroll)) = &mut self.detail {
+            *scroll = (*scroll).min(end).saturating_add_signed(by as i16).min(end);
         }
     }
 
@@ -4397,7 +4408,7 @@ impl App {
                 _ => {
                     // an edit numbered and whole, as its card opened
                     let lang = crate::syntax::lang(tsp::tool_line(&e.text).target);
-                    let mut lines = term::edit_lines(&e.diff, w, lang, usize::MAX).0;
+                    let mut lines = term::edit_lines(&e.diff, w, lang, usize::MAX, true).0;
                     lines.extend(body.lines().map(|l| Line::raw(l.to_owned())));
                     lines.into()
                 }
@@ -4410,15 +4421,17 @@ impl App {
                 }
                 _ => String::new(),
             };
-            // as tall as what it holds, wrapped, up to the screen
-            let rows: usize = text.lines.iter().map(|l| l.width().max(1).div_ceil(w.max(1))).sum();
-            let area = Rect { height: area.height.min(rows as u16 + 2), ..area };
-            f.render_widget(Clear, area);
             let p = Paragraph::new(text)
                 .wrap(Wrap { trim: false })
-                .scroll((scroll, 0))
                 .block(Block::default().borders(Borders::ALL).title(format!(" {} · {} · {call}Esc closes ", e.at, e.who)));
-            f.render_widget(p, area);
+            // as tall as what it holds, wrapped as drawn (borders in), up to
+            // the screen; it scrolls no further than its last line
+            let need = p.line_count(area.width).min(u16::MAX as usize) as u16;
+            let area = Rect { height: area.height.min(need), ..area };
+            let end = need.saturating_sub(area.height);
+            self.detail_end.set(end);
+            f.render_widget(Clear, area);
+            f.render_widget(p.scroll((scroll.min(end), 0)), area);
         }
         if let Some((Panel::Diff, row)) = self.panel {
             return self.draw_diff(f, room, row as usize);
@@ -7046,6 +7059,7 @@ impl App {
             peek: None,
             hits: Default::default(),
             panel_end: std::cell::Cell::new(0),
+            detail_end: std::cell::Cell::new(0),
             view: std::cell::Cell::new(None),
             list_top: std::cell::Cell::new(0),
             pick: 0,
@@ -7793,10 +7807,55 @@ mod tests {
         let s = text(&app);
         assert!(app.detail == Some((w, 0)) && s.contains(" 1 + let x1 = 1;") && s.contains("15 + let x15 = 15;"), "{s}");
         assert!(s.contains("· Write /x/a.rs · Esc closes") && !s.contains("@@"), "{s}");
-        // the wheel scrolls it, the selection behind stays
+        // the wheel is the box's, the selection behind stays; it all
+        // fits, so it does not scroll
         app.handle(Ev::Scroll(1));
-        assert_eq!((app.detail, app.sel), (Some((w, 3)), Some(w)));
-        assert!(!text(&app).contains("let x1 = 1;"));
+        assert_eq!((app.detail, app.sel), (Some((w, 0)), Some(w)));
+    }
+
+    #[test]
+    fn box_shows_a_long_edit_line_whole_and_scrolls_to_its_end() {
+        let mut app = app();
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();
+        // as typed, with a message sent: the arrows are the box's, not the composer's recall
+        app.sent = vec!["@alice go".into()];
+        let key = |app: &mut App, code| app.handle(Ev::Key(KeyEvent::new(code, KeyModifiers::NONE)));
+        // a line wider than the box: the card cuts it, the box goes on
+        // under its text, on its green ground
+        let long = format!("let s = \"{}END\";", "word ".repeat(30));
+        let input = serde_json::json!({ "file_path": "/x/a.rs", "old_string": "a", "new_string": long });
+        app.agent_event(0, AgentEvent::ToolUse { id: "1".into(), name: "Edit".into(), input });
+        let ix = app.entries.len() - 1;
+        term.draw(|f| app.draw(f)).unwrap();
+        assert!(!buffer_text(term.backend().buffer(), false).contains("END"));
+        app.sel = Some(ix);
+        key(&mut app, KeyCode::Enter);
+        term.draw(|f| app.draw(f)).unwrap();
+        let buf = term.backend().buffer();
+        let s = buffer_text(buf, false);
+        let (y, row) = s.lines().enumerate().find(|(_, l)| l.contains("END")).unwrap_or_else(|| panic!("{s}"));
+        assert!(!row.contains('+') && row.contains("word"), "{s}");
+        let x = row.chars().position(|c| c == 'E').unwrap() as u16;
+        assert_eq!(buf[(x, y as u16)].bg, ADD_BG);
+        key(&mut app, KeyCode::Esc);
+        // a long box: PgDn and the wheel stop at its last line, one Up moves it
+        let content = (1..=80).map(|n| format!("let x{n} = {n};")).collect::<Vec<_>>().join("\n");
+        let input = serde_json::json!({ "file_path": "/x/b.rs", "content": content });
+        app.agent_event(0, AgentEvent::ToolUse { id: "2".into(), name: "Write".into(), input });
+        app.sel = Some(app.entries.len() - 1);
+        key(&mut app, KeyCode::Enter);
+        term.draw(|f| app.draw(f)).unwrap();
+        let end = app.detail_end.get();
+        assert!(end > 0 && end < 80, "{end}");
+        for _ in 0..5 {
+            key(&mut app, KeyCode::PageDown);
+            app.handle(Ev::Scroll(1));
+        }
+        assert_eq!(app.detail.unwrap().1, end);
+        term.draw(|f| app.draw(f)).unwrap();
+        assert!(buffer_text(term.backend().buffer(), false).contains("80 + let x80 = 80;"));
+        key(&mut app, KeyCode::Up);
+        assert_eq!((app.detail.unwrap().1, app.input.text()), (end - 1, ""));
     }
 
     #[test]

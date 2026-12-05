@@ -1664,7 +1664,8 @@ impl App {
         // a recalled "/restart" opens the / list: the walk goes on past it,
         // not into the list
         let walking = self.recall.as_ref().is_some_and(|(at, _)| self.sent.get(*at).is_some_and(|s| s == self.input.text()));
-        if self.sent.is_empty() || self.panel.is_some() || self.searching.is_some() || (!walking && !self.list().is_empty()) {
+        // an entry's open box takes the arrows to scroll
+        if self.sent.is_empty() || self.panel.is_some() || self.detail.is_some() || self.searching.is_some() || (!walking && !self.list().is_empty()) {
             return false;
         }
         // a recalled message edited is the new draft: the walk starts again from it

@@ -161,7 +161,7 @@ impl App {
         }
         // an edit's lines, numbered as in its file; a long one folded
         if !e.diff.is_empty() {
-            let (rows, all) = edit_lines(&e.diff, body_w, lang, if open { usize::MAX } else { EDIT_LINES });
+            let (rows, all) = edit_lines(&e.diff, body_w, lang, if open { usize::MAX } else { EDIT_LINES }, false);
             let shown = rows.len();
             for mut line in rows {
                 line.spans.insert(0, Span::raw(indent.clone()));
@@ -692,22 +692,33 @@ fn numbered(h: &tern_sdk::ui::Hunk) -> Vec<(Option<u64>, Mark, &str)> {
 }
 
 /// An edit's lines numbered as in its file, `w` wide, the first `n` of
-/// them; and how many it has. Its card and its box both draw them.
-pub(super) fn edit_lines(diff: &[(Mark, String)], w: usize, lang: Option<crate::syntax::Lang>, n: usize) -> (Vec<Line<'static>>, usize) {
+/// them, a long one cut or, `whole`, its rest on the rows under its text;
+/// and how many it has. Its card and its box both draw them.
+pub(super) fn edit_lines(diff: &[(Mark, String)], w: usize, lang: Option<crate::syntax::Lang>, n: usize, whole: bool) -> (Vec<Line<'static>>, usize) {
     let dim = Style::default().fg(Color::DarkGray);
     let hunks = diff_hunks(diff);
     // the numbers' column as wide as the largest of them, as Claude Code's
     let digits = digits(&hunks);
+    let room = w.saturating_sub(digits + 3).max(1);
     let rows: Vec<_> = hunks.iter().flat_map(numbered).collect();
-    let lines = rows
-        .iter()
-        .take(n)
-        .map(|&(num, mark, text)| {
-            let mut line = super::diff_line(mark, text.chars().take(w.saturating_sub(digits + 3)).collect(), w.saturating_sub(digits + 1), lang);
-            line.spans.insert(0, Span::styled(num.map_or(" ".repeat(digits + 1), |n| format!("{n:>digits$} ")), dim));
-            line
-        })
-        .collect();
+    let mut lines = Vec::new();
+    for &(num, mark, text) in rows.iter().take(n) {
+        let chars: Vec<char> = text.chars().collect();
+        let pieces = if whole { chars.len().div_ceil(room).max(1) } else { 1 };
+        for k in 0..pieces {
+            let mut line = super::diff_line(mark, chars.iter().skip(k * room).take(room).collect(), w.saturating_sub(digits + 1), lang);
+            let col = match num {
+                Some(n) if k == 0 => format!("{n:>digits$} "),
+                _ => " ".repeat(digits + 1),
+            };
+            // the rest goes on under the text, not the sign
+            if k > 0 {
+                line.spans[0].content = "  ".into();
+            }
+            line.spans.insert(0, Span::styled(col, dim));
+            lines.push(line);
+        }
+    }
     (lines, rows.len())
 }
 
