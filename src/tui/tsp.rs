@@ -132,6 +132,8 @@ pub(super) enum Msg {
     Inbox,
     /// A click on the keys seg: the keys and commands open, or close.
     Keys,
+    /// A click on the $ seg: what the group spent opens, or closes.
+    Spend,
     /// A post in the inbox: the stream shows it, the inbox closed.
     Goto(usize),
     /// A tool card or run opened (true) or closed: an old one carries its
@@ -286,6 +288,9 @@ impl App {
                 }
                 Ok(Some(Input::Msg(Msg::Keys, _))) => {
                     self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Keys)).then_some((Panel::Keys, 0));
+                }
+                Ok(Some(Input::Msg(Msg::Spend, _))) => {
+                    self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Spend)).then_some((Panel::Spend, 0));
                 }
                 Ok(Some(Input::Msg(Msg::Goto(i), _))) => {
                     self.goto(i);
@@ -714,6 +719,7 @@ impl App {
             Some((Panel::Keys, _)) => layer.push(keys_panel(self.rules_help())),
             Some((Panel::Diff, _)) => layer.extend(self.diff_panel()),
             Some((Panel::Branch, _)) => layer.push(self.branch_picker()),
+            Some((Panel::Spend, _)) => layer.push(sheet("spend", "Spend", self.spend())),
             None => {}
         }
         // tern's composer, as omp builds it: the box is the col's role, the
@@ -1253,7 +1259,7 @@ impl App {
         // each member's own is on its tray card
         let spend: f64 = self.agents.iter().filter(|a| !a.removed).map(|a| a.cost()).sum();
         if spend > 0.0 {
-            place = place.child(ui::seg(format!("${spend:.2}")).key("spend").tone(Tone::Muted).prop("title", "What the group has spent"));
+            place = place.child(ui::seg(format!("${spend:.2}")).key("spend").tone(Tone::Muted).prop("title", "What the group has spent").on_click(Msg::Spend));
         }
         let working = self.agents.iter().any(|a| !a.removed && matches!(a.status, Status::Working | Status::Asking));
         let end: Node<Msg> = if working {
@@ -1331,6 +1337,51 @@ impl App {
             .on_action_with("fleet.tape", move |a| Msg::Tape(value(a) == "on"))
             .on_action_with("tray.thread", move |a| Msg::Thread(value(a)));
         ui::overlay().key("tape").role("omp.overlay.tape").size(ui::OverlaySize::Full).prop("modal", true).child(tape).into()
+    }
+
+    /// The Spend sheet, as omp's /usage has it: the group's spend, the mean
+    /// cost of a merge and of a task as tiles; each merge's group cost in
+    /// task order as a line, a saving's before and after; a row per member.
+    fn spend(&self) -> Vec<Node<Msg>> {
+        let mut measured = Vec::new();
+        let _ = self.hub.metrics(&mut measured);
+        // a metric's last value per task, in task order
+        let of = |name: &str| measured.iter().filter(|m| m.name == name).map(|m| m.last).collect::<Vec<f64>>();
+        let (merges, tasks) = (of("group cost"), of("cost"));
+        let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+        let members: Vec<_> = self.agents.iter().filter(|a| !a.removed).collect();
+        let stat = |key: &str, label: &str, value: String, sub: String| -> Node<Msg> {
+            ui::col()
+                .key(key.to_owned())
+                .role("omp.usage.stat")
+                .child(ui::text(label.to_owned()).key("label").role("omp.usage.stat.label"))
+                .child(ui::text(value).key("value").role("omp.usage.stat.value"))
+                .child(ui::text(sub).key("sub").role("omp.usage.stat.sub"))
+                .into()
+        };
+        // short words: the sheet's tiles are narrow
+        let mut stats = vec![stat("total", "Spent", format!("${:.2}", members.iter().map(|a| a.cost()).sum::<f64>()), "so far".to_owned())];
+        if !merges.is_empty() {
+            stats.push(stat("merge", "Merge", format!("${:.2}", mean(&merges)), format!("mean of {}", merges.len())));
+        }
+        if !tasks.is_empty() {
+            stats.push(stat("task", "Task", format!("${:.2}", mean(&tasks)), format!("mean of {}", tasks.len())));
+        }
+        let mut rows: Vec<Node<Msg>> = vec![ui::row().key("stats").role("omp.usage.stats").children(stats).into()];
+        if merges.len() > 1 {
+            let points: Vec<_> = merges.iter().map(|&value| ui::Point { value, ..ui::Point::default() }).collect();
+            let summary = format!("each merge's group cost, ${:.2} → ${:.2}", merges[0], merges[merges.len() - 1]);
+            rows.push(ui::chart(ui::ChartKind::Line).series(points).summary(summary).unit("$").last(true).key("merges").into());
+        }
+        let items = members
+            .iter()
+            .map(|a| {
+                let context = if a.window > 0 { format!("{}K of {}K tokens", a.context / 1000, a.window / 1000) } else { String::new() };
+                ui::item(format!("@{}", a.name)).key(a.name.clone()).detail(context).value(format!("${:.2}", a.cost())).into()
+            })
+            .collect::<Vec<Node<Msg>>>();
+        rows.push(ui::list().key("members").children(items).into());
+        rows
     }
 
     /// A row's click in My messages: its post whole in the sheet, and it
@@ -2682,6 +2733,53 @@ mod tests {
         // Ctrl+D leaves, not Ctrl+C
         assert!(s.contains(r#"{"t":"ctrl+d","s":"key"}"#) && !s.contains("ctrl+c"), "{s}");
         // Esc closes it, as any panel
+        app.key(KeyEvent::from(KeyCode::Esc));
+        assert!(app.panel.is_none());
+    }
+
+    #[test]
+    fn the_spend_seg_opens_what_the_group_spent() {
+        let mut app = app();
+        app.tern = true;
+        app.entry("semih", None, Kind::Mine, "hi".into(), String::new());
+        let sheet = |app: &App| {
+            let view = app.view();
+            let o = view.regions()[2].expect("the layer").child_nodes()[0].to_json();
+            assert_eq!((&o["p"]["head"], &o["p"]["actions"]["outside"]), (&serde_json::json!("Spend"), &serde_json::json!("close")));
+            o
+        };
+        // nothing measured yet: the spend tile and the members, no means
+        app.agents[0].on_turn_end(1.5, 0);
+        (app.agents[0].context, app.agents[0].window) = (130_000, 1_000_000);
+        app.panel = Some((Panel::Spend, 0));
+        let o = sheet(&app);
+        let tiles = o["c"][0]["c"].as_array().unwrap();
+        assert_eq!(tiles.len(), 1);
+        assert_eq!((&tiles[0]["c"][1]["p"]["text"], &tiles[0]["p"]["role"]), (&serde_json::json!("$1.50"), &serde_json::json!("omp.usage.stat")));
+        let members = o["c"][1].to_string();
+        assert!(members.contains("@alice") && members.contains("$1.50") && members.contains("130K of 1000K tokens"), "{members}");
+        // each merge's group cost and each task's cost: their means, and
+        // the merges in task order as a line
+        app.hub
+            .write(|s| {
+                s.add_metric(7, "collab", "group cost", 4.0, Some("$"), None, None)?;
+                s.add_metric(8, "collab", "group cost", 2.0, Some("$"), None, None)?;
+                s.add_metric(8, "collab", "cost", 1.0, Some("$"), None, None).map(drop)
+            })
+            .unwrap();
+        let o = sheet(&app);
+        let tiles = o["c"][0]["c"].as_array().unwrap();
+        let said: Vec<_> = tiles.iter().map(|t| (t["c"][0]["p"]["text"].clone(), t["c"][1]["p"]["text"].clone(), t["c"][2]["p"]["text"].clone())).collect();
+        assert_eq!(
+            said,
+            [
+                (serde_json::json!("Spent"), serde_json::json!("$1.50"), serde_json::json!("so far")),
+                (serde_json::json!("Merge"), serde_json::json!("$3.00"), serde_json::json!("mean of 2")),
+                (serde_json::json!("Task"), serde_json::json!("$1.00"), serde_json::json!("mean of 1")),
+            ]
+        );
+        let chart = o["c"][1].to_string();
+        assert!(chart.contains("$4.00 → $2.00"), "{chart}");
         app.key(KeyEvent::from(KeyCode::Esc));
         assert!(app.panel.is_none());
     }

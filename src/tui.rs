@@ -67,6 +67,9 @@ enum Panel {
     /// only: the branch seg's click); what it shows is in
     /// `App::log`.
     Branch,
+    /// What the group spent, per merge, per task and per member (tern
+    /// only: the $ seg's click).
+    Spend,
 }
 
 enum Ev {
@@ -2630,7 +2633,7 @@ impl App {
                     }
                     " Tasks · ↑↓ scroll · Esc closes "
                 }
-                Panel::Members | Panel::Member(_) | Panel::Inbox | Panel::Keys | Panel::Diff | Panel::Branch => {
+                Panel::Members | Panel::Member(_) | Panel::Inbox | Panel::Keys | Panel::Diff | Panel::Branch | Panel::Spend => {
                     let dim = Style::default().fg(Color::DarkGray);
                     for a in self.agents.iter().filter(|a| !a.removed) {
                         let (dot, color) = dot(a);
