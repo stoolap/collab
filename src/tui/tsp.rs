@@ -3129,9 +3129,9 @@ impl App {
     /// The Members window, as omp's model selector (semih #4742, #4779):
     /// the members in the rail at the left, each by its avatar and a dot
     /// of its state; the picked one's models as rows, the one it runs on
-    /// checked; in the preview its effort as a slider of steps, default
-    /// then low to max (semih #6008), over its row (state, task, context,
-    /// spend). A click or a drag switches at once.
+    /// checked; in the preview its effort, its glyph and name over the
+    /// levels by name, default then low to max, its own lit (semih #6052),
+    /// over its row (state, task, context, spend). A click switches at once.
     fn members_picker(&self) -> Node<Msg> {
         use ui::{PickerItem, Scope};
         let members: Vec<(usize, &Agent)> = self.agents.iter().enumerate().filter(|(_, a)| !a.removed).collect();
@@ -3181,23 +3181,20 @@ impl App {
                 item
             })
             .collect();
-        // the slider's steps: 0 default, Claude Code's own, then low .. max
-        let levels = super::EFFORTS.len() - 1;
-        let step = super::EFFORTS.iter().position(|&e| e == effort).filter(|&n| n < levels).map_or(0, |n| n + 1);
-        let named = if step == 0 { "default, Claude Code's own".to_owned() } else { effort.to_owned() };
-        let slider = ui::slider()
-            .key("effort")
-            .label(format!("Effort · {named}"))
-            .min(0.0)
-            .max(levels as f64)
-            .step(1.0)
-            .ticks(true)
-            .variant(ui::SliderVariant::Accent)
-            .value(step as f64)
-            .on_change(move |c| {
-                let n = c.value.as_f64().unwrap_or_default() as usize;
-                Msg::SetEffort(i, if n == 0 { "default" } else { super::EFFORTS[(n - 1).min(levels - 1)] }.to_owned())
-            });
+        // the levels by name in a segmented strip, the member's lit, under
+        // its glyph and name (semih #6052: the slider's 0-5 said nothing)
+        let named = if effort == "default" { "default, Claude Code's own" } else { effort };
+        let mut head = ui::row().key("effort-head").gap(ui::Gap::Sm);
+        if effort != "default" {
+            head = head.child(ui::effort(effort));
+        }
+        let head = head.child(ui::text(vec![ui::span("Effort · ").style(ui::Token::Muted), ui::span(named).style(ui::Token::Strong)]));
+        // default first, then low .. max
+        let tabs = std::iter::once(&"default")
+            .chain(&super::EFFORTS[..super::EFFORTS.len() - 1])
+            .fold(ui::tabs().key("effort").variant("segmented").active(effort.to_owned()), |t, &e| t.tab(e, e))
+            .on_select(move |e| Msg::SetEffort(i, e.to_owned()));
+        let pick = ui::col().key("effort-pick").child(head).child(tabs);
         let mut board = String::new();
         let _ = self.hub.board(&mut board);
         picker = picker
@@ -3207,7 +3204,7 @@ impl App {
             .current(vec![model.to_owned()])
             .selected(model.to_owned())
             .on_select(move |m| Msg::SetModel(i, m.to_owned()))
-            .child(ui::col().key("member").gap(ui::Gap::Sm).child(slider).child(self.agent_row(a, &board)));
+            .child(ui::col().key("member").gap(ui::Gap::Sm).child(pick).child(self.agent_row(a, &board)));
         picker.into()
     }
 
@@ -7004,16 +7001,17 @@ mod tests {
         assert!(row.contains(r#"{"t":"task 3 ⊂ 1 (@alice) Docs: the poll","s":"dim"}"#), "{row}");
         // as omp's model selector (semih #4779): the members in the rail,
         // the picked one's models as rows, the one it runs on checked; its
-        // effort a slider over its row, default 0 then low 1 .. max 5
-        let effort = |app: &App| app.view().regions()[2].unwrap().child_nodes()[0].child_nodes()[0].child_nodes()[0].props().clone();
+        // effort over its row: its glyph and name, then the levels by name,
+        // default then low .. max, its own lit (semih #6052)
+        let effort = |app: &App| app.view().regions()[2].unwrap().child_nodes()[0].child_nodes()[0].child_nodes()[0].to_json().to_string();
         let s = effort(&app);
-        assert_eq!(
-            (&s["label"], &s["value"], &s["max"], &s["ticks"]),
-            (&serde_json::json!("Effort · default, Claude Code's own"), &serde_json::json!(0.0), &serde_json::json!(5.0), &serde_json::json!(true))
-        );
+        assert!(s.contains("Effort · ") && s.contains("default, Claude Code's own") && !s.contains(r#""kind":"effort""#), "{s}");
+        assert!(s.contains(r#""active":"default""#) && s.contains(r#""variant":"segmented""#) && !s.contains("slider"), "{s}");
+        let names: Vec<_> = s.match_indices(r#""id":""#).map(|(n, _)| s[n + 6..].split('"').next().unwrap()).collect();
+        assert_eq!(names, ["default", "low", "medium", "high", "xhigh", "max"], "{s}");
         app.agents[0].effort = Some("high".into());
         let s = effort(&app);
-        assert_eq!((&s["label"], &s["value"]), (&serde_json::json!("Effort · high"), &serde_json::json!(3.0)));
+        assert!(s.contains(r#""active":"high""#) && s.contains(r#""level":"high""#) && s.contains(r#""t":"high""#), "{s}");
         let props = |app: &App| app.view().regions()[2].unwrap().child_nodes()[0].props().clone();
         let p = props(&app);
         let rail: Vec<_> = p["scopes"].as_array().unwrap().iter().map(|s| s["label"].as_str().unwrap().to_owned()).collect();
