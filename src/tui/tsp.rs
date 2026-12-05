@@ -1390,28 +1390,6 @@ impl App {
             };
             bar = bar.child(seg.key(format!("poll{id}")).side(Side::Right).prop("icon", "list-checks"));
         }
-        // the person's inbox, always there: what is unread in the warning
-        // tone (it shows on the icon); a click opens the posts to the person.
-        // At the left, apart from the restart at the right. An envelope:
-        // tern's icon set has none, so its Nerd Font glyph,
-        // which tern draws as an icon in the text; with no icon slot the
-        // tone shows on the text, through collab's sheet.
-        let n = self.unread.len();
-        // its key in its hover tip and in /help, not on the bar (semih
-        // #5014); beside the composer the room is short, so with news its
-        // name goes, the count stays
-        let name = if self.wide && n > 0 { "" } else { "My Messages" };
-        let inbox = if n == 0 {
-            ui::seg(format!("{ENVELOPE}{name}"))
-        } else {
-            let sep = if name.is_empty() { "" } else { " · " };
-            ui::seg(format!("{ENVELOPE}{name}{sep}{n} new")).tone(Tone::Warning)
-        };
-        let inbox = inbox.prop("title", "My Messages  Ctrl+P");
-        // on the welcome there is nothing in it, and the keys are in its tip's /help
-        if !fresh || n > 0 {
-            bar = bar.child(inbox.key("unread").prop("priority", 3).on_click(Msg::Inbox));
-        }
         // a pause stands out until a click on it, or /resume, ends it
         if self.paused {
             let n = self.held.len();
@@ -1727,6 +1705,19 @@ impl App {
     /// while a member works, else the send key.
     fn composer_bar(&self) -> Node<Msg> {
         let mut place = ui::status().key("extras").role("omp.composer.extras").prop("transparent", true).prop("grow", 1);
+        // the person's inbox, first under the prompt, as the ratatui rule
+        // has it (semih #6100): what is unread in the warning tone (it shows
+        // on the icon); a click opens the posts to the person. An envelope:
+        // tern's icon set has none, so its Nerd Font glyph, which tern draws
+        // as an icon in the text; with no icon slot the tone shows on the
+        // text, through collab's sheet. Its key in its hover tip and in
+        // /help, not on the bar (semih #5014).
+        let n = self.unread.len();
+        let inbox = if n == 0 { ui::seg(format!("{ENVELOPE}My Messages")) } else { ui::seg(format!("{ENVELOPE}My Messages · {n} new")).tone(Tone::Warning) };
+        // on the welcome there is nothing in it, and the keys are in its tip's /help
+        if !self.first_screen() || n > 0 {
+            place = place.child(inbox.key("unread").prop("title", "My Messages  Ctrl+P").on_click(Msg::Inbox));
+        }
         if !self.head.is_empty() {
             place = place.child(
                 ui::seg(self.head.clone())
@@ -4694,18 +4685,16 @@ mod tests {
         // the stream's text is tern's own 13px: 12 and 12.5 were too small
         assert!(!SHEET.contains(".sf-message, .sf-tool:not(.ask-card), .sf-card"));
         assert!(!SHEET.contains("var(--warn) r g b"));
-        // the bar's seg shows its tone on a bell, and a click goes to it
+        // the seg shows its tone on a bell, and a click goes to it; first
+        // under the prompt, not in the status bar (semih #6100)
         let bar = dock.child_nodes().iter().find(|n| n.kind() == "status").unwrap().to_json();
-        let seg = bar["c"].as_array().unwrap().iter().find(|s| s["p"]["key"] == "unread").expect("the seg");
+        assert!(!bar["c"].as_array().unwrap().iter().any(|s| s["p"]["key"] == "unread"), "{bar}");
+        let bar = app.composer_bar().to_json();
+        let seg = &bar["c"][0]["c"][0];
+        assert_eq!((&bar["c"][0]["p"]["key"], &seg["p"]["key"]), (&serde_json::json!("extras"), &serde_json::json!("unread")), "{bar}");
         assert_eq!(seg["p"]["text"], format!("{ENVELOPE}My Messages · 1 new"));
         // its key is in its hover tip, not on the bar (semih #5014)
         assert_eq!(seg["p"]["title"], "My Messages  Ctrl+P");
-        // beside the composer the name goes for the room
-        app.wide = true;
-        let bar = app.view().regions()[1].unwrap().child_nodes().iter().find(|n| n.kind() == "status").unwrap().to_json();
-        let seg = bar["c"].as_array().unwrap().iter().find(|s| s["p"]["key"] == "unread").expect("the seg").clone();
-        assert_eq!(seg["p"]["text"], format!("{ENVELOPE}1 new"));
-        app.wide = false;
         // a click on it opens the person's inbox: the posts to it, newest first
         app.posted(post(3, "semih", "@semih and this?"));
         app.panel = Some((Panel::Inbox, 0));
@@ -4782,8 +4771,8 @@ mod tests {
         assert_eq!(app.sel, Some(0));
         let view = app.view();
         assert!(!view.regions()[0].unwrap().to_json().to_string().contains("for you"));
-        let bar = view.regions()[1].unwrap().child_nodes().iter().find(|n| n.kind() == "status").unwrap().to_json();
-        let seg = bar["c"].as_array().unwrap().iter().find(|s| s["p"]["key"] == "unread").expect("the seg");
+        let bar = app.composer_bar().to_json();
+        let seg = &bar["c"][0]["c"][0];
         assert_eq!((&seg["p"]["text"], seg["p"].get("tone")), (&serde_json::json!(format!("{ENVELOPE}My Messages")), None));
         // the reply under a post read whole takes the keys; sent, it names
         // the post and quotes it without waking anyone
@@ -6682,10 +6671,6 @@ mod tests {
         // in the Keys seg's place
         let bar = app.view().regions()[1].unwrap().child_nodes().iter().find(|n| n.kind() == "status").unwrap().to_json();
         assert!(!bar["c"].as_array().unwrap().iter().any(|s| s["p"]["key"] == "keys"));
-        let view = app.view();
-        let bar = view.regions()[1].unwrap().child_nodes().iter().find(|n| n.kind() == "status").unwrap().to_json();
-        let inbox = bar["c"].as_array().unwrap().iter().find(|s| s["p"]["key"] == "unread").cloned().expect("the inbox seg");
-        assert_ne!(inbox["p"]["side"], "right");
         // while it builds it says so, in the same tone
         app.building = true;
         assert_eq!(seg(&app)["p"]["text"], "Building");
