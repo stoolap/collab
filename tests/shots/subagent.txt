@@ -1,0 +1,15 @@
+# a subagent's steps: ann's Explore call, its calls and words in its
+# sheet, opened by the Agent card's "N steps" hover button
+type "@ann where is a /context reply read?"
+key Return
+settle 1
+# real time for ann's play: settle's waits are app time
+split down
+run "sleep 5" done
+close
+settle 1
+click 300 248
+wait 1000
+click 600 277
+wait 1000
+shot steps

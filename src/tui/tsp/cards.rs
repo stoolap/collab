@@ -764,21 +764,31 @@ pub(super) fn context_rows(u: &crate::tui::Usage) -> Vec<Node<Msg>> {
         1000..1_000_000 => format!("{:.1}k", n as f64 / 1e3).replace(".0k", "k"),
         _ => format!("{:.1}m", n as f64 / 1e6).replace(".0m", "m"),
     };
-    // each category its tone, the same in the bar and on its row; the
-    // free space is the bar's track, the buffer quiet and hatched
+    // a category of 1% or more its own tone, the same in the bar and on its
+    // row; the small ones one quiet tone, the buffer quiet and hatched; the
+    // free space is the bar's track
     const TONES: [&str; 5] = ["accent", "success", "warning", "error", "user"];
-    let tone = |n: usize, c: &str| match c {
-        "Free space" => None,
-        "Autocompact buffer" => Some("muted"),
-        _ => Some(TONES[n % TONES.len()]),
-    };
+    let mut large = 0;
+    let tones: Vec<Option<&str>> = u
+        .rows
+        .iter()
+        .map(|(c, _, share)| match c.as_str() {
+            "Free space" => None,
+            "Autocompact buffer" => Some("muted"),
+            _ if *share < 1.0 => Some("muted"),
+            _ => {
+                large += 1;
+                Some(TONES[(large - 1) % TONES.len()])
+            }
+        })
+        .collect();
     let parts: Vec<ui::Part> = u
         .rows
         .iter()
         .enumerate()
         .filter_map(|(n, (c, _, share))| {
-            let token = tone(n, c)?;
-            Some(ui::Part { value: share / 100.0, token: Some(token.to_owned()), label: Some(c.clone()), hatch: (token == "muted").then_some(true) })
+            let token = tones[n]?;
+            Some(ui::Part { value: share / 100.0, token: Some(token.to_owned()), label: Some(c.clone()), hatch: (c == "Autocompact buffer").then_some(true) })
         })
         .collect();
     let meter = ui::meter().key("meter").parts(parts).style(ui::MeterStyle::Bar).label(format!("{} of {}", k(u.used), k(u.window))).total(u.model.clone());
@@ -787,7 +797,7 @@ pub(super) fn context_rows(u: &crate::tui::Usage) -> Vec<Node<Msg>> {
         .iter()
         .enumerate()
         .map(|(n, (c, tokens, share))| {
-            let dot = ui::span("● ").style(tone(n, c).unwrap_or("muted"));
+            let dot = ui::span("● ").style(tones[n].unwrap_or("muted"));
             ui::item(vec![dot, ui::span(c.clone())]).key(n).value(format!("{} · {share}%", k(*tokens))).into()
         })
         .collect();

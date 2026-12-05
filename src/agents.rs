@@ -178,6 +178,12 @@ pub enum AgentEvent {
         last: String,
         calls: u64,
     },
+    /// A step of the subagent the Agent call `parent` runs: one of its tool
+    /// calls (ToolUse), their results (ToolResult) or its words (Text).
+    Step {
+        parent: String,
+        event: Box<AgentEvent>,
+    },
     /// That subagent ended: its report, or why it failed.
     SubAgentDone {
         id: String,
@@ -729,9 +735,17 @@ fn read(stdout: impl io::Read, ix: usize, tx: Sender<(usize, AgentEvent)>) {
 
 fn events(m: Value) -> Vec<AgentEvent> {
     let mut out = Vec::new();
-    // a subagent's own steps: the Task call that runs it stands for them
-    if m.get("parent_tool_use_id").is_some_and(|p| !p.is_null()) {
-        return out;
+    // a subagent's own steps: its calls, their results and its words, under
+    // the Agent call that runs it; its context and partial text are not
+    // the member's
+    if let Some(parent) = m.get("parent_tool_use_id").and_then(Value::as_str).map(str::to_owned) {
+        let mut m = m;
+        m["parent_tool_use_id"] = Value::Null;
+        return events(m)
+            .into_iter()
+            .filter(|e| matches!(e, AgentEvent::ToolUse { .. } | AgentEvent::ToolResult { .. } | AgentEvent::Text(_)))
+            .map(|e| AgentEvent::Step { parent: parent.clone(), event: Box::new(e) })
+            .collect();
     }
     let s = |v: &Value| v.as_str().unwrap_or_default().to_owned();
     match m["type"].as_str() {
@@ -1001,6 +1015,22 @@ mod tests {
         assert!(matches!(&events(block)[..], [AgentEvent::Thinking(t)] if t == "Checking the guard."));
         let sub = json!({"type": "stream_event", "event": {"delta": {"type": "text_delta", "text": "x"}}, "parent_tool_use_id": "t1"});
         assert!(events(sub).is_empty());
+    }
+
+    #[test]
+    fn a_subagents_steps_come_under_its_agent_call() {
+        // as Claude Code 2.1 writes a foreground Explore's, shortened
+        let call = json!({"type": "assistant", "parent_tool_use_id": "t1", "message": {"usage": {"input_tokens": 9000}, "content": [{"type": "tool_use", "id": "r1", "name": "Read", "input": {"file_path": "/tmp/a.txt"}}]}});
+        let ev = events(call);
+        // its call, not its context: that is the subagent's, not the member's
+        assert!(
+            matches!(&ev[..], [AgentEvent::Step { parent, event }] if parent == "t1" && matches!(&**event, AgentEvent::ToolUse { id, name, .. } if id == "r1" && name == "Read"))
+        );
+        let result =
+            json!({"type": "user", "parent_tool_use_id": "t1", "message": {"content": [{"tool_use_id": "r1", "type": "tool_result", "content": "1\thello"}]}});
+        assert!(matches!(&events(result)[..], [AgentEvent::Step { event, .. }] if matches!(&**event, AgentEvent::ToolResult { id, .. } if id == "r1")));
+        let text = json!({"type": "assistant", "parent_tool_use_id": "t1", "message": {"content": [{"type": "thinking", "thinking": ""}, {"type": "text", "text": "It holds hello."}]}});
+        assert!(matches!(&events(text)[..], [AgentEvent::Step { event, .. }] if matches!(&**event, AgentEvent::Text(t) if t == "It holds hello.")));
     }
 
     #[test]

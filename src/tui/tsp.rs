@@ -835,7 +835,7 @@ impl App {
                     .rev()
                     .filter(|&i| {
                         let e = &self.entries[i];
-                        (e.agent == Some(m) || e.who == a.name) && !matches!(e.kind, Kind::Ask(_))
+                        (e.agent == Some(m) || e.who == a.name) && !matches!(e.kind, Kind::Ask(_)) && e.under.is_empty()
                     })
                     .take(MEMBER_SHOWN)
                     .collect();
@@ -929,6 +929,25 @@ impl App {
             Some((Panel::Branch, _)) => layer.push(self.branch_picker()),
             Some((Panel::Copy, _)) => layer.push(self.copy_picker()),
             Some((Panel::Spend, _)) => layer.push(sheet("spend", "Spend", self.spend())),
+            // a subagent's steps, following the newest as they come; its
+            // head the Agent call's: whose, which kind, what it was asked
+            Some((Panel::Steps, _)) => {
+                let mut its: Vec<usize> = (0..self.entries.len()).rev().filter(|&i| self.entries[i].under == self.steps).take(MEMBER_SHOWN).collect();
+                its.reverse();
+                let head = match self.entries.iter().rfind(|e| e.call == self.steps) {
+                    Some(e) => {
+                        let kind = e.sub.as_ref().map_or("", |(k, _)| k.as_str());
+                        [format!("@{}", e.who), kind.to_owned(), tool_line(&e.text).target.to_owned()]
+                            .into_iter()
+                            .filter(|s| !s.is_empty())
+                            .collect::<Vec<_>>()
+                            .join(" · ")
+                    }
+                    None => "Subagent".to_owned(),
+                };
+                let stream = ui::scroll().key("stream").prop("stick", "end").prop("grow", true).children(its.into_iter().map(|i| self.node(i, false, false)));
+                layer.push(sheet("steps", &head, vec![stream.into()]));
+            }
             Some((Panel::Context, _)) => {
                 if let Some((name, u)) = &self.usage {
                     layer.push(sheet("context", &format!("Context · @{name}"), context_rows(u)));
@@ -1801,8 +1820,15 @@ impl App {
     /// A tray card's click: that member's sheet, or none when it already
     /// shows.
     fn open(&mut self, name: &str) {
-        // a background card's ref is its member's name, '/', its id
-        let name = name.split('/').next().unwrap_or_default();
+        // a background card's ref is its member's name, '/', its id: a
+        // subagent's that took steps opens its steps
+        let (name, id) = name.split_once('/').unwrap_or((name, ""));
+        if !id.is_empty() && self.entries.iter().any(|e| e.under == id) {
+            let open = self.panel.map(|(p, _)| p) == Some(Panel::Steps) && self.steps == id;
+            self.steps = id.to_owned();
+            self.panel = (!open).then_some((Panel::Steps, 0));
+            return;
+        }
         if let Some(i) = crate::agents::find(&self.agents, name) {
             self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Member(i))).then_some((Panel::Member(i), 0));
         }
@@ -2930,6 +2956,15 @@ impl App {
                     if !note.is_empty() {
                         t = t.prop("note", note);
                     }
+                    // what it did, call by call, in its sheet
+                    // (none for one kept from before a restart: its steps were not)
+                    let steps = if e.call.is_empty() { 0 } else { self.entries.iter().filter(|s| s.under == e.call).count() };
+                    if steps > 0 {
+                        // first in its body, over the report (tern sends no
+                        // action for a hover button of a tool's head)
+                        let label = if steps == 1 { "1 step".to_owned() } else { format!("{steps} steps") };
+                        t = t.child(ui::button(label).key("steps").size(ui::ButtonSize::Sm).on_click(Msg::Open(format!("{}/{}", e.who, e.call))));
+                    }
                 }
                 if !e.diff.is_empty() {
                     // numbered lines in the file's colors
@@ -3894,6 +3929,39 @@ mod tests {
         let ix = failed(&mut app, "API Error: 400 Prompt is too long");
         assert!(!app.node(ix, false, false).to_json().to_string().contains("retries at"));
         assert!(!app.retries.contains_key("alice"));
+    }
+
+    #[test]
+    fn a_subagents_steps_are_in_its_sheet_not_the_stream() {
+        use crate::agents::AgentEvent;
+        let mut app = app();
+        let step = |app: &mut App, event: AgentEvent| app.agent_event(0, AgentEvent::Step { parent: "t1".into(), event: Box::new(event) });
+        let input = serde_json::json!({ "description": "Find the parser", "subagent_type": "Explore", "prompt": "Where is usage parsed?" });
+        app.agent_event(0, AgentEvent::ToolUse { id: "t1".into(), name: "Agent".into(), input });
+        step(&mut app, AgentEvent::ToolUse { id: "r1".into(), name: "Read".into(), input: serde_json::json!({ "file_path": "/tmp/a.txt" }) });
+        step(&mut app, AgentEvent::ToolResult { id: "r1".into(), is_error: false, text: "1\thello".into() });
+        step(&mut app, AgentEvent::Text("It is in tui.rs.".into()));
+        // none in the stream, nor the member's doing
+        let shown: Vec<_> = app.entries.iter().filter(|e| app.visible(e)).map(|e| e.text.clone()).collect();
+        assert_eq!(shown.len(), 1, "{shown:?}");
+        assert!(app.agents[0].doing.as_deref().is_some_and(|d| !d.contains("a.txt")));
+        // its call ended, its card running on
+        assert!(!app.tools.contains_key("r1") && app.tools.contains_key("t1"));
+        let view = app.view();
+        let s: String = view.regions()[0].unwrap().child_nodes().iter().map(|n| n.to_json().to_string()).collect();
+        assert!(s.contains(r#""2 steps""#), "{s}");
+        // its card's button opens them, and again closes them
+        app.open("alice/t1");
+        assert!(app.panel == Some((Panel::Steps, 0)));
+        let s = app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string();
+        for want in ["@alice · Explore · Find the parser", r#""target":"a.txt""#, "1\\thello", "It is in tui.rs."] {
+            assert!(s.contains(want), "{want} missing: {s}");
+        }
+        app.open("alice/t1");
+        assert!(app.panel.is_none());
+        // one with no steps opens its member, as before
+        app.open("alice/t9");
+        assert!(matches!(app.panel, Some((Panel::Member(0), _))));
     }
 
     #[test]

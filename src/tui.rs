@@ -77,6 +77,9 @@ enum Panel {
     /// What fills a member's context, as its /context told it (tern only:
     /// /context @name); what it shows is in `App::usage`.
     Context,
+    /// A subagent's steps, its calls and words (tern only: its card's
+    /// click); whose is in `App::steps`.
+    Steps,
 }
 
 enum Ev {
@@ -186,6 +189,11 @@ struct Entry {
     /// An Agent call sent to the background: a card in the tray until its
     /// report comes.
     bg: bool,
+    /// An Agent call's id: its subagent's steps are `under` it.
+    call: String,
+    /// A subagent's step: the id of the Agent call that runs it. Its sheet
+    /// shows it, never the stream.
+    under: String,
 }
 
 struct AskReq {
@@ -388,6 +396,8 @@ struct App {
     copied: Option<(usize, String)>,
     /// The last /context reply read, the Context sheet's: whose it is.
     usage: Option<(String, Usage)>,
+    /// The Agent call whose subagent's steps the Steps sheet shows.
+    steps: String,
     /// The pull requests members opened, newest first, for the Branch panel:
     /// on GitHub each is the person's, so whose is said here.
     prs: Vec<Pr>,
@@ -683,6 +693,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         copy_pick: String::new(),
         copied: None,
         usage: None,
+        steps: String::new(),
         prs: Vec::new(),
         pr_seen: HashMap::new(),
         pr_reading: HashSet::new(),
@@ -1038,6 +1049,8 @@ impl App {
             matches: None,
             sub: None,
             bg: false,
+            call: String::new(),
+            under: String::new(),
         })
     }
 
@@ -1048,7 +1061,9 @@ impl App {
     fn turn_receipt(&mut self, i: usize, since: Instant, verb: &str) {
         let mut calls = 0;
         let mut files: Vec<&str> = Vec::new();
-        for e in self.entries.iter().rev().take_while(|e| e.since >= since).filter(|e| e.agent == Some(i) && matches!(e.kind, Kind::Tool(_))) {
+        for e in
+            self.entries.iter().rev().take_while(|e| e.since >= since).filter(|e| e.agent == Some(i) && e.under.is_empty() && matches!(e.kind, Kind::Tool(_)))
+        {
             calls += 1;
             let (tool, rest) = e.text.split_once(' ').unwrap_or((&e.text, ""));
             let file = rest.split("  +").next().unwrap_or_default();
@@ -1228,7 +1243,8 @@ impl App {
     fn keep(&self) -> io::Result<()> {
         std::fs::write(self.paths.data.join(SENT_FILE), serde_json::to_string(&self.sent)?)?;
         let mut out = String::new();
-        for e in &self.entries[self.entries.len().saturating_sub(KEPT)..] {
+        // a subagent's steps go with its sheet
+        for e in self.entries[self.entries.len().saturating_sub(KEPT)..].iter().filter(|e| e.under.is_empty()) {
             let kept = Kept {
                 at: e.at.clone(),
                 who: e.who.clone(),
@@ -1310,6 +1326,8 @@ impl App {
                 matches,
                 sub,
                 bg: false,
+                call: String::new(),
+                under: String::new(),
             });
             if self.entries[ix].who == SYSTEM && kind == Kind::Notice {
                 if let Some((id, title)) = tsp::task_named(&self.entries[ix].text).filter(|_| matches!(self.entries[ix].topic.as_str(), "task" | "claim")) {
@@ -1858,14 +1876,35 @@ impl App {
         self.agents[i].repeat = Some((key, same, n));
     }
 
+    /// A member's tool call as a running card: what it does, and the change
+    /// it writes with its "+3 −1", no key in either.
+    fn call_entry(&mut self, i: usize, tool: &str, input: &Value) -> usize {
+        let mut s = secrets::mask(&agents::summary(tool, input, &self.agents[i].dir));
+        let mut diff = edit_diff(tool, input);
+        secrets::mask_lines(diff.iter_mut().map(|(_, l)| l));
+        if !diff.is_empty() {
+            let count = |m: Mark| diff.iter().filter(|(k, _)| *k == m).count();
+            s = format!("{s}  +{} −{}", count(Mark::Add), count(Mark::Del));
+        }
+        let detail = if diff.is_empty() { serde_json::to_string_pretty(input).unwrap_or_default() } else { String::new() };
+        let name = self.agents[i].name.clone();
+        let ix = self.entry(&name, Some(i), Kind::Tool(ToolState::Running), s, detail);
+        self.entries[ix].diff = diff;
+        ix
+    }
+
     fn agent_event(&mut self, i: usize, e: AgentEvent) {
         let name = self.agents[i].name.clone();
         match e {
             // the /context the person asked for: its table goes to the
             // sheet, not the stream
             AgentEvent::Delta(_) if self.agents[i].context_asked => {}
-            AgentEvent::Text(t) if self.agents[i].context_asked && usage(&t).is_some() => {
-                let u = usage(&t).expect("read");
+            AgentEvent::Text(t) if self.agents[i].context_asked && t.starts_with("## Context Usage") => {
+                // one collab cannot read: as it came
+                let Some(u) = usage(&t) else {
+                    self.entry(&name, Some(i), Kind::Text, t.clone(), t);
+                    return;
+                };
                 if self.tern {
                     self.usage = Some((name, u));
                     self.panel = Some((Panel::Context, 0));
@@ -1913,30 +1952,22 @@ impl App {
                     return;
                 }
                 self.agents[i].calls.insert(id.clone(), crate::rules::call_key(&tool, &input));
-                // no key on its card, nor in a change it writes
-                let mut s = secrets::mask(&agents::summary(&tool, &input, &self.agents[i].dir));
-                self.agents[i].doing = Some(s.clone());
+                // no key in what it is doing
+                self.agents[i].doing = Some(secrets::mask(&agents::summary(&tool, &input, &self.agents[i].dir)));
                 if tool == "TodoWrite" {
                     self.agents[i].plan = agents::plan(&input);
                 }
-                let mut diff = edit_diff(&tool, &input);
-                secrets::mask_lines(diff.iter_mut().map(|(_, l)| l));
-                if !diff.is_empty() {
-                    let count = |m: Mark| diff.iter().filter(|(k, _)| *k == m).count();
-                    s = format!("{s}  +{} −{}", count(Mark::Add), count(Mark::Del));
-                }
-                let detail = if diff.is_empty() { serde_json::to_string_pretty(&input).unwrap_or_default() } else { String::new() };
-                let ix = self.entry(&name, Some(i), Kind::Tool(ToolState::Running), s, detail);
-                self.tools.insert(id, ix);
+                let ix = self.call_entry(i, &tool, &input);
+                self.tools.insert(id.clone(), ix);
                 // a subagent works on after later calls: it stays out of runs
                 if matches!(tool.as_str(), "Agent" | "Task") {
+                    self.entries[ix].call = id;
                     self.entries[ix].sub = Some((input["subagent_type"].as_str().unwrap_or_default().to_owned(), String::new()));
                     self.runs[i] = None;
                     return;
                 }
-                if !diff.is_empty() {
+                if !self.entries[ix].diff.is_empty() {
                     // a change to the code is what the person wants to see: it stays out of runs
-                    self.entries[ix].diff = diff;
                     self.runs[i] = None;
                     return;
                 }
@@ -2133,6 +2164,27 @@ impl App {
                     })
                     .collect();
             }
+            // a subagent's step: under its Agent call, for that call's sheet;
+            // none of it is the member's own (its doing, runs or turn)
+            AgentEvent::Step { parent, event } => {
+                let ix = match *event {
+                    AgentEvent::ToolUse { id, name: tool, input } => {
+                        let ix = self.call_entry(i, &tool, &input);
+                        self.tools.insert(id, ix);
+                        ix
+                    }
+                    AgentEvent::ToolResult { id, is_error, text } => {
+                        if let Some(&ix) = self.tools.get(&id).filter(|&&ix| self.entries[ix].under == parent) {
+                            self.tools.remove(&id);
+                            self.tool_ended(ix, is_error, &text);
+                        }
+                        return;
+                    }
+                    AgentEvent::Text(t) if !t.trim().is_empty() => self.entry(&name, Some(i), Kind::Text, t.clone(), t),
+                    _ => return,
+                };
+                self.entries[ix].under = parent;
+            }
             // a background subagent's progress, on its Agent call's card
             AgentEvent::SubAgent { id, doing, last, calls } => {
                 if let Some(&ix) = self.tools.get(&id)
@@ -2190,11 +2242,12 @@ impl App {
                 }
             }
             AgentEvent::Exited => {
-                // its subagents ended with it: their reports never come
+                // its subagents ended with it: their reports, and their own
+                // calls' results, never come
                 let subs: Vec<String> = self
                     .tools
                     .iter()
-                    .filter(|&(_, &ix)| self.entries[ix].agent == Some(i) && self.entries[ix].sub.is_some())
+                    .filter(|&(_, &ix)| self.entries[ix].agent == Some(i) && (self.entries[ix].sub.is_some() || !self.entries[ix].under.is_empty()))
                     .map(|(id, _)| id.clone())
                     .collect();
                 for id in subs {
@@ -2411,7 +2464,8 @@ impl App {
     fn visible(&self, e: &Entry) -> bool {
         // a request shows above the message line until answered, and its
         // tool call is already in the stream
-        if matches!(e.kind, Kind::Ask(_)) {
+        // and a subagent's step is in its sheet
+        if matches!(e.kind, Kind::Ask(_)) || !e.under.is_empty() {
             return false;
         }
         match self.filter {
@@ -3118,7 +3172,16 @@ impl App {
                     }
                     " Tasks · ↑↓ scroll · Esc closes "
                 }
-                Panel::Members | Panel::Member(_) | Panel::Inbox | Panel::Keys | Panel::Diff | Panel::Branch | Panel::Spend | Panel::Copy | Panel::Context => {
+                Panel::Members
+                | Panel::Member(_)
+                | Panel::Inbox
+                | Panel::Keys
+                | Panel::Diff
+                | Panel::Branch
+                | Panel::Spend
+                | Panel::Copy
+                | Panel::Context
+                | Panel::Steps => {
                     let dim = Style::default().fg(Color::DarkGray);
                     for a in self.agents.iter().filter(|a| !a.removed) {
                         let (dot, color) = dot(a);
@@ -3959,6 +4022,7 @@ impl App {
             copy_pick: String::new(),
             copied: None,
             usage: None,
+            steps: String::new(),
             prs: Vec::new(),
             pr_seen: HashMap::new(),
             pr_reading: HashSet::new(),
