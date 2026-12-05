@@ -341,8 +341,8 @@ struct App {
     /// then: the done notice gets how long it took and what it cost.
     claims: HashMap<i64, (Instant, f64)>,
     /// Dones whose cost waits on their owner's turn end: the owner, the
-    /// task, what it had spent at the claim and the done's card.
-    unpriced: Vec<(String, i64, f64, usize)>,
+    /// task, what it had spent at the claim, the done's card and its post.
+    unpriced: Vec<(String, i64, f64, usize, i64)>,
     /// What all the members had spent at the last merge: the next one
     /// keeps what the group spent since.
     spent_merged: f64,
@@ -1266,15 +1266,18 @@ impl App {
         // a branch marked ready (its work approved) is merged at once
         if p.author == SYSTEM
             && p.kind == "ready"
-            && let Some((who, _)) = p.body.strip_prefix('@').and_then(|b| b.split_once(' '))
+            && let Some(who) = actor(&p)
         {
             self.merge(&format!("@{who}"));
         }
-        // an ask, not the notice of a failed build, also kind restart
+        // an ask, not the notice of a failed build or a wait given up, also kind restart
         if p.author == SYSTEM
             && p.kind == "restart"
-            && let Some((who, rest)) = p.body.strip_prefix('@').and_then(|b| b.split_once(' '))
-            && rest.starts_with("asks collab to restart")
+            && let Some(who) = actor(&p)
+            && p.about
+                .step
+                .as_deref()
+                .map_or_else(|| p.body.get(1 + who.len()..).is_some_and(|r| r.starts_with(" asks collab to restart")), |s| s == "restart.ask")
         {
             self.restart_asked(who);
         }
@@ -1342,7 +1345,7 @@ impl App {
     /// 14m · $1.20").
     fn receipt(&mut self, ix: usize, p: &Posted) {
         use std::fmt::Write as _;
-        let Some((who, rest)) = p.body.strip_prefix('@').and_then(|b| b.split_once(' ')) else { return };
+        let Some(who) = actor(p) else { return };
         let verb = if p.kind == "claim" {
             "claimed task "
         } else if p.kind == "done" {
@@ -1350,7 +1353,10 @@ impl App {
         } else {
             return;
         };
-        let Some(id) = rest.strip_prefix(verb).and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next()).and_then(|n| n.parse::<i64>().ok()) else { return };
+        // "@who finished task 7 at 1a2b3c4 …": read in a notice from before collab kept its task and sha
+        let rest = p.body.get(1 + who.len()..).and_then(|r| r.strip_prefix(' ')).and_then(|r| r.strip_prefix(verb));
+        let id = rest.and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next()).and_then(|n| n.parse::<i64>().ok());
+        let Some(id) = p.about.task.or(id) else { return };
         let Some(spent) = self.agents.iter().find(|a| a.name == who).map(Agent::cost) else { return };
         if p.kind == "claim" {
             // a task sent back and claimed again keeps its first clock
@@ -1358,9 +1364,9 @@ impl App {
             return;
         }
         let mut line = String::new();
-        // "… at 1a2b3c4 …": the change from where it parts from the checkout
-        let after = rest[verb.len()..].trim_start_matches(|c: char| c.is_ascii_digit());
-        if let Some(sha) = after.strip_prefix(" at ").and_then(|r| r.split([' ', ';']).next()).filter(|s| !s.is_empty())
+        // the change from where it parts from the checkout
+        let at = || rest?.trim_start_matches(|c: char| c.is_ascii_digit()).strip_prefix(" at ")?.split([' ', ';']).next().filter(|s| !s.is_empty());
+        if let Some(sha) = p.about.sha.as_deref().or_else(at)
             && let Some(size) = crate::server::git(&self.paths.root, &["diff", "--shortstat", &format!("HEAD...{sha}")]).and_then(|s| shortstat(&s))
         {
             let _ = write!(line, " · {size}");
@@ -1375,7 +1381,7 @@ impl App {
         // what it cost: Claude Code counts a turn's spend only at its end,
         // so a done in a turn is costed when that turn ends
         if let Some(before) = before {
-            self.unpriced.push((who.to_owned(), id, before, ix));
+            self.unpriced.push((who.to_owned(), id, before, ix, p.id));
             if !self.agents.iter().any(|a| a.name == who && matches!(a.status, Status::Working | Status::Asking)) {
                 self.costed(who);
             }
@@ -1389,12 +1395,12 @@ impl App {
         let Some(spent) = self.agents.iter().find(|a| a.name == who).map(Agent::cost) else { return };
         let (mine, rest) = std::mem::take(&mut self.unpriced).into_iter().partition(|u| u.0 == who);
         self.unpriced = rest;
-        for (_, id, before, ix) in mine {
+        for (_, id, before, ix, post) in mine {
             let cost = (spent - before).max(0.0);
             // kept with the task too, to weigh a change to what members spend
             let _ = self.hub.write(|s| s.add_metric(id, SYSTEM, "cost", cost, Some("$"), None, None).map(drop));
             // its card, unless dropped from the stream since
-            if let Some(e) = self.entries.get_mut(ix).filter(|e| e.text.starts_with(&format!("@{who} finished task {id}"))) {
+            if let Some(e) = self.entries.get_mut(ix).filter(|e| e.post == post) {
                 let _ = write!(e.text, " · ${cost:.2}");
             }
         }
@@ -3317,6 +3323,12 @@ fn own_build(root: &Path) -> Option<std::path::PathBuf> {
     (exe.starts_with(root.join("target")) && root.join("Cargo.toml").is_file()).then_some(exe)
 }
 
+/// The member a notice of collab's is about: its actor, or the @name it
+/// starts with in a notice from before collab kept that.
+fn actor(p: &Posted) -> Option<&str> {
+    p.about.actor.as_deref().or_else(|| p.body.strip_prefix('@')?.split_once(' ').map(|(who, _)| who))
+}
+
 /// `git diff --shortstat`'s "3 files changed, 184 insertions(+), 41
 /// deletions(-)" as "+184 −41"; None for no change.
 fn shortstat(s: &str) -> Option<String> {
@@ -4704,6 +4716,11 @@ mod tests {
         let mut kept = Vec::new();
         app.hub.metrics(&mut kept).unwrap();
         assert!(kept.iter().any(|m| m.task == 8 && m.name == "cost" && m.last == 0.75), "{}", kept.len());
+        // the notice's member and task are its fields, where it has them
+        let about = About::of("alice", Some(9), None);
+        app.posted(Posted { about: about.clone(), ..post(7, SYSTEM, "claim", "a claim", &[]) });
+        app.posted(Posted { about, ..post(8, SYSTEM, "done", "a done", &[]) });
+        assert!(app.entries.last().unwrap().text.ends_with("\n· 0s · $0.00"), "{}", app.entries.last().unwrap().text);
     }
 
     #[test]
@@ -4914,8 +4931,9 @@ mod tests {
         git(&["checkout", "-q", "main"]);
         std::fs::write(dir.join("f"), "the person's").unwrap();
         app.hub.set_ready("alice", &marked);
-        let body = "@alice marked collab/alice ready to merge into main: 2 commit(s), at y".to_owned();
-        app.posted(Posted { id: 2, author: SYSTEM.into(), kind: "ready".into(), body, mentions: Vec::new(), about: Default::default() });
+        // its member from the notice's actor, not its text
+        let (body, about) = ("a branch marked ready".to_owned(), About::of("alice", None, None));
+        app.posted(Posted { id: 2, author: SYSTEM.into(), kind: "ready".into(), body, mentions: Vec::new(), about });
         assert_ne!(git(&["rev-parse", "HEAD"]), marked);
         assert!(app.hub.ready().is_empty());
         let mut last = Vec::new();
@@ -5136,6 +5154,13 @@ mod tests {
         app.posted(ask(1));
         app.posted(Posted { body: "@alice asks collab to restart: again".into(), ..ask(2) });
         assert_eq!(app.asked.as_deref(), Some("bob"));
+        // with its fields, the step says an ask, not the text
+        let mut app = App::offline(&["alice", "bob"]);
+        app.agents[0].status = Status::Working;
+        app.posted(Posted { about: About::of("bob", None, Some("restart.failed")), ..ask(1) });
+        assert!(app.asked.is_none());
+        app.posted(Posted { body: "a restart".into(), about: About::of("alice", None, Some("restart.ask")), ..ask(2) });
+        assert_eq!(app.asked.as_deref(), Some("alice"));
     }
 
     #[test]
