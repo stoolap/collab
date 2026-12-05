@@ -2135,10 +2135,12 @@ impl App {
             }
             AgentEvent::TurnEnd { is_error, cost, window, error } => {
                 // what it was told meanwhile goes now: after this turn's
-                // last reply
+                // last reply, and what it read in it
                 let a = &mut self.agents[i];
+                let seen = self.hub.seen(&a.name);
                 for t in a.turns.iter_mut().filter(|t| t.uuid.is_empty()) {
                     t.uuid.clone_from(&a.last_reply);
+                    t.seen = seen;
                 }
                 // a failure nobody asked for, not a /stop
                 let failed = is_error && !self.agents[i].stopped && !error.is_empty();

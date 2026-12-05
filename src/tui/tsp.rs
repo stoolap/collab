@@ -4157,7 +4157,7 @@ mod tests {
         use crate::agents::{AgentEvent, Status};
         let mut app = app();
         app.tern = true;
-        // its read: up to 5 when it was told "first", 9 since
+        // its read: up to 5 when it was told "first", 7 when that went, 9 since
         app.hub.rewind_to("alice", 0);
         app.hub.set_seen(0, 5);
         app.agents[0].status = Status::Working;
@@ -4168,6 +4168,8 @@ mod tests {
         // last reply, known at its end
         app.tell(0, 0, "first\nmore".into());
         app.agent_event(0, AgentEvent::Reply("u2".into()));
+        // and its read then, what it read in the rest of the turn too
+        app.hub.set_seen(0, 7);
         app.agents[0].queue.clear();
         app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
         app.agents[0].status = Status::Working;
@@ -4195,7 +4197,7 @@ mod tests {
             note.contains("just before this message of") && note.contains("\"first\"") && note.contains("You hold no task.") && note.contains("HEAD is"),
             "{note}"
         );
-        assert_eq!(app.hub.seen("alice"), 5);
+        assert_eq!(app.hub.seen("alice"), 7);
         assert!(app.entries.last().unwrap().text.contains("its files stay as they are"));
     }
 
