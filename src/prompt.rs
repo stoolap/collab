@@ -181,10 +181,12 @@ impl Prompt {
     }
 
     /// Turns the word the cursor ends into its emoji when it is an emoticon
-    /// (":-)", ":D", "<3"; ":-)))" as ":-)"), not inside `code`.
+    /// (":-)", ":D", "<3"; ":-)))" as ":-)"; ":)," as "😊,"), not inside `code`.
     pub fn emoji_word(&mut self) {
         let word = self.word();
         let code = self.text[..self.cur - word.len()].matches('`').count() % 2 == 1;
+        let mark = word.ends_with([',', '.', '!', '?']) as usize;
+        let (word, tail) = word.split_at(word.len() - mark);
         let last = word.chars().last().unwrap_or(' ');
         let face = word.trim_end_matches(last).to_owned() + &last.to_string();
         let emoji = match face.as_str() {
@@ -201,7 +203,8 @@ impl Prompt {
             "<3" => "❤️",
             _ => return,
         };
-        self.replace_word(emoji);
+        let emoji = format!("{emoji}{tail}");
+        self.replace_word(&emoji);
     }
 
     /// Deletes from the start of the cursor's line to the cursor.
@@ -327,6 +330,8 @@ mod tests {
         assert_eq!(typed(";)\n<3 :P :'("), "😉\n❤️ 😛 😢");
         // a laugh drawn out is the one face
         assert_eq!(typed("güzel :-)))))) "), "güzel 😊 ");
+        // a mark after the face stays after its emoji
+        assert_eq!(typed("ok :), sure :D. yes <3!"), "ok 😊, sure 😀. yes ❤️!");
         // only a whole word: not in a URL or a name, nor in `code`
         assert_eq!(typed("http://x a:Dog f(:) `:)` x"), "http://x a:Dog f(:) `:)` x");
         // pasted text stays as it is
