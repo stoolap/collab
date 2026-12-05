@@ -6279,6 +6279,10 @@ impl App {
         let dash = "─".repeat((rule.width as usize).saturating_sub(to.chars().count() + 1));
         let dim = Style::default().fg(Color::DarkGray);
         f.render_widget(Paragraph::new(Line::from(vec![Span::styled(dash, dim), Span::styled(to, Style::default().fg(Color::Cyan))])), rule);
+        // a terminal too short to leave it a row under its rule
+        if area.height == 0 {
+            return;
+        }
         // keep the cursor's row in view
         let h = area.height as usize;
         let top = (cursor.1 + 1).saturating_sub(h);
@@ -10941,6 +10945,10 @@ mod tests {
         // the / list: LIST_ROWS of it and how many more, the stream keeping its room
         let text = screen("commands", 110, 34, false).unwrap();
         assert!(text.contains("› /task title") && !text.contains("/restart") && text.contains("of 2") && text.contains("↑↓ for the rest"), "{text}");
+        // 10 rows leave the composer none under its rule: no panic (task 644)
+        for w in [40, 80, 120] {
+            screen("commands", w, 10, false).unwrap();
+        }
         // scrolled with the pick; a click takes the row it is on
         let mut app = App::offline(&["alice"]);
         app.input.insert_str("/");
