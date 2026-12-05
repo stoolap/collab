@@ -81,11 +81,13 @@ box-shadow: 0 18px 48px light-dark(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.55)), 0 
 @media (prefers-reduced-motion: reduce) { [data-role='collab.spin'] rect { animation: none; } }
 /* The bloom (semih #4885): the logo's dots come one by one from the centre out, in the golden-angle order they
    are drawn in; each pops a little past its size and settles. tern keeps no style attribute in an svg and has no
-   sibling-index(), so each dot's delay is its own nth-child rule, 35ms apart. Each dot scales about the logo's
-   centre, so it comes in along its own ray from wider out (semih #4928). Then the logo turns clockwise, a turn a
-   minute, without end; in 600 steps, so tern draws 10 frames a second for it, not 60 */
-@keyframes collab-bloom { from { opacity: 0; transform: scale(1.9); } }
-[data-role='collab.logo'] circle { transform-box: view-box; transform-origin: 36px 34px; animation: collab-bloom 0.5s cubic-bezier(0.3, 1.45, 0.5, 1) both; }
+   sibling-index(), so each dot's delay is its own nth-child rule, 35ms apart. Meanwhile their group closes in
+   about the logo's centre, so the same bloom comes from wider out (semih #4928 #4959). Then the logo turns
+   clockwise, a turn a minute, without end; in 600 steps, so tern draws 10 frames a second for it, not 60 */
+@keyframes collab-bloom { from { opacity: 0; transform: scale(0); } }
+[data-role='collab.logo'] circle { transform-box: fill-box; transform-origin: center; animation: collab-bloom 0.5s cubic-bezier(0.3, 1.45, 0.5, 1) both; }
+@keyframes collab-gather { from { transform: scale(1.9); } }
+[data-role='collab.logo'] g { transform-box: view-box; transform-origin: 36px 34px; animation: collab-gather 1.5s ease-out both; }
 @keyframes collab-turn { to { transform: rotate(360deg); } }
 [data-role='collab.logo'] .sf-img-svg { overflow: visible; animation: collab-turn 60s steps(600) 1.5s infinite; }
 [data-role='collab.logo'] .sf-img-frame { overflow: visible; }
