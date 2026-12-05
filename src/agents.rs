@@ -37,6 +37,11 @@ use crate::paths::Paths;
 /// member's session and holds for the whole group.
 pub const ALLOWED: &str = "allowed";
 
+/// Claude Code's switch for the claude.ai connectors (Claude Docs, Gmail...),
+/// off in a member unless the person set it: the MCP servers of the project
+/// and the user's own config still load.
+const NO_CONNECTORS: (&str, &str) = ("ENABLE_CLAUDEAI_MCP_SERVERS", "false");
+
 /// How many turns' contexts a member keeps, for the Spend sheet's line.
 pub const CONTEXTS: usize = 200;
 
@@ -697,6 +702,11 @@ impl Agent {
             cmd.args(["--effort", e]);
         }
         cmd.current_dir(&self.dir).env("COLLAB_MEMBER", &self.name);
+        // no claude.ai connectors: they reconnect on most wakes, each time a
+        // notice in its context (GitHub #2); the person's own setting wins
+        if std::env::var_os(NO_CONNECTORS.0).is_none() {
+            cmd.env(NO_CONNECTORS.0, NO_CONNECTORS.1);
+        }
         Ok(cmd)
     }
 
@@ -1375,6 +1385,10 @@ mod tests {
         assert!(mcp.contains(r#""--btw""#) && !mcp.contains("--managed"), "{mcp}");
         // its tools never deferred behind tool search
         assert!(mcp.contains(r#""alwaysLoad":true"#), "{mcp}");
+        // no claude.ai connector, unless this environment set the switch (GitHub #2)
+        let env = cmd.get_envs().find(|(k, _)| *k == NO_CONNECTORS.0).and_then(|(_, v)| v);
+        assert_eq!(env.is_some(), std::env::var_os(NO_CONNECTORS.0).is_none(), "{env:?}");
+        assert!(env.is_none_or(|v| v == NO_CONNECTORS.1));
         // nothing allowed: no tool runs, collab's own neither
         assert!(!args.iter().any(|x| x == "--allowedTools"));
         assert!(args.last().unwrap().ends_with("why so slow?"));
