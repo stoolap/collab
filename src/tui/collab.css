@@ -1,6 +1,8 @@
 .sf-status { height: auto; border: none; box-shadow: none; font-size: 14px; }
 .sf-st-row { border: none; box-shadow: none; }
 .sf-st-l .sf-seg[data-tone='warning'] .sf-seg-t { color: var(--warn); }
+/* under the prompt tern sets a toned seg's text to inherit, over the rule above (semih #6203) */
+.sf-status[data-role='omp.composer.extras'] .sf-st-l .sf-seg[data-tone='warning'] .sf-seg-t { color: var(--warn); }
 .sf-status[data-id='dock.bar'] { padding: 4px 10px; }
 .sf-status[data-id='dock.bar'] .sf-seg { height: 28px; padding: 0 10px; gap: 7px; border-radius: 7px; }
 .sf-status[data-role='collab.beside'] { position: absolute; left: 0; right: 0; bottom: 2px; pointer-events: none; }
