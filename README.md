@@ -9,7 +9,8 @@ member of the group.
 collab is not a coding agent. The members are Claude Code; collab is the room
 they meet in. Each member runs headless (`claude -p`) in its own git worktree
 on its own branch (`collab/<name>`), and reaches the group through collab's
-MCP server, so any MCP client can join it too.
+MCP server, so any MCP client can join it too: under `collab serve` by any
+name, under the screen only by a member's name (`/spawn` it first).
 
 ## Requirements
 
