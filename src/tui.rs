@@ -3240,7 +3240,7 @@ impl App {
             }
             // the poll over the composer: Alt+N picks its Nth option, a why
             // written stays; Alt+P puts it off for the next
-            KeyCode::Char(c @ '1'..='9') if alt && !ctrl && self.asks.is_empty() && self.ballot().is_some() => {
+            KeyCode::Char(c @ '1'..='9') if alt && !ctrl && self.ballot().is_some() => {
                 if let Some((id, .., options, _)) = self.ballot()
                     && let Some(n) = c.to_digit(10).filter(|&n| n as usize <= options.len())
                 {
@@ -3248,7 +3248,7 @@ impl App {
                     self.input.set(format!("/vote {id} {n} {why}"));
                 }
             }
-            KeyCode::Char('p') if alt && !ctrl && self.asks.is_empty() && self.ballot().is_some_and(|b| b.4 > 0) => {
+            KeyCode::Char('p') if alt && !ctrl && self.ballot().is_some_and(|b| b.4 > 0) => {
                 if let Some((id, ..)) = self.ballot() {
                     self.put_off.insert(id);
                     // every one put off: from the first again, past this one
@@ -4290,14 +4290,9 @@ impl App {
         let (rows, cursor) = self.input.layout(width);
         // a rule, then the rows written, from 1 up to 8
         let input_h = rows.len().clamp(1, 8) as u16 + 1;
-        // a permission ask, else a poll the person has not voted on
-        let ask_h = if !self.asks.is_empty() {
-            2
-        } else if self.ballot().is_some() {
-            3
-        } else {
-            0
-        };
+        // a permission ask, and a poll the person has not voted on under it
+        // (behind the ask it was never seen, semih #5843)
+        let ask_h = if self.asks.is_empty() { 0 } else { 2 } + if self.ballot().is_some() { 3 } else { 0 };
         // what Tab completes: a command, or a member's name after @
         let commands = self.list();
         let picked = self.pick.min(commands.len().saturating_sub(1));
@@ -5122,7 +5117,12 @@ impl App {
             } else {
                 Style::default()
             };
-            choices.push(Span::styled(format!(" {} {o} ", n + 1), style));
+            // a click picks it, as Alt+N: a Mac's Option is no Alt in most
+            // terminals (semih #5845)
+            let x = Line::from(choices.clone()).width() as u16;
+            let choice = Span::styled(format!(" {} {o} ", n + 1), style);
+            self.hit(Rect { x: area.x + x, y: area.y + 1, width: choice.width() as u16, height: 1 }, tsp::Msg::Vote(id, (n + 1).to_string()));
+            choices.push(choice);
             choices.push(Span::raw("  "));
         }
         let lines = vec![
@@ -5132,14 +5132,16 @@ impl App {
                 Span::styled(format!(" · {voted} voted"), dim),
             ]),
             Line::from(choices),
-            Line::styled(format!(" Alt+1…{} picks, then write why · Enter votes{more}", options.len()), dim),
+            Line::styled(format!(" a click or Alt+1…{} picks, then write why · Enter votes{more}", options.len()), dim),
         ];
         f.render_widget(Paragraph::new(lines), area);
     }
 
-    /// The oldest permission request, with its keys; with none, the poll.
+    /// The oldest permission request, with its keys; the poll under it.
     fn draw_ask(&self, f: &mut Frame, area: Rect) {
         let Some(&ix) = self.asks.front() else { return self.draw_ballot(f, area) };
+        let [area, poll] = Layout::vertical([Constraint::Length(2), Constraint::Min(0)]).areas(area);
+        self.draw_ballot(f, poll);
         let e = &self.entries[ix];
         let more = if self.asks.len() > 1 { format!(" (+{} more)", self.asks.len() - 1) } else { String::new() };
         let mut lines = vec![
@@ -9309,6 +9311,18 @@ mod tests {
         };
         let s = draw(&mut app);
         assert!(s.contains("poll 1  Sub-agents? · 0/0 voted") && s.contains(" 1 yes ") && s.contains("1 more, Alt+P the next"), "{s}");
+        // a click on an option picks it, as Alt+N (a Mac has no Alt)
+        let (y, line) = s.lines().enumerate().find(|(_, l)| l.contains(" 2 no ")).unwrap_or_else(|| panic!("{s}"));
+        app.click(Position::new(line[..line.find(" 2 no ").unwrap()].chars().count() as u16 + 1, y as u16));
+        assert_eq!(app.input.text(), "/vote 1 2 ");
+        app.input.set(String::new());
+        // a member's ask does not hide it: the poll is under the ask
+        app.agent_event(
+            0,
+            AgentEvent::Ask { request_id: "r1".into(), tool: "Bash".into(), input: serde_json::json!({ "command": "ls" }), suggestions: Value::Null },
+        );
+        let s = draw(&mut app);
+        assert!(s.contains(" Deny ") && s.contains("poll 1  Sub-agents?"), "{s}");
         // Alt+P the next; past the last, the first again
         let alt = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::ALT);
         app.key(alt('p'));
