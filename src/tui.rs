@@ -437,6 +437,9 @@ struct App {
     /// the member it shows.
     usages: HashMap<String, Usage>,
     context_pick: String,
+    /// The members whose /context collab asked on its own, once each: a
+    /// reply it cannot read is not asked again after every turn.
+    context_auto: HashSet<String>,
     /// The account's usage limits, as the last call of any member left
     /// them: the Spend sheet's.
     limits: Vec<agents::Limit>,
@@ -767,6 +770,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         copied: None,
         usages: HashMap::new(),
         context_pick: String::new(),
+        context_auto: HashSet::new(),
         limits: Vec::new(),
         days: Vec::new(),
         rewind_pick: String::new(),
@@ -2263,6 +2267,7 @@ impl App {
                     && !self.paused
                     && !self.usages.contains_key(&name)
                     && !self.agents[i].context_waits()
+                    && self.context_auto.insert(name.clone())
                     && let Err(e) = self.agents[i].ask_context()
                 {
                     self.error(format!("could not reach @{name}: {e}"));
@@ -4539,6 +4544,7 @@ impl App {
             copied: None,
             usages: HashMap::new(),
             context_pick: String::new(),
+            context_auto: HashSet::new(),
             limits: Vec::new(),
             days: Vec::new(),
             rewind_pick: String::new(),
@@ -5145,6 +5151,19 @@ mod tests {
         app.agent_event(0, AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: String::new() });
         delta(&mut app, "Later");
         assert_eq!(shown(&app), ["Rivers carry water.", "Next", "@alice's turn ended early (interrupted or failed)", "Later"]);
+    }
+
+    #[test]
+    fn a_members_context_is_asked_on_its_own_once() {
+        let mut app = app();
+        app.tern = true;
+        for _ in 0..2 {
+            app.agents[0].status = Status::Working;
+            app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
+        }
+        // asked after the first turn (here it cannot be reached), not again
+        assert!(app.context_auto.contains("alice"));
+        assert_eq!(shown(&app).iter().filter(|t| t.starts_with("could not reach @alice")).count(), 1);
     }
 
     #[test]
