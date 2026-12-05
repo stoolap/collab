@@ -668,6 +668,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/clear", "clear the stream back to the welcome; spend, activity and the board stay"),
     ("/copy", "copy a recent message, or a code block, command, sha or link in it (tern)"),
     ("/uses", "how often you used each command and button, kept on this machine only; the commands never used last"),
+    ("/spend", "what the group spent: in all, a merge and a task on average, the limits, each day, each member's context, who worked when"),
     ("/help", "this list"),
     ("/quit", "stop every member and leave (Ctrl+D too)"),
 ];
@@ -3066,6 +3067,7 @@ impl App {
         match cmd {
             "/quit" | "/exit" => self.quit = true,
             "/uses" => self.uses(),
+            "/spend" => self.panel = Some((Panel::Spend, 0)),
             "/restart" => self.restart(),
             "/pause" => self.pause(true),
             "/resume" => self.pause(false),
@@ -4108,6 +4110,91 @@ impl App {
                     lines = self.keys_lines(area.width.saturating_sub(2) as usize);
                     " Help · ↑↓ scroll · Esc closes "
                 }
+                // what the group spent, as tern's Spend window: the totals,
+                // the account's limits, the costs over time, who worked when
+                Panel::Spend => {
+                    let dim = Style::default().fg(Color::DarkGray);
+                    let bold = Style::default().add_modifier(Modifier::BOLD);
+                    let members: Vec<&Agent> = self.agents.iter().filter(|a| !a.removed).collect();
+                    let w = area.width.saturating_sub(4) as usize;
+                    let (merges, tasks) = self.costs();
+                    let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+                    let mut stats = vec![Span::styled("Spent ", dim), Span::styled(format!("${:.2}", members.iter().map(|a| a.cost()).sum::<f64>()), bold)];
+                    for (label, v) in [("merge", &merges), ("task", &tasks)].into_iter().filter(|(_, v)| !v.is_empty()) {
+                        stats.push(Span::styled(format!("   a {label} "), dim));
+                        stats.push(Span::styled(format!("${:.2}", mean(v)), bold));
+                        stats.push(Span::styled(format!(" (mean of {})", v.len()), dim));
+                    }
+                    lines.push(Line::from(stats));
+                    // the account's limits as the last call left them
+                    for l in &self.limits {
+                        let color = if l.used >= 0.9 {
+                            Color::Red
+                        } else if l.used >= 0.75 {
+                            Color::Yellow
+                        } else {
+                            Color::Cyan
+                        };
+                        lines.push(Line::raw(""));
+                        lines.push(Line::from(vec![
+                            Span::raw(format!("{} limit  ", limit_name(&l.name))),
+                            Span::styled(meter(l.used, 20), Style::default().fg(color)),
+                            Span::raw(format!(" {:.0}%", l.used * 100.0)),
+                            Span::styled(format!(" · resets {}", resets_at(l.resets)), dim),
+                        ]));
+                    }
+                    let mut chart = |title: String, values: &[f64], top: f64| {
+                        lines.push(Line::raw(""));
+                        lines.push(Line::styled(title, dim));
+                        lines.push(Line::styled(spark(values, top, w), Style::default().fg(Color::Cyan)));
+                    };
+                    if merges.len() > 1 {
+                        chart(format!("each merge's group cost, ${:.2} → ${:.2}", merges[0], merges[merges.len() - 1]), &merges, 0.0);
+                    }
+                    // from the turns kept, so it outlives a restart
+                    if let Some(&(last, spent)) = self.days.last().filter(|_| self.days.iter().any(|&(_, d)| d > 0.0)) {
+                        let when = if last == chrono::Local::now().date_naive() { "today".to_owned() } else { last.format("%b %-d").to_string() };
+                        let days: Vec<f64> = self.days.iter().map(|&(_, d)| d).collect();
+                        chart(format!("spent each day, the last {}; {when} ${spent:.2}", days.len()), &days, 0.0);
+                    }
+                    // a compaction is a drop; a full block is where a merge
+                    // compacts it, or more
+                    for a in members.iter().filter(|a| !a.contexts.is_empty()) {
+                        let k: Vec<f64> = a.contexts.iter().map(|&c| (c / 1000) as f64).collect();
+                        let now = a.contexts.last().map_or(0, |c| c / 1000);
+                        let title = format!("@{} context at each turn's end, now {now}K; a merge compacts past {}K", a.name, COMPACT_AT / 1000);
+                        chart(title, &k, (COMPACT_AT / 1000) as f64);
+                    }
+                    // who worked when: a row a member, a cell each 10 minutes
+                    if let Some((slots, most)) = self.activity_slots() {
+                        let name_w = members.iter().map(|a| a.name.len() + 1).max().unwrap_or(0) + 2;
+                        lines.push(Line::raw(""));
+                        lines.push(Line::styled("tool calls per 10 minutes: who worked when", dim));
+                        let mut labels = " ".repeat(name_w);
+                        for (_, (s, _)) in slots.iter().enumerate().step_by(3) {
+                            labels.push_str(&format!("{s:<6}"));
+                        }
+                        lines.push(Line::styled(labels, dim));
+                        for (i, a) in self.agents.iter().enumerate().filter(|(_, a)| !a.removed) {
+                            let cells: String = slots.iter().map(|(_, c)| shade(c[i], most)).collect();
+                            lines.push(Line::from(vec![
+                                Span::raw(format!("{:<name_w$}", format!("@{}", a.name))),
+                                Span::styled(cells, Style::default().fg(Color::Cyan)),
+                            ]));
+                        }
+                    }
+                    lines.push(Line::raw(""));
+                    let name_w = members.iter().map(|a| a.name.len() + 1).max().unwrap_or(0);
+                    for a in &members {
+                        let context = if a.window > 0 { format!("  {}K of {}K tokens", a.context / 1000, a.window / 1000) } else { String::new() };
+                        lines.push(Line::from(vec![
+                            Span::styled(format!("{:<name_w$}", format!("@{}", a.name)), bold),
+                            Span::styled(context, dim),
+                            Span::raw(format!("  ${:.2}", a.cost())),
+                        ]));
+                    }
+                    " Spend · ↑↓ scroll · Esc closes "
+                }
                 Panel::Members
                 | Panel::Member(_)
                 | Panel::Diff
@@ -4115,7 +4202,6 @@ impl App {
                 | Panel::Model(_)
                 | Panel::Effort(_)
                 | Panel::Branch
-                | Panel::Spend
                 | Panel::Copy
                 | Panel::Context
                 | Panel::Steps
@@ -4943,6 +5029,41 @@ fn state_style(state: &str) -> Style {
 }
 
 /// `s` cut to `n` characters, with "…" when cut.
+/// A share from 0 to 1 as a bar `w` cells wide.
+fn meter(share: f64, w: usize) -> String {
+    let full = ((share.clamp(0.0, 1.0) * w as f64).round() as usize).min(w);
+    format!("{}{}", "█".repeat(full), "░".repeat(w - full))
+}
+
+/// Values as bars of block heights in `w` columns, the last that fit, a
+/// full block at `top` or the highest; up to two columns a bar, apart.
+fn spark(values: &[f64], top: f64, w: usize) -> String {
+    const BARS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+    let per = (w / values.len().max(1)).clamp(1, 3);
+    let values = &values[values.len().saturating_sub(w / per)..];
+    let top = values.iter().copied().fold(top, f64::max);
+    let mut out = String::new();
+    for &v in values {
+        let bar = if top > 0.0 { BARS[((v / top) * 7.0).round().clamp(0.0, 7.0) as usize] } else { BARS[0] };
+        out.extend(std::iter::repeat_n(bar, per.saturating_sub(1).max(1)));
+        if per > 1 {
+            out.push(' ');
+        }
+    }
+    out
+}
+
+/// A heatmap's cell, two columns wide: how many of the `most` calls.
+fn shade(n: u32, most: u32) -> &'static str {
+    match n * 4 / most.max(1) {
+        _ if n == 0 => "· ",
+        0 => "░░",
+        1 => "▒▒",
+        2 => "▓▓",
+        _ => "██",
+    }
+}
+
 fn cut(s: &str, n: usize) -> String {
     match s.char_indices().nth(n) {
         Some((i, _)) => format!("{}…", &s[..i]),
@@ -5149,7 +5270,7 @@ pub fn screen(scene: &str, width: u16, height: u16, color: bool) -> io::Result<S
         a.status = Status::Working;
     }
     match scene {
-        "group" | "commands" | "tasks" | "members" | "messages" | "message" => {
+        "group" | "commands" | "tasks" | "members" | "messages" | "message" | "spend" => {
             // an edit is placed by the file it changes
             let dir = std::env::temp_dir().join(format!("collab-screen-{}", std::process::id()));
             let file = dir.join("src/tui.rs");
@@ -5211,6 +5332,20 @@ pub fn screen(scene: &str, width: u16, height: u16, color: bool) -> io::Result<S
             if scene == "message" {
                 let bob = app.entries.iter().position(|e| e.post == 3);
                 app.read(bob);
+            }
+            if scene == "spend" {
+                for (n, (merge, task)) in [(4.1, 1.2), (3.2, 0.9), (2.5, 1.1), (2.8, 0.7)].into_iter().enumerate() {
+                    let id = n as i64 + 10;
+                    app.hub.write(|s| s.add_metric(id, SYSTEM, "group cost", merge, Some("$"), None, None).map(drop)).map_err(io::Error::other)?;
+                    app.hub.write(|s| s.add_metric(id, SYSTEM, "cost", task, Some("$"), None, None).map(drop)).map_err(io::Error::other)?;
+                }
+                app.limits = vec![agents::Limit { name: "five_hour".into(), used: 0.8, resets: chrono::Utc::now().timestamp() + 3600, status: String::new() }];
+                let today = chrono::Local::now().date_naive();
+                app.days = (0..7).rev().map(|d| (today - chrono::Days::new(d), [3.0, 5.5, 0.0, 8.2, 6.1, 9.4, 4.3][6 - d as usize])).collect();
+                for (a, (cost, contexts)) in app.agents.iter_mut().zip([(6.4, vec![40, 90, 130, 30, 70]), (4.9, vec![60, 110, 20, 50]), (2.2, vec![30, 45])]) {
+                    a.carry(&contexts.into_iter().map(|k| (cost, k * 1000)).collect::<Vec<_>>());
+                }
+                app.panel = Some((Panel::Spend, 0));
             }
         }
         // nothing said yet
@@ -6269,6 +6404,25 @@ mod tests {
         key(&mut app, KeyCode::Char('p'), KeyModifiers::CONTROL);
         key(&mut app, KeyCode::Char('p'), KeyModifiers::CONTROL);
         assert!(app.panel.is_none());
+    }
+
+    #[test]
+    fn spend_draws_the_costs_the_limits_and_who_worked_when() {
+        assert_eq!(meter(0.5, 4), "██░░");
+        // a full block at the top given, or the highest; a bar two columns
+        assert_eq!(spark(&[1.0, 2.0], 0.0, 80), "▅▅ ██ ");
+        assert_eq!(spark(&[50.0], 100.0, 80), "▅▅ ");
+        // the last that fit in the width
+        assert_eq!(spark(&[1.0, 2.0, 2.0], 0.0, 2), "██");
+        assert_eq!((shade(0, 8), shade(1, 8), shade(8, 8)), ("· ", "░░", "██"));
+        let mut app = app();
+        app.submit("/spend");
+        assert!(matches!(app.panel, Some((Panel::Spend, 0))));
+        let text = screen("spend", 100, 45, false).unwrap();
+        for said in ["Spent $13.50   a merge $3.15 (mean of 4)", "5-hour limit  ████████████████░░░░ 80%", "@alice   ██", "@bob     190K of 200K tokens  $2.20"]
+        {
+            assert!(text.contains(said), "{said}\n{text}");
+        }
     }
 
     #[test]

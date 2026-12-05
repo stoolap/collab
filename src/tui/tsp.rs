@@ -96,6 +96,9 @@ const TAPE_FLOW: i64 = 400;
 /// How many tasks the Tape shows a lane for, the latest.
 const TAPE_TASKS: usize = 12;
 
+/// Slots of the stream's time ("20:10"), each with every member's count.
+type Slots = Vec<(String, Vec<u32>)>;
+
 /// A task's way to the main checkout on the Tape: its owner, its stages
 /// (label, start, end once over, failed), and how it ended.
 #[derive(Debug, Default, PartialEq)]
@@ -1914,14 +1917,19 @@ impl App {
     /// The Spend sheet, as omp's /usage has it: the group's spend, the mean
     /// cost of a merge and of a task as tiles; each merge's group cost in
     /// task order as a line, a saving's before and after; a row per member.
-    fn spend(&self) -> Vec<Node<Msg>> {
+    /// Each merge's group cost and each task's cost, in task order.
+    pub(super) fn costs(&self) -> (Vec<f64>, Vec<f64>) {
         let mut measured = Vec::new();
         let _ = self.hub.metrics(&mut measured);
         // a metric's last value per task, in task order
         // none of $0: no turn costs nothing, so it is a cost never counted,
         // as before 359 every one was
         let of = |name: &str| measured.iter().filter(|m| m.name == name && m.last > 0.0).map(|m| m.last).collect::<Vec<f64>>();
-        let (merges, tasks) = (of("group cost"), of("cost"));
+        (of("group cost"), of("cost"))
+    }
+
+    fn spend(&self) -> Vec<Node<Msg>> {
+        let (merges, tasks) = self.costs();
         let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
         let members: Vec<_> = self.agents.iter().filter(|a| !a.removed).collect();
         let stat = |key: &str, label: &str, value: String, sub: String| -> Node<Msg> {
@@ -2016,20 +2024,7 @@ impl App {
     /// nothing in the stream has none), each cell shaded by the member's
     /// tool calls then. None before any member made one.
     fn activity_map(&self) -> Option<Node<Msg>> {
-        const SLOTS: usize = 24;
-        let mut slots: Vec<(String, Vec<u32>)> = Vec::new();
-        for e in &self.entries {
-            let Some(hm) = e.at.get(..4) else { continue };
-            let slot = format!("{hm}0");
-            if slots.last().is_none_or(|(s, _)| *s != slot) {
-                slots.push((slot, vec![0; self.agents.len()]));
-            }
-            if let (Kind::Tool(_), Some(i), Some((_, calls))) = (e.kind, e.agent, slots.last_mut()) {
-                calls[i] += 1;
-            }
-        }
-        let slots = &slots[slots.len().saturating_sub(SLOTS)..];
-        let most = slots.iter().flat_map(|(_, c)| c.iter().copied()).max().filter(|&m| m > 0)?;
+        let (slots, most) = self.activity_slots()?;
         let members: Vec<usize> = (0..self.agents.len()).filter(|&i| !self.agents[i].removed).collect();
         let cells: Vec<Vec<_>> = members.iter().map(|&i| slots.iter().map(|(_, c)| (c[i] > 0).then(|| c[i] as f64 / most as f64)).collect()).collect();
         let tips: Vec<Vec<_>> = members
@@ -2054,6 +2049,27 @@ impl App {
                 .role("collab.activity")
                 .into(),
         )
+    }
+
+    /// The stream's last 24 slots of 10 minutes ("20:10"), by its entries'
+    /// times, each with every member's tool calls in it, and the most calls
+    /// in one; none before any member made one.
+    pub(super) fn activity_slots(&self) -> Option<(Slots, u32)> {
+        const SLOTS: usize = 24;
+        let mut slots: Slots = Vec::new();
+        for e in &self.entries {
+            let Some(hm) = e.at.get(..4) else { continue };
+            let slot = format!("{hm}0");
+            if slots.last().is_none_or(|(s, _)| *s != slot) {
+                slots.push((slot, vec![0; self.agents.len()]));
+            }
+            if let (Kind::Tool(_), Some(i), Some((_, calls))) = (e.kind, e.agent, slots.last_mut()) {
+                calls[i] += 1;
+            }
+        }
+        let slots = slots.split_off(slots.len().saturating_sub(SLOTS));
+        let most = slots.iter().flat_map(|(_, c)| c.iter().copied()).max().filter(|&m| m > 0)?;
+        Some((slots, most))
     }
 
     /// My messages' rows, newest first: a row a conversation, its newest
