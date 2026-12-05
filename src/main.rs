@@ -129,7 +129,7 @@ group: in color on a terminal, as text otherwise. W and H are at least 10
 and wheel working, still with no member running; Ctrl+D leaves.
 
 scenes: group (default), commands, tasks, members, messages, message, spend,
-tape, welcome, help
+tape, markdown, welcome, help
 
 example:
   collab screen tasks --width 100

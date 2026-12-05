@@ -13,8 +13,9 @@
 // limitations under the License.
 
 //! The markdown members and the user write, as styled terminal lines:
-//! headings, **bold**, `code`, lists, quotes and fenced code blocks. What it
-//! does not know (tables, links) shows as written.
+//! headings, **bold**, *italic*, ~~struck~~, `code`, [links](url) as their
+//! text, lists, quotes, rules, tables as columns and fenced code blocks.
+//! What it does not know (images, html) shows as written.
 
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Span;
@@ -31,7 +32,11 @@ pub fn render(text: &str, width: usize, base: Style) -> Vec<MdLine> {
     let width = width.max(8);
     let mut out = Vec::new();
     let mut fence: Option<usize> = None; // indent of the open ``` line
-    for line in text.lines() {
+    let all: Vec<&str> = text.lines().collect();
+    let mut at = 0;
+    while at < all.len() {
+        let line = all[at];
+        at += 1;
         let trimmed = line.trim_start();
         if trimmed.starts_with("```") {
             fence = match fence {
@@ -50,6 +55,23 @@ pub fn render(text: &str, width: usize, base: Style) -> Vec<MdLine> {
         }
         if trimmed.is_empty() {
             out.push(Vec::new());
+            continue;
+        }
+        // a table: a head of cells, its rule, then its rows
+        if trimmed.contains('|') && all.get(at).is_some_and(|l| table_rule(l)) {
+            let mut rows = vec![cells(line)];
+            at += 1;
+            while let Some(row) = all.get(at).filter(|l| l.contains('|') && !l.trim().is_empty()) {
+                rows.push(cells(row));
+                at += 1;
+            }
+            table(&mut out, &rows, width, base);
+            continue;
+        }
+        // a rule: ---, *** or ___ alone
+        let marks: String = trimmed.chars().filter(|c| !c.is_whitespace()).collect();
+        if marks.len() >= 3 && ["-", "*", "_"].iter().any(|m| marks.chars().all(|c| m.starts_with(c))) {
+            out.push(vec![Span::styled("─".repeat(width), Style::default().fg(Color::DarkGray))]);
             continue;
         }
         // headings
@@ -108,39 +130,182 @@ pub fn plain(line: &MdLine) -> String {
     line.iter().map(|s| s.content.as_ref()).collect()
 }
 
-/// Splits a line into styled runs: `code`, **bold**.
+/// Splits a line into styled runs: `code`, **bold**, *italic* or _italic_,
+/// ~~struck~~, and a [link](url) as its text.
 fn inline(s: &str, base: Style) -> Vec<(String, Style)> {
     let mut runs: Vec<(String, Style)> = Vec::new();
     let mut cur = String::new();
-    let mut bold = false;
+    let (mut bold, mut strike) = (false, false);
+    let mut italic: Option<char> = None; // the * or _ that opened it
+    let mut prev: Option<char> = None; // the character before `rest`
     let mut rest = s;
-    let flush = |runs: &mut Vec<(String, Style)>, cur: &mut String, bold: bool| {
+    let style = |bold: bool, italic: bool, strike: bool| {
+        let mut st = base;
+        for (on, m) in [(bold, Modifier::BOLD), (italic, Modifier::ITALIC), (strike, Modifier::CROSSED_OUT)] {
+            if on {
+                st = st.add_modifier(m);
+            }
+        }
+        st
+    };
+    let flush = |runs: &mut Vec<(String, Style)>, cur: &mut String, st: Style| {
         if !cur.is_empty() {
-            let st = if bold { base.add_modifier(Modifier::BOLD) } else { base };
             runs.push((std::mem::take(cur), st));
         }
     };
     while let Some(c) = rest.chars().next() {
+        let now = style(bold, italic.is_some(), strike);
+        let next = rest[c.len_utf8()..].chars().next();
         if c == '`'
             && let Some(end) = rest[1..].find('`')
             && end > 0
         {
-            flush(&mut runs, &mut cur, bold);
+            flush(&mut runs, &mut cur, now);
             runs.push((rest[1..1 + end].to_owned(), base.fg(CODE)));
             rest = &rest[end + 2..];
+            prev = Some('`');
             continue;
         }
         if rest.starts_with("**") && (bold || rest[2..].contains("**")) {
-            flush(&mut runs, &mut cur, bold);
+            flush(&mut runs, &mut cur, now);
             bold = !bold;
             rest = &rest[2..];
             continue;
         }
+        if rest.starts_with("~~") && (strike || rest[2..].contains("~~")) {
+            flush(&mut runs, &mut cur, now);
+            strike = !strike;
+            rest = &rest[2..];
+            continue;
+        }
+        if c == '['
+            && let Some(close) = rest.find("](")
+            && close > 1
+            && !rest[1..close].contains('[')
+            && let Some(end) = rest[close + 2..].find(')')
+        {
+            flush(&mut runs, &mut cur, now);
+            runs.push((rest[1..close].to_owned(), now.add_modifier(Modifier::UNDERLINED)));
+            rest = &rest[close + 2 + end + 1..];
+            prev = Some(')');
+            continue;
+        }
+        if c == '*' || c == '_' {
+            // inside a word (snake_case, 2*3) or before a space it is no mark
+            let word = |ch: Option<char>| ch.is_some_and(char::is_alphanumeric);
+            let closes = italic == Some(c) && prev.is_some_and(|p| !p.is_whitespace()) && !word(next);
+            let opens = italic.is_none()
+                && !word(prev)
+                && next.is_some_and(|n| !n.is_whitespace() && n != c)
+                && rest[1..].match_indices(c).any(|(k, _)| !rest[..k + 1].ends_with(char::is_whitespace) && !word(rest[k + 2..].chars().next()));
+            if opens || closes {
+                flush(&mut runs, &mut cur, now);
+                italic = if opens { Some(c) } else { None };
+                rest = &rest[1..];
+                prev = Some(c);
+                continue;
+            }
+        }
         cur.push(c);
         rest = &rest[c.len_utf8()..];
+        prev = Some(c);
     }
-    flush(&mut runs, &mut cur, bold);
+    flush(&mut runs, &mut cur, style(bold, italic.is_some(), strike));
     runs
+}
+
+/// A table's row as its cells: `| a | b |` gives a and b.
+fn cells(line: &str) -> Vec<String> {
+    let t = line.trim();
+    let t = t.strip_prefix('|').unwrap_or(t);
+    let t = t.strip_suffix('|').unwrap_or(t);
+    t.split('|').map(|c| c.trim().to_owned()).collect()
+}
+
+/// Whether a line is a table's rule under its head: `|---|:--:|`.
+fn table_rule(line: &str) -> bool {
+    let cs = cells(line);
+    line.contains('-') && cs.iter().all(|c| !c.is_empty() && c.trim_matches(':').chars().all(|ch| ch == '-') && c.contains('-'))
+}
+
+/// A table as columns: each as wide as its widest cell while they fit,
+/// the wide ones sharing what is left and wrapping in it; a rule under the
+/// head, │ between the columns.
+fn table(out: &mut Vec<MdLine>, rows: &[Vec<String>], width: usize, base: Style) {
+    let quiet = Style::default().fg(Color::DarkGray);
+    let n = rows.iter().map(Vec::len).max().unwrap_or(0).max(1);
+    let runs: Vec<Vec<Vec<(String, Style)>>> = rows
+        .iter()
+        .enumerate()
+        .map(|(r, row)| (0..n).map(|k| inline(row.get(k).map_or("", String::as_str), if r == 0 { base.add_modifier(Modifier::BOLD) } else { base })).collect())
+        .collect();
+    let natural: Vec<usize> = (0..n)
+        .map(|k| runs.iter().map(|row| row[k].iter().flat_map(|(t, _)| t.chars()).map(|c| c.width().unwrap_or(0)).sum::<usize>()).max().unwrap_or(0).max(1))
+        .collect();
+    let avail = width.saturating_sub(3 * (n - 1));
+    if avail < 3 * n {
+        // too narrow for columns: each row a line, its cells apart
+        for row in rows {
+            wrap_into(out, &inline(&row.join(" │ "), base), width, "", "");
+        }
+        return;
+    }
+    // the narrow columns whole, the rest sharing the room left
+    let mut widths = natural.clone();
+    let mut left: Vec<usize> = (0..n).collect();
+    let mut room = avail;
+    while !left.is_empty() {
+        let fair = room / left.len();
+        let (fit, wide): (Vec<usize>, Vec<usize>) = left.iter().partition(|&&k| natural[k] <= fair);
+        if fit.is_empty() {
+            for (j, &k) in wide.iter().enumerate() {
+                widths[k] = fair + usize::from(j < room % wide.len());
+            }
+            break;
+        }
+        room -= fit.iter().map(|&k| natural[k]).sum::<usize>();
+        left = wide;
+    }
+    for (r, row) in runs.iter().enumerate() {
+        let wrapped: Vec<Vec<MdLine>> = row
+            .iter()
+            .zip(&widths)
+            .map(|(cell, &w)| {
+                let mut v = Vec::new();
+                wrap_into(&mut v, cell, w, "", "");
+                v
+            })
+            .collect();
+        let high = wrapped.iter().map(Vec::len).max().unwrap_or(1);
+        for at in 0..high {
+            let mut line: MdLine = Vec::new();
+            for (k, cell) in wrapped.iter().enumerate() {
+                if k > 0 {
+                    line.push(Span::styled(" │ ", quiet));
+                }
+                let piece = cell.get(at).cloned().unwrap_or_default();
+                let used: usize = piece.iter().map(Span::width).sum();
+                line.extend(piece);
+                if k + 1 < n && used < widths[k] {
+                    line.push(Span::raw(" ".repeat(widths[k] - used)));
+                }
+            }
+            // no spaces at its end, where the last cells ran out
+            while let Some(last) = line.last_mut() {
+                let kept = last.content.trim_end().len();
+                if kept > 0 {
+                    last.content.to_mut().truncate(kept);
+                    break;
+                }
+                line.pop();
+            }
+            out.push(line);
+        }
+        if r == 0 {
+            let rule: Vec<String> = widths.iter().map(|&w| "─".repeat(w)).collect();
+            out.push(vec![Span::styled(rule.join("─┼─"), quiet)]);
+        }
+    }
 }
 
 /// Wraps styled runs at spaces into lines of `width` columns, the first
@@ -264,6 +429,28 @@ mod tests {
         assert_eq!(lines("> quoted", 80), ["│ quoted"]);
         // a lone star or backtick stays as written
         assert_eq!(lines("a * b ` c", 80), ["a * b ` c"]);
+    }
+
+    #[test]
+    fn italic_struck_links_and_rules() {
+        let r = render("an *aside*, _too_, ~~gone~~ and [the PR](https://x/1)", 80, Style::default());
+        assert_eq!(plain(&r[0]), "an aside, too, gone and the PR");
+        let has = |word: &str, m: Modifier| r[0].iter().any(|s| s.content.contains(word) && s.style.add_modifier.contains(m));
+        assert!(has("aside", Modifier::ITALIC) && has("too", Modifier::ITALIC) && has("gone", Modifier::CROSSED_OUT) && has("the PR", Modifier::UNDERLINED));
+        // marks inside words and before spaces stay as written
+        assert_eq!(lines("snake_case_name, 2*3*4 and a * b", 80), ["snake_case_name, 2*3*4 and a * b"]);
+        assert_eq!(lines("above\n---\nbelow", 10), ["above", "──────────", "below"]);
+    }
+
+    #[test]
+    fn a_table_is_columns_under_a_rule() {
+        let t = "| Task | Who | What |\n|---|:-:|---|\n| 575 | alice | a click selects |\n| 5 | bob | ok |";
+        assert_eq!(lines(t, 80), ["Task │ Who   │ What", "─────┼───────┼────────────────", "575  │ alice │ a click selects", "5    │ bob   │ ok"]);
+        // narrower: the wide column wraps in the room the narrow ones leave
+        assert_eq!(lines(t, 24), ["Task │ Who   │ What", "─────┼───────┼──────────", "575  │ alice │ a click", "     │       │ selects", "5    │ bob   │ ok"]);
+        // its head bold; a pipe in a line with no rule under it is no table
+        assert!(render(t, 80, Style::default())[0][0].style.add_modifier.contains(Modifier::BOLD));
+        assert_eq!(lines("a | b", 80), ["a | b"]);
     }
 
     #[test]

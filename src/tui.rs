@@ -7097,7 +7097,7 @@ fn staged(scene: &str) -> io::Result<App> {
         a.status = Status::Working;
     }
     match scene {
-        "group" | "commands" | "tasks" | "members" | "messages" | "message" | "spend" | "tape" => {
+        "group" | "commands" | "tasks" | "members" | "messages" | "message" | "spend" | "tape" | "markdown" => {
             // an edit is placed by the file it changes
             let dir = std::env::temp_dir().join(format!("collab-screen-{}", std::process::id()));
             let file = dir.join("src/tui.rs");
@@ -7173,6 +7173,12 @@ fn staged(scene: &str) -> io::Result<App> {
                     a.carry(&contexts.into_iter().map(|k| (cost, k * 1000)).collect::<Vec<_>>());
                 }
                 app.panel = Some((Panel::Spend, 0));
+            }
+            // a member's report in markdown: a table, a list, a rule, a link
+            if scene == "markdown" {
+                let text = "## Done\n\n| Task | Who | What |\n|---|---|---|\n| 575 | alice | a click selects the entry in place, the view staying |\n| 579 | bob | panels end above the composer |\n\n---\n- *italic*, ~~struck~~ and **bold**\n- the [PR](https://github.com/x/y/pull/1), `code`";
+                app.agent_event(0, AgentEvent::Text(text.into()));
+                app.input.clear();
             }
             // the calls spread over the last five minutes, the task's claim before them
             if scene == "tape" {
