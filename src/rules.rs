@@ -92,38 +92,54 @@ fn resolve(cwd: &Path, path: &str) -> PathBuf {
 /// in its worktree (or in collab's data `data`) with a redirect (`>`, `>>`,
 /// `&>`) or `tee`, a change no Edit shows, as `sed -i` is. Writing to
 /// /dev/null, outside the tree (/tmp) or to a `$variable`'s path goes on;
-/// so does fd plumbing (`2>&1`) and what a heredoc's body or a quote holds.
+/// so does fd plumbing (`2>&1`) and what a heredoc's body, a quote or a
+/// comment holds. A `cd` in the command moves where a relative path is.
 fn redirected(data: &Path, name: Option<&str>, cwd: &Path, command: &str) -> Option<String> {
     let words = shell_words(command);
+    // each target with the directory it is from: none after a cd to
+    // where this cannot tell ($dir, ~, -)
     let mut targets = Vec::new();
-    let mut tee = false;
-    let mut start = true;
+    let mut here = Some(cwd.to_path_buf());
+    let (mut tee, mut cd, mut start) = (false, false, true);
     for (i, w) in words.iter().enumerate() {
         match w {
             Word::Op(op) if matches!(op.as_str(), ">" | ">>" | ">|" | "&>" | "&>>") => {
                 if let Some(Word::Text(t)) = words.get(i + 1) {
-                    targets.push(t.as_str());
+                    targets.push((here.clone(), t.as_str()));
                 }
             }
             Word::Op(op) => {
                 start = matches!(op.as_str(), "|" | "||" | "&&" | ";" | "&" | "\n" | "(" | ")");
                 if start {
-                    tee = false;
+                    // a cd with no directory goes home
+                    if cd {
+                        here = None;
+                    }
+                    (tee, cd) = (false, false);
                 }
                 continue;
             }
-            Word::Text(t) if start => tee = t == "tee",
-            Word::Text(t) if tee && !t.starts_with('-') => targets.push(t),
+            Word::Text(t) if start => (tee, cd) = (t == "tee", t == "cd"),
+            Word::Text(t) if tee && !t.starts_with('-') => targets.push((here.clone(), t)),
+            Word::Text(t) if cd => {
+                here = here.filter(|_| !t.starts_with(['$', '~', '-'])).map(|h| resolve(&h, t));
+                cd = false;
+            }
             Word::Text(_) => {}
         }
         start = false;
     }
     let own = name.map(|n| data.join("worktrees").join(n));
-    let t = targets.into_iter().find(|t| {
+    let (_, t) = targets.into_iter().find(|(here, t)| {
         if t.starts_with(['$', '~']) || t.starts_with("/dev/") {
             return false;
         }
-        let at = resolve(cwd, t);
+        let at = match here {
+            Some(h) => resolve(h, t),
+            // from where this cannot tell: only a whole path is known
+            None if t.starts_with('/') => PathBuf::from(t),
+            None => return false,
+        };
         at.starts_with(cwd) || at.starts_with(data) || own.as_ref().is_some_and(|o| at.starts_with(o))
     })?;
     Some(format!(
@@ -155,6 +171,12 @@ fn shell_words(command: &str) -> Vec<Word> {
     };
     while let Some(c) = chars.next() {
         match c {
+            // a comment, to the line's end
+            '#' if !in_word => {
+                while chars.peek().is_some_and(|n| *n != '\n') {
+                    chars.next();
+                }
+            }
             '\'' | '"' => {
                 in_word = true;
                 for q in chars.by_ref() {
@@ -376,6 +398,10 @@ mod tests {
             "echo x > /h/.collab/p/1/worktrees/bob/c",
             "echo x > ../../check",
             "cat <<'EOF' > notes.md\na > b\nEOF",
+            // a cd moves where a relative path is, into the tree too
+            "cd /tmp && cd /h/.collab/p/1/worktrees/bob/src && echo x > a.rs",
+            "cd $HOME; echo x > /h/.collab/p/1/worktrees/bob/a",
+            "ls # a > b\necho y > c",
         ] {
             assert!(said(c).is_some_and(|m| m.contains("Edit or Write")), "{c}");
         }
@@ -390,6 +416,13 @@ mod tests {
             "cat > /tmp/p.rs <<EOF\nlet a = b > c;\necho > here.txt\nEOF\nrustc /tmp/p.rs",
             "grep -n tee src/x.rs",
             "cat a <<< \"x > y\"",
+            // where a cd went, and a comment's text
+            "cd /tmp && echo x > out",
+            "cd /tmp/w; cd sub && cargo build > log",
+            "cd $TMPDIR && echo x > out",
+            "cd && echo x > out",
+            "ls # a > b",
+            "echo a#b",
         ] {
             assert_eq!(said(c), None, "{c}");
         }
