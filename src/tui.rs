@@ -411,6 +411,9 @@ struct App {
     /// The entry the stream ended at, as last drawn: a click selects in
     /// place, the view staying.
     view: std::cell::Cell<Option<usize>>,
+    /// The / or @ list's first row shown, as last drawn: it moves only when
+    /// the pick leaves the window.
+    list_top: std::cell::Cell<usize>,
     /// The item picked with ↑↓ in the / or @ list above the message line.
     pick: usize,
     filter: Filter,
@@ -801,6 +804,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         hits: Default::default(),
         panel_end: std::cell::Cell::new(0),
         view: std::cell::Cell::new(None),
+        list_top: std::cell::Cell::new(0),
         pick: 0,
         filter: Filter::All,
         quit: false,
@@ -4273,8 +4277,10 @@ impl App {
         let commands = self.list();
         let picked = self.pick.min(commands.len().saturating_sub(1));
         // LIST_ROWS of it at most, the pick in them, and a row saying how
-        // many more, so the stream keeps its room
-        let first = picked.saturating_sub(LIST_ROWS - 1);
+        // many more, so the stream keeps its room; the window stays where it
+        // was until the pick leaves it
+        let first = self.list_top.get().min(commands.len().saturating_sub(LIST_ROWS)).clamp(picked.saturating_sub(LIST_ROWS - 1), picked);
+        self.list_top.set(first);
         let more = commands.len().saturating_sub(LIST_ROWS);
         let shown = commands.len().min(LIST_ROWS) + usize::from(more > 0);
         let queue = self.queue_lines(width);
@@ -6937,6 +6943,7 @@ impl App {
             hits: Default::default(),
             panel_end: std::cell::Cell::new(0),
             view: std::cell::Cell::new(None),
+            list_top: std::cell::Cell::new(0),
             pick: 0,
             filter: Filter::All,
             quit: false,
@@ -9825,6 +9832,12 @@ mod tests {
         let text = buffer_text(term.backend().buffer(), false);
         let (top, _) = text.lines().enumerate().find(|(_, l)| l.starts_with("  /") || l.starts_with("› /")).unwrap_or_else(|| panic!("{text}"));
         assert!(text.lines().nth(top + LIST_ROWS - 1).is_some_and(|l| l.starts_with("› /")), "{text}");
+        // ↑ moves the pick up in the window, which stays
+        app.pick = 9;
+        term.draw(|f| app.draw(f)).unwrap();
+        let text = buffer_text(term.backend().buffer(), false);
+        assert!(text.lines().nth(top).is_some_and(|l| l.starts_with(&format!("  {fourth}"))), "{text}");
+        assert!(text.lines().nth(top + LIST_ROWS - 2).is_some_and(|l| l.starts_with("› /")), "{text}");
         app.handle(Ev::Click(4, top as u16));
         assert!(app.input.text().starts_with(&fourth), "{} {fourth}", app.input.text());
         assert!(screen("nope", 110, 26, false).is_err());
