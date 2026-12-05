@@ -1007,6 +1007,9 @@ impl Conn {
                         if let Some(r) = &reviewer {
                             let _ = write!(b.text, "; @{r} reviews it, you hear back when it is done");
                         }
+                        let mut held = Vec::new();
+                        self.hub.write(|s| s.held(&mut held)).map_err(db)?;
+                        overlap(&self.root, &self.name, &held, &mut b.text);
                         Ok(Some(true))
                     }
                     Some(Refusal::NoSuchTask) => {
@@ -1865,6 +1868,43 @@ fn own_lines(root: &Path, commit: &str) -> Option<Vec<String>> {
     Some(lines)
 }
 
+/// The files another member's unmerged branch changes that `name`'s branch
+/// changes too, or all of them while `name`'s changes none (just claimed):
+/// a rebase there may conflict. Each such branch is a line in `out`, with
+/// the tasks its member holds (`held`).
+fn overlap(root: &Path, name: &str, held: &[store::Held], out: &mut String) {
+    let files = |b: &str| git(root, &["diff", "--name-only", &format!("HEAD...{b}")]).unwrap_or_default();
+    let mine = files(&format!("collab/{name}"));
+    let mine: Vec<&str> = mine.lines().collect();
+    let branches = git(root, &["for-each-ref", "--format=%(refname:short)", "refs/heads/collab/"]).unwrap_or_default();
+    let mut head = false;
+    for b in branches.lines() {
+        let Some(other) = b.strip_prefix("collab/").filter(|o| *o != name) else { continue };
+        let theirs = files(b);
+        let shared: Vec<&str> = theirs.lines().filter(|f| mine.is_empty() || mine.contains(f)).collect();
+        if shared.is_empty() {
+            continue;
+        }
+        if !head {
+            out.push_str(if mine.is_empty() {
+                "\nOthers' unmerged branches change these files; work there may conflict:"
+            } else {
+                "\nYour branch changes files others' unmerged branches change too; a rebase may conflict:"
+            });
+            head = true;
+        }
+        let _ = write!(out, "\n- @{other}:");
+        for t in held.iter().filter(|h| h.owner == other) {
+            let _ = write!(out, " task {},", t.id);
+        }
+        const MAX: usize = 8;
+        let _ = write!(out, " {}", shared[..shared.len().min(MAX)].join(", "));
+        if shared.len() > MAX {
+            let _ = write!(out, " and {} more", shared.len() - MAX);
+        }
+    }
+}
+
 /// How long a check may run: one that hangs would hold every later check
 /// and every approval.
 const CHECK_LIMIT: Duration = Duration::from_secs(15 * 60);
@@ -2025,6 +2065,43 @@ mod tests {
         git(&["commit", "-q", "-m", "png"]);
         git(&["checkout", "-q", "main"]);
         assert!(own_lines(root, "x").is_none());
+    }
+
+    #[test]
+    fn a_claim_and_a_done_name_the_files_others_unmerged_branches_change() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let git = |args: &[&str]| assert!(git(root, &[&["-c", "user.name=t", "-c", "user.email=t@t"][..], args].concat()).is_some(), "git {args:?}");
+        let commit = |branch: &str, file: &str| {
+            git(&["checkout", "-q", branch]);
+            std::fs::write(root.join(file), branch).unwrap();
+            git(&["add", file]);
+            git(&["commit", "-q", "-m", branch]);
+        };
+        git(&["init", "-q", "-b", "main"]);
+        git(&["commit", "-q", "--allow-empty", "-m", "base"]);
+        for b in ["collab/alice", "collab/bob", "collab/claude"] {
+            git(&["branch", b, "main"]);
+        }
+        let held = [store::Held { id: 7, review: false, owner: "bob".into(), reviewer: None, title: "x".into() }];
+        let said = |name: &str| {
+            git(&["checkout", "-q", "main"]);
+            let mut out = String::new();
+            overlap(root, name, &held, &mut out);
+            out
+        };
+        // nothing unmerged anywhere: nothing to say
+        assert_eq!(said("alice"), "");
+        commit("collab/bob", "tui.rs");
+        commit("collab/bob", "b");
+        // just claimed, with nothing of its own: all that others change
+        assert_eq!(said("alice"), "\nOthers' unmerged branches change these files; work there may conflict:\n- @bob: task 7, b, tui.rs");
+        // its own changes: only the files both change
+        commit("collab/alice", "tui.rs");
+        commit("collab/claude", "c");
+        assert_eq!(said("alice"), "\nYour branch changes files others' unmerged branches change too; a rebase may conflict:\n- @bob: task 7, tui.rs");
+        // none shared: nothing
+        assert_eq!(said("claude"), "");
     }
 
     #[test]
