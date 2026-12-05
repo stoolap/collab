@@ -357,6 +357,9 @@ struct App {
     asked: Option<String>,
     /// A member's restart waits for every member's turn to end.
     waiting: bool,
+    /// Since when it waits: past RESTART_WAIT it gives up, so a member
+    /// that asks the person, who is away, does not hold every wake.
+    waited: Option<Instant>,
     /// Messages for members held while a restart waits, so that no new
     /// turn starts: member, the message it is about, the text. They are
     /// delivered after the restart.
@@ -411,6 +414,8 @@ const PASTE_LINES: usize = 5;
 const PASTE_BYTES: usize = 800;
 /// How often gh reads a CI run a background shell waits on.
 const RUN_EVERY: Duration = Duration::from_secs(15);
+/// How long a member's restart waits for the turns under way to end.
+const RESTART_WAIT: Duration = Duration::from_secs(10 * 60);
 
 /// The file under `.collab/` that keeps the session's name.
 pub(crate) const NAME_FILE: &str = "name";
@@ -585,6 +590,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         tern: false,
         asked: None,
         waiting: false,
+        waited: None,
         held: Vec::new(),
         phases: Default::default(),
         measured: Default::default(),
@@ -744,7 +750,11 @@ impl App {
             let ev = if self.agents.iter().any(|a| a.since.is_some()) {
                 match rx.recv_timeout(Duration::from_millis(200)) {
                     Ok(ev) => ev,
-                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                    Err(mpsc::RecvTimeoutError::Timeout) => {
+                        // a waiting restart gives up on time, with no event
+                        self.restart_if_idle();
+                        continue;
+                    }
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 }
             } else {
@@ -2357,11 +2367,34 @@ impl App {
         }
     }
 
-    /// Restarts a waiting member's restart once no member is mid-turn.
+    /// Restarts a waiting member's restart once no member is mid-turn; one
+    /// that waits past RESTART_WAIT gives up, and what it held goes now.
     fn restart_if_idle(&mut self) {
-        if self.waiting && self.agents.iter().all(|a| !matches!(a.status, Status::Working | Status::Asking)) {
+        if !self.waiting {
+            return;
+        }
+        let busy: Vec<String> =
+            self.agents.iter().filter(|a| !a.removed && matches!(a.status, Status::Working | Status::Asking)).map(|a| format!("@{}", a.name)).collect();
+        if busy.is_empty() {
             self.restart = true;
             self.quit = true;
+            return;
+        }
+        let since = *self.waited.get_or_insert_with(Instant::now);
+        if since.elapsed() < RESTART_WAIT {
+            return;
+        }
+        self.waiting = false;
+        self.waited = None;
+        let who = self.asked.take().unwrap_or_default();
+        let wait = elapsed(RESTART_WAIT);
+        let body = format!("@{who} your restart waited {wait} for {} and was given up; collab goes on as it is: ask again", busy.join(" "));
+        self.info(format!("the restart waited {wait} for {} and was given up", busy.join(" ")));
+        let _ = self.hub.notice_to("restart", &body, Some(&who));
+        for (name, about, text) in std::mem::take(&mut self.held) {
+            if let Some(i) = agents::find(&self.agents, &name) {
+                self.tell(i, about, text);
+            }
         }
     }
 
@@ -3469,6 +3502,7 @@ impl App {
             tern: false,
             asked: None,
             waiting: false,
+            waited: None,
             held: Vec::new(),
             phases: Default::default(),
             measured: Default::default(),
@@ -5110,5 +5144,28 @@ mod tests {
         assert_eq!(app.held.len(), 2);
         app.restart_if_idle();
         assert!(app.restart && app.quit);
+    }
+
+    #[test]
+    fn a_restart_held_too_long_by_a_turn_gives_up() {
+        let mut app = App::offline(&["alice", "bob"]);
+        app.agents[0].status = Status::Asking;
+        app.agents[1].status = Status::Idle;
+        app.waiting = true;
+        app.asked = Some("bob".into());
+        app.posted(Posted { id: 7, author: "semih".into(), kind: "say".into(), body: "hello".into(), mentions: Vec::new() });
+        assert_eq!(app.held.len(), 1);
+        // alice asks the person, who is away: the restart waits on
+        app.restart_if_idle();
+        assert!(app.waiting && app.waited.is_some() && !app.quit);
+        // past RESTART_WAIT it gives up: no restart, what it held goes, and
+        // bob, who asked, is told
+        app.waited = Some(Instant::now() - RESTART_WAIT - Duration::from_secs(1));
+        app.restart_if_idle();
+        assert!(!app.waiting && app.waited.is_none() && app.asked.is_none() && !app.restart && !app.quit);
+        assert!(app.held.is_empty());
+        let mut last = Vec::new();
+        app.hub.read(|s| s.messages_before(i64::MAX, 1, &mut last)).unwrap();
+        assert!(last[0].kind == "restart" && last[0].body.starts_with("@bob your restart waited 10m"), "{}", last[0].body);
     }
 }
