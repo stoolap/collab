@@ -382,7 +382,12 @@ fn group(cmd: &str, args: &[String]) -> std::io::Result<()> {
         ("read", [n, count]) if n == "-n" => (count.clone(), String::new()),
         _ => return Err(usage(cmd)),
     };
-    let out = shim::ask(&Paths::near(Path::new("."))?, &person(), cmd, &arg, &body)?;
+    let paths = Paths::near(Path::new("."))?;
+    // a group above here: say whose, so a say never lands there unseen
+    if paths.root != Path::new(".").canonicalize()? {
+        eprintln!("collab: the group of {}", paths.root.display());
+    }
+    let out = shim::ask(&paths, &person(), cmd, &arg, &body)?;
     println!("{}", out.trim_end());
     Ok(())
 }
