@@ -11,6 +11,17 @@ case " $* " in
     cat "$SHOTS_PLAYS/$COLLAB_MEMBER.btw.json"
     exit 0 ;;
 esac
+# its collab server joins, as a real claude's does: collab holds the first
+# message until it has (JOIN_WAIT, 10 s of real time, longer than a scenario waits)
+mcp=$(printf '%s\n' "$@" | grep -m1 '"mcpServers"')
+if [ -n "$mcp" ]; then
+  exe=$(printf '%s' "$mcp" | sed 's/.*"command":"\([^"]*\)".*/\1/')
+  args=$(printf '%s' "$mcp" | sed 's/.*"args":\[\([^]]*\)\].*/\1/' | tr -d '"' | tr ',' ' ')
+  trap 'pkill -P $$' EXIT
+  trap 'exit' TERM INT HUP
+  # shellcheck disable=SC2086
+  sleep 100000 | "$exe" $args > /dev/null 2>&1 &
+fi
 read -r first
 play="$SHOTS_PLAYS/$COLLAB_MEMBER.jsonl"
 if [ -n "$SHOTS_PLAYS" ] && [ -f "$play" ]; then
