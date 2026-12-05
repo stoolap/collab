@@ -84,10 +84,30 @@ impl Paths {
     pub fn keep_members(&self, names: &[String]) -> io::Result<()> {
         std::fs::write(self.data.join(MEMBERS), names.join(","))
     }
+
+    /// The model and effort the person picked for `name` (none: collab's
+    /// own), kept across restarts.
+    pub fn picks(&self, name: &str) -> (Option<String>, Option<String>) {
+        let text = std::fs::read_to_string(self.data.join(PICKS)).unwrap_or_default();
+        let own = |w: Option<&str>| w.filter(|&w| w != "-").map(str::to_owned);
+        text.lines().map(|l| l.split_whitespace()).find_map(|mut w| (w.next() == Some(name)).then(|| (own(w.next()), own(w.next())))).unwrap_or_default()
+    }
+
+    /// Keeps each member's picked model and effort, a line each.
+    pub fn keep_picks<'a>(&self, picks: impl Iterator<Item = (&'a str, Option<&'a str>, Option<&'a str>)>) -> io::Result<()> {
+        let mut text = String::new();
+        for (name, model, effort) in picks.filter(|(_, m, e)| m.is_some() || e.is_some()) {
+            text.push_str(&format!("{name} {} {}\n", model.unwrap_or("-"), effort.unwrap_or("-")));
+        }
+        std::fs::write(self.data.join(PICKS), text)
+    }
 }
 
 /// The file in a project's data that holds its members.
 const MEMBERS: &str = "members";
+
+/// The file in a project's data that holds the members' models and efforts.
+const PICKS: &str = "picks";
 
 /// The project's place in collab's home: `~/.collab/<name>/<id>`.
 fn home_data(root: &Path) -> io::Result<PathBuf> {
@@ -171,5 +191,18 @@ mod tests {
         assert_eq!(p.last_members(), None);
         p.keep_members(&["alice".into(), "bob".into(), "claude".into()]).unwrap();
         assert_eq!(p.last_members().as_deref(), Some("alice,bob,claude"));
+    }
+
+    #[test]
+    fn a_members_model_and_effort_are_kept_for_the_next_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = Paths::new(dir.path().to_owned(), dir.path().join("sock"));
+        p.make_data().unwrap();
+        assert_eq!(p.picks("alice"), (None, None));
+        let picks = [("alice", Some("opus"), Some("high")), ("bob", None, Some("low")), ("carol", None, None)];
+        p.keep_picks(picks.into_iter()).unwrap();
+        assert_eq!(p.picks("alice"), (Some("opus".into()), Some("high".into())));
+        assert_eq!(p.picks("bob"), (None, Some("low".into())));
+        assert_eq!(p.picks("carol"), (None, None));
     }
 }

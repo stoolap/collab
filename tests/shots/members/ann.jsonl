@@ -1,0 +1,3 @@
+{"type":"system","subtype":"init","session_id":"shot-ann","model":"claude-opus-5-5"}
+{"type":"assistant","message":{"content":[{"type":"text","text":"The tests pass."}],"usage":{"input_tokens":3,"cache_read_input_tokens":120000,"cache_creation_input_tokens":28000,"cache_creation":{"ephemeral_1h_input_tokens":28000,"ephemeral_5m_input_tokens":0},"output_tokens":40}}}
+{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.42,"result":"The tests pass."}

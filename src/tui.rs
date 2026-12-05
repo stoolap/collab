@@ -380,6 +380,9 @@ struct App {
     detail: Option<(usize, u16)>,
     /// The panel open over the stream (Ctrl+T tasks, Ctrl+O members), and its scroll.
     panel: Option<(Panel, u16)>,
+    /// The model or effort menu open in tern's Members window:
+    /// "model:alice" or "effort:alice".
+    menu: Option<String>,
     /// tern's Work Tape is open (the tray's Tape button).
     tape: bool,
     /// The member whose closer look shows in tern's tray (a click on its card).
@@ -665,7 +668,7 @@ Alt+Enter, Ctrl+J      a new line in the message; a paste keeps its lines
 ↑ ↓ PgUp PgDn          select a line; Enter opens it; Esc goes back to the end
 Ctrl+F                 show everything / only the group / one member
 Ctrl+T                 the task board in full
-Ctrl+O                 the members in full: what each does, context, spend, tasks";
+Ctrl+O                 the members in full: what each does, context, spend, tasks; in tern, each one's model and effort to switch";
 
 /// Runs the screen until the user quits. Returns whether the user asked
 /// for /restart.
@@ -734,6 +737,8 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
             // a session belongs to the directory it began in
             let dir = if origin.is_some() { paths.root.clone() } else { agents::workdir(&paths, n) };
             let mut a = Agent::new(n, dir, origin, session);
+            // the model and effort the person picked for it, before a restart
+            (a.model, a.effort) = paths.picks(n);
             // its spend and contexts before a restart
             match hub.write(|s| s.turns(n, agents::CONTEXTS)) {
                 Ok(turns) => a.carry(&turns),
@@ -767,6 +772,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         sel: None,
         detail: None,
         panel: None,
+        menu: None,
         tape: false,
         peek: None,
         panel_end: std::cell::Cell::new(0),
@@ -3164,6 +3170,15 @@ impl App {
             Ok(()) => self.info(format!("@{name} now runs on {m}; its prompt cache starts cold")),
             Err(e) => self.error(format!("could not switch @{name}'s model: {e}")),
         }
+        self.keep_picks();
+    }
+
+    /// Keeps the members' models and efforts for collab's next start.
+    fn keep_picks(&self) {
+        let picks = self.agents.iter().map(|a| (a.name.as_str(), a.model.as_deref(), a.effort.as_deref()));
+        if let Err(e) = self.paths.keep_picks(picks) {
+            crate::log!("collab: keeping the members' models and efforts: {e}");
+        }
     }
 
     /// /effort @name [LEVEL]: how hard a member thinks, switched at once
@@ -3257,6 +3272,7 @@ impl App {
             Ok(()) => self.info(format!("@{name} now thinks at {e}")),
             Err(err) => self.error(format!("could not switch @{name}'s effort: {err}")),
         }
+        self.keep_picks();
     }
 
     fn rewind(&mut self, rest: &str) {
@@ -4677,6 +4693,7 @@ impl App {
             sel: None,
             detail: None,
             panel: None,
+            menu: None,
             tape: false,
             peek: None,
             panel_end: std::cell::Cell::new(0),

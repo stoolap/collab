@@ -1,0 +1,25 @@
+# The Members window (the seg over My Messages, as Ctrl+O): the members in
+# the middle, each with its model and effort under it to switch (semih
+# #4742)
+type "@ann run the tests"
+key Return
+settle 1
+# real time for ann's play: settle's waits are app time
+split down
+run "sleep 3" done
+close
+settle 2
+type "/effort @ann high"
+key Return
+settle 1
+click 110 636
+settle 1
+shot window
+# ann's model menu, opened
+click 320 371
+settle 1
+shot menu
+# opus picked: ann runs on it, the stream says so
+click 285 405
+settle 1
+shot picked

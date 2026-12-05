@@ -360,6 +360,15 @@ pub(super) enum Msg {
     Model(String),
     /// A level of the /effort picker taken: its member thinks at it.
     Effort(String),
+    /// The Members seg's click: the Members window, opened or closed.
+    Members,
+    /// A member's model or effort menu in the Members window opened or
+    /// closed: "model:alice" or "effort:alice".
+    Menu(String, bool),
+    /// A model picked in the Members window, for the member at the index.
+    SetModel(usize, String),
+    /// An effort picked in the Members window, for the member at the index.
+    SetEffort(usize, String),
     /// Review on a plan post (its entry): the Plan panel opens on it.
     Plan(usize),
     /// A row of the Plan panel clicked: a note is written on it.
@@ -538,6 +547,9 @@ impl App {
                 Ok(Some(Input::Msg(Msg::Inbox, _))) => {
                     self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Inbox)).then_some((Panel::Inbox, 0));
                 }
+                Ok(Some(Input::Msg(Msg::Members, _))) => {
+                    self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Members)).then_some((Panel::Members, 0));
+                }
                 Ok(Some(Input::Msg(Msg::Keys, _))) => {
                     self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Keys)).then_some((Panel::Keys, 0));
                 }
@@ -629,7 +641,10 @@ impl App {
                         self.filter = Filter::Agent(i);
                     }
                 }
-                Ok(Some(Input::Msg(Msg::ClosePanel, _))) => self.panel = None,
+                Ok(Some(Input::Msg(Msg::ClosePanel, _))) => {
+                    self.panel = None;
+                    self.menu = None;
+                }
                 Ok(Some(Input::Msg(Msg::StopAll, _))) => self.interrupt(&["all".to_owned()]),
                 Ok(Some(Input::Msg(Msg::Submit, _))) => self.key(KeyEvent::from(KeyCode::Enter)),
                 Ok(Some(Input::Msg(Msg::ShowAll, _))) => self.filter = Filter::All,
@@ -690,6 +705,25 @@ impl App {
                         && super::EFFORTS.contains(&e.as_str())
                     {
                         self.panel = None;
+                        self.set_effort(i, &e);
+                    }
+                }
+                Ok(Some(Input::Msg(Msg::Menu(key, open), _))) => {
+                    if open {
+                        self.menu = Some(key);
+                    } else if self.menu.as_ref() == Some(&key) {
+                        self.menu = None;
+                    }
+                }
+                Ok(Some(Input::Msg(Msg::SetModel(i, m), _))) => {
+                    self.menu = None;
+                    if i < self.agents.len() && super::MODELS.contains(&m.as_str()) {
+                        self.set_model(i, &m);
+                    }
+                }
+                Ok(Some(Input::Msg(Msg::SetEffort(i, e), _))) => {
+                    self.menu = None;
+                    if i < self.agents.len() && super::EFFORTS.contains(&e.as_str()) {
                         self.set_effort(i, &e);
                     }
                 }
@@ -942,8 +976,25 @@ impl App {
             Some((Panel::Members, _)) => {
                 let mut board = String::new();
                 let _ = self.hub.board(&mut board);
-                let members = self.agents.iter().filter(|a| !a.removed).map(|a| self.agent_row(a, &board)).collect();
-                layer.push(sheet("members", "Members", members));
+                // a window in the middle, as My messages: each member, and
+                // under it its model and effort to switch (semih #4742)
+                let mut rows: Vec<Node<Msg>> = Vec::new();
+                for (i, a) in self.agents.iter().enumerate().filter(|(_, a)| !a.removed) {
+                    rows.push(self.agent_row(a, &board));
+                    rows.push(self.member_picks(i));
+                }
+                layer.push(
+                    ui::overlay()
+                        .key("members")
+                        .head("Members")
+                        .size(ui::OverlaySize::Lg)
+                        .modal(true)
+                        .prop("actions", serde_json::json!({"outside": "close"}))
+                        .on_action("close", Msg::ClosePanel)
+                        .children(rows)
+                        .end(close_x())
+                        .into(),
+                );
             }
             // one member: its row, then what it said and ran, following the
             // newest as it comes
@@ -1337,6 +1388,8 @@ impl App {
         // on the welcome there is nothing in it, and the keys are in its tip's /help
         if !fresh || n > 0 {
             bar = bar.child(inbox.key("unread").prop("priority", 3).on_click(Msg::Inbox));
+            // the members' window, where each one's model and effort switch
+            bar = bar.child(ui::seg("Members · Ctrl+O").key("crew").prop("icon", "users").prop("priority", 2).on_click(Msg::Members));
         }
         // a pause stands out until a click on it, or /resume, ends it
         if self.paused {
@@ -2926,6 +2979,34 @@ impl App {
             .on_activate(|id| Msg::Model(id.to_owned()))
             .on_action("close", Msg::ClosePanel)
             .into()
+    }
+
+    /// Member `i`'s model and effort in the Members window: a menu each,
+    /// a pick switching it at once.
+    fn member_picks(&self, i: usize) -> Node<Msg> {
+        let a = &self.agents[i];
+        let menu = |what: &str, label: &str, on: &str, options: Vec<ui::SelectOption>| {
+            let key = format!("{what}:{}", a.name);
+            let open = self.menu.as_ref() == Some(&key);
+            let toggled = key.clone();
+            ui::select()
+                .key(key)
+                .variant(ui::SelectVariant::Quiet)
+                .label(label.to_owned())
+                .value(on.to_owned())
+                .options(options)
+                .open(open)
+                .on_toggle(move |collapsed| Msg::Menu(toggled.clone(), !collapsed))
+        };
+        let default_model = self.opts.model.as_ref().map_or("Claude Code's own".to_owned(), |d| format!("collab's: {d}"));
+        let models = super::MODELS.iter().map(|&m| ui::SelectOption { detail: (m == "default").then(|| default_model.clone()), ..m.into() }).collect();
+        let efforts =
+            super::EFFORTS.iter().map(|&e| ui::SelectOption { detail: (e == "default").then(|| "Claude Code's own".to_owned()), ..e.into() }).collect();
+        let model = menu("model", "Model", a.model.as_deref().unwrap_or("default"), models)
+            .on_change(move |c| Msg::SetModel(i, c.value.as_str().unwrap_or_default().to_owned()));
+        let effort = menu("effort", "Effort", a.effort.as_deref().unwrap_or("default"), efforts)
+            .on_change(move |c| Msg::SetEffort(i, c.value.as_str().unwrap_or_default().to_owned()));
+        ui::row().key(format!("picks:{}", a.name)).gap(ui::Gap::Md).child(model).child(effort).into()
     }
 
     /// The /effort picker, as omp's thinking selector: the levels member
@@ -6672,6 +6753,14 @@ mod tests {
         assert!(row.contains(r#"{"t":"50K of 200K tokens · collab/alice even with the main checkout","s":"dim"}"#), "{row}");
         // its other task under it, dim too
         assert!(row.contains(r#"{"t":"task 3 ⊂ 1 (@alice) Docs: the poll","s":"dim"}"#), "{row}");
+        // a window in the middle (semih #4742), and under each member its
+        // model and effort, a menu each
+        assert_eq!(view.regions()[2].unwrap().child_nodes()[0].props()["modal"], true);
+        app.agents[0].effort = Some("high".into());
+        let view = app.view();
+        let picks = view.regions()[2].unwrap().child_nodes()[0].child_nodes()[1].to_json().to_string();
+        assert!(picks.contains(r#""key":"model:alice""#) && picks.contains(r#""value":"default""#), "{picks}");
+        assert!(picks.contains(r#""key":"effort:alice""#) && picks.contains(r#""value":"high""#), "{picks}");
         // an open poll shows in the status bar and the task panel
         app.submit("/poll Sub-agents? | yes | no");
         app.panel = Some((Panel::Tasks, 0));
