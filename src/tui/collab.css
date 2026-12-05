@@ -19,6 +19,8 @@
 .sf-trace-line > .sf-trace-row > .sf-trace-time { margin-right: -6px; font-variant-numeric: tabular-nums; }
 .sf-trace-line.has-body > .sf-trace-row:hover > .sf-trace-time, .sf-trace-line.has-body.open > .sf-trace-row > .sf-trace-time { visibility: hidden; }
 .sf-questions[data-role='collab.poll'] :is(.q-top, .q-foot) { display: none; }
+/* Help's keys start a little under their group's head, not against it (semih #5044) */
+[data-role='omp.hotkeys.group'] > .sf-section-body { padding-top: 10px; }
 /* the members' next-message chips stand over the composer's column */
 [data-role='collab.next'] { width: 100%; max-width: 736px; margin: 0 auto 6px; padding: 0 8px; box-sizing: border-box; }
 /* the checks collab runs end at the composer's right edge, not the screen's */
