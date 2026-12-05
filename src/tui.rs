@@ -4611,7 +4611,7 @@ impl App {
             };
             let p = Paragraph::new(text)
                 .wrap(Wrap { trim: false })
-                .block(Block::default().borders(Borders::ALL).title(format!(" {} · {} · {call}Esc closes ", e.at, e.who)));
+                .block(Block::default().borders(Borders::ALL).title(hint(&format!(" {} · {} · {call}Esc closes ", e.at, e.who), area.width)));
             // as tall as what it holds, wrapped as drawn (borders in), up to
             // the screen; it scrolls no further than its last line
             let need = p.line_count(area.width).min(u16::MAX as usize) as u16;
@@ -5490,7 +5490,7 @@ impl App {
         let block = Block::default()
             .borders(Borders::ALL)
             .title(format!(" {head} · {} file{} ", files.len(), if files.len() == 1 { "" } else { "s" }))
-            .title_bottom(Line::styled(keys, dim));
+            .title_bottom(Line::styled(hint(keys, area.width), dim));
         f.render_widget(Clear, area);
         let inner = block.inner(area);
         f.render_widget(block, area);
@@ -5612,7 +5612,7 @@ impl App {
         let block = Block::default()
             .borders(Borders::ALL)
             .title(format!(" Plan · @{} · #{} ", e.who, e.post))
-            .title_bottom(Line::styled(" ↑↓ line · Enter notes it · a approve · b send back · Esc closes ", dim));
+            .title_bottom(Line::styled(hint(" ↑↓ line · Enter notes it · a approve · b send back · Esc closes ", area.width), dim));
         f.render_widget(Clear, area);
         let inner = block.inner(area);
         f.render_widget(block, area);
@@ -5808,7 +5808,7 @@ impl App {
         let head = self.log.as_ref().map_or(self.head.as_str(), |l| l.2.as_str());
         let ready = self.branch_pick.strip_prefix("m:").is_some_and(|n| self.hub.ready().iter().any(|(r, _)| r == n));
         let keys = if ready { " ↑↓ pick · m merge · PgUp PgDn the change · Esc closes " } else { " ↑↓ pick · PgUp PgDn the change · Esc closes " };
-        let block = Block::default().borders(Borders::ALL).title(format!(" {head} ")).title_bottom(Line::styled(keys, dim));
+        let block = Block::default().borders(Borders::ALL).title(format!(" {head} ")).title_bottom(Line::styled(hint(keys, area.width), dim));
         f.render_widget(Clear, area);
         let inner = block.inner(area);
         f.render_widget(block, area);
@@ -6184,8 +6184,8 @@ impl App {
         let effort = a.effort.as_deref().unwrap_or("default");
         let block = Block::default()
             .borders(Borders::ALL)
-            .title(format!(" Members · @{} runs on {} at {effort} effort ", a.name, self.model_of(i)))
-            .title_bottom(Line::styled(" Tab member · ↑↓ model · Enter switches it · ←→ effort · Esc closes ", dim));
+            .title(hint(&format!(" Members · @{} runs on {} at {effort} effort ", a.name, self.model_of(i)), area.width))
+            .title_bottom(Line::styled(hint(" Tab member · ↑↓ model · Enter switches it · ←→ effort · Esc closes ", area.width), dim));
         let names: Vec<Line> = members
             .iter()
             .enumerate()
@@ -6344,7 +6344,7 @@ impl App {
         let block = Block::default()
             .borders(Borders::ALL)
             .title(" Copy ")
-            .title_bottom(Line::styled(" ↑↓ pick · Enter copies it · PgUp PgDn scroll · Esc closes ", dim));
+            .title_bottom(Line::styled(hint(" ↑↓ pick · Enter copies it · PgUp PgDn scroll · Esc closes ", area.width), dim));
         f.render_widget(Clear, area);
         let inner = block.inner(area);
         f.render_widget(block, area);
@@ -7442,6 +7442,19 @@ fn shade(n: u32, most: u32) -> &'static str {
         2 => "▓▓",
         _ => "██",
     }
+}
+
+/// A panel's title or key hint, " a · b · c ", on a border `w` cells wide:
+/// its last parts go whole till it fits between the corners, so it is not
+/// cut mid-word nor run into one (Fable #12).
+fn hint(s: &str, w: u16) -> String {
+    let mut s = s.trim().to_owned();
+    while Span::raw(&s).width() + 4 > w as usize
+        && let Some(i) = s.rfind(" · ")
+    {
+        s.truncate(i);
+    }
+    format!(" {s} ")
 }
 
 /// `s` cut to `n` cells, with "…" when cut: a wide character counts its
@@ -11305,6 +11318,18 @@ mod tests {
         app.building = true;
         app.handle(Ev::Built(Ok(())));
         assert!(app.restart && app.quit);
+    }
+
+    #[test]
+    fn a_hint_drops_its_last_parts_whole_on_a_narrow_window() {
+        // Fable #12: not cut mid-word, nor run into its border's corner
+        assert_eq!(hint(" a · bb · cc ", 20), " a · bb · cc ");
+        assert_eq!(hint(" a · bb · cc ", 12), " a · bb ");
+        assert_eq!(hint(" one ", 3), " one ");
+        let text = screen("members", 60, 24, false).unwrap();
+        let rows: Vec<&str> = text.lines().filter(|l| l.contains('┐') || l.contains('┘')).collect();
+        assert!(rows.len() == 2 && rows.iter().all(|l| l.trim_end().ends_with("─┐") || l.trim_end().ends_with("─┘")), "{text}");
+        assert!(text.contains("└ Tab member · ↑↓ model · Enter switches it ─"), "{text}");
     }
 
     #[test]
