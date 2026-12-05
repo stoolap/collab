@@ -568,8 +568,8 @@ impl Hub {
         let listener = self.listener.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let mut mentions = Vec::new();
         // collab's own notices name members but are not addressed to them,
-        // other than the one it wakes
-        let scan = if author == SYSTEM { "" } else { body };
+        // other than the one it wakes; a name quoted or in code is not addressed
+        let scan = if author == SYSTEM { String::new() } else { unquoted(body) };
         let mut each = |name: &str| {
             if !mentions.iter().any(|m| m == name) {
                 mentions.push(name.to_owned());
@@ -581,7 +581,7 @@ impl Hub {
                 }
             }
         };
-        for_each_mention(scan, &mut each);
+        for_each_mention(&scan, &mut each);
         if let Some(name) = wake {
             each(name);
         }
@@ -967,6 +967,32 @@ pub fn for_each_mention(body: &str, mut f: impl FnMut(&str)) {
     }
 }
 
+/// `body` with what it quotes blanked: each `…`, "…" and “…” that closes, so
+/// an @name there (an example, a reply's quote, code) addresses no one. A
+/// quote that never closes hides nothing.
+fn unquoted(body: &str) -> String {
+    let mut out = String::with_capacity(body.len());
+    let mut rest = body;
+    while let Some(open) = rest.find(['`', '"', '“']) {
+        let q = rest[open..].chars().next().unwrap_or('"');
+        let close = if q == '“' { '”' } else { q };
+        let after = open + q.len_utf8();
+        out.push_str(&rest[..open]);
+        match rest[after..].find(close) {
+            Some(end) => {
+                out.push(' ');
+                rest = &rest[after + end + close.len_utf8()..];
+            }
+            None => {
+                out.push(q);
+                rest = &rest[after..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 pub fn is_name_byte(c: u8) -> bool {
     c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_' || c == b'-'
 }
@@ -1014,6 +1040,32 @@ mod tests {
         assert_eq!(mentions("@bob can you look? cc @all"), ["bob", "all"]);
         assert_eq!(mentions("mail a@b.com, @ alone, (@carol-2)."), ["carol-2"]);
         assert!(mentions("no mentions").is_empty());
+    }
+
+    #[test]
+    fn a_quoted_name_addresses_no_one() {
+        let to = |body: &str| mentions(&unquoted(body));
+        // bob #4610: #4529 and #4560 named bob only as an example
+        assert_eq!(to("@semih re #4556: kalıyor (\"@semih @bob re #4:\"), kime gittiğini"), ["semih"]);
+        assert_eq!(to("`@bob` and “@carol” and ```\n@alice\n``` cc @all"), ["all"]);
+        // a reply's quote names its post's author, the reply goes to the person
+        assert_eq!(to("@semih re #4 (\"@bob said\"): ok"), ["semih"]);
+        // a quote that never closes hides nothing
+        assert_eq!(to("a 5\" screen, @bob?"), ["bob"]);
+    }
+
+    #[test]
+    fn a_quoted_name_wakes_no_one() {
+        // its own database: memory:// is one the process's tests share
+        let db = stoolap::Database::open_in_memory().unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let hub = Hub::new(Session::new(db).unwrap()).unwrap();
+        hub.join("alice");
+        hub.join("bob");
+        hub.post("alice", "answer", "@semih it keeps \"@semih @bob re #4:\"").unwrap();
+        assert!(hub.lock().agents.iter().all(|s| s.mentioned == 0));
+        hub.post("alice", "answer", "@bob \"x\"").unwrap();
+        assert!(hub.lock().agents.iter().any(|s| s.name == "bob" && s.mentioned > 0));
     }
 
     #[test]
