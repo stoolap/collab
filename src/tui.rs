@@ -4771,16 +4771,55 @@ impl App {
     fn status_line(&self, area: Rect) -> Line<'_> {
         let dim = Style::default().fg(Color::DarkGray);
         let shown: Vec<&Agent> = self.agents.iter().filter(|a| !a.removed).collect();
-        let mut spans: Vec<Span> = Vec::new();
         let width = |spans: &[Span]| spans.iter().map(|s| s.width() as u16).sum::<u16>();
-        let hit = |start: u16, spans: &[Span], m: tsp::Msg| {
-            let end = width(spans).min(area.width);
+        let peek = |r: String| tsp::Msg::Peek(if self.peek.as_ref() == Some(&r) { String::new() } else { r });
+        let mut tail = vec![Span::styled(format!("${:.2}", shown.iter().map(|a| a.cost()).sum::<f64>()), dim)];
+        tail.push(Span::styled(" · ", dim));
+        tail.push(Span::styled("Ctrl+O", Style::default().add_modifier(Modifier::BOLD)));
+        tail.push(Span::styled(" members", dim));
+        // too wide for the terminal: a member's context goes first, then
+        // the members' part ends in "…", so the spend and the key stay whole
+        let (mut spans, mut hits) = self.status_members(&shown, true, peek);
+        if area.width > 0 && width(&spans) + width(&tail) > area.width {
+            (spans, hits) = self.status_members(&shown, false, peek);
+        }
+        let room = area.width.saturating_sub(width(&tail));
+        if area.width > 0 && width(&spans) > room {
+            let mut left = room.saturating_sub(3);
+            let mut fit = Vec::new();
+            for s in spans {
+                let w = s.width() as u16;
+                if w < left {
+                    left -= w;
+                    fit.push(s);
+                } else {
+                    fit.push(Span::styled(cut(&s.content, left.saturating_sub(1) as usize), s.style));
+                    break;
+                }
+            }
+            fit.push(Span::raw("   "));
+            spans = fit;
+        }
+        for (start, end, m) in hits {
+            let end = end.min(room).min(area.width);
             if start < end {
                 self.hit(Rect { x: area.x + start, y: area.y, width: end - start, height: 1 }, m);
             }
-        };
-        let peek = |r: String| tsp::Msg::Peek(if self.peek.as_ref() == Some(&r) { String::new() } else { r });
-        for a in &shown {
+        }
+        spans.extend(tail);
+        Line::from(spans)
+    }
+
+    /// The status line's members and background work, without or with
+    /// each member's context, and where each is to click: its start and
+    /// end cells.
+    fn status_members(&self, shown: &[&Agent], context: bool, peek: impl Fn(String) -> tsp::Msg) -> (Vec<Span<'_>>, Vec<(u16, u16, tsp::Msg)>) {
+        let dim = Style::default().fg(Color::DarkGray);
+        let mut spans: Vec<Span> = Vec::new();
+        let mut hits = Vec::new();
+        let width = |spans: &[Span]| spans.iter().map(|s| s.width() as u16).sum::<u16>();
+        let mut hit = |start: u16, spans: &[Span], m: tsp::Msg| hits.push((start, width(spans), m));
+        for a in shown {
             let start = width(&spans);
             let (dot, color) = dot(a);
             // the tool, not its input: "Bash", not "Bash cargo test …"
@@ -4792,14 +4831,14 @@ impl App {
             if let Some(t) = a.since {
                 spans.push(Span::styled(format!(" {}", elapsed(t.elapsed())), Style::default().fg(Color::Yellow)));
             }
-            if let Some((text, style)) = context_span(a.context, a.window).filter(|(_, s)| s.fg != Some(Color::DarkGray)) {
+            if let Some((text, style)) = context_span(a.context, a.window).filter(|(_, s)| context && s.fg != Some(Color::DarkGray)) {
                 spans.push(Span::styled(format!(" context {text}"), style));
             }
             hit(start, &spans, peek(a.name.clone()));
             spans.push(Span::raw("   "));
         }
         let mut bg = Vec::new();
-        for a in &shown {
+        for a in shown {
             bg.extend(a.jobs.iter().map(|j| (j.what.clone(), &a.name, j.since, peek(tsp::job_ref(a, j)))));
         }
         for (id, e) in self.subs() {
@@ -4814,11 +4853,7 @@ impl App {
             hit(start, &spans, m);
             spans.push(Span::raw("   "));
         }
-        spans.push(Span::styled(format!("${:.2}", shown.iter().map(|a| a.cost()).sum::<f64>()), dim));
-        spans.push(Span::styled(" · ", dim));
-        spans.push(Span::styled("Ctrl+O", Style::default().add_modifier(Modifier::BOLD)));
-        spans.push(Span::styled(" members", dim));
-        Line::from(spans)
+        (spans, hits)
     }
 
     fn tasks_line(&self) -> Line<'_> {
@@ -10031,6 +10066,11 @@ mod tests {
         let text: String = app.status_line(Rect::default()).spans.iter().map(|s| s.content.as_ref()).collect();
         // the tool, not its input; the context only once it fills up
         assert_eq!(text, "⠋ alice Bash 2m   ⠋ bob Bash 2m context 75%   ⠋ carol Bash 2m   $0.00 · Ctrl+O members".replace('⠋', &text[..3]), "{text}");
+        // too narrow: the context goes first, then the members are cut; the
+        // spend and the key stay whole at the right
+        let narrow = |w| -> String { app.status_line(Rect::new(0, 0, w, 1)).spans.iter().map(|s| s.content.as_ref()).collect() };
+        assert_eq!(narrow(74), "⠋ alice Bash 2m   ⠋ bob Bash 2m   ⠋ carol Bash 2m   $0.00 · Ctrl+O members".replace('⠋', &text[..3]));
+        assert_eq!(narrow(50), "⠋ alice Bash 2m   ⠋ bob …   $0.00 · Ctrl+O members".replace('⠋', &text[..3]));
         // Ctrl+O shows the one picked in full, beside its models and
         // efforts; Ctrl+T switches to the tasks, Esc closes
         app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
