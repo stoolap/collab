@@ -1,0 +1,4 @@
+{"type":"system","subtype":"init","session_id":"shot-ann"}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"TodoWrite","input":{"todos":[{"content":"Read how a tool card is drawn","activeForm":"Reading how a tool card is drawn","status":"completed"},{"content":"Run the tests","activeForm":"Running the tests","status":"in_progress"},{"content":"Take the shot and commit","activeForm":"Taking the shot","status":"pending"}]}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","content":"Todos have been modified successfully."}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"Bash","input":{"command":"cargo test -q"}}]}}

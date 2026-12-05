@@ -1091,6 +1091,12 @@ impl App {
                 .then(|| k.detail.split("\n\n── result ──\n").next().and_then(|i| serde_json::from_str::<Value>(i).ok()))
                 .flatten()
                 .map(|i| (i["subagent_type"].as_str().unwrap_or_default().to_owned(), String::new()));
+            // a member's plan, as its last TodoWrite left it
+            if let Some(a) = agent.filter(|_| k.text.starts_with("TodoWrite"))
+                && let Some(input) = k.detail.split("\n\n── result ──\n").next().and_then(|i| serde_json::from_str::<Value>(i).ok())
+            {
+                self.agents[a].plan = agents::plan(&input);
+            }
             let ix = self.push(Entry {
                 at: k.at,
                 who: k.who,
@@ -1624,6 +1630,9 @@ impl App {
                 }
                 let mut s = agents::summary(&tool, &input, &self.agents[i].dir);
                 self.agents[i].doing = Some(s.clone());
+                if tool == "TodoWrite" {
+                    self.agents[i].plan = agents::plan(&input);
+                }
                 let diff = edit_diff(&tool, &input);
                 if !diff.is_empty() {
                     let count = |m: Mark| diff.iter().filter(|(k, _)| *k == m).count();

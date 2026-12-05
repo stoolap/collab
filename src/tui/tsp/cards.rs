@@ -255,8 +255,12 @@ pub(super) fn tray_card(a: &Agent, board: &str) -> Node<Msg> {
         .prop("status", status)
         .prop("tone", tone)
         .child(head)
-        .child(doing)
-        .child(meta);
+        .child(doing);
+    // where it is in its plan, as omp's todo HUD: "2/5 · Running the tests"
+    if let Some(plan) = &a.plan {
+        card = card.child(ui::row().key("plan").role("omp.tray.doing").child(line(plan.clone(), "plan", "omp.tray.call")));
+    }
+    let mut card = card.child(meta);
     if a.status == Status::Asking {
         card = card.prop("waiting", true);
     }

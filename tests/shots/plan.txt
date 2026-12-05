@@ -1,0 +1,11 @@
+# ann works through its plan: its tray card says where it is in it,
+# "1/3 · Running the tests", under the call it runs
+type "@ann go"
+key Return
+settle 1
+# real time for ann's play, which stays in its turn on the tests
+split down
+run "sleep 3" done
+close
+settle 1
+shot plan

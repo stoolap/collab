@@ -2596,6 +2596,9 @@ mod tests {
         app.agent_event(0, AgentEvent::ToolUse { id: "4".into(), name: "TodoWrite".into(), input: again });
         let last = app.entries.len() - 1;
         assert!(app.entries[n].hidden && !app.entries[last].hidden);
+        // the member's tray card says where it is in it
+        assert_eq!(app.agents[0].plan.as_deref(), Some("0/1 · Committing"));
+        assert!(super::cards::tray_card(&app.agents[0], "").to_json().to_string().contains("0/1 · Committing"));
         // another member's plan leaves this one's be
         let theirs = serde_json::json!({ "todos": [{ "content": "Review", "activeForm": "Reviewing", "status": "in_progress" }] });
         app.spawn("bob");

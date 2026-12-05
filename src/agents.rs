@@ -207,6 +207,9 @@ pub struct Agent {
     pub window: u64,
     /// The shells it runs in the background; its process ending ends them.
     pub jobs: Vec<Job>,
+    /// Its plan as its last TodoWrite left it: "2/5 · Running the tests",
+    /// the item it works on after the count of those done.
+    pub plan: Option<String>,
     /// Messages for the next turn, sent when the current one ends, with the
     /// id of the group message each is about.
     pub queue: Vec<(i64, String)>,
@@ -264,6 +267,7 @@ impl Agent {
             context: 0,
             window: 0,
             jobs: Vec::new(),
+            plan: None,
             queue: Vec::new(),
             cost_before: 0.0,
             cost_now: 0.0,
@@ -698,6 +702,22 @@ fn result_text(c: &Value) -> String {
     }
 }
 
+/// A TodoWrite's plan in a line: how many of its items are done of all,
+/// and the one in progress as Claude Code words it at work ("2/5 · Running
+/// the tests"); None once every item is done, or for no items.
+pub fn plan(input: &Value) -> Option<String> {
+    let todos = input["todos"].as_array().filter(|t| !t.is_empty())?;
+    let done = todos.iter().filter(|t| t["status"] == "completed").count();
+    if done == todos.len() {
+        return None;
+    }
+    let count = format!("{done}/{}", todos.len());
+    Some(match todos.iter().find(|t| t["status"] == "in_progress") {
+        Some(t) => format!("{count} · {}", t["activeForm"].as_str().or(t["content"].as_str()).unwrap_or_default()),
+        None => count,
+    })
+}
+
 /// One line for a tool call: what it touches, without the worktree prefix.
 pub fn summary(name: &str, input: &Value, dir: &Path) -> String {
     let field = |k: &str| input[k].as_str().unwrap_or_default();
@@ -745,6 +765,18 @@ pub fn find(agents: &[Agent], name: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_plan_says_how_far_and_the_item_at_work() {
+        let todo = |s: &str, c: &str, a: &str| serde_json::json!({ "content": c, "activeForm": a, "status": s });
+        let input = |t: Vec<Value>| serde_json::json!({ "todos": t });
+        let some = input(vec![todo("completed", "Read", "Reading"), todo("in_progress", "Test", "Testing"), todo("pending", "Commit", "Committing")]);
+        assert_eq!(plan(&some).as_deref(), Some("1/3 · Testing"));
+        // none at work: the count; all done or none: no plan
+        assert_eq!(plan(&input(vec![todo("completed", "Read", "Reading"), todo("pending", "Test", "Testing")])).as_deref(), Some("1/2"));
+        assert_eq!(plan(&input(vec![todo("completed", "Read", "Reading")])), None);
+        assert_eq!(plan(&input(vec![])), None);
+    }
 
     #[test]
     fn flush_skips_what_the_member_already_read() {
