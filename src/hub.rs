@@ -592,7 +592,10 @@ impl Hub {
             if st.said.len() == SAID {
                 st.said.pop_front();
             }
-            st.said.push_back(Said { id, by, names: mentions.clone(), re, tasks });
+            // the person's word that names no one is to everyone
+            let person = kind == "say" || st.person.as_deref() == Some(author);
+            let names = if person && mentions.is_empty() { vec!["all".to_owned()] } else { mentions.clone() };
+            st.said.push_back(Said { id, by, names, re, tasks });
         }
         drop(st);
         if woke {

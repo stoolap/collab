@@ -929,6 +929,11 @@ fn a_post_waits_until_the_poster_has_read_the_others() {
     // back: hers goes, and brings it
     let (t, err) = a.call("post", json!({"kind": "finding", "body": "the lexer is slow"}));
     assert!(!err && t.starts_with("posted #5") && t.contains("New in the group since your last read:") && t.contains("then I take the lexer"), "{t}");
+    // the person's word to no one is to everyone: it holds hers back
+    g.hub.post("semih", "say", "stop, leave the lexer").unwrap();
+    let (t, err) = a.call("post", json!({"kind": "plan", "body": "I rewrite the lexer"}));
+    assert!(err && t.contains("stop, leave the lexer"), "{t}");
+    b.call("read", json!({}));
     // one answering the message hers answers does
     b.call("post", json!({"kind": "answer", "body": "re #5 it is the regex"}));
     let (t, err) = a.call("post", json!({"kind": "answer", "body": "re #5: and the allocations"}));
