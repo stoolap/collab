@@ -101,9 +101,11 @@ impl App {
         } else {
             String::new()
         };
+        // the note is cut once the target has its room, below
+        let note_at = meta.len();
         if !note.is_empty() {
             let style = if state == ToolState::Failed { Style::default().fg(Color::Red) } else { Style::default().fg(Color::Gray) };
-            meta.push(Span::styled(format!("  {note}"), style));
+            meta.push(Span::styled(String::new(), style));
         }
         let foldable = e.diff.is_empty() && (!out.is_empty() || multi_line(e).is_some()) && todos.is_none();
         if foldable {
@@ -114,9 +116,16 @@ impl App {
         }
         let head_style = if selected { Style::default().add_modifier(Modifier::REVERSED) } else { dim };
         let who_style = if selected { head_style } else { Style::default().fg(super::name_color(&e.who)).add_modifier(Modifier::BOLD) };
-        // the head fits its line: the target gives way first
+        // the head fits its line: the note (a subagent's report, why a call
+        // failed) gives way to the target, taking a third of the room at most
         let fixed: usize = name.chars().count() + 1 + meta.iter().map(|s| s.width()).sum::<usize>();
-        let target = cut(&target, body_w.saturating_sub(fixed + 1).max(8));
+        let room = body_w.saturating_sub(fixed + 1);
+        let note_w = if note.is_empty() { 0 } else { note.chars().count() + 2 };
+        let target = cut(&target, room.saturating_sub(note_w.min(room / 3)).max(8));
+        if !note.is_empty() {
+            let left = room.saturating_sub(target.chars().count() + 2);
+            meta[note_at].content = if left >= 4 { format!("  {}", cut(&note, left.saturating_sub(1))) } else { String::new() }.into();
+        }
         let mut head = vec![
             Span::styled(format!("{} ", e.at), head_style),
             Span::styled(format!("{:<who_w$}", e.who), who_style),

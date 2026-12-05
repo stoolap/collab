@@ -9478,6 +9478,22 @@ mod tests {
     }
 
     #[test]
+    fn a_subagents_long_report_gives_way_to_what_it_was_sent_for() {
+        use crate::agents::AgentEvent;
+        let mut app = App::offline(&["alice"]);
+        let input = serde_json::json!({ "description": "Find where the plan reads a key row", "subagent_type": "general-purpose", "prompt": "Look" });
+        app.agent_event(0, AgentEvent::ToolUse { id: "t1".into(), name: "Agent".into(), input });
+        let report = format!("The change is right: {}", "the key row is read once per output row ".repeat(4));
+        app.agent_event(0, AgentEvent::ToolResult { id: "t1".into(), is_error: false, text: report });
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 20)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        let s = buffer_text(term.backend().buffer(), false);
+        let head = s.lines().find(|l| l.contains("Agent ")).unwrap();
+        // the description whole, the report cut to the line with its …
+        assert!(head.contains("Find where the plan reads a key row  general-purpose ·") && head.contains("…  ▸"), "{s}");
+    }
+
+    #[test]
     fn a_cleared_stream_stays_cleared_after_a_restart() {
         let dir = tempfile::tempdir().unwrap();
         let mut app = App::offline(&["alice"]);
