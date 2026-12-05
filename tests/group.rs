@@ -1030,6 +1030,8 @@ fn a_done_task_is_checked_before_it_is_approved() {
     let (t, _) = b.call("wait", json!({"timeout_seconds": 30}));
     assert!(t.contains("@bob reviews it once its check passes"), "{t}");
     assert!(t.contains("✓ task 1's check passed at") && t.contains("@bob reviews it: look at the change, then call review with task 1"), "{t}");
+    // with the change, which its pass made due
+    assert!(t.contains("The change of task 1 to review:") && t.contains("+parser"), "{t}");
     assert!(!b.call("review", json!({"id": 1, "approve": true, "note": "ok"})).1);
     // a failure goes back to the owner with the output's tail, not to review
     a.call("read", json!({}));
@@ -1229,6 +1231,57 @@ fn a_reviewer_that_leaves_hands_its_reviews_over() {
     }
     a.call("read", json!({}));
     assert_eq!(c.call("review", json!({"id": 1, "approve": true, "note": "ok"})).0, "approved task 1");
+}
+
+#[test]
+fn a_reviewers_read_carries_the_change_once() {
+    let g = group();
+    let root = g.paths.root.clone();
+    let git = |args: &[&str]| {
+        let o = std::process::Command::new("git").arg("-C").arg(&root).args(args).output().unwrap();
+        assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+    };
+    // alice's branch writes `files` (path, text) in one commit
+    let commit = |files: &[(&str, String)]| {
+        git(&["checkout", "-q", "collab/alice"]);
+        for (f, text) in files {
+            std::fs::create_dir_all(root.join(f).parent().unwrap()).unwrap();
+            std::fs::write(root.join(f), text).unwrap();
+            git(&["add", f]);
+        }
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x"]);
+        git(&["checkout", "-q", "main"]);
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"]);
+    git(&["branch", "collab/alice"]);
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    let long: String = (0..400).map(|n| format!("line {n}\n")).collect();
+    commit(&[("tests/t.rs", "fn lex_test() {}\n".into()), ("src/lex.rs", "fn lex() {}\n".into()), ("src/long.rs", long)]);
+    a.call("task", json!({"title": "lexer"}));
+    a.call("claim", json!({"id": 1}));
+    assert!(a.call("done", json!({"id": 1, "note": "x"})).0.contains("@bob reviews it"));
+    // its reviewer's read has the change, the code before the tests, a long
+    // file cut with the command that shows it whole
+    let (t, _) = b.call("read", json!({}));
+    let (code, test) = (t.find("+fn lex() {}").expect(&t), t.find("+fn lex_test() {}").expect(&t));
+    assert!(t.contains("The change of task 1 to review:") && code < test, "{t}");
+    assert!(t.contains("+line 290") && !t.contains("+line 390") && t.contains("more lines: git diff main...") && t.contains("-- src/long.rs"), "{t}");
+    // once
+    assert!(!b.call("read", json!({})).0.contains("The change of task"));
+    // a fix in review: only what changed since
+    commit(&[("src/lex.rs", "fn lex() { fixed() }\n".into())]);
+    a.call("done", json!({"id": 1, "note": "fixed"}));
+    let (t, _) = b.call("read", json!({}));
+    assert!(t.contains("+fn lex() { fixed() }") && !t.contains("+fn lex_test() {}"), "{t}");
+    // after the approval: only what changed since it
+    b.call("review", json!({"id": 1, "approve": true, "note": "ok"}));
+    commit(&[("src/lex.rs", "fn lex() { again() }\n".into())]);
+    a.call("read", json!({}));
+    a.call("done", json!({"id": 1, "note": "again"}));
+    let (t, _) = b.call("read", json!({}));
+    assert!(t.contains("The change of task 1 to review:") && t.contains("+fn lex() { again() }") && !t.contains("+fn lex_test() {}"), "{t}");
 }
 
 #[test]

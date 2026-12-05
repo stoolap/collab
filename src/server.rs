@@ -828,6 +828,8 @@ impl Conn {
                 // done again on a done task: the branch changed after its
                 // approval, and the reviewer sees only what changed since
                 let mut since = None;
+                // and the git command that shows its reviewer that change
+                let mut changed: Option<Vec<String>> = None;
                 // the project's check, run on what was done
                 let check = if claim { None } else { check_command(&self.data) };
                 // a rebase that changed none of the branch's own lines keeps
@@ -850,6 +852,11 @@ impl Conn {
                             &approved[..approved.len().min(7)],
                             &commit[..commit.len().min(7)]
                         ));
+                        // range-diff names a commit added on top, not its patch
+                        changed = Some(match git(&self.root, &["merge-base", "--is-ancestor", &approved, &commit]) {
+                            Some(_) => vec!["diff".into(), format!("{approved}..{commit}")],
+                            None => vec!["range-diff".into(), format!("{base}..{approved}"), format!("{base}..{commit}")],
+                        });
                         carry = check.is_some() && own_lines(&self.root, &approved).is_some_and(|l| Some(l) == own_lines(&self.root, &commit));
                     }
                 }
@@ -867,6 +874,7 @@ impl Conn {
                             return Ok(Some(false));
                         }
                         since = Some(format!("done before at {p}; what changed since: git diff {p}..{c}"));
+                        changed = Some(vec!["diff".into(), format!("{prev}..{commit}")]);
                         keep = h.reviewer;
                     }
                 }
@@ -953,6 +961,18 @@ impl Conn {
                         // once its check passes
                         if let Some(c) = head {
                             self.hub.set_done_at(a.id, &c).map_err(db)?;
+                            // what its reviewer's read carries once it is woken:
+                            // now, or when the check passes
+                            if let Some(r) = &reviewer {
+                                let args = changed.unwrap_or_else(|| {
+                                    let base = git(&self.root, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_else(|| "HEAD".into());
+                                    vec!["diff".into(), format!("{base}...{c}")]
+                                });
+                                let args: Vec<&str> = args.iter().map(String::as_str).collect();
+                                if let Some(diff) = change(&self.root, &args) {
+                                    self.hub.set_change(a.id, r, diff, !checked);
+                                }
+                            }
                             if reviewer.is_none() && !carry && check.is_none() {
                                 self.hub.set_approved(&self.name, &c).map_err(db)?;
                             }
@@ -1316,8 +1336,54 @@ fn digest(hub: &Hub, slot: usize, news: &str, out: &mut String) -> stoolap::Resu
         out.push_str("(none)\n");
     }
     out.push_str(news);
+    // the change collab asked this member to review, so it need not dig
+    // it out of git
+    for (id, diff) in hub.take_changes(slot) {
+        let _ = write!(out, "\nThe change of task {id} to review:\n{diff}\n");
+    }
     out.push_str("\nTasks:\n");
     hub.board_for(slot, out)
+}
+
+/// The most lines of one file's diff a review is given whole.
+const CHANGE_LINES: usize = 300;
+
+/// What a reviewer reads of a change, `git args`' output: a file at a time,
+/// the code before the tests, a file cut past `CHANGE_LINES` with the
+/// command that shows it whole. None when git gives nothing.
+fn change(root: &Path, args: &[&str]) -> Option<String> {
+    let out = git(root, args).filter(|o| !o.is_empty())?;
+    let mut files: Vec<&str> = Vec::new();
+    let mut start = 0;
+    for (at, _) in out.match_indices("\ndiff --git ") {
+        files.push(&out[start..at]);
+        start = at + 1;
+    }
+    files.push(&out[start..]);
+    let test = |f: &str| f.lines().next().is_some_and(|h| h.contains(" a/tests/") || h.contains("/tests/"));
+    files.sort_by_key(|f| test(f));
+    let mut text = String::from("```diff\n");
+    for f in files {
+        let n = f.lines().count();
+        if n <= CHANGE_LINES {
+            text.push_str(f);
+        } else {
+            for l in f.lines().take(CHANGE_LINES) {
+                text.push_str(l);
+                text.push('\n');
+            }
+            let path = f.lines().next().and_then(|h| h.strip_prefix("diff --git ")).and_then(|h| h.rsplit(" b/").next());
+            let _ = write!(text, "… {} more lines: git {}", n - CHANGE_LINES, args.join(" "));
+            if let Some(p) = path {
+                let _ = write!(text, " -- {p}");
+            }
+        }
+        if !text.ends_with('\n') {
+            text.push('\n');
+        }
+    }
+    text.push_str("```");
+    Some(text)
 }
 
 /// What `read` gives member `name` now, marked read: a wake carries it,
@@ -1699,6 +1765,8 @@ fn run_check(hub: Arc<Hub>, root: Arc<Path>, data: Arc<Path>, id: i64, commit: S
             }),
             // the reviewer's one wake: its done note is in the done notice
             None => {
+                // its read, which the wake carries, has the change
+                hub.change_due(id);
                 let to = reviewer
                     .as_deref()
                     .map_or(String::new(), |r| format!(": @{r} reviews it: look at the change, then call review with task {id} to approve it or send it back"));

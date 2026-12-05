@@ -70,6 +70,10 @@ struct State {
     /// The tasks whose check runs, the commit it checks and since when. Not
     /// stored: a restart forgets them, so no task waits on a check that is gone.
     checking: Vec<(i64, String, std::time::Instant)>,
+    /// The change each task in review shows its reviewer (task, reviewer,
+    /// the diff, due): due once collab wakes the reviewer, then its next
+    /// read carries it, once. Not stored, as `checking`.
+    changes: Vec<(i64, String, String, bool)>,
     /// The members collab runs, started or not; none when members join on
     /// their own (`collab serve`).
     roster: Option<Vec<String>>,
@@ -141,6 +145,7 @@ impl Hub {
                 approved,
                 done_at,
                 checking: Vec::new(),
+                changes: Vec::new(),
                 roster: None,
                 person: None,
                 unread: Vec::new(),
@@ -672,6 +677,30 @@ impl Hub {
         st.done_at.retain(|(t, _)| *t != id);
         st.done_at.push((id, commit.to_owned()));
         Ok(())
+    }
+
+    /// Keeps `diff`, task `id`'s change, for `reviewer`: its read carries it
+    /// once `due` (or `change_due` later), in place of an earlier one.
+    pub fn set_change(&self, id: i64, reviewer: &str, diff: String, due: bool) {
+        let mut st = self.lock();
+        st.changes.retain(|c| c.0 != id);
+        st.changes.push((id, reviewer.to_owned(), diff, due));
+    }
+
+    /// Task `id`'s reviewer is woken: its next read carries the change.
+    pub fn change_due(&self, id: i64) {
+        if let Some(c) = self.lock().changes.iter_mut().find(|c| c.0 == id) {
+            c.3 = true;
+        }
+    }
+
+    /// The changes due for the member in `slot`, taken: (task, diff).
+    pub fn take_changes(&self, slot: usize) -> Vec<(i64, String)> {
+        let mut st = self.lock();
+        let name = st.agents[slot].name.clone();
+        let (due, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut st.changes).into_iter().partition(|c| c.3 && c.1 == name);
+        st.changes = rest;
+        due.into_iter().map(|(id, _, diff, _)| (id, diff)).collect()
     }
 
     /// The commit of its owner's branch when task `id` was last done.
