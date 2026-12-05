@@ -161,6 +161,46 @@ pub(super) fn split_diff(out: &str) -> Vec<DiffFile> {
     files
 }
 
+/// A file's patch as the rows a note can go on: each line's mark ('+',
+/// '-' or ' '), its number (in the new file; in the old for a line taken
+/// out) and its text; a hunk's head is '@' with no number. The file's own
+/// head lines are not rows.
+pub(super) fn patch_rows(patch: &str) -> Vec<(char, Option<u64>, String)> {
+    let (mut old, mut new) = (0, 0);
+    let mut rows = Vec::new();
+    for l in patch.lines() {
+        // "@@ -12,5 +12,7 @@ fn x": where each side starts
+        if let Some(head) = l.strip_prefix("@@ ") {
+            let start = |side: Option<&str>, mark: char| side.and_then(|s| s.trim_start_matches(mark).split(',').next()?.parse().ok()).unwrap_or(0);
+            let mut sides = head.split(' ');
+            (old, new) = (start(sides.next(), '-'), start(sides.next(), '+'));
+            rows.push(('@', None, l.to_owned()));
+            continue;
+        }
+        if rows.is_empty() {
+            continue;
+        }
+        let text = l.get(1..).unwrap_or_default().to_owned();
+        match l.chars().next() {
+            Some('+') => {
+                rows.push(('+', Some(new), text));
+                new += 1;
+            }
+            Some('-') => {
+                rows.push(('-', Some(old), text));
+                old += 1;
+            }
+            Some(' ') => {
+                rows.push((' ', Some(new), text));
+                (old, new) = (old + 1, new + 1);
+            }
+            // "\ No newline at end of file"
+            _ => {}
+        }
+    }
+    rows
+}
+
 /// git's --numstat as one line, file by file: "tsp.rs +80 −10 · DESIGN.md +3 −1".
 pub(super) fn numstat(out: &str) -> String {
     let mut line = String::new();

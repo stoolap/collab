@@ -220,6 +220,17 @@ enum Filter {
 
 /// A file of a change: its path, its patch and its "+3 −1".
 type DiffFile = (String, String, String);
+
+/// A note on a line of a task's diff: the task, the file, the line's row in
+/// the file's patch, where it is ("src/lex.rs:12"), and what it says.
+#[derive(Clone, Debug, PartialEq)]
+struct DiffNote {
+    task: i64,
+    path: String,
+    row: usize,
+    at: String,
+    text: String,
+}
 /// A commit as the Branch panel lists it: hash, author ("@x" when a merge
 /// says whose branch brought it), age, subject.
 type Commit = [String; 4];
@@ -298,6 +309,12 @@ struct App {
     /// commit), its head, each file's path, patch and "+3 −1", the file
     /// picked. Read from git once, when it opens.
     diff: Option<(Option<i64>, String, Vec<DiffFile>, usize)>,
+    /// The person's notes on lines of a task's diff, for its next /review
+    /// (as findings when sent back, nits when approved).
+    notes: Vec<DiffNote>,
+    /// While a note is written on a line of the Diff panel: the line's row
+    /// in its file's patch, and the composer's draft it put aside.
+    noting: Option<(usize, String)>,
     /// What the Branch panel shows: the main checkout's last commits (hash,
     /// author, when as unix seconds, subject), each member's count of files
     /// not committed and its head: the main checkout's branch and state.
@@ -597,6 +614,8 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         logo: None,
         reviews: Vec::new(),
         diff: None,
+        notes: Vec::new(),
+        noting: None,
         log: None,
         branch_pick: String::new(),
         branch_all: false,
@@ -2156,9 +2175,18 @@ impl App {
             self.quit = self.input.text().is_empty();
             return;
         }
+        // a note on a line of the Diff panel takes the keys: Enter adds it,
+        // Esc drops it, and either gives the draft back
+        if self.noting.is_some() {
+            match k.code {
+                KeyCode::Enter if k.modifiers.is_empty() => return self.add_note(),
+                KeyCode::Esc => return self.drop_note(),
+                _ => {}
+            }
+        }
         // a reply under a post in My messages takes the keys but Esc
         if let Some((open, scroll)) = self.panel
-            && (self.replying().is_none() || k.code == KeyCode::Esc)
+            && ((self.replying().is_none() && self.noting.is_none()) || k.code == KeyCode::Esc)
         {
             self.panel = match k.code {
                 KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') => None,
@@ -2400,9 +2428,18 @@ impl App {
                 else {
                     return self.info("/review 3 ok note, or /review 3 back what to fix: the note too, as members give".into());
                 };
+                // the notes on the task's lines: what to fix, or nits with an approval
+                let noted: Vec<String> = self.notes.iter().filter(|x| x.task == id).map(|x| format!("{} {}", x.at, x.text)).collect();
+                let noted: Vec<&str> = noted.iter().map(String::as_str).collect();
+                let (findings, nits) = if verdict == "ok" { (&[][..], &noted[..]) } else { (&noted[..], &[][..]) };
                 let mut out = String::new();
-                match crate::server::review(&self.hub, &self.paths.root, &human, id, verdict == "ok", note, &[], &[], &mut out) {
-                    Ok(_) => self.info(out),
+                match crate::server::review(&self.hub, &self.paths.root, &human, id, verdict == "ok", note, findings, nits, &mut out) {
+                    Ok(sent) => {
+                        if sent {
+                            self.notes.retain(|x| x.task != id);
+                        }
+                        self.info(out);
+                    }
                     Err(e) => self.error(format!("database error: {e}")),
                 }
             }
@@ -3773,6 +3810,8 @@ impl App {
             logo: None,
             reviews: Vec::new(),
             diff: None,
+            notes: Vec::new(),
+            noting: None,
             log: None,
             branch_pick: String::new(),
             branch_all: false,

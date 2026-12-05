@@ -22,7 +22,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
-use tern_sdk::ui::{self, Side, Tone, View};
+use tern_sdk::ui::{self, Side, Span, Tone, View};
 use tern_sdk::{Input, Key, Node, Options, Session, SurfaceOptions, wire::RevealAt, wire::feature};
 
 use super::{App, AskState, Ev, Filter, Kind, Mark, Panel, ToolState, activity, board_item, cut, part_of, poll_item, stale};
@@ -50,6 +50,8 @@ const REPLY: &str = "layer.inbox.reply";
 const WHY: &str = "dock.ballot.why";
 /// The / and @ list's id: its items are `{LIST}.{n}`.
 const LIST: &str = "layer.ac.sel.list";
+/// The field of a note on a line of the Diff panel.
+const NOTE: &str = "layer.diff.body.note";
 /// How tall the / and @ list grows at most.
 const LIST_LINES: u32 = 8;
 /// The Nerd Font envelope (nf-fa-envelope) before the person's messages.
@@ -325,6 +327,9 @@ pub(super) enum Msg {
     Diff(i64),
     /// A file in the Diff panel's list: its patch shown.
     DiffFile(usize),
+    /// A line of a task's diff (its row in the file's patch): a note on it
+    /// is written.
+    DiffLine(usize),
     /// A click on the composer's branch seg: the Branch panel opens, or
     /// closes.
     Branch,
@@ -395,6 +400,10 @@ impl App {
             // the Branch picker's preview keeps its picked row's
             if !matches!(self.panel, Some((Panel::Diff | Panel::Branch, _))) {
                 self.diff = None;
+            }
+            // a note half written goes with the Diff panel, the draft back
+            if !matches!(self.panel, Some((Panel::Diff, _))) {
+                self.drop_note();
             }
             if !matches!(self.panel, Some((Panel::Branch, _))) {
                 self.log = None;
@@ -580,6 +589,8 @@ impl App {
                 }
                 // as a vote: the person writes the note in the composer
                 Ok(Some(Input::Msg(Msg::Review(id, verdict), _))) => {
+                    // a note half written is dropped first, not over the command
+                    self.drop_note();
                     self.input.set(format!("/review {id} {verdict} "));
                     // from the Diff panel too: it closes for the note
                     self.panel = None;
@@ -587,8 +598,15 @@ impl App {
                 }
                 Ok(Some(Input::Msg(Msg::Diff(id), _))) => self.open_diff(id),
                 Ok(Some(Input::Msg(Msg::DiffFile(n), _))) => {
+                    self.drop_note();
                     if let Some(d) = &mut self.diff {
                         d.3 = n;
+                    }
+                }
+                Ok(Some(Input::Msg(Msg::DiffLine(row), _))) => {
+                    self.note_on(row);
+                    if self.noting.is_some() {
+                        caret = Some(NOTE);
                     }
                 }
                 Ok(Some(Input::Msg(Msg::Branch, _))) => self.open_branch(),
@@ -2140,6 +2158,44 @@ impl App {
         self.panel = Some((Panel::Diff, 0));
     }
 
+    /// A line of a task's diff picked: a note on it is written in the
+    /// panel's field, the composer's draft put aside meanwhile. A hunk's
+    /// head takes none.
+    fn note_on(&mut self, row: usize) {
+        let Some((Some(_), _, files, pick)) = &self.diff else { return };
+        if !files.get(*pick).is_some_and(|(_, patch, _)| patch_rows(patch).get(row).is_some_and(|r| r.1.is_some())) {
+            return;
+        }
+        let draft = match self.noting.take() {
+            Some((_, draft)) => draft,
+            None => self.input.text().to_owned(),
+        };
+        self.input.clear();
+        self.noting = Some((row, draft));
+    }
+
+    /// Enter in the note's field: the note goes on its line, for the
+    /// task's next /review; the draft comes back.
+    pub(super) fn add_note(&mut self) {
+        let text = self.input.text().trim().to_owned();
+        if let (Some((row, _)), Some((Some(task), _, files, pick))) = (&self.noting, &self.diff)
+            && let Some((path, patch, _)) = files.get(*pick)
+            && let Some((mark, Some(n), _)) = patch_rows(patch).get(*row).cloned()
+            && !text.is_empty()
+        {
+            let at = if mark == '-' { format!("{path}:{n} (a line taken out)") } else { format!("{path}:{n}") };
+            self.notes.push(super::DiffNote { task: *task, path: path.clone(), row: *row, at, text });
+        }
+        self.drop_note();
+    }
+
+    /// Esc in the note's field, or the panel closed: no note, the draft back.
+    pub(super) fn drop_note(&mut self) {
+        if let Some((_, draft)) = self.noting.take() {
+            self.input.set(draft);
+        }
+    }
+
     /// The branch seg's click: the Branch panel, read from git once as it
     /// opens; or none when it already shows.
     fn open_branch(&mut self) {
@@ -2547,19 +2603,74 @@ impl App {
             .selected(format!("layer.diff.body.split.files.{pick}"))
             .children(items)
             .on_select(|s| Msg::DiffFile(s.rsplit('.').next().and_then(|n| n.parse().ok()).unwrap_or(0)));
-        let shown: Node<Msg> = match files.get(*pick) {
-            Some((path, patch, _)) => ui::scroll().key("patch").prop("grow", true).child(ui::diff().key("d").text(patch.clone()).path(path.clone())).into(),
-            None => ui::empty("No change against the main checkout").key("none").into(),
+        let shown: Node<Msg> = match (files.get(*pick), *id) {
+            // a task in review's lines, as omp's code review: a click on
+            // one writes a note on it, shown under it
+            (Some((path, patch, _)), Some(task)) => {
+                let mut items: Vec<Node<Msg>> = Vec::new();
+                for (n, (mark, num, text)) in patch_rows(patch).into_iter().enumerate() {
+                    let Some(num) = num else {
+                        items.push(ui::item(vec![Span::new(text).style("mono")]).key(format!("r{n}")).disabled(true).prop("tone", "info").into());
+                        continue;
+                    };
+                    let tone = match mark {
+                        '+' => "toolDiffAdded mono",
+                        '-' => "toolDiffRemoved mono",
+                        _ => "toolDiffContext mono",
+                    };
+                    let label = vec![Span::new(format!("{mark} ")).style(tone), Span::new(text).style("mono")];
+                    // its own click: the list's select reaches collab only with the next key
+                    items.push(
+                        ui::item(label).key(format!("l{n}")).value(vec![Span::new(num.to_string()).style("muted mono")]).on_click(Msg::DiffLine(n)).into(),
+                    );
+                    for note in self.notes.iter().filter(|x| x.task == task && x.path == *path && x.row == n) {
+                        items.push(
+                            ui::item(note.text.clone()).key(format!("n{n}.{}", items.len())).disabled(true).prop("icon", "pen").prop("tone", "warning").into(),
+                        );
+                    }
+                }
+                let mut lines = ui::list().key("lines").role("omp.review.diff").prop("grow", 1).children(items);
+                if let Some((row, _)) = self.noting {
+                    lines = lines.selected(format!("layer.diff.body.split.lines.l{row}"));
+                }
+                lines.into()
+            }
+            (Some((path, patch, _)), None) => {
+                ui::scroll().key("patch").prop("grow", true).child(ui::diff().key("d").text(patch.clone()).path(path.clone())).into()
+            }
+            (None, _) => ui::empty("No change against the main checkout").key("none").into(),
         };
         let split = ui::split().key("split").dir(ui::SplitDir::Row).sizes(vec![0.28, 0.72]).prop("grow", 1).child(list).child(shown);
         let mut body = ui::col().key("body").prop("grow", 1).gap(ui::Gap::Md).child(split);
-        // a task in review's verdict; a commit has none
+        // the note on the line picked, Enter adds it
+        if let (Some((row, _)), Some((path, patch, _))) = (&self.noting, files.get(*pick)) {
+            let at = patch_rows(patch).get(*row).and_then(|r| r.1).map_or(String::new(), |n| format!("{path}:{n}"));
+            let field = ui::editor()
+                .key("note")
+                .text(self.input.text().to_owned())
+                .cursor(self.input.text()[..self.input.cursor()].encode_utf16().count())
+                .placeholder(format!("A note on {at}: Enter adds it, Esc drops it"))
+                .variant(ui::InputVariant::Field)
+                .max_lines(4u32)
+                .sendable(true)
+                .on_send(|t| Msg::Send(t.to_owned()))
+                .on_edit(|e| Msg::Edit(e.from, e.to, e.text.clone(), e.cursor, e.len));
+            body = body.child(field);
+        }
+        // a task in review's verdict; a commit has none. Its notes go with
+        // the note the composer then asks for
         if let Some(id) = *id {
+            let noted = self.notes.iter().filter(|x| x.task == id).count();
+            let with = match noted {
+                0 => String::new(),
+                1 => " · 1 note".to_owned(),
+                n => format!(" · {n} notes"),
+            };
             let acts = ui::row()
                 .key("acts")
                 .gap(ui::Gap::Sm)
-                .child(ui::button("Approve").key("ok").on_click(Msg::Review(id, "ok".into())))
-                .child(ui::button("Send back").key("back").on_click(Msg::Review(id, "back".into())));
+                .child(ui::button(format!("Approve{with}")).key("ok").on_click(Msg::Review(id, "ok".into())))
+                .child(ui::button(format!("Send back{with}")).key("back").on_click(Msg::Review(id, "back".into())));
             body = body.child(acts);
         }
         Some(
@@ -4161,10 +4272,73 @@ mod tests {
         app.diff = Some((Some(1), "task 1".into(), files, 1));
         let p = app.diff_panel().unwrap().to_json().to_string();
         assert!(p.contains(r#""head":"task 1 · 2 files""#) && p.contains(r#""label":"lex.rs""#) && p.contains(r#""detail":"src""#), "{p}");
-        assert!(p.contains(r#""path":"README.md""#) && !p.contains(r#""path":"src/lex.rs""#));
+        // a task's file as its lines, a note a click away; a commit's as a diff
+        assert!(p.contains(r#""role":"omp.review.diff""#) && p.contains(r#"{"t":"old","s":"mono"}"#) && !p.contains(r#""t":"let a = 2;""#), "{p}");
         // the full id, as the list matches it
         assert!(p.contains(r#""selected":"layer.diff.body.split.files.1""#));
         assert!(p.contains(r#""text":"Approve""#) && p.contains(r#""text":"Send back""#));
+        app.diff.as_mut().unwrap().0 = None;
+        let p = app.diff_panel().unwrap().to_json().to_string();
+        assert!(p.contains(r#""path":"README.md""#) && !p.contains("omp.review.diff") && !p.contains("Approve"));
+    }
+
+    #[test]
+    fn notes_on_a_tasks_lines_go_with_its_review() {
+        let rows = patch_rows("diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -3,3 +3,3 @@ fn f\n keep\n-old\n+new\n\\ No newline at end of file\n");
+        assert_eq!(
+            rows,
+            [
+                ('@', None, "@@ -3,3 +3,3 @@ fn f".to_owned()),
+                (' ', Some(3), "keep".to_owned()),
+                ('-', Some(4), "old".to_owned()),
+                ('+', Some(4), "new".to_owned())
+            ]
+        );
+        let mut app = app();
+        app.submit("/task Lexer");
+        let mut t = String::new();
+        app.hub.write(|s| s.claim(1, "alice", &mut t)).unwrap();
+        app.hub.write(|s| s.done(1, "alice", Some("x"), Some("bob"), &mut t)).unwrap();
+        let out = "diff --git a/src/lex.rs b/src/lex.rs\n--- a/src/lex.rs\n+++ b/src/lex.rs\n@@ -10,2 +10,2 @@\n-let a = 1;\n+let a = 2;\n let b = 3;\n";
+        app.diff = Some((Some(1), "task 1".into(), split_diff(out), 0));
+        app.panel = Some((Panel::Diff, 0));
+        app.input.set("my draft".into());
+        // a hunk's head takes no note
+        app.note_on(0);
+        assert!(app.noting.is_none());
+        // a line picked: its field opens, the keys write there, Enter adds it
+        app.note_on(2);
+        assert_eq!(app.input.text(), "");
+        let p = app.diff_panel().unwrap().to_json().to_string();
+        assert!(
+            p.contains(r#""placeholder":"A note on src/lex.rs:10: Enter adds it, Esc drops it""#)
+                && p.contains(r#""selected":"layer.diff.body.split.lines.l2""#),
+            "{p}"
+        );
+        for c in "2 breaks the tests".chars() {
+            app.key(KeyEvent::from(KeyCode::Char(c)));
+        }
+        app.key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!((app.input.text(), app.noting.is_none(), app.panel.is_some()), ("my draft", true, true));
+        // one on a line taken out says so; Esc drops a note
+        app.note_on(1);
+        app.input.set("why 1?".into());
+        app.add_note();
+        app.note_on(3);
+        app.input.set("not this".into());
+        app.key(KeyEvent::from(KeyCode::Esc));
+        assert_eq!((app.input.text(), app.notes.len(), app.panel.is_some()), ("my draft", 2, true));
+        // under their lines, and counted on the verdict's buttons
+        let p = app.diff_panel().unwrap().to_json().to_string();
+        assert!(p.contains(r#""label":"2 breaks the tests""#) && p.contains(r#""text":"Send back · 2 notes""#), "{p}");
+        // the review sends them as what to fix, then they are gone
+        app.submit("/review 1 back two things");
+        assert_eq!(app.entries.last().map(|e| e.text.as_str()), Some("sent back task 1"));
+        let mut recent = Vec::new();
+        app.hub.write(|s| s.recent(1, &mut recent)).unwrap();
+        let text = &recent[0].body;
+        assert!(text.contains("two things\n- src/lex.rs:10 2 breaks the tests\n- src/lex.rs:10 (a line taken out) why 1?"), "{text}");
+        assert!(app.notes.is_empty());
     }
 
     #[test]
