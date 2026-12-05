@@ -266,7 +266,7 @@ impl Session {
             metric_add: db.prepare("INSERT INTO metrics (task, author, name, value, unit, sha, note) VALUES ($1, $2, $3, $4, $5, $6, $7)")?,
             metric_runs: db.prepare("SELECT value FROM metrics WHERE task = $1 AND name = $2 ORDER BY id")?,
             metric_all: db.prepare("SELECT task, name, value, unit FROM metrics ORDER BY task, name, id")?,
-            last_done: db.prepare("SELECT id FROM tasks WHERE owner = $1 AND status = 'done' ORDER BY done_at DESC, id DESC LIMIT 1")?,
+            last_done: db.prepare("SELECT id FROM tasks WHERE owner = $1 AND status = 'done' ORDER BY id DESC LIMIT 1")?,
             db,
         })
     }
@@ -791,7 +791,8 @@ impl Session {
         Ok(())
     }
 
-    /// The task `owner` finished last, if any.
+    /// The task `owner` finished last, if any: its newest done one (done_at
+    /// is a commit, no time to order by).
     pub fn last_done(&self, owner: &str) -> Result<Option<i64>> {
         let mut rows = self.last_done.query((owner,))?;
         if !rows.advance() {

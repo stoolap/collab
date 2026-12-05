@@ -329,6 +329,9 @@ struct App {
     /// When each task was first claimed, and what its owner had spent
     /// then: the done notice gets how long it took and what it cost.
     claims: HashMap<i64, (Instant, f64)>,
+    /// Dones whose cost waits on their owner's turn end: the owner, the
+    /// task, what it had spent at the claim and the done's card.
+    unpriced: Vec<(String, i64, f64, usize)>,
     /// What all the members had spent at the last merge: the next one
     /// keeps what the group spent since.
     spent_merged: f64,
@@ -566,6 +569,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         reached: HashSet::new(),
         put_off: HashSet::new(),
         claims: HashMap::new(),
+        unpriced: Vec::new(),
         spent_merged: 0.0,
         checked: None,
         unread: Vec::new(),
@@ -1318,14 +1322,38 @@ impl App {
         {
             let _ = write!(line, " · {size}");
         }
-        if let Some(&(at, before)) = self.claims.get(&id) {
-            let cost = (spent - before).max(0.0);
-            let _ = write!(line, " · {} · ${cost:.2}", elapsed(at.elapsed()));
-            // kept with the task too, to weigh a change to what members spend
-            let _ = self.hub.write(|s| s.add_metric(id, SYSTEM, "cost", cost, Some("$"), None, None).map(drop));
-        }
+        let before = self.claims.get(&id).map(|&(at, before)| {
+            let _ = write!(line, " · {}", elapsed(at.elapsed()));
+            before
+        });
         if let Some(line) = line.strip_prefix(' ') {
             let _ = write!(self.entries[ix].text, "\n{line}");
+        }
+        // what it cost: Claude Code counts a turn's spend only at its end,
+        // so a done in a turn is costed when that turn ends
+        if let Some(before) = before {
+            self.unpriced.push((who.to_owned(), id, before, ix));
+            if !self.agents.iter().any(|a| a.name == who && matches!(a.status, Status::Working | Status::Asking)) {
+                self.costed(who);
+            }
+        }
+    }
+
+    /// Member `who`'s turn ended (or it had none): each done of its that
+    /// waits on its spend gets it, on the receipt and as the task's cost.
+    fn costed(&mut self, who: &str) {
+        use std::fmt::Write as _;
+        let Some(spent) = self.agents.iter().find(|a| a.name == who).map(Agent::cost) else { return };
+        let (mine, rest) = std::mem::take(&mut self.unpriced).into_iter().partition(|u| u.0 == who);
+        self.unpriced = rest;
+        for (_, id, before, ix) in mine {
+            let cost = (spent - before).max(0.0);
+            // kept with the task too, to weigh a change to what members spend
+            let _ = self.hub.write(|s| s.add_metric(id, SYSTEM, "cost", cost, Some("$"), None, None).map(drop));
+            // its card, unless dropped from the stream since
+            if let Some(e) = self.entries.get_mut(ix).filter(|e| e.text.starts_with(&format!("@{who} finished task {id}"))) {
+                let _ = write!(e.text, " · ${cost:.2}");
+            }
         }
     }
 
@@ -1686,6 +1714,7 @@ impl App {
                     self.turn_receipt(i, since, verb);
                 }
                 self.agents[i].on_turn_end(cost, window);
+                self.costed(&name);
                 if failed {
                     // a failure nobody asked for: the member waits until told
                     // to go on, as Retry does
@@ -3368,6 +3397,7 @@ impl App {
             reached: HashSet::new(),
             put_off: HashSet::new(),
             claims: HashMap::new(),
+            unpriced: Vec::new(),
             spent_merged: 0.0,
             checked: None,
             unread: Vec::new(),
@@ -4465,6 +4495,18 @@ mod tests {
         let mut kept = Vec::new();
         app.hub.metrics(&mut kept).unwrap();
         assert!(kept.iter().any(|m| m.task == 7 && m.name == "cost" && m.last == 1.25 && m.unit == "$"), "{}", kept.len());
+        // claimed and done in one turn: its cost comes when the turn ends,
+        // as Claude Code counts the turn's spend only then
+        app.agents[0].status = Status::Working;
+        app.posted(post(5, SYSTEM, "claim", "@alice claimed task 8: lexer", &[]));
+        app.posted(post(6, SYSTEM, "done", "@alice finished task 8 (y); @bob reviews it", &[]));
+        let ix = app.entries.len() - 1;
+        assert!(app.entries[ix].text.ends_with("\n· 0s"), "{}", app.entries[ix].text);
+        app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 2.0, window: 0, error: String::new() });
+        assert!(app.entries[ix].text.ends_with("\n· 0s · $0.75"), "{}", app.entries[ix].text);
+        let mut kept = Vec::new();
+        app.hub.metrics(&mut kept).unwrap();
+        assert!(kept.iter().any(|m| m.task == 8 && m.name == "cost" && m.last == 0.75), "{}", kept.len());
     }
 
     #[test]
@@ -4637,11 +4679,17 @@ mod tests {
         let mut app = app();
         app.paths = Paths::new(dir.clone(), dir.join("unused.sock"));
         // alice's finished task, and what the group spent on the way
+        // two: the later one is the last done, though its commit sorts first
         app.hub.add_task("parser", "alice", None, &[], i64::MAX, &mut String::new()).unwrap();
+        app.hub.add_task("lexer", "alice", None, &[], i64::MAX, &mut String::new()).unwrap();
         app.hub
             .write(|s| {
-                s.claim(1, "alice", &mut String::new())?;
-                s.done(1, "alice", None, None, &mut String::new()).map(drop)
+                for (id, commit) in [(1, "fffffff"), (2, "aaaaaaa")] {
+                    s.claim(id, "alice", &mut String::new())?;
+                    s.done(id, "alice", None, None, &mut String::new())?;
+                    s.set_done_at(id, commit)?;
+                }
+                stoolap::Result::Ok(())
             })
             .unwrap();
         app.agents[0].on_turn_end(0.75, 0);
@@ -4654,7 +4702,7 @@ mod tests {
         // the merged task keeps the group's spend since the last merge
         let mut kept = Vec::new();
         app.hub.metrics(&mut kept).unwrap();
-        assert!(kept.iter().any(|m| m.task == 1 && m.name == "group cost" && m.last == 0.75), "{}", kept.len());
+        assert!(kept.iter().any(|m| m.task == 2 && m.name == "group cost" && m.last == 0.75), "{}", kept.len());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
