@@ -1104,8 +1104,9 @@ impl App {
                 self.left_post();
             }
             term.draw(|f| self.draw(f))?;
-            // a working member's spinner and turn time move on their own
-            let ev = if self.agents.iter().any(|a| a.since.is_some()) {
+            // a working member's spinner and turn time move on their own,
+            // and a check's bar
+            let ev = if self.agents.iter().any(|a| a.since.is_some()) || !self.hub.checks().is_empty() {
                 match rx.recv_timeout(Duration::from_millis(200)) {
                     Ok(ev) => ev,
                     Err(mpsc::RecvTimeoutError::Timeout) => {
@@ -3964,13 +3965,15 @@ impl App {
         let commands = self.list();
         let picked = self.pick.min(commands.len().saturating_sub(1));
         let queue = self.queue_lines(width);
+        let work = self.work_lines(width);
         // blank rows keep the stream apart from the status line above and
         // the board below; a rule closes the message line
-        let [status, _, stream, _, tasks, queued, ask, list, input, rule, hints] = Layout::vertical([
+        let [status, _, stream, _, working, tasks, queued, ask, list, input, rule, hints] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Length(1),
             Constraint::Min(3),
             Constraint::Length(1),
+            Constraint::Length(work.len() as u16),
             Constraint::Length(1),
             Constraint::Length(queue.len() as u16),
             Constraint::Length(ask_h),
@@ -3982,6 +3985,8 @@ impl App {
         .areas(f.area());
         f.render_widget(Paragraph::new(self.status_line()), status);
         self.draw_stream(f, stream);
+        self.draw_toast(f, stream);
+        f.render_widget(Paragraph::new(work), working);
         f.render_widget(Paragraph::new(self.tasks_line()), tasks);
         for (n, (_, buttons)) in queue.iter().enumerate() {
             for (x, w, m) in buttons {
@@ -4348,6 +4353,78 @@ impl App {
             spans.push(Span::raw(format!(" {}", list.join("  ·  "))));
         }
         Line::from(spans)
+    }
+
+    /// Over the board, as tern's dock: a row per check collab runs, its
+    /// bar sweeping and its time, where it was silent until it passed or
+    /// failed; then, while members work, a spinner, the time since the
+    /// first of them started and what each does.
+    fn work_lines(&self, width: usize) -> Vec<Line<'static>> {
+        const BAR: usize = 18;
+        let dim = Style::default().fg(Color::DarkGray);
+        let mut lines: Vec<Line> = self
+            .hub
+            .checks()
+            .into_iter()
+            .map(|(id, at)| {
+                // no end is known: a block sweeps across, as tern's bar
+                let t = at.elapsed();
+                let lit = (t.as_millis() / 150) as usize % (BAR * 2 - 8);
+                let lit = if lit < BAR - 4 { lit } else { BAR * 2 - 8 - lit };
+                let bar: String = (0..BAR).map(|n| if (lit..lit + 4).contains(&n) { '━' } else { '─' }).collect();
+                let label = format!("check · task {id} ");
+                let time = format!(" {}", elapsed(t));
+                let pad = width.saturating_sub(label.len() + BAR + time.len());
+                Line::from(vec![
+                    Span::raw(" ".repeat(pad)),
+                    Span::styled(label, dim),
+                    Span::styled(bar, Style::default().fg(Color::Cyan)),
+                    Span::styled(time, dim),
+                ])
+            })
+            .collect();
+        let busy: Vec<&Agent> = self.agents.iter().filter(|a| !a.removed && matches!(a.status, Status::Working | Status::Asking)).collect();
+        if let Some(since) = busy.iter().filter_map(|a| a.since).min() {
+            const SPIN: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+            // one line: what each does, its own line ends as spaces
+            let label = busy.iter().map(|a| format!("@{} {}", a.name, activity(a).replace('\n', " "))).collect::<Vec<_>>().join(" · ");
+            let head = format!(" {} {} ", SPIN[(since.elapsed().as_millis() / 100 % 10) as usize], elapsed(since.elapsed()));
+            lines.push(Line::from(vec![
+                Span::styled(head.clone(), Style::default().fg(LOGO_BLUE)),
+                Span::styled("| ", dim),
+                Span::raw(cut(&label, width.saturating_sub(head.chars().count() + 2))),
+            ]));
+        }
+        lines
+    }
+
+    /// The toast at the stream's top right, as tern's, for a few seconds
+    /// after it came: a message for the person, or a notice that moved
+    /// the work, its head over its line, in its tone.
+    fn draw_toast(&self, f: &mut Frame, stream: Rect) {
+        const SHOWN_FOR: Duration = Duration::from_secs(8);
+        let Some((i, head, sub, tone)) = self.toast().filter(|t| self.entries[t.0].since.elapsed() < SHOWN_FOR) else { return };
+        let color = match tone {
+            "success" => Color::Green,
+            "error" => Color::Yellow,
+            _ => Color::Cyan,
+        };
+        let w = (head.chars().count().max(sub.chars().count()) as u16 + 4).min(stream.width / 2).max(20);
+        let h = if sub.is_empty() { 3 } else { 4 };
+        if stream.width < w + 2 || stream.height < h {
+            return;
+        }
+        let area = Rect { x: stream.x + stream.width - w - 1, y: stream.y, width: w, height: h };
+        let inner = (w as usize).saturating_sub(4);
+        let mut lines = vec![Line::styled(cut(&head, inner), Style::default().fg(color).add_modifier(Modifier::BOLD))];
+        if !sub.is_empty() {
+            lines.push(Line::styled(cut(&sub, inner), Style::default().fg(Color::Gray)));
+        }
+        let block = Block::default().borders(Borders::ALL).border_style(Style::default().fg(color)).padding(ratatui::widgets::Padding::horizontal(1));
+        f.render_widget(Clear, area);
+        f.render_widget(Paragraph::new(lines).block(block), area);
+        // a click shows it in the stream, as the inbox's Show in stream
+        self.hit(area, tsp::Msg::Goto(i));
     }
 
     /// Over the composer, as tern's queue: each post of the person's a
@@ -6569,6 +6646,35 @@ mod tests {
         click(&mut app, "Alt+↑ edit");
         assert!(app.queued().is_empty() && app.queue_lines(100).iter().all(|l| !l.0.to_string().contains('↳')));
         assert_eq!(app.input.text(), body);
+    }
+
+    #[test]
+    fn the_dock_says_who_works_and_a_toast_what_came_for_a_while() {
+        let text = screen("group", 120, 30, false).unwrap();
+        // what each busy member does, after a spinner and the time since the first began
+        assert!(text.lines().any(|l| l.starts_with(" ⠋ 2m | @claude asks you · @alice Bash cargo test --release")), "{text}");
+        // a message for the person, at the stream's top right
+        let toast = text.lines().position(|l| l.contains("│ @bob wrote to you")).unwrap_or_else(|| panic!("no toast:\n{text}"));
+        assert!(text.lines().nth(toast + 1).is_some_and(|l| l.contains("│ @semih task 31 is ready")), "{text}");
+        // a few seconds on, it is gone
+        let mut app = App::offline(&["alice"]);
+        app.posted(Posted {
+            id: 1,
+            author: "alice".into(),
+            kind: "say".into(),
+            body: "@semih ok?".into(),
+            mentions: vec!["semih".into()],
+            about: About::default(),
+        });
+        assert_eq!(app.toast().map(|t| t.1), Some("@alice wrote to you".to_owned()));
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 20)).unwrap();
+        let mut draw = |app: &App| {
+            term.draw(|f| app.draw(f)).unwrap();
+            buffer_text(term.backend().buffer(), false)
+        };
+        assert!(draw(&app).contains("@alice wrote to you"));
+        app.entries[0].since -= Duration::from_secs(9);
+        assert!(!draw(&app).contains("@alice wrote to you"));
     }
 
     #[test]

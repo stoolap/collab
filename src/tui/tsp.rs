@@ -839,13 +839,8 @@ impl App {
         let shown: Vec<usize> = (0..self.entries.len()).rev().filter(|&i| self.visible(&self.entries[i])).take(SHOWN).collect();
         // a message right after another of the same author's continues it
         let said = |i: usize| matches!(self.entries[i].kind, Kind::Mine | Kind::Post { .. } | Kind::Text);
-        // the latest reply keeps its actions up; the latest notice that
-        // moved the work (merged, approved, sent back) is also a toast
+        // the latest reply keeps its actions up
         let latest = shown.iter().copied().find(|&i| matches!(self.entries[i].kind, Kind::Post { .. } | Kind::Text));
-        let news = shown
-            .iter()
-            .copied()
-            .find(|&i| self.entries[i].kind == Kind::Notice && matches!(loud(&self.entries[i]), Some(ui::Token::Success | ui::Token::Warning)));
         let mut prev: Option<usize> = None;
         let mut main: Vec<Node<Msg>> = Vec::new();
         let mut notices: Vec<usize> = Vec::new();
@@ -885,21 +880,8 @@ impl App {
             main.push(self.thoughts(&thoughts));
         }
         let mut dock: Vec<Node<Msg>> = Vec::new();
-        // a message for the person, newer than the news, is the toast:
-        // who wrote, its first line under it
-        let mention = self.unread.iter().copied().max().filter(|&m| news.is_none_or(|n| m > n));
-        if let Some(i) = mention {
-            let e = &self.entries[i];
-            let body = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).map_or(e.text.as_str(), |(_, b)| b);
-            let line = body.lines().next().unwrap_or_default();
-            dock.push(ui::node("toast").key(format!("toast{i}")).prop("text", format!("@{} wrote to you", e.who)).prop("sub", line).prop("tone", "info"));
-        } else if let Some(i) = news {
-            let e = &self.entries[i];
-            // its head: who did what; the task's title under it, not the note
-            let (head, title, _) = notice_parts(&e.text);
-            // tern's toast has no warning tone: error is the one with the warn icon
-            let tone = if loud(e) == Some(ui::Token::Success) { "success" } else { "error" };
-            dock.push(ui::node("toast").key(format!("toast{i}")).prop("text", head).prop("sub", title).prop("tone", tone));
+        if let Some((i, head, sub, tone)) = self.toast() {
+            dock.push(ui::node("toast").key(format!("toast{i}")).prop("text", head).prop("sub", sub).prop("tone", tone));
         }
         // what /copy put on the clipboard, its first line
         if let Some((n, text)) = &self.copied {
@@ -2049,6 +2031,31 @@ impl App {
                 .role("collab.activity")
                 .into(),
         )
+    }
+
+    /// The toast: the newest message for the person, who wrote and its
+    /// first line; else the latest notice that moved the work (merged,
+    /// approved, sent back), who did what and the task's title. Its entry,
+    /// head, line under it and tone ("info", "success" or "error").
+    pub(super) fn toast(&self) -> Option<(usize, String, String, &'static str)> {
+        let news = (0..self.entries.len())
+            .rev()
+            .filter(|&i| self.visible(&self.entries[i]))
+            .take(SHOWN)
+            .find(|&i| self.entries[i].kind == Kind::Notice && matches!(loud(&self.entries[i]), Some(ui::Token::Success | ui::Token::Warning)));
+        // a message for the person, newer than the news
+        if let Some(i) = self.unread.iter().copied().max().filter(|&m| news.is_none_or(|n| m > n)) {
+            let e = &self.entries[i];
+            let body = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).map_or(e.text.as_str(), |(_, b)| b);
+            return Some((i, format!("@{} wrote to you", e.who), body.lines().next().unwrap_or_default().to_owned(), "info"));
+        }
+        let i = news?;
+        let e = &self.entries[i];
+        // its head: who did what; the task's title under it, not the note
+        let (head, title, _) = notice_parts(&e.text);
+        // tern's toast has no warning tone: error is the one with the warn icon
+        let tone = if loud(e) == Some(ui::Token::Success) { "success" } else { "error" };
+        Some((i, head.to_owned(), title.to_owned(), tone))
     }
 
     /// The stream's last 24 slots of 10 minutes ("20:10"), by its entries'
