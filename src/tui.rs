@@ -4022,8 +4022,12 @@ impl App {
             self.hit(Rect { y: list.y + n, height: 1, ..list }, tsp::Msg::Pick(n as usize));
         }
         self.draw_input(f, input, rows, cursor);
-        f.render_widget(Paragraph::new(Span::styled("─".repeat(rule.width as usize), Style::default().fg(Color::DarkGray))), rule);
-        f.render_widget(Paragraph::new(self.hints_line()), hints);
+        for (area, (line, buttons)) in [(rule, self.composer_line(rule.width as usize)), (hints, self.footer_line(hints.width as usize))] {
+            for (x, w, m) in buttons {
+                self.hit(Rect { x: area.x + x, y: area.y, width: w, height: 1 }, m);
+            }
+            f.render_widget(Paragraph::new(line), area);
+        }
         if let Some((ix, scroll)) = self.detail {
             let e = &self.entries[ix];
             let area = f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 });
@@ -4553,6 +4557,106 @@ impl App {
         lines
     }
 
+    /// tern's composer bar, under the message: the branch (a click opens
+    /// the Branch panel), whom the message goes to, each reference picked
+    /// in its colour, the members (their window) and the spend (the Spend
+    /// panel); at the right Stop all while a member works, else Send.
+    fn composer_line(&self, width: usize) -> Buttoned {
+        let dim = Style::default().fg(Color::DarkGray);
+        let mut left: Vec<Seg> = Vec::new();
+        if !self.head.is_empty() {
+            left.push((Span::styled(format!("⎇ {}", self.head), dim), Some(tsp::Msg::Branch)));
+        }
+        // a name that is no member's stands out before it is sent; not for
+        // a reply, which goes to its post's writer
+        if !self.input.is_empty()
+            && self.replying().is_none()
+            && let Some(to) = self.recipients()
+        {
+            let color = match to.as_str() {
+                t if t.starts_with("→ no one") => Color::Yellow,
+                t if t.starts_with("interrupts") => Color::Magenta,
+                _ => Color::Cyan,
+            };
+            left.push((Span::styled(to, Style::default().fg(color)), None));
+        }
+        let gh = self.gh_refs.borrow();
+        for (_, _, scheme, n) in refs::tokens(self.input.text()) {
+            left.push((Span::styled(refs::chip(scheme, n).1, ref_style(refs::style(scheme, n, &gh.refs))), None));
+        }
+        let members = self.agents.iter().filter(|a| !a.removed).count();
+        if members > 0 {
+            let label = if members == 1 { "1 member".to_owned() } else { format!("{members} members") };
+            left.push((Span::styled(label, dim), Some(tsp::Msg::Members)));
+        }
+        let spend: f64 = self.agents.iter().filter(|a| !a.removed).map(|a| a.cost()).sum();
+        if spend > 0.0 {
+            left.push((Span::styled(format!("${spend:.2}"), dim), Some(tsp::Msg::Spend)));
+        }
+        let working = self.agents.iter().any(|a| !a.removed && matches!(a.status, Status::Working | Status::Asking));
+        let end = if working {
+            (Span::styled("■ Stop all", Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)), Some(tsp::Msg::StopAll))
+        } else {
+            (Span::styled("⏎ Send", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)), Some(tsp::Msg::Submit))
+        };
+        bar(left, "─", vec![end], width)
+    }
+
+    /// tern's status bar, the screen's last line: a narrowed stream, My
+    /// Messages with what is unread; at the right each open poll (to vote
+    /// on, in yellow), a pause and what waits on it, then the restart to
+    /// run or Help. Each a click does what tern's does.
+    fn footer_line(&self, width: usize) -> Buttoned {
+        let fresh = self.first_screen();
+        let mut left: Vec<Seg> = Vec::new();
+        if let Some(name) = &self.opts.name {
+            left.push((Span::styled(name.clone(), Style::default().fg(Color::DarkGray)), None));
+        }
+        let only = match self.filter {
+            Filter::All => None,
+            Filter::Group => Some("group only".to_owned()),
+            Filter::Agent(i) => Some(format!("@{} only", self.agents[i].name)),
+        };
+        if let Some(only) = only {
+            left.push((Span::styled(format!("{only} · click for all"), Style::default().fg(Color::Magenta)), Some(tsp::Msg::ShowAll)));
+        }
+        let n = self.unread.len();
+        if !fresh || n > 0 {
+            let inbox = if n == 0 {
+                Span::raw("✉ My Messages")
+            } else {
+                Span::styled(format!("✉ My Messages · {n} new"), Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD))
+            };
+            left.push((inbox, Some(tsp::Msg::Inbox)));
+        }
+        let mut right: Vec<Seg> = Vec::new();
+        let mut board = String::new();
+        let _ = self.hub.board(&mut board);
+        let mut options = Vec::new();
+        for (id, voted, question) in board.lines().filter_map(poll_item) {
+            let Ok(n) = id.parse::<i64>() else { continue };
+            right.push(if self.hub.ballot(n, &self.opts.human, &mut options).unwrap_or(false) {
+                (Span::styled(format!("poll {id} · vote · {}", cut(question, 28)), Style::default().fg(Color::Yellow)), Some(tsp::Msg::Ballot(n)))
+            } else {
+                (Span::styled(format!("poll {id} {voted} {}", cut(question, 28)), Style::default().fg(Color::Blue)), None)
+            });
+        }
+        if self.paused {
+            let label = match self.held.len() {
+                0 => "Paused".to_owned(),
+                n => format!("Paused · {n} waiting"),
+            };
+            right.push((Span::styled(label, Style::default().fg(Color::Yellow)), Some(tsp::Msg::Resume)));
+        }
+        if let Some((label, style)) = self.restart_label() {
+            let click = (!self.building && !self.waiting).then_some(tsp::Msg::Restart);
+            right.push((Span::styled(label, style), click));
+        } else if !fresh {
+            right.push((Span::raw("Help"), Some(tsp::Msg::Keys)));
+        }
+        bar(left, " ", right, width)
+    }
+
     /// The oldest permission request, with its keys.
     fn draw_ask(&self, f: &mut Frame, area: Rect) {
         let Some(&ix) = self.asks.front() else { return };
@@ -4577,35 +4681,15 @@ impl App {
 
     fn draw_input(&self, f: &mut Frame, area: Rect, rows: Vec<String>, cursor: (usize, usize)) {
         let [rule, area] = Layout::vertical([Constraint::Length(1), Constraint::Min(1)]).areas(area);
-        // while nothing is written, a restart to come says so in place of "→ everyone"
-        let (to, to_style) = match self.restart_label().filter(|_| self.input.is_empty()) {
-            Some((label, style)) => (format!(" {label} "), style),
-            // a reply goes to its post's writer
-            None => match self.replying() {
-                Some(e) => (format!(" reply to @{} ", e.who), Style::default().fg(Color::Cyan)),
-                None => (self.recipients().map_or(String::new(), |t| format!(" {t} ")), Style::default().fg(Color::Cyan)),
-            },
-        };
-        let unread = match self.unread.len() {
-            0 => String::new(),
-            1 => " ● 1 message for you · Ctrl+G ".to_owned(),
-            n => format!(" ● {n} messages for you · Ctrl+G "),
-        };
-        let lead = if unread.is_empty() { "" } else { "──" };
-        let dash = "─".repeat((rule.width as usize).saturating_sub(lead.chars().count() + unread.chars().count() + to.chars().count() + 1));
+        // whom it goes to is the bar's under it; a reply's, its post's writer
+        let to = self.replying().map_or(String::new(), |e| format!(" reply to @{} ", e.who));
+        let dash = "─".repeat((rule.width as usize).saturating_sub(to.chars().count() + 1));
         let dim = Style::default().fg(Color::DarkGray);
-        f.render_widget(
-            Paragraph::new(Line::from(vec![
-                Span::styled(lead, dim),
-                Span::styled(unread, Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)),
-                Span::styled(dash, dim),
-                Span::styled(to, to_style),
-            ])),
-            rule,
-        );
+        f.render_widget(Paragraph::new(Line::from(vec![Span::styled(dash, dim), Span::styled(to, Style::default().fg(Color::Cyan))])), rule);
         // keep the cursor's row in view
         let h = area.height as usize;
         let top = (cursor.1 + 1).saturating_sub(h);
+        let gh = self.gh_refs.borrow();
         let mut lines: Vec<Line> = rows
             .into_iter()
             .enumerate()
@@ -4613,9 +4697,19 @@ impl App {
             .take(h)
             .map(|(n, r)| {
                 let head = if n == 0 { Span::styled("> ", Style::default().fg(Color::Cyan)) } else { Span::raw("  ") };
-                Line::from(vec![head, Span::raw(r)])
+                // a picked reference stands out in its kind's colour, as tern's
+                let mut spans = vec![head];
+                let mut at = 0;
+                for (from, to, scheme, n) in refs::tokens(&r) {
+                    spans.push(Span::raw(r[at..from].to_owned()));
+                    spans.push(Span::styled(r[from..to].to_owned(), ref_style(refs::style(scheme, n, &gh.refs))));
+                    at = to;
+                }
+                spans.push(Span::raw(r[at..].to_owned()));
+                Line::from(spans)
             })
             .collect();
+        drop(gh);
         // what a member thinks the person writes next, dim, for Tab
         // a reply's, what its member thinks the person answers
         let ghost = match self.replying() {
@@ -4856,17 +4950,6 @@ impl App {
             return Vec::new();
         }
         COMMANDS.iter().copied().filter(|(c, _)| c.starts_with(t)).collect()
-    }
-
-    fn hints_line(&self) -> Line<'_> {
-        let filter = match self.filter {
-            Filter::All => "everything".to_owned(),
-            Filter::Group => "group only".to_owned(),
-            Filter::Agent(i) => format!("@{} only", self.agents[i].name),
-        };
-        let name = self.opts.name.as_ref().map_or(String::new(), |n| format!(" {n} ·"));
-        let s = format!("{name} Enter send · Alt+Enter new line · ↑↓ sent · Shift+↑↓ select, Enter opens · Ctrl+F {filter} · /help · Ctrl+D quit");
-        Line::styled(s, Style::default().fg(Color::DarkGray))
     }
 
     fn draw_stream(&self, f: &mut Frame, area: Rect) {
@@ -5251,6 +5334,50 @@ fn state_style(state: &str) -> Style {
 /// A line with its buttons: where each starts in it, how wide, what its
 /// click does.
 type Buttoned = (Line<'static>, Vec<(u16, u16, tsp::Msg)>);
+
+/// A seg of a bar: its text, and what a click on it sends.
+type Seg = (Span<'static>, Option<tsp::Msg>);
+
+/// A bar `width` wide as tern's: its left segs, `fill` up to its right
+/// ones, each two apart; a seg that does something is a button.
+fn bar(left: Vec<Seg>, fill: &str, right: Vec<Seg>, width: usize) -> Buttoned {
+    let dim = Style::default().fg(Color::DarkGray);
+    let mut line: Buttoned = (Line::default(), Vec::new());
+    let push = |line: &mut Buttoned, (span, m): Seg| {
+        let (x, w) = (line.0.width() as u16, span.width() as u16);
+        line.0.spans.push(span);
+        line.1.extend(m.map(|m| (x, w, m)));
+    };
+    let sep = format!(" {fill} ");
+    for (n, seg) in left.into_iter().enumerate() {
+        push(&mut line, (Span::styled(if n == 0 { format!("{fill} ") } else { sep.clone() }, dim), None));
+        push(&mut line, seg);
+    }
+    // the right segs and the space before each
+    let right_w: usize = right.iter().map(|(s, _)| s.width() + sep.chars().count()).sum::<usize>().saturating_sub(2);
+    let gap = width.saturating_sub(line.0.width() + 1 + right_w);
+    push(&mut line, (Span::styled(format!(" {}", fill.repeat(gap)), dim), None));
+    for (n, seg) in right.into_iter().enumerate() {
+        push(&mut line, (Span::styled(if n == 0 { " ".to_owned() } else { sep.clone() }, dim), None));
+        push(&mut line, seg);
+    }
+    line
+}
+
+/// The colour of a reference picked, from its tern style ("strong
+/// warning"): a task yellow, a post's blue, an open pull request green, a
+/// merged one magenta, a closed one red, the rest a link's cyan.
+fn ref_style(style: &str) -> Style {
+    let color = match style.trim_start_matches("strong ") {
+        "warning" => Color::Yellow,
+        "info" => Color::Blue,
+        "success" => Color::Green,
+        "accent" => Color::Magenta,
+        "error" => Color::Red,
+        _ => Color::Cyan,
+    };
+    Style::default().fg(color).add_modifier(Modifier::BOLD)
+}
 
 /// The blue tern's dark theme gives the welcome's logo (#00b4ff).
 const LOGO_BLUE: Color = Color::Rgb(0x00, 0xb4, 0xff);
@@ -6628,8 +6755,8 @@ mod tests {
         app.submit("/rename lexer ideas");
         assert_eq!(app.opts.name.as_deref(), Some("lexer ideas"));
         assert_eq!(std::fs::read_to_string(app.paths.data.join(NAME_FILE)).unwrap(), "lexer ideas");
-        let hints: String = app.hints_line().spans.iter().map(|s| s.content.as_ref()).collect();
-        assert!(hints.starts_with(" lexer ideas ·"), "{hints}");
+        let footer = app.footer_line(80).0.to_string();
+        assert!(footer.starts_with("  lexer ideas"), "{footer}");
         // taken away, the members' name or Collab comes back
         app.submit("/rename -");
         assert!(app.opts.name.is_none() && !app.paths.data.join(NAME_FILE).exists());
@@ -6829,6 +6956,43 @@ mod tests {
     }
 
     #[test]
+    fn the_composer_and_status_bars_are_terns_and_their_segs_click() {
+        let mut app = App::offline(&["alice", "bob"]);
+        app.info("first".into());
+        app.input.insert_str("@bob see task://3");
+        let (bar, _) = app.composer_line(80);
+        let text = bar.to_string();
+        assert!(text.starts_with("─ → @bob ─ task 3 ─ 2 members ───") && text.ends_with("─ ⏎ Send") && text.chars().count() == 80, "{bar}");
+        // the reference picked in a task's yellow, in the bar and in the message line
+        assert!(bar.spans.iter().any(|s| s.content.contains('3') && s.style.fg == Some(Color::Yellow)), "{bar:?}");
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 20)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        let buf = term.backend().buffer().clone();
+        let y = (0..20).find(|&y| buf[(0, y)].symbol() == ">").unwrap();
+        assert!((0..80).any(|x| buf[(x, y)].symbol() == "3" && buf[(x, y)].fg == Color::Yellow));
+        let mut click = |app: &mut App, label: &str| {
+            term.draw(|f| app.draw(f)).unwrap();
+            let text = buffer_text(term.backend().buffer(), false);
+            let (y, line) = text.lines().enumerate().find(|(_, l)| l.contains(label)).unwrap_or_else(|| panic!("no {label:?}:\n{text}"));
+            let x = line[..line.find(label).unwrap()].chars().count() as u16;
+            app.handle(Ev::Click(x + 1, y as u16));
+        };
+        click(&mut app, "2 members");
+        assert!(matches!(app.panel, Some((Panel::Members, _))));
+        app.panel = None;
+        click(&mut app, "My Messages");
+        assert!(matches!(app.panel, Some((Panel::Inbox, _))));
+        app.panel = None;
+        click(&mut app, "Help");
+        assert!(matches!(app.panel, Some((Panel::Keys, _))));
+        app.panel = None;
+        // a narrowed stream says so; a click shows everything again
+        app.filter = Filter::Agent(1);
+        click(&mut app, "@bob only · click for all");
+        assert!(app.filter == Filter::All);
+    }
+
+    #[test]
     fn blank_rows_and_rules_part_the_screen() {
         let mut app = app();
         app.info("first".into());
@@ -6840,13 +7004,13 @@ mod tests {
         assert_eq!(row(1).trim(), "");
         assert!(row(2).contains("first"), "{}", row(2));
         // at the bottom: a blank row, the board, the rule, the
-        // message line, the rule, the hints
+        // message line, tern's composer bar, its status bar
         assert_eq!(row(6).trim(), "", "{}", row(6));
         assert!(row(7).contains("Tasks"), "{}", row(7));
         assert!(row(8).starts_with('─'), "{}", row(8));
         assert!(row(9).starts_with('>'), "{}", row(9));
-        assert!(row(10).starts_with('─'), "{}", row(10));
-        assert!(row(11).contains("Enter send"), "{}", row(11));
+        assert!(row(10).starts_with("─ 1 member ─") && row(10).ends_with("─ ⏎ Send"), "{}", row(10));
+        assert!(row(11).contains("✉ My Messages") && row(11).ends_with("  Help"), "{}", row(11));
     }
 
     #[test]
@@ -7739,8 +7903,9 @@ mod tests {
             " exit 101 ",
             "error[E0425]: cannot find value `rows` in this scope",
             "@claude asks",
-            "● 1 message for you",
-            "→ @bob",
+            "My Messages · 1 new",
+            "─ → @bob ─ 3 members ─",
+            "■ Stop all",
             "1 @bob Composer",
         ] {
             assert!(text.contains(want), "{want:?} missing:\n{text}");
@@ -7997,15 +8162,16 @@ mod tests {
         assert!(!app.entries.iter().any(|e| e.text.contains("could not reach")));
         // alice, working, queues it; when her turn ends it is held too, not sent
         assert_eq!(app.agents[0].queue.len(), 1);
-        // the rule above the message line says it while nothing is written
-        let rule = |app: &App| {
+        // the footer says it, at its right; whom a message goes to is the
+        // composer bar's
+        let row = |app: &App, n: usize| {
             let Ok(mut term) = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 20));
             let Ok(_) = term.draw(|f| app.draw(f));
-            buffer_text(term.backend().buffer(), false).lines().rev().nth(3).unwrap_or_default().to_owned()
+            buffer_text(term.backend().buffer(), false).lines().rev().nth(n).unwrap_or_default().to_owned()
         };
-        assert!(rule(&app).ends_with("─ ⟳ Restart waits for @alice"), "{}", rule(&app));
+        assert!(row(&app, 0).ends_with("  ⟳ Restart waits for @alice"), "{}", row(&app, 0));
         app.input.insert_str("@bob hi");
-        assert!(rule(&app).ends_with("─ → @bob"), "{}", rule(&app));
+        assert!(row(&app, 1).starts_with("─ → @bob ─ "), "{}", row(&app, 1));
         app.input = Prompt::default();
         app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
         assert!(app.agents[0].queue.is_empty());
