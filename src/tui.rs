@@ -85,9 +85,9 @@ enum Ev {
     /// What gh read of the CI run a background shell waits on: the shell's
     /// ref, its gh arguments and the jobs, None when gh failed.
     Run(String, Vec<String>, Option<Vec<ci::Job>>),
-    /// The person's `$ command` ended: its card, whether it succeeded, and
-    /// its output as a member's Bash call gives it.
-    Shell(usize, bool, String),
+    /// The person's `$ command` ended: its card's id in `tools`, whether it
+    /// succeeded, and its output as a member's Bash call gives it.
+    Shell(String, bool, String),
 }
 
 #[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -992,7 +992,12 @@ impl App {
                 }
                 self.read_run(r, args, RUN_EVERY);
             }
-            Ev::Shell(ix, ok, text) => self.tool_ended(ix, !ok, &text),
+            // its card, unless it was dropped as the stream grew
+            Ev::Shell(id, ok, text) => {
+                if let Some(ix) = self.tools.remove(&id) {
+                    self.tool_ended(ix, !ok, &text);
+                }
+            }
             Ev::Post(p) => self.posted(p),
             Ev::Agent(i, e) => self.agent_event(i, e),
         }
@@ -1504,6 +1509,9 @@ impl App {
         let human = self.opts.human.clone();
         let detail = serde_json::to_string_pretty(&serde_json::json!({ "command": cmd })).unwrap_or_default();
         let ix = self.entry(&human, None, Kind::Tool(ToolState::Running), format!("Bash {cmd}"), detail);
+        // held as a member's call is, so the card moves when old entries go
+        let id = format!("$ {}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos());
+        self.tools.insert(id.clone(), ix);
         let Some(tx) = self.tx.clone() else { return };
         let (root, cmd) = (self.paths.root.clone(), cmd.to_owned());
         let _ = thread::Builder::new().name("shell".into()).spawn(move || {
@@ -1515,7 +1523,7 @@ impl App {
                 Ok(o) => (false, format!("Exit code {}\n{}", o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout))),
                 Err(e) => (false, format!("could not run sh: {e}")),
             };
-            let _ = tx.send(Ev::Shell(ix, ok, text));
+            let _ = tx.send(Ev::Shell(id, ok, text));
         });
     }
 
@@ -4197,7 +4205,7 @@ mod tests {
         // it ran in the project: its output in order, its exit code read
         let ev = rx.recv_timeout(Duration::from_secs(10)).unwrap();
         assert!(
-            matches!(&ev, Ev::Shell(i, false, t) if *i == ix && t == "Exit code 3\nhi\noops\n"),
+            matches!(&ev, Ev::Shell(_, false, t) if t == "Exit code 3\nhi\noops\n"),
             "{}",
             match &ev {
                 Ev::Shell(_, _, t) => t.as_str(),
@@ -4212,6 +4220,28 @@ mod tests {
         let ev = rx.recv_timeout(Duration::from_secs(10)).unwrap();
         app.handle(ev);
         assert!(app.entries.last().unwrap().tests.is_some());
+        // the stream grown past its bound while one runs: its card moved
+        // down with the rest, and one dropped is let go, nothing else touched
+        while app.entries.len() < MAX_ENTRIES / 2 + 10 {
+            app.info("x".into());
+        }
+        app.submit("$ echo late");
+        let late = app.entries.len() - 1;
+        let ev = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        while app.entries.len() < MAX_ENTRIES {
+            app.info("x".into());
+        }
+        app.info("x".into());
+        let moved = late - MAX_ENTRIES / 2;
+        app.handle(ev);
+        assert!(app.entries[moved].kind == Kind::Tool(ToolState::Ok) && app.entries[moved].text.starts_with("Bash echo late"));
+        app.submit("$ echo gone");
+        let ev = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        while !app.tools.is_empty() {
+            app.info("x".into());
+        }
+        app.handle(ev);
+        assert!(!app.entries.iter().any(|e| e.text.starts_with("Bash echo gone")));
         // "$" alone is a message
         app.submit("$");
         assert!(posted.try_recv().is_ok_and(|p| p.body == "$"));
