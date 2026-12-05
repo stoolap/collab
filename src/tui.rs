@@ -1788,9 +1788,11 @@ impl App {
         // its new turn makes what it thought comes next past
         self.ghosts.retain(|g| !g.strip_prefix('@').and_then(|g| g.strip_prefix(a.name.as_str())).is_some_and(|g| g.starts_with(' ')));
         // a point to rewind to: its conversation and its read just before
-        // this, once it has a reply to fork at
+        // this, once it has a reply to fork at; one told mid-turn waits for
+        // that turn's end, its last reply then (no uuid till its TurnEnd)
         if !a.last_reply.is_empty() {
-            let turn = agents::Turn { text: text.clone(), at: now(), seen: self.hub.seen(&a.name), uuid: a.last_reply.clone() };
+            let uuid = if matches!(a.status, Status::Working | Status::Asking) { String::new() } else { a.last_reply.clone() };
+            let turn = agents::Turn { text: text.clone(), at: now(), seen: self.hub.seen(&a.name), uuid };
             a.turns.push(turn);
         }
         // an idle member's wake goes now, with its read
@@ -2123,6 +2125,12 @@ impl App {
                 }
             }
             AgentEvent::TurnEnd { is_error, cost, window, error } => {
+                // what it was told meanwhile goes now: after this turn's
+                // last reply
+                let a = &mut self.agents[i];
+                for t in a.turns.iter_mut().filter(|t| t.uuid.is_empty()) {
+                    t.uuid.clone_from(&a.last_reply);
+                }
                 // a failure nobody asked for, not a /stop
                 let failed = is_error && !self.agents[i].stopped && !error.is_empty();
                 self.withdraw_asks(i);
@@ -2342,6 +2350,8 @@ impl App {
                 self.runs[i] = None;
                 self.live[i] = None;
                 self.agents[i].on_exit();
+                // told mid-turn and that turn never ended: no point to go back to
+                self.agents[i].turns.retain(|t| !t.uuid.is_empty());
                 // a rewind waited for it to end: the fork starts on its note
                 if let Some(note) = self.agents[i].rewound.take() {
                     self.tell(i, 0, note);
@@ -2822,6 +2832,10 @@ impl App {
     /// there too, and is first told what stays done since (bob #3969).
     fn rewind_to(&mut self, i: usize, k: usize) {
         let name = self.agents[i].name.clone();
+        if self.agents[i].turns.get(k).is_some_and(|t| t.uuid.is_empty()) {
+            self.error(format!("@{name} has that message queued for after its turn; rewind once the turn ends"));
+            return;
+        }
         let Some(turn) = self.agents[i].turns.drain(k..).next() else { return };
         let mut held = Vec::new();
         let _ = self.hub.write(|s| s.held(&mut held));

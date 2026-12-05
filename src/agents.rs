@@ -842,7 +842,9 @@ fn events(m: Value) -> Vec<AgentEvent> {
                     _ => {}
                 }
             }
-            if let Some(u) = m["uuid"].as_str() {
+            // a point to fork at; never a call, whose result would be missing
+            let calls = m["message"]["content"].as_array().into_iter().flatten().any(|b| b["type"] == "tool_use");
+            if let Some(u) = m["uuid"].as_str().filter(|_| !calls) {
                 out.push(AgentEvent::Reply(u.to_owned()));
             }
         }
@@ -1199,6 +1201,9 @@ mod tests {
         // each reply of its own is a point to rewind to
         let m = json!({"type": "assistant", "uuid": "u1", "message": {"content": [{"type": "text", "text": "hi"}]}});
         assert!(matches!(&events(m)[..], [AgentEvent::Text(_), AgentEvent::Reply(u)] if u == "u1"));
+        // a call's is not: its result would be missing
+        let m = json!({"type": "assistant", "uuid": "u2", "message": {"content": [{"type": "tool_use", "id": "t", "name": "Bash", "input": {}}]}});
+        assert!(!events(m).iter().any(|e| matches!(e, AgentEvent::Reply(_))));
     }
 
     #[test]

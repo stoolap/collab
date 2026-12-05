@@ -4039,11 +4039,21 @@ mod tests {
         // before any reply of its own there is nothing to fork at
         app.tell(0, 0, "zero".into());
         app.agent_event(0, AgentEvent::Reply("u1".into()));
+        // told mid-turn: it goes after the turn, so its point is the turn's
+        // last reply, known at its end
         app.tell(0, 0, "first\nmore".into());
         app.agent_event(0, AgentEvent::Reply("u2".into()));
+        app.agents[0].queue.clear();
+        app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
+        app.agents[0].status = Status::Working;
         app.hub.set_seen(0, 9);
         app.tell(0, 0, "[collab] #3 @semih wrote to you:\nsecond".into());
-        assert_eq!(app.agents[0].turns.iter().map(|t| t.uuid.as_str()).collect::<Vec<_>>(), ["u1", "u2"]);
+        app.agent_event(0, AgentEvent::Reply("u3".into()));
+        assert_eq!(app.agents[0].turns.iter().map(|t| t.uuid.as_str()).collect::<Vec<_>>(), ["u2", ""]);
+        // one still queued has no point yet
+        app.submit("/rewind @alice 1");
+        assert!(app.entries.last().unwrap().text.contains("queued for after its turn"));
+        assert_eq!(app.agents[0].turns.len(), 2);
         // the picker lists them newest first
         app.submit("/rewind @alice");
         assert!(app.panel == Some((Panel::Rewind(0), 0)));
@@ -4054,7 +4064,7 @@ mod tests {
         // 2: before "first"; it is mid-turn, so the fork waits for its end
         app.submit("/rewind @alice 2");
         let a = &app.agents[0];
-        assert_eq!((a.rewind_at.as_deref(), a.turns.len()), (Some("u1"), 0));
+        assert_eq!((a.rewind_at.as_deref(), a.turns.len()), (Some("u2"), 0));
         let note = a.rewound.as_deref().unwrap();
         assert!(
             note.contains("just before this message of") && note.contains("\"first\"") && note.contains("You hold no task.") && note.contains("HEAD is"),
