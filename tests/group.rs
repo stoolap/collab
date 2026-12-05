@@ -1573,6 +1573,10 @@ fn a_task_from_a_message_names_it_and_is_claimed_at_once() {
     assert!(!err && t.starts_with("added task 1; claimed task 1"), "{t}");
     let t = a.call("read", json!({})).0;
     assert!(t.contains(&format!("@bob added task 1: keep tabs (from #{m})")) && t.contains("@bob claimed task 1"), "{t}");
+    // a title that names it already names it once
+    b.call("task", json!({"title": format!("tabs too (from #{m})"), "from": m}));
+    let t = a.call("read", json!({})).0;
+    assert!(t.contains(&format!("@bob added task 2: tabs too (from #{m})\n")), "{t}");
 }
 
 #[test]

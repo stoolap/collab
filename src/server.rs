@@ -825,9 +825,10 @@ impl Conn {
                 }
                 let seen = self.seen();
                 // the message it comes from, named in its title as the
-                // group names one: "(from #N)"
+                // group names one: "(from #N)", once when it names it already
                 let title = match a.from {
                     Some(m) if m < 1 || m > seen => return Err(format!("message {m} is not one you have read")),
+                    Some(m) if title.contains(&format!("(from #{m})")) => Cow::Borrowed(title),
                     Some(m) => Cow::Owned(format!("{title} (from #{m})")),
                     None => Cow::Borrowed(title),
                 };
