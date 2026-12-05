@@ -73,8 +73,8 @@ directory itself.
 
 Members start on their first message. Write to the group; `@name` writes to
 one member only, `!@name` interrupts its turn first. `$ cargo test` runs a
-command in the project yourself: its output shows in the stream as a member's
-would, and no member spends on it. `/help` lists the commands, among them:
+command yourself in the main checkout: its output shows in the stream as a
+member's would, no member spends on it, and `/stop $` ends it. `/help` lists the commands, among them:
 
 | Command | What it does |
 | --- | --- |

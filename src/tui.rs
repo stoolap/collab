@@ -421,7 +421,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/review 3 ok note", "approve task 3 in review (back: send it back), as a member's review does"),
     ("/keep 12", "keep message 12 as a standing decision: every member's brief carries it from its next start (again: no longer)"),
     ("/merge @name", "fast-forward the main checkout to collab/name, at the commit it marked ready (refused unless rebased)"),
-    ("/stop @name", "interrupt a member (@all: everyone)"),
+    ("/stop @name", "interrupt a member (@all: everyone; $: your own running $ commands)"),
     (
         "/compact @name",
         "compact a member's context, after its turn if it is in one (@all: everyone); collab does it on its own when a member's merge leaves it past half full",
@@ -438,7 +438,7 @@ const HELP: &str = "\
 text           write to the group; wakes every member
 @name text     wakes only the members mentioned (@all: everyone)
 !@name text    urgent: interrupts the member's turn, then delivers the message
-$ command      run a shell command in the project yourself: its card shows here, no member spends on it
+$ command      run a shell command yourself, in the main checkout: its card shows here, no member spends on it (/stop $ ends it)
 a pasted image path (.png .jpg .gif .webp) is sent to the members to open
 Ctrl+Y Ctrl+A Ctrl+N   answer a permission request: allow, always allow (every member), deny
 Alt+Enter, Ctrl+J      a new line in the message; a paste keeps its lines
@@ -1537,22 +1537,50 @@ impl App {
         let human = self.opts.human.clone();
         let detail = serde_json::to_string_pretty(&serde_json::json!({ "command": cmd })).unwrap_or_default();
         let ix = self.entry(&human, None, Kind::Tool(ToolState::Running), format!("Bash {cmd}"), detail);
-        // held as a member's call is, so the card moves when old entries go
-        let id = format!("$ {}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos());
-        self.tools.insert(id.clone(), ix);
         let Some(tx) = self.tx.clone() else { return };
-        let (root, cmd) = (self.paths.root.clone(), cmd.to_owned());
+        // its errors in order with its output, as a member's shell gives
+        // them; in a process group of its own, so /stop $ ends what it started
+        use std::os::unix::process::CommandExt;
+        let child = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!("exec 2>&1\n{cmd}"))
+            .current_dir(&self.paths.root)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .process_group(0)
+            .spawn();
+        let child = match child {
+            Ok(c) => c,
+            Err(e) => return self.tool_ended(ix, true, &format!("could not run sh: {e}")),
+        };
+        // held as a member's call is, so the card moves when old entries go;
+        // its id names its process group, for /stop $
+        let id = format!("$ {}", child.id());
+        self.tools.insert(id.clone(), ix);
         let _ = thread::Builder::new().name("shell".into()).spawn(move || {
-            // its errors in order with its output, as a member's shell gives them
-            let out =
-                std::process::Command::new("sh").arg("-c").arg(format!("exec 2>&1\n{cmd}")).current_dir(&root).stdin(std::process::Stdio::null()).output();
-            let (ok, text) = match out {
+            let (ok, text) = match child.wait_with_output() {
                 Ok(o) if o.status.success() => (true, String::from_utf8_lossy(&o.stdout).into_owned()),
-                Ok(o) => (false, format!("Exit code {}\n{}", o.status.code().unwrap_or(-1), String::from_utf8_lossy(&o.stdout))),
+                Ok(o) => match o.status.code() {
+                    Some(code) => (false, format!("Exit code {code}\n{}", String::from_utf8_lossy(&o.stdout))),
+                    None => (false, format!("stopped\n{}", String::from_utf8_lossy(&o.stdout))),
+                },
                 Err(e) => (false, format!("could not run sh: {e}")),
             };
             let _ = tx.send(Ev::Shell(id, ok, text));
         });
+    }
+
+    /// `/stop $`: the person's running `$` commands end, with what they
+    /// started.
+    fn stop_shells(&mut self) {
+        let groups: Vec<String> = self.tools.keys().filter_map(|k| k.strip_prefix("$ ")).map(|pid| format!("-{pid}")).collect();
+        if groups.is_empty() {
+            return self.info("no command of yours runs".into());
+        }
+        let killed = std::process::Command::new("kill").arg("-TERM").arg("--").args(&groups).stderr(std::process::Stdio::null()).status();
+        if let Err(e) = killed {
+            self.error(format!("could not stop: {e}"));
+        }
     }
 
     fn agent_event(&mut self, i: usize, e: AgentEvent) {
@@ -2142,6 +2170,7 @@ impl App {
             "/merge" => self.merge(rest),
             "/spawn" => self.spawn(rest),
             "/kill" => self.remove(rest),
+            "/stop" if rest == "$" => self.stop_shells(),
             "/stop" => {
                 let mut named = Vec::new();
                 for_each_mention(rest, |n| named.push(n.to_owned()));
@@ -4272,6 +4301,16 @@ mod tests {
         }
         app.handle(ev);
         assert!(!app.entries.iter().any(|e| e.text.starts_with("Bash echo gone")));
+        // /stop $ ends one that runs on, with what it started
+        app.submit("$ sleep 30 & sleep 30");
+        let ix = app.entries.len() - 1;
+        app.submit("/stop $");
+        let ev = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        app.handle(ev);
+        let e = &app.entries[ix];
+        assert!(e.kind == Kind::Tool(ToolState::Failed) && e.text.ends_with("→ stopped"), "{}", e.text);
+        app.submit("/stop $");
+        assert!(app.entries.last().unwrap().text.starts_with("no command of yours runs"));
         // "$" alone is a message
         app.submit("$");
         assert!(posted.try_recv().is_ok_and(|p| p.body == "$"));
