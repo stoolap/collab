@@ -149,6 +149,31 @@ fn read_shows_others_once() {
 }
 
 #[test]
+fn a_long_post_to_others_is_read_as_its_start() {
+    let g = group();
+    let mut a = Client::join(&g, "alice");
+    a.call("read", json!({}));
+    let long = "x".repeat(600);
+    let to_claude = g.hub.post("bob", "review", &format!("@claude re #3: the lexer\n- a.rs:1 {long}")).unwrap();
+    let to_alice = g.hub.post("bob", "plan", &format!("@claude @alice the plan\n{long}")).unwrap();
+    let to_all = g.hub.post("bob", "plan", &format!("@all the plan\n{long}")).unwrap();
+    let to_none = g.hub.post("bob", "finding", &format!("the parser\n{long}")).unwrap();
+    let said = g.hub.post("semih", "say", &format!("@claude look\n{long}")).unwrap();
+    let short = g.hub.post("bob", "answer", "@claude yes, the lexer").unwrap();
+    let (t, _) = a.call("read", json!({}));
+    // to others only and long: its first line, and how to read it whole
+    assert!(t.contains(&format!("#{to_claude} bob [review] @claude re #3: the lexer… (to others: `read` before={} shows it whole)\n", to_claude + 1)), "{t}");
+    // to her, to all, to no one, the user's, and a short one: whole
+    assert!(t.contains(&format!("#{to_alice} bob [plan] @claude @alice the plan\n{long}\n")), "{t}");
+    assert!(t.contains(&format!("#{to_all} bob [plan] @all the plan\n{long}\n")), "{t}");
+    assert!(t.contains(&format!("#{to_none} bob [finding] the parser\n{long}\n")), "{t}");
+    assert!(t.contains(&format!("#{said} semih [say] @claude look\n{long}\n")), "{t}");
+    assert!(t.contains(&format!("#{short} bob [answer] @claude yes, the lexer\n")), "{t}");
+    let (t, _) = a.call("read", json!({"before": to_claude + 1}));
+    assert!(t.contains(&format!("- a.rs:1 {long}")), "{t}");
+}
+
+#[test]
 fn a_long_gap_is_read_as_a_catch_up() {
     let g = group();
     let mut a = Client::join(&g, "alice");

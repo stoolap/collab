@@ -44,6 +44,9 @@ const READ_LIMIT: i64 = 200;
 const CATCH_UP_LATEST: usize = 30;
 /// Where a catch-up cuts an earlier message, in chars.
 const CATCH_UP_LINE: usize = 200;
+/// The longest a member's post to others comes whole in a read; a longer
+/// one comes cut to its start (`aside`).
+const ASIDE_BYTES: usize = 500;
 /// The most messages one `read before=N` returns.
 const PAGE: i64 = 50;
 const HELLO: &[u8] = b"collab-hello ";
@@ -622,6 +625,26 @@ fn closing(s: &str) -> Option<usize> {
 
 /// Writes one message as a line of `out`; past `max` chars its body is cut
 /// at its first line end or there.
+/// Whether member `name` reads post `body` cut to its start: a long one by
+/// a member, written to others and not to `name` or @all; the user's and
+/// collab's, and one that names no one, come whole.
+fn aside(name: &str, author: &str, kind: &str, body: &str) -> bool {
+    if author == SYSTEM || kind == "say" || body.len() <= ASIDE_BYTES {
+        return false;
+    }
+    let (mut mine, mut others) = (false, false);
+    hub::for_each_mention(body, |n| if n == name || n == "all" { mine = true } else { others = true });
+    others && !mine
+}
+
+/// A post `aside` cuts: its first line, at most `CATCH_UP_LINE` chars, and
+/// how to read it whole.
+fn aside_line(out: &mut String, id: i64, author: &str, kind: &str, body: &str) {
+    let first = body.lines().next().unwrap_or_default();
+    let cut = first.char_indices().nth(CATCH_UP_LINE).map_or(first.len(), |(i, _)| i);
+    let _ = writeln!(out, "#{id} {author} [{kind}] {}… (to others: `read` before={} shows it whole)", first[..cut].trim_end(), id + 1);
+}
+
 fn line(out: &mut String, m: &Msg, max: usize) {
     let _ = write!(out, "#{} {} [{}] ", m.id, m.author, m.kind);
     let cut = m.body.char_indices().nth(max).map_or(m.body.len(), |(i, _)| i);
@@ -1337,7 +1360,11 @@ fn news(session: &Session, name: &str, since: i64, out: &mut String) -> stoolap:
     let start = out.len();
     let (mut last, n) = session.read_since(since, READ_LIMIT, |id, author, kind, body| {
         if let Some(body) = told(name, author, kind, body) {
-            let _ = writeln!(out, "#{id} {author} [{kind}] {body}");
+            if aside(name, author, kind, &body) {
+                aside_line(out, id, author, kind, &body);
+            } else {
+                let _ = writeln!(out, "#{id} {author} [{kind}] {body}");
+            }
         }
     })?;
     if n == READ_LIMIT || out.len() - start > READ_BYTES {
@@ -1493,7 +1520,11 @@ fn catch_up(name: &str, msgs: &[Msg], out: &mut String) {
     }
     let _ = writeln!(out, "\nThe latest, from #{}:", newest.id);
     for m in latest {
-        line(out, m, usize::MAX);
+        if aside(name, &m.author, &m.kind, &m.body) {
+            aside_line(out, m.id, &m.author, &m.kind, &m.body);
+        } else {
+            line(out, m, usize::MAX);
+        }
     }
 }
 
