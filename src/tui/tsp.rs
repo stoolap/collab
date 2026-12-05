@@ -1372,7 +1372,7 @@ impl App {
             let sep = if name.is_empty() { "" } else { " · " };
             ui::seg(format!("{ENVELOPE}{name}{sep}{n} new")).tone(Tone::Warning)
         };
-        let inbox = inbox.prop("title", "My Messages: Ctrl+P");
+        let inbox = inbox.prop("title", "My Messages  Ctrl+P");
         // on the welcome there is nothing in it, and the keys are in its tip's /help
         if !fresh || n > 0 {
             bar = bar.child(inbox.key("unread").prop("priority", 3).on_click(Msg::Inbox));
@@ -4534,7 +4534,7 @@ mod tests {
         let seg = bar["c"].as_array().unwrap().iter().find(|s| s["p"]["key"] == "unread").expect("the seg");
         assert_eq!(seg["p"]["text"], format!("{ENVELOPE}My Messages · 1 new"));
         // its key is in its hover tip, not on the bar (semih #5014)
-        assert_eq!(seg["p"]["title"], "My Messages: Ctrl+P");
+        assert_eq!(seg["p"]["title"], "My Messages  Ctrl+P");
         // beside the composer the name goes for the room
         app.wide = true;
         let bar = app.view().regions()[1].unwrap().child_nodes().iter().find(|n| n.kind() == "status").unwrap().to_json();
