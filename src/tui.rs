@@ -4749,9 +4749,9 @@ impl App {
         self.hub.set_unread(&unread);
     }
 
-    /// Each member in a few words ("⠋ alice Bash 2m"; its context only once
-    /// it is 70% full), then the group's spend and the key to the members
-    /// panel, which has the rest.
+    /// Each member, its dot and name ("⠋ alice"; its context only once it
+    /// is 70% full; what it does is the dock's), then the group's spend and
+    /// the key to the members panel, which has the rest.
     /// Drawn at `area` as tern's tray, folded: each member, then each
     /// shell and subagent a member runs in the background. A click on a
     /// member or shell peeks at it, again closes the peek; on a subagent
@@ -4821,14 +4821,12 @@ impl App {
         for a in shown {
             let start = width(&spans);
             let (dot, color) = dot(a);
-            // the tool, not its input: "Bash", not "Bash cargo test …"
-            let state = activity(a);
-            let state = if a.status == Status::Working { state.split(' ').next().unwrap_or_default().to_owned() } else { state };
             spans.push(Span::styled(format!("{dot} "), Style::default().fg(color)));
             spans.push(Span::styled(a.name.clone(), Style::default().add_modifier(Modifier::BOLD)));
-            spans.push(Span::styled(format!(" {state}"), Style::default().fg(Color::Gray)));
-            if let Some(t) = a.since {
-                spans.push(Span::styled(format!(" {}", elapsed(t.elapsed())), Style::default().fg(Color::Yellow)));
+            // what a member does and since when the dock's spinner row says
+            // (poll 21); one stopped or not started it has not, so it stays
+            if matches!(a.status, Status::Exited | Status::NotStarted) {
+                spans.push(Span::styled(format!(" {}", activity(a)), Style::default().fg(Color::Gray)));
             }
             if let Some((text, style)) = context_span(a.context, a.window).filter(|(_, s)| context && s.fg != Some(Color::DarkGray)) {
                 spans.push(Span::styled(format!(" context {text}"), style));
@@ -10257,18 +10255,23 @@ mod tests {
             (a.context, a.window) = (ctx, 200_000);
         }
         let text: String = app.status_line(Rect::default()).spans.iter().map(|s| s.content.as_ref()).collect();
-        // the tool, not its input; the context only once it fills up
-        assert_eq!(text, "⠋ alice Bash 2m   ⠋ bob Bash 2m context 75%   ⠋ carol Bash 2m   $0.00 · Ctrl+O members".replace('⠋', &text[..3]), "{text}");
+        // the dot and the name, the context only once it fills up: what
+        // each does and for how long is the dock's spinner row (poll 21)
+        assert_eq!(text, "⠋ alice   ⠋ bob context 75%   ⠋ carol   $0.00 · Ctrl+O members".replace('⠋', &text[..3]), "{text}");
         // too narrow: the context goes first, then the members are cut; the
         // spend and the key stay whole at the right
         let narrow = |w| -> String { app.status_line(Rect::new(0, 0, w, 1)).spans.iter().map(|s| s.content.as_ref()).collect() };
-        assert_eq!(narrow(74), "⠋ alice Bash 2m   ⠋ bob Bash 2m   ⠋ carol Bash 2m   $0.00 · Ctrl+O members".replace('⠋', &text[..3]));
+        assert_eq!(narrow(55), "⠋ alice   ⠋ bob   ⠋ carol   $0.00 · Ctrl+O members".replace('⠋', &text[..3]));
         app.hits.borrow_mut().clear();
-        assert_eq!(narrow(50), "⠋ alice Bash 2m   ⠋ bob …   $0.00 · Ctrl+O members".replace('⠋', &text[..3]));
-        // a click on bob's "…" peeks at him; carol, cut away, has none
+        assert_eq!(narrow(39), "⠋ alice   ⠋ b…   $0.00 · Ctrl+O members".replace('⠋', &text[..3]));
+        // a click on bob's "b…" peeks at him; carol, cut away, has none
         let peeks: Vec<String> =
             app.hits.borrow().iter().filter(|(_, m)| matches!(m, tsp::Msg::Peek(_))).map(|(r, m)| format!("{}+{} {m:?}", r.x, r.width)).collect();
-        assert!(peeks.len() == 2 && peeks[1].starts_with("18+7 ") && peeks[1].contains("bob"), "{peeks:?}");
+        assert!(peeks.len() == 2 && peeks[1].starts_with("10+4 ") && peeks[1].contains("bob"), "{peeks:?}");
+        // one stopped says so: no other row does
+        app.agents[2].status = Status::Exited;
+        let text: String = app.status_line(Rect::default()).spans.iter().map(|s| s.content.as_ref()).collect();
+        assert!(text.contains("○ carol stopped   $"), "{text}");
         // Ctrl+O shows the one picked in full, beside its models and
         // efforts; Ctrl+T switches to the tasks, Esc closes
         app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
@@ -10437,8 +10440,7 @@ mod tests {
     fn a_scene_draws_the_screen_without_running_anyone() {
         let text = screen("group", 110, 30, false).unwrap();
         for want in [
-            "claude asks you",
-            "alice Bash 2m",
+            "@claude asks you · @alice Bash cargo test --release",
             "Ctrl+O members",
             // tern's tool cards: the edit's line in its head, its lines
             // numbered; the failure's exit a chip, its last lines under it
