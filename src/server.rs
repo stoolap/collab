@@ -544,6 +544,9 @@ struct Cancelled<'a> {
 }
 
 /// A wait's answer while a restart waits for every member's turn to end.
+/// Heads every other tool answer while a restart waits: the member is in
+/// its turn, which holds the restart.
+const RESTART_WAITS: &str = "A restart waits on your turn: end it at the next stopping point; past 10 minutes collab gives the restart up.\n\n";
 const RESTARTING: &str = "collab restarts once every member's turn has ended: end your turn now, waiting no more; you go on after it.\n\n";
 
 /// A review notice's last line, which the tools' own descriptions say too.
@@ -739,6 +742,9 @@ impl Conn {
                 false
             }
         };
+        if self.hub.restarting() {
+            b.text.insert_str(0, RESTART_WAITS);
+        }
         mcp::tool_text(&mut b.out, id_str, &b.text, !ok);
     }
 

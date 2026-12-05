@@ -651,6 +651,11 @@ impl Hub {
         self.wake.notify_all();
     }
 
+    /// Whether a restart waits for the members' turns to end.
+    pub fn restarting(&self) -> bool {
+        self.lock().restarting
+    }
+
     /// Cancels wait number `nr` of the agent in `slot`, and any before it.
     pub fn cancel_wait(&self, slot: usize, nr: u64) {
         let mut st = self.lock();

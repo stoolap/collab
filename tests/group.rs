@@ -424,6 +424,9 @@ fn a_wait_a_restart_ends_reads_nothing() {
     b.call("post", json!({"kind": "question", "body": "@alice look at the cache"}));
     let (t, err) = a.call("wait", json!({"timeout_seconds": 30}));
     assert!(!err && t.starts_with("collab restarts") && !t.contains("the cache"), "{t}");
+    // a member still in its turn is told the restart waits on it
+    let (t, _) = b.call("read", json!({}));
+    assert!(t.starts_with("A restart waits on your turn"), "{t}");
     // unread still, so the wake held for the restart carries it after
     g.hub.set_restarting(false);
     let (t, _) = a.call("read", json!({}));
