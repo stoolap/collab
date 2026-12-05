@@ -297,7 +297,9 @@ impl Agent {
     /// After a turn: sends what was queued meanwhile, as one message,
     /// leaving out what the member already read in the group (up to `seen`)
     /// during that turn: a turn about it would only say there is nothing new.
-    pub fn flush(&mut self, seen: i64) -> io::Result<()> {
+    /// A message's wake goes with the member's read (`read`, None when it
+    /// cannot be had), as `woken` makes it.
+    pub fn flush(&mut self, seen: i64, read: impl FnOnce() -> Option<String>) -> io::Result<()> {
         if self.status != Status::Idle {
             return Ok(());
         }
@@ -305,13 +307,17 @@ impl Agent {
         if std::mem::take(&mut self.compact_due) {
             return self.compact();
         }
-        let queue = std::mem::take(&mut self.queue);
+        let mut fresh = std::mem::take(&mut self.queue);
         // 0: collab's own word, about no message, always goes
-        let fresh: Vec<String> = queue.into_iter().filter(|(id, _)| *id == 0 || *id > seen).map(|(_, t)| t).collect();
+        fresh.retain(|(id, _)| *id == 0 || *id > seen);
         if fresh.is_empty() {
             return Ok(());
         }
-        self.send_user(&fresh.join("\n\n"))
+        let text = match fresh.iter().any(|(id, _)| *id > 0).then(read).flatten() {
+            Some(r) => woken(&fresh, &r),
+            None => fresh.into_iter().map(|(_, t)| t).collect::<Vec<_>>().join("\n\n"),
+        };
+        self.send_user(&text)
     }
 
     /// Compacts its context: now if it is idle, else once its turn ends. A
@@ -545,6 +551,27 @@ impl Agent {
     }
 }
 
+/// What a member is told with its read: each message's wake ("[collab] #7
+/// @ann wrote to you:\nbody\n\nCall `read` first…", `items` about message 7)
+/// is cut to its first line, as the read after it has the message whole;
+/// collab's own word (about 0) stays as it is. Saves the member a read.
+pub fn woken(items: &[(i64, String)], read: &str) -> String {
+    let mut out = String::new();
+    for (about, t) in items {
+        match t.split_once(":\n").filter(|_| *about > 0) {
+            Some((head, _)) => {
+                out.push_str(head);
+                out.push('.');
+            }
+            None => out.push_str(t),
+        }
+        out.push_str("\n\n");
+    }
+    out.push_str("Your read, done for you (no need to call read now):\n");
+    out.push_str(read);
+    out
+}
+
 /// Gives each member a git worktree under `worktrees` in the data, on its own
 /// branch. Outside a git repository every member works in the root.
 pub fn workdir(paths: &Paths, name: &str) -> PathBuf {
@@ -724,14 +751,35 @@ mod tests {
         let mut a = Agent::new("alice", PathBuf::from("/"), None, None);
         a.status = Status::Idle;
         a.queue = vec![(4, "old".into()), (5, "also old".into())];
-        // nothing fresh: nothing is sent (sending would fail: no process)
-        assert!(a.flush(5).is_ok());
+        // nothing fresh: nothing is sent (sending would fail: no process),
+        // and nothing is read for the member
+        let read = std::cell::Cell::new(0);
+        let reader = || {
+            read.set(read.get() + 1);
+            Some("Online: bob".to_owned())
+        };
+        assert!(a.flush(5, reader).is_ok());
         assert!(a.queue.is_empty());
         a.queue = vec![(5, "old".into()), (6, "new".into())];
-        assert_eq!(a.flush(5).unwrap_err().to_string(), "not running");
-        // collab's own word (about 0, as Retry's) is never already read
+        assert_eq!(a.flush(5, reader).unwrap_err().to_string(), "not running");
+        assert_eq!(read.get(), 1);
+        // collab's own word (about 0, as Retry's) is never already read,
+        // and alone it brings no read
         a.queue = vec![(0, "[collab] go on".into())];
-        assert_eq!(a.flush(5).unwrap_err().to_string(), "not running");
+        assert_eq!(a.flush(5, reader).unwrap_err().to_string(), "not running");
+        assert_eq!(read.get(), 1);
+    }
+
+    #[test]
+    fn a_wake_with_its_read_keeps_only_its_first_line() {
+        let items = [
+            (7, "[collab] #7 @ann wrote to you:\nlook at it\n\nCall `read` first: it has everything new in the group and the task board.".to_owned()),
+            (0, "[collab] go on".to_owned()),
+        ];
+        assert_eq!(
+            woken(&items, "Online: ann\n\nNew messages:\n#7 ann [say] @bob look at it\n"),
+            "[collab] #7 @ann wrote to you.\n\n[collab] go on\n\nYour read, done for you (no need to call read now):\nOnline: ann\n\nNew messages:\n#7 ann [say] @bob look at it\n"
+        );
     }
 
     #[test]
@@ -793,7 +841,7 @@ mod tests {
         // the turn ends: the compaction goes first (here no process takes
         // it), what was queued stays for the turn after
         a.on_turn_end(0.0, 0);
-        assert!(a.flush(0).is_err());
+        assert!(a.flush(0, || None).is_err());
         assert!(!a.compact_due && a.queue.len() == 1);
     }
 

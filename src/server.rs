@@ -649,7 +649,7 @@ impl Conn {
                 if a.body.trim().is_empty() {
                     return Err("body is empty".into());
                 }
-                let seen = self.seen.load(Ordering::Acquire);
+                let seen = self.seen();
                 let Some(n) = self.hub.post_unless_behind(&self.name, &a.kind, &a.body, seen).map_err(db)? else {
                     // someone wrote since this member last read: show it
                     // first; it is marked read, so posting again goes through
@@ -663,7 +663,7 @@ impl Conn {
                 let _ = write!(b.text, "posted #{n}");
                 // what others wrote meanwhile, so the poster stays current;
                 // when its last read was just before this post there is none
-                if self.seen.load(Ordering::Acquire) >= n - 1 {
+                if self.seen() >= n - 1 {
                     self.seen.fetch_max(n, Ordering::AcqRel);
                     self.hub.set_seen(self.slot, n);
                     return Ok(Some(true));
@@ -712,7 +712,7 @@ impl Conn {
                 if accept.iter().any(|c| c.contains('\n')) {
                     return Err("an accept criterion is one line".into());
                 }
-                let seen = self.seen.load(Ordering::Acquire);
+                let seen = self.seen();
                 let Some(n) = self.hub.add_task(title, &self.name, a.parent, &accept, seen, &mut b.scratch).map_err(db)? else {
                     b.text.push_str(
                         "Not added: the group has new messages since your last read; someone may \
@@ -1045,7 +1045,7 @@ impl Conn {
                 if question.is_empty() || options.len() < 2 || options.iter().any(|o| o.contains('\n')) {
                     return Err("a poll needs a question and at least two options, each on one line".into());
                 }
-                let seen = self.seen.load(Ordering::Acquire);
+                let seen = self.seen();
                 let Some(n) = self.hub.open_poll(&self.name, question, &options, seen, &mut b.scratch).map_err(db)? else {
                     b.text.push_str("Not opened: the group has new messages since your last read. Read them; then open it again, or not at all.\n\n");
                     self.news(&mut b.text).map_err(db)?;
@@ -1165,24 +1165,9 @@ impl Conn {
 
     /// Writes what is new for this member to `out` and marks it read.
     fn digest(&self, out: &mut String) -> stoolap::Result<()> {
-        // the messages before who is online: a member leaves the roster
-        // before its "left" is posted, so a leave read here never stands
-        // beside that member still online
         let mut news = String::new();
         self.news(&mut news)?;
-        out.push_str("Online: ");
-        let start = out.len();
-        self.hub.online(out);
-        if out.len() == start {
-            out.push_str("nobody");
-        }
-        out.push_str("\n\nNew messages:\n");
-        if news.is_empty() {
-            out.push_str("(none)\n");
-        }
-        out.push_str(&news);
-        out.push_str("\nTasks:\n");
-        self.hub.board(out)
+        digest(&self.hub, &news, out)
     }
 
     /// Appends the messages the person keeps as standing decisions, for the
@@ -1205,28 +1190,8 @@ impl Conn {
     /// Appends the others' messages since this member's last read, and marks
     /// them read. When they are too many to read whole, it is a catch-up.
     fn news(&self, out: &mut String) -> stoolap::Result<()> {
-        let since = self.seen.load(Ordering::Acquire);
-        let start = out.len();
-        let (mut last, n) = self.session.read_since(since, READ_LIMIT, |id, author, kind, body| {
-            if let Some(body) = told(&self.name, author, kind, body) {
-                let _ = writeln!(out, "#{id} {author} [{kind}] {body}");
-            }
-        })?;
-        if n == READ_LIMIT || out.len() - start > READ_BYTES {
-            out.truncate(start);
-            let mut msgs = Vec::new();
-            self.session.messages_after(since, i64::MAX, &mut msgs)?;
-            last = msgs.last().map_or(last, |m| m.id);
-            msgs.retain_mut(|m| match told(&self.name, &m.author, &m.kind, &m.body) {
-                None => false,
-                Some(Cow::Borrowed(_)) => true,
-                Some(Cow::Owned(body)) => {
-                    m.body = body;
-                    true
-                }
-            });
-            self.catch_up(&msgs, out);
-        }
+        let since = self.seen();
+        let last = news(&self.session, &self.name, since, out)?;
         if last > since {
             self.seen.fetch_max(last, Ordering::AcqRel);
             self.hub.set_seen(self.slot, last);
@@ -1234,49 +1199,118 @@ impl Conn {
         Ok(())
     }
 
-    /// Too much to read whole: the latest messages whole, and of the ones
-    /// before them only what this member must not miss, one line each.
-    fn catch_up(&self, msgs: &[Msg], out: &mut String) {
-        let mut tail = msgs.len();
-        let mut size = 0;
-        while tail > 0 && msgs.len() - tail < CATCH_UP_LATEST {
-            size += msgs[tail - 1].body.len();
-            if size > READ_BYTES / 2 && tail < msgs.len() {
-                break;
-            }
-            tail -= 1;
+    /// The last message this member has read: its own reads, and what its
+    /// wakes read for it (`read_for`).
+    fn seen(&self) -> i64 {
+        let woke = self.hub.seen_at(self.slot);
+        self.seen.fetch_max(woke, Ordering::AcqRel).max(woke)
+    }
+}
+
+/// Appends the messages after `since` that member `name` is told, and
+/// returns the last id read. When they are too many to read whole, it is a
+/// catch-up.
+fn news(session: &Session, name: &str, since: i64, out: &mut String) -> stoolap::Result<i64> {
+    let start = out.len();
+    let (mut last, n) = session.read_since(since, READ_LIMIT, |id, author, kind, body| {
+        if let Some(body) = told(name, author, kind, body) {
+            let _ = writeln!(out, "#{id} {author} [{kind}] {body}");
         }
-        let (older, latest) = msgs.split_at(tail);
-        let (Some(first), Some(newest)) = (older.first(), latest.first()) else {
-            // one message alone is too long: it is still read whole
-            for m in msgs {
-                line(out, m, usize::MAX);
+    })?;
+    if n == READ_LIMIT || out.len() - start > READ_BYTES {
+        out.truncate(start);
+        let mut msgs = Vec::new();
+        session.messages_after(since, i64::MAX, &mut msgs)?;
+        last = msgs.last().map_or(last, |m| m.id);
+        msgs.retain_mut(|m| match told(name, &m.author, &m.kind, &m.body) {
+            None => false,
+            Some(Cow::Borrowed(_)) => true,
+            Some(Cow::Owned(body)) => {
+                m.body = body;
+                true
             }
-            return;
-        };
-        let _ = writeln!(
-            out,
-            "You missed {} messages, #{} to #{}. Of those, below are only the ones that mention you \
-             and the user's, whole, and plans and decisions, cut to one line; `read` with before=N shows the messages before #N whole.",
-            older.len(),
-            first.id,
-            older[older.len() - 1].id,
-        );
-        for m in older {
-            let mut mine = false;
-            hub::for_each_mention(&m.body, |n| mine |= n == self.name || n == "all");
-            if mine || m.kind == "say" {
-                line(out, m, usize::MAX);
-            } else if matches!(&*m.kind, "plan" | "decision") {
-                line(out, m, CATCH_UP_LINE);
-            }
+        });
+        catch_up(name, &msgs, out);
+    }
+    Ok(last)
+}
+
+/// A read's whole answer: who is online, the news, the board. The news is
+/// read before who is online: a member leaves the roster before its "left"
+/// is posted, so a leave read here never stands beside that member online.
+fn digest(hub: &Hub, news: &str, out: &mut String) -> stoolap::Result<()> {
+    out.push_str("Online: ");
+    let start = out.len();
+    hub.online(out);
+    if out.len() == start {
+        out.push_str("nobody");
+    }
+    out.push_str("\n\nNew messages:\n");
+    if news.is_empty() {
+        out.push_str("(none)\n");
+    }
+    out.push_str(news);
+    out.push_str("\nTasks:\n");
+    hub.board(out)
+}
+
+/// What `read` gives member `name` now, marked read: a wake carries it,
+/// so the member need not call read. None when it is not connected.
+pub fn read_for(hub: &Hub, name: &str) -> Option<String> {
+    let slot = hub.online_slot(name)?;
+    let since = hub.seen_at(slot);
+    let mut news = String::new();
+    let last = hub.read(|s| self::news(s, name, since, &mut news)).ok()?;
+    let mut out = String::new();
+    digest(hub, &news, &mut out).ok()?;
+    hub.set_seen(slot, last);
+    Some(out)
+}
+
+/// Too much to read whole: the latest messages whole, and of the ones
+/// before them only what member `name` must not miss, one line each.
+fn catch_up(name: &str, msgs: &[Msg], out: &mut String) {
+    let mut tail = msgs.len();
+    let mut size = 0;
+    while tail > 0 && msgs.len() - tail < CATCH_UP_LATEST {
+        size += msgs[tail - 1].body.len();
+        if size > READ_BYTES / 2 && tail < msgs.len() {
+            break;
         }
-        let _ = writeln!(out, "\nThe latest, from #{}:", newest.id);
-        for m in latest {
+        tail -= 1;
+    }
+    let (older, latest) = msgs.split_at(tail);
+    let (Some(first), Some(newest)) = (older.first(), latest.first()) else {
+        // one message alone is too long: it is still read whole
+        for m in msgs {
             line(out, m, usize::MAX);
         }
+        return;
+    };
+    let _ = writeln!(
+        out,
+        "You missed {} messages, #{} to #{}. Of those, below are only the ones that mention you \
+             and the user's, whole, and plans and decisions, cut to one line; `read` with before=N shows the messages before #N whole.",
+        older.len(),
+        first.id,
+        older[older.len() - 1].id,
+    );
+    for m in older {
+        let mut mine = false;
+        hub::for_each_mention(&m.body, |n| mine |= n == name || n == "all");
+        if mine || m.kind == "say" {
+            line(out, m, usize::MAX);
+        } else if matches!(&*m.kind, "plan" | "decision") {
+            line(out, m, CATCH_UP_LINE);
+        }
     }
+    let _ = writeln!(out, "\nThe latest, from #{}:", newest.id);
+    for m in latest {
+        line(out, m, usize::MAX);
+    }
+}
 
+impl Conn {
     /// Writes the messages before `before` to `out`, as many as fit in one
     /// read; it changes nothing.
     fn older(&self, before: i64, out: &mut String) -> stoolap::Result<()> {
@@ -1306,7 +1340,7 @@ impl Conn {
     }
 
     fn run_wait(&self, job: WaitJob, b: &mut Bufs) {
-        let seen = self.seen.load(Ordering::Acquire);
+        let seen = self.seen();
         let woke = self.hub.wait(self.slot, job.nr, seen, job.timeout);
         {
             let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
@@ -1337,7 +1371,7 @@ impl Conn {
     /// Reopens what this member held and tells the group it left. When
     /// collab is shutting down it keeps what it held, to go on with it.
     fn leave(&self, b: &mut Bufs) {
-        if let Err(e) = self.session.set_seen(self.agent, self.seen.load(Ordering::Acquire)) {
+        if let Err(e) = self.session.set_seen(self.agent, self.seen()) {
             crate::log!("collab: storing @{}'s read position: {e}", self.name);
         }
         let mut ids = Vec::new();

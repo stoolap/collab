@@ -1191,6 +1191,25 @@ fn the_person_works_with_the_group_from_the_shell() {
 }
 
 #[test]
+fn a_wake_carries_the_read_and_marks_it_read() {
+    let g = group();
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    a.call("read", json!({}));
+    b.call("post", json!({"kind": "question", "body": "@alice which parser?"}));
+    // what alice's read would give, given in her wake instead
+    let r = server::read_for(&g.hub, "alice").unwrap();
+    assert!(r.starts_with("Online: alice, bob\n\nNew messages:\n#3 bob [question] @alice which parser?\n\nTasks:\n"), "{r}");
+    // so her read has nothing new, and her post is not held back as behind
+    assert!(a.call("read", json!({})).0.contains("New messages:\n(none)"));
+    b.call("post", json!({"kind": "answer", "body": "the old one"}));
+    assert!(server::read_for(&g.hub, "alice").unwrap().contains("#4 bob [answer] the old one"));
+    assert_eq!(a.call("post", json!({"kind": "answer", "body": "ok"})).0, "posted #5");
+    // a member not connected reads for itself
+    assert!(server::read_for(&g.hub, "carol").is_none());
+}
+
+#[test]
 fn status_without_collab_reads_the_database() {
     let dir = tempfile::tempdir().unwrap();
     let paths = Paths::new(dir.path().to_owned(), dir.path().join("s.sock"));

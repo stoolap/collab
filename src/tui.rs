@@ -35,10 +35,10 @@ use unicode_width::UnicodeWidthChar;
 
 use crate::agents::{self, Agent, AgentEvent, Options, Status};
 use crate::hub::{Hub, Posted, SYSTEM, elapsed, for_each_mention, valid_name};
-use crate::md;
 use crate::paths::Paths;
 use crate::prompt::Prompt;
 use crate::store::Refusal;
+use crate::{md, server};
 
 mod ci;
 mod diags;
@@ -1432,6 +1432,11 @@ impl App {
         }
         // its new turn makes what it thought comes next past
         self.ghosts.retain(|g| !g.strip_prefix('@').and_then(|g| g.strip_prefix(a.name.as_str())).is_some_and(|g| g.starts_with(' ')));
+        // an idle member's wake goes now, with its read
+        let text = match (about > 0 && a.status == Status::Idle).then(|| server::read_for(&self.hub, &a.name)).flatten() {
+            Some(read) => agents::woken(&[(about, text)], &read),
+            None => text,
+        };
         if let Err(e) = a.tell(about, text, &self.paths, &self.opts, i, &self.agent_tx) {
             let name = a.name.clone();
             self.error(format!("could not reach @{name}: {e}"));
@@ -1636,7 +1641,8 @@ impl App {
                     self.held.extend(queue.into_iter().map(|(about, t)| (name.clone(), about, t)));
                 }
                 let seen = self.hub.seen(&name);
-                if let Err(e) = self.agents[i].flush(seen) {
+                let hub = &self.hub;
+                if let Err(e) = self.agents[i].flush(seen, || server::read_for(hub, &name)) {
                     self.error(format!("could not reach @{name}: {e}"));
                 }
             }
@@ -4696,6 +4702,28 @@ mod tests {
         app.posted(ask(1));
         app.posted(Posted { body: "@alice asks collab to restart: again".into(), ..ask(2) });
         assert_eq!(app.asked.as_deref(), Some("bob"));
+    }
+
+    #[test]
+    fn a_wake_reads_for_the_member_idle_now_busy_at_its_turn_end() {
+        let mut app = App::offline(&["alice", "bob"]);
+        app.hub.join("alice");
+        app.hub.join("bob");
+        let say = |app: &mut App, body: &str, to: &str| {
+            let id = app.hub.post("semih", "say", body).unwrap();
+            app.posted(Posted { id, author: "semih".into(), kind: "say".into(), body: body.into(), mentions: vec![to.into()] });
+            id
+        };
+        // idle alice: her wake goes now, with her read, which marks it read
+        app.agents[0].status = Status::Idle;
+        let id = say(&mut app, "@alice look", "alice");
+        assert_eq!(app.hub.seen("alice"), id);
+        // working bob: queued, and read for him when his turn ends
+        app.agents[1].status = Status::Working;
+        let id = say(&mut app, "@bob look", "bob");
+        assert!(app.hub.seen("bob") < id && app.agents[1].queue.len() == 1);
+        app.agent_event(1, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
+        assert_eq!(app.hub.seen("bob"), id);
     }
 
     #[test]

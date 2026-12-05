@@ -542,6 +542,21 @@ impl Hub {
         s.seen
     }
 
+    /// The last message id the member in `slot` has read.
+    pub fn seen_at(&self, slot: usize) -> i64 {
+        self.lock().agents[slot].seen
+    }
+
+    /// The slot of member `name` while it is connected.
+    pub fn online_slot(&self, name: &str) -> Option<usize> {
+        self.lock().agents.iter().position(|s| s.name == name && s.online)
+    }
+
+    /// Runs `f` on the session to read: unlike `write`, the board stays.
+    pub fn read<T>(&self, f: impl FnOnce(&Session) -> T) -> T {
+        f(&self.lock().session)
+    }
+
     /// The last message id member `name` has read, 0 if it never connected.
     pub fn seen(&self, name: &str) -> i64 {
         self.lock().agents.iter().find(|s| s.name == name).map_or(0, |s| s.seen)

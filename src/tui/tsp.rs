@@ -3043,7 +3043,7 @@ mod tests {
         // its turn ends: the queued Retry goes, though the member read past 0
         // (sending fails here: no process)
         app.agents[0].status = Status::Idle;
-        assert!(app.agents[0].flush(7).is_err() && app.agents[0].queue.is_empty());
+        assert!(app.agents[0].flush(7, || None).is_err() && app.agents[0].queue.is_empty());
         // a turn the person stopped is no failure
         let before = app.entries.iter().filter(|e| e.topic == "failed").count();
         app.agents[0].stopped = true;
