@@ -1280,8 +1280,9 @@ impl App {
         }
     }
 
-    /// A claim notice starts a task's clock; a done notice gets how long
-    /// since and what its owner spent ("· 14m · $1.20").
+    /// A claim notice starts a task's clock; a done notice gets the size of
+    /// its change, how long since and what its owner spent ("· +184 −41 ·
+    /// 14m · $1.20").
     fn receipt(&mut self, ix: usize, p: &Posted) {
         use std::fmt::Write as _;
         let Some((who, rest)) = p.body.strip_prefix('@').and_then(|b| b.split_once(' ')) else { return };
@@ -1297,12 +1298,24 @@ impl App {
         if p.kind == "claim" {
             // a task sent back and claimed again keeps its first clock
             self.claims.entry(id).or_insert((Instant::now(), spent));
-        } else if let Some(&(at, before)) = self.claims.get(&id) {
+            return;
+        }
+        let mut line = String::new();
+        // "… at 1a2b3c4 …": the change from where it parts from the checkout
+        let after = rest[verb.len()..].trim_start_matches(|c: char| c.is_ascii_digit());
+        if let Some(sha) = after.strip_prefix(" at ").and_then(|r| r.split([' ', ';']).next()).filter(|s| !s.is_empty())
+            && let Some(size) = crate::server::git(&self.paths.root, &["diff", "--shortstat", &format!("HEAD...{sha}")]).and_then(|s| shortstat(&s))
+        {
+            let _ = write!(line, " · {size}");
+        }
+        if let Some(&(at, before)) = self.claims.get(&id) {
             let cost = (spent - before).max(0.0);
-            let e = &mut self.entries[ix];
-            let _ = write!(e.text, "\n· {} · ${cost:.2}", elapsed(at.elapsed()));
+            let _ = write!(line, " · {} · ${cost:.2}", elapsed(at.elapsed()));
             // kept with the task too, to weigh a change to what members spend
             let _ = self.hub.write(|s| s.add_metric(id, SYSTEM, "cost", cost, Some("$"), None, None).map(drop));
+        }
+        if let Some(line) = line.strip_prefix(' ') {
+            let _ = write!(self.entries[ix].text, "\n{line}");
         }
     }
 
@@ -3112,6 +3125,14 @@ fn own_build(root: &Path) -> Option<std::path::PathBuf> {
     (exe.starts_with(root.join("target")) && root.join("Cargo.toml").is_file()).then_some(exe)
 }
 
+/// `git diff --shortstat`'s "3 files changed, 184 insertions(+), 41
+/// deletions(-)" as "+184 −41"; None for no change.
+fn shortstat(s: &str) -> Option<String> {
+    let count = |what: &str| s.split(", ").find(|p| p.contains(what)).and_then(|p| p.trim().split(' ').next()?.parse::<u64>().ok()).unwrap_or(0);
+    let (add, del) = (count("insertion"), count("deletion"));
+    (add + del > 0).then(|| format!("+{add} −{del}"))
+}
+
 /// A line of the task board ("task 4 (@bob, in review by @carol) title"):
 /// its id, who has it ("open", "@bob", "@bob, in review by @carol") and its title.
 fn board_item(line: &str) -> Option<(&str, &str, &str)> {
@@ -4334,6 +4355,10 @@ mod tests {
         app.agents[0].on_turn_end(1.25, 0);
         app.posted(post(4, SYSTEM, "done", "@alice finished task 7 (x); @bob reviews it", &[]));
         assert!(app.entries.last().unwrap().text.ends_with("\n· 0s · $1.25"), "{}", app.entries.last().unwrap().text);
+        // the size of a change, from git's shortstat
+        assert_eq!(shortstat(" 3 files changed, 184 insertions(+), 41 deletions(-)").as_deref(), Some("+184 −41"));
+        assert_eq!(shortstat(" 1 file changed, 1 insertion(+)").as_deref(), Some("+1 −0"));
+        assert_eq!(shortstat(""), None);
         // and the task keeps it, as its cost metric
         let mut kept = Vec::new();
         app.hub.metrics(&mut kept).unwrap();
