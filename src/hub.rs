@@ -575,6 +575,16 @@ impl Hub {
         // collab's own notices name members but are not addressed to them,
         // other than the one it wakes; a name quoted or in code is not addressed
         let scan = if author == SYSTEM { String::new() } else { unquoted(body) };
+        let mut named = Vec::new();
+        for_each_mention(&scan, |n| named.push(n.to_owned()));
+        // the person's word that names no member is to everyone: it wakes
+        // every wait, and the screen tells each (an @word that is no one's
+        // name, as "@types/node", does not make it to no one)
+        let person = author != SYSTEM && (kind == "say" || st.person.as_deref() == Some(author));
+        let member = |n: &String| n == "all" || st.agents.iter().any(|s| s.name == *n) || st.roster.as_ref().is_some_and(|r| r.contains(n));
+        if person && !named.iter().any(member) {
+            named.push("all".to_owned());
+        }
         let mut each = |name: &str| {
             if !mentions.iter().any(|m| m == name) {
                 mentions.push(name.to_owned());
@@ -586,7 +596,9 @@ impl Hub {
                 }
             }
         };
-        for_each_mention(&scan, &mut each);
+        for n in &named {
+            each(n);
+        }
         if let Some(name) = wake {
             each(name);
         }
@@ -597,10 +609,7 @@ impl Hub {
             if st.said.len() == SAID {
                 st.said.pop_front();
             }
-            // the person's word that names no one is to everyone
-            let person = kind == "say" || st.person.as_deref() == Some(author);
-            let names = if person && mentions.is_empty() { vec!["all".to_owned()] } else { mentions.clone() };
-            st.said.push_back(Said { id, by, names, re, tasks });
+            st.said.push_back(Said { id, by, names: mentions.clone(), re, tasks });
         }
         drop(st);
         if woke {

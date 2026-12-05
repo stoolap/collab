@@ -45,10 +45,19 @@ struct Client {
 
 impl Client {
     fn join(g: &Group, name: &str) -> Client {
+        Client::hello(g, name, "")
+    }
+
+    /// As a member collab runs ("NAME managed").
+    fn managed(g: &Group, name: &str) -> Client {
+        Client::hello(g, name, " managed")
+    }
+
+    fn hello(g: &Group, name: &str, mode: &str) -> Client {
         let w = UnixStream::connect(&g.paths.sock).unwrap();
         w.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
         let mut c = Client { r: BufReader::new(w.try_clone().unwrap()), w, next: 0, brief: String::new() };
-        writeln!(c.w, "collab-hello {name}").unwrap();
+        writeln!(c.w, "collab-hello {name}{mode}").unwrap();
         let id = c.send("initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}));
         let r = c.recv();
         assert_eq!(r["id"], id);
@@ -400,6 +409,39 @@ fn a_mention_wakes_a_waiter() {
     assert_eq!(r["id"], id);
     let (t, _) = text(&r);
     assert!(t.contains("nobody needs to act") && t.contains("@alice is the cache safe?"), "{t}");
+}
+
+#[test]
+fn the_persons_word_to_no_member_ends_every_wait() {
+    // Fable review (#4699): it named no one, so no wait woke for it
+    let g = group();
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    for c in [&mut a, &mut b] {
+        c.call("read", json!({}));
+    }
+    let ids = [&mut a, &mut b].map(|c| c.send("tools/call", json!({"name": "wait", "arguments": {"timeout_seconds": 30}})));
+    thread::sleep(Duration::from_millis(100));
+    let start = Instant::now();
+    // an @word that is no member's name leaves it to everyone
+    g.hub.post("semih", "say", "the build is broken, see @types/node").unwrap();
+    for (c, id) in [&mut a, &mut b].into_iter().zip(ids) {
+        let r = c.recv();
+        assert_eq!(r["id"], id);
+        assert!(text(&r).0.contains("the build is broken"), "{r}");
+    }
+    assert!(start.elapsed() < Duration::from_secs(2));
+}
+
+#[test]
+fn a_member_collab_runs_ends_its_turn_instead_of_waiting() {
+    // its wait kept its turn going and every wake queued behind it (#4699)
+    let g = group();
+    let mut a = Client::managed(&g, "alice");
+    let start = Instant::now();
+    let (t, err) = a.call("wait", json!({"timeout_seconds": 30}));
+    assert!(err && t.starts_with("Not waiting: collab runs you, so end your turn"), "{t}");
+    assert!(start.elapsed() < Duration::from_secs(2));
 }
 
 #[test]

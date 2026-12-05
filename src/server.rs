@@ -543,6 +543,9 @@ struct Cancelled<'a> {
     request_id: &'a RawValue,
 }
 
+/// A wait's answer to a member collab runs: it is woken by a message.
+const MANAGED_WAIT: &str = "Not waiting: collab runs you, so end your turn instead; collab sends you a message when someone mentions you.";
+
 /// A wait's answer while a restart waits for every member's turn to end.
 /// Heads every other tool answer while a restart waits: the member is in
 /// its turn, which holds the restart.
@@ -803,6 +806,12 @@ impl Conn {
             }
             "wait" => {
                 let a: WaitArgs = args(call.arguments).map_err(bad)?;
+                // collab runs this member: a wait would keep its turn going,
+                // and every wake queued behind it (Fable review, #4699)
+                if self.managed {
+                    b.text.push_str(MANAGED_WAIT);
+                    return Ok(Some(false));
+                }
                 let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
                 if pending.is_some() {
                     return Err("a wait is already pending".into());
