@@ -599,6 +599,26 @@ fn accept_commands_run_after_the_check_in_the_done_commits_tree() {
 }
 
 #[test]
+fn a_finding_written_as_a_command_joins_the_tasks_check() {
+    let g = group();
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    a.call("task", json!({"title": "parser", "accept": ["parses a, b"]}));
+    a.call("claim", json!({"id": 1}));
+    let accept = |b: &mut Client| b.call("query", json!({"sql": "SELECT accept FROM tasks WHERE id = 1"})).0;
+    for _ in 0..2 {
+        a.call("done", json!({"id": 1, "note": "parser.rs"}));
+        let findings = json!(["$ cargo test -q parses_tabs", "parser.rs:12 off by one"]);
+        let (t, err) = b.call("review", json!({"id": 1, "approve": false, "note": "tabs", "findings": findings}));
+        assert!(!err, "{t}");
+    }
+    // once, however many send-backs name it; a plain finding is no command
+    assert_eq!(accept(&mut b), "accept\nparses a, b⏎$ cargo test -q parses_tabs");
+    let (t, _) = a.call("read", json!({}));
+    assert!(t.contains("- $ cargo test -q parses_tabs (its repro: collab's check runs it on your next done)\n- parser.rs:12 off by one\n"), "{t}");
+}
+
+#[test]
 fn a_review_wakes_the_owner_and_approves_or_sends_back() {
     let g = group();
     let mut a = Client::join(&g, "alice");

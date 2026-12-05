@@ -1758,6 +1758,14 @@ pub fn review(
             return Ok(Err(format!("task {id} is yours: another member reviews it")));
         }
         s.review(id, approve, note)?;
+        // a finding written "$ cmd" is its repro: the task's check runs it
+        // from the owner's next done on, so a fix that does not fix it
+        // comes back with its output
+        if !approve && reviewer != SYSTEM {
+            for f in findings.iter().filter(|f| f.starts_with("$ ")) {
+                s.add_accept(id, f)?;
+            }
+        }
         Ok(Ok((owner, title, s.pr(id)?)))
     })?;
     let (owner, title, pr) = match task {
@@ -1788,6 +1796,9 @@ pub fn review(
     let mut text = format!("@{reviewer} {verb} task {id} by @{owner} ({title}): {note}");
     for f in findings {
         let _ = write!(text, "\n- {f}");
+        if !approve && reviewer != SYSTEM && f.starts_with("$ ") {
+            text.push_str(" (its repro: collab's check runs it on your next done)");
+        }
     }
     for c in checked {
         let _ = write!(text, "\n- checked: {c}");

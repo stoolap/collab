@@ -180,6 +180,7 @@ pub struct Session {
     set_seen: Statement,
     task_add: Statement,
     task_accept: Statement,
+    set_accept: Statement,
     task_handoff: Statement,
     task_pr: Statement,
     last_pr: Statement,
@@ -281,6 +282,7 @@ impl Session {
             set_seen: db.prepare("UPDATE agents SET seen = $1 WHERE id = $2")?,
             task_add: db.prepare("INSERT INTO tasks (id, title, author, parent, accept) VALUES ($1, $2, $3, $4, $5)")?,
             task_accept: db.prepare("SELECT accept FROM tasks WHERE id = $1")?,
+            set_accept: db.prepare("UPDATE tasks SET accept = $2 WHERE id = $1")?,
             task_handoff: db.prepare("SELECT handoff FROM tasks WHERE id = $1")?,
             task_pr: db.prepare("SELECT pr FROM tasks WHERE id = $1")?,
             last_pr: db.prepare("SELECT id, pr FROM tasks WHERE owner = $1 AND pr IS NOT NULL ORDER BY id DESC LIMIT 1")?,
@@ -860,6 +862,19 @@ impl Session {
     pub fn set_pr(&self, id: i64, pr: i64) -> Result<()> {
         self.set_pr.execute((id, pr))?;
         Ok(())
+    }
+
+    /// Adds `line`'s first line to task `id`'s acceptance criteria, once:
+    /// true if it was not there.
+    pub fn add_accept(&self, id: i64, line: &str) -> Result<bool> {
+        let line = line.lines().next().unwrap_or_default();
+        let accept = self.accept(id)?;
+        if accept.lines().any(|l| l == line) {
+            return Ok(false);
+        }
+        let joined = if accept.is_empty() { line.to_owned() } else { format!("{accept}\n{line}") };
+        self.set_accept.execute((id, joined))?;
+        Ok(true)
     }
 
     /// What task `id`'s last owner left for the next one; empty without it.
