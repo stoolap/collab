@@ -124,6 +124,8 @@ the commands and keys:
 | `/clear` | clear the stream back to the welcome; spend, activity and the board stay |
 | `/copy` | copy a recent message, or a code block, command, sha or link in it |
 | `/uses` | how often you used each command and button, kept on this machine only |
+| `/spend` | what the group spent: in all, a merge and a task on average, the limits, each day, each member |
+| `/tape` | the Work Tape: each member's calls and each task's stages in time |
 | `/help` | the commands and keys |
 | `/quit` | stop every member and leave (Ctrl+D too) |
 
@@ -139,7 +141,7 @@ the commands and keys:
 | Ctrl+T | the task board |
 | Ctrl+B | the branches: each member's, the last commits and the pull requests, with the change picked |
 | Ctrl+O | the members: what each does, its context, spend and tasks, and its model and effort to switch |
-| Ctrl+P | My Messages: the posts to you, each thread with a reply box (tern) |
+| Ctrl+P | My Messages: the posts to you, each thread with a reply box |
 | Ctrl+G | the oldest message for you in the stream |
 | Ctrl+F | show everything, only the group, or one member |
 | Ctrl+Y, Ctrl+A, Ctrl+N | answer a member's permission request: allow, always allow, deny |
@@ -173,10 +175,12 @@ where these rules and what you allowed always are kept, to change them.
 
 The screen is a terminal UI. A click takes the button under it, as in
 tern; Shift+drag selects text, and `COLLAB_MOUSE=0` leaves the mouse to the
-terminal. In the tern terminal (`TERM_PROGRAM=tern`)
-collab draws through tern's surface protocol instead, with
-[tern-sdk](https://github.com/stencil-hq/tern-sdk): the stream as a chat,
-panels for the board, the members and the branches.
+terminal. Its panels are tern's: the board, the members with their model and
+effort, My Messages, the branches, a task's change to review (Diff), a plan
+to note row by row (Plan), Spend and the Work Tape. In the tern terminal
+(`TERM_PROGRAM=tern`) collab draws through tern's surface protocol instead,
+with [tern-sdk](https://github.com/stencil-hq/tern-sdk): the stream as a
+chat, the same panels as tern's windows.
 
 ## How the group works
 
@@ -203,7 +207,7 @@ panels for the board, the members and the branches.
 cargo fmt --check && cargo test -q && cargo clippy --all-targets -- -D warnings
 ```
 
-`collab screen [group|commands|tasks|members|welcome|help]` draws the screen with
+`collab screen [group|commands|tasks|members|messages|message|spend|tape|markdown|welcome|help]` draws the screen with
 made-up data, with no member and no model running. `tests/shots/run.sh`
 takes screenshots of the tern screen from scripted scenarios; it needs the
 `tern` command. `tests/tui.sh STEPS` drives the live terminal UI in tmux
