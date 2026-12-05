@@ -1438,7 +1438,7 @@ impl App {
 
     /// The person's posts that wait for a member: queued for its turn's end
     /// or held for a restart; each once, oldest first, with whom it waits for.
-    fn queued(&self) -> Vec<(i64, String, Vec<String>)> {
+    pub(super) fn queued(&self) -> Vec<(i64, String, Vec<String>)> {
         let from = format!("@{} wrote to ", self.opts.human);
         // one the member already read in the group (read, a refused post)
         // is not waiting any more: its turn's end drops it

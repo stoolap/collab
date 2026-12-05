@@ -3963,14 +3963,16 @@ impl App {
         // what Tab completes: a command, or a member's name after @
         let commands = self.list();
         let picked = self.pick.min(commands.len().saturating_sub(1));
+        let queue = self.queue_lines(width);
         // blank rows keep the stream apart from the status line above and
         // the board below; a rule closes the message line
-        let [status, _, stream, _, tasks, ask, list, input, rule, hints] = Layout::vertical([
+        let [status, _, stream, _, tasks, queued, ask, list, input, rule, hints] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Length(1),
             Constraint::Min(3),
             Constraint::Length(1),
             Constraint::Length(1),
+            Constraint::Length(queue.len() as u16),
             Constraint::Length(ask_h),
             Constraint::Length(commands.len() as u16),
             Constraint::Length(input_h),
@@ -3981,6 +3983,12 @@ impl App {
         f.render_widget(Paragraph::new(self.status_line()), status);
         self.draw_stream(f, stream);
         f.render_widget(Paragraph::new(self.tasks_line()), tasks);
+        for (n, (_, buttons)) in queue.iter().enumerate() {
+            for (x, w, m) in buttons {
+                self.hit(Rect { x: queued.x + x, y: queued.y + n as u16, width: *w, height: 1 }, m.clone());
+            }
+        }
+        f.render_widget(Paragraph::new(queue.into_iter().map(|(l, _)| l).collect::<Vec<_>>()), queued);
         self.draw_ask(f, ask);
         let lines: Vec<Line> = commands
             .iter()
@@ -4340,6 +4348,65 @@ impl App {
             spans.push(Span::raw(format!(" {}", list.join("  ·  "))));
         }
         Line::from(spans)
+    }
+
+    /// Over the composer, as tern's queue: each post of the person's a
+    /// member has not got yet (busy, or held for a restart) and whom it
+    /// waits for, the one Alt+↑ takes back saying so; then, while the
+    /// composer is empty and more than one is offered, what each member
+    /// thinks the person writes next, newest first, for Tab one by one.
+    /// Each line comes with its buttons: where each starts, how wide, what
+    /// its click does, as tern's.
+    fn queue_lines(&self, width: usize) -> Vec<Buttoned> {
+        let dim = Style::default().fg(Color::DarkGray);
+        let key = Style::default().fg(Color::Cyan);
+        // a span, and a button when it does something
+        let push = |line: &mut Buttoned, span: Span<'static>, m: Option<tsp::Msg>| {
+            let (x, w) = (line.0.width() as u16, span.width() as u16);
+            line.0.spans.push(span);
+            line.1.extend(m.map(|m| (x, w, m)));
+        };
+        let queued = self.queued();
+        let editable = queued.iter().rev().map(|q| q.0).find(|&id| self.cancellable(id));
+        let mut lines: Vec<_> = queued
+            .into_iter()
+            .map(|(id, body, who)| {
+                let tail = format!("  waits for {}  ", who.join(" "));
+                // Steer stops their turns, so it reaches them now; Cancel
+                // takes it back while no member has it; the newest, Edit
+                let steer = (" steer ", tsp::Msg::SteerQueued(who.iter().map(|w| w.trim_start_matches('@').to_owned()).collect()));
+                let back = match (Some(id) == editable, self.cancellable(id)) {
+                    (true, _) => Some((" Alt+↑ edit ", tsp::Msg::CancelQueued(id))),
+                    (false, true) => Some((" cancel ", tsp::Msg::CancelQueued(id))),
+                    _ => None,
+                };
+                let buttons = steer.0.len() + back.as_ref().map_or(0, |b| b.0.chars().count() + 1);
+                let room = width.saturating_sub(tail.chars().count() + buttons + 3);
+                let mut line = (Line::default(), Vec::new());
+                push(&mut line, Span::styled(" ↳ ", key), None);
+                push(&mut line, Span::raw(cut(body.lines().next().unwrap_or_default(), room)), None);
+                push(&mut line, Span::styled(tail, dim), None);
+                push(&mut line, Span::styled(steer.0, key.add_modifier(Modifier::REVERSED)), Some(steer.1));
+                if let Some((label, m)) = back {
+                    push(&mut line, Span::raw(" "), None);
+                    push(&mut line, Span::styled(label, key.add_modifier(Modifier::REVERSED)), Some(m));
+                }
+                line
+            })
+            .collect();
+        // a click takes one, as Tab takes the newest
+        if self.input.is_empty() && self.replying().is_none() && self.ghosts.len() > 1 {
+            let mut line = (Line::default(), Vec::new());
+            push(&mut line, Span::styled(" ⇥ ", key), None);
+            for (n, g) in self.ghosts.iter().rev().enumerate() {
+                if n > 0 {
+                    push(&mut line, Span::styled("  ·  ", dim), None);
+                }
+                push(&mut line, Span::styled(cut(g, 40), dim), Some(tsp::Msg::Suggest(g.clone())));
+            }
+            lines.push(line);
+        }
+        lines
     }
 
     /// The oldest permission request, with its keys.
@@ -5038,6 +5105,10 @@ fn state_style(state: &str) -> Style {
 }
 
 /// `s` cut to `n` characters, with "…" when cut.
+/// A line with its buttons: where each starts in it, how wide, what its
+/// click does.
+type Buttoned = (Line<'static>, Vec<(u16, u16, tsp::Msg)>);
+
 /// The blue tern's dark theme gives the welcome's logo (#00b4ff).
 const LOGO_BLUE: Color = Color::Rgb(0x00, 0xb4, 0xff);
 
@@ -6471,6 +6542,36 @@ mod tests {
     }
 
     #[test]
+    fn the_queue_shows_over_the_composer_and_alt_up_takes_the_newest_back() {
+        let mut app = App::offline(&["alice", "bob"]);
+        app.agents[0].status = Status::Working;
+        let id = app.hub.post("semih", "say", "@alice wait, not that").unwrap();
+        let body = "@alice wait, not that";
+        app.posted(Posted { id, author: "semih".into(), kind: "say".into(), body: body.into(), mentions: vec!["alice".into()], about: Default::default() });
+        app.held.push(("bob".into(), id, format!("[collab] #{id} @semih wrote to you:\n{body}")));
+        let text: Vec<String> = app.queue_lines(100).iter().map(|l| l.0.to_string()).collect();
+        assert_eq!(text, [" ↳ @alice wait, not that  waits for @alice @bob   steer   Alt+↑ edit "]);
+        // more than one suggestion: each, newest first, Tab takes them one by one
+        app.ghosts = vec!["@alice go on".into(), "@bob merge it".into()];
+        assert_eq!(app.queue_lines(100)[1].0.to_string(), " ⇥ @bob merge it  ·  @alice go on");
+        // a click on a button does what tern's does
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+        let mut click = |app: &mut App, label: &str| {
+            term.draw(|f| app.draw(f)).unwrap();
+            let text = buffer_text(term.backend().buffer(), false);
+            let (y, line) = text.lines().enumerate().find(|(_, l)| l.contains(label)).unwrap_or_else(|| panic!("no {label:?}:\n{text}"));
+            let x = line[..line.find(label).unwrap()].chars().count() as u16;
+            app.handle(Ev::Click(x + 1, y as u16));
+        };
+        click(&mut app, "@alice go on");
+        assert_eq!(app.input.text(), "@alice go on");
+        app.input.clear();
+        click(&mut app, "Alt+↑ edit");
+        assert!(app.queued().is_empty() && app.queue_lines(100).iter().all(|l| !l.0.to_string().contains('↳')));
+        assert_eq!(app.input.text(), body);
+    }
+
+    #[test]
     fn a_post_for_the_user_waits_until_seen() {
         let mut app = app();
         let post = |id: i64, to: &str| Posted {
@@ -7440,7 +7541,8 @@ mod tests {
         assert!(!text.contains("could not reach"), "a member was started:\n{text}");
         assert_eq!(text.lines().count(), 26);
         assert!(text.lines().all(|l| !l.ends_with(' ')));
-        assert!(screen("commands", 110, 32, false).unwrap().contains("/restart"));
+        // the queue's row over the list: the person's post waits for the busy members
+        assert!(screen("commands", 110, 34, false).unwrap().contains("/restart"));
         assert!(screen("nope", 110, 26, false).is_err());
         // in color, styles become ANSI escapes
         assert_eq!(sgr(Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)), "\x1b[1;33m");
