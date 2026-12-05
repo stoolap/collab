@@ -3189,13 +3189,15 @@ impl App {
         // a poll not voted on takes the keys as Claude Code's question
         // does (semih #5872, #5900), with nothing written: ↑↓ move its ❯,
         // Enter or 1–n votes at once, ←→ go to the other polls, Esc puts
-        // it off; None of these first takes its why in its row
+        // it off; None of these first takes its why in its row; under an
+        // ask the keys it leaves start a message
         if !ctrl
             && !alt
             && self.panel.is_none()
             && self.searching.is_none()
             && !self.tern
             && self.input.is_empty()
+            && self.asks.is_empty()
             && let Some((id, .., options, tabs)) = self.ballot()
         {
             let n = options.len();
@@ -9581,6 +9583,11 @@ mod tests {
         // Esc denies it; answered, the poll's are the poll's again
         press(&mut app, KeyCode::Down);
         assert!(draw(&mut app).contains(" ❯ 2. Always allow") && app.input.is_empty());
+        // a letter the ask leaves starts a message, the poll under it not
+        // swallowing it
+        press(&mut app, KeyCode::Char('h'));
+        assert_eq!(app.input.text(), "h");
+        press(&mut app, KeyCode::Backspace);
         press(&mut app, KeyCode::Esc);
         assert!(app.asks.is_empty() && draw(&mut app).contains(" Sub-agents?"));
         // None of these takes its why in its row, and votes only with one
