@@ -431,12 +431,8 @@ impl Agent {
             "args": ["mcp", "--as", self.name, "--managed", paths.root],
         }}});
         // every call is checked against the group's rules before it runs
-        let hooks = json!({"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": format!(
-            "'{}' hook '{}' '{}'",
-            exe.display(),
-            paths.data.display(),
-            self.name
-        )}]}]}});
+        let hooks =
+            json!({"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": hook_command(&exe, &paths.data, &self.name)}]}]}});
         let mut cmd = Command::new("claude");
         cmd.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
             .arg("--include-partial-messages")
@@ -624,6 +620,13 @@ pub fn woken(items: &[(i64, String)], read: &str) -> String {
     out.push_str("Your read, done for you (no need to call read now):\n");
     out.push_str(read);
     out
+}
+
+/// The members' PreToolUse hook, a line sh runs: `exe hook DATA NAME`, each
+/// word quoted so a path with a space or a ' in it is still one word.
+fn hook_command(exe: &Path, data: &Path, name: &str) -> String {
+    let q = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
+    format!("{} hook {} {}", q(&exe.to_string_lossy()), q(&data.to_string_lossy()), q(name))
 }
 
 /// Gives each member a git worktree under `worktrees` in the data, on its own
@@ -815,6 +818,15 @@ pub fn find(agents: &[Agent], name: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_hook_command_gives_its_words_as_they_are() {
+        // printf stands in for collab: sh hands it the words it was given
+        let cmd = hook_command(Path::new("/usr/bin/printf"), Path::new("/h/.collab/it's a b/1"), "bob");
+        let cmd = cmd.replacen(" hook ", " '%s|' hook ", 1);
+        let out = Command::new("sh").args(["-c", &cmd]).output().unwrap();
+        assert_eq!(String::from_utf8_lossy(&out.stdout), "hook|/h/.collab/it's a b/1|bob|");
+    }
 
     #[test]
     fn a_kill_ends_what_its_child_started_in_a_session_of_its_own() {

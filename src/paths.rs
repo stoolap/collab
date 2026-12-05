@@ -95,8 +95,9 @@ fn home_data(root: &Path) -> io::Result<PathBuf> {
         Some(h) => PathBuf::from(h),
         None => std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| io::Error::other("no HOME for ~/.collab"))?.join(".collab"),
     };
-    let name = root.file_name().map_or("root".into(), |n| n.to_string_lossy());
-    Ok(home.join(name.as_ref()).join(format!("{:08x}", fnv1a(root.as_os_str().as_bytes()) >> 32)))
+    // a ? would end the database's path in its DSN
+    let name = root.file_name().map_or("root".into(), |n| n.to_string_lossy().replace('?', "_"));
+    Ok(home.join(name).join(format!("{:08x}", fnv1a(root.as_os_str().as_bytes()) >> 32)))
 }
 
 fn fnv1a(bytes: &[u8]) -> u64 {
@@ -150,6 +151,14 @@ mod tests {
         std::fs::write(p.data.join("db"), "").unwrap();
         assert_eq!(Paths::near(&sub).unwrap().root, root);
         assert_eq!(Paths::near(&root).unwrap().sock, p.sock);
+        // a ? in its name, which a DSN would read as its query, is a _
+        let odd = dir.path().join("a?b");
+        std::fs::create_dir(&odd).unwrap();
+        let p = Paths::for_dir(&odd).unwrap();
+        assert_eq!(p.data.parent().unwrap(), home.join("a_b"));
+        p.make_data().unwrap();
+        drop(stoolap::Database::open(&p.dsn).unwrap());
+        assert!(p.data.join("db").exists());
         unsafe { std::env::remove_var("COLLAB_HOME") };
     }
 
