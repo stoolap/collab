@@ -38,7 +38,7 @@ use crate::paths::Paths;
 pub const ALLOWED: &str = "allowed";
 
 /// How many turns' contexts a member keeps, for the Spend sheet's line.
-const CONTEXTS: usize = 200;
+pub const CONTEXTS: usize = 200;
 
 /// The allow rules Claude Code suggests with a permission request, as
 /// `--allowedTools` takes them.
@@ -383,6 +383,14 @@ impl Agent {
 
     pub fn cost(&self) -> f64 {
         self.cost_before + self.cost_now
+    }
+
+    /// Carries on from its turns before a restart, oldest first (each its
+    /// spend in all and its context): what it spent counts as its earlier
+    /// processes', and its contexts go on the line as they were.
+    pub fn carry(&mut self, turns: &[(f64, u64)]) {
+        self.cost_before = turns.last().map_or(0.0, |t| t.0);
+        self.contexts = turns.iter().map(|t| t.1).filter(|&c| c > 0).collect();
     }
 
     /// Whether its last calls were one call with one result, LOOP times or

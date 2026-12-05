@@ -944,6 +944,33 @@ mod tests {
     }
 
     #[test]
+    fn a_members_spend_and_contexts_outlive_a_restart() {
+        let db = stoolap::Database::open("memory://").unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let hub = Hub::new(Session::new(db.clone()).unwrap()).unwrap();
+        let mut a = crate::agents::Agent::new("alice", std::env::temp_dir(), None, None);
+        a.context = 40_000;
+        a.on_turn_end(1.5, 0);
+        hub.write(|s| s.add_turn("alice", a.cost(), a.context)).unwrap();
+        // a turn with no context known yet adds no point to the line
+        a.context = 0;
+        a.on_turn_end(2.25, 0);
+        hub.write(|s| s.add_turn("alice", a.cost(), a.context)).unwrap();
+        hub.write(|s| s.add_turn("bob", 9.0, 5_000)).unwrap();
+        drop(hub);
+        let hub = Hub::new(Session::new(db).unwrap()).unwrap();
+        let mut a = crate::agents::Agent::new("alice", std::env::temp_dir(), None, None);
+        a.carry(&hub.write(|s| s.turns("alice", crate::agents::CONTEXTS)).unwrap());
+        assert_eq!((a.cost(), a.contexts.clone()), (2.25, vec![40_000]));
+        // its next process's spend counts on top of what it had
+        a.on_turn_end(0.5, 0);
+        assert_eq!(a.cost(), 2.75);
+        // only the last n are read
+        assert_eq!(hub.write(|s| s.turns("alice", 1)).unwrap(), vec![(2.25, 0)]);
+        assert_eq!(hub.write(|s| s.turns("carol", 5)).unwrap(), vec![]);
+    }
+
+    #[test]
     fn a_pause_keeps_a_mentioned_wait_blocked_until_resume() {
         let db = stoolap::Database::open("memory://").unwrap();
         crate::store::init_schema(&db).unwrap();

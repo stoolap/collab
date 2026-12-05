@@ -47,6 +47,11 @@ const SCHEMA: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS metrics (id INTEGER PRIMARY KEY AUTO_INCREMENT, task INTEGER NOT NULL, author TEXT NOT NULL, name TEXT NOT NULL, \
      value FLOAT NOT NULL, unit TEXT, sha TEXT, note TEXT, at TIMESTAMP DEFAULT NOW())",
     "CREATE INDEX IF NOT EXISTS metrics_task ON metrics (task)",
+    // a member's turn as it ended: what it had spent in all and the tokens
+    // its context held, so the Spend window carries on across a restart
+    "CREATE TABLE IF NOT EXISTS turns (id INTEGER PRIMARY KEY AUTO_INCREMENT, name TEXT NOT NULL, cost FLOAT NOT NULL, context INTEGER NOT NULL, \
+     at TIMESTAMP DEFAULT NOW())",
+    "CREATE INDEX IF NOT EXISTS turns_name ON turns (name)",
 ];
 
 /// Creates the tables and indexes if they are missing.
@@ -195,6 +200,8 @@ pub struct Session {
     metric_add: Statement,
     metric_runs: Statement,
     metric_all: Statement,
+    turn_add: Statement,
+    turns_of: Statement,
     last_done: Statement,
     last_poll: Statement,
     poll_add: Statement,
@@ -308,6 +315,8 @@ impl Session {
             metric_add: db.prepare("INSERT INTO metrics (task, author, name, value, unit, sha, note) VALUES ($1, $2, $3, $4, $5, $6, $7)")?,
             metric_runs: db.prepare("SELECT value FROM metrics WHERE task = $1 AND name = $2 ORDER BY id")?,
             metric_all: db.prepare("SELECT task, name, value, unit FROM metrics ORDER BY task, name, id")?,
+            turn_add: db.prepare("INSERT INTO turns (name, cost, context) VALUES ($1, $2, $3)")?,
+            turns_of: db.prepare("SELECT cost, context FROM turns WHERE name = $1 ORDER BY id DESC LIMIT $2")?,
             last_done: db.prepare("SELECT id FROM tasks WHERE owner = $1 AND status = 'done' ORDER BY id DESC LIMIT 1")?,
             db,
         })
@@ -708,6 +717,25 @@ impl Session {
             n += 1;
         }
         rows.error().map_or(Ok((first, n)), Err)
+    }
+
+    /// Records member `name`'s turn as it ended: its spend in all, its context.
+    pub fn add_turn(&self, name: &str, cost: f64, context: u64) -> Result<()> {
+        self.turn_add.execute((name, cost, context as i64))?;
+        Ok(())
+    }
+
+    /// Member `name`'s last `n` turns, oldest first: its spend in all and its
+    /// context at each.
+    pub fn turns(&self, name: &str, n: usize) -> Result<Vec<(f64, u64)>> {
+        let mut rows = self.turns_of.query((name, n as i64))?;
+        let mut out = Vec::new();
+        while rows.advance() {
+            let r = rows.current_row();
+            out.push((r.get(0).and_then(Value::as_float64).unwrap_or(0.0), int(r, 1) as u64));
+        }
+        out.reverse();
+        rows.error().map_or(Ok(out), Err)
     }
 
     /// Each task's measurements by name: its first and last value, the

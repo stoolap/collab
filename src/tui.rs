@@ -666,7 +666,13 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
             };
             // a session belongs to the directory it began in
             let dir = if origin.is_some() { paths.root.clone() } else { agents::workdir(&paths, n) };
-            Agent::new(n, dir, origin, session)
+            let mut a = Agent::new(n, dir, origin, session);
+            // its spend and contexts before a restart
+            match hub.write(|s| s.turns(n, agents::CONTEXTS)) {
+                Ok(turns) => a.carry(&turns),
+                Err(e) => crate::log!("collab: @{n}'s turns: {e}"),
+            }
+            a
         })
         .collect();
     let mut app = App {
@@ -2165,6 +2171,9 @@ impl App {
                     self.turn_receipt(i, since, verb);
                 }
                 self.agents[i].on_turn_end(cost, window);
+                // kept, so a restart carries on from it
+                let (spent, context) = (self.agents[i].cost(), self.agents[i].context);
+                let _ = self.hub.write(|s| s.add_turn(&name, spent, context));
                 self.costed(&name);
                 self.over_budget(i);
                 // a turn ended since its last failure: that card's Retry and
