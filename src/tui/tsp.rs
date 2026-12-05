@@ -973,8 +973,13 @@ impl App {
                 // the answers to it, the person's own at the other side
                 let posts = self.thread(i).into_iter().map(|j| {
                     let e = &self.entries[j];
-                    let (kind, body) = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).unwrap_or(("", &e.text));
+                    let kind = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).map_or("", |(k, _)| k);
                     let time = if kind.is_empty() { e.at.clone() } else { format!("{} · {kind}", e.at) };
+                    // the post as written, without the "→ @bob" whom it
+                    // reached: the conversation shows who it is to; the
+                    // person's own is kept unmasked, to take back
+                    let body = if e.kind == Kind::Mine { super::secrets::mask(&e.detail) } else { e.detail.clone() };
+                    let body = body.as_str();
                     // a reply's head, `@bob re #12 ("…"): `, says what the
                     // conversation shows already
                     let head = body.split_once("\"): ").filter(|(h, _)| e.kind == Kind::Mine && h.starts_with('@') && h.contains(" re #"));
@@ -4505,12 +4510,16 @@ mod tests {
         app.posted(post(5, "semih", "@semih re #4 carol agrees"));
         assert_eq!(app.thread(newest), [newest, newest + 1, newest + 2]);
         assert!(!app.unread.contains(&(newest + 2)));
+        // whom it reached, as collab notes it under a post a member got
+        app.entries[newest + 1].text.push_str("\n→ @bob");
         let s = app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string();
         for want in ["@semih and this?", r#""author":"you","side":"end""#, r#""text":"yes, @carol""#, "carol agrees"] {
             assert!(s.contains(want), "{want} missing: {s}");
         }
         // the reply without its head: the conversation says what it answers
         assert!(!s.contains("re #3 ("), "{s}");
+        // nor whom it reached, which the stream's shows
+        assert!(!s.contains("→ @"), "{s}");
         // the next reply answers bob's newest
         assert_eq!(app.replying().map(|e| e.post), Some(5));
         // the list: a row a conversation, its newest post and how many
