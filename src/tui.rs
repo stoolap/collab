@@ -408,6 +408,9 @@ struct App {
     /// How far the open panel scrolls, as last drawn: its wrapped lines
     /// past its height.
     panel_end: std::cell::Cell<u16>,
+    /// The entry the stream ended at, as last drawn: a click selects in
+    /// place, the view staying.
+    view: std::cell::Cell<Option<usize>>,
     /// The item picked with ↑↓ in the / or @ list above the message line.
     pick: usize,
     filter: Filter,
@@ -797,6 +800,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         peek: None,
         hits: Default::default(),
         panel_end: std::cell::Cell::new(0),
+        view: std::cell::Cell::new(None),
         pick: 0,
         filter: Filter::All,
         quit: false,
@@ -1413,7 +1417,11 @@ impl App {
                     *scroll = scroll.saturating_add_signed(-by as i16 * 3).min(self.panel_end.get())
                 }
                 Some((_, scroll)) => *scroll = scroll.saturating_add_signed(by as i16 * 3).min(self.panel_end.get()),
-                None => self.select(by * 3),
+                // the wheel moves the view with the selection
+                None => {
+                    self.view.set(None);
+                    self.select(by * 3)
+                }
             },
             Ev::Paste(s) => {
                 // terminals paste line ends as \r, as insert_str mends them
@@ -6290,12 +6298,45 @@ impl App {
         let who_w = self.agents.iter().map(|a| a.name.len()).chain([self.opts.human.len(), SYSTEM.len()]).max().unwrap_or(6);
         let prefix_w = 6 + who_w + 3; // "HH:MM " + who + " ◆ "
         let body_w = width.saturating_sub(prefix_w).max(10);
-        let newer = self.sel.map_or(0, |s| self.entries[s + 1..].iter().filter(|e| self.visible(e)).count());
-        // the "newer" line takes a row of its own, under the selected entry
-        let room = height.saturating_sub((newer > 0) as usize);
+        let shown: Vec<usize> = (0..self.entries.len()).filter(|&i| self.visible(&self.entries[i])).collect();
+        let Some(&newest) = shown.last() else { return (Vec::new(), Vec::new()) };
+        let at = |i: usize| shown.partition_point(|&s| s < i);
+        // the stream ends where it was last drawn while the selection is
+        // in it, as a click leaves it; else at the selection, or the end
+        let mut last = match self.sel {
+            None => newest,
+            Some(s) => self.view.get().filter(|&v| v >= s && v <= newest).unwrap_or(s),
+        };
+        let mut drawn = self.rows_from(last, shown.len() - 1 - at(last), height, width, who_w, body_w);
+        // the selection above it: the view goes back an entry at a time
+        // till it shows whole
+        while let (Some(s), false) = (self.sel, drawn.2) {
+            if last <= s {
+                break;
+            }
+            last = shown[at(last) - 1];
+            drawn = self.rows_from(last, shown.len() - 1 - at(last), height, width, who_w, body_w);
+        }
+        // room left under it: newer entries fill it, while the selection stays whole
+        while drawn.0.len() < height && last < newest {
+            let next = shown[at(last) + 1];
+            let more = self.rows_from(next, shown.len() - 1 - at(next), height, width, who_w, body_w);
+            if self.sel.is_some() && !more.2 {
+                break;
+            }
+            (last, drawn) = (next, more);
+        }
+        self.view.set(Some(last));
+        (drawn.0, drawn.1)
+    }
 
-        // walk back from the selected entry (or the end) until the area is full
-        let last = self.sel.unwrap_or(self.entries.len().saturating_sub(1));
+    /// The stream ending at entry `last`, `newer` shown entries after it:
+    /// its lines, `height` at most, their buttons, and whether the selected
+    /// entry shows whole in them.
+    fn rows_from(&self, last: usize, newer: usize, height: usize, width: usize, who_w: usize, body_w: usize) -> (Vec<Line<'static>>, Vec<term::Button>, bool) {
+        // the "newer" line takes a row of its own, under the last entry
+        let room = height.saturating_sub((newer > 0) as usize);
+        let mut sel_at = None;
         let mut blocks: Vec<(Vec<Line>, Vec<term::Button>)> = Vec::new();
         let mut used = 0;
         let mut walk = (0..self.entries.len().min(last + 1)).rev().filter(|&i| self.visible(&self.entries[i])).peekable();
@@ -6311,6 +6352,11 @@ impl App {
                     l.spans.push(Span::raw(" ".repeat(width.saturating_sub(l.width()))));
                     l.style = l.style.bg(SELECTED);
                 }
+            }
+            // the selection in it, maybe in a rail's run: how far up from
+            // the bottom its first line is
+            if self.sel.is_some_and(|s| s <= ix && walk.peek().is_none_or(|&p| s > p)) {
+                sel_at = Some(used + lines.len());
             }
             // a blank line where another starts, so each one's turn reads apart
             if walk.peek().is_some_and(|&p| self.entries[p].who != self.entries[ix].who) {
@@ -6334,7 +6380,7 @@ impl App {
         if newer > 0 {
             lines.push(Line::styled(format!("   ↓ {newer} newer: Esc returns to the end"), Style::default().fg(Color::Cyan)));
         }
-        (lines, heads)
+        (lines, heads, sel_at.is_some_and(|up| up <= room))
     }
 
     /// Entry `ix`'s block, as the stream draws it, and its buttons; a run
@@ -6864,6 +6910,7 @@ impl App {
             peek: None,
             hits: Default::default(),
             panel_end: std::cell::Cell::new(0),
+            view: std::cell::Cell::new(None),
             pick: 0,
             filter: Filter::All,
             quit: false,
@@ -8290,6 +8337,17 @@ mod tests {
         app.key(KeyEvent::from(KeyCode::Enter));
         let s = draw(&app);
         assert!(s.lines().nth(3).is_some_and(|l| l.contains('└')), "{s}");
+        // in a full stream a click selects in place: nothing moves
+        app.key(KeyEvent::from(KeyCode::Esc));
+        app.key(KeyEvent::from(KeyCode::Esc));
+        for n in 0..30 {
+            app.entry(["bob", "alice"][n % 2], Some(n % 2), Kind::Text, format!("line {n}"), String::new());
+        }
+        let before = draw(&app);
+        let row = before.lines().position(|l| l.ends_with("line 25")).unwrap_or_else(|| panic!("{before}"));
+        app.handle(Ev::Click(30, row as u16));
+        assert_eq!(app.entries[app.sel.unwrap()].text, "line 25");
+        assert_eq!(draw(&app), before);
     }
 
     #[test]
