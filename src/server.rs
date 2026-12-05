@@ -1009,7 +1009,7 @@ impl Conn {
                         }
                         let mut held = Vec::new();
                         self.hub.write(|s| s.held(&mut held)).map_err(db)?;
-                        overlap(&self.root, &self.name, &held, &mut b.text);
+                        overlap(&self.root, &self.name, &self.hub.members(), &held, &mut b.text);
                         Ok(Some(true))
                     }
                     Some(Refusal::NoSuchTask) => {
@@ -1871,15 +1871,16 @@ fn own_lines(root: &Path, commit: &str) -> Option<Vec<String>> {
 /// The files another member's unmerged branch changes that `name`'s branch
 /// changes too, or all of them while `name`'s changes none (just claimed):
 /// a rebase there may conflict. Each such branch is a line in `out`, with
-/// the tasks its member holds (`held`).
-fn overlap(root: &Path, name: &str, held: &[store::Held], out: &mut String) {
+/// the tasks its member holds (`held`). Only the group's `members`: a branch
+/// left by one gone is no one's work.
+fn overlap(root: &Path, name: &str, members: &[String], held: &[store::Held], out: &mut String) {
     let files = |b: &str| git(root, &["diff", "--name-only", &format!("HEAD...{b}")]).unwrap_or_default();
     let mine = files(&format!("collab/{name}"));
     let mine: Vec<&str> = mine.lines().collect();
     let branches = git(root, &["for-each-ref", "--format=%(refname:short)", "refs/heads/collab/"]).unwrap_or_default();
     let mut head = false;
     for b in branches.lines() {
-        let Some(other) = b.strip_prefix("collab/").filter(|o| *o != name) else { continue };
+        let Some(other) = b.strip_prefix("collab/").filter(|o| *o != name && members.iter().any(|m| m == o)) else { continue };
         let theirs = files(b);
         let shared: Vec<&str> = theirs.lines().filter(|f| mine.is_empty() || mine.contains(f)).collect();
         if shared.is_empty() {
@@ -2080,14 +2081,14 @@ mod tests {
         };
         git(&["init", "-q", "-b", "main"]);
         git(&["commit", "-q", "--allow-empty", "-m", "base"]);
-        for b in ["collab/alice", "collab/bob", "collab/claude"] {
+        for b in ["collab/alice", "collab/bob", "collab/claude", "collab/carol"] {
             git(&["branch", b, "main"]);
         }
         let held = [store::Held { id: 7, review: false, owner: "bob".into(), reviewer: None, title: "x".into() }];
         let said = |name: &str| {
             git(&["checkout", "-q", "main"]);
             let mut out = String::new();
-            overlap(root, name, &held, &mut out);
+            overlap(root, name, &["alice".into(), "bob".into(), "claude".into()], &held, &mut out);
             out
         };
         // nothing unmerged anywhere: nothing to say
@@ -2099,6 +2100,8 @@ mod tests {
         // its own changes: only the files both change
         commit("collab/alice", "tui.rs");
         commit("collab/claude", "c");
+        // one gone from the group: its branch is no one's work
+        commit("collab/carol", "tui.rs");
         assert_eq!(said("alice"), "\nYour branch changes files others' unmerged branches change too; a rebase may conflict:\n- @bob: task 7, tui.rs");
         // none shared: nothing
         assert_eq!(said("claude"), "");
