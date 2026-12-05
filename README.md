@@ -206,7 +206,10 @@ cargo fmt --check && cargo test -q && cargo clippy --all-targets -- -D warnings
 `collab screen [group|commands|tasks|members|welcome|help]` draws the screen with
 made-up data, with no member and no model running. `tests/shots/run.sh`
 takes screenshots of the tern screen from scripted scenarios; it needs the
-`tern` command.
+`tern` command. `tests/tui.sh STEPS` drives the live terminal UI in tmux
+with the same made-up members: a step a line (`type @ann hi`, `keys Enter`,
+`click 40 12`, `scroll up 40 12`, `wait 1`, `shot NAME`), each shot written to
+`tui-shots/NAME.txt` and, with its colours, `NAME.ansi`.
 
 ## License
 
