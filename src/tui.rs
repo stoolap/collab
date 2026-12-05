@@ -4272,6 +4272,11 @@ impl App {
         // what Tab completes: a command, or a member's name after @
         let commands = self.list();
         let picked = self.pick.min(commands.len().saturating_sub(1));
+        // LIST_ROWS of it at most, the pick in them, and a row saying how
+        // many more, so the stream keeps its room
+        let first = picked.saturating_sub(LIST_ROWS - 1);
+        let more = commands.len().saturating_sub(LIST_ROWS);
+        let shown = commands.len().min(LIST_ROWS) + usize::from(more > 0);
         let queue = self.queue_lines(width);
         let work = self.work_lines(width);
         // the board's row and the status bar only when they say something
@@ -4289,7 +4294,7 @@ impl App {
             Constraint::Length(u16::from(!board.spans.is_empty())),
             Constraint::Length(queue.len() as u16),
             Constraint::Length(ask_h),
-            Constraint::Length(commands.len() as u16),
+            Constraint::Length(shown as u16),
             Constraint::Length(input_h),
             Constraint::Length(1),
             Constraint::Length(footer_h),
@@ -4309,9 +4314,11 @@ impl App {
         }
         f.render_widget(Paragraph::new(queue.into_iter().map(|(l, _)| l).collect::<Vec<_>>()), queued);
         self.draw_ask(f, ask);
-        let lines: Vec<Line> = commands
+        let mut lines: Vec<Line> = commands
             .iter()
             .enumerate()
+            .skip(first)
+            .take(LIST_ROWS)
             .map(|(n, (c, what))| {
                 let (mark, style) = if n == picked {
                     ("› ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD | Modifier::REVERSED))
@@ -4325,9 +4332,12 @@ impl App {
                 ])
             })
             .collect();
+        if more > 0 {
+            lines.push(Line::styled(format!("  {} of {} · ↑↓ for the rest", picked + 1, commands.len()), Style::default().fg(Color::DarkGray)));
+        }
         f.render_widget(Paragraph::new(lines), list);
-        for n in 0..commands.len() as u16 {
-            self.hit(Rect { y: list.y + n, height: 1, ..list }, tsp::Msg::Pick(n as usize));
+        for n in 0..commands.len().min(LIST_ROWS) as u16 {
+            self.hit(Rect { y: list.y + n, height: 1, ..list }, tsp::Msg::Pick(first + n as usize));
         }
         self.draw_input(f, input, rows, cursor);
         for (area, (line, buttons)) in [(rule, self.composer_line(rule.width as usize)), (hints, footer)] {
@@ -6674,6 +6684,9 @@ fn state_style(state: &str) -> Style {
 /// A line with its buttons: where each starts in it, how wide, what its
 /// click does.
 type Buttoned = (Line<'static>, Vec<(u16, u16, tsp::Msg)>);
+
+/// How many rows of the / or @ list show over the composer.
+const LIST_ROWS: usize = 8;
 
 /// How long the toast shows what came.
 const TOAST_FOR: Duration = Duration::from_secs(8);
@@ -9799,7 +9812,21 @@ mod tests {
         assert_eq!(text.lines().count(), 30);
         assert!(text.lines().all(|l| !l.ends_with(' ')));
         // the queue's row over the list: the person's post waits for the busy members
-        assert!(screen("commands", 110, 34, false).unwrap().contains("/restart"));
+        // the / list: LIST_ROWS of it and how many more, the stream keeping its room
+        let text = screen("commands", 110, 34, false).unwrap();
+        assert!(text.contains("› /task title") && !text.contains("/restart") && text.contains("of 2") && text.contains("↑↓ for the rest"), "{text}");
+        // scrolled with the pick; a click takes the row it is on
+        let mut app = App::offline(&["alice"]);
+        app.input.insert_str("/");
+        app.pick = 10;
+        let fourth = app.list()[3].0.split(' ').next().unwrap().to_owned();
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(110, 34)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        let text = buffer_text(term.backend().buffer(), false);
+        let (top, _) = text.lines().enumerate().find(|(_, l)| l.starts_with("  /") || l.starts_with("› /")).unwrap_or_else(|| panic!("{text}"));
+        assert!(text.lines().nth(top + LIST_ROWS - 1).is_some_and(|l| l.starts_with("› /")), "{text}");
+        app.handle(Ev::Click(4, top as u16));
+        assert!(app.input.text().starts_with(&fourth), "{} {fourth}", app.input.text());
         assert!(screen("nope", 110, 26, false).is_err());
         // in color, styles become ANSI escapes
         assert_eq!(sgr(Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)), "\x1b[1;33m");
