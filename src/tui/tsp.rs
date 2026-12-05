@@ -938,13 +938,16 @@ impl App {
         let list = self.list();
         if !list.is_empty() {
             let picked = format!("{LIST}.{}", self.pick.min(list.len() - 1));
-            let items = list.into_iter().enumerate().map(|(n, (a, b))| ui::item(a).key(n).detail(b));
-            let mut list = ui::list().key("list").selected(picked);
-            // Ctrl+R's query marked in each message it found
-            if self.searching.is_some() {
-                list = list.filter(self.input.text().to_owned());
-            }
-            let list = list.max_lines(LIST_LINES).children(items).on_select(|id| Msg::Pick(id.rsplit('.').next().and_then(|n| n.parse().ok()).unwrap_or(0)));
+            // Ctrl+R's words marked in each message it found, each on its
+            // own: tern's filter marks the query as one run
+            let words: Vec<&str> = if self.searching.is_some() { self.input.text().split_whitespace().collect() } else { Vec::new() };
+            let items = list.into_iter().enumerate().map(|(n, (a, b))| ui::item(marked(&a, &words)).key(n).detail(b));
+            let list = ui::list()
+                .key("list")
+                .selected(picked)
+                .max_lines(LIST_LINES)
+                .children(items)
+                .on_select(|id| Msg::Pick(id.rsplit('.').next().and_then(|n| n.parse().ok()).unwrap_or(0)));
             layer.push(
                 ui::overlay()
                     .key("ac")
@@ -5185,8 +5188,12 @@ mod tests {
             app.key(KeyEvent::from(KeyCode::Char(c)));
         }
         assert_eq!(app.list(), [("Deploy it".to_owned(), "+1 lines".to_owned()), ("@bob deploy the build".to_owned(), String::new())]);
-        // its words marked in the list tern shows
-        assert!(app.view().regions()[2].expect("the layer").to_json().to_string().contains(r#""filter":"deploy @""#));
+        // each of its words marked on its own, wherever it is, in any case;
+        // not tern's filter, which marks the query as one run
+        let layer = app.view().regions()[2].expect("the layer").to_json().to_string();
+        assert!(layer.contains(r#"[{"t":"@","s":"strong"},{"t":"bob "},{"t":"deploy","s":"strong"},{"t":" the build"}]"#), "{layer}");
+        assert!(layer.contains(r#"[{"t":"Deploy","s":"strong"},{"t":" it"}]"#) && !layer.contains(r#""filter""#), "{layer}");
+        assert_eq!(marked("abc", &[]).len(), 1);
         // Enter takes the pick whole into the line, unsent
         app.key(KeyEvent::from(KeyCode::Down));
         app.key(KeyEvent::from(KeyCode::Enter));

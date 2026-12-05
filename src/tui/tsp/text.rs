@@ -161,6 +161,30 @@ pub(super) fn split_diff(out: &str) -> Vec<DiffFile> {
     files
 }
 
+/// `label` with every hit of each of `words` strong, in any case; as it
+/// is when no word is given.
+pub(super) fn marked(label: &str, words: &[&str]) -> Vec<Span> {
+    let chars: Vec<char> = label.chars().collect();
+    let low = |c: &char| c.to_lowercase().collect::<String>();
+    let mut hit = vec![false; chars.len()];
+    for w in words {
+        let w: Vec<String> = w.chars().map(|c| low(&c)).collect();
+        for i in 0..chars.len().saturating_sub(w.len() - 1) {
+            if chars[i..i + w.len()].iter().zip(&w).all(|(c, l)| low(c) == *l) {
+                hit[i..i + w.len()].fill(true);
+            }
+        }
+    }
+    let mut spans: Vec<(bool, String)> = Vec::new();
+    for (c, h) in chars.into_iter().zip(hit) {
+        match spans.last_mut() {
+            Some((on, s)) if *on == h => s.push(c),
+            _ => spans.push((h, c.to_string())),
+        }
+    }
+    spans.into_iter().map(|(on, s)| if on { Span::new(s).style(ui::Token::Strong) } else { Span::new(s) }).collect()
+}
+
 /// A file's patch as the rows a note can go on: each line's mark ('+',
 /// '-' or ' '), its number (in the new file; in the old for a line taken
 /// out) and its text; a hunk's head is '@' with no number. The file's own
