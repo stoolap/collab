@@ -5683,6 +5683,10 @@ mod tests {
         let main = app.view().regions()[0].unwrap().to_json().to_string();
         assert!(main.contains(r#""role":"collab.welcome""#) && !main.contains("hello"), "{main}");
         assert_eq!(app.reading, None);
+        // its words rise in one by one after the logo's bloom, at once for reduced motion (semih #4885)
+        assert!(SHEET.contains("\n[data-role='collab.word'] { animation-delay: 1.2s; }"));
+        assert!(SHEET.contains("\n[data-role='collab.tip'] { animation-delay: 1.65s; }"));
+        assert!(SHEET.contains("\n@media (prefers-reduced-motion: reduce) { [data-role='collab.welcome']"));
     }
 
     #[test]

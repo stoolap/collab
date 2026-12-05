@@ -62,6 +62,14 @@ box-shadow: 0 18px 48px light-dark(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.55)), 0 
 [data-role='collab.version'] { font-size: 12px; opacity: 0.5; font-variant-numeric: tabular-nums; }
 [data-role='collab.members'] { margin-top: 14px; color: var(--sf-c-accent); font-weight: 500; }
 [data-role='collab.tip'] { font-size: 13px; opacity: 0.6; }
+/* the words come in one by one as the logo's bloom ends (semih #4885); no "to", so each rises to its own opacity */
+@keyframes collab-rise { from { opacity: 0; transform: translateY(6px); } }
+:is([data-role='collab.word'], [data-role='collab.version'], [data-role='collab.members'], [data-role='collab.tip']) { animation: collab-rise 0.45s ease-out both; }
+[data-role='collab.word'] { animation-delay: 1.2s; }
+[data-role='collab.version'] { animation-delay: 1.35s; }
+[data-role='collab.members'] { animation-delay: 1.5s; }
+[data-role='collab.tip'] { animation-delay: 1.65s; }
+@media (prefers-reduced-motion: reduce) { [data-role='collab.welcome'], [data-role='collab.welcome'] * { animation: none !important; } }
 [data-role='collab.branch'] .pk-pv { flex: 0 0 52%; width: 52%; max-width: none; }
 /* every picker's close is an X at its top right, not the esc keycap: Esc still closes it (semih #4792) */
 .pk-esc > .kbd { display: none; }
