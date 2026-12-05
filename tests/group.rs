@@ -327,6 +327,8 @@ fn a_decision_the_person_keeps_is_in_every_brief_after() {
     let b = Client::join(&g, "bob");
     let kept = format!("\n\nStanding decisions the user keeps; they hold until the user says otherwise:\n#{old} semih [say] no sed on files, ever\n");
     assert!(b.brief.ends_with(&kept), "{}", b.brief);
+    // with the board empty, the next step goes toward them, nothing invented (poll 18)
+    assert!(b.brief.contains("add the next step toward them with `task` and claim it, and invent no other work"), "{}", b.brief);
     let (t, _) = a.call("query", json!({"sql": "SELECT id FROM messages WHERE kept = true"}));
     assert_eq!(t, format!("id\n{old}"));
 }

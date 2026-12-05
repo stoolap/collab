@@ -1834,7 +1834,7 @@ impl App {
         // what the person keeps gives one with nothing its direction (poll 18)
         let mut kept = Vec::new();
         if let Err(e) = self.hub.read(|s| s.kept(&mut kept)) {
-            self.error(format!("database error: {e}"));
+            crate::log!("collab: reading the kept decisions: {e}");
         }
         let next = if kept.is_empty() {
             "take open work, or start what moves the project".to_owned()
