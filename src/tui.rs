@@ -8257,6 +8257,13 @@ mod tests {
         let text: Vec<String> = app.tool_lines(0, &app.entries[0], ToolState::Ok, false, 6, 80).iter().map(|l| l.to_string()).collect();
         let body: Vec<&str> = text.iter().skip_while(|l| !l.contains("x.rs")).skip(1).map(|l| l.trim()).collect();
         assert_eq!(&body[..6], ["9 - a", "9 + b", "10   c", "⋯", "20 - d", "20 + e"], "{text:?}");
+        // the column as wide as the largest number shown: 98 is two digits,
+        // though the hunk at 95 has five lines
+        let at = text.iter().find(|l| l.contains(" 9 - a")).map(|l| l.find(" 9 - a"));
+        let patch = "diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n@@ -95,3 +95,4 @@\n a\n-b\n+c\n+d\n e\n";
+        app.entries[0].diffs = gitdiff::read(patch);
+        let text: Vec<String> = app.tool_lines(0, &app.entries[0], ToolState::Ok, false, 6, 80).iter().map(|l| l.to_string()).collect();
+        assert_eq!(text.iter().find(|l| l.contains("95   a")).map(|l| l.find("95   a")), at, "{text:?}");
     }
 
     #[test]

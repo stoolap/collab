@@ -706,7 +706,7 @@ fn numbered(h: &tern_sdk::ui::Hunk) -> Vec<(Option<u64>, Mark, &str)> {
 
 /// The numbers' column of hunks, as wide as the largest number in them.
 fn digits(hunks: &[tern_sdk::ui::Hunk]) -> usize {
-    hunks.iter().map(|h| h.old_start.max(h.new_start).unwrap_or(1) + h.lines.len() as u64).max().unwrap_or(1).to_string().len()
+    hunks.iter().flat_map(numbered).filter_map(|(n, ..)| n).max().unwrap_or(1).to_string().len()
 }
 
 /// What collab reads a call's output as, in cells as tern's view of it:
