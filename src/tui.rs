@@ -2798,15 +2798,15 @@ impl App {
             self.quit = self.input.text().is_empty();
             return;
         }
+        // the tape is modal, as tern's: Esc closes it, other keys go nowhere
+        if self.tape {
+            self.tape = k.code != KeyCode::Esc;
+            return;
+        }
         // Ctrl+P: My Messages, opened or closed (Ctrl+G, K, Y and J are
         // tern's editor chords while something is written)
         if ctrl && k.code == KeyCode::Char('p') {
             self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Inbox)).then_some((Panel::Inbox, 0));
-            return;
-        }
-        // the tape is modal, as tern's: Esc closes it, other keys go nowhere
-        if self.tape {
-            self.tape = k.code != KeyCode::Esc;
             return;
         }
         if let Some((Panel::Inbox, scroll)) = self.panel {
@@ -5353,12 +5353,17 @@ fn bar(left: Vec<Seg>, fill: &str, right: Vec<Seg>, width: usize) -> Buttoned {
         line.1.extend(m.map(|m| (x, w, m)));
     };
     let sep = format!(" {fill} ");
+    // the right segs and the space before each
+    let right_w: usize = right.iter().map(|(s, _)| s.width() + sep.chars().count()).sum::<usize>().saturating_sub(2);
+    // a narrow bar drops the last left segs, so the right ones stay on it
+    let mut left = left;
+    while !left.is_empty() && left.iter().map(|(s, _)| s.width() + sep.chars().count()).sum::<usize>() + right_w > width {
+        left.pop();
+    }
     for (n, seg) in left.into_iter().enumerate() {
         push(&mut line, (Span::styled(if n == 0 { format!("{fill} ") } else { sep.clone() }, dim), None));
         push(&mut line, seg);
     }
-    // the right segs and the space before each
-    let right_w: usize = right.iter().map(|(s, _)| s.width() + sep.chars().count()).sum::<usize>().saturating_sub(2);
     let gap = width.saturating_sub(line.0.width() + 1 + right_w);
     push(&mut line, (Span::styled(format!(" {}", fill.repeat(gap)), dim), None));
     for (n, seg) in right.into_iter().enumerate() {
@@ -6967,6 +6972,9 @@ mod tests {
         let (bar, _) = app.composer_line(80);
         let text = bar.to_string();
         assert!(text.starts_with("─ → @bob ─ task 3 ─ 2 members ───") && text.ends_with("─ ⏎ Send") && text.chars().count() == 80, "{bar}");
+        // a narrow bar drops its last left segs, not Send
+        let narrow = app.composer_line(24).0.to_string();
+        assert!(narrow.starts_with("─ → @bob ─") && !narrow.contains("task 3") && narrow.ends_with("─ ⏎ Send") && narrow.chars().count() == 24, "{narrow}");
         // the reference picked in a task's yellow, in the bar and in the message line
         assert!(bar.spans.iter().any(|s| s.content.contains('3') && s.style.fg == Some(Color::Yellow)), "{bar:?}");
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 20)).unwrap();
