@@ -52,6 +52,9 @@ const SCHEMA: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS turns (id INTEGER PRIMARY KEY AUTO_INCREMENT, name TEXT NOT NULL, cost FLOAT NOT NULL, context INTEGER NOT NULL, \
      at TIMESTAMP DEFAULT NOW())",
     "CREATE INDEX IF NOT EXISTS turns_name ON turns (name)",
+    // how often the person used each slash command and button, kept here
+    // only, so what nobody uses can be cut
+    "CREATE TABLE IF NOT EXISTS uses (id INTEGER PRIMARY KEY AUTO_INCREMENT, name TEXT NOT NULL UNIQUE, n INTEGER NOT NULL)",
 ];
 
 /// Creates the tables and indexes if they are missing.
@@ -203,6 +206,8 @@ pub struct Session {
     turn_add: Statement,
     turns_of: Statement,
     turns_spent: Statement,
+    use_add: Statement,
+    uses_all: Statement,
     last_done: Statement,
     last_poll: Statement,
     poll_add: Statement,
@@ -324,6 +329,8 @@ impl Session {
                 "WITH d AS (SELECT cost - LAG(cost, 1, cost) OVER (PARTITION BY name ORDER BY id) AS spent, at FROM turns) \
                  SELECT DATE_TRUNC('hour', at) AS hour, SUM(spent) FROM d WHERE at >= $1 GROUP BY DATE_TRUNC('hour', at) ORDER BY hour",
             )?,
+            use_add: db.prepare("INSERT INTO uses (name, n) VALUES ($1, 1) ON CONFLICT (name) DO UPDATE SET n = n + 1")?,
+            uses_all: db.prepare("SELECT name, n FROM uses ORDER BY n DESC, name")?,
             last_done: db.prepare("SELECT id FROM tasks WHERE owner = $1 AND status = 'done' ORDER BY id DESC LIMIT 1")?,
             db,
         })
@@ -742,6 +749,24 @@ impl Session {
             out.push((r.get(0).and_then(Value::as_float64).unwrap_or(0.0), int(r, 1) as u64));
         }
         out.reverse();
+        rows.error().map_or(Ok(out), Err)
+    }
+
+    /// Counts one use of the person's command or button `name`.
+    pub fn used(&self, name: &str) -> Result<()> {
+        self.use_add.execute((name,))?;
+        Ok(())
+    }
+
+    /// Each command and button the person used, and how often, the most
+    /// used first.
+    pub fn uses(&self) -> Result<Vec<(String, i64)>> {
+        let mut rows = self.uses_all.query(())?;
+        let mut out = Vec::new();
+        while rows.advance() {
+            let r = rows.current_row();
+            out.push((text(r, 0).to_owned(), int(r, 1)));
+        }
         rows.error().map_or(Ok(out), Err)
     }
 

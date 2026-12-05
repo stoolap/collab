@@ -1,0 +1,15 @@
+# /uses: how often the person used each command and button, kept on this
+# machine only, the commands never used last
+type "/pause"
+key Return
+settle 1
+type "/resume"
+key Return
+settle 1
+type "/pause"
+key Return
+settle 1
+type "/uses"
+key Return
+settle 1
+shot uses

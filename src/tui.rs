@@ -598,6 +598,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/pause", "let members end the turns under way, then send them nothing new: posts and wakes wait; a restart ends the pause"),
     ("/resume", "end /pause: what waited goes to the members"),
     ("/copy", "copy a recent message, or a code block, command, sha or link in it (tern)"),
+    ("/uses", "how often you used each command and button, kept on this machine only; the commands never used last"),
     ("/help", "this list"),
     ("/quit", "stop every member and leave (Ctrl+D too)"),
 ];
@@ -1164,6 +1165,25 @@ impl App {
 
     fn info(&mut self, text: String) {
         self.entry("collab", None, Kind::Info, text, String::new());
+    }
+
+    /// Counts one use of a command or button of the person's.
+    fn used(&self, name: &str) {
+        if let Err(e) = self.hub.write(|s| s.used(name)) {
+            crate::log!("collab: counting {name}: {e}");
+        }
+    }
+
+    /// /uses: what the person used, the most first, then the commands
+    /// never used.
+    fn uses(&mut self) {
+        let uses = match self.hub.write(|s| s.uses()) {
+            Ok(u) => u,
+            Err(e) => return self.error(format!("database error: {e}")),
+        };
+        let used = uses.iter().map(|(name, n)| format!("{name} {n}")).collect::<Vec<_>>().join(" · ");
+        let never: Vec<&str> = COMMANDS.iter().filter_map(|(c, _)| c.split(' ').next()).filter(|c| !uses.iter().any(|(name, _)| name == c)).collect();
+        self.info(format!("Used: {used}\nNever used: {}", never.join(", ")));
     }
 
     /// A notice of collab's own release, as omp's: "update", a newer one
@@ -2681,8 +2701,12 @@ impl App {
         }
         let human = self.opts.human.clone();
         let (cmd, rest) = text.split_once(' ').map_or((text, ""), |(c, r)| (c, r.trim()));
+        if cmd == "$" || COMMANDS.iter().any(|(c, _)| c.split(' ').next() == Some(cmd)) {
+            self.used(cmd);
+        }
         match cmd {
             "/quit" | "/exit" => self.quit = true,
+            "/uses" => self.uses(),
             "/restart" => self.restart(),
             "/pause" => self.pause(true),
             "/resume" => self.pause(false),
@@ -5003,6 +5027,22 @@ mod tests {
         // no name, or one not in the group: how to use it
         app.submit("/context @nobody");
         assert!(shown(&app).last().is_some_and(|t| t.starts_with("/context @name")));
+    }
+
+    #[test]
+    fn uses_lists_the_commands_used_most_first_then_those_never_used() {
+        let mut app = app();
+        app.submit("/context @nobody");
+        app.submit("/context @nobody");
+        // a message and an unknown word are not commands
+        app.submit("hello all");
+        app.submit("/nosuch");
+        app.submit("/uses");
+        let said = shown(&app).last().cloned().unwrap_or_default();
+        let (used, never) = said.split_once("\nNever used: ").unwrap();
+        assert_eq!(used, "Used: /context 2 · /uses 1");
+        assert!(never.starts_with("/task, /assign, "), "{never}");
+        assert!(!never.contains("/context") && !never.contains("/uses"), "{never}");
     }
 
     #[test]

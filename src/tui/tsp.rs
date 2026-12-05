@@ -252,7 +252,8 @@ fn step_said(kind: &str, body: &str) -> &'static str {
     }
 }
 
-#[derive(Clone)]
+// Debug: a button's use is counted by its variant's name
+#[derive(Clone, Debug)]
 pub(super) enum Msg {
     /// tern submits text into the composer.
     Send(String),
@@ -362,6 +363,16 @@ pub(super) enum Msg {
     PlanVerdict(bool),
 }
 
+/// The name a click's use is counted by, its variant's ("Spend", "Peek");
+/// none for typing, sending and the caret.
+fn button(m: &Msg) -> Option<String> {
+    if matches!(m, Msg::Send(_) | Msg::Edit(..) | Msg::WhyEdit(..) | Msg::Submit | Msg::Focus) {
+        return None;
+    }
+    let name = format!("{m:?}");
+    Some(name.split('(').next().unwrap_or(&name).to_owned())
+}
+
 /// A session when collab runs in tern; none otherwise, or with COLLAB_TSP=0,
 /// which keeps the ratatui screen there for a test.
 pub(super) fn connect() -> Option<Session<Msg>> {
@@ -461,7 +472,14 @@ impl App {
             if let Some(id) = caret.take() {
                 s.focus(sf, Some(id)).map_err(io::Error::other)?;
             }
-            match s.next(wait) {
+            let input = s.next(wait);
+            // a button of the person's, counted; typing and sending are not
+            if let Ok(Some(Input::Msg(m, _))) = &input
+                && let Some(name) = button(m)
+            {
+                self.used(&name);
+            }
+            match input {
                 // Cmd+A selects the composer's text: tern leaves selecting
                 // to the app, as stoolap-tern does it; not the
                 // reply's or a vote's why, which show only part of the text
@@ -4397,6 +4415,16 @@ mod tests {
         );
         assert_eq!(app.hub.seen("alice"), 7);
         assert!(app.entries.last().unwrap().text.contains("its files stay as they are"));
+    }
+
+    #[test]
+    fn a_button_is_counted_by_its_name_and_typing_is_not() {
+        assert_eq!(button(&Msg::Spend).as_deref(), Some("Spend"));
+        assert_eq!(button(&Msg::Peek("alice".into())).as_deref(), Some("Peek"));
+        assert_eq!(button(&Msg::Review(3, "ok".into())).as_deref(), Some("Review"));
+        for typing in [Msg::Send("hi".into()), Msg::Edit(0, 0, "h".into(), 1, 0), Msg::Submit, Msg::Focus] {
+            assert_eq!(button(&typing), None);
+        }
     }
 
     #[test]
