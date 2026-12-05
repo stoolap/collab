@@ -1128,11 +1128,10 @@ impl App {
             }
             term.draw(|f| self.draw(f))?;
             // a working member's spinner and turn time move on their own,
-            // and a check's bar; a toast goes on its own
-            let toast = self.toast().is_some_and(|t| self.entries[t.0].since.elapsed() < TOAST_FOR);
+            // and a check's bar
             // the welcome's logo blooms in frames of 34ms
             let bloom = self.blooming().is_some();
-            let ev = if self.agents.iter().any(|a| a.since.is_some()) || !self.hub.checks().is_empty() || toast || bloom {
+            let ev = if self.agents.iter().any(|a| a.since.is_some()) || !self.hub.checks().is_empty() || bloom {
                 // the spinner's comet steps a dot each 100ms
                 match rx.recv_timeout(Duration::from_millis(if bloom { 34 } else { 100 })) {
                     Ok(ev) => ev,
@@ -4319,7 +4318,7 @@ impl App {
         let footer_h = u16::from(!footer.1.is_empty() || !footer.0.to_string().trim().is_empty());
         // blank rows keep the stream apart from the status line above and
         // the board below; a rule closes the message line
-        let [status, gap, stream, _, working, tasks, queued, ask, list, input, rule, hints] = Layout::vertical([
+        let [status, _, stream, _, working, tasks, queued, ask, list, input, rule, hints] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Length(1),
             Constraint::Min(3),
@@ -4336,7 +4335,6 @@ impl App {
         .areas(f.area());
         f.render_widget(Paragraph::new(self.status_line(status)), status);
         self.draw_stream(f, stream);
-        self.draw_toast(f, gap);
         // a peek asked for, under the status line's
         self.draw_peek(f, stream);
         f.render_widget(Paragraph::new(work), working);
@@ -4940,34 +4938,6 @@ impl App {
             ]));
         }
         lines
-    }
-
-    /// The toast, as tern's, for a few seconds after it came: a message for
-    /// the person, or a notice that moved the work, in its tone, on one
-    /// line at the right of `room`, the blank row under the status line,
-    /// so it covers nothing of the stream.
-    fn draw_toast(&self, f: &mut Frame, room: Rect) {
-        let Some((i, head, sub, tone)) = self.toast().filter(|t| self.entries[t.0].since.elapsed() < TOAST_FOR) else { return };
-        let color = match tone {
-            "success" => Color::Green,
-            "error" => Color::Yellow,
-            _ => Color::Cyan,
-        };
-        // the row's right half, less the mark and a gap at the end
-        let inner = (room.width as usize / 2).saturating_sub(3);
-        let head = cut(&head, inner);
-        let left = inner.saturating_sub(head.chars().count());
-        let sub = if sub.is_empty() || left < 8 { String::new() } else { cut(&format!(" · {sub}"), left) };
-        let line = Line::from(vec![
-            Span::styled("● ", Style::default().fg(color)),
-            Span::styled(head, Style::default().fg(color).add_modifier(Modifier::BOLD)),
-            Span::styled(sub, Style::default().fg(Color::Gray)),
-        ]);
-        let w = line.width() as u16;
-        let area = Rect { x: room.x + room.width.saturating_sub(w + 1), width: w.min(room.width), ..room };
-        f.render_widget(Paragraph::new(line), area);
-        // a click shows it in the stream, as the inbox's Show in stream
-        self.hit(area, tsp::Msg::Goto(i));
     }
 
     /// Over the composer, as tern's queue: each post of the person's a
@@ -6848,9 +6818,6 @@ type Buttoned = (Line<'static>, Vec<(u16, u16, tsp::Msg)>);
 /// How many rows of the / or @ list show over the composer.
 const LIST_ROWS: usize = 8;
 
-/// How long the toast shows what came.
-const TOAST_FOR: Duration = Duration::from_secs(8);
-
 /// The selected entry's background: a dark grey that every 256-colour
 /// terminal has.
 const SELECTED: Color = Color::Indexed(236);
@@ -8722,7 +8689,7 @@ mod tests {
     }
 
     #[test]
-    fn the_dock_says_who_works_and_a_toast_what_came_for_a_while() {
+    fn the_dock_says_who_works_and_no_toast_says_again_what_came() {
         let text = screen("group", 120, 30, false).unwrap();
         // what each busy member does, after a spinner and the time since the first began
         let spun = |l: &str| l.chars().skip(1).take(2).filter(|c| ('\u{2800}'..='\u{28ff}').contains(c)).count() == 2;
@@ -8730,12 +8697,11 @@ mod tests {
             text.lines().any(|l| spun(l) && l.get(7..).is_some_and(|r| r.starts_with(" 2m | @claude asks you · @alice Bash cargo test --release"))),
             "{text}"
         );
-        // a message for the person, one line under the status line, at
-        // its right, over none of the stream
+        // a message for the person shows in the stream and the footer counts
+        // it new; no toast under the status line says it again
         let rows: Vec<&str> = text.lines().collect();
-        assert!(rows[1].trim_start().starts_with("● @bob wrote to you · @semih task 31 is ready"), "{text}");
-        assert!(rows.iter().filter(|l| l.contains("@bob wrote to you")).count() == 1, "{text}");
-        // a few seconds on, it is gone
+        assert!(rows[1].trim().is_empty() && !text.contains("wrote to you"), "{text}");
+        assert!(text.contains("task 31 is ready") && text.contains("My Messages · 1 new"), "{text}");
         let mut app = App::offline(&["alice"]);
         app.posted(Posted {
             id: 1,
@@ -8745,15 +8711,13 @@ mod tests {
             mentions: vec!["semih".into()],
             about: About::default(),
         });
-        assert_eq!(app.toast().map(|t| t.1), Some("@alice wrote to you".to_owned()));
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 20)).unwrap();
         let mut draw = |app: &App| {
             term.draw(|f| app.draw(f)).unwrap();
             buffer_text(term.backend().buffer(), false)
         };
-        assert!(draw(&app).contains("@alice wrote to you"));
-        app.entries[0].since -= Duration::from_secs(9);
-        assert!(!draw(&app).contains("@alice wrote to you"));
+        let text = draw(&app);
+        assert!(text.contains("@semih ok?") && !text.contains("@alice wrote to you"), "{text}");
         // a permission ask's answers are buttons: a click on Deny answers it
         app.agent_event(
             0,
