@@ -348,6 +348,8 @@ pub(super) enum Msg {
     RewindPick(String),
     /// A row of the /rewind picker taken: the member goes back to before it.
     Rewind(String),
+    /// A model of the /model picker taken: its member switches to it.
+    Model(String),
     /// Review on a plan post (its entry): the Plan panel opens on it.
     Plan(usize),
     /// A row of the Plan panel clicked: a note is written on it.
@@ -620,6 +622,14 @@ impl App {
                     self.note_on(row);
                     if self.noting.is_some() {
                         caret = Some(NOTE);
+                    }
+                }
+                Ok(Some(Input::Msg(Msg::Model(m), _))) => {
+                    if let Some((Panel::Model(i), _)) = self.panel
+                        && super::MODELS.contains(&m.as_str())
+                    {
+                        self.panel = None;
+                        self.set_model(i, &m);
                     }
                 }
                 Ok(Some(Input::Msg(Msg::Plan(i), _))) => self.open_plan(i),
@@ -961,6 +971,7 @@ impl App {
             Some((Panel::Copy, _)) => layer.push(self.copy_picker()),
             Some((Panel::Rewind(i), _)) => layer.push(self.rewind_picker(i)),
             Some((Panel::Plan, _)) => layer.extend(self.plan_panel()),
+            Some((Panel::Model(i), _)) => layer.push(self.model_picker(i)),
             // a window of its own in the middle, as the Branch picker is,
             // not a sheet at the stream's side
             Some((Panel::Spend, _)) => layer.push(
@@ -2614,6 +2625,44 @@ impl App {
     /// The /rewind panel, as omp's rewind selector: member `i`'s messages,
     /// newest first, each its time and first line; the picked one whole in
     /// the preview. Enter, or a click on a row, goes back to before it.
+    /// The /model picker: the models member `i` can switch to, the one it
+    /// is on picked and marked.
+    fn model_picker(&self, i: usize) -> Node<Msg> {
+        use ui::PickerItem;
+        let a = &self.agents[i];
+        let on = a.model.as_deref().unwrap_or("default");
+        let items: Vec<PickerItem> = super::MODELS
+            .iter()
+            .map(|&m| {
+                let mut item = PickerItem::new(m, m);
+                let mut detail = match m {
+                    "default" => self.opts.model.as_ref().map_or("Claude Code's own".to_owned(), |d| format!("collab's: {d}")),
+                    _ => String::new(),
+                };
+                if m == on {
+                    detail = if detail.is_empty() { "now".into() } else { format!("{detail} · now") };
+                }
+                if !detail.is_empty() {
+                    item.detail = Some(detail.into());
+                }
+                item.icon = Some(if m == on { "check" } else { "cpu" }.into());
+                item
+            })
+            .collect();
+        ui::picker()
+            .key("model")
+            .size(ui::PickerSize::Md)
+            .title(format!("Model · @{}", a.name))
+            .subtitle(format!("Runs on {}; a switch starts its prompt cache cold", self.model_of(i)))
+            .icon("cpu")
+            .noun("models")
+            .items(items)
+            .selected(on.to_owned())
+            .on_activate(|id| Msg::Model(id.to_owned()))
+            .on_action("close", Msg::ClosePanel)
+            .into()
+    }
+
     fn rewind_picker(&self, i: usize) -> Node<Msg> {
         use ui::PickerItem;
         let a = &self.agents[i];
@@ -4766,6 +4815,31 @@ mod tests {
         app.reviews = vec![(1, "c2".into(), String::new())];
         app.open_diff(1);
         assert_eq!(app.notes, [note("c2")]);
+    }
+
+    #[test]
+    fn model_switches_a_members_model_from_a_picker() {
+        use crate::agents::{AgentEvent, Init};
+        let mut app = app();
+        app.tern = true;
+        let last = |app: &App| app.entries.last().unwrap().text.clone();
+        // the picker: the models, the one it is on picked
+        app.submit("/model @alice");
+        assert!(app.panel == Some((Panel::Model(0), 0)));
+        let s = app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string();
+        assert!(s.contains("Model · @alice") && s.contains(r#""selected":"default""#) && s.contains("Claude Code's own · now"), "{s}");
+        // a switch: kept for its next process, said once
+        app.submit("/model @alice haiku");
+        assert_eq!((app.agents[0].model.as_deref(), last(&app).as_str()), (Some("haiku"), "@alice now runs on haiku; its prompt cache starts cold"));
+        app.submit("/model @alice gpt");
+        assert!(last(&app).contains("not one of opus, sonnet, haiku, fable, default"));
+        assert_eq!(app.agents[0].model.as_deref(), Some("haiku"));
+        app.submit("/model @alice default");
+        assert_eq!(app.agents[0].model, None);
+        // the process's answer: the Member sheet's head says it
+        app.agents[0].init = Some(Init { model: "claude-opus-5-5".into(), ..Init::default() });
+        app.agent_event(0, AgentEvent::Model("claude-haiku-5-5".into()));
+        assert_eq!(app.model_of(0), "claude-haiku-5-5");
     }
 
     #[test]

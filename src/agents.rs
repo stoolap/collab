@@ -168,6 +168,8 @@ pub enum AgentEvent {
     /// The account's usage limits, as its last call left them: the
     /// group's, every member runs on one account.
     Limits(Vec<Limit>),
+    /// The model it switched to (/model), as Claude Code names it.
+    Model(String),
     /// Its context was compacted: on its own when full (or asked), and the
     /// tokens it held before and after (0 when not given).
     Compacted {
@@ -202,6 +204,12 @@ pub enum AgentEvent {
     /// (--prompt-suggestions).
     Suggestion(String),
     Exited,
+}
+
+/// Claude Code's request to switch a running process to `model`; none:
+/// its own default.
+fn set_model(model: Option<&str>) -> Value {
+    json!({"type": "control_request", "request_id": "model", "request": {"subtype": "set_model", "model": model.unwrap_or("default")}})
 }
 
 /// What a process says of itself as it starts: its model, Claude Code's
@@ -302,6 +310,8 @@ pub struct Agent {
     /// told this note first once the one running ends.
     pub rewind_at: Option<String>,
     pub rewound: Option<String>,
+    /// Its own model (/model), over collab's --model; none: that one.
+    pub model: Option<String>,
     /// Whether the process goes on with `session` and has not yet said it
     /// could: if it ends first, the session is gone.
     pub resuming: bool,
@@ -339,6 +349,7 @@ impl Agent {
             last_reply: String::new(),
             rewind_at: None,
             rewound: None,
+            model: None,
             resuming: false,
             first: None,
             brief_due: false,
@@ -477,6 +488,17 @@ impl Agent {
         Ok(())
     }
 
+    /// Its own model from now (none: collab's `default`, else Claude
+    /// Code's): a running process switches at once, its next turn on it;
+    /// a stopped one starts on it.
+    pub fn set_model(&mut self, model: Option<String>, default: Option<&str>) -> io::Result<()> {
+        self.model = model;
+        if self.proc.is_none() {
+            return Ok(());
+        }
+        self.write(&set_model(self.model.as_deref().or(default)))
+    }
+
     pub fn interrupt(&mut self) -> io::Result<()> {
         if matches!(self.status, Status::Working | Status::Asking) {
             self.write(&json!({"type": "control_request", "request_id": "stop", "request": {"subtype": "interrupt"}}))?;
@@ -579,7 +601,7 @@ impl Agent {
         if let Some(n) = &opts.name {
             cmd.arg("--name").arg(format!("{n} · {}", self.name));
         }
-        if let Some(m) = &opts.model {
+        if let Some(m) = self.model.as_ref().or(opts.model.as_ref()) {
             cmd.args(["--model", m]);
         }
         // auto: Claude Code's classifier allows what is safe, the user
@@ -854,6 +876,11 @@ fn events(m: Value) -> Vec<AgentEvent> {
                 if b["type"] == "tool_result" {
                     out.push(AgentEvent::ToolResult { id: s(&b["tool_use_id"]), is_error: b["is_error"] == true, text: result_text(&b["content"]) });
                 }
+            }
+        }
+        Some("control_response") if m["response"]["request_id"] == "model" => {
+            if let Some(model) = m["response"]["response"]["model"].as_str() {
+                out.push(AgentEvent::Model(model.to_owned()));
             }
         }
         Some("control_request") if m["request"]["subtype"] == "can_use_tool" => {
@@ -1192,6 +1219,20 @@ mod tests {
         assert!(matches!(&ev[..], [AgentEvent::Session(s), AgentEvent::Init(i)] if s == "s"
             && (i.model.as_str(), i.version.as_str(), i.mode.as_str()) == ("claude-opus-5-5", "2.1.3", "acceptEdits")
             && i.servers == [("collab".to_owned(), "failed".to_owned())]));
+    }
+
+    #[test]
+    fn a_members_model_switches_live_and_stays_for_its_next_process() {
+        let mut a = Agent::new("bob", std::env::temp_dir(), None, None);
+        // not running: kept for its next start's --model
+        a.set_model(Some("haiku".into()), Some("opus")).unwrap();
+        assert_eq!(a.model.as_deref(), Some("haiku"));
+        // running: the request, its own model or collab's or Claude Code's
+        assert_eq!(set_model(Some("haiku"))["request"], json!({"subtype": "set_model", "model": "haiku"}));
+        assert_eq!(set_model(None)["request"]["model"], "default");
+        // its answer names the model it runs on now
+        let m = json!({"type": "control_response", "response": {"subtype": "success", "request_id": "model", "response": {"model": "claude-haiku-5-5"}}});
+        assert!(matches!(&events(m)[..], [AgentEvent::Model(m)] if m == "claude-haiku-5-5"));
     }
 
     #[test]

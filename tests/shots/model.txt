@@ -1,0 +1,9 @@
+# /model @ann: the models ann can switch to, the one it is on marked; a
+# switch is one line in the stream, its prompt cache starts cold
+type "/model @ann haiku"
+key Return
+settle 1
+type "/model @ann"
+key Return
+settle 1
+shot picker

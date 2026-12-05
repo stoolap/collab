@@ -82,6 +82,8 @@ enum Panel {
     Steps,
     /// A member's messages to go back to before (tern only: /rewind @name).
     Rewind(usize),
+    /// The models a member can switch to (tern only: /model @name).
+    Model(usize),
     /// A plan post line by line, to note and answer (tern only: Review on
     /// its card); which and its notes are in `App::plan`.
     Plan,
@@ -554,6 +556,9 @@ pub(crate) const NAME_FILE: &str = "name";
 pub(crate) const TITLE_FILE: &str = "title";
 
 /// The commands, as /help and the list under a typed `/` show them.
+/// What /model takes: Claude Code's aliases, and collab's own model back.
+const MODELS: [&str; 5] = ["opus", "sonnet", "haiku", "fable", "default"];
+
 const COMMANDS: &[(&str, &str)] = &[
     ("/task title", "add a task to the board"),
     ("/assign 4 @bob", "give task 4 to bob and wake him"),
@@ -570,6 +575,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ),
     ("/context @name", "what fills a member's context, by category, after its turn if it is in one"),
     ("/rewind @name", "take a member's conversation back to before one of its messages; its files stay as they are"),
+    ("/model @name M", "switch a member's model: opus, sonnet, haiku, fable or default"),
     ("/spawn name", "add a member while the group runs"),
     ("/kill @name", "stop a member and take it out; its claimed tasks reopen"),
     ("/rename name", "name this session: shown here, in the terminal's title and in the members' Claude Code sessions; /rename - takes your name away"),
@@ -2306,6 +2312,12 @@ impl App {
             // that leaves "allowed" is said as it does, not again each call
             // that finds it so, though every member's calls report it; an
             // event may carry only some windows, so each is kept by its name
+            // the Member sheet's head says it from now
+            AgentEvent::Model(model) => {
+                if let Some(init) = &mut self.agents[i].init {
+                    init.model = model;
+                }
+            }
             AgentEvent::Limits(limits) => {
                 for l in limits {
                     let was = self.limits.iter().position(|o| o.name == l.name);
@@ -2714,6 +2726,7 @@ impl App {
             "/spawn" => self.spawn(rest),
             "/kill" => self.remove(rest),
             "/rewind" => self.rewind(rest),
+            "/model" => self.model(rest),
             "/stop" if rest == "$" => self.stop_shells(),
             "/stop" => {
                 let mut named = Vec::new();
@@ -2809,6 +2822,45 @@ impl App {
     /// /rewind @name: its points to rewind to, newest first (tern: a
     /// picker); /rewind @name N goes back to the Nth, its conversation
     /// forked just before that message. Files are not rewound.
+    /// /model @name [MODEL]: a member's model, switched at once (its
+    /// next turn on it) and kept for its next process; none: tern's picker,
+    /// or what it runs on and the choices.
+    fn model(&mut self, rest: &str) {
+        let mut words = rest.split_whitespace();
+        let name = words.next().unwrap_or_default().trim_start_matches('@');
+        let Some(i) = agents::find(&self.agents, name).filter(|&i| !self.agents[i].removed) else {
+            return self.info(format!("/model @name MODEL: one of {}", MODELS.join(", ")));
+        };
+        match words.next() {
+            None if self.tern => self.panel = Some((Panel::Model(i), 0)),
+            None => self.info(format!("@{name} runs on {}; /model @{name} MODEL switches it: {}", self.model_of(i), MODELS.join(", "))),
+            Some(m) if MODELS.contains(&m) => self.set_model(i, m),
+            Some(m) => self.info(format!("/model @{name} {m}: not one of {}", MODELS.join(", "))),
+        }
+    }
+
+    /// What member `i` runs on: the model its process said, else the one it
+    /// starts on.
+    fn model_of(&self, i: usize) -> String {
+        let a = &self.agents[i];
+        match a.init.as_ref().filter(|x| !x.model.is_empty()) {
+            Some(x) => x.model.clone(),
+            None => a.model.clone().or(self.opts.model.clone()).unwrap_or_else(|| "Claude Code's default".into()),
+        }
+    }
+
+    /// Member `i` switches to `m` (one of `MODELS`; "default" is collab's
+    /// --model, else Claude Code's own).
+    pub(crate) fn set_model(&mut self, i: usize, m: &str) {
+        let own = (m != "default").then(|| m.to_owned());
+        let a = &mut self.agents[i];
+        let name = a.name.clone();
+        match a.set_model(own, self.opts.model.as_deref()) {
+            Ok(()) => self.info(format!("@{name} now runs on {m}; its prompt cache starts cold")),
+            Err(e) => self.error(format!("could not switch @{name}'s model: {e}")),
+        }
+    }
+
     fn rewind(&mut self, rest: &str) {
         let mut words = rest.split_whitespace();
         let name = words.next().unwrap_or_default().trim_start_matches('@');
@@ -3354,6 +3406,7 @@ impl App {
                 | Panel::Keys
                 | Panel::Diff
                 | Panel::Plan
+                | Panel::Model(_)
                 | Panel::Branch
                 | Panel::Spend
                 | Panel::Copy
