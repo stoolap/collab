@@ -482,7 +482,7 @@ impl App {
         let first = &self.entries[run[0]];
         let rail = |n: usize, at: Option<usize>| -> Vec<Span<'static>> {
             let style = if at.is_some() && at == selected { Style::default().add_modifier(Modifier::REVERSED) } else { dim };
-            let time = if n == 0 { format!("{} {:<who_w$}", first.at, first.who) } else { " ".repeat(6 + who_w - 1) };
+            let time = if n == 0 { format!("{} {:<who_w$}", first.at, first.who) } else { " ".repeat(6 + who_w) };
             vec![Span::styled(time, style), Span::styled(" ┊ ", dim)]
         };
         let mut lines: Vec<Line<'static>> = Vec::new();
