@@ -180,7 +180,7 @@ impl App {
                             (n, Mark::Same)
                         }
                     };
-                    let mut line = super::diff_line(mark, text.chars().take(body_w.saturating_sub(8)).collect());
+                    let mut line = super::diff_line(mark, text.chars().take(body_w.saturating_sub(8)).collect(), body_w.saturating_sub(6));
                     line.spans.insert(0, Span::styled(num.map_or("      ".to_owned(), |n| format!("{n:>5} ")), dim));
                     line.spans.insert(0, Span::raw(indent.clone()));
                     lines.push(line);
@@ -717,7 +717,7 @@ fn native_lines(e: &Entry, w: usize) -> Option<Vec<Vec<Span<'static>>>> {
                         "+" => Mark::Add,
                         _ => Mark::Same,
                     };
-                    out.push(super::diff_line(mark, cut(text, w.saturating_sub(2))).spans);
+                    out.push(super::diff_line(mark, cut(text, w.saturating_sub(3)), w).spans);
                 }
             }
         }

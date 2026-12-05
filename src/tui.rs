@@ -4379,7 +4379,7 @@ impl App {
             let text: Text = match e.kind {
                 Kind::Mine | Kind::Post { .. } | Kind::Text => md::render(body, w, Style::default()).into_iter().map(Line::from).collect::<Vec<_>>().into(),
                 _ => {
-                    let mut lines: Vec<Line> = e.diff.iter().map(|(mark, l)| diff_line(*mark, l.clone())).collect();
+                    let mut lines: Vec<Line> = e.diff.iter().map(|(mark, l)| diff_line(*mark, l.clone(), w)).collect();
                     lines.extend(body.lines().map(|l| Line::raw(l.to_owned())));
                     lines.into()
                 }
@@ -5187,12 +5187,9 @@ impl App {
             let mut line = match num {
                 None => Line::styled(format!(" {text}"), Style::default().fg(Color::Cyan)),
                 Some(num) => {
-                    let color = match mark {
-                        '+' => Color::Green,
-                        '-' => Color::Red,
-                        _ => Color::Gray,
-                    };
-                    Line::from(vec![Span::styled(format!("{num:>5} "), dim), Span::styled(format!("{mark} {text}"), Style::default().fg(color))])
+                    let mut line = diff_line(Mark::of(mark), text, (right.width as usize).saturating_sub(2 + 6));
+                    line.spans.insert(0, Span::styled(format!("{num:>5} "), dim));
+                    line
                 }
             };
             if n == row && id.is_some() {
@@ -5444,14 +5441,7 @@ impl App {
                 for (mark, num, text) in tsp::patch_rows(patch) {
                     lines.push(match num {
                         None => Line::styled(text, Style::default().fg(Color::Cyan)),
-                        Some(_) => {
-                            let color = match mark {
-                                '+' => Color::Green,
-                                '-' => Color::Red,
-                                _ => Color::Gray,
-                            };
-                            Line::styled(format!("{mark} {text}"), Style::default().fg(color))
-                        }
+                        Some(_) => diff_line(Mark::of(mark), text, (right.width as usize).saturating_sub(2)),
                     });
                 }
                 lines.push(Line::raw(""));
@@ -6576,7 +6566,7 @@ impl App {
         let indent = " ".repeat(6 + who_w + 3);
         for (mark, l) in e.diff.iter().take(DIFF_LINES) {
             let l: String = l.chars().take(body_w.saturating_sub(2)).collect();
-            let mut line = diff_line(*mark, l);
+            let mut line = diff_line(*mark, l, body_w);
             line.spans.insert(0, Span::raw(indent.clone()));
             out.push(line);
         }
@@ -6603,6 +6593,17 @@ enum Mark {
     Same,
     Del,
     Add,
+}
+
+impl Mark {
+    /// A patch row's mark ('-', '+', else context).
+    fn of(c: char) -> Mark {
+        match c {
+            '-' => Mark::Del,
+            '+' => Mark::Add,
+            _ => Mark::Same,
+        }
+    }
 }
 
 /// The lines an Edit, MultiEdit or Write call removes and adds. The lines
@@ -6648,7 +6649,11 @@ fn edit_diff(tool: &str, input: &Value) -> Vec<(Mark, String)> {
                 add(&text(e, "old_string"), &text(e, "new_string"));
             }
         }
-        "Write" => add("", &text(input, "content")),
+        // the file is the content: its lines are numbered from 1
+        "Write" => {
+            add("", &text(input, "content"));
+            out.insert(0, (Mark::At, "@@ line 1".into()));
+        }
         _ => {}
     }
     out
@@ -7303,14 +7308,19 @@ fn context_span(tokens: u64, window: u64) -> Option<(String, Style)> {
     Some((format!("{pct}%"), Style::default().fg(color)))
 }
 
-fn diff_line(mark: Mark, l: String) -> Line<'static> {
-    let (sign, style) = match mark {
-        Mark::At => ("", Style::default().fg(Color::Cyan)),
-        Mark::Same => ("  ", Style::default().fg(Color::DarkGray)),
-        Mark::Del => ("- ", Style::default().fg(Color::Red)),
-        Mark::Add => ("+ ", Style::default().fg(Color::Green)),
+/// A diff's line `l` as Claude Code draws it: a removed or added one its
+/// sign in red or green and on a dark red or green ground `w` wide (the
+/// sign's two columns in it), the text in the normal colour; a line
+/// around the change grey.
+fn diff_line(mark: Mark, l: String, w: usize) -> Line<'static> {
+    let (sign, sign_fg, bg) = match mark {
+        Mark::At => return Line::styled(l, Style::default().fg(Color::Cyan)),
+        Mark::Same => return Line::from(vec![Span::raw("  "), Span::styled(l, Style::default().fg(Color::Gray))]),
+        Mark::Del => ("- ", Color::Red, Color::Rgb(72, 24, 28)),
+        Mark::Add => ("+ ", Color::Green, Color::Rgb(22, 62, 34)),
     };
-    Line::from(vec![Span::styled(sign, style), Span::styled(l, style)])
+    let ground = Style::default().bg(bg);
+    Line::from(vec![Span::styled(sign, ground.fg(sign_fg)), Span::styled(format!("{l:<0$}", w.saturating_sub(2)), ground)])
 }
 
 /// How long a call took, for its line: none under a second.
@@ -8040,8 +8050,15 @@ mod tests {
         assert_eq!(d, [(Del, "b".into()), (Del, "c".into()), (Add, "B".into()), (Add, "B2".into())]);
         let input = serde_json::json!({ "edits": [{ "old_string": "x", "new_string": "y" }, { "old_string": "", "new_string": "z" }] });
         assert_eq!(edit_diff("MultiEdit", &input), [(Del, "x".into()), (Add, "y".into()), (Add, "z".into())]);
-        assert_eq!(edit_diff("Write", &serde_json::json!({ "content": "1\n2" })).len(), 2);
+        assert_eq!(edit_diff("Write", &serde_json::json!({ "content": "1\n2" })).len(), 3);
         assert!(edit_diff("Bash", &serde_json::json!({ "command": "ls" })).is_empty());
+        // as Claude Code draws it: a changed line on its ground across the width, the sign coloured
+        let l = diff_line(Mark::of('-'), "x".into(), 20);
+        assert_eq!((l.width(), l.spans[0].style.fg, l.spans[1].style.bg), (20, Some(Color::Red), Some(Color::Rgb(72, 24, 28))));
+        let l = diff_line(Mark::of('+'), "x".into(), 20);
+        assert_eq!((l.width(), l.spans[0].style.fg, l.spans[1].style.bg), (20, Some(Color::Green), Some(Color::Rgb(22, 62, 34))));
+        let l = diff_line(Mark::of(' '), "x".into(), 20);
+        assert_eq!((l.width(), l.spans[1].style.bg), (3, None));
     }
 
     #[test]
@@ -8068,10 +8085,10 @@ mod tests {
         std::fs::write(&f, "other\n").unwrap();
         let d = edit_diff("Edit", &input);
         assert_eq!(d.iter().map(|(m, _)| *m).collect::<Vec<_>>(), [Del, Add]);
-        // a Write is all new: no place, no context
+        // a Write is all new: the file from its line 1, no context
         std::fs::write(&f, "x\ny\n").unwrap();
         let d = edit_diff("Write", &serde_json::json!({ "file_path": f, "content": "x\ny" }));
-        assert_eq!(d, [(Add, "x".into()), (Add, "y".into())]);
+        assert_eq!(d, [(At, "@@ line 1".into()), (Add, "x".into()), (Add, "y".into())]);
     }
 
     #[test]
