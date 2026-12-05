@@ -1878,14 +1878,17 @@ impl App {
                 }
             }
             if !lines.is_empty() {
-                let text = format!("[collab] collab started again; what you held is still yours:{lines}\n\nCall `read`, then go on where you left off.");
+                let text = format!("[collab] collab started again; what you held is still yours:{lines}\n\nGo on where you left off.");
+                // with its read, as a message's wake
+                self.agents[i].read_due = true;
                 self.tell(i, 0, text);
             } else if let Some(who) = asked.filter(|_| !checked && !waking.contains(&name.as_str()) && !self.agents[i].removed && idle > 0) {
                 idle -= 1;
                 let by = if who.is_empty() { String::new() } else { format!(" (@{who} asked for it)") };
                 let text = format!(
-                    "[collab] collab restarted{by} and runs what was merged since. Nothing on the board is yours.\n\nCall `read`, then go on: {next}. If there is nothing, end your turn."
+                    "[collab] collab restarted{by} and runs what was merged since. Nothing on the board is yours.\n\nGo on: {next}. If there is nothing, end your turn."
                 );
+                self.agents[i].read_due = true;
                 self.tell(i, 0, text);
             }
         }
@@ -1971,10 +1974,15 @@ impl App {
             a.turns.push(turn);
         }
         // an idle member's wake goes now, with its read
-        let text = match (about > 0 && a.status == Status::Idle).then(|| server::read_for(&self.hub, &a.name)).flatten() {
+        let now = a.status == Status::Idle && !a.joining;
+        let text = match ((about > 0 || a.read_due) && now).then(|| server::read_for(&self.hub, &a.name)).flatten() {
             Some(read) => agents::woken(&[(about, text)], &read),
+            None if now && std::mem::take(&mut a.read_due) => text + agents::READ_FIRST,
             None => text,
         };
+        if now {
+            a.read_due = false;
+        }
         let waited = a.joining;
         if let Err(e) = a.tell(about, text, &self.paths, &self.opts, i, &self.agent_tx) {
             let name = a.name.clone();
@@ -6051,6 +6059,8 @@ mod tests {
         assert!(app.held[0].2.contains("task 1 is yours"), "{}", app.held[0].2);
         assert_eq!(app.held[1].0, "bob");
         assert!(app.held[1].2.starts_with("[collab] collab restarted (@bob asked for it)"), "{}", app.held[1].2);
+        // each goes with its read, not a word asking for one
+        assert!(app.agents.iter().all(|a| a.read_due) && !app.held.iter().any(|h| h.2.contains("Call `read`")));
         // one woken anyway for what it was told while the restart waited is not woken twice
         app.held.clear();
         app.resume_held(Some("bob"), &["bob"]);

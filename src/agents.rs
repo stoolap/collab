@@ -342,6 +342,9 @@ pub struct Agent {
     /// Started for a wake that waits in `queue` until its collab server
     /// joins, so the wake can carry its read.
     pub joining: bool,
+    /// Whether its next message, collab's own word, carries its read too
+    /// (a restart's wake), or else asks for one.
+    pub read_due: bool,
     /// Whether the brief still has to ride on the next message: a continued
     /// session may keep the system prompt it began with.
     brief_due: bool,
@@ -382,6 +385,7 @@ impl Agent {
             resuming: false,
             first: None,
             joining: false,
+            read_due: false,
             brief_due: false,
             compact_due: false,
             context_due: false,
@@ -445,7 +449,7 @@ impl Agent {
             }
             Status::NotStarted | Status::Exited => {
                 self.start(paths, opts, ix, tx)?;
-                if about > 0 {
+                if about > 0 || self.read_due {
                     self.queue.push((about, text));
                     self.joining = true;
                     return Ok(());
@@ -481,9 +485,10 @@ impl Agent {
         if fresh.is_empty() {
             return Ok(());
         }
-        let text = match fresh.iter().any(|(id, _)| *id > 0).then(read).flatten() {
+        let due = std::mem::take(&mut self.read_due);
+        let text = match (due || fresh.iter().any(|(id, _)| *id > 0)).then(read).flatten() {
             Some(r) => woken(&fresh, &r),
-            None => fresh.into_iter().map(|(_, t)| t).collect::<Vec<_>>().join("\n\n"),
+            None => fresh.into_iter().map(|(_, t)| t).collect::<Vec<_>>().join("\n\n") + if due { READ_FIRST } else { "" },
         };
         self.send_user(&text)
     }
@@ -902,6 +907,10 @@ fn descendants(pid: u32) -> Vec<u32> {
     out.remove(0);
     out
 }
+
+/// What collab's own word that should carry a member's read says when the
+/// read cannot be had.
+pub const READ_FIRST: &str = "\n\nCall `read` first: it has everything new in the group and the task board.";
 
 /// What a member is told with its read: each message's wake ("[collab] #7
 /// @ann wrote to you:\nbody\n\nCall `read` first…", `items` about message 7)
