@@ -72,6 +72,8 @@ pub fn init_schema(db: &Database) -> Result<()> {
         "ALTER TABLE messages ADD COLUMN actor TEXT",
         "ALTER TABLE messages ADD COLUMN task INTEGER",
         "ALTER TABLE messages ADD COLUMN sha TEXT",
+        "ALTER TABLE messages ADD COLUMN step TEXT",
+        "ALTER TABLE messages ADD COLUMN whom TEXT",
     ] {
         match db.execute(sql, ()) {
             Ok(_) | Err(stoolap::Error::DuplicateColumn) => {}
@@ -93,13 +95,33 @@ pub struct Recent {
 
 /// What a notice of collab's is about: its member (the one who claimed,
 /// finished, reviewed, measured or asked, or whose branch it merged or
-/// did not), its task and its commit. Empty for a member's post, and for a
-/// notice from before collab stored it.
+/// did not), its task and its commit, the step it tells of and the other
+/// member it concerns. Empty for a member's post, and for a notice from
+/// before collab stored it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct About {
     pub actor: Option<String>,
     pub task: Option<i64>,
     pub sha: Option<String>,
+    /// What came of it, where a kind has more than one outcome: done.check
+    /// (a check runs first), done.review (its reviewer is woken now),
+    /// done.alone (approved as it is); check.pass (its reviewer is woken),
+    /// check.carry (an approval carries over a rebase), check.alone
+    /// (approved, as no one reviews it), check.fail; review.approve,
+    /// review.back, review.hand (a review handed to another member);
+    /// merge.ok, merge.fail; drop.drop, drop.give; restart.ask,
+    /// restart.failed (its build), restart.giveup (it waited too long).
+    pub step: Option<String>,
+    /// The other member: the reviewer a done or a check's pass wakes, the
+    /// owner a review goes to, the member a review is handed to.
+    pub whom: Option<String>,
+}
+
+impl About {
+    /// The notice of `actor` on `task`, at `step`.
+    pub fn of(actor: &str, task: Option<i64>, step: Option<&str>) -> About {
+        About { actor: Some(actor.to_owned()), task, step: step.map(str::to_owned), ..About::default() }
+    }
 }
 
 /// A task's status, owner, title and the task it is part of.
@@ -213,11 +235,11 @@ pub enum Refusal {
 impl Session {
     pub fn new(db: Database) -> Result<Session> {
         Ok(Session {
-            insert_msg: db.prepare("INSERT INTO messages (id, author, kind, body, actor, task, sha) VALUES ($1, $2, $3, $4, $5, $6, $7)")?,
+            insert_msg: db.prepare("INSERT INTO messages (id, author, kind, body, actor, task, sha, step, whom) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)")?,
             delete_msg: db.prepare("DELETE FROM messages WHERE id = $1 AND author = $2")?,
             read_msgs: db.prepare("SELECT id, author, kind, body FROM messages WHERE id > $1 ORDER BY id LIMIT $2")?,
             older_msgs: db.prepare("SELECT id, author, kind, body FROM messages WHERE id < $1 ORDER BY id DESC LIMIT $2")?,
-            recent_msgs: db.prepare("SELECT id, author, kind, body, at, actor, task, sha FROM messages WHERE kind <> 'join' AND kind <> 'leave' ORDER BY id DESC LIMIT $1")?,
+            recent_msgs: db.prepare("SELECT id, author, kind, body, at, actor, task, sha, step, whom FROM messages WHERE kind <> 'join' AND kind <> 'leave' ORDER BY id DESC LIMIT $1")?,
             last_msg: db.prepare("SELECT MAX(id) FROM messages")?,
             last_task: db.prepare("SELECT MAX(id) FROM tasks")?,
             open_leaves: db.prepare("SELECT COUNT(*) FROM tasks t WHERE t.status = 'open' AND NOT EXISTS (SELECT 1 FROM tasks p WHERE p.parent = t.id)")?,
@@ -358,8 +380,8 @@ impl Session {
     }
 
     pub fn post(&self, id: i64, author: &str, kind: &str, body: &str, about: &About) -> Result<()> {
-        let About { actor, task, sha } = about;
-        self.insert_msg.execute((id, author, kind, body, actor.as_deref(), *task, sha.as_deref()))?;
+        let About { actor, task, sha, step, whom } = about;
+        self.insert_msg.execute((id, author, kind, body, actor.as_deref(), *task, sha.as_deref(), step.as_deref(), whom.as_deref()))?;
         Ok(())
     }
 
@@ -385,6 +407,8 @@ impl Session {
                 about: About {
                     actor: r.get(5).and_then(Value::as_str).map(str::to_owned),
                     task: r.get(6).and_then(Value::as_int64),
+                    step: r.get(8).and_then(Value::as_str).map(str::to_owned),
+                    whom: r.get(9).and_then(Value::as_str).map(str::to_owned),
                     sha: r.get(7).and_then(Value::as_str).map(str::to_owned),
                 },
             });

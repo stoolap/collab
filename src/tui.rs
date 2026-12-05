@@ -968,7 +968,7 @@ impl App {
                         "@{who} the build for your restart failed; collab goes on as it is:\n{}",
                         tail.into_iter().rev().collect::<Vec<_>>().join("\n")
                     );
-                    let _ = self.hub.notice_to("restart", &body, Some(&who), About { actor: Some(who.clone()), ..About::default() });
+                    let _ = self.hub.notice_to("restart", &body, Some(&who), About::of(&who, None, Some("restart.failed")));
                 }
                 self.entry(SYSTEM, None, Kind::Error, "/restart: the build failed; collab goes on as it is (Enter shows why)".into(), out);
             }
@@ -1729,7 +1729,7 @@ impl App {
                     && let Some(url) = pr_url(&text)
                 {
                     let n = url.rsplit('/').next().unwrap_or_default();
-                    let about = About { actor: Some(name.clone()), ..About::default() };
+                    let about = About::of(&name, None, None);
                     let _ = self.hub.notice_to("pr", &format!("@{name} opened PR #{n}: {url}"), None, about);
                 }
                 self.tool_ended(ix, is_error, &text);
@@ -2397,7 +2397,7 @@ impl App {
         let wait = elapsed(RESTART_WAIT);
         let body = format!("@{who} your restart waited {wait} for {} and was given up; collab goes on as it is: ask again", busy.join(" "));
         self.info(format!("the restart waited {wait} for {} and was given up", busy.join(" ")));
-        let _ = self.hub.notice_to("restart", &body, Some(&who), About { actor: Some(who.clone()), ..About::default() });
+        let _ = self.hub.notice_to("restart", &body, Some(&who), About::of(&who, None, Some("restart.giveup")));
         for (name, about, text) in std::mem::take(&mut self.held) {
             if let Some(i) = agents::find(&self.agents, &name) {
                 self.tell(i, about, text);
@@ -2530,7 +2530,7 @@ impl App {
                 "merge",
                 &format!("@{who} {branch} changed since you marked it ready; call ready again for what should be merged"),
                 Some(who),
-                About { actor: Some(who.to_owned()), task: None, sha: marked },
+                About { sha: marked, ..About::of(who, None, Some("merge.fail")) },
             );
             return;
         }
@@ -2542,7 +2542,7 @@ impl App {
                     "@{who} {branch} does not fast-forward {base}: rebase it on {base}, resolve the conflicts, ask for review again, then call ready again"
                 ),
                 Some(who),
-                About { actor: Some(who.to_owned()), task: None, sha: marked },
+                About { sha: marked, ..About::of(who, None, Some("merge.fail")) },
             );
             return;
         }
@@ -2557,7 +2557,7 @@ impl App {
                 let range = format!("{before}..{after}");
                 let stat = head(git(&["diff", "--shortstat", &range])).unwrap_or_default();
                 let task = self.hub.write(|s| s.last_done(who)).ok().flatten();
-                let about = About { actor: Some(who.to_owned()), task, sha: head(git(&["rev-parse", "HEAD"])) };
+                let about = About { sha: head(git(&["rev-parse", "HEAD"])), ..About::of(who, task, Some("merge.ok")) };
                 let _ = self.hub.notice_to("merge", &format!("merged {branch} into {base} ({range}): {stat}"), None, about);
                 // what the whole group spent since the last merge, reviews and
                 // reads too, stays with the merged task as its group cost
@@ -2587,7 +2587,7 @@ impl App {
                         "merge",
                         &format!("@{who} {branch} was not merged; call ready again once it is fixed:\n{why}"),
                         Some(who),
-                        About { actor: Some(who.to_owned()), task: None, sha: marked },
+                        About { sha: marked, ..About::of(who, None, Some("merge.fail")) },
                     );
                 }
                 self.error(why);
@@ -4893,7 +4893,7 @@ mod tests {
         // the merge notice says whose branch, which task and at what commit
         let mut rows = Vec::new();
         app.hub.read(|s| s.recent(1, &mut rows)).unwrap();
-        assert_eq!(rows[0].about, About { actor: Some("alice".into()), task: Some(2), sha: Some(marked.clone()) });
+        assert_eq!(rows[0].about, About { sha: Some(marked.clone()), ..About::of("alice", Some(2), Some("merge.ok")) });
         // a merge git refuses (a file of the main checkout's in the way):
         // the mark is cleared and alice hears why
         git(&["checkout", "-q", "collab/alice"]);

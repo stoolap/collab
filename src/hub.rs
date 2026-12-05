@@ -234,7 +234,7 @@ impl Hub {
         for c in accept {
             let _ = write!(body, "\n- accept: {c}");
         }
-        let about = About { actor: Some(author.to_owned()), task: Some(id), sha: None };
+        let about = About::of(author, Some(id), None);
         self.insert_locked(st, SYSTEM, "task", body, Some(author), None, &about)?;
         Ok(Some(id))
     }

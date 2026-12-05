@@ -1001,18 +1001,39 @@ fn a_notice_keeps_its_member_task_and_commit_as_fields() {
     a.call("claim", json!({"id": 1}));
     a.call("done", json!({"id": 1, "note": "x"}));
     b.call("review", json!({"id": 1, "approve": true, "note": "ok"}));
+    a.call("read", json!({}));
+    a.call("task", json!({"title": "lexer"}));
+    a.call("claim", json!({"id": 2}));
+    a.call("done", json!({"id": 2, "note": "x"}));
+    b.call("review", json!({"id": 2, "approve": false, "note": "no", "findings": ["lexer.rs:1 wrong"]}));
     b.call("read", json!({}));
     b.call("post", json!({"kind": "finding", "body": "task 1 is fine"}));
     let mut rows = Vec::new();
-    g.hub.write(|s| s.recent(10, &mut rows)).unwrap();
-    let about = |kind: &str| rows.iter().find(|r| r.kind == kind).map(|r| r.about.clone()).unwrap();
-    let is = |actor: &str, sha: Option<&str>| collab::hub::About { actor: Some(actor.into()), task: Some(1), sha: sha.map(str::to_owned) };
-    assert_eq!(about("task"), is("alice", None));
-    assert_eq!(about("claim"), is("alice", None));
-    assert_eq!(about("done"), is("alice", Some(&head)));
-    assert_eq!(about("review"), is("bob", Some(&head)));
-    // a member's own post is about nothing collab says
-    assert_eq!(about("finding"), collab::hub::About::default());
+    g.hub.write(|s| s.recent(20, &mut rows)).unwrap();
+    let kinds: Vec<&str> = rows.iter().map(|r| r.kind.as_str()).collect();
+    assert_eq!(kinds, ["task", "claim", "done", "review", "task", "claim", "done", "review", "finding"]);
+    use collab::hub::About;
+    let is = |actor: &str, task: i64, step: Option<&str>, sha: bool, whom: Option<&str>| About {
+        sha: sha.then(|| head.clone()),
+        whom: whom.map(str::to_owned),
+        ..About::of(actor, Some(task), step)
+    };
+    let want = [
+        is("alice", 1, None, false, None),
+        is("alice", 1, None, false, None),
+        // the step that comes next, and who takes it
+        is("alice", 1, Some("done.review"), true, Some("bob")),
+        is("bob", 1, Some("review.approve"), true, Some("alice")),
+        is("alice", 2, None, false, None),
+        is("alice", 2, None, false, None),
+        is("alice", 2, Some("done.review"), true, Some("bob")),
+        is("bob", 2, Some("review.back"), true, Some("alice")),
+        // a member's own post is about nothing collab says
+        About::default(),
+    ];
+    for (r, w) in rows.iter().zip(want) {
+        assert_eq!(r.about, w, "{}", r.body);
+    }
 }
 
 #[test]
