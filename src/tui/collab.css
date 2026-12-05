@@ -58,6 +58,39 @@ box-shadow: 0 18px 48px light-dark(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.55)), 0 
 [data-role='collab.logo'] { margin: 0 0 8px; color: var(--sf-c-accent); }
 [data-role='collab.logo'] .sf-img-frame { box-shadow: none; background: none; }
 [data-role='collab.logo'] .sf-img-svg { width: 72px !important; height: 68px !important; }
+/* The bloom (semih #4885): the logo's dots come one by one from the centre out, in the golden-angle order they
+   are drawn in; each pops a little past its size and settles. tern keeps no style attribute in an svg and has no
+   sibling-index(), so each dot's delay is its own nth-child rule, 35ms apart */
+@keyframes collab-bloom { from { opacity: 0; transform: scale(0); } }
+[data-role='collab.logo'] circle { transform-box: fill-box; transform-origin: center; animation: collab-bloom 0.5s cubic-bezier(0.3, 1.45, 0.5, 1) both; }
+[data-role='collab.logo'] circle:nth-child(2) { animation-delay: 35ms; }
+[data-role='collab.logo'] circle:nth-child(3) { animation-delay: 70ms; }
+[data-role='collab.logo'] circle:nth-child(4) { animation-delay: 105ms; }
+[data-role='collab.logo'] circle:nth-child(5) { animation-delay: 140ms; }
+[data-role='collab.logo'] circle:nth-child(6) { animation-delay: 175ms; }
+[data-role='collab.logo'] circle:nth-child(7) { animation-delay: 210ms; }
+[data-role='collab.logo'] circle:nth-child(8) { animation-delay: 245ms; }
+[data-role='collab.logo'] circle:nth-child(9) { animation-delay: 280ms; }
+[data-role='collab.logo'] circle:nth-child(10) { animation-delay: 315ms; }
+[data-role='collab.logo'] circle:nth-child(11) { animation-delay: 350ms; }
+[data-role='collab.logo'] circle:nth-child(12) { animation-delay: 385ms; }
+[data-role='collab.logo'] circle:nth-child(13) { animation-delay: 420ms; }
+[data-role='collab.logo'] circle:nth-child(14) { animation-delay: 455ms; }
+[data-role='collab.logo'] circle:nth-child(15) { animation-delay: 490ms; }
+[data-role='collab.logo'] circle:nth-child(16) { animation-delay: 525ms; }
+[data-role='collab.logo'] circle:nth-child(17) { animation-delay: 560ms; }
+[data-role='collab.logo'] circle:nth-child(18) { animation-delay: 595ms; }
+[data-role='collab.logo'] circle:nth-child(19) { animation-delay: 630ms; }
+[data-role='collab.logo'] circle:nth-child(20) { animation-delay: 665ms; }
+[data-role='collab.logo'] circle:nth-child(21) { animation-delay: 700ms; }
+[data-role='collab.logo'] circle:nth-child(22) { animation-delay: 735ms; }
+[data-role='collab.logo'] circle:nth-child(23) { animation-delay: 770ms; }
+[data-role='collab.logo'] circle:nth-child(24) { animation-delay: 805ms; }
+[data-role='collab.logo'] circle:nth-child(25) { animation-delay: 840ms; }
+[data-role='collab.logo'] circle:nth-child(26) { animation-delay: 875ms; }
+[data-role='collab.logo'] circle:nth-child(27) { animation-delay: 910ms; }
+[data-role='collab.logo'] circle:nth-child(28) { animation-delay: 945ms; }
+[data-role='collab.logo'] circle:nth-child(n+29) { animation-delay: 980ms; }
 [data-role='collab.word'] { font-size: 30px; font-weight: 600; letter-spacing: -0.01em; }
 [data-role='collab.version'] { font-size: 12px; opacity: 0.5; font-variant-numeric: tabular-nums; }
 [data-role='collab.members'] { margin-top: 14px; color: var(--sf-c-accent); font-weight: 500; }
