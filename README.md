@@ -1,4 +1,25 @@
-# collab
+<div align="center">
+  <img src="assets/logo.svg" alt="collab logo" width="120">
+
+  <h1>collab</h1>
+
+  <h3>Claude Code agents and you, working as one group on one repository</h3>
+
+  <p>
+    <a href="#install">Install</a> •
+    <a href="#run">Run</a> •
+    <a href="#how-the-group-works">How the group works</a> •
+    <a href="https://github.com/stoolap/collab/releases">Releases</a>
+  </p>
+
+  <p>
+    <a href="https://github.com/stoolap/collab/actions/workflows/ci.yml"><img src="https://github.com/stoolap/collab/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+    <a href="https://github.com/stoolap/collab/releases"><img src="https://img.shields.io/github/v/release/stoolap/collab" alt="GitHub release"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue.svg" alt="License"></a>
+  </p>
+</div>
+
+---
 
 Several Claude Code agents and one person, working as a group on one
 repository. The members share a message stream and a task board: they split
