@@ -249,11 +249,13 @@ pub(super) fn tray_card(a: &Agent, board: &str) -> Node<Msg> {
         }
         meta = meta.child(line(format!("{id}{over} · {}", part_of(title).1), "model", "omp.tray.model").prop("grow", 1).prop("shrink", 1));
     }
-    // the model it runs on, by its family: "claude-haiku-5-5" is haiku
+    // the model it runs on, by its family: "claude-haiku-5-5" is haiku; and
+    // its own effort, "opus · high"
     let model = a.init.as_ref().map(|x| x.model.as_str()).filter(|m| !m.is_empty()).or(a.model.as_deref());
-    if let Some(m) = model {
-        let short = crate::tui::MODELS.iter().find(|f| m.contains(*f)).copied().unwrap_or(m);
-        meta = meta.child(line(short.to_owned(), "runs", "omp.tray.stats"));
+    let short = model.map(|m| crate::tui::MODELS.iter().find(|f| m.contains(*f)).copied().unwrap_or(m));
+    let runs: Vec<&str> = short.into_iter().chain(a.effort.as_deref()).collect();
+    if !runs.is_empty() {
+        meta = meta.child(line(runs.join(" · "), "runs", "omp.tray.stats"));
     }
     // the context as a bar of its window, warning past 70% and bad past
     // 90%, where a compaction nears, as the ratatui status line has it;

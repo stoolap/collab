@@ -350,6 +350,8 @@ pub(super) enum Msg {
     Rewind(String),
     /// A model of the /model picker taken: its member switches to it.
     Model(String),
+    /// A level of the /effort picker taken: its member thinks at it.
+    Effort(String),
     /// Review on a plan post (its entry): the Plan panel opens on it.
     Plan(usize),
     /// A row of the Plan panel clicked: a note is written on it.
@@ -630,6 +632,14 @@ impl App {
                     {
                         self.panel = None;
                         self.set_model(i, &m);
+                    }
+                }
+                Ok(Some(Input::Msg(Msg::Effort(e), _))) => {
+                    if let Some((Panel::Effort(i), _)) = self.panel
+                        && super::EFFORTS.contains(&e.as_str())
+                    {
+                        self.panel = None;
+                        self.set_effort(i, &e);
                     }
                 }
                 Ok(Some(Input::Msg(Msg::Plan(i), _))) => self.open_plan(i),
@@ -972,6 +982,7 @@ impl App {
             Some((Panel::Rewind(i), _)) => layer.push(self.rewind_picker(i)),
             Some((Panel::Plan, _)) => layer.extend(self.plan_panel()),
             Some((Panel::Model(i), _)) => layer.push(self.model_picker(i)),
+            Some((Panel::Effort(i), _)) => layer.push(self.effort_picker(i)),
             // a window of its own in the middle, as the Branch picker is,
             // not a sheet at the stream's side
             Some((Panel::Spend, _)) => layer.push(
@@ -2659,6 +2670,48 @@ impl App {
             .items(items)
             .selected(on.to_owned())
             .on_activate(|id| Msg::Model(id.to_owned()))
+            .on_action("close", Msg::ClosePanel)
+            .into()
+    }
+
+    /// The /effort picker, as omp's thinking selector: the levels member
+    /// `i` can think at, each with a bar of its depth (default none), the
+    /// one it is at picked and marked.
+    fn effort_picker(&self, i: usize) -> Node<Msg> {
+        use ui::{PickerColumn, PickerItem};
+        let a = &self.agents[i];
+        let on = a.effort.as_deref().unwrap_or("default");
+        let levels = super::EFFORTS.len() - 1;
+        let items: Vec<PickerItem> = super::EFFORTS
+            .iter()
+            .enumerate()
+            .map(|(n, &e)| {
+                let mut item = PickerItem::new(e, e);
+                let mut detail = if e == "default" { "Claude Code's own".to_owned() } else { String::new() };
+                if e == on {
+                    detail = if detail.is_empty() { "now".into() } else { format!("{detail} · now") };
+                }
+                if !detail.is_empty() {
+                    item.detail = Some(detail.into());
+                }
+                if e != "default" {
+                    item.facts.insert("depth".into(), ((n + 1) as f64 / levels as f64).into());
+                }
+                item.icon = Some(if e == on { "check" } else { "brain" }.into());
+                item
+            })
+            .collect();
+        ui::picker()
+            .key("effort")
+            .size(ui::PickerSize::Md)
+            .title(format!("Effort · @{}", a.name))
+            .subtitle("How hard it thinks: more is slower and costs more; its prompt cache stays".to_owned())
+            .icon("brain")
+            .noun("levels")
+            .items(items)
+            .columns(vec![PickerColumn { id: "depth".into(), format: Some(ui::ColumnFormat::Bar), ..Default::default() }])
+            .selected(on.to_owned())
+            .on_activate(|id| Msg::Effort(id.to_owned()))
             .on_action("close", Msg::ClosePanel)
             .into()
     }
@@ -4848,6 +4901,31 @@ mod tests {
         app.submit("/model @alice sonnet");
         assert_eq!(runs(&app).unwrap()["p"]["text"], "sonnet");
         assert!(app.agents[0].cache.is_none());
+    }
+
+    #[test]
+    fn effort_sets_how_hard_a_member_thinks_from_a_picker() {
+        let mut app = app();
+        app.tern = true;
+        let last = |app: &App| app.entries.last().unwrap().text.clone();
+        // the picker: the levels with their depth, default picked
+        app.submit("/effort @alice");
+        assert!(app.panel == Some((Panel::Effort(0), 0)));
+        let s = app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string();
+        assert!(s.contains("Effort · @alice") && s.contains(r#""selected":"default""#) && s.contains(r#""depth":1.0"#), "{s}");
+        // a switch: kept for its next process, said once; its cache stays
+        app.agents[0].cache = Some((std::time::Instant::now(), Duration::from_secs(3600)));
+        app.submit("/effort @alice max");
+        assert_eq!((app.agents[0].effort.as_deref(), last(&app).as_str()), (Some("max"), "@alice now thinks at max"));
+        assert!(app.agents[0].cache.is_some());
+        app.submit("/effort @alice hard");
+        assert!(last(&app).contains("not one of low, medium, high, xhigh, max, default"));
+        // its tray card says it beside the model
+        app.agents[0].model = Some("opus".into());
+        let card = tray_card(&app.agents[0], "").to_json().to_string();
+        assert!(card.contains(r#""text":"opus · max""#), "{card}");
+        app.submit("/effort @alice default");
+        assert_eq!(app.agents[0].effort, None);
     }
 
     #[test]

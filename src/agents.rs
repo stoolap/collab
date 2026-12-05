@@ -212,6 +212,12 @@ fn set_model(model: Option<&str>) -> Value {
     json!({"type": "control_request", "request_id": "model", "request": {"subtype": "set_model", "model": model.unwrap_or("default")}})
 }
 
+/// Claude Code's request to set a running process's effort; none: its own
+/// default.
+fn set_effort(effort: Option<&str>) -> Value {
+    json!({"type": "control_request", "request_id": "effort", "request": {"subtype": "apply_flag_settings", "settings": {"effortLevel": effort}}})
+}
+
 /// What a process says of itself as it starts: its model, Claude Code's
 /// version, its permission mode and its MCP servers with their status
 /// ("connected", "failed", …).
@@ -312,6 +318,8 @@ pub struct Agent {
     pub rewound: Option<String>,
     /// Its own model (/model), over collab's --model; none: that one.
     pub model: Option<String>,
+    /// Its own effort (/effort); none: Claude Code's default.
+    pub effort: Option<String>,
     /// Whether the process goes on with `session` and has not yet said it
     /// could: if it ends first, the session is gone.
     pub resuming: bool,
@@ -350,6 +358,7 @@ impl Agent {
             rewind_at: None,
             rewound: None,
             model: None,
+            effort: None,
             resuming: false,
             first: None,
             brief_due: false,
@@ -513,6 +522,17 @@ impl Agent {
         self.write(&set_model(self.model.as_deref().or(default)))
     }
 
+    /// Its own effort from now (none: Claude Code's default): a running
+    /// process switches at once, a stopped one starts on it. Its cache
+    /// stays: the model is the same.
+    pub fn set_effort(&mut self, effort: Option<String>) -> io::Result<()> {
+        self.effort = effort;
+        if self.proc.is_none() {
+            return Ok(());
+        }
+        self.write(&set_effort(self.effort.as_deref()))
+    }
+
     pub fn interrupt(&mut self) -> io::Result<()> {
         if matches!(self.status, Status::Working | Status::Asking) {
             self.write(&json!({"type": "control_request", "request_id": "stop", "request": {"subtype": "interrupt"}}))?;
@@ -617,6 +637,9 @@ impl Agent {
         }
         if let Some(m) = self.model.as_ref().or(opts.model.as_ref()) {
             cmd.args(["--model", m]);
+        }
+        if let Some(e) = &self.effort {
+            cmd.args(["--effort", e]);
         }
         // auto: Claude Code's classifier allows what is safe, the user
         // answers only the rest
@@ -1251,6 +1274,19 @@ mod tests {
         // its answer names the model it runs on now
         let m = json!({"type": "control_response", "response": {"subtype": "success", "request_id": "model", "response": {"model": "claude-haiku-5-5"}}});
         assert!(matches!(&events(m)[..], [AgentEvent::Model(m)] if m == "claude-haiku-5-5"));
+    }
+
+    #[test]
+    fn a_members_effort_switches_live_and_keeps_its_cache() {
+        let mut a = Agent::new("bob", std::env::temp_dir(), None, None);
+        a.cache = Some((Instant::now(), Duration::from_secs(3600)));
+        // not running: kept for its next start's --effort
+        a.set_effort(Some("low".into())).unwrap();
+        assert_eq!(a.effort.as_deref(), Some("low"));
+        assert!(a.cache.is_some());
+        // running: the request; none goes back to Claude Code's default
+        assert_eq!(set_effort(Some("max"))["request"], json!({"subtype": "apply_flag_settings", "settings": {"effortLevel": "max"}}));
+        assert_eq!(set_effort(None)["request"]["settings"]["effortLevel"], Value::Null);
     }
 
     #[test]

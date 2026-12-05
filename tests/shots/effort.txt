@@ -1,0 +1,23 @@
+# /effort @ann: the levels ann can think at, each with a bar of its depth,
+# the one it is at marked; its tray card says it beside the model, its
+# cache still warm
+type "@ann run the tests"
+key Return
+settle 1
+# real time for ann's play: settle's waits are app time
+split down
+run "sleep 3" done
+close
+settle 2
+type "/effort @ann high"
+key Return
+settle 1
+type "/effort @ann"
+key Return
+settle 1
+shot picker
+key Escape
+settle 1
+click 247 565
+settle 1
+shot card

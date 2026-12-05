@@ -84,6 +84,8 @@ enum Panel {
     Rewind(usize),
     /// The models a member can switch to (tern only: /model @name).
     Model(usize),
+    /// The effort levels a member can think at (tern only: /effort @name).
+    Effort(usize),
     /// A plan post line by line, to note and answer (tern only: Review on
     /// its card); which and its notes are in `App::plan`.
     Plan,
@@ -559,6 +561,10 @@ pub(crate) const TITLE_FILE: &str = "title";
 /// What /model takes: Claude Code's aliases, and collab's own model back.
 const MODELS: [&str; 5] = ["opus", "sonnet", "haiku", "fable", "default"];
 
+/// The effort levels a member can think at (/effort), least first; default:
+/// Claude Code's own.
+const EFFORTS: [&str; 6] = ["low", "medium", "high", "xhigh", "max", "default"];
+
 const COMMANDS: &[(&str, &str)] = &[
     ("/task title", "add a task to the board"),
     ("/assign 4 @bob", "give task 4 to bob and wake him"),
@@ -576,6 +582,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/context @name", "what fills a member's context, by category, after its turn if it is in one"),
     ("/rewind @name", "take a member's conversation back to before one of its messages; its files stay as they are"),
     ("/model @name M", "switch a member's model: opus, sonnet, haiku, fable or default"),
+    ("/effort @name L", "set how hard a member thinks: low, medium, high, xhigh, max or default"),
     ("/spawn name", "add a member while the group runs"),
     ("/kill @name", "stop a member and take it out; its claimed tasks reopen"),
     ("/rename name", "name this session: shown here, in the terminal's title and in the members' Claude Code sessions; /rename - takes your name away"),
@@ -2738,6 +2745,7 @@ impl App {
             "/kill" => self.remove(rest),
             "/rewind" => self.rewind(rest),
             "/model" => self.model(rest),
+            "/effort" => self.effort(rest),
             "/stop" if rest == "$" => self.stop_shells(),
             "/stop" => {
                 let mut named = Vec::new();
@@ -2869,6 +2877,38 @@ impl App {
         match a.set_model(own, self.opts.model.as_deref()) {
             Ok(()) => self.info(format!("@{name} now runs on {m}; its prompt cache starts cold")),
             Err(e) => self.error(format!("could not switch @{name}'s model: {e}")),
+        }
+    }
+
+    /// /effort @name [LEVEL]: how hard a member thinks, switched at once
+    /// and kept for its next process; none: tern's picker, or its level
+    /// and the choices.
+    fn effort(&mut self, rest: &str) {
+        let mut words = rest.split_whitespace();
+        let name = words.next().unwrap_or_default().trim_start_matches('@');
+        let Some(i) = agents::find(&self.agents, name).filter(|&i| !self.agents[i].removed) else {
+            return self.info(format!("/effort @name LEVEL: one of {}", EFFORTS.join(", ")));
+        };
+        match words.next() {
+            None if self.tern => self.panel = Some((Panel::Effort(i), 0)),
+            None => {
+                let now = self.agents[i].effort.clone().unwrap_or_else(|| "Claude Code's default".into());
+                self.info(format!("@{name} thinks at {now}; /effort @{name} LEVEL switches it: {}", EFFORTS.join(", ")))
+            }
+            Some(e) if EFFORTS.contains(&e) => self.set_effort(i, e),
+            Some(e) => self.info(format!("/effort @{name} {e}: not one of {}", EFFORTS.join(", "))),
+        }
+    }
+
+    /// Member `i` thinks at `e` from now (one of `EFFORTS`; "default" is
+    /// Claude Code's own).
+    pub(crate) fn set_effort(&mut self, i: usize, e: &str) {
+        let own = (e != "default").then(|| e.to_owned());
+        let a = &mut self.agents[i];
+        let name = a.name.clone();
+        match a.set_effort(own) {
+            Ok(()) => self.info(format!("@{name} now thinks at {e}")),
+            Err(err) => self.error(format!("could not switch @{name}'s effort: {err}")),
         }
     }
 
@@ -3418,6 +3458,7 @@ impl App {
                 | Panel::Diff
                 | Panel::Plan
                 | Panel::Model(_)
+                | Panel::Effort(_)
                 | Panel::Branch
                 | Panel::Spend
                 | Panel::Copy
@@ -5962,7 +6003,7 @@ mod tests {
         assert!(!text.contains("could not reach"), "a member was started:\n{text}");
         assert_eq!(text.lines().count(), 26);
         assert!(text.lines().all(|l| !l.ends_with(' ')));
-        assert!(screen("commands", 110, 30, false).unwrap().contains("/restart"));
+        assert!(screen("commands", 110, 31, false).unwrap().contains("/restart"));
         assert!(screen("nope", 110, 26, false).is_err());
         // in color, styles become ANSI escapes
         assert_eq!(sgr(Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)), "\x1b[1;33m");
