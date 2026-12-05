@@ -910,7 +910,8 @@ impl App {
             ui::overlay()
                 .key("inbox")
                 .head("My messages")
-                .size(ui::OverlaySize::Lg)
+                // one size, as big as Plan's, whether a list or a post
+                .size(ui::OverlaySize::Full)
                 .modal(true)
                 .prop("actions", serde_json::json!({"outside": "close"}))
                 .on_action("close", Msg::ClosePanel)
@@ -1305,10 +1306,10 @@ impl App {
         // which tern draws as an icon in the text; with no icon slot the
         // tone shows on the text, through collab's sheet.
         let n = self.unread.len();
-        // beside the composer the room is short: the count stays, the key goes
-        let key = if self.wide { "" } else { " · Ctrl+G" };
-        let inbox =
-            if n == 0 { ui::seg(format!("{ENVELOPE}My Messages")) } else { ui::seg(format!("{ENVELOPE}My Messages · {n} new{key}")).tone(Tone::Warning) };
+        // its key always, as it is how one learns it; beside the composer
+        // the room is short, so with news its name goes, the count stays
+        let name = if self.wide && n > 0 { "" } else { "My Messages · " };
+        let inbox = if n == 0 { ui::seg(format!("{ENVELOPE}{name}Ctrl+K")) } else { ui::seg(format!("{ENVELOPE}{name}{n} new · Ctrl+K")).tone(Tone::Warning) };
         // on the welcome there is nothing in it, and the keys are in its tip's /help
         if !fresh || n > 0 {
             bar = bar.child(inbox.key("unread").prop("priority", 3).on_click(Msg::Inbox));
@@ -1988,6 +1989,12 @@ impl App {
     /// Ctrl+G picked the oldest message for the person.
     fn tern_key(&mut self, k: KeyEvent) -> Option<usize> {
         // typing or deleting replaces the selection; any other key drops it
+        // Ctrl+K: My Messages, opened or closed (Ctrl+G is tern's own
+        // draft editor while something is written)
+        if k.code == KeyCode::Char('k') && k.modifiers == KeyModifiers::CONTROL {
+            self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Inbox)).then_some((Panel::Inbox, 0));
+            return None;
+        }
         let typed = matches!(k.code, KeyCode::Char(_)) && !k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
         let deleted = matches!(k.code, KeyCode::Backspace | KeyCode::Delete);
         let cut = self.input.take_all() && (typed || deleted);
@@ -4337,23 +4344,31 @@ mod tests {
         // the bar's seg shows its tone on a bell, and a click goes to it
         let bar = dock.child_nodes().iter().find(|n| n.kind() == "status").unwrap().to_json();
         let seg = bar["c"].as_array().unwrap().iter().find(|s| s["p"]["key"] == "unread").expect("the seg");
-        assert_eq!(seg["p"]["text"], format!("{ENVELOPE}My Messages · 1 new · Ctrl+G"));
-        // beside the composer the key goes, the count stays
+        assert_eq!(seg["p"]["text"], format!("{ENVELOPE}My Messages · 1 new · Ctrl+K"));
+        // beside the composer the key stays too, as it is how one learns
+        // it; the name goes for the room
         app.wide = true;
         let bar = app.view().regions()[1].unwrap().child_nodes().iter().find(|n| n.kind() == "status").unwrap().to_json();
         let seg = bar["c"].as_array().unwrap().iter().find(|s| s["p"]["key"] == "unread").expect("the seg").clone();
-        assert_eq!(seg["p"]["text"], format!("{ENVELOPE}My Messages · 1 new"));
+        assert_eq!(seg["p"]["text"], format!("{ENVELOPE}1 new · Ctrl+K"));
         app.wide = false;
         // a click on it opens the person's inbox: the posts to it, newest first
         app.posted(post(3, "semih", "@semih and this?"));
         app.panel = Some((Panel::Inbox, 0));
         let view = app.view();
         let sheet = view.regions()[2].expect("the layer").child_nodes()[0].to_json();
-        // a wide window in the middle, as Spend, not a sheet at a side
+        // a big window in the middle, one size for the list and a post,
+        // not a sheet at a side
         assert_eq!(
             (&sheet["p"]["head"], sheet["p"].get("side"), &sheet["p"]["size"], &sheet["p"]["modal"]),
-            (&serde_json::json!("My messages"), None, &serde_json::json!("lg"), &serde_json::json!(true))
+            (&serde_json::json!("My messages"), None, &serde_json::json!("full"), &serde_json::json!(true))
         );
+        // Ctrl+K closes it, and opens it again
+        let ctrl_k = KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL);
+        app.tern_key(ctrl_k);
+        assert!(app.panel.is_none());
+        app.tern_key(ctrl_k);
+        assert!(matches!(app.panel, Some((Panel::Inbox, _))));
         // an × at its head closes it
         assert!(sheet.to_string().contains(r#""icon":"x""#), "{sheet}");
         // a mail list: who and the kind, the first line, "new" while unread,
@@ -4414,7 +4429,7 @@ mod tests {
         assert!(!view.regions()[0].unwrap().to_json().to_string().contains("for you"));
         let bar = view.regions()[1].unwrap().child_nodes().iter().find(|n| n.kind() == "status").unwrap().to_json();
         let seg = bar["c"].as_array().unwrap().iter().find(|s| s["p"]["key"] == "unread").expect("the seg");
-        assert_eq!((&seg["p"]["text"], seg["p"].get("tone")), (&serde_json::json!(format!("{ENVELOPE}My Messages")), None));
+        assert_eq!((&seg["p"]["text"], seg["p"].get("tone")), (&serde_json::json!(format!("{ENVELOPE}My Messages · Ctrl+K")), None));
         // the reply under a post read whole takes the keys; sent, it names
         // the post and quotes it without waking anyone
         // a draft in the composer waits aside, not sent as the reply, and
