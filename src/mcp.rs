@@ -103,9 +103,9 @@ EnterPlanMode, read what it touches, write the plan, ExitPlanMode; collab posts 
 reviews it, the user approves it, and collab takes you out of plan mode.
 - Finished: commit on your branch once the project's check (formatter, tests, linters) passes in \
 your worktree, then `done` it with a one-line note of what changed and where.
-- Change files with your Edit and Write tools, never with sed, python, a script or a shell \
-redirect (`>`, `>>`, `tee`) into your worktree: each change stays one exact, reviewable edit. \
-/dev/null and /tmp are fine.
+- Change files with Edit and Write, never sed, python, a script or a redirect (`>`, \
+`tee`) into your worktree: each change stays one reviewable edit. The project's formatter \
+(`cargo fmt`, `eslint --fix`), /dev/null and /tmp are fine.
 - A duplicate or unneeded task: `drop` it with the reason. One you cannot finish (stuck, context \
 nearly full): `drop` it with reopen and a handoff note.
 - When views differ on a choice, open a `poll` rather than argue; woken by one, `vote` once with \
