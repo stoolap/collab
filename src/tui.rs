@@ -3312,9 +3312,12 @@ impl App {
             }
             KeyCode::Esc => {
                 self.sel = None;
-                self.lift.set(0);
-                self.input.clear();
-                self.pasted.clear();
+                // lifted, it returns the stream to its end, as the stream's
+                // last row says, and keeps what is written
+                if self.lift.replace(0) == 0 {
+                    self.input.clear();
+                    self.pasted.clear();
+                }
             }
             KeyCode::Up => self.select(-1),
             KeyCode::Down => self.select(1),
@@ -8020,10 +8023,13 @@ mod tests {
         let after = text(&app);
         assert_eq!(rows(&after), rows(&before));
         assert!(after.contains("↓ 1 newer below: Esc returns to the end"), "{after}");
-        // Esc returns to the end
+        // Esc returns to the end and keeps what is written; a second clears it
+        app.input.insert_str("draft");
         app.handle(Ev::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
         let s = text(&app);
-        assert!(s.contains("new post") && !s.contains("below:"), "{s}");
+        assert!(s.contains("new post") && !s.contains("below:") && app.input.text() == "draft", "{s}");
+        app.handle(Ev::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
+        assert_eq!(app.input.text(), "");
     }
 
     #[test]
