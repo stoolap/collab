@@ -3284,8 +3284,12 @@ impl App {
                             self.sel = None;
                         }
                         // an edit opens in place, numbered as its card, as
-                        // a click on its head does
-                        None if !self.tern && matches!(self.entries[s].kind, Kind::Tool(_)) && !self.entries[s].diff.is_empty() => {
+                        // a click on its head does; a failed one opens its
+                        // error in the box
+                        None if !self.tern
+                            && matches!(self.entries[s].kind, Kind::Tool(ToolState::Ok | ToolState::Running))
+                            && !self.entries[s].diff.is_empty() =>
+                        {
                             let open = self.opened.contains(&s);
                             self.on_msg(tsp::Msg::Unfold(s, !open));
                         }
@@ -7757,12 +7761,21 @@ mod tests {
         assert!(app.detail.is_none() && s.contains("15 + let x15 = 15;") && !s.contains("more lines"), "{s}");
         enter(&mut app);
         assert!(!app.opened.contains(&w) && !text(&app).contains("let x15"));
-        // a call's whole output is still its box
+        // a call's whole output is still its box, and a failed edit's error
         tool(&mut app, "2", "ls");
         let b = app.entries.len() - 1;
         app.sel = Some(b);
         enter(&mut app);
         assert_eq!(app.detail, Some((b, 0)));
+        app.detail = None;
+        let input = serde_json::json!({ "file_path": "/x/a.rs", "old_string": "a", "new_string": "b" });
+        app.agent_event(0, AgentEvent::ToolUse { id: "3".into(), name: "Edit".into(), input });
+        app.agent_event(0, AgentEvent::ToolResult { id: "3".into(), is_error: true, text: "String to replace not found in file.".into() });
+        let f = app.entries.len() - 1;
+        assert!(!app.entries[f].diff.is_empty() && app.entries[f].kind == Kind::Tool(ToolState::Failed));
+        app.sel = Some(f);
+        enter(&mut app);
+        assert_eq!(app.detail, Some((f, 0)));
     }
 
     #[test]
