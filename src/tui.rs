@@ -1312,6 +1312,15 @@ impl App {
                     );
                     let _ = self.hub.notice_to("restart", &body, Some(&who), About::of(&who, None, Some("restart.failed")));
                 }
+                // the person's /restart over a member's waiting one: neither restarts now
+                if self.waiting {
+                    self.waiting = false;
+                    self.hub.set_restarting(false);
+                    self.waited = None;
+                    if !self.paused {
+                        self.deliver_held();
+                    }
+                }
                 self.entry(SYSTEM, None, Kind::Error, "/restart: the build failed; collab goes on as it is (Enter shows why)".into(), out);
             }
             Ev::Key(k) => self.key(k),
@@ -6750,6 +6759,16 @@ mod tests {
         app.handle(Ev::Built(Err("error[E0425]".into())));
         assert!(app.asked.is_none() && !app.waiting && !app.quit);
         assert!(app.entries.last().is_some_and(|e| e.kind == Kind::Error));
+        // the person's /restart over bob's waiting one, failing: nothing waits on, what was held goes
+        let mut fails = App::offline(&["alice", "bob"]);
+        fails.agents[0].status = Status::Working;
+        fails.posted(ask(1));
+        fails.posted(Posted { id: 2, author: "semih".into(), kind: "say".into(), body: "hello".into(), mentions: Vec::new(), about: Default::default() });
+        assert!(fails.waiting && fails.held.len() == 1);
+        fails.asked = None;
+        fails.building = true;
+        fails.handle(Ev::Built(Err("error[E0425]".into())));
+        assert!(!fails.waiting && fails.waited.is_none() && fails.held.is_empty() && !fails.hub.restarting());
         // its notice to bob, coming back, is no new ask: no build again
         let mut last = Vec::new();
         app.hub.read(|s| s.messages_before(i64::MAX, 1, &mut last)).unwrap();

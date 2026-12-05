@@ -170,6 +170,9 @@ pub enum Woke {
     Restarting,
 }
 
+/// How long a wait called while a restart waits takes to answer it.
+const RESTART_PAUSE: Duration = Duration::from_secs(5);
+
 /// The author of the messages collab writes itself.
 pub const SYSTEM: &str = "collab";
 
@@ -581,7 +584,8 @@ impl Hub {
         // every wait, and the screen tells each (an @word that is no one's
         // name, as "@types/node", does not make it to no one)
         let person = author != SYSTEM && (kind == "say" || st.person.as_deref() == Some(author));
-        let member = |n: &String| n == "all" || st.agents.iter().any(|s| s.name == *n) || st.roster.as_ref().is_some_and(|r| r.contains(n));
+        // the roster when collab runs the members, as a /killed one's slot stays
+        let member = |n: &String| n == "all" || st.roster.as_ref().map_or_else(|| st.agents.iter().any(|s| s.name == *n), |r| r.contains(n));
         if person && !named.iter().any(member) {
             named.push("all".to_owned());
         }
@@ -627,14 +631,24 @@ impl Hub {
     pub fn wait(&self, slot: usize, nr: u64, seen: i64, timeout: Duration) -> Woke {
         let deadline = Instant::now() + timeout;
         let mut st = self.lock();
+        // one called while a restart waits ends after a pause, not at once:
+        // a member that waits again each time would spin
+        let mut pause = st.restarting.then(|| Instant::now() + RESTART_PAUSE.min(timeout));
         loop {
             let s = &st.agents[slot];
             if s.cancelled >= nr {
                 return Woke::Cancelled;
             }
             if st.restarting {
-                return Woke::Restarting;
+                match pause {
+                    Some(until) if Instant::now() < until => {
+                        st = self.wake.wait_timeout(st, until - Instant::now()).unwrap_or_else(|e| e.into_inner()).0;
+                        continue;
+                    }
+                    _ => return Woke::Restarting,
+                }
             }
+            pause = None;
             if s.mentioned > seen && !st.paused {
                 return Woke::Mentioned;
             }
@@ -1098,6 +1112,19 @@ mod tests {
     }
 
     #[test]
+    fn the_persons_word_to_a_killed_member_is_to_all() {
+        let db = stoolap::Database::open_in_memory().unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let hub = Hub::new(Session::new(db).unwrap()).unwrap();
+        hub.join("alice");
+        hub.join("carol");
+        // /kill carol: its slot stays, the roster drops it
+        hub.set_roster(vec!["alice".into()]);
+        hub.post("semih", "say", "@carol's branch needs a rebase, who takes it?").unwrap();
+        assert!(hub.lock().agents.iter().any(|s| s.name == "alice" && s.mentioned > 0));
+    }
+
+    #[test]
     fn names() {
         assert!(valid_name("alice"));
         assert!(valid_name("rust-dev_2"));
@@ -1255,7 +1282,10 @@ mod tests {
         // calls meanwhile does too
         hub.set_restarting(true);
         assert!(matches!(waiter.join().unwrap(), Woke::Restarting));
-        assert!(matches!(hub.wait(slot, 2, 0, Duration::from_secs(10)), Woke::Restarting));
+        // ... after a pause, so one that waits again does not spin
+        let at = Instant::now();
+        assert!(matches!(hub.wait(slot, 2, 0, Duration::from_millis(300)), Woke::Restarting));
+        assert!(at.elapsed() >= Duration::from_millis(300));
         // given up, a wait waits again
         hub.set_restarting(false);
         assert!(matches!(hub.wait(slot, 3, 0, Duration::from_millis(50)), Woke::TimedOut));
