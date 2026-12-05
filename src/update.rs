@@ -78,10 +78,15 @@ pub fn install(v: Version) -> Result<(), String> {
     // beside it, so the rename stays on one file system
     let tmp = dir.join(format!(".collab-update-{}", std::process::id()));
     std::fs::create_dir_all(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    let url = format!("{REPO}/releases/download/v{}.{}.{}/collab-{}.tar.gz", v.0, v.1, v.2, target());
+    let name = format!("collab-{}.tar.gz", target());
+    let url = format!("{REPO}/releases/download/v{}.{}.{}/{name}", v.0, v.1, v.2);
     let tgz = tmp.join("collab.tar.gz");
+    // the archive is installed only as GitHub hashed it: a broken download is not
+    let want = release(v, 10).and_then(|r| digest(&r, &name)).ok_or_else(|| format!("GitHub gives no sha256 for {name}"));
     // tar -m: the file's time is now, which the restart seg compares on macOS
-    let done = run(Command::new("curl").args(["-fsSL", "-o"]).arg(&tgz).arg(&url))
+    let done = want
+        .and_then(|want| run(Command::new("curl").args(["-fsSL", "-o"]).arg(&tgz).arg(&url)).map(|()| want))
+        .and_then(|want| matches(&tgz, &want))
         .and_then(|()| run(Command::new("tar").arg("-xzmf").arg(&tgz).arg("-C").arg(&tmp).arg("collab")))
         .and_then(|()| std::fs::rename(tmp.join("collab"), &exe).map_err(|e| format!("{}: {e}", exe.display())));
     let _ = std::fs::remove_dir_all(&tmp);
@@ -129,12 +134,37 @@ pub fn page(v: Version) -> String {
 /// A release's notes, as release.yml wrote them; None offline or with no
 /// such release.
 pub fn notes(v: Version) -> Option<String> {
-    let url = format!("https://api.github.com/repos/stoolap/collab/releases/tags/v{}.{}.{}", v.0, v.1, v.2);
     // it is read as collab starts: a slow network does not hold it long
-    let out = Command::new("curl").args(["-fsS", "--max-time", "3", "-H", "Accept: application/vnd.github+json", &url]).stdin(Stdio::null()).output().ok()?;
-    let release: serde_json::Value = serde_json::from_slice(&out.stdout).ok()?;
+    let release = release(v, 3)?;
     let body = release["body"].as_str()?.trim();
-    (out.status.success() && !body.is_empty()).then(|| body.to_owned())
+    (!body.is_empty()).then(|| body.to_owned())
+}
+
+/// Release `v` as GitHub's API gives it, waiting at most `secs`; None
+/// offline or with no such release.
+fn release(v: Version, secs: u32) -> Option<serde_json::Value> {
+    let url = format!("https://api.github.com/repos/stoolap/collab/releases/tags/v{}.{}.{}", v.0, v.1, v.2);
+    let out = Command::new("curl")
+        .args(["-fsS", "--max-time", &secs.to_string(), "-H", "Accept: application/vnd.github+json", &url])
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    out.status.success().then(|| serde_json::from_slice(&out.stdout).ok())?
+}
+
+/// The sha256 GitHub computed for a release's asset, its `digest` without
+/// the "sha256:".
+fn digest(release: &serde_json::Value, name: &str) -> Option<String> {
+    let asset = release["assets"].as_array()?.iter().find(|a| a["name"] == name)?;
+    asset["digest"].as_str()?.strip_prefix("sha256:").map(str::to_owned)
+}
+
+/// Whether the file's sha256 is `want`, in hex.
+fn matches(path: &std::path::Path, want: &str) -> Result<(), String> {
+    use sha2::Digest;
+    let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let got = format!("{:x}", sha2::Sha256::digest(&bytes));
+    (got == want).then_some(()).ok_or_else(|| format!("the download's sha256 is {got}, GitHub gives {want}"))
 }
 
 /// What a start on this version after `last` says, as omp's What's New: its
@@ -164,6 +194,24 @@ mod tests {
         assert!(current() >= (0, 1, 0));
         // as release.yml names the archives
         assert!(["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-apple-darwin", "aarch64-apple-darwin"].contains(&target().as_str()));
+    }
+
+    #[test]
+    fn an_archive_is_installed_only_as_github_hashed_it() {
+        let release = serde_json::json!({"assets": [
+            {"name": "collab-x86_64-apple-darwin.tar.gz", "digest": "sha256:aa"},
+            {"name": "collab-x86_64-unknown-linux-gnu.tar.gz", "digest": "sha256:bb"},
+            {"name": "notes.txt"},
+        ]});
+        assert_eq!(digest(&release, "collab-x86_64-unknown-linux-gnu.tar.gz").as_deref(), Some("bb"));
+        // no digest, no such asset or no assets: nothing to check against
+        assert_eq!((digest(&release, "notes.txt"), digest(&release, "collab.tar.gz"), digest(&serde_json::json!({}), "x")), (None, None, None));
+        let file = std::env::temp_dir().join(format!("collab-update-test-{}", std::process::id()));
+        std::fs::write(&file, "abc").unwrap();
+        let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert_eq!(matches(&file, abc), Ok(()));
+        assert!(matches(&file, &abc.replace('b', "c")).unwrap_err().contains(abc));
+        let _ = std::fs::remove_file(&file);
     }
 
     #[test]
