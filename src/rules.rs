@@ -54,9 +54,10 @@ pub fn broken(rules: &str, tool: &str, input: &serde_json::Value) -> Option<Stri
 
 /// Why an edit of a file in collab's data `data` is refused: its rules,
 /// check, allowed calls and database are the person's, and another
-/// member's worktree is that member's; a member at `cwd` changes only what
-/// is in its own worktree there. None for a call that edits no file in it.
-fn closed(data: &Path, cwd: &Path, tool: &str, input: &serde_json::Value) -> Option<String> {
+/// member's worktree is that member's; member `name` at `cwd` changes only
+/// what is in its own worktree there (with no name, a hook of an older
+/// collab, the tree `cwd` is in). None for a call that edits no file in it.
+fn closed(data: &Path, name: Option<&str>, cwd: &Path, tool: &str, input: &serde_json::Value) -> Option<String> {
     let path = match tool {
         "Edit" | "Write" | "MultiEdit" => input["file_path"].as_str()?,
         "NotebookEdit" => input["notebook_path"].as_str()?,
@@ -74,18 +75,22 @@ fn closed(data: &Path, cwd: &Path, tool: &str, input: &serde_json::Value) -> Opt
         }
     }
     let trees = data.join("worktrees");
-    let own = cwd.strip_prefix(&trees).ok().and_then(|r| r.components().next()).map(|c| trees.join(c));
+    let own = match name {
+        Some(n) => Some(trees.join(n)),
+        None => cwd.strip_prefix(&trees).ok().and_then(|r| r.components().next()).map(|c| trees.join(c)),
+    };
     (at.starts_with(data) && !own.is_some_and(|o| at.starts_with(o)))
         .then(|| format!("{} is collab's, not yours to change: post what should change in it, or ask the person", at.display()))
 }
 
 /// The hook: Claude Code's PreToolUse event in, a refusal out when a rule
-/// is broken or a file of collab's is edited; nothing (the call goes on) otherwise, also when the rules or
-/// the event cannot be read: a rule never stops the work by failing.
-pub fn hook(data: &Path, event: &str) -> Option<String> {
+/// is broken or a file of collab's is edited by member `name`; nothing (the
+/// call goes on) otherwise, also when the rules or the event cannot be
+/// read: a rule never stops the work by failing.
+pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
     let e: serde_json::Value = serde_json::from_str(event).ok()?;
     let tool = e["tool_name"].as_str()?;
-    let message = closed(data, Path::new(e["cwd"].as_str().unwrap_or("")), tool, &e["tool_input"]).or_else(|| {
+    let message = closed(data, name, Path::new(e["cwd"].as_str().unwrap_or("")), tool, &e["tool_input"]).or_else(|| {
         let rules = std::fs::read_to_string(data.join(FILE)).ok()?;
         broken(&rules, tool, &e["tool_input"])
     })?;
@@ -123,36 +128,44 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let event = json!({ "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": { "command": "git stash pop" } }).to_string();
         // no rules file: the call goes on
-        assert_eq!(hook(dir.path(), &event), None);
+        assert_eq!(hook(dir.path(), None, &event), None);
         std::fs::write(dir.path().join(FILE), DEFAULT).unwrap();
-        let out: serde_json::Value = serde_json::from_str(&hook(dir.path(), &event).unwrap()).unwrap();
+        let out: serde_json::Value = serde_json::from_str(&hook(dir.path(), None, &event).unwrap()).unwrap();
         assert_eq!(out["hookSpecificOutput"]["permissionDecision"], "deny");
         assert!(out["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().starts_with("collab's rule: Never pop"));
-        assert_eq!(hook(dir.path(), "not json"), None);
+        assert_eq!(hook(dir.path(), None, "not json"), None);
     }
 
     #[test]
     fn a_member_edits_only_its_own_worktree_of_collab_s_data() {
         let data = Path::new("/h/.collab/p/1");
         let cwd = Path::new("/h/.collab/p/1/worktrees/bob");
-        let edit = |p: &str| closed(data, cwd, "Edit", &json!({ "file_path": p }));
+        let bob = Some("bob");
+        let edit = |p: &str| closed(data, bob, cwd, "Edit", &json!({ "file_path": p }));
         // collab's own files, however the path is written, and another's tree
         for p in ["../../check", "/h/.collab/p/1/rules", "src/../../../db/x", "../alice/src/a.rs", "./../../worktrees/bob2/a"] {
             assert!(edit(p).is_some_and(|m| m.contains("is collab's")), "{p}");
         }
-        assert!(closed(data, cwd, "NotebookEdit", &json!({ "notebook_path": "../../allowed" })).is_some());
-        assert!(closed(data, cwd, "Write", &json!({ "file_path": "../../check" })).is_some());
+        assert!(closed(data, bob, cwd, "NotebookEdit", &json!({ "notebook_path": "../../allowed" })).is_some());
+        assert!(closed(data, bob, cwd, "Write", &json!({ "file_path": "../../check" })).is_some());
         // its own tree, and what is outside the data, go on; so do other tools
         for p in ["src/a.rs", "/h/.collab/p/1/worktrees/bob/README.md", "/tmp/x", "../../../2/rules"] {
             assert_eq!(edit(p), None, "{p}");
         }
-        assert_eq!(closed(data, cwd, "Read", &json!({ "file_path": "../../check" })), None);
+        assert_eq!(closed(data, bob, cwd, "Read", &json!({ "file_path": "../../check" })), None);
+        // its own tree is the one its name gives, not the one it stands in
+        let in_alice = Path::new("/h/.collab/p/1/worktrees/alice");
+        assert!(closed(data, bob, in_alice, "Edit", &json!({ "file_path": "src/a.rs" })).is_some());
+        assert!(closed(data, bob, in_alice, "Edit", &json!({ "file_path": "../bob/a.rs" })).is_none());
+        // with no name, an older collab's hook, the tree it stands in
+        assert!(closed(data, None, cwd, "Edit", &json!({ "file_path": "src/a.rs" })).is_none());
+        assert!(closed(data, None, cwd, "Edit", &json!({ "file_path": "../../check" })).is_some());
         // a member working in the project itself has no tree in the data
-        assert!(closed(data, Path::new("/src/p"), "Edit", &json!({ "file_path": "/h/.collab/p/1/check" })).is_some());
+        assert!(closed(data, None, Path::new("/src/p"), "Edit", &json!({ "file_path": "/h/.collab/p/1/check" })).is_some());
         // through the hook, with no rules file
         let dir = tempfile::tempdir().unwrap();
         let cwd = dir.path().join("worktrees/bob");
         let event = json!({ "tool_name": "Edit", "cwd": cwd, "tool_input": { "file_path": "../../check" } }).to_string();
-        assert!(hook(dir.path(), &event).is_some_and(|o| o.contains("deny")));
+        assert!(hook(dir.path(), bob, &event).is_some_and(|o| o.contains("deny")));
     }
 }

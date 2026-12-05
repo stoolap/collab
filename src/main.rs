@@ -175,10 +175,11 @@ running for DIR (default .). --managed is a member collab started.",
         "hook",
         "a member's PreToolUse hook",
         "\
-usage: collab hook DATA
+usage: collab hook DATA [NAME]
 
 A member's PreToolUse hook: refuses a call that breaks a rule in DATA/rules
-(collab writes the file, with its first rules, when it runs the group).",
+(collab writes the file, with its first rules, when it runs the group), and
+an edit of a file in DATA outside member NAME's own worktree.",
     ),
 ];
 
@@ -240,7 +241,7 @@ fn main() -> ExitCode {
         Some("status") if args.len() <= 2 => status(&args[1..]),
         Some("mcp") => mcp(&args[1..]),
         Some("screen") => screen(&args[1..]),
-        Some("hook") if args.len() == 2 => hook(&args[1]),
+        Some("hook") if (2..=3).contains(&args.len()) => hook(&args[1], args.get(2).map(String::as_str)),
         Some("update") if args.len() == 1 => update(),
         Some("doctor") if args.len() <= 2 => doctor(args.get(1).map_or(".", String::as_str)),
         // a directory named like a command is still the command
@@ -287,11 +288,12 @@ fn doctor(dir: &str) -> std::io::Result<()> {
 }
 
 /// Claude Code's PreToolUse hook of a member: the group's rules in its data
-/// directory `data`, the event on stdin, a refusal on stdout.
-fn hook(data: &str) -> std::io::Result<()> {
+/// directory `data`, the event on stdin, a refusal on stdout; `name` is the
+/// member's, whose worktree is its own to edit.
+fn hook(data: &str, name: Option<&str>) -> std::io::Result<()> {
     let mut event = String::new();
     std::io::Read::read_to_string(&mut std::io::stdin(), &mut event)?;
-    if let Some(out) = collab::rules::hook(Path::new(data), &event) {
+    if let Some(out) = collab::rules::hook(Path::new(data), name, &event) {
         println!("{out}");
     }
     Ok(())

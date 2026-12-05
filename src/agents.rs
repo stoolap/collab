@@ -432,9 +432,10 @@ impl Agent {
         }}});
         // every call is checked against the group's rules before it runs
         let hooks = json!({"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": format!(
-            "'{}' hook '{}'",
+            "'{}' hook '{}' '{}'",
             exe.display(),
-            paths.data.display()
+            paths.data.display(),
+            self.name
         )}]}]}});
         let mut cmd = Command::new("claude");
         cmd.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
