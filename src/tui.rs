@@ -4862,40 +4862,27 @@ impl App {
         (spans, hits)
     }
 
+    /// Over the message line, only what waits on the person: an open poll
+    /// and a branch ready to merge. The tasks members hold are Ctrl+T's,
+    /// what each does the dock's.
     fn tasks_line(&self) -> Line<'_> {
         let mut board = String::new();
         let _ = self.hub.board(&mut board);
-        let items: Vec<(&str, &str, &str)> = board.lines().filter_map(board_item).collect();
         let ready = self.hub.ready();
-        // nothing open, voted on or ready: no row, the stream keeps it
-        if items.is_empty() && ready.is_empty() && !board.lines().any(|l| poll_item(l).is_some()) {
+        // nothing voted on or ready: no row, the stream keeps it
+        if ready.is_empty() && !board.lines().any(|l| poll_item(l).is_some()) {
             return Line::default();
         }
-        let mut spans = vec![Span::styled(" Tasks ", Style::default().fg(Color::Black).bg(Color::Gray)), Span::raw(" ")];
-        if !items.is_empty() {
-            spans.push(Span::styled("Ctrl+T ", Style::default().add_modifier(Modifier::BOLD)));
-        }
-        // each task short: its id, who has it, the start of its title
-        for (n, (id, state, title)) in items.into_iter().enumerate() {
-            if n > 0 {
-                spans.push(Span::raw("  ·  "));
-            }
-            // a part shows the task it is part of: "57⊂44"
-            let (of, title) = part_of(title);
-            let id = of.map_or_else(|| id.to_owned(), |p| format!("{id}⊂{p}"));
-            spans.push(Span::styled(format!("{id} "), Style::default().add_modifier(Modifier::BOLD)));
-            spans.push(Span::styled(short_state(state), state_style(state)));
-            spans.push(Span::raw(format!(" {}", cut(title, 28))));
-        }
+        let mut spans = Vec::new();
         // an open poll, so it is not forgotten: "poll 3 1/3 Sub-agents?"
         for (id, voted, question) in board.lines().filter_map(poll_item) {
-            spans.push(Span::raw("   "));
+            spans.push(Span::raw(if spans.is_empty() { " " } else { "   " }));
             spans.push(Span::styled(format!(" poll {id} {voted} "), Style::default().fg(Color::Black).bg(Color::Cyan)));
             spans.push(Span::raw(format!(" {}", cut(question, 28))));
         }
         if !ready.is_empty() {
             let list: Vec<String> = ready.iter().map(|(n, c)| format!("@{n} {}", &c[..c.len().min(7)])).collect();
-            spans.push(Span::raw("   "));
+            spans.push(Span::raw(if spans.is_empty() { " " } else { "   " }));
             spans.push(Span::styled(" Ready to /merge ", Style::default().fg(Color::Black).bg(Color::Green)));
             spans.push(Span::raw(format!(" {}", list.join("  ·  "))));
         }
@@ -10276,7 +10263,6 @@ mod tests {
             "My Messages · 1 new",
             "─ → @bob ─ ✉ My Messages · 1 new ─",
             "■ Stop all",
-            "1 @bob Composer",
         ] {
             assert!(text.contains(want), "{want:?} missing:\n{text}");
         }
@@ -10318,9 +10304,9 @@ mod tests {
         assert_eq!(sgr(Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)), "\x1b[1;33m");
         assert_eq!(sgr(Style::default().fg(Color::Black).bg(Color::Gray)), "\x1b[30;47m");
         assert!(screen("group", 110, 26, true).unwrap().contains("\x1b[1;33m"));
-        // the row has each task short; Ctrl+T shows them whole
+        // the tasks members hold are not on the dock; Ctrl+T shows them
         let text = screen("group", 110, 26, false).unwrap();
-        assert!(text.contains("Tasks  Ctrl+T 1 @bob Composer: a rule above the m…"), "{text}");
+        assert!(!text.contains("Composer: a rule") && !text.contains(" Tasks "), "{text}");
         let text = screen("tasks", 100, 30, false).unwrap();
         // tern's checklist: a task with parts a phase, its parts counted
         assert!(text.contains("task 2 · @claude→@alice · Task panel: the board row is a short summary;"), "{text}");
@@ -10330,14 +10316,13 @@ mod tests {
             text.contains("other tasks  0/1 done") && text.contains("  ◐ 1 · Composer: a rule above the message line") && text.contains("      @bob"),
             "{text}"
         );
-        // a part is short on the row
+        // open tasks alone make no row
         let app = App::offline(&["claude"]);
         let mut title = String::new();
         for (t, parent) in [("Task panel", None), ("Docs: the panel", Some(1))] {
             app.hub.add_task(t, "claude", parent, &[], i64::MAX, &mut title).unwrap();
         }
-        let row: String = app.tasks_line().spans.iter().map(|s| s.content.as_ref()).collect();
-        assert!(row.contains("·  2⊂1 open Docs: the panel"), "{row}");
+        assert!(app.tasks_line().spans.is_empty());
     }
 
     #[test]
