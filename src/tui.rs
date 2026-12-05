@@ -424,7 +424,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/stop @name", "interrupt a member (@all: everyone; $: your own running $ commands)"),
     (
         "/compact @name",
-        "compact a member's context, after its turn if it is in one (@all: everyone); collab does it on its own when a member's merge leaves it past half full",
+        "compact a member's context, after its turn if it is in one (@all: everyone); collab does it on its own when a member's merge leaves it past 100k tokens",
     ),
     ("/spawn name", "add a member while the group runs"),
     ("/kill @name", "stop a member and take it out; its claimed tasks reopen"),
@@ -2509,11 +2509,10 @@ impl App {
                 if marked.is_some() && head(git(&["rev-parse", &branch])) != marked {
                     self.info(format!("{branch} has commits after the one marked ready; they were not merged"));
                 }
-                // its work is in: a context past half its window is compacted,
-                // so each later call reads less
+                // its work is in: a big context is compacted, so each later
+                // call reads less
                 if let Some(i) = crate::agents::find(&self.agents, who)
-                    && self.agents[i].window > 0
-                    && self.agents[i].context * 2 >= self.agents[i].window
+                    && compacts_after_merge(self.agents[i].context, self.agents[i].window)
                     && let Err(e) = self.agents[i].compact()
                 {
                     self.error(format!("could not reach @{who}: {e}"));
@@ -3679,6 +3678,15 @@ fn pr_url(text: &str) -> Option<&str> {
         .find(|w| w.starts_with("https://") && w.rsplit_once("/pull/").is_some_and(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())))
 }
 
+/// Whether a member whose branch just merged is compacted: its context is
+/// past 100k tokens, or past half a smaller window. Every call reads the
+/// whole context, and with a 1M window half of it would be 500k, which a
+/// member's context rarely reaches: it would run on at 200k and more.
+fn compacts_after_merge(context: u64, window: u64) -> bool {
+    const AT: u64 = 100_000;
+    window > 0 && context >= AT.min(window / 2)
+}
+
 /// What a failed call's line says after its summary: a Bash call's exit
 /// code and the line of its output that most looks like the error, any
 /// other call's first line.
@@ -4254,6 +4262,18 @@ mod tests {
         app.hub.set_listener(tx);
         app.submit("/tmp/shots/Screenshot\\ 1.png bu ne?");
         assert!(rx.try_recv().is_ok_and(|p| p.body.starts_with("/tmp/shots/Screenshot")));
+    }
+
+    #[test]
+    fn a_merge_compacts_a_context_past_100k_or_half_a_small_window() {
+        // a 1M window: 100k, not 500k
+        assert!(!compacts_after_merge(99_999, 1_000_000));
+        assert!(compacts_after_merge(100_000, 1_000_000));
+        assert!(compacts_after_merge(220_000, 1_000_000));
+        // a window under 200k: its half
+        assert!(!compacts_after_merge(59_999, 120_000) && compacts_after_merge(60_000, 120_000));
+        // no window known yet: not
+        assert!(!compacts_after_merge(300_000, 0));
     }
 
     #[test]

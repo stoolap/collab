@@ -85,7 +85,7 @@ member's would, no member spends on it, and `/stop $` ends it. `/help` lists the
 | `/merge @name` | fast-forward the main checkout to a member's branch |
 | `/keep 12` | keep message 12 as a standing decision every member reads |
 | `/stop @name` | interrupt a member |
-| `/compact @name` | compact a member's context (collab does it after a member's merge, past half full) |
+| `/compact @name` | compact a member's context (collab does it after a member's merge, past 100k tokens) |
 | `/spawn name`, `/kill @name` | add or remove a member |
 | `/restart` | rebuild collab (in its own repo) and start again |
 
