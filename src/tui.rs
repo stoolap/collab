@@ -5273,6 +5273,9 @@ impl App {
             " write why · Enter votes · Esc back".to_owned()
         } else if !self.input.is_empty() {
             " a click on an option votes · with nothing written, the keys too".to_owned()
+        } else if self.panel.is_some() || self.searching.is_some() {
+            // the panel or the search has the keys till Esc closes it
+            " a click on an option votes · the keys after Esc".to_owned()
         } else if !self.asks.is_empty() {
             // the keys are the ask's over it
             " a click on an option votes · the keys once the ask above is answered".to_owned()
@@ -5293,7 +5296,10 @@ impl App {
         let more = if self.asks.len() > 1 { format!(" (+{} more)", self.asks.len() - 1) } else { String::new() };
         let head = Line::from(vec![Span::raw(" "), Span::styled(format!(" @{} asks{more} ", e.who), Style::default().fg(Color::Black).bg(Color::Magenta))]);
         let at = if self.ask_at.0 == ix { self.ask_at.1 } else { 0 };
-        let keys = if self.input.is_empty() {
+        // a panel or a search over it has the keys till Esc closes it
+        let keys = if self.panel.is_some() || self.searching.is_some() {
+            " a click answers · the keys after Esc"
+        } else if self.input.is_empty() {
             " ↑↓ or 1–3 move · Enter or a click answers · Esc denies"
         } else {
             " Ctrl+Y allows · Ctrl+A always · Ctrl+N denies · or a click"
@@ -9154,6 +9160,16 @@ mod tests {
         assert!(text.lines().any(|l| l.starts_with("> h1")), "{text}");
         app.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL));
         assert!(app.asks.is_empty() && app.input.text() == "h1");
+        // under a panel, which has the keys till Esc, only a click is named,
+        // and it answers
+        app.input = Prompt::default();
+        ask(&mut app, "whoami");
+        app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+        let text = draw(&app);
+        assert!(app.panel.is_some() && text.contains(" a click answers · the keys after Esc") && !text.contains("↑↓ or 1–3"), "{text}");
+        let y = text.lines().position(|l| l.contains("3. Deny")).unwrap_or_else(|| panic!("{text}"));
+        app.handle(Ev::Click(40, y as u16));
+        assert!(app.asks.is_empty() && app.panel.is_some());
     }
 
     #[test]
@@ -9631,6 +9647,12 @@ mod tests {
             "{s}"
         );
         assert!(!s.contains("\n> "), "{s}");
+        // under a panel, which has the keys, only a click is named
+        app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+        let s = draw(&mut app);
+        assert!(app.panel.is_some() && s.contains(" a click on an option votes · the keys after Esc") && !s.contains("Enter or 1–3"), "{s}");
+        app.key(KeyEvent::from(KeyCode::Esc));
+        assert!(app.panel.is_none());
         // ↓ moves the ❯; a letter goes nowhere; ↑ moves it back, not
         // recalling what was sent, as the terminal's keys go recall first
         app.sent.push("sent before".into());
