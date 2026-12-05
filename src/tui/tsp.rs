@@ -1105,7 +1105,7 @@ impl App {
             bar = bar.child(seg);
         } else if !fresh {
             // the keys and commands, a click away, so none has to be known first
-            bar = bar.child(ui::seg("Keys").key("keys").side(Side::Right).prop("icon", "keyboard").on_click(Msg::Keys));
+            bar = bar.child(ui::seg("Help").key("keys").side(Side::Right).prop("icon", "keyboard").on_click(Msg::Keys));
         }
         dock.push(bar.into());
         if self.tape {
@@ -2994,7 +2994,7 @@ mod tests {
         app.entry("semih", None, Kind::Mine, "hi".into(), String::new());
         // a seg in the bar opens it too
         let bar = app.view().regions()[1].unwrap().child_nodes().iter().find(|n| n.kind() == "status").unwrap().to_json();
-        assert!(bar["c"].as_array().unwrap().iter().any(|s| s["p"]["key"] == "keys" && s["p"]["text"] == "Keys" && s["p"]["icon"] == "keyboard"));
+        assert!(bar["c"].as_array().unwrap().iter().any(|s| s["p"]["key"] == "keys" && s["p"]["text"] == "Help" && s["p"]["icon"] == "keyboard"));
         // beside the composer only in a wide pane; a narrow one keeps its row
         assert!(bar["p"].get("role").is_none());
         app.wide = true;

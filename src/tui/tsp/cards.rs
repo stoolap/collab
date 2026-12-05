@@ -79,7 +79,7 @@ pub(super) fn keys_panel(rules: String) -> Node<Msg> {
     ui::overlay()
         .key("keys")
         .role("omp.overlay.hotkeys")
-        .head("Keys")
+        .head("Help")
         .size(ui::OverlaySize::Lg)
         .prop("actions", serde_json::json!({"outside": "close"}))
         .on_action("close", Msg::ClosePanel)
