@@ -1,8 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 72 68" width="72" height="68">
-  <!-- The README's logo: src/tui/logo.svg's dots in collab's blue, the accent the screen's logo wears, tern's
-       accent-ink for light and dark (semih #5115), as an <img> has no currentColor to take -->
-  <style>g { fill: #2448c4; } @media (prefers-color-scheme: dark) { g { fill: #9dbcff; } }</style>
-  <g>
+  <!-- The README's logo: src/tui/logo.svg's dots in collab's blue, the accent the screen's logo wears in
+       tern's dark theme, rgb(0, 180, 255) (semih #5115, #5141), on GitHub's light and dark alike -->
+  <g fill="#00b4ff">
     <circle cx="31.87" cy="37.78" r="1.97"/>
     <circle cx="36.69" cy="26.11" r="2.04"/>
     <circle cx="41.9" cy="41.7" r="2.11"/>
