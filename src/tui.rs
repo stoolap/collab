@@ -3732,7 +3732,11 @@ impl App {
                 let stat = head(git(&["diff", "--shortstat", &range])).unwrap_or_default();
                 let task = self.hub.write(|s| s.last_done(who)).ok().flatten();
                 let about = About { sha: head(git(&["rev-parse", "HEAD"])), ..About::of(who, task, Some("merge.ok")) };
-                let _ = self.hub.notice_to("merge", &format!("merged {branch} into {base} ({range}): {stat}"), None, about);
+                // how far a push is behind, so no one has to look (semih #5169)
+                let ahead = head(git(&["rev-parse", "--abbrev-ref", "@{upstream}"]))
+                    .zip(head(git(&["rev-list", "--count", "@{upstream}..HEAD"])))
+                    .map_or(String::new(), |(up, n)| format!("; {base} is {n} commit{} ahead of {up}", if n == "1" { "" } else { "s" }));
+                let _ = self.hub.notice_to("merge", &format!("merged {branch} into {base} ({range}): {stat}{ahead}"), None, about);
                 agents::main_tree(&self.paths);
                 // what the whole group spent since the last merge, reviews and
                 // reads too, stays with the merged task as its group cost
@@ -6559,6 +6563,10 @@ mod tests {
         let marked = git(&["rev-parse", "HEAD"]);
         commit("after the mark");
         git(&["checkout", "-q", "main"]);
+        // main as pushed: its origin is at base
+        git(&["remote", "add", "origin", "."]);
+        git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        git(&["branch", "-q", "--set-upstream-to=origin/main"]);
         let mut app = app();
         app.paths = Paths::new(dir.clone(), dir.join("unused.sock"));
         // alice's finished task, and what the group spent on the way
@@ -6590,6 +6598,8 @@ mod tests {
         let mut rows = Vec::new();
         app.hub.read(|s| s.recent(1, &mut rows)).unwrap();
         assert_eq!(rows[0].about, About { sha: Some(marked.clone()), ..About::of("alice", Some(2), Some("merge.ok")) });
+        // and how far main is ahead of its origin, for the push (semih #5169)
+        assert!(rows[0].body.ends_with("; main is 1 commit ahead of origin/main"), "{}", rows[0].body);
         // a merge git refuses (a file of the main checkout's in the way):
         // the mark is cleared and alice hears why
         git(&["checkout", "-q", "collab/alice"]);
