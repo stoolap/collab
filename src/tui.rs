@@ -4298,7 +4298,7 @@ impl App {
         f.render_widget(Paragraph::new(self.status_line(status)), status);
         self.draw_stream(f, stream);
         self.draw_toast(f, gap);
-        // a peek asked for covers the toast
+        // a peek asked for, under the status line's
         self.draw_peek(f, stream);
         f.render_widget(Paragraph::new(work), working);
         f.render_widget(Paragraph::new(board), tasks);
@@ -4864,7 +4864,7 @@ impl App {
             Span::styled(sub, Style::default().fg(Color::Gray)),
         ]);
         let w = line.width() as u16;
-        let area = Rect { x: room.x + room.width - w - 1, width: w, ..room };
+        let area = Rect { x: room.x + room.width.saturating_sub(w + 1), width: w.min(room.width), ..room };
         f.render_widget(Paragraph::new(line), area);
         // a click shows it in the stream, as the inbox's Show in stream
         self.hit(area, tsp::Msg::Goto(i));
