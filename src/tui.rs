@@ -107,6 +107,9 @@ enum Ev {
     /// What gh read of the CI run a background shell waits on: the shell's
     /// ref, its gh arguments and the jobs, None when gh failed.
     Run(String, Vec<String>, Option<Vec<ci::Job>>),
+    /// A side question's (/btw) answer came: the member asked, and Claude
+    /// Code's json result, or why there is none.
+    Btw(String, Result<serde_json::Value, String>),
     /// The person's `$ command` ended: its card's id in `tools`, whether it
     /// succeeded, and its output as a member's Bash call gives it.
     Shell(String, bool, String),
@@ -584,6 +587,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/rewind @name", "take a member's conversation back to before one of its messages; its files stay as they are"),
     ("/model @name M", "switch a member's model: opus, sonnet, haiku, fable or default"),
     ("/effort @name L", "set how hard a member thinks: low, medium, high, xhigh, max or default"),
+    ("/btw @name Q", "ask a member aside, even mid-turn: a fork of its conversation answers without tools; neither it nor the group sees it"),
     ("/spawn name", "add a member while the group runs"),
     ("/kill @name", "stop a member and take it out; its claimed tasks reopen"),
     ("/rename name", "name this session: shown here, in the terminal's title and in the members' Claude Code sessions; /rename - takes your name away"),
@@ -1258,6 +1262,7 @@ impl App {
                 }
                 self.read_run(r, args, RUN_EVERY);
             }
+            Ev::Btw(name, answer) => self.btw_answer(&name, answer),
             // its card, unless it was dropped as the stream grew
             Ev::Shell(id, ok, text) => {
                 self.shells.retain(|pid| id != format!("$ {pid}"));
@@ -2759,6 +2764,7 @@ impl App {
             "/rewind" => self.rewind(rest),
             "/model" => self.model(rest),
             "/effort" => self.effort(rest),
+            "/btw" => self.btw(rest),
             "/stop" if rest == "$" => self.stop_shells(),
             "/stop" => {
                 let mut named = Vec::new();
@@ -2911,6 +2917,51 @@ impl App {
             Some(e) if EFFORTS.contains(&e) => self.set_effort(i, e),
             Some(e) => self.info(format!("/effort @{name} {e}: not one of {}", EFFORTS.join(", "))),
         }
+    }
+
+    /// /btw @name QUESTION: a fork of the member's session answers it in
+    /// the background; the answer comes as `Ev::Btw`.
+    fn btw(&mut self, rest: &str) {
+        let (name, question) = rest.split_once(char::is_whitespace).unwrap_or((rest, ""));
+        let name = name.trim_start_matches('@');
+        let question = question.trim();
+        let Some(i) = agents::find(&self.agents, name).filter(|&i| !self.agents[i].removed && !question.is_empty()) else {
+            return self.info("/btw @name QUESTION: ask a member aside; a fork of its conversation answers, without tools".into());
+        };
+        let cmd = match self.agents[i].btw(&self.paths, &self.opts, question) {
+            Ok(Some(cmd)) => cmd,
+            Ok(None) => return self.info(format!("@{name} has no conversation yet to ask aside")),
+            Err(e) => return self.error(format!("could not ask @{name} aside: {e}")),
+        };
+        let Some(tx) = self.tx.clone() else { return };
+        let name = self.agents[i].name.clone();
+        self.info(format!("asking @{name} aside: {question}"));
+        let _ = thread::Builder::new().name("btw".into()).spawn(move || {
+            let mut cmd = cmd;
+            let answer = match cmd.stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output() {
+                Ok(o) => serde_json::from_slice(&o.stdout).map_err(|_| format!("Claude Code ended with {}", o.status)),
+                Err(e) => Err(e.to_string()),
+            };
+            let _ = tx.send(Ev::Btw(name, answer));
+        });
+    }
+
+    /// A side question's answer: the member's, marked btw, then what it
+    /// cost; a turn that ended without one (it reached for a tool) says so.
+    fn btw_answer(&mut self, name: &str, answer: Result<serde_json::Value, String>) {
+        let i = agents::find(&self.agents, name);
+        let r = match answer {
+            Ok(r) => r,
+            Err(e) => return self.error(format!("@{name}'s side answer failed: {e}")),
+        };
+        let Some(text) = r["result"].as_str().filter(|t| r["is_error"] != true && !t.trim().is_empty()) else {
+            let why = r["subtype"].as_str().unwrap_or("no answer");
+            return self.error(format!("@{name} gave no side answer ({why})"));
+        };
+        self.entry(name, i, Kind::Text, format!("**btw** {text}"), String::new());
+        let cost = r["total_cost_usd"].as_f64().unwrap_or(0.0);
+        let cached = r["usage"]["cache_read_input_tokens"].as_u64().unwrap_or(0);
+        self.info(format!("@{name}'s side answer: ${cost:.2}, {}k tokens read from its cache; not in its conversation", cached / 1000));
     }
 
     /// Member `i` thinks at `e` from now (one of `EFFORTS`; "default" is
@@ -4753,6 +4804,29 @@ mod tests {
     }
 
     #[test]
+    fn a_side_question_answers_as_the_member_marked_btw() {
+        let mut app = app();
+        let last = |app: &App| app.entries.last().unwrap().text.clone();
+        app.submit("/btw @alice");
+        assert!(last(&app).starts_with("/btw @name QUESTION"));
+        // no conversation yet to fork
+        app.submit("/btw @alice why so slow?");
+        assert_eq!(last(&app), "@alice has no conversation yet to ask aside");
+        // its answer: alice's, marked, then what it cost and that it is aside
+        let r = serde_json::json!({"type": "result", "subtype": "success", "is_error": false, "result": "The planner reads each key twice.",
+            "total_cost_usd": 0.031, "usage": {"cache_read_input_tokens": 120400}});
+        app.btw_answer("alice", Ok(r));
+        let n = app.entries.len();
+        let answer = &app.entries[n - 2];
+        assert!(answer.kind == Kind::Text && answer.agent == Some(0) && answer.text == "**btw** The planner reads each key twice.");
+        assert_eq!(last(&app), "@alice's side answer: $0.03, 120k tokens read from its cache; not in its conversation");
+        // it reached for a tool, so one turn ended it with no answer
+        let r = serde_json::json!({"type": "result", "subtype": "error_max_turns", "is_error": true});
+        app.btw_answer("alice", Ok(r));
+        assert_eq!(last(&app), "@alice gave no side answer (error_max_turns)");
+    }
+
+    #[test]
     fn ctrl_d_leaves_and_ctrl_c_does_not() {
         let mut app = app();
         app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
@@ -6034,7 +6108,7 @@ mod tests {
         assert!(!text.contains("could not reach"), "a member was started:\n{text}");
         assert_eq!(text.lines().count(), 26);
         assert!(text.lines().all(|l| !l.ends_with(' ')));
-        assert!(screen("commands", 110, 31, false).unwrap().contains("/restart"));
+        assert!(screen("commands", 110, 32, false).unwrap().contains("/restart"));
         assert!(screen("nope", 110, 26, false).is_err());
         // in color, styles become ANSI escapes
         assert_eq!(sgr(Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)), "\x1b[1;33m");

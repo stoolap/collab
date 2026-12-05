@@ -1,0 +1,1 @@
+{"type":"result","subtype":"success","is_error":false,"result":"They build the release profile first: about 40 s of the run is the build, not the tests. The planner tests themselves take 3 s.","total_cost_usd":0.034,"usage":{"input_tokens":12,"cache_read_input_tokens":121800,"cache_creation_input_tokens":310,"output_tokens":48}}

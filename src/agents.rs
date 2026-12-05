@@ -611,7 +611,10 @@ impl Agent {
         self.jobs.clear();
     }
 
-    fn start(&mut self, paths: &Paths, opts: &Options, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<()> {
+    /// Claude Code as this member runs: its collab server, the group's
+    /// hook, its system prompt, model and effort; what its prompt cache is
+    /// keyed on, so a side question (/btw) reads the same cache.
+    fn claude(&self, paths: &Paths, opts: &Options) -> io::Result<Command> {
         let exe = crate::paths::exe()?;
         let mcp = json!({"mcpServers": {"collab": {
             "command": exe,
@@ -621,6 +624,36 @@ impl Agent {
         let hooks =
             json!({"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": hook_command(&exe, &paths.data, &self.name)}]}]}});
         let mut cmd = Command::new("claude");
+        cmd.arg("--mcp-config").arg(mcp.to_string()).arg("--settings").arg(hooks.to_string()).arg("--append-system-prompt").arg(self.place(paths, &opts.human));
+        if let Some(m) = self.model.as_ref().or(opts.model.as_ref()) {
+            cmd.args(["--model", m]);
+        }
+        if let Some(e) = &self.effort {
+            cmd.args(["--effort", e]);
+        }
+        cmd.current_dir(&self.dir).env("COLLAB_MEMBER", &self.name);
+        Ok(cmd)
+    }
+
+    /// A side question to this member (/btw): one answer from a fork of its
+    /// session that is not kept, so neither its conversation nor the group
+    /// sees it; no tool runs (dontAsk with nothing allowed), and one turn
+    /// ends it. None before it has a session.
+    pub fn btw(&self, paths: &Paths, opts: &Options, question: &str) -> io::Result<Option<Command>> {
+        let Some(s) = &self.session else { return Ok(None) };
+        let mut cmd = self.claude(paths, opts)?;
+        cmd.args(["-p", "--output-format", "json", "--resume", s, "--fork-session", "--no-session-persistence", "--max-turns", "1"])
+            .args(["--permission-mode", "dontAsk"])
+            .arg(format!(
+                "[collab] A side question from @{}, asked aside while you work: answer it from what you already know, \
+                 in a few lines, without any tool; it does not go into your conversation.\n\n{question}",
+                opts.human
+            ));
+        Ok(Some(cmd))
+    }
+
+    fn start(&mut self, paths: &Paths, opts: &Options, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<()> {
+        let mut cmd = self.claude(paths, opts)?;
         cmd.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
             .arg("--include-partial-messages")
             // after each turn, what its user would write next: the person's
@@ -630,13 +663,7 @@ impl Agent {
             // collab's own tools need no card; every other rule stays the user's
             .args(["--allowedTools", "mcp__collab"])
             // and what the person allowed always, for any member
-            .args(allowed(paths))
-            .arg("--mcp-config")
-            .arg(mcp.to_string())
-            .arg("--settings")
-            .arg(hooks.to_string())
-            .arg("--append-system-prompt")
-            .arg(self.place(paths, &opts.human));
+            .args(allowed(paths));
         self.resuming = self.session.is_some();
         if let Some(s) = &self.session {
             cmd.args(resume_args(s, self.rewind_at.take().as_deref()));
@@ -648,19 +675,11 @@ impl Agent {
         if let Some(n) = &opts.name {
             cmd.arg("--name").arg(format!("{n} · {}", self.name));
         }
-        if let Some(m) = self.model.as_ref().or(opts.model.as_ref()) {
-            cmd.args(["--model", m]);
-        }
-        if let Some(e) = &self.effort {
-            cmd.args(["--effort", e]);
-        }
         // auto: Claude Code's classifier allows what is safe, the user
         // answers only the rest
         cmd.args(["--permission-mode", opts.permission_mode.as_deref().unwrap_or("auto")]);
         let err = std::fs::File::create(paths.data.join(format!("{}.stderr", self.name)))?;
         let mut child = cmd
-            .current_dir(&self.dir)
-            .env("COLLAB_MEMBER", &self.name)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(err)
@@ -1079,6 +1098,36 @@ mod tests {
         let cmd = cmd.replacen(" hook ", " '%s|' hook ", 1);
         let out = Command::new("sh").args(["-c", &cmd]).output().unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout), "hook|/h/.collab/it's a b/1|bob|");
+    }
+
+    #[test]
+    fn a_side_question_forks_the_members_session_with_no_tools() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
+        let opts = Options { model: Some("opus".into()), permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None };
+        let mut a = Agent::new("ann", tmp.path().to_owned(), None, None);
+        // no session yet: nothing to ask
+        assert!(a.btw(&paths, &opts, "why?").unwrap().is_none());
+        a.session = Some("s1".into());
+        a.effort = Some("low".into());
+        let cmd = a.btw(&paths, &opts, "why so slow?").unwrap().unwrap();
+        let args: Vec<String> = cmd.get_args().map(|s| s.to_string_lossy().into_owned()).collect();
+        let has = |w: &[&str]| args.windows(w.len()).any(|x| x == w);
+        for w in [
+            &["--resume", "s1", "--fork-session", "--no-session-persistence", "--max-turns", "1"][..],
+            &["--permission-mode", "dontAsk"],
+            &["--model", "opus"],
+            &["--effort", "low"],
+            &["--output-format", "json"],
+        ] {
+            assert!(has(w), "{w:?} missing: {args:?}");
+        }
+        // its cache's key as the member's: the same system prompt and server
+        assert!(args.iter().any(|x| x == "--append-system-prompt") && args.iter().any(|x| x == "--mcp-config"));
+        // nothing allowed: no tool runs, collab's own neither
+        assert!(!args.iter().any(|x| x == "--allowedTools"));
+        assert!(args.last().unwrap().ends_with("why so slow?"));
+        assert_eq!(cmd.get_current_dir(), Some(tmp.path()));
     }
 
     #[test]

@@ -3,6 +3,14 @@
 # stream-json event a line, $SHOTS_DELAY seconds apart (0.3; more makes a
 # call's time show, tern hiding a fast one), then stays quiet. A member with no play only says
 # it is up.
+# A side question (/btw), a fork not kept: $COLLAB_MEMBER.btw.json is its
+# one json result.
+case " $* " in
+  *" --no-session-persistence "*)
+    sleep "${SHOTS_DELAY:-0.3}"
+    cat "$SHOTS_PLAYS/$COLLAB_MEMBER.btw.json"
+    exit 0 ;;
+esac
 read -r first
 play="$SHOTS_PLAYS/$COLLAB_MEMBER.jsonl"
 if [ -n "$SHOTS_PLAYS" ] && [ -f "$play" ]; then

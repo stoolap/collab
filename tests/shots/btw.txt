@@ -1,0 +1,18 @@
+# /btw @ann while ann's turn runs: a fork of its conversation answers aside,
+# marked btw, then what it cost; ann's turn goes on
+type "@ann run the planner tests"
+key Return
+settle 1
+# real time for ann's play: settle's waits are app time
+split down
+run "sleep 2" done
+close
+settle 1
+type "/btw @ann why are these tests so slow?"
+key Return
+settle 1
+split down
+run "sleep 2" done
+close
+settle 2
+shot answer
