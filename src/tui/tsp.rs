@@ -1601,8 +1601,15 @@ impl App {
         let most = slots.iter().flat_map(|(_, c)| c.iter().copied()).max().filter(|&m| m > 0)?;
         let members: Vec<usize> = (0..self.agents.len()).filter(|&i| !self.agents[i].removed).collect();
         let cells: Vec<Vec<_>> = members.iter().map(|&i| slots.iter().map(|(_, c)| (c[i] > 0).then(|| c[i] as f64 / most as f64)).collect()).collect();
-        let tips: Vec<Vec<_>> =
-            members.iter().map(|&i| slots.iter().map(|(s, c)| (c[i] > 0).then(|| format!("@{} {s}: {} calls", self.agents[i].name, c[i]))).collect()).collect();
+        let tips: Vec<Vec<_>> = members
+            .iter()
+            .map(|&i| {
+                slots
+                    .iter()
+                    .map(|(s, c)| (c[i] > 0).then(|| format!("@{} {s}: {} call{}", self.agents[i].name, c[i], if c[i] == 1 { "" } else { "s" })))
+                    .collect()
+            })
+            .collect();
         // a label each half hour, so they stay apart
         let cols: Vec<_> = slots.iter().enumerate().step_by(3).map(|(at, (s, _))| ui::ChartCol { at: at as u32, label: s.clone() }).collect();
         Some(
@@ -3042,7 +3049,7 @@ mod tests {
         let alice: Vec<_> = p["cells"][0].as_array().unwrap().iter().rev().take(3).rev().cloned().collect();
         assert_eq!(alice, [serde_json::json!(1.0), serde_json::json!(0.5), serde_json::Value::Null]);
         let tips = p["tips"][0].to_string();
-        assert!(tips.contains("@alice 14:00: 2 calls") && tips.contains("@alice 14:10: 1 calls"), "{tips}");
+        assert!(tips.contains("@alice 14:00: 2 calls") && tips.contains("@alice 14:10: 1 call\""), "{tips}");
         app.key(KeyEvent::from(KeyCode::Esc));
         assert!(app.panel.is_none());
     }
