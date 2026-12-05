@@ -1,6 +1,6 @@
-# The Members window (the seg over My Messages, as Ctrl+O): the members in
-# the middle, each with its model and effort under it to switch (semih
-# #4742)
+# The Members window (the seg before spend in the composer's bar, as
+# Ctrl+O), as omp's model selector: the members in the rail, the picked
+# one's models with a check, its efforts as chips (semih #4742, #4779)
 type "@ann run the tests"
 key Return
 settle 1
@@ -12,14 +12,15 @@ settle 2
 type "/effort @ann high"
 key Return
 settle 1
-click 110 636
+shot bar
+click 510 648
 settle 1
 shot window
-# ann's model menu, opened
-click 320 371
+# bob picked in the rail, then opus and max for him: he switches at once
+click 105 182
 settle 1
-shot menu
-# opus picked: ann runs on it, the stream says so
-click 285 405
+click 325 140
+settle 1
+click 370 642
 settle 1
 shot picked

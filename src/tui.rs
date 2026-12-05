@@ -380,9 +380,9 @@ struct App {
     detail: Option<(usize, u16)>,
     /// The panel open over the stream (Ctrl+T tasks, Ctrl+O members), and its scroll.
     panel: Option<(Panel, u16)>,
-    /// The model or effort menu open in tern's Members window:
-    /// "model:alice" or "effort:alice".
-    menu: Option<String>,
+    /// The member picked in tern's Members window, by name (none: the
+    /// first): its model and effort are the window's to switch.
+    crew: Option<String>,
     /// tern's Work Tape is open (the tray's Tape button).
     tape: bool,
     /// The member whose closer look shows in tern's tray (a click on its card).
@@ -772,7 +772,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         sel: None,
         detail: None,
         panel: None,
-        menu: None,
+        crew: None,
         tape: false,
         peek: None,
         panel_end: std::cell::Cell::new(0),
@@ -4693,7 +4693,7 @@ impl App {
             sel: None,
             detail: None,
             panel: None,
-            menu: None,
+            crew: None,
             tape: false,
             peek: None,
             panel_end: std::cell::Cell::new(0),

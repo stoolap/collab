@@ -362,12 +362,11 @@ pub(super) enum Msg {
     Effort(String),
     /// The Members seg's click: the Members window, opened or closed.
     Members,
-    /// A member's model or effort menu in the Members window opened or
-    /// closed: "model:alice" or "effort:alice".
-    Menu(String, bool),
+    /// A member picked in the Members window's rail, by name.
+    Crew(String),
     /// A model picked in the Members window, for the member at the index.
     SetModel(usize, String),
-    /// An effort picked in the Members window, for the member at the index.
+    /// An effort chip picked in the Members window, for the member at the index.
     SetEffort(usize, String),
     /// Review on a plan post (its entry): the Plan panel opens on it.
     Plan(usize),
@@ -643,7 +642,6 @@ impl App {
                 }
                 Ok(Some(Input::Msg(Msg::ClosePanel, _))) => {
                     self.panel = None;
-                    self.menu = None;
                 }
                 Ok(Some(Input::Msg(Msg::StopAll, _))) => self.interrupt(&["all".to_owned()]),
                 Ok(Some(Input::Msg(Msg::Submit, _))) => self.key(KeyEvent::from(KeyCode::Enter)),
@@ -708,22 +706,15 @@ impl App {
                         self.set_effort(i, &e);
                     }
                 }
-                Ok(Some(Input::Msg(Msg::Menu(key, open), _))) => {
-                    if open {
-                        self.menu = Some(key);
-                    } else if self.menu.as_ref() == Some(&key) {
-                        self.menu = None;
-                    }
-                }
+                Ok(Some(Input::Msg(Msg::Crew(name), _))) => self.crew = Some(name),
+                // a click on the one it is on already switches nothing
                 Ok(Some(Input::Msg(Msg::SetModel(i, m), _))) => {
-                    self.menu = None;
-                    if i < self.agents.len() && super::MODELS.contains(&m.as_str()) {
+                    if i < self.agents.len() && super::MODELS.contains(&m.as_str()) && self.agents[i].model.as_deref().unwrap_or("default") != m {
                         self.set_model(i, &m);
                     }
                 }
                 Ok(Some(Input::Msg(Msg::SetEffort(i, e), _))) => {
-                    self.menu = None;
-                    if i < self.agents.len() && super::EFFORTS.contains(&e.as_str()) {
+                    if i < self.agents.len() && super::EFFORTS.contains(&e.as_str()) && self.agents[i].effort.as_deref().unwrap_or("default") != e {
                         self.set_effort(i, &e);
                     }
                 }
@@ -973,29 +964,7 @@ impl App {
                 }
                 layer.push(sheet("board", "Tasks", rows));
             }
-            Some((Panel::Members, _)) => {
-                let mut board = String::new();
-                let _ = self.hub.board(&mut board);
-                // a window in the middle, as My messages: each member, and
-                // under it its model and effort to switch (semih #4742)
-                let mut rows: Vec<Node<Msg>> = Vec::new();
-                for (i, a) in self.agents.iter().enumerate().filter(|(_, a)| !a.removed) {
-                    rows.push(self.agent_row(a, &board));
-                    rows.push(self.member_picks(i));
-                }
-                layer.push(
-                    ui::overlay()
-                        .key("members")
-                        .head("Members")
-                        .size(ui::OverlaySize::Lg)
-                        .modal(true)
-                        .prop("actions", serde_json::json!({"outside": "close"}))
-                        .on_action("close", Msg::ClosePanel)
-                        .children(rows)
-                        .end(close_x())
-                        .into(),
-                );
-            }
+            Some((Panel::Members, _)) => layer.push(self.members_picker()),
             // one member: its row, then what it said and ran, following the
             // newest as it comes
             Some((Panel::Member(m), _)) => {
@@ -1388,8 +1357,6 @@ impl App {
         // on the welcome there is nothing in it, and the keys are in its tip's /help
         if !fresh || n > 0 {
             bar = bar.child(inbox.key("unread").prop("priority", 3).on_click(Msg::Inbox));
-            // the members' window, where each one's model and effort switch
-            bar = bar.child(ui::seg("Members · Ctrl+O").key("crew").prop("icon", "users").prop("priority", 2).on_click(Msg::Members));
         }
         // a pause stands out until a click on it, or /resume, ends it
         if self.paused {
@@ -1766,6 +1733,18 @@ impl App {
         }
         // the group's spend at a glance, as the ratatui status line has it;
         // each member's own is on its tray card
+        // before it, the members' window, where each one's model and effort
+        // switch (semih #4779)
+        let members = self.agents.iter().filter(|a| !a.removed).count();
+        if members > 0 {
+            place = place.child(
+                ui::seg(if members == 1 { "1 member".to_owned() } else { format!("{members} members") })
+                    .key("crew")
+                    .prop("icon", "users")
+                    .prop("title", "Each member's model and effort  Ctrl+O")
+                    .on_click(Msg::Members),
+            );
+        }
         let spend: f64 = self.agents.iter().filter(|a| !a.removed).map(|a| a.cost()).sum();
         if spend > 0.0 {
             place = place.child(ui::seg(format!("${spend:.2}")).key("spend").tone(Tone::Muted).prop("title", "What the group has spent").on_click(Msg::Spend));
@@ -2981,32 +2960,74 @@ impl App {
             .into()
     }
 
-    /// Member `i`'s model and effort in the Members window: a menu each,
-    /// a pick switching it at once.
-    fn member_picks(&self, i: usize) -> Node<Msg> {
-        let a = &self.agents[i];
-        let menu = |what: &str, label: &str, on: &str, options: Vec<ui::SelectOption>| {
-            let key = format!("{what}:{}", a.name);
-            let open = self.menu.as_ref() == Some(&key);
-            let toggled = key.clone();
-            ui::select()
-                .key(key)
-                .variant(ui::SelectVariant::Quiet)
-                .label(label.to_owned())
-                .value(on.to_owned())
-                .options(options)
-                .open(open)
-                .on_toggle(move |collapsed| Msg::Menu(toggled.clone(), !collapsed))
+    /// The Members window, as omp's model selector (semih #4742, #4779):
+    /// the members in the rail at the left, each by its avatar and a dot
+    /// of its state; the picked one's models as rows, the one it runs on
+    /// checked; its efforts as the chips at the foot; its row (state,
+    /// task, context, spend) in the preview. A click switches at once.
+    fn members_picker(&self) -> Node<Msg> {
+        use ui::{PickerItem, Scope, Strip, StripItem};
+        let members: Vec<(usize, &Agent)> = self.agents.iter().enumerate().filter(|(_, a)| !a.removed).collect();
+        let picked = members.iter().find(|(_, a)| Some(&a.name) == self.crew.as_ref()).or(members.first()).copied();
+        let scopes: Vec<Scope> = members
+            .iter()
+            .map(|(_, a)| {
+                let dot = match a.status {
+                    Status::Working => ui::Tone::Success,
+                    Status::Asking => ui::Tone::Warning,
+                    Status::Exited => ui::Tone::Error,
+                    Status::Idle | Status::NotStarted => ui::Tone::Muted,
+                };
+                Scope {
+                    id: a.name.clone(),
+                    label: format!("@{}", a.name),
+                    mark: Some(serde_json::json!({ "text": a.name })),
+                    dot: Some(dot),
+                    ..Default::default()
+                }
+            })
+            .collect();
+        let mut picker = ui::picker()
+            .key("members")
+            .size(ui::PickerSize::Lg)
+            .title("Members")
+            .icon("users")
+            .noun("models")
+            .scopes(scopes)
+            .on_action_with("scope", |a| Msg::Crew(a.value.as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_owned()))
+            .on_action("close", Msg::ClosePanel);
+        let Some((i, a)) = picked else {
+            return picker.empty("no members").into();
         };
-        let default_model = self.opts.model.as_ref().map_or("Claude Code's own".to_owned(), |d| format!("collab's: {d}"));
-        let models = super::MODELS.iter().map(|&m| ui::SelectOption { detail: (m == "default").then(|| default_model.clone()), ..m.into() }).collect();
-        let efforts =
-            super::EFFORTS.iter().map(|&e| ui::SelectOption { detail: (e == "default").then(|| "Claude Code's own".to_owned()), ..e.into() }).collect();
-        let model = menu("model", "Model", a.model.as_deref().unwrap_or("default"), models)
-            .on_change(move |c| Msg::SetModel(i, c.value.as_str().unwrap_or_default().to_owned()));
-        let effort = menu("effort", "Effort", a.effort.as_deref().unwrap_or("default"), efforts)
-            .on_change(move |c| Msg::SetEffort(i, c.value.as_str().unwrap_or_default().to_owned()));
-        ui::row().key(format!("picks:{}", a.name)).gap(ui::Gap::Md).child(model).child(effort).into()
+        let model = a.model.as_deref().unwrap_or("default");
+        let effort = a.effort.as_deref().unwrap_or("default");
+        let items: Vec<PickerItem> = super::MODELS
+            .iter()
+            .map(|&m| {
+                let mut item = PickerItem::new(m, m);
+                if m == "default" {
+                    item.detail = Some(self.opts.model.as_ref().map_or("Claude Code's own".to_owned(), |d| format!("collab's: {d}")).into());
+                    item.icon = Some("settings".into());
+                } else {
+                    item.mark = Some(serde_json::json!({ "text": m, "icon": "provider:anthropic" }));
+                }
+                item
+            })
+            .collect();
+        let chips = super::EFFORTS.iter().map(|&e| StripItem { id: e.into(), label: e.into(), on: Some(e == effort), dot: None }).collect();
+        let mut board = String::new();
+        let _ = self.hub.board(&mut board);
+        picker = picker
+            .scope(a.name.clone())
+            .subtitle(format!("@{} runs on {} at {effort} effort; a click switches it", a.name, self.model_of(i)))
+            .items(items)
+            .current(vec![model.to_owned()])
+            .selected(model.to_owned())
+            .strip(Strip { label: Some("Effort".into()), items: chips, selected: Some(effort.to_owned()) })
+            .on_select(move |m| Msg::SetModel(i, m.to_owned()))
+            .on_action_with("strip", move |c| Msg::SetEffort(i, c.value.as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_owned()))
+            .child(self.agent_row(a, &board));
+        picker.into()
     }
 
     /// The /effort picker, as omp's thinking selector: the levels member
@@ -6728,8 +6749,8 @@ mod tests {
         app.panel = Some((Panel::Members, 0));
         let view = app.view();
         let card = &view.regions()[2].unwrap().child_nodes()[0];
-        assert_eq!(card.props()["head"], "Members");
-        // each member is a tern agent row: state, the task it holds, the tool it runs, its stats
+        assert_eq!((card.kind(), &card.props()["title"]), ("picker", &serde_json::json!("Members")));
+        // the picked member, the first, is a tern agent row in the preview: state, the task it holds, the tool it runs, its stats
         app.agents[0].status = crate::agents::Status::Working;
         app.agents[0].since = Some(Instant::now());
         app.agents[0].doing = Some("Bash cargo test".into());
@@ -6753,14 +6774,24 @@ mod tests {
         assert!(row.contains(r#"{"t":"50K of 200K tokens · collab/alice even with the main checkout","s":"dim"}"#), "{row}");
         // its other task under it, dim too
         assert!(row.contains(r#"{"t":"task 3 ⊂ 1 (@alice) Docs: the poll","s":"dim"}"#), "{row}");
-        // a window in the middle (semih #4742), and under each member its
-        // model and effort, a menu each
-        assert_eq!(view.regions()[2].unwrap().child_nodes()[0].props()["modal"], true);
+        // as omp's model selector (semih #4779): the members in the rail,
+        // the picked one's models as rows, the one it runs on checked, its
+        // efforts as the chips at the foot, the one it thinks at on
         app.agents[0].effort = Some("high".into());
-        let view = app.view();
-        let picks = view.regions()[2].unwrap().child_nodes()[0].child_nodes()[1].to_json().to_string();
-        assert!(picks.contains(r#""key":"model:alice""#) && picks.contains(r#""value":"default""#), "{picks}");
-        assert!(picks.contains(r#""key":"effort:alice""#) && picks.contains(r#""value":"high""#), "{picks}");
+        let props = |app: &App| app.view().regions()[2].unwrap().child_nodes()[0].props().clone();
+        let p = props(&app);
+        let rail: Vec<_> = p["scopes"].as_array().unwrap().iter().map(|s| s["label"].as_str().unwrap().to_owned()).collect();
+        assert_eq!(rail, app.agents.iter().map(|a| format!("@{}", a.name)).collect::<Vec<_>>());
+        assert_eq!((&p["scope"], &p["current"], &p["selected"]), (&serde_json::json!("alice"), &serde_json::json!(["default"]), &serde_json::json!("default")));
+        let models: Vec<_> = p["items"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
+        assert_eq!(models, crate::tui::MODELS);
+        let on: Vec<_> = p["strip"]["items"].as_array().unwrap().iter().filter(|c| c["on"] == true).map(|c| c["id"].as_str().unwrap()).collect();
+        assert_eq!((on, &p["strip"]["selected"]), (vec!["high"], &serde_json::json!("high")));
+        // a member picked in the rail that is gone: the first again
+        app.agents[0].model = Some("opus".into());
+        app.crew = Some("gone".into());
+        let p = props(&app);
+        assert_eq!((&p["scope"], &p["current"]), (&serde_json::json!("alice"), &serde_json::json!(["opus"])));
         // an open poll shows in the status bar and the task panel
         app.submit("/poll Sub-agents? | yes | no");
         app.panel = Some((Panel::Tasks, 0));
