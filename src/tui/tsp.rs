@@ -157,9 +157,11 @@ fn task_lanes(flow: &[(String, String, i64)]) -> Vec<TaskLane> {
                 l.end(at, false, None);
                 // with no check its reviewer reads it now; alone, it is approved.
                 // What collab says comes after the member's note, "(…); @bob
-                // reviews it", which may itself say "@x reviews it"
+                // reviews it", which may itself say "@x reviews it"; with no
+                // note its first "; " is collab's, as one done again goes on
+                // "(it was approved at x; only …)"
                 let said = body.split("\n- accept:").next().unwrap_or_default();
-                let said = said.rsplit_once("); ").or_else(|| said.rsplit_once("; ")).map_or("", |(_, s)| s);
+                let said = said.rsplit_once("); ").or_else(|| said.split_once("; ")).map_or("", |(_, s)| s);
                 let next = match said {
                     s if s.starts_with('@') && s.contains(" reviews it once its check passes") => "check",
                     s if s.starts_with('@') && s.contains(" reviews it") => "review",
@@ -1462,7 +1464,7 @@ impl App {
             let mut spans: Vec<Node<Msg>> = Vec::new();
             // what began before the stream is drawn from its start, so an old
             // claim does not squeeze every lane; what ended before is not
-            for (n, (label, t0, t1, failed)) in l.stages.iter().enumerate().filter(|(_, s)| s.2.is_none_or(|t1| t1 >= began)) {
+            for (n, (label, t0, t1, failed)) in l.stages.iter().enumerate().filter(|(_, (_, _, t1, _))| t1.is_none_or(|t1| t1 >= began)) {
                 let t0 = (*t0).max(began);
                 start = start.min(t0 as u64);
                 let state = match (t1, failed) {
@@ -4332,6 +4334,12 @@ mod tests {
             // a note that says "reviews it" is the member's, not collab's
             n("done", "@ann finished task 10 at f02 (as @bob reviews it; so ann waits)\n- accept: x (y); @z reviews it", 99),
             n("done", "@ann finished task 11 at f03; @bob reviews it: look at the change, then call review with task 11", 99),
+            // done again with no note: its since clause holds a "; " of its own
+            n(
+                "done",
+                "@ann finished task 12 at f04; @bob reviews it once its check passes (it was approved at f01; only what changed since: git range-diff)",
+                99,
+            ),
         ];
         let lanes = task_lanes(&flow);
         fn s(l: &TaskLane) -> Vec<(&str, i64, Option<i64>, bool)> {
@@ -4360,6 +4368,7 @@ mod tests {
         assert_eq!((lanes[3].id, s(&lanes[3])), (9, vec![("waits for merge", 99, None, false)]));
         assert_eq!((lanes[4].id, s(&lanes[4])), (10, vec![("waits for merge", 99, None, false)]));
         assert_eq!((lanes[5].id, s(&lanes[5])), (11, vec![("review", 99, None, false)]));
+        assert_eq!((lanes[6].id, s(&lanes[6])), (12, vec![("check", 99, None, false)]));
 
         // on the Tape, under the members: its spans, its owner and title
         let mut app = app();
