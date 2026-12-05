@@ -1165,7 +1165,8 @@ impl App {
             .hidden(members.is_empty())
             .prop("quiet", quiet)
             .children(members.into_iter().map(|a| tray_card(a, board)))
-            .children(jobs.into_iter().map(|(a, j)| job_card(a, j, run(a, j))));
+            .children(jobs.into_iter().map(|(a, j)| job_card(a, j, run(a, j))))
+            .children(self.subs().map(|(id, e)| sub_card(&self.agents[e.agent.unwrap_or_default()], id, e)));
         if let Some(peek) = peek {
             tray = tray.prop("peek", self.peek.clone()).child(peek);
         }
@@ -1178,9 +1179,18 @@ impl App {
     }
 
     /// Whether the tray is folded to its dots: no member works, asks or
-    /// runs a shell in the background.
+    /// runs a shell or a subagent in the background.
     fn quiet(&self) -> bool {
-        !self.agents.iter().any(|a| !a.removed && (matches!(a.status, Status::Working | Status::Asking) || !a.jobs.is_empty()))
+        !self.agents.iter().any(|a| !a.removed && (matches!(a.status, Status::Working | Status::Asking) || !a.jobs.is_empty())) && self.subs().next().is_none()
+    }
+
+    /// The subagents members sent to the background that still run, each
+    /// with its Agent call's id, oldest first; none of a removed member.
+    fn subs(&self) -> impl Iterator<Item = (&String, &super::Entry)> {
+        let mut subs: Vec<_> =
+            self.tools.iter().map(|(id, &ix)| (id, &self.entries[ix])).filter(|(_, e)| e.bg && e.agent.is_some_and(|i| !self.agents[i].removed)).collect();
+        subs.sort_by_key(|(_, e)| e.since);
+        subs.into_iter()
     }
 
     /// The closer look at a member's card, inside the tray: its name, what
@@ -1723,6 +1733,8 @@ impl App {
     /// A tray card's click: that member's sheet, or none when it already
     /// shows.
     fn open(&mut self, name: &str) {
+        // a background card's ref is its member's name, '/', its id
+        let name = name.split('/').next().unwrap_or_default();
         if let Some(i) = crate::agents::find(&self.agents, name) {
             self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Member(i))).then_some((Panel::Member(i), 0));
         }
@@ -4295,6 +4307,47 @@ mod tests {
         assert!(!t.to_string().contains(r#""item":"job""#));
         assert_eq!(t["p"]["quiet"], true);
         let _ = std::fs::remove_file(out);
+    }
+
+    #[test]
+    fn a_background_subagent_is_a_job_card_in_the_tray() {
+        use crate::agents::AgentEvent;
+        let mut app = app();
+        app.entry("semih", None, Kind::Mine, "hi".into(), String::new());
+        let tray = |app: &App| {
+            let view = app.view();
+            view.regions()[1].unwrap().child_nodes().iter().find(|n| n.props().get("role") == Some(&serde_json::json!("omp.tray"))).unwrap().to_json()
+        };
+        let card = |app: &App| tray(app)["c"].as_array().unwrap().iter().find(|c| c["p"]["item"] == "job").cloned();
+        // one in the foreground has no card: its member's card says it works
+        let input = serde_json::json!({ "description": "Look", "subagent_type": "Explore" });
+        app.agent_event(0, AgentEvent::ToolUse { id: "f1".into(), name: "Agent".into(), input });
+        assert!(card(&app).is_none());
+        app.agent_event(0, AgentEvent::ToolResult { id: "f1".into(), is_error: false, text: "found it".into() });
+        // one sent to the background is a card from its launch to its report
+        let input = serde_json::json!({ "description": "Review the branch", "subagent_type": "general-purpose", "run_in_background": true });
+        app.agent_event(0, AgentEvent::ToolUse { id: "t1".into(), name: "Agent".into(), input });
+        app.agent_event(0, AgentEvent::ToolResult { id: "t1".into(), is_error: false, text: "Async agent launched successfully.".into() });
+        app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
+        app.agent_event(0, AgentEvent::SubAgent { id: "t1".into(), doing: "Reading tui.rs".into(), last: "Read".into(), calls: 3 });
+        let t = tray(&app);
+        assert_eq!(t["p"]["quiet"], false);
+        let c = card(&app).expect("the subagent's card");
+        assert_eq!(
+            (&c["p"]["ref"], &c["p"]["status"], &c["p"]["look"]),
+            (&serde_json::json!("alice/t1"), &serde_json::json!("running"), &serde_json::json!(false))
+        );
+        let s = c.to_string();
+        for want in [r#""text":"Review the branch""#, r#""text":"@alice""#, r#""k":"elapsed""#, r#""text":"Reading tui.rs · Read · 3 tool calls""#] {
+            assert!(s.contains(want), "{want} missing: {s}");
+        }
+        // a click opens its member
+        app.open("alice/t1");
+        assert!(matches!(app.panel, Some((Panel::Member(0), _))));
+        // its report ends the card
+        app.agent_event(0, AgentEvent::SubAgentDone { id: "t1".into(), is_error: false, report: "Fine.".into() });
+        assert!(card(&app).is_none());
+        assert_eq!(tray(&app)["p"]["quiet"], true);
     }
 
     #[test]

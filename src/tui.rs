@@ -173,6 +173,9 @@ struct Entry {
     /// An Agent call's subagent: its type, and what it does now while it
     /// runs in the background.
     sub: Option<(String, String)>,
+    /// An Agent call sent to the background: a card in the tray until its
+    /// report comes.
+    bg: bool,
 }
 
 struct AskReq {
@@ -890,6 +893,7 @@ impl App {
             diags: None,
             matches: None,
             sub: None,
+            bg: false,
         })
     }
 
@@ -1152,6 +1156,7 @@ impl App {
                 diags,
                 matches,
                 sub,
+                bg: false,
             });
             if self.entries[ix].who == SYSTEM && kind == Kind::Notice {
                 if let Some((id, title)) = tsp::task_named(&self.entries[ix].text).filter(|_| matches!(self.entries[ix].topic.as_str(), "task" | "claim")) {
@@ -1734,7 +1739,11 @@ impl App {
                 }
                 // a subagent sent to the background: its call runs on until
                 // its report comes
-                if text.starts_with("Async agent launched") && self.tools.get(&id).is_some_and(|&ix| self.entries[ix].sub.is_some()) {
+                if text.starts_with("Async agent launched")
+                    && let Some(&ix) = self.tools.get(&id)
+                    && self.entries[ix].sub.is_some()
+                {
+                    self.entries[ix].bg = true;
                     return;
                 }
                 let Some(ix) = self.tools.remove(&id) else { return };

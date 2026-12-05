@@ -356,6 +356,33 @@ pub(super) fn job_peek(a: &Agent, j: &Job, run: Option<&[ci::Job]>) -> Node<Msg>
     ui::col().key("peek").role("omp.tray.peek").prop("ref", job_ref(a, j)).child(head).child(ui::col().key("tail").role("omp.tray.tail").child(body)).into()
 }
 
+/// A subagent a member sent to the background, as a `job` card in the tray
+/// while it runs: what it was asked, whose it is, how long it has run, and
+/// what it does now. Its card in the stream is its closer look, so a click
+/// opens its member.
+pub(super) fn sub_card(a: &Agent, id: &str, e: &Entry) -> Node<Msg> {
+    let r = format!("{}/{id}", a.name);
+    let doing = e.sub.as_ref().map(|(_, d)| d.clone()).unwrap_or_default();
+    let head = ui::row()
+        .key("head")
+        .role("omp.tray.head")
+        .child(ui::text("").key("dot").role("omp.tray.dot").prop("status", "running"))
+        .child(ui::text(tool_line(&e.text).target.to_owned()).key("name").role("omp.tray.name").prop("wrap", "none").prop("truncate", "end"))
+        .child(ui::text(format!("@{}", a.name)).key("id").role("omp.tray.id"))
+        .child(ui::node("elapsed").key("time").role("omp.tray.time").prop("age", e.since.elapsed().as_millis() as u64));
+    ui::col()
+        .key(r.clone())
+        .role("omp.tray.card")
+        .prop("item", "job")
+        .prop("ref", r)
+        .prop("status", "running")
+        .prop("tone", "accent")
+        .prop("look", false)
+        .child(head)
+        .child(ui::text(doing).key("out").role("omp.tray.out").prop("wrap", "none").prop("truncate", "end"))
+        .into()
+}
+
 /// A tool call's card, its head drawn from the stream's line for it
 /// ("Bash cargo test · 5.1s → exit 101: error…"): the tool's icon and name,
 /// its argument drawn as a command, path or pattern, who ran it, how long
