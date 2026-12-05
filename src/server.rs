@@ -92,10 +92,10 @@ pub fn start(paths: &Paths) -> io::Result<(Arc<Hub>, thread::JoinHandle<()>)> {
     Ok((hub, accept))
 }
 
-/// Why a second collab for the same project does not start, read after
-/// "collab: ".
+/// Why a second collab for the same project does not start, and what to do,
+/// read after "collab: ": it cannot join the first.
 fn running(paths: &Paths) -> io::Error {
-    other(format!("already running for {}", paths.root.display()))
+    other(format!("already running for {}: use that one, or leave it (/quit) and start again", paths.root.display()))
 }
 
 /// Binds the socket. A socket file nobody answers on is left from a crash

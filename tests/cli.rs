@@ -94,5 +94,8 @@ fn a_second_collab_for_a_project_says_one_already_runs() {
     first.kill().unwrap();
     first.wait().unwrap();
     assert_eq!(out.status.code(), Some(1));
-    assert_eq!(String::from_utf8(out.stderr).unwrap(), format!("collab: already running for {}\n", root.display()));
+    assert_eq!(
+        String::from_utf8(out.stderr).unwrap(),
+        format!("collab: already running for {}: use that one, or leave it (/quit) and start again\n", root.display())
+    );
 }
