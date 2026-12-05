@@ -4379,7 +4379,8 @@ impl App {
             let text: Text = match e.kind {
                 Kind::Mine | Kind::Post { .. } | Kind::Text => md::render(body, w, Style::default()).into_iter().map(Line::from).collect::<Vec<_>>().into(),
                 _ => {
-                    let mut lines: Vec<Line> = e.diff.iter().map(|(mark, l)| diff_line(*mark, l.clone(), w)).collect();
+                    let lang = crate::syntax::lang(tsp::tool_line(&e.text).target);
+                    let mut lines: Vec<Line> = e.diff.iter().map(|(mark, l)| diff_line(*mark, l.clone(), w, lang)).collect();
                     lines.extend(body.lines().map(|l| Line::raw(l.to_owned())));
                     lines.into()
                 }
@@ -5187,7 +5188,7 @@ impl App {
             let mut line = match num {
                 None => Line::styled(format!(" {text}"), Style::default().fg(Color::Cyan)),
                 Some(num) => {
-                    let mut line = diff_line(Mark::of(mark), text, (right.width as usize).saturating_sub(2 + 6));
+                    let mut line = diff_line(Mark::of(mark), text, (right.width as usize).saturating_sub(2 + 6), crate::syntax::lang(path));
                     line.spans.insert(0, Span::styled(format!("{num:>5} "), dim));
                     line
                 }
@@ -5441,7 +5442,7 @@ impl App {
                 for (mark, num, text) in tsp::patch_rows(patch) {
                     lines.push(match num {
                         None => Line::styled(text, Style::default().fg(Color::Cyan)),
-                        Some(_) => diff_line(Mark::of(mark), text, (right.width as usize).saturating_sub(2)),
+                        Some(_) => diff_line(Mark::of(mark), text, (right.width as usize).saturating_sub(2), crate::syntax::lang(path)),
                     });
                 }
                 lines.push(Line::raw(""));
@@ -6564,9 +6565,10 @@ impl App {
         }
         // an edit shows its first changed lines; Enter opens them all
         let indent = " ".repeat(6 + who_w + 3);
+        let lang = crate::syntax::lang(tsp::tool_line(&e.text).target);
         for (mark, l) in e.diff.iter().take(DIFF_LINES) {
             let l: String = l.chars().take(body_w.saturating_sub(2)).collect();
-            let mut line = diff_line(*mark, l, body_w);
+            let mut line = diff_line(*mark, l, body_w, lang);
             line.spans.insert(0, Span::raw(indent.clone()));
             out.push(line);
         }
@@ -7316,21 +7318,31 @@ fn context_span(tokens: u64, window: u64) -> Option<(String, Style)> {
 
 /// A diff's line `l` as Claude Code draws it: a removed or added one its
 /// sign in red or green and on a dark red or green ground `w` wide (the
-/// sign's two columns in it), the text in the normal colour; a line
-/// around the change grey.
-fn diff_line(mark: Mark, l: String, w: usize) -> Line<'static> {
+/// sign's two columns in it), the text in the normal colour, or in a
+/// language collab knows (`lang`) in its colours; a line around the change
+/// grey.
+fn diff_line(mark: Mark, l: String, w: usize, lang: Option<crate::syntax::Lang>) -> Line<'static> {
     let (sign, sign_fg, bg) = match mark {
         Mark::At => return Line::styled(l, Style::default().fg(Color::Cyan)),
         Mark::Same => return Line::from(vec![Span::raw("  "), Span::styled(l, Style::default().fg(Color::Gray))]),
-        Mark::Del => ("- ", Color::Red, Color::Rgb(72, 24, 28)),
-        Mark::Add => ("+ ", Color::Green, Color::Rgb(22, 62, 34)),
+        Mark::Del => ("- ", Color::Red, DEL_BG),
+        Mark::Add => ("+ ", Color::Green, ADD_BG),
     };
     let ground = Style::default().bg(bg);
+    let mut spans = vec![Span::styled(sign, ground.fg(sign_fg))];
+    match lang {
+        Some(lang) => spans.extend(crate::syntax::highlight(lang, &l, ground)),
+        None => spans.push(Span::styled(l, ground)),
+    }
     // padded by cells, not chars: a wide character takes two
-    let text = Span::styled(l, ground);
-    let pad = " ".repeat(w.saturating_sub(2 + text.width()));
-    Line::from(vec![Span::styled(sign, ground.fg(sign_fg)), text, Span::styled(pad, ground)])
+    let pad = w.saturating_sub(spans.iter().map(Span::width).sum());
+    spans.push(Span::styled(" ".repeat(pad), ground));
+    Line::from(spans)
 }
+
+/// The grounds of a diff's added and removed lines, under their colours.
+const ADD_BG: Color = Color::Rgb(22, 62, 34);
+const DEL_BG: Color = Color::Rgb(72, 24, 28);
 
 /// How long a call took, for its line: none under a second.
 fn took(d: std::time::Duration) -> Option<String> {
@@ -8062,14 +8074,18 @@ mod tests {
         assert_eq!(edit_diff("Write", &serde_json::json!({ "content": "1\n2" })).len(), 3);
         assert!(edit_diff("Bash", &serde_json::json!({ "command": "ls" })).is_empty());
         // as Claude Code draws it: a changed line on its ground across the width, the sign coloured
-        let l = diff_line(Mark::of('-'), "x".into(), 20);
+        let l = diff_line(Mark::of('-'), "x".into(), 20, None);
         assert_eq!((l.width(), l.spans[0].style.fg, l.spans[1].style.bg), (20, Some(Color::Red), Some(Color::Rgb(72, 24, 28))));
-        let l = diff_line(Mark::of('+'), "x".into(), 20);
+        let l = diff_line(Mark::of('+'), "x".into(), 20, None);
         assert_eq!((l.width(), l.spans[0].style.fg, l.spans[1].style.bg), (20, Some(Color::Green), Some(Color::Rgb(22, 62, 34))));
-        let l = diff_line(Mark::of(' '), "x".into(), 20);
+        let l = diff_line(Mark::of(' '), "x".into(), 20, None);
         assert_eq!((l.width(), l.spans[1].style.bg), (3, None));
         // a wide character takes two cells: the ground still ends at the width
-        assert_eq!(diff_line(Mark::of('+'), "日本".into(), 20).width(), 20);
+        assert_eq!(diff_line(Mark::of('+'), "日本".into(), 20, None).width(), 20);
+        // in a language collab knows, its colours on the same ground, as wide
+        let l = diff_line(Mark::of('+'), "let x".into(), 20, crate::syntax::lang("a.rs"));
+        let word = l.spans.iter().find(|s| s.content == "let").unwrap();
+        assert_eq!((l.width(), word.style.fg, word.style.bg), (20, Some(Color::LightMagenta), Some(ADD_BG)));
     }
 
     #[test]
@@ -8117,12 +8133,15 @@ mod tests {
     fn an_edit_stays_out_of_runs_and_shows_its_diff() {
         let mut app = app();
         tool(&mut app, "1", "ls");
-        let input = serde_json::json!({ "file_path": "/x/a.rs", "old_string": "a", "new_string": "b" });
+        let input = serde_json::json!({ "file_path": "/x/a.rs", "old_string": "a", "new_string": "let b" });
         app.agent_event(0, AgentEvent::ToolUse { id: "2".into(), name: "Edit".into(), input });
         tool(&mut app, "3", "cargo test");
         assert_eq!(shown(&app), ["Bash ls", "Edit /x/a.rs  +1 −1", "Bash cargo test"]);
         let lines = app.render_entry(&app.entries[1], false, 6, 80);
-        assert_eq!(lines.len(), 3, "the call, then - a and + b");
+        assert_eq!(lines.len(), 3, "the call, then - a and + let b");
+        // a Rust file's code in its colours, on the added line's green ground
+        let word = lines[2].spans.iter().find(|s| s.content == "let").unwrap_or_else(|| panic!("{:?}", lines[2]));
+        assert_eq!((word.style.fg, word.style.bg), (Some(Color::LightMagenta), Some(ADD_BG)));
     }
 
     #[test]

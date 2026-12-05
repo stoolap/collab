@@ -32,24 +32,32 @@ pub fn render(text: &str, width: usize, base: Style) -> Vec<MdLine> {
     let width = width.max(8);
     let mut out = Vec::new();
     let mut fence: Option<usize> = None; // indent of the open ``` line
+    let mut lang = None; // the language it names, for its colours
     let all: Vec<&str> = text.lines().collect();
     let mut at = 0;
     while at < all.len() {
         let line = all[at];
         at += 1;
         let trimmed = line.trim_start();
-        if trimmed.starts_with("```") {
+        if let Some(word) = trimmed.strip_prefix("```") {
             fence = match fence {
                 Some(_) => None,
                 None => Some(line.len() - trimmed.len()),
             };
+            // its first word: ```rust,ignore and ```rust title=x are Rust
+            lang = word.split([' ', ',']).next().and_then(crate::syntax::lang);
             continue;
         }
         if let Some(indent) = fence {
             let code = line.get(indent.min(line.len() - trimmed.len())..).unwrap_or(line);
             let bar = Span::styled("│ ", Style::default().fg(Color::DarkGray));
             for piece in split_width(code, width - 2) {
-                out.push(vec![bar.clone(), Span::styled(piece, base.fg(CODE))]);
+                let mut row = vec![bar.clone()];
+                match lang {
+                    Some(lang) => row.extend(crate::syntax::highlight(lang, &piece, base)),
+                    None => row.push(Span::styled(piece, base.fg(CODE))),
+                }
+                out.push(row);
             }
             continue;
         }
@@ -427,6 +435,10 @@ mod tests {
     fn blocks() {
         assert_eq!(lines("## Plan\n- one\n- two\n1. first", 80), ["Plan", "• one", "• two", "1. first"]);
         assert_eq!(lines("```rust\nlet x = 1;\n```\nafter", 80), ["│ let x = 1;", "after"]);
+        // a block in a language collab knows is in its colours; the rest in code's
+        let r = render("```rust,ignore\nlet x = 1;\n```\n```\nlet x\n```", 80, Style::default());
+        assert!(r[0].iter().any(|s| s.content == "let" && s.style.fg != Some(CODE)), "{:?}", r[0]);
+        assert_eq!(r[1][1].style.fg, Some(CODE));
         assert_eq!(lines("> quoted", 80), ["│ quoted"]);
         // a lone star or backtick stays as written
         assert_eq!(lines("a * b ` c", 80), ["a * b ` c"]);

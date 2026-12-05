@@ -24,6 +24,7 @@ pub mod rules;
 pub mod server;
 pub mod shim;
 pub mod store;
+pub mod syntax;
 pub mod tui;
 pub mod update;
 
