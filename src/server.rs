@@ -623,17 +623,22 @@ fn closing(s: &str) -> Option<usize> {
     None
 }
 
-/// Writes one message as a line of `out`; past `max` chars its body is cut
-/// at its first line end or there.
 /// Whether member `name` reads post `body` cut to its start: a long one by
-/// a member, written to others and not to `name` or @all; the user's and
-/// collab's, and one that names no one, come whole.
-fn aside(name: &str, author: &str, kind: &str, body: &str) -> bool {
+/// a member, written to other `members` and not to `name` or @all; the
+/// user's and collab's, and one that names no member (an `@derive` is
+/// none), come whole.
+fn aside(name: &str, members: &[String], author: &str, kind: &str, body: &str) -> bool {
     if author == SYSTEM || kind == "say" || body.len() <= ASIDE_BYTES {
         return false;
     }
     let (mut mine, mut others) = (false, false);
-    hub::for_each_mention(body, |n| if n == name || n == "all" { mine = true } else { others = true });
+    hub::for_each_mention(body, |n| {
+        if n == name || n == "all" {
+            mine = true
+        } else if members.iter().any(|m| m == n) {
+            others = true
+        }
+    });
     others && !mine
 }
 
@@ -645,6 +650,8 @@ fn aside_line(out: &mut String, id: i64, author: &str, kind: &str, body: &str) {
     let _ = writeln!(out, "#{id} {author} [{kind}] {}… (to others: `read` before={} shows it whole)", first[..cut].trim_end(), id + 1);
 }
 
+/// Writes one message as a line of `out`; past `max` chars its body is cut
+/// at its first line end or there.
 fn line(out: &mut String, m: &Msg, max: usize) {
     let _ = write!(out, "#{} {} [{}] ", m.id, m.author, m.kind);
     let cut = m.body.char_indices().nth(max).map_or(m.body.len(), |(i, _)| i);
@@ -1337,7 +1344,7 @@ impl Conn {
     /// them read. When they are too many to read whole, it is a catch-up.
     fn news(&self, out: &mut String) -> stoolap::Result<()> {
         let since = self.seen();
-        let last = news(&self.session, &self.name, since, out)?;
+        let last = news(&self.session, &self.name, &self.hub.members(), since, out)?;
         if last > since {
             self.seen.fetch_max(last, Ordering::AcqRel);
             self.hub.set_seen(self.slot, last);
@@ -1356,11 +1363,11 @@ impl Conn {
 /// Appends the messages after `since` that member `name` is told, and
 /// returns the last id read. When they are too many to read whole, it is a
 /// catch-up.
-fn news(session: &Session, name: &str, since: i64, out: &mut String) -> stoolap::Result<i64> {
+fn news(session: &Session, name: &str, members: &[String], since: i64, out: &mut String) -> stoolap::Result<i64> {
     let start = out.len();
     let (mut last, n) = session.read_since(since, READ_LIMIT, |id, author, kind, body| {
         if let Some(body) = told(name, author, kind, body) {
-            if aside(name, author, kind, &body) {
+            if aside(name, members, author, kind, &body) {
                 aside_line(out, id, author, kind, &body);
             } else {
                 let _ = writeln!(out, "#{id} {author} [{kind}] {body}");
@@ -1380,7 +1387,7 @@ fn news(session: &Session, name: &str, since: i64, out: &mut String) -> stoolap:
                 true
             }
         });
-        catch_up(name, &msgs, out);
+        catch_up(name, members, &msgs, out);
     }
     Ok(last)
 }
@@ -1474,7 +1481,8 @@ pub fn read_for(hub: &Hub, name: &str) -> Option<String> {
     let slot = hub.online_slot(name)?;
     let since = hub.seen_at(slot);
     let mut news = String::new();
-    let last = hub.read(|s| self::news(s, name, since, &mut news)).ok()?;
+    let members = hub.members();
+    let last = hub.read(|s| self::news(s, name, &members, since, &mut news)).ok()?;
     let mut out = String::new();
     digest(hub, slot, &news, &mut out).ok()?;
     hub.set_seen(slot, last);
@@ -1483,7 +1491,7 @@ pub fn read_for(hub: &Hub, name: &str) -> Option<String> {
 
 /// Too much to read whole: the latest messages whole, and of the ones
 /// before them only what member `name` must not miss, one line each.
-fn catch_up(name: &str, msgs: &[Msg], out: &mut String) {
+fn catch_up(name: &str, members: &[String], msgs: &[Msg], out: &mut String) {
     let mut tail = msgs.len();
     let mut size = 0;
     while tail > 0 && msgs.len() - tail < CATCH_UP_LATEST {
@@ -1520,7 +1528,7 @@ fn catch_up(name: &str, msgs: &[Msg], out: &mut String) {
     }
     let _ = writeln!(out, "\nThe latest, from #{}:", newest.id);
     for m in latest {
-        if aside(name, &m.author, &m.kind, &m.body) {
+        if aside(name, members, &m.author, &m.kind, &m.body) {
             aside_line(out, m.id, &m.author, &m.kind, &m.body);
         } else {
             line(out, m, usize::MAX);
