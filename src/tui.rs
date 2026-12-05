@@ -332,6 +332,17 @@ pub fn usage(text: &str) -> Option<Usage> {
     (u.window > 0 && !u.rows.is_empty()).then_some(u)
 }
 
+/// Where a member's last /context reply is kept, so a restart, which goes
+/// on with its session, has its table at once.
+fn context_file(paths: &Paths, name: &str) -> std::path::PathBuf {
+    paths.data.join("context").join(format!("{name}.md"))
+}
+
+/// The members' tables kept before a restart.
+fn kept_usages(paths: &Paths, names: &[String]) -> HashMap<String, Usage> {
+    names.iter().filter_map(|n| Some((n.clone(), usage(&std::fs::read_to_string(context_file(paths, n)).ok()?)?))).collect()
+}
+
 /// A commit as the Branch panel lists it: hash, author ("@x" when a merge
 /// says whose branch brought it), age, subject.
 type Commit = [String; 4];
@@ -724,6 +735,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
             a
         })
         .collect();
+    let usages = kept_usages(&paths, &names);
     let mut app = App {
         hub,
         paths,
@@ -769,7 +781,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         branch_all: false,
         copy_pick: String::new(),
         copied: None,
-        usages: HashMap::new(),
+        usages,
         context_pick: String::new(),
         context_auto: HashSet::new(),
         limits: Vec::new(),
@@ -2061,6 +2073,10 @@ impl App {
                 // into the Context picker, open since it was asked: a reply
                 // after its turn does not open it minutes later
                 if self.tern {
+                    let file = context_file(&self.paths, &name);
+                    if let Err(e) = std::fs::create_dir_all(file.parent().unwrap_or(&self.paths.data)).and_then(|()| std::fs::write(&file, &t)) {
+                        crate::log!("collab: @{name}'s context table: {e}");
+                    }
                     self.usages.insert(name, u);
                 } else {
                     let rows = u.rows.iter().map(|(c, n, share)| format!("{c} {}K ({share}%)", n / 1000)).collect::<Vec<_>>().join(" · ");
@@ -5195,7 +5211,9 @@ mod tests {
         assert_eq!(own.entries.len(), 1);
         assert!(own.usages.is_empty());
         // asked mid-turn: the picker opens at once on it, asked once
+        let dir = tempfile::tempdir().unwrap();
         let mut app = app();
+        app.paths = Paths::new(dir.path().into(), dir.path().join("unused.sock"));
         app.tern = true;
         app.agents[0].status = Status::Working;
         app.submit("/context @alice");
@@ -5211,6 +5229,9 @@ mod tests {
         assert!(app.entries.is_empty());
         assert!(app.panel.is_none());
         assert_eq!(app.usages.get("alice"), Some(&u));
+        // kept in collab's data: a restart has it at once, bob has none
+        let kept = kept_usages(&app.paths, &["alice".into(), "bob".into()]);
+        assert!(kept.len() == 1 && kept.get("alice") == Some(&u), "{kept:?}");
         // its turn's end ends the asking
         app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
         assert!(!app.agents[0].context_asked);
