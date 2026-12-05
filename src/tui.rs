@@ -5980,8 +5980,8 @@ impl App {
 
     /// The Members window, as tern's: the members at the left, each by a
     /// dot of its state; the picked one's models, the one it runs on
-    /// checked and `at` the row picked; its effort levels under them, the
-    /// one it is at marked; what it does in full at the right.
+    /// checked and `at` the row picked; its effort under them, a bar
+    /// filled up to its level; what it does in full at the right.
     fn draw_members(&self, f: &mut Frame, area: Rect, at: usize) {
         let dim = Style::default().fg(Color::DarkGray);
         let members: Vec<(usize, &Agent)> = self.agents.iter().enumerate().filter(|(_, a)| !a.removed).collect();
@@ -6013,13 +6013,26 @@ impl App {
                 if n == at { line.patch_style(Modifier::REVERSED) } else { line }
             })
             .collect();
+        // its effort a bar filled up to its level, the levels under it, each
+        // STEP wide; default, Claude Code's own, leaves the bar empty
+        const STEP: usize = 8;
+        let levels = EFFORTS.len() - 1;
+        let on = EFFORTS.iter().position(|&e| e == effort).filter(|&n| n < levels).map_or(0, |n| n + 1);
+        let cyan = Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD);
+        let what = if on == 0 { "default · Claude Code's own" } else { effort };
         rows.push(Line::raw(""));
-        let mut chips = vec![Span::styled(" Effort ", dim)];
+        rows.push(Line::from(vec![Span::styled(" Effort  ", dim), Span::styled(what, cyan)]));
+        rows.push(Line::from(vec![
+            Span::raw(" "),
+            Span::styled("━".repeat(on * STEP), Style::default().fg(Color::Cyan)),
+            Span::styled("─".repeat((levels - on) * STEP), dim),
+        ]));
+        let bar_row = rows.len() as u16 - 1;
+        let mut names_row = vec![Span::raw(" ")];
         for &e in &EFFORTS {
-            let style = if e == effort { Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD | Modifier::REVERSED) } else { Style::default() };
-            chips.push(Span::styled(format!(" {e} "), style));
+            names_row.push(Span::styled(format!("{e:<STEP$}"), if e == effort { cyan } else { dim }));
         }
-        rows.push(Line::from(chips));
+        rows.push(Line::from(names_row));
         // each column as wide as its lines, the facts the rest; the panel
         // as high as its longest column
         let rail_w = members.iter().map(|(_, a)| a.name.chars().count() as u16 + 5).max().unwrap_or(8);
@@ -6036,6 +6049,14 @@ impl App {
         let [rail, models, facts_area] = Layout::horizontal([Constraint::Length(rail_w), Constraint::Length(models_w), Constraint::Min(10)]).areas(inner);
         f.render_widget(Paragraph::new(names).block(Block::default().borders(Borders::RIGHT).border_style(dim)), rail);
         f.render_widget(Paragraph::new(rows).block(Block::default().borders(Borders::RIGHT).border_style(dim)), models);
+        // a click on a level, on its bar or its name, sets it
+        if bar_row + 2 <= models.height {
+            for (n, &e) in EFFORTS.iter().enumerate() {
+                let x = 1 + (n * STEP) as u16;
+                let rect = Rect { x: models.x + x, y: models.y + bar_row, width: (STEP as u16).min(models.width.saturating_sub(x)), height: 2 };
+                self.hit(rect, tsp::Msg::SetEffort(i, e.to_owned()));
+            }
+        }
         f.render_widget(facts, facts_area.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }));
     }
 
@@ -9842,9 +9863,9 @@ mod tests {
         let s = buffer_text(term.backend().buffer(), false);
         let rows: Vec<&str> = s.lines().collect();
         let bottom = rows.iter().position(|l| l.contains("Esc closes")).unwrap();
-        assert!(bottom < 12 && !s.contains("bob says"), "{s}");
+        assert!(bottom == 12 && !s.contains("bob says"), "{s}");
         assert!(rows[bottom + 1..].iter().take(10).all(|l| l.trim().is_empty()), "{s}");
-        assert!(app.hits.borrow().iter().all(|(r, _)| r.y < 2 || r.y > 20));
+        assert!(app.hits.borrow().iter().all(|(r, m)| r.y < 2 || r.y > 20 || matches!(m, tsp::Msg::SetEffort(..))));
         // Tab the next member; ↑ and Enter switch its model, → its effort
         app.key(KeyEvent::from(KeyCode::Tab));
         assert_eq!(app.crew.as_deref(), Some("bob"));
@@ -9854,6 +9875,16 @@ mod tests {
         // effort runs low .. max, default: ← from default is max
         app.key(KeyEvent::from(KeyCode::Left));
         assert_eq!(app.agents[1].effort.as_deref(), Some("max"));
+        // its bar full; a click on high's name sets high, its bar three fifths
+        term.draw(|f| app.draw(f)).unwrap();
+        let s = buffer_text(term.backend().buffer(), false);
+        assert!(s.contains("Effort  max") && s.contains(&format!("│ {} ", "━".repeat(40))), "{s}");
+        let high = app.hits.borrow().iter().find(|(_, m)| matches!(m, tsp::Msg::SetEffort(1, e) if e == "high")).map(|(r, _)| *r).unwrap();
+        app.click(Position { x: high.x + 1, y: high.y + 1 });
+        assert_eq!(app.agents[1].effort.as_deref(), Some("high"));
+        term.draw(|f| app.draw(f)).unwrap();
+        let s = buffer_text(term.backend().buffer(), false);
+        assert!(s.contains(&format!("│ {}{} ", "━".repeat(24), "─".repeat(16))), "{s}");
         // back on alice, on her own model
         app.key(KeyEvent::from(KeyCode::BackTab));
         assert!(app.crew.as_deref() == Some("alice") && app.panel == Some((Panel::Members, 4)));
@@ -10612,7 +10643,9 @@ mod tests {
             "alice  Bash cargo test --release --all-targets 2>&1 | tail  for 2m",
             "context 41% (82K of 200K tokens) · spent $0.00",
             "✓ default  Claude Code's own",
-            "Effort  low  medium  high  xhigh  max  default",
+            "Effort  default · Claude Code's own",
+            "│ ──────────────────────────────────────── ",
+            "│ low     medium  high    xhigh   max     default │",
         ] {
             assert!(shown.contains(want), "{want:?} missing:\n{shown}");
         }
