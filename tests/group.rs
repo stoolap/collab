@@ -1444,6 +1444,11 @@ fn a_task_done_as_a_pull_request_is_reviewed_at_its_head() {
     assert!(!err && t.contains("@bob reviews it"), "{t}");
     let (t, _) = b.call("read", json!({}));
     assert!(t.contains(&format!("(it was approved at {approved}; ")) && t.contains("+fn pr() { again() }") && !t.contains("+fn pr() {}"), "{t}");
+    // a number without a sha is kept at the PR's head, not alice's branch
+    let head = git(&["rev-parse", "--short=7", "refs/pull/7/head"]);
+    assert!(!a.call("metric", json!({"task": 1, "name": "q6", "value": 1})).1);
+    let (t, _) = b.call("query", json!({"sql": "SELECT sha FROM metrics WHERE task = 1"}));
+    assert_eq!(t, format!("sha\n{head}"));
 }
 
 #[test]

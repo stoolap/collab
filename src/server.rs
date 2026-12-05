@@ -1170,9 +1170,11 @@ impl Conn {
                     return Ok(Some(false));
                 }
                 let sha = a.sha.as_deref().map(str::trim).filter(|s| !s.is_empty());
-                let at = match sha {
-                    Some(s) => format!("{s}^{{commit}}"),
-                    None => format!("collab/{}", self.name),
+                // none: the work's commit as now, a PR task's its fetched head
+                let at = match (sha, self.hub.write(|s| s.pr(a.task)).map_err(db)?) {
+                    (Some(s), _) => format!("{s}^{{commit}}"),
+                    (None, Some(n)) => format!("refs/collab/pr/{n}"),
+                    (None, None) => format!("collab/{}", self.name),
                 };
                 let head = git(&self.root, &["rev-parse", "--verify", "--quiet", "--short=7", &at]);
                 if head.is_none()
