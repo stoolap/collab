@@ -979,11 +979,9 @@ impl App {
                     // reached: the conversation shows who it is to; the
                     // person's own is kept unmasked, to take back
                     let body = if e.kind == Kind::Mine { super::secrets::mask(&e.detail) } else { e.detail.clone() };
-                    let body = body.as_str();
-                    // a reply's head, `@bob re #12 ("…"): `, says what the
-                    // conversation shows already
-                    let head = body.split_once("\"): ").filter(|(h, _)| e.kind == Kind::Mine && h.starts_with('@') && h.contains(" re #"));
-                    let body = head.map_or(body, |(_, rest)| rest);
+                    // a reply's head, `@bob re #12 ("…"): `, the person's or
+                    // a member's, says what the conversation shows already
+                    let body = text::unheaded(&body);
                     let m = ui::message().key(j).prop("time", time).prop("chatPart", "reply").child(ui::md(body.to_owned()).key("t"));
                     match e.kind {
                         Kind::Mine => m.prop("author", "you").prop("side", "end"),
@@ -1047,7 +1045,7 @@ impl App {
                         let e = &self.entries[i];
                         let thread: Vec<usize> = (0..roots.len()).filter(|&j| root(j) == root(i)).collect();
                         let (kind, body) = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).unwrap_or(("", &e.text));
-                        let first = body.lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
+                        let first = text::unheaded(body).lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
                         // all of them are to the person: its name leading one says nothing
                         let first = first.strip_prefix(&me).map_or(first, |r| r.trim_start_matches([' ', ',', ':']));
                         let mut who = if kind.is_empty() { format!("@{}", e.who) } else { format!("@{} · {kind}", e.who) };
@@ -4517,7 +4515,7 @@ mod tests {
             assert!(s.contains(want), "{want} missing: {s}");
         }
         // the reply without its head: the conversation says what it answers
-        assert!(!s.contains("re #3 ("), "{s}");
+        assert!(!s.contains("re #3 (") && s.contains(r#""text":"carol agrees""#), "{s}");
         // nor whom it reached, which the stream's shows
         assert!(!s.contains("→ @"), "{s}");
         // the next reply answers bob's newest
@@ -4529,6 +4527,10 @@ mod tests {
         assert!(s.contains("@bob · question · 3 messages") && s.contains("carol agrees") && !s.contains("and this?"), "{s}");
         // "re #N" and re://N name what a post answers, as a word of its own
         assert_eq!([text::answers("ok, re #12 and re #3"), text::answers("x (re://7)"), text::answers("more #5")], [Some(12), Some(7), None]);
+        // a reply's head, of one name, goes in a conversation; the quote's
+        // end is the last `"): ` on its line
+        let heads = ["@semih re #4547: yes", "@bob re #3 (\"a \"): b\"): yes", "@semih re #4 yes", "@semih @bob re #4: yes", "@semih yes", "@semih re #x: yes"];
+        assert_eq!(heads.map(text::unheaded), ["yes", "yes", "yes", "@semih @bob re #4: yes", "@semih yes", "@semih re #x: yes"]);
         // a post left unanswered gives the draft back too
         app.read(Some(newest));
         app.key(KeyEvent::from(KeyCode::Char('x')));

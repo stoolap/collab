@@ -381,6 +381,26 @@ pub(super) fn answers(text: &str) -> Option<i64> {
     first.map(|f| f.1)
 }
 
+/// A reply without its head, `@bob re #12: ` or `@bob re #12 ("…"): `,
+/// which a conversation shows already; a head naming more than one, or
+/// none, stays.
+pub(super) fn unheaded(text: &str) -> &str {
+    let Some((name, rest)) = text.strip_prefix('@').and_then(|t| t.split_once(' ')) else { return text };
+    let Some(rest) = rest.strip_prefix("re #").or_else(|| rest.strip_prefix("re://")).filter(|_| !name.is_empty()) else { return text };
+    let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+    if digits == 0 {
+        return text;
+    }
+    let rest = &rest[digits..];
+    // the quote is one line: its end is the last `"): ` on it
+    let line = rest.lines().next().unwrap_or_default();
+    let rest = match rest.strip_prefix(" (\"").and(line.rfind("\"): ")) {
+        Some(at) => &rest[at + 4..],
+        None => rest.strip_prefix(':').unwrap_or(rest),
+    };
+    rest.trim_start()
+}
+
 /// A task at the top of the board: its id, its state and title when it is
 /// on the board, its parts as checklist items.
 pub(super) type Top<'a> = (&'a str, Option<(&'a str, &'a str)>, Vec<serde_json::Value>);
