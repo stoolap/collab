@@ -1338,13 +1338,19 @@ impl App {
     }
 
     /// A tray card's Stop: a member's ends its turn; a background shell's
-    /// (name/id) asks its member's Claude Code to stop it, its card going
-    /// with the list that then comes.
+    /// or subagent's (name/id) asks its member's Claude Code to stop it by
+    /// its task id, a shell's card going with the list that then comes, a
+    /// subagent's with its report.
     fn stop(&mut self, r: String) {
         let Some((name, id)) = r.split_once('/') else { return self.interrupt(&[r]) };
         let Some(i) = crate::agents::find(&self.agents, name) else { return };
-        let Some(what) = self.agents[i].jobs.iter().find(|j| j.id == id).map(|j| j.what.clone()) else { return };
-        match self.agents[i].stop_job(id) {
+        let job = self.agents[i].jobs.iter().find(|j| j.id == id).map(|j| (j.id.clone(), j.what.clone()));
+        let sub = || {
+            let e = &self.entries[*self.tools.get(id)?];
+            Some((e.bg.clone().filter(|t| !t.is_empty())?, tool_line(&e.text).target.to_owned()))
+        };
+        let Some((task, what)) = job.or_else(sub) else { return };
+        match self.agents[i].stop_job(&task) {
             Ok(()) => self.info(format!("stopping @{name}'s {what}")),
             Err(err) => self.error(format!("could not stop @{name}'s {what}: {err}")),
         }
@@ -1359,8 +1365,12 @@ impl App {
     /// The subagents members sent to the background that still run, each
     /// with its Agent call's id, oldest first; none of a removed member.
     fn subs(&self) -> impl Iterator<Item = (&String, &super::Entry)> {
-        let mut subs: Vec<_> =
-            self.tools.iter().map(|(id, &ix)| (id, &self.entries[ix])).filter(|(_, e)| e.bg && e.agent.is_some_and(|i| !self.agents[i].removed)).collect();
+        let mut subs: Vec<_> = self
+            .tools
+            .iter()
+            .map(|(id, &ix)| (id, &self.entries[ix]))
+            .filter(|(_, e)| e.bg.is_some() && e.agent.is_some_and(|i| !self.agents[i].removed))
+            .collect();
         subs.sort_by_key(|(_, e)| e.since);
         subs.into_iter()
     }
@@ -4471,6 +4481,11 @@ mod tests {
         assert_eq!((p["status"].as_str(), p["target"].as_str()), (Some("running"), Some("Read a file")));
         assert_eq!(p["meta"], serde_json::json!(["@alice", "general-purpose"]));
         assert_eq!(p["note"], "Reading a.txt · Read · 2 tool calls");
+        // its card's Stop: stop_task with the id its launch named, to a
+        // member whose process here is gone
+        assert_eq!(app.entries[app.tools["t1"]].bg.as_deref(), Some("a1"));
+        app.stop("alice/t1".into());
+        assert!(app.entries.last().unwrap().text.contains("could not stop @alice's Read a file: not running"));
         // its report ends it, its first line on the head, the whole in the card
         app.agent_event(0, AgentEvent::SubAgentDone { id: "t1".into(), is_error: false, report: "\nIt holds hello.\nNothing else.".into() });
         let p = card(&app);
@@ -5397,6 +5412,9 @@ mod tests {
         let n = app.entries.len();
         app.stop("alice/b9".into());
         assert_eq!(app.entries.len(), n);
+        // Claude Code refusing it: said, not left at "stopping"
+        app.agent_event(0, AgentEvent::StopRefused("No task found with ID: b1".into()));
+        assert!(app.entries.last().unwrap().text.contains("@alice could not stop a background task: No task found with ID: b1"));
         // a list that changes keeps the start; an ended shell's card goes
         let since = app.agents[0].jobs[0].since;
         app.agent_event(0, AgentEvent::Jobs(vec![("b1".into(), "Watch the tests".into()), ("b2".into(), "Serve".into())]));

@@ -195,9 +195,10 @@ struct Entry {
     /// An Agent call's subagent: its type, and what it does now while it
     /// runs in the background.
     sub: Option<(String, String)>,
-    /// An Agent call sent to the background: a card in the tray until its
-    /// report comes.
-    bg: bool,
+    /// An Agent call sent to the background, by its task id (the agentId
+    /// its launch names, what stop_task takes): a card in the tray until
+    /// its report comes.
+    bg: Option<String>,
     /// An Agent call's id: its subagent's steps are `under` it.
     call: String,
     /// A subagent's step: the id of the Agent call that runs it. Its sheet
@@ -1116,7 +1117,7 @@ impl App {
             diags: None,
             matches: None,
             sub: None,
-            bg: false,
+            bg: None,
             call: String::new(),
             under: String::new(),
         })
@@ -1393,7 +1394,7 @@ impl App {
                 diags,
                 matches,
                 sub,
-                bg: false,
+                bg: None,
                 call: String::new(),
                 under: String::new(),
             });
@@ -2091,7 +2092,9 @@ impl App {
                     && let Some(&ix) = self.tools.get(&id)
                     && self.entries[ix].sub.is_some()
                 {
-                    self.entries[ix].bg = true;
+                    // agentId: a1 (internal ID - …)
+                    let task = text.split("agentId: ").nth(1).and_then(|t| t.split_whitespace().next()).unwrap_or_default();
+                    self.entries[ix].bg = Some(task.to_owned());
                     return;
                 }
                 let Some(ix) = self.tools.remove(&id) else { return };
@@ -2336,6 +2339,7 @@ impl App {
                     init.model = model;
                 }
             }
+            AgentEvent::StopRefused(why) => self.error(format!("@{name} could not stop a background task: {why}")),
             AgentEvent::Limits(limits) => {
                 for l in limits {
                     let was = self.limits.iter().position(|o| o.name == l.name);

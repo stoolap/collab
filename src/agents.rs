@@ -170,6 +170,8 @@ pub enum AgentEvent {
     Limits(Vec<Limit>),
     /// The model it switched to (/model), as Claude Code names it.
     Model(String),
+    /// Claude Code refused to stop a background task (stop_task): why.
+    StopRefused(String),
     /// Its context was compacted: on its own when full (or asked), and the
     /// tokens it held before and after (0 when not given).
     Compacted {
@@ -931,6 +933,9 @@ fn events(m: Value) -> Vec<AgentEvent> {
                 out.push(AgentEvent::Model(model.to_owned()));
             }
         }
+        Some("control_response") if m["response"]["request_id"] == "stop_task" && m["response"]["subtype"] == "error" => {
+            out.push(AgentEvent::StopRefused(s(&m["response"]["error"])))
+        }
         Some("control_request") if m["request"]["subtype"] == "can_use_tool" => {
             let r = &m["request"];
             out.push(AgentEvent::Ask {
@@ -1303,6 +1308,11 @@ mod tests {
     #[test]
     fn a_background_shell_stops_by_its_task_id() {
         assert_eq!(stop_task("bim00vk1q")["request"], json!({"subtype": "stop_task", "task_id": "bim00vk1q"}));
+        // a refusal, as Claude Code words one
+        let m = json!({"type": "control_response", "response": {"subtype": "error", "request_id": "stop_task", "error": "No task found with ID: b9"}});
+        assert!(matches!(&events(m)[..], [AgentEvent::StopRefused(e)] if e == "No task found with ID: b9"));
+        let ok = json!({"type": "control_response", "response": {"subtype": "success", "request_id": "stop_task", "response": {}}});
+        assert!(events(ok).is_empty());
     }
 
     #[test]
