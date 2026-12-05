@@ -375,6 +375,9 @@ struct App {
     /// turn starts: member, the message it is about, the text. They are
     /// delivered after the restart.
     held: Vec<(String, i64, String)>,
+    /// The person's /pause: no member is sent anything new until /resume;
+    /// what comes meanwhile waits in `held`, as at a waiting restart.
+    paused: bool,
     /// How many times in a row each member's turn failed and was set to
     /// be retried by collab; gone once a turn ends otherwise.
     retries: HashMap<String, u32>,
@@ -455,6 +458,8 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/kill @name", "stop a member and take it out; its claimed tasks reopen"),
     ("/rename name", "name this session: shown here, in the terminal's title and in the members' Claude Code sessions; /rename - takes your name away"),
     ("/restart", "build collab if it is this project's, then stop every member and start again; members go on with their conversations"),
+    ("/pause", "let members end the turns under way, then send them nothing new: posts and wakes wait"),
+    ("/resume", "end /pause: what waited goes to the members"),
     ("/help", "this list"),
     ("/quit", "stop every member and leave (Ctrl+D too)"),
 ];
@@ -606,6 +611,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         waiting: false,
         waited: None,
         held: Vec::new(),
+        paused: false,
         retries: HashMap::new(),
         phases: Default::default(),
         measured: Default::default(),
@@ -1345,7 +1351,7 @@ impl App {
                 let busy = matches!(a.status, Status::Working | Status::Asking);
                 let to = if busy {
                     &mut turn
-                } else if self.waiting {
+                } else if self.waiting || self.paused {
                     &mut restart
                 } else {
                     &mut now
@@ -1354,7 +1360,8 @@ impl App {
             }
             let got = !now.is_empty();
             let mut line = String::new();
-            for (who, when) in [(now, ""), (turn, "after their turn: "), (restart, "after the restart: ")] {
+            let later = if self.paused { "after /resume: " } else { "after the restart: " };
+            for (who, when) in [(now, ""), (turn, "after their turn: "), (restart, later)] {
                 if !who.is_empty() {
                     line.push_str(if line.is_empty() { "\n→ " } else { " · " });
                     line.push_str(when);
@@ -1564,8 +1571,8 @@ impl App {
         if a.removed {
             return;
         }
-        // a waiting restart starts no new turn: it is told after
-        if self.waiting && !matches!(a.status, Status::Working | Status::Asking) {
+        // a waiting restart or a pause starts no new turn: it is told after
+        if (self.waiting || self.paused) && !matches!(a.status, Status::Working | Status::Asking) {
             self.held.push((a.name.clone(), about, text));
             return;
         }
@@ -1866,8 +1873,8 @@ impl App {
                 if is_error && !failed {
                     self.info(format!("@{name}'s turn ended early (interrupted or failed)"));
                 }
-                if self.waiting {
-                    // what came during the turn waits for the restart too
+                if self.waiting || self.paused {
+                    // what came during the turn waits for the restart or /resume too
                     let queue = std::mem::take(&mut self.agents[i].queue);
                     self.held.extend(queue.into_iter().map(|(about, t)| (name.clone(), about, t)));
                 }
@@ -2229,6 +2236,8 @@ impl App {
         match cmd {
             "/quit" | "/exit" => self.quit = true,
             "/restart" => self.restart(),
+            "/pause" => self.pause(true),
+            "/resume" => self.pause(false),
             "/rename" => self.rename(rest),
             "$" if !rest.is_empty() => self.shell(rest),
             // tern lists them in a panel
@@ -2475,9 +2484,39 @@ impl App {
         let body = format!("@{who} your restart waited {wait} for {} and was given up; collab goes on as it is: ask again", busy.join(" "));
         self.info(format!("the restart waited {wait} for {} and was given up", busy.join(" ")));
         let _ = self.hub.notice_to("restart", &body, Some(&who), About::of(&who, None, Some("restart.giveup")));
+        // under a pause what was held waits on for /resume
+        if !self.paused {
+            self.deliver_held();
+        }
+    }
+
+    /// Sends members what was held for them, in order.
+    fn deliver_held(&mut self) {
         for (name, about, text) in std::mem::take(&mut self.held) {
             if let Some(i) = agents::find(&self.agents, &name) {
                 self.tell(i, about, text);
+            }
+        }
+    }
+
+    /// /pause: members end the turns under way, and nothing new is sent to
+    /// any of them; /resume sends what came meanwhile.
+    fn pause(&mut self, on: bool) {
+        match (on, self.paused) {
+            (true, true) => self.info("/pause: already paused; /resume sends the members what waits".into()),
+            (false, false) => self.info("/resume: not paused".into()),
+            (true, false) => {
+                self.paused = true;
+                self.info("paused: members end the turns under way; nothing new goes to them until /resume".into());
+            }
+            (false, true) => {
+                self.paused = false;
+                let n = self.held.len();
+                self.info(format!("resumed: {n} held message(s) go to the members"));
+                // a waiting restart keeps them for after it
+                if !self.waiting {
+                    self.deliver_held();
+                }
             }
         }
     }
@@ -3602,6 +3641,7 @@ impl App {
             waiting: false,
             waited: None,
             held: Vec::new(),
+            paused: false,
             retries: HashMap::new(),
             phases: Default::default(),
             measured: Default::default(),

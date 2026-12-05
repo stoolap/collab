@@ -291,6 +291,8 @@ pub(super) enum Msg {
     Pick(usize),
     /// A click on the restart seg of a new build: /restart.
     Restart,
+    /// A click on the Paused seg: /resume.
+    Resume,
     /// Retry on a member's failed turn (its entry): it is told to go on.
     Retry(usize),
     /// A click on the bell seg: the person's inbox opens, or closes.
@@ -553,6 +555,7 @@ impl App {
                     s.focus(sf, Some(EDITOR)).map_err(io::Error::other)?;
                 }
                 Ok(Some(Input::Msg(Msg::Restart, _))) => self.restart(),
+                Ok(Some(Input::Msg(Msg::Resume, _))) => self.pause(false),
                 Ok(Some(Input::Msg(Msg::Retry(ix), _))) => self.retry(ix),
                 // the pick goes to the composer, where the person writes why
                 Ok(Some(Input::Msg(Msg::Vote(id, n), _))) => {
@@ -1094,6 +1097,20 @@ impl App {
         // on the welcome there is nothing in it, and the keys are in its tip's /help
         if !fresh || n > 0 {
             bar = bar.child(inbox.key("unread").prop("priority", 3).on_click(Msg::Inbox));
+        }
+        // a pause stands out until a click on it, or /resume, ends it
+        if self.paused {
+            let n = self.held.len();
+            let label = if n == 0 { "Paused".to_owned() } else { format!("Paused · {n} waiting") };
+            bar = bar.child(
+                ui::seg(label)
+                    .key("paused")
+                    .side(Side::Right)
+                    .tone(Tone::Warning)
+                    .prop("icon", "pause")
+                    .prop("title", "Resume: send the members what waits")
+                    .on_click(Msg::Resume),
+            );
         }
         // the restart stands out, green as a go: a new build waits on it,
         // and a click runs it; it takes the Keys seg's place
@@ -4769,6 +4786,49 @@ mod tests {
         app.recall = None;
         app.input.set("/he".into());
         assert!(!app.recall(&up));
+    }
+
+    #[test]
+    fn pause_holds_what_members_are_sent_until_resume() {
+        use crate::agents::{AgentEvent, Status};
+        let mut app = app();
+        app.entry("semih", None, Kind::Mine, "hi".into(), String::new());
+        let paused = |app: &App| {
+            let view = app.view();
+            let bar = view.regions()[1].unwrap().child_nodes().iter().find(|n| n.kind() == "status").unwrap().to_json();
+            bar["c"].as_array().unwrap().iter().find(|s| s["p"]["key"] == "paused").cloned()
+        };
+        assert!(paused(&app).is_none());
+        app.submit("/pause");
+        assert!(app.paused);
+        // an idle member is sent nothing: it waits
+        app.agents[0].status = Status::Idle;
+        app.tell(0, 5, "first".into());
+        // at work, its turn ends: what it got meanwhile waits too
+        app.agents[0].status = Status::Working;
+        app.tell(0, 6, "second".into());
+        app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
+        assert!(app.agents[0].queue.is_empty());
+        let held: Vec<(&str, i64)> = app.held.iter().map(|(n, a, _)| (n.as_str(), *a)).collect();
+        assert_eq!(held, [("alice", 5), ("alice", 6)]);
+        // the bar says so, and how much waits
+        let s = paused(&app).expect("the paused seg");
+        assert_eq!((&s["p"]["text"], &s["p"]["tone"]), (&serde_json::json!("Paused · 2 waiting"), &serde_json::json!("warning")));
+        // twice says so and changes nothing
+        app.submit("/pause");
+        assert_eq!(app.held.len(), 2);
+        assert!(app.entries.last().unwrap().text.contains("already paused"));
+        // /resume sends each what waited, once (queued here: they work)
+        app.agents[0].status = Status::Working;
+        app.submit("/resume");
+        assert!(!app.paused && app.held.is_empty() && paused(&app).is_none());
+        let queue: Vec<i64> = app.agents[0].queue.iter().map(|(a, _)| *a).collect();
+        assert_eq!(queue, [5, 6]);
+        app.submit("/resume");
+        assert!(app.entries.last().unwrap().text.contains("not paused"));
+        // the Help sheet lists both
+        let help = super::keys_panel(String::new()).to_json().to_string();
+        assert!(help.contains("/pause") && help.contains("/resume"));
     }
 
     #[test]
