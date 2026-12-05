@@ -1845,7 +1845,8 @@ impl App {
     /// for the person) of the rest as many are woken as there are open
     /// tasks to take, one at least, to go on with the work rather than wait
     /// for the person; but not those `waking` already for what they were
-    /// told while it waited.
+    /// told while it waited, nor, with no open task, one that nobody has
+    /// said anything to since its read.
     ///
     /// First, what members that are not in the group any more held goes
     /// back: their tasks reopen, their reviews go to others (woken then).
@@ -1885,7 +1886,8 @@ impl App {
         }
         // of those holding nothing, as many go on as there are open tasks to
         // take, one at least to find the next: not each for nothing
-        let mut idle = self.hub.write(|s| s.open_leaves()).unwrap_or(0).max(1);
+        let open = self.hub.write(|s| s.open_leaves()).unwrap_or(0);
+        let mut idle = open.max(1);
         // what the person keeps gives one with nothing its direction (poll 18)
         let mut kept = Vec::new();
         if let Err(e) = self.hub.read(|s| s.kept(&mut kept)) {
@@ -1920,7 +1922,10 @@ impl App {
                 // with its read, as a message's wake
                 self.agents[i].read_due = true;
                 self.tell(i, 0, text);
-            } else if let Some(who) = asked.filter(|_| !checked && !waking.contains(&name.as_str()) && !self.agents[i].removed && idle > 0) {
+            } else if let Some(who) = asked.filter(|_| !checked && !waking.contains(&name.as_str()) && !self.agents[i].removed && idle > 0)
+                // an empty board and nothing said since its read: a wake would find nothing
+                && (open > 0 || self.said_since_read(&name))
+            {
                 idle -= 1;
                 let by = if who.is_empty() { String::new() } else { format!(" (@{who} asked for it)") };
                 let text = format!(
@@ -1930,6 +1935,17 @@ impl App {
                 self.tell(i, 0, text);
             }
         }
+    }
+
+    /// Whether anyone but collab and `name` itself posted after the last
+    /// message `name` read.
+    fn said_since_read(&self, name: &str) -> bool {
+        let mut msgs = Vec::new();
+        let read = self.hub.read(|s| {
+            let seen = s.seen_of(name)?;
+            s.messages_after(seen, 1000, &mut msgs)
+        });
+        read.is_ok() && msgs.iter().any(|m| m.author != SYSTEM && m.author != name)
     }
 
     /// Where the group's rules are and what a rule is, for /help: the file
@@ -6121,7 +6137,8 @@ mod tests {
         app.resume_held(None, &[]);
         let told: Vec<&str> = app.held.iter().map(|(n, ..)| n.as_str()).collect();
         assert_eq!(told, ["alice"]);
-        // after a restart the rest go on too
+        // after a restart the rest go on too, when something was said
+        app.hub.post("semih", "say", "hello").unwrap();
         app.held.clear();
         app.resume_held(Some("bob"), &[]);
         assert!(app.held[0].2.contains("task 1 is yours"), "{}", app.held[0].2);
@@ -6141,6 +6158,7 @@ mod tests {
         let mut app = App::offline(&["alice"]);
         app.waiting = true;
         let said = |app: &App| app.held.iter().map(|(.., t)| t.clone()).collect::<String>();
+        app.hub.post("semih", "say", "hello").unwrap();
         app.resume_held(Some(""), &[]);
         assert!(said(&app).contains("start what moves the project"), "{}", said(&app));
         // the person keeps a goal: the wake names it, and no work of its own
@@ -6159,7 +6177,11 @@ mod tests {
         let mut app = App::offline(&["alice", "bob", "carol"]);
         app.waiting = true;
         let told = |app: &App| app.held.iter().map(|(n, ..)| n.clone()).collect::<Vec<_>>();
-        // nothing open: one goes on, to find the next work, not each for nothing
+        // nothing open and nothing said: no one is woken for nothing
+        app.resume_held(Some(""), &[]);
+        assert!(told(&app).is_empty());
+        // nothing open but something said: one goes on, to find the next work
+        app.hub.post("semih", "say", "feedback").unwrap();
         app.resume_held(Some(""), &[]);
         assert_eq!(told(&app), ["alice"]);
         // two open tasks to take; the larger one is done through its part
