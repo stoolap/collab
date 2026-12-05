@@ -921,12 +921,12 @@ impl App {
         if !list.is_empty() {
             let picked = format!("{LIST}.{}", self.pick.min(list.len() - 1));
             let items = list.into_iter().enumerate().map(|(n, (a, b))| ui::item(a).key(n).detail(b));
-            let list = ui::list()
-                .key("list")
-                .selected(picked)
-                .max_lines(LIST_LINES)
-                .children(items)
-                .on_select(|id| Msg::Pick(id.rsplit('.').next().and_then(|n| n.parse().ok()).unwrap_or(0)));
+            let mut list = ui::list().key("list").selected(picked);
+            // Ctrl+R's query marked in each message it found
+            if self.searching.is_some() {
+                list = list.filter(self.input.text().to_owned());
+            }
+            let list = list.max_lines(LIST_LINES).children(items).on_select(|id| Msg::Pick(id.rsplit('.').next().and_then(|n| n.parse().ok()).unwrap_or(0)));
             layer.push(
                 ui::overlay()
                     .key("ac")
@@ -1060,6 +1060,7 @@ impl App {
             // what a member thinks the person writes next, for Tab
             // (not while a reply or a vote's why is written elsewhere)
             .placeholder(match self.ghosts.last() {
+                _ if self.searching.is_some() => "Search what you sent (Esc: your draft back)".to_owned(),
                 Some(g) if self.replying().is_none() && !why_shown => format!("{g}  ⇥ Tab"),
                 _ => "Message the group (@name for one member; / for commands)".to_owned(),
             })
@@ -1352,7 +1353,7 @@ impl App {
         // a recalled "/restart" opens the / list: the walk goes on past it,
         // not into the list
         let walking = self.recall.as_ref().is_some_and(|(at, _)| self.sent.get(*at).is_some_and(|s| s == self.input.text()));
-        if self.sent.is_empty() || self.panel.is_some() || (!walking && !self.list().is_empty()) {
+        if self.sent.is_empty() || self.panel.is_some() || self.searching.is_some() || (!walking && !self.list().is_empty()) {
             return false;
         }
         // a recalled message edited is the new draft: the walk starts again from it
@@ -4992,6 +4993,40 @@ mod tests {
         // the Help sheet lists both
         let help = super::keys_panel(String::new()).to_json().to_string();
         assert!(help.contains("/pause") && help.contains("/resume"));
+    }
+
+    #[test]
+    fn ctrl_r_searches_what_the_person_sent() {
+        let mut app = app();
+        app.sent = vec!["@bob deploy the build".into(), "hi all".into(), "Deploy it\nnow, @maria".into()];
+        app.input.set("a draft".into());
+        let ctrl_r = KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL);
+        app.key(ctrl_r);
+        // the line is the query: empty, it lists everything sent, newest first
+        assert_eq!(app.input.text(), "");
+        assert_eq!(app.list().iter().map(|(a, _)| a.as_str()).collect::<Vec<_>>(), ["Deploy it", "hi all", "@bob deploy the build"]);
+        assert!(!app.recall(&KeyEvent::from(KeyCode::Up)), "↑ picks in the list, it does not walk");
+        // every word must be in it, in any case; a message of lines says how many more
+        for c in "deploy @".chars() {
+            app.key(KeyEvent::from(KeyCode::Char(c)));
+        }
+        assert_eq!(app.list(), [("Deploy it".to_owned(), "+1 lines".to_owned()), ("@bob deploy the build".to_owned(), String::new())]);
+        // its words marked in the list tern shows
+        assert!(app.view().regions()[2].expect("the layer").to_json().to_string().contains(r#""filter":"deploy @""#));
+        // Enter takes the pick whole into the line, unsent
+        app.key(KeyEvent::from(KeyCode::Down));
+        app.key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!((app.input.text(), app.searching.is_none(), app.sent.len()), ("@bob deploy the build", true, 3));
+        // nothing found: Enter sends nothing; Esc gives the draft back
+        app.input.set("draft two".into());
+        app.key(ctrl_r);
+        for c in "zzz".chars() {
+            app.key(KeyEvent::from(KeyCode::Char(c)));
+        }
+        app.key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!((app.input.text(), app.sent.len()), ("zzz", 3));
+        app.key(KeyEvent::from(KeyCode::Esc));
+        assert_eq!((app.input.text(), app.searching.is_none()), ("draft two", true));
     }
 
     #[test]

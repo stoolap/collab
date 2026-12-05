@@ -273,6 +273,8 @@ struct App {
     sent: Vec<String>,
     /// While ↑ walks `sent`: where it is, and the draft ↓ comes back to.
     recall: Option<(usize, String)>,
+    /// While Ctrl+R searches `sent`: the draft Esc gives back.
+    searching: Option<String>,
     /// Where /restart's build reports back; none in tests.
     tx: Option<Sender<Ev>>,
     /// /restart's build is running.
@@ -585,6 +587,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         pasted: Vec::new(),
         sent: Vec::new(),
         recall: None,
+        searching: None,
         tx: Some(tx.clone()),
         building: false,
         stale: None,
@@ -2182,6 +2185,15 @@ impl App {
             return;
         }
         let alt = k.modifiers.contains(KeyModifiers::ALT);
+        // while Ctrl+R searches, the message line is its query: Esc gives
+        // the draft back, an Enter that finds nothing sends nothing
+        if self.searching.is_some() {
+            match k.code {
+                KeyCode::Esc => return self.input.set(self.searching.take().unwrap_or_default()),
+                KeyCode::Enter | KeyCode::Tab if self.list().is_empty() => return,
+                _ => {}
+            }
+        }
         // while a / or @ list shows: ↑↓ pick, Tab or Enter completes
         let listed = self.list().len();
         if listed > 0 && !ctrl && !alt {
@@ -2226,6 +2238,10 @@ impl App {
             KeyCode::Char('j') if ctrl => self.input.insert('\n'),
             KeyCode::Enter if alt || k.modifiers.contains(KeyModifiers::SHIFT) => self.input.insert('\n'),
             KeyCode::Char('g') if ctrl => self.next_mention(),
+            KeyCode::Char('r') if ctrl && self.searching.is_none() => {
+                self.searching = Some(self.input.text().to_owned());
+                self.input.clear();
+            }
             KeyCode::Char('t') if ctrl => self.panel = Some((Panel::Tasks, 0)),
             KeyCode::Char('o') if ctrl => self.panel = Some((Panel::Members, 0)),
             KeyCode::Char('f') if ctrl => {
@@ -3226,6 +3242,17 @@ impl App {
     /// The list above the message line: the commands, else the members,
     /// else what `#` offers.
     fn list(&self) -> Vec<(String, String)> {
+        if self.searching.is_some() {
+            return self
+                .found()
+                .into_iter()
+                .map(|i| {
+                    let lines = self.sent[i].lines().count();
+                    let more = if lines > 1 { format!("+{} lines", lines - 1) } else { String::new() };
+                    (self.sent[i].lines().next().unwrap_or_default().to_owned(), more)
+                })
+                .collect();
+        }
         // a pull request or issue written out, not picked, gets its state's colour too
         if refs::on_github(self.input.text()) {
             self.read_refs();
@@ -3242,6 +3269,15 @@ impl App {
     /// written whole (or a command that takes nothing) is left to send:
     /// returns false then.
     fn complete(&mut self, enter: bool) -> bool {
+        // Ctrl+R's pick goes in the message line whole, to edit or send
+        if self.searching.is_some() {
+            let found = self.found();
+            let Some(&i) = found.get(self.pick.min(found.len().saturating_sub(1))) else { return false };
+            self.pick = 0;
+            self.searching = None;
+            self.input.set(self.sent[i].clone());
+            return true;
+        }
         let list = self.list();
         let Some((item, _)) = list.get(self.pick.min(list.len().saturating_sub(1))) else { return false };
         let moved = self.pick > 0;
@@ -3279,6 +3315,19 @@ impl App {
             self.input.replace_word(&format!("{bang}{} ", refs::shown(item)));
         }
         true
+    }
+
+    /// What Ctrl+R's query finds in what was sent: each message with every
+    /// word of it, in any case, newest first.
+    fn found(&self) -> Vec<usize> {
+        let words: Vec<String> = self.input.text().split_whitespace().map(str::to_lowercase).collect();
+        (0..self.sent.len())
+            .rev()
+            .filter(|&i| {
+                let sent = self.sent[i].to_lowercase();
+                words.iter().all(|w| sent.contains(w.as_str()))
+            })
+            .collect()
     }
 
     /// The commands that start with what is typed, while only a `/word` is:
@@ -3714,6 +3763,7 @@ impl App {
             pasted: Vec::new(),
             sent: Vec::new(),
             recall: None,
+            searching: None,
             tx: None,
             building: false,
             stale: None,

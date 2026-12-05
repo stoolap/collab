@@ -34,6 +34,7 @@ const KEYS: &[KeyGroup] = &[
             (&["enter"], "send to the group; @name only to that member, !@name interrupts its turn"),
             (&["alt+enter", "ctrl+j"], "a new line"),
             (&["up", "down"], "what you sent before; past the newest, your draft"),
+            (&["ctrl+r"], "search what you sent: the line is the query, enter takes the pick, esc gives your draft back"),
             (&["alt+up"], "take back your newest message no member has yet, to edit"),
             (&["tab"], "take the / or @ item picked; a click picks, a second takes"),
             (&["esc"], "close a panel; else clear the message"),
