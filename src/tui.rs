@@ -400,6 +400,9 @@ struct App {
     crew: Option<String>,
     /// tern's Work Tape is open (the tray's Tape button).
     tape: bool,
+    /// The Work Tape's first lane shown and how many fit, as it was last
+    /// drawn: ↑↓, PgUp/PgDn and the wheel move the first (Fable #12).
+    tape_top: std::cell::Cell<(usize, usize)>,
     /// The member whose closer look shows in tern's tray (a click on its card).
     peek: Option<String>,
     /// The terminal screen's buttons as last drawn: where each is and the
@@ -813,6 +816,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         panel: None,
         crew: None,
         tape: false,
+        tape_top: Default::default(),
         peek: None,
         hits: Default::default(),
         panel_end: std::cell::Cell::new(0),
@@ -1440,6 +1444,8 @@ impl App {
                 }
             }
             Ev::Click(column, row) => self.click(Position { x: column, y: row }),
+            // the Work Tape over the screen takes the wheel, a lane a step
+            Ev::Scroll(by) if self.tape => self.scroll_tape(by),
             // where a panel has a row picked the wheel moves it as ↑↓ do,
             // to that panel's own end, not another's (Fable #8; the Diff
             // panel's change did not scroll, semih #6133): 3 lines a step
@@ -2873,9 +2879,17 @@ impl App {
             self.quit = self.input.text().is_empty();
             return;
         }
-        // the tape is modal, as tern's: Esc closes it, other keys go nowhere
+        // the tape is modal, as tern's: Esc closes it, ↑↓ and PgUp/PgDn
+        // scroll its lanes, other keys go nowhere
         if self.tape {
-            self.tape = k.code != KeyCode::Esc;
+            let page = self.tape_top.get().1.max(1) as isize;
+            match k.code {
+                KeyCode::Up => self.scroll_tape(-1),
+                KeyCode::Down => self.scroll_tape(1),
+                KeyCode::PageUp => self.scroll_tape(-page),
+                KeyCode::PageDown => self.scroll_tape(page),
+                _ => self.tape = k.code != KeyCode::Esc,
+            }
             return;
         }
         // Ctrl+P: My Messages, opened or closed (Ctrl+G, K, Y and J are
@@ -4872,6 +4886,13 @@ impl App {
         }
     }
 
+    /// The Work Tape's lanes moved `by` lanes, up for less than 0; its
+    /// draw keeps the last lane at the bottom.
+    fn scroll_tape(&self, by: isize) {
+        let (top, fit) = self.tape_top.get();
+        self.tape_top.set((top.saturating_add_signed(by), fit));
+    }
+
     /// tern's Work Tape over the screen: a lane per member, its calls as
     /// cells in time (yellow while one runs, red where one failed), then a
     /// lane per task with its stages; under each its state, what it says
@@ -4882,6 +4903,11 @@ impl App {
         // it takes every click over it, as tern's modal does
         self.hit(area, tsp::Msg::Tape(true));
         let (start, now, lanes) = self.tape_lanes();
+        // the lanes that fit under the borders and the time row, two rows
+        // each, from the first scrolled to; the last stays at the bottom
+        let fit = (area.height.saturating_sub(3) / 2).max(1) as usize;
+        let top = self.tape_top.get().0.min(lanes.len().saturating_sub(fit));
+        self.tape_top.set((top, fit));
         let dim = Style::default().fg(Color::DarkGray);
         let name_w = lanes.iter().map(|l| l.name.chars().count()).max().unwrap_or(0) + 2;
         let w = (area.width as usize).saturating_sub(name_w + 2).max(4);
@@ -4896,7 +4922,7 @@ impl App {
             Some(_) => 1,
             None => 0,
         };
-        for (n, l) in lanes.iter().enumerate() {
+        for (n, l) in lanes.iter().enumerate().skip(top).take(fit) {
             let mut cells: Vec<Option<&str>> = vec![None; w];
             for s in &l.spans {
                 for c in &mut cells[col(s.t0)..=col(s.t1.unwrap_or(now))] {
@@ -4919,13 +4945,16 @@ impl App {
             said.extend(l.spans.last().map(|s| s.label.clone()));
             lines.push(Line::from(vec![Span::raw(" ".repeat(name_w)), Span::styled(cut(&said.join(" · "), w), dim)]));
             if l.member {
-                let y = area.y + 2 + n as u16 * 2;
+                let y = area.y + 2 + (n - top) as u16 * 2;
                 if y < area.bottom().saturating_sub(1) {
                     self.hit(Rect { x: area.x + 1, y, width: name_w as u16, height: 1 }, tsp::Msg::Thread(l.key.clone()));
                 }
             }
         }
-        let title = " Work Tape · a member's name opens its stream · Esc closes ";
+        // past the screen it says which lanes show and the keys that move them
+        let more =
+            if lanes.len() > fit { format!("lanes {}–{} of {} ↑↓ · ", top + 1, (top + fit).min(lanes.len()), lanes.len()) } else { String::new() };
+        let title = format!(" Work Tape · {more}a member's name opens its stream · Esc closes ");
         f.render_widget(Clear, area);
         f.render_widget(Paragraph::new(lines).block(Block::default().borders(Borders::ALL).title(title)), area);
     }
@@ -7538,6 +7567,7 @@ impl App {
             panel: None,
             crew: None,
             tape: false,
+            tape_top: Default::default(),
             peek: None,
             hits: Default::default(),
             panel_end: std::cell::Cell::new(0),
@@ -9313,6 +9343,29 @@ mod tests {
         let y = text.lines().position(|l| l.contains("│@bob")).unwrap() as u16;
         app.handle(Ev::Click(2, y));
         assert!(!app.tape && app.filter == Filter::Agent(1), "{text}");
+        // more lanes than rows: ↑↓, PgUp/PgDn and the wheel scroll them,
+        // a name's click staying on its lane (Fable #12)
+        let text = screen("tape", 100, 8, false).unwrap();
+        assert!(text.contains("lanes 1–2 of 4 ↑↓") && text.contains("│@claude") && !text.contains("│@bob"), "{text}");
+        let mut app = App::offline(&["alice", "bob", "carol"]);
+        app.submit("/tape");
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 8)).unwrap();
+        let mut draw = |app: &mut App| {
+            term.draw(|f| app.draw(f)).unwrap();
+            buffer_text(term.backend().buffer(), false)
+        };
+        let text = draw(&mut app);
+        assert!(text.contains("lanes 1–2 of 3") && text.contains("│@alice") && !text.contains("│@carol"), "{text}");
+        app.key(KeyEvent::from(KeyCode::PageDown));
+        let text = draw(&mut app);
+        assert!(text.contains("lanes 2–3 of 3") && !text.contains("│@alice") && app.tape, "{text}");
+        app.handle(Ev::Scroll(-1));
+        assert!(draw(&mut app).contains("│@alice"));
+        app.key(KeyEvent::from(KeyCode::Down));
+        let text = draw(&mut app);
+        let y = text.lines().position(|l| l.contains("│@carol")).unwrap() as u16;
+        app.handle(Ev::Click(2, y));
+        assert!(!app.tape && app.filter == Filter::Agent(2), "{text}");
     }
 
     #[test]
