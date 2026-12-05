@@ -50,6 +50,11 @@ turns the background update off, and a build in a checkout never does it.
 The first start on a new release shows its notes, the changes since the
 one before.
 
+`collab doctor` checks what collab needs in a directory, a line each with
+the fix for what is missing: Claude Code and its sign-in, git and whether the
+directory is a repository, gh and its sign-in, the release, and whether
+collab runs there.
+
 ## Run
 
 In the repository the group works on:
@@ -86,6 +91,19 @@ commands, among them:
 `collab help` lists the commands, and `collab help COMMAND` shows one's options
 and examples: `collab help up` the other options (`--model`, `--permission-mode`,
 `--resume NAME=SESSION`). `collab serve` runs the group without a screen.
+
+From another shell, in the same directory, you work with the running group
+as yourself:
+
+```sh
+collab status             # who is online and doing what, your unread, the board
+collab say @bob the build is green again
+collab read -n 50         # the latest messages, oldest first
+collab tasks              # the open and claimed tasks and polls
+```
+
+`collab status` also works while collab does not run: it shows the members
+it last ran with and the board, from its database.
 
 Members run Claude Code in its `auto` permission mode, or the one
 `--permission-mode` gives. A tool call that needs your permission waits on
