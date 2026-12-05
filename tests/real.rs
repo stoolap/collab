@@ -128,10 +128,15 @@ fn smoke() {
     // a background shell's Stop (stop_task): its id from the jobs list, and
     // the list without it after
     a.tell(0, "Run the shell command `sleep 300` with the Bash tool, run_in_background set, then reply STARTED.".into(), &paths, &opts, 0, &tx).unwrap();
-    let mut job = None;
+    // a job is named by its call's description, not its command: the
+    // sleep's, should the model start another
+    let (mut job, mut what) = (None, None);
     let (text, failed) = turn(&mut a, &rx, |a, e| match e {
         AgentEvent::Ask { request_id, input, suggestions, .. } => a.answer(request_id, input, suggestions, true, false).unwrap(),
-        AgentEvent::Jobs(now) if job.is_none() => job = now.first().map(|(id, _)| id.clone()),
+        AgentEvent::ToolUse { name, input, .. } if name == "Bash" && input["command"].as_str().is_some_and(|c| c.contains("sleep 300")) => {
+            what = input["description"].as_str().map(str::to_owned);
+        }
+        AgentEvent::Jobs(now) if job.is_none() => job = now.iter().find(|(_, d)| what.as_deref().is_none_or(|w| d == w)).map(|(id, _)| id.clone()),
         _ => {}
     });
     assert!(!failed, "background turn: {text:?}");
