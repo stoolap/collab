@@ -3075,10 +3075,15 @@ impl App {
 
     /// What member `name` is told after its context is compacted: the
     /// tasks it holds, with what they are accepted on, its own in review,
-    /// and the reviews it owes; none when it has none of them.
+    /// and the reviews it owes; none when it holds no task and owes no
+    /// review: with only its own in review it has nothing to do, and the
+    /// note would start a turn for nothing.
     fn compacted_note(&self, name: &str) -> Option<String> {
         let mut held = Vec::new();
         self.hub.write(|s| s.held(&mut held)).ok()?;
+        if !held.iter().any(|h| (h.owner == name && !h.review) || (h.review && h.reviewer.as_deref() == Some(name))) {
+            return None;
+        }
         let mut lines = String::new();
         for h in &held {
             if h.owner == name && !h.review {
@@ -3092,9 +3097,9 @@ impl App {
                 lines.push_str(&format!("\n- task {} by @{} waits on your review: {}", h.id, h.owner, h.title));
             }
         }
-        (!lines.is_empty()).then(|| {
-            format!("[collab] Your context was compacted, and its summary may have dropped some of this; the board says:{lines}\n\nCall `read` for the group's news, then go on.")
-        })
+        Some(format!(
+            "[collab] Your context was compacted, and its summary may have dropped some of this; the board says:{lines}\n\nCall `read` for the group's news, then go on."
+        ))
     }
 
     /// Goes back to before member `i`'s turn `k`: its process ends, the
@@ -4928,9 +4933,19 @@ mod tests {
                  \n\nCall `read` for the group's news, then go on."
             )
         );
-        // a member that holds and owes nothing is told nothing; nor one not
-        // running, which this would start
+        // a member that holds and owes nothing is told nothing, nor one with
+        // only its own in review: it has nothing to do; nor one not running,
+        // which this would start
         app.agents[2].status = Status::Working;
+        compacted(&mut app, 2);
+        assert!(app.agents[2].queue.is_empty());
+        let docs = app.hub.add_task("docs", "carol", None, &[], i64::MAX, &mut String::new()).unwrap().unwrap();
+        app.hub
+            .write(|s| {
+                s.claim(docs, "carol", &mut String::new())?;
+                s.done(docs, "carol", Some("n"), Some("bob"), &mut String::new()).map(|_| ())
+            })
+            .unwrap();
         compacted(&mut app, 2);
         assert!(app.agents[2].queue.is_empty());
         app.agents[0].status = Status::Exited;
