@@ -254,6 +254,36 @@ pub(super) fn chip(scheme: &str, n: u64) -> (&'static str, String) {
     }
 }
 
+/// What a reference's hover card says: its title, and one line of where it
+/// stands. A task from the board (`tasks`, as `board_tasks` gives them,
+/// whose state names its owner and reviewer), else from `task` (status,
+/// owner, title: done or dropped ones); a pull request or issue as gh last
+/// read it; a message from `message` (who, its first line). None when
+/// nothing is known of it.
+pub(super) fn card(
+    scheme: &str,
+    n: u64,
+    tasks: &[(i64, String, String)],
+    task: impl FnOnce() -> Option<(String, Option<String>, String)>,
+    gh: &[GhRef],
+    message: impl FnOnce() -> Option<(String, String)>,
+    now: i64,
+) -> Option<(String, String)> {
+    match scheme {
+        "task" => match tasks.iter().find(|t| t.0 as u64 == n) {
+            // the board writes a claim as its owner alone: "@ann"
+            Some((_, state, title)) if state.starts_with('@') && !state.contains(',') => Some((title.clone(), format!("claimed by {state}"))),
+            Some((_, state, title)) => Some((title.clone(), state.clone())),
+            None => task().map(|(status, owner, title)| (title, owner.map_or(status.clone(), |o| format!("{status} · @{o}")))),
+        },
+        "re" => message().map(|(who, line)| (line, format!("@{who} · #{n}"))),
+        _ => gh.iter().find(|r| r.number == n && r.kind.eq_ignore_ascii_case(scheme)).map(|r| {
+            let by = if r.author.is_empty() { String::new() } else { format!(" · @{}", r.author) };
+            (r.title.clone(), format!("{}{by} · {}", r.state, ago(r.updated, now)))
+        }),
+    }
+}
+
 /// The list for `typed` (what follows `#`): a number matches by its start,
 /// a word by the title, any case. Tasks are (id, state, title), messages
 /// (id, who, first line). After "re " a message is nearly always meant:
@@ -373,5 +403,25 @@ mod tests {
         let found: Vec<_> = tokens(text).into_iter().map(|(s, e, k, n)| (&text[s..e], k, n)).collect();
         assert_eq!(found, [("⇄\u{a0}1364", "pr", 1364), ("task://3", "task", 3), ("↩\u{a0}2841", "re", 2841)]);
         assert_eq!(written(text), "ğ pr://1364 and task://3, (re://2841) a⇄\u{a0}1 ⇄ 2");
+    }
+
+    #[test]
+    fn a_reference_s_card_says_what_it_is_and_where_it_stands() {
+        let tasks = board_tasks("task 3 (@ann, in review by @bob) [part of 1] Fix the parser\ntask 4 (@bob) Docs\n");
+        let gh = [GhRef { kind: "PR", number: 1364, state: "merged".into(), title: "Read a key row".into(), author: "ann".into(), updated: 1000 }];
+        let none = || None;
+        let card = |scheme, n, task: Option<(String, Option<String>, String)>| {
+            card(scheme, n, &tasks, || task, &gh, || Some(("ann".to_owned(), "look at it".to_owned())), 1000 + 7200)
+        };
+        // on the board: who holds it and who reviews it
+        assert_eq!(card("task", 3, None), Some(("Fix the parser".into(), "@ann, in review by @bob".into())));
+        assert_eq!(card("task", 4, None), Some(("Docs".into(), "claimed by @bob".into())));
+        // off it, done: from the task itself
+        assert_eq!(card("task", 2, Some(("done".into(), Some("bob".into()), "Lexer".into()))), Some(("Lexer".into(), "done · @bob".into())));
+        assert_eq!(card("task", 9, None), None);
+        assert_eq!(card("pr", 1364, None), Some(("Read a key row".into(), "merged · @ann · 2h".into())));
+        assert_eq!(card("issue", 1364, None), None);
+        assert_eq!(card("re", 41, None), Some(("look at it".into(), "@ann · #41".into())));
+        assert_eq!(super::card("re", 41, &tasks, || None, &gh, none, 0), None);
     }
 }

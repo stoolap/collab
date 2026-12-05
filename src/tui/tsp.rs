@@ -1191,11 +1191,31 @@ impl App {
             place = place.child(ui::seg(text).key("to"));
         }
         // each reference picked, by its icon, in its colour: it was taken
+        // and, hovered, what it is: its title and where it stands
         let gh = self.gh_refs.borrow();
-        for (i, (_, _, scheme, n)) in super::refs::tokens(self.input.text()).into_iter().enumerate() {
+        let picked = super::refs::tokens(self.input.text());
+        let mut board = String::new();
+        if !picked.is_empty() {
+            let _ = self.hub.board(&mut board);
+        }
+        let tasks = super::refs::board_tasks(&board);
+        let now = chrono::Utc::now().timestamp();
+        for (i, (_, _, scheme, n)) in picked.into_iter().enumerate() {
             let (icon, name) = super::refs::chip(scheme, n);
             let text = ui::span(name).style(super::refs::style(scheme, n, &gh.refs));
-            place = place.child(ui::seg(text).key(format!("ref.{i}")).prop("icon", icon));
+            let mut seg = ui::seg(text).key(format!("ref.{i}")).prop("icon", icon);
+            let task = || self.hub.read(|s| s.task(n as i64)).ok().flatten().map(|(status, owner, title, _)| (status, owner, title));
+            let message = || {
+                let e = self.entries.iter().find(|e| e.post == n as i64)?;
+                let body = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).map_or(e.text.as_str(), |(_, b)| b);
+                Some((e.who.clone(), body.lines().find(|l| !l.trim().is_empty()).unwrap_or_default().to_owned()))
+            };
+            if let Some((title, line)) = super::refs::card(scheme, n, &tasks, task, &gh.refs, message, now) {
+                let card: ui::Col<Msg> =
+                    ui::col().child(ui::text(ui::span(title).style(ui::Token::Strong))).child(ui::text(ui::span(line).style(ui::Token::Muted)));
+                seg = seg.hovercard(card);
+            }
+            place = place.child(seg);
         }
         drop(gh);
         // a context near its compaction, while the tray is folded and its

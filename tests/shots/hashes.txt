@@ -19,6 +19,14 @@ settle 1
 key Tab
 settle 1
 shot hashes-picked
+# hovered, a picked reference's chip says what it is: the task's title and
+# who holds it, the pull request's title, state and author
+move 560 648
+wait 1500
+shot hashes-hover-task
+move 642 648
+wait 1500
+shot hashes-hover-pr
 key Return
 settle 2
 shot hashes-sent
