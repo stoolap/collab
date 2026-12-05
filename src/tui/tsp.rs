@@ -3999,6 +3999,12 @@ mod tests {
         assert!(app.entries.iter().any(|e| e.kind == Kind::Error && e.text.contains("the account's 7-day usage limit is 92% used; it resets at ")));
         app.agent_event(0, limits(1.0, "rejected"));
         assert_eq!(errors(&app), 2);
+        // an event with only the other window keeps this one, and its
+        // state, so it is not said again when it comes back
+        app.agent_event(0, AgentEvent::Limits(vec![Limit { name: "five_hour".into(), used: 0.1, resets: 0, status: "allowed".into() }]));
+        assert_eq!(app.limits.len(), 2);
+        app.agent_event(0, limits(1.0, "rejected"));
+        assert_eq!(errors(&app), 2);
     }
 
     #[test]

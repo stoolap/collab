@@ -2260,16 +2260,20 @@ impl App {
             }
             // one account's limits, so one word for the group: a window
             // that leaves "allowed" is said as it does, not again each call
-            // that finds it so, though every member's calls report it
+            // that finds it so, though every member's calls report it; an
+            // event may carry only some windows, so each is kept by its name
             AgentEvent::Limits(limits) => {
-                for l in &limits {
-                    let was = self.limits.iter().find(|o| o.name == l.name).map(|o| o.status.as_str());
-                    if l.status != "allowed" && was != Some(l.status.as_str()) {
+                for l in limits {
+                    let was = self.limits.iter().position(|o| o.name == l.name);
+                    if l.status != "allowed" && was.map(|w| &self.limits[w].status) != Some(&l.status) {
                         let state = if l.status == "rejected" { "is reached".to_owned() } else { format!("is {:.0}% used", l.used * 100.0) };
                         self.error(format!("the account's {} usage limit {state}; it resets {}", limit_name(&l.name), resets_at(l.resets)));
                     }
+                    match was {
+                        Some(w) => self.limits[w] = l,
+                        None => self.limits.push(l),
+                    }
                 }
-                self.limits = limits;
             }
             // what the person might write next, to the member that thought
             // of it: the empty composer offers it, Tab takes it;
