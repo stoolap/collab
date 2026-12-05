@@ -1648,7 +1648,7 @@ impl App {
     }
 
     /// The first screen, collab's own: its logo, the
-    /// Borromean rings, the name and version, the members, a tip.
+    /// bloom, the name and version, the members, a tip.
     fn welcome(&self) -> Node<Msg> {
         let mut welcome = ui::col().key("welcome").role("collab.welcome");
         if let Some(blob) = &self.logo {
