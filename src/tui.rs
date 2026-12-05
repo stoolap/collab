@@ -4680,13 +4680,22 @@ impl App {
     /// the version, the members, a tip.
     fn welcome_lines(&self, height: usize) -> Vec<Line<'static>> {
         let names: Vec<String> = self.agents.iter().filter(|a| !a.removed).map(|a| format!("@{}", a.name)).collect();
+        // collab's mark above, in the screen's blue, when the room is there
+        let mark = logo();
+        let mark = if height >= mark.len() + 12 { mark } else { Vec::new() };
+        let gap = if mark.is_empty() { None } else { Some(Line::default()) };
+        let body: Vec<Line<'static>> = mark.into_iter().map(|l| Line::styled(l, Style::default().fg(LOGO_BLUE))).chain(gap).collect();
         let body = [
-            Line::styled("Collab", Style::default().add_modifier(Modifier::BOLD)),
-            Line::styled(format!("v{}", env!("CARGO_PKG_VERSION")), Style::default().add_modifier(Modifier::DIM)),
-            Line::default(),
-            Line::styled(names.join("  "), Style::default().fg(Color::Cyan)),
-            Line::styled("a message wakes everyone, @name only that member · /help", Style::default().add_modifier(Modifier::DIM)),
-        ];
+            body,
+            vec![
+                Line::styled("Collab", Style::default().add_modifier(Modifier::BOLD)),
+                Line::styled(format!("v{}", env!("CARGO_PKG_VERSION")), Style::default().add_modifier(Modifier::DIM)),
+                Line::default(),
+                Line::styled(names.join("  "), Style::default().fg(Color::Cyan)),
+                Line::styled("a message wakes everyone, @name only that member · /help", Style::default().add_modifier(Modifier::DIM)),
+            ],
+        ]
+        .concat();
         let news: Vec<Line<'static>> =
             self.entries.iter().filter(|e| is_update(e)).map(|e| Line::styled(e.text.clone(), Style::default().add_modifier(Modifier::DIM))).collect();
         let mut lines = vec![Line::default(); height.saturating_sub(body.len() + news.len() * 2) / 2];
@@ -5029,6 +5038,42 @@ fn state_style(state: &str) -> Style {
 }
 
 /// `s` cut to `n` characters, with "…" when cut.
+/// The blue tern's dark theme gives the welcome's logo (#00b4ff).
+const LOGO_BLUE: Color = Color::Rgb(0x00, 0xb4, 0xff);
+
+/// collab's mark, the bloom of logo.svg, in braille cells: a cell is two
+/// dots wide and four high, a dot on where it falls inside a circle; 72
+/// units to 36 dots, so 18 columns by 8 rows.
+fn logo() -> Vec<String> {
+    const SCALE: f64 = 0.5;
+    let num = |s: &str, key: &str| -> Option<f64> { s.split(key).nth(1)?.split('"').nth(1)?.parse().ok() };
+    let dots: Vec<(f64, f64, f64)> =
+        include_str!("tui/logo.svg").lines().filter_map(|l| Some((num(l, "cx=")? * SCALE, num(l, "cy=")? * SCALE, num(l, " r=")? * SCALE))).collect();
+    let (cols, rows) = ((72.0 * SCALE / 2.0) as usize, (68.0 * SCALE / 4.0).ceil() as usize);
+    // a dot's bit in its cell, by its row then column (U+2800's order)
+    const BITS: [[u32; 2]; 4] = [[0x01, 0x08], [0x02, 0x10], [0x04, 0x20], [0x40, 0x80]];
+    (0..rows)
+        .map(|row| {
+            (0..cols)
+                .map(|col| {
+                    let mut cell = 0;
+                    for (dy, bits) in BITS.iter().enumerate() {
+                        for (dx, bit) in bits.iter().enumerate() {
+                            let (x, y) = ((col * 2 + dx) as f64 + 0.5, (row * 4 + dy) as f64 + 0.5);
+                            if dots.iter().any(|&(cx, cy, r)| (x - cx).powi(2) + (y - cy).powi(2) <= r * r) {
+                                cell |= bit;
+                            }
+                        }
+                    }
+                    char::from_u32(0x2800 + cell).unwrap_or(' ')
+                })
+                .collect::<String>()
+        })
+        // a row with no dot on is none
+        .filter(|row| row.chars().any(|c| c != '\u{2800}'))
+        .collect()
+}
+
 /// A share from 0 to 1 as a bar `w` cells wide.
 fn meter(share: f64, w: usize) -> String {
     let full = ((share.clamp(0.0, 1.0) * w as f64).round() as usize).min(w);
@@ -7518,6 +7563,13 @@ mod tests {
         // in the middle: down from the top, in from the left
         let line = text.lines().nth(name).unwrap();
         assert!(name > 4 && line.len() - line.trim_start().len() > 40, "{text}");
+        // the bloom above it, in braille, with room for it; none without
+        let mark = logo();
+        assert_eq!((mark.len(), mark.iter().map(|r| r.chars().count()).max()), (8, Some(18)));
+        let tall = screen("welcome", 100, 30, false).unwrap();
+        let at = tall.lines().position(|l| l.trim() == mark[0]).unwrap_or_else(|| panic!("no logo:\n{tall}"));
+        assert_eq!(tall.lines().nth(at + mark.len() + 1).map(str::trim), Some("Collab"));
+        assert!(!text.contains(&mark[0]), "{text}");
         // any other line ends it, as /help's answer
         let mut app = App::offline(&["alice"]);
         app.info("collab for /r. Members: @alice.".into());
