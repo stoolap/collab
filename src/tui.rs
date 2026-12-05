@@ -1295,6 +1295,7 @@ impl App {
                 self.building = false;
                 if self.asked.is_some() {
                     self.waiting = true;
+                    self.hub.set_restarting(true);
                     self.info("built; collab restarts once every member's turn has ended".into());
                 } else {
                     self.restart = true;
@@ -3424,6 +3425,7 @@ impl App {
         self.asked = Some(who.to_owned());
         if !self.build() {
             self.waiting = true;
+            self.hub.set_restarting(true);
         }
     }
 
@@ -3445,6 +3447,7 @@ impl App {
             return;
         }
         self.waiting = false;
+        self.hub.set_restarting(false);
         self.waited = None;
         let who = self.asked.take().unwrap_or_default();
         let wait = elapsed(RESTART_WAIT);

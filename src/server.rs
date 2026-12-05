@@ -543,6 +543,9 @@ struct Cancelled<'a> {
     request_id: &'a RawValue,
 }
 
+/// A wait's answer while a restart waits for every member's turn to end.
+const RESTARTING: &str = "collab restarts once every member's turn has ended: end your turn now, waiting no more; you go on after it.\n\n";
+
 /// A review notice's last line, which the tools' own descriptions say too.
 const APPROVED_END: &str = "\nIt is done; its owner marks the branch ready when it is committed and rebased.";
 const SENT_BACK_END: &str = "\nIt is back with its owner: fix it, then call done again.";
@@ -1648,8 +1651,12 @@ impl Conn {
             return; // a cancelled request gets no answer
         }
         b.text.clear();
-        if let Woke::TimedOut = woke {
-            let _ = writeln!(b.text, "No one mentioned you in {}s.\n", job.timeout.as_secs());
+        match woke {
+            Woke::TimedOut => {
+                let _ = writeln!(b.text, "No one mentioned you in {}s.\n", job.timeout.as_secs());
+            }
+            Woke::Restarting => b.text.push_str(RESTARTING),
+            _ => {}
         }
         let ok = match self.digest(&mut b.text) {
             Ok(()) => true,

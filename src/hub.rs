@@ -90,6 +90,8 @@ struct State {
     /// The person paused the members (/pause): a mention wakes no wait
     /// until /resume.
     paused: bool,
+    /// A restart waits for every member's turn to end: a wait ends at once.
+    restarting: bool,
 }
 
 struct Slot {
@@ -164,6 +166,8 @@ pub enum Woke {
     Mentioned,
     TimedOut,
     Cancelled,
+    /// A restart waits for this member's turn to end.
+    Restarting,
 }
 
 /// The author of the messages collab writes itself.
@@ -201,6 +205,7 @@ impl Hub {
                 person: None,
                 unread: Vec::new(),
                 paused: false,
+                restarting: false,
             }),
             wake: Condvar::new(),
             listener: Mutex::new(None),
@@ -618,6 +623,9 @@ impl Hub {
             if s.cancelled >= nr {
                 return Woke::Cancelled;
             }
+            if st.restarting {
+                return Woke::Restarting;
+            }
             if s.mentioned > seen && !st.paused {
                 return Woke::Mentioned;
             }
@@ -633,6 +641,13 @@ impl Hub {
     /// mentioned them meanwhile (/resume).
     pub fn set_paused(&self, on: bool) {
         self.lock().paused = on;
+        self.wake.notify_all();
+    }
+
+    /// A restart waits for every member's turn to end (on), or was given up:
+    /// a member in a wait would hold it, so each wait ends meanwhile.
+    pub fn set_restarting(&self, on: bool) {
+        self.lock().restarting = on;
         self.wake.notify_all();
     }
 
@@ -1208,6 +1223,28 @@ mod tests {
         assert!(!waiter.is_finished());
         hub.set_paused(false);
         assert!(matches!(waiter.join().unwrap(), Woke::Mentioned));
+    }
+
+    #[test]
+    fn a_waiting_restart_ends_the_waits() {
+        let db = stoolap::Database::open_in_memory().unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let hub = std::sync::Arc::new(Hub::new(Session::new(db).unwrap()).unwrap());
+        let slot = hub.join("alice").unwrap();
+        let waiter = {
+            let hub = hub.clone();
+            std::thread::spawn(move || hub.wait(slot, 1, 0, Duration::from_secs(10)))
+        };
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(!waiter.is_finished());
+        // the restart waits on her turn: her wait ends now, and one she
+        // calls meanwhile does too
+        hub.set_restarting(true);
+        assert!(matches!(waiter.join().unwrap(), Woke::Restarting));
+        assert!(matches!(hub.wait(slot, 2, 0, Duration::from_secs(10)), Woke::Restarting));
+        // given up, a wait waits again
+        hub.set_restarting(false);
+        assert!(matches!(hub.wait(slot, 3, 0, Duration::from_millis(50)), Woke::TimedOut));
     }
 
     #[test]
