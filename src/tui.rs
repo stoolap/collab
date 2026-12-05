@@ -326,6 +326,9 @@ struct App {
     /// When each task was first claimed, and what its owner had spent
     /// then: the done notice gets how long it took and what it cost.
     claims: HashMap<i64, (Instant, f64)>,
+    /// What all the members had spent at the last merge: the next one
+    /// keeps what the group spent since.
+    spent_merged: f64,
     checked: Option<std::time::Instant>,
     /// Posts that mention the user and that the user has not looked at yet,
     /// oldest first: Ctrl+G goes to the first.
@@ -559,6 +562,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         reached: HashSet::new(),
         put_off: HashSet::new(),
         claims: HashMap::new(),
+        spent_merged: 0.0,
         checked: None,
         unread: Vec::new(),
         opened: Vec::new(),
@@ -2371,6 +2375,14 @@ impl App {
                 let range = format!("{before}..{after}");
                 let stat = head(git(&["diff", "--shortstat", &range])).unwrap_or_default();
                 let _ = self.hub.post(SYSTEM, "merge", &format!("merged {branch} into {base} ({range}): {stat}"));
+                // what the whole group spent since the last merge, reviews and
+                // reads too, stays with the merged task as its group cost
+                let spent: f64 = self.agents.iter().map(Agent::cost).sum();
+                let group = (spent - std::mem::replace(&mut self.spent_merged, spent)).max(0.0);
+                let _ = self.hub.write(|s| match s.last_done(who)? {
+                    Some(task) => s.add_metric(task, SYSTEM, "group cost", group, Some("$"), None, None).map(drop),
+                    None => Ok(()),
+                });
                 if marked.is_some() && head(git(&["rev-parse", &branch])) != marked {
                     self.info(format!("{branch} has commits after the one marked ready; they were not merged"));
                 }
@@ -3292,6 +3304,7 @@ impl App {
             reached: HashSet::new(),
             put_off: HashSet::new(),
             claims: HashMap::new(),
+            spent_merged: 0.0,
             checked: None,
             unread: Vec::new(),
             opened: Vec::new(),
@@ -4496,12 +4509,25 @@ mod tests {
         git(&["checkout", "-q", "main"]);
         let mut app = app();
         app.paths = Paths::new(dir.clone(), dir.join("unused.sock"));
+        // alice's finished task, and what the group spent on the way
+        app.hub.add_task("parser", "alice", None, &[], i64::MAX, &mut String::new()).unwrap();
+        app.hub
+            .write(|s| {
+                s.claim(1, "alice", &mut String::new())?;
+                s.done(1, "alice", None, None, &mut String::new()).map(drop)
+            })
+            .unwrap();
+        app.agents[0].on_turn_end(0.75, 0);
         app.hub.set_ready("alice", &marked);
         let body = "@alice marked collab/alice ready to merge into main: 1 commit(s), at x".to_owned();
         app.posted(Posted { id: 1, author: SYSTEM.into(), kind: "ready".into(), body, mentions: Vec::new() });
         // the commit marked, not the one after it
         assert_eq!(git(&["rev-parse", "HEAD"]), marked);
         assert!(app.hub.ready().is_empty());
+        // the merged task keeps the group's spend since the last merge
+        let mut kept = Vec::new();
+        app.hub.metrics(&mut kept).unwrap();
+        assert!(kept.iter().any(|m| m.task == 1 && m.name == "group cost" && m.last == 0.75), "{}", kept.len());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
