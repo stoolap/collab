@@ -781,7 +781,9 @@ impl Agent {
              next to yours: ../<name> is theirs. Commit finished work on your branch so the others can \
              review it, and read their work in their worktree. The main checkout is {root}: do not change \
              it unless the user asks. {data}/main is the main checkout's last commit, kept by collab: \
-             build, measure or try the main branch there (a before, a review's compare), never change it.",
+             build, measure or try the main branch there (a before, a review's compare), never change it. \
+             Each merge moves it, even mid-build, and a pull made outside collab reaches it only at collab's next \
+             merge or start: `git -C {data}/main log -1` shows where it is.",
             name = self.name,
             root = paths.root.display(),
             data = paths.data.display()
