@@ -2226,6 +2226,16 @@ impl App {
                     self.agents[i].session = Some(id);
                 }
             }
+            // without its collab server a member has none of the group's
+            // tools: said once, as it fails, not again each turn it stays so
+            AgentEvent::Init(init) => {
+                let collab = |n: &crate::agents::Init| n.servers.iter().find(|(s, _)| s == "collab").map(|(_, st)| st.clone());
+                let now = collab(&init);
+                if now.as_deref() == Some("failed") && self.agents[i].init.as_ref().and_then(collab) != now {
+                    self.error(format!("@{name}'s collab MCP server failed to connect: it cannot read, post or claim; /restart starts it again"));
+                }
+                self.agents[i].init = Some(init);
+            }
             // what the person might write next, to the member that thought
             // of it: the empty composer offers it, Tab takes it;
             // not one that guesses collab's own word to it

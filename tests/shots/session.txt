@@ -1,0 +1,19 @@
+# ann's collab MCP server failed to connect: an error line names it, and
+# ann's sheet heads with its model · version · mode and its servers
+type "@ann are you up?"
+key Return
+settle 1
+# real time for ann's play: settle's waits are app time
+split down
+run "sleep 3" done
+close
+settle 1
+shot stream
+# ann's tray dot, hovered, peeks; a click on the peek opens ann's sheet
+move 247 565
+settle 1
+move 380 500
+click 380 500
+move 1100 100
+settle 1
+shot member

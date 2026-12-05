@@ -160,6 +160,8 @@ pub enum AgentEvent {
     },
     /// The process's session id, to continue it if the process ends.
     Session(String),
+    /// What the process said of itself as it started.
+    Init(Init),
     /// Its context was compacted: on its own when full (or asked), and the
     /// tokens it held before and after (0 when not given).
     Compacted {
@@ -196,6 +198,17 @@ pub enum AgentEvent {
     Exited,
 }
 
+/// What a process says of itself as it starts: its model, Claude Code's
+/// version, its permission mode and its MCP servers with their status
+/// ("connected", "failed", …).
+#[derive(Clone, Default)]
+pub struct Init {
+    pub model: String,
+    pub version: String,
+    pub mode: String,
+    pub servers: Vec<(String, String)>,
+}
+
 /// A shell a member runs in the background.
 pub struct Job {
     pub id: String,
@@ -229,6 +242,8 @@ pub struct Agent {
     /// Its plan as its last TodoWrite left it: "2/5 · Running the tests",
     /// the item it works on after the count of those done.
     pub plan: Option<String>,
+    /// What its process said of itself as it started.
+    pub init: Option<Init>,
     /// Messages for the next turn, sent when the current one ends, with the
     /// id of the group message each is about.
     pub queue: Vec<(i64, String)>,
@@ -306,6 +321,7 @@ impl Agent {
             cache: None,
             jobs: Vec::new(),
             plan: None,
+            init: None,
             queue: Vec::new(),
             cost_before: 0.0,
             cost_now: 0.0,
@@ -790,7 +806,15 @@ fn events(m: Value) -> Vec<AgentEvent> {
                 suggestions: with_rule(r["permission_suggestions"].clone(), &s(&r["tool_name"]), &r["input"]),
             });
         }
-        Some("system") if m["subtype"] == "init" && m["session_id"].is_string() => out.push(AgentEvent::Session(s(&m["session_id"]))),
+        Some("system") if m["subtype"] == "init" && m["session_id"].is_string() => {
+            out.push(AgentEvent::Session(s(&m["session_id"])));
+            out.push(AgentEvent::Init(Init {
+                model: s(&m["model"]),
+                version: s(&m["claude_code_version"]),
+                mode: s(&m["permissionMode"]),
+                servers: m["mcp_servers"].as_array().into_iter().flatten().map(|v| (s(&v["name"]), s(&v["status"]))).collect(),
+            }));
+        }
         Some("system") if m["subtype"] == "compact_boundary" => out.push(AgentEvent::Compacted {
             auto: m["compact_metadata"]["trigger"] != "manual",
             before: m["compact_metadata"]["pre_tokens"].as_u64().unwrap_or(0),
@@ -1084,6 +1108,18 @@ mod tests {
         let asked =
             json!({"type": "system", "subtype": "compact_boundary", "compact_metadata": {"trigger": "manual", "pre_tokens": 24283, "post_tokens": 7382}});
         assert!(matches!(events(asked)[..], [AgentEvent::Compacted { auto: false, before: 24283, after: 7382 }]));
+    }
+
+    #[test]
+    fn reads_the_session_info_of_init() {
+        // as Claude Code 2.x writes it
+        let m = json!({"type": "system", "subtype": "init", "session_id": "s", "model": "claude-opus-5-5",
+            "claude_code_version": "2.1.3", "permissionMode": "acceptEdits",
+            "mcp_servers": [{"name": "collab", "status": "failed"}]});
+        let ev = events(m);
+        assert!(matches!(&ev[..], [AgentEvent::Session(s), AgentEvent::Init(i)] if s == "s"
+            && (i.model.as_str(), i.version.as_str(), i.mode.as_str()) == ("claude-opus-5-5", "2.1.3", "acceptEdits")
+            && i.servers == [("collab".to_owned(), "failed".to_owned())]));
     }
 
     #[test]

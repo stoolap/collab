@@ -757,6 +757,24 @@ pub(super) fn diff_hunks(diff: &[(Mark, String)]) -> Vec<ui::Hunk> {
 /// The Context sheet's rows: what fills the window as one stacked bar (the
 /// free space its track, the buffer kept for a compaction hatched), then a
 /// row per category with its tokens and share.
+/// What a member's process said of itself as it started: "model · v2.1 ·
+/// mode" and a badge for each MCP server, in its status's tone.
+pub(super) fn session_row(n: &crate::agents::Init) -> Node<Msg> {
+    let what: Vec<String> = [n.model.clone(), format!("v{}", n.version), n.mode.clone()].into_iter().filter(|s| !s.is_empty() && s != "v").collect();
+    let mut row = ui::row().key("servers").gap(ui::Gap::Xs).prop("wrap", true);
+    for (k, (name, status)) in n.servers.iter().enumerate() {
+        let tone = match status.as_str() {
+            "connected" => Tone::Success,
+            "failed" => Tone::Error,
+            _ => Tone::Warning,
+        };
+        let text = if status == "connected" { name.clone() } else { format!("{name} {status}") };
+        row = row.child(ui::badge(text).key(k.to_string()).tone(tone));
+    }
+    let what = ui::text(ui::span(what.join(" · ")).style(ui::Token::Dim)).key("what");
+    ui::col().key("session").gap(ui::Gap::Xs).child(what).child(row).into()
+}
+
 pub(super) fn context_rows(u: &crate::tui::Usage) -> Vec<Node<Msg>> {
     // "14.6k", "1m": as Claude Code writes them
     let k = |n: u64| match n {

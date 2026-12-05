@@ -841,7 +841,10 @@ impl App {
                     .collect();
                 its.reverse();
                 let stream = ui::scroll().key("stream").prop("stick", "end").prop("grow", true).children(its.into_iter().map(|i| self.node(i, false, false)));
-                layer.push(sheet("member", &format!("@{}", a.name), vec![self.agent_row(a, &board), stream.into()]));
+                let mut parts = vec![self.agent_row(a, &board)];
+                parts.extend(a.init.as_ref().map(cards::session_row));
+                parts.push(stream.into());
+                layer.push(sheet("member", &format!("@{}", a.name), parts));
             }
             // a post read whole in the sheet: back to the list,
             // or to where it is in the stream
@@ -3929,6 +3932,33 @@ mod tests {
         let ix = failed(&mut app, "API Error: 400 Prompt is too long");
         assert!(!app.node(ix, false, false).to_json().to_string().contains("retries at"));
         assert!(!app.retries.contains_key("alice"));
+    }
+
+    #[test]
+    fn session_info_heads_the_member_sheet_and_a_failed_collab_server_is_said_once() {
+        use crate::agents::{AgentEvent, Init};
+        let mut app = app();
+        let init = |collab: &str| {
+            AgentEvent::Init(Init {
+                model: "claude-opus-5-5".into(),
+                version: "2.1.3".into(),
+                mode: "acceptEdits".into(),
+                servers: vec![("collab".into(), collab.into()), ("docs".into(), "needs-auth".into())],
+            })
+        };
+        let errors = |app: &App| app.entries.iter().filter(|e| e.kind == Kind::Error).count();
+        app.agent_event(0, init("connected"));
+        assert_eq!(errors(&app), 0);
+        app.open("alice");
+        let s = app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string();
+        for want in ["claude-opus-5-5 · v2.1.3 · acceptEdits", r#""collab""#, "docs needs-auth"] {
+            assert!(s.contains(want), "{want} missing: {s}");
+        }
+        // failed: said once, not again each turn it stays so
+        app.agent_event(0, init("failed"));
+        app.agent_event(0, init("failed"));
+        assert_eq!(errors(&app), 1);
+        assert!(app.entries.iter().any(|e| e.kind == Kind::Error && e.text.contains("@alice's collab MCP server failed")));
     }
 
     #[test]
