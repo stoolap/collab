@@ -416,6 +416,10 @@ struct App {
     /// The account's usage limits, as the last call of any member left
     /// them: the Spend sheet's.
     limits: Vec<agents::Limit>,
+    /// What the group spent on each of the last DAYS days, by date, the
+    /// last the day it was read: the Spend sheet's, read at the start and
+    /// as each turn ends.
+    days: Vec<(chrono::NaiveDate, f64)>,
     /// The /rewind picker's picked row: a turn's index.
     rewind_pick: String,
     /// The Agent call whose subagent's steps the Steps sheet shows.
@@ -738,6 +742,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         copied: None,
         usage: None,
         limits: Vec::new(),
+        days: Vec::new(),
         rewind_pick: String::new(),
         steps: String::new(),
         prs: Vec::new(),
@@ -798,6 +803,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         app.update_notice("news", head, notes);
     }
     let _ = std::fs::write(&version, env!("CARGO_PKG_VERSION"));
+    app.read_days();
     // a poll waits on the person's vote too
     app.hub.set_person(&app.opts.human);
     app.sync_roster();
@@ -1165,6 +1171,17 @@ impl App {
 
     fn info(&mut self, text: String) {
         self.entry("collab", None, Kind::Info, text, String::new());
+    }
+
+    /// The Spend sheet's days, read again: a turn ended, or collab started.
+    fn read_days(&mut self) {
+        match self.hub.write(|s| s.days(DAYS)) {
+            Ok(days) => {
+                let today = chrono::Local::now().date_naive();
+                self.days = days.into_iter().enumerate().map(|(i, d)| (today - chrono::Days::new((DAYS - 1 - i) as u64), d)).collect();
+            }
+            Err(e) => crate::log!("collab: the days' spend: {e}"),
+        }
     }
 
     /// Counts one use of a command or button of the person's.
@@ -2214,6 +2231,7 @@ impl App {
                 if let Err(e) = self.hub.write(|s| s.add_turn(&name, spent, context)) {
                     crate::log!("collab: @{name}'s turn: {e}");
                 }
+                self.read_days();
                 self.costed(&name);
                 self.over_budget(i);
                 // a turn ended since its last failure: that card's Retry and
@@ -4432,6 +4450,7 @@ impl App {
             copied: None,
             usage: None,
             limits: Vec::new(),
+            days: Vec::new(),
             rewind_pick: String::new(),
             steps: String::new(),
             prs: Vec::new(),
@@ -4706,6 +4725,9 @@ fn compacts_after_merge(context: u64, window: u64) -> bool {
 
 /// The context past which a member is compacted after a merge.
 const COMPACT_AT: u64 = 100_000;
+
+/// How many days the Spend sheet shows what the group spent on.
+const DAYS: usize = 14;
 
 /// What a failed call's line says after its summary: a Bash call's exit
 /// code and the line of its output that most looks like the error, any

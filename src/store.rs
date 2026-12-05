@@ -324,9 +324,12 @@ impl Session {
             turn_add: db.prepare("INSERT INTO turns (name, cost, context) VALUES ($1, $2, $3)")?,
             turns_of: db.prepare("SELECT cost, context FROM turns WHERE name = $1 ORDER BY id DESC LIMIT $2")?,
             // a turn's spend is its member's spend in all less its turn
-            // before; by the hour, so the days can be the clock's own
+            // before, or all of it when that fell (a member removed and
+            // added again starts at $0); by the hour, so the days can be the
+            // clock's own
             turns_spent: db.prepare(
-                "WITH d AS (SELECT cost - LAG(cost, 1, cost) OVER (PARTITION BY name ORDER BY id) AS spent, at FROM turns) \
+                "WITH p AS (SELECT cost, LAG(cost, 1, cost) OVER (PARTITION BY name ORDER BY id) AS before, at FROM turns), \
+                 d AS (SELECT CASE WHEN cost < before THEN cost ELSE cost - before END AS spent, at FROM p) \
                  SELECT DATE_TRUNC('hour', at) AS hour, SUM(spent) FROM d WHERE at >= $1 GROUP BY DATE_TRUNC('hour', at) ORDER BY hour",
             )?,
             use_add: db.prepare("INSERT INTO uses (name, n) VALUES ($1, 1) ON CONFLICT (name) DO UPDATE SET n = n + 1")?,

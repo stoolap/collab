@@ -1018,8 +1018,13 @@ mod tests {
         // bob's first turn counts none: its cost is all he spent before
         turn("bob", 3.0, 1);
         turn("bob", 4.0, 0);
+        // carol removed and added again starts at $0: that turn spent what
+        // it says, not a negative day
+        turn("carol", 5.0, 1);
+        turn("carol", 0.25, 0);
+        turn("carol", 1.0, 0);
         let hub = Hub::new(Session::new(db.clone()).unwrap()).unwrap();
-        assert_eq!(hub.write(|s| s.days(3)).unwrap(), vec![0.0, 2.0, 1.5]);
+        assert_eq!(hub.write(|s| s.days(3)).unwrap(), vec![0.0, 2.0, 2.5]);
     }
 
     #[test]

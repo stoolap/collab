@@ -1814,19 +1814,17 @@ impl App {
         }
         // what the group spent each day, from the turns kept, so it outlives
         // a restart
-        const DAYS: usize = 14;
-        let days = self.hub.write(|s| s.days(DAYS)).unwrap_or_default();
-        if days.iter().any(|&d| d > 0.0) {
-            let today = chrono::Local::now().date_naive();
+        let days = &self.days;
+        if days.iter().any(|&(_, d)| d > 0.0) {
             let bars: Vec<_> = days
                 .iter()
-                .enumerate()
-                .map(|(i, &value)| {
-                    let day = today - chrono::Days::new((DAYS - 1 - i) as u64);
-                    ui::Point { value, title: Some(format!("{}: ${value:.2}", day.format("%b %-d"))), ..ui::Point::default() }
-                })
+                .map(|&(day, value)| ui::Point { value, title: Some(format!("{}: ${value:.2}", day.format("%b %-d"))), ..ui::Point::default() })
                 .collect();
-            let summary = format!("spent each day, the last {DAYS}; today ${:.2}", days[DAYS - 1]);
+            // read at a turn's end: past midnight with none since, its last
+            // day is yesterday
+            let (last, spent) = days[days.len() - 1];
+            let when = if last == chrono::Local::now().date_naive() { "today".to_owned() } else { last.format("%b %-d").to_string() };
+            let summary = format!("spent each day, the last {}; {when} ${spent:.2}", days.len());
             rows.push(ui::chart(ui::ChartKind::Bars).series(bars).summary(summary).key("days").into());
         }
         // each member's context at its turns' ends, in K: a compaction is a
@@ -4434,11 +4432,18 @@ mod tests {
         let sheet = |app: &App| app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string();
         assert!(!sheet(&app).contains("spent each day"));
         // a member's first turn counts none: its cost may be from before
-        app.hub.write(|s| s.add_turn("alice", 1.0, 0)).unwrap();
-        app.hub.write(|s| s.add_turn("alice", 1.75, 0)).unwrap();
+        let end = |app: &mut App, cost: f64| {
+            app.agent_event(0, crate::agents::AgentEvent::TurnEnd { is_error: false, cost, window: 0, error: String::new() });
+        };
+        end(&mut app, 1.0);
+        // the days are read as a turn ends, not as the sheet is drawn
+        app.hub.write(|s| s.add_turn("bob", 2.0, 0)).unwrap();
+        app.hub.write(|s| s.add_turn("bob", 2.5, 0)).unwrap();
+        assert!(!sheet(&app).contains("spent each day"));
+        end(&mut app, 1.75);
         let s = sheet(&app);
         let today = chrono::Local::now().format("%b %-d").to_string();
-        for want in ["spent each day, the last 14; today $0.75", &format!("{today}: $0.75")] {
+        for want in ["spent each day, the last 14; today $1.25", &format!("{today}: $1.25")] {
             assert!(s.contains(want), "{want} missing: {s}");
         }
     }
