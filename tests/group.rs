@@ -63,9 +63,9 @@ impl Client {
         assert_eq!(r["id"], id);
         let brief = r["result"]["instructions"].as_str().unwrap();
         assert!(brief.contains(&format!("@{name}")));
-        // a PR's title says whose it is, for the person; its
-        // body says nothing of collab
-        assert!(brief.contains(&format!("\"({name})\"")) && !brief.contains("collab member:"), "{brief}");
+        // a PR names no member, neither in its title nor in its body
+        // (semih #6262), and its body says nothing of collab
+        assert!(brief.contains("names no member nor collab") && !brief.contains(&format!("({name})")) && !brief.contains("collab member:"), "{brief}");
         c.brief = brief.to_owned();
         c
     }
