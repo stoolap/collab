@@ -1,4 +1,8 @@
 {"type":"system","subtype":"init","session_id":"shot-ann"}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"cargo test -q lexer"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t1","is_error":false,"content":"test result: ok. 12 passed"}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"t2","name":"Read","input":{"file_path":"src/lexer.rs"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"t2","is_error":false,"content":"fn lex() {}"}]}}
 {"type":"assistant","message":{"content":[{"type":"text","text":"On it."}],"usage":{"input_tokens":2,"cache_read_input_tokens":52000,"cache_creation_input_tokens":3000}}}
 {"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.61,"result":"On it."}
 {"type":"assistant","message":{"content":[{"type":"text","text":"Lexing numbers."}],"usage":{"input_tokens":2,"cache_read_input_tokens":88000,"cache_creation_input_tokens":4000}}}

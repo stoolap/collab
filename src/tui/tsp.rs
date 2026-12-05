@@ -1566,6 +1566,9 @@ impl App {
                     .into(),
             );
         }
+        if let Some(map) = self.activity_map() {
+            rows.push(map);
+        }
         let items = members
             .iter()
             .map(|a| {
@@ -1575,6 +1578,44 @@ impl App {
             .collect::<Vec<Node<Msg>>>();
         rows.push(ui::list().key("members").children(items).into());
         rows
+    }
+
+    /// Who worked when: a row per member, a column per 10 minutes of the
+    /// stream (its last 24, by its entries' times, so a quiet stretch with
+    /// nothing in the stream has none), each cell shaded by the member's
+    /// tool calls then. None before any member made one.
+    fn activity_map(&self) -> Option<Node<Msg>> {
+        const SLOTS: usize = 24;
+        let mut slots: Vec<(String, Vec<u32>)> = Vec::new();
+        for e in &self.entries {
+            let Some(hm) = e.at.get(..4) else { continue };
+            let slot = format!("{hm}0");
+            if slots.last().is_none_or(|(s, _)| *s != slot) {
+                slots.push((slot, vec![0; self.agents.len()]));
+            }
+            if let (Kind::Tool(_), Some(i), Some((_, calls))) = (e.kind, e.agent, slots.last_mut()) {
+                calls[i] += 1;
+            }
+        }
+        let slots = &slots[slots.len().saturating_sub(SLOTS)..];
+        let most = slots.iter().flat_map(|(_, c)| c.iter().copied()).max().filter(|&m| m > 0)?;
+        let members: Vec<usize> = (0..self.agents.len()).filter(|&i| !self.agents[i].removed).collect();
+        let cells: Vec<Vec<_>> = members.iter().map(|&i| slots.iter().map(|(_, c)| (c[i] > 0).then(|| c[i] as f64 / most as f64)).collect()).collect();
+        let tips: Vec<Vec<_>> =
+            members.iter().map(|&i| slots.iter().map(|(s, c)| (c[i] > 0).then(|| format!("@{} {s}: {} calls", self.agents[i].name, c[i]))).collect()).collect();
+        // a label each half hour, so they stay apart
+        let cols: Vec<_> = slots.iter().enumerate().step_by(3).map(|(at, (s, _))| ui::ChartCol { at: at as u32, label: s.clone() }).collect();
+        Some(
+            ui::chart(ui::ChartKind::Heatmap)
+                .rows(members.iter().map(|&i| format!("@{}", self.agents[i].name)).collect::<Vec<_>>())
+                .cols(cols)
+                .cells(cells)
+                .tips(tips)
+                .summary("tool calls per 10 minutes: who worked when")
+                .key("activity")
+                .role("collab.activity")
+                .into(),
+        )
     }
 
     /// A row's click in My messages: its post whole in the sheet, and it
@@ -2985,6 +3026,23 @@ mod tests {
         let p = &o["c"][2]["p"];
         assert_eq!(p["series"], serde_json::json!([{"label": "@alice", "values": [130.0, 40.0]}]));
         assert_eq!(p["marks"][0]["value"], serde_json::json!(100.0));
+        // who worked when: each member's tool calls per 10 minutes, a
+        // quiet slot blank, the busiest cell the full shade
+        for (at, kind) in
+            [("14:03", Kind::Tool(ToolState::Ok)), ("14:09", Kind::Tool(ToolState::Ok)), ("14:17", Kind::Tool(ToolState::Ok)), ("14:25", Kind::Text)]
+        {
+            let ix = app.entry("alice", Some(0), kind, "Bash x".into(), String::new());
+            app.entries[ix].at = at.into();
+        }
+        let o = sheet(&app);
+        let map = o["c"].as_array().unwrap().iter().find(|c| c["p"]["kind"] == "heatmap").expect("the heatmap");
+        let p = &map["p"];
+        let names: Vec<_> = app.agents.iter().map(|a| serde_json::json!(format!("@{}", a.name))).collect();
+        assert_eq!(p["rows"], serde_json::Value::Array(names));
+        let alice: Vec<_> = p["cells"][0].as_array().unwrap().iter().rev().take(3).rev().cloned().collect();
+        assert_eq!(alice, [serde_json::json!(1.0), serde_json::json!(0.5), serde_json::Value::Null]);
+        let tips = p["tips"][0].to_string();
+        assert!(tips.contains("@alice 14:00: 2 calls") && tips.contains("@alice 14:10: 1 calls"), "{tips}");
         app.key(KeyEvent::from(KeyCode::Esc));
         assert!(app.panel.is_none());
     }
