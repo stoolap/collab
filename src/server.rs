@@ -1144,8 +1144,9 @@ impl Conn {
                         let title = std::mem::take(&mut b.scratch);
                         let verb = if a.reopen { "gave back" } else { "dropped" };
                         let _ = write!(b.scratch, "@{} {verb} task {} ({title}): {reason}", self.name, a.id);
-                        let about = About::of(&self.name, Some(a.id), Some(if a.reopen { "drop.give" } else { "drop.drop" }));
-                        self.hub.notice_to("drop", &b.scratch, None, about).map_err(db)?;
+                        let to = if a.reopen { taker(&self.hub, &self.name, &mut b.scratch) } else { None };
+                        let about = About { whom: to.clone(), ..About::of(&self.name, Some(a.id), Some(if a.reopen { "drop.give" } else { "drop.drop" })) };
+                        self.hub.notice_to("drop", &b.scratch, to.as_deref(), about).map_err(db)?;
                         let _ = write!(b.text, "{verb} task {}", a.id);
                         Ok(Some(true))
                     }
@@ -1709,7 +1710,8 @@ impl Conn {
         }
         // collab stopping takes everyone: its "collab started again" says so
         if !self.hub.is_stopping() {
-            let _ = self.hub.post(SYSTEM, "leave", &b.scratch);
+            let to = if ids.is_empty() { None } else { taker(&self.hub, &self.name, &mut b.scratch) };
+            let _ = self.hub.notice_to("leave", &b.scratch, to.as_deref(), About { whom: to.clone(), ..About::default() });
         }
         if !self.hub.is_stopping()
             && let Err(e) = hand_over_reviews(&self.hub, &self.name).map(drop)
@@ -1733,6 +1735,16 @@ fn pick_reviewer(s: &Session, mut names: Vec<String>, warm: &[String], owner: &s
     s.load(&names, &mut load)?;
     let best = (0..names.len()).min_by_key(|&i| (load[i], !warm.contains(&names[i]))).expect("two or more");
     Ok(Some(names.swap_remove(best)))
+}
+
+/// The member woken to take what `gone` gave back to the board: the one
+/// with the least in hand, as `pick_reviewer` chooses. Its line goes on
+/// `body`; None when no one else is here.
+fn taker(hub: &Hub, gone: &str, body: &mut String) -> Option<String> {
+    let (members, warm) = (hub.members(), hub.warm());
+    let to = hub.write(|s| pick_reviewer(s, members, &warm, gone, "")).ok().flatten()?;
+    let _ = write!(body, "\n@{to}: it is back on the board; claim it if you can take it.");
+    Some(to)
 }
 
 /// Gives the reviews `gone` was to do to other members, and wakes them: it

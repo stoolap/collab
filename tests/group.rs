@@ -832,6 +832,7 @@ fn leaving_reopens_claims() {
         boards.push_str(&t);
         if t.contains("@alice left; reopened task 1, 2") {
             assert!(t.contains("Online: bob\n"), "{t}");
+            assert!(t.contains("@alice left; reopened task 1, 2\n@bob: it is back on the board"), "{t}");
             assert!(boards.contains("task 1 (open) one\ntask 2 (open) two"), "{boards}");
             break;
         }
@@ -1662,7 +1663,10 @@ fn a_task_given_back_carries_its_handoff_to_the_next_claimer() {
     let note = "tried A, it fails on B\nnext: C";
     assert_eq!(a.call("drop", json!({"id": 1, "note": note, "reopen": true})).0, "gave back task 1");
     let (t, _) = b.call("read", json!({}));
-    assert!(t.contains(&format!("@alice gave back task 1 (one): {note}")), "{t}");
+    assert!(t.contains(&format!("@alice gave back task 1 (one): {note}\n@bob: it is back on the board; claim it if you can take it.")), "{t}");
+    // bob is woken to take it (Fable review 4)
+    let (t, _) = b.call("query", json!({"sql": "SELECT whom FROM messages WHERE kind = 'drop'"}));
+    assert_eq!(t, "whom\nbob");
     let (t, err) = b.call("claim", json!({"id": 1}));
     assert!(!err && t == format!("claimed task 1\n@alice gave it back; its work so far is on collab/alice unless merged:\n{note}"), "{t}");
 }
