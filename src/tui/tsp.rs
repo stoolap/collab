@@ -3962,6 +3962,15 @@ mod tests {
         // one with no steps opens its member, as before
         app.open("alice/t9");
         assert!(matches!(app.panel, Some((Panel::Member(0), _))));
+        // a step whose result never came ends with its call, not another's
+        step(&mut app, AgentEvent::ToolUse { id: "r2".into(), name: "Bash".into(), input: serde_json::json!({ "command": "sleep 99" }) });
+        app.agent_event(0, AgentEvent::ToolUse { id: "x1".into(), name: "Bash".into(), input: serde_json::json!({ "command": "ls" }) });
+        app.agent_event(0, AgentEvent::ToolResult { id: "x1".into(), is_error: false, text: "a.txt".into() });
+        assert!(app.tools.contains_key("r2"));
+        app.agent_event(0, AgentEvent::ToolResult { id: "t1".into(), is_error: false, text: "It is in tui.rs.".into() });
+        assert!(app.tools.is_empty());
+        let r2 = app.entries.iter().rfind(|e| e.text.starts_with("Bash sleep 99")).expect("its step");
+        assert!(r2.kind == Kind::Tool(ToolState::Failed) && r2.detail.contains("ended before its result"));
     }
 
     #[test]

@@ -2019,6 +2019,16 @@ impl App {
                     return;
                 }
                 let Some(ix) = self.tools.remove(&id) else { return };
+                // its subagent's steps whose results never came (cut short,
+                // refused) end with it
+                if !self.entries[ix].call.is_empty() {
+                    let call = self.entries[ix].call.clone();
+                    let open: Vec<String> = self.tools.iter().filter(|&(_, &s)| self.entries[s].under == call).map(|(s, _)| s.clone()).collect();
+                    for s in open {
+                        let k = self.tools.remove(&s).expect("found");
+                        self.tool_ended(k, true, "its subagent ended before its result");
+                    }
+                }
                 // on GitHub every pull request is the person's: collab says
                 // which member opened it
                 if !is_error
