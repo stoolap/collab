@@ -79,10 +79,13 @@ pub(super) fn keys_panel(rules: String) -> Node<Msg> {
             ui::section().key(head.to_lowercase()).head(*head).role("omp.hotkeys.group").child(rows(keys)).into()
         })
         .collect();
-    let commands = COMMANDS.iter().map(|(c, what)| (vec![Span::new(*c).style(ui::Token::Code)], *what)).collect();
-    groups.push(ui::section().key("commands").head("Commands").role("omp.hotkeys.group").child(rows(commands)).into());
-    // where the group's rules are, for the person to edit
+    // where the group's rules are, for the person to edit; beside A member asks, so the commands start a row
     groups.push(ui::section().key("rules").head("Rules").role("omp.hotkeys.group").child(ui::text(rules).key("t")).into());
+    // the commands in two halves side by side, so the long list takes the sheet's width, not one column (semih #5011)
+    let commands = |c: &[(&str, &'static str)]| c.iter().map(|(c, what)| (vec![Span::new(*c).style(ui::Token::Code)], *what)).collect();
+    let (first, second) = COMMANDS.split_at(COMMANDS.len().div_ceil(2));
+    groups.push(ui::section().key("commands").head("Commands").role("omp.hotkeys.group").child(rows(commands(first))).into());
+    groups.push(ui::section().key("commands2").head("").role("omp.hotkeys.group").child(rows(commands(second))).into());
     ui::overlay()
         .key("keys")
         .role("omp.overlay.hotkeys")

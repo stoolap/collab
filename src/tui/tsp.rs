@@ -4134,10 +4134,14 @@ mod tests {
         assert_eq!((&o["p"]["role"], &o["p"]["actions"]["outside"]), (&serde_json::json!("omp.overlay.hotkeys"), &serde_json::json!("close")));
         let groups = o["c"][0]["c"].as_array().unwrap();
         let heads: Vec<&str> = groups.iter().map(|g| g["p"]["head"].as_str().unwrap()).collect();
-        assert_eq!(heads, ["Writing", "Panels", "A member asks", "Commands", "Rules"]);
+        // the commands in two halves side by side, under the keys (semih #5011)
+        assert_eq!(heads, ["Writing", "Panels", "A member asks", "Rules", "Commands", ""]);
+        let count = |g: &serde_json::Value| g["c"][0]["c"].as_array().unwrap().len();
+        assert_eq!(count(&groups[4]) + count(&groups[5]), crate::tui::COMMANDS.len());
+        assert!(count(&groups[4]) - count(&groups[5]) <= 1);
         // where the rules are, for the person to edit
         let rules = app.paths.data.join(crate::rules::FILE).display().to_string();
-        assert!(groups[4].to_string().contains(&rules), "{}", groups[4]);
+        assert!(groups[3].to_string().contains(&rules), "{}", groups[3]);
         let s = o.to_string();
         assert!(s.contains(r#"{"t":"ctrl+t","s":"key"}"#) && s.contains("/restart"), "{s}");
         // Ctrl+D leaves, not Ctrl+C
