@@ -5516,7 +5516,7 @@ impl App {
                     Span::styled(format!("{mark} "), Style::default().fg(color)),
                     Span::raw(format!("{} ", line.name)),
                     Span::styled(
-                        cut(&line.target.replace('\n', " "), (stream.width as usize).saturating_sub(line.name.len() + 16)),
+                        cut(&line.target.replace('\n', " "), (stream.width as usize).saturating_sub(line.name.chars().count() + 16)),
                         Style::default().fg(Color::Cyan),
                     ),
                     Span::styled(format!("  {}", elapsed(time)), dim),
@@ -5653,10 +5653,27 @@ impl App {
         f.render_widget(Paragraph::new(head), top);
         let who_w = its.iter().map(|&j| self.entries[j].who.len()).max().unwrap_or(6);
         let body_w = (rest.width as usize).saturating_sub(6 + who_w + 3).max(10);
-        let lines: Vec<Line> = its.into_iter().flat_map(|j| self.entry_lines(j, false, who_w, body_w).0).collect();
+        // its entries in blocks as the stream's, newest first, then in order
+        let mut blocks = Vec::new();
+        let mut walk = its.into_iter().rev().peekable();
+        while let Some(ix) = walk.next() {
+            blocks.push(self.block(ix, &mut walk, None, who_w, body_w));
+        }
+        let mut lines: Vec<Line> = Vec::new();
+        let mut buttons = Vec::new();
+        for (block, b) in blocks.into_iter().rev() {
+            buttons.extend(b.into_iter().map(|(row, x, w, m)| (lines.len() + row, x, w, m)));
+            lines.extend(block);
+        }
         let end = lines.len().saturating_sub(rest.height as usize).min(u16::MAX as usize) as u16;
         self.panel_end.set(end);
-        f.render_widget(Paragraph::new(lines).scroll((end - up.min(end), 0)), rest);
+        let top = (end - up.min(end)) as usize;
+        f.render_widget(Paragraph::new(lines).scroll((top as u16, 0)), rest);
+        // its cards' buttons click as the stream's, where they are now
+        for (row, x, w, m) in buttons.into_iter().filter(|b| (top..top + rest.height as usize).contains(&b.0)) {
+            let x = x.min(rest.width);
+            self.hit(Rect { x: rest.x + x, y: rest.y + (row - top) as u16, width: w.min(rest.width - x), height: 1 }, m);
+        }
     }
 
     /// The Members window, as tern's: the members at the left, each by a
@@ -6263,52 +6280,10 @@ impl App {
         let last = self.sel.unwrap_or(self.entries.len().saturating_sub(1));
         let mut blocks: Vec<(Vec<Line>, Vec<term::Button>)> = Vec::new();
         let mut used = 0;
-        let mut i = last as isize;
-        while i >= 0 && used < room && !self.entries.is_empty() {
-            let e = &self.entries[i as usize];
-            i -= 1;
-            if !self.visible(e) {
-                continue;
-            }
-            let ix = (i + 1) as usize;
-            let selected = Some(ix) == self.sel;
-            let (lines, buttons) = match e.kind {
-                // a run of collab's quiet notices is one rail, as tern's:
-                // with those right before it, while each shows
-                Kind::Notice if !self.boxed(e) => {
-                    let mut run = vec![ix];
-                    while i >= 0
-                        && self.entries[i as usize].kind == Kind::Notice
-                        && self.visible(&self.entries[i as usize])
-                        && !self.boxed(&self.entries[i as usize])
-                    {
-                        run.push(i as usize);
-                        i -= 1;
-                    }
-                    run.reverse();
-                    self.rail_lines(&run, self.sel, who_w, body_w)
-                }
-                // a member's thoughts in a row are one rail, the shown
-                // ones before it of the same member
-                Kind::Thinking => {
-                    let mut run = vec![ix];
-                    while i >= 0 {
-                        let p = &self.entries[i as usize];
-                        if !self.visible(p) {
-                            i -= 1;
-                            continue;
-                        }
-                        if p.kind != Kind::Thinking || p.agent != e.agent {
-                            break;
-                        }
-                        run.push(i as usize);
-                        i -= 1;
-                    }
-                    run.reverse();
-                    self.thought_lines(&run, self.sel, who_w, body_w)
-                }
-                _ => self.entry_lines(ix, selected, who_w, body_w),
-            };
+        let mut walk = (0..self.entries.len().min(last + 1)).rev().filter(|&i| self.visible(&self.entries[i])).peekable();
+        while used < room {
+            let Some(ix) = walk.next() else { break };
+            let (lines, buttons) = self.block(ix, &mut walk, self.sel, who_w, body_w);
             used += lines.len();
             blocks.push((lines, buttons));
         }
@@ -6327,6 +6302,34 @@ impl App {
             lines.push(Line::styled(format!("   ↓ {newer} newer: Esc returns to the end"), Style::default().fg(Color::Cyan)));
         }
         (lines, heads)
+    }
+
+    /// Entry `ix`'s block, as the stream draws it, and its buttons; a run
+    /// it ends takes the entries before it from `earlier`, shown ones
+    /// newest first: collab's quiet notices are one rail, as tern's, and so
+    /// are a member's thoughts in a row.
+    fn block<I: Iterator<Item = usize>>(
+        &self,
+        ix: usize,
+        earlier: &mut std::iter::Peekable<I>,
+        sel: Option<usize>,
+        who_w: usize,
+        body_w: usize,
+    ) -> (Vec<Line<'static>>, Vec<term::Button>) {
+        let e = &self.entries[ix];
+        let joins = |p: &Entry| match e.kind {
+            Kind::Notice => p.kind == Kind::Notice && !self.boxed(p),
+            _ => p.kind == Kind::Thinking && p.agent == e.agent,
+        };
+        if !(matches!(e.kind, Kind::Notice if !self.boxed(e)) || e.kind == Kind::Thinking) {
+            return self.entry_lines(ix, Some(ix) == sel, who_w, body_w);
+        }
+        let mut run = vec![ix];
+        while let Some(p) = earlier.next_if(|&p| joins(&self.entries[p])) {
+            run.push(p);
+        }
+        run.reverse();
+        if e.kind == Kind::Notice { self.rail_lines(&run, sel, who_w, body_w) } else { self.thought_lines(&run, sel, who_w, body_w) }
     }
 
     /// Entry `ix`'s lines and their buttons.
@@ -8780,6 +8783,15 @@ mod tests {
         assert!(s.contains("bob says 0") && !s.contains("bob says 29"), "{s}");
         app.key(KeyEvent::from(KeyCode::PageDown));
         assert!(draw(&mut app).contains("bob says 29"));
+        // its thoughts in a row are one rail, as in the stream
+        app.entry("bob", Some(1), Kind::Thinking, "the lexer first\nthen the parser".into(), String::new());
+        app.entry("bob", Some(1), Kind::Thinking, "tests after".into(), String::new());
+        let s = draw(&mut app);
+        let at = s.lines().position(|l| l.contains("bob ∴ the lexer first ▸")).unwrap_or_else(|| panic!("{s}"));
+        assert!(s.lines().nth(at + 1).is_some_and(|l| l.contains("   ∴ tests after") && !l.contains("bob")), "{s}");
+        // a card's head opens it, as in the stream
+        click(&mut app, &s, "Bash cargo test");
+        assert!(app.opened.contains(&call), "{s}");
         app.key(KeyEvent::from(KeyCode::Esc));
         assert!(app.panel.is_none());
     }
