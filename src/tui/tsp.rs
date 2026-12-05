@@ -2423,7 +2423,7 @@ impl App {
         cache.1.as_ref().map(|p| ui::node("checklist").key(format!("tasks.{mode}")).prop("mode", mode).prop("phases", p.clone()))
     }
 
-    fn board_phases(&self, board: &str) -> Option<serde_json::Value> {
+    pub(super) fn board_phases(&self, board: &str) -> Option<serde_json::Value> {
         let mut tops: Vec<Top> = Vec::new();
         for (id, state, title) in board.lines().filter_map(board_item) {
             let (of, title) = part_of(title);

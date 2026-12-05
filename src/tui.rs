@@ -4168,16 +4168,41 @@ impl App {
             let mut lines = Vec::new();
             let title = match open {
                 Panel::Tasks => {
-                    for (id, state, title) in board.lines().filter_map(board_item) {
-                        // a part is indented under its task
-                        let (of, title) = part_of(title);
-                        let (pad, of) = of.map_or((String::new(), String::new()), |p| ("    ".to_owned(), format!(" ⊂ {p}")));
-                        lines.push(Line::from(vec![
-                            Span::raw(pad.clone()),
-                            Span::styled(format!("task {id}{of}  "), Style::default().add_modifier(Modifier::BOLD)),
-                            Span::styled(state.to_owned(), state_style(state)),
-                        ]));
-                        lines.push(Line::raw(format!("{pad}  {title}")));
+                    // tern's checklist: a task with parts a phase, its done
+                    // and dropped parts too, newest first; the rest "other
+                    // tasks"; each item's holder and measurements its note
+                    let phases = {
+                        let mut cache = self.phases.borrow_mut();
+                        if cache.0 != board {
+                            *cache = (board.clone(), self.board_phases(&board));
+                        }
+                        cache.1.clone()
+                    };
+                    let dim = Style::default().fg(Color::DarkGray);
+                    for phase in phases.as_ref().and_then(|p| p.as_array()).into_iter().flatten() {
+                        let items = phase["items"].as_array().map_or(&[][..], Vec::as_slice);
+                        if let Some(title) = phase["title"].as_str() {
+                            let done = items.iter().filter(|i| i["status"] == "done").count();
+                            lines.push(Line::from(vec![
+                                Span::styled(title.to_owned(), Style::default().add_modifier(Modifier::BOLD)),
+                                Span::styled(format!("  {done}/{} done", items.len()), dim),
+                            ]));
+                        }
+                        for item in items {
+                            let (mark, style) = match item["status"].as_str() {
+                                Some("done") => ("✓", Style::default().fg(Color::Green)),
+                                Some("dropped") => ("✗", dim),
+                                Some("active") => ("◐", Style::default().fg(Color::Yellow)),
+                                _ => ("○", Style::default().fg(Color::Gray)),
+                            };
+                            let text = item["text"].as_str().unwrap_or_default().to_owned();
+                            let text_style = if item["status"] == "dropped" { dim.add_modifier(Modifier::CROSSED_OUT) } else { Style::default() };
+                            lines.push(Line::from(vec![Span::styled(format!("  {mark} "), style), Span::styled(text, text_style)]));
+                            if let Some(note) = item["note"].as_str() {
+                                let style = if note.starts_with('@') || note == "open" { state_style(note) } else { dim };
+                                lines.push(Line::styled(format!("      {note}"), style));
+                            }
+                        }
                         lines.push(Line::raw(""));
                     }
                     for (id, voted, question) in board.lines().filter_map(poll_item) {
@@ -7674,8 +7699,8 @@ mod tests {
     #[test]
     fn a_panel_scrolls_no_further_than_its_last_line() {
         let mut app = app();
-        // six tasks whose titles wrap: more than the screen holds
-        for n in 1..=6 {
+        // twelve tasks whose titles wrap: more than the screen holds
+        for n in 1..=12 {
             app.hub.add_task(&format!("number {n} {}", "word ".repeat(40)), "semih", None, &[], i64::MAX, &mut String::new()).unwrap();
         }
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
@@ -7690,10 +7715,11 @@ mod tests {
         }
         let end = app.panel.unwrap().1;
         assert!(end > 0 && end == app.panel_end.get(), "{end}");
-        // the last task at the bottom, above its blank line and the border
+        // the last task (the oldest: newest first) at the bottom, above its
+        // blank line and the border
         let text = draw(&mut app);
         let lines: Vec<&str> = text.lines().collect();
-        assert!(text.contains("task 6  open") && lines[20].contains("word") && lines[22].contains("└"), "{text}");
+        assert!(text.contains("○ 1 · number 1 ") && lines[20].contains("word") && lines[22].contains("└"), "{text}");
         app.key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
         assert_eq!(app.panel.unwrap().1, end);
         app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
@@ -8414,10 +8440,15 @@ mod tests {
         let text = screen("group", 110, 26, false).unwrap();
         assert!(text.contains("Tasks  Ctrl+T 1 @bob Composer: a rule above the m…"), "{text}");
         let text = screen("tasks", 100, 30, false).unwrap();
-        assert!(text.contains("task 2  @claude, in review by @alice"), "{text}");
-        assert!(text.contains("  Task panel: the board row is a short summary; Ctrl+T opens every task in full"), "{text}");
-        // a part is under its task, and short on the row
-        assert!(text.contains("    task 3 ⊂ 2  open") && text.contains("      Docs: the panel"), "{text}");
+        // tern's checklist: a task with parts a phase, its parts counted
+        assert!(text.contains("task 2 · @claude→@alice · Task panel: the board row is a short summary;"), "{text}");
+        assert!(text.contains("0/1 done") && text.contains("  ○ 3 · Docs: the panel"), "{text}");
+        // the rest under "other tasks", who holds each under it
+        assert!(
+            text.contains("other tasks  0/1 done") && text.contains("  ◐ 1 · Composer: a rule above the message line") && text.contains("      @bob"),
+            "{text}"
+        );
+        // a part is short on the row
         assert!(screen("tasks", 160, 30, false).unwrap().contains("·  3⊂2 open Docs: the panel"));
     }
 
