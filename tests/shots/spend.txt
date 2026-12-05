@@ -1,5 +1,5 @@
 # the Spend sheet, as omp's /usage: the $ seg in the composer's bar opens
-# what the group spent, per merge, per task and per member
+# what the group spent, per merge, per task, per day and per member
 type "@ann go"
 key Return
 settle 1

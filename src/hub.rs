@@ -1000,6 +1000,27 @@ mod tests {
     }
 
     #[test]
+    fn the_groups_spend_is_summed_by_day() {
+        use chrono::{Days, Local, TimeZone};
+        let db = stoolap::Database::open("memory://").unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let noon = |back: u64| Local.from_local_datetime(&(Local::now().date_naive() - Days::new(back)).and_hms_opt(12, 0, 0).unwrap()).unwrap().to_utc();
+        let turn = |name: &str, cost: f64, back: u64| {
+            db.execute("INSERT INTO turns (name, cost, context, at) VALUES ($1, $2, 0, $3)", (name, cost, noon(back))).unwrap();
+        };
+        // alice's first turn, older than the days shown, counts none but
+        // is what her next turn's spend is reckoned from
+        turn("alice", 10.0, 20);
+        turn("alice", 12.0, 1);
+        turn("alice", 12.5, 0);
+        // bob's first turn counts none: its cost is all he spent before
+        turn("bob", 3.0, 1);
+        turn("bob", 4.0, 0);
+        let hub = Hub::new(Session::new(db.clone()).unwrap()).unwrap();
+        assert_eq!(hub.write(|s| s.days(3)).unwrap(), vec![0.0, 2.0, 1.5]);
+    }
+
+    #[test]
     fn a_pause_keeps_a_mentioned_wait_blocked_until_resume() {
         let db = stoolap::Database::open("memory://").unwrap();
         crate::store::init_schema(&db).unwrap();

@@ -202,6 +202,7 @@ pub struct Session {
     metric_all: Statement,
     turn_add: Statement,
     turns_of: Statement,
+    turns_spent: Statement,
     last_done: Statement,
     last_poll: Statement,
     poll_add: Statement,
@@ -317,6 +318,12 @@ impl Session {
             metric_all: db.prepare("SELECT task, name, value, unit FROM metrics ORDER BY task, name, id")?,
             turn_add: db.prepare("INSERT INTO turns (name, cost, context) VALUES ($1, $2, $3)")?,
             turns_of: db.prepare("SELECT cost, context FROM turns WHERE name = $1 ORDER BY id DESC LIMIT $2")?,
+            // a turn's spend is its member's spend in all less its turn
+            // before; by the hour, so the days can be the clock's own
+            turns_spent: db.prepare(
+                "WITH d AS (SELECT cost - LAG(cost, 1, cost) OVER (PARTITION BY name ORDER BY id) AS spent, at FROM turns) \
+                 SELECT DATE_TRUNC('hour', at) AS hour, SUM(spent) FROM d WHERE at >= $1 GROUP BY DATE_TRUNC('hour', at) ORDER BY hour",
+            )?,
             last_done: db.prepare("SELECT id FROM tasks WHERE owner = $1 AND status = 'done' ORDER BY id DESC LIMIT 1")?,
             db,
         })
@@ -735,6 +742,26 @@ impl Session {
             out.push((r.get(0).and_then(Value::as_float64).unwrap_or(0.0), int(r, 1) as u64));
         }
         out.reverse();
+        rows.error().map_or(Ok(out), Err)
+    }
+
+    /// What the group spent on each of the last `n` days by the local
+    /// clock, oldest first, today last: the sum of its turns' spend, a
+    /// member's first turn counting none.
+    pub fn days(&self, n: usize) -> Result<Vec<f64>> {
+        use chrono::{Days, Local, TimeZone};
+        let today = Local::now().date_naive();
+        let first = today - Days::new(n as u64 - 1);
+        let since = Local.from_local_datetime(&first.and_hms_opt(0, 0, 0).unwrap()).earliest().map_or(chrono::Utc::now(), |t| t.to_utc());
+        let mut rows = self.turns_spent.query((since,))?;
+        let mut out = vec![0.0; n];
+        while rows.advance() {
+            let r = rows.current_row();
+            let (Some(hour), Some(spent)) = (r.get(0).and_then(Value::as_timestamp), r.get(1).and_then(Value::as_float64)) else { continue };
+            if let Some(slot) = out.get_mut((hour.with_timezone(&Local).date_naive() - first).num_days() as usize) {
+                *slot += spent;
+            }
+        }
         rows.error().map_or(Ok(out), Err)
     }
 

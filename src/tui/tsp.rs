@@ -1794,6 +1794,23 @@ impl App {
             let summary = format!("each merge's group cost, ${:.2} → ${:.2}", merges[0], merges[merges.len() - 1]);
             rows.push(ui::chart(ui::ChartKind::Line).series(points).summary(summary).unit("$").last(true).key("merges").into());
         }
+        // what the group spent each day, from the turns kept, so it outlives
+        // a restart
+        const DAYS: usize = 14;
+        let days = self.hub.write(|s| s.days(DAYS)).unwrap_or_default();
+        if days.iter().any(|&d| d > 0.0) {
+            let today = chrono::Local::now().date_naive();
+            let bars: Vec<_> = days
+                .iter()
+                .enumerate()
+                .map(|(i, &value)| {
+                    let day = today - chrono::Days::new((DAYS - 1 - i) as u64);
+                    ui::Point { value, title: Some(format!("{}: ${value:.2}", day.format("%b %-d"))), ..ui::Point::default() }
+                })
+                .collect();
+            let summary = format!("spent each day, the last {DAYS}; today ${:.2}", days[DAYS - 1]);
+            rows.push(ui::chart(ui::ChartKind::Bars).series(bars).summary(summary).key("days").into());
+        }
         // each member's context at its turns' ends, in K: a compaction is a
         // drop, and the dashed line is where a merge compacts it
         if members.iter().any(|a| !a.contexts.is_empty()) {
@@ -4380,6 +4397,22 @@ mod tests {
         );
         assert_eq!(app.hub.seen("alice"), 7);
         assert!(app.entries.last().unwrap().text.contains("its files stay as they are"));
+    }
+
+    #[test]
+    fn the_spend_sheet_charts_the_days_once_a_turn_spent() {
+        let mut app = app();
+        app.panel = Some((Panel::Spend, 0));
+        let sheet = |app: &App| app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string();
+        assert!(!sheet(&app).contains("spent each day"));
+        // a member's first turn counts none: its cost may be from before
+        app.hub.write(|s| s.add_turn("alice", 1.0, 0)).unwrap();
+        app.hub.write(|s| s.add_turn("alice", 1.75, 0)).unwrap();
+        let s = sheet(&app);
+        let today = chrono::Local::now().format("%b %-d").to_string();
+        for want in ["spent each day, the last 14; today $0.75", &format!("{today}: $0.75")] {
+            assert!(s.contains(want), "{want} missing: {s}");
+        }
     }
 
     #[test]
