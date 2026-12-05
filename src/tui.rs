@@ -222,6 +222,9 @@ struct App {
     entries: Vec<Entry>,
     /// Open tool calls: tool_use id → entry.
     tools: HashMap<String, usize>,
+    /// The person's `$` commands that run, by process group, kept apart
+    /// from `tools` so /stop $ finds one whose card the stream dropped.
+    shells: Vec<u32>,
     /// Permission requests waiting for an answer, oldest first.
     asks: VecDeque<usize>,
     /// Per member, in its current turn: whether it posted, and its last text.
@@ -527,6 +530,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         agent_tx,
         entries: Vec::new(),
         tools: HashMap::new(),
+        shells: Vec::new(),
         asks: VecDeque::new(),
         turns: vec![(false, None); names.len()],
         runs: vec![None; names.len()],
@@ -1001,6 +1005,7 @@ impl App {
             }
             // its card, unless it was dropped as the stream grew
             Ev::Shell(id, ok, text) => {
+                self.shells.retain(|pid| id != format!("$ {pid}"));
                 if let Some(ix) = self.tools.remove(&id) {
                     self.tool_ended(ix, !ok, &text);
                 }
@@ -1566,6 +1571,7 @@ impl App {
         // its id names its process group, for /stop $
         let id = format!("$ {}", child.id());
         self.tools.insert(id.clone(), ix);
+        self.shells.push(child.id());
         let _ = thread::Builder::new().name("shell".into()).spawn(move || {
             let (ok, text) = match child.wait_with_output() {
                 Ok(o) if o.status.success() => (true, String::from_utf8_lossy(&o.stdout).into_owned()),
@@ -1582,7 +1588,7 @@ impl App {
     /// `/stop $`: the person's running `$` commands end, with what they
     /// started.
     fn stop_shells(&mut self) {
-        let groups: Vec<String> = self.tools.keys().filter_map(|k| k.strip_prefix("$ ")).map(|pid| format!("-{pid}")).collect();
+        let groups: Vec<String> = self.shells.iter().map(|pid| format!("-{pid}")).collect();
         if groups.is_empty() {
             return self.info("no command of yours runs".into());
         }
@@ -3397,6 +3403,7 @@ impl App {
             agent_tx: mpsc::channel().0,
             entries: Vec::new(),
             tools: HashMap::new(),
+            shells: Vec::new(),
             asks: VecDeque::new(),
             turns: vec![(false, None); names.len()],
             runs: vec![None; names.len()],
@@ -4346,6 +4353,15 @@ mod tests {
         app.handle(ev);
         let e = &app.entries[ix];
         assert!(e.kind == Kind::Tool(ToolState::Failed) && e.text.ends_with("→ stopped"), "{}", e.text);
+        // and one whose card the stream dropped while it ran
+        app.submit("$ sleep 30");
+        while !app.tools.is_empty() {
+            app.info("x".into());
+        }
+        app.submit("/stop $");
+        let ev = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(matches!(&ev, Ev::Shell(_, false, t) if t.starts_with("stopped")));
+        app.handle(ev);
         app.submit("/stop $");
         assert!(app.entries.last().unwrap().text.starts_with("no command of yours runs"));
         // "$" alone is a message
