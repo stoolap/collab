@@ -2929,6 +2929,40 @@ impl App {
             }
             return;
         }
+        // the /model, /effort and /rewind pickers': ↑↓ a row, Enter takes
+        // it, as tern's click does
+        if !self.tern
+            && let Some((open @ (Panel::Model(i) | Panel::Effort(i) | Panel::Rewind(i)), at)) = self.panel
+        {
+            let turns = self.agents[i].turns.len();
+            let rows = match open {
+                Panel::Model(_) => MODELS.len(),
+                Panel::Effort(_) => EFFORTS.len(),
+                _ => turns,
+            };
+            let at = (at as usize).min(rows.saturating_sub(1));
+            match k.code {
+                KeyCode::Up | KeyCode::Down if rows > 0 => {
+                    let to = if k.code == KeyCode::Up { at.saturating_sub(1) } else { (at + 1).min(rows - 1) };
+                    self.panel = Some((open, to as u16));
+                    // the newest first: the preview shows the one picked
+                    if let Panel::Rewind(_) = open {
+                        self.rewind_pick = (turns - 1 - to).to_string();
+                    }
+                }
+                KeyCode::Enter if rows > 0 => {
+                    let m = match open {
+                        Panel::Model(_) => tsp::Msg::Model(MODELS[at].to_owned()),
+                        Panel::Effort(_) => tsp::Msg::Effort(EFFORTS[at].to_owned()),
+                        _ => tsp::Msg::Rewind((turns - 1 - at).to_string()),
+                    };
+                    self.on_msg(m);
+                }
+                KeyCode::Esc | KeyCode::Char('q') => self.panel = None,
+                _ => {}
+            }
+            return;
+        }
         // the Copy picker's: ↑↓ a row, Enter copies it by OSC 52 (as a
         // click on it in tern), PgUp PgDn scroll its preview
         if !self.tern
@@ -3456,8 +3490,12 @@ impl App {
             return self.info(format!("/model @name MODEL: one of {}", MODELS.join(", ")));
         };
         match words.next() {
-            None if self.tern => self.panel = Some((Panel::Model(i), 0)),
-            None => self.info(format!("@{name} runs on {}; /model @{name} MODEL switches it: {}", self.model_of(i), MODELS.join(", "))),
+            // the picker, on both screens; the terminal's on the one it runs on
+            None => {
+                let on = self.agents[i].model.as_deref().unwrap_or("default");
+                let at = if self.tern { 0 } else { MODELS.iter().position(|m| *m == on).unwrap_or(0) };
+                self.panel = Some((Panel::Model(i), at as u16));
+            }
             Some(m) if MODELS.contains(&m) => self.set_model(i, m),
             Some(m) => self.info(format!("/model @{name} {m}: not one of {}", MODELS.join(", "))),
         }
@@ -3504,10 +3542,10 @@ impl App {
             return self.info(format!("/effort @name LEVEL: one of {}", EFFORTS.join(", ")));
         };
         match words.next() {
-            None if self.tern => self.panel = Some((Panel::Effort(i), 0)),
             None => {
-                let now = self.agents[i].effort.clone().unwrap_or_else(|| "Claude Code's default".into());
-                self.info(format!("@{name} thinks at {now}; /effort @{name} LEVEL switches it: {}", EFFORTS.join(", ")))
+                let on = self.agents[i].effort.as_deref().unwrap_or("default");
+                let at = if self.tern { 0 } else { EFFORTS.iter().position(|e| *e == on).unwrap_or(0) };
+                self.panel = Some((Panel::Effort(i), at as u16));
             }
             Some(e) if EFFORTS.contains(&e) => self.set_effort(i, e),
             Some(e) => self.info(format!("/effort @{name} {e}: not one of {}", EFFORTS.join(", "))),
@@ -3598,16 +3636,9 @@ impl App {
             return self.info(format!("@{name} has no message to go back to before yet in this run of collab"));
         }
         match words.next().map(str::parse::<usize>) {
-            None if self.tern => {
+            None => {
                 self.rewind_pick.clear();
                 self.panel = Some((Panel::Rewind(i), 0));
-            }
-            None => {
-                let mut list = format!("/rewind @{name} N goes back to before the Nth; its files stay as they are");
-                for (n, t) in self.agents[i].turns.iter().rev().enumerate() {
-                    list.push_str(&format!("\n{:>3} · {} · {}", n + 1, t.at, first_line(&t.text)));
-                }
-                self.info(list);
             }
             Some(Ok(n)) if (1..=self.agents[i].turns.len()).contains(&n) => {
                 let k = self.agents[i].turns.len() - n;
@@ -4255,6 +4286,9 @@ impl App {
         }
         if let Some((Panel::Branch, scroll)) = self.panel.filter(|_| !self.tern) {
             return self.draw_branch(f, f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 }), scroll);
+        }
+        if let Some((open @ (Panel::Model(_) | Panel::Effort(_) | Panel::Rewind(_)), at)) = self.panel.filter(|_| !self.tern) {
+            return self.draw_pick(f, f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 }), open, at as usize);
         }
         if let Some((Panel::Copy, scroll)) = self.panel.filter(|_| !self.tern) {
             return self.draw_copy(f, f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 }), scroll);
@@ -5292,6 +5326,86 @@ impl App {
             }
         }
         f.render_widget(Paragraph::new(lines).scroll((scroll, 0)), right.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }));
+    }
+
+    /// The /model, /effort and /rewind pickers, as tern's: a member's
+    /// models, the one it is on checked; its effort levels, each with a bar
+    /// of its depth; its messages newest first, the picked one whole
+    /// beside them. `at` is the row picked.
+    fn draw_pick(&self, f: &mut Frame, area: Rect, open: Panel, at: usize) {
+        let dim = Style::default().fg(Color::DarkGray);
+        let (Panel::Model(i) | Panel::Effort(i) | Panel::Rewind(i)) = open else { return };
+        let a = &self.agents[i];
+        let mark = |on: bool| if on { Span::styled("✓ ", Style::default().fg(Color::Green)) } else { Span::raw("  ") };
+        let (title, sub, rows): (String, String, Vec<Line>) = match open {
+            Panel::Model(_) => {
+                let on = a.model.as_deref().unwrap_or("default");
+                let rows = MODELS
+                    .iter()
+                    .map(|&m| {
+                        let mut detail = match m {
+                            "default" => self.opts.model.as_ref().map_or("Claude Code's own".to_owned(), |d| format!("collab's: {d}")),
+                            _ => String::new(),
+                        };
+                        if m == on {
+                            detail = if detail.is_empty() { "now".into() } else { format!("{detail} · now") };
+                        }
+                        Line::from(vec![mark(m == on), Span::raw(format!("{m:<10}")), Span::styled(detail, dim)])
+                    })
+                    .collect();
+                (format!(" Model · @{} ", a.name), format!("Runs on {}; a switch starts its prompt cache cold", self.model_of(i)), rows)
+            }
+            Panel::Effort(_) => {
+                let on = a.effort.as_deref().unwrap_or("default");
+                let levels = EFFORTS.len() - 1;
+                let rows = EFFORTS
+                    .iter()
+                    .enumerate()
+                    .map(|(n, &e)| {
+                        // a bar of its depth; default none
+                        let bar = if e == "default" { String::new() } else { format!("{:<8}", "▮".repeat((n + 1) * 8 / levels)) };
+                        let mut detail = if e == "default" { "Claude Code's own".to_owned() } else { String::new() };
+                        if e == on {
+                            detail = if detail.is_empty() { "now".into() } else { format!("{detail} · now") };
+                        }
+                        Line::from(vec![
+                            mark(e == on),
+                            Span::raw(format!("{e:<10}")),
+                            Span::styled(format!("{bar:<9}"), Style::default().fg(Color::Cyan)),
+                            Span::styled(detail, dim),
+                        ])
+                    })
+                    .collect();
+                (format!(" Effort · @{} ", a.name), "How hard it thinks: more is slower and costs more; its prompt cache stays".into(), rows)
+            }
+            _ => {
+                let rows = a.turns.iter().rev().map(|t| Line::from(vec![Span::styled(format!("{} ", t.at), dim), Span::raw(first_line(&t.text))])).collect();
+                (format!(" Rewind @{} ", a.name), "Back to before a message; files stay as they are".into(), rows)
+            }
+        };
+        let block = Block::default().borders(Borders::ALL).title(title).title_bottom(Line::styled(" ↑↓ pick · Enter takes it · Esc closes ", dim));
+        f.render_widget(Clear, area);
+        let inner = block.inner(area);
+        f.render_widget(block, area);
+        let [sub_area, _, body] = Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Min(1)]).areas(inner);
+        f.render_widget(Paragraph::new(Line::styled(sub, dim)), sub_area);
+        let (list, preview) = match open {
+            Panel::Rewind(_) => {
+                let [l, r] = Layout::horizontal([Constraint::Percentage(45), Constraint::Percentage(55)]).areas(body);
+                (l, Some(r))
+            }
+            _ => (body, None),
+        };
+        if rows.is_empty() {
+            return f.render_widget(Paragraph::new(Line::styled("no message to go back to", dim)), list);
+        }
+        let rows: Vec<Line> = rows.into_iter().enumerate().map(|(n, l)| if n == at { l.patch_style(Modifier::REVERSED) } else { l }).collect();
+        let top = at.saturating_sub(list.height.saturating_sub(1) as usize);
+        let border = if preview.is_some() { Borders::RIGHT } else { Borders::NONE };
+        f.render_widget(Paragraph::new(rows).scroll((top.min(u16::MAX as usize) as u16, 0)).block(Block::default().borders(border).border_style(dim)), list);
+        if let (Some(r), Some(t)) = (preview, a.turns.len().checked_sub(1 + at).and_then(|k| a.turns.get(k))) {
+            f.render_widget(Paragraph::new(t.text.clone()).wrap(Wrap { trim: false }), r.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }));
+        }
     }
 
     /// The Copy picker, as tern's: the stream's latest messages and shell
@@ -8151,6 +8265,46 @@ mod tests {
         assert_eq!(app.copy_pick, "0.0");
         app.key(KeyEvent::from(KeyCode::Enter));
         assert_eq!(app.copied.as_ref().map(|c| c.1.as_str()), Some("22786fe"));
+        assert!(app.panel.is_none());
+    }
+
+    #[test]
+    fn model_effort_and_rewind_with_no_choice_are_pickers() {
+        let mut app = app();
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+        let mut draw = |app: &mut App| {
+            term.draw(|f| app.draw(f)).unwrap();
+            buffer_text(term.backend().buffer(), false)
+        };
+        // the models, on the one it runs on; ↑ and Enter switch it
+        app.submit("/model @alice");
+        assert!(app.panel == Some((Panel::Model(0), 4)));
+        let s = draw(&mut app);
+        assert!(s.contains("Model · @alice") && s.contains("✓ default   Claude Code's own · now") && s.contains("  haiku"), "{s}");
+        app.key(KeyEvent::from(KeyCode::Up));
+        app.key(KeyEvent::from(KeyCode::Up));
+        app.key(KeyEvent::from(KeyCode::Enter));
+        assert!(app.agents[0].model.as_deref() == Some("haiku") && app.panel.is_none());
+        // the levels with a bar of their depth
+        app.submit("/effort @alice");
+        assert!(app.panel == Some((Panel::Effort(0), 5)));
+        let s = draw(&mut app);
+        assert!(s.contains("Effort · @alice") && s.contains("  max       ▮▮▮▮▮▮▮▮") && s.contains("  low       ▮ "), "{s}");
+        app.key(KeyEvent::from(KeyCode::Up));
+        app.key(KeyEvent::from(KeyCode::Enter));
+        assert_eq!(app.agents[0].effort.as_deref(), Some("max"));
+        // the messages it was sent, newest first, the picked one whole
+        for t in ["first ask", "second ask\nin two lines"] {
+            app.agents[0].turns.push(agents::Turn { at: "12:00".into(), text: t.into(), seen: 0, uuid: String::new() });
+        }
+        app.submit("/rewind @alice");
+        assert!(app.panel == Some((Panel::Rewind(0), 0)));
+        let s = draw(&mut app);
+        assert!(s.contains("Rewind @alice") && s.contains("12:00 second ask") && s.contains("in two lines"), "{s}");
+        app.key(KeyEvent::from(KeyCode::Down));
+        assert_eq!(app.rewind_pick, "0");
+        assert!(draw(&mut app).contains("first ask"));
+        app.key(KeyEvent::from(KeyCode::Esc));
         assert!(app.panel.is_none());
     }
 
