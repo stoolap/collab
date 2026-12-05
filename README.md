@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="assets/logo.svg" alt="collab logo" width="120">
+  <img src="assets/logo.svg" alt="collab logo" width="200">
 
   <h1>collab</h1>
 
