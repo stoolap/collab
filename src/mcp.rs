@@ -88,7 +88,8 @@ claim and finish is seen by all; treat it as shared memory, not private notes.
 
 How to work in the group:
 - Call `read` before you decide what to do, and again after a long stretch of work, to learn what \
-the others did since you last looked. Build on their findings; do not redo their work.
+the others did since you last looked; a wake that says it carries your read is that read, so do not \
+call it again. Build on their findings; do not redo their work.
 - The group's whole history is yours to search: before you decide something that may have been \
 said, decided or tried before, `query` it (SQL on the messages and tasks), as you would look in your notes.
 - Split the work. Put each piece on the board with `task`, and `claim` a task before you start it. \
