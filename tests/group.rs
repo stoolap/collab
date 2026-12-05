@@ -415,6 +415,22 @@ fn wait_times_out_with_the_news() {
 }
 
 #[test]
+fn a_wait_a_restart_ends_reads_nothing() {
+    let g = group();
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    a.call("read", json!({}));
+    g.hub.set_restarting(true);
+    b.call("post", json!({"kind": "question", "body": "@alice look at the cache"}));
+    let (t, err) = a.call("wait", json!({"timeout_seconds": 30}));
+    assert!(!err && t.starts_with("collab restarts") && !t.contains("the cache"), "{t}");
+    // unread still, so the wake held for the restart carries it after
+    g.hub.set_restarting(false);
+    let (t, _) = a.call("read", json!({}));
+    assert!(t.contains("@alice look at the cache"), "{t}");
+}
+
+#[test]
 fn a_cancelled_wait_gets_no_answer_and_frees_the_slot() {
     let g = group();
     let mut a = Client::join(&g, "alice");

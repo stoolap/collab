@@ -1655,7 +1655,14 @@ impl Conn {
             Woke::TimedOut => {
                 let _ = writeln!(b.text, "No one mentioned you in {}s.\n", job.timeout.as_secs());
             }
-            Woke::Restarting => b.text.push_str(RESTARTING),
+            // No digest: it would move seen past what the restart's held
+            // wakes carry, and they would come empty after it.
+            Woke::Restarting => {
+                b.out.clear();
+                mcp::tool_text(&mut b.out, &job.id, RESTARTING.trim_end(), false);
+                self.write(&b.out);
+                return;
+            }
             _ => {}
         }
         let ok = match self.digest(&mut b.text) {
