@@ -155,10 +155,14 @@ fn task_lanes(flow: &[(String, String, i64)]) -> Vec<TaskLane> {
             "done" => {
                 l.owner = first(body);
                 l.end(at, false, None);
-                // with no check its reviewer reads it now; alone, it is approved
-                let next = match body {
-                    b if b.contains(" once its check passes") => "check",
-                    b if b.contains(" reviews it") => "review",
+                // with no check its reviewer reads it now; alone, it is approved.
+                // What collab says comes after the member's note, "(…); @bob
+                // reviews it", which may itself say "@x reviews it"
+                let said = body.split("\n- accept:").next().unwrap_or_default();
+                let said = said.rsplit_once("); ").or_else(|| said.rsplit_once("; ")).map_or("", |(_, s)| s);
+                let next = match said {
+                    s if s.starts_with('@') && s.contains(" reviews it once its check passes") => "check",
+                    s if s.starts_with('@') && s.contains(" reviews it") => "review",
                     _ => "waits for merge",
                 };
                 l.begin(next.into(), at);
@@ -1456,8 +1460,11 @@ impl App {
         tasks.sort_by_key(|l| l.id);
         for l in &tasks[tasks.len().saturating_sub(TAPE_TASKS)..] {
             let mut spans: Vec<Node<Msg>> = Vec::new();
-            for (n, (label, t0, t1, failed)) in l.stages.iter().enumerate() {
-                start = start.min(*t0 as u64);
+            // what began before the stream is drawn from its start, so an old
+            // claim does not squeeze every lane; what ended before is not
+            for (n, (label, t0, t1, failed)) in l.stages.iter().enumerate().filter(|(_, s)| s.2.is_none_or(|t1| t1 >= began)) {
+                let t0 = (*t0).max(began);
+                start = start.min(t0 as u64);
                 let state = match (t1, failed) {
                     (None, _) => "run",
                     (_, true) => "err",
@@ -4322,6 +4329,9 @@ mod tests {
             // alone: approved as it is, its check no stage of its own
             n("done", "@ann finished task 9 at f01 (w)", 99),
             n("check", "✓ task 9's check passed at f01 in 0m09s", 99),
+            // a note that says "reviews it" is the member's, not collab's
+            n("done", "@ann finished task 10 at f02 (as @bob reviews it; so ann waits)\n- accept: x (y); @z reviews it", 99),
+            n("done", "@ann finished task 11 at f03; @bob reviews it: look at the change, then call review with task 11", 99),
         ];
         let lanes = task_lanes(&flow);
         fn s(l: &TaskLane) -> Vec<(&str, i64, Option<i64>, bool)> {
@@ -4348,9 +4358,14 @@ mod tests {
         // check leaves it waiting for its merge
         assert_eq!((lanes[2].id, lanes[2].owner.as_str(), s(&lanes[2])), (6, "", vec![("waits for merge", 98, None, false)]));
         assert_eq!((lanes[3].id, s(&lanes[3])), (9, vec![("waits for merge", 99, None, false)]));
+        assert_eq!((lanes[4].id, s(&lanes[4])), (10, vec![("waits for merge", 99, None, false)]));
+        assert_eq!((lanes[5].id, s(&lanes[5])), (11, vec![("review", 99, None, false)]));
 
         // on the Tape, under the members: its spans, its owner and title
         let mut app = app();
+        // the stream begins before the notices: what ended before it is not drawn
+        app.info("collab for the project".into());
+        std::thread::sleep(Duration::from_millis(5));
         app.hub.post("collab", "claim", "@alice claimed task 3: Lexer: numbers").unwrap();
         app.titles.insert(3, "Lexer: numbers".into());
         app.hub.post("collab", "done", "@alice finished task 3 at abc (x); @bob reviews it: look at the change, then call review with task 3").unwrap();
