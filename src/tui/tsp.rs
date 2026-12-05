@@ -3894,8 +3894,8 @@ mod tests {
         app.submit("/context");
         let picker = app.context_picker().to_json().to_string();
         assert!(picker.contains("40K of 1000K tokens; its table by category comes once @alice's turn ends") && picker.contains("\"asked\""), "{picker}");
-        // its close is an X, as Branch's (semih #4341)
-        assert!(picker.contains(r#""role":"collab.context""#) && SHEET.contains("[data-role='collab.context']) .pk-esc::before { content: '×';"), "{picker}");
+        // its close is an X, as every picker's (semih #4341, #4792)
+        assert!(picker.contains(r#""role":"collab.context""#) && SHEET.contains("\n.pk-esc::before { content: '×';"), "{picker}");
         // a saved table shows at once, its messages at the count now
         let row = |c: &str, n: u64, s: f64| (c.to_owned(), n, s);
         let u = crate::tui::Usage {
