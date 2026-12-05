@@ -2346,7 +2346,10 @@ impl App {
             }
             AgentEvent::ToolUse { id, name: tool, input } => {
                 if agents::is_quiet_tool(&tool) {
-                    self.agents[i].doing = Some(tool.trim_start_matches("mcp__collab__").to_owned());
+                    // a call still running stays what it is doing
+                    if self.agents[i].calls.is_empty() {
+                        self.agents[i].doing = Some(tool.trim_start_matches("mcp__collab__").to_owned());
+                    }
                     return;
                 }
                 self.agents[i].calls.insert(id.clone(), crate::rules::call_key(&tool, &input));
@@ -7825,6 +7828,11 @@ mod tests {
         tool(&mut app, "4", "ls");
         result(&mut app, "4");
         assert_eq!(app.agents[0].doing, None);
+        // a collab call made while one runs: the running one stays named
+        tool(&mut app, "5", "cargo build");
+        app.agent_event(0, AgentEvent::ToolUse { id: "6".into(), name: "mcp__collab__query".into(), input: serde_json::json!({}) });
+        result(&mut app, "6");
+        assert_eq!(app.agents[0].doing.as_deref(), Some("Bash cargo build"));
     }
 
     fn shown(app: &App) -> Vec<String> {
