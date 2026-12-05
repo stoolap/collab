@@ -999,18 +999,9 @@ impl App {
             Some((Panel::Inbox, _)) if let Some(i) = self.reading.filter(|&i| i < self.entries.len()) => {
                 // its whole conversation, oldest first: what it answers and
                 // the answers to it, the person's own at the other side
-                let posts = self.thread(i).into_iter().map(|j| {
+                let posts = self.conversation(i).into_iter().map(|(j, time, body)| {
                     let e = &self.entries[j];
-                    let kind = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).map_or("", |(k, _)| k);
-                    let time = if kind.is_empty() { e.at.clone() } else { format!("{} · {kind}", e.at) };
-                    // the post as written, without the "→ @bob" whom it
-                    // reached: the conversation shows who it is to; the
-                    // person's own is kept unmasked, to take back
-                    let body = if e.kind == Kind::Mine { super::secrets::mask(&e.detail) } else { e.detail.clone() };
-                    // a reply's head, `@bob re #12 ("…"): `, the person's or
-                    // a member's, says what the conversation shows already
-                    let body = text::unheaded(&body);
-                    let m = ui::message().key(j).prop("time", time).prop("chatPart", "reply").child(ui::md(body.to_owned()).key("t"));
+                    let m = ui::message().key(j).prop("time", time).prop("chatPart", "reply").child(ui::md(body).key("t"));
                     match e.kind {
                         Kind::Mine => m.prop("author", "you").prop("side", "end"),
                         _ => m
@@ -1059,38 +1050,21 @@ impl App {
                 // the posts to the person as a mail list: a row a post, newest first, who
                 // and its kind, its first line, its time and "new" while
                 // unread; a click shows it whole here
-                let me = format!("@{}", self.opts.human);
-                // a row a conversation, its newest post to the person, with
-                // how many posts it holds; unread while any of them is
-                let roots = self.threads();
-                let root = |j: usize| roots[j].unwrap_or(j);
-                let mut seen = std::collections::HashSet::new();
-                let mine: Vec<Node<Msg>> = (0..self.entries.len())
-                    .rev()
-                    .filter(|&i| self.entries[i].kind == (Kind::Post { to_me: true }) && seen.insert(root(i)))
-                    .take(MEMBER_SHOWN)
-                    .map(|i| {
+                let mine: Vec<Node<Msg>> = self
+                    .inbox()
+                    .into_iter()
+                    .map(|(i, who, first, unread)| {
                         let e = &self.entries[i];
-                        let thread: Vec<usize> = (0..roots.len()).filter(|&j| root(j) == root(i)).collect();
-                        let (kind, body) = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).unwrap_or(("", &e.text));
-                        let first = text::unheaded(body).lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
-                        // all of them are to the person: its name leading one says nothing
-                        let first = first.strip_prefix(&me).map_or(first, |r| r.trim_start_matches([' ', ',', ':']));
-                        let mut who = if kind.is_empty() { format!("@{}", e.who) } else { format!("@{} · {kind}", e.who) };
-                        if thread.len() > 1 {
-                            who.push_str(&format!(" · {} messages", thread.len()));
-                        }
                         // unread with a dot, in bold and "new" in the seg's
                         // color, as a mail list's; read ones quiet
-                        let (who, when) = match thread.iter().any(|j| self.unread.contains(j)) {
+                        let (who, when) = match unread {
                             true => (
                                 vec![ui::span("● ").style(ui::Token::Accent), ui::span(who).style(ui::Token::Strong)],
                                 vec![ui::span("new").style(ui::Token::Warning), ui::span(format!(" · {}", e.at))],
                             ),
                             false => (vec![ui::span(who).style(ui::Token::Muted)], vec![ui::span(e.at.clone())]),
                         };
-                        // plain text: no markdown marks in a one-line glimpse
-                        ui::item(who).key(i).detail(first.replace(['*', '`'], "")).value(when).into()
+                        ui::item(who).key(i).detail(first).value(when).into()
                     })
                     .collect();
                 let body: Node<Msg> = if mine.is_empty() {
@@ -2042,9 +2016,59 @@ impl App {
         )
     }
 
+    /// My messages' rows, newest first: a row a conversation, its newest
+    /// post to the person, who wrote it with its kind and how many posts it
+    /// holds, its first line, and whether any of them is unread.
+    pub(super) fn inbox(&self) -> Vec<(usize, String, String, bool)> {
+        let me = format!("@{}", self.opts.human);
+        let roots = self.threads();
+        let root = |j: usize| roots[j].unwrap_or(j);
+        let mut seen = std::collections::HashSet::new();
+        (0..self.entries.len())
+            .rev()
+            .filter(|&i| self.entries[i].kind == (Kind::Post { to_me: true }) && seen.insert(root(i)))
+            .take(MEMBER_SHOWN)
+            .map(|i| {
+                let e = &self.entries[i];
+                let thread: Vec<usize> = (0..roots.len()).filter(|&j| root(j) == root(i)).collect();
+                let (kind, body) = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).unwrap_or(("", &e.text));
+                let first = text::unheaded(body).lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
+                // all of them are to the person: its name leading one says nothing
+                let first = first.strip_prefix(&me).map_or(first, |r| r.trim_start_matches([' ', ',', ':']));
+                let mut who = if kind.is_empty() { format!("@{}", e.who) } else { format!("@{} · {kind}", e.who) };
+                if thread.len() > 1 {
+                    who.push_str(&format!(" · {} messages", thread.len()));
+                }
+                // plain text: no markdown marks in a one-line glimpse
+                (i, who, first.replace(['*', '`'], ""), thread.iter().any(|j| self.unread.contains(j)))
+            })
+            .collect()
+    }
+
+    /// The conversation of entry `i` as My messages shows it, oldest first:
+    /// each post, its time and kind, and its body as written, without whom
+    /// it reached or a reply's head.
+    pub(super) fn conversation(&self, i: usize) -> Vec<(usize, String, String)> {
+        self.thread(i)
+            .into_iter()
+            .map(|j| {
+                let e = &self.entries[j];
+                let kind = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).map_or("", |(k, _)| k);
+                let time = if kind.is_empty() { e.at.clone() } else { format!("{} · {kind}", e.at) };
+                // the post as written, without the "→ @bob" whom it
+                // reached: the conversation shows who it is to; the
+                // person's own is kept unmasked, to take back
+                let body = if e.kind == Kind::Mine { super::secrets::mask(&e.detail) } else { e.detail.clone() };
+                // a reply's head, `@bob re #12 ("…"): `, the person's or
+                // a member's, says what the conversation shows already
+                (j, time, text::unheaded(&body).to_owned())
+            })
+            .collect()
+    }
+
     /// A row's click in My messages: its post whole in the sheet, and it
     /// counts as read; none goes back to the list.
-    fn read(&mut self, i: Option<usize>) {
+    pub(super) fn read(&mut self, i: Option<usize>) {
         if let Some(i) = i {
             // the whole conversation shows, so all of it is read
             let thread = self.thread(i);
@@ -2095,18 +2119,6 @@ impl App {
     /// A key tern sent, past the history's ↑↓: the entry to show, when
     /// Ctrl+G picked the oldest message for the person.
     fn tern_key(&mut self, k: KeyEvent) -> Option<usize> {
-        // Ctrl+P: My Messages, opened or closed (Ctrl+G, K, Y and J are
-        // tern's editor chords while something is written)
-        if k.code == KeyCode::Char('p') && k.modifiers == KeyModifiers::CONTROL {
-            self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Inbox)).then_some((Panel::Inbox, 0));
-            return None;
-        }
-        // Esc in a conversation of My messages goes back to the list, as
-        // ← Back does; on the list it closes the window (semih #4841)
-        if k.code == KeyCode::Esc && self.panel.map(|(p, _)| p) == Some(Panel::Inbox) && self.reading.is_some() {
-            self.read(None);
-            return None;
-        }
         // typing or deleting replaces the selection; any other key drops it
         let typed = matches!(k.code, KeyCode::Char(_)) && !k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
         let deleted = matches!(k.code, KeyCode::Backspace | KeyCode::Delete);
@@ -2128,7 +2140,7 @@ impl App {
 
     /// A post's click in the inbox: the inbox closes, the stream shows the
     /// post (everything, if a filter hid it) and it counts as read.
-    fn goto(&mut self, i: usize) {
+    pub(super) fn goto(&mut self, i: usize) {
         self.panel = None;
         if !self.visible(&self.entries[i]) {
             self.filter = Filter::All;

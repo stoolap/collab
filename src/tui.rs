@@ -1064,6 +1064,10 @@ impl App {
                 let _ = self.keep();
                 self.checked = Some(std::time::Instant::now());
             }
+            // My messages closed, however: it opens on its list again
+            if !matches!(self.panel, Some((Panel::Inbox, _))) && self.reading.take().is_some() {
+                self.left_post();
+            }
             term.draw(|f| self.draw(f))?;
             // a working member's spinner and turn time move on their own
             let ev = if self.agents.iter().any(|a| a.since.is_some()) {
@@ -2757,6 +2761,41 @@ impl App {
             self.quit = self.input.text().is_empty();
             return;
         }
+        // Ctrl+P: My Messages, opened or closed (Ctrl+G, K, Y and J are
+        // tern's editor chords while something is written)
+        if ctrl && k.code == KeyCode::Char('p') {
+            self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Inbox)).then_some((Panel::Inbox, 0));
+            return;
+        }
+        if let Some((Panel::Inbox, scroll)) = self.panel {
+            match (self.reading, k.code) {
+                // Esc in a conversation goes back to the list, as ← Back
+                // does; on the list it closes the window (semih #4841)
+                (Some(_), KeyCode::Esc) => return self.read(None),
+                // the rest are tern's buttons and clicks
+                _ if self.tern => {}
+                // Ctrl+G shows it in the stream, as Show in stream does
+                (Some(i), KeyCode::Char('g')) if ctrl => {
+                    self.goto(i);
+                    self.sel = Some(i);
+                    return;
+                }
+                // its lines from the newest up
+                (Some(_), KeyCode::PageUp) => return self.panel = Some((Panel::Inbox, scroll.saturating_add(10).min(self.panel_end.get()))),
+                (Some(_), KeyCode::PageDown) => return self.panel = Some((Panel::Inbox, scroll.saturating_sub(10))),
+                // on the list ↑↓ pick a conversation and Enter opens it
+                (None, KeyCode::Up) => return self.panel = Some((Panel::Inbox, scroll.saturating_sub(1))),
+                (None, KeyCode::Down) => return self.panel = Some((Panel::Inbox, (scroll + 1).min(self.inbox().len().saturating_sub(1) as u16))),
+                (None, KeyCode::Enter) => {
+                    if let Some(&(i, ..)) = self.inbox().get(scroll as usize) {
+                        self.read(Some(i));
+                        self.panel = Some((Panel::Inbox, 0));
+                    }
+                    return;
+                }
+                _ => {}
+            }
+        }
         // a note on a line of the Diff panel takes the keys: Enter adds it,
         // Esc drops it, and either gives the draft back
         if self.noting.is_some() {
@@ -2823,6 +2862,15 @@ impl App {
         {
             let text = format!("{}{rest}", self.input.text());
             return self.input.set(text);
+        }
+        // Tab on an empty reply takes what its member thinks the person answers
+        if k.code == KeyCode::Tab
+            && self.input.is_empty()
+            && let Some(theirs) = self.replying().map(|e| format!("@{} ", e.who))
+            && let Some(n) = self.ghosts.iter().position(|g| g.starts_with(&theirs))
+        {
+            let g = self.ghosts.remove(n);
+            return self.input.set(g[theirs.len()..].to_owned());
         }
         // Tab on an empty composer takes what it offers
         if k.code == KeyCode::Tab
@@ -3893,9 +3941,55 @@ impl App {
                     }
                     " Tasks · ↑↓ scroll · Esc closes "
                 }
+                // a post read whole: its conversation, oldest first; the
+                // reply is written in the composer under it
+                Panel::Inbox if let Some(i) = self.reading.filter(|&i| i < self.entries.len()) => {
+                    let w = area.width.saturating_sub(4) as usize;
+                    for (j, time, body) in self.conversation(i) {
+                        let who = &self.entries[j].who;
+                        let (name, style) = match self.entries[j].kind {
+                            Kind::Mine => ("you".to_owned(), Style::default().fg(Color::Cyan)),
+                            _ => (format!("@{who}"), Style::default().fg(name_color(who))),
+                        };
+                        lines.push(Line::from(vec![
+                            Span::styled(name, style.add_modifier(Modifier::BOLD)),
+                            Span::styled(format!("  {time}"), Style::default().fg(Color::DarkGray)),
+                        ]));
+                        lines.extend(md::render(&body, w, Style::default()).into_iter().map(|l| Line::from([vec![Span::raw("  ")], l].concat())));
+                        lines.push(Line::raw(""));
+                    }
+                    lines.pop();
+                    " My messages · Esc back · Ctrl+G show in stream · PgUp PgDn scroll "
+                }
+                // the posts to the person as a mail list: a row a
+                // conversation, newest first, the picked one marked
+                Panel::Inbox => {
+                    let rows = self.inbox();
+                    let dim = Style::default().fg(Color::DarkGray);
+                    for (n, (i, who, first, unread)) in rows.into_iter().enumerate() {
+                        let mut head = vec![Span::styled(if n == scroll as usize { "› " } else { "  " }, Style::default().fg(Color::Cyan))];
+                        // unread with a dot, in bold and "new", as a mail
+                        // list's; read ones quiet
+                        if unread {
+                            head.push(Span::styled("● ", Style::default().fg(Color::Cyan)));
+                            head.push(Span::styled(who, Style::default().add_modifier(Modifier::BOLD)));
+                            head.push(Span::styled("  new", Style::default().fg(Color::Yellow)));
+                            head.push(Span::styled(format!(" · {}", self.entries[i].at), dim));
+                        } else {
+                            head.push(Span::styled(who, Style::default().fg(Color::Gray)));
+                            head.push(Span::styled(format!("  {}", self.entries[i].at), dim));
+                        }
+                        lines.push(Line::from(head));
+                        lines.push(Line::styled(format!("    {}", cut(&first, area.width.saturating_sub(8) as usize)), dim));
+                    }
+                    if lines.is_empty() {
+                        lines.push(Line::raw("Nothing for you yet"));
+                        lines.push(Line::styled("Posts that mention you show here.", dim));
+                    }
+                    " My messages · ↑↓ pick · Enter opens · Esc closes "
+                }
                 Panel::Members
                 | Panel::Member(_)
-                | Panel::Inbox
                 | Panel::Keys
                 | Panel::Diff
                 | Panel::Plan
@@ -3942,14 +4036,26 @@ impl App {
                     " Members · ↑↓ scroll · Esc closes "
                 }
             };
-            let p = Paragraph::new(lines).wrap(Wrap { trim: false }).scroll((scroll, 0)).block(Block::default().borders(Borders::ALL).title(title));
+            let p = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(title));
+            // My messages leaves the composer in sight, for its reply
+            if open == Panel::Inbox {
+                area.height = area.height.min(ask.y.saturating_sub(area.y));
+            }
             // as high as the lines need, wrapped as drawn (borders in), up
             // to the screen; it scrolls as far as its last line
             let need = p.line_count(area.width).min(u16::MAX as usize) as u16;
             area.height = area.height.min(need);
-            self.panel_end.set(need.saturating_sub(area.height));
+            let end = need.saturating_sub(area.height);
+            self.panel_end.set(end);
+            let top = match (open, self.reading) {
+                // a conversation from its newest, `scroll` lines up
+                (Panel::Inbox, Some(_)) => end.saturating_sub(scroll),
+                // the list keeps its picked row in sight: two lines a row
+                (Panel::Inbox, None) => (scroll * 2 + 2).saturating_sub(area.height.saturating_sub(2)),
+                _ => scroll,
+            };
             f.render_widget(Clear, area);
-            f.render_widget(p, area);
+            f.render_widget(p.scroll((top, 0)), area);
         }
     }
 
@@ -4058,7 +4164,11 @@ impl App {
         // while nothing is written, a restart to come says so in place of "→ everyone"
         let (to, to_style) = match self.restart_label().filter(|_| self.input.is_empty()) {
             Some((label, style)) => (format!(" {label} "), style),
-            None => (self.recipients().map_or(String::new(), |t| format!(" {t} ")), Style::default().fg(Color::Cyan)),
+            // a reply goes to its post's writer
+            None => match self.replying() {
+                Some(e) => (format!(" reply to @{} ", e.who), Style::default().fg(Color::Cyan)),
+                None => (self.recipients().map_or(String::new(), |t| format!(" {t} ")), Style::default().fg(Color::Cyan)),
+            },
         };
         let unread = match self.unread.len() {
             0 => String::new(),
@@ -4091,7 +4201,15 @@ impl App {
             })
             .collect();
         // what a member thinks the person writes next, dim, for Tab
-        if let (true, Some(g), Some(line)) = (self.input.is_empty() && self.replying().is_none(), self.ghosts.last(), lines.first_mut()) {
+        // a reply's, what its member thinks the person answers
+        let ghost = match self.replying() {
+            Some(e) => {
+                let theirs = format!("@{} ", e.who);
+                self.ghosts.iter().find_map(|g| g.strip_prefix(&theirs))
+            }
+            None => self.ghosts.last().map(String::as_str),
+        };
+        if let (true, Some(g), Some(line)) = (self.input.is_empty(), ghost, lines.first_mut()) {
             line.spans.push(Span::styled(format!("{g}  ⇥"), dim));
         }
         // the rest of a message sent before, dim after the caret: its line
@@ -4834,7 +4952,7 @@ pub fn screen(scene: &str, width: u16, height: u16, color: bool) -> io::Result<S
         a.status = Status::Working;
     }
     match scene {
-        "group" | "commands" | "tasks" | "members" => {
+        "group" | "commands" | "tasks" | "members" | "messages" | "message" => {
             // an edit is placed by the file it changes
             let dir = std::env::temp_dir().join(format!("collab-screen-{}", std::process::id()));
             let file = dir.join("src/tui.rs");
@@ -4887,6 +5005,15 @@ pub fn screen(scene: &str, width: u16, height: u16, color: bool) -> io::Result<S
             }
             if scene == "members" {
                 app.panel = Some((Panel::Members, 0));
+            }
+            // My messages, its list or bob's post read in it
+            if scene.starts_with("message") {
+                app.input.clear();
+                app.panel = Some((Panel::Inbox, 0));
+            }
+            if scene == "message" {
+                let bob = app.entries.iter().position(|e| e.post == 3);
+                app.read(bob);
             }
         }
         // nothing said yet
@@ -5763,6 +5890,48 @@ mod tests {
         // taken away, the members' name or Collab comes back
         app.submit("/rename -");
         assert!(app.opts.name.is_none() && !app.paths.data.join(NAME_FILE).exists());
+    }
+
+    #[test]
+    fn my_messages_opens_on_ctrl_p_and_a_conversation_is_read_and_answered_there() {
+        let mut app = app();
+        let post = |id: i64, body: &str| Posted {
+            id,
+            author: "bob".into(),
+            kind: "question".into(),
+            body: body.into(),
+            mentions: vec!["semih".into()],
+            about: Default::default(),
+        };
+        app.posted(post(1, "@semih first?"));
+        app.posted(post(2, "@semih second?"));
+        let key = |app: &mut App, code: KeyCode, m: KeyModifiers| app.key(KeyEvent::new(code, m));
+        key(&mut app, KeyCode::Char('p'), KeyModifiers::CONTROL);
+        assert!(matches!(app.panel, Some((Panel::Inbox, 0))));
+        // newest first: ↓ picks the first post, Enter opens it and reads it;
+        // a draft waits aside
+        app.input.insert_str("draft");
+        key(&mut app, KeyCode::Down, KeyModifiers::NONE);
+        key(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        assert_eq!((app.reading, app.unread.clone(), app.input.text()), (Some(0), vec![1], ""));
+        // what is written answers it, the composer's rule says to whom
+        app.input.insert_str("yes");
+        key(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        let mut said = Vec::new();
+        app.hub.read(|s| s.recent(1, &mut said)).unwrap();
+        assert_eq!(said[0].body, "@bob re #1 (\"first?\"): yes");
+        // Esc goes back to the list, Esc again closes it: the draft is back
+        key(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+        assert!(matches!(app.panel, Some((Panel::Inbox, _))) && app.reading.is_none());
+        assert_eq!(app.input.text(), "draft");
+        // Ctrl+G in a conversation shows it in the stream
+        key(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        key(&mut app, KeyCode::Char('g'), KeyModifiers::CONTROL);
+        assert_eq!((app.panel.is_none(), app.sel), (true, Some(1)));
+        // Ctrl+P closes it
+        key(&mut app, KeyCode::Char('p'), KeyModifiers::CONTROL);
+        key(&mut app, KeyCode::Char('p'), KeyModifiers::CONTROL);
+        assert!(app.panel.is_none());
     }
 
     #[test]
