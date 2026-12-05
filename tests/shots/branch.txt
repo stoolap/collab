@@ -28,6 +28,7 @@ wait 1500
 move 600 30
 wait 800
 shot branch-commit
-key Escape
+# its X closes it, as Esc does
+click 1130 95
 wait 1500
 shot branch-closed
