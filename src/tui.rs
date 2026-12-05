@@ -2804,8 +2804,9 @@ impl App {
             self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Inbox)).then_some((Panel::Inbox, 0));
             return;
         }
-        if self.tape && k.code == KeyCode::Esc {
-            self.tape = false;
+        // the tape is modal, as tern's: Esc closes it, other keys go nowhere
+        if self.tape {
+            self.tape = k.code != KeyCode::Esc;
             return;
         }
         if let Some((Panel::Inbox, scroll)) = self.panel {
@@ -4339,7 +4340,7 @@ impl App {
             lines.push(Line::from(vec![Span::raw(" ".repeat(name_w)), Span::styled(cut(&said.join(" · "), w), dim)]));
             if l.member {
                 let y = area.y + 2 + n as u16 * 2;
-                if y < area.bottom() {
+                if y < area.bottom().saturating_sub(1) {
                     self.hit(Rect { x: area.x + 1, y, width: name_w as u16, height: 1 }, tsp::Msg::Thread(l.key.clone()));
                 }
             }
