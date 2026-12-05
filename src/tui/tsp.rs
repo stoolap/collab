@@ -5687,6 +5687,9 @@ mod tests {
         assert!(SHEET.contains("\n[data-role='collab.word'] { animation-delay: 1.2s; }"));
         assert!(SHEET.contains("\n[data-role='collab.tip'] { animation-delay: 1.65s; }"));
         assert!(SHEET.contains("\n@media (prefers-reduced-motion: reduce) { [data-role='collab.welcome']"));
+        // the logo's dots bloom from the centre out, the last at 980ms (task 517)
+        assert!(SHEET.contains("\n[data-role='collab.logo'] circle { transform-box: fill-box; transform-origin: center; animation: collab-bloom"));
+        assert!(SHEET.contains("\n[data-role='collab.logo'] circle:nth-child(n+29) { animation-delay: 980ms; }"));
     }
 
     #[test]
