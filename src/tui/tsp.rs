@@ -5677,10 +5677,12 @@ mod tests {
         app.entry("semih", None, Kind::Mine, "hello".into(), String::new());
         let main = app.view().regions()[0].unwrap().to_json().to_string();
         assert!(!main.contains("collab.welcome") && main.contains("hello"), "{main}");
-        // /clear takes the stream back to it (semih #4829)
+        // /clear takes the stream back to it (semih #4829), and a post open in My messages goes with it
+        app.reading = Some(app.entries.len() - 1);
         app.submit("/clear");
         let main = app.view().regions()[0].unwrap().to_json().to_string();
         assert!(main.contains(r#""role":"collab.welcome""#) && !main.contains("hello"), "{main}");
+        assert_eq!(app.reading, None);
     }
 
     #[test]

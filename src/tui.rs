@@ -1175,6 +1175,7 @@ impl App {
                 *r = r.and_then(|i| i.checked_sub(cut));
             }
             self.sel = self.sel.and_then(|s| s.checked_sub(cut));
+            self.reading = self.reading.and_then(|r| r.checked_sub(cut));
             self.detail = self.detail.and_then(|(d, s)| d.checked_sub(cut).map(|d| (d, s)));
             self.plan = self.plan.take().and_then(|(i, notes)| Some((i.checked_sub(cut)?, notes)));
         }
