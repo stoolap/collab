@@ -225,7 +225,8 @@ fn cells(line: &str) -> Vec<String> {
 /// Whether a line is a table's rule under its head: `|---|:--:|`.
 fn table_rule(line: &str) -> bool {
     let cs = cells(line);
-    line.contains('-') && cs.iter().all(|c| !c.is_empty() && c.trim_matches(':').chars().all(|ch| ch == '-') && c.contains('-'))
+    // a bare --- is a rule across the width, not a one-column table's
+    line.contains('|') && line.contains('-') && cs.iter().all(|c| !c.is_empty() && c.trim_matches(':').chars().all(|ch| ch == '-') && c.contains('-'))
 }
 
 /// A table as columns: each as wide as its widest cell while they fit,
@@ -451,6 +452,8 @@ mod tests {
         // its head bold; a pipe in a line with no rule under it is no table
         assert!(render(t, 80, Style::default())[0][0].style.add_modifier.contains(Modifier::BOLD));
         assert_eq!(lines("a | b", 80), ["a | b"]);
+        // a bare --- under a line with a pipe is a rule, not a table
+        assert_eq!(lines("a | b\n---", 8), ["a | b", "────────"]);
     }
 
     #[test]
