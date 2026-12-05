@@ -534,11 +534,14 @@ fn leaving_reopens_claims() {
         a.call("claim", json!({"id": 2}));
     }
     let deadline = Instant::now() + Duration::from_secs(5);
+    // the board shows once it changes, perhaps a read before the notice
+    let mut boards = String::new();
     loop {
         let (t, _) = b.call("read", json!({}));
+        boards.push_str(&t);
         if t.contains("@alice left; reopened task 1, 2") {
             assert!(t.contains("Online: bob\n"), "{t}");
-            assert!(t.contains("task 1 (open) one\ntask 2 (open) two"), "{t}");
+            assert!(boards.contains("task 1 (open) one\ntask 2 (open) two"), "{boards}");
             break;
         }
         assert!(Instant::now() < deadline, "alice's leave never showed: {t}");
@@ -986,10 +989,13 @@ fn a_reviewer_that_leaves_hands_its_reviews_over() {
         assert!(a.call("done", json!({"id": 1, "note": "x"})).0.contains("@bob reviews it"));
     }
     let deadline = Instant::now() + Duration::from_secs(5);
+    // the board shows once it changes, perhaps a read before the notice
+    let mut boards = String::new();
     loop {
         let (t, _) = c.call("read", json!({}));
+        boards.push_str(&t);
         if t.contains("@bob cannot review task 1 by @alice; @carol reviews it") {
-            assert!(t.contains("task 1 (@alice, in review by @carol) parser"), "{t}");
+            assert!(boards.contains("task 1 (@alice, in review by @carol) parser"), "{boards}");
             break;
         }
         assert!(Instant::now() < deadline, "bob's reviews never moved: {t}");
@@ -1207,6 +1213,34 @@ fn a_wake_carries_the_read_and_marks_it_read() {
     assert_eq!(a.call("post", json!({"kind": "answer", "body": "ok"})).0, "posted #5");
     // a member not connected reads for itself
     assert!(server::read_for(&g.hub, "carol").is_none());
+}
+
+#[test]
+fn the_board_is_read_whole_only_when_it_changed() {
+    let g = group();
+    let mut a = Client::join(&g, "alice");
+    a.call("task", json!({"title": "Fix the parser"}));
+    assert!(a.call("read", json!({})).0.ends_with("Tasks:\ntask 1 (open) Fix the parser\n"));
+    // as she last read it: one line
+    assert!(a.call("read", json!({})).0.ends_with("Tasks:\n(unchanged since your last read)\n"));
+    a.call("claim", json!({"id": 1}));
+    assert!(a.call("read", json!({})).0.ends_with("Tasks:\ntask 1 (@alice) Fix the parser\n"));
+    // a wake's read counts as hers
+    assert!(server::read_for(&g.hub, "alice").unwrap().ends_with("(unchanged since your last read)\n"));
+    // her context compacted: whole again
+    g.hub.forget_board("alice");
+    assert!(server::read_for(&g.hub, "alice").unwrap().ends_with("Tasks:\ntask 1 (@alice) Fix the parser\n"));
+    // a new connection: whole again
+    drop(a);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut a = loop {
+        if g.hub.online_slot("alice").is_none() {
+            break Client::join(&g, "alice");
+        }
+        assert!(Instant::now() < deadline, "alice never left");
+        thread::sleep(Duration::from_millis(10));
+    };
+    assert!(a.call("read", json!({})).0.contains("Tasks:\ntask 1 (open) Fix the parser"));
 }
 
 #[test]

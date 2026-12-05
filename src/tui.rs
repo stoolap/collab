@@ -1783,6 +1783,8 @@ impl App {
                 };
                 let ix = self.entry(&name, Some(i), Kind::Info, text, String::new());
                 self.entries[ix].topic = "compacted".into();
+                // the board it read may be gone from its context: whole again
+                self.hub.forget_board(&name);
                 // one collab asked for, after a merge or /compact: its numbers
                 // stay with the member's last finished task, to weigh it later
                 if !auto && before > 0 && after > 0 {

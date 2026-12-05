@@ -94,6 +94,9 @@ struct Slot {
     /// What it is doing, as the TUI saw it last, and since when if working.
     doing: String,
     since: Option<Instant>,
+    /// The board as its last read gave it whole: the next read says only
+    /// that it is unchanged.
+    board: String,
 }
 
 pub enum Woke {
@@ -107,6 +110,9 @@ pub const SYSTEM: &str = "collab";
 
 /// Every poll's last option; a vote for it says why.
 pub const NONE: &str = "None of these";
+
+/// A read's board when it is as the reader's last read gave it.
+pub const BOARD_UNCHANGED: &str = "(unchanged since your last read)\n";
 
 impl Hub {
     pub fn new(session: Session) -> stoolap::Result<Hub> {
@@ -158,9 +164,21 @@ impl Hub {
             }
             slot.online = true;
             slot.cancelled = 0;
+            // a new connection may be a new conversation: the board whole
+            slot.board.clear();
             return Some(i);
         }
-        st.agents.push(Slot { name: name.to_owned(), online: true, mentioned: 0, cancelled: 0, seen: 0, rewind: None, doing: String::new(), since: None });
+        st.agents.push(Slot {
+            name: name.to_owned(),
+            online: true,
+            mentioned: 0,
+            cancelled: 0,
+            seen: 0,
+            rewind: None,
+            doing: String::new(),
+            since: None,
+            board: String::new(),
+        });
         Some(st.agents.len() - 1)
     }
 
@@ -376,6 +394,30 @@ impl Hub {
         Ok(())
     }
 
+    /// Appends the board to the read of the member in `slot`: whole, or one
+    /// line when it is as that member's last read gave it.
+    pub fn board_for(&self, slot: usize, out: &mut String) -> stoolap::Result<()> {
+        let mut board = String::new();
+        self.board(&mut board)?;
+        let mut st = self.lock();
+        let last = &mut st.agents[slot].board;
+        if *last == board {
+            out.push_str(BOARD_UNCHANGED);
+        } else {
+            out.push_str(&board);
+            *last = board;
+        }
+        Ok(())
+    }
+
+    /// Member `name` no longer holds what it read (its context was
+    /// compacted): its next read has the board whole.
+    pub fn forget_board(&self, name: &str) {
+        if let Some(s) = self.lock().agents.iter_mut().find(|s| s.name == name) {
+            s.board.clear();
+        }
+    }
+
     /// collab is shutting down: from now on a member that leaves keeps its
     /// tasks, to go on with them when collab starts again.
     pub fn stop(&self) {
@@ -524,6 +566,7 @@ impl Hub {
                     rewind: None,
                     doing: String::new(),
                     since: None,
+                    board: String::new(),
                 });
                 st.agents.len() - 1
             }

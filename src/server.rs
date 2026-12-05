@@ -1171,7 +1171,7 @@ impl Conn {
     fn digest(&self, out: &mut String) -> stoolap::Result<()> {
         let mut news = String::new();
         self.news(&mut news)?;
-        digest(&self.hub, &news, out)
+        digest(&self.hub, self.slot, &news, out)
     }
 
     /// Appends the messages the person keeps as standing decisions, for the
@@ -1242,7 +1242,8 @@ fn news(session: &Session, name: &str, since: i64, out: &mut String) -> stoolap:
 /// A read's whole answer: who is online, the news, the board. The news is
 /// read before who is online: a member leaves the roster before its "left"
 /// is posted, so a leave read here never stands beside that member online.
-fn digest(hub: &Hub, news: &str, out: &mut String) -> stoolap::Result<()> {
+/// The board only when it changed since the reader in `slot` last read it.
+fn digest(hub: &Hub, slot: usize, news: &str, out: &mut String) -> stoolap::Result<()> {
     out.push_str("Online: ");
     let start = out.len();
     hub.online(out);
@@ -1255,7 +1256,7 @@ fn digest(hub: &Hub, news: &str, out: &mut String) -> stoolap::Result<()> {
     }
     out.push_str(news);
     out.push_str("\nTasks:\n");
-    hub.board(out)
+    hub.board_for(slot, out)
 }
 
 /// What `read` gives member `name` now, marked read: a wake carries it,
@@ -1266,7 +1267,7 @@ pub fn read_for(hub: &Hub, name: &str) -> Option<String> {
     let mut news = String::new();
     let last = hub.read(|s| self::news(s, name, since, &mut news)).ok()?;
     let mut out = String::new();
-    digest(hub, &news, &mut out).ok()?;
+    digest(hub, slot, &news, &mut out).ok()?;
     hub.set_seen(slot, last);
     Some(out)
 }
