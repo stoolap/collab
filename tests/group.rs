@@ -493,6 +493,14 @@ fn alone_a_finished_task_is_approved_once_its_check_passes() {
     // only the approved parser goes; the lexer stays on the branch
     let (t, _) = a.call("ready", json!({}));
     assert!(t.ends_with("The 1 commit(s) after it were not approved yet and stay on collab/alice."), "{t}");
+    // fixed and done again, its next pass approves it
+    std::fs::write(g.paths.data.join("check"), "true\n").unwrap();
+    commit("lexer-fixed");
+    a.call("done", json!({"id": 2, "note": "fixed"}));
+    let (t, _) = a.call("wait", json!({"timeout_seconds": 30}));
+    assert!(t.contains("✓ task 2's check passed at") && t.contains("approved, as no member reviews it"), "{t}");
+    let (t, err) = a.call("ready", json!({}));
+    assert!(!err && !t.contains("stay on"), "{t}");
 }
 
 #[test]
