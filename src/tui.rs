@@ -5112,7 +5112,7 @@ impl App {
                     _ => None,
                 };
                 let buttons = steer.0.len() + back.as_ref().map_or(0, |b| b.0.chars().count() + 1);
-                let room = width.saturating_sub(tail.chars().count() + buttons + 3);
+                let room = width.saturating_sub(Span::raw(&tail).width() + buttons + 3);
                 let mut line = (Line::default(), Vec::new());
                 push(&mut line, Span::styled(" ↳ ", key), None);
                 push(&mut line, Span::raw(cut(body.lines().next().unwrap_or_default(), room)), None);
@@ -5444,13 +5444,27 @@ impl App {
         let [left, right] = Layout::horizontal([Constraint::Percentage(28), Constraint::Percentage(72)]).areas(split);
         // the files, the picked one in view
         let skip = pick.saturating_sub(left.height.saturating_sub(1) as usize);
+        // a path too long for the column keeps its end, the file's name,
+        // after "…" (Fable #12); the border takes a cell
+        let room = (left.width as usize).saturating_sub(1);
         let names: Vec<Line> = files
             .iter()
             .enumerate()
             .skip(skip)
             .map(|(n, (path, _, stat))| {
                 let style = if n == *pick { Style::default().add_modifier(Modifier::REVERSED | Modifier::BOLD) } else { Style::default() };
-                Line::from([vec![Span::styled(path.clone(), style)], stat_spans(stat)].concat())
+                let stat = stat_spans(stat);
+                let keep = room.saturating_sub(stat.iter().map(Span::width).sum());
+                let mut path = path.clone();
+                if Span::raw(&path).width() > keep {
+                    let mut w = 1;
+                    let at = path.char_indices().rev().find(|&(_, c)| {
+                        w += c.width().unwrap_or(0);
+                        w > keep
+                    });
+                    path = format!("…{}", at.map_or(&path[..], |(i, c)| &path[i + c.len_utf8()..]));
+                }
+                Line::from([vec![Span::styled(path, style)], stat].concat())
             })
             .collect();
         f.render_widget(Paragraph::new(names).block(Block::default().borders(Borders::RIGHT).border_style(dim)), left);
@@ -7325,9 +7339,14 @@ fn shade(n: u32, most: u32) -> &'static str {
     }
 }
 
-/// `s` cut to `n` characters, with "…" when cut.
+/// `s` cut to `n` cells, with "…" when cut: a wide character counts its
+/// two (Fable #12).
 fn cut(s: &str, n: usize) -> String {
-    match s.char_indices().nth(n) {
+    let mut w = 0;
+    match s.char_indices().find(|&(_, c)| {
+        w += c.width().unwrap_or(0);
+        w > n
+    }) {
         Some((i, _)) => format!("{}…", &s[..i]),
         None => s.to_owned(),
     }
@@ -9740,6 +9759,21 @@ mod tests {
         assert!(app.panel == Some((Panel::Diff, 0)) && app.diff.as_ref().is_some_and(|d| d.3 == 1));
         app.key(KeyEvent::from(KeyCode::Char('b')));
         assert_eq!((app.input.text(), app.panel.is_none()), ("/review 1 back ", true));
+    }
+
+    #[test]
+    fn widths_count_cells_and_a_long_path_keeps_its_file_name() {
+        // Fable #12: a wide character takes two cells
+        assert_eq!((cut("abcdef", 3), cut("abc", 3), cut("長い題名です", 5)), ("abc…".to_owned(), "abc".to_owned(), "長い…".to_owned()));
+        let mut app = app();
+        let patch = "diff --git a/x b/x\n@@ -1 +1 @@\n-a\n+b\n";
+        let path = "src/a/very/long/directory/for/the/test/lexer_tokens.rs";
+        app.diff = Some((None, "h1".into(), vec![(path.into(), patch.into(), "+1 −1".into())], 0));
+        app.panel = Some((Panel::Diff, 0));
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 20)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        let s = buffer_text(term.backend().buffer(), false);
+        assert!(s.lines().any(|l| l.contains("│…") && l.contains("lexer_tokens.rs +1 −1│")), "{s}");
     }
 
     #[test]
