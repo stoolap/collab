@@ -20,6 +20,7 @@ use super::*;
 use crate::tui::gitdiff::FileDiff;
 use crate::tui::matches::Matches;
 use crate::tui::{COMMANDS, Entry, ci, context_span, diags};
+use tern_sdk::ui::Span;
 
 /// A group of keys: its head, then each key's ids and what it does.
 type KeyGroup = (&'static str, &'static [(&'static [&'static str], &'static str)]);
@@ -51,29 +52,33 @@ const KEYS: &[KeyGroup] = &[
     ("A member asks", &[(&["ctrl+y"], "allow"), (&["ctrl+a"], "always allow, for every member"), (&["ctrl+n"], "deny")]),
 ];
 
-/// omp's keys overlay: tern's keys, then the commands, each group a table
-/// of keycaps and what they do.
+/// The width of the Help sheet's key column, in cells: the longest command,
+/// /review 3 ok note, fits it.
+const KEY_W: &str = "20ch";
+
+/// omp's keys overlay: tern's keys, then the commands, each group rows of
+/// keycaps and what they do. Rows, not a table: a table cuts a long
+/// description, a row's text wraps.
 pub(super) fn keys_panel(rules: String) -> Node<Msg> {
-    let table = |rows: Vec<serde_json::Value>| {
-        ui::node("table").key("t").role("omp.hotkeys.table").prop("cols", serde_json::json!([{ "id": "k" }, { "id": "a", "grow": 1 }])).prop("rows", rows)
+    let rows = |rows: Vec<(Vec<Span>, &str)>| {
+        ui::col().key("t").gap(ui::Gap::Sm).children(rows.into_iter().enumerate().map(|(n, (k, what))| {
+            ui::row()
+                .key(n.to_string())
+                .gap(ui::Gap::Md)
+                .prop("align", "start")
+                .child(ui::text(k).key("k").prop("min", serde_json::json!({ "w": KEY_W })).prop("max", serde_json::json!({ "w": KEY_W })))
+                .child(ui::text(what).key("a").prop("grow", 1))
+        }))
     };
     let mut groups: Vec<Node<Msg>> = KEYS
         .iter()
         .map(|(head, keys)| {
-            let rows = keys
-                .iter()
-                .enumerate()
-                .map(|(n, (ks, what))| serde_json::json!({ "id": n.to_string(), "title": what, "cells": { "k": ks.iter().map(|k| serde_json::json!({ "t": k, "s": "key" })).collect::<Vec<_>>(), "a": what } }))
-                .collect();
-            ui::section().key(head.to_lowercase()).head(*head).role("omp.hotkeys.group").child(table(rows)).into()
+            let keys = keys.iter().map(|(ks, what)| (ks.iter().map(|k| Span::new(*k).style(ui::Token::Key)).collect(), *what)).collect();
+            ui::section().key(head.to_lowercase()).head(*head).role("omp.hotkeys.group").child(rows(keys)).into()
         })
         .collect();
-    let commands = COMMANDS
-        .iter()
-        .enumerate()
-        .map(|(n, (c, what))| serde_json::json!({ "id": n.to_string(), "title": what, "cells": { "k": [{ "t": c, "s": "code" }], "a": what } }))
-        .collect();
-    groups.push(ui::section().key("commands").head("Commands").role("omp.hotkeys.group").child(table(commands)).into());
+    let commands = COMMANDS.iter().map(|(c, what)| (vec![Span::new(*c).style(ui::Token::Code)], *what)).collect();
+    groups.push(ui::section().key("commands").head("Commands").role("omp.hotkeys.group").child(rows(commands)).into());
     // where the group's rules are, for the person to edit
     groups.push(ui::section().key("rules").head("Rules").role("omp.hotkeys.group").child(ui::text(rules).key("t")).into());
     ui::overlay()
