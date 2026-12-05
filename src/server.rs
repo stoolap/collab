@@ -820,7 +820,7 @@ impl Conn {
                 let title = &mut b.scratch;
                 let mut reviewer = None;
                 // taken before the writer lock, which members() takes too
-                let members = if claim { Vec::new() } else { self.hub.members() };
+                let (members, warm) = if claim { (Vec::new(), Vec::new()) } else { (self.hub.members(), self.hub.warm()) };
                 let refused = self
                     .hub
                     .write(|s| match claim {
@@ -829,7 +829,7 @@ impl Conn {
                             if keep.is_some() {
                                 reviewer.clone_from(&keep);
                             } else if !carry {
-                                reviewer = pick_reviewer(s, members, &self.name, "")?;
+                                reviewer = pick_reviewer(s, members, &warm, &self.name, "")?;
                             }
                             s.done(a.id, &self.name, note, reviewer.as_deref(), title)
                         }
@@ -1434,8 +1434,9 @@ impl Conn {
 
 /// The member that reviews a task `owner` finished: the member (started or
 /// not), other than the owner and `not`, with the least in hand (tasks it
-/// works on or reviews); by name among equals. None when there is no one.
-fn pick_reviewer(s: &Session, mut names: Vec<String>, owner: &str, not: &str) -> stoolap::Result<Option<String>> {
+/// works on or reviews); among equals one in `warm`, whose prompt cache
+/// it need not write again, then by name. None when there is no one.
+fn pick_reviewer(s: &Session, mut names: Vec<String>, warm: &[String], owner: &str, not: &str) -> stoolap::Result<Option<String>> {
     names.retain(|n| n != owner && n != not);
     if names.len() < 2 {
         return Ok(names.pop());
@@ -1443,20 +1444,20 @@ fn pick_reviewer(s: &Session, mut names: Vec<String>, owner: &str, not: &str) ->
     names.sort();
     let mut load = vec![0; names.len()];
     s.load(&names, &mut load)?;
-    let best = (0..names.len()).min_by_key(|&i| load[i]).expect("two or more");
+    let best = (0..names.len()).min_by_key(|&i| (load[i], !warm.contains(&names[i]))).expect("two or more");
     Ok(Some(names.swap_remove(best)))
 }
 
 /// Gives the reviews `gone` was to do to other members, and wakes them: it
 /// left the group, or is not a member any more. Returns the tasks moved.
 pub fn hand_over_reviews(hub: &Hub, gone: &str) -> stoolap::Result<Vec<i64>> {
-    let members = hub.members();
+    let (members, warm) = (hub.members(), hub.warm());
     let mut moved = Vec::new();
     hub.write(|s| -> stoolap::Result<()> {
         let mut tasks = Vec::new();
         s.reviews_of(gone, &mut tasks)?;
         for (id, owner) in tasks {
-            let to = pick_reviewer(s, members.clone(), &owner, gone)?;
+            let to = pick_reviewer(s, members.clone(), &warm, &owner, gone)?;
             s.set_reviewer(id, to.as_deref())?;
             moved.push((id, owner, to));
         }

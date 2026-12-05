@@ -99,6 +99,8 @@ struct Slot {
     /// What it is doing, as the TUI saw it last, and since when if working.
     doing: String,
     since: Option<Instant>,
+    /// Until when its prompt cache stays warm, as the TUI saw it last.
+    warm: Option<Instant>,
     /// The board as its last read gave it whole: the next read says only
     /// that it is unchanged.
     board: String,
@@ -183,6 +185,7 @@ impl Hub {
             rewind: None,
             doing: String::new(),
             since: None,
+            warm: None,
             board: String::new(),
         });
         Some(st.agents.len() - 1)
@@ -589,6 +592,7 @@ impl Hub {
                     rewind: None,
                     doing: String::new(),
                     since: None,
+                    warm: None,
                     board: String::new(),
                 });
                 st.agents.len() - 1
@@ -713,6 +717,20 @@ impl Hub {
             doing.clone_into(&mut s.doing);
             s.since = since;
         }
+    }
+
+    /// Records until when member `name`'s prompt cache stays warm: a
+    /// review goes to a warm member rather than an as free cold one.
+    pub fn set_warm(&self, name: &str, until: Option<Instant>) {
+        if let Some(s) = self.lock().agents.iter_mut().find(|s| s.name == name) {
+            s.warm = until;
+        }
+    }
+
+    /// The members whose prompt cache is warm now.
+    pub fn warm(&self) -> Vec<String> {
+        let now = Instant::now();
+        self.lock().agents.iter().filter(|s| s.warm.is_some_and(|w| w > now)).map(|s| s.name.clone()).collect()
     }
 
     /// Sets the members collab runs: a member that has not started yet

@@ -1153,6 +1153,25 @@ fn a_reviewer_that_leaves_hands_its_reviews_over() {
 }
 
 #[test]
+fn a_review_goes_to_a_warm_member_among_the_as_free() {
+    let g = group();
+    let mut a = Client::join(&g, "alice");
+    let mut c = Client::join(&g, "carol");
+    let _b = Client::join(&g, "bob");
+    // bob's cache is cold, carol's warm: carol, though bob is first by name
+    g.hub.set_warm("bob", Some(Instant::now() - Duration::from_secs(1)));
+    g.hub.set_warm("carol", Some(Instant::now() + Duration::from_secs(600)));
+    a.call("task", json!({"title": "parser"}));
+    a.call("claim", json!({"id": 1}));
+    assert!(a.call("done", json!({"id": 1, "note": "x"})).0.contains("@carol reviews it"));
+    // the load comes first: carol has a review in hand, so bob
+    c.call("read", json!({}));
+    a.call("task", json!({"title": "lexer"}));
+    a.call("claim", json!({"id": 2}));
+    assert!(a.call("done", json!({"id": 2, "note": "x"})).0.contains("@bob reviews it"));
+}
+
+#[test]
 fn a_task_added_without_reading_a_new_one_is_refused() {
     let g = group();
     let mut a = Client::join(&g, "alice");

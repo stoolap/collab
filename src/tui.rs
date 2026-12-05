@@ -3070,6 +3070,7 @@ impl App {
     fn publish(&self) {
         for a in self.agents.iter().filter(|a| !a.removed) {
             self.hub.set_doing(&a.name, &activity(a), a.since);
+            self.hub.set_warm(&a.name, a.cache.map(|(t, ttl)| t + ttl));
         }
         let unread: Vec<i64> = self.unread.iter().map(|&i| self.entries[i].post).collect();
         self.hub.set_unread(&unread);
