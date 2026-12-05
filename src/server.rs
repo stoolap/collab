@@ -1456,13 +1456,14 @@ pub fn hand_over_reviews(hub: &Hub, gone: &str) -> stoolap::Result<Vec<i64>> {
 }
 
 /// The patch id of what `commit` changes since it left the main checkout's
-/// branch: the same for a branch and its rebase without conflicts. None when
-/// it changes nothing.
+/// branch: the same for a branch and its rebase without conflicts, not for
+/// one that changes only whitespace (--stable strips it, so an indent added
+/// after the approval would merge unreviewed). None when it changes nothing.
 fn patch_id(dir: &Path, commit: &str) -> Option<String> {
     use std::process::{Command, Stdio};
     let base = git(dir, &["merge-base", "HEAD", commit])?;
     let mut diff = Command::new("git").arg("-C").arg(dir).args(["diff", &base, commit]).stdout(Stdio::piped()).spawn().ok()?;
-    let ids = Command::new("git").arg("-C").arg(dir).args(["patch-id", "--stable"]).stdin(diff.stdout.take()?).output().ok()?;
+    let ids = Command::new("git").arg("-C").arg(dir).args(["patch-id", "--verbatim"]).stdin(diff.stdout.take()?).output().ok()?;
     diff.wait().ok()?;
     let out = String::from_utf8_lossy(&ids.stdout);
     out.split_whitespace().next().map(str::to_owned)

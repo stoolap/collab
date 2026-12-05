@@ -764,6 +764,14 @@ fn ready_marks_a_branch_that_fast_forwards() {
     assert!(!t.contains("marked collab/alice ready"), "{t}");
     let (t, _) = b.call("read", json!({"before": 1000}));
     assert!(t.contains("@alice marked collab/alice ready to merge into main: 7 commit(s)"), "{t}");
+    // a change of whitespace alone after the approval is a change: an
+    // indent moves a line into a block
+    git(&["checkout", "-q", "collab/alice"]);
+    std::fs::write(root.join("wip"), "    wip").unwrap();
+    git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-a", "--amend", "--no-edit"]);
+    git(&["checkout", "-q", "main"]);
+    let (t, err) = a.call("ready", json!({}));
+    assert!(err && t.contains("changed after its approved commit"), "{t}");
 }
 
 #[test]
