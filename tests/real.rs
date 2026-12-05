@@ -130,17 +130,18 @@ fn smoke() {
     a.tell(0, "Run the shell command `sleep 300` with the Bash tool, run_in_background set, then reply STARTED.".into(), &paths, &opts, 0, &tx).unwrap();
     // a job is named by its call's description, not its command: the
     // sleep's, should the model start another
-    let (mut job, mut what) = (None, None);
+    let (mut jobs, mut what) = (Vec::new(), None);
     let (text, failed) = turn(&mut a, &rx, |a, e| match e {
         AgentEvent::Ask { request_id, input, suggestions, .. } => a.answer(request_id, input, suggestions, true, false).unwrap(),
         AgentEvent::ToolUse { name, input, .. } if name == "Bash" && input["command"].as_str().is_some_and(|c| c.contains("sleep 300")) => {
             what = input["description"].as_str().map(str::to_owned);
         }
-        AgentEvent::Jobs(now) if job.is_none() => job = now.iter().find(|(_, d)| what.as_deref().is_none_or(|w| d == w)).map(|(id, _)| id.clone()),
+        AgentEvent::Jobs(now) => jobs.extend(now.iter().cloned()),
         _ => {}
     });
     assert!(!failed, "background turn: {text:?}");
-    let job = job.expect("no background shell in the jobs list");
+    let what = what.expect("no Bash call of sleep 300 with a description");
+    let job = jobs.into_iter().find(|(_, d)| *d == what).map(|(id, _)| id).expect("no background shell of the sleep in the jobs list");
     a.stop_job(&job).unwrap();
     let end = Instant::now() + Duration::from_secs(60);
     loop {
