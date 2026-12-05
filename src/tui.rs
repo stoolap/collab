@@ -3122,7 +3122,7 @@ impl App {
                     }
                 }
                 KeyCode::PageUp => self.panel = Some((Panel::Branch, scroll.saturating_sub(20))),
-                KeyCode::PageDown => self.panel = Some((Panel::Branch, scroll.saturating_add(20))),
+                KeyCode::PageDown => self.panel = Some((Panel::Branch, scroll.saturating_add(20).min(self.panel_end.get()))),
                 KeyCode::Char('m') if !ctrl => {
                     if let Some(name) = self.branch_pick.strip_prefix("m:").filter(|n| self.hub.ready().iter().any(|(r, _)| r == n)).map(str::to_owned) {
                         self.panel = None;
@@ -5688,7 +5688,11 @@ impl App {
                 lines.push(Line::raw(""));
             }
         }
-        f.render_widget(Paragraph::new(lines).scroll((scroll, 0)), right.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }));
+        // the wheel and PgDn scroll the change as far as its last line
+        // (semih #6027)
+        let end = lines.len().saturating_sub(right.height as usize).min(u16::MAX as usize) as u16;
+        self.panel_end.set(end);
+        f.render_widget(Paragraph::new(lines).scroll((scroll.min(end), 0)), right.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }));
     }
 
     /// Where the terminal's Members window opens: on the model the member
@@ -9838,6 +9842,40 @@ mod tests {
         assert!(app.panel.is_some());
         app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
         assert!(app.panel.is_none());
+    }
+
+    #[test]
+    fn the_branch_panels_change_scrolls_by_the_wheel_to_its_last_line() {
+        // semih #6027: the wheel did nothing, as it stopped at the end
+        // another panel had left
+        let mut app = app();
+        app.branches.insert("alice".into(), (1, 0));
+        app.panel = Some((Panel::Branch, 0));
+        app.branch_pick = "m:alice".into();
+        let patch: String = (1..=60).map(|n| format!("+let a{n} = {n};\n")).collect();
+        let patch = format!("diff --git a/src/lex.rs b/src/lex.rs\n@@ -0,0 +1,60 @@\n{patch}");
+        app.diff = Some((None, "m:alice".into(), vec![("src/lex.rs".into(), patch, "+60".into())], 0));
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 30)).unwrap();
+        let mut draw = |app: &mut App| {
+            term.draw(|f| app.draw(f)).unwrap();
+            buffer_text(term.backend().buffer(), false)
+        };
+        assert!(!draw(&mut app).contains("let a40 "));
+        for _ in 0..10 {
+            app.handle(Ev::Scroll(1));
+        }
+        let s = draw(&mut app);
+        assert!(s.contains("let a40 ") && !s.contains("let a1 "), "{s}");
+        // PgDn past the end stops at the last line, and the wheel back up
+        // moves at once
+        for _ in 0..5 {
+            app.key(KeyEvent::from(KeyCode::PageDown));
+        }
+        let end = app.panel_end.get();
+        assert!(end > 0 && app.panel == Some((Panel::Branch, end)), "{end}");
+        assert!(draw(&mut app).contains("let a60 "));
+        app.handle(Ev::Scroll(-1));
+        assert!(app.panel == Some((Panel::Branch, end - 3)));
     }
 
     #[test]
