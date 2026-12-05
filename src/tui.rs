@@ -8344,6 +8344,24 @@ mod tests {
             mentions: vec![to.into()],
             about: Default::default(),
         };
+        // a full head: "for you" ends the post's last line, not cut at the edge
+        {
+            let mut a = App::offline(&["ann"]);
+            let body = "@semih re #: No: with the last byte read, the end is the file's length already. The clamp goes, and its test turns into one for a file with no newline.";
+            a.posted(Posted {
+                id: 9,
+                author: "ann".into(),
+                kind: "answer".into(),
+                body: body.into(),
+                mentions: vec!["semih".into()],
+                about: Default::default(),
+            });
+            let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(110, 4)).unwrap();
+            term.draw(|f| a.draw_stream(f, f.area())).unwrap();
+            let text = buffer_text(term.backend().buffer(), false);
+            let rows: Vec<&str> = text.lines().filter(|l| !l.is_empty()).collect();
+            assert!(rows[0].ends_with("already. The") && rows[1].ends_with("newline.  for you"), "{text}");
+        }
         app.posted(post(1, "semih"));
         app.posted(post(2, "carol"));
         app.posted(post(3, "semih"));

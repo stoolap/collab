@@ -405,14 +405,26 @@ impl App {
     }
 
     /// What a post's lines gain as tern's: "for you" on its head while
-    /// the person has not read it, Review under a plan.
-    pub(super) fn post_extras(&self, i: usize, e: &Entry, lines: &mut [Line<'static>], body_w: usize) -> (Option<Line<'static>>, Vec<Button>) {
+    /// the person has not read it (at its last line's end when the head is
+    /// full, or on a line of its own), Review under a plan.
+    pub(super) fn post_extras(&self, i: usize, e: &Entry, lines: &mut Vec<Line<'static>>, body_w: usize) -> (Option<Line<'static>>, Vec<Button>) {
         let Kind::Post { to_me } = e.kind else { return (None, Vec::new()) };
-        if to_me
-            && self.unread.contains(&i)
-            && let Some(first) = lines.first_mut()
-        {
-            first.spans.push(Span::styled("  for you", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)));
+        if to_me && self.unread.contains(&i) && !lines.is_empty() {
+            let tag = Span::styled("  for you", Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD));
+            let indent: usize = lines[0].spans.iter().take(3).map(|s| s.width()).sum();
+            let fits = |l: &Line| l.width() + tag.width() <= indent + body_w;
+            if fits(&lines[0]) {
+                lines[0].spans.push(tag);
+            } else if lines.len() > 1 && fits(&lines[lines.len() - 1]) {
+                lines.last_mut().unwrap().spans.push(tag);
+            } else {
+                // under it, behind the bar down the post
+                lines.push(Line::from(vec![
+                    Span::raw(" ".repeat(indent.saturating_sub(2))),
+                    Span::styled("▌", Style::default().fg(Color::Yellow)),
+                    Span::styled(" for you", tag.style),
+                ]));
+            }
         }
         if e.post > 0 && e.text.starts_with("[plan] ") {
             let indent = lines.first().map_or(0, |l| l.spans.iter().take(3).map(|s| s.width()).sum());

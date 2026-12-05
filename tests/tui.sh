@@ -38,7 +38,7 @@ if [ -n "$2" ]; then
   [ -d "$SHOTS/$2" ] && env="$env SHOTS_PLAYS='$SHOTS/$2' SHOTS_DELAY='${SHOTS_DELAY:-0.3}'"
 fi
 tmux new-session -d -s "$session" -x "${WIDTH:-110}" -y "${HEIGHT:-32}" \
-  "cd '$repo' && ${setup}env $env '$COLLAB' up --members ${MEMBERS:-ann,bob}; sleep 600"
+  "unset COLLAB_MEMBER; cd '$repo' && ${setup}env $env '$COLLAB' up --members ${MEMBERS:-ann,bob}; sleep 600"
 sleep 2
 # a mouse event as xterm's SGR mode writes it, 1-based
 mouse() { tmux send-keys -t "$session" -l "$(printf '\033[<%s;%s;%sM' "$1" $(($2 + 1)) $(($3 + 1)))"; }
