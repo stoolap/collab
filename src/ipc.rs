@@ -44,12 +44,16 @@ pub fn clone(s: &Stream) -> io::Result<Stream> {
     s.try_clone()
 }
 
-/// How long a read on `s` waits; None, for ever.
+/// How long a read on `s` waits; None, for ever. A named pipe has no
+/// timeout: on Windows a read waits for ever.
 pub fn read_timeout(s: &Stream, t: Option<std::time::Duration>) -> io::Result<()> {
     #[cfg(unix)]
     return s.set_read_timeout(t);
     #[cfg(windows)]
-    return s.set_recv_timeout(t);
+    {
+        let _ = (s, t);
+        Ok(())
+    }
 }
 
 /// A named pipe's name for socket `path`: the path, its separators and
