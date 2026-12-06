@@ -109,12 +109,15 @@ fn runs(command: &str, depth: u32) -> Option<String> {
                 Word::Op(_) => None,
             })
             .collect();
-        // past what only runs the command: VAR=x, sudo, env, and their flags
+        // past what only runs the command: a group's { or !, VAR=x, sudo,
+        // env, and their flags and their flags' numbers or {} (timeout 10,
+        // nice -n 5, xargs -I {})
         let mut at = 0;
         let mut prefixed = false;
         while let Some(w) = args.get(at) {
-            let prefix = matches!(program(w), "sudo" | "command" | "env" | "nice" | "nohup" | "time" | "exec" | "xargs");
-            if !(prefix || (w.contains('=') && !w.starts_with('-')) || (prefixed && w.starts_with('-'))) {
+            let prefix = matches!(program(w), "sudo" | "command" | "env" | "nice" | "nohup" | "time" | "timeout" | "exec" | "xargs");
+            let numeric = w.starts_with(|c: char| c.is_ascii_digit());
+            if !(prefix || matches!(*w, "{" | "!") || (w.contains('=') && !w.starts_with('-')) || (prefixed && (w.starts_with('-') || numeric || *w == "{}"))) {
                 break;
             }
             prefixed |= prefix;
@@ -356,9 +359,14 @@ fn shell_words(command: &str) -> Vec<Word> {
             }
             '\'' | '"' => {
                 (in_word, quoted) = (true, true);
-                for q in chars.by_ref() {
+                while let Some(q) = chars.next() {
                     if q == c {
                         break;
+                    }
+                    // in double quotes a backslash keeps " \ $ ` as they are
+                    if c == '"' && q == '\\' && chars.peek().is_some_and(|n| matches!(n, '"' | '\\' | '$' | '`')) {
+                        word.extend(chars.next());
+                        continue;
                     }
                     word.push(q);
                 }
@@ -581,6 +589,12 @@ mod tests {
             "git -C . stash pop",
             "git -c core.x=y stash pop -q",
             "cd a; git stash pop",
+            "{ sed -i x f; }",
+            "! sed -i x f",
+            "find . | xargs -I {} sed -i x {}",
+            "xargs -n 1 sed -i x",
+            "timeout 10 sed -i x f",
+            "nice -n 5 perl -pi -e x f",
         ] {
             assert!(runs(c, 0).is_some(), "{c}");
         }
@@ -603,11 +617,16 @@ mod tests {
             "git stash apply abc123",
             "git log --oneline -i",
             "rg -i sed src",
+            "grep -n \"fn a\\|\\\"sed -i\\\" x\" src",
         ] {
             assert_eq!(runs(c, 0), None, "{c}");
         }
-        // through the hook, with no rules file
+        // an escaped quote does not end a double-quoted word, so what
+        // follows it in the quotes is no redirect
         let dir = tempfile::tempdir().unwrap();
+        let quoted = "grep -n \"fn a\\|\\\"review\\\" =>\" src/*.rs src/tui/*.rs | head";
+        assert_eq!(redirected(dir.path(), Some("bob"), dir.path(), quoted), None);
+        // through the hook, with no rules file
         let event = json!({ "tool_name": "Bash", "tool_input": { "command": "sed -Ei x f" } }).to_string();
         assert!(hook(dir.path(), Some("bob"), &event).is_some_and(|o| o.contains("deny") && o.contains("not sed in place")));
     }
