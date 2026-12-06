@@ -249,7 +249,7 @@ with the same made-up members: a step a line (`type @ann hi`, `keys Enter`,
 `tui-shots/NAME.txt` and, with its colours, `NAME.ansi`.
 
 The screenshots above are `tests/shots/readme.txt`, taken with
-`REPO=acme/parser` and `THEME=dark` or `light`; add `UI=terminal` for the
+`REPO=acme/parser`, `SCALE=2` and `THEME=dark` or `light`; add `UI=terminal` for the
 terminal ones.
 
 ## License
