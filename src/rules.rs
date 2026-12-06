@@ -434,10 +434,10 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, mut here: Option<PathBuf>
             // by a path or by a cd there, runs only if it reads (Fable via
             // semih #6834 §3): rm, ln, dd of=, git -C ../alice reset
             _ if !reads(name, rest) && !built(first) => {
-                let hit = here
-                    .clone()
-                    .filter(|h| shut(h))
-                    .or_else(|| std::iter::once(*first).chain(rest.iter().copied()).flat_map(paths).find_map(|t| at(&here, t).filter(|a| shut(a))));
+                let hit = here.clone().filter(|h| shut(h)).or_else(|| {
+                    let sed = if name == "sed" { sed_written(rest) } else { Vec::new() };
+                    std::iter::once(*first).chain(rest.iter().copied()).flat_map(paths).chain(sed).find_map(|t| at(&here, t).filter(|a| shut(a)))
+                });
                 if let Some(a) = hit {
                     return Some(format!(
                         "this {name} reaches {}, which is collab's, not yours to change: there only a read runs (cat, ls, grep, \
@@ -466,6 +466,21 @@ fn paths(word: &str) -> Vec<&str> {
     out
 }
 
+/// The files sed's script in `rest` writes with its w and W commands (`w
+/// file`, `s/a/b/w file`), each to its line's end.
+fn sed_written<'a>(rest: &[&'a str]) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    for a in rest {
+        for (i, _) in a.match_indices(['w', 'W']) {
+            let command = a[..i].chars().next_back().is_none_or(|c| matches!(c, ';' | '/' | '}' | '{' | '$' | ' ' | '\n') || c.is_ascii_digit());
+            if command && let Some(file) = a[i + 1..].strip_prefix(' ') {
+                out.push(file.split('\n').next().unwrap_or(file).trim());
+            }
+        }
+    }
+    out
+}
+
 /// Whether program `name` with words `rest` only reads: what may run in
 /// collab's data or another member's tree. A build writes only its target
 /// (collab asks to build and measure in main); sed -i is refused anyway.
@@ -474,9 +489,13 @@ fn reads(name: &str, rest: &[&str]) -> bool {
     match name {
         "cat" | "ls" | "grep" | "rg" | "egrep" | "fgrep" | "head" | "tail" | "wc" | "diff" | "cmp" | "file" | "stat" | "du" | "tree" | "realpath"
         | "readlink" | "basename" | "dirname" | "pwd" | "echo" | "printf" | "test" | "[" | "true" | "sort" | "uniq" | "cut" | "jq" | "less" | "nl"
-        | "sha256sum" | "md5sum" | "xxd" | "od" | "strings" | "sed" => true,
+        | "sha256sum" | "md5sum" | "xxd" | "od" | "strings" => true,
+        "sed" => sed_written(rest).is_empty(),
         "find" => !rest.iter().any(|a| a.starts_with("-exec") || a.starts_with("-ok") || a.starts_with("-fprint") || matches!(*a, "-delete" | "-fls")),
-        "cargo" => matches!(sub(), Some("build" | "b" | "check" | "c" | "test" | "t" | "clippy" | "run" | "r" | "bench" | "doc" | "tree" | "metadata")),
+        "cargo" => {
+            matches!(sub(), Some("build" | "b" | "check" | "c" | "test" | "t" | "clippy" | "run" | "r" | "bench" | "doc" | "tree" | "metadata"))
+                || (sub() == Some("fmt") && rest.contains(&"--check"))
+        }
         "git" => git_reads(rest),
         _ => false,
     }
@@ -493,10 +512,15 @@ fn git_reads(args: &[&str]) -> bool {
             a if a.starts_with('-') => {}
             "log" | "show" | "diff" | "status" | "blame" | "rev-parse" | "rev-list" | "ls-files" | "ls-tree" | "cat-file" | "grep" | "shortlog"
             | "describe" | "merge-base" => return true,
+            // a listing: a bare name makes a branch, unless --list (or a
+            // filter) makes it a pattern
             "branch" => {
-                return !it.any(|f| {
-                    matches!(f, "-d" | "-D" | "-m" | "-M" | "-c" | "-C" | "-f" | "-u" | "--delete" | "--move" | "--copy" | "--force")
+                let rest: Vec<&str> = it.collect();
+                let listed = rest.iter().any(|f| matches!(*f, "-l" | "--list" | "--contains" | "--no-contains" | "--merged" | "--no-merged" | "--points-at"));
+                return !rest.iter().any(|f| {
+                    matches!(*f, "-d" | "-D" | "-m" | "-M" | "-c" | "-C" | "-f" | "-u" | "--delete" | "--move" | "--copy" | "--force")
                         || f.starts_with("--set-upstream")
+                        || (!listed && !f.starts_with('-'))
                 });
             }
             "worktree" => return it.next() == Some("list"),
@@ -972,6 +996,11 @@ mod tests {
             "busybox rm ../../rules",
             "cd ../../main && cargo fmt",
             "find ../alice -delete",
+            // 715's review: a branch made, sed's w writing there
+            "git -C ../alice branch foo",
+            "sed -n 'w ../../rules' x",
+            "sed 's/a/b/w ../../rules' x",
+            "cd ../alice && sed -n '1w out' src/a.rs",
         ] {
             assert!(said(c).is_some_and(|m| m.contains("is collab's")), "{c}");
         }
@@ -993,6 +1022,10 @@ mod tests {
             "cp ../alice/a.rs /tmp/a.rs",
             "rm -rf target/tmp",
             "git commit -am x",
+            "git -C ../alice branch -a",
+            "git -C ../alice branch --list 'collab/*'",
+            "cd ../alice && cargo fmt --check",
+            "sed -n '/new w/p' ../alice/src/a.rs",
         ] {
             assert_eq!(said(c), None, "{c}");
         }
