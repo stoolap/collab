@@ -2766,11 +2766,11 @@ impl App {
         row.child(review).into()
     }
 
-    /// Plan entry `p` waits for the person: collab's notice made it theirs
-    /// and they have not answered it yet.
+    /// Plan entry `p` waits for the person: collab's plan.user notice said
+    /// so, not a mention of them, and they have not answered it yet.
     pub(super) fn plan_waiting(&self, p: usize) -> bool {
         let e = &self.entries[p];
-        e.kind == (Kind::Post { to_me: true })
+        self.waiting_plans.contains(&e.post)
             && e.post > 0
             && e.text.starts_with("[plan] ")
             && !self.entries.iter().any(|x| x.kind == Kind::Mine && answers(&x.detail) == Some(e.post))
@@ -5860,8 +5860,13 @@ mod tests {
         app.tern = true;
         let plan = app.entry("bob", None, Kind::Post { to_me: true }, "[plan] 1. the lexer".into(), "1. the lexer".into());
         app.entries[plan].post = 7;
-        // tern's ask card on it, Approve and Send back, Review beside it
         let ask = |app: &App| app.node(plan, false, false).to_json().to_string();
+        // for the person by a mention alone, it does not wait for them
+        // (alice #6544): sent back by its reviewer it would wait forever
+        assert!(!ask(&app).contains(r#""status":"ask""#) && !app.plan_waiting(plan));
+        // collab's plan.user notice: tern's ask card on it, Approve and
+        // Send back, Review beside it
+        app.waiting_plans.insert(7);
         let c = ask(&app);
         assert!(c.contains(r#""status":"ask""#) && c.contains(r#""allow":"Approve""#) && c.contains(r#""deny":"Send back""#), "{c}");
         assert!(c.contains(r#""text":"Review""#), "{c}");

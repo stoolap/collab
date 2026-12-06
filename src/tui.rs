@@ -543,6 +543,8 @@ struct App {
     /// Each task's title, from its notice of being added or claimed: a
     /// done's rail line names it.
     titles: HashMap<i64, String>,
+    /// The plans collab's plan.user notice said wait for the person.
+    waiting_plans: HashSet<i64>,
     /// The latest notice of each task or branch a notice waits on, and
     /// the notices a later one answered: their rail dot is pending no
     /// more.
@@ -881,6 +883,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         ghosts: Vec::new(),
         shots: HashMap::new(),
         titles: HashMap::new(),
+        waiting_plans: HashSet::new(),
         waits: HashMap::new(),
         settled: HashSet::new(),
         reached: HashSet::new(),
@@ -1766,6 +1769,7 @@ impl App {
         let n: i64 = body.split_once("plan #")?.1.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()?;
         let ix = self.entries.iter().rposition(|e| e.post == n && is_plan(e))?;
         self.entries[ix].kind = Kind::Post { to_me: true };
+        self.waiting_plans.insert(n);
         Some(ix)
     }
 
@@ -7683,6 +7687,7 @@ impl App {
             ghosts: Vec::new(),
             shots: HashMap::new(),
             titles: HashMap::new(),
+            waiting_plans: HashSet::new(),
             waits: HashMap::new(),
             settled: HashSet::new(),
             reached: HashSet::new(),
