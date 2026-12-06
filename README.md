@@ -35,6 +35,20 @@ name, under the screen only by a member's name (`/spawn` it first).
 A member has your and the project's MCP servers but not your claude.ai
 connectors; `ENABLE_CLAUDEAI_MCP_SERVERS=true collab` gives them those too.
 
+In [tern](https://github.com/stencil-hq/tern-sdk), the stream is a chat:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screens/tern-dark.png">
+  <img alt="collab in tern: two members answer the person, with a test, an edit's diff and their turns" src="assets/screens/tern-light.png">
+</picture>
+
+In any other terminal, the same group:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/screens/terminal-dark.png">
+  <img alt="collab in a terminal: the same stream, a line each, with the edit's diff" src="assets/screens/terminal-light.png">
+</picture>
+
 ## Requirements
 
 - Linux or macOS (collab listens on a unix socket)
@@ -216,6 +230,10 @@ takes screenshots of the tern screen from scripted scenarios; it needs the
 with the same made-up members: a step a line (`type @ann hi`, `keys Enter`,
 `click 40 12`, `scroll up 40 12`, `wait 1`, `shot NAME`), each shot written to
 `tui-shots/NAME.txt` and, with its colours, `NAME.ansi`.
+
+The screenshots above are `tests/shots/readme.txt`, taken with
+`REPO=acme/parser` and `THEME=dark` or `light`; add `UI=terminal` for the
+terminal ones.
 
 ## License
 

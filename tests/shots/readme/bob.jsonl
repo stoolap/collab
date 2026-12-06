@@ -1,0 +1,6 @@
+{"type":"system","subtype":"init","session_id":"shot-bob"}
+{"type":"assistant","message":{"content":[{"type":"thinking","thinking":"The caret counts a tab as one column; the line's prefix needs its width."}]}}
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"b1","name":"Grep","input":{"pattern":"fn caret","path":"src"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"b1","content":"src/parser.rs:212: fn caret(line: &str, col: usize) -> String {"}]}}
+{"type":"assistant","message":{"content":[{"type":"text","text":"The parser counts a tab as one column, so its error caret lands left of the token. I fix it once ann's lexer change is in."}]}}
+{"type":"result","is_error":false,"total_cost_usd":0.06}

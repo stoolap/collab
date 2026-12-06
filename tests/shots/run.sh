@@ -4,6 +4,9 @@
 # shots/<scenario>/ ($OUT changes it), out of target/ so a cargo clean or a
 # restart's cleanup leaves them, in the dark theme
 # ($THEME=light for the light one). Builds the release binary first.
+# $UI=terminal shoots the terminal UI in tern's terminal instead; $REPO
+# (acme/parser) puts the repo at /tmp/$REPO, which tern's footer shows
+# without the temp directory's random name.
 #
 # A scenario is tests/shots/NAME.txt: tern scenario commands that start once
 # collab is up. Beside it, if present:
@@ -27,10 +30,11 @@ for scenario in "$@"; do
   name=$(basename "$scenario" .txt)
   dir=$(cd "$(dirname "$scenario")" && pwd)
   tmp=$(mktemp -d)
-  # a failed shot leaves no repo behind
-  trap 'rm -rf "$tmp"' EXIT
   repo=$tmp/repo
-  mkdir "$repo"
+  [ -n "$REPO" ] && repo=/tmp/$REPO
+  # a failed shot leaves no repo behind
+  trap 'rm -rf "$tmp" "$repo"' EXIT
+  mkdir -p "$repo"
   git -C "$repo" init -q
   echo hello > "$repo/a.txt"
   git -C "$repo" add a.txt
@@ -42,9 +46,12 @@ for scenario in "$@"; do
   [ -f "$dir/$name.sh" ] && setup="(SHOTS='$SHOTS' COLLAB='$COLLAB' $home sh '$dir/$name.sh' &); "
   plays=
   [ -d "$dir/$name" ] && plays="SHOTS_PLAYS='$dir/$name' SHOTS_DELAY='${SHOTS_DELAY:-0.3}' "
+  # COLLAB_TSP=0 keeps collab off tern's own screen, in its terminal
+  ui=
+  [ "$UI" = terminal ] && ui="COLLAB_TSP=0 "
   {
     echo ready
-    echo "run \"cd '$repo' && ${setup}PATH='$SHOTS/bin':\$PATH ${plays}$home '$COLLAB' up --members $members\""
+    echo "run \"cd '$repo' && ${setup}PATH='$SHOTS/bin':\$PATH ${plays}$ui$home '$COLLAB' up --members $members\""
     echo "move 100 100"
     while IFS= read -r line; do
       case $line in
@@ -58,5 +65,5 @@ for scenario in "$@"; do
     done < "$dir/$name.txt"
   } > "$tmp/$name.txt"
   tern shot "$tmp/$name.txt" --out "$out" --size 1200x700 --theme "${THEME:-dark}"
-  rm -rf "$tmp"
+  rm -rf "$tmp" "$repo"
 done
