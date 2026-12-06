@@ -1046,7 +1046,7 @@ pub fn parse_due(s: &str, now: chrono::DateTime<chrono::Local>) -> Option<i64> {
     use chrono::{Local, NaiveDateTime, NaiveTime, TimeZone};
     let s = s.trim();
     if let Some(n) = s.strip_prefix('+') {
-        let (num, unit) = n.split_at(n.len().checked_sub(1)?);
+        let (num, unit) = n.split_at(n.char_indices().last()?.0);
         let secs = match unit {
             "m" => 60,
             "h" => 3600,
@@ -1307,6 +1307,13 @@ mod tests {
         assert!(hub.lock().agents.iter().all(|s| s.mentioned == 0));
         let mut title = String::new();
         assert!(matches!(hub.write(|s| s.claim(id, "alice", &mut title)).unwrap(), Some(crate::store::Refusal::Held { .. })));
+        // a wrong one is dropped before its time by its author or the
+        // member it is held for, no one else
+        let wrong = hub.add_task_due("wrong time", "semih", None, &[], i64::MAX, Some((1000, Some("bob"))), &mut body).unwrap().unwrap();
+        let other = hub.add_task_due("wrong title", "semih", None, &[], i64::MAX, Some((1000, Some("bob"))), &mut body).unwrap().unwrap();
+        assert!(hub.write(|s| s.drop_task(wrong, "alice", "no", &mut title)).unwrap().is_some());
+        assert!(hub.write(|s| s.drop_task(wrong, "semih", "wrong time", &mut title)).unwrap().is_none());
+        assert!(hub.write(|s| s.drop_task(other, "bob", "wrong title", &mut title)).unwrap().is_none());
         // at its time: claimed by bob, and bob alone woken
         assert_eq!(hub.fire_due(1500).unwrap(), 1);
         assert!(hub.lock().agents.iter().any(|s| s.name == "bob" && s.mentioned > 0));
@@ -1340,7 +1347,7 @@ mod tests {
         assert_eq!(parse_due("2026-12-08 09:15", now), Some(at(2026, 12, 8, 9, 15)));
         assert_eq!(parse_due("2026-12-08T09:15", now), Some(at(2026, 12, 8, 9, 15)));
         // past, or not a time
-        for s in ["2026-12-01 10:00", "+0m", "+5s", "+m", "tomorrow", "25:00", ""] {
+        for s in ["2026-12-01 10:00", "+0m", "+5s", "+5ş", "+1ğ", "+m", "tomorrow", "25:00", ""] {
             assert_eq!(parse_due(s, now), None, "{s}");
         }
     }

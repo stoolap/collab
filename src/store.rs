@@ -421,10 +421,12 @@ impl Session {
             review: db.prepare("UPDATE tasks SET status = $1, note = $2 WHERE id = $3 AND status = 'review'")?,
             reviews_of: db.prepare("SELECT id, owner FROM tasks WHERE reviewer = $1 AND status = 'review' ORDER BY id")?,
             set_reviewer: db.prepare("UPDATE tasks SET reviewer = $1 WHERE id = $2 AND status = 'review'")?,
-            // its owner drops a claimed task, its author an open one
+            // its owner drops a claimed task, its author an open one; a
+            // scheduled one, its author or the member it is held for
             drop_task: db.prepare(
                 "UPDATE tasks SET status = 'dropped', note = $1 WHERE id = $2 \
-                 AND ((status = 'claimed' AND owner = $3) OR (status = 'open' AND author = $3))",
+                 AND ((status = 'claimed' AND owner = $3) OR (status = 'open' AND author = $3) \
+                 OR (status = 'scheduled' AND (author = $3 OR owner = $3)))",
             )?,
             hand_off: db.prepare(
                 "UPDATE tasks SET status = 'open', owner = NULL, handoff = $1 WHERE id = $2 AND status = 'claimed' AND owner = $3",

@@ -127,7 +127,6 @@ enum Ev {
     Joined(usize),
 }
 
-/// A member's plan post, which the Plan panel reviews row by row.
 /// A scheduled /task: its time (unix seconds), whom it is held for, its title.
 type Scheduled<'a> = (i64, Option<&'a str>, &'a str);
 
@@ -156,6 +155,7 @@ fn scheduled(rest: &str, now: chrono::DateTime<chrono::Local>) -> Result<Option<
     Ok(Some((at, who, title)))
 }
 
+/// A member's plan post, which the Plan panel reviews row by row.
 fn is_plan(e: &Entry) -> bool {
     matches!(e.kind, Kind::Post { .. }) && e.post > 0 && e.text.starts_with("[plan] ")
 }
