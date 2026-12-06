@@ -30,11 +30,9 @@ jobs:
       - run: cargo test -q
       - run: cargo clippy --all-targets -q -- -D warnings
 
-  # Windows (plan #6401): builds clean; required once its tests are seen
-  # passing on a run
+  # Windows (plan #6401)
   windows:
     runs-on: windows-latest
-    continue-on-error: true
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v7
