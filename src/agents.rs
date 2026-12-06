@@ -934,8 +934,6 @@ fn descendants(pid: u32) -> Vec<u32> {
     out
 }
 
-/// What collab's own word that should carry a member's read says when the
-/// read cannot be had.
 /// What a new member is told with its first message: the group was here
 /// before it, so it learns what the group knows before it decides (carol
 /// hunted the whole disk for a file the group's history named, #6330).
@@ -944,6 +942,8 @@ pub const NEWCOMER: &str = "[collab] Your conversation starts here; the group's 
      found, and where things are: a file, a path, a command), and decide only then. What the group already knows, \
      do not hunt for.";
 
+/// What collab's own word that should carry a member's read says when the
+/// read cannot be had.
 pub const READ_FIRST: &str = "\n\nCall `read` first: it has everything new in the group and the task board.";
 
 /// What a member is told with its read: each message's wake ("[collab] #7
