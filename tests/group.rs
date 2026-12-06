@@ -624,6 +624,35 @@ fn alone_a_finished_task_is_done() {
 }
 
 #[test]
+fn alone_with_a_person_a_finished_task_waits_for_their_review() {
+    let g = group();
+    g.hub.set_roster(vec!["alice".into()]);
+    g.hub.set_person("semih");
+    let mut a = Client::join(&g, "alice");
+    a.call("task", json!({"title": "fix the parser"}));
+    a.call("claim", json!({"id": 1}));
+    // not done as it is: the person reviews it, and is told how
+    let (t, _) = a.call("done", json!({"id": 1, "note": "x"}));
+    assert_eq!(t, "finished task 1; @semih reviews it, you hear back when it is done");
+    let (t, _) = a.call("query", json!({"sql": "SELECT status, reviewer FROM tasks WHERE id = 1"}));
+    assert!(t.contains("review | semih"), "{t}");
+    let (t, _) = a.call("query", json!({"sql": "SELECT body FROM messages WHERE kind = 'done'"}));
+    assert!(
+        t.contains("@semih reviews it, as no other member can: Diff on its done notice shows the change; Approve or Send back there, or /review 1 ok|back"),
+        "{t}"
+    );
+    // their /review approves it, as a member's review does
+    let mut out = String::new();
+    assert!(collab::server::review(&g.hub, &g.paths.root, "semih", 1, true, "good", &[], &[], &[], &mut out).unwrap(), "{out}");
+    assert!(a.call("read", json!({})).0.contains("@semih approved task 1 by @alice"));
+    // a member here reviews, as before
+    g.hub.set_roster(vec!["alice".into(), "bob".into()]);
+    a.call("task", json!({"title": "fix the lexer"}));
+    a.call("claim", json!({"id": 2}));
+    assert!(a.call("done", json!({"id": 2, "note": "x"})).0.contains("@bob reviews it"));
+}
+
+#[test]
 fn alone_a_finished_task_is_approved_once_its_check_passes() {
     let g = group();
     let root = g.paths.root.clone();

@@ -1068,6 +1068,10 @@ impl Conn {
                 let mut reviewer = None;
                 // taken before the writer lock, which members() takes too
                 let (members, warm) = if claim { (Vec::new(), Vec::new()) } else { (self.hub.members(), self.hub.warm()) };
+                // no member to review it: the person does, if collab runs
+                // the group for one; a check's pass alone approves nothing
+                // then (feedback #6639)
+                let person = self.hub.person();
                 let refused = self
                     .hub
                     .write(|s| match claim {
@@ -1076,7 +1080,7 @@ impl Conn {
                             if keep.is_some() {
                                 reviewer.clone_from(&keep);
                             } else if !carry {
-                                reviewer = pick_reviewer(s, members, &warm, &self.name, "")?;
+                                reviewer = pick_reviewer(s, members, &warm, &self.name, "")?.or(person);
                             }
                             s.done(a.id, &self.name, note, reviewer.as_deref(), title)
                         }
@@ -1120,11 +1124,7 @@ impl Conn {
                                 if checked {
                                     let _ = write!(b.scratch, "; @{r} reviews it once its check passes");
                                 } else {
-                                    let _ = write!(
-                                        b.scratch,
-                                        "; @{r} reviews it: look at the change, then call review with task {} to approve it or send it back",
-                                        a.id
-                                    );
+                                    let _ = write!(b.scratch, "; {}", reviews(&self.hub, r, a.id));
                                 }
                                 if let Some(s) = &since {
                                     let _ = write!(b.scratch, " (it was {s})");
@@ -1845,6 +1845,18 @@ fn pick_reviewer(s: &Session, mut names: Vec<String>, warm: &[String], owner: &s
     Ok(Some(names.swap_remove(best)))
 }
 
+/// What `reviewer`, woken to review task `id`, is told to do: a member
+/// calls review; the person, who reviews when no member can (feedback
+/// #6639), answers on the done notice or with /review.
+fn reviews(hub: &Hub, reviewer: &str, id: i64) -> String {
+    match hub.person().as_deref() == Some(reviewer) {
+        true => format!(
+            "@{reviewer} reviews it, as no other member can: Diff on its done notice shows the change; Approve or Send back there, or /review {id} ok|back with a note"
+        ),
+        false => format!("@{reviewer} reviews it: look at the change, then call review with task {id} to approve it or send it back"),
+    }
+}
+
 /// The member woken to take what `gone` gave back to the board: the one
 /// with the least in hand, as `pick_reviewer` chooses. Its line goes on
 /// `body`; None when no one else is here.
@@ -1858,13 +1870,13 @@ fn taker(hub: &Hub, gone: &str, body: &mut String) -> Option<String> {
 /// Gives the reviews `gone` was to do to other members, and wakes them: it
 /// left the group, or is not a member any more. Returns the tasks moved.
 pub fn hand_over_reviews(hub: &Hub, gone: &str) -> stoolap::Result<Vec<i64>> {
-    let (members, warm) = (hub.members(), hub.warm());
+    let (members, warm, person) = (hub.members(), hub.warm(), hub.person());
     let mut moved = Vec::new();
     hub.write(|s| -> stoolap::Result<()> {
         let mut tasks = Vec::new();
         s.reviews_of(gone, &mut tasks)?;
         for (id, owner) in tasks {
-            let to = pick_reviewer(s, members.clone(), &warm, &owner, gone)?;
+            let to = pick_reviewer(s, members.clone(), &warm, &owner, gone)?.or_else(|| person.clone());
             s.set_reviewer(id, to.as_deref())?;
             moved.push((id, owner, to));
         }
@@ -1873,9 +1885,7 @@ pub fn hand_over_reviews(hub: &Hub, gone: &str) -> stoolap::Result<Vec<i64>> {
     let ids = moved.iter().map(|(id, _, _)| *id).collect();
     for (id, owner, to) in moved {
         let body = match &to {
-            Some(r) => format!(
-                "@{gone} cannot review task {id} by @{owner}; @{r} reviews it: look at the change, then call review with task {id} to approve it or send it back"
-            ),
+            Some(r) => format!("@{gone} cannot review task {id} by @{owner}; {}", reviews(hub, r, id)),
             None => format!("@{gone} cannot review task {id} by @{owner}; no one else is here: any member may review it"),
         };
         hub.notice_to("review", &body, to.as_deref(), About { whom: to.clone(), ..About::of(gone, Some(id), Some("review.hand")) })?;
@@ -2230,9 +2240,7 @@ fn run_check(hub: Arc<Hub>, root: Arc<Path>, data: Arc<Path>, id: i64, commit: S
             None => {
                 // its read, which the wake carries, has the change
                 hub.change_due(id);
-                let to = reviewer
-                    .as_deref()
-                    .map_or(String::new(), |r| format!(": @{r} reviews it: look at the change, then call review with task {id} to approve it or send it back"));
+                let to = reviewer.as_deref().map_or(String::new(), |r| format!(": {}", reviews(&hub, r, id)));
                 hub.notice_to("check", &format!("✓ task {id}'s check passed at {short} in {took}{to}"), reviewer.as_deref(), about("check.pass"))
             }
             Some(why) => {

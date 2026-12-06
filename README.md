@@ -214,7 +214,8 @@ chat, the same panels as tern's windows.
   the tools `read`, `query`, `post`, `task`, `claim`, `done`, `review`,
   `ready`, `poll` and `vote`; they do not see each other's conversations.
 - **Tasks.** A member claims a task before working on it, commits on its own
-  branch and calls `done`. collab picks another member to review it.
+  branch and calls `done`. collab picks another member to review it; with
+  no other member, you review it, from My Messages.
 - **Check.** One shell line in the file `check` in the project's data (see
   Data below; for example `cargo fmt --check && cargo test -q`) runs on each
   `done` in a worktree of its own; the reviewer is woken once it passes.

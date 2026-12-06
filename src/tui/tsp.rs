@@ -1101,6 +1101,11 @@ impl App {
                     // the stream (semih #6282)
                     let plan = if e.text.starts_with("[plan] ") && e.post > 0 { Some(j) } else { self.approval_plan(e) };
                     let m = if let Some(p) = plan { m.child(self.plan_buttons(p)) } else { m };
+                    // and a task that waits for their review
+                    let m = match self.review_for_me(e).then(|| done_task(e)).flatten() {
+                        Some(id) => m.child(self.review_buttons(id)),
+                        None => m,
+                    };
                     match e.kind {
                         Kind::Mine => m.prop("author", "you").prop("side", "end"),
                         _ => m
@@ -2170,7 +2175,7 @@ impl App {
         let mut seen = std::collections::HashSet::new();
         (0..self.entries.len())
             .rev()
-            .filter(|&i| self.entries[i].kind == (Kind::Post { to_me: true }) && seen.insert(root(i)))
+            .filter(|&i| (self.entries[i].kind == (Kind::Post { to_me: true }) || self.review_for_me(&self.entries[i])) && seen.insert(root(i)))
             .take(MEMBER_SHOWN)
             .map(|i| {
                 let e = &self.entries[i];
@@ -3641,6 +3646,13 @@ impl App {
         )
     }
 
+    /// Whether `e` is the done notice of a task that waits for the person's
+    /// own review, as no member can do it: theirs in My messages until they
+    /// answer it, so it does not wait unseen (feedback #6639, alice #6675).
+    pub(super) fn review_for_me(&self, e: &super::Entry) -> bool {
+        e.topic == "done" && e.about.whom.as_deref() == Some(self.opts.human.as_str()) && self.review_of(e).is_some()
+    }
+
     /// The review of the task a done notice is of, while it waits for one.
     pub(super) fn review_of(&self, e: &super::Entry) -> Option<&(i64, String, String)> {
         let task = done_task(e)?;
@@ -3774,7 +3786,12 @@ impl App {
     /// notice is, so nothing over the composer comes and goes.
     fn with_review(&self, e: &super::Entry, card: ui::Card<Msg>) -> ui::Card<Msg> {
         let Some((id, _, stat)) = self.review_of(e) else { return card };
-        let id = *id;
+        let card = if stat.is_empty() { card } else { card.meta(stat.clone()) };
+        card.end(self.review_buttons(*id))
+    }
+
+    /// Diff, Approve and Send back for task `id` in review.
+    fn review_buttons(&self, id: i64) -> ui::Row<Msg> {
         let picked = self
             .input
             .text()
@@ -3786,10 +3803,9 @@ impl App {
             let b = ui::button(label.to_owned()).key(verdict.to_owned()).on_click(Msg::Review(id, verdict.to_owned()));
             b.size(ui::ButtonSize::Sm).on(picked == Some(verdict))
         };
-        let card = if stat.is_empty() { card } else { card.meta(stat.clone()) };
         // the change itself, file by file, before a verdict
         let diff = ui::button("Diff").key("diff").size(ui::ButtonSize::Sm).on_click(Msg::Diff(id));
-        card.end(ui::row().key("review").gap(ui::Gap::Sm).child(diff).child(button("Approve", "ok")).child(button("Send back", "back")))
+        ui::row().key("review").gap(ui::Gap::Sm).child(diff).child(button("Approve", "ok")).child(button("Send back", "back"))
     }
 
     /// Entry `i` as a node: a message, a tool card or a notice line.
@@ -5589,6 +5605,42 @@ mod tests {
         assert_eq!(checkout_state("master", st), "master · 2 ahead of origin/master, 1 behind · 2 files not committed");
         assert_eq!(checkout_state("master", "# branch.upstream origin/master\n# branch.ab +0 -0\n"), "master · even with origin/master");
         assert_eq!(checkout_state("master", "# branch.head master\n"), "master");
+    }
+
+    #[test]
+    fn a_task_only_the_person_can_review_waits_in_my_messages_with_its_buttons() {
+        let mut app = app();
+        app.tern = true;
+        let human = app.opts.human.clone();
+        app.submit("/task Lexer");
+        let mut t = String::new();
+        app.hub.write(|s| s.claim(1, "alice", &mut t)).unwrap();
+        app.hub.write(|s| s.done(1, "alice", Some("x"), Some(&human), &mut t)).unwrap();
+        let about = |step: &str| crate::hub::About { whom: Some(human.clone()), ..crate::hub::About::of("alice", Some(1), Some(step)) };
+        let notice = |id: i64, kind: &str, body: &str, step: &str| super::super::Posted {
+            id,
+            author: crate::hub::SYSTEM.into(),
+            kind: kind.into(),
+            body: body.into(),
+            mentions: vec![human.clone()],
+            about: about(step),
+        };
+        app.posted(notice(9, "done", &format!("@alice finished task 1 (x); @{human} reviews it once its check passes"), "done.check"));
+        let ix = app.entries.len() - 1;
+        app.reviews = app.in_review();
+        // in My messages at once, but unread only once its check passed
+        assert!(app.inbox().iter().any(|r| r.0 == ix) && !app.unread.contains(&ix));
+        app.posted(notice(10, "check", &format!("✓ task 1's check passed: @{human} reviews it"), "check.pass"));
+        assert!(app.unread.contains(&ix));
+        // read there, it has the stream card's Diff, Approve and Send back
+        app.panel = Some((Panel::Inbox, 0));
+        app.read(Some(ix));
+        let sheet = app.view().regions()[2].expect("the layer").child_nodes()[0].to_json().to_string();
+        assert!(sheet.contains(r#""text":"Diff""#) && sheet.contains(r#""text":"Approve""#) && sheet.contains(r#""text":"Send back""#), "{sheet}");
+        // answered, it leaves My messages
+        app.submit("/review 1 ok good");
+        app.reviews = app.in_review();
+        assert!(!app.inbox().iter().any(|r| r.0 == ix));
     }
 
     #[test]

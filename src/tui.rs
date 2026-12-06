@@ -1836,6 +1836,16 @@ impl App {
             self.bell();
             self.unread.push(plan);
         }
+        // a task the person reviews, as no member can, is theirs once its
+        // reviewer would be woken: its done notice, unread in My messages
+        if p.author == SYSTEM
+            && p.about.whom.as_deref() == Some(human.as_str())
+            && matches!(p.about.step.as_deref(), Some("done.review" | "check.pass"))
+            && let Some(done) = self.entries.iter().rposition(|e| e.topic == "done" && tsp::done_task(e) == p.about.task)
+        {
+            self.bell();
+            self.unread.push(done);
+        }
         if let Some(i) = self.agents.iter().position(|a| a.name == p.author) {
             // only what the member says after its post repeats it
             self.turns[i] = (true, None);
