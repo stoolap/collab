@@ -2739,17 +2739,41 @@ impl App {
 
     /// Under a plan, or the notice that it waits: Approve at once while
     /// the person has not answered it (semih #6493), Review to note its rows.
-    fn plan_buttons(&self, p: usize) -> ui::Row<Msg> {
-        let post = self.entries[p].post;
-        let answered = self.entries.iter().any(|x| x.kind == Kind::Mine && answers(&x.detail) == Some(post));
+    fn plan_buttons(&self, p: usize) -> Node<Msg> {
         let review = ui::button("Review").key("review").size(ui::ButtonSize::Sm).on_click(Msg::Plan(p));
         let row = ui::row().key("plan");
+        if self.plan_waiting(p) {
+            // tern's own approval card, as a member's permission ask has
+            // (tern docs elements/work): Send back opens the plan for a note
+            let e = &self.entries[p];
+            let ask = ui::node("tool")
+                .key("approve")
+                .prop("name", "plan")
+                .prop("title", format!("@{}'s plan #{}", e.who, e.post))
+                .prop("status", "ask")
+                .prop("confirm", "card")
+                .prop("ask", serde_json::json!({ "allow": "Approve", "deny": "Send back", "always": false }))
+                .on_action("allow", Msg::PlanApprove(p))
+                .on_action("deny", Msg::Plan(p));
+            return ui::col().key("plan").child(ask).child(row.child(review)).into();
+        }
+        let answered = self.entries.iter().any(|x| x.kind == Kind::Mine && answers(&x.detail) == Some(self.entries[p].post));
         let row = if answered {
             row
         } else {
             row.child(ui::button("Approve").key("approve").variant(ui::ButtonVariant::Primary).size(ui::ButtonSize::Sm).on_click(Msg::PlanApprove(p)))
         };
-        row.child(review)
+        row.child(review).into()
+    }
+
+    /// Plan entry `p` waits for the person: collab's notice made it theirs
+    /// and they have not answered it yet.
+    pub(super) fn plan_waiting(&self, p: usize) -> bool {
+        let e = &self.entries[p];
+        e.kind == (Kind::Post { to_me: true })
+            && e.post > 0
+            && e.text.starts_with("[plan] ")
+            && !self.entries.iter().any(|x| x.kind == Kind::Mine && answers(&x.detail) == Some(e.post))
     }
 
     /// The Plan panel's verdict: one post to the plan's author answering
@@ -5828,6 +5852,30 @@ mod tests {
         app.entries[mine].post = 9;
         let c = card(&app, notice);
         assert!(!c.contains(r#""text":"Approve""#) && c.contains(r#""text":"Review""#), "{c}");
+    }
+
+    #[test]
+    fn a_plan_waiting_for_the_person_is_tern_s_approval_card_and_status() {
+        let mut app = app();
+        app.tern = true;
+        let plan = app.entry("bob", None, Kind::Post { to_me: true }, "[plan] 1. the lexer".into(), "1. the lexer".into());
+        app.entries[plan].post = 7;
+        // tern's ask card on it, Approve and Send back, Review beside it
+        let ask = |app: &App| app.node(plan, false, false).to_json().to_string();
+        let c = ask(&app);
+        assert!(c.contains(r#""status":"ask""#) && c.contains(r#""allow":"Approve""#) && c.contains(r#""deny":"Send back""#), "{c}");
+        assert!(c.contains(r#""text":"Review""#), "{c}");
+        // and tern is told an approval waits, not one more message
+        app.unread.push(plan);
+        let (mut out, mut msg) = (String::new(), String::new());
+        app.program_status(&mut out, &mut msg);
+        assert!(out.starts_with("\x1b]7501;state=blocked:kind=permission:") && msg == "@bob's plan #7 waits for your approval", "{out:?} {msg}");
+        // answered, it is a plan again, and only the message is left
+        let mine = app.entry("semih", None, Kind::Mine, "@bob re://7 approved.".into(), "@bob re://7 approved.".into());
+        app.entries[mine].post = 9;
+        assert!(!ask(&app).contains(r#""status":"ask""#));
+        app.program_status(&mut out, &mut msg);
+        assert!(out.starts_with("\x1b]7501;state=blocked:kind=question:") && msg == "1 message for you", "{out:?} {msg}");
     }
 
     #[test]

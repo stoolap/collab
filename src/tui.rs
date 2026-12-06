@@ -1198,7 +1198,7 @@ impl App {
     }
 
     /// Writes the OSC 7501 program status report to `out`: blocked on a
-    /// permission ask or a message for the person, working while a member
+    /// permission ask, a plan or a message for the person, working while a member
     /// works, else idle. Its message is base64, as the protocol has it.
     fn program_status(&self, out: &mut String, msg: &mut String) {
         use std::fmt::Write as _;
@@ -1206,6 +1206,11 @@ impl App {
         let state = if let Some(&i) = self.asks.front() {
             let e = &self.entries[i];
             let _ = write!(msg, "@{} asks: {}", e.who, e.text.lines().next().unwrap_or(""));
+            "blocked:kind=permission"
+        } else if let Some(p) = (0..self.entries.len()).rev().find(|&p| self.plan_waiting(p)) {
+            // an approval, as a member's ask is, not one more message
+            let e = &self.entries[p];
+            let _ = write!(msg, "@{}'s plan #{} waits for your approval", e.who, e.post);
             "blocked:kind=permission"
         } else if !self.unread.is_empty() {
             let n = self.unread.len();
