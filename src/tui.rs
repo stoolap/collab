@@ -677,7 +677,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/assign 4 @bob", "give task 4 to bob and wake him"),
     ("/poll q | a | b", "ask everyone to vote; votes stay hidden until all members voted (/poll close 3 ends it)"),
     ("/vote 3 a why", "vote on poll 3: an option's number or its text, then why; /vote alone brings back the polls put off"),
-    ("/review 3 ok note", "approve task 3 in review (back: send it back), as a member's review does"),
+    ("/review 3 ok note", "approve task 3 in review (back: send it back), as a member's review does; plan #3 waiting for you too"),
     ("/keep 12", "keep message 12 as a standing decision: every member's brief carries it from its next start (again: no longer)"),
     ("/export 12", "write task 12's thread (its notices and the posts that name it) to a markdown file in the data dir; /export alone, every message"),
     ("/merge @name", "fast-forward the main checkout to collab/name, at the commit it marked ready (refused unless rebased)"),
@@ -2120,6 +2120,25 @@ impl App {
         Some(ok)
     }
 
+    /// The person's verdict `text` on plan `post`, as sent to its author:
+    /// a plan from plan mode is settled, and its author told what follows.
+    fn plan_answer(&mut self, post: i64, ok: bool, mut text: String) -> String {
+        match self.plan_settled(post, ok) {
+            Some(true) => text.push_str("\n\ncollab took you out of plan mode: go on with it."),
+            Some(false) => text.push_str("\n\nYou stay in plan mode: change the plan, then call ExitPlanMode again."),
+            None => {}
+        }
+        text
+    }
+
+    /// The plan a "plan #N waits for your approval" notice names: its
+    /// entry, so the notice opens it as the plan's own card does.
+    fn approval_plan(&self, e: &Entry) -> Option<usize> {
+        let (n, tail) = e.text.split_once("'s plan #")?.1.split_once(' ')?;
+        let n: i64 = n.parse().ok().filter(|_| tail.starts_with("waits for your approval"))?;
+        self.entries.iter().rposition(|p| p.post == n && p.text.starts_with("[plan] "))
+    }
+
     fn tell(&mut self, i: usize, about: i64, text: String) {
         let a = &mut self.agents[i];
         if a.removed {
@@ -3414,8 +3433,11 @@ impl App {
                             self.open_diff(id);
                             self.sel = None;
                         }
-                        None if !self.tern && is_plan(&self.entries[s]) => {
-                            self.open_plan(s);
+                        // or the notice that one waits for the person
+                        None if !self.tern
+                            && let Some(p) = Some(s).filter(|&s| is_plan(&self.entries[s])).or_else(|| self.approval_plan(&self.entries[s])) =>
+                        {
+                            self.open_plan(p);
                             self.sel = None;
                         }
                         None => self.detail = Some((s, 0)),
@@ -3583,10 +3605,18 @@ impl App {
             "/review" => {
                 let mut it = rest.splitn(3, ' ');
                 let (Some(Ok(id)), Some(verdict @ ("ok" | "back")), Some(note)) =
-                    (it.next().map(str::parse::<i64>), it.next(), it.next().map(str::trim).filter(|n| !n.is_empty()))
+                    (it.next().map(|n| n.trim_start_matches('#').parse::<i64>()), it.next(), it.next().map(str::trim).filter(|n| !n.is_empty()))
                 else {
                     return self.info("/review 3 ok note, or /review 3 back what to fix: the note too, as members give".into());
                 };
+                // a plan waiting for the person: their verdict, as the Plan
+                // panel's, with no need to find the plan (semih #6486)
+                if let Ok(Some((author, ..))) = self.hub.write(|s| s.plan(id)).map(|p| p.filter(|p| p.1 != "plan.approved")) {
+                    let ok = verdict == "ok";
+                    let text = format!("@{author} re://{id} {} {note}", if ok { "approved:" } else { "sent back:" });
+                    let text = self.plan_answer(id, ok, text);
+                    return self.submit(&text);
+                }
                 // the notes on the task's lines: what to fix, or nits with an
                 // approval; not those on an earlier done of it
                 let done = self.hub.done_at(id);
@@ -9214,6 +9244,43 @@ mod tests {
         assert!(!app.agents[0].planning && !app.hub.write(|s| s.planning("alice")).unwrap());
         assert_eq!(app.plan_settled(id, true), None);
         assert_eq!(app.plan_settled(id - 1, true), None, "not a plan");
+    }
+
+    #[test]
+    fn review_answers_a_plan_waiting_for_the_person_and_its_notice_opens_it() {
+        let mut app = App::offline(&["alice", "bob"]);
+        app.hub.set_person("semih");
+        let input = serde_json::json!({ "plan": "1. split the parser" });
+        app.agent_event(0, AgentEvent::Ask { request_id: "r".into(), tool: "ExitPlanMode".into(), input, suggestions: serde_json::Value::Null });
+        let last = app.hub.write(|s| s.last_ids()).unwrap().0;
+        let id = (1..=last).rev().find(|&id| app.hub.write(|s| s.plan(id)).unwrap().is_some()).expect("no plan posted");
+        // the notice opens the plan, as its own card does
+        let plan = app.entry("alice", None, Kind::Post { to_me: false }, "[plan] 1. split the parser".into(), "1. split the parser".into());
+        app.entries[plan].post = id;
+        let text = format!("[review] @semih alice's plan #{id} waits for your approval: Review on it approves it or sends it back");
+        let notice = app.entry("alice", None, Kind::Post { to_me: true }, text.clone(), text);
+        assert_eq!(app.approval_plan(&app.entries[notice]), Some(plan));
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        let s = buffer_text(term.backend().buffer(), false);
+        assert_eq!(s.matches(" Review   its rows to note").count(), 2, "{s}");
+        app.sel = Some(notice);
+        app.key(KeyEvent::from(KeyCode::Enter));
+        assert!(app.panel == Some((Panel::Plan, 0)) && app.plan.as_ref().is_some_and(|p| p.0 == plan));
+        app.panel = None;
+        // sent back by number, '#' or not, a note needed; then approved
+        app.submit(&format!("/review #{id} back"));
+        assert!(app.agents[0].planning);
+        app.submit(&format!("/review #{id} back tests first"));
+        let mut recent = Vec::new();
+        app.hub.write(|s| s.recent(1, &mut recent)).unwrap();
+        assert!(recent[0].body.starts_with(&format!("@alice re://{id} sent back: tests first\n\nYou stay in plan mode")), "{}", recent[0].body);
+        assert!(app.agents[0].planning);
+        app.submit(&format!("/review {id} ok go"));
+        recent.clear();
+        app.hub.write(|s| s.recent(1, &mut recent)).unwrap();
+        assert!(recent[0].body.starts_with(&format!("@alice re://{id} approved: go\n\ncollab took you out")), "{}", recent[0].body);
+        assert!(!app.agents[0].planning);
     }
 
     #[test]

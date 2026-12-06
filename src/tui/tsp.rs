@@ -1092,8 +1092,9 @@ impl App {
                     let m = ui::message().key(j).prop("time", time).prop("chatPart", "reply").child(ui::md(body).key("t"));
                     // a plan is reviewed from here too, as from its card in
                     // the stream (semih #6282)
-                    let m = if e.text.starts_with("[plan] ") && e.post > 0 {
-                        let review = ui::button("Review").key("review").size(ui::ButtonSize::Sm).on_click(Msg::Plan(j));
+                    let plan = if e.text.starts_with("[plan] ") && e.post > 0 { Some(j) } else { self.approval_plan(e) };
+                    let m = if let Some(p) = plan {
+                        let review = ui::button("Review").key("review").size(ui::ButtonSize::Sm).on_click(Msg::Plan(p));
                         m.child(ui::row().key("plan").child(review))
                     } else {
                         m
@@ -2754,11 +2755,7 @@ impl App {
         }
         // a plan from plan mode: approved, its author leaves plan mode
         let post = e.post;
-        match self.plan_settled(post, ok) {
-            Some(true) => text.push_str("\n\ncollab took you out of plan mode: go on with it."),
-            Some(false) => text.push_str("\n\nYou stay in plan mode: change the plan, then call ExitPlanMode again."),
-            None => {}
-        }
+        let text = self.plan_answer(post, ok, text);
         self.panel = None;
         self.drop_note();
         self.submit(&text);
@@ -3779,9 +3776,11 @@ impl App {
                             .prop("side", "start")
                             .prop("time", format!("{} · {kind}", e.at))
                             .child(ui::md(body.to_owned()).key("t"));
-                        // a plan, line by line to note and answer
-                        if kind == "plan" && e.post > 0 {
-                            let review = ui::button("Review").key("review").size(ui::ButtonSize::Sm).on_click(Msg::Plan(i));
+                        // a plan, line by line to note and answer; from the
+                        // notice that it waits for the person too
+                        let plan = if kind == "plan" && e.post > 0 { Some(i) } else { self.approval_plan(e) };
+                        if let Some(j) = plan {
+                            let review = ui::button("Review").key("review").size(ui::ButtonSize::Sm).on_click(Msg::Plan(j));
                             m.child(ui::row().key("plan").child(review)).into()
                         } else {
                             m.into()
