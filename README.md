@@ -74,8 +74,9 @@ On Windows, into `%LOCALAPPDATA%\Programs\collab`, from PowerShell:
 irm https://raw.githubusercontent.com/stoolap/collab/main/install.ps1 | iex
 ```
 
-Releases are built for Linux, macOS and Windows, on x86_64 and arm64. To
-build it yourself:
+Each script checks the download's sha256 against the release's and installs
+nothing on a mismatch. Releases are built for Linux, macOS and Windows, on
+x86_64 and arm64. To build it yourself:
 
 ```sh
 cargo install --git https://github.com/stoolap/collab
@@ -172,8 +173,9 @@ the commands and keys:
 
 `collab help` lists the commands, and `collab help COMMAND` shows one's options
 and examples: `collab help up` the other options (`--model`, `--permission-mode`,
-`--resume NAME=SESSION`). `collab serve` runs the group without a screen.
-It runs no members itself: each joins from its own session, which collab
+`--resume NAME=SESSION`). `collab serve` runs the group without a screen,
+and merges a branch marked ready as the screen does. It runs no members
+itself: each joins from its own session, which collab
 cannot compact, so only Claude Code's own limit does (lower it with
 `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, e.g. 200000, when you start the member).
 
