@@ -36,8 +36,8 @@ A member has your and the project's MCP servers but not your claude.ai
 connectors; `ENABLE_CLAUDEAI_MCP_SERVERS=true collab` gives them those too.
 Of Claude Code's own tools a member has those its work uses (Bash, Read,
 Edit, Write, plan mode, web search and fetch, skills), each skill's
-description cut at 250 characters: every tool's definition is in every
-call, and the full set cost 30k tokens a call, this 18k.
+description cut at 500 characters: every tool's definition is in every
+call, and the full set cost 30k tokens a call, this 20k.
 `COLLAB_TOOLS=Bash,Read,...` gives another list, `COLLAB_TOOLS=default`
 the full set.
 One member's own environment, a `KEY=VALUE` a line, goes in `env/<name>`

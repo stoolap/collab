@@ -742,11 +742,12 @@ impl Agent {
             "alwaysLoad": true,
         }}});
         // every call is checked against the group's rules before it runs; a
-        // skill's description cut at 250 characters, when to use it, in
-        // every call's prefix (task 725)
+        // skill's description cut at 500 characters, when to use it, in
+        // every call's prefix: a person's own skill is whole, a long bundled
+        // one is cut (task 725, semih #6995)
         let hooks = json!({
             "hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": hook_command(&exe, &paths.data, &self.name)}]}]},
-            "skillListingMaxDescChars": 250,
+            "skillListingMaxDescChars": 500,
         });
         // the brief in the system prompt, where nothing cuts it, and not in
         // the server's instructions, which Claude Code cuts at 4096 chars
@@ -1503,7 +1504,7 @@ mod tests {
         assert_eq!(tools(Some("Bash,Read")), Some("Bash,Read"));
         assert_eq!(tools(Some("default")), None);
         let settings = &args[args.iter().position(|x| x == "--settings").unwrap() + 1];
-        assert!(settings.contains(r#""skillListingMaxDescChars":250"#) && settings.contains("PreToolUse"), "{settings}");
+        assert!(settings.contains(r#""skillListingMaxDescChars":500"#) && settings.contains("PreToolUse"), "{settings}");
         // nothing allowed: no tool runs, collab's own neither
         assert!(!args.iter().any(|x| x == "--allowedTools"));
         assert!(args.last().unwrap().ends_with("why so slow?"));
