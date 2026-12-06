@@ -185,13 +185,17 @@ mod tests {
         assert_eq!(Paths::near(&sub).unwrap().root, root);
         assert_eq!(Paths::near(&root).unwrap().sock, p.sock);
         // a ? in its name, which a DSN would read as its query, is a _
-        let odd = dir.path().join("a?b");
-        std::fs::create_dir(&odd).unwrap();
-        let p = Paths::for_dir(&odd).unwrap();
-        assert_eq!(p.data.parent().unwrap(), home.join("a_b"));
-        p.make_data().unwrap();
-        drop(stoolap::Database::open(&p.dsn).unwrap());
-        assert!(p.data.join("db").exists());
+        // (Windows allows no ? in a name)
+        #[cfg(unix)]
+        {
+            let odd = dir.path().join("a?b");
+            std::fs::create_dir(&odd).unwrap();
+            let p = Paths::for_dir(&odd).unwrap();
+            assert_eq!(p.data.parent().unwrap(), home.join("a_b"));
+            p.make_data().unwrap();
+            drop(stoolap::Database::open(&p.dsn).unwrap());
+            assert!(p.data.join("db").exists());
+        }
         unsafe { std::env::remove_var("COLLAB_HOME") };
     }
 

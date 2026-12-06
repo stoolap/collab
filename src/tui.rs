@@ -10924,7 +10924,7 @@ mod tests {
         // alone, every message
         app.submit("/export");
         let said = app.entries.last().unwrap().text.clone();
-        assert!(said.starts_with("wrote 4 messages to ") && said.contains("/exports/stream-"), "{said}");
+        assert!(said.starts_with("wrote 4 messages to ") && said.contains(&format!("exports{}stream-", std::path::MAIN_SEPARATOR)), "{said}");
         app.submit("/export 9");
         assert_eq!(app.entries.last().unwrap().text, "there is no task 9");
     }
@@ -11300,17 +11300,21 @@ mod tests {
         assert_eq!(image_path(&p.replace(".png", ".txt")), None);
         assert_eq!(image_path("/no/such.png"), None);
         assert_eq!(image_path("look at this"), None);
-        // tern's attachment: the path in the text, its spaces escaped
-        let escaped = p.replace(' ', "\\ ");
-        assert_eq!(attachments(&format!("{escaped} bu ne?")), format!("[image: {p} (open it with Read)] bu ne?"));
         assert_eq!(attachments("a/b and /no/such.png"), "a/b and /no/such.png");
-        // as tern sends it: the composer's whole text, then Enter
         let mut app = app();
         let (tx, rx) = std::sync::mpsc::channel();
         app.hub.set_listener(tx);
-        app.input.set(format!("{escaped} bu ne?"));
-        app.key(KeyEvent::from(KeyCode::Enter));
-        assert!(rx.try_recv().is_ok_and(|m| m.body.starts_with(&format!("[image: {p} (open it with Read)]"))));
+        // tern's attachment (a Mac terminal, a Unix path): the path in the
+        // text, its spaces escaped; as tern sends it: the composer's whole
+        // text, then Enter
+        #[cfg(unix)]
+        {
+            let escaped = p.replace(' ', "\\ ");
+            assert_eq!(attachments(&format!("{escaped} bu ne?")), format!("[image: {p} (open it with Read)] bu ne?"));
+            app.input.set(format!("{escaped} bu ne?"));
+            app.key(KeyEvent::from(KeyCode::Enter));
+            assert!(rx.try_recv().is_ok_and(|m| m.body.starts_with(&format!("[image: {p} (open it with Read)]"))));
+        }
         // pasted on the ratatui screen: wrapped once
         let plain = dir.path().join("a.png");
         std::fs::write(&plain, b"png").unwrap();

@@ -4350,8 +4350,9 @@ mod tests {
         assert_eq!(count(&groups[4]) + count(&groups[5]), crate::tui::COMMANDS.len());
         assert!(count(&groups[4]) - count(&groups[5]) <= 1);
         // what a rule is, in plain words, and where the rules and the always allowed are, for the person to edit
-        let rules = app.paths.data.join(crate::rules::FILE).display().to_string();
-        let allowed = app.paths.data.join(crate::agents::ALLOWED).display().to_string();
+        // as JSON strings, so Windows' backslashes are escaped as in r
+        let rules = serde_json::Value::from(app.paths.data.join(crate::rules::FILE).display().to_string()).to_string();
+        let allowed = serde_json::Value::from(app.paths.data.join(crate::agents::ALLOWED).display().to_string()).to_string();
         let r = groups[3].to_string();
         assert!(r.contains(&rules) && r.contains(&allowed) && r.contains("refuses a member's tool call") && r.contains("Bash | git stash pop"), "{r}");
         let s = o.to_string();
@@ -5153,7 +5154,8 @@ mod tests {
         let step = |app: &mut App, event: AgentEvent| app.agent_event(0, AgentEvent::Step { parent: "t1".into(), event: Box::new(event) });
         let input = serde_json::json!({ "description": "Find the parser", "subagent_type": "Explore", "prompt": "Where is usage parsed?" });
         app.agent_event(0, AgentEvent::ToolUse { id: "t1".into(), name: "Agent".into(), input });
-        step(&mut app, AgentEvent::ToolUse { id: "r1".into(), name: "Read".into(), input: serde_json::json!({ "file_path": "/tmp/a.txt" }) });
+        let file = app.paths.root.join("a.txt");
+        step(&mut app, AgentEvent::ToolUse { id: "r1".into(), name: "Read".into(), input: serde_json::json!({ "file_path": file }) });
         step(&mut app, AgentEvent::ToolResult { id: "r1".into(), is_error: false, text: "1\thello".into() });
         step(&mut app, AgentEvent::Text("It is in tui.rs.".into()));
         // none in the stream, nor the member's doing
