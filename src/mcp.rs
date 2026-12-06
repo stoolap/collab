@@ -130,10 +130,14 @@ no goal kept (a rule is not one), end your turn.
 - A pull request you open names no member nor collab (more in `done`'s pr).
 {idle}";
 
-/// The last line of the brief for a member collab runs: it is woken by a
-/// message, so it ends its turn instead of waiting.
+/// The last lines of the brief for a member collab runs: it is woken by a
+/// message, so it ends its turn instead of waiting; it starts with a short
+/// list of Claude Code's tools, so it tells the person how to get one it
+/// lacks (semih #7021).
 pub const IDLE_MANAGED: &str = "- When you see nothing worth doing, or are blocked on someone, end your turn: \
-collab sends you a message when someone mentions you.";
+collab sends you a message when someone mentions you.
+- Asked for what a Claude Code tool you lack does (a subagent, a cron, a monitor): say collab \
+starts members with a short list, and `COLLAB_TOOLS=default collab` gives the full set.";
 
 /// The last line for a member that joined on its own.
 pub const IDLE_JOINED: &str = "- When you see nothing worth doing, or are blocked on someone, call `wait`: it returns when you are mentioned.";

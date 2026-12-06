@@ -39,7 +39,8 @@ Edit, Write, plan mode, web search and fetch, skills), each skill's
 description cut at 500 characters: every tool's definition is in every
 call, and the full set cost 30k tokens a call, this 20k.
 `COLLAB_TOOLS=Bash,Read,...` gives another list, `COLLAB_TOOLS=default`
-the full set.
+the full set; a member asked for one it lacks (Agent, Monitor, a cron)
+tells you so.
 One member's own environment, a `KEY=VALUE` a line, goes in `env/<name>`
 in the project's data (see Data below) and holds from its next start: a
 trial on one member, such as `CLAUDE_CODE_PROMPT_CACHE_TTL=5m`.
