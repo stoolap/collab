@@ -195,6 +195,9 @@ prefix, a domain), or else the exact command, or the whole tool: one Ctrl+A
 on an edit allows every edit. collab also refuses some calls itself, such as
 `sed -i` in place of an edit, with a message the member reads; `/help` says
 where these rules and what you allowed always are kept, to change them.
+The rules remind a member of how the group works; they are no security
+boundary, as a member that means to can write a file some other way. The
+boundary is Claude Code's permission mode.
 
 The screen is a terminal UI. A click takes the button under it, as in
 tern; Shift+drag selects text, and `COLLAB_MOUSE=0` leaves the mouse to the

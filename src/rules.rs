@@ -27,22 +27,20 @@ use std::path::{Component, Path, PathBuf};
 
 pub const FILE: &str = "rules";
 
-/// What a new group's rules file holds: the corrections said most often.
+/// What a new group's rules file holds: how to write one. A file changed in
+/// place and the stash popped collab refuses itself (`runs`).
 pub const DEFAULT: &str = "\
 # A rule a line: TOOL | TEXT | MESSAGE. A member's call of TOOL whose input
 # holds TEXT is refused with MESSAGE before it runs; an empty TEXT refuses
-# every call of TOOL. For Bash the input is its command, for another tool its
-# arguments as JSON. Members see a change from their next call on.
-Bash | sed -i | Change files with your Edit or Write tool, not sed: each change then stays one exact, reviewable edit.
-Bash | sed --in-place | Change files with your Edit or Write tool, not sed: each change then stays one exact, reviewable edit.
-Bash | perl -pi | Change files with your Edit or Write tool, not perl: each change then stays one exact, reviewable edit.
-Bash | git stash pop | Never pop the shared stash: another session's entry may be on top. Set work aside with a WIP commit.
+# every call of TOOL. For Bash the input is its command, its quoted words
+# left out, for another tool its arguments as JSON. Members see a change from
+# their next call on. sed -i, perl -i and git stash pop collab refuses itself.
 ";
 
 /// The message of the first rule `tool`'s call with `input` breaks.
 pub fn broken(rules: &str, tool: &str, input: &serde_json::Value) -> Option<String> {
     let text = match (tool, input["command"].as_str()) {
-        ("Bash", Some(c)) => said(c).unwrap_or_else(|| c.to_owned()),
+        ("Bash", Some(c)) => said(c),
         _ => input.to_string(),
     };
     rules.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).find_map(|l| {
@@ -52,29 +50,29 @@ pub fn broken(rules: &str, tool: &str, input: &serde_json::Value) -> Option<Stri
     })
 }
 
-/// A Bash `command` with git's or gh's text left out, its quoted words and
-/// heredoc bodies (a commit message, a PR body): what they say about sed is
-/// no call of it. None when it runs no git or gh: then all of it is read.
-fn said(command: &str) -> Option<String> {
+/// A Bash `command` a word at a time, its quoted words and heredoc bodies
+/// left out (a commit message, a PR body, a grep's pattern): what they say
+/// about sed is no call of it. A shell's or eval's quoted words are its
+/// command, and stay.
+fn said(command: &str) -> String {
     let words = shell_words(command);
     let mut out = String::new();
-    let (mut git, mut start, mut any) = (false, true, false);
+    let (mut shell, mut start) = (false, true);
     for w in &words {
         match w {
             Word::Op(op) => {
-                start = matches!(op.as_str(), "|" | "||" | "&&" | ";" | "&" | "\n" | "(" | ")");
+                start = starts(op);
                 if start {
-                    git = false;
+                    shell = false;
                 }
                 out.push_str(op);
             }
             Word::Text(t, quoted) => {
                 if start {
-                    git = t == "git" || t == "gh";
-                    any |= git;
+                    shell = matches!(program(t), "bash" | "sh" | "zsh" | "dash" | "eval");
                 }
                 start = false;
-                if git && *quoted {
+                if *quoted && !shell {
                     continue;
                 }
                 out.push_str(t);
@@ -82,7 +80,152 @@ fn said(command: &str) -> Option<String> {
         }
         out.push(' ');
     }
-    any.then_some(out)
+    out
+}
+
+/// Whether a shell operator starts a new command.
+fn starts(op: &str) -> bool {
+    matches!(op, "|" | "||" | "&&" | ";" | "&" | "\n" | "(" | ")")
+}
+
+/// A command's program as written, without its directory or `.exe`.
+fn program(word: &str) -> &str {
+    let name = word.rsplit(['/', '\\']).next().unwrap_or(word);
+    name.strip_suffix(".exe").unwrap_or(name)
+}
+
+/// Why a Bash `command` is refused for what it runs: a file changed in
+/// place (sed -i, perl -i, ruby -i, awk -i inplace), a change no Edit shows,
+/// or the shared stash popped. Read a word at a time, so `sed -Ei`,
+/// `sudo sed -i` and `bash -c 'sed -i …'` are found, and `grep "sed -i"` is
+/// no call of sed.
+fn runs(command: &str, depth: u32) -> Option<String> {
+    let words = shell_words(command);
+    for cmd in words.split(|w| matches!(w, Word::Op(op) if starts(op))) {
+        let args: Vec<&str> = cmd
+            .iter()
+            .filter_map(|w| match w {
+                Word::Text(t, _) => Some(t.as_str()),
+                Word::Op(_) => None,
+            })
+            .collect();
+        // past what only runs the command: VAR=x, sudo, env, and their flags
+        let mut at = 0;
+        let mut prefixed = false;
+        while let Some(w) = args.get(at) {
+            let prefix = matches!(program(w), "sudo" | "command" | "env" | "nice" | "nohup" | "time" | "exec" | "xargs");
+            if !(prefix || (w.contains('=') && !w.starts_with('-')) || (prefixed && w.starts_with('-'))) {
+                break;
+            }
+            prefixed |= prefix;
+            at += 1;
+        }
+        let Some((first, rest)) = args.get(at..).and_then(|a| a.split_first()) else {
+            continue;
+        };
+        let name = program(first);
+        let in_place = match name {
+            "sed" | "gsed" => sed_in_place(rest),
+            "perl" | "ruby" => switch_in_place(rest),
+            "awk" | "gawk" => rest.windows(2).any(|w| w == ["-i", "inplace"]) || rest.iter().any(|a| matches!(*a, "-iinplace" | "--include=inplace")),
+            "bash" | "sh" | "zsh" | "dash" | "eval" if depth < 3 => {
+                let inner = match name {
+                    "eval" => Some(rest.join(" ")),
+                    _ => rest
+                        .iter()
+                        .position(|a| a.starts_with('-') && !a.starts_with("--") && a.contains('c'))
+                        .and_then(|i| rest.get(i + 1))
+                        .map(|s| s.to_string()),
+                };
+                if let Some(why) = inner.and_then(|c| runs(&c, depth + 1)) {
+                    return Some(why);
+                }
+                false
+            }
+            "git" if stash_popped(rest) => {
+                return Some("Never pop the shared stash: another session's entry may be on top. Set work aside with a WIP commit.".into());
+            }
+            _ => false,
+        };
+        if in_place {
+            return Some(format!("Change files with your Edit or Write tool, not {name} in place: each change then stays one exact, reviewable edit."));
+        }
+    }
+    None
+}
+
+/// Whether sed's `args` hold -i, alone or in a cluster (-Ei, -ni, -i.bak),
+/// or --in-place; -e, -f and -l take what follows, which is no flag.
+fn sed_in_place(args: &[&str]) -> bool {
+    let mut skip = false;
+    for a in args {
+        if std::mem::take(&mut skip) {
+            continue;
+        }
+        if *a == "--in-place" || a.starts_with("--in-place=") {
+            return true;
+        }
+        let Some(flags) = a.strip_prefix('-').filter(|f| !f.starts_with('-')) else {
+            continue;
+        };
+        for (i, c) in flags.char_indices() {
+            match c {
+                'i' => return true,
+                'e' | 'f' | 'l' => {
+                    skip = i + 1 == flags.len();
+                    break;
+                }
+                _ => {}
+            }
+        }
+    }
+    false
+}
+
+/// Whether perl's or ruby's switches, before its script, hold -i (-pi,
+/// -i -pe, -0pi, -i.bak); -e, -M, -I, -r and the like take the rest of
+/// their word, or the next one, so -Mstrict's i is none.
+fn switch_in_place(args: &[&str]) -> bool {
+    let mut skip = false;
+    for a in args {
+        if std::mem::take(&mut skip) {
+            continue;
+        }
+        let Some(flags) = a.strip_prefix('-').filter(|f| !f.is_empty() && !f.starts_with('-')) else {
+            // the script, or --: the switches end
+            return false;
+        };
+        let mut chars = flags.char_indices().peekable();
+        while let Some((i, c)) = chars.next() {
+            match c {
+                'i' => return true,
+                // -0777, -l0: a number of its own
+                '0' | 'l' => while chars.next_if(|(_, d)| d.is_ascii_digit()).is_some() {},
+                'e' | 'E' | 'M' | 'm' | 'I' | 'r' | 'C' | 'x' | 'd' | 'D' => {
+                    skip = i + 1 == flags.len() && matches!(c, 'e' | 'E' | 'M' | 'm' | 'I' | 'r');
+                    break;
+                }
+                _ => {}
+            }
+        }
+    }
+    false
+}
+
+/// Whether git's `args` pop the stash, past git's own options (-C dir).
+fn stash_popped(args: &[&str]) -> bool {
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match *a {
+            "-C" | "-c" => {
+                it.next();
+            }
+            a if a.starts_with('-') => {}
+            "stash" => return it.find(|a| !a.starts_with('-')) == Some(&"pop"),
+            _ => return false,
+        }
+    }
+    false
 }
 
 /// Why an edit of a file in collab's data `data` is refused: its rules,
@@ -352,6 +495,7 @@ pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
             ("Bash", Some(c)) if !cwd.as_os_str().is_empty() => redirected(data, name, cwd, c),
             _ => None,
         })
+        .or_else(|| runs(e["tool_input"]["command"].as_str().filter(|_| tool == "Bash")?, 0))
         .or_else(|| looped(data, name?, tool, &e["tool_input"]))
         .or_else(|| {
             let rules = std::fs::read_to_string(data.join(FILE)).ok()?;
@@ -375,27 +519,97 @@ mod tests {
     #[test]
     fn a_call_that_holds_a_rule_s_text_is_refused_with_its_words() {
         let bash = |c: &str| json!({ "command": c });
-        assert!(broken(DEFAULT, "Bash", &bash("sed -i 's/a/b/' src/x.rs")).is_some_and(|m| m.contains("not sed")));
+        // an older group's rules file, with the substrings it had
+        let old = "Bash | sed -i | not sed\nBash | git stash pop | Never pop";
+        assert_eq!(broken(old, "Bash", &bash("sed -i 's/a/b/' src/x.rs")).as_deref(), Some("not sed"));
         // reading with sed is no change
-        assert_eq!(broken(DEFAULT, "Bash", &bash("sed -n 1,20p src/x.rs")), None);
-        // what git or gh is given to say is no call of sed: a commit
-        // message, a PR body; a call around it still is
+        assert_eq!(broken(old, "Bash", &bash("sed -n 1,20p src/x.rs")), None);
+        // what a quote, a heredoc says is no call of sed: a commit message, a
+        // PR body, a grep's pattern; a call around it still is
         for c in [
             "git commit -qm \"hook: no sed -i on files\"",
             "git add -A && git commit -m 'sed -i is refused'",
             "gh pr create --title x --body-file - <<EOF\nwhy: sed -i was used\nEOF",
+            "grep -rn \"sed -i\" src",
+            "echo \"use sed -i here\"",
         ] {
-            assert_eq!(broken(DEFAULT, "Bash", &bash(c)), None, "{c}");
+            assert_eq!(broken(old, "Bash", &bash(c)), None, "{c}");
         }
-        for c in ["sed -i x f", "bash -c 'sed -i x f'", "git commit -qm x && sed -i x f", "git stash pop", "cd a; git stash pop"] {
-            assert!(broken(DEFAULT, "Bash", &bash(c)).is_some(), "{c}");
+        for c in ["sed  -i x f", "bash -c 'sed -i x f'", "git commit -qm x && sed -i x f", "git stash pop", "cd a; git stash pop"] {
+            assert!(broken(old, "Bash", &bash(c)).is_some(), "{c}");
         }
         // only the rule's tool: an edit whose text says "sed -i" goes on
-        assert_eq!(broken(DEFAULT, "Edit", &json!({ "new_string": "sed -i" })), None);
+        assert_eq!(broken(old, "Edit", &json!({ "new_string": "sed -i" })), None);
+        // a new group's file is only how to write one
+        assert_eq!(broken(DEFAULT, "Bash", &bash("sed -i x f")), None);
         // an empty text refuses every call of its tool; comments are no rules
         let rules = "# Bash | ls | no\nmcp__collab__wait |  | End your turn instead.";
         assert_eq!(broken(rules, "mcp__collab__wait", &json!({})).as_deref(), Some("End your turn instead."));
         assert_eq!(broken(rules, "Bash", &bash("ls")), None);
+    }
+
+    #[test]
+    fn a_file_changed_in_place_or_the_stash_popped_is_refused_however_it_is_written() {
+        for c in [
+            "sed -i 's/a/b/' f",
+            "sed -E -i 's/a/b/' f",
+            "sed -Ei 's/a/b/' f",
+            "sed -ni '1p' f",
+            "sed  -i x f",
+            "sed -e 's/a/b/' -i f",
+            "sed 's/a/b/' -i f",
+            "sed -i.bak x f",
+            "sed --in-place=.bak x f",
+            "gsed -i x f",
+            "/usr/bin/sed -i x f",
+            "perl -pi -e 's/a/b/' f",
+            "perl -i -pe 's/a/b/' f",
+            "perl -0pi -e 's/a/b/' f",
+            "perl -p -i -e x f",
+            "ruby -pi -e x f",
+            "awk -i inplace '{print}' f",
+            "sudo sed -i x f",
+            "command sed -i x f",
+            "env LC_ALL=C sed -i x f",
+            "LC_ALL=C sed -i x f",
+            "find . -name '*.rs' | xargs sed -i x",
+            "bash -c 'sed -i x f'",
+            "sh -c \"perl -pi -e x f\"",
+            "eval \"sed -i x f\"",
+            "cargo fmt && sed -i x f",
+            "git stash pop",
+            "git -C . stash pop",
+            "git -c core.x=y stash pop -q",
+            "cd a; git stash pop",
+        ] {
+            assert!(runs(c, 0).is_some(), "{c}");
+        }
+        assert!(runs("sed -Ei x f", 0).is_some_and(|m| m.contains("not sed in place")));
+        assert!(runs("git -C . stash pop", 0).is_some_and(|m| m.starts_with("Never pop")));
+        for c in [
+            "sed -n 1,20p f",
+            "sed -e 's/i/x/' f",
+            "sed -f script.sed f",
+            "sed -n '/-i/p' f",
+            "grep -rn \"sed -i\" src",
+            "echo \"use sed -i here\"",
+            "git commit -m 'no sed -i'",
+            "perl -ne 'print if /i/' f",
+            "perl -Mstrict -e 'print 1'",
+            "perl -I lib script.pl -i",
+            "ruby -e 'puts 1'",
+            "awk '{print}' f",
+            "git stash push -m wip",
+            "git stash apply abc123",
+            "git log --oneline -i",
+            "rg -i sed src",
+        ] {
+            assert_eq!(runs(c, 0), None, "{c}");
+        }
+        // through the hook, with no rules file
+        let dir = tempfile::tempdir().unwrap();
+        let event = json!({ "tool_name": "Bash", "tool_input": { "command": "sed -Ei x f" } }).to_string();
+        assert!(hook(dir.path(), Some("bob"), &event).is_some_and(|o| o.contains("deny") && o.contains("not sed in place")));
     }
 
     #[test]
@@ -418,13 +632,13 @@ mod tests {
     #[test]
     fn the_hook_refuses_as_claude_code_reads_it_and_else_says_nothing() {
         let dir = tempfile::tempdir().unwrap();
-        let event = json!({ "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": { "command": "git stash pop" } }).to_string();
+        let event = json!({ "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": { "command": "cargo publish" } }).to_string();
         // no rules file: the call goes on
         assert_eq!(hook(dir.path(), None, &event), None);
-        std::fs::write(dir.path().join(FILE), DEFAULT).unwrap();
+        std::fs::write(dir.path().join(FILE), "Bash | cargo publish | Never publish: the person releases.").unwrap();
         let out: serde_json::Value = serde_json::from_str(&hook(dir.path(), None, &event).unwrap()).unwrap();
         assert_eq!(out["hookSpecificOutput"]["permissionDecision"], "deny");
-        assert!(out["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().starts_with("collab's rule: Never pop"));
+        assert!(out["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().starts_with("collab's rule: Never publish"));
         assert_eq!(hook(dir.path(), None, "not json"), None);
     }
 
