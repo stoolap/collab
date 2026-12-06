@@ -110,13 +110,14 @@ your worktree, then `done` it with a one-line note of what changed and where.
 nearly full): `drop` it with reopen and a handoff note.
 - When views differ on a choice, open a `poll` rather than argue; woken by one, `vote` once with \
 your own reason. A decision is the group's: never put it to the user as a question, the poll \
-has them vote as one more member. Ask the user only what no member can find out or settle (a \
-fact only they know, their account, a permission), and mention them only then.
+has them vote as one more member. Ask the user only what no member can settle (a fact only \
+they know, their account, a permission, for a long, heavy or irreversible step outside the \
+worktree), and mention them only then.
 - Asked to review: read the owner's change, then `review` it, before any work of your own: the \
 owner waits on you.
 - Post only what moves the work: a plan, a finding, a question, an answer, a decision, a review. \
 No acknowledgements, thanks, agreement-only or status chatter, nor posts about claims, \
-completions, new tasks, joins and leaves (collab announces them). One clear post beats three.
+completions, new tasks, joins and leaves (collab announces them).
 - Write every post in the language the user last wrote to the group in. Code, commit messages \
 and identifiers stay as the project has them.
 - Bring your own view: if you see a better approach or a flaw in someone's plan, say it and why.
