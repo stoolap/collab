@@ -1043,7 +1043,33 @@ fn unquoted(body: &str) -> String {
 pub fn reply(to: &str, id: i64, quoted: &str, me: &str, text: &str) -> String {
     let first = quoted.lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
     let first = first.trim().strip_prefix(&format!("@{me}")).map_or(first, |r| r.trim_start_matches([' ', ',', ':']));
-    format!("@{to} re #{id} (\"{}\"): {text}", cut(first.trim(), 60).replace('@', ""))
+    format!("@{to} re #{id} (\"{}\"): {text}", cut(own_words(first.trim()), 60).replace('@', ""))
+}
+
+/// A post's line without the head an answer starts with, `@x re #N ("the
+/// quote"): ` or `re://N @x `: a reply to a reply quotes what it said, not
+/// the quote before it, so a thread's quotes don't nest (semih #6271).
+fn own_words(line: &str) -> &str {
+    // the "@x " before a head goes with it
+    fn unnamed(s: &str) -> &str {
+        s.strip_prefix('@').and_then(|r| r.split_once(' ')).map_or(s, |(_, r)| r.trim_start())
+    }
+    fn undigit(s: &str) -> &str {
+        s.trim_start_matches(|c: char| c.is_ascii_digit())
+    }
+    let mut s = line;
+    if let Some(r) = s.strip_prefix("re://") {
+        s = unnamed(undigit(r).trim_start());
+    } else if let Some(r) = unnamed(s).strip_prefix("re #")
+        && let Some(q) = undigit(r).strip_prefix(" (\"")
+    {
+        // the quote is cut to 60 cells: its end is the last "): " in reach
+        let reach = q.char_indices().nth(66).map_or(q.len(), |(i, _)| i);
+        if let Some(i) = q[..reach].rfind("\"): ") {
+            s = &q[i + 4..];
+        }
+    }
+    if s.trim().is_empty() { line } else { s.trim() }
 }
 
 /// `s` cut to `n` cells, with "…" when cut: a wide character counts its
@@ -1131,6 +1157,20 @@ mod tests {
         let r = reply("alice", 3, &"x".repeat(80), "bob", "ok, @carol too");
         assert!(r.starts_with(&format!("@alice re #3 (\"{}…\"): ok", "x".repeat(60))), "{r}");
         assert_eq!(mentions(&unquoted(&r)), ["alice", "carol"]);
+    }
+
+    #[test]
+    fn a_reply_to_a_reply_quotes_its_own_words() {
+        // semih #6271: the quotes nested, "re #1074 ("re #1073 ("…
+        let first = reply("bob", 1, "hello there", "alice", "first words");
+        assert_eq!(reply("alice", 2, &first, "bob", "next"), "@alice re #2 (\"first words\"): next");
+        // one written before, its quote nested already
+        let old = "@alex re #1075 (\"re #1074 (\"re #1073 (\"re #1072 (\"re #1071 (\"re #1070 (\"claud…\"): Semih, PR is fine";
+        assert_eq!(reply("alex", 1076, old, "claude", "ok"), "@alex re #1076 (\"Semih, PR is fine\"): ok");
+        // an answer's re://N and its @name go too
+        assert_eq!(reply("bob", 7, "re://6 @semih Evet, done", "alice", "ok"), "@bob re #7 (\"Evet, done\"): ok");
+        // a post that is only a head is quoted as it is
+        assert_eq!(reply("bob", 8, "re #3", "alice", "ok"), "@bob re #8 (\"re #3\"): ok");
     }
 
     #[test]
