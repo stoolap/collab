@@ -261,6 +261,9 @@ struct Kept {
     post: i64,
     #[serde(default)]
     about: About,
+    /// Unread in My messages: a restart keeps it so (semih #6804).
+    #[serde(default)]
+    unread: bool,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -1619,7 +1622,8 @@ impl App {
         std::fs::write(self.paths.data.join(SENT_FILE), serde_json::to_string(&self.sent)?)?;
         let mut out = String::new();
         // a subagent's steps go with its sheet
-        for e in self.entries[self.entries.len().saturating_sub(KEPT)..].iter().filter(|e| e.under.is_empty()) {
+        let from = self.entries.len().saturating_sub(KEPT);
+        for (i, e) in self.entries.iter().enumerate().skip(from).filter(|(_, e)| e.under.is_empty()) {
             let kept = Kept {
                 at: e.at.clone(),
                 who: e.who.clone(),
@@ -1635,6 +1639,7 @@ impl App {
                 took: e.took,
                 post: e.post,
                 about: e.about.clone(),
+                unread: self.unread.contains(&i),
             };
             out.push_str(&serde_json::to_string(&kept)?);
             out.push('\n');
@@ -1713,6 +1718,9 @@ impl App {
                 call: String::new(),
                 under: String::new(),
             });
+            if k.unread {
+                self.unread.push(ix);
+            }
             if self.entries[ix].who == SYSTEM && kind == Kind::Notice {
                 if let Some((id, title)) = tsp::task_named(&self.entries[ix].text).filter(|_| matches!(self.entries[ix].topic.as_str(), "task" | "claim")) {
                     self.titles.insert(id, title.to_owned());

@@ -2792,6 +2792,24 @@ fn a_restart_shows_the_stream_as_it_was_the_members_work_too() {
 }
 
 #[test]
+fn a_restart_keeps_what_is_unread_unread() {
+    // semih #6804: after a restart, what was unread showed as read
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::offline(&["alice"]);
+    app.paths.data = dir.path().to_path_buf();
+    let read = app.entry("alice", None, Kind::Post { to_me: true }, "[answer] @semih read".into(), String::new());
+    let unread = app.entry("alice", None, Kind::Post { to_me: true }, "[answer] @semih not yet".into(), String::new());
+    app.unread = vec![unread];
+    assert_ne!(read, unread);
+    app.keep().unwrap();
+    let mut next = App::offline(&["alice"]);
+    next.paths.data = dir.path().to_path_buf();
+    next.replay();
+    let shown: Vec<&str> = next.unread.iter().map(|&i| next.entries[i].text.as_str()).collect();
+    assert_eq!(shown, ["[answer] @semih not yet"]);
+}
+
+#[test]
 fn which_failures_collab_retries_and_when() {
     let min = |m: u64| Some(Duration::from_secs(m * 60));
     // a passing fault: 1, 5, 15 minutes, then the person's
