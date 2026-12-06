@@ -183,6 +183,7 @@ pub struct Session {
     set_accept: Statement,
     task_handoff: Statement,
     task_pr: Statement,
+    task_author: Statement,
     last_pr: Statement,
     set_pr: Statement,
     claim: Statement,
@@ -288,6 +289,7 @@ impl Session {
             set_accept: db.prepare("UPDATE tasks SET accept = $2 WHERE id = $1")?,
             task_handoff: db.prepare("SELECT handoff FROM tasks WHERE id = $1")?,
             task_pr: db.prepare("SELECT pr FROM tasks WHERE id = $1")?,
+            task_author: db.prepare("SELECT author FROM tasks WHERE id = $1")?,
             last_pr: db.prepare("SELECT id, pr FROM tasks WHERE owner = $1 AND pr IS NOT NULL ORDER BY id DESC LIMIT 1")?,
             set_pr: db.prepare("UPDATE tasks SET pr = $2 WHERE id = $1")?,
             claim: db.prepare("UPDATE tasks SET status = 'claimed', owner = $1 WHERE id = $2 AND status = 'open'")?,
@@ -841,6 +843,15 @@ impl Session {
     /// Task `id`'s acceptance criteria, one per line; empty without any.
     pub fn accept(&self, id: i64) -> Result<String> {
         let mut rows = self.task_accept.query((id,))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(String::new()), Err);
+        }
+        Ok(text(rows.current_row(), 0).to_owned())
+    }
+
+    /// Who added task `id`; empty without it.
+    pub fn author(&self, id: i64) -> Result<String> {
+        let mut rows = self.task_author.query((id,))?;
         if !rows.advance() {
             return rows.error().map_or(Ok(String::new()), Err);
         }

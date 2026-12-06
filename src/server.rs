@@ -1165,6 +1165,10 @@ impl Conn {
                                 run_check(self.hub.clone(), self.root.clone(), self.data.clone(), a.id, c, cmd, self.name.clone(), reviewer.clone(), carry);
                             }
                         }
+                        // with no reviewer it is done now: it left the board
+                        if !claim && reviewer.is_none() {
+                            parts_finished(&self.hub, &self.root, a.id).map_err(db)?;
+                        }
                         let _ = write!(b.text, "{verb} task {}", a.id);
                         // what the one who held it before left
                         let handoff = if claim { self.hub.write(|s| s.handoff(a.id)).map_err(db)? } else { String::new() };
@@ -1217,6 +1221,9 @@ impl Conn {
                         let to = if a.reopen { taker(&self.hub, &self.name, &mut b.scratch) } else { None };
                         let about = About { whom: to.clone(), ..About::of(&self.name, Some(a.id), Some(if a.reopen { "drop.give" } else { "drop.drop" })) };
                         self.hub.notice_to("drop", &b.scratch, to.as_deref(), about).map_err(db)?;
+                        if !a.reopen {
+                            parts_finished(&self.hub, &self.root, a.id).map_err(db)?;
+                        }
                         let _ = write!(b.text, "{verb} task {}", a.id);
                         Ok(Some(true))
                     }
@@ -1967,7 +1974,57 @@ pub fn review(
         About { sha: done, whom: Some(owner.clone()), ..About::of(reviewer, Some(id), Some(if approve { "review.approve" } else { "review.back" })) },
     )?;
     let _ = write!(out, "{verb} task {id}");
+    if approve {
+        parts_finished(hub, root, id)?;
+    }
     Ok(true)
+}
+
+/// Task `part` left the board: when it was the last of its task's parts,
+/// collab tells the person what they came to and wakes whoever holds that
+/// task to say what is left, so a finished plan waits on no one unseen
+/// (semih #6559, #6563).
+fn parts_finished(hub: &Hub, root: &Path, part: i64) -> stoolap::Result<()> {
+    let found = hub.write(|s| -> stoolap::Result<_> {
+        let Some((.., Some(task))) = s.task(part)? else { return Ok(None) };
+        let Some((status, owner, title, _)) = s.task(task)? else { return Ok(None) };
+        let mut left = Vec::new();
+        s.parts(task, &mut left)?;
+        if !left.is_empty() || !matches!(status.as_str(), "open" | "claimed") {
+            return Ok(None);
+        }
+        let mut parts = Vec::new();
+        s.settled_parts(task, &mut parts)?;
+        let holder = match owner {
+            Some(o) => o,
+            None => s.author(task)?,
+        };
+        Ok(Some((task, title, holder, parts)))
+    })?;
+    let Some((task, title, holder, parts)) = found else { return Ok(()) };
+    let person = hub.person();
+    let mut text = String::new();
+    if let Some(p) = &person {
+        let _ = write!(text, "@{p} ");
+    }
+    let _ = write!(text, "task {task} ({title}) has all its parts finished:");
+    for (id, status, title) in &parts {
+        let _ = write!(text, "\n- {id} {status}: {title}");
+    }
+    // the push is the person's: collab knows when one waits
+    if let Some((up, n)) =
+        git(root, &["rev-parse", "--abbrev-ref", "@{upstream}"]).zip(git(root, &["rev-list", "--count", "@{upstream}..HEAD"])).filter(|(_, n)| n != "0")
+    {
+        let base = git(root, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
+        let _ = write!(text, "\n{base} is {n} commit{} ahead of {up}: the push waits for your OK.", if n == "1" { "" } else { "s" });
+    }
+    // the person's own task: they read this; a member's: it answers here
+    let wake = Some(holder.as_str()).filter(|h| !h.is_empty() && person.as_deref() != Some(h));
+    if let Some(h) = wake {
+        let _ = write!(text, "\n@{h}: tell the user what is left with reply_to on this message, then done {task} or add its next part.");
+    }
+    hub.notice_to("task", &text, wake, About { whom: wake.map(str::to_owned), ..About::of(SYSTEM, Some(task), Some("parts.done")) })?;
+    Ok(())
 }
 
 /// `author`'s plan from plan mode (its ExitPlanMode): a plan post from it,

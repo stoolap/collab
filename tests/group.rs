@@ -1813,6 +1813,38 @@ fn a_larger_task_is_split_into_parts_and_finished_after_them() {
 }
 
 #[test]
+fn a_task_whose_last_part_leaves_the_board_reports_to_the_person() {
+    let g = group();
+    g.hub.set_person("semih");
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    a.call("task", json!({"title": "windows"}));
+    a.call("task", json!({"title": "ci", "parent": 1}));
+    a.call("task", json!({"title": "release", "parent": 1}));
+    a.call("task", json!({"title": "docs"}));
+    let reports = |a: &mut Client| a.call("query", json!({"sql": "SELECT body FROM messages WHERE body LIKE '%parts finished%'"})).0;
+    // a part approved while another is on the board reports nothing
+    b.call("claim", json!({"id": 2}));
+    b.call("done", json!({"id": 2, "note": "x"}));
+    a.read_until("@alice reviews it");
+    assert_eq!(a.call("review", json!({"id": 2, "approve": true, "note": "ok"})).0, "approved task 2");
+    assert_eq!(reports(&mut a), "body");
+    // the last one dropped: the person hears what the parts came to, and
+    // the task's author what to do next
+    a.call("drop", json!({"id": 3, "note": "not now"}));
+    assert_eq!(
+        reports(&mut a),
+        "body\n@semih task 1 (windows) has all its parts finished:⏎- 2 done: ci⏎- 3 dropped: release⏎\
+         @alice: tell the user what is left with reply_to on this message, then done 1 or add its next part."
+    );
+    // a task of no larger one reports nothing
+    b.call("claim", json!({"id": 4}));
+    b.call("done", json!({"id": 4, "note": "x"}));
+    a.call("review", json!({"id": 4, "approve": true, "note": "ok"}));
+    assert_eq!(reports(&mut a).lines().count(), 2);
+}
+
+#[test]
 fn a_poll_is_voted_blind_and_closes_with_every_reason() {
     let g = group();
     g.hub.set_roster(vec!["alice".into(), "bob".into()]);
