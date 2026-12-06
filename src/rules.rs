@@ -97,64 +97,85 @@ fn program(word: &str) -> &str {
 /// Why a Bash `command` is refused for what it runs: a file changed in
 /// place (sed -i, perl -i, ruby -i, awk -i inplace), a change no Edit shows,
 /// or the shared stash popped. Read a word at a time, so `sed -Ei`,
-/// `sudo sed -i` and `bash -c 'sed -i …'` are found, and `grep "sed -i"` is
-/// no call of sed.
+/// `sudo sed -i`, `bash -c 'sed -i …'` and `find -exec sed -i` are found,
+/// and `grep "sed -i"` is no call of sed.
 fn runs(command: &str, depth: u32) -> Option<String> {
     let words = shell_words(command);
-    for cmd in words.split(|w| matches!(w, Word::Op(op) if starts(op))) {
-        let args: Vec<&str> = cmd
-            .iter()
-            .filter_map(|w| match w {
-                Word::Text(t, _) => Some(t.as_str()),
-                Word::Op(_) => None,
-            })
-            .collect();
-        // past what only runs the command: a group's { or !, VAR=x, sudo,
-        // env, and their flags and their flags' numbers or {} (timeout 10,
-        // nice -n 5, xargs -I {})
-        let mut at = 0;
-        let mut prefixed = false;
-        while let Some(w) = args.get(at) {
-            let prefix = matches!(program(w), "sudo" | "command" | "env" | "nice" | "nohup" | "time" | "timeout" | "exec" | "xargs");
-            let numeric = w.starts_with(|c: char| c.is_ascii_digit());
-            if !(prefix || matches!(*w, "{" | "!") || (w.contains('=') && !w.starts_with('-')) || (prefixed && (w.starts_with('-') || numeric || *w == "{}"))) {
-                break;
-            }
-            prefixed |= prefix;
-            at += 1;
+    words.split(|w| matches!(w, Word::Op(op) if starts(op))).find_map(|cmd| ran(&texts(cmd), depth))
+}
+
+/// A command's words, its operators (redirects) left out.
+fn texts(cmd: &[Word]) -> Vec<&str> {
+    cmd.iter()
+        .filter_map(|w| match w {
+            Word::Text(t, _) => Some(t.as_str()),
+            Word::Op(_) => None,
+        })
+        .collect()
+}
+
+/// Why one command, its words `args`, is refused for what it runs.
+fn ran(args: &[&str], depth: u32) -> Option<String> {
+    let (first, rest) = args.get(command_at(args)..)?.split_first()?;
+    let name = program(first);
+    let in_place = match name {
+        "sed" | "gsed" => sed_in_place(rest),
+        "perl" | "ruby" => switch_in_place(rest),
+        "awk" | "gawk" => rest.windows(2).any(|w| w == ["-i", "inplace"]) || rest.iter().any(|a| matches!(*a, "-iinplace" | "--include=inplace")),
+        "bash" | "sh" | "zsh" | "dash" | "eval" if depth < 3 => return inner(name, rest).and_then(|c| runs(&c, depth + 1)),
+        "find" if depth < 3 => return found_runs(rest).into_iter().find_map(|cmd| ran(cmd, depth + 1)),
+        "git" if stash_popped(rest) => {
+            return Some(
+                "Never pop the shared stash, nor apply or drop it without naming your entry (git stash apply <sha>): another \
+                 session's entry may be on top. Set work aside with a WIP commit."
+                    .into(),
+            );
         }
-        let Some((first, rest)) = args.get(at..).and_then(|a| a.split_first()) else {
-            continue;
-        };
-        let name = program(first);
-        let in_place = match name {
-            "sed" | "gsed" => sed_in_place(rest),
-            "perl" | "ruby" => switch_in_place(rest),
-            "awk" | "gawk" => rest.windows(2).any(|w| w == ["-i", "inplace"]) || rest.iter().any(|a| matches!(*a, "-iinplace" | "--include=inplace")),
-            "bash" | "sh" | "zsh" | "dash" | "eval" if depth < 3 => {
-                let inner = match name {
-                    "eval" => Some(rest.join(" ")),
-                    _ => rest
-                        .iter()
-                        .position(|a| a.starts_with('-') && !a.starts_with("--") && a.contains('c'))
-                        .and_then(|i| rest.get(i + 1))
-                        .map(|s| s.to_string()),
-                };
-                if let Some(why) = inner.and_then(|c| runs(&c, depth + 1)) {
-                    return Some(why);
-                }
-                false
-            }
-            "git" if stash_popped(rest) => {
-                return Some("Never pop the shared stash: another session's entry may be on top. Set work aside with a WIP commit.".into());
-            }
-            _ => false,
-        };
-        if in_place {
-            return Some(format!("Change files with your Edit or Write tool, not {name} in place: each change then stays one exact, reviewable edit."));
+        _ => false,
+    };
+    in_place.then(|| format!("Change files with your Edit or Write tool, not {name} in place: each change then stays one exact, reviewable edit."))
+}
+
+/// Where in a command's words `args` its program is: past what only runs
+/// it, a group's { or !, VAR=x, sudo, env, and their flags and their
+/// flags' numbers or {} (timeout 10, nice -n 5, xargs -I {}).
+fn command_at(args: &[&str]) -> usize {
+    let mut at = 0;
+    let mut prefixed = false;
+    while let Some(w) = args.get(at) {
+        let prefix = matches!(program(w), "sudo" | "command" | "env" | "nice" | "nohup" | "time" | "timeout" | "exec" | "xargs");
+        let numeric = w.starts_with(|c: char| c.is_ascii_digit());
+        if !(prefix || matches!(*w, "{" | "!") || (w.contains('=') && !w.starts_with('-')) || (prefixed && (w.starts_with('-') || numeric || *w == "{}"))) {
+            break;
         }
+        prefixed |= prefix;
+        at += 1;
     }
-    None
+    at
+}
+
+/// The command a shell's -c or eval runs, its words `rest`.
+fn inner(name: &str, rest: &[&str]) -> Option<String> {
+    match name {
+        "eval" => Some(rest.join(" ")),
+        _ => rest.iter().position(|a| a.starts_with('-') && !a.starts_with("--") && a.contains('c')).and_then(|i| rest.get(i + 1)).map(|s| s.to_string()),
+    }
+}
+
+/// The commands find's -exec, -execdir, -ok and -okdir run, each to its
+/// `;` or `+`.
+fn found_runs<'a>(rest: &'a [&'a str]) -> Vec<&'a [&'a str]> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < rest.len() {
+        if matches!(rest[i], "-exec" | "-execdir" | "-ok" | "-okdir") {
+            let end = rest[i + 1..].iter().position(|a| matches!(*a, ";" | "+")).map_or(rest.len(), |p| i + 1 + p);
+            out.push(&rest[i + 1..end]);
+            i = end;
+        }
+        i += 1;
+    }
+    out
 }
 
 /// Whether sed's `args` hold -i, alone or in a cluster (-Ei, -ni, -i.bak),
@@ -215,7 +236,9 @@ fn switch_in_place(args: &[&str]) -> bool {
     false
 }
 
-/// Whether git's `args` pop the stash, past git's own options (-C dir).
+/// Whether git's `args` pop the stash, past git's own options (-C dir), or
+/// apply or drop it naming no entry, which is its top: someone else's, it
+/// may be.
 fn stash_popped(args: &[&str]) -> bool {
     let mut it = args.iter();
     while let Some(a) = it.next() {
@@ -224,7 +247,14 @@ fn stash_popped(args: &[&str]) -> bool {
                 it.next();
             }
             a if a.starts_with('-') => {}
-            "stash" => return it.find(|a| !a.starts_with('-')) == Some(&"pop"),
+            "stash" => {
+                let mut sub = it.filter(|a| !a.starts_with('-'));
+                return match sub.next() {
+                    Some(&"pop") => true,
+                    Some(&"apply" | &"drop") => sub.next().is_none(),
+                    _ => false,
+                };
+            }
             _ => return false,
         }
     }
@@ -273,58 +303,99 @@ fn resolve(cwd: &Path, path: &str) -> PathBuf {
 /// /dev/null, outside the tree (/tmp) or to a `$variable`'s path goes on;
 /// so does fd plumbing (`2>&1`) and what a heredoc's body, a quote or a
 /// comment holds. A `cd` in the command moves where a relative path is.
+/// What `bash -c` or `eval` runs is read too, and a `cp` or `mv` into
+/// collab's data, past the member's own tree, is refused as an Edit there
+/// is (`closed`).
 fn redirected(data: &Path, name: Option<&str>, cwd: &Path, command: &str) -> Option<String> {
-    let words = shell_words(command);
-    // each target with the directory it is from: none after a cd to
-    // where this cannot tell ($dir, ~, -)
-    let mut targets = Vec::new();
-    let mut here = Some(cwd.to_path_buf());
-    let (mut tee, mut cd, mut start) = (false, false, true);
-    for (i, w) in words.iter().enumerate() {
-        match w {
-            Word::Op(op) if matches!(op.as_str(), ">" | ">>" | ">|" | "&>" | "&>>") => {
-                if let Some(Word::Text(t, _)) = words.get(i + 1) {
-                    targets.push((here.clone(), t.as_str()));
-                }
-            }
-            Word::Op(op) => {
-                start = matches!(op.as_str(), "|" | "||" | "&&" | ";" | "&" | "\n" | "(" | ")");
-                if start {
-                    // a cd with no directory goes home
-                    if cd {
-                        here = None;
-                    }
-                    (tee, cd) = (false, false);
-                }
-                continue;
-            }
-            Word::Text(t, _) if start => (tee, cd) = (t == "tee", t == "cd"),
-            Word::Text(t, _) if tee && !t.starts_with('-') => targets.push((here.clone(), t)),
-            Word::Text(t, _) if cd => {
-                here = here.filter(|_| !t.starts_with(['$', '~', '-'])).map(|h| resolve(&h, t));
-                cd = false;
-            }
-            Word::Text(..) => {}
-        }
-        start = false;
-    }
     let own = name.map(|n| data.join("worktrees").join(n));
-    let (_, t) = targets.into_iter().find(|(here, t)| {
+    writes(data, own.as_deref(), cwd, Some(cwd.to_path_buf()), command, 0)
+}
+
+/// `redirected` for `command` run from `here`: none after a cd to where
+/// this cannot tell ($dir, ~, -).
+fn writes(data: &Path, own: Option<&Path>, cwd: &Path, mut here: Option<PathBuf>, command: &str, depth: u32) -> Option<String> {
+    // where `t` from `here` is, when it is a file this can tell
+    let at = |here: &Option<PathBuf>, t: &str| {
         if t.starts_with(['$', '~']) || t.starts_with("/dev/") {
-            return false;
+            return None;
         }
-        let at = match here {
-            Some(h) => resolve(h, t),
+        match here {
+            Some(h) => Some(resolve(h, t)),
             // from where this cannot tell: only a whole path is known
-            None if t.starts_with('/') => PathBuf::from(t),
-            None => return false,
+            None if t.starts_with('/') => Some(PathBuf::from(t)),
+            None => None,
+        }
+    };
+    let ours = |at: &Path| at.starts_with(cwd) || at.starts_with(data) || own.is_some_and(|o| at.starts_with(o));
+    let refused = |t: &str| {
+        format!(
+            "this writes {t} with a shell redirect or tee. Change files with your Edit or Write tool: each change then stays one \
+             exact, reviewable edit. Writing to /dev/null or outside your worktree (/tmp) is fine"
+        )
+    };
+    let words = shell_words(command);
+    for cmd in words.split(|w| matches!(w, Word::Op(op) if starts(op))) {
+        for (i, w) in cmd.iter().enumerate() {
+            if let (Word::Op(op), Some(Word::Text(t, _))) = (w, cmd.get(i + 1))
+                && matches!(op.as_str(), ">" | ">>" | ">|" | "&>" | "&>>")
+                && at(&here, t).is_some_and(|a| ours(&a))
+            {
+                return Some(refused(t));
+            }
+        }
+        let args = texts(cmd);
+        let Some((first, rest)) = args.get(command_at(&args)..).and_then(|a| a.split_first()) else {
+            continue;
         };
-        at.starts_with(cwd) || at.starts_with(data) || own.as_ref().is_some_and(|o| at.starts_with(o))
-    })?;
-    Some(format!(
-        "this writes {t} with a shell redirect or tee. Change files with your Edit or Write tool: each change then stays one exact, \
-         reviewable edit. Writing to /dev/null or outside your worktree (/tmp) is fine"
-    ))
+        let name = program(first);
+        match name {
+            // a cd with no directory goes home
+            "cd" => here = rest.first().and_then(|t| here.as_ref().filter(|_| !t.starts_with(['$', '~', '-'])).map(|h| resolve(h, t))),
+            "tee" => {
+                if let Some(t) = rest.iter().filter(|t| !t.starts_with('-')).find(|t| at(&here, t).is_some_and(|a| ours(&a))) {
+                    return Some(refused(t));
+                }
+            }
+            "cp" | "mv" => {
+                if let Some(t) = copied_to(rest)
+                    && let Some(a) = at(&here, t)
+                    && a.starts_with(data)
+                    && !own.is_some_and(|o| a.starts_with(o))
+                {
+                    return Some(format!(
+                        "this {name} writes {}, which is collab's, not yours to change: post what should change in it, or ask the person",
+                        a.display()
+                    ));
+                }
+            }
+            "bash" | "sh" | "zsh" | "dash" | "eval" if depth < 3 => {
+                if let Some(why) = inner(name, rest).and_then(|c| writes(data, own, cwd, here.clone(), &c, depth + 1)) {
+                    return Some(why);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Where a cp's or mv's words `rest` write: its -t directory, else its
+/// last path.
+fn copied_to<'a>(rest: &[&'a str]) -> Option<&'a str> {
+    let mut it = rest.iter();
+    let mut last = None;
+    while let Some(a) = it.next() {
+        if *a == "-t" {
+            return it.next().copied();
+        }
+        if let Some(d) = a.strip_prefix("--target-directory=") {
+            return Some(d);
+        }
+        if !a.starts_with('-') {
+            last = Some(*a);
+        }
+    }
+    last
 }
 
 /// A shell command's words and operators, as far as a redirect's target
@@ -595,6 +666,12 @@ mod tests {
             "xargs -n 1 sed -i x",
             "timeout 10 sed -i x f",
             "nice -n 5 perl -pi -e x f",
+            // what find runs, and the stash's top applied or dropped
+            "find . -name '*.rs' -exec sed -i x {} \\;",
+            "find src -type f -execdir perl -pi -e x {} +",
+            "git stash apply && git stash drop",
+            "git stash apply --index",
+            "git stash drop -q",
         ] {
             assert!(runs(c, 0).is_some(), "{c}");
         }
@@ -618,6 +695,10 @@ mod tests {
             "git log --oneline -i",
             "rg -i sed src",
             "grep -n \"fn a\\|\\\"sed -i\\\" x\" src",
+            "find . -name '*.rs' -exec grep -n sed {} +",
+            "find . -exec sed -n 1p {} \\; -print",
+            "git stash drop stash@{1}",
+            "git stash list",
         ] {
             assert_eq!(runs(c, 0), None, "{c}");
         }
@@ -681,6 +762,12 @@ mod tests {
             "cd /tmp && cd /h/.collab/p/1/worktrees/bob/src && echo x > a.rs",
             "cd $HOME; echo x > /h/.collab/p/1/worktrees/bob/a",
             "ls # a > b\necho y > c",
+            // a shell's or eval's command, and tee past sudo or command
+            "bash -c 'echo x > src/a.rs'",
+            "eval \"cat a >> b\"",
+            "sh -c \"cd src && tee a.rs\"",
+            "sudo tee src/a.rs",
+            "command tee -a f",
         ] {
             assert!(said(c).is_some_and(|m| m.contains("Edit or Write")), "{c}");
         }
@@ -702,7 +789,18 @@ mod tests {
             "cd && echo x > out",
             "ls # a > b",
             "echo a#b",
+            "bash -c 'cargo build > /tmp/log 2>&1'",
+            "sudo tee /tmp/x",
+            "bash -c 'cd /tmp && echo x > out'",
         ] {
+            assert_eq!(said(c), None, "{c}");
+        }
+        // a cp or mv into collab's files or another member's tree, however
+        // it names the target; into its own tree or out of the data it goes on
+        for c in ["cp /tmp/r ../../rules", "mv x ../alice/src/a.rs", "cp -t ../../ x", "cp --target-directory=../alice a", "sudo cp a /h/.collab/p/1/check"] {
+            assert!(said(c).is_some_and(|m| m.contains("is collab's")), "{c}");
+        }
+        for c in ["cp /tmp/a src/a.rs", "mv a b", "cp a /tmp/b", "cp ../../check /tmp/c", "git mv a b"] {
             assert_eq!(said(c), None, "{c}");
         }
         // through the hook, as Claude Code gives it
