@@ -631,6 +631,10 @@ fn told<'a>(reader: &str, author: &str, kind: &str, body: &'a str) -> Option<Cow
     match kind {
         "ready" if others => return None,
         "check" if others && body.starts_with('✓') => return None,
+        // read's online line says who is there: a flapping connection's
+        // joins and leaves are noise, but a leave that reopened tasks
+        "join" if others => return None,
+        "leave" if others && !body.contains("; reopened task") => return None,
         "done" if others => {
             // the note goes, though it runs over lines, or never closes
             let first = |s: &'a str| s.lines().next().unwrap_or_default();
@@ -2384,6 +2388,13 @@ mod tests {
         }
         // a dropped connection reopened what it held: that it reads
         assert_eq!(t(SYSTEM, "leave", "@claude left; reopened task 3, 4").as_deref(), Some("@claude left; reopened task 3, 4"));
+        // another's join and leave, as the online line says who is there;
+        // but a leave that reopened tasks, which are on the board again
+        assert_eq!(t(SYSTEM, "join", "@bob joined"), None);
+        assert_eq!(t(SYSTEM, "leave", "@bob left"), None);
+        for body in ["@bob left; reopened task 3", "@bob is not a member; reopened task 3"] {
+            assert_eq!(t(SYSTEM, "leave", body).as_deref(), Some(body));
+        }
         // its restart's ask it made; what came of it it reads
         assert_eq!(t(SYSTEM, "restart", "@claude asks collab to restart: 41 is in"), None);
         for body in [

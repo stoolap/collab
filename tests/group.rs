@@ -91,6 +91,17 @@ impl Client {
         text(&r)
     }
 
+    /// Waits until collab has stored `who`'s leave, which another's read
+    /// does not show (task 696).
+    fn until_left(&mut self, who: &str) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let sql = format!("SELECT id FROM messages WHERE kind = 'leave' AND body LIKE '@{who} left%'");
+        while self.call("query", json!({ "sql": sql })).0.lines().count() < 2 {
+            assert!(Instant::now() < deadline, "{who}'s leave never came");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     /// Reads until the group says `what`: a test that never sees it fails
     /// in 10 s instead of holding the check until its limit.
     fn read_until(&mut self, what: &str) {
@@ -138,13 +149,14 @@ fn read_shows_others_once() {
     let g = group();
     let mut a = Client::join(&g, "alice");
     let mut b = Client::join(&g, "bob");
-    // bob's post also brings him what he had not read; his own join he knows
+    // bob's post also brings him what he had not read; joins the online line says
+    a.call("post", json!({"kind": "plan", "body": "a lexer first"}));
     let (t, _) = b.call("post", json!({"kind": "finding", "body": "the parser leaks"}));
-    assert_eq!(t, "posted #3\n\nNew in the group since your last read:\n#1 collab [join] @alice joined\n");
-    assert_eq!(b.call("post", json!({"kind": "finding", "body": "again"})).0, "posted #4");
+    assert_eq!(t, "posted #4\n\nNew in the group since your last read:\n#3 alice [plan] a lexer first\n");
+    assert_eq!(b.call("post", json!({"kind": "finding", "body": "again"})).0, "posted #5");
     let (t, _) = a.call("read", json!({}));
     assert!(t.contains("Online: alice, bob"), "{t}");
-    assert!(t.contains("collab [join] @bob joined"), "{t}");
+    assert!(!t.contains("@bob joined"), "{t}");
     assert!(t.contains("bob [finding] the parser leaks"), "{t}");
     let (t, _) = a.call("read", json!({}));
     assert!(t.contains("New messages:\n(none)"), "{t}");
@@ -891,19 +903,9 @@ fn a_managed_members_dropped_connection_keeps_its_claims() {
         a.call("claim", json!({"id": 1}));
     }
     // a /rewind or a crash: it comes back to its task; only /kill takes it
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let mut reads = String::new();
-    loop {
-        let (t, _) = b.call("read", json!({}));
-        reads.push_str(&t);
-        if t.contains("@alice left") {
-            let board = reads.rsplit("Tasks:\n").find(|b| !b.starts_with("(unchanged")).unwrap_or_default();
-            assert!(!reads.contains("reopened") && !reads.contains("back on the board") && board.contains("task 1 (@alice) one"), "{reads}");
-            break;
-        }
-        assert!(Instant::now() < deadline, "alice's leave never showed: {t}");
-        thread::sleep(Duration::from_millis(20));
-    }
+    b.until_left("alice");
+    let (t, _) = b.call("read", json!({}));
+    assert!(!t.contains("reopened") && !t.contains("back on the board") && t.contains("task 1 (@alice) one"), "{t}");
     // the person's /kill gives it back, and wakes bob to take it
     server::give_back(&g.hub, "alice", "@alice is not a member");
     let (t, _) = b.call("read", json!({}));
@@ -994,7 +996,7 @@ fn the_read_position_survives_a_reconnect() {
         a.call("read", json!({}));
     }
     // wait for alice's leave to be stored
-    b.read_until("@alice left");
+    b.until_left("alice");
     b.call("post", json!({"kind": "finding", "body": "posted while away"}));
     let mut a = Client::join(&g, "alice");
     let (t, _) = a.call("read", json!({}));
@@ -1013,7 +1015,7 @@ fn a_new_conversation_reads_the_last_messages_again() {
         b.call("post", json!({"kind": "finding", "body": "read before the restart"}));
         a.call("read", json!({}));
     }
-    b.read_until("@alice left");
+    b.until_left("alice");
     g.hub.rewind("alice", 30);
     let (t, _) = Client::join(&g, "alice").call("read", json!({}));
     assert!(t.contains("read before the restart"), "{t}");
@@ -1810,7 +1812,7 @@ fn a_larger_task_is_split_into_parts_and_finished_after_them() {
     assert!(t.contains("@alice added task 3 (part of 1): cache the nodes"), "{t}");
     assert!(t.ends_with("Tasks:\ntask 1 (open) tern surface\ntask 3 (open) [part of 1] cache the nodes\ntask 2 (open) docs\n"), "{t}");
     // bob is gone before the dones, so no one reviews them
-    a.read_until("@bob left");
+    a.until_left("bob");
     // the larger task is finished once its parts are
     a.call("claim", json!({"id": 1}));
     a.call("claim", json!({"id": 3}));
