@@ -2660,7 +2660,7 @@ impl App {
                     && !self.waiting
                     && !self.paused
                     && !self.agents[i].compacting()
-                    && compacts_after_merge(self.agents[i].context, w)
+                    && compacts(self.agents[i].context, w, TURN_COMPACT_AT)
                     && !self.works_on(&name)
                     && let Err(e) = self.agents[i].compact()
                 {
@@ -4377,7 +4377,7 @@ impl App {
                 // its work is in: a big context is compacted, so each later
                 // call reads less
                 if let Some(i) = crate::agents::find(&self.agents, who)
-                    && compacts_after_merge(self.agents[i].context, self.agents[i].window)
+                    && compacts(self.agents[i].context, self.agents[i].window, COMPACT_AT)
                     && let Err(e) = self.agents[i].compact()
                 {
                     self.error(format!("could not reach @{who}: {e}"));
@@ -4859,8 +4859,12 @@ impl App {
                     for a in members.iter().filter(|a| !a.contexts.is_empty()) {
                         let k: Vec<f64> = a.contexts.iter().map(|&c| (c / 1000) as f64).collect();
                         let now = a.contexts.last().map_or(0, |c| c / 1000);
-                        let title =
-                            format!("@{} context at each turn's end, now {now}K; a merge or a turn with no task compacts past {}K", a.name, COMPACT_AT / 1000);
+                        let title = format!(
+                            "@{} context at each turn's end, now {now}K; a merge compacts past {}K, no task past {}K",
+                            a.name,
+                            COMPACT_AT / 1000,
+                            TURN_COMPACT_AT / 1000
+                        );
                         chart(title, &k, (COMPACT_AT / 1000) as f64);
                     }
                     // who worked when: a row a member, a cell each 10 minutes
@@ -8105,18 +8109,21 @@ fn pr_url(text: &str) -> Option<&str> {
         .find(|w| w.starts_with("https://") && w.rsplit_once("/pull/").is_some_and(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())))
 }
 
-/// Whether a member whose branch just merged, or whose turn ended with no
-/// task under way, is compacted: its context is
-/// past 100k tokens, or past half a smaller window. Every call reads the
-/// whole context, and with a 1M window half of it would be 500k, which a
-/// member's context rarely reaches: it would run on at 200k and more.
-fn compacts_after_merge(context: u64, window: u64) -> bool {
-    window > 0 && context >= COMPACT_AT.min(window / 2)
+/// Whether a member is compacted: its context is past `at`, or past half
+/// a smaller window. Every call reads the whole context, and with a 1M
+/// window half of it would be 500k, which a member's context rarely
+/// reaches: it would run on at 200k and more.
+fn compacts(context: u64, window: u64, at: u64) -> bool {
+    window > 0 && context >= at.min(window / 2)
 }
 
-/// The context past which a member is compacted after a merge or a turn
-/// with no task under way.
+/// The context past which a member whose branch just merged is compacted.
 const COMPACT_AT: u64 = 100_000;
+
+/// The context past which a member whose turn ended with no task under way
+/// is compacted: such turns are many, and at 150k they compact half as
+/// often as at 100k for more saved (semih's token report, #6753).
+const TURN_COMPACT_AT: u64 = 150_000;
 
 /// How many days the Spend sheet shows what the group spent on.
 const DAYS: usize = 14;

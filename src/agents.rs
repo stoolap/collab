@@ -42,6 +42,12 @@ pub const ALLOWED: &str = "allowed";
 /// and the user's own config still load.
 const NO_CONNECTORS: (&str, &str) = ("ENABLE_CLAUDEAI_MCP_SERVERS", "false");
 
+/// The /compact collab sends, with what its summary keeps: what is lost is
+/// read again after it, at a cost (semih's token report, #6753).
+const COMPACT: &str = "/compact Keep: the tasks you hold or review (ids, titles, state), your branch and what on it is not merged, \
+review findings not yet fixed, decisions the group made, and the files and line ranges you were working in. \
+Drop tool output already acted on.";
+
 /// How many turns' contexts a member keeps, for the Spend sheet's line.
 pub const CONTEXTS: usize = 200;
 
@@ -501,8 +507,9 @@ impl Agent {
         self.send_user(&text)
     }
 
-    /// Compacts its context: now if it is idle, else once its turn ends. A
-    /// member not running has nothing to compact.
+    /// Compacts its context, keeping what its work goes on from: now if it
+    /// is idle, else once its turn ends. A member not running has nothing to
+    /// compact.
     pub fn compact(&mut self) -> io::Result<()> {
         match self.status {
             Status::Working | Status::Asking => {
@@ -511,7 +518,7 @@ impl Agent {
             }
             Status::Idle => {
                 // Claude Code's command, alone in its message: the brief waits
-                self.write(&json!({"type": "user", "message": {"role": "user", "content": "/compact"}}))?;
+                self.write(&json!({"type": "user", "message": {"role": "user", "content": COMPACT}}))?;
                 self.status = Status::Working;
                 self.compacting = true;
                 self.since.get_or_insert_with(Instant::now);

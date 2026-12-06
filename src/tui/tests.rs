@@ -2452,9 +2452,10 @@ fn a_turn_ending_with_no_task_under_way_compacts_a_big_context() {
     // a task under way: its context stays whole
     end(&mut app, 150_000);
     assert!(!tried(&app));
-    // its task in review: a boundary, but a small context stays
+    // its task in review: a boundary, but under 150k a context stays,
+    // though a merge would compact it
     app.hub.write(|s| s.done(1, "alice", Some("x"), Some("bob"), &mut t)).unwrap();
-    end(&mut app, 99_000);
+    end(&mut app, 149_999);
     assert!(!tried(&app));
     // and a big one is compacted
     end(&mut app, 150_000);
@@ -2464,13 +2465,16 @@ fn a_turn_ending_with_no_task_under_way_compacts_a_big_context() {
 #[test]
 fn a_merge_compacts_a_context_past_100k_or_half_a_small_window() {
     // a 1M window: 100k, not 500k
-    assert!(!compacts_after_merge(99_999, 1_000_000));
-    assert!(compacts_after_merge(100_000, 1_000_000));
-    assert!(compacts_after_merge(220_000, 1_000_000));
+    assert!(!compacts(99_999, 1_000_000, COMPACT_AT));
+    assert!(compacts(100_000, 1_000_000, COMPACT_AT));
+    assert!(compacts(220_000, 1_000_000, COMPACT_AT));
     // a window under 200k: its half
-    assert!(!compacts_after_merge(59_999, 120_000) && compacts_after_merge(60_000, 120_000));
+    assert!(!compacts(59_999, 120_000, COMPACT_AT) && compacts(60_000, 120_000, COMPACT_AT));
     // no window known yet: not
-    assert!(!compacts_after_merge(300_000, 0));
+    assert!(!compacts(300_000, 0, COMPACT_AT));
+    // a turn with no task: 150k, or half a window under 300k
+    assert!(!compacts(149_999, 1_000_000, TURN_COMPACT_AT) && compacts(150_000, 1_000_000, TURN_COMPACT_AT));
+    assert!(compacts(100_000, 200_000, TURN_COMPACT_AT));
 }
 
 #[test]
