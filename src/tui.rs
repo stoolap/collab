@@ -132,6 +132,14 @@ fn is_plan(e: &Entry) -> bool {
     matches!(e.kind, Kind::Post { .. }) && e.post > 0 && e.text.starts_with("[plan] ")
 }
 
+impl App {
+    /// The newest plan in entry `i`'s conversation, to review from My
+    /// messages.
+    fn plan_in(&self, i: usize) -> Option<usize> {
+        self.thread(i).into_iter().rev().find(|&j| is_plan(&self.entries[j]))
+    }
+}
+
 /// collab's notice of a release's notes or an installed update.
 fn is_update(e: &Entry) -> bool {
     e.who == SYSTEM && e.kind == Kind::Info && matches!(e.topic.as_str(), "news" | "update")
@@ -2911,6 +2919,9 @@ impl App {
                     self.sel = Some(i);
                     return;
                 }
+                // Ctrl+R reviews a plan in it, as Enter on its card in the
+                // stream does (semih #6282)
+                (Some(i), KeyCode::Char('r')) if ctrl && let Some(p) = self.plan_in(i) => return self.open_plan(p),
                 // its lines from the newest up
                 (Some(_), KeyCode::PageUp) => return self.panel = Some((Panel::Inbox, scroll.saturating_add(10).min(self.panel_end.get()))),
                 (Some(_), KeyCode::PageDown) => return self.panel = Some((Panel::Inbox, scroll.saturating_sub(10))),
@@ -4723,7 +4734,11 @@ impl App {
                         lines.push(Line::raw(""));
                     }
                     lines.pop();
-                    " My messages · Esc back · Ctrl+G show in stream · PgUp PgDn scroll "
+                    if self.plan_in(i).is_some() {
+                        " My messages · Ctrl+R review the plan · Esc back · Ctrl+G show in stream · PgUp PgDn scroll "
+                    } else {
+                        " My messages · Esc back · Ctrl+G show in stream · PgUp PgDn scroll "
+                    }
                 }
                 // the posts to the person as a mail list: a row a
                 // conversation, newest first, the picked one marked
@@ -9203,6 +9218,42 @@ mod tests {
         // taken away, the members' name or Collab comes back
         app.submit("/rename -");
         assert!(app.opts.name.is_none() && !app.paths.data.join(NAME_FILE).exists());
+    }
+
+    #[test]
+    fn a_plan_read_in_my_messages_is_reviewed_with_ctrl_r() {
+        // semih #6282: no need to find it in the stream
+        let mut app = app();
+        for (id, kind) in [(1, "question"), (2, "plan")] {
+            app.posted(Posted {
+                id,
+                author: "bob".into(),
+                kind: kind.into(),
+                body: format!("@semih the {kind}\n\n1. the lexer"),
+                mentions: vec!["semih".into()],
+                about: Default::default(),
+            });
+        }
+        let at = |app: &App, id| app.entries.iter().position(|e| e.post == id).unwrap();
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 20)).unwrap();
+        let mut draw = |app: &mut App| {
+            term.draw(|f| app.draw(f)).unwrap();
+            buffer_text(term.backend().buffer(), false)
+        };
+        let ctrl_r = KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL);
+        // a question: its hint has no review, Ctrl+R is the stream's search
+        app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+        app.read(Some(at(&app, 1)));
+        assert!(!draw(&mut app).contains("Ctrl+R review"));
+        app.key(ctrl_r);
+        assert!(matches!(app.panel, Some((Panel::Inbox, _))) && app.searching.is_some());
+        app.searching = None;
+        // a plan: its hint says Ctrl+R, which opens its Plan panel
+        app.read(Some(at(&app, 2)));
+        assert!(draw(&mut app).contains("Ctrl+R review the plan"));
+        app.key(ctrl_r);
+        assert!(app.panel == Some((Panel::Plan, 0)) && app.plan.as_ref().is_some_and(|p| p.0 == at(&app, 2)));
+        assert!(draw(&mut app).contains("a Approve   b Send back"));
     }
 
     #[test]
