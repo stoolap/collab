@@ -362,7 +362,8 @@ pub struct Agent {
     brief_note: String,
     /// A /compact waits for the turn running to end.
     compact_due: bool,
-    /// Its turn is a /compact: its end is no work boundary to compact at.
+    /// Its turn is a /compact: neither its end nor a merge on the way
+    /// compacts it again.
     compacting: bool,
     /// A /context waits for the turn running to end.
     context_due: bool,
@@ -509,8 +510,12 @@ impl Agent {
 
     /// Compacts its context, keeping what its work goes on from: now if it
     /// is idle, else once its turn ends. A member not running has nothing to
-    /// compact.
+    /// compact, and one compacting now nothing more: a second would only
+    /// summarize the summary.
     pub fn compact(&mut self) -> io::Result<()> {
+        if self.compacting {
+            return Ok(());
+        }
         match self.status {
             Status::Working | Status::Asking => {
                 self.compact_due = true;
@@ -650,11 +655,6 @@ impl Agent {
         line.push(b'\n');
         p.stdin.write_all(&line)?;
         p.stdin.flush()
-    }
-
-    /// Whether the turn running is a /compact.
-    pub fn compacting(&self) -> bool {
-        self.compacting
     }
 
     pub fn on_turn_end(&mut self, cost: f64, window: u64) {
@@ -1655,6 +1655,17 @@ mod tests {
         a.on_turn_end(0.0, 0);
         assert!(a.flush(0, || None).is_err());
         assert!(!a.compact_due && a.queue.len() == 1);
+        // a /compact running: a merge or its own turn's end asks none more
+        // (Fable via semih #6768: a summary of the summary)
+        a.status = Status::Working;
+        a.compacting = true;
+        a.compact().unwrap();
+        assert!(!a.compact_due);
+        // its end: the next one may come
+        a.on_turn_end(0.0, 0);
+        a.status = Status::Working;
+        a.compact().unwrap();
+        assert!(a.compact_due);
     }
 
     #[test]

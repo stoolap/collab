@@ -2659,7 +2659,6 @@ impl App {
                 if !is_error
                     && !self.waiting
                     && !self.paused
-                    && !self.agents[i].compacting()
                     && compacts(self.agents[i].context, w, TURN_COMPACT_AT)
                     && !self.works_on(&name)
                     && let Err(e) = self.agents[i].compact()
@@ -2743,6 +2742,11 @@ impl App {
                 };
                 let ix = self.entry(&name, Some(i), Kind::Info, text, String::new());
                 self.entries[ix].topic = "compacted".into();
+                // its context is the summary now, not what the last reply
+                // said: a merge before its next reply sees no big context
+                if after > 0 {
+                    self.agents[i].context = after;
+                }
                 // the board it read may be gone from its context: whole again
                 self.hub.forget_board(&name);
                 // a summary may drop what it holds and owes: the board's word

@@ -2460,6 +2460,11 @@ fn a_turn_ending_with_no_task_under_way_compacts_a_big_context() {
     // and a big one is compacted
     end(&mut app, 150_000);
     assert!(tried(&app));
+    // its compaction's numbers are its context at once, so a merge before
+    // its next reply sees the summary, not the 150k (semih #6768)
+    app.agent_event(0, AgentEvent::Compacted { auto: false, before: 150_000, after: 12_000 });
+    assert_eq!(app.agents[0].context, 12_000);
+    assert!(!compacts(app.agents[0].context, 1_000_000, COMPACT_AT));
 }
 
 #[test]
