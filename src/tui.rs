@@ -4874,7 +4874,7 @@ impl App {
                     " Members · ↑↓ scroll · Esc closes "
                 }
             };
-            let p = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(title));
+            let p = Paragraph::new(lines).wrap(Wrap { trim: false }).block(Block::default().borders(Borders::ALL).title(hint(title, area.width)));
             // as high as the lines need, wrapped as drawn (borders in), up
             // to the screen; it scrolls as far as its last line
             let need = p.line_count(area.width).min(u16::MAX as usize) as u16;
@@ -9254,6 +9254,13 @@ mod tests {
         app.key(ctrl_r);
         assert!(app.panel == Some((Panel::Plan, 0)) && app.plan.as_ref().is_some_and(|p| p.0 == at(&app, 2)));
         assert!(draw(&mut app).contains("a Approve   b Send back"));
+        // at 80 columns the hint drops whole parts, Ctrl+R kept
+        app.panel = Some((Panel::Inbox, 0));
+        app.read(Some(at(&app, 2)));
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 20)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        let s = buffer_text(term.backend().buffer(), false);
+        assert!(s.contains("┌ My messages · Ctrl+R review the plan · Esc back · Ctrl+G show in stream ─"), "{s}");
     }
 
     #[test]
