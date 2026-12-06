@@ -51,9 +51,10 @@ In any other terminal, the same group:
 
 ## Requirements
 
-- Linux or macOS (collab listens on a unix socket)
+- Linux, macOS or Windows
 - Rust 1.99 or newer, only to build it yourself
-- git
+- git; on Windows [Git for Windows](https://gitforwindows.org), whose bash
+  runs the check and `$` commands
 - [Claude Code](https://docs.anthropic.com/en/docs/claude-code), logged in:
   the `claude` command on `PATH`
 - Optional: `gh`, logged in, for the titles and states of the pull requests
@@ -73,9 +74,8 @@ On Windows, into `%LOCALAPPDATA%\Programs\collab`, from PowerShell:
 irm https://raw.githubusercontent.com/stoolap/collab/main/install.ps1 | iex
 ```
 
-Releases are built for Linux, macOS and Windows, on x86_64 and arm64. On
-Windows the check and `$` commands run in Git for Windows' bash when it is
-installed, else in `cmd`. To build it yourself:
+Releases are built for Linux, macOS and Windows, on x86_64 and arm64. To
+build it yourself:
 
 ```sh
 cargo install --git https://github.com/stoolap/collab
@@ -219,7 +219,8 @@ chat, the same panels as tern's windows.
   conflicts; once approved it calls `ready`, and collab fast-forwards the main
   checkout to that commit.
 - **Data.** A project's messages, tasks and worktrees live in
-  `~/.collab/<project>/<id>/` (`COLLAB_HOME` moves it), in a
+  `~/.collab/<project>/<id>/` (`%USERPROFILE%\.collab` on Windows;
+  `COLLAB_HOME` moves it), in a
   [Stoolap](https://github.com/stoolap/stoolap) database. In the repository
   collab adds only each member's branch, `collab/<name>`, and its worktree;
   the main checkout changes only when a branch is merged.
