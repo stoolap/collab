@@ -693,7 +693,7 @@ impl Agent {
         // every call is checked against the group's rules before it runs
         let hooks =
             json!({"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": hook_command(&exe, &paths.data, &self.name)}]}]}});
-        let mut cmd = Command::new("claude");
+        let mut cmd = Command::new(crate::paths::claude());
         cmd.arg("--mcp-config").arg(mcp.to_string()).arg("--settings").arg(hooks.to_string()).arg("--append-system-prompt").arg(self.place(paths, &opts.human));
         if let Some(m) = self.model.as_ref().or(opts.model.as_ref()) {
             cmd.args(["--model", m]);

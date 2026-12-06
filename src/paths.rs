@@ -119,15 +119,26 @@ const PICKS: &str = "picks";
 fn home_data(root: &Path) -> io::Result<PathBuf> {
     let home = match std::env::var_os("COLLAB_HOME") {
         Some(h) => PathBuf::from(h),
-        None => std::env::var_os("HOME")
-            .or_else(|| std::env::var_os("USERPROFILE"))
-            .map(PathBuf::from)
-            .ok_or_else(|| io::Error::other("no HOME for ~/.collab"))?
-            .join(".collab"),
+        None => user_home().ok_or_else(|| io::Error::other("no HOME for ~/.collab"))?.join(".collab"),
     };
     // a ? would end the database's path in its DSN
     let name = root.file_name().map_or("root".into(), |n| n.to_string_lossy().replace('?', "_"));
     Ok(home.join(name).join(format!("{:08x}", fnv1a(root.as_os_str().as_encoded_bytes()) >> 32)))
+}
+
+/// The user's home: HOME, else Windows' USERPROFILE.
+fn user_home() -> Option<PathBuf> {
+    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from)
+}
+
+/// Claude Code's program: claude when it is on PATH, as before; else
+/// where its native installer puts it, ~/.local/bin, which a shell (as
+/// Windows' by default) may not have on PATH (semih #6481).
+pub fn claude() -> PathBuf {
+    let name = format!("claude{}", std::env::consts::EXE_SUFFIX);
+    let on_path = std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(&name).is_file()));
+    let local = user_home().map(|h| h.join(".local").join("bin").join(&name)).filter(|p| !on_path && p.is_file());
+    local.unwrap_or_else(|| "claude".into())
 }
 
 fn fnv1a(bytes: &[u8]) -> u64 {

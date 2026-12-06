@@ -48,7 +48,11 @@ pub fn run(dir: &Path) -> std::io::Result<bool> {
     let paths = Paths::near(dir)?;
     let root = paths.root.as_path();
     let key = std::env::var_os("ANTHROPIC_API_KEY").is_some_and(|k| !k.is_empty());
-    let mut lines = claude(output("claude", &["--version"], None), output("claude", &["auth", "status"], None), key);
+    // found off PATH, its version line says where
+    let exe = crate::paths::claude();
+    let off_path = exe.as_os_str() != "claude";
+    let v = output(&exe, &["--version"], None).map(|(ok, v)| if off_path { (ok, format!("{} at {}", first(&v), exe.display())) } else { (ok, v) });
+    let mut lines = claude(v, output(&exe, &["auth", "status"], None), key);
     lines.extend(git(output("git", &["--version"], None), output("git", &["rev-parse", "--verify", "HEAD"], Some(root)).is_some_and(|o| o.0), root));
     lines.extend(gh(output("gh", &["--version"], None), output("gh", &["auth", "status"], None).is_some_and(|o| o.0)));
     lines.push(version(update::latest(), update::automatic()));
@@ -75,7 +79,7 @@ fn shown(l: &Line) -> String {
 
 /// Whether `cmd` ran and succeeded, and the first line it wrote; None when
 /// it is not there.
-fn output(cmd: &str, args: &[&str], dir: Option<&Path>) -> Option<(bool, String)> {
+fn output(cmd: impl AsRef<std::ffi::OsStr>, args: &[&str], dir: Option<&Path>) -> Option<(bool, String)> {
     let mut c = Command::new(cmd);
     c.args(args).stdin(Stdio::null());
     if let Some(d) = dir {
