@@ -162,7 +162,7 @@ the commands and keys:
 | Alt+↑ | take back your newest message no member has yet, to edit |
 | Tab | take the `/` command or `@` name picked |
 | Esc | close a panel; else clear the message |
-| Ctrl+T | the task board |
+| Ctrl+T | the task board, with the last tasks finished |
 | Ctrl+B | the branches: each member's, the last commits and the pull requests, with the change picked |
 | Ctrl+O | the members: what each does, its context, spend and tasks, and its model and effort to switch |
 | Ctrl+P | My Messages: the posts to you, each thread with a reply box; a plan read there is reviewed with Ctrl+R (Review in tern) |
