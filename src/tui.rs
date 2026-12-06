@@ -980,10 +980,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
     }
     // and nothing it started runs on: a check, the person's $ commands
     crate::server::stop_check();
-    if !app.shells.is_empty() {
-        let groups: Vec<String> = app.shells.iter().map(|pid| format!("-{pid}")).collect();
-        let _ = std::process::Command::new("kill").arg("-KILL").arg("--").args(&groups).stderr(std::process::Stdio::null()).status();
-    }
+    let _ = crate::proc::kill_groups(&app.shells, false);
     if app.restart && !app.input.is_empty() {
         let _ = std::fs::write(app.paths.data.join(DRAFT_FILE), app.input.text());
     }
@@ -2239,15 +2236,15 @@ impl App {
         let Some(tx) = self.tx.clone() else { return };
         // its errors in order with its output, as a member's shell gives
         // them; in a process group of its own, so /stop $ ends what it started
-        use std::os::unix::process::CommandExt;
-        let child = std::process::Command::new("sh")
-            .arg("-c")
-            .arg(format!("exec 2>&1\n{cmd}"))
-            .current_dir(&self.paths.root)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::piped())
-            .process_group(0)
-            .spawn();
+        let child = crate::proc::own_group(
+            std::process::Command::new("sh")
+                .arg("-c")
+                .arg(format!("exec 2>&1\n{cmd}"))
+                .current_dir(&self.paths.root)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped()),
+        )
+        .spawn();
         let child = match child {
             Ok(c) => c,
             Err(e) => return self.tool_ended(ix, true, &format!("could not run sh: {e}")),
@@ -2273,12 +2270,10 @@ impl App {
     /// `/stop $`: the person's running `$` commands end, with what they
     /// started.
     fn stop_shells(&mut self) {
-        let groups: Vec<String> = self.shells.iter().map(|pid| format!("-{pid}")).collect();
-        if groups.is_empty() {
+        if self.shells.is_empty() {
             return self.info("no command of yours runs".into());
         }
-        let killed = std::process::Command::new("kill").arg("-TERM").arg("--").args(&groups).stderr(std::process::Stdio::null()).status();
-        if let Err(e) = killed {
+        if let Err(e) = crate::proc::kill_groups(&self.shells, true) {
             self.error(format!("could not stop: {e}"));
         }
     }

@@ -2259,7 +2259,7 @@ static CHECK_GROUP: Mutex<Option<u32>> = Mutex::new(None);
 /// else it runs on after collab is gone. It runs again when collab starts.
 pub fn stop_check() {
     if let Some(pid) = *CHECK_GROUP.lock().unwrap_or_else(|e| e.into_inner()) {
-        let _ = std::process::Command::new("kill").args(["-KILL", &format!("-{pid}")]).stderr(std::process::Stdio::null()).status();
+        let _ = crate::proc::kill_groups(&[pid], false);
     }
 }
 
@@ -2267,20 +2267,20 @@ pub fn stop_check() {
 /// stderr together: how it exited and what it wrote. Past `limit` it is
 /// killed with every process it started, and the status is None.
 fn run_limited(dir: &Path, cmd: &str, target: &Path, limit: Duration) -> io::Result<(Option<std::process::ExitStatus>, String)> {
-    use std::os::unix::process::CommandExt;
     // a file, not a pipe: a full pipe would stall the check while it waits
     let log = dir.with_extension("log");
     let out = std::fs::File::create(&log)?;
-    let mut child = std::process::Command::new("sh")
-        .arg("-c")
-        .arg(cmd)
-        .current_dir(dir)
-        .env("CARGO_TARGET_DIR", target)
-        .stdin(std::process::Stdio::null())
-        .stdout(out.try_clone()?)
-        .stderr(out)
-        .process_group(0)
-        .spawn()?;
+    let mut child = crate::proc::own_group(
+        std::process::Command::new("sh")
+            .arg("-c")
+            .arg(cmd)
+            .current_dir(dir)
+            .env("CARGO_TARGET_DIR", target)
+            .stdin(std::process::Stdio::null())
+            .stdout(out.try_clone()?)
+            .stderr(out),
+    )
+    .spawn()?;
     *CHECK_GROUP.lock().unwrap_or_else(|e| e.into_inner()) = Some(child.id());
     let start = std::time::Instant::now();
     let status = loop {
@@ -2288,7 +2288,7 @@ fn run_limited(dir: &Path, cmd: &str, target: &Path, limit: Duration) -> io::Res
             break Some(s);
         }
         if start.elapsed() >= limit {
-            let _ = std::process::Command::new("kill").args(["-KILL", &format!("-{}", child.id())]).status();
+            let _ = crate::proc::kill_groups(&[child.id()], false);
             let _ = child.wait();
             break None;
         }

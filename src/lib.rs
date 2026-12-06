@@ -20,6 +20,7 @@ pub mod log;
 pub mod mcp;
 pub mod md;
 pub mod paths;
+pub mod proc;
 pub mod prompt;
 pub mod rules;
 pub mod server;
