@@ -703,8 +703,17 @@ impl Agent {
         // every call is checked against the group's rules before it runs
         let hooks =
             json!({"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": hook_command(&exe, &paths.data, &self.name)}]}]}});
+        // the brief in the system prompt, where nothing cuts it, and not in
+        // the server's instructions, which Claude Code cuts at 4096 chars
+        // (16 KB came whole, alice task 698)
+        let brief = crate::mcp::BRIEF.replace("{name}", &self.name).replace("{idle}", crate::mcp::IDLE_MANAGED);
         let mut cmd = Command::new(crate::paths::claude());
-        cmd.arg("--mcp-config").arg(mcp.to_string()).arg("--settings").arg(hooks.to_string()).arg("--append-system-prompt").arg(self.place(paths, &opts.human));
+        cmd.arg("--mcp-config")
+            .arg(mcp.to_string())
+            .arg("--settings")
+            .arg(hooks.to_string())
+            .arg("--append-system-prompt")
+            .arg(format!("{brief}\n\n{}", self.place(paths, &opts.human)));
         if let Some(m) = self.model.as_ref().or(opts.model.as_ref()) {
             cmd.args(["--model", m]);
         }
@@ -784,7 +793,7 @@ impl Agent {
         } else if let Some(s) = &self.origin {
             cmd.args(["--resume", s, "--fork-session"]);
         }
-        if let Some(note) = self.first_note(paths, &opts.human) {
+        if let Some(note) = self.first_note() {
             self.brief_note = note;
             self.brief_due = true;
         }
@@ -812,27 +821,20 @@ impl Agent {
     }
 
     /// What a member starting a conversation is told with its first message:
-    /// one continuing an outside session, the brief; a new one, to understand
-    /// the group before it acts (semih #6341). None for one that resumes.
-    fn first_note(&self, paths: &Paths, human: &str) -> Option<String> {
+    /// one continuing an outside session, that it now goes on in the group,
+    /// whose brief its system prompt has now; a new one, to understand the
+    /// group before it acts (semih #6341). None for one that resumes.
+    fn first_note(&self) -> Option<String> {
         match (&self.session, &self.origin) {
             (Some(_), _) => None,
-            (None, Some(_)) => Some(self.joining_note(paths, human)),
+            (None, Some(_)) => Some(format!(
+                "[collab] This conversation now goes on inside collab: from here on you are @{name}, a member of \
+                 the group your system prompt describes, with collab's tools (read, post, task, claim, done). \
+                 What came before stays yours: bring it to the group where it helps.",
+                name = self.name
+            )),
             (None, None) => Some(NEWCOMER.to_owned()),
         }
-    }
-
-    /// What a member that continues an outside session is told on its first
-    /// message: the brief, which its old system prompt may lack.
-    fn joining_note(&self, paths: &Paths, human: &str) -> String {
-        let brief = crate::mcp::BRIEF.replace("{name}", &self.name).replace("{idle}", crate::mcp::IDLE_MANAGED);
-        format!(
-            "[collab] This conversation now goes on inside collab: from here on you are @{name}, a member of \
-             the group below, with collab's tools (read, post, task, claim, done). What came before stays \
-             yours: bring it to the group where it helps.\n\n{brief}\n\n{place}",
-            name = self.name,
-            place = self.place(paths, human)
-        )
     }
 
     /// Where this member works, for its system prompt.
@@ -1419,6 +1421,10 @@ mod tests {
         }
         // its cache's key as the member's: the same system prompt and server
         assert!(args.iter().any(|x| x == "--append-system-prompt") && args.iter().any(|x| x == "--mcp-config"));
+        // the brief whole in the system prompt, not cut at 4096 as the
+        // server's instructions are (task 698)
+        let system = &args[args.iter().position(|x| x == "--append-system-prompt").unwrap() + 1];
+        assert!(system.starts_with("You are @ann,") && system.contains(crate::mcp::IDLE_MANAGED) && system.contains("collab: the user is @semih"), "{system}");
         // whose server joins nothing: the member's slot, tasks and reviews stay
         let mcp = &args[args.iter().position(|x| x == "--mcp-config").unwrap() + 1];
         assert!(mcp.contains(r#""--btw""#) && !mcp.contains("--managed"), "{mcp}");
@@ -1617,16 +1623,15 @@ mod tests {
     #[test]
     fn a_new_member_is_told_to_understand_the_group_before_it_acts() {
         let tmp = tempfile::tempdir().unwrap();
-        let paths = Paths { root: tmp.path().to_owned(), data: tmp.path().join("data"), dsn: String::new(), sock: tmp.path().join("sock") };
         let new = Agent::new("carol", tmp.path().to_owned(), None, None);
-        assert_eq!(new.first_note(&paths, "semih").as_deref(), Some(NEWCOMER));
+        assert_eq!(new.first_note().as_deref(), Some(NEWCOMER));
         assert!(NEWCOMER.contains("`query` the group's history") && NEWCOMER.contains("decide only then"));
         // one that resumes its conversation knows the group already
         let back = Agent::new("carol", tmp.path().to_owned(), None, Some("s1".into()));
-        assert_eq!(back.first_note(&paths, "semih"), None);
-        // one continuing an outside session gets the brief
+        assert_eq!(back.first_note(), None);
+        // one continuing an outside session is told it goes on in the group
         let joined = Agent::new("carol", tmp.path().to_owned(), Some("o1".into()), None);
-        assert!(joined.first_note(&paths, "semih").is_some_and(|n| n.contains("now goes on inside collab")));
+        assert!(joined.first_note().is_some_and(|n| n.contains("now goes on inside collab")));
     }
 
     #[test]

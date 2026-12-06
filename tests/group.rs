@@ -62,6 +62,12 @@ impl Client {
         let r = c.recv();
         assert_eq!(r["id"], id);
         let brief = r["result"]["instructions"].as_str().unwrap();
+        // one collab runs has the brief in its system prompt, whole (task 698)
+        if !mode.is_empty() {
+            assert!(!brief.contains("You are @"), "{brief}");
+            c.brief = brief.to_owned();
+            return c;
+        }
         assert!(brief.contains(&format!("@{name}")));
         // a PR names no member, neither in its title nor in its body
         // (semih #6262), and its body says nothing of collab
@@ -373,11 +379,10 @@ fn a_decision_the_person_keeps_is_in_every_brief_after() {
         "{}",
         b.brief
     );
-    // the brief leaves room under the cut for what the person keeps
-    for idle in [collab::mcp::IDLE_MANAGED, collab::mcp::IDLE_JOINED] {
-        let longest = collab::mcp::BRIEF.replace("{name}", &"n".repeat(32)).replace("{idle}", idle);
-        assert!(longest.chars().count() + 600 <= collab::mcp::INSTRUCTIONS_MAX, "{}", longest.chars().count());
-    }
+    // the brief of one that joined on its own leaves room under the cut for
+    // what the person keeps; one collab runs has its brief elsewhere
+    let longest = collab::mcp::BRIEF.replace("{name}", &"n".repeat(32)).replace("{idle}", collab::mcp::IDLE_JOINED);
+    assert!(longest.chars().count() + 600 <= collab::mcp::INSTRUCTIONS_MAX, "{}", longest.chars().count());
     let (t, _) = a.call("query", json!({"sql": "SELECT id FROM messages WHERE kept = true"}));
     assert_eq!(t, format!("id\n{old}"));
     // kept past the room: each cut to its first line, the rest counted, the brief whole (Fable review 2, 3)
@@ -385,6 +390,11 @@ fn a_decision_the_person_keeps_is_in_every_brief_after() {
         let id = g.hub.post("semih", "say", &"a long goal ".repeat(40)).unwrap();
         g.hub.write(|s| s.toggle_kept(id)).unwrap();
     }
+    // a member collab runs gets them with the whole room, its brief elsewhere
+    let d = Client::managed(&g, "dave");
+    assert!(d.brief.starts_with("Standing decisions") && d.brief.contains(&format!("#{old} semih [say] no sed on files, ever\n")), "{}", d.brief);
+    assert!(d.brief.contains("goal a long goal a long"), "{}", d.brief);
+    assert!(d.brief.chars().count() <= collab::mcp::INSTRUCTIONS_MAX, "{}", d.brief.chars().count());
     let c = Client::join(&g, "carol");
     assert!(c.brief.chars().count() <= collab::mcp::INSTRUCTIONS_MAX, "{}", c.brief.chars().count());
     assert!(c.brief.contains(&format!("#{old} semih [say] no sed on files, ever\n")), "{}", c.brief);
@@ -995,10 +1005,12 @@ fn a_side_questions_fork_answers_as_the_member_and_joins_nothing() {
         ipc::read_timeout(&w, Some(Duration::from_secs(10))).unwrap();
         let mut f = Client { r: BufReader::new(ipc::clone(&w).unwrap()), w, next: 0, brief: String::new() };
         writeln!(f.w, "collab-hello alice btw").unwrap();
-        // the member's brief and tools: its prompt cache's key
+        // the member's instructions and tools: its prompt cache's key; as a
+        // member collab runs, what the person keeps (here nothing), its
+        // brief in the system prompt
         f.send("initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}));
         let r = f.recv();
-        assert!(r["result"]["instructions"].as_str().unwrap().contains("@alice"), "{r}");
+        assert_eq!(r["result"]["instructions"], "", "{r}");
         f.send("tools/list", json!({}));
         assert_eq!(f.recv()["result"], tools);
         // and no tool runs

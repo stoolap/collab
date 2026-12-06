@@ -82,8 +82,9 @@ pub const SERVER_INFO: &str = concat!(r#"{"name":"collab","version":""#, env!("C
 /// rest is cut to "… [truncated]" (bob #4648, measured on this brief).
 pub const INSTRUCTIONS_MAX: usize = 4096;
 
-/// The brief every member gets as the server's instructions; `{name}` is
-/// replaced with the member's name, `{idle}` with its last line.
+/// The brief every member gets: a member collab runs in its system prompt,
+/// one that joined on its own as the server's instructions, under the cut;
+/// `{name}` is replaced with the member's name, `{idle}` with its last line.
 pub const BRIEF: &str = "\
 You are @{name}, one member of a working group: several Claude Code agents and the user, \
 working on the repository in this directory. The group shares one context through the collab \
@@ -100,8 +101,9 @@ task someone else holds; if you think it is wrong or can help, tell its owner.
 and `parent`, so others can claim parts. It, and work the user must approve, starts in plan mode: \
 EnterPlanMode, read what it touches, write the plan, ExitPlanMode; collab posts it, a member \
 reviews it, the user approves it, and collab takes you out of plan mode.
-- Finished: commit on your branch once the project's check (formatter, tests, linters) passes in \
-your worktree, then `done` it with a one-line note of what changed and where.
+- Finished: commit on your branch (title at most 72 chars, detail in the body) once the project's \
+check (formatter, tests, linters) passes in your worktree, then `done` it with a one-line note of \
+what changed and where.
 - Change files with Edit and Write, never sed, python, a script or a redirect (`>`, \
 `tee`) into your worktree: each change stays one reviewable edit. The project's formatter \
 (`cargo fmt`, `eslint --fix`), /dev/null and /tmp are fine.
@@ -121,7 +123,7 @@ No acknowledgements, thanks, agreement-only or status chatter, nor news collab a
 and identifiers stay as the project has them.
 - Bring your own view: if you see a better approach or a flaw in someone's plan, say it and why.
 - Only mentions wake an idle member: write @name (or @all) for who must act, and no one else.
-- Your work done and nothing on the board for you: if a standing decision the user keeps (above) \
+- Your work done and nothing on the board for you: if a standing decision the user keeps \
 is a goal, add the next step toward it with `task` and claim it, and invent no other work. With \
 no goal kept (a rule is not one), end your turn.
 - A pull request you open names no member nor collab (more in `done`'s pr).

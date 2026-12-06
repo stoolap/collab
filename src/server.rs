@@ -276,9 +276,11 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
     result
 }
 
-/// The answer to `initialize`: the standing decisions, then the brief as
-/// NAME. Claude Code cuts a server's instructions at `mcp::INSTRUCTIONS_MAX`
-/// chars, so what the person keeps comes first.
+/// The answer to `initialize`: the standing decisions, then, for a member
+/// that joined on its own, the brief as NAME; a member collab runs has the
+/// brief in its system prompt (agents.rs claude). Claude Code cuts a
+/// server's instructions at `mcp::INSTRUCTIONS_MAX` chars, so what the
+/// person keeps comes first.
 fn initialize(session: &Session, name: &str, managed: bool, id: Option<&RawValue>, params: Option<&RawValue>, b: &mut Bufs) {
     let version = args::<Initialize>(params).map_or("2025-06-18", |i| i.protocol_version);
     mcp::begin_result(&mut b.out, id);
@@ -288,8 +290,7 @@ fn initialize(session: &Session, name: &str, managed: bool, id: Option<&RawValue
     b.out.extend_from_slice(mcp::SERVER_INFO.as_bytes());
     b.out.extend_from_slice(br#","instructions":"#);
     b.text.clear();
-    let idle = if managed { mcp::IDLE_MANAGED } else { mcp::IDLE_JOINED };
-    let brief = mcp::BRIEF.replace("{name}", name).replace("{idle}", idle);
+    let brief = if managed { String::new() } else { mcp::BRIEF.replace("{name}", name).replace("{idle}", mcp::IDLE_JOINED) };
     standing(session, &mut b.text, mcp::INSTRUCTIONS_MAX.saturating_sub(brief.chars().count()));
     b.text.push_str(&brief);
     mcp::string(&mut b.out, &b.text);
