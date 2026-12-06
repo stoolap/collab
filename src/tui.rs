@@ -812,6 +812,8 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
     // only a member going on with its session: a new one's table is not it
     let resumed: Vec<String> = agents.iter().filter(|a| a.session.is_some()).map(|a| a.name.clone()).collect();
     let usages = kept_usages(&paths, &resumed);
+    // what they spent before a restart is no merge's after it
+    let spent_merged = agents.iter().map(Agent::cost).sum();
     let mut app = App {
         hub,
         paths,
@@ -893,7 +895,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         ask_at: (0, 0),
         claims: HashMap::new(),
         unpriced: Vec::new(),
-        spent_merged: 0.0,
+        spent_merged,
         checked: None,
         unread: Vec::new(),
         opened: Vec::new(),
@@ -11514,6 +11516,9 @@ mod tests {
                 stoolap::Result::Ok(())
             })
             .unwrap();
+        // 9000 spent before a restart, which collab starts from, as run() does
+        app.agents[0].carry(&[(9000.0, 0)]);
+        app.spent_merged = app.agents.iter().map(Agent::cost).sum();
         app.agents[0].on_turn_end(0.75, 0);
         app.hub.set_ready("alice", &marked);
         let body = "@alice marked collab/alice ready to merge into main: 1 commit(s), at x".to_owned();
