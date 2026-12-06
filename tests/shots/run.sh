@@ -18,7 +18,9 @@
 #              MEMBER.next.jsonl, its reply to the next message it is sent
 # `settle N` in a scenario gives collab N rounds of 3 s to catch up: headless
 # waits are app time, and the screen follows the hub only between inputs.
-# Shots are 1200x700: a scenario's clicks are at points of that size.
+# Shots are 1200x700: a scenario's clicks are at points of that size. They
+# are taken at scale 1, a quarter of the pixels (and of the tokens a member
+# reading one spends) of 2; $SCALE=2 sharpens a done shot for the person.
 set -e
 SHOTS=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$SHOTS/../.." && pwd)
@@ -66,6 +68,6 @@ for scenario in "$@"; do
       esac
     done < "$dir/$name.txt"
   } > "$tmp/$name.txt"
-  tern shot "$tmp/$name.txt" --out "$out" --size 1200x700 --theme "${THEME:-dark}"
+  tern shot "$tmp/$name.txt" --out "$out" --size 1200x700 --scale "${SCALE:-1}" --theme "${THEME:-dark}"
   rm -rf "$tmp" "$repo"
 done
