@@ -751,6 +751,8 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
     // in tern the session reads the keys
     let tsp = tsp::connect();
     if tsp.is_none() {
+        // asked before the keys' reader starts, which would take the answer
+        LIGHT.store(light_ground(), std::sync::atomic::Ordering::Relaxed);
         read_keys(tx.clone())?;
     }
     // a newer release, installed in the background, hourly till one is:
@@ -7942,8 +7944,8 @@ fn diff_line(mark: Mark, l: String, w: usize, lang: Option<crate::syntax::Lang>)
             }
             return Line::from(spans);
         }
-        Mark::Del => ("- ", Color::Red, DEL_BG),
-        Mark::Add => ("+ ", Color::Green, ADD_BG),
+        Mark::Del => ("- ", Color::Red, grounds().1),
+        Mark::Add => ("+ ", Color::Green, grounds().0),
     };
     let ground = Style::default().bg(bg);
     let mut spans = vec![Span::styled(sign, ground.fg(sign_fg))];
@@ -7975,6 +7977,64 @@ fn stat_spans(stat: &str) -> Vec<Span<'static>> {
 /// The grounds of a diff's added and removed lines, under their colours.
 const ADD_BG: Color = Color::Rgb(22, 62, 34);
 const DEL_BG: Color = Color::Rgb(72, 24, 28);
+/// The same on a light terminal, where the text is dark (bob, task 672).
+const LIGHT_ADD_BG: Color = Color::Rgb(214, 244, 220);
+const LIGHT_DEL_BG: Color = Color::Rgb(252, 222, 224);
+
+/// Whether the terminal's background is light, asked as the screen starts.
+static LIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A diff's added and removed grounds for the terminal's background.
+fn grounds() -> (Color, Color) {
+    grounds_for(LIGHT.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+fn grounds_for(light: bool) -> (Color, Color) {
+    if light { (LIGHT_ADD_BG, LIGHT_DEL_BG) } else { (ADD_BG, DEL_BG) }
+}
+
+/// Whether the terminal's background is light: asks it with OSC 11 and
+/// waits up to 200 ms for its answer; dark when it gives none.
+fn light_ground() -> bool {
+    use std::io::IsTerminal;
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() || crossterm::terminal::enable_raw_mode().is_err() {
+        return false;
+    }
+    let mut out = io::stdout();
+    let _ = out.write_all(b"\x1b]11;?\x07").and_then(|()| out.flush());
+    let (mut got, end) = (Vec::new(), Instant::now() + Duration::from_millis(200));
+    while !got.ends_with(b"\x07") && !got.ends_with(b"\x1b\\") {
+        let left = end.saturating_duration_since(Instant::now()).as_millis() as i32;
+        let mut fd = libc::pollfd { fd: 0, events: libc::POLLIN, revents: 0 };
+        // SAFETY: one pollfd for stdin, a buffer it reads into within its length
+        if left == 0 || unsafe { libc::poll(&mut fd, 1, left) } <= 0 {
+            break;
+        }
+        let mut buf = [0u8; 64];
+        let n = unsafe { libc::read(0, buf.as_mut_ptr().cast(), buf.len()) };
+        if n <= 0 {
+            break;
+        }
+        got.extend_from_slice(&buf[..n as usize]);
+    }
+    let _ = crossterm::terminal::disable_raw_mode();
+    is_light(&String::from_utf8_lossy(&got))
+}
+
+/// Whether an OSC 11 answer ("…rgb:ffff/ffff/ffff…") names a light colour.
+fn is_light(answer: &str) -> bool {
+    let Some(rgb) = answer.split("rgb:").nth(1) else { return false };
+    let parts: Vec<f64> = rgb
+        .split('/')
+        .take(3)
+        .filter_map(|p| {
+            let hex: String = p.chars().take_while(char::is_ascii_hexdigit).take(4).collect();
+            let v = u32::from_str_radix(&hex, 16).ok()?;
+            Some(v as f64 / ((1u64 << (4 * hex.len())) - 1) as f64)
+        })
+        .collect();
+    matches!(parts[..], [r, g, b] if 0.299 * r + 0.587 * g + 0.114 * b > 0.5)
+}
 
 /// How long a call took, for its line: none under a second.
 fn took(d: std::time::Duration) -> Option<String> {
@@ -8990,6 +9050,19 @@ mod tests {
         // one member's stream shows every call
         app.filter = Filter::Agent(0);
         assert_eq!(shown(&app).len(), 5);
+    }
+
+    #[test]
+    fn a_light_terminal_gets_light_diff_grounds() {
+        // xterm's answers, BEL or ST ended, in 4, 2 and 1 hex digits
+        assert!(is_light("\x1b]11;rgb:ffff/ffff/ffff\x07"));
+        assert!(is_light("\x1b]11;rgb:fa/f8/f5\x1b\\"));
+        assert!(!is_light("\x1b]11;rgb:1e1e/1e1e/2e2e\x07"));
+        assert!(!is_light("\x1b]11;rgb:0/0/0\x07"));
+        // no answer, or one collab cannot read: the dark grounds
+        assert!(!is_light(""));
+        assert!(!is_light("\x1b]11;rgb:zz/ff\x07"));
+        assert_eq!((grounds_for(false), grounds_for(true)), ((ADD_BG, DEL_BG), (LIGHT_ADD_BG, LIGHT_DEL_BG)));
     }
 
     #[test]
