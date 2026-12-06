@@ -42,6 +42,22 @@ pub const ALLOWED: &str = "allowed";
 /// and the user's own config still load.
 const NO_CONNECTORS: (&str, &str) = ("ENABLE_CLAUDEAI_MCP_SERVERS", "false");
 
+/// The built-in tools a member starts with: what its work uses. Each tool's
+/// definition is in every call's prefix; Claude Code's full set made it 30k
+/// tokens, this with skill descriptions cut 18k, skills kept (task 725,
+/// semih #6978, #6982). collab's own tools come from its server, not this.
+const TOOLS: &str = "Bash,Read,Edit,Write,EnterPlanMode,ExitPlanMode,ToolSearch,WebSearch,WebFetch,AskUserQuestion,TaskStop,Skill";
+
+/// The person's own list in `COLLAB_TOOLS` (`set`) over [`TOOLS`];
+/// `default` is Claude Code's full set, no `--tools` at all.
+fn tools(set: Option<&str>) -> Option<&str> {
+    match set {
+        Some("default") => None,
+        Some(t) => Some(t),
+        None => Some(TOOLS),
+    }
+}
+
 /// The /compact collab sends, with what its summary keeps: what is lost is
 /// read again after it, at a cost (semih's token report, #6753).
 const COMPACT: &str = "/compact Keep: the tasks you hold or review (ids, titles, state), your branch and what on it is not merged, \
@@ -725,9 +741,13 @@ impl Agent {
             "args": ["mcp", "--as", self.name, mode, paths.root],
             "alwaysLoad": true,
         }}});
-        // every call is checked against the group's rules before it runs
-        let hooks =
-            json!({"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": hook_command(&exe, &paths.data, &self.name)}]}]}});
+        // every call is checked against the group's rules before it runs; a
+        // skill's description cut at 250 characters, when to use it, in
+        // every call's prefix (task 725)
+        let hooks = json!({
+            "hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": hook_command(&exe, &paths.data, &self.name)}]}]},
+            "skillListingMaxDescChars": 250,
+        });
         // the brief in the system prompt, where nothing cuts it, and not in
         // the server's instructions, which Claude Code cuts at 4096 chars
         // (16 KB came whole, alice task 698)
@@ -739,6 +759,9 @@ impl Agent {
             .arg(hooks.to_string())
             .arg("--append-system-prompt")
             .arg(format!("{brief}\n\n{}", self.place(paths, &opts.human)));
+        if let Some(t) = tools(std::env::var("COLLAB_TOOLS").ok().as_deref()) {
+            cmd.args(["--tools", t]);
+        }
         if let Some(m) = self.model.as_ref().or(opts.model.as_ref()) {
             cmd.args(["--model", m]);
         }
@@ -1471,6 +1494,16 @@ mod tests {
         let env = cmd.get_envs().find(|(k, _)| *k == NO_CONNECTORS.0).and_then(|(_, v)| v);
         assert_eq!(env.is_some(), std::env::var_os(NO_CONNECTORS.0).is_none(), "{env:?}");
         assert!(env.is_none_or(|v| v == NO_CONNECTORS.1));
+        // the short built-in tool list and skill descriptions, as the member's
+        // (task 725); COLLAB_TOOLS changes the list, `default` drops it
+        if std::env::var_os("COLLAB_TOOLS").is_none() {
+            assert!(has(&["--tools", TOOLS]), "{args:?}");
+        }
+        assert!(TOOLS.split(',').any(|t| t == "Skill"));
+        assert_eq!(tools(Some("Bash,Read")), Some("Bash,Read"));
+        assert_eq!(tools(Some("default")), None);
+        let settings = &args[args.iter().position(|x| x == "--settings").unwrap() + 1];
+        assert!(settings.contains(r#""skillListingMaxDescChars":250"#) && settings.contains("PreToolUse"), "{settings}");
         // nothing allowed: no tool runs, collab's own neither
         assert!(!args.iter().any(|x| x == "--allowedTools"));
         assert!(args.last().unwrap().ends_with("why so slow?"));

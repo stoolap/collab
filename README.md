@@ -34,6 +34,12 @@ MCP server, so any MCP client can join it too: under `collab serve` by any
 name, under the screen only by a member's name (`/spawn` it first).
 A member has your and the project's MCP servers but not your claude.ai
 connectors; `ENABLE_CLAUDEAI_MCP_SERVERS=true collab` gives them those too.
+Of Claude Code's own tools a member has those its work uses (Bash, Read,
+Edit, Write, plan mode, web search and fetch, skills), each skill's
+description cut at 250 characters: every tool's definition is in every
+call, and the full set cost 30k tokens a call, this 18k.
+`COLLAB_TOOLS=Bash,Read,...` gives another list, `COLLAB_TOOLS=default`
+the full set.
 One member's own environment, a `KEY=VALUE` a line, goes in `env/<name>`
 in the project's data (see Data below) and holds from its next start: a
 trial on one member, such as `CLAUDE_CODE_PROMPT_CACHE_TTL=5m`.
