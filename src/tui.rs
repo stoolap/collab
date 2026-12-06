@@ -1739,7 +1739,22 @@ impl App {
                 self.titles.insert(id, title.to_owned());
             }
             self.answered(ix);
+            let (body, about) = (self.entries[ix].text.clone(), self.entries[ix].about.clone());
+            self.plan_waits(&body, &about);
         }
+    }
+
+    /// collab's notice that a plan now waits for the person: the plan post
+    /// itself is for them from now, in My messages with its Approve, as no
+    /// member posts them a second message for it (semih #6513). Its entry.
+    fn plan_waits(&mut self, body: &str, about: &crate::store::About) -> Option<usize> {
+        if about.step.as_deref() != Some(crate::server::PLAN_WAITS) {
+            return None;
+        }
+        let n: i64 = body.split_once("plan #")?.1.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()?;
+        let ix = self.entries.iter().rposition(|e| e.post == n && is_plan(e))?;
+        self.entries[ix].kind = Kind::Post { to_me: true };
+        Some(ix)
     }
 
     /// Settles the notice an earlier one of the same task or branch waited
@@ -1798,6 +1813,12 @@ impl App {
         let open = matches!(self.panel, Some((Panel::Inbox, _))) && self.reading.is_some_and(|r| self.thread(r).contains(&ix));
         if kind == (Kind::Post { to_me: true }) && !open {
             self.unread.push(ix);
+        }
+        if p.author == SYSTEM
+            && let Some(plan) = self.plan_waits(&p.body, &p.about)
+        {
+            self.bell();
+            self.unread.push(plan);
         }
         if let Some(i) = self.agents.iter().position(|a| a.name == p.author) {
             // only what the member says after its post repeats it
@@ -9230,18 +9251,31 @@ mod tests {
         assert!(app.agents[0].planning);
         let last = app.hub.write(|s| s.last_ids()).unwrap().0;
         let id = (1..=last).rev().find(|&id| app.hub.write(|s| s.plan(id)).unwrap().is_some()).expect("no plan posted");
-        // no group joined here, so no reviewer: it waits for the person,
-        // who is told by name
+        // no group joined here, so no reviewer: it waits for the person;
+        // collab notes it, and no member posts them a second message
         assert_eq!(app.hub.write(|s| s.plan(id)).unwrap(), Some(("alice".into(), "plan.user".into(), None)));
         let mut told = Vec::new();
         app.hub.write(|s| s.recent(1, &mut told)).unwrap();
-        assert_eq!(
-            (told[0].author.as_str(), told[0].body.as_str()),
-            (
-                "alice",
-                &*format!("@semih re://{id} alice's plan #{id} waits for your approval: Approve on it, Review to note its rows, or /review {id} ok|back note")
-            )
-        );
+        let body = format!("@alice's plan #{id} waits for the user's approval; its author stays in plan mode until then.");
+        assert_eq!((told[0].author.as_str(), told[0].body.as_str(), told[0].about.step.as_deref()), (SYSTEM, &*body, Some("plan.user")));
+        // that notice makes the plan itself the person's (semih #6513):
+        // replayed, it is in My messages; posted, unread too
+        let plan = app.entry("alice", None, Kind::Post { to_me: false }, "[plan] 1. split the parser".into(), "1. split the parser".into());
+        app.entries[plan].post = id;
+        let notice = told.pop().unwrap();
+        let about = notice.about.clone();
+        app.replayed(notice);
+        assert!(app.entries[plan].kind == Kind::Post { to_me: true } && !app.unread.contains(&plan));
+        assert!(app.inbox().iter().any(|r| r.0 == plan));
+        app.entries[plan].kind = Kind::Post { to_me: false };
+        let posted = crate::hub::Posted { id: id + 1, author: SYSTEM.into(), kind: "review".into(), body, mentions: Vec::new(), about };
+        app.posted(posted);
+        assert!(app.entries[plan].kind == Kind::Post { to_me: true } && app.unread.contains(&plan));
+        // a reviewer's approval of it does the same; its send-back does not
+        app.entries[plan].kind = Kind::Post { to_me: false };
+        let waits = crate::store::About { step: Some("plan.user".into()), ..Default::default() };
+        assert_eq!(app.plan_waits(&format!("@bob sent back plan #{id} by @alice: no"), &Default::default()), None);
+        assert_eq!(app.plan_waits(&format!("@bob approved plan #{id} by @alice: sound"), &waits), Some(plan));
         // sent back she stays in it; approved she leaves it, once
         assert_eq!(app.plan_settled(id, false), Some(false));
         assert!(app.agents[0].planning && app.hub.write(|s| s.planning("alice")).unwrap());

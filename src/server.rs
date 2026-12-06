@@ -1992,25 +1992,17 @@ pub fn plan(hub: &Hub, author: &str, plan: &str) -> stoolap::Result<String> {
             )
         }
         None => {
-            to_approve(hub, author, id, author)?;
+            let body = format!("@{author}'s plan #{id} waits for the user's approval; its author stays in plan mode until then.");
+            hub.notice_to("review", &body, None, About { step: Some(PLAN_WAITS.into()), ..About::of(author, None, None) })?;
             format!("collab posted your plan as #{id}: the user approves it. Stay in plan mode and end your turn; you are woken with the verdict.")
         }
     })
 }
 
-/// Tells the person plan `id` by `author` waits for their approval: a post
-/// from `actor` (its reviewer, or its author when no one reviews it) naming
-/// them, so it is a message for them, as collab's notices are not.
-fn to_approve(hub: &Hub, author: &str, id: i64, actor: &str) -> stoolap::Result<i64> {
-    let who = hub.person().map_or("The user".to_owned(), |p| format!("@{p}"));
-    // its author, not named with @, is not woken again
-    // an answer to the plan, so it is read with it (alice #6491)
-    hub.post(
-        actor,
-        "review",
-        &format!("{who} re://{id} {author}'s plan #{id} waits for your approval: Approve on it, Review to note its rows, or /review {id} ok|back note"),
-    )
-}
+/// The step of collab's notice that plan #N (the first "plan #N" in it) now
+/// waits for the person: the TUI puts the plan itself in their My
+/// messages, so no member posts them a second message for it (semih #6513).
+pub const PLAN_WAITS: &str = "plan.user";
 
 /// `reviewer`'s review of plan `id`: approved, it waits for the user's
 /// approval; sent back, its author changes it. False when refused.
@@ -2043,14 +2035,12 @@ pub fn review_plan(hub: &Hub, reviewer: &str, id: i64, approve: bool, note: &str
         let _ = write!(text, "\n- nit: {n}");
     }
     text.push_str(if approve {
-        "\nIt waits for the user's approval (Review on the plan); its author stays in plan mode until then."
+        "\nIt waits for the user's approval (the plan is in their My messages); its author stays in plan mode until then."
     } else {
         "\nIt is back with its author: change it, then call ExitPlanMode again."
     });
-    hub.notice_to("review", &text, Some(&author), About { whom: Some(author.clone()), ..About::of(reviewer, None, None) })?;
-    if approve {
-        to_approve(hub, &author, id, reviewer)?;
-    }
+    let step = approve.then(|| PLAN_WAITS.to_owned());
+    hub.notice_to("review", &text, Some(&author), About { whom: Some(author.clone()), step, ..About::of(reviewer, None, None) })?;
     let _ = write!(out, "{verb} plan #{id}");
     Ok(true)
 }
