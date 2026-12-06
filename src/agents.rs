@@ -702,6 +702,14 @@ impl Agent {
             cmd.args(["--effort", e]);
         }
         cmd.current_dir(&self.dir).env("COLLAB_MEMBER", &self.name);
+        // one that continues an outside session runs in the root, where its
+        // session is; its worktree is its own to change, unasked
+        if self.origin.is_some() {
+            let w = workdir(paths, &self.name);
+            if w != paths.root {
+                cmd.arg("--add-dir").arg(w);
+            }
+        }
         // no claude.ai connectors: they reconnect on most wakes, each time a
         // notice in its context (GitHub #2); the person's own setting wins
         if std::env::var_os(NO_CONNECTORS.0).is_none() {
@@ -824,7 +832,10 @@ impl Agent {
              The user watches your conversation and the group's messages in one stream: end a turn with \
              at most a short line, and never repeat what you posted to the group. "
         );
-        if self.origin.is_some() {
+        // a member that continues an outside session runs where it began, the
+        // root, and works in a worktree of its own like the others
+        let joined = self.origin.as_ref().map(|_| workdir(paths, &self.name)).filter(|w| *w != paths.root);
+        if self.origin.is_some() && joined.is_none() {
             return who
                 + &format!(
                     "You work in the main checkout, {root}, where your conversation began. The other members \
@@ -834,7 +845,11 @@ impl Agent {
                     data = paths.data.display()
                 );
         }
-        if self.dir == paths.root {
+        let who = match &joined {
+            Some(w) => who + &format!("Your conversation began in the main checkout, so your shell starts there: your worktree is {}. ", w.display()),
+            None => who,
+        };
+        if self.dir == paths.root && joined.is_none() {
             return who
                 + "Every member works in this same directory, so coordinate before editing a file \
                    another member may be editing.";
@@ -1320,6 +1335,34 @@ mod tests {
         assert_eq!(git(&main, &["rev-parse", "HEAD"]), git(tmp.path(), &["rev-parse", "HEAD"]));
         assert_eq!(std::fs::read_to_string(main.join("f")).unwrap(), "2\n");
         assert!(main.join("built").exists());
+    }
+
+    #[test]
+    fn a_joined_member_runs_in_the_root_and_changes_its_worktree_unasked() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
+        let opts = Options { model: None, permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None };
+        let a = Agent::new("ann", tmp.path().to_owned(), Some("o1".into()), None);
+        let add_dir = |a: &Agent| {
+            let cmd = a.claude(&paths, &opts, "--managed").unwrap();
+            let args: Vec<String> = cmd.get_args().map(|s| s.to_string_lossy().into_owned()).collect();
+            assert_eq!(cmd.get_current_dir(), Some(tmp.path()));
+            args.iter().position(|x| x == "--add-dir").map(|i| args[i + 1].clone())
+        };
+        // no repository: it works in the root, as told
+        assert_eq!(add_dir(&a), None);
+        assert!(a.place(&paths, "semih").contains("You work in the main checkout"));
+        let git = |args: &[&str]| assert!(Command::new("git").arg("-C").arg(tmp.path()).args(args).status().unwrap().success());
+        git(&["init", "-q", "-b", "main"]);
+        std::fs::write(tmp.path().join(".gitignore"), ".collab\n").unwrap();
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]);
+        // a repository: its own worktree, on collab/ann, added to what it may change
+        let w = paths.data.join("worktrees").join("ann");
+        assert_eq!(add_dir(&a), Some(w.to_string_lossy().into_owned()));
+        let place = a.place(&paths, "semih");
+        assert!(place.contains(&format!("your worktree is {}", w.display())) && place.contains("on the branch collab/ann"), "{place}");
+        // a member of its own is not given one
+        assert_eq!(add_dir(&Agent::new("bob", tmp.path().to_owned(), None, None)), None);
     }
 
     #[test]
