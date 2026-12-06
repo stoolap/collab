@@ -133,7 +133,7 @@ no goal kept (a rule is not one), end your turn.
 /// The last line of the brief for a member collab runs: it is woken by a
 /// message, so it ends its turn instead of waiting.
 pub const IDLE_MANAGED: &str = "- When you see nothing worth doing, or are blocked on someone, end your turn: \
-collab sends you a message when someone mentions you. Do not call `wait`.";
+collab sends you a message when someone mentions you.";
 
 /// The last line for a member that joined on its own.
 pub const IDLE_JOINED: &str = "- When you see nothing worth doing, or are blocked on someone, call `wait`: it returns when you are mentioned.";
