@@ -759,6 +759,13 @@ impl Agent {
         if std::env::var_os(NO_CONNECTORS.0).is_none() {
             cmd.env(NO_CONNECTORS.0, NO_CONNECTORS.1);
         }
+        // this member's own, a KEY=VALUE a line in env/<name> in the data:
+        // a trial on one member, such as a shorter prompt cache (Fable #6921 §2)
+        for l in std::fs::read_to_string(paths.data.join("env").join(&self.name)).unwrap_or_default().lines() {
+            if let Some((k, v)) = l.trim().split_once('=').filter(|(k, _)| !k.is_empty() && !k.starts_with('#')) {
+                cmd.env(k, v);
+            }
+        }
         Ok(cmd)
     }
 
@@ -1467,6 +1474,14 @@ mod tests {
         // nothing allowed: no tool runs, collab's own neither
         assert!(!args.iter().any(|x| x == "--allowedTools"));
         assert!(args.last().unwrap().ends_with("why so slow?"));
+        // its own environment from env/<name>, not another's
+        std::fs::create_dir_all(paths.data.join("env")).unwrap();
+        std::fs::write(paths.data.join("env/ann"), "# trial\nCLAUDE_CODE_PROMPT_CACHE_TTL=5m\n").unwrap();
+        let ttl = |cmd: &Command| cmd.get_envs().find(|(k, _)| *k == "CLAUDE_CODE_PROMPT_CACHE_TTL").and_then(|(_, v)| v).map(|v| v.to_owned());
+        assert_eq!(ttl(&a.btw(&paths, &opts, "q").unwrap().unwrap()).as_deref(), Some("5m".as_ref()));
+        let mut b = Agent::new("bob", tmp.path().to_owned(), None, None);
+        b.session = Some("s2".into());
+        assert_eq!(ttl(&b.btw(&paths, &opts, "q").unwrap().unwrap()), None);
         assert!(!args.last().unwrap().contains("Earlier side questions"));
         assert_eq!(cmd.get_current_dir(), Some(tmp.path()));
     }

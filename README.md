@@ -34,6 +34,9 @@ MCP server, so any MCP client can join it too: under `collab serve` by any
 name, under the screen only by a member's name (`/spawn` it first).
 A member has your and the project's MCP servers but not your claude.ai
 connectors; `ENABLE_CLAUDEAI_MCP_SERVERS=true collab` gives them those too.
+One member's own environment, a `KEY=VALUE` a line, goes in `env/<name>`
+in the project's data (see Data below) and holds from its next start: a
+trial on one member, such as `CLAUDE_CODE_PROMPT_CACHE_TTL=5m`.
 
 In [tern](https://github.com/stencil-hq/tern-sdk), the stream is a chat:
 
