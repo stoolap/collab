@@ -32,6 +32,8 @@ for scenario in "$@"; do
   tmp=$(mktemp -d)
   repo=$tmp/repo
   [ -n "$REPO" ] && repo=/tmp/$REPO
+  # it is removed at the end: one that is there already is not the shot's
+  if [ -e "$repo" ]; then echo "run.sh: $repo is there already" >&2; exit 1; fi
   # a failed shot leaves no repo behind
   trap 'rm -rf "$tmp" "$repo"' EXIT
   mkdir -p "$repo"
