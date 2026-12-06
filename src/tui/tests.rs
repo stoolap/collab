@@ -1,0 +1,3630 @@
+use super::*;
+
+pub(super) fn app() -> App {
+    App::offline(&["alice"])
+}
+
+#[test]
+fn a_compacted_member_is_told_what_it_holds_and_owes() {
+    let mut app = App::offline(&["alice", "bob", "carol"]);
+    let compacted = |app: &mut App, i: usize| app.agent_event(i, AgentEvent::Compacted { auto: true, before: 0, after: 0 });
+    let mine = app.hub.add_task("lexer", "alice", None, &["a test for tabs"], i64::MAX, &mut String::new()).unwrap().unwrap();
+    let theirs = app.hub.add_task("parser", "bob", None, &[], i64::MAX, &mut String::new()).unwrap().unwrap();
+    let done = app.hub.add_task("planner", "alice", None, &[], i64::MAX, &mut String::new()).unwrap().unwrap();
+    app.hub
+        .write(|s| {
+            s.claim(mine, "alice", &mut String::new())?;
+            s.claim(theirs, "bob", &mut String::new())?;
+            s.done(theirs, "bob", Some("n"), Some("alice"), &mut String::new())?;
+            s.claim(done, "alice", &mut String::new())?;
+            s.done(done, "alice", Some("n"), Some("bob"), &mut String::new()).map(|_| ())
+        })
+        .unwrap();
+    app.agents[0].status = Status::Working;
+    compacted(&mut app, 0);
+    let note = &app.agents[0].queue.last().expect("no note").1;
+    assert_eq!(
+        note,
+        &format!(
+            "[collab] Your context was compacted, and its summary may have dropped some of this; the board says:\
+                 \n- task {mine} is yours: lexer\n  - accept: a test for tabs\
+                 \n- task {theirs} by @bob waits on your review: parser\
+                 \n- task {done} is yours, in review by @bob: planner\
+                 \n\nCall `read` for the group's news, then go on."
+        )
+    );
+    // a member that holds and owes nothing is told nothing, nor one with
+    // only its own in review: it has nothing to do; nor one not running,
+    // which this would start
+    app.agents[2].status = Status::Working;
+    compacted(&mut app, 2);
+    assert!(app.agents[2].queue.is_empty());
+    let docs = app.hub.add_task("docs", "carol", None, &[], i64::MAX, &mut String::new()).unwrap().unwrap();
+    app.hub
+        .write(|s| {
+            s.claim(docs, "carol", &mut String::new())?;
+            s.done(docs, "carol", Some("n"), Some("bob"), &mut String::new()).map(|_| ())
+        })
+        .unwrap();
+    compacted(&mut app, 2);
+    assert!(app.agents[2].queue.is_empty());
+    app.agents[0].status = Status::Exited;
+    app.agents[0].queue.clear();
+    compacted(&mut app, 0);
+    assert!(app.agents[0].queue.is_empty());
+}
+
+#[test]
+fn a_side_question_answers_as_the_member_marked_btw() {
+    let mut app = app();
+    let last = |app: &App| app.entries.last().unwrap().text.clone();
+    app.submit("/btw @alice");
+    assert!(last(&app).starts_with("/btw @name QUESTION"));
+    // no conversation yet to fork
+    app.submit("/btw @alice why so slow?");
+    assert_eq!(last(&app), "@alice has no conversation yet to ask aside");
+    // its answer: alice's, marked, then what it cost and that it is aside
+    let r = serde_json::json!({"type": "result", "subtype": "success", "is_error": false, "result": "The planner reads each key twice.",
+            "total_cost_usd": 0.031, "usage": {"cache_read_input_tokens": 120400}});
+    app.btw_answer("alice", "why so slow?".into(), Ok(r));
+    let n = app.entries.len();
+    let answer = &app.entries[n - 2];
+    assert!(answer.kind == Kind::Text && answer.agent == Some(0) && answer.text == "**btw** The planner reads each key twice.");
+    assert_eq!(last(&app), "@alice's side answer: $0.03, 120k tokens read from its cache; not in its conversation");
+    // it joins her side thread, which the next one carries
+    assert_eq!(app.agents[0].side, [("why so slow?".to_owned(), "The planner reads each key twice.".to_owned())]);
+    // it reached for a tool, so one turn ended it with no answer, which
+    // the thread does not keep
+    let r = serde_json::json!({"type": "result", "subtype": "error_max_turns", "is_error": true});
+    app.btw_answer("alice", "and the lexer?".into(), Ok(r));
+    assert_eq!(last(&app), "@alice gave no side answer (error_max_turns)");
+    assert_eq!(app.agents[0].side.len(), 1);
+    // /btw @alice alone forgets the thread
+    app.submit("/btw @alice");
+    assert_eq!(last(&app), "@alice's side questions are forgotten: the next /btw starts afresh");
+    assert!(app.agents[0].side.is_empty());
+}
+
+#[test]
+fn ctrl_d_leaves_and_ctrl_c_does_not() {
+    let mut app = app();
+    app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
+    assert!(!app.quit);
+    // not over a message being written
+    app.input.set("half a thought".into());
+    app.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+    assert!(!app.quit);
+    app.input.set(String::new());
+    app.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+    assert!(app.quit);
+}
+
+/// What one keystroke costs: the key, then a whole frame, with a
+/// stream like a working group's. `cargo test --release keystroke -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn keystroke_cost() {
+    let mut app = app();
+    let post = "**Task 22** is ready for review. The commit is on master: `dbc8d22`.\n\n            - `done` moves the task to **review**; the reviewer is the member other than its owner with the least work.\n            - A new tool, `review(id, approve, note, findings)`: anyone but the owner can review.\n            - `/quit` and `/restart` keep the claims; on start, a member holding a task is woken.";
+    for i in 0..400 {
+        app.posted(Posted { id: i, author: "bob".into(), kind: "review".into(), body: post.into(), mentions: Vec::new(), about: Default::default() });
+        tool(&mut app, &format!("t{i}"), "cargo test 2>&1 | grep -E 'test result' | head -3");
+        app.agent_event(0, AgentEvent::Text(post.into()));
+    }
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 45)).unwrap();
+    let key = |c| KeyEvent::new(KeyCode::Char(c), KeyModifiers::NONE);
+    let n = 300;
+    let t = Instant::now();
+    for _ in 0..n {
+        app.key(key('a'));
+        term.draw(|f| app.draw(f)).unwrap();
+    }
+    let frame = t.elapsed() / n;
+    let t = Instant::now();
+    for _ in 0..n {
+        std::hint::black_box(app.stream_lines(40, 160));
+    }
+    let stream = t.elapsed() / n;
+    let t = Instant::now();
+    for _ in 0..n {
+        app.publish();
+    }
+    let publish = t.elapsed() / n;
+    let t = Instant::now();
+    let s = stale(&std::env::current_dir().unwrap());
+    let stale_t = t.elapsed();
+    eprintln!("key + frame {frame:?}, of it stream_lines {stream:?}, publish {publish:?}; stale() {stale_t:?} ({s:?})");
+    // a member's long answers on screen: each is cut to a few lines
+    let long = format!("{post}\n\n").repeat(100);
+    for _ in 0..3 {
+        app.agent_event(0, AgentEvent::Text(long.clone()));
+    }
+    let t = Instant::now();
+    for _ in 0..n {
+        app.key(key('a'));
+        term.draw(|f| app.draw(f)).unwrap();
+    }
+    eprintln!("with three {} KB texts on screen: key + frame {:?}", long.len() >> 10, t.elapsed() / n);
+}
+
+#[test]
+fn a_text_cut_inside_a_code_block_is_marked() {
+    let mut app = app();
+    let text = "```\na\nb\nc\nd\ne\nf\ng\n```\nh\ni".to_owned();
+    let ix = app.entry("alice", Some(0), Kind::Text, text, String::new());
+    let (lines, rest) = app.render_entry(&app.entries[ix], false, false, 6, 80);
+    let last: String = lines.last().unwrap().spans.iter().map(|s| s.content.as_ref()).collect();
+    assert!(last.ends_with("… 11 lines in all: a click opens them") && rest == Some(lines.len() - 1), "{last:?}");
+    // a cut after a paragraph: no blank line before the mark
+    let ix = app.entry("alice", Some(0), Kind::Text, "1\n2\n3\n4\n5\n6\n7\n\n9".into(), String::new());
+    let (lines, _) = app.render_entry(&app.entries[ix], false, false, 6, 80);
+    assert!(lines[lines.len() - 2].to_string().ends_with('7'), "{lines:?}");
+}
+
+#[test]
+fn enter_opens_an_edit_numbered_in_its_box() {
+    let mut app = app();
+    let text = |app: &App| -> String {
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        buffer_text(term.backend().buffer(), false)
+    };
+    let content = (1..=15).map(|n| format!("let x{n} = {n};")).collect::<Vec<_>>().join("\n");
+    let input = serde_json::json!({ "file_path": "/x/a.rs", "content": content });
+    app.agent_event(0, AgentEvent::ToolUse { id: "1".into(), name: "Write".into(), input });
+    let w = app.entries.len() - 1;
+    assert!(!text(&app).contains("let x15"));
+    // its box: the card's lines, whole, and the call in its title
+    app.sel = Some(w);
+    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    let s = text(&app);
+    assert!(app.detail == Some((w, 0)) && s.contains(" 1 + let x1 = 1;") && s.contains("15 + let x15 = 15;"), "{s}");
+    assert!(s.contains("· Write /x/a.rs · Esc closes") && !s.contains("@@"), "{s}");
+    // the wheel is the box's, the selection behind stays; it all
+    // fits, so it does not scroll
+    app.handle(Ev::Scroll(1));
+    assert_eq!((app.detail, app.sel), (Some((w, 0)), Some(w)));
+}
+
+#[test]
+fn box_shows_a_long_edit_line_whole_and_scrolls_to_its_end() {
+    let mut app = app();
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();
+    // as typed, with a message sent: the arrows are the box's, not the composer's recall
+    app.sent = vec!["@alice go".into()];
+    let key = |app: &mut App, code| app.handle(Ev::Key(KeyEvent::new(code, KeyModifiers::NONE)));
+    // a line wider than the box: the card cuts it, the box goes on
+    // under its text, on its green ground
+    let long = format!("let s = \"{}END\";", "word ".repeat(30));
+    let input = serde_json::json!({ "file_path": "/x/a.rs", "old_string": "a", "new_string": long });
+    app.agent_event(0, AgentEvent::ToolUse { id: "1".into(), name: "Edit".into(), input });
+    let ix = app.entries.len() - 1;
+    term.draw(|f| app.draw(f)).unwrap();
+    assert!(!buffer_text(term.backend().buffer(), false).contains("END"));
+    app.sel = Some(ix);
+    key(&mut app, KeyCode::Enter);
+    term.draw(|f| app.draw(f)).unwrap();
+    let buf = term.backend().buffer();
+    let s = buffer_text(buf, false);
+    let (y, row) = s.lines().enumerate().find(|(_, l)| l.contains("END")).unwrap_or_else(|| panic!("{s}"));
+    assert!(!row.contains('+') && row.contains("word"), "{s}");
+    let x = row.chars().position(|c| c == 'E').unwrap() as u16;
+    assert_eq!(buf[(x, y as u16)].bg, ADD_BG);
+    key(&mut app, KeyCode::Esc);
+    // a long box: PgDn and the wheel stop at its last line, one Up moves it
+    let content = (1..=80).map(|n| format!("let x{n} = {n};")).collect::<Vec<_>>().join("\n");
+    let input = serde_json::json!({ "file_path": "/x/b.rs", "content": content });
+    app.agent_event(0, AgentEvent::ToolUse { id: "2".into(), name: "Write".into(), input });
+    app.sel = Some(app.entries.len() - 1);
+    key(&mut app, KeyCode::Enter);
+    term.draw(|f| app.draw(f)).unwrap();
+    let end = app.detail_end.get();
+    assert!(end > 0 && end < 80, "{end}");
+    for _ in 0..5 {
+        key(&mut app, KeyCode::PageDown);
+        app.handle(Ev::Scroll(1));
+    }
+    assert_eq!(app.detail.unwrap().1, end);
+    term.draw(|f| app.draw(f)).unwrap();
+    assert!(buffer_text(term.backend().buffer(), false).contains("80 + let x80 = 80;"));
+    key(&mut app, KeyCode::Up);
+    assert_eq!((app.detail.unwrap().1, app.input.text()), (end - 1, ""));
+}
+
+#[test]
+fn a_long_edit_line_goes_on_by_cells_in_its_colours() {
+    // a wide character takes two cells: no row is wider than the box
+    let diff = vec![(Mark::Add, "日本".repeat(20))];
+    let (lines, _) = term::edit_lines(&diff, 30, None, usize::MAX, true);
+    assert!(lines.len() == 4 && lines.iter().all(|l| l.width() == 30), "{lines:?}");
+    // a string a row break cuts keeps its colour on the next row
+    let diff = vec![(Mark::Add, format!("let s = \"{}\";", "word ".repeat(10)))];
+    let lang = crate::syntax::lang("a.rs");
+    let (lines, _) = term::edit_lines(&diff, 30, lang, usize::MAX, true);
+    let fg = |l: &Line, word: &str| l.spans.iter().find(|s| s.content.contains(word)).and_then(|s| s.style.fg);
+    assert!(fg(&lines[0], "word").is_some() && fg(&lines[1], "word") == fg(&lines[0], "word"), "{lines:?}");
+    // the card cuts it at its first row
+    assert_eq!(term::edit_lines(&diff, 30, lang, usize::MAX, false).0, lines[..1]);
+}
+
+#[test]
+fn a_text_cut_opens_whole_on_a_click_and_folds_again() {
+    let mut app = app();
+    let text = |app: &App| -> String {
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        buffer_text(term.backend().buffer(), false)
+    };
+    let long = (1..=12).map(|n| format!("row {n}")).collect::<Vec<_>>().join("\n");
+    let ix = app.entry("alice", Some(0), Kind::Text, long, String::new());
+    let short = app.entry("alice", Some(0), Kind::Text, "short".into(), String::new());
+    let s = text(&app);
+    assert!(s.contains("row 8") && !s.contains("row 9") && s.contains("… 12 lines in all: a click opens them"), "{s}");
+    // a click on that line shows the whole in place
+    let row = s.lines().position(|l| l.contains("12 lines in all")).unwrap() as u16;
+    app.handle(Ev::Click(40, row));
+    let s = text(&app);
+    assert!(app.opened.contains(&ix) && s.contains("row 12") && !s.contains("lines in all"), "{s}");
+    // one on its head folds it again
+    let row = s.lines().position(|l| l.contains("row 1")).unwrap() as u16;
+    app.handle(Ev::Click(40, row));
+    assert!(!app.opened.contains(&ix) && !text(&app).contains("row 12"));
+    // a short one is whole already: nothing to click
+    assert!(app.entry_lines(short, false, 6, 80).1.is_empty());
+}
+
+#[test]
+fn wheel_reads_a_tall_answer_from_its_head_and_holds_while_posts_come() {
+    let mut app = app();
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    let mut text = |app: &App| -> String {
+        term.draw(|f| app.draw(f)).unwrap();
+        buffer_text(term.backend().buffer(), false)
+    };
+    let rows = |s: &str| s.lines().filter(|l| l.contains("row ")).map(str::to_owned).collect::<Vec<_>>();
+    let long = (1..=60).map(|n| format!("row {n}")).collect::<Vec<_>>().join("\n");
+    let ix = app.entry("alice", Some(0), Kind::Text, long, String::new());
+    app.entry("alice", Some(0), Kind::Text, "short".into(), String::new());
+    app.opened.push(ix);
+    let s = text(&app);
+    assert!(s.contains("row 60") && s.contains("short") && !s.contains("row 30"), "{s}");
+    // a step up: three rows higher, not the entry before it
+    app.handle(Ev::Scroll(-1));
+    let s = text(&app);
+    assert!(s.contains("row 58") && !s.contains("row 59") && !s.contains("short"), "{s}");
+    assert!(s.contains("↓ more below: Esc returns to the end") && app.sel.is_none(), "{s}");
+    // on up to its head, and no further: one step down moves at once
+    for _ in 0..30 {
+        app.handle(Ev::Scroll(-1));
+    }
+    let s = text(&app);
+    assert!(s.lines().any(|l| l.contains("alice") && l.trim_end().ends_with("row 1")), "{s}");
+    let top = app.lift.get();
+    app.handle(Ev::Scroll(1));
+    text(&app);
+    assert_eq!(app.lift.get(), top - 3);
+    // a post coming in does not move it; the last row counts it
+    let before = text(&app);
+    app.entry("bob", Some(1), Kind::Text, "new post".into(), String::new());
+    let after = text(&app);
+    assert_eq!(rows(&after), rows(&before));
+    assert!(after.contains("↓ 1 newer below: Esc returns to the end"), "{after}");
+    // Esc returns to the end and keeps what is written; a second clears it
+    app.input.insert_str("draft");
+    app.handle(Ev::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
+    let s = text(&app);
+    assert!(s.contains("new post") && !s.contains("below:") && app.input.text() == "draft", "{s}");
+    app.handle(Ev::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
+    assert_eq!(app.input.text(), "");
+    // an entry picked, Esc drops the pick and keeps the draft too (Fable #2)
+    app.input.insert_str("draft");
+    app.handle(Ev::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT)));
+    app.sel = app.sel.or(Some(ix));
+    app.handle(Ev::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
+    assert!(app.sel.is_none() && app.input.text() == "draft");
+    // an entry's box open over a peek: one Esc closes the box (Fable #10)
+    app.peek = Some("alice".into());
+    app.detail = Some((ix, 0));
+    app.handle(Ev::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
+    assert!(app.detail.is_none() && app.peek.is_some());
+    // in a draft of two lines ↑ moves the caret to the first, a second
+    // ↑ picks in the stream; ↓ comes back down (Fable #6)
+    app.input.set("one\ntwo".into());
+    app.handle(Ev::Key(KeyEvent::from(KeyCode::Up)));
+    assert!(app.sel.is_none() && app.input.cursor() == 3);
+    app.handle(Ev::Key(KeyEvent::from(KeyCode::Up)));
+    assert!(app.sel.is_some() && app.input.cursor() == 3);
+    app.sel = None;
+    app.handle(Ev::Key(KeyEvent::from(KeyCode::Down)));
+    assert_eq!(app.input.cursor(), "one\ntwo".len());
+}
+
+#[test]
+fn head_lines_keeps_the_first_lines() {
+    assert_eq!(head_lines("a\nb\nc", 2), "a\nb");
+    assert_eq!(head_lines("a\nb", 5), "a\nb");
+    assert_eq!(head_lines("", 3), "");
+}
+
+fn tool(app: &mut App, id: &str, cmd: &str) {
+    let input = serde_json::json!({ "command": cmd });
+    app.agent_event(0, AgentEvent::ToolUse { id: id.into(), name: "Bash".into(), input });
+}
+
+#[test]
+fn a_member_thinks_again_once_its_calls_are_answered() {
+    let mut app = app();
+    let result = |app: &mut App, id: &str| app.agent_event(0, AgentEvent::ToolResult { id: id.into(), is_error: false, text: "ok".into() });
+    tool(&mut app, "1", "ls");
+    tool(&mut app, "2", "pwd");
+    result(&mut app, "1");
+    assert_eq!(app.agents[0].doing.as_deref(), Some("Bash pwd"), "a call still runs");
+    result(&mut app, "2");
+    assert_eq!(app.agents[0].doing, None);
+    // a call cut off with its turn does not hold the next turn's status
+    tool(&mut app, "3", "sleep 9");
+    app.agents[0].on_turn_end(0.0, 0);
+    tool(&mut app, "4", "ls");
+    result(&mut app, "4");
+    assert_eq!(app.agents[0].doing, None);
+    // a collab call made while one runs: the running one stays named
+    tool(&mut app, "5", "cargo build");
+    app.agent_event(0, AgentEvent::ToolUse { id: "6".into(), name: "mcp__collab__query".into(), input: serde_json::json!({}) });
+    result(&mut app, "6");
+    assert_eq!(app.agents[0].doing.as_deref(), Some("Bash cargo build"));
+}
+
+fn shown(app: &App) -> Vec<String> {
+    app.entries.iter().filter(|e| app.visible(e)).map(|e| e.text.clone()).collect()
+}
+
+#[test]
+fn a_tool_call_is_terns_card_and_a_click_on_its_head_opens_it() {
+    let mut app = app();
+    let result = |id: &str, is_error: bool, text: String| AgentEvent::ToolResult { id: id.into(), is_error, text };
+    let text = |app: &App| -> String {
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        buffer_text(term.backend().buffer(), false)
+    };
+    // a member's plan: its items, the count in the head
+    let todos = serde_json::json!({ "todos": [
+            { "content": "read the code", "status": "completed" },
+            { "content": "write the card", "status": "in_progress" },
+            { "content": "test it", "status": "pending" },
+        ] });
+    app.agent_event(0, AgentEvent::ToolUse { id: "t".into(), name: "TodoWrite".into(), input: todos });
+    app.agent_event(0, result("t", false, "ok".into()));
+    let s = text(&app);
+    assert!(s.contains("TodoWrite") && s.contains("1/3 done") && s.contains("✓ read the code") && s.contains("◐ write the card"), "{s}");
+    // a failure: its exit as a chip, its last 3 lines under it, folded
+    tool(&mut app, "b", "cargo test");
+    let out: String = (1..=30).map(|n| format!("line {n}\n")).collect();
+    app.agent_event(0, result("b", true, format!("Exit code 101\n{out}")));
+    let s = text(&app);
+    assert!(s.contains("Bash cargo test") && s.contains(" exit 101 ") && s.contains("▸"), "{s}");
+    assert!(s.contains("line 28") && s.contains("line 30") && !s.contains("line 27"), "{s}");
+    // a click on its head opens its output's last lines; again, closes it
+    let row = s.lines().position(|l| l.contains("Bash cargo test")).unwrap() as u16;
+    app.handle(Ev::Click(30, row));
+    let s = text(&app);
+    assert!(s.contains("▾") && s.contains("line 11") && !s.contains("line 10\n") && s.contains("10 earlier lines"), "{s}");
+    app.handle(Ev::Click(30, row));
+    assert!(!text(&app).contains("line 11"));
+    // a long edit's lines numbered, folded past EDIT_LINES
+    let old: String = (0..14).map(|n| format!("a{n}\n")).collect();
+    let input = serde_json::json!({ "file_path": "/x/b.rs", "old_string": old, "new_string": "b\n" });
+    app.agent_event(0, AgentEvent::ToolUse { id: "e".into(), name: "Edit".into(), input });
+    let s = text(&app);
+    assert!(s.contains("Edit /x/b.rs") && s.contains("5 more lines"), "{s}");
+}
+
+#[test]
+fn a_run_is_terns_trace_and_a_test_runs_failures_show_as_its_view() {
+    let mut app = app();
+    let text = |app: &App| -> String {
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(110, 40)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        buffer_text(term.backend().buffer(), false)
+    };
+    let result = |id: &str, is_error: bool, text: &str| AgentEvent::ToolResult { id: id.into(), is_error, text: text.into() };
+    tool(&mut app, "1", "ls");
+    app.agent_event(0, result("1", false, "a.rs"));
+    tool(&mut app, "2", "git status");
+    app.agent_event(0, result("2", false, "clean"));
+    tool(&mut app, "3", "cargo test");
+    let out = "Exit code 101\nrunning 2 tests\ntest lex::a ... ok\ntest lex::b ... FAILED\n\nfailures:\n\n---- lex::b stdout ----\nboom\n\nfailures:\n    lex::b\n\ntest result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out\n";
+    app.agent_event(0, result("3", true, out));
+    let s = text(&app);
+    // the run is one line, which a click opens to a line per call
+    let (row, _) = s.lines().enumerate().find(|(_, l)| l.contains("3 tool calls · Bash")).unwrap_or_else(|| panic!("{s}"));
+    assert!(!s.contains("✓ Bash ls"), "{s}");
+    app.handle(Ev::Click(30, row as u16));
+    let s = text(&app);
+    assert!(s.contains("✓ Bash ls") && s.contains("✓ Bash git status") && s.contains("✗ Bash cargo test"), "{s}");
+    assert!(s.contains("1 passed, 1 failed") || s.contains("1 failed"), "{s}");
+    // under one member alone, the failed test run is a card that shows
+    // its counts and the failed test, open
+    app.filter = Filter::Agent(0);
+    let s = text(&app);
+    assert!(s.contains("1 passed") && s.contains("1 failed") && s.contains("lex::b"), "{s}");
+}
+
+#[test]
+fn terns_special_rows_are_drawn_as_its_cards_with_their_buttons() {
+    let mut app = app();
+    let text = |app: &App| -> String {
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 40)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        buffer_text(term.backend().buffer(), false)
+    };
+    // a task sent back stays a card: its head, the task's title under
+    // it, a long note folded past three lines, its facts dim on their own line
+    let note = "one\n\ntwo\n\nthree\n\nfour\n\nfive\n· 14m · $1.20";
+    app.posted(Posted {
+        id: 5,
+        author: SYSTEM.into(),
+        kind: "review".into(),
+        body: format!("@bob sent back task 3 by @alice (Lexer): {note}"),
+        mentions: Vec::new(),
+        about: Default::default(),
+    });
+    let back = app.entries.len() - 1;
+    let s = text(&app);
+    assert!(s.contains("@bob sent back task 3 by @alice") && s.contains("Lexer") && s.contains("14m · $1.20"), "{s}");
+    assert!(s.contains("more lines: a click on the head opens them") && !s.contains("five"), "{s}");
+    // in the stream, not the toast under the status line
+    let row = s.lines().skip(2).position(|l| l.contains("@bob sent back task 3")).unwrap() as u16 + 2;
+    app.handle(Ev::Click(40, row));
+    assert!(app.opened.contains(&back) && text(&app).contains("five"));
+    // the quiet ones in a row are one rail: a line each, joins on one
+    // line, a done with its title and a dot; a click opens its note
+    for (id, kind, body) in
+        [(6, "join", "@carol joined"), (7, "join", "@dan joined"), (8, "done", "@alice finished task 4 (Parser): (tests pass); @bob reviews it")]
+    {
+        app.posted(Posted { id, author: SYSTEM.into(), kind: kind.into(), body: body.into(), mentions: Vec::new(), about: Default::default() });
+    }
+    let done = app.entries.len() - 1;
+    let s = text(&app);
+    assert!(s.contains("┊ · @carol, @dan joined") && s.contains("┊ ○ @alice finished task 4 · Parser ▸"), "{s}");
+    let row = s.lines().position(|l| l.contains("finished task 4")).unwrap() as u16;
+    app.handle(Ev::Click(40, row));
+    assert!(app.opened.contains(&done) && text(&app).contains("tests pass; @bob reviews it"), "{}", text(&app));
+    // a member's thoughts in a row: one rail, who once, a line each,
+    // in full on a click
+    let t = app.entry("alice", Some(0), Kind::Thinking, "the lexer first\nthen the parser".into(), String::new());
+    app.entry("alice", Some(0), Kind::Thinking, "tests after".into(), String::new());
+    let s = text(&app);
+    let at = s.lines().position(|l| l.contains("alice  ∴ the lexer first ▸")).unwrap_or_else(|| panic!("{s}"));
+    assert!(s.lines().nth(at + 1).is_some_and(|l| l.trim_start().starts_with("∴ tests after")), "{s}");
+    app.handle(Ev::Click(40, at as u16));
+    assert!(app.opened.contains(&t) && text(&app).contains("then the parser"));
+    // a compaction is a rule across the stream
+    let c = app.entry(SYSTEM, Some(0), Kind::Info, "@alice compacted".into(), String::new());
+    app.entries[c].topic = "compacted".into();
+    assert!(text(&app).lines().any(|l| l.contains("── @alice compacted · ")));
+    // a failed turn: why, when collab tries again, and Retry, which tells it to go on
+    let f = app.entry("alice", Some(0), Kind::Info, "@alice's turn failed; collab retries at 21:30".into(), "API Error: 529".into());
+    app.entries[f].topic = "failed".into();
+    let s = text(&app);
+    let (row, line) = s.lines().enumerate().find(|(_, l)| l.contains("turn failed")).unwrap();
+    assert!(line.contains("API Error: 529") && line.contains("retries at 21:30") && line.contains(" Retry"), "{s}");
+    let x = line[..line.find(" Retry").unwrap()].chars().count() as u16 + 2;
+    app.handle(Ev::Click(x, row as u16));
+    assert_eq!(app.entries[f].topic, "retried");
+    assert!(text(&app).contains("retried"));
+    // a long why is cut, Retry stays on the line and clicks
+    let f = app.entry("alice", Some(0), Kind::Info, "@alice's turn failed".into(), format!("API Error: 500 {}", "the server said more ".repeat(10)));
+    app.entries[f].topic = "failed".into();
+    let s = text(&app);
+    let (row, line) = s.lines().enumerate().find(|(_, l)| l.contains("API Error: 500")).unwrap();
+    assert!(line.contains("…") && line.trim_end().ends_with(" Retry"), "{s}");
+    let x = line[..line.find(" Retry").unwrap()].chars().count() as u16 + 2;
+    app.handle(Ev::Click(x, row as u16));
+    assert_eq!(app.entries[f].topic, "retried");
+}
+
+#[test]
+fn a_member_s_text_grows_as_it_is_written_and_comes_once() {
+    let mut app = app();
+    let delta = |app: &mut App, d: &str| app.agent_event(0, AgentEvent::Delta(d.into()));
+    delta(&mut app, "\n");
+    assert!(app.entries.is_empty());
+    delta(&mut app, "Rivers car");
+    delta(&mut app, "ry water.");
+    assert_eq!(shown(&app), ["Rivers carry water."]);
+    // the whole text replaces what was written, in the same entry
+    app.agent_event(0, AgentEvent::Text("Rivers carry water.".into()));
+    assert_eq!(shown(&app), ["Rivers carry water."]);
+    assert_eq!(app.turns[0].1, Some(0));
+    // the next text is a new entry; one cut short ends with the turn
+    delta(&mut app, "Next");
+    app.agent_event(0, AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: String::new() });
+    delta(&mut app, "Later");
+    assert_eq!(shown(&app), ["Rivers carry water.", "Next", "@alice's turn ended early (interrupted or failed)", "Later"]);
+}
+
+#[test]
+fn a_members_context_is_asked_on_its_own_once() {
+    let mut app = app();
+    app.tern = true;
+    for _ in 0..2 {
+        app.agents[0].status = Status::Working;
+        app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
+    }
+    // asked after the first turn (here it cannot be reached), not again
+    assert!(app.context_auto.contains("alice"));
+    assert_eq!(shown(&app).iter().filter(|t| t.starts_with("could not reach @alice")).count(), 1);
+}
+
+#[test]
+fn a_context_reply_goes_to_its_sheet_not_the_stream() {
+    // as Claude Code 2.1 wrote it, its later tables cut short
+    let reply = "## Context Usage\n\n**Model:** claude-opus-5-5  \n**Tokens:** 14.6k / 1m (1%)\n\n### Estimated usage by category\n\n\
+            | Category | Tokens | Percentage |\n|----------|--------|------------|\n| System prompt | 2.7k | 0.3% |\n| Custom agents | 85 | 0.0% |\n\
+            | Messages | 10 | 0.0% |\n| Free space | 952.4k | 95.2% |\n| Autocompact buffer | 33k | 3.3% |\n\n### Custom Agents\n\n\
+            | Agent Type | Source | Tokens |\n|------------|--------|--------|\n| codex:codex-rescue | Plugin | 85 |\n";
+    let u = usage(reply).expect("read");
+    assert_eq!((u.model.as_str(), u.used, u.window), ("claude-opus-5-5", 14_600, 1_000_000));
+    let rows: Vec<_> = u.rows.iter().map(|(c, n, s)| (c.as_str(), *n, *s)).collect();
+    assert_eq!(
+        rows,
+        [("System prompt", 2700, 0.3), ("Custom agents", 85, 0.0), ("Messages", 10, 0.0), ("Free space", 952_400, 95.2), ("Autocompact buffer", 33_000, 3.3)]
+    );
+    assert!(usage("## Context\nsomething else").is_none());
+    // a member's own text that only looks like it stays in the stream
+    let mut own = app();
+    own.tern = true;
+    own.agent_event(0, AgentEvent::Text(reply.into()));
+    assert_eq!(own.entries.len(), 1);
+    assert!(own.usages.is_empty());
+    // asked mid-turn: the picker opens at once on it, asked once
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app();
+    app.paths = Paths::new(dir.path().into(), dir.path().join("unused.sock"));
+    app.tern = true;
+    app.agents[0].status = Status::Working;
+    app.submit("/context @alice");
+    assert!(app.panel == Some((Panel::Context, 0)) && app.context_pick == "alice");
+    assert!(app.agents[0].context_waits());
+    app.panel = None;
+    // its turn ends: the /context goes, and its reply fills the
+    // picker without opening it, the stream has nothing
+    app.agents[0].status = Status::Idle;
+    app.agents[0].context_asked = true;
+    app.agent_event(0, AgentEvent::Delta("## Context".into()));
+    app.agent_event(0, AgentEvent::Text(reply.into()));
+    assert!(app.entries.is_empty());
+    assert!(app.panel.is_none());
+    assert_eq!(app.usages.get("alice"), Some(&u));
+    // kept in collab's data: a restart has it at once, bob has none
+    let kept = kept_usages(&app.paths, &["alice".into(), "bob".into()]);
+    assert!(kept.len() == 1 && kept.get("alice") == Some(&u), "{kept:?}");
+    // its turn's end ends the asking
+    app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
+    assert!(!app.agents[0].context_asked);
+    // no name, or one not in the group: how to use it
+    app.submit("/context @nobody");
+    assert!(shown(&app).last().is_some_and(|t| t.starts_with("/context @name")));
+}
+
+#[test]
+fn uses_lists_the_commands_used_most_first_then_those_never_used() {
+    let mut app = app();
+    app.submit("/context @nobody");
+    app.submit("/context @nobody");
+    // a message and an unknown word are not commands
+    app.submit("hello all");
+    app.submit("/nosuch");
+    app.submit("/uses");
+    let said = shown(&app).last().cloned().unwrap_or_default();
+    let (used, never) = said.split_once("\nNever used: ").unwrap();
+    assert_eq!(used, "Used: /context 2 · /uses 1");
+    assert!(never.starts_with("/task, /assign, "), "{never}");
+    assert!(!never.contains("/context") && !never.contains("/uses"), "{never}");
+}
+
+#[test]
+fn the_same_call_with_the_same_result_three_times_is_a_loop_its_hook_refuses() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app();
+    app.paths = Paths::new(dir.path().into(), dir.path().join("unused.sock"));
+    let call = |app: &mut App, id: &str, cmd: &str, out: &str| {
+        tool(app, id, cmd);
+        app.agent_event(0, AgentEvent::ToolResult { id: id.into(), is_error: true, text: out.into() });
+    };
+    let event = serde_json::json!({ "tool_name": "Bash", "tool_input": { "command": "cargo test" } }).to_string();
+    let refused = |app: &App| crate::rules::hook(&app.paths.data, Some("alice"), &event).is_some();
+    call(&mut app, "1", "cargo test", "FAILED");
+    call(&mut app, "2", "cargo test", "FAILED");
+    // collab's own tools neither count nor break the run
+    app.agent_event(0, AgentEvent::ToolUse { id: "q".into(), name: "mcp__collab__read".into(), input: serde_json::json!({}) });
+    app.agent_event(0, AgentEvent::ToolResult { id: "q".into(), is_error: false, text: "news".into() });
+    assert!(!app.agents[0].looping() && !refused(&app));
+    call(&mut app, "3", "cargo test", "FAILED");
+    assert!(app.agents[0].looping() && refused(&app));
+    assert!(shown(&app).iter().any(|s| s.starts_with("@alice made the same Bash call 3 times")));
+    // the refusal is another result: the loop is forgotten
+    call(&mut app, "4", "cargo test", "collab's rule: you made this Bash call 3 times");
+    assert!(!app.agents[0].looping() && !refused(&app));
+    // the same call with another result is no loop; other digits are no other result
+    call(&mut app, "5", "cargo test", "FAILED");
+    call(&mut app, "6", "cargo test", "FAILED");
+    call(&mut app, "7", "cargo test", "ok");
+    assert!(!app.agents[0].looping());
+    call(&mut app, "8", "cargo test", "FAILED in 0.41s");
+    call(&mut app, "9", "cargo test", "FAILED in 0.38s");
+    call(&mut app, "10", "cargo test", "FAILED in 0.40s");
+    assert!(app.agents[0].looping() && refused(&app));
+    // a loop kept by an earlier run of collab: its refusal forgets it
+    let mut app = super::tests::app();
+    app.paths = Paths::new(dir.path().into(), dir.path().join("unused.sock"));
+    assert!(refused(&app));
+    call(&mut app, "1", "cargo test", "collab's rule: you made this Bash call 3 times");
+    assert!(!refused(&app));
+}
+
+#[test]
+fn a_key_in_a_call_its_result_or_a_members_text_is_hidden_on_screen() {
+    let key = "ghp_0123456789abcdefABCDEF0123456789abcd";
+    let mut app = app();
+    tool(&mut app, "1", &format!("GH_TOKEN={key} gh pr list"));
+    // what it does, on its tray card and the bar
+    assert_eq!(app.agents[0].doing.as_deref(), Some("Bash GH_TOKEN=ghp_…[secret] gh pr list"));
+    app.agent_event(0, AgentEvent::ToolResult { id: "1".into(), is_error: false, text: format!("token: {key}") });
+    let e = app.entries.last().unwrap();
+    assert!(e.text.contains("GH_TOKEN=ghp_…[secret]") && !e.detail.contains(key), "{} {}", e.text, e.detail);
+    assert!(e.detail.ends_with("token: ghp_…[secret]"), "{}", e.detail);
+    // a member's text: its deltas, then the whole, which hides it
+    app.agent_event(0, AgentEvent::Delta(format!("it is {key}")));
+    app.agent_event(0, AgentEvent::Text(format!("it is {key}")));
+    let e = app.entries.last().unwrap();
+    assert_eq!((e.text.as_str(), e.detail.as_str()), ("it is ghp_…[secret]", "it is ghp_…[secret]"));
+    // a key a member writes into a file: its diff's lines
+    let dir = tempfile::tempdir().unwrap();
+    let input = serde_json::json!({ "file_path": dir.path().join(".env").to_str().unwrap(), "content": format!("A=1\nGH_TOKEN={key}\n") });
+    app.agent_event(0, AgentEvent::ToolUse { id: "2".into(), name: "Write".into(), input });
+    let e = app.entries.last().unwrap();
+    assert!(e.diff.iter().any(|(_, l)| l == "GH_TOKEN=ghp_…[secret]") && e.diff.iter().all(|(_, l)| !l.contains(key)), "{:?}", e.diff);
+    // the person's own message keeps its detail, for taking it back
+    let ix = app.entry("you", None, Kind::Mine, format!("@bob use {key}"), format!("@bob use {key}"));
+    assert_eq!((app.entries[ix].text.as_str(), app.entries[ix].detail.contains(key)), ("@bob use ghp_…[secret]", true));
+}
+
+#[test]
+fn a_held_task_past_three_times_the_median_cost_tells_its_owner_once() {
+    let mut app = app();
+    for n in 1..=6 {
+        app.hub.add_task(&format!("t{n}"), "bob", None, &[], i64::MAX, &mut String::new()).unwrap();
+    }
+    app.hub.write(|s| s.claim(6, "alice", &mut String::new())).unwrap();
+    app.claims.insert(6, (Instant::now(), 0.5));
+    let end = |app: &mut App, cost| app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost, window: 0, error: String::new() });
+    let told = |app: &App| {
+        let mut out = String::new();
+        app.hub.read(|s| s.query("SELECT body FROM messages WHERE kind = 'budget'", 10_000, &mut out)).unwrap();
+        out.lines().skip(1).map(str::to_owned).collect::<Vec<_>>()
+    };
+    // four finished tasks are too few to know a median
+    for id in 1..=4 {
+        app.hub.write(|s| s.add_metric(id, SYSTEM, "cost", 1.0, Some("$"), None, None)).unwrap();
+    }
+    end(&mut app, 9.0);
+    assert!(told(&app).is_empty());
+    app.hub.write(|s| s.add_metric(5, SYSTEM, "cost", 2.0, Some("$"), None, None)).unwrap();
+    // $2.50 since the claim is under 3 × $1
+    end(&mut app, 3.0);
+    assert!(told(&app).is_empty() && app.agents[0].over.is_empty());
+    end(&mut app, 4.0);
+    end(&mut app, 5.0);
+    let told = told(&app);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].starts_with("@alice: task 6 has cost $3.50, more than 3 times a finished task's median ($1.00)"), "{told:?}");
+    // what the tray card says: its last cost
+    assert_eq!(app.agents[0].over, [(6, 4.5)]);
+}
+
+#[test]
+fn a_run_of_tool_calls_shows_as_its_latest() {
+    let mut app = app();
+    tool(&mut app, "1", "ls");
+    tool(&mut app, "2", "cargo build");
+    app.agent_event(0, AgentEvent::ToolResult { id: "2".into(), is_error: true, text: "boom".into() });
+    tool(&mut app, "3", "cargo test");
+    // the failure stays, the call before it folds into the run
+    assert_eq!(shown(&app), ["Bash cargo build → boom", "Bash cargo test"]);
+    // a failure starts a new run
+    assert_eq!(app.entries[2].run, 0);
+    assert_eq!(app.entries[1].run, 1);
+    // text ends the run
+    app.agent_event(0, AgentEvent::Text("done".into()));
+    tool(&mut app, "4", "git status");
+    assert_eq!(shown(&app).len(), 4);
+    // one member's stream shows every call
+    app.filter = Filter::Agent(0);
+    assert_eq!(shown(&app).len(), 5);
+}
+
+#[test]
+fn a_light_terminal_gets_light_diff_grounds() {
+    // xterm's answers, BEL or ST ended, in 4, 2 and 1 hex digits
+    assert!(is_light("\x1b]11;rgb:ffff/ffff/ffff\x07"));
+    assert!(is_light("\x1b]11;rgb:fa/f8/f5\x1b\\"));
+    assert!(!is_light("\x1b]11;rgb:1e1e/1e1e/2e2e\x07"));
+    assert!(!is_light("\x1b]11;rgb:0/0/0\x07"));
+    // no answer, or one collab cannot read: the dark grounds
+    assert!(!is_light(""));
+    assert!(!is_light("\x1b]11;rgb:zz/ff\x07"));
+    assert_eq!((grounds_for(false), grounds_for(true)), ((ADD_BG, DEL_BG), (LIGHT_ADD_BG, LIGHT_DEL_BG)));
+}
+
+#[test]
+fn an_edit_shows_only_the_lines_it_changes() {
+    use Mark::*;
+    let input = serde_json::json!({ "old_string": "a\nb\nc\nd", "new_string": "a\nB\nB2\nd" });
+    let d = edit_diff("Edit", &input);
+    assert_eq!(d, [(Del, "b".into()), (Del, "c".into()), (Add, "B".into()), (Add, "B2".into())]);
+    let input = serde_json::json!({ "edits": [{ "old_string": "x", "new_string": "y" }, { "old_string": "", "new_string": "z" }] });
+    assert_eq!(edit_diff("MultiEdit", &input), [(Del, "x".into()), (Add, "y".into()), (Add, "z".into())]);
+    assert_eq!(edit_diff("Write", &serde_json::json!({ "content": "1\n2" })).len(), 3);
+    assert!(edit_diff("Bash", &serde_json::json!({ "command": "ls" })).is_empty());
+    // as Claude Code draws it: a changed line on its ground across the width, the sign coloured
+    let l = diff_line(Mark::of('-'), "x".into(), 20, None);
+    assert_eq!((l.width(), l.spans[0].style.fg, l.spans[1].style.bg), (20, Some(Color::Red), Some(Color::Rgb(72, 24, 28))));
+    let l = diff_line(Mark::of('+'), "x".into(), 20, None);
+    assert_eq!((l.width(), l.spans[0].style.fg, l.spans[1].style.bg), (20, Some(Color::Green), Some(Color::Rgb(22, 62, 34))));
+    let l = diff_line(Mark::of(' '), "x".into(), 20, None);
+    assert_eq!((l.width(), l.spans[1].style.bg), (3, None));
+    // a hunk's head as a dim gap, its function kept; a file's counts without a zero side
+    assert_eq!(hunk_head("@@ -10,6 +10,7 @@ fn lex()").to_string(), "⋯ fn lex()");
+    assert_eq!(hunk_head("@@ -1 +1 @@").to_string(), "⋯");
+    let s = stat_spans("+3 −0");
+    assert_eq!((s.len(), s[0].content.as_ref(), s[0].style.fg), (1, " +3", Some(Color::Green)));
+    assert_eq!(stat_spans("+0 −2")[0].style.fg, Some(Color::Red));
+    // a context line of known code in its colours too, on no ground
+    let l = diff_line(Mark::of(' '), "let x".into(), 20, crate::syntax::lang("a.rs"));
+    let word = l.spans.iter().find(|s| s.content == "let").unwrap_or_else(|| panic!("{l:?}"));
+    assert_eq!((word.style.fg, word.style.bg), (Some(Color::LightMagenta), None));
+    // a wide character takes two cells: the ground still ends at the width
+    assert_eq!(diff_line(Mark::of('+'), "日本".into(), 20, None).width(), 20);
+    // in a language collab knows, its colours on the same ground, as wide
+    let l = diff_line(Mark::of('+'), "let x".into(), 20, crate::syntax::lang("a.rs"));
+    let word = l.spans.iter().find(|s| s.content == "let").unwrap();
+    assert_eq!((l.width(), word.style.fg, word.style.bg), (20, Some(Color::LightMagenta), Some(ADD_BG)));
+}
+
+#[test]
+fn an_edit_shows_where_it_is_with_the_lines_around_it() {
+    use Mark::*;
+    let dir = tempfile::tempdir().unwrap();
+    let f = dir.path().join("a.rs");
+    std::fs::write(&f, "1\n2\n3\nfn a() {\n    old();\n}\n7\n8\n9\n").unwrap();
+    let input = serde_json::json!({ "file_path": f, "old_string": "fn a() {\n    old();\n}", "new_string": "fn a() {\n    new();\n}" });
+    let want = [
+        (At, "@@ line 5".into()),
+        (Same, "3".into()),
+        (Same, "fn a() {".into()),
+        (Del, "    old();".into()),
+        (Add, "    new();".into()),
+        (Same, "}".into()),
+        (Same, "7".into()),
+    ];
+    assert_eq!(edit_diff("Edit", &input), want);
+    // the edit ran before its call reached the screen: the new text is found
+    std::fs::write(&f, "1\n2\n3\nfn a() {\n    new();\n}\n7\n8\n9\n").unwrap();
+    assert_eq!(edit_diff("Edit", &input), want);
+    // neither is in the file: the change alone
+    std::fs::write(&f, "other\n").unwrap();
+    let d = edit_diff("Edit", &input);
+    assert_eq!(d.iter().map(|(m, _)| *m).collect::<Vec<_>>(), [Del, Add]);
+    // a Write is all new: the file from its line 1, no context
+    std::fs::write(&f, "x\ny\n").unwrap();
+    let d = edit_diff("Write", &serde_json::json!({ "file_path": f, "content": "x\ny" }));
+    assert_eq!(d, [(At, "@@ line 1".into()), (Add, "x".into()), (Add, "y".into())]);
+}
+
+#[test]
+fn a_failed_bash_call_shows_its_exit_code_and_error() {
+    assert_eq!(failure("Exit code 101\n   Compiling x\nerror[E0425]: cannot find value `y`\n"), "exit 101: error[E0425]: cannot find value `y`");
+    assert_eq!(failure("Exit code 1\nfirst\nlast"), "exit 1: last");
+    assert_eq!(failure("Exit code 2"), "exit 2");
+    assert_eq!(failure("\nFile not found: /x\nmore"), "File not found: /x");
+    assert_eq!(took(std::time::Duration::from_millis(300)), None);
+    assert_eq!(took(std::time::Duration::from_millis(5120)).as_deref(), Some("5.1s"));
+    assert_eq!(took(std::time::Duration::from_secs(125)).as_deref(), Some("2m05s"));
+}
+
+#[test]
+fn an_edit_stays_out_of_runs_and_shows_its_diff() {
+    let mut app = app();
+    tool(&mut app, "1", "ls");
+    let input = serde_json::json!({ "file_path": "/x/a.rs", "old_string": "a", "new_string": "let b" });
+    app.agent_event(0, AgentEvent::ToolUse { id: "2".into(), name: "Edit".into(), input });
+    tool(&mut app, "3", "cargo test");
+    assert_eq!(shown(&app), ["Bash ls", "Edit /x/a.rs  +1 −1", "Bash cargo test"]);
+    let (lines, _) = app.render_entry(&app.entries[1], false, false, 6, 80);
+    assert_eq!(lines.len(), 3, "the call, then - a and + let b");
+    // a Rust file's code in its colours, on the added line's green ground
+    let word = lines[2].spans.iter().find(|s| s.content == "let").unwrap_or_else(|| panic!("{:?}", lines[2]));
+    assert_eq!((word.style.fg, word.style.bg), (Some(Color::LightMagenta), Some(ADD_BG)));
+    // a Write: its count without "−0", its head without ":1", its numbers one digit wide
+    let input = serde_json::json!({ "file_path": "/x/new.rs", "content": "a\nb" });
+    app.agent_event(0, AgentEvent::ToolUse { id: "4".into(), name: "Write".into(), input });
+    assert_eq!(shown(&app).last().map(String::as_str), Some("Write /x/new.rs  +2"));
+    let ix = app.entries.len() - 1;
+    let text: Vec<String> = app.tool_lines(ix, &app.entries[ix], ToolState::Ok, false, 6, 80).iter().map(|l| l.to_string()).collect();
+    assert!(text[0].contains("Write /x/new.rs  +2") && !text[0].contains("rs:1"), "{text:?}");
+    assert!(text[1].starts_with(&format!("{}1 + a", " ".repeat(15))), "{text:?}");
+    // an edit that only removes: "−1", not "+0 −1", its target whole
+    let input = serde_json::json!({ "file_path": "/x/b.rs", "old_string": "gone", "new_string": "" });
+    app.agent_event(0, AgentEvent::ToolUse { id: "5".into(), name: "Edit".into(), input });
+    assert_eq!(shown(&app).last().map(String::as_str), Some("Edit /x/b.rs  −1"));
+    let ix = app.entries.len() - 1;
+    let head = app.tool_lines(ix, &app.entries[ix], ToolState::Ok, false, 6, 80)[0].to_string();
+    assert!(head.contains("Edit /x/b.rs  −1"), "{head}");
+    // a git diff's lines numbered as an edit's, a ⋯ between two hunks
+    let patch = "diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n@@ -9,2 +9,2 @@\n-a\n+b\n c\n@@ -20 +20 @@\n-d\n+e\n";
+    app.entries[0].diffs = gitdiff::read(patch);
+    app.opened.push(0);
+    let text: Vec<String> = app.tool_lines(0, &app.entries[0], ToolState::Ok, false, 6, 80).iter().map(|l| l.to_string()).collect();
+    let body: Vec<&str> = text.iter().skip_while(|l| !l.contains("x.rs")).skip(1).map(|l| l.trim()).collect();
+    assert_eq!(&body[..6], ["9 - a", "9 + b", "10   c", "⋯", "20 - d", "20 + e"], "{text:?}");
+    // the column as wide as the largest number shown: 98 is two digits,
+    // though the hunk at 95 has five lines
+    let at = text.iter().find(|l| l.contains(" 9 - a")).map(|l| l.find(" 9 - a"));
+    let patch = "diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n@@ -95,3 +95,4 @@\n a\n-b\n+c\n+d\n e\n";
+    app.entries[0].diffs = gitdiff::read(patch);
+    let text: Vec<String> = app.tool_lines(0, &app.entries[0], ToolState::Ok, false, 6, 80).iter().map(|l| l.to_string()).collect();
+    assert_eq!(text.iter().find(|l| l.contains("95   a")).map(|l| l.find("95   a")), at, "{text:?}");
+}
+
+#[test]
+fn a_plan_mode_exit_is_a_plan_post_and_the_persons_approval_ends_plan_mode() {
+    let mut app = App::offline(&["alice", "bob"]);
+    app.hub.set_person("semih");
+    // no plan in it: refused, and no plan mode held for it
+    let input = serde_json::json!({ "plan": " " });
+    app.agent_event(0, AgentEvent::Ask { request_id: "r".into(), tool: "ExitPlanMode".into(), input, suggestions: serde_json::Value::Null });
+    assert!(!app.agents[0].planning);
+    let input = serde_json::json!({ "plan": "1. split the parser" });
+    app.agent_event(0, AgentEvent::Ask { request_id: "r".into(), tool: "ExitPlanMode".into(), input, suggestions: serde_json::Value::Null });
+    // no card: the plan went to the group, and alice waits in plan mode
+    assert!(app.asks.is_empty());
+    assert!(app.agents[0].planning);
+    let last = app.hub.write(|s| s.last_ids()).unwrap().0;
+    let id = (1..=last).rev().find(|&id| app.hub.write(|s| s.plan(id)).unwrap().is_some()).expect("no plan posted");
+    // no group joined here, so no reviewer: it waits for the person;
+    // collab notes it, and no member posts them a second message
+    assert_eq!(app.hub.write(|s| s.plan(id)).unwrap(), Some(("alice".into(), "plan.user".into(), None)));
+    let mut told = Vec::new();
+    app.hub.write(|s| s.recent(1, &mut told)).unwrap();
+    let body = format!("@alice's plan #{id} waits for the user's approval; its author stays in plan mode until then.");
+    assert_eq!((told[0].author.as_str(), told[0].body.as_str(), told[0].about.step.as_deref()), (SYSTEM, &*body, Some("plan.user")));
+    // that notice makes the plan itself the person's (semih #6513):
+    // replayed, it is in My messages; posted, unread too
+    let plan = app.entry("alice", None, Kind::Post { to_me: false }, "[plan] 1. split the parser".into(), "1. split the parser".into());
+    app.entries[plan].post = id;
+    let notice = told.pop().unwrap();
+    let about = notice.about.clone();
+    app.replayed(notice);
+    assert!(app.entries[plan].kind == Kind::Post { to_me: true } && !app.unread.contains(&plan));
+    assert!(app.inbox().iter().any(|r| r.0 == plan));
+    app.entries[plan].kind = Kind::Post { to_me: false };
+    let posted = crate::hub::Posted { id: id + 1, author: SYSTEM.into(), kind: "review".into(), body, mentions: Vec::new(), about };
+    app.posted(posted);
+    assert!(app.entries[plan].kind == Kind::Post { to_me: true } && app.unread.contains(&plan));
+    // a reviewer's approval of it does the same; its send-back does not
+    app.entries[plan].kind = Kind::Post { to_me: false };
+    let waits = crate::store::About { step: Some("plan.user".into()), ..Default::default() };
+    assert_eq!(app.plan_waits(&format!("@bob sent back plan #{id} by @alice: no"), &Default::default()), None);
+    assert_eq!(app.plan_waits(&format!("@bob approved plan #{id} by @alice: sound"), &waits), Some(plan));
+    // sent back she stays in it; approved she leaves it, once
+    assert_eq!(app.plan_settled(id, false), Some(false));
+    assert!(app.agents[0].planning && app.hub.write(|s| s.planning("alice")).unwrap());
+    assert_eq!(app.plan_settled(id, true), Some(true));
+    assert!(!app.agents[0].planning && !app.hub.write(|s| s.planning("alice")).unwrap());
+    assert_eq!(app.plan_settled(id, true), None);
+    assert_eq!(app.plan_settled(id - 1, true), None, "not a plan");
+}
+
+#[test]
+fn review_answers_a_plan_waiting_for_the_person_and_its_notice_opens_it() {
+    let mut app = App::offline(&["alice", "bob"]);
+    app.hub.set_person("semih");
+    let input = serde_json::json!({ "plan": "1. split the parser" });
+    app.agent_event(0, AgentEvent::Ask { request_id: "r".into(), tool: "ExitPlanMode".into(), input, suggestions: serde_json::Value::Null });
+    let last = app.hub.write(|s| s.last_ids()).unwrap().0;
+    let id = (1..=last).rev().find(|&id| app.hub.write(|s| s.plan(id)).unwrap().is_some()).expect("no plan posted");
+    // the notice opens the plan, as its own card does
+    let plan = app.entry("alice", None, Kind::Post { to_me: false }, "[plan] 1. split the parser".into(), "1. split the parser".into());
+    app.entries[plan].post = id;
+    let text = format!("[review] @semih re://{id} alice's plan #{id} waits for your approval: Approve on it, Review to note its rows");
+    let notice = app.entry("alice", None, Kind::Post { to_me: true }, text.clone(), text);
+    assert_eq!(app.approval_plan(&app.entries[notice]), Some(plan));
+    // it answers the plan, so Ctrl+R on it in My messages opens it too
+    app.entries[notice].post = id + 100;
+    assert_eq!(app.plan_in(notice), Some(plan));
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let s = buffer_text(term.backend().buffer(), false);
+    assert_eq!(s.matches(" Review   its rows to note").count(), 2, "{s}");
+    app.sel = Some(notice);
+    app.key(KeyEvent::from(KeyCode::Enter));
+    assert!(app.panel == Some((Panel::Plan, 0)) && app.plan.as_ref().is_some_and(|p| p.0 == plan));
+    app.panel = None;
+    // sent back by number, '#' or not, a note needed; then approved
+    app.submit(&format!("/review #{id} back"));
+    assert!(app.agents[0].planning);
+    app.submit(&format!("/review #{id} back tests first"));
+    let mut recent = Vec::new();
+    app.hub.write(|s| s.recent(1, &mut recent)).unwrap();
+    assert!(recent[0].body.starts_with(&format!("@alice re://{id} sent back: tests first\n\nYou stay in plan mode")), "{}", recent[0].body);
+    assert!(app.agents[0].planning);
+    // one sent back no longer waits: its number is a task's again
+    app.submit(&format!("/review {id} ok go"));
+    assert!(app.agents[0].planning);
+    // the plan changed is a new one, approved by its number
+    let input = serde_json::json!({ "plan": "1. tests first\n2. split the parser" });
+    app.agent_event(0, AgentEvent::Ask { request_id: "r2".into(), tool: "ExitPlanMode".into(), input, suggestions: serde_json::Value::Null });
+    let last = app.hub.write(|s| s.last_ids()).unwrap().0;
+    let id = (1..=last).rev().find(|&id| app.hub.write(|s| s.plan(id)).unwrap().is_some()).expect("no plan posted");
+    app.submit(&format!("/review {id} ok go"));
+    recent.clear();
+    app.hub.write(|s| s.recent(1, &mut recent)).unwrap();
+    assert!(recent[0].body.starts_with(&format!("@alice re://{id} approved: go\n\ncollab took you out")), "{}", recent[0].body);
+    assert!(!app.agents[0].planning);
+}
+
+#[test]
+fn a_permission_request_is_not_repeated_in_the_stream() {
+    let mut app = app();
+    tool(&mut app, "1", "rm x");
+    let input = serde_json::json!({ "command": "rm x" });
+    app.agent_event(0, AgentEvent::Ask { request_id: "r".into(), tool: "Bash".into(), input, suggestions: serde_json::Value::Null });
+    assert_eq!(app.asks.len(), 1);
+    assert_eq!(shown(&app), ["Bash rm x"]);
+}
+
+#[test]
+fn a_pending_ask_outlives_the_streams_cut() {
+    let mut app = app();
+    while app.entries.len() < 100 {
+        app.info("x".into());
+    }
+    let input = serde_json::json!({ "command": "rm x" });
+    app.agent_event(0, AgentEvent::Ask { request_id: "r".into(), tool: "Bash".into(), input, suggestions: serde_json::Value::Null });
+    // the stream grows past its bound: it is cut up to the ask, not past it
+    while app.entries.len() < MAX_ENTRIES {
+        app.info("x".into());
+    }
+    app.info("x".into());
+    assert_eq!(app.asks.iter().copied().collect::<Vec<_>>(), [0]);
+    assert!(matches!(app.entries[0].kind, Kind::Ask(AskState::Pending)) && app.entries[0].ask.is_some());
+    // and once answered, the next cut drops it with the oldest half
+    app.asks.pop_front();
+    app.settle(0, AskState::Allowed);
+    while app.entries.len() < MAX_ENTRIES {
+        app.info("x".into());
+    }
+    app.info("x".into());
+    assert!(app.asks.is_empty() && app.entries.len() == MAX_ENTRIES / 2 + 1);
+}
+
+#[test]
+fn always_allowed_is_the_group_s_and_not_asked_again() {
+    let mut app = App::offline(&["alice", "bob"]);
+    let dir = tempfile::tempdir().unwrap();
+    app.paths = Paths::new(dir.path().to_owned(), dir.path().join("unused.sock"));
+    std::fs::create_dir_all(&app.paths.data).unwrap();
+    let ask = |app: &mut App, i: usize| {
+        let suggestions = serde_json::json!([{ "type": "addRules", "behavior": "allow", "destination": "session",
+                "rules": [{ "toolName": "Bash", "ruleContent": "cargo test:*" }] }]);
+        let input = serde_json::json!({ "command": "cargo test -q" });
+        app.agent_event(i, AgentEvent::Ask { request_id: format!("r{i}"), tool: "Bash".into(), input, suggestions });
+    };
+    ask(&mut app, 0);
+    assert_eq!(app.asks.len(), 1);
+    // Ctrl+A: kept for the group, as --allowedTools takes it
+    app.answer(true, true);
+    assert_eq!(agents::allowed(&app.paths), ["Bash(cargo test:*)"]);
+    // another member's same request is allowed unasked
+    ask(&mut app, 1);
+    assert!(app.asks.is_empty());
+    // a plain allow keeps nothing
+    assert_eq!(agents::allow_rules(&serde_json::Value::Null), Vec::<String>::new());
+}
+
+#[test]
+fn rename_names_the_session_and_keeps_it() {
+    let mut app = app();
+    let dir = tempfile::tempdir().unwrap();
+    app.paths = Paths::new(dir.path().to_owned(), dir.path().join("unused.sock"));
+    std::fs::create_dir_all(&app.paths.data).unwrap();
+    app.submit("/rename lexer ideas");
+    assert_eq!(app.opts.name.as_deref(), Some("lexer ideas"));
+    assert_eq!(std::fs::read_to_string(app.paths.data.join(NAME_FILE)).unwrap(), "lexer ideas");
+    let footer = app.composer_line(80).0.to_string();
+    assert!(footer.starts_with("─ ✉ messages ─ lexer ideas ───"), "{footer}");
+    // taken away, the members' name or Collab comes back
+    app.submit("/rename -");
+    assert!(app.opts.name.is_none() && !app.paths.data.join(NAME_FILE).exists());
+}
+
+#[test]
+fn a_plan_read_in_my_messages_is_reviewed_with_ctrl_r() {
+    // semih #6282: no need to find it in the stream
+    let mut app = app();
+    for (id, kind) in [(1, "question"), (2, "plan")] {
+        app.posted(Posted {
+            id,
+            author: "bob".into(),
+            kind: kind.into(),
+            body: format!("@semih the {kind}\n\n1. the lexer"),
+            mentions: vec!["semih".into()],
+            about: Default::default(),
+        });
+    }
+    let at = |app: &App, id| app.entries.iter().position(|e| e.post == id).unwrap();
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 20)).unwrap();
+    let mut draw = |app: &mut App| {
+        term.draw(|f| app.draw(f)).unwrap();
+        buffer_text(term.backend().buffer(), false)
+    };
+    let ctrl_r = KeyEvent::new(KeyCode::Char('r'), KeyModifiers::CONTROL);
+    // a question: its hint has no review, Ctrl+R is the stream's search
+    app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+    app.read(Some(at(&app, 1)));
+    assert!(!draw(&mut app).contains("Ctrl+R review"));
+    app.key(ctrl_r);
+    assert!(matches!(app.panel, Some((Panel::Inbox, _))) && app.searching.is_some());
+    app.searching = None;
+    // a plan: its hint says Ctrl+R, which opens its Plan panel
+    app.read(Some(at(&app, 2)));
+    assert!(draw(&mut app).contains("Ctrl+R review the plan"));
+    app.key(ctrl_r);
+    assert!(app.panel == Some((Panel::Plan, 0)) && app.plan.as_ref().is_some_and(|p| p.0 == at(&app, 2)));
+    assert!(draw(&mut app).contains("a Approve   b Send back"));
+    // at 80 columns the hint drops whole parts, Ctrl+R kept
+    app.panel = Some((Panel::Inbox, 0));
+    app.read(Some(at(&app, 2)));
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 20)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let s = buffer_text(term.backend().buffer(), false);
+    assert!(s.contains("┌ My messages · Ctrl+R review the plan · Esc back · Ctrl+G show in stream ─"), "{s}");
+}
+
+#[test]
+fn the_wheel_scrolls_a_conversation_in_my_messages_as_pgup_and_pgdn_do() {
+    // Fable #5: it counts up from the newest, so the wheel up goes up
+    let mut app = app();
+    let body: String = (1..=40).map(|n| format!("line {n}\n\n")).collect();
+    app.posted(Posted {
+        id: 1,
+        author: "bob".into(),
+        kind: "question".into(),
+        body: format!("@semih {body}"),
+        mentions: vec!["semih".into()],
+        about: Default::default(),
+    });
+    app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+    // a click on its row opens it, as Enter (Fable #11)
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 20)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let s = buffer_text(term.backend().buffer(), false);
+    app.click(Position::new(6, s.lines().position(|l| l.contains("line 1")).unwrap() as u16));
+    assert!(app.reading.is_some());
+    term.draw(|f| app.draw(f)).unwrap();
+    assert!(app.panel_end.get() > 3 && app.panel == Some((Panel::Inbox, 0)));
+    app.handle(Ev::Scroll(-1));
+    assert!(app.panel == Some((Panel::Inbox, 3)));
+    term.draw(|f| app.draw(f)).unwrap();
+    app.key(KeyEvent::from(KeyCode::PageUp));
+    assert!(app.panel == Some((Panel::Inbox, 13)));
+    app.handle(Ev::Scroll(1));
+    assert!(app.panel == Some((Panel::Inbox, 10)));
+}
+
+#[test]
+fn my_messages_opens_on_ctrl_p_and_a_conversation_is_read_and_answered_there() {
+    let mut app = app();
+    let post = |id: i64, body: &str| Posted {
+        id,
+        author: "bob".into(),
+        kind: "question".into(),
+        body: body.into(),
+        mentions: vec!["semih".into()],
+        about: Default::default(),
+    };
+    app.posted(post(1, "@semih first?"));
+    app.posted(post(2, "@semih second?"));
+    let key = |app: &mut App, code: KeyCode, m: KeyModifiers| app.key(KeyEvent::new(code, m));
+    key(&mut app, KeyCode::Char('p'), KeyModifiers::CONTROL);
+    assert!(matches!(app.panel, Some((Panel::Inbox, 0))));
+    // PgDn and the wheel stop on the last of the two (Fable #8)
+    app.panel_end.set(50);
+    key(&mut app, KeyCode::PageDown, KeyModifiers::NONE);
+    assert!(matches!(app.panel, Some((Panel::Inbox, 1))));
+    app.handle(Ev::Scroll(1));
+    assert!(matches!(app.panel, Some((Panel::Inbox, 1))));
+    key(&mut app, KeyCode::PageUp, KeyModifiers::NONE);
+    // newest first: ↓ picks the first post, Enter opens it and reads it;
+    // a draft waits aside
+    app.input.insert_str("draft");
+    key(&mut app, KeyCode::Down, KeyModifiers::NONE);
+    key(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    assert_eq!((app.reading, app.unread.clone(), app.input.text()), (Some(0), vec![1], ""));
+    // what is written answers it, the composer's rule says to whom
+    app.input.insert_str("yes");
+    key(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    let mut said = Vec::new();
+    app.hub.read(|s| s.recent(1, &mut said)).unwrap();
+    assert_eq!(said[0].body, "@bob re #1 (\"first?\"): yes");
+    // Esc goes back to the list, Esc again closes it: the draft is back
+    key(&mut app, KeyCode::Esc, KeyModifiers::NONE);
+    assert!(matches!(app.panel, Some((Panel::Inbox, _))) && app.reading.is_none());
+    assert_eq!(app.input.text(), "draft");
+    // Ctrl+G in a conversation shows it in the stream
+    key(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+    key(&mut app, KeyCode::Char('g'), KeyModifiers::CONTROL);
+    assert_eq!((app.panel.is_none(), app.sel), (true, Some(1)));
+    // Ctrl+P closes it
+    key(&mut app, KeyCode::Char('p'), KeyModifiers::CONTROL);
+    key(&mut app, KeyCode::Char('p'), KeyModifiers::CONTROL);
+    assert!(app.panel.is_none());
+    // an answer to the person's post is to them without their @name
+    // (semih #5831); one to another's is not
+    let mine = 10;
+    app.posted(Posted { author: "semih".into(), kind: "say".into(), mentions: Vec::new(), ..post(mine, "how does it look?") });
+    let answer = |id: i64, to: i64| Posted { mentions: Vec::new(), ..post(id, &format!("re://{to} it reads well")) };
+    app.posted(answer(mine + 1, mine));
+    app.posted(answer(mine + 2, 1));
+    let inbox: Vec<String> = app.inbox().into_iter().map(|(_, _, first, _)| first).collect();
+    assert_eq!(inbox.iter().filter(|f| f.contains("it reads well")).count(), 1, "{inbox:?}");
+}
+
+#[test]
+fn spend_draws_the_costs_the_limits_and_who_worked_when() {
+    assert_eq!(meter(0.5, 4), "██░░");
+    // a full block at the top given, or the highest; a bar two columns
+    assert_eq!(spark(&[1.0, 2.0], 0.0, 80), "▅▅ ██ ");
+    assert_eq!(spark(&[50.0], 100.0, 80), "▅▅ ");
+    // the last that fit in the width
+    assert_eq!(spark(&[1.0, 2.0, 2.0], 0.0, 2), "██");
+    assert_eq!((shade(0, 8), shade(1, 8), shade(8, 8)), ("· ", "░░", "██"));
+    let mut app = app();
+    app.submit("/spend");
+    assert!(matches!(app.panel, Some((Panel::Spend, 0))));
+    let text = screen("spend", 100, 45, false).unwrap();
+    for said in ["Spent $13.50   a merge $3.15 (mean of 4)", "5-hour limit  ████████████████░░░░ 80%", "@alice   ██", "@bob     190K of 200K tokens  $2.20"]
+    {
+        assert!(text.contains(said), "{said}\n{text}");
+    }
+}
+
+#[test]
+fn the_tape_draws_each_lane_in_time_and_a_member_s_name_opens_its_stream() {
+    let text = screen("tape", 100, 30, false).unwrap();
+    let lane = |name: &str| text.lines().find(|l| l.contains(name)).unwrap_or_else(|| panic!("no {name}:\n{text}")).to_owned();
+    assert!(text.contains("Work Tape") && text.contains("5m ago"), "{text}");
+    // alice's cargo test failed, her next still runs; bob's edit went well
+    assert!(lane("@alice").contains("█·") && lane("@alice").ends_with("██│") && text.contains("running · Bash cargo test --release"), "{text}");
+    assert!(lane("@bob").starts_with("│@bob     ███") && text.contains("done · Edit src/tui.rs"), "{text}");
+    assert!(lane("task 1").ends_with("█│") && text.contains("running · @bob · @bob works on it"), "{text}");
+    let mut app = App::offline(&["alice", "bob"]);
+    app.submit("/tape");
+    assert!(app.tape);
+    app.key(KeyEvent::from(KeyCode::Esc));
+    assert!(!app.tape);
+    app.submit("/tape");
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let text = buffer_text(term.backend().buffer(), false);
+    let y = text.lines().position(|l| l.contains("│@bob")).unwrap() as u16;
+    app.handle(Ev::Click(2, y));
+    assert!(!app.tape && app.filter == Filter::Agent(1), "{text}");
+    // more lanes than rows: ↑↓, PgUp/PgDn and the wheel scroll them,
+    // a name's click staying on its lane (Fable #12)
+    let text = screen("tape", 100, 8, false).unwrap();
+    assert!(text.contains("lanes 1–2 of 4 ↑↓") && text.contains("│@claude") && !text.contains("│@bob"), "{text}");
+    let mut app = App::offline(&["alice", "bob", "carol"]);
+    app.submit("/tape");
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 8)).unwrap();
+    let mut draw = |app: &mut App| {
+        term.draw(|f| app.draw(f)).unwrap();
+        buffer_text(term.backend().buffer(), false)
+    };
+    let text = draw(&mut app);
+    assert!(text.contains("lanes 1–2 of 3") && text.contains("│@alice") && !text.contains("│@carol"), "{text}");
+    app.key(KeyEvent::from(KeyCode::PageDown));
+    let text = draw(&mut app);
+    assert!(text.contains("lanes 2–3 of 3") && !text.contains("│@alice") && app.tape, "{text}");
+    app.handle(Ev::Scroll(-1));
+    assert!(draw(&mut app).contains("│@alice"));
+    app.key(KeyEvent::from(KeyCode::Down));
+    let text = draw(&mut app);
+    let y = text.lines().position(|l| l.contains("│@carol")).unwrap() as u16;
+    app.handle(Ev::Click(2, y));
+    assert!(!app.tape && app.filter == Filter::Agent(2), "{text}");
+}
+
+#[test]
+fn the_queue_shows_over_the_composer_and_alt_up_takes_the_newest_back() {
+    let mut app = App::offline(&["alice", "bob"]);
+    app.agents[0].status = Status::Working;
+    let id = app.hub.post("semih", "say", "@alice wait, not that").unwrap();
+    let body = "@alice wait, not that";
+    app.posted(Posted { id, author: "semih".into(), kind: "say".into(), body: body.into(), mentions: vec!["alice".into()], about: Default::default() });
+    app.held.push(("bob".into(), id, format!("[collab] #{id} @semih wrote to you:\n{body}")));
+    let text: Vec<String> = app.queue_lines(100).iter().map(|l| l.0.to_string()).collect();
+    assert_eq!(text, [" ↳ @alice wait, not that  waits for @alice @bob   steer   Alt+↑ edit "]);
+    // more than one suggestion: each, newest first, Tab takes them one by one
+    app.ghosts = vec!["@alice go on".into(), "@bob merge it".into()];
+    assert_eq!(app.queue_lines(100)[1].0.to_string(), " ⇥ @bob merge it  ·  @alice go on");
+    // a click on a button does what tern's does
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+    let mut click = |app: &mut App, label: &str| {
+        term.draw(|f| app.draw(f)).unwrap();
+        let text = buffer_text(term.backend().buffer(), false);
+        let (y, line) = text.lines().enumerate().find(|(_, l)| l.contains(label)).unwrap_or_else(|| panic!("no {label:?}:\n{text}"));
+        let x = line[..line.find(label).unwrap()].chars().count() as u16;
+        app.handle(Ev::Click(x + 1, y as u16));
+    };
+    click(&mut app, "@alice go on");
+    assert_eq!(app.input.text(), "@alice go on");
+    app.input.clear();
+    click(&mut app, "Alt+↑ edit");
+    assert!(app.queued().is_empty() && app.queue_lines(100).iter().all(|l| !l.0.to_string().contains('↳')));
+    assert_eq!(app.input.text(), body);
+}
+
+#[test]
+fn the_dock_says_who_works_and_no_toast_says_again_what_came() {
+    let text = screen("group", 120, 30, false).unwrap();
+    // what each busy member does, after a spinner and the time since the first began
+    let spun = |l: &str| l.chars().skip(1).take(2).filter(|c| ('\u{2800}'..='\u{28ff}').contains(c)).count() == 2;
+    assert!(text.lines().any(|l| spun(l) && l.get(7..).is_some_and(|r| r.starts_with(" 2m | @claude asks you · @alice Bash cargo test --release"))), "{text}");
+    // a message for the person shows in the stream and the footer counts
+    // it new; no toast under the status line says it again
+    let rows: Vec<&str> = text.lines().collect();
+    assert!(rows[1].trim().is_empty() && !text.contains("wrote to you"), "{text}");
+    assert!(text.contains("task 31 is ready") && text.contains("messages · 1 new"), "{text}");
+    let mut app = App::offline(&["alice"]);
+    app.posted(Posted {
+        id: 1,
+        author: "alice".into(),
+        kind: "say".into(),
+        body: "@semih ok?".into(),
+        mentions: vec!["semih".into()],
+        about: About::default(),
+    });
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 20)).unwrap();
+    let mut draw = |app: &App| {
+        term.draw(|f| app.draw(f)).unwrap();
+        buffer_text(term.backend().buffer(), false)
+    };
+    let text = draw(&app);
+    assert!(text.contains("@semih ok?") && !text.contains("@alice wrote to you"), "{text}");
+    // a permission ask as Claude Code's (semih #5872): its call, then
+    // the answers numbered, ❯ on the first
+    let ask = |app: &mut App, command: &str| {
+        let input = serde_json::json!({ "command": command });
+        app.agent_event(0, AgentEvent::Ask { request_id: command.into(), tool: "Bash".into(), input, suggestions: Value::Null });
+    };
+    ask(&mut app, "ls");
+    ask(&mut app, "pwd");
+    // with nothing written, a card in the composer's place (semih #5900)
+    let text = draw(&app);
+    assert!(
+            text.contains("@alice asks (+1 more)\n Bash ls\n\n ❯ 1. Allow\n   2. Always allow, every member\n   3. Deny\n\n ↑↓ or 1–3 move · Enter or a click answers · Esc denies\n─"),
+            "{text}"
+        );
+    assert!(!text.lines().any(|l| l.starts_with('>')), "{text}");
+    // a click on an answer's row answers with it
+    let y = text.lines().position(|l| l.contains("3. Deny")).unwrap_or_else(|| panic!("{text}"));
+    app.handle(Ev::Click(40, y as u16));
+    assert_eq!(app.asks.len(), 1);
+    assert!(app.entries.iter().any(|e| e.text == "Bash ls" && e.kind == Kind::Ask(AskState::Denied)));
+    // ↓ and a number move the ❯ and do not answer; Enter answers with it
+    let press = |app: &mut App, code| app.key(KeyEvent::from(code));
+    press(&mut app, KeyCode::Down);
+    assert!(draw(&app).contains(" ❯ 2. Always allow"));
+    press(&mut app, KeyCode::Char('3'));
+    assert!(draw(&app).contains(" ❯ 3. Deny") && app.asks.len() == 1 && app.input.is_empty());
+    press(&mut app, KeyCode::Up);
+    press(&mut app, KeyCode::Up);
+    press(&mut app, KeyCode::Enter);
+    assert!(app.asks.is_empty() && app.entries.iter().any(|e| e.text == "Bash pwd" && e.kind == Kind::Ask(AskState::Allowed)));
+    // Esc denies; but with the stream lifted or an entry picked it
+    // returns the stream to its end first (Fable #1)
+    ask(&mut app, "date");
+    app.lift.set(3);
+    press(&mut app, KeyCode::Esc);
+    app.sel = Some(0);
+    press(&mut app, KeyCode::Esc);
+    assert!(app.asks.len() == 1 && app.lift.get() == 0 && app.sel.is_none());
+    press(&mut app, KeyCode::Esc);
+    assert!(app.asks.is_empty() && app.entries.iter().any(|e| e.text == "Bash date" && e.kind == Kind::Ask(AskState::Denied)));
+    // with something written the keys are the message's, Ctrl's answer
+    ask(&mut app, "id");
+    press(&mut app, KeyCode::Char('h'));
+    press(&mut app, KeyCode::Char('1'));
+    press(&mut app, KeyCode::Down);
+    // and the composer is back under the ask
+    let text = draw(&app);
+    assert!(app.input.text() == "h1" && app.asks.len() == 1 && text.contains(" Ctrl+Y allows · Ctrl+A always · Ctrl+N denies"), "{text}");
+    assert!(text.lines().any(|l| l.starts_with("> h1")), "{text}");
+    app.key(KeyEvent::new(KeyCode::Char('y'), KeyModifiers::CONTROL));
+    assert!(app.asks.is_empty() && app.input.text() == "h1");
+    // under a panel, which has the keys till Esc, only a click is named,
+    // and it answers
+    app.input = Prompt::default();
+    ask(&mut app, "whoami");
+    app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+    let text = draw(&app);
+    assert!(app.panel.is_some() && text.contains(" a click answers · the keys after Esc") && !text.contains("↑↓ or 1–3"), "{text}");
+    let y = text.lines().position(|l| l.contains("3. Deny")).unwrap_or_else(|| panic!("{text}"));
+    app.handle(Ev::Click(40, y as u16));
+    assert!(app.asks.is_empty() && app.panel.is_some());
+}
+
+#[test]
+fn a_post_for_the_user_waits_until_seen() {
+    let mut app = app();
+    let post = |id: i64, to: &str| Posted {
+        id,
+        author: "bob".into(),
+        kind: "question".into(),
+        body: format!("@{to} ok?"),
+        mentions: vec![to.into()],
+        about: Default::default(),
+    };
+    // a full head: "for you" ends the post's last line, not cut at the edge
+    {
+        let mut a = App::offline(&["ann"]);
+        let body = "@semih re #: No: with the last byte read, the end is the file's length already. The clamp goes, and its test turns into one for a file with no newline.";
+        a.posted(Posted { id: 9, author: "ann".into(), kind: "answer".into(), body: body.into(), mentions: vec!["semih".into()], about: Default::default() });
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(110, 4)).unwrap();
+        term.draw(|f| a.draw_stream(f, f.area())).unwrap();
+        let text = buffer_text(term.backend().buffer(), false);
+        let rows: Vec<&str> = text.lines().filter(|l| !l.is_empty()).collect();
+        assert!(rows[0].ends_with("already. The") && rows[1].ends_with("newline.  for you"), "{text}");
+    }
+    app.posted(post(1, "semih"));
+    app.posted(post(2, "carol"));
+    app.posted(post(3, "semih"));
+    assert_eq!(app.unread, [0, 2]);
+    let (lines, _) = app.render_entry(&app.entries[0], false, false, 6, 80);
+    let mark = lines[0].spans[2].style;
+    assert!(mark.fg == Some(Color::Yellow) && mark.add_modifier.contains(Modifier::BOLD) && mark.bg.is_none());
+    // Ctrl+G goes to the oldest, then the next
+    app.filter = Filter::Agent(0);
+    app.key(KeyEvent::new(KeyCode::Char('g'), KeyModifiers::CONTROL));
+    assert_eq!((app.sel, app.filter == Filter::All, app.unread.clone()), (Some(0), true, vec![2]));
+    // selecting it with the arrows reads it too
+    app.select(1);
+    app.select(1);
+    assert!(app.unread.is_empty());
+    app.posted(post(4, "semih"));
+    // answering reads everything
+    app.input.insert_str("@bob yes");
+    app.key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+    assert!(app.unread.is_empty());
+}
+
+#[test]
+fn each_ones_turn_reads_apart_and_the_selected_entry_stands_out() {
+    let mut app = app();
+    app.entry("bob", Some(1), Kind::Text, "one".into(), String::new());
+    app.entry("bob", Some(1), Kind::Text, "two".into(), String::new());
+    app.entry("alice", Some(0), Kind::Text, "three".into(), String::new());
+    let text: Vec<String> = app.stream_lines(10, 40).iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect()).collect();
+    let at = text.iter().position(|l| l.ends_with("two")).unwrap_or_else(|| panic!("{text:?}"));
+    // none between bob's two, one before alice's
+    assert!(text[at - 1].ends_with("one") && text[at + 1].is_empty() && text[at + 2].ends_with("three"), "{text:?}");
+    app.sel = Some(1);
+    let lines = app.stream_lines(10, 40);
+    let two = lines.iter().find(|l| l.spans.iter().any(|s| s.content == "two")).unwrap();
+    assert_eq!((two.width(), two.style.bg), (40, Some(SELECTED)));
+    // a click on an entry selects it; Enter opens it, the box as tall as it
+    let draw = |app: &App| -> String {
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 20)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        buffer_text(term.backend().buffer(), false)
+    };
+    let s = draw(&app);
+    let row = s.lines().position(|l| l.ends_with("one")).unwrap_or_else(|| panic!("{s}"));
+    app.handle(Ev::Click(30, row as u16));
+    assert_eq!(app.sel, Some(0));
+    app.key(KeyEvent::from(KeyCode::Enter));
+    let s = draw(&app);
+    // a blank row between the status line and its top border
+    assert!(s.lines().nth(1).is_some_and(|l| l.trim().is_empty()) && s.lines().nth(4).is_some_and(|l| l.contains('└')), "{s}");
+    // in a full stream a click selects in place: nothing moves
+    app.key(KeyEvent::from(KeyCode::Esc));
+    app.key(KeyEvent::from(KeyCode::Esc));
+    for n in 0..30 {
+        app.entry(["bob", "alice"][n % 2], Some(n % 2), Kind::Text, format!("line {n}"), String::new());
+    }
+    let before = draw(&app);
+    let row = before.lines().position(|l| l.ends_with("line 25")).unwrap_or_else(|| panic!("{before}"));
+    app.handle(Ev::Click(30, row as u16));
+    assert_eq!(app.entries[app.sel.unwrap()].text, "line 25");
+    assert_eq!(draw(&app), before);
+}
+
+#[test]
+fn a_selected_post_stays_in_view_above_the_newer_line() {
+    let mut app = app();
+    for n in 0..10 {
+        app.info(format!("line {n}"));
+    }
+    app.sel = Some(4);
+    let text: Vec<String> = app.stream_lines(5, 80).iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect()).collect();
+    assert_eq!(text.len(), 5);
+    // padded to the width, so its background spans it
+    assert!(text[3].trim_end().ends_with("line 4"), "{text:?}");
+    assert!(text[4].contains("↓ 5 newer"), "{text:?}");
+    // at the end there is no newer line
+    app.sel = None;
+    let text: Vec<String> = app.stream_lines(5, 80).iter().map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect()).collect();
+    assert!(text[4].ends_with("line 9"), "{text:?}");
+}
+
+#[test]
+fn the_composer_and_status_bars_are_terns_and_their_segs_click() {
+    let mut app = App::offline(&["alice", "bob"]);
+    app.info("first".into());
+    app.input.insert_str("@bob see task://3");
+    let (bar, _) = app.composer_line(80);
+    let text = bar.to_string();
+    assert!(text.starts_with("─ ✉ messages ─ → @bob ─ task 3 ───") && text.ends_with("─ Help ─ ⏎ Send") && text.chars().count() == 80, "{bar}");
+    // My Messages first, its ✉ in color (semih #5976)
+    assert!(bar.spans.iter().any(|s| s.content == "✉ messages" && s.style.fg == Some(Color::Cyan)), "{bar:?}");
+    // a narrow bar drops its last left segs, not Send
+    let narrow = app.composer_line(32).0.to_string();
+    assert!(narrow.starts_with("─ ✉ messages ─") && !narrow.contains("@bob") && narrow.ends_with("─ ⏎ Send") && narrow.chars().count() == 32, "{narrow}");
+    // the reference picked in a task's yellow, in the bar and in the message line
+    assert!(bar.spans.iter().any(|s| s.content.contains('3') && s.style.fg == Some(Color::Yellow)), "{bar:?}");
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 20)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let buf = term.backend().buffer().clone();
+    let y = (0..20).find(|&y| buf[(0, y)].symbol() == ">").unwrap();
+    assert!((0..80).any(|x| buf[(x, y)].symbol() == "3" && buf[(x, y)].fg == Color::Yellow));
+    let mut click = |app: &mut App, label: &str| {
+        term.draw(|f| app.draw(f)).unwrap();
+        let text = buffer_text(term.backend().buffer(), false);
+        let (y, line) = text.lines().enumerate().find(|(_, l)| l.contains(label)).unwrap_or_else(|| panic!("no {label:?}:\n{text}"));
+        let x = line[..line.find(label).unwrap()].chars().count() as u16;
+        app.handle(Ev::Click(x + 1, y as u16));
+    };
+    // the members and the spend are the status line's, at the top
+    click(&mut app, "Ctrl+O members");
+    assert!(matches!(app.panel, Some((Panel::Members, _))));
+    app.panel = None;
+    click(&mut app, "$0.00");
+    assert!(matches!(app.panel, Some((Panel::Spend, _))));
+    app.panel = None;
+    click(&mut app, "✉ messages");
+    assert!(matches!(app.panel, Some((Panel::Inbox, _))));
+    app.panel = None;
+    click(&mut app, "Help");
+    assert!(matches!(app.panel, Some((Panel::Keys, _))));
+    app.panel = None;
+    // a narrowed stream says so; a click shows everything again
+    app.filter = Filter::Agent(1);
+    click(&mut app, "@bob only · click for all");
+    assert!(app.filter == Filter::All);
+}
+
+#[test]
+fn blank_rows_and_rules_part_the_screen() {
+    let mut app = app();
+    app.info("first".into());
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(60, 12)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let buf = term.backend().buffer();
+    let row = |y: u16| (0..60).map(|x| buf[(x, y)].symbol()).collect::<String>();
+    assert!(row(0).contains("alice"), "{}", row(0));
+    assert_eq!(row(1).trim(), "");
+    assert!(row(2).contains("first"), "{}", row(2));
+    // at the bottom: a blank row, no board with nothing on it, the
+    // rule, the message line, tern's composer bar with its status bar
+    // on it, the screen's last line
+    assert_eq!(row(8).trim(), "", "{}", row(8));
+    assert!(row(9).starts_with('─'), "{}", row(9));
+    assert!(row(10).starts_with('>'), "{}", row(10));
+    assert!(row(11).starts_with("─ ✉ messages ─") && row(11).ends_with("─ Help ─ ⏎ Send"), "{}", row(11));
+}
+
+#[test]
+fn at_lists_the_members_and_tab_completes() {
+    let mut app = app();
+    app.agents.push(Agent::new("bob", std::env::temp_dir(), None, None));
+    let tab = KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE);
+    app.input.insert_str("look @");
+    let names: Vec<String> = app.mentions().into_iter().map(|(m, _)| m).collect();
+    assert_eq!(names, ["@alice", "@bob", "@all"]);
+    app.input.insert_str("b");
+    assert_eq!(app.mentions()[0], ("@bob".into(), "not started".into()));
+    app.key(tab);
+    assert_eq!(app.input.text(), "look @bob ");
+    // an urgent mention keeps its !
+    app.input.set("!@al".into());
+    app.key(tab);
+    assert_eq!(app.input.text(), "!@alice ");
+    // @all, and nothing for an address or an unknown name
+    app.input.set("cc @a".into());
+    assert_eq!(app.mentions().len(), 2);
+    app.input.set("cc @all".into());
+    app.key(tab);
+    assert_eq!(app.input.text(), "cc @all ");
+    app.input.set("mail a@b".into());
+    assert!(app.mentions().is_empty());
+    app.input.set("@zed".into());
+    assert!(app.mentions().is_empty());
+    // a command still comes first
+    app.input.set("/me".into());
+    assert!(app.mentions().is_empty() && !app.commands().is_empty());
+}
+
+#[test]
+fn hash_lists_tasks_and_pull_requests_and_tab_writes_them() {
+    let mut app = app();
+    let tab = KeyEvent::new(KeyCode::Tab, KeyModifiers::NONE);
+    app.hub.add_task("Release notes", "semih", None, &[], i64::MAX, &mut String::new()).unwrap();
+    app.gh_refs.borrow_mut().refs =
+        vec![refs::GhRef { kind: "PR", number: 1364, state: "merged".into(), title: "Read a key row".into(), author: "ann".into(), updated: 0 }];
+    app.input.insert_str("see #");
+    let listed: Vec<String> = app.list().into_iter().map(|(i, _)| i).collect();
+    assert_eq!(listed, ["task://1", "pr://1364"]);
+    // a pull request shows with its glyph, and is sent as members' brief
+    // reads it, not as a message's #N
+    app.input.insert_str("key");
+    app.key(tab);
+    assert_eq!(app.input.text(), "see ⇄\u{a0}1364 ");
+    assert_eq!(refs::written(app.input.text()), "see pr://1364 ");
+    app.input.set("#rel".into());
+    app.key(tab);
+    assert_eq!(app.input.text(), "☑\u{a0}1 ");
+    // after "re ", a message first, and re://2841 takes the "re " in
+    let ix = app.entry("bob", None, Kind::Post { to_me: false }, "[finding] the index plan".into(), String::new());
+    app.entries[ix].post = 2841;
+    app.input.set("ok, re #".into());
+    assert_eq!(app.list()[0], ("re://2841".into(), "@bob · the index plan".into()));
+    app.key(tab);
+    assert_eq!(app.input.text(), "ok, ↩\u{a0}2841 ");
+    app.input.set("more #".into());
+    assert_eq!(app.list()[0].0, "task://1");
+    // a message number written whole that the list has not: Enter sends
+    // it, not the PR its digits start
+    app.input.set("re #136".into());
+    assert_eq!(app.list()[0].0, "pr://1364");
+    assert!(!app.complete(true));
+    assert_eq!(app.input.text(), "re #136");
+    // offline, no gh read was started; nothing for a word without #
+    assert!(!app.gh_refs.borrow().reading);
+    app.input.set("issue".into());
+    assert!(app.list().is_empty());
+    // one Backspace takes a reference whole, here as in tern
+    app.input.set("ğ see pr://1364".into());
+    app.key(KeyEvent::from(KeyCode::Backspace));
+    assert_eq!(app.input.text(), "ğ see ");
+    app.key(KeyEvent::from(KeyCode::Backspace));
+    assert_eq!(app.input.text(), "ğ see");
+    app.input.set("ğ see ⇄\u{a0}1364".into());
+    app.key(KeyEvent::from(KeyCode::Backspace));
+    assert_eq!(app.input.text(), "ğ see ");
+}
+
+#[test]
+fn arrows_pick_in_the_lists_and_enter_completes() {
+    let mut app = app();
+    app.agents.push(Agent::new("bob", std::env::temp_dir(), None, None));
+    let key = |c| KeyEvent::new(c, KeyModifiers::NONE);
+    // @: ↓ picks bob, ↑ wraps to @all, Enter completes without sending
+    app.input.insert_str("look @");
+    app.key(key(KeyCode::Down));
+    assert_eq!(app.pick, 1);
+    app.key(key(KeyCode::Up));
+    app.key(key(KeyCode::Up));
+    assert_eq!(app.pick, 2);
+    app.key(key(KeyCode::Down));
+    app.key(key(KeyCode::Down));
+    app.key(key(KeyCode::Enter));
+    assert_eq!(app.input.text(), "look @bob ");
+    // typing starts the pick over
+    app.input.set("@".into());
+    app.key(key(KeyCode::Down));
+    app.key(key(KeyCode::Char('b')));
+    assert_eq!(app.pick, 0);
+    // a name written whole is sent by Enter
+    app.input.set("hi @bob".into());
+    app.key(key(KeyCode::Enter));
+    assert!(app.input.is_empty());
+    // /: Enter on a command that takes an argument completes it
+    app.input.set("/".into());
+    let i = app.commands().iter().position(|(c, _)| c.starts_with("/merge")).unwrap();
+    for _ in 0..i {
+        app.key(key(KeyCode::Down));
+    }
+    app.key(key(KeyCode::Enter));
+    assert_eq!(app.input.text(), "/merge ");
+    // one that takes nothing runs
+    app.input.set("/hel".into());
+    app.key(key(KeyCode::Enter));
+    assert!(app.input.is_empty());
+}
+
+#[test]
+fn a_click_on_the_terminal_screen_does_what_terns_does() {
+    let mut app = app();
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+    app.input.set("/re".into());
+    term.draw(|f| app.draw(f)).unwrap();
+    let text = buffer_text(term.backend().buffer(), false);
+    // the / list's second item, clicked: taken as Tab takes it
+    let (row, line) = text.lines().enumerate().filter(|(_, l)| l.contains("/re")).nth(1).unwrap();
+    let name = line.split_whitespace().find(|w| w.starts_with("/re")).unwrap().to_owned();
+    app.handle(Ev::Click(10, row as u16));
+    assert_eq!(app.input.text().trim_end(), name, "{text}");
+    // where nothing was drawn to click, nothing happens
+    app.handle(Ev::Click(0, 0));
+    assert_eq!(app.input.text().trim_end(), name);
+}
+
+#[test]
+fn help_is_terns_keys_panel_in_the_terminal_too() {
+    assert_eq!((keycap("ctrl+r"), keycap("alt+up"), keycap("enter")), ("Ctrl+R".into(), "Alt+↑".into(), "Enter".into()));
+    let mut app = app();
+    app.submit("/help");
+    assert!(app.panel == Some((Panel::Keys, 0)));
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(150, 80)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let s = buffer_text(term.backend().buffer(), false);
+    // tern's groups, the terminal's own, the rules, and the commands two a row
+    for want in ["Writing", "Ctrl+R ", "A member asks", "In a terminal", "Shift+↑ ↓", "Rules", "Bash | git stash pop"] {
+        assert!(s.contains(want), "{want}: {s}");
+    }
+    assert!(s.lines().any(|l| l.contains("/task title") && l.contains("/btw @name Q")), "{s}");
+    // a long one wraps under its words, not under its key
+    assert!(s.lines().any(|l| l.contains(&format!("│{}all members voted", " ".repeat(23)))), "{s}");
+    // longer than the screen, it ends over the composer, never on it
+    term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let s = buffer_text(term.backend().buffer(), false);
+    let rows: Vec<&str> = s.lines().collect();
+    let prompt = rows.iter().rposition(|l| l.starts_with('>')).unwrap();
+    assert!(rows[prompt - 2].contains('┘') && !rows[prompt].contains('│') && !rows[prompt - 1].contains('│'), "{s}");
+    app.key(KeyEvent::from(KeyCode::Esc));
+    assert!(app.panel.is_none());
+}
+
+#[test]
+fn up_walks_what_was_sent_and_shift_up_picks_an_entry() {
+    let mut app = app();
+    app.entry("bob", None, Kind::Info, "a line".into(), String::new());
+    app.sent = vec!["run the tests".into()];
+    app.handle(Ev::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::NONE)));
+    assert_eq!(app.input.text(), "run the tests");
+    assert!(app.sel.is_none());
+    app.handle(Ev::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT)));
+    assert!(app.sel.is_some());
+}
+
+#[test]
+fn a_done_waiting_on_review_opens_its_diff_to_note_and_answer() {
+    let mut app = app();
+    app.submit("/task Lexer");
+    let mut t = String::new();
+    app.hub.write(|s| s.claim(1, "alice", &mut t)).unwrap();
+    app.hub.write(|s| s.done(1, "alice", Some("x"), Some("bob"), &mut t)).unwrap();
+    app.posted(Posted {
+        id: 9,
+        author: SYSTEM.into(),
+        kind: "done".into(),
+        body: "@alice finished task 1 (x); @bob reviews it".into(),
+        mentions: Vec::new(),
+        about: Default::default(),
+    });
+    let ix = app.entries.len() - 1;
+    app.reviews = vec![(1, "c1".into(), "lex.rs +2 −1".into())];
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+    let mut draw = |app: &mut App| {
+        term.draw(|f| app.draw(f)).unwrap();
+        buffer_text(term.backend().buffer(), false)
+    };
+    let s = draw(&mut app);
+    assert!(s.contains("lex.rs +2 −1 ·   Diff    Approve    Send back"), "{s}");
+    // Enter on the notice opens the Diff panel, not its detail
+    app.sel = Some(ix);
+    app.key(KeyEvent::from(KeyCode::Enter));
+    assert!(app.panel == Some((Panel::Diff, 0)) && app.detail.is_none());
+    let patch = "diff --git a/src/lex.rs b/src/lex.rs\n@@ -10,2 +10,3 @@\n-let a = 1;\n+let a = 2;\n+let b = 3;\n";
+    let files = vec![("src/lex.rs".to_owned(), patch.to_owned(), "+2 −1".to_owned()), ("README.md".to_owned(), String::new(), "+1 −0".to_owned())];
+    app.diff = Some((Some(1), "task 1".into(), files, 0));
+    let s = draw(&mut app);
+    assert!(s.contains("task 1 · 2 files") && s.contains("src/lex.rs +2 −1") && s.contains("10 + let a = 2;") && s.contains("a Approve   b Send back"), "{s}");
+    // the wheel moves the line as ↓↑ do, to the change's last line, not
+    // where another panel's end was left (Fable #8, semih #6133)
+    app.panel_end.set(0);
+    app.handle(Ev::Scroll(1));
+    assert!(app.panel == Some((Panel::Diff, 3)));
+    app.handle(Ev::Scroll(1));
+    assert!(app.panel == Some((Panel::Diff, 3)));
+    app.handle(Ev::Scroll(-1));
+    assert!(app.panel == Some((Panel::Diff, 0)));
+    // ↓ to a line, Enter writes a note on it, Enter adds it
+    app.input.set("my draft".into());
+    app.key(KeyEvent::from(KeyCode::Down));
+    app.key(KeyEvent::from(KeyCode::Down));
+    app.key(KeyEvent::from(KeyCode::Enter));
+    assert!(app.noting.as_ref().is_some_and(|n| n.0 == 2) && app.input.is_empty());
+    for c in "why 2?".chars() {
+        app.key(KeyEvent::from(KeyCode::Char(c)));
+    }
+    assert!(draw(&mut app).contains("✎ src/lex.rs:10: why 2?"));
+    app.key(KeyEvent::from(KeyCode::Enter));
+    assert_eq!((app.notes.len(), app.input.text()), (1, "my draft"));
+    let s = draw(&mut app);
+    assert!(s.contains("✎ why 2?") && s.contains("a Approve · 1 note   b Send back · 1 note"), "{s}");
+    // a click on a file shows it from its first line (Fable #11), as → does
+    app.key(KeyEvent::from(KeyCode::Down));
+    app.click(Position::new(3, s.lines().position(|l| l.contains("README.md +1")).unwrap() as u16));
+    assert!(app.panel == Some((Panel::Diff, 0)) && app.diff.as_ref().is_some_and(|d| d.3 == 1));
+    app.key(KeyEvent::from(KeyCode::Left));
+    // → the next file, from its first line; b writes the verdict
+    app.key(KeyEvent::from(KeyCode::Right));
+    assert!(app.panel == Some((Panel::Diff, 0)) && app.diff.as_ref().is_some_and(|d| d.3 == 1));
+    app.key(KeyEvent::from(KeyCode::Char('b')));
+    assert_eq!((app.input.text(), app.panel.is_none()), ("/review 1 back ", true));
+}
+
+#[test]
+fn widths_count_cells_and_a_long_path_keeps_its_file_name() {
+    // Fable #12: a wide character takes two cells
+    assert_eq!((cut("abcdef", 3), cut("abc", 3), cut("長い題名です", 5)), ("abc…".to_owned(), "abc".to_owned(), "長い…".to_owned()));
+    let mut app = app();
+    let patch = "diff --git a/x b/x\n@@ -1 +1 @@\n-a\n+b\n";
+    let path = "src/a/very/long/directory/for/the/test/lexer_tokens.rs";
+    app.diff = Some((None, "h1".into(), vec![(path.into(), patch.into(), "+1 −1".into())], 0));
+    app.panel = Some((Panel::Diff, 0));
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 20)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let s = buffer_text(term.backend().buffer(), false);
+    assert!(s.lines().any(|l| l.contains("│…") && l.contains("lexer_tokens.rs +1 −1│")), "{s}");
+}
+
+#[test]
+fn a_plan_post_opens_to_note_its_rows_and_answer_in_one_post() {
+    let mut app = app();
+    let body = "Two parts:\n\n1. the lexer\n2. the parser";
+    let plan = app.entry("bob", None, Kind::Post { to_me: false }, format!("[plan] {body}"), body.into());
+    app.entries[plan].post = 7;
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+    let mut draw = |app: &mut App| {
+        term.draw(|f| app.draw(f)).unwrap();
+        buffer_text(term.backend().buffer(), false)
+    };
+    assert!(draw(&mut app).contains(" Review   its rows to note, then approve or send back"));
+    app.sel = Some(plan);
+    app.key(KeyEvent::from(KeyCode::Enter));
+    assert!(app.panel == Some((Panel::Plan, 0)) && app.detail.is_none());
+    // a draft written meanwhile comes back after the note
+    app.input.set("my draft".into());
+    let s = draw(&mut app);
+    assert!(s.contains("Plan · @bob · #7") && s.contains("1. the lexer") && s.contains("a Approve   b Send back"), "{s}");
+    // with no note, b sends nothing back
+    app.key(KeyEvent::from(KeyCode::Char('b')));
+    assert!(app.panel.is_some() && app.plan.is_some());
+    // ↓ to a row, Enter writes a note on it, Enter adds it
+    app.key(KeyEvent::from(KeyCode::Down));
+    app.key(KeyEvent::from(KeyCode::Down));
+    app.key(KeyEvent::from(KeyCode::Enter));
+    for c in "tests first".chars() {
+        app.key(KeyEvent::from(KeyCode::Char(c)));
+    }
+    assert!(draw(&mut app).contains("✎ line 3: tests first"));
+    app.key(KeyEvent::from(KeyCode::Enter));
+    let s = draw(&mut app);
+    assert!(s.contains("✎ tests first") && s.contains("b Send back · 1 note"), "{s}");
+    app.key(KeyEvent::from(KeyCode::Char('b')));
+    let mut recent = Vec::new();
+    app.hub.write(|s| s.recent(1, &mut recent)).unwrap();
+    assert_eq!(recent[0].body, "@bob re://7\n\n> 2. the parser\ntests first");
+    assert!(app.panel.is_none() && app.input.text() == "my draft");
+    // rows that wrap: the picked one is still on screen, whole (Fable #7)
+    let long = (1..=12).map(|n| format!("{n}. {}", "word ".repeat(40))).collect::<Vec<_>>().join("\n");
+    let plan = app.entry("bob", None, Kind::Post { to_me: false }, format!("[plan] {long}"), long.clone());
+    app.entries[plan].post = 8;
+    app.open_plan(plan);
+    for _ in 0..10 {
+        app.key(KeyEvent::from(KeyCode::Down));
+    }
+    let s = draw(&mut app);
+    assert!(s.contains("11. word") && !s.contains(" 1. word"), "{s}");
+}
+
+#[test]
+fn a_poll_not_voted_on_stands_in_the_composers_place_and_votes_at_once() {
+    let mut app = app();
+    app.submit("/poll Sub-agents? | yes | no");
+    app.submit("/poll Tabs? | two | four");
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    let mut draw = |app: &mut App| {
+        term.draw(|f| app.draw(f)).unwrap();
+        buffer_text(term.backend().buffer(), false)
+    };
+    let open = |app: &App, id| {
+        let mut options = Vec::new();
+        app.hub.ballot(id, &app.opts.human, &mut options).unwrap()
+    };
+    // as Claude Code's question, in the composer's place: the polls as
+    // tabs, the question, the options and the keys
+    let s = draw(&mut app);
+    assert!(
+            s.contains(
+                "  ☐ poll 1  0/0 voted   ☐ poll 2\n Sub-agents?\n\n ❯ 1. yes\n   2. no\n   3. None of these\n\n Enter or 1–3 votes · ↑↓ move · ←→ polls · Esc to write"
+            ),
+            "{s}"
+        );
+    assert!(!s.contains("\n> "), "{s}");
+    // under a panel, which has the keys, only a click is named
+    app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+    let s = draw(&mut app);
+    assert!(app.panel.is_some() && s.contains(" a click on an option votes · the keys after Esc") && !s.contains("Enter or 1–3"), "{s}");
+    app.key(KeyEvent::from(KeyCode::Esc));
+    assert!(app.panel.is_none());
+    // ↓ moves the ❯; a letter goes nowhere; ↑ moves it back, not
+    // recalling what was sent, as the terminal's keys go recall first
+    app.sent.push("sent before".into());
+    let press = |app: &mut App, code| {
+        let k = KeyEvent::from(code);
+        if !app.recall(&k) {
+            app.key(k)
+        }
+    };
+    press(&mut app, KeyCode::Down);
+    press(&mut app, KeyCode::Char('x'));
+    assert!(app.input.is_empty() && draw(&mut app).contains(" ❯ 2. no"));
+    press(&mut app, KeyCode::Up);
+    assert!(app.input.is_empty() && draw(&mut app).contains(" ❯ 1. yes"));
+    press(&mut app, KeyCode::Down);
+    // → the next poll, ← back
+    press(&mut app, KeyCode::Right);
+    assert!(draw(&mut app).contains(" Tabs?\n\n ❯ 1. two"));
+    press(&mut app, KeyCode::Left);
+    assert!(draw(&mut app).contains(" Sub-agents?"));
+    // a member's ask does not hide it: the poll is under the ask
+    app.agent_event(
+        0,
+        AgentEvent::Ask { request_id: "r1".into(), tool: "Bash".into(), input: serde_json::json!({ "command": "ls" }), suggestions: Value::Null },
+    );
+    let s = draw(&mut app);
+    assert!(s.contains("3. Deny") && s.contains(" Sub-agents?"), "{s}");
+    // the ask takes the keys first: ↓ moves its ❯, not the poll's, and
+    // Esc denies it; answered, the poll's are the poll's again
+    press(&mut app, KeyCode::Down);
+    assert!(draw(&mut app).contains(" ❯ 2. Always allow") && app.input.is_empty());
+    press(&mut app, KeyCode::Up);
+    assert!(draw(&mut app).contains(" ❯ 1. Allow") && app.input.is_empty());
+    // a letter the ask leaves starts a message, the poll under it not
+    // swallowing it
+    press(&mut app, KeyCode::Char('h'));
+    assert_eq!(app.input.text(), "h");
+    press(&mut app, KeyCode::Backspace);
+    press(&mut app, KeyCode::Esc);
+    assert!(app.asks.is_empty() && draw(&mut app).contains(" Sub-agents?"));
+    // None of these takes its why in its row, and votes only with one
+    press(&mut app, KeyCode::Char('3'));
+    let s = draw(&mut app);
+    assert!(s.contains(" ❯ 3. None of these · why?\n\n write why · Enter votes · Esc back"), "{s}");
+    press(&mut app, KeyCode::Enter);
+    assert!(open(&app, 1));
+    for c in "later?".chars() {
+        press(&mut app, KeyCode::Char(c));
+    }
+    press(&mut app, KeyCode::Backspace);
+    assert!(draw(&mut app).contains("None of these · why? later\n") && app.input.is_empty());
+    // Esc, the options again
+    press(&mut app, KeyCode::Esc);
+    assert!(draw(&mut app).contains(" ❯ 3. None of these\n\n Enter or 1–3"));
+    // Enter votes the one the ❯ is on, at once, no why asked
+    press(&mut app, KeyCode::Up);
+    press(&mut app, KeyCode::Enter);
+    assert!(!open(&app, 1) && app.input.is_empty());
+    // voted, the other shows, alone
+    let s = draw(&mut app);
+    assert!(s.contains("  ☐ poll 2  0/0 voted\n Tabs?") && !s.contains("←→"), "{s}");
+    // Esc puts it off; /vote alone, or with its id, brings it back from
+    // the keyboard (semih #5949)
+    press(&mut app, KeyCode::Esc);
+    assert!(!draw(&mut app).contains("0/0 voted"));
+    app.submit("/vote");
+    assert!(draw(&mut app).contains("☐ poll 2  0/0 voted\n Tabs?"));
+    press(&mut app, KeyCode::Esc);
+    app.submit("/vote 2");
+    assert!(draw(&mut app).contains("☐ poll 2  0/0 voted\n Tabs?"));
+    // and a message sent, what Esc was for, brings it back too (bob #5956)
+    press(&mut app, KeyCode::Esc);
+    app.submit("@claude hi");
+    assert!(draw(&mut app).contains("☐ poll 2  0/0 voted\n Tabs?"));
+    // Esc again, and the composer is the person's; its seg on the dock
+    // brings it back
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Char('h'));
+    assert_eq!(app.input.text(), "h");
+    let s = draw(&mut app);
+    assert!(!s.contains("0/0 voted"), "{s}");
+    let (y, line) = s.lines().enumerate().find(|(_, l)| l.contains(" poll 2 ")).unwrap_or_else(|| panic!("{s}"));
+    app.click(Position::new(line[..line.find(" poll 2 ").unwrap()].chars().count() as u16 + 2, y as u16));
+    // with something written the card is over the composer, a click
+    // on an option votes it
+    let s = draw(&mut app);
+    assert!(s.contains("☐ poll 2  0/0 voted\n Tabs?") && s.contains(" a click on an option votes") && s.contains("\n> h"), "{s}");
+    let y = s.lines().position(|l| l.contains("2. four")).unwrap_or_else(|| panic!("{s}"));
+    app.click(Position::new(40, y as u16));
+    assert!(!open(&app, 2) && app.input.text() == "h");
+}
+
+#[test]
+fn a_poll_with_long_options_has_each_written_whole() {
+    let mut app = app();
+    let long = "the top line counts only the members, ".repeat(4);
+    app.submit(&format!("/poll {long}? | {long}end | short"));
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 30)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let s = buffer_text(term.backend().buffer(), false);
+    // the option wrapped under its label, not cut
+    assert!(s.contains(" ❯ 1. the top line") && s.contains("\n      members, the top") && s.contains("\n      the members, end\n   2. short"), "{s}");
+    // on a short terminal its keys stay, the options cut around the ❯
+    // (semih #5997)
+    let mut short = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 15)).unwrap();
+    short.draw(|f| app.draw(f)).unwrap();
+    let cut = buffer_text(short.backend().buffer(), false);
+    assert!(cut.contains(" ❯ 1. the top line") && cut.contains("more rows below, ↑↓ to see them") && cut.contains("Enter or 1–3 votes"), "{cut}");
+    app.key(KeyEvent::from(KeyCode::Down));
+    short.draw(|f| app.draw(f)).unwrap();
+    let cut = buffer_text(short.backend().buffer(), false);
+    assert!(cut.contains(" ❯ 2. short") && !cut.contains("1. the top line") && cut.contains("Enter or 1–3 votes"), "{cut}");
+    assert!(cut.contains("3 more rows above, 1 below"), "{cut}");
+    // on the last, the cut rows are all above the ❯, and the row says so
+    // over it
+    app.key(KeyEvent::from(KeyCode::Down));
+    short.draw(|f| app.draw(f)).unwrap();
+    let cut = buffer_text(short.backend().buffer(), false);
+    let above = cut.find("4 more rows above").unwrap_or_else(|| panic!("{cut}"));
+    assert!(above < cut.find(" ❯ 3. None of these").unwrap(), "{cut}");
+    app.key(KeyEvent::from(KeyCode::Up));
+    // at 10 rows the blank rows, the question's later row and the rule
+    // go; its head, ❯, "… more" and keys stay (Fable #3)
+    let mut tiny = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 10)).unwrap();
+    tiny.draw(|f| app.draw(f)).unwrap();
+    let cut = buffer_text(tiny.backend().buffer(), false);
+    assert!(cut.contains("☐ poll 1") && cut.contains(" ❯ 2. short\n") && cut.contains("more rows") && cut.contains("Enter or 1–3 votes"), "{cut}");
+    // its tab's hit is on the head's row, the first now
+    let y = cut.lines().position(|l| l.contains("☐ poll 1")).unwrap() as u16;
+    assert!(app.hits.borrow().iter().any(|(r, m)| r.y == y && matches!(m, tsp::Msg::Ballot(1))));
+    term.draw(|f| app.draw(f)).unwrap();
+    let y = s.lines().position(|l| l.contains("2. short")).unwrap_or_else(|| panic!("{s}"));
+    app.click(Position::new(3, y as u16));
+    let mut options = Vec::new();
+    assert!(!app.hub.ballot(1, &app.opts.human, &mut options).unwrap());
+}
+
+#[test]
+fn the_branch_panel_lists_branches_commits_and_prs_and_shows_the_picked_change() {
+    let mut app = app();
+    let now = chrono::Utc::now().timestamp();
+    let commits: Vec<Commit> =
+        (1..=6).rev().map(|n| [format!("h{n}"), "@bob".into(), (now - 300).to_string(), format!("Cards (bob #9, task 5{n}): change {n}")]).collect();
+    app.log = Some((commits, HashMap::from([("alice".to_owned(), 2)]), "main · even with origin/main".into()));
+    app.branches.insert("alice".into(), (1, 0));
+    app.prs = vec![["12".into(), "alice".into(), "https://github.com/o/r/pull/12".into(), now.to_string()]];
+    app.pr_seen.insert("https://github.com/o/r/pull/12".into(), ("Lexer (alice)".into(), "OPEN".into()));
+    app.panel = Some((Panel::Branch, 0));
+    app.branch_pick = "m:alice".into();
+    let patch = "diff --git a/src/lex.rs b/src/lex.rs\n@@ -1 +1 @@\n-let a = 1;\n+let a = 2;\n";
+    app.diff = Some((None, "m:alice".into(), vec![("src/lex.rs".into(), patch.into(), "+1 −1".into())], 0));
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 30)).unwrap();
+    let mut draw = |app: &mut App| {
+        term.draw(|f| app.draw(f)).unwrap();
+        buffer_text(term.backend().buffer(), false)
+    };
+    let s = draw(&mut app);
+    for want in [
+        "main · even with origin/main",
+        "Members (1)",
+        "@alice  no task  ↑1  2 edited",
+        "Recent commits (6)",
+        "Cards: change 6  @bob · task 56  5m",
+        "1 more",
+        "Pull requests (1)",
+        "#12 Lexer  open  @alice  now",
+        "src/lex.rs  +1 −1",
+        // each line its number, as the Diff panel's
+        "1 - let a = 1;",
+        "1 + let a = 2;",
+    ] {
+        assert!(s.contains(want), "{want:?} missing:\n{s}");
+    }
+    // a click picks a row, the change from its top (Fable #11)
+    app.panel = Some((Panel::Branch, 5));
+    let y = s.lines().position(|l| l.contains("Cards: change 4")).unwrap();
+    app.click(Position::new(4, y as u16));
+    assert!(app.branch_pick == "c:h4" && app.panel == Some((Panel::Branch, 0)), "{}", app.branch_pick);
+    app.click(Position::new(4, s.lines().position(|l| l.contains("@alice  no task")).unwrap() as u16));
+    assert_eq!(app.branch_pick, "m:alice");
+    draw(&mut app);
+    // ↓ the first commit; down to "N more", Enter lists the rest and
+    // picks the first of them
+    app.key(KeyEvent::from(KeyCode::Down));
+    assert_eq!(app.branch_pick, "c:h6");
+    for _ in 0..5 {
+        app.key(KeyEvent::from(KeyCode::Down));
+    }
+    assert_eq!(app.branch_pick, "c:more");
+    app.key(KeyEvent::from(KeyCode::Enter));
+    assert!(app.branch_all && app.branch_pick == "c:h1");
+    assert!(draw(&mut app).contains("Cards: change 1"));
+    // a title too long for the column ends in "…": who and when stay
+    app.log.as_mut().unwrap().0[0][3] = format!("Cards (bob #9, task 56): {}", "a long title ".repeat(8));
+    let s = draw(&mut app);
+    let row = s.lines().find(|l| l.contains("a long title")).unwrap();
+    assert!(row.contains("…  @bob · task 56  5m"), "{s}");
+    // wide characters too: the row keeps to its column
+    app.log.as_mut().unwrap().0[0][3] = format!("Cards (bob #9, task 56): {}", "長い題名".repeat(12));
+    let s = draw(&mut app);
+    let row = s.lines().find(|l| l.contains('長')).unwrap();
+    assert!(row.contains("…  @bob · task 56  5m"), "{s}");
+    // the pull request's summary
+    app.key(KeyEvent::from(KeyCode::Down));
+    assert_eq!(app.branch_pick, "p:12");
+    assert!(draw(&mut app).contains("https://github.com/o/r/pull/12"));
+    // m merges only a branch that waits; Ctrl+B closes it, as Esc does
+    app.key(KeyEvent::from(KeyCode::Char('m')));
+    assert!(app.panel.is_some());
+    app.key(KeyEvent::new(KeyCode::Char('b'), KeyModifiers::CONTROL));
+    assert!(app.panel.is_none());
+}
+
+#[test]
+fn the_branch_panels_change_scrolls_by_the_wheel_to_its_last_line() {
+    // semih #6027: the wheel did nothing, as it stopped at the end
+    // another panel had left
+    let mut app = app();
+    app.branches.insert("alice".into(), (1, 0));
+    app.panel = Some((Panel::Branch, 0));
+    app.branch_pick = "m:alice".into();
+    let patch: String = (1..=60).map(|n| format!("+let a{n} = {n};\n")).collect();
+    let patch = format!("diff --git a/src/lex.rs b/src/lex.rs\n@@ -0,0 +1,60 @@\n{patch}");
+    app.diff = Some((None, "m:alice".into(), vec![("src/lex.rs".into(), patch, "+60".into())], 0));
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 30)).unwrap();
+    let mut draw = |app: &mut App| {
+        term.draw(|f| app.draw(f)).unwrap();
+        buffer_text(term.backend().buffer(), false)
+    };
+    assert!(!draw(&mut app).contains("let a40 "));
+    for _ in 0..10 {
+        app.handle(Ev::Scroll(1));
+    }
+    let s = draw(&mut app);
+    assert!(s.contains("let a40 ") && !s.contains("let a1 "), "{s}");
+    // PgDn past the end stops at the last line, and the wheel back up
+    // moves at once
+    for _ in 0..5 {
+        app.key(KeyEvent::from(KeyCode::PageDown));
+    }
+    let end = app.panel_end.get();
+    assert!(end > 0 && app.panel == Some((Panel::Branch, end)), "{end}");
+    assert!(draw(&mut app).contains("let a60 "));
+    app.handle(Ev::Scroll(-1));
+    assert!(app.panel == Some((Panel::Branch, end - 3)));
+}
+
+#[test]
+fn copy_lists_the_latest_messages_and_their_pieces_and_enter_copies_one() {
+    let mut app = app();
+    let text = "Merged at 22786fe, see https://github.com/stoolap/collab/pull/12.\n```\ncargo test\n```";
+    app.entry("bob", Some(0), Kind::Post { to_me: false }, format!("[finding] {text}"), String::new());
+    let input = serde_json::to_string_pretty(&serde_json::json!({ "command": "cd x &&\ncargo test" })).unwrap();
+    app.entry("alice", Some(0), Kind::Tool(ToolState::Ok), "Bash cd x &&".into(), format!("{input}\n\n── result ──\nok"));
+    app.submit("/copy");
+    assert!(app.panel == Some((Panel::Copy, 0)));
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+    let mut draw = |app: &mut App| {
+        term.draw(|f| app.draw(f)).unwrap();
+        buffer_text(term.backend().buffer(), false)
+    };
+    // newest first: the command whole in the preview; the post, then
+    // what is in it under it
+    let s = draw(&mut app);
+    assert!(
+        s.contains("  $ cd x &&") && !s.contains("$ $") && s.contains("◆ @bob: Merged at 22786fe") && s.contains("  · 22786fe") && s.contains("cargo test"),
+        "{s}"
+    );
+    // a click picks a row (Fable #11)
+    app.click(Position::new(4, s.lines().position(|l| l.contains("◆ @bob")).unwrap() as u16));
+    assert_eq!(app.copy_pick, "0");
+    // a short preview: PgDn does not scroll it past its last line (Fable #9)
+    app.key(KeyEvent::from(KeyCode::PageDown));
+    assert!(app.panel == Some((Panel::Copy, 0)));
+    app.key(KeyEvent::from(KeyCode::Down));
+    assert_eq!(app.copy_pick, "0.0");
+    app.key(KeyEvent::from(KeyCode::Enter));
+    assert_eq!(app.copied.as_ref().map(|c| c.1.as_str()), Some("22786fe"));
+    assert!(app.panel.is_none());
+}
+
+#[test]
+fn model_effort_and_rewind_with_no_choice_are_pickers() {
+    let mut app = app();
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+    let mut draw = |app: &mut App| {
+        term.draw(|f| app.draw(f)).unwrap();
+        buffer_text(term.backend().buffer(), false)
+    };
+    // the models, on the one it runs on; ↑ and Enter switch it
+    app.submit("/model @alice");
+    assert!(app.panel == Some((Panel::Model(0), 4)));
+    let s = draw(&mut app);
+    assert!(s.contains("Model · @alice") && s.contains("✓ default   Claude Code's own · now") && s.contains("  haiku"), "{s}");
+    app.key(KeyEvent::from(KeyCode::Up));
+    app.key(KeyEvent::from(KeyCode::Up));
+    app.key(KeyEvent::from(KeyCode::Enter));
+    assert!(app.agents[0].model.as_deref() == Some("haiku") && app.panel.is_none());
+    // the levels with a bar of their depth
+    app.submit("/effort @alice");
+    assert!(app.panel == Some((Panel::Effort(0), 5)));
+    let s = draw(&mut app);
+    assert!(s.contains("Effort · @alice") && s.contains("  max       ▮▮▮▮▮▮▮▮") && s.contains("  low       ▮ "), "{s}");
+    app.key(KeyEvent::from(KeyCode::Up));
+    app.key(KeyEvent::from(KeyCode::Enter));
+    assert_eq!(app.agents[0].effort.as_deref(), Some("max"));
+    // the messages it was sent, newest first, the picked one whole
+    for t in ["first ask", "second ask\nin two lines"] {
+        app.agents[0].turns.push(agents::Turn { at: "12:00".into(), text: t.into(), seen: 0, uuid: String::new() });
+    }
+    app.submit("/rewind @alice");
+    assert!(app.panel == Some((Panel::Rewind(0), 0)));
+    let s = draw(&mut app);
+    assert!(s.contains("Rewind @alice") && s.contains("12:00 second ask") && s.contains("in two lines"), "{s}");
+    app.key(KeyEvent::from(KeyCode::Down));
+    assert_eq!(app.rewind_pick, "0");
+    assert!(draw(&mut app).contains("first ask"));
+    app.key(KeyEvent::from(KeyCode::Esc));
+    assert!(app.panel.is_none());
+}
+
+#[test]
+fn the_members_window_switches_a_members_model_and_effort() {
+    let mut app = App::offline(&["alice", "bob"]);
+    for n in 0..30 {
+        app.entry("bob", Some(1), Kind::Text, format!("bob says {n}"), String::new());
+    }
+    app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    // on the model it runs on
+    assert!(app.panel == Some((Panel::Members, 4)));
+    // as high as its lines, on a screen of its own: nothing of the
+    // stream beside or under it, nor a click on it
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let s = buffer_text(term.backend().buffer(), false);
+    let rows: Vec<&str> = s.lines().collect();
+    let bottom = rows.iter().position(|l| l.contains("Esc closes")).unwrap();
+    assert!(bottom == 12 && !s.contains("bob says"), "{s}");
+    assert!(rows[bottom + 1..].iter().take(10).all(|l| l.trim().is_empty()), "{s}");
+    assert!(app.hits.borrow().iter().all(|(r, m)| r.y < 2 || r.y > 20 || matches!(m, tsp::Msg::SetEffort(..) | tsp::Msg::Crew(_) | tsp::Msg::SetModel(..))));
+    // Tab the next member; ↑ and Enter switch its model, → its effort
+    app.key(KeyEvent::from(KeyCode::Tab));
+    assert_eq!(app.crew.as_deref(), Some("bob"));
+    app.key(KeyEvent::from(KeyCode::Up));
+    app.key(KeyEvent::from(KeyCode::Enter));
+    assert_eq!((app.agents[1].model.as_deref(), app.agents[0].model.as_deref()), (Some("fable"), None));
+    // effort runs low .. max, default: ← from default is max
+    app.key(KeyEvent::from(KeyCode::Left));
+    assert_eq!(app.agents[1].effort.as_deref(), Some("max"));
+    // its bar full; a click on high's name sets high, its bar three fifths
+    term.draw(|f| app.draw(f)).unwrap();
+    let s = buffer_text(term.backend().buffer(), false);
+    assert!(s.contains("Effort  max") && s.contains(&format!("│ {} ", "━".repeat(40))), "{s}");
+    let high = app.hits.borrow().iter().find(|(_, m)| matches!(m, tsp::Msg::SetEffort(1, e) if e == "high")).map(|(r, _)| *r).unwrap();
+    app.click(Position { x: high.x + 1, y: high.y + 1 });
+    assert_eq!(app.agents[1].effort.as_deref(), Some("high"));
+    term.draw(|f| app.draw(f)).unwrap();
+    let s = buffer_text(term.backend().buffer(), false);
+    assert!(s.contains(&format!("│ {}{} ", "━".repeat(24), "─".repeat(16))), "{s}");
+    // back on alice, on her own model
+    app.key(KeyEvent::from(KeyCode::BackTab));
+    assert!(app.crew.as_deref() == Some("alice") && app.panel == Some((Panel::Members, 4)));
+    // a click on bob in the rail picks him, on his model (Fable #11);
+    // one on a model row switches him to it
+    let at = |app: &mut App, term: &mut ratatui::Terminal<ratatui::backend::TestBackend>, text: &str| {
+        term.draw(|f| app.draw(f)).unwrap();
+        let s = buffer_text(term.backend().buffer(), false);
+        let y = s.lines().position(|l| l.contains(text)).unwrap_or_else(|| panic!("{text:?}:\n{s}"));
+        let x = s.lines().nth(y).unwrap().split(text).next().unwrap().chars().count();
+        Position::new(x as u16, y as u16)
+    };
+    let bob = at(&mut app, &mut term, "@bob");
+    app.click(bob);
+    assert!(app.crew.as_deref() == Some("bob") && app.panel == Some((Panel::Members, 3)), "{:?}", app.crew);
+    let opus = at(&mut app, &mut term, "opus ");
+    app.click(opus);
+    assert!(app.agents[1].model.as_deref() == Some("opus") && app.panel == Some((Panel::Members, MODELS.iter().position(|m| *m == "opus").unwrap() as u16)));
+    app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    assert!(app.panel.is_none());
+    // the status line's Members click opens it on the model too: alice's
+    // default, not the first row
+    app.crew = Some("alice".into());
+    app.on_msg(tsp::Msg::Members);
+    assert!(app.panel == Some((Panel::Members, 4)));
+}
+
+#[test]
+fn a_click_on_a_member_in_the_status_line_peeks_and_open_opens_its_sheet() {
+    let mut app = App::offline(&["alice", "bob"]);
+    app.agents[1].status = Status::Working;
+    app.agents[1].since = Some(Instant::now());
+    app.agents[1].init = Some(agents::Init {
+        model: "claude-opus-5-5".into(),
+        version: "2.1".into(),
+        mode: "auto".into(),
+        servers: vec![("collab".into(), "connected".into()), ("docs".into(), "failed".into())],
+    });
+    for n in 0..30 {
+        app.entry("bob", Some(1), Kind::Text, format!("bob says {n}"), String::new());
+    }
+    let call = app.entry("bob", Some(1), Kind::Tool(ToolState::Ok), "Bash cargo test".into(), String::new());
+    app.entries[call].took = Some(Duration::from_secs(5));
+    app.entry("alice", Some(0), Kind::Text, "alice says hi".into(), String::new());
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+    let mut draw = |app: &mut App| {
+        term.draw(|f| app.draw(f)).unwrap();
+        buffer_text(term.backend().buffer(), false)
+    };
+    // a click on what `label` says, on the first line that says it
+    let click = |app: &mut App, s: &str, label: &str| {
+        let (y, line) = s.lines().enumerate().find(|(_, l)| l.contains(label)).unwrap_or_else(|| panic!("no {label:?}:\n{s}"));
+        let x = line[..line.find(label).unwrap()].chars().count() as u16;
+        app.handle(Ev::Click(x + 1, y as u16));
+    };
+    let s = draw(&mut app);
+    click(&mut app, &s, "bob");
+    assert_eq!(app.peek.as_deref(), Some("bob"));
+    // the peek: its state, buttons, facts and last calls timed
+    let s = draw(&mut app);
+    for said in ["@bob", " Open    Steer    Stop turn    × ", "1 tool call", "✓ Bash cargo test  5s"] {
+        assert!(s.contains(said), "{said}\n{s}");
+    }
+    // Esc closes it, as a second click on the member does
+    app.key(KeyEvent::from(KeyCode::Esc));
+    assert!(app.peek.is_none());
+    let s = draw(&mut app);
+    click(&mut app, &s, "bob");
+    let s = draw(&mut app);
+    click(&mut app, &s, "bob");
+    assert!(app.peek.is_none());
+    let s = draw(&mut app);
+    click(&mut app, &s, "bob");
+    let s = draw(&mut app);
+    click(&mut app, &s, " Open ");
+    assert!(app.panel == Some((Panel::Member(1), 0)));
+    // its row, its session, then its newest entries, none of alice's
+    let s = draw(&mut app);
+    for said in ["@bob", "spent $0.00", "claude-opus-5-5 · v2.1 · auto  collab  docs failed", "bob says 29"] {
+        assert!(s.contains(said), "{said}\n{s}");
+    }
+    assert!(!s.contains("alice says hi") && !s.contains("bob says 0 "), "{s}");
+    // ↑ goes back from the newest, ↓ forth again
+    app.key(KeyEvent::from(KeyCode::PageUp));
+    let s = draw(&mut app);
+    assert!(s.contains("bob says 0") && !s.contains("bob says 29"), "{s}");
+    app.key(KeyEvent::from(KeyCode::PageDown));
+    assert!(draw(&mut app).contains("bob says 29"));
+    // its thoughts in a row are one rail, as in the stream
+    app.entry("bob", Some(1), Kind::Thinking, "the lexer first\nthen the parser".into(), String::new());
+    app.entry("bob", Some(1), Kind::Thinking, "tests after".into(), String::new());
+    let s = draw(&mut app);
+    let at = s.lines().position(|l| l.contains("bob ∴ the lexer first ▸")).unwrap_or_else(|| panic!("{s}"));
+    assert!(s.lines().nth(at + 1).is_some_and(|l| l.contains("   ∴ tests after") && !l.contains("bob")), "{s}");
+    // a card's head opens it, as in the stream
+    click(&mut app, &s, "Bash cargo test");
+    assert!(app.opened.contains(&call), "{s}");
+    app.key(KeyEvent::from(KeyCode::Esc));
+    assert!(app.panel.is_none());
+}
+
+#[test]
+fn a_background_shell_and_subagent_are_in_the_status_line_to_peek_and_open() {
+    let mut app = App::offline(&["alice", "bob"]);
+    let out = std::env::temp_dir().join(format!("collab-shell-{}.out", std::process::id()));
+    std::fs::write(&out, "building\nstep 2 of 3\n").unwrap();
+    app.agents[0].jobs.push(agents::Job { id: "b1".into(), what: "cargo build".into(), since: Instant::now(), out: Some(out.clone()) });
+    // a subagent sent to the background, with a step under it
+    let sub = app.entry("bob", Some(1), Kind::Tool(ToolState::Running), "Agent Find the parser".into(), String::new());
+    app.entries[sub].call = "t1".into();
+    app.entries[sub].bg = Some("task1".into());
+    app.tools.insert("t1".into(), sub);
+    let step = app.entry("bob", Some(1), Kind::Text, "It is in tui.rs.".into(), String::new());
+    app.entries[step].under = "t1".into();
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 24)).unwrap();
+    let mut draw = |app: &mut App| {
+        term.draw(|f| app.draw(f)).unwrap();
+        buffer_text(term.backend().buffer(), false)
+    };
+    let click = |app: &mut App, s: &str, label: &str| {
+        let (y, line) = s.lines().enumerate().find(|(_, l)| l.contains(label)).unwrap_or_else(|| panic!("no {label:?}:\n{s}"));
+        let x = line[..line.find(label).unwrap()].chars().count() as u16;
+        app.handle(Ev::Click(x + 1, y as u16));
+    };
+    let s = draw(&mut app);
+    let status = s.lines().next().unwrap();
+    assert!(status.contains("⚙ cargo build @alice 0s") && status.contains("⚙ Find the parser @bob 0s"), "{s}");
+    // the shell's peek: its head, Stop, its last lines
+    click(&mut app, &s, "cargo build");
+    let s = draw(&mut app);
+    assert!(s.contains("cargo build  @alice · b1") && s.contains(" Stop ") && s.contains("step 2 of 3"), "{s}");
+    // the subagent's opens its steps
+    click(&mut app, &s, "Find the parser");
+    assert!(app.panel == Some((Panel::Steps, 0)));
+    let s = draw(&mut app);
+    assert!(s.contains("@bob · Find the parser") && s.contains("It is in tui.rs."), "{s}");
+    let _ = std::fs::remove_file(out);
+}
+
+#[test]
+fn context_with_no_one_named_is_a_picker_with_the_picked_ones_table() {
+    let mut app = App::offline(&["alice", "bob"]);
+    app.submit("/context");
+    assert!(app.panel == Some((Panel::Context, 0)) && app.context_pick == "alice");
+    let rows = vec![("Messages".to_owned(), 30_000, 15.0), ("Free space".to_owned(), 150_000, 75.0)];
+    app.usages.insert("bob".into(), Usage { model: "opus".into(), used: 50_000, window: 200_000, rows });
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+    let mut draw = |app: &mut App| {
+        term.draw(|f| app.draw(f)).unwrap();
+        buffer_text(term.backend().buffer(), false)
+    };
+    assert!(draw(&mut app).contains("@alice is not running: it has no context"));
+    // ↓ the next member: one with a table kept is not asked again
+    app.key(KeyEvent::from(KeyCode::Down));
+    assert_eq!(app.context_pick, "bob");
+    let s = draw(&mut app);
+    assert!(s.contains("opus  50k of 200k tokens") && s.contains("Messages                  30k  15.0%  █") && s.contains("Free space"), "{s}");
+    app.key(KeyEvent::from(KeyCode::Esc));
+    assert!(app.panel.is_none());
+}
+
+#[test]
+fn a_panel_scrolls_no_further_than_its_last_line() {
+    let mut app = app();
+    // twelve tasks whose titles wrap: more than the screen holds
+    for n in 1..=12 {
+        app.hub.add_task(&format!("number {n} {}", "word ".repeat(40)), "semih", None, &[], i64::MAX, &mut String::new()).unwrap();
+    }
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+    let mut draw = |app: &mut App| {
+        term.draw(|f| app.draw(f)).unwrap();
+        buffer_text(term.backend().buffer(), false)
+    };
+    app.key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
+    draw(&mut app);
+    for _ in 0..100 {
+        app.key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
+    }
+    let end = app.panel.unwrap().1;
+    assert!(end > 0 && end == app.panel_end.get(), "{end}");
+    // the last task (the oldest: newest first) at the bottom, above its
+    // blank line and the border, over the composer
+    let text = draw(&mut app);
+    let lines: Vec<&str> = text.lines().collect();
+    let prompt = lines.iter().rposition(|l| l.starts_with('>')).unwrap();
+    assert!(text.contains("○ 1 · number 1 ") && lines[prompt - 4].contains("word") && lines[prompt - 2].contains("└"), "{text}");
+    app.key(KeyEvent::new(KeyCode::PageDown, KeyModifiers::NONE));
+    assert_eq!(app.panel.unwrap().1, end);
+    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert!(app.panel.is_none());
+}
+
+#[test]
+fn a_pasted_path_is_sent_and_a_wrong_command_is_not() {
+    let mut app = app();
+    app.submit("/hlep");
+    assert!(app.entries.last().is_some_and(|e| e.text.starts_with("unknown command /hlep")));
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.hub.set_listener(tx);
+    app.submit("/tmp/shots/Screenshot\\ 1.png bu ne?");
+    assert!(rx.try_recv().is_ok_and(|p| p.body.starts_with("/tmp/shots/Screenshot")));
+}
+
+#[test]
+fn a_turn_ending_with_no_task_under_way_compacts_a_big_context() {
+    let mut app = App::offline(&["alice"]);
+    // here no process takes the /compact: trying it is the error
+    let tried = |app: &App| app.entries.iter().any(|e| e.text.contains("could not reach @alice"));
+    let end = |app: &mut App, context| {
+        app.agents[0].status = Status::Working;
+        app.agents[0].context = context;
+        app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 1_000_000, error: String::new() });
+    };
+    let mut t = String::new();
+    app.hub.add_task("parser", "semih", None, &[], i64::MAX, &mut t).unwrap();
+    app.hub.write(|s| s.claim(1, "alice", &mut t)).unwrap();
+    // a task under way: its context stays whole
+    end(&mut app, 150_000);
+    assert!(!tried(&app));
+    // its task in review: a boundary, but a small context stays
+    app.hub.write(|s| s.done(1, "alice", Some("x"), Some("bob"), &mut t)).unwrap();
+    end(&mut app, 99_000);
+    assert!(!tried(&app));
+    // and a big one is compacted
+    end(&mut app, 150_000);
+    assert!(tried(&app));
+}
+
+#[test]
+fn a_merge_compacts_a_context_past_100k_or_half_a_small_window() {
+    // a 1M window: 100k, not 500k
+    assert!(!compacts_after_merge(99_999, 1_000_000));
+    assert!(compacts_after_merge(100_000, 1_000_000));
+    assert!(compacts_after_merge(220_000, 1_000_000));
+    // a window under 200k: its half
+    assert!(!compacts_after_merge(59_999, 120_000) && compacts_after_merge(60_000, 120_000));
+    // no window known yet: not
+    assert!(!compacts_after_merge(300_000, 0));
+}
+
+#[test]
+fn a_dollar_line_runs_in_the_project_as_the_persons_own_card() {
+    let mut app = app();
+    let (posts, posted) = std::sync::mpsc::channel();
+    app.hub.set_listener(posts);
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.tx = Some(tx);
+    app.submit("$ echo hi; echo oops >&2; exit 3");
+    let ix = app.entries.len() - 1;
+    let e = &app.entries[ix];
+    assert!(e.kind == Kind::Tool(ToolState::Running));
+    assert_eq!((e.who.as_str(), e.agent, e.text.as_str()), (app.opts.human.as_str(), None, "Bash echo hi; echo oops >&2; exit 3"));
+    // no member is told
+    assert!(posted.try_recv().is_err());
+    // it ran in the project: its output in order, its exit code read
+    let ev = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert!(
+        matches!(&ev, Ev::Shell(_, false, t) if t == "Exit code 3\nhi\noops\n"),
+        "{}",
+        match &ev {
+            Ev::Shell(_, _, t) => t.as_str(),
+            _ => "",
+        }
+    );
+    app.handle(ev);
+    let e = &app.entries[ix];
+    assert!(e.kind == Kind::Tool(ToolState::Failed) && e.text.ends_with("→ exit 3: oops"), "{}", e.text);
+    // a test run is read as a member's is
+    app.submit("$ printf 'test result: ok. 3 passed; 0 failed; 0 ignored'");
+    let ev = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    app.handle(ev);
+    assert!(app.entries.last().unwrap().tests.is_some());
+    // the stream grown past its bound while one runs: its card moved
+    // down with the rest, and one dropped is let go, nothing else touched
+    while app.entries.len() < MAX_ENTRIES / 2 + 10 {
+        app.info("x".into());
+    }
+    app.submit("$ echo late");
+    let late = app.entries.len() - 1;
+    let ev = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    while app.entries.len() < MAX_ENTRIES {
+        app.info("x".into());
+    }
+    app.info("x".into());
+    let moved = late - MAX_ENTRIES / 2;
+    app.handle(ev);
+    assert!(app.entries[moved].kind == Kind::Tool(ToolState::Ok) && app.entries[moved].text.starts_with("Bash echo late"));
+    app.submit("$ echo gone");
+    let ev = rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    while !app.tools.is_empty() {
+        app.info("x".into());
+    }
+    app.handle(ev);
+    assert!(!app.entries.iter().any(|e| e.text.starts_with("Bash echo gone")));
+    // /stop $ ends one that runs on, with what it started
+    app.submit("$ sleep 30 & sleep 30");
+    let ix = app.entries.len() - 1;
+    app.submit("/stop $");
+    let ev = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    app.handle(ev);
+    let e = &app.entries[ix];
+    assert!(e.kind == Kind::Tool(ToolState::Failed) && e.text.ends_with("→ stopped"), "{}", e.text);
+    // and one whose card the stream dropped while it ran
+    app.submit("$ sleep 30");
+    while !app.tools.is_empty() {
+        app.info("x".into());
+    }
+    app.submit("/stop $");
+    let ev = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(matches!(&ev, Ev::Shell(_, false, _)));
+    app.handle(ev);
+    assert!(app.stopped.is_empty());
+    app.submit("/stop $");
+    assert!(app.entries.last().unwrap().text.starts_with("no command of yours runs"));
+    // "$" alone is a message
+    app.submit("$");
+    assert!(posted.try_recv().is_ok_and(|p| p.body == "$"));
+}
+
+#[test]
+fn export_writes_the_stream_or_a_tasks_thread_as_markdown() {
+    assert!(names_task("see Task 12, then", 12) && names_task("task://12", 12) && !names_task("task 123", 12) && !names_task("task 1", 12));
+    assert!(!names_task("subtask 12", 12) && names_task("(task 12)", 12));
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app();
+    app.paths = Paths::new(dir.path().into(), dir.path().join("unused.sock"));
+    app.submit("/task Lexer");
+    app.submit("/task Parser");
+    app.submit("@alice task 1 needs numbers too, with npm_0123456789abcdefghij");
+    app.submit("@bob how is task 2?");
+    // the thread: task 1's notice by its column, the post by its words
+    app.submit("/export 1");
+    let said = app.entries.last().unwrap().text.clone();
+    let path = said.strip_prefix("wrote 2 messages to ").unwrap_or_else(|| panic!("{said}"));
+    let md = std::fs::read_to_string(path).unwrap();
+    assert!(md.starts_with("# Task 1: Lexer\n") && md.contains("added task 1: Lexer") && md.contains("task 1 needs numbers"), "{md}");
+    // no key in it
+    assert!(md.contains("with npm_…[secret]") && !md.contains("0123456789abcdefghij"), "{md}");
+    assert!(!md.contains("Parser") && !md.contains("task 2?"), "{md}");
+    // alone, every message
+    app.submit("/export");
+    let said = app.entries.last().unwrap().text.clone();
+    assert!(said.starts_with("wrote 4 messages to ") && said.contains(&format!("exports{}stream-", std::path::MAIN_SEPARATOR)), "{said}");
+    app.submit("/export 9");
+    assert_eq!(app.entries.last().unwrap().text, "there is no task 9");
+}
+
+#[test]
+fn a_wake_held_over_a_restart_goes_if_its_member_read_past_it() {
+    let app = App::offline(&["alice", "bob"]);
+    // bob read to message 10 while the restart waited; alice never joined
+    app.hub.write(|s| s.join("bob").and_then(|(id, _)| s.set_seen(id, 10))).unwrap();
+    let wake = |name: &str, about: i64| (name.to_owned(), about, format!("{name} {about}"));
+    let mut told = vec![wake("bob", 7), wake("bob", 12), wake("bob", 0), wake("alice", 7)];
+    app.unread_wakes(&mut told);
+    let kept: Vec<&str> = told.iter().map(|t| t.2.as_str()).collect();
+    assert_eq!(kept, ["bob 12", "bob 0", "alice 7"]);
+}
+
+#[test]
+fn after_a_restart_every_member_goes_on() {
+    let mut app = App::offline(&["alice", "bob"]);
+    let mut t = String::new();
+    app.hub.add_task("parser", "semih", None, &[], i64::MAX, &mut t).unwrap();
+    app.hub.write(|s| s.claim(1, "alice", &mut t)).unwrap();
+    // what they are told is kept, as while a restart waits
+    app.waiting = true;
+    // a first start wakes only who holds something
+    app.resume_held(None, &[]);
+    let told: Vec<&str> = app.held.iter().map(|(n, ..)| n.as_str()).collect();
+    assert_eq!(told, ["alice"]);
+    // after a restart the rest go on too, when something was said and a goal is kept
+    let id = app.hub.post("semih", "say", "Goal: collab on Windows").unwrap();
+    app.submit(&format!("/keep {id}"));
+    app.held.clear();
+    app.resume_held(Some("bob"), &[]);
+    assert!(app.held[0].2.contains("task 1 is yours"), "{}", app.held[0].2);
+    assert_eq!(app.held[1].0, "bob");
+    assert!(app.held[1].2.starts_with("[collab] collab restarted (@bob asked for it)"), "{}", app.held[1].2);
+    // each goes with its read, not a word asking for one
+    assert!(app.agents.iter().all(|a| a.read_due) && !app.held.iter().any(|h| h.2.contains("Call `read`")));
+    // one woken anyway for what it was told while the restart waited is not woken twice
+    app.held.clear();
+    app.resume_held(Some("bob"), &["bob"]);
+    let told: Vec<&str> = app.held.iter().map(|(n, ..)| n.as_str()).collect();
+    assert_eq!(told, ["alice"]);
+}
+
+#[test]
+fn after_a_restart_one_with_nothing_goes_toward_what_the_person_keeps() {
+    let mut app = App::offline(&["alice"]);
+    app.waiting = true;
+    let said = |app: &App| app.held.iter().map(|(.., t)| t.clone()).collect::<String>();
+    app.hub.post("semih", "say", "hello").unwrap();
+    app.resume_held(Some(""), &[]);
+    // an empty board and no goal kept: nothing to go on with, so no wake
+    assert!(app.held.is_empty(), "{}", said(&app));
+    // the person keeps a goal: the wake names it, and no work of its own
+    let id = app.hub.post("semih", "say", "Goal: collab on Windows\nfirst the paths").unwrap();
+    app.submit(&format!("/keep {id}"));
+    app.held.clear();
+    app.resume_held(Some(""), &[]);
+    let s = said(&app);
+    // a kept rule is no goal: the member then goes on as before
+    assert!(s.contains(&format!("is a goal, open a task for its next step and invent no other work:\n- #{id}: Goal: collab on Windows\n\nWith no goal among them (a rule is not one), there is nothing.")), "{s}");
+    assert!(!s.contains("first the paths"), "{s}");
+}
+
+#[test]
+fn after_a_restart_as_many_go_on_as_there_is_work_for() {
+    let mut app = App::offline(&["alice", "bob", "carol"]);
+    app.waiting = true;
+    let told = |app: &App| app.held.iter().map(|(n, ..)| n.clone()).collect::<Vec<_>>();
+    // nothing open and nothing said: no one is woken for nothing
+    app.resume_held(Some(""), &[]);
+    assert!(told(&app).is_empty());
+    // nothing open and no goal kept, though something was said: still no one
+    let id = app.hub.post("semih", "say", "Goal: collab on Windows").unwrap();
+    app.resume_held(Some(""), &[]);
+    assert!(told(&app).is_empty());
+    // a goal kept: one goes on, to open its next step
+    app.submit(&format!("/keep {id}"));
+    app.held.clear();
+    app.resume_held(Some(""), &[]);
+    assert_eq!(told(&app), ["alice"]);
+    // two open tasks to take; the larger one is done through its part
+    let mut t = String::new();
+    app.hub.add_task("tern", "semih", None, &[], i64::MAX, &mut t).unwrap();
+    app.hub.add_task("logo", "semih", Some(1), &[], i64::MAX, &mut t).unwrap();
+    app.hub.add_task("fmt", "semih", None, &[], i64::MAX, &mut t).unwrap();
+    app.held.clear();
+    app.resume_held(Some(""), &[]);
+    assert_eq!(told(&app), ["alice", "bob"]);
+}
+
+#[test]
+fn a_review_whose_check_runs_again_wakes_its_reviewer_by_the_pass() {
+    let mut app = App::offline(&["alice", "bob"]);
+    app.waiting = true;
+    let mut t = String::new();
+    app.hub.add_task("parser", "semih", None, &[], i64::MAX, &mut t).unwrap();
+    app.hub.write(|s| s.claim(1, "alice", &mut t)).unwrap();
+    app.hub.write(|s| s.done(1, "alice", Some("x"), Some("bob"), &mut t)).unwrap();
+    app.resume_held(Some(""), &[]);
+    assert!(app.held.iter().any(|(n, _, m)| n == "bob" && m.contains("you review task 1")), "{:?}", app.held);
+    // its check cut short runs again: the pass wakes bob, not this too
+    app.hub.check_start(1, "c0ffee");
+    app.held.clear();
+    app.resume_held(Some(""), &[]);
+    assert!(!app.held.iter().any(|(n, ..)| n == "bob"), "{:?}", app.held);
+}
+
+#[test]
+fn the_person_opens_votes_on_and_closes_a_poll() {
+    let mut app = app();
+    app.hub.set_roster(vec!["alice".into()]);
+    app.submit("/poll Sub-agents? | yes | no");
+    let row: String = app.tasks_line().spans.iter().map(|s| s.content.as_ref()).collect();
+    assert!(row.contains(" poll 1 0/1  Sub-agents?"), "{row}");
+    // the Ctrl+T panel lists it under the tasks
+    app.key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
+    let Ok(mut term) = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30));
+    let Ok(_) = term.draw(|f| app.draw(f));
+    let shown = buffer_text(term.backend().buffer(), false);
+    assert!(shown.contains("poll 1  0/1 voted") && shown.contains("  Sub-agents?"), "{shown}");
+    app.panel = None;
+    app.submit("/vote 1 yes");
+    assert!(app.entries.last().is_some_and(|e| e.text.contains("the why too")));
+    app.submit("/vote 1 yes big searches");
+    assert!(app.entries.last().is_some_and(|e| e.text.starts_with("voted on poll 1 (0 of 1 voters)")), "{}", app.entries.last().unwrap().text);
+    app.submit("/poll close 1");
+    let mut board = String::new();
+    app.hub.board(&mut board).unwrap();
+    assert!(!board.contains("poll 1"), "{board}");
+    assert_eq!(app.entries.last().map(|e| e.text.as_str()), Some("closed poll 1"));
+}
+
+#[test]
+fn a_start_shows_the_posts_from_before_then_a_rule() {
+    let mut app = App::offline(&["alice"]);
+    let first = app.entries.len();
+    // a first start: nothing before, no rule, so the intro is said
+    assert!(!app.replay());
+    assert_eq!(app.entries.len(), first);
+    app.hub.post("semih", "say", "hello").unwrap();
+    app.hub.post("alice", "question", "@semih tabs?").unwrap();
+    app.hub.notice_to("ready", "@alice marked collab/alice ready to merge into master", None, About::default()).unwrap();
+    app.hub.notice_to("leave", "@alice left", None, About::default()).unwrap();
+    assert!(app.replay());
+    let shown: Vec<(&str, &str)> = app.entries[first..].iter().map(|e| (e.text.as_str(), e.topic.as_str())).collect();
+    assert_eq!(
+        shown,
+        [
+            ("hello", ""),
+            ("[question] @semih tabs?", ""),
+            ("@alice marked collab/alice ready to merge into master", "ready"),
+            ("collab started again", "restarted")
+        ]
+    );
+    // as posted, a post to the person stands out; nothing is done again
+    assert!(app.entries[first].kind == Kind::Mine && app.entries[first + 1].kind == (Kind::Post { to_me: true }));
+    assert!(app.unread.is_empty());
+    assert_eq!(app.entries[first].at.len(), 5);
+}
+
+#[test]
+fn a_restart_shows_the_stream_as_it_was_the_members_work_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::offline(&["alice"]);
+    app.paths.data = dir.path().to_path_buf();
+    app.info("collab for /r. Members: @alice.".into());
+    let t = app.entry("alice", Some(0), Kind::Tool(ToolState::Ok), "Edit a.rs".into(), "the call".into());
+    app.entries[t].diff = vec![(Mark::Del, "old".into()), (Mark::Add, "new".into())];
+    app.entries[t].took = Some(Duration::from_millis(1500));
+    app.entry("alice", Some(0), Kind::Text, "done".into(), String::new());
+    app.entry("alice", Some(0), Kind::Tool(ToolState::Running), "Bash cargo test".into(), String::new());
+    app.entry("alice", Some(0), Kind::Ask(AskState::Pending), "Bash git push".into(), String::new());
+    let n = app.entry(SYSTEM, None, Kind::Notice, "@alice claimed task 7: the lexer".into(), String::new());
+    app.entries[n].topic = "claim".into();
+    app.sent = vec!["hi\nall".into(), "/help".into()];
+    app.keep().unwrap();
+    // the next start: the stream as it was, nothing live, then the rule
+    let mut next = App::offline(&["alice"]);
+    next.paths.data = dir.path().to_path_buf();
+    let first = next.entries.len();
+    next.replay();
+    // ↑ has what was sent before
+    assert_eq!(next.sent, ["hi\nall", "/help"]);
+    let shown: Vec<(&str, Option<usize>)> = next.entries[first..].iter().map(|e| (e.text.as_str(), e.agent)).collect();
+    assert_eq!(
+        shown,
+        [
+            ("Edit a.rs", Some(0)),
+            ("done", Some(0)),
+            ("Bash cargo test", Some(0)),
+            ("Bash git push", Some(0)),
+            ("@alice claimed task 7: the lexer", None),
+            ("collab started again", None)
+        ]
+    );
+    let kinds: Vec<Kind> = next.entries[first..].iter().map(|e| e.kind).collect();
+    assert!(kinds == [Kind::Tool(ToolState::Ok), Kind::Text, Kind::Tool(ToolState::Failed), Kind::Ask(AskState::Withdrawn), Kind::Notice, Kind::Info]);
+    let edit = &next.entries[first];
+    assert_eq!((edit.diff.len(), edit.took, edit.detail.as_str()), (2, Some(Duration::from_millis(1500)), "the call"));
+    assert_eq!(next.titles.get(&7).map(String::as_str), Some("the lexer"));
+    // read once: a second start finds none and replays the posts
+    assert!(!dir.path().join(STREAM_FILE).exists());
+}
+
+#[test]
+fn which_failures_collab_retries_and_when() {
+    let min = |m: u64| Some(Duration::from_secs(m * 60));
+    // a passing fault: 1, 5, 15 minutes, then the person's
+    for e in ["API Error: 529 Overloaded", "API Error: 500 Internal server error", "API Error: Connection lost mid-response."] {
+        assert_eq!([0, 1, 2, 3].map(|n| retry_after(e, n)), [min(1), min(5), min(15), None], "{e}");
+    }
+    assert_eq!(retry_after("API Error: The response stopped arriving.", 0), min(1));
+    assert_eq!(retry_after("API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)", 0), min(1));
+    // a usage limit: every 30 minutes for 6 hours
+    for e in ["Claude AI usage limit reached|1733400000", "You've hit your limit · resets 3pm (Europe/Istanbul)", "API Error: 429 rate_limit_error"] {
+        assert_eq!((retry_after(e, 0), retry_after(e, 11), retry_after(e, 12)), (min(30), min(30), None), "{e}");
+    }
+    // one a retry repeats
+    for e in [
+        "API Error: 400 Prompt is too long",
+        "API Error: 401 authentication_error",
+        "Invalid API key · Please run /login",
+        "API Error: 400 Connection field is invalid",
+    ] {
+        assert_eq!(retry_after(e, 0), None, "{e}");
+    }
+}
+
+#[test]
+fn a_restart_keeps_a_subagents_type() {
+    use crate::agents::AgentEvent;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::offline(&["alice"]);
+    app.paths.data = dir.path().to_path_buf();
+    let input = serde_json::json!({ "description": "Read a file", "subagent_type": "Explore", "prompt": "Read a.txt" });
+    app.agent_event(0, AgentEvent::ToolUse { id: "t1".into(), name: "Agent".into(), input });
+    app.agent_event(0, AgentEvent::ToolResult { id: "t1".into(), is_error: false, text: "It holds hello.".into() });
+    app.agent_event(0, AgentEvent::ToolUse { id: "t2".into(), name: "Bash".into(), input: serde_json::json!({ "command": "ls" }) });
+    app.keep().unwrap();
+    let mut next = App::offline(&["alice"]);
+    next.paths.data = dir.path().to_path_buf();
+    next.replay();
+    let sub = |text: &str| next.entries.iter().find(|e| e.text.starts_with(text)).unwrap().sub.clone();
+    assert_eq!(sub("Agent Read a file"), Some(("Explore".to_owned(), String::new())));
+    assert_eq!(sub("Bash ls"), None);
+}
+
+#[test]
+fn a_subagents_long_report_gives_way_to_what_it_was_sent_for() {
+    use crate::agents::AgentEvent;
+    let mut app = App::offline(&["alice"]);
+    let input = serde_json::json!({ "description": "Find where the plan reads a key row", "subagent_type": "general-purpose", "prompt": "Look" });
+    app.agent_event(0, AgentEvent::ToolUse { id: "t1".into(), name: "Agent".into(), input });
+    let report = format!("The change is right: {}", "the key row is read once per output row ".repeat(4));
+    app.agent_event(0, AgentEvent::ToolResult { id: "t1".into(), is_error: false, text: report });
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 20)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let s = buffer_text(term.backend().buffer(), false);
+    let head = s.lines().find(|l| l.contains("Agent ")).unwrap();
+    // the description whole, the report cut to the line with its …
+    assert!(head.contains("Find where the plan reads a key row  general-purpose ·") && head.contains("…  ▸"), "{s}");
+}
+
+#[test]
+fn a_cleared_stream_stays_cleared_after_a_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::offline(&["alice"]);
+    app.paths.data = dir.path().to_path_buf();
+    app.info("hello".into());
+    app.submit("/clear");
+    app.keep().unwrap();
+    // the next start: the welcome, not the posts from before the clear
+    let mut next = App::offline(&["alice"]);
+    next.paths.data = dir.path().to_path_buf();
+    next.hub.post("semih", "say", "hello").unwrap();
+    let first = next.entries.len();
+    assert!(!next.replay());
+    assert_eq!(next.entries.len(), first);
+}
+
+#[test]
+fn a_kept_post_loses_the_old_line_of_whom_it_reached() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::offline(&["alice"]);
+    app.paths.data = dir.path().to_path_buf();
+    let ix = app.entry("semih", None, Kind::Mine, "look\n→ next: this\n→ after their turn: @alice".into(), String::new());
+    app.entries[ix].post = 1;
+    app.keep().unwrap();
+    // the next start shows it as written: the post's own "→" line stays
+    let mut next = App::offline(&["alice"]);
+    next.paths.data = dir.path().to_path_buf();
+    assert!(next.restore());
+    assert_eq!(next.entries.last().unwrap().text, "look\n→ next: this");
+}
+
+#[test]
+fn a_post_has_no_line_of_whom_it_reached_and_a_done_task_says_what_it_took() {
+    let mut app = App::offline(&["alice", "bob"]);
+    for a in &mut app.agents {
+        a.status = Status::Working;
+    }
+    let post = |id, author: &str, kind: &str, body: &str, mentions: &[&str]| Posted {
+        id,
+        author: author.into(),
+        kind: kind.into(),
+        body: body.into(),
+        mentions: mentions.iter().map(|m| m.to_string()).collect(),
+        about: Default::default(),
+    };
+    // to a member at work it waits, as the dock's queue row says: no
+    // line under it says so again
+    app.posted(post(1, "semih", "say", "@alice look", &["alice"]));
+    assert!(!app.entries.last().unwrap().text.contains('→') && !app.reached.contains(&1), "{}", app.entries.last().unwrap().text);
+    // a member's post without a mention wakes no one, and says nothing
+    app.posted(post(2, "bob", "finding", "noted", &[]));
+    assert!(!app.entries.last().unwrap().text.contains('→'));
+    app.posted(post(3, SYSTEM, "claim", "@alice claimed task 7: parser", &[]));
+    app.agents[0].on_turn_end(1.25, 0);
+    app.posted(post(4, SYSTEM, "done", "@alice finished task 7 (x); @bob reviews it", &[]));
+    assert!(app.entries.last().unwrap().text.ends_with("\n· 0s · $1.25"), "{}", app.entries.last().unwrap().text);
+    // the size of a change, from git's shortstat
+    assert_eq!(shortstat(" 3 files changed, 184 insertions(+), 41 deletions(-)").as_deref(), Some("+184 −41"));
+    assert_eq!(shortstat(" 1 file changed, 1 insertion(+)").as_deref(), Some("+1 −0"));
+    assert_eq!(shortstat(""), None);
+    // and the task keeps it, as its cost metric
+    let mut kept = Vec::new();
+    app.hub.metrics(&mut kept).unwrap();
+    assert!(kept.iter().any(|m| m.task == 7 && m.name == "cost" && m.last == 1.25 && m.unit == "$"), "{}", kept.len());
+    // claimed and done in one turn: its cost comes when the turn ends,
+    // as Claude Code counts the turn's spend only then
+    app.agents[0].status = Status::Working;
+    app.posted(post(5, SYSTEM, "claim", "@alice claimed task 8: lexer", &[]));
+    app.posted(post(6, SYSTEM, "done", "@alice finished task 8 (y); @bob reviews it", &[]));
+    let ix = app.entries.len() - 1;
+    assert!(app.entries[ix].text.ends_with("\n· 0s"), "{}", app.entries[ix].text);
+    app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 2.0, window: 0, error: String::new() });
+    assert!(app.entries[ix].text.ends_with("\n· 0s · $0.75"), "{}", app.entries[ix].text);
+    let mut kept = Vec::new();
+    app.hub.metrics(&mut kept).unwrap();
+    assert!(kept.iter().any(|m| m.task == 8 && m.name == "cost" && m.last == 0.75), "{}", kept.len());
+    // the notice's member and task are its fields, where it has them
+    let about = About::of("alice", Some(9), None);
+    app.posted(Posted { about: about.clone(), ..post(7, SYSTEM, "claim", "a claim", &[]) });
+    app.posted(Posted { about, ..post(8, SYSTEM, "done", "a done", &[]) });
+    assert!(app.entries.last().unwrap().text.ends_with("\n· 0s · $0.00"), "{}", app.entries.last().unwrap().text);
+}
+
+#[test]
+fn a_branch_is_counted_ahead_and_behind() {
+    let dir = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(dir.path()).args(args).output().unwrap().status.success(), "{args:?}");
+    let commit = |m: &str| git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", m]);
+    git(&["init", "-q", "-b", "main"]);
+    commit("base");
+    git(&["branch", "collab/alice"]);
+    commit("main moves on");
+    git(&["checkout", "-q", "collab/alice"]);
+    commit("one");
+    commit("two");
+    git(&["checkout", "-q", "main"]);
+    let agents = vec![Agent::new("alice", dir.path().into(), None, None), Agent::new("bob", dir.path().into(), None, None)];
+    let b = branches(dir.path(), &agents);
+    assert_eq!(b.get("alice"), Some(&(2, 1)));
+    assert!(!b.contains_key("bob"));
+    assert_eq!(ahead_behind(2, 1), "2 ahead, 1 behind");
+    assert_eq!(ahead_behind(0, 0), "even with the main checkout");
+}
+
+#[test]
+fn a_pasted_image_path_is_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let shot = dir.path().join("Screenshot at 20.35.png");
+    std::fs::write(&shot, b"png").unwrap();
+    let p = shot.display().to_string();
+    assert_eq!(image_path(&format!("'{p}'")), Some(p.clone()));
+    assert_eq!(image_path(&format!("{p}\n")), Some(p.clone()));
+    assert_eq!(image_path(&p.replace(".png", ".txt")), None);
+    assert_eq!(image_path("/no/such.png"), None);
+    assert_eq!(image_path("look at this"), None);
+    assert_eq!(attachments("a/b and /no/such.png"), "a/b and /no/such.png");
+    let mut app = app();
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.hub.set_listener(tx);
+    // tern's attachment (a Mac terminal, a Unix path): the path in the
+    // text, its spaces escaped; as tern sends it: the composer's whole
+    // text, then Enter
+    #[cfg(unix)]
+    {
+        let escaped = p.replace(' ', "\\ ");
+        assert_eq!(attachments(&format!("{escaped} bu ne?")), format!("[image: {p} (open it with Read)] bu ne?"));
+        app.input.set(format!("{escaped} bu ne?"));
+        app.key(KeyEvent::from(KeyCode::Enter));
+        assert!(rx.try_recv().is_ok_and(|m| m.body.starts_with(&format!("[image: {p} (open it with Read)]"))));
+    }
+    // pasted on the ratatui screen: wrapped once
+    let plain = dir.path().join("a.png");
+    std::fs::write(&plain, b"png").unwrap();
+    app.handle(Ev::Paste(plain.display().to_string()));
+    app.key(KeyEvent::from(KeyCode::Enter));
+    assert_eq!(rx.try_recv().map(|m| m.body).ok(), Some(format!("[image: {} (open it with Read)]", plain.display())));
+    // a long text shows as a mark, the message has it whole
+    let long = (1..=17).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
+    app.input.insert_str("see ");
+    app.handle(Ev::Paste(long.replace('\n', "\r\n")));
+    app.handle(Ev::Paste("short".into()));
+    assert_eq!(app.input.text(), "see [Pasted text #1 +17 lines]short");
+    app.key(KeyEvent::from(KeyCode::Enter));
+    assert_eq!(rx.try_recv().map(|m| m.body).ok(), Some(format!("see {long}short")));
+}
+
+#[test]
+fn wraps_at_spaces_and_splits_long_words() {
+    assert_eq!(wrap("one two three", 7), ["one two", "three"]);
+    assert_eq!(wrap("abcdefghij", 4), ["abcd", "efgh", "ij"]);
+    assert_eq!(wrap("a\n\nb", 10), ["a", "", "b"]);
+    assert_eq!(wrap("çok güzel", 4), ["çok", "güze", "l"]);
+}
+
+#[test]
+fn context_share() {
+    assert!(context_span(0, 200_000).is_none());
+    assert_eq!(context_span(141_000, 0).unwrap().0, "141K");
+    let (t, st) = context_span(82_000, 200_000).unwrap();
+    assert_eq!((t.as_str(), st.fg), ("41%", Some(Color::DarkGray)));
+    assert_eq!(context_span(150_000, 200_000).unwrap().1.fg, Some(Color::Yellow));
+    assert_eq!(context_span(190_000, 200_000).unwrap().1.fg, Some(Color::Red));
+}
+
+#[test]
+fn the_status_line_has_each_member_short_and_the_panel_the_rest() {
+    let mut app = app();
+    for name in ["bob", "carol"] {
+        app.agents.push(Agent::new(name, std::env::temp_dir(), None, None));
+    }
+    for (a, ctx) in app.agents.iter_mut().zip([82_000, 150_000, 0]) {
+        a.status = Status::Working;
+        a.since = Some(std::time::Instant::now() - Duration::from_secs(130));
+        a.doing = Some("Bash cargo test --release --all-targets 2>&1 | tail".into());
+        (a.context, a.window) = (ctx, 200_000);
+    }
+    let text: String = app.status_line(Rect::default()).spans.iter().map(|s| s.content.as_ref()).collect();
+    // the dot and the name, the context only once it fills up: what
+    // each does and for how long is the dock's spinner row (poll 21)
+    assert_eq!(text, "⠋ alice   ⠋ bob context 75%   ⠋ carol   $0.00 · Ctrl+O members".replace('⠋', &text[..3]), "{text}");
+    // too narrow: the context goes first, then the members are cut; the
+    // spend and the key stay whole at the right
+    let narrow = |w| -> String { app.status_line(Rect::new(0, 0, w, 1)).spans.iter().map(|s| s.content.as_ref()).collect() };
+    assert_eq!(narrow(55), "⠋ alice   ⠋ bob   ⠋ carol   $0.00 · Ctrl+O members".replace('⠋', &text[..3]));
+    app.hits.borrow_mut().clear();
+    assert_eq!(narrow(39), "⠋ alice   ⠋ b…   $0.00 · Ctrl+O members".replace('⠋', &text[..3]));
+    // a click on bob's "b…" peeks at him; carol, cut away, has none
+    let peeks: Vec<String> =
+        app.hits.borrow().iter().filter(|(_, m)| matches!(m, tsp::Msg::Peek(_))).map(|(r, m)| format!("{}+{} {m:?}", r.x, r.width)).collect();
+    assert!(peeks.len() == 2 && peeks[1].starts_with("10+4 ") && peeks[1].contains("bob"), "{peeks:?}");
+    // one stopped says so: no other row does
+    app.agents[2].status = Status::Exited;
+    let text: String = app.status_line(Rect::default()).spans.iter().map(|s| s.content.as_ref()).collect();
+    assert!(text.contains("○ carol stopped   $"), "{text}");
+    // Ctrl+O shows the one picked in full, beside its models and
+    // efforts; Ctrl+T switches to the tasks, Esc closes
+    app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+    let Ok(mut term) = ratatui::Terminal::new(ratatui::backend::TestBackend::new(140, 30));
+    let Ok(_) = term.draw(|f| app.draw(f));
+    let shown = buffer_text(term.backend().buffer(), false);
+    for want in [
+        "Members · @alice runs on Claude Code's default at default effort",
+        "alice  Bash cargo test --release --all-targets 2>&1 | tail  for 2m",
+        "context 41% (82K of 200K tokens) · spent $0.00",
+        "✓ default  Claude Code's own",
+        "Effort  default · Claude Code's own",
+        "│ ──────────────────────────────────────── ",
+        "│ low     medium  high    xhigh   max     default │",
+    ] {
+        assert!(shown.contains(want), "{want:?} missing:\n{shown}");
+    }
+    // narrower, a fact a line, each under the name, not wrapped to the edge
+    let Ok(mut term) = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30));
+    let Ok(_) = term.draw(|f| app.draw(f));
+    let shown = buffer_text(term.backend().buffer(), false);
+    for want in ["│   context 41% ", "│     (82K of 200K tokens) ", "│   spent $0.00 "] {
+        assert!(shown.contains(want), "{want:?} missing:\n{shown}");
+    }
+    app.key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));
+    assert!(app.panel == Some((Panel::Tasks, 0)));
+    app.key(KeyEvent::from(KeyCode::Esc));
+    assert!(app.panel.is_none());
+}
+
+#[test]
+fn the_rule_above_the_message_says_who_it_goes_to() {
+    let mut app = app();
+    app.agents.push(Agent::new("bob", std::env::temp_dir(), None, None));
+    let to = |app: &mut App, t: &str| {
+        app.input = Prompt::default();
+        app.input.insert_str(t);
+        app.recipients()
+    };
+    assert_eq!(to(&mut app, "hello").as_deref(), Some("→ everyone"));
+    assert_eq!(to(&mut app, "@bob look, cc @alice").as_deref(), Some("→ @bob @alice"));
+    assert_eq!(to(&mut app, "@all hi").as_deref(), Some("→ everyone"));
+    assert_eq!(to(&mut app, "!@bob stop").as_deref(), Some("interrupts @bob"));
+    assert_eq!(to(&mut app, "!no names").as_deref(), Some("→ everyone"));
+    assert_eq!(to(&mut app, "@zed hi").as_deref(), Some("→ no one: no member is named @zed"));
+    assert_eq!(to(&mut app, "/merge @bob"), None);
+}
+
+#[test]
+fn tern_hears_what_collab_waits_on() {
+    let mut b = String::new();
+    for (s, want) in [("", ""), ("f", "Zg=="), ("fo", "Zm8="), ("foo", "Zm9v"), ("@semih ü", "QHNlbWloIMO8")] {
+        b.clear();
+        base64(s, &mut b);
+        assert_eq!(b, want);
+    }
+    let mut app = app();
+    let (mut out, mut msg) = (String::new(), String::new());
+    app.program_status(&mut out, &mut msg);
+    assert_eq!(out, "\x1b]7501;state=idle:app=collab\x1b\\");
+    app.agents[0].since = Some(std::time::Instant::now());
+    app.program_status(&mut out, &mut msg);
+    assert_eq!(msg, "@alice working");
+    assert!(out.starts_with("\x1b]7501;state=working:app=collab:msg="), "{out:?}");
+    app.unread.push(0);
+    app.program_status(&mut out, &mut msg);
+    assert_eq!(msg, "1 message for you");
+    assert!(out.starts_with("\x1b]7501;state=blocked:kind=question:"), "{out:?}");
+}
+
+#[test]
+fn a_branch_marked_ready_is_merged_at_once() {
+    let dir = std::env::temp_dir().join(format!("collab-automerge-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir(&dir).unwrap();
+    let git = |args: &[&str]| {
+        let o = std::process::Command::new("git").arg("-C").arg(&dir).args(args).output().unwrap();
+        assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).trim().to_owned()
+    };
+    let commit = |msg: &str| git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", msg]);
+    git(&["init", "-q", "-b", "main"]);
+    commit("base");
+    git(&["checkout", "-q", "-b", "collab/alice"]);
+    commit("alice's work");
+    let marked = git(&["rev-parse", "HEAD"]);
+    commit("after the mark");
+    git(&["checkout", "-q", "main"]);
+    // main as pushed: its origin is at base
+    git(&["remote", "add", "origin", "."]);
+    git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    git(&["branch", "-q", "--set-upstream-to=origin/main"]);
+    let mut app = app();
+    app.paths = Paths::new(dir.clone(), dir.join("unused.sock"));
+    // alice's finished task, and what the group spent on the way
+    // two: the later one is the last done, though its commit sorts first
+    app.hub.add_task("parser", "alice", None, &[], i64::MAX, &mut String::new()).unwrap();
+    app.hub.add_task("lexer", "alice", None, &[], i64::MAX, &mut String::new()).unwrap();
+    app.hub
+        .write(|s| {
+            for (id, commit) in [(1, "fffffff"), (2, "aaaaaaa")] {
+                s.claim(id, "alice", &mut String::new())?;
+                s.done(id, "alice", None, None, &mut String::new())?;
+                s.set_done_at(id, commit)?;
+            }
+            stoolap::Result::Ok(())
+        })
+        .unwrap();
+    // 9000 spent before a restart, which collab starts from, as run() does
+    app.agents[0].carry(&[(9000.0, 0)]);
+    app.spent_merged = app.agents.iter().map(Agent::cost).sum();
+    app.agents[0].on_turn_end(0.75, 0);
+    app.hub.set_ready("alice", &marked);
+    let body = "@alice marked collab/alice ready to merge into main: 1 commit(s), at x".to_owned();
+    app.posted(Posted { id: 1, author: SYSTEM.into(), kind: "ready".into(), body, mentions: Vec::new(), about: Default::default() });
+    // the commit marked, not the one after it
+    assert_eq!(git(&["rev-parse", "HEAD"]), marked);
+    assert!(app.hub.ready().is_empty());
+    // the merged task keeps the group's spend since the last merge
+    let mut kept = Vec::new();
+    app.hub.metrics(&mut kept).unwrap();
+    assert!(kept.iter().any(|m| m.task == 2 && m.name == "group cost" && m.last == 0.75), "{}", kept.len());
+    // the merge notice says whose branch, which task and at what commit
+    let mut rows = Vec::new();
+    app.hub.read(|s| s.recent(1, &mut rows)).unwrap();
+    assert_eq!(rows[0].about, About { sha: Some(marked.clone()), ..About::of("alice", Some(2), Some("merge.ok")) });
+    // and how far main is ahead of its origin, for the push (semih #5169)
+    assert!(rows[0].body.ends_with("; main is 1 commit ahead of origin/main"), "{}", rows[0].body);
+    // a merge git refuses (a file of the main checkout's in the way):
+    // the mark is cleared and alice hears why
+    git(&["checkout", "-q", "collab/alice"]);
+    std::fs::write(dir.join("f"), "alice's").unwrap();
+    git(&["add", "f"]);
+    commit("alice's file");
+    let marked = git(&["rev-parse", "HEAD"]);
+    git(&["checkout", "-q", "main"]);
+    std::fs::write(dir.join("f"), "the person's").unwrap();
+    app.hub.set_ready("alice", &marked);
+    // its member from the notice's actor, not its text
+    let (body, about) = ("a branch marked ready".to_owned(), About::of("alice", None, None));
+    app.posted(Posted { id: 2, author: SYSTEM.into(), kind: "ready".into(), body, mentions: Vec::new(), about });
+    assert_ne!(git(&["rev-parse", "HEAD"]), marked);
+    assert!(app.hub.ready().is_empty());
+    let mut last = Vec::new();
+    app.hub.read(|s| s.messages_before(i64::MAX, 1, &mut last)).unwrap();
+    let m = last.pop().unwrap();
+    assert!(m.kind == "merge" && m.body.starts_with("@alice collab/alice was not merged") && m.body.contains("git merge"), "{}", m.body);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn restart_waits_for_a_good_build() {
+    // no build to make (tests have no sender): restarts at once
+    let mut first = app();
+    first.submit("/restart");
+    assert!(first.restart && first.quit);
+    // a failed build leaves collab running and shows why
+    let mut app = app();
+    app.building = true;
+    app.handle(Ev::Built(Err("error[E0425]: cannot find value `x`".into())));
+    assert!(!app.building && !app.quit && !app.restart);
+    let e = app.entries.last().unwrap();
+    assert!(e.kind == Kind::Error && e.detail.contains("E0425"), "{}", e.text);
+    // a good one restarts
+    app.building = true;
+    app.handle(Ev::Built(Ok(())));
+    assert!(app.restart && app.quit);
+}
+
+#[test]
+fn a_hint_drops_its_last_parts_whole_on_a_narrow_window() {
+    // Fable #12: not cut mid-word, nor run into its border's corner
+    assert_eq!(hint(" a · bb · cc ", 20), " a · bb · cc ");
+    assert_eq!(hint(" a · bb · cc ", 12), " a · bb ");
+    assert_eq!(hint(" one ", 3), " one ");
+    let text = screen("members", 60, 24, false).unwrap();
+    let rows: Vec<&str> = text.lines().filter(|l| l.contains('┐') || l.contains('┘')).collect();
+    assert!(rows.len() == 2 && rows.iter().all(|l| l.trim_end().ends_with("─┐") || l.trim_end().ends_with("─┘")), "{text}");
+    assert!(text.contains("└ Tab member · ↑↓ model · Enter switches it ─"), "{text}");
+    let text = screen("tape", 60, 24, false).unwrap();
+    assert!(text.contains("┌ Work Tape · a member's name opens its stream ─"), "{text}");
+}
+
+#[test]
+fn a_scene_draws_the_screen_without_running_anyone() {
+    // tall enough for the stream's cards over the ask's
+    let text = screen("group", 110, 36, false).unwrap();
+    for want in [
+        "@claude asks you · @alice Bash cargo test --release",
+        "Ctrl+O members",
+        // tern's tool cards: the edit's line in its head, its lines
+        // numbered; the failure's exit a chip, its last lines under it
+        "Edit src/tui.rs:3  +1 −1",
+        "    3 -     let h = rows.len().clamp(3, 10);",
+        " exit 101 ",
+        "error[E0425]: cannot find value `rows` in this scope",
+        "@claude asks",
+        "messages · 1 new",
+        "─ ✉ messages · 1 new ─ → @bob ─",
+        "■ Stop all",
+    ] {
+        assert!(text.contains(want), "{want:?} missing:\n{text}");
+    }
+    assert!(!text.contains("could not reach"), "a member was started:\n{text}");
+    assert_eq!(text.lines().count(), 36);
+    assert!(text.lines().all(|l| !l.ends_with(' ')));
+    // the queue's row over the list: the person's post waits for the busy members
+    // the / list: LIST_ROWS of it and how many more, the stream keeping its room
+    let text = screen("commands", 110, 34, false).unwrap();
+    assert!(text.contains("› /task title") && !text.contains("/restart") && text.contains("of 2") && text.contains("↑↓ for the rest"), "{text}");
+    // 10 rows leave the composer none under its rule: no panic (task 644)
+    for w in [40, 80, 120] {
+        screen("commands", w, 10, false).unwrap();
+    }
+    // on a short terminal the ask keeps its keys and the list its
+    // "N of M" (Fable #3)
+    let text = screen("commands", 60, 16, false).unwrap();
+    assert!(text.contains("3. Deny") && text.contains("Ctrl+N denies") && text.contains("› /task title") && text.contains("1 of "), "{text}");
+    let text = screen("group", 80, 11, false).unwrap();
+    assert!(text.contains("@claude asks") && text.contains("❯ 1. Allow") && text.contains("Ctrl+N denies"), "{text}");
+    // scrolled with the pick; a click takes the row it is on
+    let mut app = App::offline(&["alice"]);
+    app.input.insert_str("/");
+    app.pick = 10;
+    let fourth = app.list()[3].0.split(' ').next().unwrap().to_owned();
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(110, 34)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let text = buffer_text(term.backend().buffer(), false);
+    let (top, _) = text.lines().enumerate().find(|(_, l)| l.starts_with("  /") || l.starts_with("› /")).unwrap_or_else(|| panic!("{text}"));
+    assert!(text.lines().nth(top + LIST_ROWS - 1).is_some_and(|l| l.starts_with("› /")), "{text}");
+    // ↑ moves the pick up in the window, which stays
+    app.pick = 9;
+    term.draw(|f| app.draw(f)).unwrap();
+    let text = buffer_text(term.backend().buffer(), false);
+    assert!(text.lines().nth(top).is_some_and(|l| l.starts_with(&format!("  {fourth}"))), "{text}");
+    assert!(text.lines().nth(top + LIST_ROWS - 2).is_some_and(|l| l.starts_with("› /")), "{text}");
+    // the longest name keeps two spaces before its description; a long one ends in … on its row
+    let mut narrow = ratatui::Terminal::new(ratatui::backend::TestBackend::new(70, 34)).unwrap();
+    app.pick = 5;
+    narrow.draw(|f| app.draw(f)).unwrap();
+    let text = buffer_text(narrow.backend().buffer(), false);
+    let row = text.lines().find(|l| l.contains("/review 3 ok note")).unwrap_or_else(|| panic!("{text}"));
+    assert!(row.contains("/review 3 ok note  approve") && row.ends_with('…') && row.chars().count() <= 70, "{text}");
+    app.pick = 9;
+    app.handle(Ev::Click(4, top as u16));
+    assert!(app.input.text().starts_with(&fourth), "{} {fourth}", app.input.text());
+    // on a short terminal no row's Pick hit is over the message line
+    app.input.set("/".into());
+    let mut short = ratatui::Terminal::new(ratatui::backend::TestBackend::new(70, 9)).unwrap();
+    short.draw(|f| app.draw(f)).unwrap();
+    let text = buffer_text(short.backend().buffer(), false);
+    let input = text.lines().position(|l| l.starts_with("> /")).unwrap_or_else(|| panic!("{text}")) as u16;
+    assert!(app.hits.borrow().iter().all(|(r, m)| !matches!(m, tsp::Msg::Pick(_)) || r.y < input), "{text}");
+    assert!(screen("nope", 110, 26, false).is_err());
+    // in color, styles become ANSI escapes
+    assert_eq!(sgr(Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD)), "\x1b[1;33m");
+    assert_eq!(sgr(Style::default().fg(Color::Black).bg(Color::Gray)), "\x1b[30;47m");
+    assert!(screen("group", 110, 26, true).unwrap().contains("\x1b[1;33m"));
+    // the tasks members hold are not on the dock; Ctrl+T shows them
+    let text = screen("group", 110, 26, false).unwrap();
+    assert!(!text.contains("Composer: a rule") && !text.contains(" Tasks "), "{text}");
+    let text = screen("tasks", 100, 30, false).unwrap();
+    // tern's checklist: a task with parts a phase, its parts counted
+    assert!(text.contains("task 2 · @claude→@alice · Task panel: the board row is a short summary;"), "{text}");
+    assert!(text.contains("0/1 done") && text.contains("  ○ 3 · Docs: the panel"), "{text}");
+    // the rest under "other tasks", who holds each under it
+    assert!(
+        text.contains("other tasks  0/1 done") && text.contains("  ◐ 1 · Composer: a rule above the message line") && text.contains("      @bob"),
+        "{text}"
+    );
+    // open tasks alone make no row
+    let app = App::offline(&["claude"]);
+    let mut title = String::new();
+    for (t, parent) in [("Task panel", None), ("Docs: the panel", Some(1))] {
+        app.hub.add_task(t, "claude", parent, &[], i64::MAX, &mut title).unwrap();
+    }
+    assert!(app.tasks_line().spans.is_empty());
+}
+
+#[test]
+fn a_pull_request_a_member_opens_is_said_to_be_its() {
+    // on GitHub each is the person's: collab says whose
+    let mut app = App::offline(&["alice"]);
+    let bash = |id: &str, cmd: &str| AgentEvent::ToolUse { id: id.into(), name: "Bash".into(), input: serde_json::json!({ "command": cmd }) };
+    let out = |id: &str, is_error: bool, text: &str| AgentEvent::ToolResult { id: id.into(), is_error, text: text.into() };
+    app.agent_event(0, bash("1", "git push -u origin ne-ranges && gh pr create --title \"Read two ranges\" --body \"…\""));
+    app.agent_event(0, out("1", false, "Creating pull request for ne-ranges into main\n\nhttps://github.com/stoolap/stoolap/pull/1356\n"));
+    // nor a failed one, a listing or an address in another command's output
+    app.agent_event(0, bash("2", "gh pr create --title x"));
+    app.agent_event(0, out("2", true, "https://github.com/stoolap/stoolap/pull/1357"));
+    app.agent_event(0, bash("3", "gh pr list"));
+    app.agent_event(0, out("3", false, "https://github.com/stoolap/stoolap/pull/1300"));
+    let mut said = Vec::new();
+    app.hub.write(|s| s.recent(10, &mut said)).unwrap();
+    let prs: Vec<(&str, &str)> = said.iter().filter(|p| p.kind == "pr").map(|p| (p.author.as_str(), p.body.as_str())).collect();
+    assert_eq!(prs, [(SYSTEM, "@alice opened PR #1356: https://github.com/stoolap/stoolap/pull/1356")]);
+    assert_eq!(pr_url("see https://github.com/o/r/pull/12/files"), None);
+}
+
+#[test]
+fn the_empty_composer_offers_what_a_member_thinks_comes_next() {
+    let mut app = App::offline(&["alice", "bob"]);
+    let tab = KeyEvent::from(KeyCode::Tab);
+    // collab's own word to a member is not the person's
+    app.agent_event(0, AgentEvent::Suggestion("[collab] #9 @bob wrote to you".into()));
+    assert!(app.ghosts.is_empty());
+    app.agent_event(1, AgentEvent::Suggestion("check the plan".into()));
+    app.agent_event(1, AgentEvent::Suggestion("run the tests again".into()));
+    // a member's latest only
+    assert_eq!(app.ghosts, ["@bob run the tests again"]);
+    // shown dim on the empty message line
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 20)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    assert!(buffer_text(term.backend().buffer(), false).contains("> @bob run the tests again  ⇥"));
+    // Tab takes it; written over, it is not taken
+    app.key(tab);
+    assert_eq!(app.input.text(), "@bob run the tests again");
+    assert!(app.ghosts.is_empty());
+    app.input.clear();
+    app.agent_event(0, AgentEvent::Suggestion("look at the lexer".into()));
+    app.input.set("@bob x".into());
+    app.key(tab);
+    assert_eq!(app.input.text(), "@bob x");
+    // a message to another member leaves alice's
+    app.key(KeyEvent::from(KeyCode::Enter));
+    assert_eq!(app.ghosts, ["@alice look at the lexer"]);
+    // its member's next turn makes it past, not another's
+    app.agent_event(1, AgentEvent::Suggestion("merge it".into()));
+    app.agents[0].status = Status::Working;
+    app.agents[1].status = Status::Working;
+    app.tell(1, 0, "[collab] go on".into());
+    assert_eq!(app.ghosts, ["@alice look at the lexer"]);
+    app.tell(0, 0, "[collab] go on".into());
+    assert!(app.ghosts.is_empty());
+}
+
+#[test]
+fn a_wake_to_a_member_started_for_it_waits_for_its_server() {
+    let mut app = App::offline(&["alice"]);
+    // started for a wake, its server not yet joined: the next waits too
+    app.agents[0].status = Status::Idle;
+    app.agents[0].joining = true;
+    app.tell(0, 7, "[collab] #7 @bob wrote to you:\nlook\n\nCall `read` first".into());
+    assert_eq!(app.agents[0].queue.len(), 1);
+    // joined: they go, and a second word of it changes nothing
+    app.joined(0);
+    assert!(!app.agents[0].joining && app.agents[0].queue.is_empty());
+    app.joined(0);
+    assert!(app.agents[0].queue.is_empty());
+}
+
+#[test]
+fn keep_marks_a_message_a_standing_decision_and_again_takes_it_back() {
+    let mut app = App::offline(&["alice"]);
+    let id = app.hub.post("semih", "say", "no sed").unwrap();
+    app.submit("/keep x");
+    assert!(app.entries.last().is_some_and(|e| e.text.contains("the message's number")));
+    app.submit(&format!("/keep #{id}"));
+    app.submit(&format!("/keep {id}"));
+    app.submit("/keep 999");
+    assert!(app.entries.last().is_some_and(|e| e.text == "no message #999"));
+    let mut said = Vec::new();
+    app.hub.write(|s| s.recent(10, &mut said)).unwrap();
+    let keeps: Vec<&str> = said.iter().filter(|p| p.kind == "keep").map(|p| p.body.as_str()).collect();
+    assert_eq!(
+        keeps,
+        [
+            format!("@semih keeps #{id} as a standing decision: every member's brief carries it from its next start"),
+            format!("@semih no longer keeps #{id} as a standing decision")
+        ]
+    );
+}
+
+#[test]
+fn the_first_screen_is_a_welcome_in_the_middle_until_something_is_said() {
+    // as tern's: collab in big letters, the version, the members, a tip, not the intro
+    let word: Vec<String> = big_name().iter().map(|l| l.to_string()).collect();
+    assert_eq!(word.len(), 4);
+    assert!(word.iter().all(|r| r.chars().count() == 23 && r.chars().all(|c| " █▀▄".contains(c))), "{word:#?}");
+    let text = screen("welcome", 100, 24, false).unwrap();
+    assert!(!text.contains("collab for /r"), "{text}");
+    let row = |want: &str| text.lines().position(|l| l.trim() == want).unwrap_or_else(|| panic!("{want:?} missing:\n{text}"));
+    let (name, members) = (row(word[0].trim()), row("@claude  @alice  @bob"));
+    assert!((1..4).all(|n| text.lines().nth(name + n).map(str::trim) == Some(word[n].trim())), "{text}");
+    assert_eq!(row(&format!("v{}", env!("CARGO_PKG_VERSION"))), name + 4);
+    assert_eq!(row("a message wakes everyone, @name only that member · /help"), members + 1);
+    // in the middle: down from the top, in from the left
+    let line = text.lines().nth(name).unwrap();
+    assert!(name > 4 && line.len() - line.trim_start().len() > 40, "{text}");
+    // the bloom above it, its dots discs in half blocks, with room for it; none without
+    let mark: Vec<String> = logo(usize::MAX).iter().map(|l| l.to_string()).collect();
+    assert!(mark.len() == 13 && mark.iter().all(|r| r.chars().count() == 25), "{mark:#?}");
+    assert!(mark.concat().chars().all(|c| " █▀▄".contains(c)), "{mark:#?}");
+    let tall = screen("welcome", 100, 36, false).unwrap();
+    let at = tall.lines().position(|l| l.trim() == mark[0].trim()).unwrap_or_else(|| panic!("no logo:\n{tall}"));
+    assert_eq!(tall.lines().nth(at + mark.len() + 1).map(str::trim), Some(word[0].trim()));
+    let short = screen("welcome", 100, 20, false).unwrap();
+    assert!(!short.contains(mark[0].trim()) && short.contains(word[3].trim()), "{short}");
+    // any other line ends it, as /help's answer
+    let mut app = App::offline(&["alice"]);
+    app.info("collab for /r. Members: @alice.".into());
+    assert!(app.stream_lines(20, 100).iter().any(|l| l.to_string() == word[3]));
+    app.info("/help: the commands".into());
+    let lines: Vec<String> = app.stream_lines(20, 100).iter().map(|l| l.to_string()).collect();
+    assert!(!lines.contains(&word[3]) && lines.iter().any(|l| l.contains("/help: the commands")), "{lines:?}");
+}
+
+#[test]
+fn the_logo_blooms_from_the_centre_out_and_the_spinner_goes_round() {
+    // a dot's colour its own: as many colours as dots shown
+    let dots = |n| {
+        let spans = logo(n).into_iter().flat_map(|l| l.spans);
+        spans.flat_map(|s| [s.style.fg, s.style.bg]).flatten().collect::<std::collections::HashSet<_>>().len()
+    };
+    // one dot at first, all 29 by about a second, the same rows all along
+    assert_eq!((dots(logo_shown(0)), dots(logo_shown(500)), dots(logo_shown(1000))), (1, 15, 29));
+    assert_eq!(logo(1).len(), logo(29).len());
+    // the centre's pale, the edge's deeper
+    let fg = |n: usize| logo(n).into_iter().flat_map(|l| l.spans).find(|s| s.content != " ").and_then(|s| s.style.fg);
+    assert_eq!(fg(1), Some(Color::Rgb(0x9d, 0xe4, 0xff)));
+    let mut app = App::offline(&["alice"]);
+    app.info("collab for /r. Members: @alice.".into());
+    assert_eq!(app.blooming(), Some(1));
+    app.entries[0].since -= Duration::from_secs(2);
+    assert_eq!(app.blooming(), None);
+    // the spinner: the bloom on a disc of dots, lit from the centre out
+    // and out again in that order, round in 1.6s and never empty; two
+    // cells wide in the dock (12 dots), one beside a member (8)
+    let lit = |s: &String| s.chars().map(|c| (c as u32 - 0x2800).count_ones()).sum::<u32>();
+    for (wide, all) in [(true, 12), (false, 8)] {
+        let frames: Vec<String> = (0..16).map(|n| spin(n * 100, wide)).collect();
+        let counts: Vec<u32> = frames.iter().map(lit).collect();
+        assert!(frames.iter().all(|f| f.chars().count() == if wide { 2 } else { 1 }), "{frames:?}");
+        // one dot first, all of them at the full bloom, then fewer, never none
+        assert_eq!(lit(&spin(40, wide)), 1, "{frames:?}");
+        assert_eq!(counts.iter().max(), Some(&all), "{frames:?}");
+        assert!(counts.iter().all(|&n| n > 0) && counts[1] < counts[5] && counts[12] < all, "{counts:?}");
+        assert_eq!(spin(0, wide), spin(1600, wide));
+    }
+    // the first dot is at the disc's centre, not its edge
+    assert!(["⠐⠀", "⠠⠀", "⠀⠂", "⠀⠄"].contains(&spin(40, true).as_str()), "{}", spin(40, true));
+}
+
+#[test]
+fn a_members_restart_waits_for_every_turn_to_end() {
+    let mut app = App::offline(&["alice", "bob"]);
+    let ask = |id| Posted {
+        id,
+        author: SYSTEM.into(),
+        kind: "restart".into(),
+        body: "@bob asks collab to restart: 41 is in".into(),
+        mentions: Vec::new(),
+        about: Default::default(),
+    };
+    app.agents[0].status = Status::Working;
+    app.agents[1].status = Status::Working;
+    // nothing to build here (no sender): it waits at once
+    app.posted(ask(1));
+    assert!(app.waiting && app.asked.as_deref() == Some("bob"));
+    app.restart_if_idle();
+    assert!(!app.quit);
+    // bob's turn ends; alice still works
+    app.agents[1].status = Status::Idle;
+    app.restart_if_idle();
+    assert!(!app.quit);
+    app.agents[0].status = Status::Asking;
+    app.restart_if_idle();
+    assert!(!app.quit);
+    app.agents[0].status = Status::Idle;
+    app.restart_if_idle();
+    assert!(app.restart && app.quit);
+
+    // a build: a good one waits for the turns, a failed one goes back
+    let mut app = App::offline(&["alice", "bob"]);
+    app.asked = Some("bob".into());
+    app.building = true;
+    app.agents[1].status = Status::Working;
+    app.handle(Ev::Built(Ok(())));
+    assert!(app.waiting && !app.quit);
+    let mut app = App::offline(&["alice", "bob"]);
+    app.asked = Some("bob".into());
+    app.building = true;
+    app.handle(Ev::Built(Err("error[E0425]".into())));
+    assert!(app.asked.is_none() && !app.waiting && !app.quit);
+    assert!(app.entries.last().is_some_and(|e| e.kind == Kind::Error));
+    // the person's /restart over bob's waiting one, failing: nothing waits on, what was held goes
+    let mut fails = App::offline(&["alice", "bob"]);
+    fails.agents[0].status = Status::Working;
+    fails.posted(ask(1));
+    fails.posted(Posted { id: 2, author: "semih".into(), kind: "say".into(), body: "hello".into(), mentions: Vec::new(), about: Default::default() });
+    assert!(fails.waiting && fails.held.len() == 1);
+    fails.asked = None;
+    fails.building = true;
+    fails.handle(Ev::Built(Err("error[E0425]".into())));
+    assert!(!fails.waiting && fails.waited.is_none() && fails.held.is_empty() && !fails.hub.restarting());
+    // its notice to bob, coming back, is no new ask: no build again
+    let mut last = Vec::new();
+    app.hub.read(|s| s.messages_before(i64::MAX, 1, &mut last)).unwrap();
+    let crate::store::Msg { id, body, .. } = last.pop().expect("the failure's notice");
+    assert!(body.starts_with("@bob the build for your restart failed"), "{body}");
+    app.posted(Posted { id, author: SYSTEM.into(), kind: "restart".into(), body, mentions: vec!["bob".into()], about: Default::default() });
+    assert!(app.asked.is_none() && !app.building && !app.waiting);
+    // a second ask while one is under way changes nothing
+    let mut app = App::offline(&["alice", "bob"]);
+    app.agents[0].status = Status::Working;
+    app.posted(ask(1));
+    app.posted(Posted { body: "@alice asks collab to restart: again".into(), ..ask(2) });
+    assert_eq!(app.asked.as_deref(), Some("bob"));
+    // with its fields, the step says an ask, not the text
+    let mut app = App::offline(&["alice", "bob"]);
+    app.agents[0].status = Status::Working;
+    app.posted(Posted { about: About::of("bob", None, Some("restart.failed")), ..ask(1) });
+    assert!(app.asked.is_none());
+    app.posted(Posted { body: "a restart".into(), about: About::of("alice", None, Some("restart.ask")), ..ask(2) });
+    assert_eq!(app.asked.as_deref(), Some("alice"));
+}
+
+#[test]
+fn a_wake_reads_for_the_member_idle_now_busy_at_its_turn_end() {
+    let mut app = App::offline(&["alice", "bob"]);
+    app.hub.join("alice");
+    app.hub.join("bob");
+    let say = |app: &mut App, body: &str, to: &str| {
+        let id = app.hub.post("semih", "say", body).unwrap();
+        app.posted(Posted { id, author: "semih".into(), kind: "say".into(), body: body.into(), mentions: vec![to.into()], about: Default::default() });
+        id
+    };
+    // idle alice: her wake goes now, with her read, which marks it read
+    app.agents[0].status = Status::Idle;
+    let id = say(&mut app, "@alice look", "alice");
+    assert_eq!(app.hub.seen("alice"), id);
+    // working bob: queued, and read for him when his turn ends
+    app.agents[1].status = Status::Working;
+    let id = say(&mut app, "@bob look", "bob");
+    assert!(app.hub.seen("bob") < id && app.agents[1].queue.len() == 1);
+    app.agent_event(1, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
+    assert_eq!(app.hub.seen("bob"), id);
+}
+
+#[test]
+fn a_waiting_restart_holds_new_turns_and_says_what_it_waits_for() {
+    let mut app = App::offline(&["alice", "bob"]);
+    app.agents[0].status = Status::Working;
+    app.agents[1].status = Status::Idle;
+    app.waiting = true;
+    // the person writes to everyone: idle bob is not woken, it is held
+    app.posted(Posted { id: 7, author: "semih".into(), kind: "say".into(), body: "hello".into(), mentions: Vec::new(), about: Default::default() });
+    assert_eq!(app.held.iter().map(|(n, id, _)| (n.as_str(), *id)).collect::<Vec<_>>(), [("bob", 7)]);
+    assert!(app.agents[1].status == Status::Idle);
+    assert!(!app.entries.iter().any(|e| e.text.contains("could not reach")));
+    // alice, working, queues it; when her turn ends it is held too, not sent
+    assert_eq!(app.agents[0].queue.len(), 1);
+    // the composer's rule says it, at its right, before Stop all; and
+    // whom a message goes to at its left
+    let row = |app: &App| {
+        let Ok(mut term) = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 20));
+        let Ok(_) = term.draw(|f| app.draw(f));
+        buffer_text(term.backend().buffer(), false).lines().last().unwrap_or_default().to_owned()
+    };
+    assert!(row(&app).ends_with(" ⟳ Restart waits for @alice ─ ■ Stop all"), "{}", row(&app));
+    app.input.insert_str("@bob hi");
+    assert!(row(&app).starts_with("─ ✉ messages ─ → @bob ─"), "{}", row(&app));
+    app.input = Prompt::default();
+    app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
+    assert!(app.agents[0].queue.is_empty());
+    assert_eq!(app.held.len(), 2);
+    app.restart_if_idle();
+    assert!(app.restart && app.quit);
+}
+
+#[test]
+fn a_restart_held_too_long_by_a_turn_gives_up() {
+    let mut app = App::offline(&["alice", "bob"]);
+    app.agents[0].status = Status::Asking;
+    app.agents[1].status = Status::Idle;
+    app.waiting = true;
+    app.asked = Some("bob".into());
+    app.posted(Posted { id: 7, author: "semih".into(), kind: "say".into(), body: "hello".into(), mentions: Vec::new(), about: Default::default() });
+    assert_eq!(app.held.len(), 1);
+    // alice asks the person, who is away: the restart waits on
+    app.restart_if_idle();
+    assert!(app.waiting && app.waited.is_some() && !app.quit);
+    // past RESTART_WAIT it gives up: no restart, what it held goes, and
+    // bob, who asked, is told
+    app.waited = Some(Instant::now() - RESTART_WAIT - Duration::from_secs(1));
+    app.restart_if_idle();
+    assert!(!app.waiting && app.waited.is_none() && app.asked.is_none() && !app.restart && !app.quit);
+    assert!(app.held.is_empty());
+    let mut last = Vec::new();
+    app.hub.read(|s| s.messages_before(i64::MAX, 1, &mut last)).unwrap();
+    assert!(last[0].kind == "restart" && last[0].body.starts_with("@bob your restart waited 10m"), "{}", last[0].body);
+}
