@@ -760,7 +760,7 @@ impl Conn {
         match method {
             "initialize" => initialize(&self.session, &self.name, self.managed, id, msg.params, b),
             "ping" => mcp::result(&mut b.out, id, "{}"),
-            "tools/list" => mcp::result(&mut b.out, id, mcp::TOOLS),
+            "tools/list" => mcp::result(&mut b.out, id, &mcp::tools(self.managed)),
             "tools/call" => self.call(id, msg.params, jobs, b),
             "notifications/cancelled" => {
                 if let Ok(c) = args::<Cancelled>(msg.params) {

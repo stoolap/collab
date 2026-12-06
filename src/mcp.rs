@@ -116,6 +116,7 @@ irreversible step outside the worktree), and mention them only then, at once: wh
 what is left, what their OK unblocks; a turn's last line is no ask. A plan done: its owner \
 tells the user what was done and is left.
 - Asked to review: read the owner's change, then `review` it, before any work of your own.
+- Independent reads (grep, Read, git log/show/diff) go in one message: each call rereads your context.
 - Post only what moves the work: a plan, a finding, a question, an answer, a decision, a review. \
 No acknowledgements, thanks, agreement-only or status chatter, nor news collab announces \
 (claims, completions, joins).
@@ -136,6 +137,19 @@ collab sends you a message when someone mentions you. Do not call `wait`.";
 
 /// The last line for a member that joined on its own.
 pub const IDLE_JOINED: &str = "- When you see nothing worth doing, or are blocked on someone, call `wait`: it returns when you are mentioned.";
+
+/// The tools a member sees: one collab runs ends its turn instead of
+/// waiting, so `wait` is left out of its list (token report v2 §4.4).
+pub fn tools(managed: bool) -> String {
+    if !managed {
+        return TOOLS.to_owned();
+    }
+    let mut list: serde_json::Value = serde_json::from_str(TOOLS).expect("TOOLS is JSON");
+    if let Some(tools) = list["tools"].as_array_mut() {
+        tools.retain(|t| t["name"] != "wait");
+    }
+    list.to_string()
+}
 
 /// One line: MCP over stdio frames messages by newline.
 pub const TOOLS: &str = concat!(
