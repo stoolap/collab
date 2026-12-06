@@ -12,12 +12,29 @@ case $(uname -m) in
   arm64 | aarch64) arch=aarch64 ;;
   *) echo "collab has no build for $(uname -m); build it with cargo install --git https://github.com/stoolap/collab" >&2; exit 1 ;;
 esac
+asset=collab-$arch-$os.tar.gz
+# the latest release's asset, its address and the sha256 GitHub computed
+# for it, as collab update checks it: one field a line, the asset's from
+# its name to its address
+fields=$(curl -fsSL https://api.github.com/repos/stoolap/collab/releases/latest | tr ',{}' '\n\n\n' |
+  sed -n "/\"name\": *\"$asset\"/,/\"browser_download_url\"/p")
+want=$(printf '%s\n' "$fields" | sed -n 's/.*"digest": *"sha256:\([0-9a-f]*\)".*/\1/p')
+url=$(printf '%s\n' "$fields" | sed -n 's/.*"browser_download_url": *"\([^"]*\)".*/\1/p')
+if [ -z "$want" ] || [ -z "$url" ]; then
+  echo "GitHub gives no sha256 for $asset in the latest release" >&2
+  exit 1
+fi
 dir=$HOME/.local/bin
 mkdir -p "$dir"
 # to a file first: a failed download stops here with curl's own error
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
-curl -fsSL -o "$tmp" "https://github.com/stoolap/collab/releases/latest/download/collab-$arch-$os.tar.gz"
+curl -fsSL -o "$tmp" "$url"
+got=$( (sha256sum "$tmp" 2>/dev/null || shasum -a 256 "$tmp") | cut -d' ' -f1)
+if [ "$got" != "$want" ]; then
+  echo "the download's sha256 is $got, GitHub gives $want: nothing installed" >&2
+  exit 1
+fi
 tar -xzf "$tmp" -C "$dir" collab
 echo "collab installed: $dir/collab"
 case :$PATH: in
