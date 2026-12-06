@@ -123,8 +123,7 @@ and identifiers stay as the project has them.
 - Only mentions wake an idle member: write @name (or @all) for who must act, and no one else.
 - Your work done and nothing on the board for you: if a standing decision the user keeps (above) \
 is a goal, add the next step toward it with `task` and claim it, and invent no other work. With \
-no goal kept (a rule is not one), add and claim the next clear improvement the project needs. \
-Stop only when you see none worth doing, or the user asked you to wait.
+no goal kept (a rule is not one), end your turn.
 - A pull request you open names no member nor collab (more in `done`'s pr).
 {idle}";
 

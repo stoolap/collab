@@ -2060,11 +2060,11 @@ impl App {
             crate::log!("collab: reading the kept decisions: {e}");
         }
         let next = if kept.is_empty() {
-            "take open work, or start what moves the project".to_owned()
+            "take open work".to_owned()
         } else {
             let list: String = kept.iter().map(|m| format!("\n- #{}: {}", m.id, m.body.lines().next().unwrap_or_default())).collect();
             format!(
-                "take open work; else, if one of these the user keeps is a goal, open a task for its next step and invent no other work:{list}\n\nWith no goal among them (a rule is not one), start what moves the project"
+                "take open work; else, if one of these the user keeps is a goal, open a task for its next step and invent no other work:{list}\n\nWith no goal among them (a rule is not one), there is nothing"
             )
         };
         for i in 0..self.agents.len() {
@@ -2089,8 +2089,8 @@ impl App {
                 self.agents[i].read_due = true;
                 self.tell(i, 0, text);
             } else if let Some(who) = asked.filter(|_| !checked && !waking.contains(&name.as_str()) && !self.agents[i].removed && idle > 0)
-                // an empty board and nothing said since its read: a wake would find nothing
-                && (open > 0 || self.said_since_read(&name))
+                // an empty board, and no goal kept or nothing said since its read: a wake would find nothing
+                && (open > 0 || (!kept.is_empty() && self.said_since_read(&name)))
             {
                 idle -= 1;
                 let by = if who.is_empty() { String::new() } else { format!(" (@{who} asked for it)") };
@@ -10911,8 +10911,9 @@ mod tests {
         app.resume_held(None, &[]);
         let told: Vec<&str> = app.held.iter().map(|(n, ..)| n.as_str()).collect();
         assert_eq!(told, ["alice"]);
-        // after a restart the rest go on too, when something was said
-        app.hub.post("semih", "say", "hello").unwrap();
+        // after a restart the rest go on too, when something was said and a goal is kept
+        let id = app.hub.post("semih", "say", "Goal: collab on Windows").unwrap();
+        app.submit(&format!("/keep {id}"));
         app.held.clear();
         app.resume_held(Some("bob"), &[]);
         assert!(app.held[0].2.contains("task 1 is yours"), "{}", app.held[0].2);
@@ -10934,7 +10935,8 @@ mod tests {
         let said = |app: &App| app.held.iter().map(|(.., t)| t.clone()).collect::<String>();
         app.hub.post("semih", "say", "hello").unwrap();
         app.resume_held(Some(""), &[]);
-        assert!(said(&app).contains("start what moves the project"), "{}", said(&app));
+        // an empty board and no goal kept: nothing to go on with, so no wake
+        assert!(app.held.is_empty(), "{}", said(&app));
         // the person keeps a goal: the wake names it, and no work of its own
         let id = app.hub.post("semih", "say", "Goal: collab on Windows\nfirst the paths").unwrap();
         app.submit(&format!("/keep {id}"));
@@ -10942,7 +10944,7 @@ mod tests {
         app.resume_held(Some(""), &[]);
         let s = said(&app);
         // a kept rule is no goal: the member then goes on as before
-        assert!(s.contains(&format!("is a goal, open a task for its next step and invent no other work:\n- #{id}: Goal: collab on Windows\n\nWith no goal among them (a rule is not one), start what moves the project.")), "{s}");
+        assert!(s.contains(&format!("is a goal, open a task for its next step and invent no other work:\n- #{id}: Goal: collab on Windows\n\nWith no goal among them (a rule is not one), there is nothing.")), "{s}");
         assert!(!s.contains("first the paths"), "{s}");
     }
 
@@ -10954,8 +10956,13 @@ mod tests {
         // nothing open and nothing said: no one is woken for nothing
         app.resume_held(Some(""), &[]);
         assert!(told(&app).is_empty());
-        // nothing open but something said: one goes on, to find the next work
-        app.hub.post("semih", "say", "feedback").unwrap();
+        // nothing open and no goal kept, though something was said: still no one
+        let id = app.hub.post("semih", "say", "Goal: collab on Windows").unwrap();
+        app.resume_held(Some(""), &[]);
+        assert!(told(&app).is_empty());
+        // a goal kept: one goes on, to open its next step
+        app.submit(&format!("/keep {id}"));
+        app.held.clear();
         app.resume_held(Some(""), &[]);
         assert_eq!(told(&app), ["alice"]);
         // two open tasks to take; the larger one is done through its part
