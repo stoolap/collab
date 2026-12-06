@@ -1090,6 +1090,14 @@ impl App {
                 let posts = self.conversation(i).into_iter().map(|(j, time, body)| {
                     let e = &self.entries[j];
                     let m = ui::message().key(j).prop("time", time).prop("chatPart", "reply").child(ui::md(body).key("t"));
+                    // a plan is reviewed from here too, as from its card in
+                    // the stream (semih #6282)
+                    let m = if e.text.starts_with("[plan] ") && e.post > 0 {
+                        let review = ui::button("Review").key("review").size(ui::ButtonSize::Sm).on_click(Msg::Plan(j));
+                        m.child(ui::row().key("plan").child(review))
+                    } else {
+                        m
+                    };
                     match e.kind {
                         Kind::Mine => m.prop("author", "you").prop("side", "end"),
                         _ => m
@@ -5720,6 +5728,16 @@ mod tests {
         // only a plan's card has Review
         let has = |app: &App, i| app.node(i, false, false).to_json().to_string().contains(r#""text":"Review""#);
         assert!(has(&app, plan) && !has(&app, finding));
+        // read in My messages it has Review too (semih #6282), a finding not
+        let sheet = |app: &mut App, i| {
+            app.panel = Some((Panel::Inbox, 0));
+            app.reading = Some(i);
+            app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string()
+        };
+        assert!(sheet(&mut app, plan).contains(r#""text":"Review""#));
+        assert!(!sheet(&mut app, finding).contains(r#""text":"Review""#));
+        app.panel = None;
+        app.reading = None;
         app.input.set("my draft".into());
         app.open_plan(plan);
         assert!(app.panel == Some((Panel::Plan, 0)));
