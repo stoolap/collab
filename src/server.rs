@@ -2004,7 +2004,12 @@ pub fn plan(hub: &Hub, author: &str, plan: &str) -> stoolap::Result<String> {
 fn to_approve(hub: &Hub, author: &str, id: i64, actor: &str) -> stoolap::Result<i64> {
     let who = hub.person().map_or("The user".to_owned(), |p| format!("@{p}"));
     // its author, not named with @, is not woken again
-    hub.post(actor, "review", &format!("{who} {author}'s plan #{id} waits for your approval: Review on it approves it or sends it back"))
+    // an answer to the plan, so it is read with it (alice #6491)
+    hub.post(
+        actor,
+        "review",
+        &format!("{who} re://{id} {author}'s plan #{id} waits for your approval: Approve on it, Review to note its rows, or /review {id} ok|back note"),
+    )
 }
 
 /// `reviewer`'s review of plan `id`: approved, it waits for the user's

@@ -820,7 +820,7 @@ fn a_plan_from_plan_mode_is_reviewed_then_waits_for_the_user() {
     assert!(t.contains(&format!("@bob approved plan #{id} by @alice: sound\n- nit: name the module\nIt waits for the user's approval")), "{t}");
     // and the person is told by name, so it is a message for them
     let (t, _) = c.call("read", json!({}));
-    assert!(t.contains(&format!("bob [review] @semih alice's plan #{id} waits for your approval: Review on it")), "{t}");
+    assert!(t.contains(&format!("bob [review] @semih re://{id} alice's plan #{id} waits for your approval: Approve on it")), "{t}");
     let (t, err) = b.call("review", json!({"id": id, "plan": true, "approve": true, "note": "again"}));
     assert!(err && t == format!("plan #{id} is not to review now (plan.user)"), "{t}");
 

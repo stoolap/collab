@@ -9235,7 +9235,10 @@ mod tests {
         app.hub.write(|s| s.recent(1, &mut told)).unwrap();
         assert_eq!(
             (told[0].author.as_str(), told[0].body.as_str()),
-            ("alice", &*format!("@semih alice's plan #{id} waits for your approval: Review on it approves it or sends it back"))
+            (
+                "alice",
+                &*format!("@semih re://{id} alice's plan #{id} waits for your approval: Approve on it, Review to note its rows, or /review {id} ok|back note")
+            )
         );
         // sent back she stays in it; approved she leaves it, once
         assert_eq!(app.plan_settled(id, false), Some(false));
@@ -9257,7 +9260,7 @@ mod tests {
         // the notice opens the plan, as its own card does
         let plan = app.entry("alice", None, Kind::Post { to_me: false }, "[plan] 1. split the parser".into(), "1. split the parser".into());
         app.entries[plan].post = id;
-        let text = format!("[review] @semih alice's plan #{id} waits for your approval: Review on it approves it or sends it back");
+        let text = format!("[review] @semih re://{id} alice's plan #{id} waits for your approval: Approve on it, Review to note its rows");
         let notice = app.entry("alice", None, Kind::Post { to_me: true }, text.clone(), text);
         assert_eq!(app.approval_plan(&app.entries[notice]), Some(plan));
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();

@@ -410,6 +410,8 @@ pub(super) enum Msg {
     SetEffort(usize, String),
     /// Review on a plan post (its entry): the Plan panel opens on it.
     Plan(usize),
+    /// Approve on a plan post (its entry): approved as it is, unopened.
+    PlanApprove(usize),
     /// A row of the Plan panel clicked: a note is written on it.
     PlanLine(usize),
     /// The Plan panel's Approve (true) or Send back: its notes go to the
@@ -684,6 +686,11 @@ impl App {
                 }
             }
             Msg::Plan(i) => self.open_plan(i),
+            // with any notes already written on it
+            Msg::PlanApprove(i) => {
+                self.open_plan(i);
+                self.plan_verdict(true);
+            }
             Msg::PlanLine(row) => {
                 self.note_at(row);
                 fx.caret = Some(PLAN_NOTE);
@@ -1093,12 +1100,7 @@ impl App {
                     // a plan is reviewed from here too, as from its card in
                     // the stream (semih #6282)
                     let plan = if e.text.starts_with("[plan] ") && e.post > 0 { Some(j) } else { self.approval_plan(e) };
-                    let m = if let Some(p) = plan {
-                        let review = ui::button("Review").key("review").size(ui::ButtonSize::Sm).on_click(Msg::Plan(p));
-                        m.child(ui::row().key("plan").child(review))
-                    } else {
-                        m
-                    };
+                    let m = if let Some(p) = plan { m.child(self.plan_buttons(p)) } else { m };
                     match e.kind {
                         Kind::Mine => m.prop("author", "you").prop("side", "end"),
                         _ => m
@@ -2735,6 +2737,21 @@ impl App {
         self.panel = Some((Panel::Plan, 0));
     }
 
+    /// Under a plan, or the notice that it waits: Approve at once while
+    /// the person has not answered it (semih #6493), Review to note its rows.
+    fn plan_buttons(&self, p: usize) -> ui::Row<Msg> {
+        let post = self.entries[p].post;
+        let answered = self.entries.iter().any(|x| x.kind == Kind::Mine && answers(&x.detail) == Some(post));
+        let review = ui::button("Review").key("review").size(ui::ButtonSize::Sm).on_click(Msg::Plan(p));
+        let row = ui::row().key("plan");
+        let row = if answered {
+            row
+        } else {
+            row.child(ui::button("Approve").key("approve").variant(ui::ButtonVariant::Primary).size(ui::ButtonSize::Sm).on_click(Msg::PlanApprove(p)))
+        };
+        row.child(review)
+    }
+
     /// The Plan panel's verdict: one post to the plan's author answering
     /// it, each noted row quoted with its note; Send back needs a note.
     pub(super) fn plan_verdict(&mut self, ok: bool) {
@@ -3779,12 +3796,7 @@ impl App {
                         // a plan, line by line to note and answer; from the
                         // notice that it waits for the person too
                         let plan = if kind == "plan" && e.post > 0 { Some(i) } else { self.approval_plan(e) };
-                        if let Some(j) = plan {
-                            let review = ui::button("Review").key("review").size(ui::ButtonSize::Sm).on_click(Msg::Plan(j));
-                            m.child(ui::row().key("plan").child(review)).into()
-                        } else {
-                            m.into()
-                        }
+                        if let Some(j) = plan { m.child(self.plan_buttons(j)).into() } else { m.into() }
                     }
                     None => message("start", "reply"),
                 };
@@ -5783,6 +5795,37 @@ mod tests {
         app.hub.write(|s| s.recent(1, &mut recent)).unwrap();
         assert_eq!(recent[0].body, "@bob re://7 approved, with notes:\n\n> Two parts:\nwhy two");
         assert_eq!(app.input.text(), "my draft");
+    }
+
+    #[test]
+    fn a_plan_waiting_for_the_person_is_approved_from_its_notice_in_my_messages() {
+        let mut app = app();
+        app.tern = true;
+        let plan = app.entry("bob", None, Kind::Post { to_me: false }, "[plan] 1. the lexer".into(), "1. the lexer".into());
+        app.entries[plan].post = 7;
+        let text = "@semih re://7 bob's plan #7 waits for your approval: Approve on it, Review to note its rows";
+        let notice = app.entry("alice", None, Kind::Post { to_me: true }, format!("[review] {text}"), text.into());
+        app.entries[notice].post = 8;
+        // the notice has Approve and Review, as the plan's card has
+        let card = |app: &App, i| app.node(i, false, false).to_json().to_string();
+        for i in [plan, notice] {
+            let c = card(&app, i);
+            assert!(c.contains(r#""text":"Approve""#) && c.contains(r#""text":"Review""#), "{c}");
+        }
+        // read in My messages, the notice comes with the plan above it
+        app.panel = Some((Panel::Inbox, 0));
+        app.reading = Some(notice);
+        let sheet = app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string();
+        assert!(sheet.contains("1. the lexer") && sheet.matches(r#""text":"Approve""#).count() == 2, "{sheet}");
+        // Approve answers it at once, and is gone once answered
+        app.on_msg(Msg::PlanApprove(plan));
+        let mut recent = Vec::new();
+        app.hub.write(|s| s.recent(1, &mut recent)).unwrap();
+        assert_eq!(recent[0].body, "@bob re://7 approved.");
+        let mine = app.entry("semih", None, Kind::Mine, recent[0].body.clone(), recent[0].body.clone());
+        app.entries[mine].post = 9;
+        let c = card(&app, notice);
+        assert!(!c.contains(r#""text":"Approve""#) && c.contains(r#""text":"Review""#), "{c}");
     }
 
     #[test]
