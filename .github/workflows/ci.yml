@@ -29,3 +29,18 @@ jobs:
       - run: cargo fmt --check
       - run: cargo test -q
       - run: cargo clippy --all-targets -q -- -D warnings
+
+  # Windows (plan #6401): it fails until the socket, the process tree and
+  # the shell are ported (tasks 675, 676, 678); then it is required
+  windows:
+    runs-on: windows-latest
+    continue-on-error: true
+    steps:
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test -q
+      - run: cargo clippy --all-targets -q -- -D warnings

@@ -7985,6 +7985,7 @@ fn grounds_for(light: bool) -> (Color, Color) {
 
 /// Whether the terminal's background is light: asks it with OSC 11 and
 /// waits up to 200 ms for its answer; dark when it gives none.
+#[cfg(unix)]
 fn light_ground() -> bool {
     use std::io::IsTerminal;
     if !io::stdin().is_terminal() || !io::stdout().is_terminal() || crossterm::terminal::enable_raw_mode().is_err() {
@@ -8009,6 +8010,12 @@ fn light_ground() -> bool {
     }
     let _ = crossterm::terminal::disable_raw_mode();
     is_light(&String::from_utf8_lossy(&got))
+}
+
+/// On Windows the terminal is not asked: its answer would come in as keys.
+#[cfg(windows)]
+fn light_ground() -> bool {
+    false
 }
 
 /// Whether an OSC 11 answer ("…rgb:ffff/ffff/ffff…") names a light colour.

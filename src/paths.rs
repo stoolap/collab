@@ -20,7 +20,6 @@
 //! temp directory other users share, where one could take its name first.
 
 use std::io;
-use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 pub struct Paths {
@@ -33,7 +32,7 @@ pub struct Paths {
 impl Paths {
     pub fn for_dir(dir: &Path) -> io::Result<Paths> {
         let root = dir.canonicalize()?;
-        let id = fnv1a(root.as_os_str().as_bytes());
+        let id = fnv1a(root.as_os_str().as_encoded_bytes());
         let data = home_data(&root)?;
         let sock = match (std::env::var_os("COLLAB_HOME"), std::env::var_os("XDG_RUNTIME_DIR")) {
             (None, Some(run)) => PathBuf::from(run).join(format!("collab-{id:016x}.sock")),
@@ -66,10 +65,17 @@ impl Paths {
     /// Makes the data directory, and collab's home above it, only the
     /// user's: the group's messages, its check and its rules are there. A
     /// data directory an older collab made open to others is closed too.
+    #[cfg(unix)]
     pub fn make_data(&self) -> io::Result<()> {
         use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
         std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&self.data)?;
         std::fs::set_permissions(&self.data, std::fs::Permissions::from_mode(0o700))
+    }
+
+    /// On Windows a directory under the user's profile is the user's alone.
+    #[cfg(windows)]
+    pub fn make_data(&self) -> io::Result<()> {
+        std::fs::create_dir_all(&self.data)
     }
 
     /// The members the group last ran with here, "alice,bob,claude", as the
@@ -113,11 +119,15 @@ const PICKS: &str = "picks";
 fn home_data(root: &Path) -> io::Result<PathBuf> {
     let home = match std::env::var_os("COLLAB_HOME") {
         Some(h) => PathBuf::from(h),
-        None => std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| io::Error::other("no HOME for ~/.collab"))?.join(".collab"),
+        None => std::env::var_os("HOME")
+            .or_else(|| std::env::var_os("USERPROFILE"))
+            .map(PathBuf::from)
+            .ok_or_else(|| io::Error::other("no HOME for ~/.collab"))?
+            .join(".collab"),
     };
     // a ? would end the database's path in its DSN
     let name = root.file_name().map_or("root".into(), |n| n.to_string_lossy().replace('?', "_"));
-    Ok(home.join(name).join(format!("{:08x}", fnv1a(root.as_os_str().as_bytes()) >> 32)))
+    Ok(home.join(name).join(format!("{:08x}", fnv1a(root.as_os_str().as_encoded_bytes()) >> 32)))
 }
 
 fn fnv1a(bytes: &[u8]) -> u64 {
@@ -149,20 +159,23 @@ mod tests {
         unsafe { std::env::set_var("COLLAB_HOME", &home) };
         let p = Paths::for_dir(&root).unwrap();
         let root = root.canonicalize().unwrap();
-        let id = format!("{:08x}", fnv1a(root.as_os_str().as_bytes()) >> 32);
+        let id = format!("{:08x}", fnv1a(root.as_os_str().as_encoded_bytes()) >> 32);
         assert_eq!(p.data, home.join("api").join(&id));
         assert_eq!(p.sock, p.data.join("sock"));
         assert_eq!(p.dsn, format!("file://{}", p.data.join("db").display()));
+        p.make_data().unwrap();
         // the data and collab's home above it are the user's alone
-        use std::os::unix::fs::PermissionsExt;
-        p.make_data().unwrap();
-        for d in [&home, &p.data] {
-            assert_eq!(std::fs::metadata(d).unwrap().permissions().mode() & 0o777, 0o700, "{}", d.display());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            for d in [&home, &p.data] {
+                assert_eq!(std::fs::metadata(d).unwrap().permissions().mode() & 0o777, 0o700, "{}", d.display());
+            }
+            // one an older collab left open is closed
+            std::fs::set_permissions(&p.data, std::fs::Permissions::from_mode(0o775)).unwrap();
+            p.make_data().unwrap();
+            assert_eq!(std::fs::metadata(&p.data).unwrap().permissions().mode() & 0o777, 0o700);
         }
-        // one an older collab left open is closed
-        std::fs::set_permissions(&p.data, std::fs::Permissions::from_mode(0o775)).unwrap();
-        p.make_data().unwrap();
-        assert_eq!(std::fs::metadata(&p.data).unwrap().permissions().mode() & 0o777, 0o700);
         // from a subdirectory, the shell's commands find the group above
         // once one has run there, and the subdirectory itself before
         let sub = root.join("src");

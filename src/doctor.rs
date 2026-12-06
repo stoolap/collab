@@ -148,10 +148,17 @@ fn version(latest: Result<Option<update::Version>, String>, automatic: bool) -> 
 
 /// The project's data: only the user's to open.
 fn data(dir: &Path) -> Line {
-    use std::os::unix::fs::PermissionsExt;
+    #[cfg(unix)]
+    let open = |m: &std::fs::Metadata| {
+        use std::os::unix::fs::PermissionsExt;
+        m.permissions().mode() & 0o077 != 0
+    };
+    // on Windows a directory under the user's profile is the user's alone
+    #[cfg(windows)]
+    let open = |_: &std::fs::Metadata| false;
     match std::fs::metadata(dir) {
         Err(_) => line(Mark::Ok, format!("data: {} (made on the first run)", dir.display()), ""),
-        Ok(m) if m.permissions().mode() & 0o077 != 0 => line(
+        Ok(m) if open(&m) => line(
             Mark::Warn,
             format!("data: {} is open to other users (collab closes it on its next run)", dir.display()),
             format!("chmod 700 {}", dir.display()),
@@ -202,6 +209,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn data_open_to_others_is_said() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();

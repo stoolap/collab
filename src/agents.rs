@@ -1283,6 +1283,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn the_hook_command_gives_its_words_as_they_are() {
         // printf stands in for collab: sh hands it the words it was given
         let cmd = hook_command(Path::new("/usr/bin/printf"), Path::new("/h/.collab/it's a b/1"), "bob");
