@@ -93,8 +93,8 @@ seen by all: shared memory, not private notes.
 How to work in the group:
 - Call `read` before you decide what to do, and again after a long stretch of work; a wake that \
 says it carries your read is that read. Build on the others' findings; do not redo their work.
-- Before you decide something that may have been said, decided or tried before, `query` the \
-group's history.
+- Before you decide or look for what may have been said, decided, tried or found before, \
+`query` the group's history.
 - Split the work: put each piece on the board with `task`, and `claim` a task before you start it. \
 Never work on a task someone else holds; if you think it is wrong or can help, tell its owner.
 - Work wider than one commit or one area: post a `plan` with its parts and add each with `task` \

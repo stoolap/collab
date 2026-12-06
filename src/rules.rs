@@ -182,8 +182,9 @@ fn redirected(data: &Path, name: Option<&str>, cwd: &Path, command: &str) -> Opt
 }
 
 /// Why a Bash `command` is refused: it runs find (or bfs, Claude Code's)
-/// from the disk's root or the `home` directory, a search that takes
-/// every core for minutes (semih #6314); one in the worktree goes on.
+/// from the disk's root, the `home` directory or one above it (/Users), a
+/// search that takes every core for minutes (semih #6314), also behind
+/// sudo, timeout 60 or X=1; one in the worktree goes on.
 fn wide(command: &str, home: Option<&Path>) -> Option<String> {
     let (mut find, mut start) = (false, true);
     for w in shell_words(command) {
@@ -193,17 +194,28 @@ fn wide(command: &str, home: Option<&Path>) -> Option<String> {
                 find = false;
                 continue;
             }
+            // a wrapper, its options and numbers, or X=1: the command is next
+            Word::Text(t, _)
+                if start
+                    && (matches!(t.as_str(), "sudo" | "timeout" | "nice" | "nohup" | "time" | "env" | "xargs" | "command" | "exec")
+                        || t.contains('=')
+                        || t.starts_with(|c: char| c == '-' || c.is_ascii_digit())) =>
+            {
+                continue;
+            }
             Word::Text(t, _) if start => find = t == "find" || t == "bfs",
             // find's options before its paths; its expression ends them
             Word::Text(t, _) if find && matches!(t.as_str(), "-H" | "-L" | "-P" | "-E" | "-X" | "-s" | "-x") => {}
             Word::Text(t, _) if find && (t.starts_with('-') || t == "!") => find = false,
             Word::Text(t, _) if find => {
                 let p = t.trim_end_matches('/');
-                let homed = matches!(p, "" | "~" | "$HOME" | "${HOME}") || home.is_some_and(|h| Path::new(p) == h);
+                let homed =
+                    matches!(p, "" | "~" | "$HOME" | "${HOME}") || home.is_some_and(|h| p.starts_with('/') && h.starts_with(resolve(Path::new("/"), p)));
                 if homed {
                     return Some(format!(
                         "find {t} searches the whole disk or home: it takes every core for minutes. Search in your worktree \
-                         (`find . …`, or the Glob and Grep tools); what is not there, ask for or fetch, do not hunt for"
+                         (`find . …`, or the Glob and Grep tools); where something else is, `query` the group's history \
+                         or ask, do not hunt for it"
                     ));
                 }
             }
@@ -529,14 +541,24 @@ mod tests {
             "find -L /Users/semih/ -name x",
             "bfs / -name x",
             "find . /",
+            // above home, and behind a wrapper (alice's review of task 666)
+            "find /Users -name x",
+            "find /Users/semih/.. -name x",
+            "sudo find / -name x",
+            "timeout 60 find / -name x",
+            "nice -n 10 find ~ -name x",
+            "LC_ALL=C find / -name x",
         ] {
-            assert!(wide(c, home).is_some_and(|m| m.contains("whole disk") && m.contains("Glob and Grep")), "{c}");
+            assert!(wide(c, home).is_some_and(|m| m.contains("whole disk") && m.contains("query")), "{c}");
         }
         for c in [
             "find . -name x",
             "find src -name '*.rs'",
             "find /tmp -name x",
             "find ~/go/src/x -name y",
+            "find /Users/semih/go -name y",
+            "timeout 60 cargo test",
+            "X=1 make",
             "find . -path / -prune",
             "grep -rn find /",
             "git commit -m \"refuse find / in the hook\"",
