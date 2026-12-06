@@ -1582,7 +1582,21 @@ fn a_reviewers_read_carries_the_change_once() {
     a.call("claim", json!({"id": 2}));
     a.call("done", json!({"id": 2, "note": "big"}));
     let (t, _) = b.call("read", json!({}));
-    assert!(t.contains("+f5 289") && !t.contains("+f6 0") && t.contains("Not shown, past 1500 lines: src/f6.rs ("), "{t}");
+    assert!(t.contains("+f5 289") && !t.contains("+f6 0") && t.contains("Not shown, past 1500 lines or 40 KB: src/f6.rs ("), "{t}");
+    // bytes many in lines few: a one-line 420 KB file is cut to its line's
+    // limit; long lines past the whole's 40 KB cut the file, the files after
+    // (the branch's earlier ones too) named
+    let json = format!("[{}]\n", "1,".repeat(210_000));
+    let wide: String = (0..290).map(|n| format!("{n} {}\n", "x".repeat(200))).collect();
+    commit(&[("src/a.json", json), ("src/b.rs", wide.clone()), ("src/c.rs", wide)]);
+    a.call("task", json!({"title": "wide"}));
+    a.call("claim", json!({"id": 3}));
+    a.call("done", json!({"id": 3, "note": "wide"}));
+    let (t, _) = b.call("read", json!({}));
+    assert!(t.len() < 45_000, "{} bytes", t.len());
+    assert!(t.contains("more bytes\n… lines cut past 400 bytes: git diff main...") && t.contains("-- src/a.json"), "{t}");
+    assert!(t.contains("more lines: git diff main...") && t.contains("-- src/b.rs"), "{t}");
+    assert!(t.contains("Not shown, past 1500 lines or 40 KB: src/f0.rs ("), "{t}");
 }
 
 #[test]

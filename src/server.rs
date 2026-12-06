@@ -1581,9 +1581,15 @@ const CHANGE_LINES: usize = 300;
 /// are only named, so a large change does not fill its reviewer's context.
 const CHANGE_TOTAL: usize = 1500;
 
+/// The most bytes of a change a review is given in all, and of one line: a
+/// minified file or a one-line JSON is lines few but bytes many.
+const CHANGE_BYTES: usize = 40_000;
+const CHANGE_LINE_BYTES: usize = 400;
+
 /// What a reviewer reads of a change, `git args`' output: a file at a time,
-/// the code before the tests, a file cut past `CHANGE_LINES` with the
-/// command that shows it whole. None when git gives nothing.
+/// the code before the tests, a file cut past `CHANGE_LINES` or the bytes
+/// left, a line past `CHANGE_LINE_BYTES`, with the command that shows it
+/// whole. None when git gives nothing.
 fn change(root: &Path, args: &[&str]) -> Option<String> {
     let out = git(root, args).filter(|o| !o.is_empty())?;
     let mut files: Vec<&str> = Vec::new();
@@ -1602,32 +1608,44 @@ fn change(root: &Path, args: &[&str]) -> Option<String> {
     let (mut shown, mut rest) = (0, Vec::new());
     for f in files {
         let n = f.lines().count();
+        let mut file = String::new();
+        let (mut taken, mut cut) = (0, false);
+        for l in f.lines().take(CHANGE_LINES) {
+            if shown >= CHANGE_TOTAL || text.len() + file.len() + l.len().min(CHANGE_LINE_BYTES) > CHANGE_BYTES {
+                break;
+            }
+            if l.len() > CHANGE_LINE_BYTES {
+                let at = l.floor_char_boundary(CHANGE_LINE_BYTES);
+                let _ = writeln!(file, "{}… {} more bytes", &l[..at], l.len() - at);
+                cut = true;
+            } else {
+                file.push_str(l);
+                file.push('\n');
+            }
+            taken += 1;
+        }
         // past the whole's limit a file is only named
-        if shown >= CHANGE_TOTAL {
+        if taken == 0 {
             rest.push(format!("{} ({n} lines)", path(f).unwrap_or("?")));
             continue;
         }
-        if n <= CHANGE_LINES {
-            text.push_str(f);
-            shown += n;
-        } else {
-            for l in f.lines().take(CHANGE_LINES) {
-                text.push_str(l);
-                text.push('\n');
-            }
-            shown += CHANGE_LINES;
-            let _ = write!(text, "… {} more lines: git {}", n - CHANGE_LINES, args.join(" "));
+        text.push_str(&file);
+        shown += taken;
+        if taken < n || cut {
+            let more = match taken < n {
+                true => format!("{} more lines", n - taken),
+                false => format!("lines cut past {CHANGE_LINE_BYTES} bytes"),
+            };
+            let _ = write!(text, "… {more}: git {}", args.join(" "));
             if let Some(p) = path(f) {
                 let _ = write!(text, " -- {p}");
             }
-        }
-        if !text.ends_with('\n') {
             text.push('\n');
         }
     }
     text.push_str("```");
     if !rest.is_empty() {
-        let _ = write!(text, "\nNot shown, past {CHANGE_TOTAL} lines: {}; git {} shows them", rest.join(", "), args.join(" "));
+        let _ = write!(text, "\nNot shown, past {CHANGE_TOTAL} lines or {} KB: {}; git {} shows them", CHANGE_BYTES / 1000, rest.join(", "), args.join(" "));
     }
     Some(text)
 }
