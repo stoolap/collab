@@ -108,7 +108,7 @@ pub fn install(v: Version) -> Result<(), String> {
 
 /// Puts the new build `new` in place of the running file `exe`. Windows
 /// cannot replace a running .exe but can rename it: it goes aside as
-/// collab.old.exe first, and an earlier one, no longer running, goes. (A
+/// collab.old-PID.exe first, and earlier ones no longer running go. (A
 /// second update before the restart replaces a file no one runs, at once.)
 fn put(new: &std::path::Path, exe: &std::path::Path) -> std::io::Result<()> {
     #[cfg(windows)]
@@ -116,8 +116,18 @@ fn put(new: &std::path::Path, exe: &std::path::Path) -> std::io::Result<()> {
         if std::fs::rename(new, exe).is_ok() {
             return Ok(());
         }
-        let old = exe.with_extension("old.exe");
-        let _ = std::fs::remove_file(&old);
+        // the asides of earlier updates go, but one still running (the
+        // first collab, which restarts the group, runs the whole session)
+        // cannot: each aside has a name of its own
+        let dir = exe.parent().unwrap_or(std::path::Path::new("."));
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            if name.starts_with("collab.old-") && name.ends_with(".exe") {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+        let old = dir.join(format!("collab.old-{}.exe", std::process::id()));
         std::fs::rename(exe, &old)?;
         if let Err(e) = std::fs::rename(new, exe) {
             let _ = std::fs::rename(&old, exe);
