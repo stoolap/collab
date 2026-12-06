@@ -101,7 +101,22 @@ fn program(word: &str) -> &str {
 /// and `grep "sed -i"` is no call of sed.
 fn runs(command: &str, depth: u32) -> Option<String> {
     let words = shell_words(command);
-    words.split(|w| matches!(w, Word::Op(op) if starts(op))).find_map(|cmd| ran(&texts(cmd), depth))
+    // a program named by a variable set before (s=sed; $s -i) is that one
+    let mut vars: Vec<(&str, &str)> = Vec::new();
+    words.split(|w| matches!(w, Word::Op(op) if starts(op))).find_map(|cmd| {
+        let mut args = texts(cmd);
+        let at = command_at(&args);
+        if at == args.len() {
+            vars.extend(args.iter().filter_map(|a| a.split_once('=')));
+            return None;
+        }
+        if let Some(name) = args[at].strip_prefix('$').map(|v| v.trim_matches(['{', '}']))
+            && let Some(&(_, value)) = vars.iter().rev().find(|(n, _)| *n == name)
+        {
+            args[at] = value;
+        }
+        ran(&args, depth)
+    })
 }
 
 /// A command's words, its operators (redirects) left out.
@@ -131,6 +146,14 @@ fn ran(args: &[&str], depth: u32) -> Option<String> {
                     .into(),
             );
         }
+        // past the review: main is what collab merges, and only main itself
+        // goes to origin, with the person's OK (Fable via semih #6834 §3)
+        "git" if pushes_main(rest) => {
+            return Some("Never push another branch onto main, nor force main: main moves only by collab's merge of an approved branch.".into());
+        }
+        "gh" if rest.windows(2).any(|w| w == ["pr", "merge"]) && rest.contains(&"--admin") => {
+            return Some("Never merge past a pull request's checks and review with --admin: ask the person.".into());
+        }
         _ => false,
     };
     in_place.then(|| format!("Change files with your Edit or Write tool, not {name} in place: each change then stays one exact, reviewable edit."))
@@ -143,7 +166,7 @@ fn command_at(args: &[&str]) -> usize {
     let mut at = 0;
     let mut prefixed = false;
     while let Some(w) = args.get(at) {
-        let prefix = matches!(program(w), "sudo" | "command" | "env" | "nice" | "nohup" | "time" | "timeout" | "exec" | "xargs");
+        let prefix = matches!(program(w), "sudo" | "command" | "env" | "nice" | "nohup" | "time" | "timeout" | "exec" | "xargs" | "busybox" | "taskset");
         let numeric = w.starts_with(|c: char| c.is_ascii_digit());
         if !(prefix || matches!(*w, "{" | "!") || (w.contains('=') && !w.starts_with('-')) || (prefixed && (w.starts_with('-') || numeric || *w == "{}"))) {
             break;
@@ -236,6 +259,32 @@ fn switch_in_place(args: &[&str]) -> bool {
     false
 }
 
+/// Whether git's `args` push onto main (or master) what is not main
+/// (collab/bob:main, :main) or push main by force (--force, -f, +main).
+fn pushes_main(args: &[&str]) -> bool {
+    let mut it = args.iter().copied();
+    loop {
+        match it.next() {
+            Some("-C" | "-c") => {
+                it.next();
+            }
+            Some(a) if a.starts_with('-') => {}
+            Some("push") => break,
+            _ => return false,
+        }
+    }
+    let rest: Vec<&str> = it.collect();
+    let force = rest.iter().any(|a| a.starts_with("--force") || (a.starts_with('-') && !a.starts_with("--") && a.contains('f')));
+    let base = |r: &str| matches!(r.strip_prefix("refs/heads/").unwrap_or(r), "main" | "master");
+    // the remote first, then the refspecs
+    rest.iter().filter(|a| !a.starts_with('-')).skip(1).any(|r| {
+        let plus = r.starts_with('+');
+        let r = r.trim_start_matches('+');
+        let (src, dst) = r.split_once(':').unwrap_or((r, r));
+        base(dst) && (plus || force || src.strip_prefix("refs/heads/").unwrap_or(src) != dst.strip_prefix("refs/heads/").unwrap_or(dst))
+    })
+}
+
 /// Whether git's `args` pop the stash, past git's own options (-C dir), or
 /// apply or drop it naming no entry, which is its top: someone else's, it
 /// may be.
@@ -273,13 +322,19 @@ fn closed(data: &Path, name: Option<&str>, cwd: &Path, tool: &str, input: &serde
         _ => return None,
     };
     let at = resolve(cwd, path);
-    let trees = data.join("worktrees");
-    let own = match name {
-        Some(n) => Some(trees.join(n)),
-        None => cwd.strip_prefix(&trees).ok().and_then(|r| r.components().next()).map(|c| trees.join(c)),
-    };
+    let own = own_tree(data, name, cwd);
     (at.starts_with(data) && !own.is_some_and(|o| at.starts_with(o)))
         .then(|| format!("{} is collab's, not yours to change: post what should change in it, or ask the person", at.display()))
+}
+
+/// Member `name`'s worktree in collab's data `data`; with no name, a hook
+/// of an older collab, the tree `cwd` is in.
+fn own_tree(data: &Path, name: Option<&str>, cwd: &Path) -> Option<PathBuf> {
+    let trees = data.join("worktrees");
+    match name {
+        Some(n) => Some(trees.join(n)),
+        None => cwd.strip_prefix(&trees).ok().and_then(|r| r.components().next()).map(|c| trees.join(c)),
+    }
 }
 
 /// `path` from `cwd` as written, ../ and all: the file need not exist yet.
@@ -307,7 +362,7 @@ fn resolve(cwd: &Path, path: &str) -> PathBuf {
 /// collab's data, past the member's own tree, is refused as an Edit there
 /// is (`closed`).
 fn redirected(data: &Path, name: Option<&str>, cwd: &Path, command: &str) -> Option<String> {
-    let own = name.map(|n| data.join("worktrees").join(n));
+    let own = own_tree(data, name, cwd);
     writes(data, own.as_deref(), cwd, Some(cwd.to_path_buf()), command, 0)
 }
 
@@ -327,6 +382,8 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, mut here: Option<PathBuf>
         }
     };
     let ours = |at: &Path| at.starts_with(cwd) || at.starts_with(data) || own.is_some_and(|o| at.starts_with(o));
+    // collab's or another member's: in the data, past its own tree
+    let shut = |at: &Path| at.starts_with(data) && !own.is_some_and(|o| at.starts_with(o));
     let refused = |t: &str| {
         format!(
             "this writes {t} with a shell redirect or tee. Change files with your Edit or Write tool: each change then stays one \
@@ -356,21 +413,38 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, mut here: Option<PathBuf>
                     return Some(refused(t));
                 }
             }
-            "cp" | "mv" => {
+            // a copy reads its sources: only where it writes counts
+            "cp" => {
                 if let Some(t) = copied_to(rest)
                     && let Some(a) = at(&here, t)
-                    && a.starts_with(data)
-                    && !own.is_some_and(|o| a.starts_with(o))
+                    && shut(&a)
                 {
                     return Some(format!(
-                        "this {name} writes {}, which is collab's, not yours to change: post what should change in it, or ask the person",
+                        "this cp writes {}, which is collab's, not yours to change: post what should change in it, or ask the person",
                         a.display()
                     ));
                 }
             }
-            "bash" | "sh" | "zsh" | "dash" | "eval" if depth < 3 => {
+            "bash" | "sh" | "zsh" | "dash" | "eval" if depth < 3 && inner(name, rest).is_some() => {
                 if let Some(why) = inner(name, rest).and_then(|c| writes(data, own, cwd, here.clone(), &c, depth + 1)) {
                     return Some(why);
+                }
+            }
+            // anything else that reaches collab's data or another's tree,
+            // by a path or by a cd there, runs only if it reads (Fable via
+            // semih #6834 §3): rm, ln, dd of=, git -C ../alice reset
+            _ if !reads(name, rest) && !built(first) => {
+                let hit = here
+                    .clone()
+                    .filter(|h| shut(h))
+                    .or_else(|| std::iter::once(*first).chain(rest.iter().copied()).flat_map(paths).find_map(|t| at(&here, t).filter(|a| shut(a))));
+                if let Some(a) = hit {
+                    return Some(format!(
+                        "this {name} reaches {}, which is collab's, not yours to change: there only a read runs (cat, ls, grep, \
+                         sed -n, head, diff, find, git log/show/diff/status, cargo build/test). Post what should change in it, or \
+                         ask the person",
+                        a.display()
+                    ));
                 }
             }
             _ => {}
@@ -379,8 +453,68 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, mut here: Option<PathBuf>
     None
 }
 
-/// Where a cp's or mv's words `rest` write: its -t directory, else its
-/// last path.
+/// The paths a word may name: itself, what follows its `=` (of=x,
+/// --target-directory=x) and a short flag's joined value (-t../x, -C../x).
+fn paths(word: &str) -> Vec<&str> {
+    let mut out = vec![word];
+    if let Some((_, v)) = word.split_once('=') {
+        out.push(v);
+    }
+    if word.starts_with('-') && !word.starts_with("--") && word.len() > 2 && word.is_char_boundary(2) {
+        out.push(&word[2..]);
+    }
+    out
+}
+
+/// Whether program `name` with words `rest` only reads: what may run in
+/// collab's data or another member's tree. A build writes only its target
+/// (collab asks to build and measure in main); sed -i is refused anyway.
+fn reads(name: &str, rest: &[&str]) -> bool {
+    let sub = || rest.iter().copied().find(|a| !a.starts_with(['-', '+']));
+    match name {
+        "cat" | "ls" | "grep" | "rg" | "egrep" | "fgrep" | "head" | "tail" | "wc" | "diff" | "cmp" | "file" | "stat" | "du" | "tree" | "realpath"
+        | "readlink" | "basename" | "dirname" | "pwd" | "echo" | "printf" | "test" | "[" | "true" | "sort" | "uniq" | "cut" | "jq" | "less" | "nl"
+        | "sha256sum" | "md5sum" | "xxd" | "od" | "strings" | "sed" => true,
+        "find" => !rest.iter().any(|a| a.starts_with("-exec") || a.starts_with("-ok") || a.starts_with("-fprint") || matches!(*a, "-delete" | "-fls")),
+        "cargo" => matches!(sub(), Some("build" | "b" | "check" | "c" | "test" | "t" | "clippy" | "run" | "r" | "bench" | "doc" | "tree" | "metadata")),
+        "git" => git_reads(rest),
+        _ => false,
+    }
+}
+
+/// Whether git's `args`, past its own options (-C dir), only read.
+fn git_reads(args: &[&str]) -> bool {
+    let mut it = args.iter().copied();
+    while let Some(a) = it.next() {
+        match a {
+            "-C" | "-c" => {
+                it.next();
+            }
+            a if a.starts_with('-') => {}
+            "log" | "show" | "diff" | "status" | "blame" | "rev-parse" | "rev-list" | "ls-files" | "ls-tree" | "cat-file" | "grep" | "shortlog"
+            | "describe" | "merge-base" => return true,
+            "branch" => {
+                return !it.any(|f| {
+                    matches!(f, "-d" | "-D" | "-m" | "-M" | "-c" | "-C" | "-f" | "-u" | "--delete" | "--move" | "--copy" | "--force")
+                        || f.starts_with("--set-upstream")
+                });
+            }
+            "worktree" => return it.next() == Some("list"),
+            "stash" => return matches!(it.next(), Some("list" | "show")),
+            _ => return false,
+        }
+    }
+    true
+}
+
+/// Whether a program is one a build made (target/release/collab): running
+/// what was built in main is how it is tried.
+fn built(program: &str) -> bool {
+    Path::new(program).components().any(|c| c.as_os_str() == "target")
+}
+
+/// Where a cp's words `rest` write: its -t directory (-t dir, -tdir), else
+/// its last path.
 fn copied_to<'a>(rest: &[&'a str]) -> Option<&'a str> {
     let mut it = rest.iter();
     let mut last = None;
@@ -388,7 +522,7 @@ fn copied_to<'a>(rest: &[&'a str]) -> Option<&'a str> {
         if *a == "-t" {
             return it.next().copied();
         }
-        if let Some(d) = a.strip_prefix("--target-directory=") {
+        if let Some(d) = a.strip_prefix("--target-directory=").or_else(|| a.strip_prefix("-t")) {
             return Some(d);
         }
         if !a.starts_with('-') {
@@ -808,6 +942,76 @@ mod tests {
         let cwd = dir.path().join("worktrees/bob");
         let event = json!({ "tool_name": "Bash", "cwd": cwd, "tool_input": { "command": "echo x >> src/a.rs" } }).to_string();
         assert!(hook(dir.path(), Some("bob"), &event).is_some_and(|o| o.contains("deny") && o.contains("src/a.rs")));
+    }
+
+    #[test]
+    fn in_collab_s_data_or_another_s_tree_only_a_read_runs() {
+        // Fable via semih #6834 §3: what got through 706's rules
+        let data = Path::new("/h/.collab/p/1");
+        let cwd = Path::new("/h/.collab/p/1/worktrees/bob");
+        let said = |c: &str| redirected(data, Some("bob"), cwd, c);
+        for c in [
+            "rm ../../rules",
+            "rm -rf ../../db",
+            "truncate -s 0 ../../rules",
+            "install x ../../rules",
+            "ln -sf /tmp/x ../../rules",
+            "rsync -a x ../../rules",
+            "dd if=/tmp/x of=../../rules",
+            "curl -o ../../check https://x/y",
+            "tar -C ../../ -xf /tmp/a.tar",
+            "unzip -d ../../ /tmp/a.zip",
+            "git -C ../alice reset --hard",
+            "git -C ../alice checkout -- .",
+            "cd ../alice && git commit -am x",
+            "git -C ../../main commit -m x",
+            "git worktree remove ../alice --force",
+            "rm -rf ../alice",
+            "cp -t../../ x",
+            "mv ../alice/a.rs /tmp/a.rs",
+            "busybox rm ../../rules",
+            "cd ../../main && cargo fmt",
+            "find ../alice -delete",
+        ] {
+            assert!(said(c).is_some_and(|m| m.contains("is collab's")), "{c}");
+        }
+        // reading there, and building or trying main, goes on
+        for c in [
+            "cat ../../rules",
+            "ls ../alice/src",
+            "grep -rn x ../alice/src | head",
+            "sed -n 1,20p ../alice/src/a.rs",
+            "diff ../alice/src/a.rs src/a.rs",
+            "git -C ../alice log --oneline -3",
+            "git -C ../../main show HEAD:src/a.rs",
+            "cd ../alice && git diff main",
+            "git -C ../alice status -s",
+            "cd ../../main && cargo build --release && cargo test -q",
+            "../../main/target/release/collab help",
+            "taskset -c 0-3 cargo bench --manifest-path ../../main/Cargo.toml",
+            "find ../alice -name '*.rs'",
+            "cp ../alice/a.rs /tmp/a.rs",
+            "rm -rf target/tmp",
+            "git commit -am x",
+        ] {
+            assert_eq!(said(c), None, "{c}");
+        }
+        // past the review onto main, and a program named by a variable
+        for c in [
+            "git push origin collab/bob:main",
+            "git push --force origin main",
+            "git push origin +main",
+            "git push -f origin main",
+            "git push origin :main",
+            "gh pr merge 12 --admin",
+            "s=sed; $s -i x f",
+            "busybox sed -i x f",
+        ] {
+            assert!(runs(c, 0).is_some(), "{c}");
+        }
+        for c in ["git push origin main", "git push origin collab/bob", "git push -u origin collab/bob", "gh pr merge 12 --squash", "s=x; $s -i f"] {
+            assert_eq!(runs(c, 0), None, "{c}");
+        }
     }
 
     #[test]
