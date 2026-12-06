@@ -2054,21 +2054,25 @@ impl App {
             rows.push(ui::chart(ui::ChartKind::Bars).series(bars).summary(summary).key("days").into());
         }
         // each member's context at its turns' ends, in K: a compaction is a
-        // drop, and the dashed line is where a merge compacts it
+        // drop, and the dashed line is where a merge or a turn with no task
+        // compacts it
         if members.iter().any(|a| !a.contexts.is_empty()) {
             let lines: Vec<_> = members
                 .iter()
                 .filter(|a| !a.contexts.is_empty())
                 .map(|a| ui::Series::new(a.contexts.iter().map(|&c| Some((c / 1000) as f64)).collect::<Vec<_>>()).label(format!("@{}", a.name)))
                 .collect();
-            let at =
-                ui::ChartMark { value: (super::COMPACT_AT / 1000) as f64, title: Some("compacted after a merge past this".into()), ..ui::ChartMark::default() };
+            let at = ui::ChartMark {
+                value: (super::COMPACT_AT / 1000) as f64,
+                title: Some("compacted past this after a merge or a turn with no task".into()),
+                ..ui::ChartMark::default()
+            };
             rows.push(
                 ui::chart(ui::ChartKind::Line)
                     .multi_series(lines)
                     .marks(vec![at])
                     .unit("K")
-                    .summary(format!("context at each turn's end; a merge compacts past {}K", super::COMPACT_AT / 1000))
+                    .summary(format!("context at each turn's end; a merge or a turn with no task compacts past {}K", super::COMPACT_AT / 1000))
                     .key("contexts")
                     .into(),
             );

@@ -356,6 +356,8 @@ pub struct Agent {
     brief_note: String,
     /// A /compact waits for the turn running to end.
     compact_due: bool,
+    /// Its turn is a /compact: its end is no work boundary to compact at.
+    compacting: bool,
     /// A /context waits for the turn running to end.
     context_due: bool,
     /// Its turn is a /context the person asked for: its reply is read into
@@ -393,6 +395,7 @@ impl Agent {
             read_due: false,
             brief_due: false,
             compact_due: false,
+            compacting: false,
             context_due: false,
             context_asked: false,
             stopped: false,
@@ -510,6 +513,7 @@ impl Agent {
                 // Claude Code's command, alone in its message: the brief waits
                 self.write(&json!({"type": "user", "message": {"role": "user", "content": "/compact"}}))?;
                 self.status = Status::Working;
+                self.compacting = true;
                 self.since.get_or_insert_with(Instant::now);
                 Ok(())
             }
@@ -641,9 +645,15 @@ impl Agent {
         p.stdin.flush()
     }
 
+    /// Whether the turn running is a /compact.
+    pub fn compacting(&self) -> bool {
+        self.compacting
+    }
+
     pub fn on_turn_end(&mut self, cost: f64, window: u64) {
         self.cost_now = cost;
         self.context_asked = false;
+        self.compacting = false;
         if window > 0 {
             self.window = window;
         }

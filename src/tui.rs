@@ -2113,6 +2113,16 @@ impl App {
         }
     }
 
+    /// Whether `name` holds a claimed task: one in review is not under way.
+    fn works_on(&self, name: &str) -> bool {
+        let mut held = Vec::new();
+        if let Err(e) = self.hub.write(|s| s.held(&mut held)) {
+            crate::log!("collab: reading what @{name} holds: {e}");
+            return true;
+        }
+        held.iter().any(|h| !h.review && h.owner == name)
+    }
+
     /// Whether anyone but collab and `name` itself posted after the last
     /// message `name` read.
     fn said_since_read(&self, name: &str) -> bool {
@@ -2640,6 +2650,20 @@ impl App {
                     self.turn_receipt(i, since, verb);
                 }
                 let was_context = self.agents[i].context_asked;
+                // a work boundary: its turn ended with no task of its own
+                // under way, so a big context is compacted, as after a merge,
+                // and each later call reads less (Fable via semih #6696)
+                let w = if window > 0 { window } else { self.agents[i].window };
+                if !is_error
+                    && !self.waiting
+                    && !self.paused
+                    && !self.agents[i].compacting()
+                    && compacts_after_merge(self.agents[i].context, w)
+                    && !self.works_on(&name)
+                    && let Err(e) = self.agents[i].compact()
+                {
+                    self.error(format!("could not reach @{name}: {e}"));
+                }
                 self.agents[i].on_turn_end(cost, window);
                 // tern: a member's /context table once, after its first
                 // turn, so the Context picker has it at once from then on
@@ -4833,7 +4857,8 @@ impl App {
                     for a in members.iter().filter(|a| !a.contexts.is_empty()) {
                         let k: Vec<f64> = a.contexts.iter().map(|&c| (c / 1000) as f64).collect();
                         let now = a.contexts.last().map_or(0, |c| c / 1000);
-                        let title = format!("@{} context at each turn's end, now {now}K; a merge compacts past {}K", a.name, COMPACT_AT / 1000);
+                        let title =
+                            format!("@{} context at each turn's end, now {now}K; a merge or a turn with no task compacts past {}K", a.name, COMPACT_AT / 1000);
                         chart(title, &k, (COMPACT_AT / 1000) as f64);
                     }
                     // who worked when: a row a member, a cell each 10 minutes
@@ -8078,7 +8103,8 @@ fn pr_url(text: &str) -> Option<&str> {
         .find(|w| w.starts_with("https://") && w.rsplit_once("/pull/").is_some_and(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())))
 }
 
-/// Whether a member whose branch just merged is compacted: its context is
+/// Whether a member whose branch just merged, or whose turn ended with no
+/// task under way, is compacted: its context is
 /// past 100k tokens, or past half a smaller window. Every call reads the
 /// whole context, and with a 1M window half of it would be 500k, which a
 /// member's context rarely reaches: it would run on at 200k and more.
@@ -8086,7 +8112,8 @@ fn compacts_after_merge(context: u64, window: u64) -> bool {
     window > 0 && context >= COMPACT_AT.min(window / 2)
 }
 
-/// The context past which a member is compacted after a merge.
+/// The context past which a member is compacted after a merge or a turn
+/// with no task under way.
 const COMPACT_AT: u64 = 100_000;
 
 /// How many days the Spend sheet shows what the group spent on.
@@ -10776,6 +10803,31 @@ mod tests {
         app.hub.set_listener(tx);
         app.submit("/tmp/shots/Screenshot\\ 1.png bu ne?");
         assert!(rx.try_recv().is_ok_and(|p| p.body.starts_with("/tmp/shots/Screenshot")));
+    }
+
+    #[test]
+    fn a_turn_ending_with_no_task_under_way_compacts_a_big_context() {
+        let mut app = App::offline(&["alice"]);
+        // here no process takes the /compact: trying it is the error
+        let tried = |app: &App| app.entries.iter().any(|e| e.text.contains("could not reach @alice"));
+        let end = |app: &mut App, context| {
+            app.agents[0].status = Status::Working;
+            app.agents[0].context = context;
+            app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 1_000_000, error: String::new() });
+        };
+        let mut t = String::new();
+        app.hub.add_task("parser", "semih", None, &[], i64::MAX, &mut t).unwrap();
+        app.hub.write(|s| s.claim(1, "alice", &mut t)).unwrap();
+        // a task under way: its context stays whole
+        end(&mut app, 150_000);
+        assert!(!tried(&app));
+        // its task in review: a boundary, but a small context stays
+        app.hub.write(|s| s.done(1, "alice", Some("x"), Some("bob"), &mut t)).unwrap();
+        end(&mut app, 99_000);
+        assert!(!tried(&app));
+        // and a big one is compacted
+        end(&mut app, 150_000);
+        assert!(tried(&app));
     }
 
     #[test]
