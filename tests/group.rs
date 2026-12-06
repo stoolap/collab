@@ -590,7 +590,7 @@ fn a_done_carries_a_copy_of_its_shot() {
     assert!(!err, "{t}");
     let (t, _) = b.call("read", json!({}));
     let copy = t.lines().find_map(|l| l.strip_prefix("shot: ")).expect(&t);
-    assert!(copy.starts_with(&format!("{}/.collab/shots/task-1-", g.paths.root.display())), "{copy}");
+    assert!(copy.starts_with(&format!("{}", g.paths.root.join(".collab").join("shots").join("task-1-").display())), "{copy}");
     // the copy stays as it was when the branch's file changes
     std::fs::write(tree.join("shots/bar.png"), b"changed").unwrap();
     assert_eq!(std::fs::read(copy).unwrap(), b"\x89PNG\r\n\x1a\nsome");
