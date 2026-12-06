@@ -765,7 +765,9 @@ impl Agent {
             cmd.args(resume_args(s, self.rewind_at.take().as_deref()));
         } else if let Some(s) = &self.origin {
             cmd.args(["--resume", s, "--fork-session"]);
-            self.brief_note = self.joining_note(paths, &opts.human);
+        }
+        if let Some(note) = self.first_note(paths, &opts.human) {
+            self.brief_note = note;
             self.brief_due = true;
         }
         if let Some(n) = &opts.name {
@@ -789,6 +791,17 @@ impl Agent {
         // again after a restart is said again
         self.init = None;
         Ok(())
+    }
+
+    /// What a member starting a conversation is told with its first message:
+    /// one continuing an outside session, the brief; a new one, to understand
+    /// the group before it acts (semih #6341). None for one that resumes.
+    fn first_note(&self, paths: &Paths, human: &str) -> Option<String> {
+        match (&self.session, &self.origin) {
+            (Some(_), _) => None,
+            (None, Some(_)) => Some(self.joining_note(paths, human)),
+            (None, None) => Some(NEWCOMER.to_owned()),
+        }
     }
 
     /// What a member that continues an outside session is told on its first
@@ -923,6 +936,14 @@ fn descendants(pid: u32) -> Vec<u32> {
 
 /// What collab's own word that should carry a member's read says when the
 /// read cannot be had.
+/// What a new member is told with its first message: the group was here
+/// before it, so it learns what the group knows before it decides (carol
+/// hunted the whole disk for a file the group's history named, #6330).
+pub const NEWCOMER: &str = "[collab] Your conversation starts here; the group's may be older. Understand before \
+     you act: after `read`, `query` the group's history for what touches your work (what was decided, tried and \
+     found, and where things are: a file, a path, a command), and decide only then. What the group already knows, \
+     do not hunt for.";
+
 pub const READ_FIRST: &str = "\n\nCall `read` first: it has everything new in the group and the task board.";
 
 /// What a member is told with its read: each message's wake ("[collab] #7
@@ -1590,6 +1611,21 @@ mod tests {
         assert!(matches!(&events(done)[..], [AgentEvent::SubAgentDone { id, is_error: false, report }] if id == "t1" && report == "It holds hello."));
         let failed = json!({"type": "system", "subtype": "task_notification", "tool_use_id": "t1", "status": "failed", "summary": "stopped"});
         assert!(matches!(&events(failed)[..], [AgentEvent::SubAgentDone { is_error: true, .. }]));
+    }
+
+    #[test]
+    fn a_new_member_is_told_to_understand_the_group_before_it_acts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths { root: tmp.path().to_owned(), data: tmp.path().join("data"), dsn: String::new(), sock: tmp.path().join("sock") };
+        let new = Agent::new("carol", tmp.path().to_owned(), None, None);
+        assert_eq!(new.first_note(&paths, "semih").as_deref(), Some(NEWCOMER));
+        assert!(NEWCOMER.contains("`query` the group's history") && NEWCOMER.contains("decide only then"));
+        // one that resumes its conversation knows the group already
+        let back = Agent::new("carol", tmp.path().to_owned(), None, Some("s1".into()));
+        assert_eq!(back.first_note(&paths, "semih"), None);
+        // one continuing an outside session gets the brief
+        let joined = Agent::new("carol", tmp.path().to_owned(), Some("o1".into()), None);
+        assert!(joined.first_note(&paths, "semih").is_some_and(|n| n.contains("now goes on inside collab")));
     }
 
     #[test]
