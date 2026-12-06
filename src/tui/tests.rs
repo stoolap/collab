@@ -3172,7 +3172,7 @@ fn a_branch_marked_ready_is_merged_at_once() {
         })
         .unwrap();
     // 9000 spent before a restart, which collab starts from, as run() does
-    app.agents[0].carry(&[(9000.0, 0)], None);
+    app.agents[0].carry(&[(9000.0, 0)], Some(9000.0));
     app.spent_merged = app.agents.iter().map(Agent::cost).sum();
     app.agents[0].on_turn_end(0.75, 0);
     app.hub.set_ready("alice", &marked);

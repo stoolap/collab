@@ -23,6 +23,7 @@
 //! Message and task ids come from the hub, which inserts them one at a time:
 //! cheaper than AUTO_INCREMENT with RETURNING.
 
+use std::collections::HashMap;
 use std::fmt::Write;
 
 use stoolap::{Database, Result, Row, Rows, Statement, Value};
@@ -84,13 +85,104 @@ pub fn init_schema(db: &Database) -> Result<()> {
         "ALTER TABLE messages ADD COLUMN whom TEXT",
         // the pull request a task was done as
         "ALTER TABLE tasks ADD COLUMN pr INTEGER",
-        // what a member spent in the sessions it left, as its turn ended
-        "ALTER TABLE turns ADD COLUMN base FLOAT",
     ] {
         match db.execute(sql, ()) {
             Ok(_) | Err(stoolap::Error::DuplicateColumn) => {}
             Err(e) => return Err(e),
         }
+    }
+    // what a member spent in the sessions it left, as its turn ended; as it
+    // is added, the spend kept before it is corrected
+    match db.execute("ALTER TABLE turns ADD COLUMN base FLOAT", ()) {
+        Ok(_) => correct_spend(db),
+        Err(stoolap::Error::DuplicateColumn) => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
+/// A turn that adds this much is no turn's spend: before turns kept a base,
+/// a member's first turn after a restart added its session's whole spend
+/// again (#6834), $5 to $75, where a turn costs cents to a dollar or two.
+const JUMP: f64 = 5.0;
+
+/// Takes the restart jumps out of the spend kept before turns had a base,
+/// once: each member's turns, then the task and group costs measured on
+/// them since the first turn kept. What was there stays in
+/// turns_uncorrected and metrics_uncorrected.
+fn correct_spend(db: &Database) -> Result<()> {
+    type At = chrono::DateTime<chrono::Utc>;
+    let mut turns: Vec<(i64, String, f64, At)> = Vec::new();
+    let mut rows = db.query("SELECT id, name, cost, at FROM turns ORDER BY id", ())?;
+    while rows.advance() {
+        let r = rows.current_row();
+        if let Some(at) = r.get(3).and_then(Value::as_timestamp) {
+            turns.push((int(r, 0), text(r, 1).to_owned(), r.get(2).and_then(Value::as_float64).unwrap_or(0.0), at));
+        }
+    }
+    rows.error().map_or(Ok(()), Err)?;
+    let Some(first) = turns.first().map(|t| t.3) else { return Ok(()) };
+    db.execute("CREATE TABLE turns_uncorrected AS SELECT * FROM turns", ())?;
+    db.execute("CREATE TABLE metrics_uncorrected AS SELECT * FROM metrics", ())?;
+    // each member's spend in all at each of its turns, the jumps left out
+    let mut spend: HashMap<String, Vec<(At, f64)>> = HashMap::new();
+    let mut kept: HashMap<String, f64> = HashMap::new();
+    for (id, name, cost, at) in turns {
+        let before = kept.insert(name.clone(), cost).unwrap_or(0.0);
+        // less than before: a member removed and added again starts at $0
+        let turn = if cost < before { cost } else { cost - before };
+        let line = spend.entry(name).or_default();
+        let sum = line.last().map_or(0.0, |l| l.1) + if turn < JUMP { turn } else { 0.0 };
+        line.push((at, sum));
+        if sum != cost {
+            db.execute("UPDATE turns SET cost = $1 WHERE id = $2", (sum, id))?;
+        }
+    }
+    let spent = |name: &str, t: At| spend.get(name).and_then(|l| l.iter().rev().find(|p| p.0 <= t)).map(|p| p.1);
+    // who claimed each task first and when, who finished it and when
+    let mut claimed: HashMap<i64, At> = HashMap::new();
+    let mut done: Vec<(i64, String, At)> = Vec::new();
+    let mut rows = db.query("SELECT kind, task, actor, body, at FROM messages WHERE kind IN ('claim', 'done') ORDER BY id", ())?;
+    while rows.advance() {
+        let r = rows.current_row();
+        let Some(at) = r.get(4).and_then(Value::as_timestamp) else { continue };
+        // a notice from before collab kept its task and actor: "@bob claimed task 7…"
+        let body = text(r, 3);
+        let actor = r.get(2).and_then(Value::as_str).or_else(|| body.strip_prefix('@')?.split(' ').next());
+        let task = r.get(1).and_then(Value::as_int64).or_else(|| body.split(" task ").nth(1)?.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok());
+        let (Some(actor), Some(task)) = (actor, task) else { continue };
+        if text(r, 0) == "claim" {
+            claimed.entry(task).or_insert(at);
+        } else {
+            done.push((task, actor.to_owned(), at));
+        }
+    }
+    rows.error().map_or(Ok(()), Err)?;
+    // a task's cost: what its finisher spent from its first claim to the
+    // done; a merge's group cost: what all spent since the merge before
+    let mut fixed = Vec::new();
+    let mut merged: Option<At> = None;
+    let mut rows = db.query("SELECT id, task, name, at FROM metrics WHERE name IN ('cost', 'group cost') ORDER BY id", ())?;
+    while rows.advance() {
+        let r = rows.current_row();
+        let (id, task) = (int(r, 0), int(r, 1));
+        let Some(at) = r.get(3).and_then(Value::as_timestamp) else { continue };
+        let value = if text(r, 2) == "cost" {
+            let owner = done.iter().rev().find(|d| d.0 == task && d.2 <= at).map(|d| d.1.as_str());
+            match (owner, claimed.get(&task).filter(|&&c| c >= first)) {
+                (Some(owner), Some(&claim)) => spent(owner, at).zip(spent(owner, claim)).map(|(a, b)| a - b),
+                _ => None,
+            }
+        } else {
+            let since = merged.replace(at).filter(|&m| m >= first);
+            since.map(|since| spend.keys().map(|n| spent(n, at).unwrap_or(0.0) - spent(n, since).unwrap_or(0.0)).sum())
+        };
+        if let Some(value) = value {
+            fixed.push((value.max(0.0), id));
+        }
+    }
+    rows.error().map_or(Ok(()), Err)?;
+    for (value, id) in fixed {
+        db.execute("UPDATE metrics SET value = $1 WHERE id = $2", (value, id))?;
     }
     Ok(())
 }
@@ -1110,4 +1202,60 @@ fn text(r: &Row, i: usize) -> &str {
 fn about(r: &Row, i: usize) -> About {
     let text = |at: usize| r.get(at).and_then(Value::as_str).map(str::to_owned);
     About { actor: text(i), task: r.get(i + 1).and_then(Value::as_int64), sha: text(i + 2), step: text(i + 3), whom: text(i + 4) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_spend_kept_before_the_base_loses_its_restart_jumps_once() {
+        let db = Database::open_in_memory().unwrap();
+        // the tables as they were before the base
+        for sql in SCHEMA {
+            db.execute(sql, ()).unwrap();
+        }
+        let t0 = chrono::DateTime::from_timestamp(1_800_000_000, 0).unwrap();
+        let at = |minutes: f64| t0 + chrono::Duration::seconds((minutes * 60.0) as i64);
+        // alice: a restart at 4 adds her session's $6 again; bob's first
+        // turn kept is one such too
+        for (name, cost, m) in [("alice", 2.0, 1.0), ("bob", 20.0, 1.0), ("alice", 6.0, 2.0), ("bob", 20.5, 3.0), ("alice", 12.25, 4.0), ("alice", 12.75, 5.0)]
+        {
+            db.execute("INSERT INTO turns (name, cost, context, at) VALUES ($1, $2, 0, $3)", (name, cost, at(m))).unwrap();
+        }
+        // the notices of old, with no task or actor kept but in the text
+        for (id, kind, body, m) in [(1, "claim", "@alice claimed task 7: parser", 2.5), (2, "done", "@alice finished task 7 at abc", 5.2)] {
+            db.execute("INSERT INTO messages (id, author, kind, body, at) VALUES ($1, 'collab', $2, $3, $4)", (id, kind, body, at(m))).unwrap();
+        }
+        // what was measured then: before the first turn kept, and on the jumps
+        for (task, name, value, m) in
+            [(3, "group cost", 4.0, 0.5), (3, "cost", 1.5, 0.6), (5, "group cost", 2.5, 2.2), (7, "cost", 6.75, 5.5), (7, "group cost", 99.0, 5.6)]
+        {
+            db.execute("INSERT INTO metrics (task, author, name, value, at) VALUES ($1, 'collab', $2, $3, $4)", (task, name, value, at(m))).unwrap();
+        }
+        let read = |sql: &str| {
+            let mut rows = db.query(sql, ()).unwrap();
+            let mut out = Vec::new();
+            while rows.advance() {
+                out.push(rows.current_row().get(0).and_then(Value::as_float64).unwrap());
+            }
+            out
+        };
+        for _ in 0..2 {
+            init_schema(&db).unwrap();
+            // the jumps count $0, each turn after them the same less
+            assert_eq!(read("SELECT cost FROM turns ORDER BY id"), [2.0, 0.0, 6.0, 0.5, 6.0, 6.5]);
+            // task 7: alice's $6.00 to $6.50 from its claim to its done;
+            // the merge: alice's $0.50 and bob's since the one at 2.2; what
+            // was measured before the first turn kept stays
+            assert_eq!(read("SELECT value FROM metrics ORDER BY id"), [4.0, 1.5, 2.5, 0.5, 1.0]);
+        }
+        // what was there is kept
+        assert_eq!(read("SELECT cost FROM turns_uncorrected ORDER BY id"), [2.0, 20.0, 6.0, 20.5, 12.25, 12.75]);
+        assert_eq!(read("SELECT value FROM metrics_uncorrected ORDER BY id"), [4.0, 1.5, 2.5, 6.75, 99.0]);
+        // a database new to collab has nothing to correct
+        let db = Database::open_in_memory().unwrap();
+        init_schema(&db).unwrap();
+        assert!(db.query("SELECT * FROM turns_uncorrected", ()).is_err());
+    }
 }

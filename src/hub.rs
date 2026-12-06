@@ -1280,6 +1280,11 @@ mod tests {
         let mut c = crate::agents::Agent::new("carol", std::env::temp_dir(), None, None);
         c.carry(&[(4.0, 0)], None);
         assert_eq!((c.cost(), c.base()), (4.0, 4.0));
+        // its session's first report holds that $4 again, and adds nothing
+        c.on_turn_end(4.25, 0);
+        assert_eq!(c.cost(), 4.0);
+        c.on_turn_end(4.5, 0);
+        assert_eq!(c.cost(), 4.25);
         // only the last n are read
         assert_eq!(hub.write(|s| s.turns("alice", 1)).unwrap(), vec![(2.25, 0)]);
         assert_eq!(hub.write(|s| s.turns("dave", 5)).unwrap(), vec![]);

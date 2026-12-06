@@ -326,6 +326,9 @@ pub struct Agent {
     /// session counts from that session's start, earlier processes' spend
     /// included.
     cost_now: f64,
+    /// Carried on from a turn kept with no base: what its session spent
+    /// before is in `cost_before` already, so its first report adds nothing.
+    base_unknown: bool,
     proc: Option<Proc>,
     /// The session of an earlier process, continued by the next one.
     pub session: Option<String>,
@@ -429,6 +432,7 @@ impl Agent {
             queue: Vec::new(),
             cost_before: 0.0,
             cost_now: 0.0,
+            base_unknown: false,
             proc: None,
         }
     }
@@ -445,11 +449,13 @@ impl Agent {
     /// Carries on from its turns before a restart, oldest first (each its
     /// spend in all and its context), and the last one's `base`: the rest
     /// is its session's, which that session reports again when resumed.
-    /// With no base kept, all of it counts as sessions it left.
+    /// With no base kept, all of it counts as sessions it left, and its
+    /// session's first report, which holds it again, adds nothing.
     pub fn carry(&mut self, turns: &[(f64, u64)], base: Option<f64>) {
         let cost = turns.last().map_or(0.0, |t| t.0);
         self.cost_before = base.unwrap_or(cost);
         self.cost_now = cost - self.cost_before;
+        self.base_unknown = base.is_none() && !turns.is_empty();
         self.contexts = turns.iter().map(|t| t.1).filter(|&c| c > 0).collect();
     }
 
@@ -668,6 +674,10 @@ impl Agent {
     }
 
     pub fn on_turn_end(&mut self, cost: f64, window: u64) {
+        // its session's spend before, counted again: this one turn's is lost
+        if std::mem::take(&mut self.base_unknown) {
+            self.cost_before -= cost;
+        }
         self.cost_now = cost;
         self.context_asked = false;
         self.compacting = false;
