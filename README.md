@@ -143,7 +143,7 @@ the commands and keys:
 | Ctrl+T | the task board |
 | Ctrl+B | the branches: each member's, the last commits and the pull requests, with the change picked |
 | Ctrl+O | the members: what each does, its context, spend and tasks, and its model and effort to switch |
-| Ctrl+P | My Messages: the posts to you, each thread with a reply box |
+| Ctrl+P | My Messages: the posts to you, each thread with a reply box; a plan read there is reviewed with Ctrl+R (Review in tern) |
 | Ctrl+G | the oldest message for you in the stream |
 | Ctrl+F | show everything, only the group, or one member |
 | Ctrl+Y, Ctrl+A, Ctrl+N | answer a member's permission request: allow, always allow, deny |
