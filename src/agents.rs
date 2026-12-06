@@ -320,9 +320,11 @@ pub struct Agent {
     pub repeat: Option<(String, String, u32)>,
     /// The tasks it holds that are over their budget, with what each cost.
     pub over: Vec<(i64, f64)>,
-    /// Dollars spent by the processes before the current one.
+    /// Dollars spent in the sessions it left.
     cost_before: f64,
-    /// Dollars the current process reported.
+    /// Dollars its session reported: a process that resumes or forks a
+    /// session counts from that session's start, earlier processes' spend
+    /// included.
     cost_now: f64,
     proc: Option<Proc>,
     /// The session of an earlier process, continued by the next one.
@@ -435,11 +437,19 @@ impl Agent {
         self.cost_before + self.cost_now
     }
 
+    /// What it spent in the sessions it left, kept with each turn.
+    pub fn base(&self) -> f64 {
+        self.cost_before
+    }
+
     /// Carries on from its turns before a restart, oldest first (each its
-    /// spend in all and its context): what it spent counts as its earlier
-    /// processes', and its contexts go on the line as they were.
-    pub fn carry(&mut self, turns: &[(f64, u64)]) {
-        self.cost_before = turns.last().map_or(0.0, |t| t.0);
+    /// spend in all and its context), and the last one's `base`: the rest
+    /// is its session's, which that session reports again when resumed.
+    /// With no base kept, all of it counts as sessions it left.
+    pub fn carry(&mut self, turns: &[(f64, u64)], base: Option<f64>) {
+        let cost = turns.last().map_or(0.0, |t| t.0);
+        self.cost_before = base.unwrap_or(cost);
+        self.cost_now = cost - self.cost_before;
         self.contexts = turns.iter().map(|t| t.1).filter(|&c| c > 0).collect();
     }
 
@@ -684,8 +694,6 @@ impl Agent {
         if let Some(mut p) = self.proc.take() {
             let _ = p.child.wait();
         }
-        self.cost_before += self.cost_now;
-        self.cost_now = 0.0;
         self.stopped = false;
         self.status = Status::Exited;
         self.doing = None;
@@ -795,6 +803,11 @@ impl Agent {
             // and what the person allowed always, for any member
             .args(allowed(paths));
         self.resuming = self.session.is_some();
+        // a new session counts from nothing: its spend so far is left behind
+        if self.session.is_none() {
+            self.cost_before += self.cost_now;
+            self.cost_now = 0.0;
+        }
         if let Some(s) = &self.session {
             cmd.args(resume_args(s, self.rewind_at.take().as_deref()));
         } else if let Some(s) = &self.origin {

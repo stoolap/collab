@@ -800,8 +800,8 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
             // the model and effort the person picked for it, before a restart
             (a.model, a.effort) = paths.picks(n);
             // its spend and contexts before a restart
-            match hub.write(|s| s.turns(n, agents::CONTEXTS)) {
-                Ok(turns) => a.carry(&turns),
+            match hub.write(|s| stoolap::Result::Ok((s.turns(n, agents::CONTEXTS)?, s.turn_base(n)?))) {
+                Ok((turns, base)) => a.carry(&turns, base),
                 Err(e) => crate::log!("collab: @{n}'s turns: {e}"),
             }
             // a plan waiting holds it in plan mode across a restart
@@ -2689,8 +2689,8 @@ impl App {
                     self.error(format!("could not reach @{name}: {e}"));
                 }
                 // kept, so a restart carries on from it
-                let (spent, context) = (self.agents[i].cost(), self.agents[i].context);
-                if let Err(e) = self.hub.write(|s| s.add_turn(&name, spent, context)) {
+                let (spent, base, context) = (self.agents[i].cost(), self.agents[i].base(), self.agents[i].context);
+                if let Err(e) = self.hub.write(|s| s.add_turn(&name, spent, base, context)) {
                     crate::log!("collab: @{name}'s turn: {e}");
                 }
                 self.read_days();
@@ -7836,7 +7836,7 @@ fn staged(scene: &str) -> io::Result<App> {
                 let today = chrono::Local::now().date_naive();
                 app.days = (0..7).rev().map(|d| (today - chrono::Days::new(d), [3.0, 5.5, 0.0, 8.2, 6.1, 9.4, 4.3][6 - d as usize])).collect();
                 for (a, (cost, contexts)) in app.agents.iter_mut().zip([(6.4, vec![40, 90, 130, 30, 70]), (4.9, vec![60, 110, 20, 50]), (2.2, vec![30, 45])]) {
-                    a.carry(&contexts.into_iter().map(|k| (cost, k * 1000)).collect::<Vec<_>>());
+                    a.carry(&contexts.into_iter().map(|k| (cost, k * 1000)).collect::<Vec<_>>(), None);
                 }
                 app.panel = Some((Panel::Spend, 0));
             }

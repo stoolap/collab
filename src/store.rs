@@ -84,6 +84,8 @@ pub fn init_schema(db: &Database) -> Result<()> {
         "ALTER TABLE messages ADD COLUMN whom TEXT",
         // the pull request a task was done as
         "ALTER TABLE tasks ADD COLUMN pr INTEGER",
+        // what a member spent in the sessions it left, as its turn ended
+        "ALTER TABLE turns ADD COLUMN base FLOAT",
     ] {
         match db.execute(sql, ()) {
             Ok(_) | Err(stoolap::Error::DuplicateColumn) => {}
@@ -212,6 +214,7 @@ pub struct Session {
     metric_all: Statement,
     turn_add: Statement,
     turns_of: Statement,
+    turn_base_of: Statement,
     turns_spent: Statement,
     use_add: Statement,
     uses_all: Statement,
@@ -336,8 +339,9 @@ impl Session {
             metric_add: db.prepare("INSERT INTO metrics (task, author, name, value, unit, sha, note) VALUES ($1, $2, $3, $4, $5, $6, $7)")?,
             metric_runs: db.prepare("SELECT value FROM metrics WHERE task = $1 AND name = $2 ORDER BY id")?,
             metric_all: db.prepare("SELECT task, name, value, unit FROM metrics ORDER BY task, name, id")?,
-            turn_add: db.prepare("INSERT INTO turns (name, cost, context) VALUES ($1, $2, $3)")?,
+            turn_add: db.prepare("INSERT INTO turns (name, cost, base, context) VALUES ($1, $2, $3, $4)")?,
             turns_of: db.prepare("SELECT cost, context FROM turns WHERE name = $1 ORDER BY id DESC LIMIT $2")?,
+            turn_base_of: db.prepare("SELECT base FROM turns WHERE name = $1 ORDER BY id DESC LIMIT 1")?,
             // a turn's spend is its member's spend in all less its turn
             // before, or all of it when that fell (a member removed and
             // added again starts at $0); by the hour, so the days can be the
@@ -758,10 +762,19 @@ impl Session {
         rows.error().map_or(Ok((first, n)), Err)
     }
 
-    /// Records member `name`'s turn as it ended: its spend in all, its context.
-    pub fn add_turn(&self, name: &str, cost: f64, context: u64) -> Result<()> {
-        self.turn_add.execute((name, cost, context as i64))?;
+    /// Records member `name`'s turn as it ended: its spend in all, what of
+    /// it was in the sessions it left, its context.
+    pub fn add_turn(&self, name: &str, cost: f64, base: f64, context: u64) -> Result<()> {
+        self.turn_add.execute((name, cost, base, context as i64))?;
         Ok(())
+    }
+
+    /// What member `name` had spent in the sessions it left, as its last
+    /// turn ended: none for a turn from before it was kept.
+    pub fn turn_base(&self, name: &str) -> Result<Option<f64>> {
+        let mut rows = self.turn_base_of.query((name,))?;
+        let base = if rows.advance() { rows.current_row().get(0).and_then(Value::as_float64) } else { None };
+        rows.error().map_or(Ok(base), Err)
     }
 
     /// Member `name`'s last `n` turns, oldest first: its spend in all and its

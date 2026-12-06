@@ -1257,23 +1257,33 @@ mod tests {
         let mut a = crate::agents::Agent::new("alice", std::env::temp_dir(), None, None);
         a.context = 40_000;
         a.on_turn_end(1.5, 0);
-        hub.write(|s| s.add_turn("alice", a.cost(), a.context)).unwrap();
+        hub.write(|s| s.add_turn("alice", a.cost(), a.base(), a.context)).unwrap();
         // a turn with no context known yet adds no point to the line
         a.context = 0;
         a.on_turn_end(2.25, 0);
-        hub.write(|s| s.add_turn("alice", a.cost(), a.context)).unwrap();
-        hub.write(|s| s.add_turn("bob", 9.0, 5_000)).unwrap();
+        hub.write(|s| s.add_turn("alice", a.cost(), a.base(), a.context)).unwrap();
+        hub.write(|s| s.add_turn("bob", 9.0, 0.0, 5_000)).unwrap();
         drop(hub);
-        let hub = Hub::new(Session::new(db).unwrap()).unwrap();
+        let hub = Hub::new(Session::new(db.clone()).unwrap()).unwrap();
         let mut a = crate::agents::Agent::new("alice", std::env::temp_dir(), None, None);
-        a.carry(&hub.write(|s| s.turns("alice", crate::agents::CONTEXTS)).unwrap());
-        assert_eq!((a.cost(), a.contexts.clone()), (2.25, vec![40_000]));
-        // its next process's spend counts on top of what it had
-        a.on_turn_end(0.5, 0);
+        let base = hub.write(|s| s.turn_base("alice")).unwrap();
+        a.carry(&hub.write(|s| s.turns("alice", crate::agents::CONTEXTS)).unwrap(), base);
+        assert_eq!((a.cost(), a.base(), a.contexts.clone()), (2.25, 0.0, vec![40_000]));
+        // its resumed session reports its spend from the session's start,
+        // the $2.25 before the restart included: not added again (#6834)
+        a.on_turn_end(2.75, 0);
         assert_eq!(a.cost(), 2.75);
+        // a turn kept before the base was has none: all it spent counts as
+        // sessions left
+        db.execute("INSERT INTO turns (name, cost, context) VALUES ('carol', 4.0, 0)", ()).unwrap();
+        assert_eq!(hub.write(|s| s.turn_base("carol")).unwrap(), None);
+        let mut c = crate::agents::Agent::new("carol", std::env::temp_dir(), None, None);
+        c.carry(&[(4.0, 0)], None);
+        assert_eq!((c.cost(), c.base()), (4.0, 4.0));
         // only the last n are read
         assert_eq!(hub.write(|s| s.turns("alice", 1)).unwrap(), vec![(2.25, 0)]);
-        assert_eq!(hub.write(|s| s.turns("carol", 5)).unwrap(), vec![]);
+        assert_eq!(hub.write(|s| s.turns("dave", 5)).unwrap(), vec![]);
+        assert_eq!(hub.write(|s| s.turn_base("dave")).unwrap(), None);
     }
 
     #[test]
