@@ -60,8 +60,20 @@ pub fn latest() -> Result<Option<Version>, String> {
 
 /// This platform as the release archives name it: "x86_64-unknown-linux-gnu".
 pub fn target() -> String {
-    let os = if cfg!(target_os = "macos") { "apple-darwin" } else { "unknown-linux-gnu" };
+    let os = if cfg!(target_os = "macos") {
+        "apple-darwin"
+    } else if cfg!(windows) {
+        "pc-windows-msvc"
+    } else {
+        "unknown-linux-gnu"
+    };
     format!("{}-{os}", std::env::consts::ARCH)
+}
+
+/// The release's archive for this platform and the file in it: a zip with
+/// collab.exe on Windows.
+fn archive() -> (String, &'static str) {
+    if cfg!(windows) { (format!("collab-{}.zip", target()), "collab.exe") } else { (format!("collab-{}.tar.gz", target()), "collab") }
 }
 
 /// Runs a command, its stderr the error.
@@ -78,19 +90,43 @@ pub fn install(v: Version) -> Result<(), String> {
     // beside it, so the rename stays on one file system
     let tmp = dir.join(format!(".collab-update-{}", std::process::id()));
     std::fs::create_dir_all(&tmp).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    let name = format!("collab-{}.tar.gz", target());
+    let (name, file) = archive();
     let url = format!("{REPO}/releases/download/v{}.{}.{}/{name}", v.0, v.1, v.2);
-    let tgz = tmp.join("collab.tar.gz");
+    let tgz = tmp.join(&name);
     // the archive is installed only as GitHub hashed it: a broken download is not
     let want = release(v, 10).and_then(|r| digest(&r, &name)).ok_or_else(|| format!("GitHub gives no sha256 for {name}"));
-    // tar -m: the file's time is now, which the restart seg compares on macOS
+    // tar -m: the file's time is now, which the restart seg compares on macOS;
+    // Windows' tar (bsdtar) reads the zip as it is
     let done = want
         .and_then(|want| run(Command::new("curl").args(["-fsSL", "-o"]).arg(&tgz).arg(&url)).map(|()| want))
         .and_then(|want| matches(&tgz, &want))
-        .and_then(|()| run(Command::new("tar").arg("-xzmf").arg(&tgz).arg("-C").arg(&tmp).arg("collab")))
-        .and_then(|()| std::fs::rename(tmp.join("collab"), &exe).map_err(|e| format!("{}: {e}", exe.display())));
+        .and_then(|()| run(Command::new("tar").arg(if cfg!(windows) { "-xmf" } else { "-xzmf" }).arg(&tgz).arg("-C").arg(&tmp).arg(file)))
+        .and_then(|()| put(&tmp.join(file), &exe).map_err(|e| format!("{}: {e}", exe.display())));
     let _ = std::fs::remove_dir_all(&tmp);
     done
+}
+
+/// Puts the new build `new` in place of the running file `exe`. Windows
+/// cannot replace a running .exe but can rename it: it goes aside as
+/// collab.old.exe first, and an earlier one, no longer running, goes. (A
+/// second update before the restart replaces a file no one runs, at once.)
+fn put(new: &std::path::Path, exe: &std::path::Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        if std::fs::rename(new, exe).is_ok() {
+            return Ok(());
+        }
+        let old = exe.with_extension("old.exe");
+        let _ = std::fs::remove_file(&old);
+        std::fs::rename(exe, &old)?;
+        if let Err(e) = std::fs::rename(new, exe) {
+            let _ = std::fs::rename(&old, exe);
+            return Err(e);
+        }
+        Ok(())
+    }
+    #[cfg(unix)]
+    std::fs::rename(new, exe)
 }
 
 /// Whether collab updates itself in the background: COLLAB_NO_UPDATE is not
@@ -209,7 +245,12 @@ mod tests {
         assert_eq!(newest(""), None);
         assert!(current() >= (0, 1, 0));
         // as release.yml names the archives
-        assert!(["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-apple-darwin", "aarch64-apple-darwin"].contains(&target().as_str()));
+        assert!(
+            ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-apple-darwin", "aarch64-apple-darwin", "x86_64-pc-windows-msvc"]
+                .contains(&target().as_str())
+        );
+        let (name, file) = archive();
+        assert!(name.starts_with(&format!("collab-{}.", target())) && file.starts_with("collab"));
     }
 
     #[test]

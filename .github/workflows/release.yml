@@ -24,21 +24,31 @@ jobs:
           # for one only once
           - os: macos-latest
             target: aarch64-apple-darwin,x86_64-apple-darwin
+          # a zip with collab.exe, as Windows opens it; update.rs reads it
+          # with Windows' own tar
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      - run: |
+      - shell: bash
+        run: |
           for t in $(echo "${{ matrix.target }}" | tr , ' '); do
             cargo build --release --locked --target "$t"
-            tar -czf "collab-$t.tar.gz" -C "target/$t/release" collab
+            case $t in
+              *windows*) 7z a -tzip "collab-$t.zip" "./target/$t/release/collab.exe" ;;
+              *) tar -czf "collab-$t.tar.gz" -C "target/$t/release" collab ;;
+            esac
           done
       - uses: actions/upload-artifact@v7
         with:
           name: collab-${{ matrix.os }}
-          path: collab-*.tar.gz
+          path: |
+            collab-*.tar.gz
+            collab-*.zip
 
   release:
     needs: build
@@ -68,6 +78,6 @@ jobs:
             { printf '## Highlights\n\n'; cat "$hl"; printf '\n## All changes\n\n'; cat notes.md; } > body.md
             mv body.md notes.md
           fi
-      - run: gh release create "$GITHUB_REF_NAME" collab-*.tar.gz --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file notes.md
+      - run: gh release create "$GITHUB_REF_NAME" collab-*.tar.gz collab-*.zip --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file notes.md
         env:
           GH_TOKEN: ${{ github.token }}
