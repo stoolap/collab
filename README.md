@@ -73,9 +73,9 @@ On Windows, into `%LOCALAPPDATA%\Programs\collab`, from PowerShell:
 irm https://raw.githubusercontent.com/stoolap/collab/main/install.ps1 | iex
 ```
 
-Releases are built for Linux and macOS, on x86_64 and arm64, and for Windows
-on x86_64. On Windows the check and `$` commands run in Git for Windows' bash
-when it is installed, else in `cmd`. To build it yourself:
+Releases are built for Linux, macOS and Windows, on x86_64 and arm64. On
+Windows the check and `$` commands run in Git for Windows' bash when it is
+installed, else in `cmd`. To build it yourself:
 
 ```sh
 cargo install --git https://github.com/stoolap/collab
