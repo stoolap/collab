@@ -1333,7 +1333,8 @@ mod tests {
         git(tmp.path(), &["commit", "-q", "-am", "two"]);
         main_tree(&paths);
         assert_eq!(git(&main, &["rev-parse", "HEAD"]), git(tmp.path(), &["rev-parse", "HEAD"]));
-        assert_eq!(std::fs::read_to_string(main.join("f")).unwrap(), "2\n");
+        // trimmed: Git for Windows checks it out with \r\n by default
+        assert_eq!(std::fs::read_to_string(main.join("f")).unwrap().trim_end(), "2");
         assert!(main.join("built").exists());
     }
 

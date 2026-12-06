@@ -28,6 +28,9 @@ jobs:
           # with Windows' own tar
           - os: windows-latest
             target: x86_64-pc-windows-msvc
+          # Windows on arm64, as in a VM on an Apple silicon Mac
+          - os: windows-11-arm
+            target: aarch64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7

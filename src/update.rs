@@ -256,8 +256,15 @@ mod tests {
         assert!(current() >= (0, 1, 0));
         // as release.yml names the archives
         assert!(
-            ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-apple-darwin", "aarch64-apple-darwin", "x86_64-pc-windows-msvc"]
-                .contains(&target().as_str())
+            [
+                "x86_64-unknown-linux-gnu",
+                "aarch64-unknown-linux-gnu",
+                "x86_64-apple-darwin",
+                "aarch64-apple-darwin",
+                "x86_64-pc-windows-msvc",
+                "aarch64-pc-windows-msvc"
+            ]
+            .contains(&target().as_str())
         );
         let (name, file) = archive();
         assert!(name.starts_with(&format!("collab-{}.", target())) && file.starts_with("collab"));

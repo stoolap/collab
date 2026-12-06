@@ -388,6 +388,9 @@ struct App {
     /// The person's `$` commands that run, by process group, kept apart
     /// from `tools` so /stop $ finds one whose card the stream dropped.
     shells: Vec<u32>,
+    /// Those /stop $ ended, by their `tools` id: on Windows taskkill leaves
+    /// an exit code, not a signal, so their end alone does not say it.
+    stopped: HashSet<String>,
     /// Permission requests waiting for an answer, oldest first.
     asks: VecDeque<usize>,
     /// Per member, in its current turn: whether it posted, and its last text.
@@ -816,6 +819,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         entries: Vec::new(),
         tools: HashMap::new(),
         shells: Vec::new(),
+        stopped: HashSet::new(),
         asks: VecDeque::new(),
         turns: vec![(false, None); names.len()],
         runs: vec![None; names.len()],
@@ -1542,8 +1546,11 @@ impl App {
             }
             Ev::Btw(name, question, answer) => self.btw_answer(&name, question, answer),
             // its card, unless it was dropped as the stream grew
-            Ev::Shell(id, ok, text) => {
+            Ev::Shell(id, ok, mut text) => {
                 self.shells.retain(|pid| id != format!("$ {pid}"));
+                if self.stopped.remove(&id) && !text.starts_with("stopped") {
+                    text = format!("stopped\n{}", text.split_once('\n').map_or("", |(_, out)| out));
+                }
                 if let Some(ix) = self.tools.remove(&id) {
                     self.tool_ended(ix, !ok, &text);
                 }
@@ -2308,6 +2315,7 @@ impl App {
         if self.shells.is_empty() {
             return self.info("no command of yours runs".into());
         }
+        self.stopped.extend(self.shells.iter().map(|pid| format!("$ {pid}")));
         if let Err(e) = crate::proc::kill_groups(&self.shells, true) {
             self.error(format!("could not stop: {e}"));
         }
@@ -7608,6 +7616,7 @@ impl App {
             entries: Vec::new(),
             tools: HashMap::new(),
             shells: Vec::new(),
+            stopped: HashSet::new(),
             asks: VecDeque::new(),
             turns: vec![(false, None); names.len()],
             runs: vec![None; names.len()],
@@ -10892,8 +10901,9 @@ mod tests {
         }
         app.submit("/stop $");
         let ev = rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert!(matches!(&ev, Ev::Shell(_, false, t) if t.starts_with("stopped")));
+        assert!(matches!(&ev, Ev::Shell(_, false, _)));
         app.handle(ev);
+        assert!(app.stopped.is_empty());
         app.submit("/stop $");
         assert!(app.entries.last().unwrap().text.starts_with("no command of yours runs"));
         // "$" alone is a message
