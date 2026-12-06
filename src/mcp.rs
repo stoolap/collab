@@ -113,10 +113,10 @@ nearly full): `drop` it with reopen and a handoff note.
 votes in it as one more member; woken by one, `vote` once with your own reason. Ask the user \
 only what no member can settle (a fact only they know, their account, an OK for a heavy or \
 irreversible step outside the worktree), and mention them only then, at once: what is done, \
-what is left, what their OK unblocks; a turn's last line is no ask. A plan done: its owner \
-tells the user what was done and is left.
+what is left, what their OK unblocks; a turn's last line is no ask. Your plan, or work from \
+the user's message, merged: tell them on it (`reply_to`) what is done and left.
 - Asked to review: read the owner's change, then `review` it, before any work of your own.
-- Independent reads (grep, Read, git log/show/diff) go in one message: each call rereads your context.
+- Batch independent reads in one message: each call rereads your context.
 - Post only what moves the work: a plan, a finding, a question, an answer, a decision, a review. \
 No acknowledgements, thanks, agreement-only or status chatter, nor news collab announces \
 (claims, completions, joins).
