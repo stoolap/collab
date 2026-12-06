@@ -77,6 +77,17 @@ pub fn start(paths: &Paths) -> io::Result<(Arc<Hub>, thread::JoinHandle<()>)> {
     let root: Arc<Path> = paths.root.clone().into();
     let data: Arc<Path> = paths.data.clone().into();
     resume_checks(&hub, &root, &data);
+    // a scheduled task comes on the board at its time; one whose time
+    // passed while collab was not running, at once
+    let due = hub.clone();
+    thread::Builder::new().name("due".into()).spawn(move || {
+        loop {
+            if let Err(e) = due.fire_due(chrono::Local::now().timestamp()) {
+                crate::log!("collab: scheduled tasks: {e}");
+            }
+            thread::sleep(Duration::from_secs(15));
+        }
+    })?;
     let served = hub.clone();
     let accept = thread::Builder::new().name("accept".into()).spawn(move || {
         let hub = served;
@@ -519,6 +530,7 @@ struct TaskArgs<'a> {
     from: Option<i64>,
     #[serde(default)]
     claim: bool,
+    at: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -912,6 +924,15 @@ impl Conn {
                 if accept.iter().any(|c| c.contains('\n')) {
                     return Err("an accept criterion is one line".into());
                 }
+                // scheduled: off the board until then, held for this member
+                // when it claims it
+                let due = match a.at.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    Some(s) => Some(
+                        hub::parse_due(s, chrono::Local::now())
+                            .ok_or_else(|| format!("at {s:?}: not a time to come: \"18:00\", \"2026-12-08 18:00\" or \"+30m\", \"+2h\", \"+1d\""))?,
+                    ),
+                    None => None,
+                };
                 let seen = self.seen();
                 // the message it comes from, named in its title as the
                 // group names one: "(from #N)", once when it names it already
@@ -923,7 +944,8 @@ impl Conn {
                 };
                 // someone wrote since its last read, before its own notice
                 let others = self.hub.said_since(&self.name, seen);
-                let Some(n) = self.hub.add_task(&title, &self.name, a.parent, &accept, seen, &mut b.scratch).map_err(db)? else {
+                let due = due.map(|at| (at, a.claim.then_some(self.name.as_str())));
+                let Some(n) = self.hub.add_task_due(&title, &self.name, a.parent, &accept, seen, due, &mut b.scratch).map_err(db)? else {
                     b.text.push_str(
                         "Not added: the group has new messages since your last read that bear on it \
                          (to you, from the same message, or on the same task); someone may \
@@ -934,8 +956,11 @@ impl Conn {
                     return Ok(Some(false));
                 };
                 let _ = write!(b.text, "added task {n}");
+                if let Some((at, owner)) = due {
+                    let _ = write!(b.text, ", scheduled for {}: collab wakes {} then", hub::local_time(at), if owner.is_some() { "you" } else { "everyone" });
+                }
                 // claimed as a claim call claims it, its answer after this one
-                let done = if a.claim {
+                let done = if a.claim && due.is_none() {
                     b.text.push_str("; ");
                     let id_arg = RawValue::from_string(format!("{{\"id\":{n}}}")).map_err(bad)?;
                     self.tool(Call { name: "claim", arguments: Some(&id_arg) }, id, jobs, b)?

@@ -1712,6 +1712,27 @@ fn up_walks_what_was_sent_and_shift_up_picks_an_entry() {
 }
 
 #[test]
+fn task_at_a_time_is_scheduled_for_a_member() {
+    use chrono::TimeZone;
+    let now = chrono::Local.with_ymd_and_hms(2026, 12, 7, 20, 0, 0).unwrap();
+    let at = |d, h| chrono::Local.with_ymd_and_hms(2026, 12, d, h, 0, 0).unwrap().timestamp();
+    assert_eq!(scheduled("Lexer at noon", now), Ok(None));
+    assert_eq!(scheduled("at 18:00 @alice measure it", now), Ok(Some((at(8, 18), Some("alice"), "measure it"))));
+    assert_eq!(scheduled("at 2026-12-09 10:00 look again", now), Ok(Some((at(9, 10), None, "look again"))));
+    assert_eq!(scheduled("at +2h look", now), Ok(Some((at(7, 22), None, "look"))));
+    for bad in ["at soon look", "at 18:00", "at 18:00 @alice", "at 2026-12-01 10:00 past"] {
+        assert!(scheduled(bad, now).is_err(), "{bad}");
+    }
+    // from the screen: off the board until then, held for alice
+    let mut app = app();
+    app.submit("/task at +1h @alice measure it");
+    app.submit("/task at +1h @nobody x");
+    let mut board = String::new();
+    app.hub.board(&mut board).unwrap();
+    assert!(board.contains("task 1 (scheduled for ") && board.contains(", @alice) measure it") && !board.contains("task 2"), "{board}");
+}
+
+#[test]
 fn a_done_waiting_on_review_opens_its_diff_to_note_and_answer() {
     let mut app = app();
     app.submit("/task Lexer");

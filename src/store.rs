@@ -85,6 +85,8 @@ pub fn init_schema(db: &Database) -> Result<()> {
         "ALTER TABLE messages ADD COLUMN whom TEXT",
         // the pull request a task was done as
         "ALTER TABLE tasks ADD COLUMN pr INTEGER",
+        // when a scheduled task comes on the board, in unix seconds
+        "ALTER TABLE tasks ADD COLUMN due INTEGER",
     ] {
         match db.execute(sql, ()) {
             Ok(_) | Err(stoolap::Error::DuplicateColumn) => {}
@@ -286,6 +288,9 @@ pub struct Session {
     parts: Statement,
     settled_parts: Statement,
     finished: Statement,
+    schedule: Statement,
+    due_tasks: Statement,
+    open_due: Statement,
     release: Statement,
     board: Statement,
     held: Statement,
@@ -401,10 +406,15 @@ impl Session {
                 "SELECT id, status, title FROM tasks WHERE parent = $1 AND status <> 'open' AND status <> 'claimed' AND status <> 'review' ORDER BY id",
             )?,
             finished: db.prepare("SELECT id, title, owner FROM tasks WHERE status = 'done' AND parent IS NULL ORDER BY id DESC LIMIT $1")?,
+            // a scheduled task waits off the board until `due`, then is
+            // open, or claimed by the owner it was given
+            schedule: db.prepare("UPDATE tasks SET status = 'scheduled', due = $1, owner = $2 WHERE id = $3")?,
+            due_tasks: db.prepare("SELECT id, title, owner FROM tasks WHERE status = 'scheduled' AND due <= $1 ORDER BY id")?,
+            open_due: db.prepare("UPDATE tasks SET status = $1 WHERE id = $2 AND status = 'scheduled'")?,
             release: db.prepare("UPDATE tasks SET status = 'open', owner = NULL WHERE owner = $1 AND status = 'claimed' RETURNING id")?,
             board: db.prepare(
-                "SELECT id, status, owner, title, reviewer, parent, pr FROM tasks \
-                 WHERE status = 'open' OR status = 'claimed' OR status = 'review' ORDER BY COALESCE(parent, id), id",
+                "SELECT id, status, owner, title, reviewer, parent, pr, due FROM tasks \
+                 WHERE status = 'open' OR status = 'claimed' OR status = 'review' OR status = 'scheduled' ORDER BY COALESCE(parent, id), id",
             )?,
             held: db.prepare("SELECT id, status, owner, reviewer, title FROM tasks WHERE status = 'claimed' OR status = 'review' ORDER BY id")?,
             // approved: done; returned: back to its owner
@@ -813,6 +823,15 @@ impl Session {
             let r = rows.current_row();
             n += 1;
             let _ = write!(out, "task {} ", int(r, 0));
+            if text(r, 1) == "scheduled" {
+                let at = r.get(7).and_then(Value::as_int64).map(crate::hub::local_time).unwrap_or_default();
+                let _ = write!(out, "(scheduled for {at}");
+                if let Some(owner) = r.get(2).and_then(Value::as_str) {
+                    let _ = write!(out, ", @{owner}");
+                }
+                let _ = writeln!(out, ") {}", text(r, 3));
+                continue;
+            }
             match (r.get(2).and_then(Value::as_str), text(r, 1) == "review") {
                 (Some(owner), false) => {
                     let _ = write!(out, "(@{owner})");
@@ -1055,6 +1074,30 @@ impl Session {
             out.push((int(r, 0), text(r, 1).to_owned(), r.get(2).and_then(Value::as_str).map(str::to_owned)));
         }
         rows.error().map_or(Ok(()), Err)
+    }
+
+    /// Puts task `id` off the board until `due` (unix seconds), held for
+    /// `owner` if one is given.
+    pub fn schedule(&self, id: i64, due: i64, owner: Option<&str>) -> Result<()> {
+        self.schedule.execute((due, owner, id))?;
+        Ok(())
+    }
+
+    /// The scheduled tasks due by `now` (unix seconds), appended to `out`:
+    /// id, title, owner.
+    pub fn due_tasks(&self, now: i64, out: &mut Vec<(i64, String, Option<String>)>) -> Result<()> {
+        let mut rows = self.due_tasks.query((now,))?;
+        while rows.advance() {
+            let r = rows.current_row();
+            out.push((int(r, 0), text(r, 1).to_owned(), r.get(2).and_then(Value::as_str).map(str::to_owned)));
+        }
+        rows.error().map_or(Ok(()), Err)
+    }
+
+    /// Brings scheduled task `id` on the board: claimed with an owner,
+    /// else open. False when it was not scheduled.
+    pub fn open_due(&self, id: i64, owned: bool) -> Result<bool> {
+        Ok(self.open_due.execute((if owned { "claimed" } else { "open" }, id))? == 1)
     }
 
     /// The tasks being worked on or reviewed.

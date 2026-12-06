@@ -128,6 +128,34 @@ enum Ev {
 }
 
 /// A member's plan post, which the Plan panel reviews row by row.
+/// A scheduled /task: its time (unix seconds), whom it is held for, its title.
+type Scheduled<'a> = (i64, Option<&'a str>, &'a str);
+
+/// /task's `rest` read as `at TIME [@name] title`: the time (unix
+/// seconds), whom it is held for and the title; None without `at`. TIME is
+/// [`hub::parse_due`]'s, a date and a time two words.
+fn scheduled(rest: &str, now: chrono::DateTime<chrono::Local>) -> Result<Option<Scheduled<'_>>, String> {
+    const USE: &str = "/task at 18:00 @bob title: 18:00, 2026-12-08 18:00, +30m, +2h or +1d, a time to come; @name optional";
+    let Some(rest) = rest.strip_prefix("at ") else { return Ok(None) };
+    let rest = rest.trim_start();
+    let (first, after) = rest.split_once(' ').ok_or(USE)?;
+    // a date takes the time after it
+    let (when, after) = match after.trim_start().split_once(' ') {
+        Some((time, title)) if first.len() == 10 && first.as_bytes()[4] == b'-' => (format!("{first} {time}"), title),
+        _ => (first.to_owned(), after),
+    };
+    let at = hub::parse_due(&when, now).ok_or(USE)?;
+    let after = after.trim_start();
+    let (who, title) = match after.strip_prefix('@') {
+        Some(a) => a.split_once(' ').map(|(w, t)| (Some(w), t.trim_start())).ok_or(USE)?,
+        None => (None, after),
+    };
+    if title.is_empty() {
+        return Err(USE.into());
+    }
+    Ok(Some((at, who, title)))
+}
+
 fn is_plan(e: &Entry) -> bool {
     matches!(e.kind, Kind::Post { .. }) && e.post > 0 && e.text.starts_with("[plan] ")
 }
@@ -681,7 +709,10 @@ const MODELS: [&str; 5] = ["opus", "sonnet", "haiku", "fable", "default"];
 const EFFORTS: [&str; 6] = ["low", "medium", "high", "xhigh", "max", "default"];
 
 const COMMANDS: &[(&str, &str)] = &[
-    ("/task title", "add a task to the board"),
+    (
+        "/task title",
+        "add a task to the board; /task at 18:00 @bob title schedules it: then on the board and @bob, or everyone, woken (+2h, 2026-12-08 18:00 too)",
+    ),
     ("/assign 4 @bob", "give task 4 to bob and wake him"),
     ("/poll q | a | b", "ask everyone to vote; votes stay hidden until all members voted (/poll close 3 ends it)"),
     ("/vote 3 a why", "vote on poll 3: an option's number or its text, then why; /vote alone brings back the polls put off"),
@@ -3666,7 +3697,19 @@ impl App {
             }
             // the user sees everything, so is never behind
             "/task" if !rest.is_empty() => {
-                if let Err(e) = self.hub.add_task(rest, &human, None, &[], i64::MAX, &mut String::new()) {
+                let (due, title) = match scheduled(rest, chrono::Local::now()) {
+                    Ok(Some((at, who, title))) => {
+                        if let Some(w) = who
+                            && agents::find(&self.agents, w).is_none()
+                        {
+                            return self.info(format!("@{w} is not a member"));
+                        }
+                        (Some((at, who)), title)
+                    }
+                    Ok(None) => (None, rest),
+                    Err(e) => return self.info(e),
+                };
+                if let Err(e) = self.hub.add_task_due(title, &human, None, &[], i64::MAX, due, &mut String::new()) {
                     self.error(format!("database error: {e}"));
                 }
             }

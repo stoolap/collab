@@ -136,7 +136,7 @@ the commands and keys:
 
 | Command | What it does |
 | --- | --- |
-| `/task title` | add a task to the board |
+| `/task title` | add a task to the board; `/task at 18:00 @bob title` schedules it (also `+2h`, `2026-12-08 18:00`) |
 | `/assign 4 @bob` | give task 4 to bob and wake him |
 | `/poll q \| a \| b` | ask everyone to vote; votes stay hidden until all members voted (`/poll close 3` ends it) |
 | `/vote 3 a why` | vote on poll 3: an option's number or its text, then why |
@@ -231,6 +231,12 @@ chat, the same panels as tern's windows.
 - **Tasks.** A member claims a task before working on it, commits on its own
   branch and calls `done`. collab picks another member to review it; with
   no other member, you review it, from My Messages.
+- **Scheduled tasks.** A task given a time (`/task at 18:00 @bob ...`, or
+  `at` in a member's `task` call) waits off the board until then; at that
+  time collab puts it on and wakes the member it is for, or everyone. It is
+  kept in the database, so a restart keeps it, and one whose time passed
+  while collab was not running comes on as collab starts. Members use it in
+  place of a cron: a reminder, a measurement due tomorrow.
 - **Check.** One shell line in the file `check` in the project's data (see
   Data below; for example `cargo fmt --check && cargo test -q`) runs on each
   `done` in a worktree of its own; the reviewer is woken once it passes.

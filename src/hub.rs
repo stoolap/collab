@@ -287,6 +287,23 @@ impl Hub {
     /// its `parent`. Its `accept` criteria, if any, are kept with it and said
     /// in the notice. `body` is scratch space for the notice.
     pub fn add_task(&self, title: &str, author: &str, parent: Option<i64>, accept: &[&str], seen: i64, body: &mut String) -> stoolap::Result<Option<i64>> {
+        self.add_task_due(title, author, parent, accept, seen, None, body)
+    }
+
+    /// [`add_task`](Self::add_task) with a `due` time: then it waits off the
+    /// board until that time (unix seconds), held for the owner given with
+    /// it if any, and [`fire_due`](Self::fire_due) brings it on.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_task_due(
+        &self,
+        title: &str,
+        author: &str,
+        parent: Option<i64>,
+        accept: &[&str],
+        seen: i64,
+        due: Option<(i64, Option<&str>)>,
+        body: &mut String,
+    ) -> stoolap::Result<Option<i64>> {
         let mut st = self.lock();
         // the same work: what it comes from, or a part of the same task
         let (re, mut tasks) = refs(title);
@@ -298,11 +315,20 @@ impl Hub {
         let id = st.next_task;
         let criteria = (!accept.is_empty()).then(|| accept.join("\n"));
         st.session.add_task(id, title, author, parent, criteria.as_deref())?;
+        if let Some((at, owner)) = due {
+            st.session.schedule(id, at, owner)?;
+        }
         st.next_task += 1;
         body.clear();
         let _ = write!(body, "@{author} added task {id}");
         if let Some(p) = parent {
             let _ = write!(body, " (part of {p})");
+        }
+        if let Some((at, owner)) = due {
+            let _ = write!(body, ", scheduled for {}", local_time(at));
+            if let Some(o) = owner {
+                let _ = write!(body, " for @{o}");
+            }
         }
         let _ = write!(body, ": {title}");
         for c in accept {
@@ -311,6 +337,29 @@ impl Hub {
         let about = About::of(author, Some(id), None);
         self.insert_locked(st, SYSTEM, "task", body, Some(author), None, &about)?;
         Ok(Some(id))
+    }
+
+    /// Brings the scheduled tasks due by `now` (unix seconds) on the board:
+    /// one held for an owner is claimed by it and wakes it, any other is
+    /// open and wakes everyone. Returns how many came on.
+    pub fn fire_due(&self, now: i64) -> stoolap::Result<usize> {
+        let mut due = Vec::new();
+        {
+            let mut st = self.lock();
+            st.session.due_tasks(now, &mut due)?;
+            due.retain(|(id, _, owner)| st.session.open_due(*id, owner.is_some()).unwrap_or(false));
+            if !due.is_empty() {
+                st.board_ok = false;
+            }
+        }
+        for (id, title, owner) in &due {
+            let body = match owner {
+                Some(o) => format!("task {id} is due now and yours, @{o}: {title}"),
+                None => format!("@all task {id} is due now and open: {title}"),
+            };
+            self.notice_to("task", &body, Some(owner.as_deref().unwrap_or("all")), About::of(SYSTEM, Some(*id), Some("task.due")))?;
+        }
+        Ok(due.len())
     }
 
     /// Opens a poll by `author` and wakes everyone: refused (`None`) like
@@ -985,6 +1034,38 @@ impl Hub {
     }
 }
 
+/// Unix seconds `at` as local "YYYY-MM-DD HH:MM".
+pub fn local_time(at: i64) -> String {
+    chrono::DateTime::from_timestamp(at, 0).map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default()
+}
+
+/// A time to schedule a task for, in unix seconds, from `now`: "+30m",
+/// "+2h", "+1d"; "18:00", today or else tomorrow; "2026-12-08 18:00" (or
+/// with a T), local time. None for anything else or a time past.
+pub fn parse_due(s: &str, now: chrono::DateTime<chrono::Local>) -> Option<i64> {
+    use chrono::{Local, NaiveDateTime, NaiveTime, TimeZone};
+    let s = s.trim();
+    if let Some(n) = s.strip_prefix('+') {
+        let (num, unit) = n.split_at(n.len().checked_sub(1)?);
+        let secs = match unit {
+            "m" => 60,
+            "h" => 3600,
+            "d" => 86_400,
+            _ => return None,
+        };
+        return Some(now.timestamp() + num.parse::<i64>().ok().filter(|&n| n > 0)? * secs);
+    }
+    let at = if let Ok(t) = NaiveTime::parse_from_str(s, "%H:%M") {
+        let today = now.date_naive().and_time(t);
+        let day = if Local.from_local_datetime(&today).earliest()? > now { today } else { today + chrono::Duration::days(1) };
+        Local.from_local_datetime(&day).earliest()?
+    } else {
+        let d = NaiveDateTime::parse_from_str(&s.replacen('T', " ", 1), "%Y-%m-%d %H:%M").ok()?;
+        Local.from_local_datetime(&d).earliest()?
+    };
+    (at > now).then(|| at.timestamp())
+}
+
 /// A duration as the status shows it: "42s", "3m", "1h5m".
 pub fn elapsed(d: Duration) -> String {
     let s = d.as_secs();
@@ -1204,6 +1285,64 @@ mod tests {
         hub.set_roster(vec!["alice".into()]);
         hub.post("semih", "say", "@carol's branch needs a rebase, who takes it?").unwrap();
         assert!(hub.lock().agents.iter().any(|s| s.name == "alice" && s.mentioned > 0));
+    }
+
+    #[test]
+    fn a_scheduled_task_waits_off_the_board_then_wakes_its_owner() {
+        let db = stoolap::Database::open_in_memory().unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let hub = Hub::new(Session::new(db.clone()).unwrap()).unwrap();
+        hub.join("alice");
+        hub.join("bob");
+        let mut body = String::new();
+        let id = hub.add_task_due("measure the trial", "semih", None, &[], i64::MAX, Some((1000, Some("bob"))), &mut body).unwrap().unwrap();
+        assert!(body.contains(", scheduled for ") && body.contains(" for @bob: measure the trial"), "{body}");
+        let open = hub.add_task_due("look again", "alice", None, &[], i64::MAX, Some((2000, None)), &mut body).unwrap().unwrap();
+        let mut board = String::new();
+        hub.board(&mut board).unwrap();
+        assert!(board.contains(&format!("task {id} (scheduled for {}, @bob) measure the trial", local_time(1000))), "{board}");
+        // before its time it stays, and no one is woken; the notice of its
+        // adding names bob but is collab's, so wakes no one either
+        assert_eq!(hub.fire_due(999).unwrap(), 0);
+        assert!(hub.lock().agents.iter().all(|s| s.mentioned == 0));
+        let mut title = String::new();
+        assert!(matches!(hub.write(|s| s.claim(id, "alice", &mut title)).unwrap(), Some(crate::store::Refusal::Held { .. })));
+        // at its time: claimed by bob, and bob alone woken
+        assert_eq!(hub.fire_due(1500).unwrap(), 1);
+        assert!(hub.lock().agents.iter().any(|s| s.name == "bob" && s.mentioned > 0));
+        assert!(hub.lock().agents.iter().all(|s| s.name == "bob" || s.mentioned == 0));
+        board.clear();
+        hub.board(&mut board).unwrap();
+        assert!(board.contains(&format!("task {id} (@bob) measure the trial")), "{board}");
+        // one past its time when collab starts again comes on at once,
+        // open, and wakes everyone; once only
+        let hub = Hub::new(Session::new(db).unwrap()).unwrap();
+        hub.join("alice");
+        assert_eq!(hub.fire_due(5000).unwrap(), 1);
+        assert_eq!(hub.fire_due(6000).unwrap(), 0);
+        assert!(hub.lock().agents.iter().all(|s| s.mentioned > 0));
+        board.clear();
+        hub.board(&mut board).unwrap();
+        assert!(board.contains(&format!("task {open} (open) look again")), "{board}");
+    }
+
+    #[test]
+    fn times_a_task_is_scheduled_for() {
+        use chrono::TimeZone;
+        let now = chrono::Local.with_ymd_and_hms(2026, 12, 7, 20, 0, 0).unwrap();
+        let at = |y, mo, d, h, mi| chrono::Local.with_ymd_and_hms(y, mo, d, h, mi, 0).unwrap().timestamp();
+        assert_eq!(parse_due("+30m", now), Some(now.timestamp() + 1800));
+        assert_eq!(parse_due("+2h", now), Some(now.timestamp() + 7200));
+        assert_eq!(parse_due("+1d", now), Some(now.timestamp() + 86_400));
+        // a time of day today, else tomorrow
+        assert_eq!(parse_due("21:30", now), Some(at(2026, 12, 7, 21, 30)));
+        assert_eq!(parse_due("18:00", now), Some(at(2026, 12, 8, 18, 0)));
+        assert_eq!(parse_due("2026-12-08 09:15", now), Some(at(2026, 12, 8, 9, 15)));
+        assert_eq!(parse_due("2026-12-08T09:15", now), Some(at(2026, 12, 8, 9, 15)));
+        // past, or not a time
+        for s in ["2026-12-01 10:00", "+0m", "+5s", "+m", "tomorrow", "25:00", ""] {
+            assert_eq!(parse_due(s, now), None, "{s}");
+        }
     }
 
     #[test]

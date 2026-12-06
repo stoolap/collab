@@ -331,6 +331,24 @@ fn a_measurement_is_kept_with_its_task_and_said_with_the_first() {
 }
 
 #[test]
+fn a_task_with_at_is_scheduled_off_the_board() {
+    let g = group();
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    let (t, err) = a.call("task", json!({"title": "x", "at": "soon"}));
+    assert!(err && t.starts_with("at \"soon\": not a time to come"), "{t}");
+    let (t, err) = a.call("task", json!({"title": "measure the trial", "at": "+1d", "claim": true}));
+    assert!(!err && t.starts_with("added task 1, scheduled for ") && t.ends_with(": collab wakes you then"), "{t}");
+    // not open meanwhile: no one claims it, and the board says when
+    let (t, err) = b.call("claim", json!({"id": 1}));
+    assert!(err || t.contains("scheduled"), "{t}");
+    let (t, _) = b.call("read", json!({}));
+    assert!(t.contains("task 1 (scheduled for ") && t.contains(", @alice) measure the trial"), "{t}");
+    let (t, _) = b.call("query", json!({"sql": "SELECT status, owner FROM tasks WHERE id = 1"}));
+    assert_eq!(t, "status | owner\nscheduled | alice");
+}
+
+#[test]
 fn a_measurement_is_kept_at_the_commit_it_names() {
     let g = group();
     let root = &g.paths.root;
