@@ -31,7 +31,7 @@ pub struct Paths {
 
 impl Paths {
     pub fn for_dir(dir: &Path) -> io::Result<Paths> {
-        let root = dir.canonicalize()?;
+        let root = canonical(dir)?;
         let id = fnv1a(root.as_os_str().as_encoded_bytes());
         let data = home_data(&root)?;
         let sock = match (std::env::var_os("COLLAB_HOME"), std::env::var_os("XDG_RUNTIME_DIR")) {
@@ -46,7 +46,7 @@ impl Paths {
     /// directory at or above it where a group has run (its database is
     /// there), as git finds its repository from a subdirectory; else `dir`'s.
     pub fn near(dir: &Path) -> io::Result<Paths> {
-        for d in dir.canonicalize()?.ancestors() {
+        for d in canonical(dir)?.ancestors() {
             let p = Paths::for_dir(d)?;
             if p.data.join("db").exists() {
                 return Ok(p);
@@ -141,6 +141,17 @@ pub fn claude() -> PathBuf {
     local.unwrap_or_else(|| "claude".into())
 }
 
+/// `dir`'s absolute path with its links resolved, as `canonicalize`; on
+/// Windows that is a verbatim `\\?\C:\…`, which the screen, status and
+/// doctor would show and git and claude get as arguments: a drive's path
+/// is given plain, `C:\…`.
+pub fn canonical(dir: &Path) -> io::Result<PathBuf> {
+    let p = dir.canonicalize()?;
+    let plain =
+        p.to_str().and_then(|s| s.strip_prefix(r"\\?\")).filter(|s| matches!(s.as_bytes(), [d, b':', b'\\', ..] if d.is_ascii_alphabetic())).map(PathBuf::from);
+    Ok(plain.unwrap_or(p))
+}
+
 fn fnv1a(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, &b| (h ^ b as u64).wrapping_mul(0x100_0000_01b3))
 }
@@ -169,7 +180,9 @@ mod tests {
         // SAFETY: this test alone reads or sets COLLAB_HOME
         unsafe { std::env::set_var("COLLAB_HOME", &home) };
         let p = Paths::for_dir(&root).unwrap();
-        let root = root.canonicalize().unwrap();
+        // a drive's path, not Windows' verbatim \\?\C:\…
+        assert!(!p.root.to_string_lossy().starts_with(r"\\?\"), "{}", p.root.display());
+        let root = canonical(&root).unwrap();
         let id = format!("{:08x}", fnv1a(root.as_os_str().as_encoded_bytes()) >> 32);
         assert_eq!(p.data, home.join("api").join(&id));
         assert_eq!(p.sock, p.data.join("sock"));

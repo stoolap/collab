@@ -428,7 +428,7 @@ fn group(cmd: &str, args: &[String]) -> std::io::Result<()> {
     }
     let paths = Paths::near(Path::new("."))?;
     // a group above here: say whose, so a say never lands there unseen
-    if paths.root != Path::new(".").canonicalize()? {
+    if paths.root != collab::paths::canonical(Path::new("."))? {
         eprintln!("collab: the group of {}", paths.root.display());
     }
     let out = shim::ask(&paths, &person(), cmd, &arg, &body)?;
