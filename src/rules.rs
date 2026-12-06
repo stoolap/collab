@@ -354,28 +354,51 @@ fn resolve(cwd: &Path, path: &str) -> PathBuf {
 
 /// Why member `name`'s Bash `command` at `cwd` is refused: it writes a file
 /// in its worktree (or in collab's data `data`) with a redirect (`>`, `>>`,
-/// `&>`) or `tee`, a change no Edit shows, as `sed -i` is. Writing to
-/// /dev/null, outside the tree (/tmp) or to a `$variable`'s path goes on;
+/// `&>`) or `tee`, a change no Edit shows, as `sed -i` is. A leading `~`,
+/// `$HOME` (`home`) or a variable set earlier in the command is put in
+/// first. Writing to /dev/null, outside the tree (/tmp) or to another
+/// variable's path goes on;
 /// so does fd plumbing (`2>&1`) and what a heredoc's body, a quote or a
 /// comment holds. A `cd` in the command moves where a relative path is.
 /// What `bash -c` or `eval` runs is read too, and a `cp` or `mv` into
 /// collab's data, past the member's own tree, is refused as an Edit there
 /// is (`closed`).
-fn redirected(data: &Path, name: Option<&str>, cwd: &Path, command: &str) -> Option<String> {
+fn redirected(data: &Path, name: Option<&str>, cwd: &Path, home: Option<&Path>, command: &str) -> Option<String> {
     let own = own_tree(data, name, cwd);
-    writes(data, own.as_deref(), cwd, Some(cwd.to_path_buf()), command, 0)
+    writes(data, own.as_deref(), cwd, home, Some(cwd.to_path_buf()), command, 0)
+}
+
+/// Word `t` with a leading `~`, `$HOME`, `${HOME}` or `$NAME` set earlier
+/// in the command (`vars`) put in, as the shell would; none when it starts
+/// with a variable this cannot tell (Fable via semih #6921 §1).
+fn expand(t: &str, vars: &[(String, String)], home: Option<&Path>) -> Option<String> {
+    let home = || home.map(|h| h.to_string_lossy().into_owned());
+    if t == "~" || t.starts_with("~/") {
+        return Some(format!("{}{}", home()?, &t[1..]));
+    }
+    let Some(v) = t.strip_prefix('$') else { return Some(t.to_owned()) };
+    let (var, rest) = match v.strip_prefix('{') {
+        Some(b) => b.split_once('}')?,
+        None => v.split_at(v.find(|c: char| !c.is_ascii_alphanumeric() && c != '_').unwrap_or(v.len())),
+    };
+    let value = vars.iter().rev().find(|(n, _)| n == var).map(|(_, v)| v.clone()).or_else(|| if var == "HOME" { home() } else { None })?;
+    Some(value + rest)
 }
 
 /// `redirected` for `command` run from `here`: none after a cd to where
 /// this cannot tell ($dir, ~, -).
-fn writes(data: &Path, own: Option<&Path>, cwd: &Path, mut here: Option<PathBuf>, command: &str, depth: u32) -> Option<String> {
+#[allow(clippy::too_many_arguments)]
+fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut here: Option<PathBuf>, command: &str, depth: u32) -> Option<String> {
+    // the variables the command set so far (A=../../rules; rm $A)
+    let mut vars: Vec<(String, String)> = Vec::new();
     // where `t` from `here` is, when it is a file this can tell
-    let at = |here: &Option<PathBuf>, t: &str| {
-        if t.starts_with(['$', '~']) || t.starts_with("/dev/") {
+    let at = |here: &Option<PathBuf>, t: &str, vars: &[(String, String)]| {
+        let t = expand(t, vars, home)?;
+        if t.starts_with("/dev/") || t.starts_with(['~', '$']) {
             return None;
         }
         match here {
-            Some(h) => Some(resolve(h, t)),
+            Some(h) => Some(resolve(h, &t)),
             // from where this cannot tell: only a whole path is known
             None if t.starts_with('/') => Some(PathBuf::from(t)),
             None => None,
@@ -395,28 +418,32 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, mut here: Option<PathBuf>
         for (i, w) in cmd.iter().enumerate() {
             if let (Word::Op(op), Some(Word::Text(t, _))) = (w, cmd.get(i + 1))
                 && matches!(op.as_str(), ">" | ">>" | ">|" | "&>" | "&>>")
-                && at(&here, t).is_some_and(|a| ours(&a))
+                && at(&here, t, &vars).is_some_and(|a| ours(&a))
             {
                 return Some(refused(t));
             }
         }
         let args = texts(cmd);
-        let Some((first, rest)) = args.get(command_at(&args)..).and_then(|a| a.split_first()) else {
+        let start = command_at(&args);
+        // only assignments: what a later $NAME is
+        if start == args.len() {
+            vars.extend(args.iter().filter_map(|a| a.split_once('=')).map(|(n, v)| (n.to_owned(), v.to_owned())));
             continue;
-        };
+        }
+        let (prefix, first, rest) = (&args[..start], args[start], &args[start + 1..]);
         let name = program(first);
         match name {
-            // a cd with no directory goes home
-            "cd" => here = rest.first().and_then(|t| here.as_ref().filter(|_| !t.starts_with(['$', '~', '-'])).map(|h| resolve(h, t))),
+            // a cd with no directory goes home; cd - goes where this cannot tell
+            "cd" => here = rest.first().map_or(home.map(Path::to_path_buf), |t| if t.starts_with('-') { None } else { at(&here, t, &vars) }),
             "tee" => {
-                if let Some(t) = rest.iter().filter(|t| !t.starts_with('-')).find(|t| at(&here, t).is_some_and(|a| ours(&a))) {
+                if let Some(t) = rest.iter().filter(|t| !t.starts_with('-')).find(|t| at(&here, t, &vars).is_some_and(|a| ours(&a))) {
                     return Some(refused(t));
                 }
             }
             // a copy reads its sources: only where it writes counts
             "cp" => {
                 if let Some(t) = copied_to(rest)
-                    && let Some(a) = at(&here, t)
+                    && let Some(a) = at(&here, t, &vars)
                     && shut(&a)
                 {
                     return Some(format!(
@@ -426,17 +453,32 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, mut here: Option<PathBuf>
                 }
             }
             "bash" | "sh" | "zsh" | "dash" | "eval" if depth < 3 && inner(name, rest).is_some() => {
-                if let Some(why) = inner(name, rest).and_then(|c| writes(data, own, cwd, here.clone(), &c, depth + 1)) {
+                if let Some(why) = inner(name, rest).and_then(|c| writes(data, own, cwd, home, here.clone(), &c, depth + 1)) {
                     return Some(why);
                 }
             }
+            // another member's branch made, moved or deleted from here
+            "git" if !git_reads(rest) && others_branch(own, rest).is_some() => {
+                return Some(format!(
+                    "this git changes {}, another member's branch: not yours to change. Post what should change in it, or ask the person",
+                    others_branch(own, rest).unwrap_or_default()
+                ));
+            }
             // anything else that reaches collab's data or another's tree,
-            // by a path or by a cd there, runs only if it reads (Fable via
-            // semih #6834 §3): rm, ln, dd of=, git -C ../alice reset
+            // by a path (its own, an assignment before it: GIT_DIR=) or by
+            // a cd there, runs only if it reads (Fable via semih #6834 §3):
+            // rm, ln, dd of=, git -C ../alice reset
             _ if !reads(name, rest) && !built(first) => {
                 let hit = here.clone().filter(|h| shut(h)).or_else(|| {
                     let sed = if name == "sed" { sed_written(rest) } else { Vec::new() };
-                    std::iter::once(*first).chain(rest.iter().copied()).flat_map(paths).chain(sed).find_map(|t| at(&here, t).filter(|a| shut(a)))
+                    prefix
+                        .iter()
+                        .chain(std::iter::once(&first))
+                        .chain(rest.iter())
+                        .copied()
+                        .flat_map(paths)
+                        .chain(sed)
+                        .find_map(|t| at(&here, t, &vars).filter(|a| shut(a)))
                 });
                 if let Some(a) = hit {
                     return Some(format!(
@@ -491,6 +533,12 @@ fn reads(name: &str, rest: &[&str]) -> bool {
         | "readlink" | "basename" | "dirname" | "pwd" | "echo" | "printf" | "test" | "[" | "true" | "sort" | "uniq" | "cut" | "jq" | "less" | "nl"
         | "sha256sum" | "md5sum" | "xxd" | "od" | "strings" => true,
         "sed" => sed_written(rest).is_empty(),
+        // a program that prints: none that writes (>), pipes or runs
+        "awk" | "gawk" | "mawk" => !rest.iter().any(|a| a.starts_with("-f") || a.starts_with("-i") || a.contains(['>', '|']) || a.contains("system")),
+        // a script of one's own in /tmp, reading what it is given
+        "python" | "python3" => {
+            rest.iter().find(|a| !a.starts_with('-')).is_some_and(|s| s.starts_with("/tmp/")) && !rest.contains(&"-c") && !rest.contains(&"-m")
+        }
         "find" => !rest.iter().any(|a| a.starts_with("-exec") || a.starts_with("-ok") || a.starts_with("-fprint") || matches!(*a, "-delete" | "-fls")),
         "cargo" => {
             matches!(sub(), Some("build" | "b" | "check" | "c" | "test" | "t" | "clippy" | "run" | "r" | "bench" | "doc" | "tree" | "metadata"))
@@ -529,6 +577,19 @@ fn git_reads(args: &[&str]) -> bool {
         }
     }
     true
+}
+
+/// The other member's branch (collab/alice) git's `args` name, when they
+/// make, move, delete or push one: `git branch -D collab/alice`; a member's
+/// own tree `own` names its own.
+fn others_branch<'a>(own: Option<&Path>, args: &[&'a str]) -> Option<&'a str> {
+    let mine = own.and_then(Path::file_name).and_then(|n| n.to_str());
+    let sub = args.iter().position(|a| matches!(*a, "branch" | "update-ref" | "push"))?;
+    args[sub + 1..].iter().copied().find(|a| {
+        let r = a.trim_start_matches(['+', ':']);
+        let r = r.rsplit_once(':').map_or(r, |(_, dst)| dst);
+        r.strip_prefix("refs/heads/").unwrap_or(r).strip_prefix("collab/").is_some_and(|n| Some(n) != mine)
+    })
 }
 
 /// Whether a program is one a build made (target/release/collab): running
@@ -729,7 +790,7 @@ pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
     let cwd = Path::new(e["cwd"].as_str().unwrap_or(""));
     let message = closed(data, name, cwd, tool, &e["tool_input"])
         .or_else(|| match (tool, e["tool_input"]["command"].as_str()) {
-            ("Bash", Some(c)) if !cwd.as_os_str().is_empty() => redirected(data, name, cwd, c),
+            ("Bash", Some(c)) if !cwd.as_os_str().is_empty() => redirected(data, name, cwd, std::env::home_dir().as_deref(), c),
             _ => None,
         })
         .or_else(|| runs(e["tool_input"]["command"].as_str().filter(|_| tool == "Bash")?, 0))
@@ -864,7 +925,7 @@ mod tests {
         // follows it in the quotes is no redirect
         let dir = tempfile::tempdir().unwrap();
         let quoted = "grep -n \"fn a\\|\\\"review\\\" =>\" src/*.rs src/tui/*.rs | head";
-        assert_eq!(redirected(dir.path(), Some("bob"), dir.path(), quoted), None);
+        assert_eq!(redirected(dir.path(), Some("bob"), dir.path(), None, quoted), None);
         // through the hook, with no rules file
         let event = json!({ "tool_name": "Bash", "tool_input": { "command": "sed -Ei x f" } }).to_string();
         assert!(hook(dir.path(), Some("bob"), &event).is_some_and(|o| o.contains("deny") && o.contains("not sed in place")));
@@ -904,7 +965,7 @@ mod tests {
     fn a_redirect_or_tee_into_the_worktree_is_a_change_refused() {
         let data = Path::new("/h/.collab/p/1");
         let cwd = Path::new("/h/.collab/p/1/worktrees/bob");
-        let said = |c: &str| redirected(data, Some("bob"), cwd, c);
+        let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/h")), c);
         for c in [
             "cat >> src/x.rs <<EOF\nfn x() {}\nEOF",
             "echo x > a.txt",
@@ -973,7 +1034,7 @@ mod tests {
         // Fable via semih #6834 §3: what got through 706's rules
         let data = Path::new("/h/.collab/p/1");
         let cwd = Path::new("/h/.collab/p/1/worktrees/bob");
-        let said = |c: &str| redirected(data, Some("bob"), cwd, c);
+        let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/h")), c);
         for c in [
             "rm ../../rules",
             "rm -rf ../../db",
@@ -1044,6 +1105,47 @@ mod tests {
         }
         for c in ["git push origin main", "git push origin collab/bob", "git push -u origin collab/bob", "gh pr merge 12 --squash", "s=x; $s -i f"] {
             assert_eq!(runs(c, 0), None, "{c}");
+        }
+    }
+
+    #[test]
+    fn home_and_variables_are_put_in_before_a_path_is_judged() {
+        // Fable via semih #6921 §1: ~ and $HOME, the natural spelling, got through
+        let data = Path::new("/h/.collab/p/1");
+        let cwd = Path::new("/h/.collab/p/1/worktrees/bob");
+        let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/h")), c);
+        for c in [
+            "rm ~/.collab/p/1/rules",
+            "echo x > ~/.collab/p/1/check",
+            "rm $HOME/.collab/p/1/rules",
+            "rm \"$HOME\"/.collab/p/1/rules",
+            "rm ${HOME}/.collab/p/1/rules",
+            "cd ~/.collab/p/1 && rm rules",
+            "cd && rm .collab/p/1/rules",
+            "cd $HOME/.collab/p/1/worktrees/alice && git reset --hard",
+            "GIT_DIR=../alice/.git git reset --hard",
+            "A=../../rules; rm $A",
+            "git branch -D collab/alice",
+            "git update-ref -d refs/heads/collab/alice",
+        ] {
+            assert!(said(c).is_some(), "{c}");
+        }
+        // reads stay, one's own branch and home outside the data too
+        for c in [
+            "awk '{print $1}' ../alice/src/a.rs",
+            "python3 -I /tmp/scan.py ../alice/src/a.rs",
+            "cat ~/.collab/p/1/rules",
+            "rm ~/notes.txt",
+            "cd && ls",
+            "git branch -d collab/bob",
+            "A=/tmp/x; rm $A",
+            "rm $TMPDIR/x",
+        ] {
+            assert_eq!(said(c), None, "{c}");
+        }
+        // awk that writes, a python -c, are no reads
+        for c in ["awk '{print > \"x\"}' ../alice/a.rs", "python3 -c 'print(1)' ../alice/a.rs", "python3 ../alice/x.py"] {
+            assert!(said(c).is_some(), "{c}");
         }
     }
 
