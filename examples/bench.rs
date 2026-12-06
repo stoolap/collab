@@ -22,10 +22,10 @@
 
 use std::alloc::{GlobalAlloc, Layout};
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::Instant;
 
+use collab::ipc::{self, Stream};
 use collab::paths::Paths;
 use collab::server;
 use stoolap_jemalloc::Jemalloc;
@@ -61,15 +61,15 @@ unsafe impl GlobalAlloc for Counting {
 static GLOBAL: Counting = Counting(Jemalloc::new());
 
 struct Client {
-    r: BufReader<UnixStream>,
-    w: UnixStream,
+    r: BufReader<Stream>,
+    w: Stream,
     line: Vec<u8>,
 }
 
 impl Client {
     fn join(paths: &Paths, name: &str) -> Client {
-        let w = UnixStream::connect(&paths.sock).unwrap();
-        let mut c = Client { r: BufReader::new(w.try_clone().unwrap()), w, line: Vec::with_capacity(1 << 20) };
+        let w = ipc::connect(&paths.sock).unwrap();
+        let mut c = Client { r: BufReader::new(ipc::clone(&w).unwrap()), w, line: Vec::with_capacity(1 << 20) };
         writeln!(c.w, "collab-hello {name}").unwrap();
         c.rt(br#"{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}
 "#);

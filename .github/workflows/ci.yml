@@ -30,8 +30,8 @@ jobs:
       - run: cargo test -q
       - run: cargo clippy --all-targets -q -- -D warnings
 
-  # Windows (plan #6401): it fails until the socket, the process tree and
-  # the shell are ported (tasks 675, 676, 678); then it is required
+  # Windows (plan #6401): builds clean; required once its tests are seen
+  # passing on a run
   windows:
     runs-on: windows-latest
     continue-on-error: true

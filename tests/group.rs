@@ -13,12 +13,12 @@
 // limitations under the License.
 
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::net::UnixStream;
 use std::sync::{Arc, Barrier};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use collab::hub::Hub;
+use collab::ipc::{self, Stream};
 use collab::paths::Paths;
 use collab::{server, shim};
 use serde_json::{Value, json};
@@ -37,8 +37,8 @@ fn group() -> Group {
 }
 
 struct Client {
-    r: BufReader<UnixStream>,
-    w: UnixStream,
+    r: BufReader<Stream>,
+    w: Stream,
     next: u64,
     brief: String,
 }
@@ -54,9 +54,9 @@ impl Client {
     }
 
     fn hello(g: &Group, name: &str, mode: &str) -> Client {
-        let w = UnixStream::connect(&g.paths.sock).unwrap();
-        w.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
-        let mut c = Client { r: BufReader::new(w.try_clone().unwrap()), w, next: 0, brief: String::new() };
+        let w = ipc::connect(&g.paths.sock).unwrap();
+        ipc::read_timeout(&w, Some(Duration::from_secs(10))).unwrap();
+        let mut c = Client { r: BufReader::new(ipc::clone(&w).unwrap()), w, next: 0, brief: String::new() };
         writeln!(c.w, "collab-hello {name}{mode}").unwrap();
         let id = c.send("initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}));
         let r = c.recv();
@@ -398,8 +398,8 @@ fn bad_calls_are_refused() {
 fn a_name_joins_once() {
     let g = group();
     let _a = Client::join(&g, "alice");
-    let mut s = UnixStream::connect(&g.paths.sock).unwrap();
-    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut s = ipc::connect(&g.paths.sock).unwrap();
+    ipc::read_timeout(&s, Some(Duration::from_secs(5))).unwrap();
     writeln!(s, "collab-hello alice").unwrap();
     let mut line = String::new();
     // the server closes the second connection without a word
@@ -411,8 +411,8 @@ fn only_the_roster_joins() {
     let g = group();
     g.hub.set_roster(vec!["alice".into()]);
     let _a = Client::join(&g, "alice");
-    let mut s = UnixStream::connect(&g.paths.sock).unwrap();
-    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut s = ipc::connect(&g.paths.sock).unwrap();
+    ipc::read_timeout(&s, Some(Duration::from_secs(5))).unwrap();
     writeln!(s, "collab-hello zed").unwrap();
     let mut line = String::new();
     // the server closes a name outside the roster without a word
@@ -960,9 +960,9 @@ fn a_side_questions_fork_answers_as_the_member_and_joins_nothing() {
         r["result"].clone()
     };
     for _ in 0..2 {
-        let w = UnixStream::connect(&g.paths.sock).unwrap();
-        w.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
-        let mut f = Client { r: BufReader::new(w.try_clone().unwrap()), w, next: 0, brief: String::new() };
+        let w = ipc::connect(&g.paths.sock).unwrap();
+        ipc::read_timeout(&w, Some(Duration::from_secs(10))).unwrap();
+        let mut f = Client { r: BufReader::new(ipc::clone(&w).unwrap()), w, next: 0, brief: String::new() };
         writeln!(f.w, "collab-hello alice btw").unwrap();
         // the member's brief and tools: its prompt cache's key
         f.send("initialize", json!({"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "0"}}));
@@ -1904,19 +1904,23 @@ fn the_person_works_with_the_group_from_the_shell() {
     }
     // a say is read to its length, its writing not ended, as a named pipe
     // cannot end it (task 675); an older collab's, with no length, to its end
-    let mut s = UnixStream::connect(&g.paths.sock).unwrap();
-    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut s = ipc::connect(&g.paths.sock).unwrap();
+    ipc::read_timeout(&s, Some(Duration::from_secs(5))).unwrap();
     s.write_all(b"collab-cli semih say 8\nhi\nthere").unwrap();
     let mut out = String::new();
     std::io::Read::read_to_string(&mut s, &mut out).unwrap();
     assert_eq!(out, "#4");
     a.read_until("#4 semih [say] hi\nthere\n");
-    let mut s = UnixStream::connect(&g.paths.sock).unwrap();
-    s.write_all(b"collab-cli semih say \nold").unwrap();
-    s.shutdown(std::net::Shutdown::Write).unwrap();
-    out.clear();
-    std::io::Read::read_to_string(&mut s, &mut out).unwrap();
-    assert_eq!(out, "#5");
+    // a named pipe has no half close to end it with
+    #[cfg(unix)]
+    {
+        let mut s = ipc::connect(&g.paths.sock).unwrap();
+        s.write_all(b"collab-cli semih say \nold").unwrap();
+        ipc::shutdown_write(&s).unwrap();
+        out.clear();
+        std::io::Read::read_to_string(&mut s, &mut out).unwrap();
+        assert_eq!(out, "#5");
+    }
 }
 
 #[test]

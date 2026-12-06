@@ -8019,6 +8019,7 @@ fn light_ground() -> bool {
 }
 
 /// Whether an OSC 11 answer ("…rgb:ffff/ffff/ffff…") names a light colour.
+#[cfg(any(unix, test))]
 fn is_light(answer: &str) -> bool {
     let Some(rgb) = answer.split("rgb:").nth(1) else { return false };
     let parts: Vec<f64> = rgb

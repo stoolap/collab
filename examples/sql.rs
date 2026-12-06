@@ -75,6 +75,12 @@ impl Insns {
         Insns(fd as i32)
     }
 
+    #[cfg(not(unix))]
+    fn read(&self) -> u64 {
+        unreachable!("open panicked before counter {} is read", self.0)
+    }
+
+    #[cfg(unix)]
     fn read(&self) -> u64 {
         let mut v = 0u64;
         // SAFETY: reads 8 bytes into v from a counter fd.

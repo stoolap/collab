@@ -37,6 +37,21 @@ pub fn shutdown_write(s: &Stream) -> io::Result<()> {
     return io::Write::flush(&mut &*s);
 }
 
+/// A second handle on `s`: one reads while the other writes.
+pub fn clone(s: &Stream) -> io::Result<Stream> {
+    #[cfg(windows)]
+    use interprocess::TryClone;
+    s.try_clone()
+}
+
+/// How long a read on `s` waits; None, for ever.
+pub fn read_timeout(s: &Stream, t: Option<std::time::Duration>) -> io::Result<()> {
+    #[cfg(unix)]
+    return s.set_read_timeout(t);
+    #[cfg(windows)]
+    return s.set_recv_timeout(t);
+}
+
 /// A named pipe's name for socket `path`: the path, its separators and
 /// drive's colon made dashes, as a pipe's name holds no backslash.
 #[cfg(windows)]
