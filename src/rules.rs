@@ -181,6 +181,39 @@ fn redirected(data: &Path, name: Option<&str>, cwd: &Path, command: &str) -> Opt
     ))
 }
 
+/// Why a Bash `command` is refused: it runs find (or bfs, Claude Code's)
+/// from the disk's root or the `home` directory, a search that takes
+/// every core for minutes (semih #6314); one in the worktree goes on.
+fn wide(command: &str, home: Option<&Path>) -> Option<String> {
+    let (mut find, mut start) = (false, true);
+    for w in shell_words(command) {
+        match w {
+            Word::Op(op) => {
+                start = matches!(op.as_str(), "|" | "||" | "&&" | ";" | "&" | "\n" | "(" | ")");
+                find = false;
+                continue;
+            }
+            Word::Text(t, _) if start => find = t == "find" || t == "bfs",
+            // find's options before its paths; its expression ends them
+            Word::Text(t, _) if find && matches!(t.as_str(), "-H" | "-L" | "-P" | "-E" | "-X" | "-s" | "-x") => {}
+            Word::Text(t, _) if find && (t.starts_with('-') || t == "!") => find = false,
+            Word::Text(t, _) if find => {
+                let p = t.trim_end_matches('/');
+                let homed = matches!(p, "" | "~" | "$HOME" | "${HOME}") || home.is_some_and(|h| Path::new(p) == h);
+                if homed {
+                    return Some(format!(
+                        "find {t} searches the whole disk or home: it takes every core for minutes. Search in your worktree \
+                         (`find . …`, or the Glob and Grep tools); what is not there, ask for or fetch, do not hunt for"
+                    ));
+                }
+            }
+            Word::Text(..) => {}
+        }
+        start = false;
+    }
+    None
+}
+
 /// A shell command's words and operators, as far as a redirect's target
 /// needs: quotes keep a word whole, a heredoc's body is left out, a
 /// digit before `>` (2>) is part of the operator, and `>&` takes its fd. A
@@ -339,7 +372,8 @@ fn looped(data: &Path, name: &str, tool: &str, input: &serde_json::Value) -> Opt
 }
 
 /// The hook: Claude Code's PreToolUse event in, a refusal out when a rule
-/// is broken, a file of collab's is edited by member `name`, or `name`
+/// is broken, a file of collab's is edited by member `name`, a find
+/// searches the whole disk, or `name`
 /// makes the call it loops on once more; nothing (the
 /// call goes on) otherwise, also when the rules or the event cannot be
 /// read: a rule never stops the work by failing.
@@ -350,6 +384,10 @@ pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
     let message = closed(data, name, cwd, tool, &e["tool_input"])
         .or_else(|| match (tool, e["tool_input"]["command"].as_str()) {
             ("Bash", Some(c)) if !cwd.as_os_str().is_empty() => redirected(data, name, cwd, c),
+            _ => None,
+        })
+        .or_else(|| match (tool, e["tool_input"]["command"].as_str()) {
+            ("Bash", Some(c)) => wide(c, std::env::var_os("HOME").as_deref().map(Path::new)),
             _ => None,
         })
         .or_else(|| looped(data, name?, tool, &e["tool_input"]))
@@ -477,6 +515,38 @@ mod tests {
         let cwd = dir.path().join("worktrees/bob");
         let event = json!({ "tool_name": "Bash", "cwd": cwd, "tool_input": { "command": "echo x >> src/a.rs" } }).to_string();
         assert!(hook(dir.path(), Some("bob"), &event).is_some_and(|o| o.contains("deny") && o.contains("src/a.rs")));
+    }
+
+    #[test]
+    fn a_find_over_the_whole_disk_or_home_is_refused() {
+        let home = Some(Path::new("/Users/semih"));
+        for c in [
+            "find / -name \"capturing_block.test\" -path \"*Fixtures*\" 2>/dev/null | head; ls ../chris",
+            "find / -name 'block_with_template*'",
+            "cd src && find ~ -name x",
+            "find ~/ -type f",
+            "find $HOME -name x",
+            "find -L /Users/semih/ -name x",
+            "bfs / -name x",
+            "find . /",
+        ] {
+            assert!(wide(c, home).is_some_and(|m| m.contains("whole disk") && m.contains("Glob and Grep")), "{c}");
+        }
+        for c in [
+            "find . -name x",
+            "find src -name '*.rs'",
+            "find /tmp -name x",
+            "find ~/go/src/x -name y",
+            "find . -path / -prune",
+            "grep -rn find /",
+            "git commit -m \"refuse find / in the hook\"",
+            "ls /",
+        ] {
+            assert_eq!(wide(c, home), None, "{c}");
+        }
+        // through the hook, as Claude Code gives it, with no cwd nor rules
+        let event = json!({ "tool_name": "Bash", "tool_input": { "command": "find / -name x" } }).to_string();
+        assert!(hook(Path::new("/nonexistent"), Some("carol"), &event).is_some_and(|o| o.contains("deny")));
     }
 
     #[test]
