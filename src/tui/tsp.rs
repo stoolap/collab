@@ -49,6 +49,8 @@ pub(super) const MEMBER_SHOWN: usize = 60;
 pub(super) const COMMITS_SHOWN: usize = 5;
 /// How many of the stream's latest messages /copy lists.
 const COPY_SHOWN: usize = 20;
+/// How many of the last tasks done the board lists under "finished".
+const FINISHED: usize = 10;
 /// The composer's id: `dock` region, key `ed`.
 const EDITOR: &str = "dock.line.ed";
 /// The reply under a post read in My messages.
@@ -2497,7 +2499,10 @@ impl App {
                 }
             }
         }
-        if tops.is_empty() {
+        // the last tasks done, which left the board (semih #6883)
+        let mut finished = Vec::new();
+        let _ = self.hub.finished(FINISHED, &mut finished);
+        if tops.is_empty() && finished.is_empty() {
             return None;
         }
         let mut phases = Vec::new();
@@ -2530,8 +2535,21 @@ impl App {
         lone.sort_by_key(|p| std::cmp::Reverse(number(&p["id"])));
         if !lone.is_empty() {
             // alone, an untitled phase draws no row of its own
-            let title = if phases.is_empty() { None } else { Some("other tasks") };
+            let title = if phases.is_empty() && finished.is_empty() { None } else { Some("other tasks") };
             phases.push(serde_json::json!({ "id": "tasks", "title": title, "items": lone }));
+        }
+        if !finished.is_empty() {
+            let items: Vec<serde_json::Value> = finished
+                .iter()
+                .map(|(n, title, owner)| {
+                    let mut item = serde_json::json!({ "id": n.to_string(), "text": format!("{n} · {title}"), "status": "done" });
+                    if let Some(o) = owner {
+                        item["note"] = format!("@{o}").into();
+                    }
+                    item
+                })
+                .collect();
+            phases.push(serde_json::json!({ "id": "finished", "title": "finished", "items": items }));
         }
         // a task's measurements in its line's note: "q6 12.5 → 7.25 ms (3)"
         // (poll 11)

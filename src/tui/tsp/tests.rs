@@ -286,6 +286,31 @@ fn a_turn_ends_with_a_receipt() {
 }
 
 #[test]
+fn the_board_lists_the_last_tasks_done_under_finished() {
+    // semih #6883: a task done alone left the board, and no panel showed it
+    let app = App::offline(&["alice"]);
+    let mut t = String::new();
+    app.hub.add_task("Lexer: the EOF case", "semih", None, &[], i64::MAX, &mut t).unwrap();
+    app.hub.add_task("Docs", "semih", None, &[], i64::MAX, &mut t).unwrap();
+    app.hub.add_task("Docs: the panel", "semih", Some(2), &[], i64::MAX, &mut t).unwrap();
+    for id in [1, 3] {
+        app.hub.write(|s| s.claim(id, "alice", &mut t)).unwrap();
+        app.hub.write(|s| s.done(id, "alice", Some("n"), None, &mut t)).unwrap();
+    }
+    let mut board = String::new();
+    app.hub.board(&mut board).unwrap();
+    // a member's read is as it was: only the open task
+    assert!(!board.contains("Lexer") && board.contains("Docs"), "{board}");
+    let phases = app.board_phases(&board).unwrap();
+    let titles: Vec<&str> = phases.as_array().unwrap().iter().map(|p| p["title"].as_str().unwrap()).collect();
+    // a part done stays under its task; only the one done alone is finished
+    assert_eq!(titles, ["task 2 · open · Docs", "finished"]);
+    assert_eq!(phases[1]["items"], serde_json::json!([{ "id": "1", "text": "1 · Lexer: the EOF case", "status": "done", "note": "@alice" }]));
+    // with nothing open, the finished ones still show
+    assert_eq!(app.board_phases("").unwrap()[0]["title"], "finished");
+}
+
+#[test]
 fn help_opens_the_keys_panel() {
     let mut app = app();
     app.tern = true;

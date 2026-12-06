@@ -285,6 +285,7 @@ pub struct Session {
     done: Statement,
     parts: Statement,
     settled_parts: Statement,
+    finished: Statement,
     release: Statement,
     board: Statement,
     held: Statement,
@@ -399,6 +400,7 @@ impl Session {
             settled_parts: db.prepare(
                 "SELECT id, status, title FROM tasks WHERE parent = $1 AND status <> 'open' AND status <> 'claimed' AND status <> 'review' ORDER BY id",
             )?,
+            finished: db.prepare("SELECT id, title, owner FROM tasks WHERE status = 'done' AND parent IS NULL ORDER BY id DESC LIMIT $1")?,
             release: db.prepare("UPDATE tasks SET status = 'open', owner = NULL WHERE owner = $1 AND status = 'claimed' RETURNING id")?,
             board: db.prepare(
                 "SELECT id, status, owner, title, reviewer, parent, pr FROM tasks \
@@ -1040,6 +1042,17 @@ impl Session {
         while rows.advance() {
             let r = rows.current_row();
             out.push((int(r, 0), text(r, 1).to_owned(), text(r, 2).to_owned()));
+        }
+        rows.error().map_or(Ok(()), Err)
+    }
+
+    /// The last `n` tasks done that are no task's part, newest first,
+    /// appended to `out`: id, title, owner.
+    pub fn finished(&self, n: usize, out: &mut Vec<(i64, String, Option<String>)>) -> Result<()> {
+        let mut rows = self.finished.query((n as i64,))?;
+        while rows.advance() {
+            let r = rows.current_row();
+            out.push((int(r, 0), text(r, 1).to_owned(), r.get(2).and_then(Value::as_str).map(str::to_owned)));
         }
         rows.error().map_or(Ok(()), Err)
     }

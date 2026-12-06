@@ -450,6 +450,12 @@ impl Hub {
         self.lock().session.settled_parts(id, out)
     }
 
+    /// The last `n` tasks done that are no task's part: id, title, owner.
+    /// For the person's board only; a member's read has none of them.
+    pub fn finished(&self, n: usize, out: &mut Vec<(i64, String, Option<String>)>) -> stoolap::Result<()> {
+        self.lock().session.finished(n, out)
+    }
+
     /// Each task's measurements by name, for the Tasks panel.
     pub fn metrics(&self, out: &mut Vec<crate::store::Measured>) -> stoolap::Result<()> {
         self.lock().session.metrics(out)
