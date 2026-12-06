@@ -3611,7 +3611,9 @@ impl App {
                 };
                 // a plan waiting for the person: their verdict, as the Plan
                 // panel's, with no need to find the plan (semih #6486)
-                if let Ok(Some((author, ..))) = self.hub.write(|s| s.plan(id)).map(|p| p.filter(|p| p.1 != "plan.approved")) {
+                // only one waiting for them, so a task with its number is not
+                // taken for an older plan (alice #6494)
+                if let Ok(Some((author, ..))) = self.hub.write(|s| s.plan(id)).map(|p| p.filter(|p| p.1 == "plan.user")) {
                     let ok = verdict == "ok";
                     let text = format!("@{author} re://{id} {} {note}", if ok { "approved:" } else { "sent back:" });
                     let text = self.plan_answer(id, ok, text);
@@ -9263,6 +9265,9 @@ mod tests {
         let text = format!("[review] @semih re://{id} alice's plan #{id} waits for your approval: Approve on it, Review to note its rows");
         let notice = app.entry("alice", None, Kind::Post { to_me: true }, text.clone(), text);
         assert_eq!(app.approval_plan(&app.entries[notice]), Some(plan));
+        // it answers the plan, so Ctrl+R on it in My messages opens it too
+        app.entries[notice].post = id + 100;
+        assert_eq!(app.plan_in(notice), Some(plan));
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
         term.draw(|f| app.draw(f)).unwrap();
         let s = buffer_text(term.backend().buffer(), false);
@@ -9279,6 +9284,14 @@ mod tests {
         app.hub.write(|s| s.recent(1, &mut recent)).unwrap();
         assert!(recent[0].body.starts_with(&format!("@alice re://{id} sent back: tests first\n\nYou stay in plan mode")), "{}", recent[0].body);
         assert!(app.agents[0].planning);
+        // one sent back no longer waits: its number is a task's again
+        app.submit(&format!("/review {id} ok go"));
+        assert!(app.agents[0].planning);
+        // the plan changed is a new one, approved by its number
+        let input = serde_json::json!({ "plan": "1. tests first\n2. split the parser" });
+        app.agent_event(0, AgentEvent::Ask { request_id: "r2".into(), tool: "ExitPlanMode".into(), input, suggestions: serde_json::Value::Null });
+        let last = app.hub.write(|s| s.last_ids()).unwrap().0;
+        let id = (1..=last).rev().find(|&id| app.hub.write(|s| s.plan(id)).unwrap().is_some()).expect("no plan posted");
         app.submit(&format!("/review {id} ok go"));
         recent.clear();
         app.hub.write(|s| s.recent(1, &mut recent)).unwrap();
