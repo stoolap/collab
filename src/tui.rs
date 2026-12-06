@@ -2292,10 +2292,9 @@ impl App {
         let Some(tx) = self.tx.clone() else { return };
         // its errors in order with its output, as a member's shell gives
         // them; in a process group of its own, so /stop $ ends what it started
-        let child = crate::proc::own_group(
+        let child = crate::proc::spawn_group(
             crate::shell::merged(cmd).current_dir(&self.paths.root).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()),
-        )
-        .spawn();
+        );
         let child = match child {
             Ok(c) => c,
             Err(e) => return self.tool_ended(ix, true, &format!("could not run sh: {e}")),
@@ -2306,7 +2305,10 @@ impl App {
         self.tools.insert(id.clone(), ix);
         self.shells.push(child.id());
         let _ = thread::Builder::new().name("shell".into()).spawn(move || {
-            let (ok, text) = match child.wait_with_output() {
+            let pid = child.id();
+            let out = child.wait_with_output();
+            crate::proc::ended(pid);
+            let (ok, text) = match out {
                 Ok(o) if o.status.success() => (true, String::from_utf8_lossy(&o.stdout).into_owned()),
                 Ok(o) => match o.status.code() {
                     Some(code) => (false, format!("Exit code {code}\n{}", String::from_utf8_lossy(&o.stdout))),

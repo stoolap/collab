@@ -1,23 +1,35 @@
 //! A command and what it starts, ended together (task 678). On Unix a
 //! command runs in a process group of its own, and a kill goes to the
 //! group; Claude Code's Bash commands leave the group, so a member's tree
-//! is found by parent. On Windows `taskkill /T` ends a process with the
-//! tree under it, both ways.
+//! is found by parent. On Windows a command runs in a Job Object of its
+//! own, which what it starts joins: `taskkill /T` follows parents, and Git
+//! Bash's `sleep 30 &` has none left, as the forks between have ended. A
+//! member's tree is ended with `taskkill /T`.
 
 use std::process::{Child, Command, Stdio};
 
-/// Runs `cmd` in a group of its own, for `kill_groups`.
-pub fn own_group(cmd: &mut Command) -> &mut Command {
+/// Starts `cmd` in a group of its own, for `kill_groups`; `ended` once it
+/// is waited for.
+pub fn spawn_group(cmd: &mut Command) -> std::io::Result<Child> {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
-        cmd.process_group(0)
+        cmd.process_group(0).spawn()
     }
     #[cfg(windows)]
-    cmd
+    job::spawn(cmd)
 }
 
-/// Ends the groups `own_group` started, led by `pids`: with SIGTERM when
+/// The group `spawn_group` started as `pid` is waited for: on Windows its
+/// job's handle is closed.
+pub fn ended(pid: u32) {
+    #[cfg(unix)]
+    let _ = pid;
+    #[cfg(windows)]
+    job::close(pid);
+}
+
+/// Ends the groups `spawn_group` started, led by `pids`: with SIGTERM when
 /// `term`, else SIGKILL; on Windows at once either way.
 pub fn kill_groups(pids: &[u32], term: bool) -> std::io::Result<()> {
     if pids.is_empty() {
@@ -31,7 +43,69 @@ pub fn kill_groups(pids: &[u32], term: bool) -> std::io::Result<()> {
     #[cfg(windows)]
     {
         let _ = term;
-        taskkill(pids)
+        pids.iter().try_for_each(|&p| job::terminate(p))
+    }
+}
+
+/// Each group a Job Object: the command starts suspended, joins its job,
+/// then runs, so all it starts is in the job from its first instruction.
+#[cfg(windows)]
+mod job {
+    use std::io;
+    use std::os::windows::io::AsRawHandle;
+    use std::os::windows::process::CommandExt;
+    use std::process::{Child, Command};
+    use std::sync::Mutex;
+    use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
+    use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW, TerminateJobObject};
+    use windows_sys::Win32::System::Threading::CREATE_SUSPENDED;
+
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        // a process started suspended runs on: std keeps no handle to its thread
+        fn NtResumeProcess(process: HANDLE) -> i32;
+    }
+
+    /// Each running group's job by its pid; a handle as usize, to be Send.
+    static JOBS: Mutex<Vec<(u32, usize)>> = Mutex::new(Vec::new());
+
+    pub fn spawn(cmd: &mut Command) -> io::Result<Child> {
+        let mut child = cmd.creation_flags(CREATE_SUSPENDED).spawn()?;
+        let process = child.as_raw_handle() as HANDLE;
+        // SAFETY: process is the child's live handle; job is checked before use
+        let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+        if job.is_null() || unsafe { AssignProcessToJobObject(job, process) } == 0 {
+            let e = io::Error::last_os_error();
+            if !job.is_null() {
+                unsafe { CloseHandle(job) };
+            }
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(e);
+        }
+        JOBS.lock().unwrap_or_else(|e| e.into_inner()).push((child.id(), job as usize));
+        // SAFETY: as above
+        unsafe { NtResumeProcess(process) };
+        Ok(child)
+    }
+
+    /// Ends every process in `pid`'s job, with exit code 1.
+    pub fn terminate(pid: u32) -> io::Result<()> {
+        let jobs = JOBS.lock().unwrap_or_else(|e| e.into_inner());
+        match jobs.iter().find(|(p, _)| *p == pid) {
+            // SAFETY: the handle is open until close takes it out
+            Some(&(_, job)) if unsafe { TerminateJobObject(job as HANDLE, 1) } == 0 => Err(io::Error::last_os_error()),
+            _ => Ok(()),
+        }
+    }
+
+    pub fn close(pid: u32) {
+        let mut jobs = JOBS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(i) = jobs.iter().position(|(p, _)| *p == pid) {
+            let (_, job) = jobs.swap_remove(i);
+            // SAFETY: taken out of JOBS, so closed once
+            unsafe { CloseHandle(job as HANDLE) };
+        }
     }
 }
 

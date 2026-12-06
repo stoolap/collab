@@ -195,6 +195,7 @@ dependencies = [
  "tempfile",
  "tern-sdk",
  "unicode-width",
+ "windows-sys",
 ]
 
 [[package]]

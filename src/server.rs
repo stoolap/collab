@@ -2322,10 +2322,9 @@ fn run_limited(dir: &Path, cmd: &str, target: &Path, limit: Duration) -> io::Res
     // a file, not a pipe: a full pipe would stall the check while it waits
     let log = dir.with_extension("log");
     let out = std::fs::File::create(&log)?;
-    let mut child = crate::proc::own_group(
+    let mut child = crate::proc::spawn_group(
         crate::shell::command(cmd).current_dir(dir).env("CARGO_TARGET_DIR", target).stdin(std::process::Stdio::null()).stdout(out.try_clone()?).stderr(out),
-    )
-    .spawn()?;
+    )?;
     *CHECK_GROUP.lock().unwrap_or_else(|e| e.into_inner()) = Some(child.id());
     let start = std::time::Instant::now();
     let status = loop {
@@ -2340,6 +2339,7 @@ fn run_limited(dir: &Path, cmd: &str, target: &Path, limit: Duration) -> io::Res
         thread::sleep(Duration::from_millis(200));
     };
     *CHECK_GROUP.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    crate::proc::ended(child.id());
     let text = String::from_utf8_lossy(&std::fs::read(&log).unwrap_or_default()).into_owned();
     let _ = std::fs::remove_file(&log);
     Ok((status, text))
