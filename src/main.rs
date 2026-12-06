@@ -449,8 +449,10 @@ fn status(args: &[String]) -> std::io::Result<()> {
 
 fn serve(dir: &str) -> std::io::Result<()> {
     let paths = Paths::for_dir(Path::new(dir))?;
-    let (_hub, accept) = server::start(&paths)?;
+    let (hub, accept) = server::start(&paths)?;
     eprintln!("collab: serving {} on {}", paths.root.display(), paths.sock.display());
+    // no screen merges what is marked ready: this does
+    server::merge_on_ready(hub, paths)?;
     let _ = accept.join();
     Ok(())
 }

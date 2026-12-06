@@ -1075,6 +1075,51 @@ fn a_post_waits_until_the_poster_has_read_the_others() {
 }
 
 #[test]
+fn serve_merges_a_branch_marked_ready() {
+    let g = group();
+    let root = g.paths.root.clone();
+    let git = |args: &[&str]| {
+        let o = std::process::Command::new("git").arg("-C").arg(&root).args(args).output().unwrap();
+        assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).trim().to_owned()
+    };
+    let id = ["-c", "user.name=t", "-c", "user.email=t@t"];
+    git(&["init", "-q", "-b", "main"]);
+    git(&[&id[..], &["commit", "-q", "--allow-empty", "-m", "base"]].concat());
+    git(&["checkout", "-q", "-b", "collab/alice"]);
+    std::fs::write(root.join("parser"), "parser").unwrap();
+    git(&["add", "parser"]);
+    git(&[&id[..], &["commit", "-q", "-m", "parser"]].concat());
+    git(&["checkout", "-q", "main"]);
+    let branch = git(&["rev-parse", "collab/alice"]);
+    // as `collab serve` runs it: no screen
+    server::merge_on_ready(g.hub.clone(), Paths::new(root.clone(), g.paths.sock.clone())).unwrap();
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    a.call("task", json!({"title": "parser"}));
+    a.call("claim", json!({"id": 1}));
+    a.call("done", json!({"id": 1, "note": "x"}));
+    b.call("read", json!({}));
+    // the approval marks it ready, as it fast-forwards main
+    assert!(!b.call("review", json!({"id": 1, "approve": true, "note": "ok"})).1);
+    let start = Instant::now();
+    while git(&["rev-parse", "main"]) != branch {
+        assert!(start.elapsed() < Duration::from_secs(10), "main did not move to collab/alice");
+        thread::sleep(Duration::from_millis(50));
+    }
+    let start = Instant::now();
+    loop {
+        let (t, _) = b.call("read", json!({"before": 1000}));
+        if t.contains("merged collab/alice into main") {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(10), "{t}");
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert_eq!(g.hub.ready_at("alice"), None);
+}
+
+#[test]
 fn ready_marks_a_branch_that_fast_forwards() {
     let g = group();
     let root = g.paths.root.clone();

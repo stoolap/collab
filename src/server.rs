@@ -2367,6 +2367,114 @@ fn run_limited(dir: &Path, cmd: &str, target: &Path, limit: Duration) -> io::Res
     Ok((status, text))
 }
 
+/// What `merge` did with a member's branch.
+pub enum Merged {
+    /// The main checkout moved to it: the task merged, and whether the
+    /// branch has commits after the one marked ready, left on it.
+    Done { task: Option<i64>, left: bool },
+    /// Not merged: why, for the person; empty when only the member's
+    /// notice says it.
+    Not(String),
+    /// git failed.
+    Failed(String),
+}
+
+/// Fast-forwards the main checkout to member `who`'s branch, at the commit
+/// it marked ready if it did, and posts the merge notice: the screen's
+/// /merge and a ready notice, under the screen or `collab serve`. A branch
+/// that is not ahead of it is refused, and its owner is told to rebase.
+pub fn merge(hub: &Hub, paths: &Paths, who: &str) -> Merged {
+    let branch = format!("collab/{who}");
+    let git = |args: &[&str]| std::process::Command::new("git").arg("-C").arg(&paths.root).args(args).output();
+    let head =
+        |git_out: io::Result<std::process::Output>| git_out.ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned());
+    if head(git(&["rev-parse", "--verify", "--quiet", &branch])).is_none() {
+        return Merged::Not(format!("there is no branch {branch}"));
+    }
+    let Some(base) = head(git(&["rev-parse", "--abbrev-ref", "HEAD"])).filter(|b| b != "HEAD") else {
+        return Merged::Not("the main checkout is not on a branch".into());
+    };
+    let marked = hub.ready_at(who);
+    let target = marked.clone().unwrap_or_else(|| branch.clone());
+    // an amend or rebase after the mark leaves the marked commit off the branch
+    if marked.is_some() && head(git(&["merge-base", "--is-ancestor", &target, &branch])).is_none() {
+        hub.clear_ready(who);
+        let _ = hub.notice_to(
+            "merge",
+            &format!("@{who} {branch} changed since you marked it ready; call ready again for what should be merged"),
+            Some(who),
+            About { sha: marked, ..About::of(who, None, Some("merge.fail")) },
+        );
+        return Merged::Not(String::new());
+    }
+    if head(git(&["merge-base", "--is-ancestor", "HEAD", &target])).is_none() {
+        hub.clear_ready(who);
+        let _ = hub.notice_to(
+            "merge",
+            &format!("@{who} {branch} does not fast-forward {base}: rebase it on {base}, resolve the conflicts, ask for review again, then call ready again"),
+            Some(who),
+            About { sha: marked, ..About::of(who, None, Some("merge.fail")) },
+        );
+        return Merged::Not(String::new());
+    }
+    let before = head(git(&["rev-parse", "--short", "HEAD"])).unwrap_or_default();
+    match git(&["merge", "--ff-only", "--quiet", &target]) {
+        Ok(o) if o.status.success() => {
+            hub.clear_ready(who);
+            let after = head(git(&["rev-parse", "--short", "HEAD"])).unwrap_or_default();
+            if before == after {
+                return Merged::Not(format!("{branch} has nothing new for {base}"));
+            }
+            let range = format!("{before}..{after}");
+            let stat = head(git(&["diff", "--shortstat", &range])).unwrap_or_default();
+            let task = hub.write(|s| s.last_done(who)).ok().flatten();
+            let about = About { sha: head(git(&["rev-parse", "HEAD"])), ..About::of(who, task, Some("merge.ok")) };
+            // how far a push is behind, so no one has to look (semih #5169)
+            let ahead = head(git(&["rev-parse", "--abbrev-ref", "@{upstream}"]))
+                .zip(head(git(&["rev-list", "--count", "@{upstream}..HEAD"])))
+                .map_or(String::new(), |(up, n)| format!("; {base} is {n} commit{} ahead of {up}", if n == "1" { "" } else { "s" }));
+            let _ = hub.notice_to("merge", &format!("merged {branch} into {base} ({range}): {stat}{ahead}"), None, about);
+            crate::agents::main_tree(paths);
+            Merged::Done { task, left: marked.is_some() && head(git(&["rev-parse", &branch])) != marked }
+        }
+        Ok(o) => {
+            let why = format!("git merge {branch}: {}", String::from_utf8_lossy(&o.stderr).trim());
+            // its member, told collab merges now, hears it did not
+            if marked.is_some() {
+                hub.clear_ready(who);
+                let _ = hub.notice_to(
+                    "merge",
+                    &format!("@{who} {branch} was not merged; call ready again once it is fixed:\n{why}"),
+                    Some(who),
+                    About { sha: marked, ..About::of(who, None, Some("merge.fail")) },
+                );
+            }
+            Merged::Failed(why)
+        }
+        Err(e) => Merged::Failed(format!("could not run git: {e}")),
+    }
+}
+
+/// Under `collab serve`, with no screen to do it: each branch marked ready
+/// is merged as its notice is posted.
+pub fn merge_on_ready(hub: Arc<Hub>, paths: Paths) -> io::Result<thread::JoinHandle<()>> {
+    let (tx, rx) = mpsc::channel::<hub::Posted>();
+    hub.set_listener(tx);
+    thread::Builder::new().name("merge".into()).spawn(move || {
+        for p in rx {
+            if p.author == SYSTEM
+                && p.kind == "ready"
+                && let Some(who) = p.about.actor.as_deref()
+            {
+                match merge(&hub, &paths, who) {
+                    Merged::Not(why) | Merged::Failed(why) if !why.is_empty() => crate::log!("collab: merge @{who}: {why}"),
+                    _ => {}
+                }
+            }
+        }
+    })
+}
+
 /// Runs git in `dir`; its trimmed output when it succeeds.
 pub(crate) fn git(dir: &Path, args: &[&str]) -> Option<String> {
     // a fetch that wants credentials fails, never waits on a prompt

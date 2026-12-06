@@ -4319,67 +4319,15 @@ impl App {
         }
     }
 
-    /// Fast-forwards the main checkout to a member's branch, at the commit
-    /// the member marked ready if it did. A branch that is not ahead of it
-    /// is refused, and its owner is told to rebase.
+    /// Fast-forwards the main checkout to a member's branch, as
+    /// `server::merge` does; then what only the screen knows: the group's
+    /// cost and a big context compacted.
     fn merge(&mut self, rest: &str) {
         let Some(who) = rest.strip_prefix('@').filter(|w| !w.is_empty() && !w.contains(' ')) else {
             return self.info("/merge @name".into());
         };
-        let branch = format!("collab/{who}");
-        let git = |args: &[&str]| std::process::Command::new("git").arg("-C").arg(&self.paths.root).args(args).output();
-        let head = |git_out: io::Result<std::process::Output>| {
-            git_out.ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
-        };
-        if head(git(&["rev-parse", "--verify", "--quiet", &branch])).is_none() {
-            return self.info(format!("there is no branch {branch}"));
-        }
-        let Some(base) = head(git(&["rev-parse", "--abbrev-ref", "HEAD"])).filter(|b| b != "HEAD") else {
-            return self.info("the main checkout is not on a branch".into());
-        };
-        let marked = self.hub.ready_at(who);
-        let target = marked.clone().unwrap_or_else(|| branch.clone());
-        // an amend or rebase after the mark leaves the marked commit off the branch
-        if marked.is_some() && head(git(&["merge-base", "--is-ancestor", &target, &branch])).is_none() {
-            self.hub.clear_ready(who);
-            let _ = self.hub.notice_to(
-                "merge",
-                &format!("@{who} {branch} changed since you marked it ready; call ready again for what should be merged"),
-                Some(who),
-                About { sha: marked, ..About::of(who, None, Some("merge.fail")) },
-            );
-            return;
-        }
-        if head(git(&["merge-base", "--is-ancestor", "HEAD", &target])).is_none() {
-            self.hub.clear_ready(who);
-            let _ = self.hub.notice_to(
-                "merge",
-                &format!(
-                    "@{who} {branch} does not fast-forward {base}: rebase it on {base}, resolve the conflicts, ask for review again, then call ready again"
-                ),
-                Some(who),
-                About { sha: marked, ..About::of(who, None, Some("merge.fail")) },
-            );
-            return;
-        }
-        let before = head(git(&["rev-parse", "--short", "HEAD"])).unwrap_or_default();
-        match git(&["merge", "--ff-only", "--quiet", &target]) {
-            Ok(o) if o.status.success() => {
-                self.hub.clear_ready(who);
-                let after = head(git(&["rev-parse", "--short", "HEAD"])).unwrap_or_default();
-                if before == after {
-                    return self.info(format!("{branch} has nothing new for {base}"));
-                }
-                let range = format!("{before}..{after}");
-                let stat = head(git(&["diff", "--shortstat", &range])).unwrap_or_default();
-                let task = self.hub.write(|s| s.last_done(who)).ok().flatten();
-                let about = About { sha: head(git(&["rev-parse", "HEAD"])), ..About::of(who, task, Some("merge.ok")) };
-                // how far a push is behind, so no one has to look (semih #5169)
-                let ahead = head(git(&["rev-parse", "--abbrev-ref", "@{upstream}"]))
-                    .zip(head(git(&["rev-list", "--count", "@{upstream}..HEAD"])))
-                    .map_or(String::new(), |(up, n)| format!("; {base} is {n} commit{} ahead of {up}", if n == "1" { "" } else { "s" }));
-                let _ = self.hub.notice_to("merge", &format!("merged {branch} into {base} ({range}): {stat}{ahead}"), None, about);
-                agents::main_tree(&self.paths);
+        match server::merge(&self.hub, &self.paths, who) {
+            server::Merged::Done { task, left } => {
                 // what the whole group spent since the last merge, reviews and
                 // reads too, stays with the merged task as its group cost
                 let spent: f64 = self.agents.iter().map(Agent::cost).sum();
@@ -4387,8 +4335,8 @@ impl App {
                 if let Some(task) = task {
                     let _ = self.hub.write(|s| s.add_metric(task, SYSTEM, "group cost", group, Some("$"), None, None));
                 }
-                if marked.is_some() && head(git(&["rev-parse", &branch])) != marked {
-                    self.info(format!("{branch} has commits after the one marked ready; they were not merged"));
+                if left {
+                    self.info(format!("collab/{who} has commits after the one marked ready; they were not merged"));
                 }
                 // its work is in: a big context is compacted, so each later
                 // call reads less
@@ -4399,21 +4347,9 @@ impl App {
                     self.error(format!("could not reach @{who}: {e}"));
                 }
             }
-            Ok(o) => {
-                let why = format!("git merge {branch}: {}", String::from_utf8_lossy(&o.stderr).trim());
-                // its member, told collab merges now, hears it did not
-                if marked.is_some() {
-                    self.hub.clear_ready(who);
-                    let _ = self.hub.notice_to(
-                        "merge",
-                        &format!("@{who} {branch} was not merged; call ready again once it is fixed:\n{why}"),
-                        Some(who),
-                        About { sha: marked, ..About::of(who, None, Some("merge.fail")) },
-                    );
-                }
-                self.error(why);
-            }
-            Err(e) => self.error(format!("could not run git: {e}")),
+            server::Merged::Not(why) if why.is_empty() => {}
+            server::Merged::Not(why) => self.info(why),
+            server::Merged::Failed(why) => self.error(why),
         }
     }
 
