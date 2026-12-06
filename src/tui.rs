@@ -2237,12 +2237,7 @@ impl App {
         // its errors in order with its output, as a member's shell gives
         // them; in a process group of its own, so /stop $ ends what it started
         let child = crate::proc::own_group(
-            std::process::Command::new("sh")
-                .arg("-c")
-                .arg(format!("exec 2>&1\n{cmd}"))
-                .current_dir(&self.paths.root)
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::piped()),
+            crate::shell::merged(cmd).current_dir(&self.paths.root).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()),
         )
         .spawn();
         let child = match child {

@@ -24,6 +24,7 @@ pub mod proc;
 pub mod prompt;
 pub mod rules;
 pub mod server;
+pub mod shell;
 pub mod shim;
 pub mod store;
 pub mod syntax;

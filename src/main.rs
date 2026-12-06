@@ -348,13 +348,43 @@ fn up(args: &[String]) -> std::io::Result<()> {
     if names.contains(&opts.human) {
         return Err(bad(format!("a member cannot be named {}: that is you", opts.human)));
     }
+    #[cfg(windows)]
+    windows_restarts()?;
     if tui::run(paths, names, opts)? {
         // the same command again, from the file a new build may have replaced
-        use std::os::unix::process::CommandExt;
-        let err = std::process::Command::new(collab::paths::exe()?).args(std::env::args_os().skip(1)).exec();
-        return Err(bad(format!("restart: {err}")));
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            let err = std::process::Command::new(collab::paths::exe()?).args(std::env::args_os().skip(1)).exec();
+            return Err(bad(format!("restart: {err}")));
+        }
+        // Windows has no exec: this one ends, freeing the database and the
+        // pipe, and the one waiting on it (windows_restarts) starts it again
+        #[cfg(windows)]
+        std::process::exit(RESTART);
     }
     Ok(())
+}
+
+/// The exit code that asks windows_restarts for the group again.
+#[cfg(windows)]
+const RESTART: i32 = 75;
+
+/// On Windows the group runs in a child of this process, which starts it
+/// again, from the file a new build may have replaced, each time it ends
+/// asking for that; it ends as the child ends otherwise. The child goes on.
+#[cfg(windows)]
+fn windows_restarts() -> std::io::Result<()> {
+    const CHILD: &str = "COLLAB_GROUP_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        return Ok(());
+    }
+    loop {
+        let status = std::process::Command::new(collab::paths::exe()?).args(std::env::args_os().skip(1)).env(CHILD, "1").status()?;
+        if status.code() != Some(RESTART) {
+            std::process::exit(status.code().unwrap_or(1));
+        }
+    }
 }
 
 fn screen(args: &[String]) -> std::io::Result<()> {

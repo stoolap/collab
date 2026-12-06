@@ -2271,14 +2271,7 @@ fn run_limited(dir: &Path, cmd: &str, target: &Path, limit: Duration) -> io::Res
     let log = dir.with_extension("log");
     let out = std::fs::File::create(&log)?;
     let mut child = crate::proc::own_group(
-        std::process::Command::new("sh")
-            .arg("-c")
-            .arg(cmd)
-            .current_dir(dir)
-            .env("CARGO_TARGET_DIR", target)
-            .stdin(std::process::Stdio::null())
-            .stdout(out.try_clone()?)
-            .stderr(out),
+        crate::shell::command(cmd).current_dir(dir).env("CARGO_TARGET_DIR", target).stdin(std::process::Stdio::null()).stdout(out.try_clone()?).stderr(out),
     )
     .spawn()?;
     *CHECK_GROUP.lock().unwrap_or_else(|e| e.into_inner()) = Some(child.id());
