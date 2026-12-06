@@ -67,8 +67,15 @@ The latest release, into `~/.local/bin`:
 curl -fsSL https://raw.githubusercontent.com/stoolap/collab/main/install.sh | sh
 ```
 
-Releases are built for Linux and macOS, on x86_64 and arm64. To build it
-yourself:
+On Windows, into `%LOCALAPPDATA%\Programs\collab`, from PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/stoolap/collab/main/install.ps1 | iex
+```
+
+Releases are built for Linux and macOS, on x86_64 and arm64, and for Windows
+on x86_64. On Windows the check and `$` commands run in Git for Windows' bash
+when it is installed, else in `cmd`. To build it yourself:
 
 ```sh
 cargo install --git https://github.com/stoolap/collab
