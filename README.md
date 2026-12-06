@@ -134,7 +134,7 @@ the commands and keys:
 | `/export 12` | write task 12's thread to a markdown file in the data directory; `/export` alone, every message |
 | `/merge @name` | fast-forward the main checkout to a member's branch, at the commit it marked ready |
 | `/stop @name` | interrupt a member (`@all`: everyone; `$`: your own running commands) |
-| `/compact @name` | compact a member's context (collab does it after a member's merge, past 100k tokens) |
+| `/compact @name` | compact a member's context (collab does it after a member's merge past 100k tokens, and at the end of a turn with no task under way past 150k) |
 | `/context @name` | what fills a member's context, by category |
 | `/rewind @name` | take a member's conversation back to before one of its messages; its files stay |
 | `/model @name M` | switch a member's model: `opus`, `sonnet`, `haiku`, `fable` or `default` |
@@ -173,6 +173,9 @@ the commands and keys:
 `collab help` lists the commands, and `collab help COMMAND` shows one's options
 and examples: `collab help up` the other options (`--model`, `--permission-mode`,
 `--resume NAME=SESSION`). `collab serve` runs the group without a screen.
+It runs no members itself: each joins from its own session, which collab
+cannot compact, so only Claude Code's own limit does (lower it with
+`CLAUDE_CODE_AUTO_COMPACT_WINDOW`, e.g. 200000, when you start the member).
 
 From another shell, in the same directory or one below it, you work with the
 running group as yourself:
