@@ -600,6 +600,7 @@ const RESTARTING: &str = "collab restarts once every member's turn has ended: en
 /// A review notice's last line, which the tools' own descriptions say too.
 const APPROVED_END: &str = "\nIt is done; its owner marks the branch ready when it is committed and rebased.";
 const SENT_BACK_END: &str = "\nIt is back with its owner: fix it, then call done again.";
+const REBASED_END: &str = "\nIt is done; collab runs its check on the rebase and merges it once that passes.";
 const MERGED_END: &str = "\nIt is done, and collab merges it now: its branch fast-forwards the main one. Ask for a restart if the person should see it.";
 
 /// A message as `reader` reads it new, or `None` when it is left out: its
@@ -1268,7 +1269,7 @@ impl Conn {
                 if a.plan {
                     return review_plan(&self.hub, &self.name, a.id, a.approve, note, &findings, &nits, &mut b.text).map_err(db).map(Some);
                 }
-                review(&self.hub, &self.root, &self.name, a.id, a.approve, note, &findings, &checked, &nits, &mut b.text).map_err(db).map(Some)
+                review(&self.hub, &self.root, &self.data, &self.name, a.id, a.approve, note, &findings, &checked, &nits, &mut b.text).map_err(db).map(Some)
             }
             "ready" => self.ready(&mut b.text, &mut b.scratch).map_err(db).map(Some),
             // a measurement kept with its task and its commit, said with the
@@ -1913,12 +1914,14 @@ fn patch_id(dir: &Path, commit: &str) -> Option<String> {
 /// `findings` that must change before a merge, what it `checked` (looked at,
 /// ran: so the user's own look need not do it again) and the `nits` that
 /// need not change, keeps the commit approved for the owner's ready, and tells
-/// the group, waking the owner. `out` says what was done or why not; false
-/// when refused.
+/// the group, waking the owner. An approved branch main moved past is
+/// rebased by collab when that is clean (`data` holds the project's check).
+/// `out` says what was done or why not; false when refused.
 #[allow(clippy::too_many_arguments)]
 pub fn review(
-    hub: &Hub,
+    hub: &Arc<Hub>,
     root: &Path,
+    data: &Path,
     reviewer: &str,
     id: i64,
     approve: bool,
@@ -1976,7 +1979,24 @@ pub fn review(
     }
     // an approved branch that fast-forwards the main one merges now: its
     // owner need not rebase and call ready
-    let merged = approve && pr.is_none() && Conn::ready_for(hub, root, &owner, &mut String::new(), &mut String::new())?;
+    let mut merged = approve && pr.is_none() && Conn::ready_for(hub, root, &owner, &mut String::new(), &mut String::new())?;
+    // one main moved past: collab rebases it itself when that is clean, and
+    // it merges as it is, or once its check passes on the rebase
+    let rebased = if approve && pr.is_none() && !merged { rebase_approved(hub, root, data, &owner) } else { None };
+    let mut checks = false;
+    if let Some(c) = &rebased {
+        hub.set_done_at(id, c)?;
+        match check_command(data) {
+            Some(cmd) => {
+                checks = true;
+                run_check(hub.clone(), Arc::from(root), Arc::from(data), id, c.clone(), cmd, owner.clone(), None, true);
+            }
+            None => {
+                hub.set_approved(&owner, c)?;
+                merged = Conn::ready_for(hub, root, &owner, &mut String::new(), &mut String::new())?;
+            }
+        }
+    }
     // reviewed: a change its reviewer was not woken for is not read now
     hub.forget_change(id);
     let verb = if approve { "approved" } else { "sent back" };
@@ -1993,10 +2013,14 @@ pub fn review(
     for n in nits {
         let _ = write!(text, "\n- nit: {n}");
     }
+    if let Some(c) = &rebased {
+        let _ = write!(text, "\ncollab rebased collab/{owner} on the main branch at {}, with no conflict and its own lines as approved.", &c[..c.len().min(7)]);
+    }
     match pr {
         Some(n) if approve => {
             let _ = write!(text, "\nIt is done; PR #{n} merges on GitHub, not with ready.");
         }
+        _ if checks => text.push_str(REBASED_END),
         _ if merged => text.push_str(MERGED_END),
         _ => text.push_str(if approve { APPROVED_END } else { SENT_BACK_END }),
     }
@@ -2233,7 +2257,13 @@ fn run_check(hub: Arc<Hub>, root: Arc<Path>, data: Arc<Path>, id: i64, commit: S
         let result = match failed {
             None if reviewer.is_none() => pr.map_or_else(|| hub.set_approved(&owner, &commit), |_| Ok(())).and_then(|()| {
                 let what = if carry { "its approval carries over the rebase" } else { "approved, as no member reviews it" };
-                let next = pr.map_or(format!("@{owner} can call ready"), |n| format!("PR #{n} merges on GitHub"));
+                // a carried approval of a branch that fast-forwards merges now
+                let merged = carry && pr.is_none() && Conn::ready_for(&hub, &root, &owner, &mut String::new(), &mut String::new())?;
+                let next = match pr {
+                    Some(n) => format!("PR #{n} merges on GitHub"),
+                    None if merged => format!("collab merges @{owner}'s branch now"),
+                    None => format!("@{owner} can call ready"),
+                };
                 let text = format!("✓ task {id}'s check passed at {short} in {took}: {what}, {next}");
                 hub.notice_to("check", &text, Some(&owner), about(if carry { "check.carry" } else { "check.alone" }))
             }),
@@ -2251,7 +2281,7 @@ fn run_check(hub: Arc<Hub>, root: Arc<Path>, data: Arc<Path>, id: i64, commit: S
                     true => format!("its check failed at {short} in {took}"),
                     false => format!("its check could not run at {short}, which is collab's, not the change's: call done again to run it"),
                 };
-                match review(&hub, &root, SYSTEM, id, false, &note, &[why.as_str()], &[], &[], &mut out) {
+                match review(&hub, &root, &data, SYSTEM, id, false, &note, &[why.as_str()], &[], &[], &mut out) {
                     Ok(true) => Ok(0),
                     _ => hub.notice_to("check", &format!("✗ task {id}: {note}, so it is not approved: {why}"), Some(&owner), about("check.fail")),
                 }
@@ -2261,6 +2291,63 @@ fn run_check(hub: Arc<Hub>, root: Arc<Path>, data: Arc<Path>, id: i64, commit: S
             crate::log!("collab: task {id}'s check: {e}");
         }
     });
+}
+
+/// Rebases member `owner`'s approved branch, which main moved past, on the
+/// main checkout's branch in a worktree of collab's own, so the owner need
+/// not (Fable via semih #6768 §4.4, #6917). Only the approved commit, with
+/// nothing after it, and only a rebase with no conflict that keeps the
+/// branch's own lines as approved; the branch then moves to it, in its
+/// worktree with its uncommitted changes kept. The rebased commit, or None
+/// when it is left to its owner as before.
+fn rebase_approved(hub: &Hub, root: &Path, data: &Path, owner: &str) -> Option<String> {
+    let branch = format!("collab/{owner}");
+    let approved = hub.approved_at(owner)?;
+    if git(root, &["rev-parse", "--verify", "--quiet", &branch])? != approved {
+        return None;
+    }
+    let base = git(root, &["rev-parse", "HEAD"])?;
+    let dir = data.join("rebase").join(owner);
+    let d = dir.to_string_lossy().into_owned();
+    // one a restart left in the way
+    let clear = || {
+        let _ = git(root, &["worktree", "remove", "--force", &d]);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = git(root, &["worktree", "prune"]);
+    };
+    clear();
+    git(root, &["worktree", "add", "--detach", "--force", &d, &approved])?;
+    let rebased = git(&dir, &["rebase", "--quiet", &base]).and_then(|_| git(&dir, &["rev-parse", "HEAD"]));
+    if rebased.is_none() {
+        let _ = git(&dir, &["rebase", "--abort"]);
+    }
+    clear();
+    let rebased = rebased?;
+    // a line next to its own changed: reviewed again, as a member's rebase is
+    let lines = own_lines(root, &approved);
+    if lines.is_none() || lines != own_lines(root, &rebased) {
+        return None;
+    }
+    // where the branch is checked out, its files follow; a commit made
+    // since, or an uncommitted change to a file the rebase changes, leaves
+    // it to its owner
+    let trees = git(root, &["worktree", "list", "--porcelain"])?;
+    let mut at = None;
+    for block in trees.split("\n\n") {
+        let mut path = None;
+        for l in block.lines() {
+            if let Some(p) = l.strip_prefix("worktree ") {
+                path = Some(p);
+            } else if l.strip_prefix("branch refs/heads/") == Some(&branch) {
+                at = path.map(Path::new);
+            }
+        }
+    }
+    let moved = match at {
+        Some(w) => git(w, &["rev-parse", "HEAD"]).as_deref() == Some(&approved) && git(w, &["reset", "--quiet", "--keep", &rebased]).is_some(),
+        None => git(root, &["update-ref", &format!("refs/heads/{branch}"), &rebased, &approved]).is_some(),
+    };
+    moved.then_some(rebased)
 }
 
 /// The lines `commit` adds and takes out since it left the main checkout's

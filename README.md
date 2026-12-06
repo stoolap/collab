@@ -224,9 +224,10 @@ chat, the same panels as tern's windows.
 - **Check.** One shell line in the file `check` in the project's data (see
   Data below; for example `cargo fmt --check && cargo test -q`) runs on each
   `done` in a worktree of its own; the reviewer is woken once it passes.
-- **Merging.** The owner rebases on the main branch and resolves its own
-  conflicts; once approved it calls `ready`, and collab fast-forwards the main
-  checkout to that commit.
+- **Merging.** An approved branch that fast-forwards the main one merges at
+  once. One the main branch moved past, collab rebases itself when that has
+  no conflict and keeps the approved lines, runs the check on it and merges
+  it; else the owner rebases, resolves its conflicts and calls `ready`.
 - **Data.** A project's messages, tasks and worktrees live in
   `~/.collab/<project>/<id>/` (`%USERPROFILE%\.collab` on Windows;
   `COLLAB_HOME` moves it), in a

@@ -659,7 +659,7 @@ fn alone_with_a_person_a_finished_task_waits_for_their_review() {
     );
     // their /review approves it, as a member's review does
     let mut out = String::new();
-    assert!(collab::server::review(&g.hub, &g.paths.root, "semih", 1, true, "good", &[], &[], &[], &mut out).unwrap(), "{out}");
+    assert!(collab::server::review(&g.hub, &g.paths.root, &g.paths.data, "semih", 1, true, "good", &[], &[], &[], &mut out).unwrap(), "{out}");
     assert!(a.call("read", json!({})).0.contains("@semih approved task 1 by @alice"));
     // a member here reviews, as before
     g.hub.set_roster(vec!["alice".into(), "bob".into()]);
@@ -1578,9 +1578,10 @@ fn a_rebase_that_keeps_its_own_lines_keeps_its_approval_once_checked() {
     a.call("read", json!({}));
     let (t, err) = a.call("done", json!({"id": 1, "note": "rebased"}));
     assert!(!err && !t.contains("reviews it"), "{t}");
-    let (t, _) = a.call("wait", json!({"timeout_seconds": 30}));
-    assert!(t.contains("its approval carries over the rebase, @alice can call ready"), "{t}");
-    assert!(!a.call("ready", json!({})).1);
+    // and it fast-forwards main, so it merges with no ready (its ready
+    // notice, alice's own, may wake her first)
+    waited(&mut a, "its approval carries over the rebase, collab merges @alice's branch now");
+    assert!(g.hub.ready_at("alice").is_some());
     // a rebase that changes a line of its own is reviewed again
     write("main", "A\nB\nc\nD\ne\n");
     git(&["checkout", "-q", "collab/alice"]);
@@ -1589,6 +1590,92 @@ fn a_rebase_that_keeps_its_own_lines_keeps_its_approval_once_checked() {
     write("collab/alice", "A\nB\nc\nD\nx\n");
     let (t, _) = a.call("done", json!({"id": 1, "note": "rebased again"}));
     assert!(t.contains("@bob reviews it"), "{t}");
+}
+
+/// What `c` reads until `text` comes, within 30 s.
+fn waited(c: &mut Client, text: &str) -> String {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut all = String::new();
+    while !all.contains(text) {
+        assert!(Instant::now() < deadline, "never came: {text}\n{all}");
+        all.push_str(&c.call("wait", json!({"timeout_seconds": 5})).0);
+    }
+    all
+}
+
+#[test]
+fn an_approved_branch_main_moved_past_is_rebased_by_collab_when_clean() {
+    let g = group();
+    let root = g.paths.root.clone();
+    let git = |args: &[&str]| {
+        let o = std::process::Command::new("git").arg("-C").arg(&root).args(args).output().unwrap();
+        assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).trim().to_owned()
+    };
+    // `file` as `text` on `branch`, committed
+    let write = |branch: &str, file: &str, text: &str| {
+        git(&["checkout", "-q", branch]);
+        std::fs::write(root.join(file), text).unwrap();
+        git(&["add", file]);
+        git(&["commit", "-q", "-m", text]);
+        git(&["checkout", "-q", "main"]);
+    };
+    git(&["init", "-q", "-b", "main"]);
+    // collab's rebase commits as the repository's user
+    git(&["config", "user.name", "t"]);
+    git(&["config", "user.email", "t@t"]);
+    git(&["commit", "-q", "--allow-empty", "-m", "base"]);
+    write("main", "f", "a\nb\nc\nd\ne\n");
+    git(&["branch", "collab/alice"]);
+    write("collab/alice", "f", "a\nb\nc\nD\ne\n");
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    a.call("task", json!({"title": "d"}));
+    a.call("claim", json!({"id": 1}));
+    a.call("done", json!({"id": 1, "note": "x"}));
+    // main moves on in another file while it is in review
+    write("main", "g", "other\n");
+    b.call("read", json!({}));
+    assert!(!b.call("review", json!({"id": 1, "approve": true, "note": "ok"})).1);
+    // with no check, the rebase merges at once: no rebase nor ready from alice
+    let (t, _) = a.call("read", json!({}));
+    assert!(t.contains("collab rebased collab/alice on the main branch") && t.contains("collab merges it now"), "{t}");
+    let tip = git(&["rev-parse", "collab/alice"]);
+    assert_eq!(g.hub.ready_at("alice").as_deref(), Some(&*tip));
+    git(&["merge-base", "--is-ancestor", "main", &tip]);
+    git(&["merge", "-q", "--ff-only", "collab/alice"]);
+    // with a check, it merges once the check passes on the rebase
+    std::fs::write(g.paths.data.join("check"), "true\n").unwrap();
+    a.call("task", json!({"title": "e"}));
+    a.call("claim", json!({"id": 2}));
+    write("collab/alice", "f", "a\nb\nc\nD\nE\n");
+    a.call("done", json!({"id": 2, "note": "x"}));
+    write("main", "h", "more\n");
+    b.call("read", json!({}));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while b.call("review", json!({"id": 2, "approve": true, "note": "ok"})).1 {
+        assert!(Instant::now() < deadline, "never approved");
+        thread::sleep(Duration::from_millis(50));
+    }
+    let (t, _) = a.call("read", json!({}));
+    assert!(t.contains("collab runs its check on the rebase and merges it once that passes"), "{t}");
+    waited(&mut a, "its approval carries over the rebase, collab merges @alice's branch now");
+    git(&["merge", "-q", "--ff-only", "collab/alice"]);
+    // a rebase with a conflict is left to alice, her branch as it was
+    std::fs::remove_file(g.paths.data.join("check")).unwrap();
+    a.call("read", json!({}));
+    a.call("task", json!({"title": "a"}));
+    a.call("claim", json!({"id": 3}));
+    write("collab/alice", "f", "A\nb\nc\nD\nE\n");
+    a.call("done", json!({"id": 3, "note": "x"}));
+    let before = git(&["rev-parse", "collab/alice"]);
+    write("main", "f", "X\nb\nc\nD\nE\n");
+    b.call("read", json!({}));
+    assert!(!b.call("review", json!({"id": 3, "approve": true, "note": "ok"})).1);
+    let (t, _) = a.call("read", json!({}));
+    assert!(t.contains("approved task 3") && !t.contains("collab rebased"), "{t}");
+    assert_eq!(git(&["rev-parse", "collab/alice"]), before);
+    assert!(git(&["worktree", "list"]).lines().count() == 1);
 }
 
 #[test]
