@@ -18,8 +18,6 @@
 use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::io::{self, BufRead, BufReader, Write};
-use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::mpsc;
@@ -32,9 +30,12 @@ use serde_json::value::RawValue;
 use stoolap::Database;
 
 use crate::hub::{self, About, Hub, SYSTEM, Woke};
+use crate::ipc::{self, Listener, Stream};
 use crate::mcp;
 use crate::paths::Paths;
 use crate::store::{self, Msg, Refusal, Session};
+#[cfg(windows)]
+use interprocess::{TryClone, local_socket::prelude::*};
 
 /// About the most message text one read returns; more is a catch-up.
 const READ_BYTES: usize = 16 * 1024;
@@ -99,19 +100,23 @@ fn running(paths: &Paths) -> io::Error {
 }
 
 /// Binds the socket. A socket file nobody answers on is left from a crash
-/// and replaced; one that answers means collab already runs here.
-fn bind(paths: &Paths) -> io::Result<UnixListener> {
-    let listener = match UnixListener::bind(&paths.sock) {
+/// and replaced; one that answers means collab already runs here. A named
+/// pipe goes with its process, so on Windows one that is there answers.
+fn bind(paths: &Paths) -> io::Result<Listener> {
+    let listener = match ipc::bind(&paths.sock) {
+        Err(_) if ipc::connect(&paths.sock).is_ok() => return Err(running(paths)),
+        #[cfg(unix)]
         Err(e) if e.kind() == io::ErrorKind::AddrInUse => {
-            if UnixStream::connect(&paths.sock).is_ok() {
-                return Err(running(paths));
-            }
             std::fs::remove_file(&paths.sock)?;
-            UnixListener::bind(&paths.sock)?
+            ipc::bind(&paths.sock)?
         }
         r => r?,
     };
-    std::fs::set_permissions(&paths.sock, std::fs::Permissions::from_mode(0o600))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&paths.sock, std::fs::Permissions::from_mode(0o600))?;
+    }
     // a collab killed (its pane closed) leaves its socket behind in the
     // runtime directory: the dead ones beside this one go, so they do not
     // pile up; one in the data has no others beside it
@@ -133,7 +138,7 @@ fn sweep(dir: &Path, own: &Path) {
         if path == own || !name.starts_with("collab-") || !name.ends_with(".sock") {
             continue;
         }
-        if UnixStream::connect(&path).is_err_and(|e| e.kind() == io::ErrorKind::ConnectionRefused) {
+        if ipc::connect(&path).is_err_and(|e| e.kind() == io::ErrorKind::ConnectionRefused) {
             let _ = std::fs::remove_file(&path);
         }
     }
@@ -151,7 +156,7 @@ struct Conn {
     /// The member's row in `agents`.
     agent: i64,
     slot: usize,
-    writer: Mutex<UnixStream>,
+    writer: Mutex<Stream>,
     /// The last message id this member has read; stored when it leaves.
     seen: AtomicI64,
     waits: AtomicU64,
@@ -178,7 +183,7 @@ impl Bufs {
     }
 }
 
-fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: UnixStream) -> io::Result<()> {
+fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: Stream) -> io::Result<()> {
     let mut reader = BufReader::with_capacity(64 << 10, stream.try_clone()?);
     let mut line = Vec::with_capacity(64 << 10);
     reader.read_until(b'\n', &mut line)?;
@@ -337,7 +342,7 @@ fn standing(session: &Session, out: &mut String, room: usize) {
 /// fork joins nothing: no slot, no join or leave, so the member's tasks,
 /// reviews and read position stay; a tool call is refused, the fork runs
 /// none.
-fn serve_btw(session: &Session, name: &str, mut reader: BufReader<UnixStream>, mut stream: UnixStream) -> io::Result<()> {
+fn serve_btw(session: &Session, name: &str, mut reader: BufReader<Stream>, mut stream: Stream) -> io::Result<()> {
     let mut line = Vec::new();
     let mut b = Bufs::new();
     loop {
@@ -365,7 +370,7 @@ fn serve_btw(session: &Session, name: &str, mut reader: BufReader<UnixStream>, m
 /// [ARG]", NAME the person's name when collab does not run the members; a
 /// say's text is the rest of the stream. Writes the answer, or "error: "
 /// and why, and closes.
-fn cli(hub: &Hub, db: Database, root: &Path, cmd: &str, mut reader: BufReader<UnixStream>, mut stream: UnixStream) -> io::Result<()> {
+fn cli(hub: &Hub, db: Database, root: &Path, cmd: &str, mut reader: BufReader<Stream>, mut stream: Stream) -> io::Result<()> {
     let mut it = cmd.splitn(3, ' ');
     let (name, cmd, arg) = (it.next().unwrap_or(""), it.next().unwrap_or(""), it.next().unwrap_or(""));
     let person = hub.person().unwrap_or_else(|| name.to_owned());
@@ -373,8 +378,13 @@ fn cli(hub: &Hub, db: Database, root: &Path, cmd: &str, mut reader: BufReader<Un
     let done = match cmd {
         _ if !hub::valid_name(&person) => Err(format!("{person:?} is not a name: use 1 to 32 of a-z 0-9 _ -")),
         "say" => {
+            // its length in arg (a named pipe has no end of writing); an
+            // older collab's say goes to the end of the stream
             let mut body = String::new();
-            io::Read::read_to_string(&mut reader, &mut body)?;
+            match arg.parse::<u64>() {
+                Ok(n) => _ = io::Read::read_to_string(&mut io::Read::take(&mut reader, n), &mut body)?,
+                Err(_) => _ = io::Read::read_to_string(&mut reader, &mut body)?,
+            }
             match body.trim() {
                 "" => Err("nothing to say".into()),
                 body => hub.post(&person, "say", body).map(|id| _ = write!(out, "#{id}")).map_err(|e| e.to_string()),
@@ -2352,18 +2362,20 @@ mod tests {
         assert!(!mentions("@claudette reviews it", "claude") && mentions("by @claude: ok", "claude"));
     }
 
+    // a socket's file: a named pipe leaves none behind
+    #[cfg(unix)]
     #[test]
     fn a_dead_collab_socket_is_swept_a_live_one_and_the_rest_kept() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
         let dead = dir.join("collab-1.sock");
-        drop(UnixListener::bind(&dead).unwrap()); // its file stays, nobody answers
+        drop(Listener::bind(&dead).unwrap()); // its file stays, nobody answers
         let live = dir.join("collab-2.sock");
-        let _keep = UnixListener::bind(&live).unwrap();
+        let _keep = Listener::bind(&live).unwrap();
         let own = dir.join("collab-3.sock");
-        drop(UnixListener::bind(&own).unwrap());
+        drop(Listener::bind(&own).unwrap());
         let other = dir.join("other.sock");
-        drop(UnixListener::bind(&other).unwrap());
+        drop(Listener::bind(&other).unwrap());
         // another test's child, spawned before it execs, may hold the dead
         // one's listener a moment: it answers till then, as a live one does
         for _ in 0..100 {

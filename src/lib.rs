@@ -15,6 +15,7 @@
 pub mod agents;
 pub mod doctor;
 pub mod hub;
+pub mod ipc;
 pub mod log;
 pub mod mcp;
 pub mod md;

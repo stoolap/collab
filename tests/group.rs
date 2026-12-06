@@ -1902,6 +1902,21 @@ fn the_person_works_with_the_group_from_the_shell() {
         let e = shim::ask(&g.paths, "semih", cmd, arg, body).unwrap_err();
         assert_eq!(e.to_string(), why);
     }
+    // a say is read to its length, its writing not ended, as a named pipe
+    // cannot end it (task 675); an older collab's, with no length, to its end
+    let mut s = UnixStream::connect(&g.paths.sock).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    s.write_all(b"collab-cli semih say 8\nhi\nthere").unwrap();
+    let mut out = String::new();
+    std::io::Read::read_to_string(&mut s, &mut out).unwrap();
+    assert_eq!(out, "#4");
+    a.read_until("#4 semih [say] hi\nthere\n");
+    let mut s = UnixStream::connect(&g.paths.sock).unwrap();
+    s.write_all(b"collab-cli semih say \nold").unwrap();
+    s.shutdown(std::net::Shutdown::Write).unwrap();
+    out.clear();
+    std::io::Read::read_to_string(&mut s, &mut out).unwrap();
+    assert_eq!(out, "#5");
 }
 
 #[test]

@@ -53,7 +53,7 @@ pub fn run(dir: &Path) -> std::io::Result<bool> {
     lines.extend(gh(output("gh", &["--version"], None), output("gh", &["auth", "status"], None).is_some_and(|o| o.0)));
     lines.push(version(update::latest(), update::automatic()));
     lines.push(data(&paths.data));
-    lines.push(running(&paths.sock, std::os::unix::net::UnixStream::connect(&paths.sock).is_ok()));
+    lines.push(running(&paths.sock, crate::ipc::connect(&paths.sock).is_ok()));
     for l in &lines {
         println!("{}", shown(l));
     }

@@ -18,15 +18,15 @@
 //! client: one command as the person, one answer.
 
 use std::io::{self, Write};
-use std::net::Shutdown;
-use std::os::unix::net::UnixStream;
 use std::thread;
 
+use crate::ipc::{self, Stream};
 use crate::paths::Paths;
+#[cfg(windows)]
+use interprocess::TryClone;
 
-fn connect(paths: &Paths) -> io::Result<UnixStream> {
-    UnixStream::connect(&paths.sock)
-        .map_err(|e| io::Error::new(e.kind(), format!("collab is not running for {} (start it with `collab`): {e}", paths.root.display())))
+fn connect(paths: &Paths) -> io::Result<Stream> {
+    ipc::connect(&paths.sock).map_err(|e| io::Error::new(e.kind(), format!("collab is not running for {} (start it with `collab`): {e}", paths.root.display())))
 }
 
 /// `collab say`, `read`, `tasks`, `status`: sends command `cmd` with `arg`
@@ -35,9 +35,11 @@ fn connect(paths: &Paths) -> io::Result<UnixStream> {
 pub fn ask(paths: &Paths, name: &str, cmd: &str, arg: &str, body: &str) -> io::Result<String> {
     let mut sock = connect(paths)?;
     sock.write_all(crate::server::CLI)?;
+    // a say's length for its arg: a named pipe cannot end the writing alone
+    let arg = if cmd == "say" { body.len().to_string() } else { arg.to_owned() };
     sock.write_all(format!("{name} {cmd} {arg}\n").as_bytes())?;
     sock.write_all(body.as_bytes())?;
-    sock.shutdown(Shutdown::Write)?;
+    ipc::shutdown_write(&sock)?;
     let mut out = String::new();
     io::Read::read_to_string(&mut sock, &mut out)?;
     match out.strip_prefix("error: ") {
@@ -59,7 +61,11 @@ pub fn run(paths: &Paths, name: &str, mode: Option<&str>) -> io::Result<()> {
     up.write_all(b"\n")?;
     thread::spawn(move || {
         let _ = io::copy(&mut io::stdin().lock(), &mut up);
-        let _ = up.shutdown(Shutdown::Write);
+        let _ = ipc::shutdown_write(&up);
+        // a named pipe's other end sees no end of the writing: Claude Code
+        // is gone, so the shim goes, and collab sees the member leave
+        #[cfg(windows)]
+        std::process::exit(0);
     });
     let mut down = sock;
     io::copy(&mut down, &mut io::stdout().lock())?;
