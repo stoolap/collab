@@ -39,6 +39,11 @@ fn a_codex_member_s_limits_model_and_spend_are_its_own() {
     app.codex_missing = true;
     app.submit("/spend");
     assert_eq!(app.codex_read, None);
+    // nor for one removed from the group
+    app.codex_missing = false;
+    app.agents[0].removed = true;
+    app.submit("/spend");
+    assert_eq!(app.codex_read, None);
 }
 
 #[test]

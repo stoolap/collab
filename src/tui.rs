@@ -4223,7 +4223,7 @@ impl App {
     /// #7431); at most once a minute. With no codex, or no Codex member in
     /// the group, there is none to show.
     fn read_codex_limits(&mut self) {
-        if !self.agents.iter().any(|a| a.harness.features().plan_price.is_some()) {
+        if !self.agents.iter().any(|a| !a.removed && a.harness.features().plan_price.is_some()) {
             return;
         }
         if self.codex_missing || self.codex_read.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {

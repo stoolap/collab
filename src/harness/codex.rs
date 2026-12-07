@@ -279,6 +279,8 @@ pub fn start(l: &Launch, ix: usize, tx: &mpsc::Sender<(usize, AgentEvent)>) -> i
     let parse = move |m: Value| {
         let mut rpc = shared.lock().unwrap_or_else(|e| e.into_inner());
         if rpc.others(&m) {
+            // a sub-agent's patch is still asked of the person, with its files
+            reader.patched(&m);
             return Vec::new();
         }
         let mut out = rpc.heard(&m).unwrap_or_else(|e| {
@@ -402,17 +404,39 @@ pub struct Reader {
     /// Its context at the last call, in tokens.
     context: u64,
     init: Init,
-    /// The last patch it began: its item and the files it changes, which
-    /// an approval asked for it shows.
-    patch: Option<(String, Vec<String>)>,
+    /// The patches under way, the member's and its sub-agents': by thread
+    /// and item, the files each changes, which an approval asked for it
+    /// shows.
+    patches: HashMap<(String, String), Vec<String>>,
 }
 
 impl Reader {
+    /// Keeps a patch's files from its start to its end, of any thread: a
+    /// sub-agent's other news is dropped (`Rpc::others`), its approval not.
+    pub fn patched(&mut self, m: &Value) {
+        let s = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+        let (p, item) = (&m["params"], &m["params"]["item"]);
+        if item["type"] != "fileChange" {
+            return;
+        }
+        let key = (s(&p["threadId"]), s(&item["id"]));
+        match m["method"].as_str() {
+            Some("item/started") => {
+                self.patches.insert(key, item["changes"].as_array().into_iter().flatten().map(|c| s(&c["path"])).collect());
+            }
+            Some("item/completed") => {
+                self.patches.remove(&key);
+            }
+            _ => {}
+        }
+    }
+
     pub fn events(&mut self, m: Value) -> Vec<AgentEvent> {
         let s = |v: &Value| v.as_str().unwrap_or_default().to_owned();
         let p = &m["params"];
         let item = &p["item"];
         let mut out = Vec::new();
+        self.patched(&m);
         match m["method"].as_str().unwrap_or_default() {
             "thread/started" => {
                 let t = &p["thread"];
@@ -432,10 +456,6 @@ impl Reader {
             }
             "item/agentMessage/delta" => out.push(AgentEvent::Delta(s(&p["delta"]))),
             "item/started" => {
-                if item["type"] == "fileChange" {
-                    let files = item["changes"].as_array().into_iter().flatten().map(|c| s(&c["path"])).collect();
-                    self.patch = Some((s(&item["id"]), files));
-                }
                 if let Some((name, input)) = call(item) {
                     out.push(AgentEvent::ToolUse { id: s(&item["id"]), name, input });
                 }
@@ -471,9 +491,9 @@ impl Reader {
             }
             // the files its item named, not the root it may ask for with them
             "item/fileChange/requestApproval" => {
-                let files = match &self.patch {
-                    Some((item, files)) if *item == s(&p["itemId"]) => files.join(", "),
-                    _ => s(&p["grantRoot"]),
+                let files = match self.patches.get(&(s(&p["threadId"]), s(&p["itemId"]))) {
+                    Some(files) => files.join(", "),
+                    None => s(&p["grantRoot"]),
                 };
                 let input = json!({ "file_path": files, "reason": s(&p["reason"]) });
                 out.push(AgentEvent::Ask { request_id: format!("{FILE_ASK}{}", m["id"]), tool: "Edit".into(), input, suggestions: Value::Null });
@@ -488,7 +508,12 @@ impl Reader {
                     out.push(AgentEvent::Context(n, None));
                 }
             }
-            "account/rateLimits/updated" => out.push(AgentEvent::Limits(limits(&p["rateLimits"]))),
+            // each update is of one bucket: only the plan's own ("codex", or
+            // unnamed by an older codex) is the account's limit shown, and
+            // another's would be written over it (Fable via semih #8035 §2)
+            "account/rateLimits/updated" if p["rateLimits"]["limitId"].as_str().is_none_or(|id| id == "codex") => {
+                out.push(AgentEvent::Limits(limits(&p["rateLimits"])))
+            }
             "turn/completed" => {
                 let t = &p["turn"];
                 // an interrupt (/stop, a steer) is no failure (alice #7305)
@@ -928,6 +953,46 @@ mod tests {
         // a command with no shell wrapper is still a command
         let ask = r.events(json!({"id": 10, "method": "item/commandExecution/requestApproval", "params": {"itemId": "c1"}}));
         assert!(matches!(&ask[..], [AgentEvent::Ask { tool, .. }] if tool == "Bash"));
+    }
+
+    #[test]
+    fn a_sub_agent_s_patch_is_asked_with_its_own_files() {
+        let mut r = Reader::default();
+        let patch = |method: &str, thread: &str, path: &str| json!({"method": method, "params": {"threadId": thread, "item": {"type": "fileChange", "id": "p1", "changes": [{"path": path}]}}});
+        let asked = |r: &mut Reader, thread: &str| {
+            let ask =
+                r.events(json!({"id": 9, "method": "item/fileChange/requestApproval", "params": {"threadId": thread, "itemId": "p1", "grantRoot": null}}));
+            let [AgentEvent::Ask { input, .. }] = &ask[..] else { panic!("one ask") };
+            input["file_path"].as_str().unwrap().to_owned()
+        };
+        // the member's own patch, and its sub-agent's of the same item id at
+        // once: the sub-agent's start is kept, and is no event of the member
+        assert_eq!(r.events(patch("item/started", "t1", "/w/a.rs")).len(), 1);
+        r.patched(&patch("item/started", "child", "/w/b.rs"));
+        assert_eq!((asked(&mut r, "t1"), asked(&mut r, "child")), ("/w/a.rs".into(), "/w/b.rs".into()));
+        // one ended is kept no longer, and the other still is
+        r.patched(&patch("item/completed", "child", "/w/b.rs"));
+        assert_eq!((asked(&mut r, "t1"), asked(&mut r, "child")), ("/w/a.rs".into(), String::new()));
+        r.events(patch("item/completed", "t1", "/w/a.rs"));
+        assert!(r.patches.is_empty());
+    }
+
+    #[test]
+    fn only_the_plan_s_own_bucket_is_the_account_s_limit() {
+        let mut r = Reader::default();
+        let update = |id: Value, used: u64| {
+            let window = json!({"usedPercent": used, "windowDurationMins": 10080, "resetsAt": 1});
+            json!({"method": "account/rateLimits/updated", "params": {"rateLimits": {"limitId": id, "primary": window, "rateLimitReachedType": if used >= 100 { json!("rate_limit_reached") } else { Value::Null }}}})
+        };
+        let used = |events: Vec<AgentEvent>| match &events[..] {
+            [AgentEvent::Limits(l)] => Some((l[0].name.clone(), l[0].used, l[0].status.clone())),
+            _ => None,
+        };
+        assert_eq!(used(r.events(update(json!("codex"), 40))), Some(("codex_seven_day".into(), 0.4, "allowed".into())));
+        // another bucket's update, full, is not written over it
+        assert_eq!(used(r.events(update(json!("codex_other_model"), 100))), None);
+        // an older codex names none: the account's
+        assert_eq!(used(r.events(update(Value::Null, 55))), Some(("codex_seven_day".into(), 0.55, "allowed".into())));
     }
 
     #[test]
