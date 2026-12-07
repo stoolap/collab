@@ -1042,8 +1042,9 @@ pub fn rename_tree(paths: &Paths, old: &str, new: &str) -> Result<PathBuf, Strin
     };
     let trees = paths.data.join("worktrees");
     let (from, to) = (trees.join(old), trees.join(new));
-    if to.exists() {
-        return Err(format!("{} is there already", to.display()));
+    let env = paths.data.join("env");
+    if let Some(there) = [&to, &env.join(new)].into_iter().find(|p| p.exists()) {
+        return Err(format!("{} is there already", there.display()));
     }
     let (ob, nb) = (format!("collab/{old}"), format!("collab/{new}"));
     let moved = from.exists();
@@ -1054,7 +1055,6 @@ pub fn rename_tree(paths: &Paths, old: &str, new: &str) -> Result<PathBuf, Strin
             return Err(e);
         }
     }
-    let env = paths.data.join("env");
     if env.join(old).exists()
         && let Err(e) = std::fs::rename(env.join(old), env.join(new))
     {
@@ -1324,9 +1324,12 @@ mod tests {
             assert!(o.status.success(), "git {args:?}");
             String::from_utf8_lossy(&o.stdout).into_owned()
         };
-        // no repository: it works in the root, nothing to move
+        // no repository, or one with no commit: it works in the root,
+        // nothing to move
         assert_eq!(rename_tree(&paths, "ann", "bea").unwrap(), tmp.path());
         git(tmp.path(), &["init", "-q", "-b", "main"]);
+        assert_eq!(workdir(&paths, "ann"), tmp.path());
+        assert_eq!(rename_tree(&paths, "ann", "bea").unwrap(), tmp.path());
         std::fs::write(tmp.path().join(".gitignore"), ".collab\n").unwrap();
         git(tmp.path(), &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]);
         let from = workdir(&paths, "ann");
@@ -1337,6 +1340,11 @@ mod tests {
         // a name whose worktree is there is refused, and nothing moves
         assert!(rename_tree(&paths, "ann", "bob").is_err());
         assert!(from.exists() && paths.data.join("env/ann").exists());
+        // so is one whose env file is there, which stays as it was
+        std::fs::write(paths.data.join("env/cy"), "Y=2\n").unwrap();
+        assert!(rename_tree(&paths, "ann", "cy").is_err());
+        assert_eq!(std::fs::read_to_string(paths.data.join("env/cy")).unwrap(), "Y=2\n");
+        assert!(from.exists() && git(&from, &["branch", "--show-current"]).trim() == "collab/ann");
         let to = rename_tree(&paths, "ann", "bea").unwrap();
         assert_eq!(to, paths.data.join("worktrees/bea"));
         assert!(!from.exists());

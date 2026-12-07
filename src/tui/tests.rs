@@ -4067,8 +4067,38 @@ fn a_renamed_member_keeps_its_task_and_conversation_under_its_new_name() {
         app.submit(bad);
     }
     assert_eq!(app.agents[0].name, "alice");
+    // what would still go to the old name: a check running for its task, a
+    // plan of its own or one it reviews
+    app.hub.check_start(id, "abc");
+    app.submit("/rename @alice ann");
+    assert!(last(&app).contains(&format!("task {id}'s check runs for @alice")), "{}", last(&app));
+    app.hub.check_end(id, "abc");
+    // ids past the hub's own, which it does not count
+    let plan = |app: &App, n: i64, author: &str, whom: &str| {
+        let about = crate::store::About { whom: Some(whom.to_owned()), ..crate::store::About::of(author, None, Some("plan.review")) };
+        app.hub.write(|s| s.post(n, author, "plan", "a plan", &about)).unwrap();
+        n
+    };
+    let mine = plan(&app, 90_001, "alice", "bob");
+    app.submit("/rename @alice ann");
+    assert!(last(&app).contains("@alice's plan waits for its approval"), "{}", last(&app));
+    app.hub.write(|s| s.set_plan(mine, "plan.approved")).unwrap();
+    let bobs = plan(&app, 90_002, "bob", "alice");
+    app.submit("/rename @alice ann");
+    assert!(last(&app).contains(&format!("@alice reviews plan #{bobs}")), "{}", last(&app));
+    app.hub.write(|s| s.set_plan(bobs, "plan.approved")).unwrap();
+    // the members not kept: nothing renamed, one name everywhere
+    std::fs::create_dir_all(dir.path().join(".collab/members")).unwrap();
+    app.submit("/rename @alice ann");
+    assert!(last(&app).contains("keeping the members"), "{}", last(&app));
+    assert_eq!(app.agents[0].name, "alice");
+    assert_eq!(app.hub.read(|s| s.saved_session("alice")).unwrap(), Some(("s-1".into(), None)));
+    std::fs::remove_dir(dir.path().join(".collab/members")).unwrap();
     app.submit("/rename @alice ann");
     assert_eq!(app.agents[0].name, "ann");
+    // no repository: no branch nor worktree to move; it works in the root
+    assert_eq!(app.agents[0].dir, dir.path());
+    assert_eq!(agents::workdir(&app.paths, "ann"), dir.path());
     assert_eq!(app.agents[0].renamed_from.as_deref(), Some("alice"));
     assert!(matches!(app.agents[0].status, Status::NotStarted));
     let mut board = String::new();

@@ -4686,6 +4686,12 @@ impl App {
         if matches!(self.agents[i].status, Status::Working | Status::Asking) {
             return self.info(format!("@{old} is in a turn: /stop @{old} or wait for it to end, then /rename again"));
         }
+        // what would still go to the old name (Alice #8224)
+        match self.hub.rename_held(old) {
+            Ok(None) => {}
+            Ok(Some(why)) => return self.info(format!("/rename @{old}: {why}; rename it once that is done")),
+            Err(e) => return self.error(format!("database error: {e}")),
+        }
         let dir = match agents::rename_tree(&self.paths, old, new) {
             Ok(dir) => dir,
             Err(e) => return self.error(format!("could not rename @{old}: {e}")),
@@ -4693,6 +4699,19 @@ impl App {
         if let Err(e) = self.hub.rename_member(old, new) {
             let _ = agents::rename_tree(&self.paths, new, old);
             return self.error(format!("could not rename @{old}: {e}"));
+        }
+        // the next start's members and picks under the new name, or none of
+        // it: a restart then finds one name everywhere
+        let named = |n: &str| if n == old { new.to_owned() } else { n.to_owned() };
+        let members: Vec<String> = self.agents.iter().filter(|a| !a.removed).map(|a| named(&a.name)).collect();
+        let picks: Vec<(String, Option<&str>, Option<&str>)> = self.agents.iter().map(|a| (named(&a.name), a.model.as_deref(), a.effort.as_deref())).collect();
+        let kept = self.paths.keep_members(&members).and_then(|()| self.paths.keep_picks(picks.iter().map(|(n, m, e)| (n.as_str(), *m, *e))));
+        if let Err(e) = kept {
+            let _ = self.hub.rename_member(new, old);
+            let _ = agents::rename_tree(&self.paths, new, old);
+            self.sync_roster();
+            self.keep_picks();
+            return self.error(format!("could not rename @{old}: keeping the members: {e}"));
         }
         let a = &mut self.agents[i];
         // its process runs as the old name, in the old worktree
@@ -4702,7 +4721,6 @@ impl App {
         new.clone_into(&mut a.name);
         a.dir = dir;
         a.renamed_from = Some(old.to_owned());
-        self.keep_picks();
         self.sync_roster();
         if let Err(e) = self.hub.post(SYSTEM, "join", &format!("@{old} is now @{new}: its branch is collab/{new}; its tasks and reviews went with it")) {
             self.error(format!("database error: {e}"));

@@ -765,12 +765,25 @@ impl Hub {
         }
     }
 
+    /// Why member `name` cannot be renamed now, if it cannot: what waits
+    /// under its name and would go to it, not to the new one.
+    pub fn rename_held(&self, name: &str) -> stoolap::Result<Option<String>> {
+        // a change waiting for its review goes with it (rename_member)
+        let st = self.lock();
+        let checking: Vec<i64> = st.checking.iter().map(|c| c.0).collect();
+        st.session.rename_held(name, &checking)
+    }
+
     /// Member `old` is `new` from now on: its rows in the database and
     /// what collab keeps of it here (/rename @old new).
     pub fn rename_member(&self, old: &str, new: &str) -> stoolap::Result<()> {
         let mut st = self.lock();
         if st.agents.iter().any(|s| s.name == new) {
             return Err(stoolap::Error::internal(format!("@{new} is a member here")));
+        }
+        let checking: Vec<i64> = st.checking.iter().map(|c| c.0).collect();
+        if let Some(why) = st.session.rename_held(old, &checking)? {
+            return Err(stoolap::Error::internal(why));
         }
         st.session.rename_member(old, new)?;
         st.board_ok = false;

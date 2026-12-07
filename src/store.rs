@@ -756,6 +756,28 @@ impl Session {
         Ok(())
     }
 
+    /// Why member `name` cannot be renamed now, if it cannot: a plan of its
+    /// own or one it reviews waits, which its messages' names carry, or one
+    /// of the tasks in `checking` (their checks run) is its, whose result
+    /// goes to the name the check began with.
+    pub fn rename_held(&self, name: &str, checking: &[i64]) -> Result<Option<String>> {
+        if self.planning(name)? {
+            return Ok(Some(format!("@{name}'s plan waits for its approval")));
+        }
+        let db = self.db.clone();
+        let mut plans = db.query("SELECT id FROM messages WHERE kind = 'plan' AND step = 'plan.review' AND whom = $1 LIMIT 1", (name,))?;
+        if plans.advance() {
+            return Ok(Some(format!("@{name} reviews plan #{}", int(plans.current_row(), 0))));
+        }
+        for &id in checking {
+            let mut rows = db.query("SELECT 1 FROM tasks WHERE id = $1 AND (owner = $2 OR reviewer = $2)", (id, name))?;
+            if rows.advance() {
+                return Ok(Some(format!("task {id}'s check runs for @{name}")));
+            }
+        }
+        Ok(None)
+    }
+
     /// Member `old` is called `new` from now on (/rename @old new): what it
     /// holds, its read, session, spend, measurements and votes go with it,
     /// in one transaction; what it wrote stays as written. Refused when
