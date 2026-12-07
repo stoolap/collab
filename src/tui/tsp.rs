@@ -3203,7 +3203,7 @@ impl App {
         let items: Vec<PickerItem> = super::MODELS
             .iter()
             .map(|&m| {
-                let mut item = PickerItem::new(m, m);
+                let mut item = PickerItem::new(m, super::shown(m));
                 let mut detail = match m {
                     "default" => self.opts.model.as_ref().map_or("Claude Code's own".to_owned(), |d| format!("collab's: {d}")),
                     _ => String::new(),
@@ -3281,7 +3281,7 @@ impl App {
         let items: Vec<PickerItem> = super::MODELS
             .iter()
             .map(|&m| {
-                let mut item = PickerItem::new(m, m);
+                let mut item = PickerItem::new(m, super::shown(m));
                 if m == "default" {
                     item.detail = Some(self.opts.model.as_ref().map_or("Claude Code's own".to_owned(), |d| format!("collab's: {d}")).into());
                     item.icon = Some("settings".into());

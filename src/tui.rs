@@ -724,6 +724,22 @@ fn known_model(m: &str) -> bool {
     MODELS.contains(&m) || m.strip_prefix("openai/").is_some_and(|r| !r.is_empty())
 }
 
+/// A model as the screen names it, company/model (semih #7321, #7431):
+/// Claude Code's aliases are kept bare, as it takes them.
+fn shown(m: &str) -> String {
+    if m == "default" || m.contains('/') { m.to_owned() } else { format!("anthropic/{m}") }
+}
+
+/// A typed model as it is kept: anthropic/opus is Claude Code's opus.
+fn typed(m: &str) -> &str {
+    m.strip_prefix("anthropic/").unwrap_or(m)
+}
+
+/// The models by their shown names, for a usage line.
+fn models_shown(default: bool) -> String {
+    MODELS.iter().filter(|m| default || **m != "default").map(|m| shown(m)).collect::<Vec<_>>().join(", ")
+}
+
 /// The effort levels a member can think at (/effort), least first; default:
 /// Claude Code's own.
 const EFFORTS: [&str; 6] = ["low", "medium", "high", "xhigh", "max", "default"];
@@ -3977,12 +3993,9 @@ impl App {
     fn spawn(&mut self, rest: &str) {
         let mut words = rest.split_whitespace();
         let name = words.next().unwrap_or_default().trim_start_matches('@');
-        let model = words.next();
+        let model = words.next().map(typed);
         if !valid_name(name) || name == self.opts.human || words.next().is_some() || model.is_some_and(|m| m == "default" || !known_model(m)) {
-            return self.info(format!(
-                "/spawn name [MODEL]: a name of 1 to 32 of a-z 0-9 _ -, not yours; a model of {}, or any openai/…",
-                MODELS.iter().filter(|m| **m != "default").copied().collect::<Vec<_>>().join(", ")
-            ));
+            return self.info(format!("/spawn name [MODEL]: a name of 1 to 32 of a-z 0-9 _ -, not yours; a model of {}, or any openai/…", models_shown(false)));
         }
         match agents::find(&self.agents, name) {
             Some(i) if !self.agents[i].removed => return self.info(format!("@{name} is already a member")),
@@ -4018,9 +4031,9 @@ impl App {
         let mut words = rest.split_whitespace();
         let name = words.next().unwrap_or_default().trim_start_matches('@');
         let Some(i) = agents::find(&self.agents, name).filter(|&i| !self.agents[i].removed) else {
-            return self.info(format!("/model @name MODEL: one of {}, or any openai/…", MODELS.join(", ")));
+            return self.info(format!("/model @name MODEL: one of {}, or any openai/…", models_shown(true)));
         };
-        match words.next() {
+        match words.next().map(typed) {
             // the picker, on both screens; the terminal's on the one it runs on
             None => {
                 let on = self.agents[i].model.as_deref().unwrap_or("default");
@@ -4028,7 +4041,7 @@ impl App {
                 self.panel = Some((Panel::Model(i), at as u16));
             }
             Some(m) if known_model(m) => self.set_model(i, m),
-            Some(m) => self.info(format!("/model @{name} {m}: not one of {}, nor any openai/…", MODELS.join(", "))),
+            Some(m) => self.info(format!("/model @{name} {m}: not one of {}, nor any openai/…", models_shown(true))),
         }
     }
 
@@ -4052,8 +4065,8 @@ impl App {
         // another company's model is another program: a new conversation
         let moves = agents::Harness::of(a.model.as_deref().or(default)) != agents::Harness::of(own.as_deref().or(default));
         match a.set_model(own, default) {
-            Ok(()) if moves => self.info(format!("@{name} now runs on {m}; it starts a new conversation there")),
-            Ok(()) => self.info(format!("@{name} now runs on {m}; its prompt cache starts cold")),
+            Ok(()) if moves => self.info(format!("@{name} now runs on {}; it starts a new conversation there", shown(m))),
+            Ok(()) => self.info(format!("@{name} now runs on {}; its prompt cache starts cold", shown(m))),
             Err(e) => self.error(format!("could not switch @{name}'s model: {e}")),
         }
         self.keep_picks();
@@ -6437,7 +6450,7 @@ impl App {
                 let mark = if m == model { Span::styled(" ✓ ", Style::default().fg(Color::Green)) } else { Span::raw("   ") };
                 let detail =
                     if m == "default" { self.opts.model.as_ref().map_or("Claude Code's own".to_owned(), |d| format!("collab's: {d}")) } else { String::new() };
-                let line = Line::from(vec![mark, Span::raw(format!("{m:<9}")), Span::styled(detail, dim)]);
+                let line = Line::from(vec![mark, Span::raw(format!("{:<21}", shown(m))), Span::styled(detail, dim)]);
                 if n == at { line.patch_style(Modifier::REVERSED) } else { line }
             })
             .collect();
@@ -6513,7 +6526,7 @@ impl App {
                         if m == on {
                             detail = if detail.is_empty() { "now".into() } else { format!("{detail} · now") };
                         }
-                        Line::from(vec![mark(m == on), Span::raw(format!("{m:<10}")), Span::styled(detail, dim)])
+                        Line::from(vec![mark(m == on), Span::raw(format!("{:<21}", shown(m))), Span::styled(detail, dim)])
                     })
                     .collect();
                 (format!(" Model · @{} ", a.name), format!("Runs on {}; a switch starts its prompt cache cold", self.model_of(i)), rows)

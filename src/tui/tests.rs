@@ -2233,7 +2233,7 @@ fn model_effort_and_rewind_with_no_choice_are_pickers() {
     app.submit("/model @alice");
     assert!(app.panel == Some((Panel::Model(0), 7)));
     let s = draw(&mut app);
-    assert!(s.contains("Model · @alice") && s.contains("✓ default") && s.contains("Claude Code's own · now") && s.contains("  haiku"), "{s}");
+    assert!(s.contains("Model · @alice") && s.contains("✓ default") && s.contains("Claude Code's own · now") && s.contains("  anthropic/haiku"), "{s}");
     // codex's too
     assert!(s.contains("  openai/gpt-6.2-astra"), "{s}");
     app.key(KeyEvent::from(KeyCode::Up));
@@ -3203,7 +3203,8 @@ fn the_status_line_has_each_member_short_and_the_panel_the_rest() {
         "Members · @alice runs on Claude Code's default at default effort",
         "alice  Bash cargo test --release --all-targets 2>&1 | tail  for 2m",
         "context 41% (82K of 200K tokens) · spent $0.00",
-        "✓ default  Claude Code's own",
+        &format!("✓ {:<21}Claude Code's own", "default"),
+        "   anthropic/opus",
         "Effort  default · Claude Code's own",
         "│ ──────────────────────────────────────── ",
         "│ low     medium  high    xhigh   max     default │",

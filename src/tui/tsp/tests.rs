@@ -1686,15 +1686,21 @@ fn model_switches_a_members_model_from_a_picker() {
     assert!(s.contains("Model · @alice") && s.contains(r#""selected":"default""#) && s.contains("Claude Code's own · now"), "{s}");
     // each by its company's mark, as in the Members window
     assert!(s.contains(r#"{"text":"openai/gpt-6.2-astra","icon":"provider:openai"}"#) && s.contains(r#"{"text":"opus","icon":"provider:anthropic"}"#), "{s}");
+    // each named company/model, Claude Code's alias its id
+    assert!(s.contains(r#""id":"opus","label":"anthropic/opus""#), "{s}");
     // a move to another company's model says what it is: a new conversation
     app.submit("/model @alice openai/gpt-6-luna");
     assert_eq!(last(&app), "@alice now runs on openai/gpt-6-luna; it starts a new conversation there");
     app.submit("/model @alice default");
     // a switch: kept for its next process, said once
     app.submit("/model @alice haiku");
-    assert_eq!((app.agents[0].model.as_deref(), last(&app).as_str()), (Some("haiku"), "@alice now runs on haiku; its prompt cache starts cold"));
+    assert_eq!((app.agents[0].model.as_deref(), last(&app).as_str()), (Some("haiku"), "@alice now runs on anthropic/haiku; its prompt cache starts cold"));
+    // by company/model too, kept as Claude Code's alias
+    app.submit("/model @alice anthropic/opus");
+    assert_eq!(app.agents[0].model.as_deref(), Some("opus"));
+    app.submit("/model @alice haiku");
     app.submit("/model @alice gpt");
-    assert!(last(&app).contains("not one of opus, sonnet, haiku, fable, openai/gpt-6.2-astra"));
+    assert!(last(&app).contains("not one of anthropic/opus, anthropic/sonnet, anthropic/haiku, anthropic/fable, openai/gpt-6.2-astra"));
     assert_eq!(app.agents[0].model.as_deref(), Some("haiku"));
     app.submit("/model @alice default");
     assert_eq!(app.agents[0].model, None);
