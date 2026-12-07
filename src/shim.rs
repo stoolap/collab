@@ -72,9 +72,10 @@ pub fn run(paths: &Paths, name: &str, mode: Option<&str>) -> io::Result<()> {
 }
 
 /// Copies `from` to `to` as each read comes, until `from` ends. Not
-/// `io::copy`: on Linux it moves a pipe's bytes to a socket with splice,
-/// and under Codex's app-server the member's MCP requests never reached
-/// collab that way (task 755).
+/// `io::copy`: under Codex's app-server the member's MCP requests never
+/// reached collab through it, while this loop and a Python relay passed
+/// them (task 755). Why is not proven; io::copy's splice path on Linux is
+/// the suspect.
 fn relay(from: &mut impl io::Read, to: &mut impl Write) -> io::Result<()> {
     let mut buf = vec![0; 64 << 10];
     loop {
