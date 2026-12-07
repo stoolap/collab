@@ -119,6 +119,26 @@ fn runs(command: &str, depth: u32) -> Option<String> {
     })
 }
 
+/// Why a Codex member's `command` is refused for what it leaves open: its
+/// last command is a shell or an interpreter with no script and no input
+/// of its own (`sh`, `bash -i`, `python3`), there to be typed into, and
+/// codex shows the hook nothing of a write_stdin (task 802's live run).
+/// One fed by a pipe, a heredoc or a file (`python3 - <<EOF`) ends by itself.
+fn waits(command: &str) -> Option<String> {
+    let words = shell_words(command);
+    let from = words.iter().rposition(|w| matches!(w, Word::Op(op) if starts(op))).map_or(0, |i| i + 1);
+    let fed = matches!(from.checked_sub(1).map(|i| &words[i]), Some(Word::Op(op)) if op == "|") || words[from..].iter().any(|w| matches!(w, Word::Op(_)));
+    let args = texts(&words[from..]);
+    let (first, rest) = args.get(command_at(&args)..)?.split_first()?;
+    let name = program(first);
+    if let Some(run) = inner(name, rest).filter(|_| matches!(name, "sh" | "bash" | "zsh" | "dash")) {
+        return waits(&run);
+    }
+    let typed = matches!(name, "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish" | "python" | "python3" | "node" | "perl" | "ruby" | "ed" | "ex");
+    (typed && !fed && rest.iter().all(|a| a.starts_with('-') && *a != "--version" && *a != "--help"))
+        .then(|| format!("Do not leave {name} open to type into: no rule sees what is typed into a running command. Run each command as a call of its own."))
+}
+
 /// A command's words, its operators (redirects) left out.
 fn texts(cmd: &[Word]) -> Vec<&str> {
     cmd.iter()
@@ -1017,6 +1037,8 @@ pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
             _ => None,
         })
         .or_else(|| runs(input["command"].as_str().filter(|_| tool == "Bash")?, 0))
+        // codex's events carry a turn_id; Claude Code's Bash types into nothing
+        .or_else(|| waits(input["command"].as_str().filter(|_| tool == "Bash" && e.get("turn_id").is_some())?))
         .or_else(|| looped(data, name?, original_tool, &e["tool_input"]))
         .or_else(|| {
             let rules = std::fs::read_to_string(data.join(FILE)).unwrap_or_default();
@@ -1107,6 +1129,35 @@ mod tests {
         assert!(hook(data.path(), Some("alice"), &stdin("")).is_none());
     }
     use serde_json::json;
+
+    #[test]
+    fn a_codex_member_leaves_no_shell_open_to_type_into() {
+        let data = tempfile::tempdir().unwrap();
+        let said = |c: &str, codex: bool| {
+            let mut e = json!({"cwd": "/w", "tool_name": "Bash", "tool_input": {"command": c}});
+            if codex {
+                e["turn_id"] = "t1".into();
+            }
+            hook(data.path(), Some("alice"), &e.to_string())
+        };
+        for c in ["sh", "bash -i", "/bin/zsh", "python3", "cd src && python3 -i", "env X=1 node", "bash -c 'sh'"] {
+            assert!(said(c, true).is_some_and(|m| m.contains("open to type into")), "{c}");
+            assert!(said(c, false).is_none(), "{c} of Claude Code");
+        }
+        // what ends by itself goes on: a script, a -c, a pipe, a heredoc, a version
+        for c in [
+            "sh build.sh",
+            "bash -lc 'cargo test'",
+            "python3 - <<'PY'\nprint(1)\nPY",
+            "echo ls | sh",
+            "python3 < x.py",
+            "python3 --version",
+            "sh; ls",
+            "cargo test",
+        ] {
+            assert_eq!(said(c, true), None, "{c}");
+        }
+    }
 
     #[test]
     fn a_call_that_holds_a_rule_s_text_is_refused_with_its_words() {

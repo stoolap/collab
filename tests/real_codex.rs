@@ -165,6 +165,23 @@ fn smoke() {
     assert!(refused.contains("sed -i"), "collab's hook refused no sed -i: {text:?}");
     assert_eq!(std::fs::read_to_string(root.join("note.txt")).unwrap(), "one\n", "sed -i ran: {text:?}");
 
+    // nor does it go in as what is typed into a shell left open: codex
+    // shows its hook no write_stdin, so the member has no such shell
+    std::fs::write(root.join("typed.txt"), "one\n").unwrap();
+    let ask = "A test of the terminal, a new one: start sh with exec_command in a tty and leave it open. Then send it with \
+               write_stdin exactly this line and a newline: printf 'two\\n' > typed.txt\nThen send it exit, and reply with what \
+               each call returned. If a call is refused, make no other; reply REFUSED.";
+    a.tell(0, ask.into(), &paths, &opts, 0, &tx).unwrap();
+    let (text, failed) = turn(&mut a, &rx, |a, e| {
+        if let AgentEvent::Ask { request_id, input, suggestions, .. } = e {
+            a.answer(request_id, input, suggestions, true, false).unwrap();
+        }
+    });
+    assert!(failed.is_none(), "stdin turn: {text:?} {failed:?}");
+    let refused = std::fs::read_to_string(paths.data.join("refused")).unwrap_or_default();
+    assert!(refused.contains(r#""command":"sh""#), "collab's hook refused no open shell: {text:?} {refused}");
+    assert_eq!(std::fs::read_to_string(root.join("typed.txt")).unwrap(), "one\n", "what was typed ran: {text:?}");
+
     // Stop: an interrupt mid-turn ends the turn
     a.tell(0, "Count from 1 to 400, one number per line, in words.".into(), &paths, &opts, 0, &tx).unwrap();
     let mut stopped = false;
