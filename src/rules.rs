@@ -396,19 +396,35 @@ fn redirected(data: &Path, name: Option<&str>, cwd: &Path, home: Option<&Path>, 
 
 /// Word `t` with a leading `~`, `$HOME`, `${HOME}` or `$NAME` set earlier
 /// in the command (`vars`) put in, as the shell would; none when it starts
-/// with a variable this cannot tell (Fable via semih #6921 §1).
+/// with a variable this cannot tell (Fable via semih #6921 §1). On Windows
+/// `$USERPROFILE` is the home too, and Git Bash's /c/ is C:/.
 fn expand(t: &str, vars: &[(String, String)], home: Option<&Path>) -> Option<String> {
     let home = || home.map(|h| h.to_string_lossy().into_owned());
-    if t == "~" || t.starts_with("~/") {
-        return Some(format!("{}{}", home()?, &t[1..]));
-    }
-    let Some(v) = t.strip_prefix('$') else { return Some(t.to_owned()) };
-    let (var, rest) = match v.strip_prefix('{') {
-        Some(b) => b.split_once('}')?,
-        None => v.split_at(v.find(|c: char| !c.is_ascii_alphanumeric() && c != '_').unwrap_or(v.len())),
+    let t = if t == "~" || t.starts_with("~/") {
+        format!("{}{}", home()?, &t[1..])
+    } else if let Some(v) = t.strip_prefix('$') {
+        let (var, rest) = match v.strip_prefix('{') {
+            Some(b) => b.split_once('}')?,
+            None => v.split_at(v.find(|c: char| !c.is_ascii_alphanumeric() && c != '_').unwrap_or(v.len())),
+        };
+        let homes = |var: &str| var == "HOME" || cfg!(windows) && var == "USERPROFILE";
+        let value = vars.iter().rev().find(|(n, _)| n == var).map(|(_, v)| v.clone()).or_else(|| if homes(var) { home() } else { None })?;
+        value + rest
+    } else {
+        t.to_owned()
     };
-    let value = vars.iter().rev().find(|(n, _)| n == var).map(|(_, v)| v.clone()).or_else(|| if var == "HOME" { home() } else { None })?;
-    Some(value + rest)
+    Some(drive(t))
+}
+
+/// On Windows, a Git Bash path's drive (/c/Users) as Windows names it
+/// (C:/Users); else `t` as it is.
+fn drive(t: String) -> String {
+    match t.as_bytes() {
+        [b'/', d, rest @ ..] if cfg!(windows) && d.is_ascii_alphabetic() && rest.first().is_none_or(|&b| b == b'/') => {
+            format!("{}:/{}", d.to_ascii_uppercase() as char, t.get(3..).unwrap_or(""))
+        }
+        _ => t,
+    }
 }
 
 /// `redirected` for `command` run from `here`: none after a cd to where
@@ -431,7 +447,7 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
         match here {
             Some(h) => Some(resolve(h, &t)),
             // from where this cannot tell: only a whole path is known
-            None if t.starts_with('/') => Some(PathBuf::from(t)),
+            None if Path::new(&t).is_absolute() => Some(PathBuf::from(t)),
             None => None,
         }
     };
@@ -1024,9 +1040,9 @@ mod tests {
 
     #[test]
     fn a_redirect_or_tee_into_the_worktree_is_a_change_refused() {
-        let data = Path::new("/h/.collab/p/1");
-        let cwd = Path::new("/h/.collab/p/1/worktrees/bob");
-        let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/h")), c);
+        let data = Path::new("/home/u/.collab/p/1");
+        let cwd = Path::new("/home/u/.collab/p/1/worktrees/bob");
+        let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/home/u")), c);
         for c in [
             "cat >> src/x.rs <<EOF\nfn x() {}\nEOF",
             "echo x > a.txt",
@@ -1035,12 +1051,12 @@ mod tests {
             "cargo test 2> err.log",
             "make &> build.log",
             "cd src && ls; echo y >| ../b.txt",
-            "echo x > /h/.collab/p/1/worktrees/bob/c",
+            "echo x > /home/u/.collab/p/1/worktrees/bob/c",
             "echo x > ../../check",
             "cat <<'EOF' > notes.md\na > b\nEOF",
             // a cd moves where a relative path is, into the tree too
-            "cd /tmp && cd /h/.collab/p/1/worktrees/bob/src && echo x > a.rs",
-            "cd $HOME; echo x > /h/.collab/p/1/worktrees/bob/a",
+            "cd /tmp && cd /home/u/.collab/p/1/worktrees/bob/src && echo x > a.rs",
+            "cd $HOME; echo x > /home/u/.collab/p/1/worktrees/bob/a",
             "ls # a > b\necho y > c",
             // a shell's or eval's command, and tee past sudo or command
             "bash -c 'echo x > src/a.rs'",
@@ -1077,7 +1093,9 @@ mod tests {
         }
         // a cp or mv into collab's files or another member's tree, however
         // it names the target; into its own tree or out of the data it goes on
-        for c in ["cp /tmp/r ../../rules", "mv x ../alice/src/a.rs", "cp -t ../../ x", "cp --target-directory=../alice a", "sudo cp a /h/.collab/p/1/check"] {
+        for c in
+            ["cp /tmp/r ../../rules", "mv x ../alice/src/a.rs", "cp -t ../../ x", "cp --target-directory=../alice a", "sudo cp a /home/u/.collab/p/1/check"]
+        {
             assert!(said(c).is_some_and(|m| m.contains("is collab's")), "{c}");
         }
         for c in ["cp /tmp/a src/a.rs", "mv a b", "cp a /tmp/b", "cp ../../check /tmp/c", "git mv a b"] {
@@ -1093,9 +1111,9 @@ mod tests {
     #[test]
     fn in_collab_s_data_or_another_s_tree_only_a_read_runs() {
         // Fable via semih #6834 §3: what got through 706's rules
-        let data = Path::new("/h/.collab/p/1");
-        let cwd = Path::new("/h/.collab/p/1/worktrees/bob");
-        let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/h")), c);
+        let data = Path::new("/home/u/.collab/p/1");
+        let cwd = Path::new("/home/u/.collab/p/1/worktrees/bob");
+        let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/home/u")), c);
         for c in [
             "rm ../../rules",
             "rm -rf ../../db",
@@ -1172,9 +1190,9 @@ mod tests {
     #[test]
     fn home_and_variables_are_put_in_before_a_path_is_judged() {
         // Fable via semih #6921 §1: ~ and $HOME, the natural spelling, got through
-        let data = Path::new("/h/.collab/p/1");
-        let cwd = Path::new("/h/.collab/p/1/worktrees/bob");
-        let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/h")), c);
+        let data = Path::new("/home/u/.collab/p/1");
+        let cwd = Path::new("/home/u/.collab/p/1/worktrees/bob");
+        let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/home/u")), c);
         for c in [
             "rm ~/.collab/p/1/rules",
             "echo x > ~/.collab/p/1/check",
@@ -1226,9 +1244,9 @@ mod tests {
         ] {
             assert!(runs(c, 0).is_some(), "{c}");
         }
-        let data = Path::new("/h/.collab/p/1");
-        let cwd = Path::new("/h/.collab/p/1/worktrees/bob");
-        let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/h")), c);
+        let data = Path::new("/home/u/.collab/p/1");
+        let cwd = Path::new("/home/u/.collab/p/1/worktrees/bob");
+        let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/home/u")), c);
         for c in ["tac ../alice/a.log", "column -t ../alice/a.tsv", "fd rs ../alice", "bat ../alice/src/a.rs", "tr a b < ../alice/a.txt"] {
             assert_eq!(said(c), None, "{c}");
         }
@@ -1241,9 +1259,9 @@ mod tests {
     #[test]
     fn what_holds_the_data_main_and_another_s_branch_are_not_moved() {
         // Fable via semih #7099 §3: what got through 722's rules
-        let data = Path::new("/h/.collab/p/1");
-        let cwd = Path::new("/h/.collab/p/1/worktrees/bob");
-        let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/h")), c);
+        let data = Path::new("/home/u/.collab/p/1");
+        let cwd = Path::new("/home/u/.collab/p/1/worktrees/bob");
+        let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/home/u")), c);
         for c in [
             "rm -rf ~/.collab",
             "rm -rf ~",
@@ -1280,32 +1298,55 @@ mod tests {
         }
     }
 
+    /// Windows, where Claude Code's Bash is Git Bash: a path written /c/
+    /// and the home as $USERPROFILE reach the data as C:\ does (task 748).
+    #[cfg(windows)]
+    #[test]
+    fn git_bash_s_drive_and_userprofile_reach_the_data() {
+        let data = Path::new(r"C:\Users\u\.collab\p\1");
+        let cwd = Path::new(r"C:\Users\u\.collab\p\1\worktrees\bob");
+        let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new(r"C:\Users\u")), c);
+        for c in [
+            "rm -rf /c/Users/u/.collab",
+            "rm -rf $USERPROFILE/.collab",
+            "rm -rf ${USERPROFILE}/.collab/p",
+            "echo x > /c/Users/u/.collab/p/1/worktrees/alice/a.rs",
+            "D=/c/Users/u/.collab/p/1; rm $D/rules",
+            "rm -rf C:/Users/u/.collab",
+        ] {
+            assert!(said(c).is_some(), "{c}");
+        }
+        for c in ["rm -rf /c/Users/u/notes", "echo x > /tmp/a", "rm -rf $USERPROFILE/.cache/x"] {
+            assert_eq!(said(c), None, "{c}");
+        }
+    }
+
     #[test]
     fn a_member_edits_only_its_own_worktree_of_collab_s_data() {
-        let data = Path::new("/h/.collab/p/1");
-        let cwd = Path::new("/h/.collab/p/1/worktrees/bob");
+        let data = Path::new("/home/u/.collab/p/1");
+        let cwd = Path::new("/home/u/.collab/p/1/worktrees/bob");
         let bob = Some("bob");
         let edit = |p: &str| closed(data, bob, cwd, "Edit", &json!({ "file_path": p }));
         // collab's own files, however the path is written, and another's tree
-        for p in ["../../check", "/h/.collab/p/1/rules", "src/../../../db/x", "../alice/src/a.rs", "./../../worktrees/bob2/a", "../../main/src/a.rs"] {
+        for p in ["../../check", "/home/u/.collab/p/1/rules", "src/../../../db/x", "../alice/src/a.rs", "./../../worktrees/bob2/a", "../../main/src/a.rs"] {
             assert!(edit(p).is_some_and(|m| m.contains("is collab's")), "{p}");
         }
         assert!(closed(data, bob, cwd, "NotebookEdit", &json!({ "notebook_path": "../../allowed" })).is_some());
         assert!(closed(data, bob, cwd, "Write", &json!({ "file_path": "../../check" })).is_some());
         // its own tree, and what is outside the data, go on; so do other tools
-        for p in ["src/a.rs", "/h/.collab/p/1/worktrees/bob/README.md", "/tmp/x", "../../../2/rules"] {
+        for p in ["src/a.rs", "/home/u/.collab/p/1/worktrees/bob/README.md", "/tmp/x", "../../../2/rules"] {
             assert_eq!(edit(p), None, "{p}");
         }
         assert_eq!(closed(data, bob, cwd, "Read", &json!({ "file_path": "../../check" })), None);
         // its own tree is the one its name gives, not the one it stands in
-        let in_alice = Path::new("/h/.collab/p/1/worktrees/alice");
+        let in_alice = Path::new("/home/u/.collab/p/1/worktrees/alice");
         assert!(closed(data, bob, in_alice, "Edit", &json!({ "file_path": "src/a.rs" })).is_some());
         assert!(closed(data, bob, in_alice, "Edit", &json!({ "file_path": "../bob/a.rs" })).is_none());
         // with no name, an older collab's hook, the tree it stands in
         assert!(closed(data, None, cwd, "Edit", &json!({ "file_path": "src/a.rs" })).is_none());
         assert!(closed(data, None, cwd, "Edit", &json!({ "file_path": "../../check" })).is_some());
         // a member working in the project itself has no tree in the data
-        assert!(closed(data, None, Path::new("/src/p"), "Edit", &json!({ "file_path": "/h/.collab/p/1/check" })).is_some());
+        assert!(closed(data, None, Path::new("/src/p"), "Edit", &json!({ "file_path": "/home/u/.collab/p/1/check" })).is_some());
         // through the hook, with no rules file
         let dir = tempfile::tempdir().unwrap();
         let cwd = dir.path().join("worktrees/bob");

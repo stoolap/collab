@@ -175,8 +175,10 @@ mod tests {
 
     #[test]
     fn a_kill_ends_what_its_child_started_in_a_session_of_its_own() {
-        // as Claude Code runs a Bash command: setsid, out of the child's group
-        let mut child = Command::new("sh").args(["-c", "setsid sleep 300 & echo $!; wait"]).stdout(Stdio::piped()).spawn().unwrap();
+        // as Claude Code runs a Bash command: setsid, out of the child's group;
+        // through perl, as macOS has no setsid command
+        let script = "perl -MPOSIX -e 'POSIX::setsid() > 0 or die; exec @ARGV' sleep 300 & echo $!; wait";
+        let mut child = Command::new("sh").args(["-c", script]).stdout(Stdio::piped()).spawn().unwrap();
         let mut line = String::new();
         BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
         let pid = line.trim().to_owned();
