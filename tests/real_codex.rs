@@ -100,8 +100,14 @@ fn smoke() {
     // a turn: the thread opens with collab's hook trusted, and the member
     // joins the group through its collab server
     a.tell(0, "Reply with exactly the word PONG and nothing else.".into(), &paths, &opts, 0, &tx).unwrap();
-    let (text, failed) = turn(&mut a, &rx, |_, _| {});
+    let mut pong = String::new();
+    let (text, failed) = turn(&mut a, &rx, |_, e| {
+        if let AgentEvent::Reply(turn) = e {
+            pong = turn.clone();
+        }
+    });
     assert!(failed.is_none() && text.contains("PONG"), "turn: {text:?} {failed:?}");
+    assert!(!pong.is_empty(), "the turn's end gave no turn id to rewind to");
     let thread = a.session.clone().expect("no thread id");
     let mut online = String::new();
     hub.online(&mut online);
@@ -147,5 +153,17 @@ fn smoke() {
     let (text, failed) = turn(&mut a, &rx, |_, _| {});
     assert!(failed.is_none() && text.contains("note.txt"), "resumed: {text:?} {failed:?}");
     assert_eq!(a.session.as_deref(), Some(thread.as_str()), "the resume opened another thread");
+
+    // /rewind: a copy of the thread that ends with its first turn knows
+    // the PONG, not the sed asked after it; the thread itself stays
+    a.kill();
+    a.status = Status::Exited;
+    a.rewind_at = Some(pong);
+    let ask = "Without running any tool: which word were you asked to reply with earlier, and which file were you asked to run sed on? \
+               Answer with the word and the file's name, NONE for one you were not asked.";
+    a.tell(0, ask.into(), &paths, &opts, 0, &tx).unwrap();
+    let (text, failed) = turn(&mut a, &rx, |_, _| {});
+    assert!(failed.is_none() && text.contains("PONG") && !text.contains("note.txt"), "rewound: {text:?} {failed:?}");
+    assert_ne!(a.session.as_deref(), Some(thread.as_str()), "the rewind went on in the thread itself");
     a.kill();
 }

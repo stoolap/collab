@@ -35,7 +35,7 @@ pub(super) const FEATURES: super::Features = super::Features {
     plan_price: Some("on Codex's plan"),
     plan_mode_tool: true,
     context: false,
-    rewind: false,
+    rewind: true,
     jobs: false,
     suggestions: false,
     side_chat: None,
@@ -74,8 +74,10 @@ pub(crate) fn command(l: &Launch) -> io::Result<Command> {
     Ok(cmd)
 }
 
-/// Its thread's opening: thread/resume of its session, else
-/// thread/start; its brief and place are the developer instructions.
+/// Its thread's opening: thread/resume of its session, or (/rewind)
+/// thread/fork, a copy of it that ends with turn `rewind_at`, so the
+/// thread stays as it was; else thread/start. Its brief and place are the
+/// developer instructions.
 pub(crate) fn open(l: &Launch) -> (&'static str, Value) {
     let brief = crate::mcp::codex_brief(crate::mcp::BRIEF).replace("{name}", l.name).replace("{idle}", crate::mcp::IDLE_MANAGED);
     let mut open = json!({
@@ -90,7 +92,13 @@ pub(crate) fn open(l: &Launch) -> (&'static str, Value) {
     match l.session {
         Some(s) => {
             open["threadId"] = s.into();
-            ("thread/resume", open)
+            match l.rewind_at {
+                Some(turn) => {
+                    open["lastTurnId"] = turn.into();
+                    ("thread/fork", open)
+                }
+                None => ("thread/resume", open),
+            }
         }
         None => ("thread/start", open),
     }
@@ -123,7 +131,7 @@ pub fn start(l: &Launch, ix: usize, tx: &mpsc::Sender<(usize, AgentEvent)>) -> i
     };
     std::thread::Builder::new().name(format!("read-{}", l.name)).spawn(move || read(stdout, ix, tx, parse))?;
     // Rpc starts a new thread itself when the resume fails; a thread
-    // keeps no Claude Code prompt to compare, nor a reply to rewind to
+    // keeps no Claude Code prompt to compare
     Ok(Started { proc: Box::new(Codex::new(child, rpc)), prompt: None, resuming: false })
 }
 
@@ -283,6 +291,10 @@ impl Reader {
                 // an interrupt (/stop, a steer) is no failure (alice #7305)
                 let is_error = t["status"] == "failed";
                 let error = if is_error { s(&t["error"]["message"]).lines().next().unwrap_or("turn failed").to_owned() } else { String::new() };
+                // a turn ended is a point /rewind forks its thread at
+                if let Some(id) = t["id"].as_str() {
+                    out.push(AgentEvent::Reply(id.to_owned()));
+                }
                 out.push(AgentEvent::TurnEnd { is_error, cost: 0.0, window: self.window, error });
             }
             _ => {}
@@ -350,7 +362,7 @@ impl Rpc {
     /// its mode alone ("plan", "default"); the thread's model fills it in.
     pub fn request(&mut self, method: &str, params: Value) -> io::Result<()> {
         let ready = match method {
-            "initialize" | "hooks/list" | "thread/start" | "thread/resume" => true,
+            "initialize" | "hooks/list" | "thread/start" | "thread/resume" | "thread/fork" => true,
             "turn/interrupt" => self.thread.is_some() && self.turn.is_some(),
             _ => self.thread.is_some(),
         };
@@ -433,7 +445,7 @@ impl Rpc {
                     self.open = Some(("thread/start".into(), params.clone()));
                     self.request(&method, params)?;
                 }
-                Some(open @ ("thread/start" | "thread/resume")) => {
+                Some(open @ ("thread/start" | "thread/resume" | "thread/fork")) => {
                     let Some(e) = error else {
                         let r = &m["result"];
                         self.thread = r["thread"]["id"].as_str().map(str::to_owned);
@@ -673,6 +685,29 @@ mod tests {
         let hook =
             json!({"key": "/<session-flags>/config.toml:pre_tool_use:0:0", "command": command, "currentHash": "sha256:4cff", "trustStatus": "untrusted"});
         json!({"id": 2, "result": {"data": [{"cwd": "/w", "hooks": [hook]}]}})
+    }
+
+    #[test]
+    fn a_rewind_s_fork_is_the_member_s_new_thread_and_one_refused_starts_none() {
+        let hook = "'collab' hook '/d' 'carol'";
+        let open = || json!({"cwd": "/w", "threadId": "old", "lastTurnId": "u3"});
+        let sink = Sink::default();
+        let mut rpc = Rpc::new(Box::new(sink.clone()), hook.into(), ("thread/fork", open())).unwrap();
+        rpc.request("turn/start", json!({"input": []})).unwrap();
+        rpc.heard(&hooks(hook)).unwrap();
+        let fork = sink.take().pop().unwrap();
+        assert_eq!((&fork["method"], &fork["params"]["threadId"], &fork["params"]["lastTurnId"]), (&json!("thread/fork"), &json!("old"), &json!("u3")));
+        // the copy's id is its session from now, and its turns go to it
+        let opened = rpc.heard(&json!({"id": 3, "result": {"thread": {"id": "new"}, "model": "gpt-6.2-astra"}})).unwrap();
+        assert!(matches!(&opened[..], [AgentEvent::Session(id)] if id == "new"));
+        assert_eq!(sink.take()[0]["params"]["threadId"], "new");
+        // a fork refused is told; no empty thread stands in for the conversation
+        let mut rpc = Rpc::new(Box::new(sink.clone()), hook.into(), ("thread/fork", open())).unwrap();
+        rpc.heard(&hooks(hook)).unwrap();
+        sink.take();
+        let failed = rpc.heard(&json!({"id": 3, "error": {"code": -1, "message": "no such turn"}})).unwrap();
+        assert!(matches!(&failed[..], [AgentEvent::TurnEnd { is_error: true, error, .. }] if error.contains("no such turn")));
+        assert!(sink.take().is_empty());
     }
 
     #[test]

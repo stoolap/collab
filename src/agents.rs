@@ -1419,6 +1419,26 @@ mod tests {
         assert_eq!(got, std::fs::read_to_string(&file).unwrap());
     }
 
+    /// /rewind on a Codex member: thread/fork of its thread, ending with
+    /// the turn before the message, with what a resume carries.
+    #[test]
+    fn a_codex_rewind_forks_its_thread_at_the_turn_before() {
+        let paths = Paths::new(PathBuf::from("/w"), PathBuf::from("/w/sock"));
+        let opts = Options { model: Some("openai/gpt-6.2-astra".into()), permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None };
+        let mut a = Agent::new("alice", PathBuf::from("/w"), None, None);
+        a.session = Some("t1".into());
+        let (_, resume) = a.codex_open(&paths, &opts);
+        let place = a.place(&paths, &opts.human);
+        let (method, mut fork) = codex::open(&a.launch(&paths, &opts, &place, Some("turn-7")));
+        assert_eq!(method, "thread/fork");
+        assert_eq!((&fork["threadId"], &fork["lastTurnId"]), (&json!("t1"), &json!("turn-7")));
+        fork.as_object_mut().unwrap().remove("lastTurnId");
+        assert_eq!(fork, resume);
+        // each turn that ended is a point to fork at
+        let end = json!({"method": "turn/completed", "params": {"turn": {"id": "turn-7", "status": "completed"}}});
+        assert!(matches!(&codex::Reader::default().events(end)[..], [AgentEvent::Reply(u), AgentEvent::TurnEnd { .. }] if u == "turn-7"));
+    }
+
     #[test]
     fn a_side_question_carries_the_members_last_three() {
         let tmp = tempfile::tempdir().unwrap();
