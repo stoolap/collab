@@ -931,6 +931,9 @@ impl Agent {
             format!("mcp_servers.collab.command={}", s(&exe.to_string_lossy())),
             format!("mcp_servers.collab.args=[{args}]"),
             r#"mcp_servers.collab.default_tools_approval_mode="approve""#.to_owned(),
+            // codex gives an MCP server only a few of its variables: these
+            // two say where the group's socket is
+            r#"mcp_servers.collab.env_vars=["COLLAB_HOME","XDG_RUNTIME_DIR"]"#.to_owned(),
             format!(r#"hooks.PreToolUse=[{{matcher=".*",hooks=[{{type="command",command={hook}}}]}}]"#),
         ] {
             cmd.arg("-c").arg(c);
@@ -2142,6 +2145,8 @@ mod tests {
         assert!(args.contains(&format!(r#"hooks.PreToolUse=[{{matcher=".*",hooks=[{{type="command",command={hook}}}]}}]"#)), "{args:?}");
         assert!(args.iter().any(|a| a.starts_with(r#"mcp_servers.collab.args=["mcp","--as","carol","--managed","#)), "{args:?}");
         assert!(args.contains(&r#"mcp_servers.collab.default_tools_approval_mode="approve""#.to_owned()));
+        // without them the server looks for another group's socket
+        assert!(args.contains(&r#"mcp_servers.collab.env_vars=["COLLAB_HOME","XDG_RUNTIME_DIR"]"#.to_owned()));
         // a side question and /context are Claude Code's
         let mut a = Agent::new("carol", dir.path().to_owned(), None, Some("t1".into()));
         a.model = Some("openai/gpt-6.2-astra".into());

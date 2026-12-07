@@ -38,3 +38,8 @@ tempfile = "3.27.0"
 [[test]]
 name = "real"
 harness = false
+
+# a real Codex as a member: `cargo test --test real_codex -- --ignored`
+[[test]]
+name = "real_codex"
+harness = false

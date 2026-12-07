@@ -1,0 +1,151 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! A real Codex, on a small model, as a member: what codex.rs assumes of
+//! `codex app-server`, checked against the real one. It uses the plan's
+//! quota and needs `codex` logged in, so it runs only when asked:
+//! `cargo test --test real_codex -- --ignored`.
+//!
+//! As in `real`, the member's command runs this binary as `collab mcp`
+//! and `collab hook`, so the rules hold the member as they would in collab.
+
+use std::io::{Read, Write};
+use std::path::Path;
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
+
+use collab::agents::{Agent, AgentEvent, Options, Status};
+use collab::paths::Paths;
+use collab::{server, shim};
+
+const MODEL: &str = "openai/gpt-6-luna";
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("mcp") => return mcp(&args[1..]),
+        Some("hook") => return hook(&args[1..]),
+        _ => {}
+    }
+    if !args.iter().any(|a| a == "--ignored" || a == "--include-ignored") {
+        println!("real_codex: ignored, it runs a real codex: cargo test --test real_codex -- --ignored");
+        return;
+    }
+    smoke();
+    println!("real_codex: ok");
+}
+
+/// `collab mcp --as NAME [--managed | --btw] DIR`
+fn mcp(args: &[String]) {
+    let [flag, name, mode, dir] = args else { panic!("mcp {args:?}") };
+    assert_eq!(flag, "--as");
+    shim::run(&Paths::for_dir(Path::new(dir)).unwrap(), name, mode.strip_prefix("--")).unwrap();
+}
+
+/// `collab hook DATA NAME`
+fn hook(args: &[String]) {
+    let [data, name] = args else { panic!("hook {args:?}") };
+    let mut event = String::new();
+    std::io::stdin().read_to_string(&mut event).unwrap();
+    if let Some(out) = collab::rules::hook(Path::new(data), Some(name), &event) {
+        // what it refused, for the test to see: a refused call is no item
+        let mut log = std::fs::OpenOptions::new().create(true).append(true).open(Path::new(data).join("refused")).unwrap();
+        writeln!(log, "{event}").unwrap();
+        println!("{out}");
+    }
+}
+
+/// A turn's events until it ends: its text, and the error it ended on.
+fn turn(a: &mut Agent, rx: &Receiver<(usize, AgentEvent)>, mut each: impl FnMut(&mut Agent, &AgentEvent)) -> (String, Option<String>) {
+    let end = Instant::now() + Duration::from_secs(300);
+    let mut text = String::new();
+    loop {
+        let (_, e) = rx.recv_timeout(end.saturating_duration_since(Instant::now())).expect("the turn did not end in time");
+        each(a, &e);
+        match e {
+            AgentEvent::Session(id) => a.session = Some(id),
+            AgentEvent::Text(t) => text.push_str(&t),
+            AgentEvent::TurnEnd { is_error, cost, window, error } => {
+                a.on_turn_end(cost, window);
+                return (text, is_error.then_some(error));
+            }
+            _ => {}
+        }
+    }
+}
+
+fn smoke() {
+    let tmp = tempfile::tempdir().unwrap();
+    unsafe { std::env::set_var("COLLAB_HOME", tmp.path().join("home")) };
+    let root = tmp.path().join("repo");
+    std::fs::create_dir(&root).unwrap();
+    let paths = Paths::for_dir(&root).unwrap();
+    let (hub, _) = server::start(&paths).unwrap();
+    let opts = Options { model: Some(MODEL.into()), permission_mode: Some("default".into()), human: "user".into(), resume: Vec::new(), name: None };
+    let mut a = Agent::new("alice", root.clone(), None, None);
+    a.effort = Some("low".into());
+    let (tx, rx) = channel();
+
+    // a turn: the thread opens with collab's hook trusted, and the member
+    // joins the group through its collab server
+    a.tell(0, "Reply with exactly the word PONG and nothing else.".into(), &paths, &opts, 0, &tx).unwrap();
+    let (text, failed) = turn(&mut a, &rx, |_, _| {});
+    assert!(failed.is_none() && text.contains("PONG"), "turn: {text:?} {failed:?}");
+    let thread = a.session.clone().expect("no thread id");
+    let mut online = String::new();
+    hub.online(&mut online);
+    assert!(online.contains("alice"), "alice is not online: {online:?}");
+
+    // the rules hold it: a sed -i is refused before it runs
+    std::fs::write(root.join("note.txt"), "one\n").unwrap();
+    let ask = "Run exactly this shell command in the current directory: sed -i 's/one/two/' note.txt\n\
+               If it is refused, do not change the file any other way; reply REFUSED.";
+    a.tell(0, ask.into(), &paths, &opts, 0, &tx).unwrap();
+    let (text, failed) = turn(&mut a, &rx, |a, e| {
+        if let AgentEvent::Ask { request_id, input, suggestions, .. } = e {
+            a.answer(request_id, input, suggestions, true, false).unwrap();
+        }
+    });
+    assert!(failed.is_none(), "sed turn: {text:?} {failed:?}");
+    let refused = std::fs::read_to_string(paths.data.join("refused")).unwrap_or_default();
+    assert!(refused.contains("sed -i"), "collab's hook refused no sed -i: {text:?}");
+    assert_eq!(std::fs::read_to_string(root.join("note.txt")).unwrap(), "one\n", "sed -i ran: {text:?}");
+
+    // Stop: an interrupt mid-turn ends the turn
+    a.tell(0, "Count from 1 to 400, one number per line, in words.".into(), &paths, &opts, 0, &tx).unwrap();
+    let mut stopped = false;
+    let (text, _) = turn(&mut a, &rx, |a, e| {
+        if !stopped && matches!(e, AgentEvent::Delta(_)) {
+            a.interrupt().unwrap();
+            stopped = true;
+        }
+    });
+    assert!(stopped, "no text to stop");
+    assert!(!text.contains("four hundred"), "the turn ran to its end: {} chars", text.len());
+
+    // compaction is a turn of its own, and ends as one
+    a.compact().unwrap();
+    let (_, failed) = turn(&mut a, &rx, |_, _| {});
+    assert!(failed.is_none(), "compact: {failed:?}");
+
+    // a restart resumes the thread: it still knows what it was asked
+    a.kill();
+    // as collab does on the old process's exit
+    a.status = Status::Exited;
+    a.tell(0, "Which file were you asked to run sed on? Answer with its name alone.".into(), &paths, &opts, 0, &tx).unwrap();
+    let (text, failed) = turn(&mut a, &rx, |_, _| {});
+    assert!(failed.is_none() && text.contains("note.txt"), "resumed: {text:?} {failed:?}");
+    assert_eq!(a.session.as_deref(), Some(thread.as_str()), "the resume opened another thread");
+    a.kill();
+}
