@@ -2058,8 +2058,11 @@ impl App {
                     continue;
                 }
                 populated = true;
-                let caption = format!("{window} limit · {:.0}% · resets {}", l.used * 100.0, super::resets_at(l.resets));
-                let bar = ui::meter().value(l.used).thresholds(ui::Thresholds { warn: Some(0.75), bad: Some(0.9) }).style(ui::MeterStyle::Bar);
+                let (share, label) = super::limit_share(l);
+                let caption = format!("{window} limit · {:.0}% {label} · resets {}", share * 100.0, super::resets_at(l.resets));
+                // The color reflects consumption even when the bar shows the remaining share.
+                let thresholds = ui::Thresholds { warn: (l.used >= 0.75).then_some(0.0), bad: (l.used >= 0.9).then_some(0.0) };
+                let bar = ui::meter().value(share).thresholds(thresholds).style(ui::MeterStyle::Bar);
                 group = group.child(ui::col().key(l.name.clone()).child(ui::text(caption)).child(bar));
             }
             if populated {
