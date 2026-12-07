@@ -1053,7 +1053,9 @@ pub fn parse_due(s: &str, now: chrono::DateTime<chrono::Local>) -> Option<i64> {
             "d" => 86_400,
             _ => return None,
         };
-        return Some(now.timestamp() + num.parse::<i64>().ok().filter(|&n| n > 0)? * secs);
+        // past what a date holds is none (+99999999999999d)
+        let at = num.parse::<i64>().ok().filter(|&n| n > 0)?.checked_mul(secs)?.checked_add(now.timestamp())?;
+        return chrono::DateTime::from_timestamp(at, 0).map(|_| at);
     }
     let at = if let Ok(t) = NaiveTime::parse_from_str(s, "%H:%M") {
         let today = now.date_naive().and_time(t);
@@ -1304,6 +1306,11 @@ mod tests {
         let mut left = Vec::new();
         hub.write(|s| s.parts(trial, &mut left)).unwrap();
         assert_eq!(left, [part]);
+        // and is not one of its settled parts, which the Tasks panel lists
+        // as finished (Fable via semih #7099 §2.6)
+        let mut settled = Vec::new();
+        hub.settled_parts(trial, &mut settled).unwrap();
+        assert!(settled.is_empty(), "{settled:?}");
         let mut board = String::new();
         hub.board(&mut board).unwrap();
         assert!(board.contains(&format!("task {id} (scheduled for {}, @bob) measure the trial", local_time(1000))), "{board}");
@@ -1337,6 +1344,17 @@ mod tests {
         board.clear();
         hub.board(&mut board).unwrap();
         assert!(board.contains(&format!("task {open} (open) look again")), "{board}");
+        // one held for a member that left is no one's: it still waits, then
+        // comes on open (Fable via semih #7099 §2.5)
+        let mut ids = Vec::new();
+        hub.write(|s| s.release("bob", &mut ids)).unwrap();
+        board.clear();
+        hub.board(&mut board).unwrap();
+        assert!(board.contains(&format!("task {part} (scheduled for {}) decide", local_time(9000))), "{board}");
+        assert_eq!(hub.fire_due(9500).unwrap(), 1);
+        board.clear();
+        hub.board(&mut board).unwrap();
+        assert!(board.contains(&format!("task {part} (open) [part of {trial}] decide")), "{board}");
     }
 
     #[test]
@@ -1353,7 +1371,7 @@ mod tests {
         assert_eq!(parse_due("2026-12-08 09:15", now), Some(at(2026, 12, 8, 9, 15)));
         assert_eq!(parse_due("2026-12-08T09:15", now), Some(at(2026, 12, 8, 9, 15)));
         // past, or not a time
-        for s in ["2026-12-01 10:00", "+0m", "+5s", "+5ş", "+1ğ", "+m", "tomorrow", "25:00", ""] {
+        for s in ["2026-12-01 10:00", "+0m", "+5s", "+5ş", "+1ğ", "+m", "tomorrow", "25:00", "", "+99999999999999d", "+9223372036854775807m"] {
             assert_eq!(parse_due(s, now), None, "{s}");
         }
     }

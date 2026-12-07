@@ -292,6 +292,7 @@ pub struct Session {
     due_tasks: Statement,
     open_due: Statement,
     release: Statement,
+    release_scheduled: Statement,
     board: Statement,
     held: Statement,
     review: Statement,
@@ -405,7 +406,8 @@ impl Session {
                 "SELECT id FROM tasks WHERE parent = $1 AND (status = 'open' OR status = 'claimed' OR status = 'review' OR status = 'scheduled') ORDER BY id",
             )?,
             settled_parts: db.prepare(
-                "SELECT id, status, title FROM tasks WHERE parent = $1 AND status <> 'open' AND status <> 'claimed' AND status <> 'review' ORDER BY id",
+                "SELECT id, status, title FROM tasks WHERE parent = $1 AND status <> 'open' AND status <> 'claimed' AND status <> 'review' \
+                 AND status <> 'scheduled' ORDER BY id",
             )?,
             finished: db.prepare("SELECT id, title, owner FROM tasks WHERE status = 'done' AND parent IS NULL ORDER BY id DESC LIMIT $1")?,
             // a scheduled task waits off the board until `due`, then is
@@ -414,6 +416,8 @@ impl Session {
             due_tasks: db.prepare("SELECT id, title, owner FROM tasks WHERE status = 'scheduled' AND due <= $1 ORDER BY id")?,
             open_due: db.prepare("UPDATE tasks SET status = $1 WHERE id = $2 AND status = 'scheduled'")?,
             release: db.prepare("UPDATE tasks SET status = 'open', owner = NULL WHERE owner = $1 AND status = 'claimed' RETURNING id")?,
+            // one scheduled for it still waits, then comes on open
+            release_scheduled: db.prepare("UPDATE tasks SET owner = NULL WHERE owner = $1 AND status = 'scheduled'")?,
             board: db.prepare(
                 "SELECT id, status, owner, title, reviewer, parent, pr, due FROM tasks \
                  WHERE status = 'open' OR status = 'claimed' OR status = 'review' OR status = 'scheduled' ORDER BY COALESCE(parent, id), id",
@@ -1229,8 +1233,10 @@ impl Session {
         Ok(Some(Refusal::Held { status: text(r, 0).to_owned(), owner: r.get(1).and_then(Value::as_str).map(str::to_owned) }))
     }
 
-    /// Reopens every task `owner` holds; appends their ids to `ids`.
+    /// Reopens every task `owner` holds; appends their ids to `ids`. One
+    /// scheduled for it is no one's: it comes on open when due.
     pub fn release(&self, owner: &str, ids: &mut Vec<i64>) -> Result<()> {
+        self.release_scheduled.execute((owner,))?;
         let mut rows = self.release.query((owner,))?;
         while rows.advance() {
             ids.push(int(rows.current_row(), 0));
