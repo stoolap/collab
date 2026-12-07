@@ -74,6 +74,25 @@ pub(crate) fn command(l: &Launch) -> io::Result<Command> {
     Ok(cmd)
 }
 
+/// What the user tells every Claude Code session, ~/.claude/CLAUDE.md:
+/// codex reads only AGENTS.md, so a Codex member has it from collab.
+fn users() -> Option<String> {
+    // a test's threads do not open with the file of who runs it
+    if cfg!(test) {
+        return None;
+    }
+    std::fs::read_to_string(std::env::home_dir()?.join(".claude/CLAUDE.md")).ok()
+}
+
+/// A thread's developer instructions: the member's brief, its place, and
+/// what the user tells every session, when they wrote any.
+fn instructions(brief: &str, place: &str, users: Option<&str>) -> String {
+    match users.map(str::trim).filter(|u| !u.is_empty()) {
+        Some(u) => format!("{brief}\n\n{place}\n\nThe user's own instructions for every project (their ~/.claude/CLAUDE.md):\n\n{u}"),
+        None => format!("{brief}\n\n{place}"),
+    }
+}
+
 /// Its thread's opening: thread/resume of its session, or (/rewind)
 /// thread/fork, a copy of it that ends with turn `rewind_at`, so the
 /// thread stays as it was; else thread/start. Its brief and place are the
@@ -84,7 +103,7 @@ pub(crate) fn open(l: &Launch) -> (&'static str, Value) {
         "cwd": l.dir,
         "sandbox": "danger-full-access",
         "approvalPolicy": "on-request",
-        "developerInstructions": format!("{brief}\n\n{}", l.place),
+        "developerInstructions": instructions(&brief, l.place, users().as_deref()),
     });
     if let Some(m) = l.model.and_then(|m| m.strip_prefix("openai/")) {
         open["model"] = m.into();
@@ -786,6 +805,15 @@ mod tests {
         assert_eq!(sink.take()[0]["error"]["code"], -32601);
         rpc.heard(&json!({"id": 8, "method": "item/commandExecution/requestApproval", "params": {}})).unwrap();
         assert!(sink.take().is_empty());
+    }
+
+    #[test]
+    fn the_user_s_own_instructions_reach_a_codex_member() {
+        let with = instructions("brief", "place", Some("No Co-Author lines.\n"));
+        assert!(with.starts_with("brief\n\nplace\n\n") && with.ends_with("CLAUDE.md):\n\nNo Co-Author lines."), "{with}");
+        // none written, or an empty file: as it was
+        assert_eq!(instructions("brief", "place", None), "brief\n\nplace");
+        assert_eq!(instructions("brief", "place", Some(" \n")), "brief\n\nplace");
     }
 
     #[test]
