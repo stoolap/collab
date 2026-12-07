@@ -416,7 +416,7 @@ impl Reader {
         match m["method"].as_str().unwrap_or_default() {
             "thread/started" => {
                 let t = &p["thread"];
-                out.push(AgentEvent::Session(s(&t["id"])));
+                // The open request's successful reply confirms the session.
                 (self.init.model, self.init.version) = (s(&t["model"]), s(&t["cliVersion"]));
                 out.push(AgentEvent::Init(self.init.clone()));
             }
@@ -865,7 +865,7 @@ mod tests {
     fn app_server_s_stream_reads_as_a_member_s_events() {
         let ev = read();
         let has = |f: &dyn Fn(&AgentEvent) -> bool| ev.iter().any(f);
-        assert!(has(&|e| matches!(e, AgentEvent::Session(id) if id == "01a24fb6-0e6e-7f60-8f89-d2d3738f7296")));
+        assert!(!has(&|e| matches!(e, AgentEvent::Session(_))));
         assert!(has(&|e| matches!(e, AgentEvent::Init(i) if i.model == "gpt-6.2-astra" && i.version == "0.172.0")));
         assert!(has(&|e| matches!(e, AgentEvent::Delta(d) if d == "I")));
         assert!(has(&|e| matches!(e, AgentEvent::Text(t) if t.starts_with("I’ll read the collab messages"))));

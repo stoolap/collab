@@ -3605,14 +3605,62 @@ fn a_wake_to_a_member_started_for_it_waits_for_its_server() {
     let mut app = App::offline(&["alice"]);
     // started for a wake, its server not yet joined: the next waits too
     app.agents[0].status = Status::Idle;
-    app.agents[0].joining = true;
+    let start = Instant::now();
+    app.agents[0].joining = Some(start);
     app.tell(0, 7, "[collab] #7 @bob wrote to you:\nlook\n\nCall `read` first".into());
     assert_eq!(app.agents[0].queue.len(), 1);
     // joined: they go, and a second word of it changes nothing
-    app.joined(0);
-    assert!(!app.agents[0].joining && app.agents[0].queue.is_empty());
-    app.joined(0);
+    app.joined(0, start);
+    assert!(app.agents[0].joining.is_none() && app.agents[0].queue.is_empty());
+    app.joined(0, start);
     assert!(app.agents[0].queue.is_empty());
+}
+
+#[test]
+fn a_codex_open_failure_keeps_its_unread_wake_for_the_next_start() {
+    for joined_first in [true, false] {
+        let mut app = App::offline(&["alice"]);
+        app.hub.join("alice");
+        let first = app.hub.post("semih", "say", "first").unwrap();
+        let start = Instant::now();
+        let a = &mut app.agents[0];
+        a.harness = crate::harness::Kind::Codex;
+        a.status = Status::Idle;
+        a.opening = true;
+        a.joining = Some(start);
+        app.tell(0, first, "first".into());
+        if joined_first {
+            app.joined(0, start);
+        }
+        app.agent_event(0, AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: "thread refused".into() });
+        app.agent_event(0, AgentEvent::Exited);
+        assert!(app.agents[0].status == Status::Exited);
+        assert_eq!(app.agents[0].queue, [(first, "first".to_owned())]);
+        assert!(app.hub.seen("alice") < first);
+
+        let next = start + Duration::from_secs(1);
+        app.agents[0].status = Status::Idle;
+        app.agents[0].opening = true;
+        app.agents[0].joining = Some(next);
+        let second = app.hub.post("semih", "say", "second").unwrap();
+        app.tell(0, second, "second".into());
+        app.joined(0, start); // a late timeout from the failed process
+        assert_eq!(app.agents[0].joining, Some(next));
+        if joined_first {
+            app.joined(0, next);
+        }
+        app.agent_event(0, AgentEvent::Session("new".into()));
+        if !joined_first {
+            assert!(app.hub.seen("alice") < first);
+            app.joined(0, next);
+        }
+        assert_eq!(app.hub.seen("alice"), second);
+        assert!(app.agents[0].queue.is_empty());
+        app.joined(0, next);
+        app.agent_event(0, AgentEvent::Session("new".into()));
+        // Offline, each attempted send reports that it has no process.
+        assert_eq!(app.entries.iter().filter(|e| e.text.contains("could not reach @alice")).count(), 1);
+    }
 }
 
 #[test]

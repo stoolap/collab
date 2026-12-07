@@ -336,7 +336,9 @@ pub struct Agent {
     pub first: Option<String>,
     /// Started for a wake that waits in `queue` until its collab server
     /// joins, so the wake can carry its read.
-    pub joining: bool,
+    pub joining: Option<Instant>,
+    /// The current Codex process has not confirmed its thread yet.
+    pub opening: bool,
     /// Whether its next message, collab's own word, carries its read too
     /// (a restart's wake), or else asks for one.
     pub read_due: bool,
@@ -386,7 +388,8 @@ impl Agent {
             side: Vec::new(),
             resuming: false,
             first: None,
-            joining: false,
+            joining: None,
+            opening: false,
             read_due: false,
             brief_due: false,
             compact_due: false,
@@ -461,15 +464,17 @@ impl Agent {
                 self.queue.push((about, text));
                 Ok(())
             }
-            Status::Idle if self.joining => {
+            Status::Idle if self.joining.is_some() || self.opening => {
                 self.queue.push((about, text));
                 Ok(())
             }
             Status::NotStarted | Status::Exited => {
                 self.start(paths, opts, ix, tx)?;
                 if about > 0 || self.read_due {
+                    self.joining = Some(Instant::now());
+                }
+                if self.joining.is_some() || self.opening {
                     self.queue.push((about, text));
-                    self.joining = true;
                     return Ok(());
                 }
                 if self.resuming {
@@ -487,7 +492,7 @@ impl Agent {
     /// A message's wake goes with the member's read (`read`, None when it
     /// cannot be had), as `woken` makes it.
     pub fn flush(&mut self, seen: i64, read: impl FnOnce() -> Option<String>) -> io::Result<()> {
-        if self.status != Status::Idle {
+        if self.status != Status::Idle || self.joining.is_some() || self.opening {
             return Ok(());
         }
         // the compaction first; what was queued goes after its turn
@@ -720,6 +725,8 @@ impl Agent {
         }
         self.stopped = false;
         self.status = Status::Exited;
+        self.joining = None;
+        self.opening = false;
         self.doing = None;
         self.calls.clear();
         self.since = None;
@@ -840,6 +847,7 @@ impl Agent {
             }
         }
         self.proc = Some(started.proc);
+        self.opening = self.harness == Kind::Codex;
         self.status = Status::Idle;
         // a new process says anew how it started: a collab server failing
         // again after a restart is said again

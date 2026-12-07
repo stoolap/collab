@@ -131,7 +131,7 @@ enum Ev {
     Idle(String, Instant),
     /// A member started for a wake: its collab server joined, or waiting
     /// for it gave up.
-    Joined(usize),
+    Joined(usize, Instant),
     /// What the 15 s git read found: `stale`, the members' branches, the
     /// tasks in review.
     Git(Option<&'static str>, HashMap<String, (u32, u32)>, Vec<(i64, String, String)>),
@@ -1698,7 +1698,7 @@ impl App {
                     self.error(format!("could not reach @{name}: {e}"));
                 }
             }
-            Ev::Joined(i) => self.joined(i),
+            Ev::Joined(i, started) => self.joined(i, started),
             Ev::Git(stale, branches, reviews) => {
                 self.reading_git = false;
                 (self.stale, self.branches, self.reviews) = (stale, branches, reviews);
@@ -2365,7 +2365,7 @@ impl App {
             a.turns.push(turn);
         }
         // an idle member's wake goes now, with its read
-        let now = a.status == Status::Idle && !a.joining;
+        let now = a.status == Status::Idle && a.joining.is_none() && !a.opening;
         let text = match ((about > 0 || a.read_due) && now).then(|| server::read_for(&self.hub, &a.name, a.harness.features().diff_by_command)).flatten() {
             Some(read) => agents::woken(&[(about, text)], &read),
             None if now && std::mem::take(&mut a.read_due) => text + agents::READ_FIRST,
@@ -2381,7 +2381,7 @@ impl App {
         }
         // just started for this wake: it goes once its collab server joins,
         // with its read, or after JOIN_WAIT without
-        if self.agents[i].joining && !waited {
+        if let Some(started) = self.agents[i].joining.filter(|_| waited.is_none()) {
             let (hub, name) = (self.hub.clone(), self.agents[i].name.clone());
             match self.tx.clone() {
                 Some(tx) => {
@@ -2390,21 +2390,26 @@ impl App {
                         while hub.online_slot(&name).is_none() && start.elapsed() < JOIN_WAIT {
                             thread::sleep(Duration::from_millis(100));
                         }
-                        let _ = tx.send(Ev::Joined(i));
+                        let _ = tx.send(Ev::Joined(i, started));
                     });
                 }
-                None => self.joined(i),
+                None => self.joined(i, started),
             }
         }
     }
 
     /// Member `i`'s collab server joined, or waiting for it gave up: the
     /// wakes that waited go, with its read when it has one.
-    fn joined(&mut self, i: usize) {
-        let a = &mut self.agents[i];
-        if !std::mem::take(&mut a.joining) {
+    fn joined(&mut self, i: usize, started: Instant) {
+        if self.agents[i].joining != Some(started) {
             return;
         }
+        self.agents[i].joining = None;
+        self.flush_member(i);
+    }
+
+    fn flush_member(&mut self, i: usize) {
+        let a = &mut self.agents[i];
         let name = a.name.clone();
         let by_command = a.harness.features().diff_by_command;
         let seen = self.hub.seen(&name);
@@ -2867,7 +2872,8 @@ impl App {
                     // later when the error is one that passes
                     let tries = self.retries.get(&name).copied().unwrap_or(0);
                     let mut text = format!("@{name}'s turn failed: {error}");
-                    if let Some(after) = retry_after(&error, tries)
+                    if !self.agents[i].opening
+                        && let Some(after) = retry_after(&error, tries)
                         && let Some(tx) = self.tx.clone()
                     {
                         self.retries.insert(name.clone(), tries + 1);
@@ -2892,12 +2898,7 @@ impl App {
                     let queue = std::mem::take(&mut self.agents[i].queue);
                     self.held.extend(queue.into_iter().map(|(about, t)| (name.clone(), about, t)));
                 }
-                let seen = self.hub.seen(&name);
-                let hub = &self.hub;
-                let by_command = self.agents[i].harness.features().diff_by_command;
-                if let Err(e) = self.agents[i].flush(seen, || server::read_for(hub, &name, by_command)) {
-                    self.error(format!("could not reach @{name}: {e}"));
-                }
+                self.flush_member(i);
             }
             // silent in Claude Code's output otherwise: the person sees why
             // a member may have forgotten something
@@ -3013,6 +3014,9 @@ impl App {
                     }
                     self.agents[i].session = Some(id);
                 }
+                if std::mem::take(&mut self.agents[i].opening) {
+                    self.flush_member(i);
+                }
             }
             // without its collab server a member has none of the group's
             // tools: said once, as it fails, not again each turn it stays so
@@ -3085,7 +3089,6 @@ impl App {
                 }
                 // a wake that waited for the old one's server goes to the new one
                 let a = &mut self.agents[i];
-                a.joining = false;
                 for (about, text) in std::mem::take(&mut a.queue) {
                     self.tell(i, about, text);
                 }
@@ -3095,7 +3098,7 @@ impl App {
                 // for what waits for it; the message a start was for waits
                 // with the rest (Fable #7099 §2.8)
                 let a = &mut self.agents[i];
-                let ran = !a.resuming && !a.joining;
+                let ran = !a.resuming && a.joining.is_none() && !a.opening;
                 a.resuming = false;
                 if let Some(text) = a.first.take() {
                     a.queue.insert(0, (0, text));
