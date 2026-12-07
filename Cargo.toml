@@ -16,7 +16,7 @@ ratatui = { version = "0.30.2", default-features = false, features = ["crossterm
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["raw_value"] }
 sha2 = "0.10.9"
-stoolap = { version = "0.5.1", default-features = false }
+stoolap = { version = "0.5.2", default-features = false }
 stoolap-jemalloc = "0.1"
 tern-sdk = "0.2.0"
 unicode-width = { version = "0.2.3", default-features = false }
