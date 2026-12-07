@@ -24,7 +24,9 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::{Answer, Harness, Launch, Started, Turn, hook_command, own_env, read};
+#[cfg(not(windows))]
+pub(crate) use super::hook_command;
+use super::{Answer, Harness, Launch, Started, Turn, own_env, read};
 use crate::agents::{AgentEvent, Init, Limit};
 
 pub(super) const FEATURES: super::Features = super::Features {
@@ -52,6 +54,23 @@ pub const PLAN_ASK: &str = "plan:";
 /// asked each time (task 755); the hook is the guard.
 pub(crate) fn command(l: &Launch) -> io::Result<Command> {
     Ok(server(l, false)?.0)
+}
+
+/// PowerShell needs the call operator before a quoted executable path.
+#[cfg(windows)]
+pub(crate) fn hook_command(exe: &std::path::Path, data: &std::path::Path, name: &str) -> String {
+    let quote = |word: &str| {
+        let mut quoted = String::from("'");
+        for ch in word.chars() {
+            if matches!(ch, '\'' | '‘' | '’' | '‚' | '‛') {
+                quoted.push('\'');
+            }
+            quoted.push(ch);
+        }
+        quoted.push('\'');
+        quoted
+    };
+    format!("& {} hook {} {}", quote(&exe.to_string_lossy()), quote(&data.to_string_lossy()), quote(name))
 }
 
 fn server(l: &Launch, side: bool) -> io::Result<(Command, String)> {
@@ -819,6 +838,20 @@ mod tests {
             let out = std::mem::take(&mut *self.0.lock().unwrap());
             String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn powershell_invokes_the_hook_with_its_literal_arguments() {
+        use std::path::Path;
+        let dir = tempfile::tempdir().unwrap();
+        let exe = dir.path().join("member's hook.ps1");
+        std::fs::write(&exe, "ConvertTo-Json -Compress -InputObject $args").unwrap();
+        let data = Path::new(r"C:\it's $data\one & two");
+        let cmd = hook_command(&exe, data, "alice");
+        let output = Command::new("powershell.exe").args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &cmd]).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert_eq!(serde_json::from_slice::<Value>(&output.stdout).unwrap(), json!(["hook", data, "alice"]));
     }
 
     /// app-server's hooks/list answer (request 2), as task 764 saw it.

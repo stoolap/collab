@@ -1130,7 +1130,7 @@ pub fn find(agents: &[Agent], name: &str) -> Option<usize> {
 mod tests {
     use super::*;
     use crate::harness::claude::{self, NO_CONNECTORS, TOOLS, events, prompt_of, resume_args, set_effort, set_model, stop_task, tools};
-    use crate::harness::{codex, hook_command, read};
+    use crate::harness::{codex, read};
 
     impl Agent {
         /// Claude Code's command for this member, before what `start` or
@@ -1174,7 +1174,7 @@ mod tests {
     #[cfg(unix)]
     fn the_hook_command_gives_its_words_as_they_are() {
         // printf stands in for collab: sh hands it the words it was given
-        let cmd = hook_command(Path::new("/usr/bin/printf"), Path::new("/h/.collab/it's a b/1"), "bob");
+        let cmd = crate::harness::hook_command(Path::new("/usr/bin/printf"), Path::new("/h/.collab/it's a b/1"), "bob");
         let cmd = cmd.replacen(" hook ", " '%s|' hook ", 1);
         let out = Command::new("sh").args(["-c", &cmd]).output().unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout), "hook|/h/.collab/it's a b/1|bob|");
@@ -1738,7 +1738,7 @@ mod tests {
         let none = Options { model: None, permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None };
         let args: Vec<String> = a.codex(&paths, &none).unwrap().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(args[..3], ["app-server", "--listen", "stdio://"]);
-        let hook = Value::from(hook_command(&crate::paths::exe().unwrap(), &paths.data, "carol")).to_string();
+        let hook = Value::from(codex::hook_command(&crate::paths::exe().unwrap(), &paths.data, "carol")).to_string();
         assert!(args.contains(&format!(r#"hooks.PreToolUse=[{{matcher=".*",hooks=[{{type="command",command={hook}}}]}}]"#)), "{args:?}");
         assert!(args.iter().any(|a| a.starts_with(r#"mcp_servers.collab.args=["mcp","--as","carol","--codex","#)), "{args:?}");
         assert!(args.contains(&r#"mcp_servers.collab.default_tools_approval_mode="approve""#.to_owned()));
