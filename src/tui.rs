@@ -2883,7 +2883,9 @@ impl App {
             // silent in Claude Code's output otherwise: the person sees why
             // a member may have forgotten something
             AgentEvent::Compacted { auto, before, after } => {
-                let how = if auto { "it was full" } else { "asked" };
+                // codex says no more of one than that it happened: asked,
+                // when collab asked this member for one
+                let how = if auto && !self.agents[i].compacting { "it was full" } else { "asked" };
                 // no "0K" when Claude Code gave no count
                 let text = match (before / 1000, after / 1000) {
                     (0, _) => format!("@{name}'s context was compacted ({how})"),
@@ -2893,10 +2895,10 @@ impl App {
                 let ix = self.entry(&name, Some(i), Kind::Info, text, String::new());
                 self.entries[ix].topic = "compacted".into();
                 // its context is the summary now, not what the last reply
-                // said: a merge before its next reply sees no big context
-                if after > 0 {
-                    self.agents[i].context = after;
-                }
+                // said: a merge before its next reply sees no big context.
+                // With no count of it (codex, Claude Code's own), unknown
+                // until that reply: the old size would compact it again
+                self.agents[i].context = after;
                 // and goes on with this process's system prompt and tools
                 self.agents[i].prompt_taken(&self.paths);
                 // the board it read may be gone from its context: whole again

@@ -380,6 +380,8 @@ impl Harness for Codex {
 #[derive(Default)]
 pub struct Reader {
     window: u64,
+    /// Its context at the last call, in tokens.
+    context: u64,
     init: Init,
 }
 
@@ -420,7 +422,8 @@ impl Reader {
                         out.push(AgentEvent::Thinking(summary));
                     }
                 }
-                Some("contextCompaction") => out.push(AgentEvent::Compacted { auto: true, before: 0, after: 0 }),
+                // what it was before is the last call's; what is left, the next one's
+                Some("contextCompaction") => out.push(AgentEvent::Compacted { auto: true, before: std::mem::take(&mut self.context), after: 0 }),
                 // plan mode's plan, as Claude Code's ExitPlanMode asks it
                 Some("plan") => out.push(AgentEvent::Ask {
                     request_id: format!("{PLAN_ASK}{}", s(&item["id"])),
@@ -444,6 +447,7 @@ impl Reader {
                     self.window = w;
                 }
                 if let Some(n) = u["last"]["inputTokens"].as_u64().filter(|&n| n > 0) {
+                    self.context = n;
                     out.push(AgentEvent::Context(n, None));
                 }
             }
@@ -559,7 +563,12 @@ impl Rpc {
             }
             if let Some(mode) = p.get("collaborationMode").and_then(Value::as_str).map(str::to_owned) {
                 let model = p.get("model").and_then(Value::as_str).unwrap_or(&self.model).to_owned();
-                p.insert("collaborationMode".into(), json!({"mode": mode, "settings": {"model": model}}));
+                // the mode's settings go before the turn's own effort
+                let mut settings = json!({"model": model});
+                if let Some(effort) = p.get("effort").filter(|e| !e.is_null()) {
+                    settings["reasoning_effort"] = effort.clone();
+                }
+                p.insert("collaborationMode".into(), json!({"mode": mode, "settings": settings}));
             }
         }
         self.next += 1;
@@ -1096,6 +1105,28 @@ mod tests {
         r.events(json!({"method": "thread/started", "params": {"thread": {"id": "t1", "model": "gpt-6.2-astra"}}}));
         // its status now, with the model the thread gave
         assert_eq!(servers(r.events(status("failed"))), ("gpt-6.2-astra".to_owned(), vec![("collab".to_owned(), "failed".to_owned())]));
+    }
+
+    #[test]
+    fn a_compaction_says_what_the_context_was_and_a_turn_carries_its_effort() {
+        let mut r = Reader::default();
+        let done = json!({"method": "item/completed", "params": {"item": {"type": "contextCompaction", "id": "c"}}});
+        r.events(json!({"method": "thread/tokenUsage/updated", "params": {"tokenUsage": {"last": {"inputTokens": 173_000}}}}));
+        assert!(matches!(r.events(done.clone())[..], [AgentEvent::Compacted { auto: true, before: 173_000, after: 0 }]));
+        // a second with no call between has no size to say
+        assert!(matches!(r.events(done)[..], [AgentEvent::Compacted { before: 0, .. }]));
+        // collaborationMode goes before the turn's own effort: its settings carry it
+        let sink = Sink::default();
+        let mut rpc = Rpc::new(Box::new(sink.clone()), "h".into(), ("thread/start", json!({"cwd": "/w"}))).unwrap();
+        rpc.heard(&hooks("h")).unwrap();
+        rpc.heard(&json!({"id": 3, "result": {"thread": {"id": "t1"}, "model": "m"}})).unwrap();
+        sink.take();
+        let turn = |effort| turn_start("hi", &Turn { model: None, effort, planning: false });
+        rpc.request("turn/start", turn(Some("low"))).unwrap();
+        rpc.request("turn/start", turn(None)).unwrap();
+        let sent = sink.take();
+        assert_eq!(sent[0]["params"]["collaborationMode"], json!({"mode": "default", "settings": {"model": "m", "reasoning_effort": "low"}}));
+        assert_eq!(sent[1]["params"]["collaborationMode"], json!({"mode": "default", "settings": {"model": "m"}}));
     }
 
     #[test]

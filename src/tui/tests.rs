@@ -51,8 +51,19 @@ fn a_compacted_member_is_told_what_it_holds_and_owes() {
     app.agents[0].status = Status::Working;
     // one in the middle of its work: it goes on in that turn, and a note
     // at its end would start another for nothing (#7099 §2.9)
+    app.agents[0].context = 173_000;
     app.agent_event(0, AgentEvent::Compacted { auto: true, before: 0, after: 0 });
     assert!(app.agents[0].queue.is_empty());
+    // with no count of what is left (codex), its context is unknown until
+    // its next reply: the old size would have a merge compact it again
+    assert_eq!(app.agents[0].context, 0);
+    assert!(app.entries.last().unwrap().text.contains("it was full"));
+    // codex calls every one its own: asked, when collab asked for it
+    app.agents[0].compacting = true;
+    app.agent_event(0, AgentEvent::Compacted { auto: true, before: 0, after: 0 });
+    assert!(app.entries.last().unwrap().text.contains("(asked)"));
+    app.agents[0].compacting = false;
+    app.agents[0].queue.clear();
     // a review whose check still runs is not owed yet
     app.hub.check_start(theirs, "c1");
     compacted(&mut app, 0);
