@@ -41,7 +41,8 @@ call, and the full set cost 30k tokens a call, this 20k.
 `COLLAB_TOOLS=Bash,Read,...` gives another list, `COLLAB_TOOLS=default`
 the full set; a member asked for one it lacks (Agent, Monitor, a cron)
 tells you so.
-One member's own environment, a `KEY=VALUE` a line, goes in `env/<name>`
+One member's own environment, a `KEY=VALUE` a line (`export` before it
+is fine), goes in `env/<name>`
 in the project's data (see Data below) and holds from its next start: a
 trial on one member, such as `CLAUDE_CODE_PROMPT_CACHE_TTL=5m`.
 
@@ -233,7 +234,8 @@ chat, the same panels as tern's windows.
   no other member, you review it, from My Messages.
 - **Scheduled tasks.** A task given a time (`/task at 18:00 @bob ...`, or
   `at` in a member's `task` call) waits off the board until then; at that
-  time collab puts it on and wakes the member it is for, or everyone. It is
+  time collab puts it on and wakes the member it is for, else the member
+  who added it, else everyone. It is
   kept in the database, so a restart keeps it, and one whose time passed
   while collab was not running comes on as collab starts. Members use it in
   place of a cron: a reminder, a measurement due tomorrow.
