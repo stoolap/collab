@@ -3173,6 +3173,21 @@ impl App {
                 // Esc in a conversation goes back to the list, as ← Back
                 // does; on the list it closes the window (semih #4841)
                 (Some(_), KeyCode::Esc) => return self.read(None),
+                // on the list ↑↓ pick a conversation and Enter opens it, in
+                // tern too (semih #7730)
+                (None, KeyCode::Up) => return self.panel = Some((Panel::Inbox, scroll.saturating_sub(1))),
+                (None, KeyCode::Down) => return self.panel = Some((Panel::Inbox, (scroll + 1).min(self.inbox().len().saturating_sub(1) as u16))),
+                // PgUp PgDn a page of them, never past the last (Fable #8)
+                (None, KeyCode::PageUp) => return self.panel = Some((Panel::Inbox, scroll.saturating_sub(10))),
+                (None, KeyCode::PageDown) => {
+                    return self.panel = Some((Panel::Inbox, scroll.saturating_add(10).min(self.inbox().len().saturating_sub(1) as u16)));
+                }
+                (None, KeyCode::Enter) => {
+                    if let Some(&(i, ..)) = self.inbox().get(scroll as usize) {
+                        self.read(Some(i));
+                    }
+                    return;
+                }
                 // the rest are tern's buttons and clicks
                 _ if self.tern => {}
                 // Ctrl+G shows it in the stream, as Show in stream does
@@ -3187,21 +3202,6 @@ impl App {
                 // its lines from the newest up
                 (Some(_), KeyCode::PageUp) => return self.panel = Some((Panel::Inbox, scroll.saturating_add(10).min(self.panel_end.get()))),
                 (Some(_), KeyCode::PageDown) => return self.panel = Some((Panel::Inbox, scroll.saturating_sub(10))),
-                // on the list ↑↓ pick a conversation and Enter opens it
-                (None, KeyCode::Up) => return self.panel = Some((Panel::Inbox, scroll.saturating_sub(1))),
-                (None, KeyCode::Down) => return self.panel = Some((Panel::Inbox, (scroll + 1).min(self.inbox().len().saturating_sub(1) as u16))),
-                // PgUp PgDn a page of them, never past the last (Fable #8)
-                (None, KeyCode::PageUp) => return self.panel = Some((Panel::Inbox, scroll.saturating_sub(10))),
-                (None, KeyCode::PageDown) => {
-                    return self.panel = Some((Panel::Inbox, scroll.saturating_add(10).min(self.inbox().len().saturating_sub(1) as u16)));
-                }
-                (None, KeyCode::Enter) => {
-                    if let Some(&(i, ..)) = self.inbox().get(scroll as usize) {
-                        self.read(Some(i));
-                        self.panel = Some((Panel::Inbox, 0));
-                    }
-                    return;
-                }
                 _ => {}
             }
         }

@@ -1218,10 +1218,11 @@ fn my_messages_opens_on_ctrl_p_and_a_conversation_is_read_and_answered_there() {
     key(&mut app, KeyCode::Esc, KeyModifiers::NONE);
     assert!(matches!(app.panel, Some((Panel::Inbox, _))) && app.reading.is_none());
     assert_eq!(app.input.text(), "draft");
+    // back on the row it opened, Enter opens it again (semih #7730);
     // Ctrl+G in a conversation shows it in the stream
     key(&mut app, KeyCode::Enter, KeyModifiers::NONE);
     key(&mut app, KeyCode::Char('g'), KeyModifiers::CONTROL);
-    assert_eq!((app.panel.is_none(), app.sel), (true, Some(1)));
+    assert_eq!((app.panel.is_none(), app.sel), (true, Some(0)));
     // Ctrl+P closes it
     key(&mut app, KeyCode::Char('p'), KeyModifiers::CONTROL);
     key(&mut app, KeyCode::Char('p'), KeyModifiers::CONTROL);

@@ -542,10 +542,6 @@ impl App {
             }
             Msg::Read(i) => {
                 self.read(i);
-                // the terminal's from its newest line, or its list's first row
-                if let Some((Panel::Inbox, scroll)) = &mut self.panel {
-                    *scroll = 0;
-                }
                 // a post opened: its reply has the keys; back, the composer
                 fx.caret = Some(if i.is_some() { REPLY } else { EDITOR });
             }
@@ -1169,12 +1165,14 @@ impl App {
                 parts.push(reply.into());
                 layer.push(inbox(parts, nav.into()));
             }
-            Some((Panel::Inbox, _)) => {
+            Some((Panel::Inbox, row)) => {
                 // the posts to the person as a mail list: a row a post, newest first, who
                 // and its kind, its first line, its time and "new" while
-                // unread; a click shows it whole here
-                let mine: Vec<Node<Msg>> = self
-                    .inbox()
+                // unread; a click shows it whole here, as Enter on the row
+                // ↑↓ pick (semih #7730)
+                let rows = self.inbox();
+                let picked = rows.get(row as usize).or(rows.last()).map(|r| format!("layer.inbox.posts.{}", r.0)).unwrap_or_default();
+                let mine: Vec<Node<Msg>> = rows
                     .into_iter()
                     .map(|(i, who, first, unread)| {
                         let e = &self.entries[i];
@@ -1193,7 +1191,7 @@ impl App {
                 let body: Node<Msg> = if mine.is_empty() {
                     ui::empty("Nothing for you yet").key("none").prop("icon", "inbox").text("Posts that mention you show here.").into()
                 } else {
-                    ui::list().key("posts").children(mine).on_select(|id| Msg::Read(id.rsplit('.').next().and_then(|n| n.parse().ok()))).into()
+                    ui::list().key("posts").selected(picked).children(mine).on_select(|id| Msg::Read(id.rsplit('.').next().and_then(|n| n.parse().ok()))).into()
                 };
                 layer.push(inbox(vec![body], close_x().into()));
             }
@@ -2250,6 +2248,18 @@ impl App {
             (None, Some(_)) => self.draft = Some(self.input.take()),
             (Some(_), None) => self.left_post(),
             _ => {}
+        }
+        // a conversation opened reads from its newest line; left, its row
+        // on the list is the one picked (semih #7730)
+        let row = match (self.reading, i) {
+            (Some(r), None) => {
+                let thread = self.thread(r);
+                self.inbox().iter().position(|row| thread.contains(&row.0)).unwrap_or(0) as u16
+            }
+            _ => 0,
+        };
+        if let Some((Panel::Inbox, scroll)) = &mut self.panel {
+            *scroll = row;
         }
         self.reading = i;
     }

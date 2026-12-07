@@ -770,8 +770,10 @@ fn a_message_for_the_person_stands_out() {
         .collect();
     assert_eq!(rows, [("● ", "@bob · question", true, "and this?", "new"), ("● ", "@bob · question", true, "which way?", "new")]);
     let newest = app.entries.len() - 1;
-    // sending a message in tern reads none of them: My messages does
+    // sending a message in tern reads none of them: My messages does;
+    // closed, as Enter on its list opens a row (semih #7730)
     app.tern = true;
+    app.panel = None;
     app.input.set("@bob on it".into());
     app.key(KeyEvent::from(KeyCode::Enter));
     assert_eq!(app.unread.len(), 2);
@@ -869,6 +871,39 @@ fn a_message_for_the_person_stands_out() {
     // Esc on the list closes it
     app.tern_key(KeyEvent::from(KeyCode::Esc));
     assert!(app.panel.is_none());
+}
+
+#[test]
+fn my_messages_in_tern_opens_on_its_first_row_and_keys_walk_the_list() {
+    // semih #7730: the first row picked, ↑↓ PgUp PgDn move, Enter opens,
+    // Esc is back on the row it opened
+    let mut app = app();
+    app.tern = true;
+    for id in 1..=12 {
+        let body = format!("@semih question {id}?");
+        app.posted(crate::hub::Posted { id, author: "bob".into(), kind: "question".into(), body, mentions: vec!["semih".into()], about: Default::default() });
+    }
+    let picked = |app: &App| app.view().regions()[2].unwrap().child_nodes()[0].to_json()["c"][0]["p"]["selected"].clone();
+    let row = |app: &App, n: usize| serde_json::json!(format!("layer.inbox.posts.{}", app.inbox()[n].0));
+    let key = |app: &mut App, code: KeyCode| app.tern_key(KeyEvent::from(code));
+    app.tern_key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
+    assert_eq!(picked(&app), row(&app, 0));
+    key(&mut app, KeyCode::Down);
+    key(&mut app, KeyCode::Down);
+    key(&mut app, KeyCode::Up);
+    assert_eq!(picked(&app), row(&app, 1));
+    key(&mut app, KeyCode::PageDown);
+    assert_eq!(picked(&app), row(&app, 11));
+    key(&mut app, KeyCode::PageUp);
+    assert_eq!(picked(&app), row(&app, 1));
+    // a draft is neither sent nor lost by Enter on the list
+    app.input.set("draft".into());
+    key(&mut app, KeyCode::Enter);
+    let opened = app.inbox()[1].0;
+    assert_eq!((app.reading, app.input.text()), (Some(opened), ""));
+    key(&mut app, KeyCode::Esc);
+    assert!(app.reading.is_none() && app.panel == Some((Panel::Inbox, 1)));
+    assert_eq!((picked(&app), app.input.text()), (row(&app, 1), "draft"));
 }
 
 #[test]
