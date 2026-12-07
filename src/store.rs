@@ -465,7 +465,7 @@ impl Session {
             // clock's own
             turns_spent: db.prepare(
                 "WITH p AS (SELECT cost, LAG(cost, 1, cost) OVER (PARTITION BY name ORDER BY id) AS before, at FROM turns), \
-                 d AS (SELECT CASE WHEN cost < before THEN cost ELSE cost - before END AS spent, at FROM p) \
+                 d AS (SELECT CASE WHEN cost < before THEN 0 ELSE cost - before END AS spent, at FROM p) \
                  SELECT DATE_TRUNC('hour', at) AS hour, SUM(spent) FROM d WHERE at >= $1 GROUP BY DATE_TRUNC('hour', at) ORDER BY hour",
             )?,
             use_add: db.prepare("INSERT INTO uses (name, n) VALUES ($1, 1) ON CONFLICT (name) DO UPDATE SET n = n + 1")?,
@@ -937,7 +937,9 @@ impl Session {
 
     /// What the group spent on each of the last `n` days by the local
     /// clock, oldest first, today last: the sum of its turns' spend, a
-    /// member's first turn counting none.
+    /// member's first turn counting none. A turn whose cost is below the
+    /// one before counts none too: a killed process resumes its session at
+    /// the cost it last saved, and the rest counts on from there.
     pub fn days(&self, n: usize) -> Result<Vec<f64>> {
         use chrono::{Days, Local, TimeZone};
         let today = Local::now().date_naive();

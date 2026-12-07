@@ -1510,13 +1510,20 @@ mod tests {
         // bob's first turn counts none: its cost is all he spent before
         turn("bob", 3.0, 1);
         turn("bob", 4.0, 0);
-        // carol removed and added again starts at $0: that turn spent what
-        // it says, not a negative day
+        // carol removed and added again starts at $0: that turn counts none,
+        // as a first turn, not a negative day
         turn("carol", 5.0, 1);
         turn("carol", 0.25, 0);
         turn("carol", 1.0, 0);
+        // dave's process, killed, resumes its session at a cost it saved
+        // before: the drop is no day's spend, what it spends after is
+        // (semih #7951: each restart counted a member's whole $90)
+        turn("dave", 90.0, 1);
+        turn("dave", 91.0, 0);
+        turn("dave", 88.0, 0);
+        turn("dave", 89.0, 0);
         let hub = Hub::new(Session::new(db.clone()).unwrap()).unwrap();
-        assert_eq!(hub.write(|s| s.days(3)).unwrap(), vec![0.0, 2.0, 2.5]);
+        assert_eq!(hub.write(|s| s.days(3)).unwrap(), vec![0.0, 2.0, 4.25]);
     }
 
     #[test]
