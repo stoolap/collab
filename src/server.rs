@@ -861,8 +861,8 @@ impl Conn {
                     // so posting again goes through
                     b.text.push_str(
                         "Not posted: the group has new messages since your last read that bear on it \
-                         (to you, answering the same message, or on the same task). Read them; \
-                         then post again, changed or as it was, or not at all if they made it moot.\n\n",
+                         (to you, answering the same message, or on the same task). They are below, \
+                         now marked read: no read call is needed. Read them; then post again, changed or as it was, or not at all if they made it moot.\n\n",
                     );
                     self.news(&mut b.text).map_err(db)?;
                     return Ok(Some(false));
@@ -950,7 +950,8 @@ impl Conn {
                     b.text.push_str(
                         "Not added: the group has new messages since your last read that bear on it \
                          (to you, from the same message, or on the same task); someone may \
-                         have taken this work already. Read them; then add the task again, or not \
+                         have taken this work already. They are below, now marked read: no read call \
+                         is needed. Read them; then add the task again, or not \
                          at all if it is there.\n\n",
                     );
                     self.news(&mut b.text).map_err(db)?;
@@ -1395,7 +1396,7 @@ impl Conn {
                 }
                 let seen = self.seen();
                 let Some(n) = self.hub.open_poll(&self.name, question, &options, seen, &mut b.scratch).map_err(db)? else {
-                    b.text.push_str("Not opened: the group has new messages since your last read. Read them; then open it again, or not at all.\n\n");
+                    b.text.push_str("Not opened: the group has new messages since your last read. They are below, now marked read: no read call is needed. Read them; then open it again, or not at all.\n\n");
                     self.news(&mut b.text).map_err(db)?;
                     return Ok(Some(false));
                 };

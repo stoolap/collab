@@ -1114,6 +1114,8 @@ fn a_post_waits_until_the_poster_has_read_the_others() {
     // bob has not read alice's plan to him: his post is refused and shows it
     let (t, err) = b.call("post", json!({"kind": "plan", "body": "I take the parser too"}));
     assert!(err && t.starts_with("Not posted:") && t.contains("alice [plan] @bob I take the parser"), "{t}");
+    // what it shows is read: the refusal says no read call is needed (alice #7477)
+    assert!(t.contains("now marked read: no read call is needed"), "{t}");
     // having seen it, he posts again
     let (t, err) = b.call("post", json!({"kind": "plan", "body": "then I take the lexer"}));
     assert!(!err && t.starts_with("posted #4"), "{t}");

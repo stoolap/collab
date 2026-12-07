@@ -896,6 +896,12 @@ pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
             let rules = std::fs::read_to_string(data.join(FILE)).ok()?;
             broken(&rules, tool, &e["tool_input"])
         })?;
+    // each harness is named only its own edit tool: codex's events carry a
+    // turn_id, Claude Code's none (alice #7477)
+    let message = match e.get("turn_id") {
+        Some(_) => message.replace("your Edit or Write tool (apply_patch on Codex)", "your apply_patch tool"),
+        None => message.replace(" (apply_patch on Codex)", ""),
+    };
     Some(
         serde_json::json!({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
@@ -1408,6 +1414,10 @@ mod tests {
         // a shell redirect is Bash, as Claude Code's, and names Codex's edit tool
         e["tool_name"] = "Bash".into();
         e["tool_input"]["command"] = "echo hi > notes.txt".into();
-        assert!(hook(data, Some("carol"), &e.to_string()).is_some_and(|o| o.contains("apply_patch on Codex")));
+        let said = |e: &serde_json::Value| hook(data, Some("carol"), &e.to_string()).unwrap();
+        assert!(said(&e).contains("your apply_patch tool") && !said(&e).contains("Edit or Write"));
+        // Claude Code's event, with no turn_id, is named Edit or Write only
+        e.as_object_mut().unwrap().remove("turn_id");
+        assert!(said(&e).contains("your Edit or Write tool:") && !said(&e).contains("apply_patch"));
     }
 }
