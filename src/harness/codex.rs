@@ -825,6 +825,29 @@ fn limits(r: &Value) -> Vec<Limit> {
 /// thread, so it uses none of the plan; one that does not answer in
 /// `wait` is stopped. `codex` is its program: "codex", or a test's.
 pub fn read_limits(codex: &str, wait: Duration) -> io::Result<Vec<Limit>> {
+    let r = ask(codex, "account/rateLimits/read", wait)?;
+    match r["rateLimits"].is_object() {
+        true => Ok(limits(&r["rateLimits"])),
+        false => Err(io::Error::other("no rate limits")),
+    }
+}
+
+/// The effort levels each model takes, by its id (gpt-6-luna takes no
+/// ultra, Fable via semih #8035), asked of a `codex app-server` of its own
+/// as `read_limits`: a level a model does not take fails its every turn.
+pub fn read_efforts(codex: &str, wait: Duration) -> io::Result<HashMap<String, Vec<String>>> {
+    let r = ask(codex, "model/list", wait)?;
+    let models = r["data"].as_array().ok_or_else(|| io::Error::other("no models"))?;
+    let s = |v: &Value| v.as_str().unwrap_or_default().to_owned();
+    Ok(models
+        .iter()
+        .map(|m| (s(&m["id"]), m["supportedReasoningEfforts"].as_array().into_iter().flatten().map(|e| s(&e["reasoningEffort"])).collect()))
+        .collect())
+}
+
+/// `method`'s result, asked of a `codex app-server` started for it alone,
+/// stopped after its answer or `wait`.
+fn ask(codex: &str, method: &str, wait: Duration) -> io::Result<Value> {
     let mut child =
         Command::new(codex).args(["app-server", "--listen", "stdio://"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
     let out = child.stdout.take().ok_or_else(|| io::Error::other("no stdout"))?;
@@ -841,7 +864,7 @@ pub fn read_limits(codex: &str, wait: Duration) -> io::Result<Vec<Limit>> {
     for msg in [
         json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": client}}),
         json!({"jsonrpc": "2.0", "method": "initialized"}),
-        json!({"jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read"}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": method}),
     ] {
         // one that will not listen is ended as one that will not answer
         if let Err(e) = writeln!(stdin, "{msg}") {
@@ -853,13 +876,13 @@ pub fn read_limits(codex: &str, wait: Duration) -> io::Result<Vec<Limit>> {
     let end = Instant::now() + wait;
     let answer = loop {
         let Ok(line) = rx.recv_timeout(end.saturating_duration_since(Instant::now())) else {
-            break Err(io::Error::other("codex app-server gave no rate limits"));
+            break Err(io::Error::other(format!("codex app-server gave no answer to {method}")));
         };
         let Ok(m) = serde_json::from_str::<Value>(&line) else { continue };
         if m["id"] == 2 {
-            break match m["result"]["rateLimits"].is_object() {
-                true => Ok(limits(&m["result"]["rateLimits"])),
-                false => Err(io::Error::other(m["error"]["message"].as_str().unwrap_or("no rate limits").to_owned())),
+            break match m["result"].is_object() {
+                true => Ok(m["result"].clone()),
+                false => Err(io::Error::other(m["error"]["message"].as_str().unwrap_or("no answer").to_owned())),
             };
         }
     };
@@ -1373,9 +1396,24 @@ sleep 5"#,
         // one that says nothing is given up, not waited on
         let mute = fake("mute", "sleep 30");
         let at = Instant::now();
-        assert_eq!(run(&mute, Duration::from_millis(300)).unwrap_err().to_string(), "codex app-server gave no rate limits");
+        assert_eq!(run(&mute, Duration::from_millis(300)).unwrap_err().to_string(), "codex app-server gave no answer to account/rateLimits/read");
         assert!(at.elapsed() < Duration::from_secs(10));
         // nor is a codex that is not there an answer
         assert_eq!(read_limits(tmp.path().join("none").to_str().unwrap(), Duration::from_secs(1)).unwrap_err().kind(), io::ErrorKind::NotFound);
+        // the efforts each model takes, as 0.172's model/list says them
+        let models = fake(
+            "models",
+            r#"read a; echo '{"id":1,"result":{}}'; read b; read c
+echo '{"id":2,"result":{"data":[{"id":"gpt-6.2-astra","supportedReasoningEfforts":[{"reasoningEffort":"low"},{"reasoningEffort":"max"},{"reasoningEffort":"ultra"}]},{"id":"gpt-6-luna","supportedReasoningEfforts":[{"reasoningEffort":"low"}]}],"nextCursor":null}}'
+sleep 5"#,
+        );
+        let efforts = loop {
+            match read_efforts(&models, Duration::from_secs(5)) {
+                Err(e) if e.kind() == io::ErrorKind::ExecutableFileBusy => std::thread::sleep(Duration::from_millis(10)),
+                read => break read.unwrap(),
+            }
+        };
+        assert_eq!(efforts["gpt-6.2-astra"], ["low", "max", "ultra"]);
+        assert_eq!(efforts["gpt-6-luna"], ["low"]);
     }
 }

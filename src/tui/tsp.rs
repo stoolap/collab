@@ -674,7 +674,7 @@ impl App {
             }
             Msg::Effort(e) => {
                 if let Some((Panel::Effort(i), _)) = self.panel
-                    && super::EFFORTS.contains(&e.as_str())
+                    && self.efforts(i).contains(&e.as_str())
                 {
                     self.panel = None;
                     self.set_effort(i, &e);
@@ -698,7 +698,7 @@ impl App {
                 }
             }
             Msg::SetEffort(i, e) => {
-                if i < self.agents.len() && super::EFFORTS.contains(&e.as_str()) && self.agents[i].effort.as_deref().unwrap_or("default") != e {
+                if i < self.agents.len() && self.efforts(i).contains(&e.as_str()) && self.agents[i].effort.as_deref().unwrap_or("default") != e {
                     self.set_effort(i, &e);
                 }
             }
@@ -3354,7 +3354,8 @@ impl App {
         // fit the preview (semih #6062); each in its level's color, gray
         // blue purple magenta pink orange, the member's pressed and filled
         // with it (collab.css, semih #6070)
-        let tabs = std::iter::once(&"default").chain(&super::EFFORTS[..super::EFFORTS.len() - 1]).fold(
+        let efforts = self.efforts(i);
+        let tabs = std::iter::once(&"default").chain(&efforts[..efforts.len() - 1]).fold(
             ui::buttons().key("effort").variant(ui::ButtonsVariant::Joined).size(ui::ButtonSize::Sm).label("Effort"),
             |b, &e| {
                 let button = ui::button(e).key(e).role(format!("collab.effort.{e}")).variant(ui::ButtonVariant::Quiet).size(ui::ButtonSize::Sm);
@@ -3383,10 +3384,11 @@ impl App {
         let a = &self.agents[i];
         let on = a.effort.as_deref().unwrap_or("default");
         let levels = super::EFFORTS.len() - 1;
-        let items: Vec<PickerItem> = super::EFFORTS
-            .iter()
-            .enumerate()
-            .map(|(n, &e)| {
+        let items: Vec<PickerItem> = self
+            .efforts(i)
+            .into_iter()
+            .map(|e| {
+                let n = super::EFFORTS.iter().position(|&x| x == e).unwrap_or(0);
                 let mut item = PickerItem::new(e, e);
                 let mut detail = if e == "default" { "Claude Code's own".to_owned() } else { String::new() };
                 if e == on {

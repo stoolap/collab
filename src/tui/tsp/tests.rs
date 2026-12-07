@@ -1837,6 +1837,14 @@ fn effort_sets_how_hard_a_member_thinks_from_a_picker() {
     assert!(card.contains(r#""text":"opus""#) && card.contains(r#""level":"max""#) && !card.contains("opus · max"), "{card}");
     app.submit("/effort @alice default");
     assert_eq!(app.agents[0].effort, None);
+    // a Codex member's: only the levels its model takes (Fable via semih #8035)
+    app.set_model(0, "openai/gpt-6-luna");
+    let luna = std::collections::HashMap::from([("gpt-6-luna".to_owned(), vec!["low".to_owned(), "medium".to_owned()])]);
+    app.handle(super::super::Ev::CodexEfforts(luna));
+    let picker = app.effort_picker(0).to_json().to_string();
+    assert!(picker.contains(r#""id":"medium""#) && !picker.contains(r#""id":"high""#), "{picker}");
+    let tabs = app.members_picker().to_json().to_string();
+    assert!(tabs.contains(r#""collab.effort.medium""#) && !tabs.contains("collab.effort.high"), "{tabs}");
 }
 
 #[test]

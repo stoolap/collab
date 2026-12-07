@@ -120,6 +120,9 @@ enum Ev {
     /// Codex's plan limits, read for /spend (`codex::read_limits`).
     CodexLimits(Vec<agents::Limit>),
     CodexMissing,
+    /// The efforts each Codex model takes (`codex::read_efforts`), none
+    /// when codex did not say.
+    CodexEfforts(HashMap<String, Vec<String>>),
     /// The person's `$ command` ended: its card's id in `tools`, whether it
     /// succeeded, and its output as a member's Bash call gives it.
     Shell(String, bool, String),
@@ -555,6 +558,10 @@ struct App {
     /// When /spend last asked codex for its plan's limits.
     codex_read: Option<Instant>,
     codex_missing: bool,
+    /// The efforts each Codex model takes, by its id, once codex said them
+    /// (`read_codex_efforts`); asked once.
+    codex_efforts: Option<HashMap<String, Vec<String>>>,
+    efforts_asked: bool,
     /// What the group spent on each of the last DAYS days, by date, the
     /// last the day it was read: the Spend sheet's, read at the start and
     /// as each turn ends.
@@ -956,6 +963,8 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         limits: Vec::new(),
         codex_read: None,
         codex_missing: false,
+        codex_efforts: None,
+        efforts_asked: false,
         days: Vec::new(),
         rewind_pick: String::new(),
         steps: String::new(),
@@ -1024,6 +1033,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
     }
     let _ = std::fs::write(&version, env!("CARGO_PKG_VERSION"));
     app.read_days();
+    app.read_codex_efforts();
     // a poll waits on the person's vote too
     app.hub.set_person(&app.opts.human);
     app.sync_roster();
@@ -1661,6 +1671,10 @@ impl App {
             Ev::Btw(name, question, answer) => self.btw_answer(&name, question, answer),
             Ev::CodexLimits(limits) => self.take_limits(limits),
             Ev::CodexMissing => self.codex_missing = true,
+            Ev::CodexEfforts(efforts) => {
+                self.codex_efforts = Some(efforts);
+                self.fit_efforts();
+            }
             // its card, unless it was dropped as the stream grew
             Ev::Shell(id, ok, mut text) => {
                 self.shells.retain(|pid| id != format!("$ {pid}"));
@@ -3346,7 +3360,8 @@ impl App {
                 self.panel = None;
                 return;
             };
-            let effort = EFFORTS.iter().position(|e| *e == self.agents[i].effort.as_deref().unwrap_or("default")).unwrap_or(0);
+            let efforts = self.efforts(i);
+            let effort = efforts.iter().position(|e| *e == self.agents[i].effort.as_deref().unwrap_or("default")).unwrap_or(0);
             match k.code {
                 KeyCode::Tab | KeyCode::BackTab => {
                     let to = if k.code == KeyCode::Tab { (picked + 1) % members.len() } else { (picked + members.len() - 1) % members.len() };
@@ -3359,8 +3374,8 @@ impl App {
                     self.on_msg(tsp::Msg::SetModel(i, model_ids().nth(at as usize).unwrap_or("default").to_owned()));
                 }
                 KeyCode::Left | KeyCode::Right => {
-                    let to = if k.code == KeyCode::Left { effort.saturating_sub(1) } else { (effort + 1).min(EFFORTS.len() - 1) };
-                    self.on_msg(tsp::Msg::SetEffort(i, EFFORTS[to].to_owned()));
+                    let to = if k.code == KeyCode::Left { effort.saturating_sub(1) } else { (effort + 1).min(efforts.len() - 1) };
+                    self.on_msg(tsp::Msg::SetEffort(i, efforts[to].to_owned()));
                 }
                 KeyCode::Char('t') if ctrl => self.panel = Some((Panel::Tasks, 0)),
                 KeyCode::Esc | KeyCode::Char('q') => self.panel = None,
@@ -3401,7 +3416,7 @@ impl App {
             let turns = self.agents[i].turns.len();
             let rows = match open {
                 Panel::Model(_) => model_ids().count(),
-                Panel::Effort(_) => EFFORTS.len(),
+                Panel::Effort(_) => self.efforts(i).len(),
                 _ => turns,
             };
             let at = (at as usize).min(rows.saturating_sub(1));
@@ -3417,7 +3432,7 @@ impl App {
                 KeyCode::Enter if rows > 0 => {
                     let m = match open {
                         Panel::Model(_) => tsp::Msg::Model(model_ids().nth(at).unwrap_or("default").to_owned()),
-                        Panel::Effort(_) => tsp::Msg::Effort(EFFORTS[at].to_owned()),
+                        Panel::Effort(_) => tsp::Msg::Effort(self.efforts(i)[at].to_owned()),
                         _ => tsp::Msg::Rewind((turns - 1 - at).to_string()),
                     };
                     self.on_msg(m);
@@ -4132,6 +4147,8 @@ impl App {
             Err(e) => self.error(format!("could not switch @{name}'s model: {e}")),
         }
         self.keep_picks();
+        self.read_codex_efforts();
+        self.fit_efforts();
     }
 
     /// Keeps the members' models and efforts for collab's next start.
@@ -4154,11 +4171,11 @@ impl App {
         match words.next() {
             None => {
                 let on = self.agents[i].effort.as_deref().unwrap_or("default");
-                let at = if self.tern { 0 } else { EFFORTS.iter().position(|e| *e == on).unwrap_or(0) };
+                let at = if self.tern { 0 } else { self.efforts(i).iter().position(|e| *e == on).unwrap_or(0) };
                 self.panel = Some((Panel::Effort(i), at as u16));
             }
-            Some(e) if EFFORTS.contains(&e) => self.set_effort(i, e),
-            Some(e) => self.info(format!("/effort @{name} {e}: not one of {}", EFFORTS.join(", "))),
+            Some(e) if self.efforts(i).contains(&e) => self.set_effort(i, e),
+            Some(e) => self.info(format!("/effort @{name} {e}: not one of {}", self.efforts(i).join(", "))),
         }
     }
 
@@ -4214,6 +4231,58 @@ impl App {
             match was {
                 Some(w) => self.limits[w] = l,
                 None => self.limits.push(l),
+            }
+        }
+    }
+
+    /// The efforts each Codex model takes, asked of codex once, in the
+    /// background, when a member runs on Codex: a level its model does
+    /// not take would fail its every turn (Fable via semih #8035).
+    fn read_codex_efforts(&mut self) {
+        if self.efforts_asked || !self.agents.iter().any(|a| !a.removed && a.harness == harness::Kind::Codex) {
+            return;
+        }
+        let Some(tx) = self.tx.clone() else { return };
+        self.efforts_asked = true;
+        let _ = thread::Builder::new().name("codex-efforts".into()).spawn(move || {
+            let efforts = crate::harness::codex::read_efforts("codex", Duration::from_secs(20)).unwrap_or_else(|e| {
+                crate::log!("collab: reading codex's models: {e}");
+                HashMap::new()
+            });
+            let _ = tx.send(Ev::CodexEfforts(efforts));
+        });
+    }
+
+    /// The levels member `i` can think at, as `EFFORTS`: a Codex member's
+    /// only those its model takes, and default alone until codex says
+    /// which, or when it does not know the model.
+    fn efforts(&self, i: usize) -> Vec<&'static str> {
+        let a = &self.agents[i];
+        if a.harness != harness::Kind::Codex {
+            return EFFORTS.to_vec();
+        }
+        let model = a.model.as_deref().or(self.opts.model.as_deref()).map(|m| m.strip_prefix("openai/").unwrap_or(m).to_owned());
+        let model = model.or(a.init.as_ref().map(|x| x.model.clone()));
+        let takes = model.and_then(|m| self.codex_efforts.as_ref()?.get(&m));
+        EFFORTS.into_iter().filter(|e| *e == "default" || takes.is_some_and(|t| t.iter().any(|x| x == e))).collect()
+    }
+
+    /// A member whose model does not take its effort, once codex said
+    /// which it takes, thinks at its model's own from its next turn.
+    fn fit_efforts(&mut self) {
+        if self.codex_efforts.is_none() {
+            return;
+        }
+        for i in 0..self.agents.len() {
+            if let Some(e) = self.agents[i].effort.clone()
+                && !self.efforts(i).contains(&e.as_str())
+            {
+                let name = self.agents[i].name.clone();
+                if let Err(err) = self.agents[i].set_effort(None) {
+                    self.error(format!("could not switch @{name}'s effort: {err}"));
+                }
+                self.info(format!("@{name}'s model takes no {e} effort: it thinks at the model's own"));
+                self.keep_picks();
             }
         }
     }
@@ -6565,8 +6634,9 @@ impl App {
         // its effort a bar filled up to its level, the levels under it, each
         // STEP wide; default, Claude Code's own, leaves the bar empty
         const STEP: usize = 8;
-        let levels = EFFORTS.len() - 1;
-        let on = EFFORTS.iter().position(|&e| e == effort).filter(|&n| n < levels).map_or(0, |n| n + 1);
+        let efforts = self.efforts(i);
+        let levels = efforts.len() - 1;
+        let on = efforts.iter().position(|&e| e == effort).filter(|&n| n < levels).map_or(0, |n| n + 1);
         let cyan = Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD);
         let what = if on == 0 { "default · Claude Code's own" } else { effort };
         rows.push(Line::raw(""));
@@ -6578,7 +6648,7 @@ impl App {
         ]));
         let bar_row = rows.len() as u16 - 1;
         let mut names_row = vec![Span::raw(" ")];
-        for &e in &EFFORTS {
+        for &e in &efforts {
             names_row.push(Span::styled(format!("{e:<STEP$}"), if e == effort { cyan } else { dim }));
         }
         rows.push(Line::from(names_row));
@@ -6603,7 +6673,7 @@ impl App {
         self.hit_rows(models, 0, 1, model_ids().map(|m| Some(tsp::Msg::SetModel(i, m.to_owned()))));
         // a click on a level, on its bar or its name, sets it
         if bar_row + 2 <= models.height {
-            for (n, &e) in EFFORTS.iter().enumerate() {
+            for (n, &e) in efforts.iter().enumerate() {
                 let x = 1 + (n * STEP) as u16;
                 let rect = Rect { x: models.x + x, y: models.y + bar_row, width: (STEP as u16).min(models.width.saturating_sub(x)), height: 2 };
                 self.hit(rect, tsp::Msg::SetEffort(i, e.to_owned()));
@@ -6641,11 +6711,12 @@ impl App {
             Panel::Effort(_) => {
                 let on = a.effort.as_deref().unwrap_or("default");
                 let levels = EFFORTS.len() - 1;
-                let rows = EFFORTS
-                    .iter()
-                    .enumerate()
-                    .map(|(n, &e)| {
+                let rows = self
+                    .efforts(i)
+                    .into_iter()
+                    .map(|e| {
                         // a bar of its depth; default none
+                        let n = EFFORTS.iter().position(|&x| x == e).unwrap_or(0);
                         let bar = if e == "default" { String::new() } else { format!("{:<8}", "▮".repeat((n + 1) * 8 / levels)) };
                         let mut detail = if e == "default" { "Claude Code's own".to_owned() } else { String::new() };
                         if e == on {
@@ -7952,6 +8023,8 @@ impl App {
             limits: Vec::new(),
             codex_read: None,
             codex_missing: false,
+            codex_efforts: None,
+            efforts_asked: false,
             days: Vec::new(),
             rewind_pick: String::new(),
             steps: String::new(),
