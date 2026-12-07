@@ -1118,7 +1118,6 @@ impl Session {
         Ok(self.open_due.execute((if owned { "claimed" } else { "open" }, id))? == 1)
     }
 
-    /// The tasks being worked on or reviewed.
     /// The members scheduled tasks wait for, appended to `out`, once each.
     pub fn scheduled_for(&self, out: &mut Vec<String>) -> Result<()> {
         let mut rows = self.scheduled_for.query(())?;
@@ -1131,6 +1130,7 @@ impl Session {
         rows.error().map_or(Ok(()), Err)
     }
 
+    /// The tasks being worked on or reviewed.
     pub fn held(&self, out: &mut Vec<Held>) -> Result<()> {
         let mut rows = self.held.query(())?;
         while rows.advance() {
