@@ -93,6 +93,9 @@ pub struct Features {
     pub prefix: &'static str,
     pub icon: &'static str,
     pub models: &'static [&'static str],
+    /// The version an alias of `models` runs on as the program last said:
+    /// a picker's row names it until a member on it reports its own.
+    pub versions: &'static [(&'static str, &'static str)],
     pub bare_aliases: bool,
     pub plan_price: Option<&'static str>,
     pub plan_mode_tool: bool,

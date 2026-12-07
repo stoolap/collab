@@ -3210,6 +3210,21 @@ impl App {
     /// The /rewind panel, as omp's rewind selector: member `i`'s messages,
     /// newest first, each its time and first line; the picked one whole in
     /// the preview. Enter, or a click on a row, goes back to before it.
+    /// A picker's row for model `m`: an alias by the version it runs on,
+    /// "anthropic/claude-opus-5-5" (semih #7829), as a member on it said,
+    /// else as its program last did.
+    fn listed(&self, m: &str) -> String {
+        let f = crate::harness::Kind::of(Some(m)).features();
+        if m == "default" || !f.bare_aliases {
+            return super::shown(m);
+        }
+        let seen = self.agents.iter().filter_map(|a| a.init.as_ref()).map(|x| x.model.as_str()).find(|v| v.contains(m));
+        match seen.or_else(|| f.versions.iter().find(|(alias, _)| *alias == m).map(|(_, v)| *v)) {
+            Some(v) => format!("{}{v}", f.prefix),
+            None => super::shown(m),
+        }
+    }
+
     /// The /model picker: the models member `i` can switch to, the one it
     /// is on picked and marked.
     fn model_picker(&self, i: usize) -> Node<Msg> {
@@ -3218,7 +3233,7 @@ impl App {
         let on = a.model.as_deref().unwrap_or("default");
         let items: Vec<PickerItem> = super::model_ids()
             .map(|m| {
-                let mut item = PickerItem::new(m, super::shown(m));
+                let mut item = PickerItem::new(m, self.listed(m));
                 let mut detail = match m {
                     "default" => self.opts.model.as_ref().map_or("Claude Code's own".to_owned(), |d| format!("collab's: {d}")),
                     _ => String::new(),
@@ -3295,7 +3310,7 @@ impl App {
         let effort = a.effort.as_deref().unwrap_or("default");
         let items: Vec<PickerItem> = super::model_ids()
             .map(|m| {
-                let mut item = PickerItem::new(m, super::shown(m));
+                let mut item = PickerItem::new(m, self.listed(m));
                 if m == "default" {
                     item.detail = Some(self.opts.model.as_ref().map_or("Claude Code's own".to_owned(), |d| format!("collab's: {d}")).into());
                     item.icon = Some("settings".into());

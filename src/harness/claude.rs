@@ -175,6 +175,7 @@ pub(super) const FEATURES: super::Features = super::Features {
     prefix: "anthropic/",
     icon: "provider:anthropic",
     models: &["opus", "sonnet", "haiku", "fable"],
+    versions: &[("opus", "claude-opus-5-5"), ("sonnet", "claude-sonnet-5-5"), ("haiku", "claude-haiku-5-5"), ("fable", "claude-fable-5-2")],
     bare_aliases: true,
     plan_price: None,
     plan_mode_tool: false,

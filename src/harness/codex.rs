@@ -33,6 +33,7 @@ pub(super) const FEATURES: super::Features = super::Features {
     prefix: "openai/",
     icon: "provider:openai",
     models: &["openai/gpt-6.2-astra", "openai/gpt-6.2-sol", "openai/gpt-6-luna"],
+    versions: &[],
     bare_aliases: false,
     plan_price: Some("on Codex's plan"),
     plan_mode_tool: true,

@@ -1729,8 +1729,9 @@ fn model_switches_a_members_model_from_a_picker() {
     assert!(s.contains("Model · @alice") && s.contains(r#""selected":"default""#) && s.contains("Claude Code's own · now"), "{s}");
     // each by its company's mark, as in the Members window
     assert!(s.contains(r#"{"text":"openai/gpt-6.2-astra","icon":"provider:openai"}"#) && s.contains(r#"{"text":"opus","icon":"provider:anthropic"}"#), "{s}");
-    // each named company/model, Claude Code's alias its id
-    assert!(s.contains(r#""id":"opus","label":"anthropic/opus""#), "{s}");
+    // each named company/model, Claude Code's alias its id and its
+    // version the label (semih #7829)
+    assert!(s.contains(r#""id":"opus","label":"anthropic/claude-opus-5-5""#), "{s}");
     // a move to another company's model says what it is: a new conversation
     app.submit("/model @alice openai/gpt-6-luna");
     assert_eq!(last(&app), "@alice now runs on openai/gpt-6-luna; it starts a new conversation there");
