@@ -167,7 +167,7 @@ fn waits(command: &str) -> Option<String> {
             "ed" | "ex" => true,
             _ => false,
         };
-        let bare = flags == rest.len() && !rest.iter().any(|a| matches!(*a, "--version" | "--help" | "-V" | "-v"));
+        let bare = flags == rest.len() && !rest.iter().any(|a| matches!(*a, "--version" | "--help" | "-V" | "-VV" | "-v"));
         (typed && !fed && (bare || kept)).then(|| {
             format!("Do not leave {name} open to type into: no rule sees what is typed into a running command. Run each command as a call of its own.")
         })
@@ -1209,6 +1209,7 @@ mod tests {
             "echo ls | sh",
             "python3 < x.py",
             "python3 --version",
+            "python3 -VV",
             "python3 -Wignore x.py -i",
             "ls; sh build.sh && echo ok | sh",
             "cargo test",
