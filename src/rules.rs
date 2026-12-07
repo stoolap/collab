@@ -352,8 +352,8 @@ fn closed(data: &Path, name: Option<&str>, cwd: &Path, tool: &str, input: &serde
         _ => return None,
     };
     let own = own_tree(data, name, cwd);
-    let at = paths.into_iter().map(|p| resolve(cwd, p)).find(|at| shut(data, own.as_deref(), at))?;
-    Some(format!("{} is collab's, not yours to change: post what should change in it, or ask the person", at.display()))
+    let at = paths.into_iter().map(|p| cwd.join(p)).find(|at| shut(data, own.as_deref(), at))?;
+    Some(format!("{} is collab's, not yours to change: post what should change in it, or ask the person", lexical(&at).display()))
 }
 
 /// The files a Codex patch adds, updates, deletes or moves one to.
@@ -399,38 +399,57 @@ fn under(at: &Path, base: &Path) -> bool {
     }
 }
 
-/// Whether `at` is collab's or another member's: in the data `data`, past
-/// the member's own tree `own`; as written, or as the file system has it,
-/// so a symlink in its own tree to past it (`ln -s ../.. up`) does not
-/// open the rest (Fable #7819).
+/// Whether path `at`, as given (../ and all), is collab's or another
+/// member's: in the data `data`, past the member's own tree `own`; as
+/// written, or as the file system has it, so a symlink in its own tree to
+/// past it (`ln -s ../.. up`) does not open the rest (Fable #7819). Each
+/// starts from `at` as given: after a symlink, its ../ is the file
+/// system's (alice #7909). A path whose links this cannot follow (a loop)
+/// is shut when it is in the data as written.
 fn shut(data: &Path, own: Option<&Path>, at: &Path) -> bool {
-    let shut_in = |at: &Path, data: &Path, own: Option<PathBuf>| under(at, data) && !own.is_some_and(|o| under(at, &o));
-    shut_in(at, data, own.map(Path::to_path_buf)) || shut_in(&real(at), &real(data), own.map(real))
+    let shut_in = |at: &Path, data: &Path, own: Option<&Path>| under(at, data) && !own.is_some_and(|o| under(at, o));
+    let written = lexical(at);
+    if shut_in(&written, data, own) {
+        return true;
+    }
+    match real(at, 0) {
+        Some(r) => shut_in(&r, &real(data, 0).unwrap_or_else(|| data.to_path_buf()), own.and_then(|o| real(o, 0)).as_deref()),
+        None => under(&written, data),
+    }
 }
 
 /// `at` as the file system has it: its deepest part that is there with
-/// its symlinks followed, the rest as written (the file need not exist).
-fn real(at: &Path) -> PathBuf {
-    let mut rest = Vec::new();
-    let mut base = at;
-    loop {
-        if let Ok(r) = std::fs::canonicalize(base) {
-            return rest.into_iter().rev().fold(r, |p, c| p.join(c));
+/// its symlinks followed, the rest as written (the file need not exist);
+/// a symlink whose target is not there yet (a write makes it) is followed
+/// too. None past 40 links, as a loop is.
+fn real(at: &Path, links: u32) -> Option<PathBuf> {
+    let parts: Vec<Component> = at.components().collect();
+    for n in (1..=parts.len()).rev() {
+        let base: PathBuf = parts[..n].iter().collect();
+        let rest: PathBuf = parts[n..].iter().collect();
+        if let Ok(r) = std::fs::canonicalize(&base) {
+            // a ../ past a part not there may climb back to a link
+            return if parts[n..].contains(&Component::ParentDir) { real(&lexical(&r.join(rest)), links) } else { Some(r.join(rest)) };
         }
-        match (base.parent(), base.file_name()) {
-            (Some(p), Some(n)) => {
-                rest.push(n);
-                base = p;
+        if let Ok(to) = std::fs::read_link(&base) {
+            if links >= 40 {
+                return None;
             }
-            _ => return at.to_path_buf(),
+            return real(&base.parent().unwrap_or(&base).join(to).join(rest), links + 1);
         }
     }
+    Some(at.to_path_buf())
 }
 
 /// `path` from `cwd` as written, ../ and all: the file need not exist yet.
 fn resolve(cwd: &Path, path: &str) -> PathBuf {
+    lexical(&cwd.join(path))
+}
+
+/// `path` with its ../ and ./ taken as written.
+fn lexical(path: &Path) -> PathBuf {
     let mut at = PathBuf::new();
-    for c in cwd.join(path).components() {
+    for c in path.components() {
         match c {
             Component::ParentDir => {
                 at.pop();
@@ -509,13 +528,17 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
             None => t,
         };
         match here {
-            Some(h) => Some(resolve(h, &t)),
+            // as given, ../ and all: `shut` reads it past a symlink
+            Some(h) => Some(h.join(&t)),
             // from where this cannot tell: only a whole path is known
             None if Path::new(&t).is_absolute() => Some(PathBuf::from(t)),
             None => None,
         }
     };
-    let ours = |at: &Path| under(at, cwd) || under(at, data) || own.is_some_and(|o| under(at, o));
+    let ours = |at: &Path| {
+        let at = lexical(at);
+        under(&at, cwd) || under(&at, data) || own.is_some_and(|o| under(&at, o))
+    };
     // collab's or another member's: in the data, past its own tree
     let shut = |at: &Path| shut(data, own, at);
     let refused = |t: &str| {
@@ -563,7 +586,7 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
                 {
                     return Some(format!(
                         "this cp writes {}, which is collab's, not yours to change: post what should change in it, or ask the person",
-                        a.display()
+                        lexical(&a).display()
                     ));
                 }
             }
@@ -595,14 +618,14 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
                         .copied()
                         .flat_map(paths)
                         .chain(sed)
-                        .find_map(|t| at(&here, t, &vars).filter(|a| shut(a) || under(data, a)))
+                        .find_map(|t| at(&here, t, &vars).filter(|a| shut(a) || under(data, &lexical(a))))
                 });
                 if let Some(a) = hit {
                     return Some(format!(
                         "this {name} reaches {}, which is collab's, not yours to change: there only a read runs (cat, ls, grep, \
                          sed -n, head, diff, find, git log/show/diff/status, cargo build/test). Post what should change in it, or \
                          ask the person",
-                        a.display()
+                        lexical(&a).display()
                     ));
                 }
             }
@@ -1575,8 +1598,15 @@ mod tests {
         // `ln -s ../.. up`: the data, through a path in its own tree
         std::os::unix::fs::symlink("../..", cwd.join("up")).unwrap();
         std::os::unix::fs::symlink("../alice", cwd.join("her")).unwrap();
+        std::fs::create_dir_all(data.join("worktrees/alice/src")).unwrap();
+        // past a symlink, ../ is the file system's: deep/../a.rs is alice's a.rs
+        std::os::unix::fs::symlink("../alice/src", cwd.join("deep")).unwrap();
+        // a link to what is not there yet: a write through it makes the data's file
+        std::os::unix::fs::symlink("../../rules", cwd.join("ghost")).unwrap();
+        // a loop this cannot follow
+        std::os::unix::fs::symlink("loop", cwd.join("loop")).unwrap();
         let edit = |p: &str| closed(data, Some("bob"), &cwd, "Edit", &json!({ "file_path": p }));
-        for p in ["up/check", "up/worktrees/alice/a.rs", "her/a.rs", "up/main/src/new.rs"] {
+        for p in ["up/check", "up/worktrees/alice/a.rs", "her/a.rs", "up/main/src/new.rs", "deep/../a.rs", "ghost", "loop/x", "src/../deep/../b.rs"] {
             assert!(edit(p).is_some_and(|m| m.contains("is collab's")), "{p}");
         }
         // through it back into its own tree, and its own files, go on
@@ -1586,6 +1616,9 @@ mod tests {
         // a redirect through it is refused as the direct path is
         let bash = |c: &str| redirected(data, Some("bob"), &cwd, None, c);
         assert!(bash("echo x > up/check").is_some());
+        assert!(bash("cp src/a.rs deep/../a.rs").is_some());
+        assert!(bash("cp src/a.rs ghost").is_some());
+        assert!(bash("cp src/a.rs src/b.rs").is_none());
     }
 
     #[test]
