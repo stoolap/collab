@@ -2534,8 +2534,10 @@ fn a_check_a_restart_kills_runs_again_at_the_next_start() {
     };
     b.call("read", json!({}));
     s.kill();
-    // the killed collab's check outlives it: no sleep left after the test
-    std::process::Command::new("kill").arg(&pid).status().unwrap();
+    // the killed collab's check outlives it: no sleep left after the test;
+    // through the check's shell, as Windows has no kill on PATH, and its
+    // pid is Git bash's
+    collab::shell::command(&format!("kill {pid}")).status().unwrap();
     s.start();
     // bob, back, is woken by its pass and reviews it; alice's claim stays
     let mut b = s.join("bob");
