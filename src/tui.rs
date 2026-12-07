@@ -3010,6 +3010,10 @@ impl App {
                 let a = &mut self.agents[i];
                 a.queue.push((0, agents::NEWCOMER.into()));
                 a.read_due = true;
+                // the old conversation's points to rewind to and to ask
+                // beside (/btw) went with it
+                a.turns.clear();
+                a.last_reply.clear();
                 self.info(format!("@{name}'s session could not be continued; it starts a new one"));
             }
             AgentEvent::Reply(u) => self.agents[i].last_reply = u,

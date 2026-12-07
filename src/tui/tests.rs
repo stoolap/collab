@@ -3883,10 +3883,13 @@ fn a_member_not_running_moved_to_another_company_leaves_its_session() {
     app.paths.make_data().unwrap();
     // as after a restart: a kept Claude Code session, no process yet
     app.agents[0].session = Some("claude-session".into());
+    app.agents[0].origin = Some("before-the-group".into());
     app.hub.write(|s| s.save_session("alice", "claude-session", None)).unwrap();
     app.submit("/model @alice openai/gpt-6.2-astra");
     let a = &app.agents[0];
     assert_eq!((a.session.as_deref(), a.harness), (None, harness::Kind::Codex));
+    // nor the conversation it joined from: a move back would fork it again
+    assert_eq!(a.origin, None);
     assert!(a.status == Status::NotStarted);
     assert_eq!(app.hub.write(|s| s.saved_session("alice")).unwrap(), None);
     assert!(app.entries.iter().any(|e| e.text.contains("it starts a new conversation there")));
@@ -3894,8 +3897,11 @@ fn a_member_not_running_moved_to_another_company_leaves_its_session() {
     app.agents[0].session = Some("thread".into());
     app.submit("/model @alice openai/gpt-6-luna");
     assert_eq!(app.agents[0].session.as_deref(), Some("thread"));
-    // a Codex thread that could not be resumed: said, and it starts as a newcomer
+    // a Codex thread that could not be resumed: said, and it starts as a
+    // newcomer, with no turn of the old one to rewind to or ask beside
+    app.agents[0].last_reply = "u1".into();
     app.agent_event(0, AgentEvent::SessionGone);
+    assert!(app.agents[0].last_reply.is_empty() && app.agents[0].turns.is_empty());
     assert!(app.entries.iter().any(|e| e.text == "@alice's session could not be continued; it starts a new one"));
     assert!(app.agents[0].read_due && app.agents[0].queue.iter().any(|(_, t)| t == agents::NEWCOMER));
 }

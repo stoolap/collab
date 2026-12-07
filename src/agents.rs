@@ -599,6 +599,9 @@ impl Agent {
                 self.status = Status::Exited;
             }
             self.session = None;
+            // nor does it go back to the conversation it joined from: a
+            // move back would fork that one again, from before the group
+            self.origin = None;
             self.harness = to;
             // the old conversation's points to rewind to went with it
             self.turns.clear();

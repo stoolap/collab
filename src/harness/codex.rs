@@ -49,6 +49,10 @@ pub(super) const FEATURES: super::Features = super::Features {
 /// app-server's waits on it, so its answer is not sent (task 764).
 pub const PLAN_ASK: &str = "plan:";
 
+/// An approval of a patch, by its request id: "always" is not passed on
+/// for one, as it may grant writes under a whole root for the session.
+const FILE_ASK: &str = "file:";
+
 /// codex app-server as member `l` runs it (task 764): collab's MCP
 /// server with its tools unasked, and the group's hook, which the
 /// thread trusts (`Rpc`). It has full access, as a Claude Code member
@@ -328,6 +332,14 @@ fn decision(answer: &Answer) -> &'static str {
     }
 }
 
+/// The answer to approval `request_id`: app-server's id for it, and the
+/// decision; a patch allowed "always" is allowed this once.
+fn ruling(request_id: &str, answer: &Answer) -> (Value, &'static str) {
+    let (id, patch) = request_id.strip_prefix(FILE_ASK).map_or((request_id, false), |id| (id, true));
+    let decision = if patch && matches!(answer, Answer::Allow { .. }) { "accept" } else { decision(answer) };
+    (serde_json::from_str(id).unwrap_or_else(|_| id.into()), decision)
+}
+
 impl Harness for Codex {
     fn send(&mut self, text: &str, turn: &Turn) -> io::Result<()> {
         self.rpc("turn/start", turn_start(text, turn))
@@ -363,8 +375,8 @@ impl Harness for Codex {
         if matches!(answer, Answer::Deny(_)) && request_id.starts_with(PLAN_ASK) {
             return Ok(());
         }
-        let id = serde_json::from_str(request_id).unwrap_or_else(|_| request_id.into());
-        self.rpc.lock().unwrap_or_else(|e| e.into_inner()).respond(id, json!({"decision": decision(&answer)}))
+        let (id, decision) = ruling(request_id, &answer);
+        self.rpc.lock().unwrap_or_else(|e| e.into_inner()).respond(id, json!({"decision": decision}))
     }
 
     fn kill(&mut self) {
@@ -385,6 +397,9 @@ pub struct Reader {
     /// Its context at the last call, in tokens.
     context: u64,
     init: Init,
+    /// The last patch it began: its item and the files it changes, which
+    /// an approval asked for it shows.
+    patch: Option<(String, Vec<String>)>,
 }
 
 impl Reader {
@@ -412,6 +427,10 @@ impl Reader {
             }
             "item/agentMessage/delta" => out.push(AgentEvent::Delta(s(&p["delta"]))),
             "item/started" => {
+                if item["type"] == "fileChange" {
+                    let files = item["changes"].as_array().into_iter().flatten().map(|c| s(&c["path"])).collect();
+                    self.patch = Some((s(&item["id"]), files));
+                }
                 if let Some((name, input)) = call(item) {
                     out.push(AgentEvent::ToolUse { id: s(&item["id"]), name, input });
                 }
@@ -436,12 +455,23 @@ impl Reader {
                 Some(_) if call(item).is_some() => out.push(AgentEvent::ToolResult { id: s(&item["id"]), is_error: failed(item), text: result(item) }),
                 _ => {}
             },
-            "item/commandExecution/requestApproval" | "item/fileChange/requestApproval" => {
-                let (tool, input) = match p["command"].as_str() {
-                    Some(c) => ("Bash", json!({ "command": shell_command(p).unwrap_or(c) })),
-                    None => ("Edit", json!({ "file_path": s(&p["grantRoot"]), "reason": s(&p["reason"]) })),
+            "item/commandExecution/requestApproval" => {
+                let command = shell_command(p).map(str::to_owned).unwrap_or_else(|| s(&p["command"]));
+                out.push(AgentEvent::Ask {
+                    request_id: m["id"].to_string(),
+                    tool: "Bash".into(),
+                    input: json!({ "command": command }),
+                    suggestions: Value::Null,
+                });
+            }
+            // the files its item named, not the root it may ask for with them
+            "item/fileChange/requestApproval" => {
+                let files = match &self.patch {
+                    Some((item, files)) if *item == s(&p["itemId"]) => files.join(", "),
+                    _ => s(&p["grantRoot"]),
                 };
-                out.push(AgentEvent::Ask { request_id: m["id"].to_string(), tool: tool.into(), input, suggestions: Value::Null });
+                let input = json!({ "file_path": files, "reason": s(&p["reason"]) });
+                out.push(AgentEvent::Ask { request_id: format!("{FILE_ASK}{}", m["id"]), tool: "Edit".into(), input, suggestions: Value::Null });
             }
             "thread/tokenUsage/updated" => {
                 let u = &p["tokenUsage"];
@@ -741,17 +771,18 @@ fn result(item: &Value) -> String {
 /// secondary windows, each reached once any is.
 fn limits(r: &Value) -> Vec<Limit> {
     let reached = !r["rateLimitReachedType"].is_null();
-    ["primary", "secondary"]
-        .iter()
-        .filter(|k| r[**k].is_object())
-        .map(|k| {
-            let w = &r[*k];
-            Limit {
-                name: window_name(w["windowDurationMins"].as_u64().unwrap_or(0)),
-                used: w["usedPercent"].as_f64().unwrap_or(0.0) / 100.0,
-                resets: w["resetsAt"].as_i64().unwrap_or(0),
-                status: if reached { "rejected" } else { "allowed" }.into(),
-            }
+    let windows: Vec<&Value> = ["primary", "secondary"].iter().map(|k| &r[*k]).filter(|w| w.is_object()).collect();
+    let full = |w: &Value| w["usedPercent"].as_f64().unwrap_or(0.0) >= 100.0;
+    // a limit reached names no window: the full one is, the other still has
+    // room; with none full (credits, a workspace's limit), each is
+    let any_full = windows.iter().any(|w| full(w));
+    windows
+        .into_iter()
+        .map(|w| Limit {
+            name: window_name(w["windowDurationMins"].as_u64().unwrap_or(0)),
+            used: w["usedPercent"].as_f64().unwrap_or(0.0) / 100.0,
+            resets: w["resetsAt"].as_i64().unwrap_or(0),
+            status: if reached && (full(w) || !any_full) { "rejected" } else { "allowed" }.into(),
         })
         .collect()
 }
@@ -779,7 +810,12 @@ pub fn read_limits(codex: &str, wait: Duration) -> io::Result<Vec<Limit>> {
         json!({"jsonrpc": "2.0", "method": "initialized"}),
         json!({"jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read"}),
     ] {
-        writeln!(stdin, "{msg}")?;
+        // one that will not listen is ended as one that will not answer
+        if let Err(e) = writeln!(stdin, "{msg}") {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(e);
+        }
     }
     let end = Instant::now() + wait;
     let answer = loop {
@@ -864,6 +900,37 @@ mod tests {
         assert_eq!(input["command"], "git add SPIKE.md && git commit -m 'spike commit'");
         assert_eq!((plan_id.as_str(), plan_tool.as_str()), ("plan:01a24fc1-816d-7850-8ed7-1577ce509d69", "ExitPlanMode"));
         assert!(plan["plan"].as_str().unwrap().starts_with("## Add `--quiet`"));
+    }
+
+    #[test]
+    fn a_patch_s_approval_shows_its_files_and_always_is_this_once() {
+        let mut r = Reader::default();
+        let changes = json!([{"path": "/w/a.rs"}, {"path": "/w/b.rs"}]);
+        r.events(json!({"method": "item/started", "params": {"item": {"type": "fileChange", "id": "p1", "changes": changes}}}));
+        // it has no command: a patch by its method, and the files of its item, not the root asked for
+        let ask = r.events(json!({"id": 9, "method": "item/fileChange/requestApproval", "params": {"itemId": "p1", "grantRoot": "/w", "reason": "outside"}}));
+        let [AgentEvent::Ask { request_id, tool, input, .. }] = &ask[..] else { panic!("one ask") };
+        assert_eq!((tool.as_str(), input["file_path"].as_str(), input["reason"].as_str()), ("Edit", Some("/w/a.rs, /w/b.rs"), Some("outside")));
+        // "always" would let it write under the root for the session
+        let v = Value::Null;
+        let allow = |always| Answer::Allow { input: &v, suggestions: &v, always };
+        assert_eq!(ruling(request_id, &allow(true)), (json!(9), "accept"));
+        assert_eq!(ruling(request_id, &Answer::Deny("no")), (json!(9), "decline"));
+        assert_eq!(ruling("7", &allow(true)), (json!(7), "acceptForSession"));
+        // a command with no shell wrapper is still a command
+        let ask = r.events(json!({"id": 10, "method": "item/commandExecution/requestApproval", "params": {"itemId": "c1"}}));
+        assert!(matches!(&ask[..], [AgentEvent::Ask { tool, .. }] if tool == "Bash"));
+    }
+
+    #[test]
+    fn a_limit_reached_is_the_full_window_s() {
+        let window = |used: u64, mins: u64| json!({"usedPercent": used, "windowDurationMins": mins, "resetsAt": 1});
+        let status = |r: Value| limits(&r).into_iter().map(|l| l.status).collect::<Vec<_>>();
+        let reached = |a, b| json!({"primary": window(a, 300), "secondary": window(b, 10080), "rateLimitReachedType": "rate_limit_reached"});
+        assert_eq!(status(reached(100, 40)), ["rejected", "allowed"]);
+        // none full (credits, a workspace's limit): each
+        assert_eq!(status(reached(60, 40)), ["rejected", "rejected"]);
+        assert_eq!(status(json!({"primary": window(100, 300), "rateLimitReachedType": null})), ["allowed"]);
     }
 
     #[test]
