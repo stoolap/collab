@@ -1266,19 +1266,25 @@ echo '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":85,"windowDuratio
 sleep 5"#,
         );
         // a test forking meanwhile holds the script open for writing for a
-        // moment, and the run is then refused as busy: again
-        let limits = loop {
-            match read_limits(&answers, Duration::from_secs(5)) {
-                Err(e) if e.kind() == io::ErrorKind::ExecutableFileBusy => std::thread::sleep(Duration::from_millis(10)),
-                read => break read.unwrap(),
+        // moment, and the run is then refused as busy: again, for 5 s
+        let run = |codex: &str, wait| {
+            let since = Instant::now();
+            loop {
+                match read_limits(codex, wait) {
+                    Err(e) if e.kind() == io::ErrorKind::ExecutableFileBusy && since.elapsed() < Duration::from_secs(5) => {
+                        std::thread::sleep(Duration::from_millis(10))
+                    }
+                    read => break read,
+                }
             }
         };
+        let limits = run(&answers, Duration::from_secs(5)).unwrap();
         assert_eq!(limits, [Limit { name: "codex_seven_day".into(), used: 0.85, resets: 1796895171, status: "allowed".into() }]);
         // one that says nothing is given up, not waited on
         let mute = fake("mute", "sleep 30");
         let at = Instant::now();
-        assert!(read_limits(&mute, Duration::from_millis(300)).is_err());
-        assert!(at.elapsed() < Duration::from_secs(5));
+        assert_eq!(run(&mute, Duration::from_millis(300)).unwrap_err().to_string(), "codex app-server gave no rate limits");
+        assert!(at.elapsed() < Duration::from_secs(10));
         // nor is a codex that is not there an answer
         assert_eq!(read_limits(tmp.path().join("none").to_str().unwrap(), Duration::from_secs(1)).unwrap_err().kind(), io::ErrorKind::NotFound);
     }
