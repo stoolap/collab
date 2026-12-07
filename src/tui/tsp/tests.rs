@@ -232,10 +232,10 @@ fn a_todo_list_shows_as_a_checklist() {
     // the member's tray card says where it is in it
     assert_eq!(app.agents[0].plan.as_deref(), Some("0/1 · Committing"));
     app.agents[0].status = Status::Working;
-    assert!(super::cards::tray_card(&app.agents[0], "").to_json().to_string().contains("0/1 · Committing"));
+    assert!(super::cards::tray_card(&app.agents[0], "", None).to_json().to_string().contains("0/1 · Committing"));
     // idle, its plan left open says nothing: it is not at work on it
     app.agents[0].status = Status::Idle;
-    assert!(!super::cards::tray_card(&app.agents[0], "").to_json().to_string().contains("Committing"));
+    assert!(!super::cards::tray_card(&app.agents[0], "", None).to_json().to_string().contains("Committing"));
     // another member's plan leaves this one's be
     let theirs = serde_json::json!({ "todos": [{ "content": "Review", "activeForm": "Reviewing", "status": "in_progress" }] });
     app.spawn("bob");
@@ -1759,8 +1759,14 @@ fn model_switches_a_members_model_from_a_picker() {
     app.agent_event(0, AgentEvent::Model("claude-haiku-5-5".into()));
     // its tray card says it with its version, as a Codex model's (semih
     // #7758), and a switch makes it cold: the alias until it starts on it
-    let runs = |app: &App| tray_card(&app.agents[0], "").to_json()["c"][2]["c"].as_array().and_then(|c| c.iter().find(|c| c["p"]["key"] == "runs").cloned());
+    let runs_in = |app: &App, room| {
+        tray_card(&app.agents[0], "", room).to_json()["c"][2]["c"].as_array().and_then(|c| c.iter().find(|c| c["p"]["key"] == "runs").cloned())
+    };
+    let runs = |app: &App| runs_in(app, None);
     assert_eq!(runs(&app).unwrap()["p"]["text"], "claude-haiku-5-5");
+    // a card too narrow for it says its family (semih #7770)
+    assert_eq!(runs_in(&app, Some(40)).unwrap()["p"]["text"], "claude-haiku-5-5");
+    assert_eq!(runs_in(&app, Some(30)).unwrap()["p"]["text"], "haiku");
     app.agents[0].cache = Some((std::time::Instant::now(), Duration::from_secs(3600)));
     app.submit("/model @alice sonnet");
     assert_eq!(runs(&app).unwrap()["p"]["text"], "sonnet");
@@ -1794,7 +1800,7 @@ fn effort_sets_how_hard_a_member_thinks_from_a_picker() {
     assert!(last(&app).contains("not one of low, medium, high, xhigh, max, default"));
     // its tray card says it beside the model
     app.agents[0].model = Some("opus".into());
-    let card = tray_card(&app.agents[0], "").to_json().to_string();
+    let card = tray_card(&app.agents[0], "", None).to_json().to_string();
     assert!(card.contains(r#""text":"opus · max""#), "{card}");
     app.submit("/effort @alice default");
     assert_eq!(app.agents[0].effort, None);
@@ -2227,7 +2233,7 @@ fn a_compaction_is_a_rule_across_the_stream() {
 fn a_tray_card_shows_its_context_as_a_meter_of_its_window() {
     let mut app = app();
     let stats = |app: &App| {
-        let card = tray_card(&app.agents[0], "").to_json();
+        let card = tray_card(&app.agents[0], "", None).to_json();
         card["c"][2]["c"].as_array().and_then(|c| c.iter().find(|c| c["p"]["role"] == "omp.tray.stats").cloned())
     };
     assert!(stats(&app).is_none());
@@ -2244,7 +2250,7 @@ fn a_tray_card_shows_its_context_as_a_meter_of_its_window() {
 fn an_idle_tray_card_says_how_long_its_prompt_cache_stays_warm() {
     use crate::agents::{AgentEvent, Status};
     let mut app = app();
-    let card = |app: &App| tray_card(&app.agents[0], "").to_json().to_string();
+    let card = |app: &App| tray_card(&app.agents[0], "", None).to_json().to_string();
     let hour = Duration::from_secs(3600);
     // a reply that wrote a 1h cache, then one that only read it
     app.agent_event(0, AgentEvent::Context(150_000, Some(hour)));
@@ -2518,12 +2524,12 @@ fn the_members_are_tern_tray_over_the_composer() {
     assert!(app.panel.is_none());
     // the card names the task the member holds, not one it reviews, on one line
     let board = "task 97 (@bob, in review by @alice) [part of 72] Tern: the toast\ntask 98 (@alice) [part of 72] Tern: the tape";
-    let card = serde_json::to_string(&tray_card(&app.agents[0], board).to_json()).unwrap();
+    let card = serde_json::to_string(&tray_card(&app.agents[0], board, None).to_json()).unwrap();
     assert!(card.contains(r#""text":"98 · Tern: the tape""#) && !card.contains("97"), "{card}");
     assert!(card.contains(r#""wrap":"none""#), "{card}");
     // a task over its budget says what it cost, the card in warning tone
     app.agents[0].over = vec![(98, 4.5)];
-    let card = serde_json::to_string(&tray_card(&app.agents[0], board).to_json()).unwrap();
+    let card = serde_json::to_string(&tray_card(&app.agents[0], board, None).to_json()).unwrap();
     assert!(card.contains(r#""text":"98 · $4.50 over budget · Tern: the tape""#) && card.contains(r#""tone":"warning""#), "{card}");
     app.agents[0].over.clear();
     // the Tape: a lane per member, a span per call, open while it runs

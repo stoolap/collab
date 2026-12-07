@@ -577,6 +577,8 @@ struct App {
     /// tern's pane is 130 columns or wider (~1040px): the bar's segs sit beside the
     /// composer, not on a row under it.
     wide: bool,
+    /// tern's pane width in columns, 0 until it says: a tray card's room.
+    cols: u32,
     /// The post My messages shows whole (tern only), else its list.
     reading: Option<usize>,
     /// What the composer held when a post was opened to reply to: it is
@@ -962,6 +964,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         pr_reading: HashSet::new(),
         watched: HashMap::new(),
         wide: false,
+        cols: 0,
         reading: None,
         draft: None,
         ghosts: Vec::new(),
@@ -7915,6 +7918,7 @@ impl App {
             pr_reading: HashSet::new(),
             watched: HashMap::new(),
             wide: false,
+            cols: 0,
             reading: None,
             draft: None,
             ghosts: Vec::new(),

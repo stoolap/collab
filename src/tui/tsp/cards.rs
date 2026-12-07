@@ -228,8 +228,8 @@ pub(super) fn tray_status(a: &Agent) -> (&'static str, &'static str) {
 
 /// A member's card in the tray: its state as tern's shape, its name, the
 /// turn's time, what it does now, the task it holds and its context; Stop
-/// turn in its menu while it works.
-pub(super) fn tray_card(a: &Agent, board: &str) -> Node<Msg> {
+/// turn in its menu while it works. `room`: the card's columns, when known.
+pub(super) fn tray_card(a: &Agent, board: &str, room: Option<usize>) -> Node<Msg> {
     let (status, tone) = tray_status(a);
     let me = format!("@{}", a.name);
     let mut head = ui::row()
@@ -270,8 +270,16 @@ pub(super) fn tray_card(a: &Agent, board: &str) -> Node<Msg> {
     let model = a.init.as_ref().map(|x| x.model.as_str()).filter(|m| !m.is_empty()).or(a.model.as_deref());
     let short = model.map(|m| m.split_once('/').map_or(m, |(_, name)| name));
     let runs: Vec<&str> = short.into_iter().chain(a.effort.as_deref()).collect();
+    let mut runs = runs.join(" · ");
+    // a card too narrow for it names the model by its family, "fable ·
+    // medium" (semih #7770): its edges, the context meter (~12) and a
+    // task's first columns (~8) beside it
+    let needs = runs.chars().count() + 4 + 12 + if owned.is_some() { 8 } else { 0 };
+    if let Some(family) = model.and_then(|m| crate::tui::model_ids().find(|f| m.contains(*f))).filter(|_| room.is_some_and(|w| needs > w)) {
+        runs = std::iter::once(family.split_once('/').map_or(family, |(_, name)| name)).chain(a.effort.as_deref()).collect::<Vec<_>>().join(" · ");
+    }
     if !runs.is_empty() {
-        meta = meta.child(line(runs.join(" · "), "runs", "omp.tray.stats"));
+        meta = meta.child(line(runs, "runs", "omp.tray.stats"));
     }
     // the context as a bar of its window, warning past 70% and bad past
     // 90%, where a compaction nears, as the ratatui status line has it;
