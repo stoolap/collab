@@ -1038,11 +1038,10 @@ fn a_side_questions_fork_answers_as_the_member_and_joins_nothing() {
         assert_eq!(r["result"]["instructions"], "", "{r}");
         f.send("tools/list", json!({}));
         let listed = f.recv();
-        if mode == "btw-codex" {
-            assert_eq!(listed["result"], serde_json::from_str::<serde_json::Value>(&collab::mcp::tools(true, true)).unwrap());
-        } else {
-            assert_eq!(listed["result"], tools);
-        }
+        // a member collab runs has no `wait`, so its fork lists none: the
+        // tools come first in the prompt, and another list misses its cache
+        assert_eq!(listed["result"], serde_json::from_str::<serde_json::Value>(&collab::mcp::tools(true, mode == "btw-codex")).unwrap());
+        assert_ne!(listed["result"], tools);
         // and no tool runs
         let (t, err) = f.call("claim", json!({"id": 1}));
         assert!(err && t == "a side question runs no tool", "{t}");

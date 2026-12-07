@@ -1174,9 +1174,14 @@ fn first_line(text: &str) -> String {
 }
 
 /// What member `a` spent: dollars, or for a Codex member its plan, whose
-/// share /spend's Codex limits show.
+/// share /spend's Codex limits show; before it, the dollars of one moved
+/// there from another company's model, which the total counts.
 fn spent(a: &Agent) -> String {
-    a.harness.features().plan_price.map_or_else(|| format!("${:.2}", a.cost()), str::to_owned)
+    match a.harness.features().plan_price {
+        Some(plan) if a.cost() >= 0.005 => format!("${:.2} + {plan}", a.cost()),
+        Some(plan) => plan.to_owned(),
+        None => format!("${:.2}", a.cost()),
+    }
 }
 
 /// A usage limit's window as said, by its company: "five_hour" is "Claude
@@ -2084,13 +2089,14 @@ impl App {
         let (spent, on_plan) = (a.cost(), a.harness.features().plan_price.is_some());
         let (mine, rest) = std::mem::take(&mut self.unpriced).into_iter().partition(|u| u.0 == who);
         self.unpriced = rest;
-        // a Codex member's plan has no dollars: a $0 would pull the
-        // budget's median down for everyone
-        if on_plan {
-            return;
-        }
         for (_, id, before, ix, post) in mine {
             let cost = (spent - before).max(0.0);
+            // a Codex member's plan has no dollars: a $0 would pull the
+            // budget's median down for everyone; what one moved there
+            // spent on the task before the move is its cost still
+            if on_plan && cost < 0.005 {
+                continue;
+            }
             // kept with the task too, to weigh a change to what members spend
             let _ = self.hub.write(|s| s.add_metric(id, SYSTEM, "cost", cost, Some("$"), None, None).map(drop));
             // its card, unless dropped from the stream since
@@ -4190,8 +4196,12 @@ impl App {
 
     /// /spend opened: Codex's plan limits, asked of codex in the
     /// background, as no Codex member may be running to say them (semih
-    /// #7431); at most once a minute. With no codex there is none to show.
+    /// #7431); at most once a minute. With no codex, or no Codex member in
+    /// the group, there is none to show.
     fn read_codex_limits(&mut self) {
+        if !self.agents.iter().any(|a| a.harness.features().plan_price.is_some()) {
+            return;
+        }
         if self.codex_missing || self.codex_read.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {
             return;
         }

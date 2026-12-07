@@ -26,6 +26,19 @@ fn a_codex_member_s_limits_model_and_spend_are_its_own() {
     assert_eq!(spent(&a), "$0.00");
     a.harness = harness::Kind::Codex;
     assert_eq!(spent(&a), "on Codex's plan");
+    // one moved there keeps the dollars it spent before, as the total does
+    a.carry(&[(1.5, 0)], Some(1.5));
+    assert_eq!(spent(&a), "$1.50 + on Codex's plan");
+    // /spend asks codex for its limits only with a Codex member in the group
+    let mut app = app();
+    let (tx, _rx) = mpsc::channel();
+    app.tx = Some(tx);
+    app.submit("/spend");
+    assert_eq!(app.codex_read, None);
+    app.agents[0].harness = harness::Kind::Codex;
+    app.codex_missing = true;
+    app.submit("/spend");
+    assert_eq!(app.codex_read, None);
 }
 
 #[test]

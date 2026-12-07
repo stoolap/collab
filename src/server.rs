@@ -369,7 +369,7 @@ fn serve_btw(session: &Session, name: &str, codex: bool, mut reader: BufReader<S
         match method {
             "initialize" => initialize(session, name, true, msg.id, msg.params, &mut b),
             "ping" => mcp::result(&mut b.out, msg.id, "{}"),
-            "tools/list" => mcp::result(&mut b.out, msg.id, &mcp::tools(codex, codex)),
+            "tools/list" => mcp::result(&mut b.out, msg.id, &mcp::tools(true, codex)),
             "tools/call" => mcp::tool_text(&mut b.out, msg.id.map_or("null", RawValue::get), "a side question runs no tool", true),
             _ if method.starts_with("notifications/") => {}
             _ => mcp::error(&mut b.out, msg.id, mcp::METHOD_NOT_FOUND, "method not found"),
