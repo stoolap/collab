@@ -1276,12 +1276,12 @@ pub const NEWCOMER: &str = "[collab] Your conversation starts here; the group's 
      found, and where things are: a file, a path, a command), and decide only then. What the group already knows, \
      do not hunt for.";
 
-/// What collab's own word that should carry a member's read says when the
-/// read cannot be had.
 /// The turn a Codex member's `plan_mode` call starts, in plan mode.
 pub const PLAN_TURN: &str = "You are in plan mode now: read what the work touches, then write the plan. \
 collab posts it, a member reviews it, the user approves it, and your next turn after the approval leaves plan mode.";
 
+/// What collab's own word that should carry a member's read says when the
+/// read cannot be had.
 pub const READ_FIRST: &str = "\n\nCall `read` first: it has everything new in the group and the task board.";
 
 /// What a member is told with its read: each message's wake ("[collab] #7
