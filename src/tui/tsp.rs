@@ -2852,6 +2852,14 @@ impl App {
             self.add_note();
         }
         let Some((i, notes)) = self.plan.take_if(|p| ok || !p.1.is_empty()) else { return };
+        // one from plan mode approved already, whose author went on with
+        // it: not approved again (bob, semih #8457)
+        let post = self.entries[i].post;
+        if let Ok(Some((author, ..))) = self.hub.write(|s| s.plan(post)).map(|p| p.filter(|p| p.1 == "plan.approved")) {
+            self.panel = None;
+            self.drop_note();
+            return self.info(format!("plan #{post} is approved already: @{author} left plan mode with it"));
+        }
         let e = &self.entries[i];
         let rows = plan_rows(&e.detail);
         let mut text = format!("@{} re://{}", e.who, e.post);
@@ -2863,7 +2871,6 @@ impl App {
             text.push_str(&format!("\n\n{quoted}{note}"));
         }
         // a plan from plan mode: approved, its author leaves plan mode
-        let post = e.post;
         let text = self.plan_answer(post, ok, text);
         self.panel = None;
         self.drop_note();

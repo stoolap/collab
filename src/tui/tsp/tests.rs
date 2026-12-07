@@ -1966,6 +1966,26 @@ fn a_plan_waiting_for_the_person_is_approved_from_its_notice_in_my_messages() {
 }
 
 #[test]
+fn a_plan_approved_already_is_not_approved_again() {
+    // bob in semih's Windows trial (#8457): the plan, approved and carried
+    // out, took a second approval from its card
+    let mut app = app();
+    app.tern = true;
+    crate::server::plan(&app.hub, "alice", "1. the lexer").unwrap();
+    let last = app.hub.write(|s| s.last_ids()).unwrap().0;
+    let id = (1..=last).rev().find(|&id| app.hub.write(|s| s.plan(id)).unwrap().is_some()).unwrap();
+    assert_eq!(app.plan_settled(id, true), Some(true));
+    let before = app.hub.write(|s| s.last_ids()).unwrap().0;
+    // its card, with no answer of the person's in the stream to hide Approve
+    let plan = app.entry("alice", None, Kind::Post { to_me: false }, "[plan] 1. the lexer".into(), "1. the lexer".into());
+    app.entries[plan].post = id;
+    app.on_msg(Msg::PlanApprove(plan));
+    assert_eq!(app.hub.write(|s| s.last_ids()).unwrap().0, before, "approved again");
+    assert!(app.panel.is_none());
+    assert!(app.entries.iter().any(|e| e.text == format!("plan #{id} is approved already: @alice left plan mode with it")));
+}
+
+#[test]
 fn a_plan_waiting_for_the_person_is_tern_s_approval_card_and_status() {
     let mut app = app();
     app.tern = true;
