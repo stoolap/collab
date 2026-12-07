@@ -897,9 +897,12 @@ pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
             broken(&rules, tool, &e["tool_input"])
         })?;
     // each harness is named only its own edit tool: codex's events carry a
-    // turn_id, Claude Code's none (alice #7477)
+    // turn_id, Claude Code's none (alice #7477); the group's own rules
+    // name Edit or Write alone (task 780)
     let message = match e.get("turn_id") {
-        Some(_) => message.replace("your Edit or Write tool (apply_patch on Codex)", "your apply_patch tool"),
+        Some(_) => message
+            .replace("your Edit or Write tool (apply_patch on Codex)", "your apply_patch tool")
+            .replace("your Edit or Write tool", "your apply_patch tool"),
         None => message.replace(" (apply_patch on Codex)", ""),
     };
     Some(
@@ -1062,6 +1065,14 @@ mod tests {
         assert_eq!(out["hookSpecificOutput"]["permissionDecision"], "deny");
         assert!(out["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().starts_with("collab's rule: Never publish"));
         assert_eq!(hook(dir.path(), None, "not json"), None);
+        // the group's own rule names Edit or Write: a Codex member reads its
+        // apply_patch, a Claude Code member as written (task 780)
+        std::fs::write(dir.path().join(FILE), "Bash | sed -i | Change files with your Edit or Write tool, not sed.").unwrap();
+        let mut e = json!({ "tool_name": "Bash", "tool_input": { "command": "sed -i s/a/b/ /tmp/x" }, "turn_id": "t1" });
+        let said = |e: &serde_json::Value| hook(dir.path(), None, &e.to_string()).unwrap();
+        assert!(said(&e).contains("Change files with your apply_patch tool, not sed."), "{}", said(&e));
+        e.as_object_mut().unwrap().remove("turn_id");
+        assert!(said(&e).contains("Change files with your Edit or Write tool, not sed."), "{}", said(&e));
     }
 
     #[test]
