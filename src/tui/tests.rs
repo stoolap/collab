@@ -4069,7 +4069,7 @@ fn clear_starts_the_members_on_new_conversations() {
     let session = |app: &App, name: &str| app.hub.read(|s| s.saved_session(name)).unwrap();
     app.info("before".into());
     // a target named wrong: its usage, no one cleared, the stream kept (Alice #8334)
-    for bad in ["/clear alice", "/clear @", "/clear @carol", "/clear @bob @carol"] {
+    for bad in ["/clear alice", "/clear @", "/clear @carol", "/clear @bob @carol", "/clear @all?", "/clear @bob alice"] {
         app.submit(bad);
         assert!(app.entries.last().unwrap().text.starts_with("/clear: the stream"), "{bad}");
         assert!(session(&app, "alice").is_some() && session(&app, "bob").is_some(), "{bad}");

@@ -3929,13 +3929,12 @@ impl App {
             // the stream starts over at the welcome, and every member on a new
             // conversation; spend and activity stay (semih #8317)
             "/clear" => {
-                let mut named = Vec::new();
-                for_each_mention(rest, |n| named.push(n.to_owned()));
-                // a target named wrong clears no one, not everyone (Alice #8334)
-                let member = |n: &String| n == "all" || self.agents.iter().any(|a| !a.removed && a.name == *n);
-                if !rest.trim().is_empty() && (named.is_empty() || !named.iter().all(member)) {
+                // each word exactly @all or @member, else no one is cleared (Alice #8334, #8344)
+                let member = |n: &str| n == "all" || self.agents.iter().any(|a| !a.removed && a.name == n);
+                let named: Option<Vec<String>> = rest.split_whitespace().map(|w| w.strip_prefix('@').filter(|n| member(n)).map(str::to_owned)).collect();
+                let Some(named) = named else {
                     return self.info("/clear: the stream and every member; /clear @name or @all: members only".into());
-                }
+                };
                 for i in 0..self.agents.len() {
                     let a = &self.agents[i];
                     if !a.removed && (named.is_empty() || named.iter().any(|n| n == "all" || *n == a.name)) {
