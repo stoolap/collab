@@ -352,7 +352,7 @@ fn closed(data: &Path, name: Option<&str>, cwd: &Path, tool: &str, input: &serde
         _ => return None,
     };
     let own = own_tree(data, name, cwd);
-    let at = paths.into_iter().map(|p| resolve(cwd, p)).find(|at| under(at, data) && !own.as_ref().is_some_and(|o| under(at, o)))?;
+    let at = paths.into_iter().map(|p| resolve(cwd, p)).find(|at| shut(data, own.as_deref(), at))?;
     Some(format!("{} is collab's, not yours to change: post what should change in it, or ask the person", at.display()))
 }
 
@@ -396,6 +396,34 @@ fn under(at: &Path, base: &Path) -> bool {
         low(at).starts_with(low(base))
     } else {
         at.starts_with(base)
+    }
+}
+
+/// Whether `at` is collab's or another member's: in the data `data`, past
+/// the member's own tree `own`; as written, or as the file system has it,
+/// so a symlink in its own tree to past it (`ln -s ../.. up`) does not
+/// open the rest (Fable #7819).
+fn shut(data: &Path, own: Option<&Path>, at: &Path) -> bool {
+    let shut_in = |at: &Path, data: &Path, own: Option<PathBuf>| under(at, data) && !own.is_some_and(|o| under(at, &o));
+    shut_in(at, data, own.map(Path::to_path_buf)) || shut_in(&real(at), &real(data), own.map(real))
+}
+
+/// `at` as the file system has it: its deepest part that is there with
+/// its symlinks followed, the rest as written (the file need not exist).
+fn real(at: &Path) -> PathBuf {
+    let mut rest = Vec::new();
+    let mut base = at;
+    loop {
+        if let Ok(r) = std::fs::canonicalize(base) {
+            return rest.into_iter().rev().fold(r, |p, c| p.join(c));
+        }
+        match (base.parent(), base.file_name()) {
+            (Some(p), Some(n)) => {
+                rest.push(n);
+                base = p;
+            }
+            _ => return at.to_path_buf(),
+        }
     }
 }
 
@@ -489,7 +517,7 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
     };
     let ours = |at: &Path| under(at, cwd) || under(at, data) || own.is_some_and(|o| under(at, o));
     // collab's or another member's: in the data, past its own tree
-    let shut = |at: &Path| under(at, data) && !own.is_some_and(|o| under(at, o));
+    let shut = |at: &Path| shut(data, own, at);
     let refused = |t: &str| {
         format!(
             "this writes {t} with a shell redirect or tee. Change files with your Edit or Write tool (apply_patch on Codex): each change then stays one \
@@ -1534,6 +1562,30 @@ mod tests {
         let cwd = dir.path().join("worktrees/bob");
         let event = json!({ "tool_name": "Edit", "cwd": cwd, "tool_input": { "file_path": "../../check" } }).to_string();
         assert!(hook(dir.path(), bob, &event).is_some_and(|o| o.contains("deny")));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_symlink_in_its_own_tree_opens_nothing_past_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        let cwd = data.join("worktrees/bob");
+        std::fs::create_dir_all(cwd.join("src")).unwrap();
+        std::fs::create_dir_all(data.join("worktrees/alice")).unwrap();
+        // `ln -s ../.. up`: the data, through a path in its own tree
+        std::os::unix::fs::symlink("../..", cwd.join("up")).unwrap();
+        std::os::unix::fs::symlink("../alice", cwd.join("her")).unwrap();
+        let edit = |p: &str| closed(data, Some("bob"), &cwd, "Edit", &json!({ "file_path": p }));
+        for p in ["up/check", "up/worktrees/alice/a.rs", "her/a.rs", "up/main/src/new.rs"] {
+            assert!(edit(p).is_some_and(|m| m.contains("is collab's")), "{p}");
+        }
+        // through it back into its own tree, and its own files, go on
+        for p in ["up/worktrees/bob/src/a.rs", "src/a.rs", "src/new/a.rs"] {
+            assert_eq!(edit(p), None, "{p}");
+        }
+        // a redirect through it is refused as the direct path is
+        let bash = |c: &str| redirected(data, Some("bob"), &cwd, None, c);
+        assert!(bash("echo x > up/check").is_some());
     }
 
     #[test]
