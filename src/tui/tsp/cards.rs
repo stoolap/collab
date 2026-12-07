@@ -269,12 +269,15 @@ pub(super) fn tray_card(a: &Agent, board: &str, room: Option<usize>) -> Node<Msg
     // and its own effort as tern's effort glyph, not its name (semih #7791)
     let model = a.init.as_ref().map(|x| x.model.as_str()).filter(|m| !m.is_empty()).or(a.model.as_deref());
     let mut runs = model.map(|m| m.split_once('/').map_or(m, |(_, name)| name));
-    // a card too narrow for it names the model by its family, "fable"
-    // (semih #7770): its edges, the glyph, the context meter (~12) and a
-    // task's first columns (~8) beside it
+    // a card too narrow for it names the model by its family, "fable", or
+    // a model of no family by its last word, "astra" (semih #7770, #7816):
+    // its edges, the glyph, the context meter (~12) and a task's first
+    // columns (~8) beside it
     let needs = runs.map_or(0, |r| r.chars().count()) + 4 + 2 + 12 + if owned.is_some() { 8 } else { 0 };
-    if let Some(family) = model.and_then(|m| crate::tui::model_ids().find(|f| m.contains(*f))).filter(|_| room.is_some_and(|w| needs > w)) {
-        runs = Some(family.split_once('/').map_or(family, |(_, name)| name));
+    if let Some(m) = model.filter(|_| room.is_some_and(|w| needs > w)) {
+        // a Codex id is its own family in the list: no shorter
+        let family = crate::tui::model_ids().find(|f| m.contains(*f)).map(|f| f.split_once('/').map_or(f, |(_, name)| name)).filter(|&f| Some(f) != runs);
+        runs = Some(family.unwrap_or_else(|| m.rsplit(['-', '/']).next().unwrap_or(m)));
     }
     if let Some(runs) = runs {
         meta = meta.child(line(runs.to_owned(), "runs", "omp.tray.stats"));
