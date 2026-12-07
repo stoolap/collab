@@ -19,10 +19,13 @@
 .sf-col.sf-tray:not(.more-l, .more-r) .sf-tray-scrub { position: static; }
 .sf-col.sf-tray:not(.more-l, .more-r) .sf-tray-segs { top: -1px; }
 .sf-col.sf-tray:not(.more-l, .more-r) .sf-tray-win { display: none; }
-/* a bar's marks (picked, seen, failed) hang under it, clear of the card's last line */
-.sf-col.sf-tray:not(.more-l, .more-r) .sf-tray-segs > i.sel::after, .sf-col.sf-tray:not(.more-l, .more-r) .sf-tray-segs > i.viewed::before,
+/* a bar's marks (seen, failed) hang under it, clear of the card's last line */
+.sf-col.sf-tray:not(.more-l, .more-r) .sf-tray-segs > i.viewed::before,
 .sf-col.sf-tray:not(.more-l, .more-r) .sf-tray-segs > i > .sf-fg { bottom: auto; top: 5px; }
-.sf-col.sf-tray:not(.more-l, .more-r) .sf-tray-segs > i.sel.viewed::after { bottom: auto; top: 9px; }
+/* the picked one's dot says no more than its card's own shade above it: a stray dot under the bar (plan #8014) */
+.sf-col.sf-tray:not(.more-l, .more-r) .sf-tray-segs > i.sel::after { display: none; }
+/* the time in a card's head ends clear of the ^ in its corner, and the context under it ends with it */
+.sf-tray-card:not([data-look='false']) > .sf-row:is([data-role='omp.tray.head'], [data-role='omp.tray.meta']) { padding-right: 8px; }
 .sf-col.sf-tray:not(.more-l, .more-r) .sf-tray-tape { margin-right: 8px; }
 .sf-row[data-role='omp.hud.activity'] > [data-role='omp.hud.todo'] { margin-right: 0; }
 /* a turn's receipt ("finished · 1s · 1 tool call") is words, in the stream's font, not code's (plan #8014) */
