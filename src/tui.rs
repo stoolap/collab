@@ -122,7 +122,7 @@ enum Ev {
     CodexMissing,
     /// The efforts each Codex model takes (`codex::read_efforts`), none
     /// when codex did not say.
-    CodexEfforts(HashMap<String, Vec<String>>),
+    CodexEfforts(Option<HashMap<String, Vec<String>>>),
     /// The person's `$ command` ended: its card's id in `tools`, whether it
     /// succeeded, and its output as a member's Bash call gives it.
     Shell(String, bool, String),
@@ -1671,8 +1671,10 @@ impl App {
             Ev::Btw(name, question, answer) => self.btw_answer(&name, question, answer),
             Ev::CodexLimits(limits) => self.take_limits(limits),
             Ev::CodexMissing => self.codex_missing = true,
+            // a failed read says nothing of the models: the next switch asks again
+            Ev::CodexEfforts(None) => self.efforts_asked = false,
             Ev::CodexEfforts(efforts) => {
-                self.codex_efforts = Some(efforts);
+                self.codex_efforts = efforts;
                 self.fit_efforts();
             }
             // its card, unless it was dropped as the stream grew
@@ -4245,45 +4247,52 @@ impl App {
         let Some(tx) = self.tx.clone() else { return };
         self.efforts_asked = true;
         let _ = thread::Builder::new().name("codex-efforts".into()).spawn(move || {
-            let efforts = crate::harness::codex::read_efforts("codex", Duration::from_secs(20)).unwrap_or_else(|e| {
+            let efforts = crate::harness::codex::read_efforts("codex", Duration::from_secs(20));
+            if let Err(e) = &efforts {
                 crate::log!("collab: reading codex's models: {e}");
-                HashMap::new()
-            });
-            let _ = tx.send(Ev::CodexEfforts(efforts));
+            }
+            let _ = tx.send(Ev::CodexEfforts(efforts.ok()));
         });
     }
 
     /// The levels member `i` can think at, as `EFFORTS`: a Codex member's
-    /// only those its model takes, and default alone until codex says
-    /// which, or when it does not know the model.
+    /// only those its model takes once codex said which (all of them
+    /// until then), and default alone for a model codex does not list.
     fn efforts(&self, i: usize) -> Vec<&'static str> {
-        let a = &self.agents[i];
-        if a.harness != harness::Kind::Codex {
+        let Some(known) = self.codex_efforts.as_ref().filter(|_| self.agents[i].harness == harness::Kind::Codex) else {
             return EFFORTS.to_vec();
-        }
-        let model = a.model.as_deref().or(self.opts.model.as_deref()).map(|m| m.strip_prefix("openai/").unwrap_or(m).to_owned());
-        let model = model.or(a.init.as_ref().map(|x| x.model.clone()));
-        let takes = model.and_then(|m| self.codex_efforts.as_ref()?.get(&m));
+        };
+        let takes = self.codex_model(i).and_then(|m| known.get(&m));
         EFFORTS.into_iter().filter(|e| *e == "default" || takes.is_some_and(|t| t.iter().any(|x| x == e))).collect()
+    }
+
+    /// The model Codex member `i` runs, as codex's model/list names it.
+    fn codex_model(&self, i: usize) -> Option<String> {
+        let a = &self.agents[i];
+        let model = a.model.as_deref().or(self.opts.model.as_deref()).map(|m| m.strip_prefix("openai/").unwrap_or(m).to_owned());
+        model.or(a.init.as_ref().map(|x| x.model.clone()))
     }
 
     /// A member whose model does not take its effort, once codex said
     /// which it takes, thinks at its model's own from its next turn.
     fn fit_efforts(&mut self) {
-        if self.codex_efforts.is_none() {
-            return;
-        }
+        let Some(known) = self.codex_efforts.clone() else { return };
+        let mut changed = false;
         for i in 0..self.agents.len() {
-            if let Some(e) = self.agents[i].effort.clone()
-                && !self.efforts(i).contains(&e.as_str())
-            {
-                let name = self.agents[i].name.clone();
-                if let Err(err) = self.agents[i].set_effort(None) {
-                    self.error(format!("could not switch @{name}'s effort: {err}"));
-                }
-                self.info(format!("@{name}'s model takes no {e} effort: it thinks at the model's own"));
-                self.keep_picks();
+            let Some(e) = self.agents[i].effort.clone().filter(|e| !self.efforts(i).contains(&e.as_str())) else { continue };
+            let name = self.agents[i].name.clone();
+            if let Err(err) = self.agents[i].set_effort(None) {
+                self.error(format!("could not switch @{name}'s effort: {err}"));
+                continue;
             }
+            changed = true;
+            match self.codex_model(i).filter(|m| known.contains_key(m)) {
+                Some(_) => self.info(format!("@{name}'s model takes no {e} effort: it thinks at the model's own")),
+                None => self.info(format!("codex does not list @{name}'s model: it thinks at the model's own, not {e}")),
+            }
+        }
+        if changed {
+            self.keep_picks();
         }
     }
 

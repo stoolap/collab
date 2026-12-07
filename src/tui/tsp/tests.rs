@@ -1840,7 +1840,7 @@ fn effort_sets_how_hard_a_member_thinks_from_a_picker() {
     // a Codex member's: only the levels its model takes (Fable via semih #8035)
     app.set_model(0, "openai/gpt-6-luna");
     let luna = std::collections::HashMap::from([("gpt-6-luna".to_owned(), vec!["low".to_owned(), "medium".to_owned()])]);
-    app.handle(super::super::Ev::CodexEfforts(luna));
+    app.handle(super::super::Ev::CodexEfforts(Some(luna)));
     let picker = app.effort_picker(0).to_json().to_string();
     assert!(picker.contains(r#""id":"medium""#) && !picker.contains(r#""id":"high""#), "{picker}");
     let tabs = app.members_picker().to_json().to_string();

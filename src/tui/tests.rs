@@ -2286,7 +2286,7 @@ fn model_effort_and_rewind_with_no_choice_are_pickers() {
     assert!(app.agents[0].model.as_deref() == Some("openai/gpt-6.2-sol") && app.panel.is_none());
     // the levels with a bar of their depth, those codex says its model takes
     let all = ["low", "medium", "high", "xhigh", "max", "ultra"].map(String::from).to_vec();
-    app.handle(Ev::CodexEfforts(HashMap::from([("gpt-6.2-sol".to_owned(), all)])));
+    app.handle(Ev::CodexEfforts(Some(HashMap::from([("gpt-6.2-sol".to_owned(), all)]))));
     app.submit("/effort @alice");
     assert!(app.panel == Some((Panel::Effort(0), 5)));
     let s = draw(&mut app);
@@ -2315,14 +2315,20 @@ fn a_codex_member_is_offered_only_the_efforts_its_model_takes() {
     let last = |app: &App| app.entries.last().unwrap().text.clone();
     app.set_model(0, "openai/gpt-6.2-astra");
     app.agents[0].effort = Some("max".into());
-    // before codex says which: default alone, and the kept level stays
-    assert_eq!(app.efforts(0), ["default"]);
+    // before codex says which: every level, and the kept one stays
+    assert_eq!(app.efforts(0), EFFORTS);
+    // a failed read neither drops the kept level nor says anything
+    app.efforts_asked = true;
+    let said = app.entries.len();
+    app.handle(Ev::CodexEfforts(None));
+    assert_eq!((app.agents[0].effort.as_deref(), app.entries.len(), app.efforts_asked), (Some("max"), said, false));
+    assert_eq!(app.efforts(0), EFFORTS);
     let takes = |l: &[&str]| l.iter().map(|e| e.to_string()).collect::<Vec<_>>();
     let models = HashMap::from([
         ("gpt-6.2-astra".to_owned(), takes(&["low", "medium", "high", "xhigh", "max", "ultra"])),
         ("gpt-6-luna".to_owned(), takes(&["low", "medium"])),
     ]);
-    app.handle(Ev::CodexEfforts(models));
+    app.handle(Ev::CodexEfforts(Some(models)));
     assert_eq!(app.efforts(0), ["low", "medium", "high", "xhigh", "max", "default"]);
     assert_eq!(app.agents[0].effort.as_deref(), Some("max"));
     // luna takes no max: the next turn goes at the model's own, said once
@@ -2338,9 +2344,11 @@ fn a_codex_member_is_offered_only_the_efforts_its_model_takes() {
     term.draw(|f| app.draw(f)).unwrap();
     let s = buffer_text(term.backend().buffer(), false);
     assert!(s.contains("  medium    ▮▮▮") && !s.contains("high"), "{s}");
-    // a model codex does not know: default alone; a Claude member all
-    app.agents[0].model = Some("openai/gpt-new".into());
-    assert_eq!(app.efforts(0), ["default"]);
+    // a model codex does not list: default alone, said as such; a Claude member all
+    app.agents[0].effort = Some("low".into());
+    app.set_model(0, "openai/gpt-new");
+    assert_eq!((app.efforts(0), app.agents[0].effort.as_deref()), (vec!["default"], None));
+    assert_eq!(last(&app), "codex does not list @alice's model: it thinks at the model's own, not low");
     app.set_model(0, "opus");
     assert_eq!(app.efforts(0), EFFORTS);
 }
@@ -2373,7 +2381,7 @@ fn the_members_window_switches_a_members_model_and_effort() {
     // effort runs low .. max, default, as codex says luna takes: ← from
     // default is max
     let luna = ["low", "medium", "high", "xhigh", "max"].map(String::from).to_vec();
-    app.handle(Ev::CodexEfforts(HashMap::from([("gpt-6-luna".to_owned(), luna)])));
+    app.handle(Ev::CodexEfforts(Some(HashMap::from([("gpt-6-luna".to_owned(), luna)]))));
     app.key(KeyEvent::from(KeyCode::Left));
     assert_eq!(app.agents[1].effort.as_deref(), Some("max"));
     // its bar full; a click on high's name sets high, its bar three fifths
