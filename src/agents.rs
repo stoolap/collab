@@ -735,6 +735,10 @@ impl Agent {
         self.calls.clear();
         self.since = None;
         self.jobs.clear();
+        // a /compact or /context it died in never ends: its next start
+        // would refuse a compaction and read its first reply as a sheet
+        self.compacting = false;
+        self.context_asked = false;
     }
 
     /// Claude Code as this member runs: its collab server, the group's
@@ -1826,6 +1830,12 @@ mod tests {
         a.status = Status::Working;
         a.compact().unwrap();
         assert!(a.compact_due);
+        // a process that died in its /compact or /context: the next start
+        // compacts again, and reads its reply into the stream (Fable #7099 §2.8)
+        a.compacting = true;
+        a.context_asked = true;
+        a.on_exit();
+        assert!(!a.compacting && !a.context_asked);
     }
 
     #[test]

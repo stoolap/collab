@@ -3719,3 +3719,36 @@ fn a_restart_held_too_long_by_a_turn_gives_up() {
     app.hub.read(|s| s.messages_before(i64::MAX, 1, &mut last)).unwrap();
     assert!(last[0].kind == "restart" && last[0].body.starts_with("@bob your restart waited 10m"), "{}", last[0].body);
 }
+
+#[test]
+fn a_resume_that_fails_for_another_reason_keeps_the_session() {
+    // Fable #7099 §2.7: a typo in env/<name> made collab forget the session
+    let mut app = App::offline(&["alice"]);
+    let dir = tempfile::tempdir().unwrap();
+    app.paths = Paths::new(dir.path().to_path_buf(), dir.path().join("unused.sock"));
+    std::fs::create_dir_all(&app.paths.data).unwrap();
+    std::fs::write(app.paths.data.join("alice.stderr"), "env: ‘CLAUDE_X’: No such file or directory\n").unwrap();
+    let a = &mut app.agents[0];
+    a.session = Some("s1".into());
+    a.resuming = true;
+    a.first = Some("[collab] task 1 is yours".into());
+    app.agent_event(0, AgentEvent::Exited);
+    let a = &app.agents[0];
+    assert_eq!(a.session.as_deref(), Some("s1"));
+    assert!(!a.resuming);
+    // the message it was started for waits for its next start
+    assert_eq!(a.queue, [(0, "[collab] task 1 is yours".to_owned())]);
+    assert!(app.entries.last().is_some_and(|e| e.text.contains("process ended; a message to @alice starts it again")));
+}
+
+#[test]
+fn a_scheduled_task_held_for_one_removed_waits_for_anyone() {
+    // 739's review: held() has no scheduled tasks, so the sweep missed them
+    let mut app = App::offline(&["alice"]);
+    let mut t = String::new();
+    app.hub.add_task_due("measure", "semih", None, &[], i64::MAX, Some((i64::MAX - 1, Some("carol"))), &mut t).unwrap();
+    app.resume_held(None, &[]);
+    let mut board = String::new();
+    app.hub.board(&mut board).unwrap();
+    assert!(board.contains("measure") && !board.contains("@carol"), "{board}");
+}

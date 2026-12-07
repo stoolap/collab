@@ -294,6 +294,7 @@ pub struct Session {
     undone: Statement,
     release: Statement,
     release_scheduled: Statement,
+    scheduled_for: Statement,
     board: Statement,
     held: Statement,
     review: Statement,
@@ -420,6 +421,7 @@ impl Session {
             release: db.prepare("UPDATE tasks SET status = 'open', owner = NULL WHERE owner = $1 AND status = 'claimed' RETURNING id")?,
             // one scheduled for it still waits, then comes on open
             release_scheduled: db.prepare("UPDATE tasks SET owner = NULL WHERE owner = $1 AND status = 'scheduled'")?,
+            scheduled_for: db.prepare("SELECT owner FROM tasks WHERE status = 'scheduled' AND owner IS NOT NULL ORDER BY id")?,
             board: db.prepare(
                 "SELECT id, status, owner, title, reviewer, parent, pr, due FROM tasks \
                  WHERE status = 'open' OR status = 'claimed' OR status = 'review' OR status = 'scheduled' ORDER BY COALESCE(parent, id), id",
@@ -1117,6 +1119,18 @@ impl Session {
     }
 
     /// The tasks being worked on or reviewed.
+    /// The members scheduled tasks wait for, appended to `out`, once each.
+    pub fn scheduled_for(&self, out: &mut Vec<String>) -> Result<()> {
+        let mut rows = self.scheduled_for.query(())?;
+        while rows.advance() {
+            let o = text(rows.current_row(), 0);
+            if !out.iter().any(|n| n == o) {
+                out.push(o.to_owned());
+            }
+        }
+        rows.error().map_or(Ok(()), Err)
+    }
+
     pub fn held(&self, out: &mut Vec<Held>) -> Result<()> {
         let mut rows = self.held.query(())?;
         while rows.advance() {

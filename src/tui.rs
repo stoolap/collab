@@ -2086,18 +2086,19 @@ impl App {
     /// First, what members that are not in the group any more held goes
     /// back: their tasks reopen, their reviews go to others (woken then).
     fn resume_held(&mut self, asked: Option<&str>, waking: &[&str]) {
-        let mut held = Vec::new();
-        if let Err(e) = self.hub.write(|s| s.held(&mut held)) {
+        let (mut held, mut waits) = (Vec::new(), Vec::new());
+        if let Err(e) = self.hub.write(|s| s.held(&mut held).and_then(|()| s.scheduled_for(&mut waits))) {
             return self.error(format!("database error: {e}"));
         }
         let member = |n: &str| self.agents.iter().any(|a| !a.removed && a.name == n);
         let mut gone: Vec<(String, bool)> = Vec::new();
-        for h in &held {
-            let who = if h.review { h.reviewer.clone() } else { Some(h.owner.clone()) };
+        // a scheduled task held for one that left is no one's either
+        let whose = held.iter().map(|h| if h.review { (h.reviewer.clone(), true) } else { (Some(h.owner.clone()), false) });
+        for (who, review) in whose.chain(waits.into_iter().map(|w| (Some(w), false))) {
             if let Some(w) = who.filter(|w| !member(w))
-                && !gone.contains(&(w.clone(), h.review))
+                && !gone.contains(&(w.clone(), review))
             {
-                gone.push((w, h.review));
+                gone.push((w, review));
             }
         }
         let mut handed = Vec::new();
@@ -2107,6 +2108,9 @@ impl App {
             } else {
                 let mut ids = Vec::new();
                 self.hub.write(|s| s.release(&name, &mut ids)).and_then(|()| {
+                    if ids.is_empty() {
+                        return Ok(());
+                    }
                     let ids: Vec<String> = ids.iter().map(i64::to_string).collect();
                     self.hub.post(SYSTEM, "leave", &format!("@{name} is not a member; reopened task {}", ids.join(", "))).map(drop)
                 })
@@ -2955,7 +2959,12 @@ impl App {
                     self.ghosts.push(format!("{mine}{text}"));
                 }
             }
-            AgentEvent::Exited if self.agents[i].resuming => {
+            // its session is gone only when Claude Code says so: an exit for
+            // another reason (a typo in env/<name>) keeps it (Fable #7099 §2.7)
+            AgentEvent::Exited
+                if self.agents[i].resuming
+                    && std::fs::read_to_string(self.paths.data.join(format!("{name}.stderr"))).is_ok_and(|e| e.contains("No conversation found")) =>
+            {
                 let a = &mut self.agents[i];
                 a.on_exit();
                 a.resuming = false;
@@ -2976,6 +2985,15 @@ impl App {
                 }
             }
             AgentEvent::Exited => {
+                // one that ran, not one that failed to start, is started again
+                // for what waits for it; the message a start was for waits
+                // with the rest (Fable #7099 §2.8)
+                let a = &mut self.agents[i];
+                let ran = !a.resuming && !a.joining;
+                a.resuming = false;
+                if let Some(text) = a.first.take() {
+                    a.queue.insert(0, (0, text));
+                }
                 // its subagents ended with it: their reports, and their own
                 // calls' results, never come
                 let subs: Vec<String> = self
@@ -2997,6 +3015,11 @@ impl App {
                 // a rewind waited for it to end: the fork starts on its note
                 if let Some(note) = self.agents[i].rewound.take() {
                     self.tell(i, 0, note);
+                } else if ran && !self.agents[i].removed && !self.agents[i].queue.is_empty() {
+                    self.info(format!("@{name}'s process ended with messages waiting for it; it starts again"));
+                    for (about, text) in std::mem::take(&mut self.agents[i].queue) {
+                        self.tell(i, about, text);
+                    }
                 } else if !self.agents[i].removed {
                     self.info(format!("@{name}'s process ended; a message to @{name} starts it again"));
                 }
