@@ -266,10 +266,15 @@ pub fn start(l: &Launch, ix: usize, tx: &mpsc::Sender<(usize, AgentEvent)>) -> i
     let (shared, tx, mut reader) = (rpc.clone(), tx.clone(), Reader::default());
     let name = l.name.to_owned();
     let parse = move |m: Value| {
-        let mut out = shared.lock().unwrap_or_else(|e| e.into_inner()).heard(&m).unwrap_or_else(|e| {
+        let mut rpc = shared.lock().unwrap_or_else(|e| e.into_inner());
+        if rpc.others(&m) {
+            return Vec::new();
+        }
+        let mut out = rpc.heard(&m).unwrap_or_else(|e| {
             crate::log!("collab: writing to @{name}'s codex: {e}");
             Vec::new()
         });
+        drop(rpc);
         out.extend(reader.events(m));
         out
     };
@@ -572,6 +577,17 @@ impl Rpc {
         line.push(b'\n');
         self.out.write_all(&line)?;
         self.out.flush()
+    }
+
+    /// Whether `m` is news of another thread than the member's: one of a
+    /// sub-agent it spawned (codex's multi_agent). Its start is not the
+    /// member's session, its turn's end not the member's, nor its tokens.
+    /// A request of it (an approval) is still asked, or its turn would
+    /// wait for ever.
+    pub fn others(&self, m: &Value) -> bool {
+        let p = &m["params"];
+        let of = p["threadId"].as_str().or_else(|| p["thread"]["id"].as_str());
+        m.get("id").is_none() && matches!((of, &self.thread), (Some(of), Some(mine)) if of != mine)
     }
 
     /// Ends app-server, whose thread did not open: it exits when its stdin
@@ -942,6 +958,25 @@ mod tests {
         let failed = rpc.heard(&json!({"id": 3, "error": {"code": -1, "message": "no such turn"}})).unwrap();
         assert!(matches!(&failed[..], [AgentEvent::TurnEnd { is_error: true, error, .. }] if error.contains("no such turn")));
         assert!(sink.take().is_empty());
+    }
+
+    #[test]
+    fn a_sub_agent_s_thread_is_not_the_member_s() {
+        let mut rpc = Rpc::new(Box::new(Sink::default()), "h".into(), ("thread/start", json!({"cwd": "/w"}))).unwrap();
+        // its own thread's start may come before the answer that names it
+        let started = |id: &str| json!({"method": "thread/started", "params": {"thread": {"id": id}}});
+        assert!(!rpc.others(&started("t1")));
+        rpc.heard(&hooks("h")).unwrap();
+        rpc.heard(&json!({"id": 3, "result": {"thread": {"id": "t1"}, "model": "m"}})).unwrap();
+        // a sub-agent's thread: its start, its turn's end and its tokens are not the member's
+        assert!(rpc.others(&started("child")));
+        for method in ["turn/started", "turn/completed", "thread/tokenUsage/updated", "item/completed"] {
+            assert!(rpc.others(&json!({"method": method, "params": {"threadId": "child"}})), "{method}");
+            assert!(!rpc.others(&json!({"method": method, "params": {"threadId": "t1"}})), "{method}");
+        }
+        // its approval is still asked, and what names no thread is the member's
+        assert!(!rpc.others(&json!({"id": 7, "method": "item/commandExecution/requestApproval", "params": {"threadId": "child"}})));
+        assert!(!rpc.others(&json!({"method": "account/rateLimits/updated", "params": {}})));
     }
 
     #[test]
