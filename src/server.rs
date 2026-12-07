@@ -1092,6 +1092,35 @@ impl Conn {
                         keep = h.reviewer;
                     }
                 }
+                // done again after a send-back: who sent it back reviews the
+                // fix, and reads only what changed since; the whole change
+                // again was 22k tokens of a reviewer's context (task 779)
+                if !claim
+                    && keep.is_none()
+                    && changed.is_none()
+                    && let Some(prev) = self.hub.done_at(a.id)
+                    && let Some(by) = self.hub.write(|s| s.sent_back_by(a.id)).map_err(db)?
+                    && by != SYSTEM
+                    && by != self.name
+                    && self.hub.members().contains(&by)
+                    && let Some(commit) = git(&self.root, &["rev-parse", "--verify", "--quiet", &branch])
+                    && commit != prev
+                {
+                    let (p, c) = (&prev[..prev.len().min(7)], &commit[..commit.len().min(7)]);
+                    // a rebase since: range-diff, as after an approval
+                    changed = Some(match git(&self.root, &["merge-base", "--is-ancestor", &prev, &commit]) {
+                        Some(_) => {
+                            since = Some(format!("sent back at {p}; what changed since: git diff {p}..{c}"));
+                            vec!["diff".into(), format!("{prev}..{commit}")]
+                        }
+                        None => {
+                            let base = git(&self.root, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_else(|| "HEAD".into());
+                            since = Some(format!("sent back at {p}; what changed since: git range-diff {base}..{p} {base}..{c}"));
+                            vec!["range-diff".into(), format!("{base}..{prev}"), format!("{base}..{commit}")]
+                        }
+                    });
+                    keep = Some(by);
+                }
                 b.scratch.clear();
                 let title = &mut b.scratch;
                 let mut reviewer = None;

@@ -320,6 +320,7 @@ pub struct Session {
     use_add: Statement,
     uses_all: Statement,
     last_done: Statement,
+    last_review: Statement,
     plan_get: Statement,
     plan_set: Statement,
     plan_last: Statement,
@@ -470,6 +471,7 @@ impl Session {
             use_add: db.prepare("INSERT INTO uses (name, n) VALUES ($1, 1) ON CONFLICT (name) DO UPDATE SET n = n + 1")?,
             uses_all: db.prepare("SELECT name, n FROM uses ORDER BY n DESC, name")?,
             last_done: db.prepare("SELECT id FROM tasks WHERE owner = $1 AND status = 'done' ORDER BY id DESC LIMIT 1")?,
+            last_review: db.prepare("SELECT actor, step FROM messages WHERE task = $1 AND kind = 'review' AND step IS NOT NULL ORDER BY id DESC LIMIT 1")?,
             // a plan from plan mode: its step says where it is, whom who reviews it
             plan_get: db.prepare("SELECT author, step, whom FROM messages WHERE id = $1 AND kind = 'plan' AND step IS NOT NULL")?,
             plan_set: db.prepare("UPDATE messages SET step = $2 WHERE id = $1 AND kind = 'plan' AND step IS NOT NULL")?,
@@ -1221,6 +1223,17 @@ impl Session {
             return rows.error().map_or(Ok(None), Err);
         }
         Ok(rows.current_row().get(0).and_then(Value::as_int64))
+    }
+
+    /// Who sent task `id` back, when its last review did: that reviewer
+    /// read its change, so a fix shows it only what changed since.
+    pub fn sent_back_by(&self, id: i64) -> Result<Option<String>> {
+        let mut rows = self.last_review.query((id,))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(None), Err);
+        }
+        let r = rows.current_row();
+        Ok(r.get(1).and_then(Value::as_str).filter(|s| *s == "review.back").and(r.get(0).and_then(Value::as_str)).map(str::to_owned))
     }
 
     /// Task `id`'s status, owner, title and the task it is part of, if it exists.

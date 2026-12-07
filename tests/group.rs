@@ -1404,6 +1404,66 @@ fn a_fix_in_review_goes_to_the_same_reviewer_with_what_changed() {
 }
 
 #[test]
+fn a_fix_after_a_send_back_shows_its_reviewer_only_what_changed() {
+    // task 779: the whole change again was 22k tokens of a reviewer's context
+    let g = group();
+    let root = g.paths.root.clone();
+    let git = |args: &[&str]| {
+        let o = std::process::Command::new("git").arg("-C").arg(&root).args(args).output().unwrap();
+        assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).trim().to_owned()
+    };
+    let commit = |file: &str| {
+        git(&["checkout", "-q", "collab/alice"]);
+        std::fs::write(root.join(file), format!("{file} line\n")).unwrap();
+        git(&["add", file]);
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", file]);
+        git(&["checkout", "-q", "main"]);
+        git(&["rev-parse", "--short=7", "collab/alice"])
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"]);
+    git(&["branch", "collab/alice"]);
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    a.call("task", json!({"title": "parser"}));
+    a.call("claim", json!({"id": 1}));
+    let first = commit("parser");
+    assert!(a.call("done", json!({"id": 1, "note": "x"})).0.contains("@bob reviews it"));
+    assert!(b.call("read", json!({})).0.contains("+parser line"));
+    b.call("review", json!({"id": 1, "approve": false, "note": "a bug", "findings": ["parser:1 off by one"]}));
+    // carol joins, with less in hand than bob: bob still reviews the fix,
+    // and reads only it
+    let mut c = Client::join(&g, "carol");
+    let second = commit("fix");
+    a.call("read", json!({}));
+    let (t, err) = a.call("done", json!({"id": 1, "note": "the fix"}));
+    assert!(!err && t.contains("@bob reviews it"), "{t}");
+    let (t, _) = b.call("read", json!({}));
+    assert!(t.contains(&format!("(it was sent back at {first}; what changed since: git diff {first}..{second})")), "{t}");
+    assert!(t.contains("+fix line") && !t.contains("+parser line"), "{t}");
+    // bob gone: whoever reviews it now reads it whole
+    b.call("review", json!({"id": 1, "approve": false, "note": "another", "findings": ["fix:1 typo"]}));
+    drop(b);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while g.hub.online_slot("bob").is_some() {
+        assert!(Instant::now() < deadline, "bob never left");
+        thread::sleep(Duration::from_millis(10));
+    }
+    commit("again");
+    a.call("read", json!({}));
+    let (t, err) = a.call("done", json!({"id": 1, "note": "again"}));
+    assert!(!err && t.contains("@carol reviews it"), "{t}");
+    let (t, _) = c.call("read", json!({}));
+    assert!(
+        t.contains("+parser line")
+            && t.contains("+again line")
+            && t.contains("(again); @carol reviews it: look at the change, then call review with task 1 to approve it or send it back\n"),
+        "{t}"
+    );
+}
+
+#[test]
 fn a_done_task_is_checked_before_it_is_approved() {
     let g = group();
     let root = g.paths.root.clone();
