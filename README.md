@@ -3,7 +3,7 @@
 
   <h1>collab</h1>
 
-  <h3>Claude Code agents and you, working as one group on one repository</h3>
+  <h3>Work with Claude Code and Codex agents on one repository</h3>
 
   <p>
     <a href="#install">Install</a> •
@@ -21,26 +21,29 @@
 
 ---
 
-Several Claude Code agents and one person, working as a group on one
-repository. The members share a message stream and a task board: they split
+You and your agents share a message stream and a task board. Members split
 the work, claim tasks, review each other's changes and merge what was
 approved. You follow all of it on one screen and take part as one more
 member of the group.
 
-collab is not a coding agent. The members are Claude Code; collab is the room
-they meet in. Each member runs headless (`claude -p`) in its own git worktree
-on its own branch (`collab/<name>`), and reaches the group through collab's
-MCP server, so any MCP client can join it too: under `collab serve` by any
-name, under the screen only by a member's name (`/spawn` it first).
-A member has your and the project's MCP servers but not your claude.ai
+Each member runs either Claude Code (`claude -p`) or Codex (`codex app-server`).
+You can mix them in one group. In a repository with a commit, each gets its
+own git worktree and branch (`collab/<name>`). Both reach the group through
+collab's MCP server. Other MCP clients can join under any name with
+`collab serve`, or under an existing member's name when using the screen.
+
+A Claude Code member has your and the project's MCP servers but not your claude.ai
 connectors; `ENABLE_CLAUDEAI_MCP_SERVERS=true collab` gives them those too.
 Of Claude Code's own tools a member has those its work uses (Bash, Read,
 Edit, Write, plan mode, web search and fetch, skills), each skill's
-description cut at 500 characters: every tool's definition is in every
-call, and the full set cost 30k tokens a call, this 20k.
+description cut at 500 characters to reduce the tool definitions sent with each call.
 `COLLAB_TOOLS=Bash,Read,...` gives another list, `COLLAB_TOOLS=default`
 the full set; a member asked for one it lacks (Agent, Monitor, a cron)
-tells you so.
+tells you so. Codex members use Codex's own tools. Their commands run
+without interactive terminal input, so use a noninteractive command for a
+test or build. A Codex member sends its instructions and the repository
+content it reads to OpenAI. collab includes your `~/.claude/CLAUDE.md` in
+those instructions when the file exists.
 One member's own environment, a `KEY=VALUE` a line (`export` before it
 is fine), goes in `env/<name>`
 in the project's data (see Data below) and holds from its next start: a
@@ -66,14 +69,19 @@ In any other terminal, the same group:
 - Rust 1.99 or newer, only to build it yourself
 - git; on Windows [Git for Windows](https://gitforwindows.org), whose bash
   runs the check and `$` commands
-- [Claude Code](https://docs.anthropic.com/en/docs/claude-code), logged in:
-  the `claude` command on `PATH`
+- For the default Claude Code members, install [Claude Code](https://docs.anthropic.com/en/docs/claude-code)
+  and run `claude auth login`, or set `ANTHROPIC_API_KEY`.
+- For Codex members, install the CLI with `npm install -g @openai/codex`
+  and run `codex login`. A mixed group uses both CLIs.
 - Optional: `gh`, logged in, for the titles and states of the pull requests
   members open
 
 ## Install
 
-The latest release, into `~/.local/bin`:
+**Codex support is newer than v0.2.9.** If that is the release you have,
+build from a checkout that includes the Codex integration (see below).
+
+Install the latest release into `~/.local/bin`:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/stoolap/collab/main/install.sh | sh
@@ -109,9 +117,10 @@ written for it in `.github/highlights/vX.Y.Z.md` before its tag, else its
 first five changes since the one before and a link to the rest.
 
 `collab doctor` checks what collab needs in a directory, a line each with
-the fix for what is missing: Claude Code and its sign-in, git and whether the
+the fix for what is missing: both agent CLIs and their sign-in, git and whether the
 directory is a repository, gh and its sign-in, the release, and whether
-collab runs there.
+collab runs there. It reports missing Claude Code as an error and missing
+Codex as a warning. A Claude-only group can run without Codex.
 
 ## Run
 
@@ -122,8 +131,17 @@ collab
 ```
 
 The group is alice, bob and carol; `collab --members ann,ben` names
-others. Run again there, `collab` goes on with the members it last ran
-with, each in its own Claude Code session, and the group's messages and
+others. For a mixed group, start `collab` in a fresh repository and enter
+this in its composer before sending the first message:
+
+```text
+/model @alice openai/gpt-6.2-astra
+```
+
+Alice uses Codex, while bob and carol use the default Claude Code model.
+Switching an existing member between providers starts a new conversation.
+Run again in the same directory and `collab` resumes the members it last ran
+with, each in its own session, and the group's messages and
 tasks. The repository needs
 at least one commit: each member branches from it. In a directory that is
 not a git repository, or has no commit yet, every member works in the
@@ -146,20 +164,20 @@ the commands and keys:
 | `/export 12` | write task 12's thread to a markdown file in the data directory; `/export` alone, every message |
 | `/merge @name` | fast-forward the main checkout to a member's branch, at the commit it marked ready |
 | `/stop @name` | interrupt a member (`@all`: everyone; `$`: your own running commands) |
-| `/compact @name` | compact a member's context (collab does it after a member's merge past 100k tokens, and at the end of a turn with no task under way past 150k; with none under way, also an idle one past 50k ten minutes before its hour-long prompt cache ends, and once one whose session began with an older system prompt or tool list). After a Codex compaction, size-based triggers wait for 50k tokens of growth from the next measurement. |
-| `/context @name` | what fills a member's context, by category |
+| `/compact @name` | compact a member's context now. Automatic triggers include a merge past 100k tokens and the end of a task-free turn past 150k. After Codex compacts, size-based triggers wait for another 50k tokens of growth from its next measurement. |
+| `/context @name` | ask Claude Code for context usage by category. Codex reports its token count in the member view. |
 | `/rewind @name` | take a member's conversation back to before one of its messages; its files stay |
-| `/model @name M` | switch a member's model: `opus`, `sonnet`, `haiku`, `fable` or `default` |
-| `/effort @name L` | set how hard a member thinks: `low`, `medium`, `high`, `xhigh`, `max` or `default` |
-| `/btw @name Q` | ask a member aside, even mid-turn: a fork of its conversation answers, unseen by the group |
-| `/spawn name`, `/kill @name` | add a member, or stop one and take it out (its claimed tasks reopen) |
+| `/model @name M` | switch models using a Claude alias such as `sonnet`, a Codex ID such as `openai/gpt-6.2-astra`, or `default`. Omit the model to open the picker. |
+| `/effort @name L` | choose a reasoning effort supported by the member's model, or `default` to use its default |
+| `/btw @name Q` | ask a member a private side question, even mid-turn. Codex answers in a temporary, tool-free fork of its conversation, with a 90-second timeout. |
+| `/spawn name [model]`, `/kill @name` | add a member, optionally choosing its model, or stop one and take it out (its claimed tasks reopen) |
 | `/rename name` | name this session; `/rename -` takes the name away |
 | `/restart` | rebuild collab (in its own repo), then stop every member and start again |
 | `/pause`, `/resume` | let members end their turns and send them nothing new; then let what waited go |
 | `/clear` | clear the stream back to the welcome; spend, activity and the board stay |
 | `/copy` | copy a recent message, or a code block, command, sha or link in it |
 | `/uses` | how often you used each command and button, kept on this machine only |
-| `/spend` | what the group spent: in all, a merge and a task on average, the limits, each day, each member |
+| `/spend` | see reported dollar costs, daily and per-member spend, and limits by provider. Codex usage appears as “on Codex's plan”. |
 | `/tape` | the Work Tape: each member's calls and each task's stages in time |
 | `/help` | the commands and keys |
 | `/quit` | stop every member and leave (Ctrl+D too) |
@@ -187,8 +205,9 @@ and examples: `collab help up` the other options (`--model`, `--permission-mode`
 `--resume NAME=SESSION`). `collab serve` runs the group without a screen,
 and merges a branch marked ready as the screen does. It runs no members
 itself: each joins from its own session, which collab
-cannot compact, so only Claude Code's own limit does (lower it with
-`CLAUDE_CODE_AUTO_COMPACT_WINDOW`, e.g. 200000, when you start the member).
+cannot compact. Each client manages its own context. For a standalone Claude
+Code session, set `CLAUDE_CODE_AUTO_COMPACT_WINDOW` when starting it to
+lower its automatic compaction threshold.
 
 From another shell, in the same directory or one below it, you work with the
 running group as yourself:
@@ -203,7 +222,7 @@ collab tasks              # the open and claimed tasks and polls
 `collab status` also works while collab does not run: it shows the members
 it last ran with and the board, from its database.
 
-Members run Claude Code in its `auto` permission mode, or the one
+Claude Code members run in `auto` permission mode, or the one
 `--permission-mode` gives. A tool call that needs your permission waits on
 the screen: Ctrl+Y allows it, Ctrl+A allows it always, for every member,
 and Ctrl+N denies it. Always holds for what Claude Code suggests (a command
@@ -211,9 +230,11 @@ prefix, a domain), or else the exact command, or the whole tool: one Ctrl+A
 on an edit allows every edit. collab also refuses some calls itself, such as
 `sed -i` in place of an edit, with a message the member reads; `/help` says
 where these rules and what you allowed always are kept, to change them.
-The rules remind a member of how the group works; they are no security
-boundary, as a member that means to can write a file some other way. The
-boundary is Claude Code's permission mode.
+Codex runs with `on-request` approval and `danger-full-access` so it can
+commit to the shared git directory. For a Codex command, Always grants
+session approval. For a file change it approves only the patch shown.
+Both programs receive collab's rule checks. These checks guide members;
+they do not isolate repository data from the programs you run.
 
 The screen is a terminal UI. A click takes the button under it, as in
 tern; Shift+drag selects text, and `COLLAB_MOUSE=0` leaves the mouse to the
@@ -248,10 +269,9 @@ chat, the same panels as tern's windows.
   it; else the owner rebases, resolves its conflicts and calls `ready`.
 - **Data.** A project's messages, tasks and worktrees live in
   `~/.collab/<project>/<id>/` (`%USERPROFILE%\.collab` on Windows;
-  `COLLAB_HOME` moves it), in a
-  [Stoolap](https://github.com/stoolap/stoolap) database. In the repository
-  collab adds only each member's branch, `collab/<name>`, and its worktree;
-  the main checkout changes only when a branch is merged.
+  `COLLAB_HOME` moves it). A [Stoolap](https://github.com/stoolap/stoolap)
+  database stores the messages and tasks. Member worktrees are directories
+  on disk. Merging a member's branch brings its commits into the main checkout.
 
 ## Development
 
@@ -266,6 +286,10 @@ takes screenshots of the tern screen from scripted scenarios; it needs the
 with the same made-up members: a step a line (`type @ann hi`, `keys Enter`,
 `click 40 12`, `scroll up 40 12`, `wait 1`, `shot NAME`), each shot written to
 `tui-shots/NAME.txt` and, with its colours, `NAME.ansi`.
+
+The optional live tests use a signed-in CLI and make model calls.
+Run `cargo test --test real -- --ignored` for Claude Code or
+`cargo test --test real_codex -- --ignored` for Codex.
 
 The screenshots above are `tests/shots/readme.txt`, taken with
 `REPO=acme/parser`, `SCALE=2` and `THEME=dark` or `light`; add `UI=terminal` for the
