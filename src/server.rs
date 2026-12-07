@@ -63,6 +63,7 @@ fn other(e: impl std::fmt::Display) -> io::Error {
 /// Opens the database, binds the socket and serves connections on a
 /// background thread. Returns once the socket accepts connections.
 pub fn start(paths: &Paths) -> io::Result<(Arc<Hub>, thread::JoinHandle<()>)> {
+    crate::proc::raise_file_limit();
     paths.make_data()?;
     // which project the data is of, read as `ls ~/.collab/*/*/root`
     std::fs::write(paths.data.join("root"), format!("{}\n", paths.root.display()))?;

@@ -109,6 +109,23 @@ mod job {
     }
 }
 
+/// Lifts the soft limit on open files toward the hard one: macOS starts a
+/// shell at 256, and a group's connections, database, git and checks are
+/// more at once (task 749). 10240 is the most macOS takes.
+pub fn raise_file_limit() {
+    #[cfg(unix)]
+    {
+        let mut l = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        // SAFETY: l is a valid rlimit for both calls
+        unsafe {
+            if libc::getrlimit(libc::RLIMIT_NOFILE, &mut l) == 0 && l.rlim_cur < l.rlim_max.min(10240) {
+                l.rlim_cur = l.rlim_max.min(10240);
+                libc::setrlimit(libc::RLIMIT_NOFILE, &l);
+            }
+        }
+    }
+}
+
 /// Stops `child` and every process under it. Claude Code runs each Bash
 /// command in a session of its own, out of reach of a kill of its group, so
 /// they are found by parent before it goes; else a cargo test or a sleep it
