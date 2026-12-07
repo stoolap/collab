@@ -1135,7 +1135,7 @@ fn the_usage_limits_are_in_the_spend_sheet_and_a_warning_is_said_once() {
     // Codex's plan's, read for /spend with no Codex member running, sit
     // beside Claude's; a Codex member's row is its plan's, not $0.00
     app.handle(super::super::Ev::CodexLimits(vec![Limit { name: "codex_seven_day".into(), used: 0.85, resets: 0, status: "allowed".into() }]));
-    app.agents[0].harness = crate::agents::Harness::Codex;
+    app.agents[0].harness = crate::harness::Kind::Codex;
     let s = app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string();
     for want in ["Codex 7-day limit · 85%", "7-day limit · 100%", "on Codex's plan"] {
         assert!(s.contains(want), "{want} missing: {s}");
@@ -1717,10 +1717,10 @@ fn model_switches_a_members_model_from_a_picker() {
     app.agent_event(0, AgentEvent::Model("claude-haiku-5-5".into()));
     assert_eq!(app.model_of(0), "anthropic/claude-haiku-5-5");
     // a Codex member's, by its company too
-    app.agents[0].harness = crate::agents::Harness::Codex;
+    app.agents[0].harness = crate::harness::Kind::Codex;
     app.agent_event(0, AgentEvent::Model("gpt-6.2-astra".into()));
     assert_eq!(app.model_of(0), "openai/gpt-6.2-astra");
-    app.agents[0].harness = crate::agents::Harness::Claude;
+    app.agents[0].harness = crate::harness::Kind::Claude;
     app.agent_event(0, AgentEvent::Model("claude-haiku-5-5".into()));
     // its tray card says it by its family, and a switch makes it cold
     let runs = |app: &App| tray_card(&app.agents[0], "").to_json()["c"][2]["c"].as_array().and_then(|c| c.iter().find(|c| c["p"]["key"] == "runs").cloned());

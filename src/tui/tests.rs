@@ -23,7 +23,7 @@ fn a_codex_member_s_limits_model_and_spend_are_its_own() {
     assert!(known_model("openai/gpt-6.2-astra") && known_model("opus") && !known_model("openai/") && !known_model("gpt-6"));
     let mut a = Agent::new("carol", std::env::temp_dir(), None, None);
     assert_eq!(spent(&a), "$0.00");
-    a.harness = agents::Harness::Codex;
+    a.harness = harness::Kind::Codex;
     assert_eq!(spent(&a), "on Codex's plan");
 }
 
@@ -922,7 +922,7 @@ fn a_codex_member_s_plan_mode_call_makes_its_next_turn_a_plan_mode_one() {
     // a Claude member has EnterPlanMode: the call does nothing to it
     app.agent_event(1, call("c0"));
     assert!(!app.agents[1].planning && app.agents[1].queue.is_empty());
-    app.agents[0].harness = agents::Harness::Codex;
+    app.agents[0].harness = harness::Kind::Codex;
     app.agent_event(0, call("c1"));
     assert!(app.agents[0].planning);
     assert_eq!(app.agents[0].queue, vec![(0, agents::PLAN_TURN.to_owned())]);
@@ -3841,9 +3841,9 @@ fn a_member_spawned_on_a_model_is_kept_on_it() {
     app.submit("/spawn carol openai/gpt-6.2-astra");
     app.submit("/spawn dan haiku");
     app.submit("/spawn erin");
-    let harness = |app: &App, i: usize| agents::Harness::of(app.agents[i].model.as_deref());
-    assert_eq!(harness(&app, 1), agents::Harness::Codex);
-    assert_eq!(harness(&app, 2), agents::Harness::Claude);
+    let kind = |app: &App, i: usize| harness::Kind::of(app.agents[i].model.as_deref());
+    assert_eq!(kind(&app, 1), harness::Kind::Codex);
+    assert_eq!(kind(&app, 2), harness::Kind::Claude);
     assert_eq!(app.agents[3].model, None);
     // the next start reads them from picks
     assert_eq!(app.paths.picks("carol").0.as_deref(), Some("openai/gpt-6.2-astra"));
@@ -3858,5 +3858,5 @@ fn a_member_spawned_on_a_model_is_kept_on_it() {
     app.submit("/spawn carol haiku");
     assert!(app.agents[1].removed);
     app.submit("/spawn carol");
-    assert!(!app.agents[1].removed && harness(&app, 1) == agents::Harness::Codex);
+    assert!(!app.agents[1].removed && kind(&app, 1) == harness::Kind::Codex);
 }

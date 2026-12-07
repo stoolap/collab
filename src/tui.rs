@@ -34,6 +34,7 @@ use serde_json::Value;
 use unicode_width::UnicodeWidthChar;
 
 use crate::agents::{self, Agent, AgentEvent, Options, Status};
+use crate::harness;
 use crate::hub::{self, About, Hub, Posted, SYSTEM, cut, elapsed, for_each_mention, valid_name};
 use crate::paths::Paths;
 use crate::prompt::Prompt;
@@ -1170,8 +1171,8 @@ fn first_line(text: &str) -> String {
 /// share /spend's Codex limits show.
 fn spent(a: &Agent) -> String {
     match a.harness {
-        agents::Harness::Claude => format!("${:.2}", a.cost()),
-        agents::Harness::Codex => "on Codex's plan".into(),
+        harness::Kind::Claude => format!("${:.2}", a.cost()),
+        harness::Kind::Codex => "on Codex's plan".into(),
     }
 }
 
@@ -2077,7 +2078,7 @@ impl App {
     fn costed(&mut self, who: &str) {
         use std::fmt::Write as _;
         let Some(a) = self.agents.iter().find(|a| a.name == who) else { return };
-        let (spent, codex) = (a.cost(), a.harness == agents::Harness::Codex);
+        let (spent, codex) = (a.cost(), a.harness == harness::Kind::Codex);
         let (mine, rest) = std::mem::take(&mut self.unpriced).into_iter().partition(|u| u.0 == who);
         self.unpriced = rest;
         // a Codex member's plan has no dollars: a $0 would pull the
@@ -2592,7 +2593,7 @@ impl App {
             }
             AgentEvent::ToolUse { id, name: tool, input } => {
                 // a Codex member's way into plan mode: its next turn is one
-                if tool == "mcp__collab__plan_mode" && self.agents[i].harness == agents::Harness::Codex && !self.agents[i].planning {
+                if tool == "mcp__collab__plan_mode" && self.agents[i].harness == harness::Kind::Codex && !self.agents[i].planning {
                     self.agents[i].planning = true;
                     self.agents[i].queue.push((0, agents::PLAN_TURN.into()));
                 }
@@ -4052,8 +4053,8 @@ impl App {
         // company/model, as the pickers' rows (alice #7442)
         match a.harness {
             _ if m.contains('/') || m.contains(' ') => m,
-            agents::Harness::Codex => format!("openai/{m}"),
-            agents::Harness::Claude => format!("anthropic/{m}"),
+            harness::Kind::Codex => format!("openai/{m}"),
+            harness::Kind::Claude => format!("anthropic/{m}"),
         }
     }
 
@@ -4065,7 +4066,7 @@ impl App {
         let name = a.name.clone();
         let default = self.opts.model.as_deref();
         // another company's model is another program: a new conversation
-        let moves = agents::Harness::of(a.model.as_deref().or(default)) != agents::Harness::of(own.as_deref().or(default));
+        let moves = harness::Kind::of(a.model.as_deref().or(default)) != harness::Kind::of(own.as_deref().or(default));
         match a.set_model(own, default) {
             Ok(()) if moves => self.info(format!("@{name} now runs on {}; it starts a new conversation there", shown(m))),
             Ok(()) => self.info(format!("@{name} now runs on {}; its prompt cache starts cold", shown(m))),
@@ -4171,7 +4172,7 @@ impl App {
         }
         let Some(tx) = self.tx.clone() else { return };
         self.codex_read = Some(Instant::now());
-        let _ = thread::Builder::new().name("codex-limits".into()).spawn(move || match crate::codex::read_limits("codex", Duration::from_secs(20)) {
+        let _ = thread::Builder::new().name("codex-limits".into()).spawn(move || match crate::harness::codex::read_limits("codex", Duration::from_secs(20)) {
             Ok(limits) => {
                 let _ = tx.send(Ev::CodexLimits(limits));
             }

@@ -18,17 +18,108 @@
 
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Write};
-use std::process::{Command, Stdio};
-use std::sync::mpsc;
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use super::{Answer, Harness, Turn};
 use crate::agents::{AgentEvent, Init, Limit};
 
 /// The id an Ask carries for a plan from plan mode: no request of
 /// app-server's waits on it, so its answer is not sent (task 764).
 pub const PLAN_ASK: &str = "plan:";
+
+/// A Codex member's running app-server: its requests go through `Rpc`,
+/// which its reader thread shares.
+pub struct Codex {
+    child: Child,
+    rpc: Arc<Mutex<Rpc>>,
+}
+
+impl Codex {
+    pub fn new(child: Child, rpc: Arc<Mutex<Rpc>>) -> Codex {
+        Codex { child, rpc }
+    }
+
+    fn rpc(&self, method: &str, params: Value) -> io::Result<()> {
+        self.rpc.lock().unwrap_or_else(|e| e.into_inner()).request(method, params)
+    }
+}
+
+/// A turn's turn/start: its model and effort go with each turn; plan mode
+/// too, and its end once the plan is approved.
+fn turn_start(text: &str, turn: &Turn) -> Value {
+    let mut t = json!({
+        "input": [{"type": "text", "text": text}],
+        "collaborationMode": if turn.planning { "plan" } else { "default" },
+    });
+    if let Some(m) = turn.model.and_then(|m| m.strip_prefix("openai/")) {
+        t["model"] = m.into();
+    }
+    if let Some(e) = turn.effort {
+        t["effort"] = e.into();
+    }
+    t
+}
+
+/// An approval's decision: always is for the session.
+fn decision(answer: &Answer) -> &'static str {
+    match answer {
+        Answer::Allow { always: false, .. } => "accept",
+        Answer::Allow { always: true, .. } => "acceptForSession",
+        Answer::Deny(_) => "decline",
+    }
+}
+
+impl Harness for Codex {
+    fn send(&mut self, text: &str, turn: &Turn) -> io::Result<()> {
+        self.rpc("turn/start", turn_start(text, turn))
+    }
+
+    /// A turn of its own, which ends as any does.
+    fn compact(&mut self) -> io::Result<()> {
+        self.rpc("thread/compact/start", json!({}))
+    }
+
+    fn interrupt(&mut self) -> io::Result<()> {
+        self.rpc("turn/interrupt", json!({}))
+    }
+
+    /// Its next turn carries it.
+    fn set_model(&mut self, _: Option<&str>) -> io::Result<()> {
+        Ok(())
+    }
+
+    /// Its next turn carries it.
+    fn set_effort(&mut self, _: Option<&str>) -> io::Result<()> {
+        Ok(())
+    }
+
+    /// Its next turn leaves plan mode.
+    fn set_mode(&mut self, _: &str) -> io::Result<()> {
+        Ok(())
+    }
+
+    /// The approval request's JSON-RPC id is its Ask's id, as text; its
+    /// plan's Ask is no request: nothing waits for the answer.
+    fn answer(&mut self, request_id: &str, answer: Answer) -> io::Result<()> {
+        if matches!(answer, Answer::Deny(_)) && request_id.starts_with(PLAN_ASK) {
+            return Ok(());
+        }
+        let id = serde_json::from_str(request_id).unwrap_or_else(|_| request_id.into());
+        self.rpc.lock().unwrap_or_else(|e| e.into_inner()).respond(id, json!({"decision": decision(&answer)}))
+    }
+
+    fn kill(&mut self) {
+        crate::proc::kill_tree(&mut self.child);
+    }
+
+    fn wait(&mut self) {
+        let _ = self.child.wait();
+    }
+}
 
 /// Reads app-server's lines one at a time; it keeps the context window the
 /// last token count gave, which a turn's end carries.
@@ -401,7 +492,7 @@ fn window_name(mins: u64) -> String {
 mod tests {
     use super::*;
 
-    const EVENTS: &str = include_str!("../tests/codex/events.jsonl");
+    const EVENTS: &str = include_str!("../../tests/codex/events.jsonl");
 
     fn read() -> Vec<AgentEvent> {
         let mut r = Reader::default();
@@ -547,6 +638,24 @@ mod tests {
         assert_eq!(sink.take()[0]["error"]["code"], -32601);
         rpc.heard(&json!({"id": 8, "method": "item/commandExecution/requestApproval", "params": {}})).unwrap();
         assert!(sink.take().is_empty());
+    }
+
+    /// What collab asked app-server before the harness split, byte for
+    /// byte (semih #7517): a turn's model, effort and plan mode, and an
+    /// approval's decision.
+    #[test]
+    fn codex_is_sent_what_it_was_before_the_split() {
+        let turn = Turn { model: Some("openai/gpt-6.2-sol"), effort: Some("high"), planning: true };
+        assert_eq!(
+            turn_start("hi", &turn).to_string(),
+            r#"{"input":[{"type":"text","text":"hi"}],"collaborationMode":"plan","model":"gpt-6.2-sol","effort":"high"}"#
+        );
+        // collab's default model and effort: the thread's own
+        let bare = Turn { model: None, effort: None, planning: false };
+        assert_eq!(turn_start("hi", &bare).to_string(), r#"{"input":[{"type":"text","text":"hi"}],"collaborationMode":"default"}"#);
+        let v = Value::Null;
+        let allow = |always| Answer::Allow { input: &v, suggestions: &v, always };
+        assert_eq!([decision(&allow(false)), decision(&allow(true)), decision(&Answer::Deny("no"))], ["accept", "acceptForSession", "decline"]);
     }
 
     #[test]
