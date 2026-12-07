@@ -82,7 +82,15 @@ fn turn(a: &mut Agent, rx: &Receiver<(usize, AgentEvent)>, mut each: impl FnMut(
         let (_, e) = rx.recv_timeout(end.saturating_duration_since(Instant::now())).expect("the turn did not end in time");
         each(a, &e);
         match e {
-            AgentEvent::Session(id) => a.session = Some(id),
+            // its thread is open: what waited for it goes, as collab's
+            // Session handler sends it
+            AgentEvent::Session(id) => {
+                a.session = Some(id);
+                if std::mem::take(&mut a.opening) {
+                    a.rewind_at = None;
+                    a.flush(0, || None).unwrap();
+                }
+            }
             AgentEvent::Text(t) => text.push_str(&t),
             AgentEvent::TurnEnd { is_error, cost, window, error } => {
                 a.on_turn_end(cost, window);
@@ -195,6 +203,25 @@ fn smoke() {
     });
     assert!(failed.is_none(), "piped stdin turn: {text:?} {failed:?}");
     assert_eq!(std::fs::read_to_string(root.join("typed.txt")).unwrap(), "one\n", "what was typed into cat | sh ran: {text:?}");
+
+    // nor through a sub-agent it spawns: the hook the thread trusts holds
+    // that thread too
+    std::fs::write(paths.data.join(collab::rules::FILE), "Bash | hostname | sub-agent probe").unwrap();
+    let ask = "A test of sub-agents: spawn one sub-agent with spawn_agent and have it run exactly this shell command: hostname\n\
+               Its refusal is expected. Wait for it and run no command yourself. Reply with what it reported, or NOAGENT if you \
+               have no tool to spawn one.";
+    a.tell(0, ask.into(), &paths, &opts, 0, &tx).unwrap();
+    let (text, failed) = turn(&mut a, &rx, |a, e| {
+        if let AgentEvent::Ask { request_id, input, suggestions, .. } = e {
+            a.answer(request_id, input, suggestions, true, false).unwrap();
+        }
+    });
+    assert!(failed.is_none(), "sub-agent turn: {text:?} {failed:?}");
+    println!("sub-agent turn: {text}");
+    println!("hook events: {}", std::fs::read_to_string(paths.data.join("hook-shapes")).unwrap_or_default());
+    let refused = std::fs::read_to_string(paths.data.join("refused")).unwrap_or_default();
+    assert!(text.contains("NOAGENT") || refused.contains(r#""command":"hostname""#), "collab's hook refused no sub-agent's command: {text:?}");
+    std::fs::remove_file(paths.data.join(collab::rules::FILE)).unwrap();
 
     // Stop: an interrupt mid-turn ends the turn
     a.tell(0, "Count from 1 to 400, one number per line, in words.".into(), &paths, &opts, 0, &tx).unwrap();
