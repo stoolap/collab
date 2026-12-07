@@ -5,6 +5,17 @@ pub(super) fn app() -> App {
 }
 
 #[test]
+fn a_codex_member_s_limits_model_and_spend_are_its_own() {
+    // Codex's windows are another account's, named apart from Claude's
+    assert_eq!((limit_name("seven_day"), limit_name("codex_seven_day")), ("7-day".into(), "Codex 7-day".into()));
+    assert!(known_model("openai/gpt-6.2-astra") && known_model("opus") && !known_model("openai/") && !known_model("gpt-6"));
+    let mut a = Agent::new("carol", std::env::temp_dir(), None, None);
+    assert_eq!(spent(&a), "$0.00");
+    a.harness = agents::Harness::Codex;
+    assert_eq!(spent(&a), "on Codex's plan");
+}
+
+#[test]
 fn a_compacted_member_is_told_what_it_holds_and_owes() {
     let mut app = App::offline(&["alice", "bob", "carol"]);
     // one collab asked for: a turn of its own

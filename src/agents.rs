@@ -1087,7 +1087,7 @@ impl Agent {
             self.brief_note = note;
             self.brief_due = true;
         }
-        let brief = crate::mcp::BRIEF.replace("{name}", &self.name).replace("{idle}", crate::mcp::IDLE_MANAGED);
+        let brief = crate::mcp::codex_brief(crate::mcp::BRIEF).replace("{name}", &self.name).replace("{idle}", crate::mcp::IDLE_MANAGED);
         let mut open = json!({
             "cwd": self.dir,
             "sandbox": "danger-full-access",

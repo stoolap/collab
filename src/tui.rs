@@ -717,6 +717,12 @@ pub(crate) const TITLE_FILE: &str = "title";
 /// What /model takes: Claude Code's aliases, and collab's own model back.
 const MODELS: [&str; 5] = ["opus", "sonnet", "haiku", "fable", "default"];
 
+/// A model /model and /spawn take: one of `MODELS`, or an OpenAI one
+/// ("openai/gpt-…"), which runs codex.
+fn known_model(m: &str) -> bool {
+    MODELS.contains(&m) || m.strip_prefix("openai/").is_some_and(|r| !r.is_empty())
+}
+
 /// The effort levels a member can think at (/effort), least first; default:
 /// Claude Code's own.
 const EFFORTS: [&str; 6] = ["low", "medium", "high", "xhigh", "max", "default"];
@@ -740,7 +746,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ),
     ("/context @name", "what fills a member's context, by category, after its turn if it is in one"),
     ("/rewind @name", "take a member's conversation back to before one of its messages; its files stay as they are"),
-    ("/model @name M", "switch a member's model: opus, sonnet, haiku, fable or default"),
+    ("/model @name M", "switch a member's model: opus, sonnet, haiku, fable, default, or openai/… (Codex)"),
     ("/effort @name L", "set how hard a member thinks: low, medium, high, xhigh, max or default"),
     (
         "/btw @name Q",
@@ -1136,7 +1142,20 @@ fn first_line(text: &str) -> String {
 }
 
 /// A usage limit's window as said: "five_hour" is "5-hour".
+/// What member `a` spent: dollars, or for a Codex member its plan, whose
+/// share /spend's Codex limits show.
+fn spent(a: &Agent) -> String {
+    match a.harness {
+        agents::Harness::Claude => format!("${:.2}", a.cost()),
+        agents::Harness::Codex => "on Codex's plan".into(),
+    }
+}
+
 fn limit_name(name: &str) -> String {
+    // a Codex member's plan's, apart from Claude's (codex::window_name)
+    if let Some(n) = name.strip_prefix("codex_") {
+        return format!("Codex {}", limit_name(n));
+    }
     match name {
         "five_hour" => "5-hour".into(),
         "seven_day" => "7-day".into(),
@@ -2031,9 +2050,15 @@ impl App {
     /// waits on its spend gets it, on the receipt and as the task's cost.
     fn costed(&mut self, who: &str) {
         use std::fmt::Write as _;
-        let Some(spent) = self.agents.iter().find(|a| a.name == who).map(Agent::cost) else { return };
+        let Some(a) = self.agents.iter().find(|a| a.name == who) else { return };
+        let (spent, codex) = (a.cost(), a.harness == agents::Harness::Codex);
         let (mine, rest) = std::mem::take(&mut self.unpriced).into_iter().partition(|u| u.0 == who);
         self.unpriced = rest;
+        // a Codex member's plan has no dollars: a $0 would pull the
+        // budget's median down for everyone
+        if codex {
+            return;
+        }
         for (_, id, before, ix, post) in mine {
             let cost = (spent - before).max(0.0);
             // kept with the task too, to weigh a change to what members spend
@@ -3947,8 +3972,7 @@ impl App {
         let mut words = rest.split_whitespace();
         let name = words.next().unwrap_or_default().trim_start_matches('@');
         let model = words.next();
-        let known = |m: &str| MODELS.contains(&m) && m != "default" || m.starts_with("openai/") && m.len() > "openai/".len();
-        if !valid_name(name) || name == self.opts.human || words.next().is_some() || model.is_some_and(|m| !known(m)) {
+        if !valid_name(name) || name == self.opts.human || words.next().is_some() || model.is_some_and(|m| m == "default" || !known_model(m)) {
             return self.info(format!(
                 "/spawn name [MODEL]: a name of 1 to 32 of a-z 0-9 _ -, not yours; a model of {}, or openai/…",
                 MODELS.iter().filter(|m| **m != "default").copied().collect::<Vec<_>>().join(", ")
@@ -3988,7 +4012,7 @@ impl App {
         let mut words = rest.split_whitespace();
         let name = words.next().unwrap_or_default().trim_start_matches('@');
         let Some(i) = agents::find(&self.agents, name).filter(|&i| !self.agents[i].removed) else {
-            return self.info(format!("/model @name MODEL: one of {}", MODELS.join(", ")));
+            return self.info(format!("/model @name MODEL: one of {}, or openai/…", MODELS.join(", ")));
         };
         match words.next() {
             // the picker, on both screens; the terminal's on the one it runs on
@@ -3997,8 +4021,8 @@ impl App {
                 let at = if self.tern { 0 } else { MODELS.iter().position(|m| *m == on).unwrap_or(0) };
                 self.panel = Some((Panel::Model(i), at as u16));
             }
-            Some(m) if MODELS.contains(&m) => self.set_model(i, m),
-            Some(m) => self.info(format!("/model @{name} {m}: not one of {}", MODELS.join(", "))),
+            Some(m) if known_model(m) => self.set_model(i, m),
+            Some(m) => self.info(format!("/model @{name} {m}: not one of {}, nor openai/…", MODELS.join(", "))),
         }
     }
 
@@ -5037,7 +5061,7 @@ impl App {
                         lines.push(Line::from(vec![
                             Span::styled(format!("{:<name_w$}", format!("@{}", a.name)), bold),
                             Span::styled(context, dim),
-                            Span::raw(format!("  ${:.2}", a.cost())),
+                            Span::raw(format!("  {}", spent(a))),
                         ]));
                     }
                     " Spend · ↑↓ scroll · Esc closes "
@@ -6111,7 +6135,7 @@ impl App {
             }
             facts.push(context);
         }
-        facts.push(vec![Span::styled(format!("spent ${:.2}", a.cost()), dim)]);
+        facts.push(vec![Span::styled(format!("spent {}", spent(a)), dim)]);
         if let Some(&(ahead, behind)) = self.branches.get(&a.name) {
             facts.push(vec![Span::styled(format!("collab/{}", a.name), dim), Span::styled(format!(" {}", ahead_behind(ahead, behind)), dim)]);
         }

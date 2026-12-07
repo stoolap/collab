@@ -335,12 +335,13 @@ fn result(item: &Value) -> String {
     }
 }
 
-/// A rate limit's window by its length, as Claude Code's are named.
+/// A rate limit's window by its length, as Claude Code's are named, with
+/// "codex_" before it: another account's, kept apart from Claude's.
 fn window_name(mins: u64) -> String {
     match mins {
-        300 => "five_hour".into(),
-        10080 => "seven_day".into(),
-        m => format!("{m}_minutes"),
+        300 => "codex_five_hour".into(),
+        10080 => "codex_seven_day".into(),
+        m => format!("codex_{m}_minutes"),
     }
 }
 
@@ -404,7 +405,7 @@ mod tests {
     #[test]
     fn the_plan_s_rate_limit_reads_as_a_usage_window() {
         let limits = read().into_iter().find_map(|e| if let AgentEvent::Limits(l) = e { Some(l) } else { None }).unwrap();
-        assert_eq!(limits, [Limit { name: "seven_day".into(), used: 0.85, resets: 1796895171, status: "allowed".into() }]);
+        assert_eq!(limits, [Limit { name: "codex_seven_day".into(), used: 0.85, resets: 1796895171, status: "allowed".into() }]);
     }
 
     /// What an Rpc wrote, a line each, taken as it is read.
