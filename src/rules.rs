@@ -119,24 +119,47 @@ fn runs(command: &str, depth: u32) -> Option<String> {
     })
 }
 
-/// Why a Codex member's `command` is refused for what it leaves open: its
-/// last command is a shell or an interpreter with no script and no input
-/// of its own (`sh`, `bash -i`, `python3`), there to be typed into, and
-/// codex shows the hook nothing of a write_stdin (task 802's live run).
-/// One fed by a pipe, a heredoc or a file (`python3 - <<EOF`) ends by itself.
+/// Why a Codex member's `command` is refused for what it leaves open: one
+/// of its commands is a shell or an interpreter with no script and no
+/// input of its own (`sh`, `bash -i`, `python3`), or one kept open after
+/// its script (`python3 -i x.py`), there to be typed into, and codex shows
+/// the hook nothing of a write_stdin (task 802's live run). One fed by a
+/// pipe, a heredoc or a file (`python3 - <<EOF`) ends by itself. Only
+/// these programs are known: a screen editor or another REPL is not.
 fn waits(command: &str) -> Option<String> {
     let words = shell_words(command);
-    let from = words.iter().rposition(|w| matches!(w, Word::Op(op) if starts(op))).map_or(0, |i| i + 1);
-    let fed = matches!(from.checked_sub(1).map(|i| &words[i]), Some(Word::Op(op)) if op == "|") || words[from..].iter().any(|w| matches!(w, Word::Op(_)));
-    let args = texts(&words[from..]);
-    let (first, rest) = args.get(command_at(&args)..)?.split_first()?;
-    let name = program(first);
-    if let Some(run) = inner(name, rest).filter(|_| matches!(name, "sh" | "bash" | "zsh" | "dash")) {
-        return waits(&run);
-    }
-    let typed = matches!(name, "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish" | "python" | "python3" | "node" | "perl" | "ruby" | "ed" | "ex");
-    (typed && !fed && rest.iter().all(|a| a.starts_with('-') && *a != "--version" && *a != "--help"))
-        .then(|| format!("Do not leave {name} open to type into: no rule sees what is typed into a running command. Run each command as a call of its own."))
+    let mut from = 0;
+    (0..=words.len()).find_map(|i| {
+        if matches!(words.get(i), Some(Word::Text(..))) || matches!(words.get(i), Some(Word::Op(op)) if !starts(op)) {
+            return None;
+        }
+        let (cmd, piped) = (&words[from..i], matches!(from.checked_sub(1).map(|p| &words[p]), Some(Word::Op(op)) if op == "|"));
+        from = i + 1;
+        // a heredoc leaves no word behind: any in the command counts
+        let fed = piped || command.contains("<<") || cmd.iter().any(|w| matches!(w, Word::Op(op) if op.starts_with('<')));
+        let args = texts(cmd);
+        let (first, rest) = args.get(command_at(&args)..)?.split_first()?;
+        let name = program(first);
+        let shell = matches!(name, "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish");
+        if let Some(run) = inner(name, rest).filter(|_| shell) {
+            return waits(&run);
+        }
+        let typed = shell || matches!(name, "python" | "python3" | "node" | "perl" | "ruby" | "ed" | "ex");
+        let flags = rest.iter().take_while(|a| a.starts_with('-')).count();
+        // -i keeps it open after its script: a shell's anywhere, python's
+        // and node's before the script (-Wignore and -X's value are no -i)
+        let kept = match name {
+            _ if shell => rest.contains(&"-i"),
+            "python" | "python3" | "node" => {
+                rest[..flags].iter().any(|a| !a.starts_with("--") && !a.starts_with("-W") && !a.starts_with("-X") && a.contains('i'))
+            }
+            _ => false,
+        };
+        let bare = flags == rest.len() && !rest.iter().any(|a| matches!(*a, "--version" | "--help" | "-V" | "-v"));
+        (typed && !fed && (bare || kept)).then(|| {
+            format!("Do not leave {name} open to type into: no rule sees what is typed into a running command. Run each command as a call of its own.")
+        })
+    })
 }
 
 /// A command's words, its operators (redirects) left out.
@@ -1140,7 +1163,24 @@ mod tests {
             }
             hook(data.path(), Some("alice"), &e.to_string())
         };
-        for c in ["sh", "bash -i", "/bin/zsh", "python3", "cd src && python3 -i", "env X=1 node", "bash -c 'sh'"] {
+        let open = [
+            "sh",
+            "bash -i",
+            "/bin/zsh",
+            "python3",
+            "cd src && python3 -i",
+            "env X=1 node",
+            "bash -c 'sh'",
+            "sh; ls",
+            "sh && true",
+            "sh || :",
+            "exec sh",
+            "python3 -i x.py",
+            "node -i x.js",
+            "bash --rcfile x -i",
+            "echo a | cat; python3",
+        ];
+        for c in open {
             assert!(said(c, true).is_some_and(|m| m.contains("open to type into")), "{c}");
             assert!(said(c, false).is_none(), "{c} of Claude Code");
         }
@@ -1152,7 +1192,8 @@ mod tests {
             "echo ls | sh",
             "python3 < x.py",
             "python3 --version",
-            "sh; ls",
+            "python3 -Wignore x.py -i",
+            "ls; sh build.sh && echo ok | sh",
             "cargo test",
         ] {
             assert_eq!(said(c, true), None, "{c}");
