@@ -226,10 +226,12 @@ impl Harness for Codex {
 }
 
 /// Reads app-server's lines one at a time; it keeps the context window the
-/// last token count gave, which a turn's end carries.
+/// last token count gave, which a turn's end carries, and what it said of
+/// itself so far: its model, and each MCP server's status as it starts.
 #[derive(Default)]
 pub struct Reader {
     window: u64,
+    init: Init,
 }
 
 impl Reader {
@@ -242,7 +244,18 @@ impl Reader {
             "thread/started" => {
                 let t = &p["thread"];
                 out.push(AgentEvent::Session(s(&t["id"])));
-                out.push(AgentEvent::Init(Init { model: s(&t["model"]), version: s(&t["cliVersion"]), ..Init::default() }));
+                (self.init.model, self.init.version) = (s(&t["model"]), s(&t["cliVersion"]));
+                out.push(AgentEvent::Init(self.init.clone()));
+            }
+            // a collab server that failed leaves it none of the group's
+            // tools: said as Claude Code's init says it
+            "mcpServer/startupStatus/updated" => {
+                let (name, status) = (s(&p["name"]), s(&p["status"]));
+                match self.init.servers.iter_mut().find(|(n, _)| *n == name) {
+                    Some(server) => server.1 = status,
+                    None => self.init.servers.push((name, status)),
+                }
+                out.push(AgentEvent::Init(self.init.clone()));
             }
             "item/agentMessage/delta" => out.push(AgentEvent::Delta(s(&p["delta"]))),
             "item/started" => {
@@ -773,6 +786,20 @@ mod tests {
         assert_eq!(sink.take()[0]["error"]["code"], -32601);
         rpc.heard(&json!({"id": 8, "method": "item/commandExecution/requestApproval", "params": {}})).unwrap();
         assert!(sink.take().is_empty());
+    }
+
+    #[test]
+    fn a_collab_server_that_failed_is_in_what_it_says_of_itself() {
+        let mut r = Reader::default();
+        let status = |s: &str| json!({"method": "mcpServer/startupStatus/updated", "params": {"name": "collab", "status": s, "error": null}});
+        let servers = |e: Vec<AgentEvent>| match &e[..] {
+            [AgentEvent::Init(i)] => (i.model.clone(), i.servers.clone()),
+            _ => panic!("no init"),
+        };
+        assert_eq!(servers(r.events(status("starting"))).1, [("collab".to_owned(), "starting".to_owned())]);
+        r.events(json!({"method": "thread/started", "params": {"thread": {"id": "t1", "model": "gpt-6.2-astra"}}}));
+        // its status now, with the model the thread gave
+        assert_eq!(servers(r.events(status("failed"))), ("gpt-6.2-astra".to_owned(), vec![("collab".to_owned(), "failed".to_owned())]));
     }
 
     #[test]
