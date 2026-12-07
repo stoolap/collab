@@ -1273,15 +1273,24 @@ impl App {
         let mut board = String::new();
         let _ = self.hub.board(&mut board);
         // omp's activity row over the tray: while members work, a spinner,
-        // the time since the first of them started and what each does; the
-        // board's pill at its right (the task in work and how many are
-        // done; a click opens the whole list)
+        // the time since the first of them started, how many work and who
+        // waits for the person, by name, as a card can be out of view (what
+        // each does is on its card; plan #8014); the board's pill at its
+        // right (the task in work and how many are done; a click opens the
+        // whole list)
         let mut activity = ui::row().key("activity").role("omp.hud.activity");
         let busy: Vec<&Agent> = self.agents.iter().filter(|a| !a.removed && matches!(a.status, Status::Working | Status::Asking)).collect();
         if let Some(since) = busy.iter().filter_map(|a| a.since).min() {
-            // one line: tern's label clips at the end, and a command's own
-            // line ends would break it
-            let label = busy.iter().map(|a| format!("@{} {}", a.name, super::activity(a).replace('\n', " "))).collect::<Vec<_>>().join(" · ");
+            let working = busy.iter().filter(|a| a.status == Status::Working).count();
+            let asking: Vec<String> = busy.iter().filter(|a| a.status == Status::Asking).map(|a| format!("@{}", a.name)).collect();
+            let mut label = Vec::new();
+            if working > 0 {
+                label.push(format!("{working} working"));
+            }
+            if !asking.is_empty() {
+                label.push(format!("{} {} for you", asking.join(", "), if asking.len() == 1 { "waits" } else { "wait" }));
+            }
+            let label = label.join(" · ");
             // the spinner is collab's bloom in pixels (semih #4928 #4936); tern's ring
             // until the blob is there
             let spin: Node<Msg> = match &self.spin {

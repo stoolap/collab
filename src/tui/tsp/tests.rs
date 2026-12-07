@@ -2475,7 +2475,7 @@ fn the_members_are_tern_tray_over_the_composer() {
     app.agent_event(0, AgentEvent::ToolUse { id: "1".into(), name: "Bash".into(), input: serde_json::json!({ "command": "cargo build --release" }) });
     let working = tray(&app);
     assert_eq!(working.props()["quiet"], false);
-    // omp's activity row over it: a spinner, the turn's time, what each does
+    // omp's activity row over it: a spinner, the turn's time, how many work
     let row = |app: &App| {
         let view = app.view();
         view.regions()[1]
@@ -2488,9 +2488,20 @@ fn the_members_are_tern_tray_over_the_composer() {
             .to_string()
     };
     let r = row(&app);
-    for want in [r#""role":"omp.working""#, r#""k":"spinner""#, r#""k":"elapsed""#, "@alice Bash cargo build --release"] {
+    for want in [r#""role":"omp.working""#, r#""k":"spinner""#, r#""k":"elapsed""#, r#""text":"1 working""#] {
         assert!(r.contains(want), "{want} missing: {r}");
     }
+    // what each does is on its card, not again over it; who waits for the
+    // person is there by name, its card perhaps out of view (plan #8014)
+    assert!(!r.contains("@alice Bash cargo build"), "{r}");
+    let mut bob = crate::tui::Agent::new("bob", std::env::temp_dir(), None, None);
+    (bob.status, bob.since) = (crate::agents::Status::Asking, Some(Instant::now()));
+    app.agents.push(bob);
+    assert!(row(&app).contains(r#""text":"1 working · @bob waits for you""#), "{}", row(&app));
+    app.agents[0].status = crate::agents::Status::Idle;
+    assert!(row(&app).contains(r#""text":"@bob waits for you""#), "{}", row(&app));
+    app.agents[0].status = crate::agents::Status::Working;
+    app.agents.pop();
     // once tern holds the spinner's svg, the spinner is the bloom in pixels, lit from the centre out (semih #4928 #4936)
     app.spin = Some("spin-blob".into());
     let r = row(&app);
@@ -2501,10 +2512,6 @@ fn the_members_are_tern_tray_over_the_composer() {
     assert!(SHEET.contains("@keyframes collab-pix { 0% { opacity: 1; } 55%, 100% { opacity: 0; } }"));
     assert_eq!(SPIN.matches("<rect ").count(), 16);
     app.spin = None;
-    // on one line, a command's own line ends too
-    let doing = app.agents[0].doing.replace("Bash cd x\ncargo test".into());
-    assert!(row(&app).contains("@alice Bash cd x cargo test"));
-    app.agents[0].doing = doing;
     let card = &working.child_nodes()[0];
     let p = serde_json::to_string(&card.to_json()).unwrap();
     for want in [r#""ref":"alice""#, r#""status":"running""#, r#""text":"@alice""#, "cargo build", r#""id":"tray.stop=alice""#, r#""k":"elapsed""#] {
