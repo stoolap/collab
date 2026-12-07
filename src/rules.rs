@@ -167,7 +167,9 @@ fn waits(command: &str) -> Option<String> {
             "ed" | "ex" => true,
             _ => false,
         };
-        let bare = flags == rest.len() && !rest.iter().any(|a| matches!(*a, "--version" | "--help" | "-V" | "-VV" | "-v"));
+        // python's -VV is its version with the build: no other program's flag
+        let python = matches!(name, "python" | "python3");
+        let bare = flags == rest.len() && !rest.iter().any(|a| matches!(*a, "--version" | "--help" | "-V" | "-v") || (python && *a == "-VV"));
         (typed && !fed && (bare || kept)).then(|| {
             format!("Do not leave {name} open to type into: no rule sees what is typed into a running command. Run each command as a call of its own.")
         })
@@ -1196,6 +1198,9 @@ mod tests {
             "bash -lc 'ed x'",
             "sh > /tmp/log",
             "python3 2>/dev/null",
+            // -VV is a version only to python
+            "bash -VV",
+            "node -VV",
         ];
         for c in open {
             assert!(said(c, true).is_some_and(|m| m.contains("open to type into")), "{c}");
@@ -1210,6 +1215,7 @@ mod tests {
             "python3 < x.py",
             "python3 --version",
             "python3 -VV",
+            "python -VV",
             "python3 -Wignore x.py -i",
             "ls; sh build.sh && echo ok | sh",
             "cargo test",
