@@ -397,6 +397,11 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
         if t.starts_with("/dev/") || t.starts_with(['~', '$']) {
             return None;
         }
+        // a glob reaches what is under the part before it (~/.collab/*/*/rules)
+        let t = match t.find(['*', '?', '[']) {
+            Some(g) => t[..t[..g].rfind('/').map_or(0, |s| s + 1)].to_owned(),
+            None => t,
+        };
         match here {
             Some(h) => Some(resolve(h, &t)),
             // from where this cannot tell: only a whole path is known
@@ -427,7 +432,11 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
         let start = command_at(&args);
         // only assignments: what a later $NAME is
         if start == args.len() {
-            vars.extend(args.iter().filter_map(|a| a.split_once('=')).map(|(n, v)| (n.to_owned(), v.to_owned())));
+            for (n, v) in args.iter().filter_map(|a| a.split_once('=')) {
+                // D=~/.collab/p: what ~ or $HOME is, as the shell puts it in
+                let v = expand(v, &vars, home).unwrap_or_else(|| v.to_owned());
+                vars.push((n.to_owned(), v));
+            }
             continue;
         }
         let (prefix, first, rest) = (&args[..start], args[start], &args[start + 1..]);
@@ -460,14 +469,16 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
             // another member's branch made, moved or deleted from here
             "git" if !git_reads(rest) && others_branch(own, rest).is_some() => {
                 return Some(format!(
-                    "this git changes {}, another member's branch: not yours to change. Post what should change in it, or ask the person",
+                    "this git changes {}, main or another member's branch: not yours to change. Post what should change in it, or ask the \
+                     person",
                     others_branch(own, rest).unwrap_or_default()
                 ));
             }
             // anything else that reaches collab's data or another's tree,
             // by a path (its own, an assignment before it: GIT_DIR=) or by
             // a cd there, runs only if it reads (Fable via semih #6834 §3):
-            // rm, ln, dd of=, git -C ../alice reset
+            // rm, ln, dd of=, git -C ../alice reset; so does one that names
+            // what holds the data (rm -rf ~/.collab, ~) (Fable via semih #7099 §3)
             _ if !reads(name, rest) && !built(first) => {
                 let hit = here.clone().filter(|h| shut(h)).or_else(|| {
                     let sed = if name == "sed" { sed_written(rest) } else { Vec::new() };
@@ -478,7 +489,7 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
                         .copied()
                         .flat_map(paths)
                         .chain(sed)
-                        .find_map(|t| at(&here, t, &vars).filter(|a| shut(a)))
+                        .find_map(|t| at(&here, t, &vars).filter(|a| shut(a) || data.starts_with(a)))
                 });
                 if let Some(a) = hit {
                     return Some(format!(
@@ -580,16 +591,37 @@ fn git_reads(args: &[&str]) -> bool {
 }
 
 /// The other member's branch (collab/alice) git's `args` name, when they
-/// make, move, delete or push one: `git branch -D collab/alice`; a member's
-/// own tree `own` names its own.
+/// make, move, delete or push one: `git branch -D collab/alice`,
+/// `git checkout -B collab/alice`; a member's own tree `own` names its own.
+/// Main (or master) made, moved or deleted counts too (`git branch -f main`,
+/// `git update-ref refs/heads/main HEAD`); its push is `pushes_main`'s.
 fn others_branch<'a>(own: Option<&Path>, args: &[&'a str]) -> Option<&'a str> {
     let mine = own.and_then(Path::file_name).and_then(|n| n.to_str());
-    let sub = args.iter().position(|a| matches!(*a, "branch" | "update-ref" | "push"))?;
-    args[sub + 1..].iter().copied().find(|a| {
+    let sub = args.iter().position(|a| matches!(*a, "branch" | "update-ref" | "push" | "checkout" | "switch"))?;
+    let rest = &args[sub + 1..];
+    let name = |a: &str| -> String {
         let r = a.trim_start_matches(['+', ':']);
         let r = r.rsplit_once(':').map_or(r, |(_, dst)| dst);
-        r.strip_prefix("refs/heads/").unwrap_or(r).strip_prefix("collab/").is_some_and(|n| Some(n) != mine)
-    })
+        r.strip_prefix("refs/heads/").unwrap_or(r).to_owned()
+    };
+    let others = |a: &&str| name(a).strip_prefix("collab/").is_some_and(|n| Some(n) != mine);
+    let main = |a: &&str| matches!(name(a).as_str(), "main" | "master");
+    let words: Vec<&str> = rest.iter().copied().filter(|a| !a.starts_with('-')).collect();
+    match args[sub] {
+        // a checkout or switch moves a branch only when it makes one (-B, -c)
+        "checkout" | "switch" => {
+            let made = rest.iter().position(|a| matches!(*a, "-b" | "-B" | "-c" | "-C" | "--create" | "--force-create"))?;
+            rest.get(made + 1).copied().filter(|a| others(a) || main(a))
+        }
+        "push" => rest.iter().copied().find(others),
+        // the branch it makes, moves or deletes comes first (a rename's or
+        // copy's second too); a start point named after it is only read
+        _ => {
+            let renamed = rest.iter().any(|a| matches!(*a, "-m" | "-M" | "-c" | "-C" | "--move" | "--copy"));
+            let moved = &words[..words.len().min(if renamed { 2 } else { 1 })];
+            rest.iter().copied().find(others).or_else(|| moved.iter().copied().find(main))
+        }
+    }
 }
 
 /// Whether a program is one a build made (target/release/collab): running
@@ -1146,6 +1178,48 @@ mod tests {
         // awk that writes, a python -c, are no reads
         for c in ["awk '{print > \"x\"}' ../alice/a.rs", "python3 -c 'print(1)' ../alice/a.rs", "python3 ../alice/x.py"] {
             assert!(said(c).is_some(), "{c}");
+        }
+    }
+
+    #[test]
+    fn what_holds_the_data_main_and_another_s_branch_are_not_moved() {
+        // Fable via semih #7099 §3: what got through 722's rules
+        let data = Path::new("/h/.collab/p/1");
+        let cwd = Path::new("/h/.collab/p/1/worktrees/bob");
+        let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/h")), c);
+        for c in [
+            "rm -rf ~/.collab",
+            "rm -rf ~",
+            "rm -rf $HOME/.collab/p",
+            "cd ~/.collab && rm -rf p",
+            "rm ~/.collab/*/*/rules",
+            "rm -rf ../../..",
+            "D=~/.collab/p/1; rm $D/rules",
+            "D=$HOME/.collab/p/1 && rm $D/rules",
+            "git checkout -B collab/alice",
+            "git switch -C collab/alice",
+            "git checkout -B main",
+            "git update-ref refs/heads/main HEAD",
+            "git branch -f main HEAD",
+            "git branch -m main x",
+        ] {
+            assert!(said(c).is_some(), "{c}");
+        }
+        // one's own branches, a start point, and home outside the data go on
+        for c in [
+            "rm -rf ~/.cache/x",
+            "rm target/*.o",
+            "rm -rf /tmp/a*",
+            "D=~/notes; rm $D/x",
+            "git checkout -b fix main",
+            "git switch -C collab/bob main",
+            "git checkout main -- src/a.rs",
+            "git checkout collab/alice -- src/a.rs",
+            "git branch fix main",
+            "git update-ref refs/heads/collab/bob HEAD",
+            "git branch --contains main",
+        ] {
+            assert_eq!(said(c), None, "{c}");
         }
     }
 
