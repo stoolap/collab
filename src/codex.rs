@@ -569,6 +569,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn the_plan_s_limits_are_read_of_an_app_server_of_their_own() {
         use std::os::unix::fs::PermissionsExt;
         let tmp = tempfile::tempdir().unwrap();
