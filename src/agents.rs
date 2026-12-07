@@ -161,6 +161,9 @@ pub enum AgentEvent {
     },
     /// The process's session id, to continue it if the process ends.
     Session(String),
+    /// The session it was to continue is gone, and its program went on in
+    /// a new one (a Codex thread; Claude Code ends over it instead).
+    SessionGone,
     /// What the process said of itself as it started.
     Init(Init),
     /// The uuid of a message of its own, the last of which a rewind goes
@@ -579,7 +582,10 @@ impl Agent {
     pub fn set_model(&mut self, model: Option<String>, default: Option<&str>) -> io::Result<()> {
         // another company's model runs in another program: its conversation
         // cannot go with it, so the member starts a new one there
-        let moves = self.proc.is_some() && Kind::of(model.as_deref().or(default)) != self.harness;
+        // so too for one not running: the other program cannot go on with
+        // the session it kept
+        let to = Kind::of(model.as_deref().or(default));
+        let moves = to != Kind::of(self.model.as_deref().or(default));
         if moves && matches!(self.status, Status::Working | Status::Asking) {
             return Err(io::Error::other(format!("@{} is at work: move it to another company's model once its turn ends", self.name)));
         }
@@ -587,10 +593,16 @@ impl Agent {
         // a new model reads none of the old one's cache
         self.cache = None;
         if moves {
-            self.kill();
+            if self.proc.is_some() {
+                self.kill();
+                // its next message starts the other program
+                self.status = Status::Exited;
+            }
             self.session = None;
-            // its next message starts the other program
-            self.status = Status::Exited;
+            self.harness = to;
+            // the old conversation's points to rewind to went with it
+            self.turns.clear();
+            self.last_reply.clear();
         }
         if self.proc.is_none() {
             // its last process's model is not the one it starts on next

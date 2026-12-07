@@ -460,6 +460,8 @@ impl Rpc {
                                 p.remove("threadId");
                             }
                             self.request(&method, params)?;
+                            crate::log!("codex: thread/resume: {e}");
+                            return Ok(vec![AgentEvent::SessionGone]);
                         }
                         _ => return Ok(fail(format!("codex could not start a thread: {e}"))),
                     }
@@ -731,8 +733,9 @@ mod tests {
         assert_eq!(resume[0]["method"], "thread/resume");
         assert_eq!(resume[0]["params"]["threadId"], "old");
         assert_eq!(resume[0]["params"]["config"], json!({"hooks.state": {"/<session-flags>/config.toml:pre_tool_use:0:0": {"trusted_hash": "sha256:4cff"}}}));
-        // a thread gone starts a new one with the same settings
-        assert!(rpc.heard(&json!({"id": 3, "error": {"code": -1, "message": "no rollout"}})).unwrap().is_empty());
+        // a thread gone starts a new one with the same settings, and says so
+        let gone = rpc.heard(&json!({"id": 3, "error": {"code": -1, "message": "no rollout"}})).unwrap();
+        assert!(matches!(&gone[..], [AgentEvent::SessionGone]));
         let start = sink.take();
         assert_eq!((start[0]["method"].as_str(), start[0]["params"].get("threadId")), (Some("thread/start"), None));
         assert_eq!(start[0]["params"]["config"], resume[0]["params"]["config"]);

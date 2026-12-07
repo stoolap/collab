@@ -3862,3 +3862,28 @@ fn a_member_spawned_on_a_model_is_kept_on_it() {
     app.submit("/spawn carol");
     assert!(!app.agents[1].removed && kind(&app, 1) == harness::Kind::Codex);
 }
+
+#[test]
+fn a_member_not_running_moved_to_another_company_leaves_its_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::offline(&["alice"]);
+    app.paths = Paths::new(dir.path().to_owned(), dir.path().join("sock"));
+    app.paths.make_data().unwrap();
+    // as after a restart: a kept Claude Code session, no process yet
+    app.agents[0].session = Some("claude-session".into());
+    app.hub.write(|s| s.save_session("alice", "claude-session", None)).unwrap();
+    app.submit("/model @alice openai/gpt-6.2-astra");
+    let a = &app.agents[0];
+    assert_eq!((a.session.as_deref(), a.harness), (None, harness::Kind::Codex));
+    assert!(a.status == Status::NotStarted);
+    assert_eq!(app.hub.write(|s| s.saved_session("alice")).unwrap(), None);
+    assert!(app.entries.iter().any(|e| e.text.contains("it starts a new conversation there")));
+    // a model of the same company keeps the session
+    app.agents[0].session = Some("thread".into());
+    app.submit("/model @alice openai/gpt-6-luna");
+    assert_eq!(app.agents[0].session.as_deref(), Some("thread"));
+    // a Codex thread that could not be resumed: said, and it starts as a newcomer
+    app.agent_event(0, AgentEvent::SessionGone);
+    assert!(app.entries.iter().any(|e| e.text == "@alice's session could not be continued; it starts a new one"));
+    assert!(app.agents[0].read_due && app.agents[0].queue.iter().any(|(_, t)| t == agents::NEWCOMER));
+}

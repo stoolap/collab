@@ -874,6 +874,8 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
             let mut a = Agent::new(n, dir, origin, session);
             // the model and effort the person picked for it, before a restart
             (a.model, a.effort) = paths.picks(n);
+            // its program by that model, before its first start too
+            a.harness = harness::Kind::of(a.model.as_deref().or(opts.model.as_deref()));
             // its spend and contexts before a restart
             match hub.write(|s| stoolap::Result::Ok((s.turns(n, agents::CONTEXTS)?, s.turn_base(n)?))) {
                 Ok((turns, base)) => a.carry(&turns, base),
@@ -2994,6 +2996,15 @@ impl App {
                 }
                 self.agents[i].init = Some(init);
             }
+            // its new conversation knows nothing: it starts as a newcomer
+            // does, the group unread, as when Claude Code's session is gone
+            AgentEvent::SessionGone => {
+                self.hub.rewind(&name, REREAD);
+                let a = &mut self.agents[i];
+                a.queue.push((0, agents::NEWCOMER.into()));
+                a.read_due = true;
+                self.info(format!("@{name}'s session could not be continued; it starts a new one"));
+            }
             AgentEvent::Reply(u) => self.agents[i].last_reply = u,
             // one account's limits, so one word for the group: a window
             // that leaves "allowed" is said as it does, not again each call
@@ -4010,6 +4021,7 @@ impl App {
                 let dir = agents::workdir(&self.paths, name);
                 let mut a = Agent::new(name, dir, None, None);
                 a.model = model.map(typed).map(str::to_owned);
+                a.harness = harness::Kind::of(a.model.as_deref().or(self.opts.model.as_deref()));
                 self.agents.push(a);
                 self.keep_picks();
                 self.turns.push((false, None));
@@ -4068,7 +4080,13 @@ impl App {
         // another company's model is another program: a new conversation
         let moves = harness::Kind::of(a.model.as_deref().or(default)) != harness::Kind::of(own.as_deref().or(default));
         match a.set_model(own, default) {
-            Ok(()) if moves => self.info(format!("@{name} now runs on {}; it starts a new conversation there", shown(m))),
+            Ok(()) if moves => {
+                // the kept session is the other program's: not its next start's
+                if let Err(e) = self.hub.write(|s| s.forget_session(&name)) {
+                    self.error(format!("could not forget @{name}'s session: {e}"));
+                }
+                self.info(format!("@{name} now runs on {}; it starts a new conversation there", shown(m)))
+            }
             Ok(()) => self.info(format!("@{name} now runs on {}; its prompt cache starts cold", shown(m))),
             Err(e) => self.error(format!("could not switch @{name}'s model: {e}")),
         }
