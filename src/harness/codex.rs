@@ -465,6 +465,10 @@ impl Reader {
 /// answer them and its turn would wait for ever.
 const ASKED: [&str; 2] = ["item/commandExecution/requestApproval", "item/fileChange/requestApproval"];
 
+/// What thread/resume's error says of a thread that is not there (codex
+/// 0.172): no rollout of that id, or an id that is none of codex's.
+const GONE: [&str; 2] = ["no rollout found", "invalid session id"];
+
 /// A Codex member's requests to its app-server, JSON-RPC over its stdin
 /// (task 764). The UI thread asks; the reader thread hands it each line
 /// app-server sends (`heard`), whose answers give the thread and the turn
@@ -488,6 +492,8 @@ pub struct Rpc {
     /// thread/start or thread/resume, sent once the hook is trusted.
     open: Option<(String, Value)>,
     waiting: Vec<(String, Value)>,
+    /// Its thread did not open: its stdin is closed, and nothing more is sent.
+    closed: bool,
 }
 
 impl Rpc {
@@ -505,6 +511,7 @@ impl Rpc {
             hook,
             open: Some((open.0.to_owned(), open.1)),
             waiting: Vec::new(),
+            closed: false,
         };
         let client = json!({"name": "collab", "title": "collab", "version": env!("CARGO_PKG_VERSION")});
         // plan mode's collaborationMode is experimental
@@ -518,6 +525,9 @@ impl Rpc {
     /// turn) it names is known. A turn's `collaborationMode` is given as
     /// its mode alone ("plan", "default"); the thread's model fills it in.
     pub fn request(&mut self, method: &str, params: Value) -> io::Result<()> {
+        if self.closed {
+            return Err(io::Error::new(io::ErrorKind::BrokenPipe, "codex is ending: its thread did not open"));
+        }
         let ready = match method {
             "initialize" | "hooks/list" | "thread/start" | "thread/resume" | "thread/fork" => true,
             "turn/interrupt" => self.thread.is_some() && self.turn.is_some(),
@@ -564,6 +574,15 @@ impl Rpc {
         self.out.flush()
     }
 
+    /// Ends app-server, whose thread did not open: it exits when its stdin
+    /// closes, so the member's next message starts it again. Left alive
+    /// with no thread, each turn would wait for one for ever.
+    fn close(&mut self) {
+        self.out = Box::new(io::sink());
+        self.closed = true;
+        self.waiting.clear();
+    }
+
     /// Sends what waited and can go now, in the order it was asked.
     fn flush(&mut self) -> io::Result<()> {
         for (method, params) in std::mem::take(&mut self.waiting) {
@@ -594,6 +613,7 @@ impl Rpc {
                     let ours = hooks.into_iter().find(|h| h["command"] == self.hook.as_str());
                     // unguarded, a member would run what collab's rules refuse
                     let Some(h) = ours.filter(|h| ["key", "currentHash"].iter().all(|k| h[*k].as_str().is_some_and(|v| !v.is_empty()))) else {
+                        self.close();
                         return Ok(fail(format!("codex did not load collab's hook, so the member does not start: {}", error.unwrap_or_default())));
                     };
                     let Some((method, mut params)) = self.open.take() else { return Ok(Vec::new()) };
@@ -612,7 +632,10 @@ impl Rpc {
                         return Ok(self.thread.clone().map(AgentEvent::Session).into_iter().collect());
                     };
                     match self.open.take() {
-                        Some((method, mut params)) if open == "thread/resume" => {
+                        // only a thread that is not there is left for a
+                        // new one: another error may pass, and its
+                        // conversation is kept for the next start
+                        Some((method, mut params)) if open == "thread/resume" && GONE.iter().any(|g| e.contains(g)) => {
                             if let Some(p) = params.as_object_mut() {
                                 p.remove("threadId");
                             }
@@ -620,7 +643,10 @@ impl Rpc {
                             crate::log!("codex: thread/resume: {e}");
                             return Ok(vec![AgentEvent::SessionGone]);
                         }
-                        _ => return Ok(fail(format!("codex could not start a thread: {e}"))),
+                        _ => {
+                            self.close();
+                            return Ok(fail(format!("codex could not start a thread: {e}")));
+                        }
                     }
                 }
                 Some("turn/start" | "thread/compact/start") if error.is_some() => {
@@ -919,6 +945,40 @@ mod tests {
     }
 
     #[test]
+    fn a_thread_that_does_not_open_ends_its_app_server() {
+        let hook = "'collab' hook '/d' 'carol'";
+        let sink = Sink::default();
+        let rpc = |open: &str| {
+            let mut rpc = Rpc::new(Box::new(sink.clone()), hook.into(), (open, json!({"cwd": "/w", "threadId": "old"}))).unwrap();
+            rpc.request("turn/start", json!({"input": []})).unwrap();
+            rpc.heard(&hooks(hook)).unwrap();
+            sink.take();
+            rpc
+        };
+        // a resume refused for another reason than a thread that is not
+        // there (an overload, say) starts no new thread: the conversation
+        // is kept, and the turn that waited ends with the error
+        let mut resumed = rpc("thread/resume");
+        let failed = resumed.heard(&json!({"id": 3, "error": {"code": -32000, "message": "server overloaded"}})).unwrap();
+        assert!(matches!(&failed[..], [AgentEvent::TurnEnd { is_error: true, error, .. }] if error.contains("server overloaded")));
+        // its stdin is closed, which ends app-server: nothing waits for a
+        // thread that will not come, and the next message starts it again
+        for mut closed in [resumed, {
+            let mut started = rpc("thread/start");
+            started.heard(&json!({"id": 3, "error": {"message": "no model"}})).unwrap();
+            started
+        }] {
+            assert!(closed.closed && closed.waiting.is_empty());
+            assert!(closed.request("turn/start", json!({"input": []})).is_err());
+            assert!(sink.take().is_empty());
+        }
+        // without collab's hook too
+        let mut bare = Rpc::new(Box::new(sink.clone()), hook.into(), ("thread/start", json!({"cwd": "/w"}))).unwrap();
+        bare.heard(&hooks("echo other")).unwrap();
+        assert!(bare.closed);
+    }
+
+    #[test]
     fn a_codex_member_opens_its_thread_with_the_hook_trusted_and_its_turns_wait_for_it() {
         let sink = Sink::default();
         let open = json!({"cwd": "/w", "sandbox": "danger-full-access", "threadId": "old"});
@@ -939,7 +999,7 @@ mod tests {
         assert_eq!(resume[0]["params"]["threadId"], "old");
         assert_eq!(resume[0]["params"]["config"], json!({"hooks.state": {"/<session-flags>/config.toml:pre_tool_use:0:0": {"trusted_hash": "sha256:4cff"}}}));
         // a thread gone starts a new one with the same settings, and says so
-        let gone = rpc.heard(&json!({"id": 3, "error": {"code": -1, "message": "no rollout"}})).unwrap();
+        let gone = rpc.heard(&json!({"id": 3, "error": {"code": -32600, "message": "no rollout found for thread id old"}})).unwrap();
         assert!(matches!(&gone[..], [AgentEvent::SessionGone]));
         let start = sink.take();
         assert_eq!((start[0]["method"].as_str(), start[0]["params"].get("threadId")), (Some("thread/start"), None));
