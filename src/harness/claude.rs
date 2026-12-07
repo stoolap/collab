@@ -141,7 +141,21 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
 
 /// A side question's process (/btw) on `l.session`: a fork of it that is
 /// not kept, one turn, no tool (dontAsk with nothing allowed).
-pub fn btw(l: &Launch, session: &str, prompt: String) -> io::Result<Command> {
+fn btw(l: &Launch, side: super::SideQuestion) -> io::Result<Command> {
+    let super::SideQuestion { session, human, history, question } = side;
+    let mut prompt = format!(
+        "[collab] A side question from @{human}, asked aside while you work: answer it from what you already know, \
+         in a few lines, without any tool; it does not go into your conversation."
+    );
+    if !history.is_empty() {
+        prompt.push_str("\n\nEarlier side questions and your answers, oldest first:");
+        for (q, a) in history {
+            prompt.push_str(&format!("\n\nQ: {q}\nA: {a}"));
+        }
+        prompt.push_str("\n\nThe question now:");
+    }
+    prompt.push_str("\n\n");
+    prompt.push_str(question);
     // its collab server answers as the member but joins nothing: the
     // member's slot, tasks and reviews stay as they are
     let mut cmd = command(l, "--btw")?;
@@ -167,6 +181,39 @@ pub(crate) fn resume_args(session: &str, at: Option<&str>) -> Vec<String> {
         args.extend(["--resume-session-at".to_owned(), u.to_owned(), "--fork-session".to_owned()]);
     }
     args
+}
+
+pub(super) const FEATURES: super::Features = super::Features {
+    prefix: "anthropic/",
+    icon: "provider:anthropic",
+    models: &["opus", "sonnet", "haiku", "fable"],
+    bare_aliases: true,
+    plan_price: None,
+    plan_mode_tool: false,
+    context: true,
+    rewind: true,
+    jobs: true,
+    suggestions: true,
+    side_chat: Some(&super::SideChat { command: btw, answer: side_answer }),
+};
+
+pub fn btw_result(out: &[u8]) -> Option<Value> {
+    match serde_json::from_slice(out).ok()? {
+        Value::Array(events) => events.into_iter().rfind(|e| e["type"] == "result"),
+        r => Some(r),
+    }
+}
+
+fn side_answer(out: &[u8]) -> Option<super::SideAnswer> {
+    let mut r = btw_result(out)?;
+    Some(match r.get_mut("result").map(Value::take).unwrap_or_default() {
+        Value::String(text) if r["is_error"] != true && !text.trim().is_empty() => super::SideAnswer::Text {
+            text,
+            cost: r["total_cost_usd"].as_f64().unwrap_or_default(),
+            cached: r["usage"]["cache_read_input_tokens"].as_u64().unwrap_or_default(),
+        },
+        _ => super::SideAnswer::Empty(r["subtype"].as_str().unwrap_or("no answer").into()),
+    })
 }
 
 /// The /compact collab sends, with what its summary keeps: what is lost is

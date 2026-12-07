@@ -21,6 +21,7 @@ fn a_codex_member_s_limits_model_and_spend_are_its_own() {
     // Codex's windows are another account's, named apart from Claude's
     assert_eq!((limit_name("seven_day"), limit_name("codex_seven_day")), ("Claude 7-day".into(), "Codex 7-day".into()));
     assert!(known_model("openai/gpt-6.2-astra") && known_model("opus") && !known_model("openai/") && !known_model("gpt-6"));
+    assert!(known_model("anthropic/opus") && !known_model("anthropic/unknown") && !known_model("anthropic/openai/custom"));
     let mut a = Agent::new("carol", std::env::temp_dir(), None, None);
     assert_eq!(spent(&a), "$0.00");
     a.harness = harness::Kind::Codex;
@@ -103,7 +104,8 @@ fn a_side_question_answers_as_the_member_marked_btw() {
     // its answer: alice's, marked, then what it cost and that it is aside
     let r = serde_json::json!({"type": "result", "subtype": "success", "is_error": false, "result": "The planner reads each key twice.",
             "total_cost_usd": 0.031, "usage": {"cache_read_input_tokens": 120400}});
-    app.btw_answer("alice", "why so slow?".into(), Ok(r));
+    let chat = harness::Kind::default().features().side_chat.unwrap();
+    app.btw_answer("alice", "why so slow?".into(), Ok((chat.answer)(&serde_json::to_vec(&r).unwrap()).unwrap()));
     let n = app.entries.len();
     let answer = &app.entries[n - 2];
     assert!(answer.kind == Kind::Text && answer.agent == Some(0) && answer.text == "**btw** The planner reads each key twice.");
@@ -113,7 +115,7 @@ fn a_side_question_answers_as_the_member_marked_btw() {
     // it reached for a tool, so one turn ended it with no answer, which
     // the thread does not keep
     let r = serde_json::json!({"type": "result", "subtype": "error_max_turns", "is_error": true});
-    app.btw_answer("alice", "and the lexer?".into(), Ok(r));
+    app.btw_answer("alice", "and the lexer?".into(), Ok((chat.answer)(&serde_json::to_vec(&r).unwrap()).unwrap()));
     assert_eq!(last(&app), "@alice gave no side answer (error_max_turns)");
     assert_eq!(app.agents[0].side.len(), 1);
     // /btw @alice alone forgets the thread
@@ -2330,7 +2332,7 @@ fn the_members_window_switches_a_members_model_and_effort() {
     assert!(app.crew.as_deref() == Some("bob") && app.panel == Some((Panel::Members, 6)), "{:?}", app.crew);
     let opus = at(&mut app, &mut term, "opus ");
     app.click(opus);
-    assert!(app.agents[1].model.as_deref() == Some("opus") && app.panel == Some((Panel::Members, MODELS.iter().position(|m| *m == "opus").unwrap() as u16)));
+    assert!(app.agents[1].model.as_deref() == Some("opus") && app.panel == Some((Panel::Members, model_ids().position(|m| m == "opus").unwrap() as u16)));
     app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
     assert!(app.panel.is_none());
     // the status line's Members click opens it on the model too: alice's

@@ -72,15 +72,66 @@ pub enum Kind {
 }
 
 impl Kind {
-    /// What runs `model`, by its company: "openai/gpt-…" codex; any other,
-    /// "anthropic/…" or a bare "opus", Claude Code (semih #7321).
-    pub fn of(model: Option<&str>) -> Kind {
-        match model {
-            Some(m) if m.starts_with("openai/") => Kind::Codex,
-            _ => Kind::Claude,
+    pub const ALL: [Self; 2] = [Self::Claude, Self::Codex];
+
+    pub fn features(self) -> &'static Features {
+        match self {
+            Self::Claude => &claude::FEATURES,
+            Self::Codex => &codex::FEATURES,
         }
     }
 
+    /// What runs `model`, by its company: "openai/gpt-…" codex; any other,
+    /// "anthropic/…" or a bare "opus", Claude Code (semih #7321).
+    pub fn of(model: Option<&str>) -> Kind {
+        model.and_then(|m| Self::ALL.into_iter().find(|k| m.starts_with(k.features().prefix))).unwrap_or_default()
+    }
+}
+
+/// Model names and operations supplied by a member's program.
+pub struct Features {
+    pub prefix: &'static str,
+    pub icon: &'static str,
+    pub models: &'static [&'static str],
+    pub bare_aliases: bool,
+    pub plan_price: Option<&'static str>,
+    pub plan_mode_tool: bool,
+    pub context: bool,
+    pub rewind: bool,
+    pub jobs: bool,
+    pub suggestions: bool,
+    pub side_chat: Option<&'static SideChat>,
+}
+
+pub struct SideChat {
+    pub command: fn(&Launch, SideQuestion) -> io::Result<Command>,
+    pub answer: fn(&[u8]) -> Option<SideAnswer>,
+}
+
+pub struct SideQuestion<'a> {
+    pub session: &'a str,
+    pub human: &'a str,
+    pub history: &'a [(String, String)],
+    pub question: &'a str,
+}
+
+#[derive(Debug)]
+pub enum SideAnswer {
+    Text { text: String, cost: f64, cached: u64 },
+    Empty(String),
+}
+
+impl Features {
+    pub fn typed<'a>(&self, model: &'a str) -> &'a str {
+        if self.bare_aliases { model.strip_prefix(self.prefix).unwrap_or(model) } else { model }
+    }
+
+    pub fn accepts(&self, model: &str) -> bool {
+        if self.bare_aliases { self.models.contains(&self.typed(model)) } else { model.strip_prefix(self.prefix).is_some_and(|name| !name.is_empty()) }
+    }
+}
+
+impl Kind {
     /// Starts member `l`'s program; its events come on `tx` as `ix`'s.
     pub fn start(self, l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<Started> {
         match self {

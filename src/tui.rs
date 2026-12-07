@@ -116,7 +116,7 @@ enum Ev {
     Run(String, Vec<String>, Option<Vec<ci::Job>>),
     /// A side question's (/btw) answer came: the member asked, and Claude
     /// Code's json result, or why there is none.
-    Btw(String, String, Result<serde_json::Value, String>),
+    Btw(String, String, Result<harness::SideAnswer, String>),
     /// Codex's plan limits, read for /spend (`codex::read_limits`).
     CodexLimits(Vec<agents::Limit>),
     CodexMissing,
@@ -720,31 +720,32 @@ pub(crate) const NAME_FILE: &str = "name";
 /// its work, when the person gave it no name.
 pub(crate) const TITLE_FILE: &str = "title";
 
-/// The commands, as /help and the list under a typed `/` show them.
-/// The models the pickers list: Claude Code's aliases, codex's current
-/// three (any other openai/… is typed), and collab's own model back.
-const MODELS: [&str; 8] = ["opus", "sonnet", "haiku", "fable", "openai/gpt-6.2-astra", "openai/gpt-6.2-sol", "openai/gpt-6-luna", "default"];
+/// Each program's suggested models in picker order, then the group's default.
+fn model_ids() -> impl Iterator<Item = &'static str> {
+    harness::Kind::ALL.into_iter().flat_map(|k| k.features().models.iter().copied()).chain(["default"])
+}
 
-/// A model /model and /spawn take: one of `MODELS`, or an OpenAI one
-/// ("openai/gpt-…"), which runs codex.
+/// Whether /model and /spawn accept this choice.
 fn known_model(m: &str) -> bool {
-    MODELS.contains(&m) || m.strip_prefix("openai/").is_some_and(|r| !r.is_empty())
+    m == "default" || harness::Kind::of(Some(m)).features().accepts(m)
 }
 
 /// A model as the screen names it, company/model (semih #7321, #7431):
 /// Claude Code's aliases are kept bare, as it takes them.
 fn shown(m: &str) -> String {
-    if m == "default" || m.contains('/') { m.to_owned() } else { format!("anthropic/{m}") }
+    if m == "default" || m.contains('/') { m.to_owned() } else { format!("{}{m}", harness::Kind::of(Some(m)).features().prefix) }
 }
 
 /// A typed model as it is kept: anthropic/opus is Claude Code's opus.
 fn typed(m: &str) -> &str {
-    m.strip_prefix("anthropic/").unwrap_or(m)
+    harness::Kind::of(Some(m)).features().typed(m)
 }
 
 /// The models by their shown names, for a usage line.
 fn models_shown(default: bool) -> String {
-    MODELS.iter().filter(|m| default || **m != "default").map(|m| shown(m)).collect::<Vec<_>>().join(", ")
+    let choices = model_ids().filter(|m| default || *m != "default").map(shown);
+    let custom = harness::Kind::ALL.into_iter().map(|k| k.features()).filter(|f| !f.bare_aliases).map(|f| format!("{}…", f.prefix));
+    choices.chain(custom).collect::<Vec<_>>().join(", ")
 }
 
 /// The effort levels a member can think at (/effort), least first; default:
@@ -770,7 +771,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ),
     ("/context @name", "what fills a member's context, by category, after its turn if it is in one"),
     ("/rewind @name", "take a member's conversation back to before one of its messages; its files stay as they are"),
-    ("/model @name M", "switch a member's model: opus, sonnet, haiku, fable, default, or openai/… (Codex)"),
+    ("/model @name M", "switch a member's model; /model @name lists its choices"),
     ("/effort @name L", "set how hard a member thinks: low, medium, high, xhigh, max or default"),
     (
         "/btw @name Q",
@@ -1170,10 +1171,7 @@ fn first_line(text: &str) -> String {
 /// What member `a` spent: dollars, or for a Codex member its plan, whose
 /// share /spend's Codex limits show.
 fn spent(a: &Agent) -> String {
-    match a.harness {
-        harness::Kind::Claude => format!("${:.2}", a.cost()),
-        harness::Kind::Codex => "on Codex's plan".into(),
-    }
+    a.harness.features().plan_price.map_or_else(|| format!("${:.2}", a.cost()), str::to_owned)
 }
 
 /// A usage limit's window as said, by its company: "five_hour" is "Claude
@@ -2078,12 +2076,12 @@ impl App {
     fn costed(&mut self, who: &str) {
         use std::fmt::Write as _;
         let Some(a) = self.agents.iter().find(|a| a.name == who) else { return };
-        let (spent, codex) = (a.cost(), a.harness == harness::Kind::Codex);
+        let (spent, on_plan) = (a.cost(), a.harness.features().plan_price.is_some());
         let (mine, rest) = std::mem::take(&mut self.unpriced).into_iter().partition(|u| u.0 == who);
         self.unpriced = rest;
         // a Codex member's plan has no dollars: a $0 would pull the
         // budget's median down for everyone
-        if codex {
+        if on_plan {
             return;
         }
         for (_, id, before, ix, post) in mine {
@@ -2593,7 +2591,7 @@ impl App {
             }
             AgentEvent::ToolUse { id, name: tool, input } => {
                 // a Codex member's way into plan mode: its next turn is one
-                if tool == "mcp__collab__plan_mode" && self.agents[i].harness == harness::Kind::Codex && !self.agents[i].planning {
+                if tool == "mcp__collab__plan_mode" && self.agents[i].harness.features().plan_mode_tool && !self.agents[i].planning {
                     self.agents[i].planning = true;
                     self.agents[i].queue.push((0, agents::PLAN_TURN.into()));
                 }
@@ -2922,6 +2920,9 @@ impl App {
             // the shells it runs in the background now: one already known
             // keeps its start and output file
             AgentEvent::Jobs(now) => {
+                if !self.agents[i].harness.features().jobs {
+                    return;
+                }
                 let mut before = std::mem::take(&mut self.agents[i].jobs);
                 self.agents[i].jobs = now
                     .into_iter()
@@ -3010,6 +3011,9 @@ impl App {
             // of it: the empty composer offers it, Tab takes it;
             // not one that guesses collab's own word to it
             AgentEvent::Suggestion(text) => {
+                if !self.agents[i].harness.features().suggestions {
+                    return;
+                }
                 let text = text.trim();
                 if !text.is_empty() && !text.starts_with("[collab]") {
                     let mine = format!("@{name} ");
@@ -3298,9 +3302,9 @@ impl App {
                     self.panel = Some((Panel::Members, self.members_at()));
                 }
                 KeyCode::Up => self.panel = Some((Panel::Members, at.saturating_sub(1))),
-                KeyCode::Down => self.panel = Some((Panel::Members, (at + 1).min(MODELS.len() as u16 - 1))),
+                KeyCode::Down => self.panel = Some((Panel::Members, (at + 1).min(model_ids().count() as u16 - 1))),
                 KeyCode::Enter => {
-                    self.on_msg(tsp::Msg::SetModel(i, MODELS[(at as usize).min(MODELS.len() - 1)].to_owned()));
+                    self.on_msg(tsp::Msg::SetModel(i, model_ids().nth(at as usize).unwrap_or("default").to_owned()));
                 }
                 KeyCode::Left | KeyCode::Right => {
                     let to = if k.code == KeyCode::Left { effort.saturating_sub(1) } else { (effort + 1).min(EFFORTS.len() - 1) };
@@ -3344,7 +3348,7 @@ impl App {
         {
             let turns = self.agents[i].turns.len();
             let rows = match open {
-                Panel::Model(_) => MODELS.len(),
+                Panel::Model(_) => model_ids().count(),
                 Panel::Effort(_) => EFFORTS.len(),
                 _ => turns,
             };
@@ -3360,7 +3364,7 @@ impl App {
                 }
                 KeyCode::Enter if rows > 0 => {
                     let m = match open {
-                        Panel::Model(_) => tsp::Msg::Model(MODELS[at].to_owned()),
+                        Panel::Model(_) => tsp::Msg::Model(model_ids().nth(at).unwrap_or("default").to_owned()),
                         Panel::Effort(_) => tsp::Msg::Effort(EFFORTS[at].to_owned()),
                         _ => tsp::Msg::Rewind((turns - 1 - at).to_string()),
                     };
@@ -3990,9 +3994,9 @@ impl App {
     fn spawn(&mut self, rest: &str) {
         let mut words = rest.split_whitespace();
         let name = words.next().unwrap_or_default().trim_start_matches('@');
-        let model = words.next().map(typed);
+        let model = words.next();
         if !valid_name(name) || name == self.opts.human || words.next().is_some() || model.is_some_and(|m| m == "default" || !known_model(m)) {
-            return self.info(format!("/spawn name [MODEL]: a name of 1 to 32 of a-z 0-9 _ -, not yours; a model of {}, or any openai/…", models_shown(false)));
+            return self.info(format!("/spawn name [MODEL]: a name of 1 to 32 of a-z 0-9 _ -, not yours; a model of {}", models_shown(false)));
         }
         match agents::find(&self.agents, name) {
             Some(i) if !self.agents[i].removed => return self.info(format!("@{name} is already a member")),
@@ -4005,7 +4009,7 @@ impl App {
             None => {
                 let dir = agents::workdir(&self.paths, name);
                 let mut a = Agent::new(name, dir, None, None);
-                a.model = model.map(str::to_owned);
+                a.model = model.map(typed).map(str::to_owned);
                 self.agents.push(a);
                 self.keep_picks();
                 self.turns.push((false, None));
@@ -4028,17 +4032,17 @@ impl App {
         let mut words = rest.split_whitespace();
         let name = words.next().unwrap_or_default().trim_start_matches('@');
         let Some(i) = agents::find(&self.agents, name).filter(|&i| !self.agents[i].removed) else {
-            return self.info(format!("/model @name MODEL: one of {}, or any openai/…", models_shown(true)));
+            return self.info(format!("/model @name MODEL: one of {}", models_shown(true)));
         };
-        match words.next().map(typed) {
+        match words.next() {
             // the picker, on both screens; the terminal's on the one it runs on
             None => {
                 let on = self.agents[i].model.as_deref().unwrap_or("default");
-                let at = if self.tern { 0 } else { MODELS.iter().position(|m| *m == on).unwrap_or(0) };
+                let at = if self.tern { 0 } else { model_ids().position(|m| m == on).unwrap_or(0) };
                 self.panel = Some((Panel::Model(i), at as u16));
             }
             Some(m) if known_model(m) => self.set_model(i, m),
-            Some(m) => self.info(format!("/model @{name} {m}: not one of {}, nor any openai/…", models_shown(true))),
+            Some(m) => self.info(format!("/model @{name} {m}: not one of {}", models_shown(true))),
         }
     }
 
@@ -4051,16 +4055,12 @@ impl App {
             None => a.model.clone().or(self.opts.model.clone()).unwrap_or_else(|| "Claude Code's default".into()),
         };
         // company/model, as the pickers' rows (alice #7442)
-        match a.harness {
-            _ if m.contains('/') || m.contains(' ') => m,
-            harness::Kind::Codex => format!("openai/{m}"),
-            harness::Kind::Claude => format!("anthropic/{m}"),
-        }
+        if m.contains('/') || m.contains(' ') { m } else { format!("{}{m}", a.harness.features().prefix) }
     }
 
-    /// Member `i` switches to `m` (one of `MODELS`; "default" is collab's
-    /// --model, else Claude Code's own).
+    /// Member `i` switches to `m`; "default" follows the group's model.
     pub(crate) fn set_model(&mut self, i: usize, m: &str) {
+        let m = typed(m);
         let own = (m != "default").then(|| m.to_owned());
         let a = &mut self.agents[i];
         let name = a.name.clone();
@@ -4123,8 +4123,8 @@ impl App {
             let name = a.name.clone();
             return self.info(format!("@{name}'s side questions are forgotten: the next /btw starts afresh"));
         }
-        let cmd = match self.agents[i].btw(&self.paths, &self.opts, question) {
-            Ok(Some(cmd)) => cmd,
+        let (cmd, chat) = match self.agents[i].side_question(&self.paths, &self.opts, question) {
+            Ok(Some(run)) => run,
             Ok(None) => return self.info(format!("@{name} has no conversation yet to ask aside")),
             Err(e) => return self.error(format!("could not ask @{name} aside: {e}")),
         };
@@ -4135,7 +4135,7 @@ impl App {
         let _ = thread::Builder::new().name("btw".into()).spawn(move || {
             let mut cmd = cmd;
             let answer = match cmd.stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output() {
-                Ok(o) => agents::btw_result(&o.stdout).ok_or_else(|| format!("Claude Code ended with {}", o.status)),
+                Ok(o) => (chat.answer)(&o.stdout).ok_or_else(|| format!("{} ended with {}", cmd.get_program().to_string_lossy(), o.status)),
                 Err(e) => Err(e.to_string()),
             };
             let _ = tx.send(Ev::Btw(name, question, answer));
@@ -4188,22 +4188,17 @@ impl App {
     /// A side question's answer: the member's, marked btw, then what it
     /// cost; a turn that ended without one (it reached for a tool) says so.
     /// An answer joins the member's side thread.
-    fn btw_answer(&mut self, name: &str, question: String, answer: Result<serde_json::Value, String>) {
+    fn btw_answer(&mut self, name: &str, question: String, answer: Result<harness::SideAnswer, String>) {
         let i = agents::find(&self.agents, name);
-        let r = match answer {
-            Ok(r) => r,
+        let (text, cost, cached) = match answer {
+            Ok(harness::SideAnswer::Text { text, cost, cached }) => (text, cost, cached),
+            Ok(harness::SideAnswer::Empty(why)) => return self.error(format!("@{name} gave no side answer ({why})")),
             Err(e) => return self.error(format!("@{name}'s side answer failed: {e}")),
-        };
-        let Some(text) = r["result"].as_str().filter(|t| r["is_error"] != true && !t.trim().is_empty()) else {
-            let why = r["subtype"].as_str().unwrap_or("no answer");
-            return self.error(format!("@{name} gave no side answer ({why})"));
         };
         if let Some(i) = i {
             self.agents[i].side_answer(question, text.to_owned());
         }
         self.entry(name, i, Kind::Text, format!("**btw** {text}"), String::new());
-        let cost = r["total_cost_usd"].as_f64().unwrap_or(0.0);
-        let cached = r["usage"]["cache_read_input_tokens"].as_u64().unwrap_or(0);
         self.info(format!("@{name}'s side answer: ${cost:.2}, {}k tokens read from its cache; not in its conversation", cached / 1000));
     }
 
@@ -4226,6 +4221,9 @@ impl App {
         let Some(i) = agents::find(&self.agents, name).filter(|&i| !self.agents[i].removed) else {
             return self.info("/rewind @name: that member's messages, to go back to before one".into());
         };
+        if !self.agents[i].harness.features().rewind {
+            return self.info(format!("@{name}'s program does not support /rewind"));
+        }
         if self.agents[i].turns.is_empty() {
             return self.info(format!("@{name} has no message to go back to before yet in this run of collab"));
         }
@@ -4278,6 +4276,9 @@ impl App {
     /// there too, and is first told what stays done since (bob #3969).
     fn rewind_to(&mut self, i: usize, k: usize) {
         let name = self.agents[i].name.clone();
+        if !self.agents[i].harness.features().rewind {
+            return self.info(format!("@{name}'s program does not support /rewind"));
+        }
         if self.agents[i].turns.get(k).is_some_and(|t| t.uuid.is_empty()) {
             self.error(format!("@{name} has that message queued for after its turn; rewind once the turn ends"));
             return;
@@ -6178,7 +6179,7 @@ impl App {
         }
         let a = self.agents.iter().filter(|a| !a.removed).find(|a| Some(&a.name) == self.crew.as_ref()).or(self.agents.iter().find(|a| !a.removed));
         let on = a.and_then(|a| a.model.as_deref()).unwrap_or("default");
-        MODELS.iter().position(|m| *m == on).unwrap_or(0) as u16
+        model_ids().position(|m| m == on).unwrap_or(0) as u16
     }
 
     /// Member `a` in full: what it does and for how long, its context,
@@ -6489,10 +6490,9 @@ impl App {
                 if n == picked { line.patch_style(Modifier::REVERSED | Modifier::BOLD) } else { line }
             })
             .collect();
-        let mut rows: Vec<Line> = MODELS
-            .iter()
+        let mut rows: Vec<Line> = model_ids()
             .enumerate()
-            .map(|(n, &m)| {
+            .map(|(n, m)| {
                 let mark = if m == model { Span::styled(" ✓ ", Style::default().fg(Color::Green)) } else { Span::raw("   ") };
                 let detail =
                     if m == "default" { self.opts.model.as_ref().map_or("Claude Code's own".to_owned(), |d| format!("collab's: {d}")) } else { String::new() };
@@ -6538,7 +6538,7 @@ impl App {
         f.render_widget(Paragraph::new(rows).block(Block::default().borders(Borders::RIGHT).border_style(dim)), models);
         // a click on a member picks it, as Tab; on a model it switches to it
         self.hit_rows(rail, 0, 1, members.iter().map(|(_, a)| Some(tsp::Msg::Crew(a.name.clone()))));
-        self.hit_rows(models, 0, 1, MODELS.iter().map(|m| Some(tsp::Msg::SetModel(i, (*m).to_owned()))));
+        self.hit_rows(models, 0, 1, model_ids().map(|m| Some(tsp::Msg::SetModel(i, m.to_owned()))));
         // a click on a level, on its bar or its name, sets it
         if bar_row + 2 <= models.height {
             for (n, &e) in EFFORTS.iter().enumerate() {
@@ -6562,9 +6562,8 @@ impl App {
         let (title, sub, rows): (String, String, Vec<Line>) = match open {
             Panel::Model(_) => {
                 let on = a.model.as_deref().unwrap_or("default");
-                let rows = MODELS
-                    .iter()
-                    .map(|&m| {
+                let rows = model_ids()
+                    .map(|m| {
                         let mut detail = match m {
                             "default" => self.opts.model.as_ref().map_or("Claude Code's own".to_owned(), |d| format!("collab's: {d}")),
                             _ => String::new(),

@@ -27,6 +27,20 @@ use serde_json::{Value, json};
 use super::{Answer, Harness, Launch, Started, Turn, hook_command, own_env, read};
 use crate::agents::{AgentEvent, Init, Limit};
 
+pub(super) const FEATURES: super::Features = super::Features {
+    prefix: "openai/",
+    icon: "provider:openai",
+    models: &["openai/gpt-6.2-astra", "openai/gpt-6.2-sol", "openai/gpt-6-luna"],
+    bare_aliases: false,
+    plan_price: Some("on Codex's plan"),
+    plan_mode_tool: true,
+    context: false,
+    rewind: false,
+    jobs: false,
+    suggestions: false,
+    side_chat: None,
+};
+
 /// The id an Ask carries for a plan from plan mode: no request of
 /// app-server's waits on it, so its answer is not sent (task 764).
 pub const PLAN_ASK: &str = "plan:";

@@ -698,7 +698,7 @@ impl App {
                     self.set_model(i, &m);
                 }
                 if let (Some((Panel::Members, at)), false) = (&mut self.panel, self.tern) {
-                    *at = super::MODELS.iter().position(|x| *x == m).unwrap_or(0) as u16;
+                    *at = super::model_ids().position(|x| x == m).unwrap_or(0) as u16;
                 }
             }
             Msg::SetEffort(i, e) => {
@@ -3203,9 +3203,8 @@ impl App {
         use ui::PickerItem;
         let a = &self.agents[i];
         let on = a.model.as_deref().unwrap_or("default");
-        let items: Vec<PickerItem> = super::MODELS
-            .iter()
-            .map(|&m| {
+        let items: Vec<PickerItem> = super::model_ids()
+            .map(|m| {
                 let mut item = PickerItem::new(m, super::shown(m));
                 let mut detail = match m {
                     "default" => self.opts.model.as_ref().map_or("Claude Code's own".to_owned(), |d| format!("collab's: {d}")),
@@ -3219,7 +3218,7 @@ impl App {
                 }
                 item.icon = Some(if m == on { "check" } else { "cpu" }.into());
                 if m != "default" {
-                    let provider = if m.starts_with("openai/") { "provider:openai" } else { "provider:anthropic" };
+                    let provider = crate::harness::Kind::of(Some(m)).features().icon;
                     item.mark = Some(serde_json::json!({ "text": m, "icon": provider }));
                 }
                 item
@@ -3281,15 +3280,14 @@ impl App {
         };
         let model = a.model.as_deref().unwrap_or("default");
         let effort = a.effort.as_deref().unwrap_or("default");
-        let items: Vec<PickerItem> = super::MODELS
-            .iter()
-            .map(|&m| {
+        let items: Vec<PickerItem> = super::model_ids()
+            .map(|m| {
                 let mut item = PickerItem::new(m, super::shown(m));
                 if m == "default" {
                     item.detail = Some(self.opts.model.as_ref().map_or("Claude Code's own".to_owned(), |d| format!("collab's: {d}")).into());
                     item.icon = Some("settings".into());
                 } else {
-                    let provider = if m.starts_with("openai/") { "provider:openai" } else { "provider:anthropic" };
+                    let provider = crate::harness::Kind::of(Some(m)).features().icon;
                     item.mark = Some(serde_json::json!({ "text": m, "icon": provider }));
                 }
                 item

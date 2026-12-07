@@ -28,7 +28,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::harness::{self, Answer, Harness, Kind, claude};
+pub use crate::harness::claude::btw_result;
+use crate::harness::{self, Answer, Harness, Kind};
 use crate::paths::Paths;
 
 /// The permission rules the person allowed always, in the group's data
@@ -390,7 +391,7 @@ impl Agent {
             context_asked: false,
             stopped: false,
             planning: false,
-            harness: Kind::Claude,
+            harness: Kind::default(),
             removed: false,
             calls: HashMap::new(),
             repeat: None,
@@ -536,8 +537,8 @@ impl Agent {
     /// its turn ends (not again when that turn is the /context). A member
     /// not running has no context.
     pub fn ask_context(&mut self) -> io::Result<()> {
-        if self.harness == Kind::Codex && self.proc.is_some() {
-            return Err(io::Error::other("/context is Claude Code's: a Codex member has none"));
+        if !self.harness.features().context && self.proc.is_some() {
+            return Err(io::Error::other("this member's program does not support /context"));
         }
         match self.status {
             Status::Working | Status::Asking => {
@@ -728,26 +729,19 @@ impl Agent {
     /// asked aside before; the fork itself is always of the member's latest.
     /// None before it has a session.
     pub fn btw(&self, paths: &Paths, opts: &Options, question: &str) -> io::Result<Option<Command>> {
-        if Kind::of(self.model.as_deref().or(opts.model.as_deref())) == Kind::Codex {
-            return Err(io::Error::other("a side question is Claude Code's: a Codex member has none"));
-        }
-        let Some(s) = &self.session else { return Ok(None) };
-        let mut prompt = format!(
-            "[collab] A side question from @{}, asked aside while you work: answer it from what you already know, \
-             in a few lines, without any tool; it does not go into your conversation.",
-            opts.human
-        );
-        if !self.side.is_empty() {
-            prompt.push_str("\n\nEarlier side questions and your answers, oldest first:");
-            for (q, a) in &self.side {
-                prompt.push_str(&format!("\n\nQ: {q}\nA: {a}"));
-            }
-            prompt.push_str("\n\nThe question now:");
-        }
-        prompt.push_str("\n\n");
-        prompt.push_str(question);
+        Ok(self.side_question(paths, opts, question)?.map(|(cmd, _)| cmd))
+    }
+
+    pub(crate) fn side_question(&self, paths: &Paths, opts: &Options, question: &str) -> io::Result<Option<(Command, &'static harness::SideChat)>> {
+        let chat = Kind::of(self.model.as_deref().or(opts.model.as_deref()))
+            .features()
+            .side_chat
+            .ok_or_else(|| io::Error::other("this member's program does not support /btw"))?;
+        let Some(session) = &self.session else { return Ok(None) };
         let place = self.place(paths, &opts.human);
-        claude::btw(&self.launch(paths, opts, &place, None), s, prompt).map(Some)
+        let side = harness::SideQuestion { session, human: &opts.human, history: &self.side, question };
+        let cmd = (chat.command)(&self.launch(paths, opts, &place, None), side)?;
+        Ok(Some((cmd, chat)))
     }
 
     /// A new session begins with this process's system prompt and tool
@@ -952,18 +946,6 @@ pub fn woken(items: &[(i64, String)], read: &str) -> String {
     out
 }
 
-/// The members' PreToolUse hook, a line sh runs: `exe hook DATA NAME`, each
-/// word quoted so a path with a space or a ' in it is still one word.
-/// A side question's result, from its command's output (`btw`): one
-/// object, or, as Claude Code writes it with verbose on (its settings may
-/// turn it on), the turn's every event, the result last.
-pub fn btw_result(out: &[u8]) -> Option<Value> {
-    match serde_json::from_slice(out).ok()? {
-        Value::Array(events) => events.into_iter().rfind(|e| e["type"] == "result"),
-        r => Some(r),
-    }
-}
-
 /// Gives each member a git worktree under `worktrees` in the data, on its own
 /// branch. Outside a git repository every member works in the root.
 pub fn workdir(paths: &Paths, name: &str) -> PathBuf {
@@ -1125,7 +1107,7 @@ pub fn find(agents: &[Agent], name: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::harness::claude::{NO_CONNECTORS, TOOLS, events, prompt_of, resume_args, set_effort, set_model, stop_task, tools};
+    use crate::harness::claude::{self, NO_CONNECTORS, TOOLS, events, prompt_of, resume_args, set_effort, set_model, stop_task, tools};
     use crate::harness::{codex, hook_command, read};
 
     impl Agent {
