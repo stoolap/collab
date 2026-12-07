@@ -2902,6 +2902,7 @@ impl App {
                 // tern: a member's /context table once, after its first
                 // turn, so the Context picker has it at once from then on
                 if self.tern
+                    && self.agents[i].harness.features().context
                     && !was_context
                     && !is_error
                     && !self.waiting

@@ -3154,7 +3154,7 @@ impl App {
         let Some(a) = self.agents.iter_mut().find(|a| !a.removed && a.name == name) else {
             return;
         };
-        if !ask || a.context_waits() {
+        if !ask || !a.harness.features().context || a.context_waits() {
             return;
         }
         if let Err(e) = a.ask_context() {
@@ -3185,9 +3185,10 @@ impl App {
         let picked = members.iter().find(|a| a.name == self.context_pick).or(members.first());
         let mut preview: Vec<Node<Msg>> = Vec::new();
         if let Some(a) = picked {
-            let saved = self.usages.get(&a.name);
+            let saved = self.usages.get(&a.name).filter(|_| a.harness.features().context);
             let wait = match a.status {
                 Status::NotStarted | Status::Exited => Some(format!("@{} is not running: it has no context", a.name)),
+                _ if !a.harness.features().context => Some("Codex reports total tokens only.".into()),
                 // a saved table is shown meanwhile, brought to now
                 _ if saved.is_some() => None,
                 _ if a.window > 0 => {

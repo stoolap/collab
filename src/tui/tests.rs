@@ -626,6 +626,19 @@ fn a_members_context_is_asked_on_its_own_once() {
 }
 
 #[test]
+fn codex_context_is_not_requested_after_a_turn_or_from_the_picker() {
+    let mut app = app();
+    app.tern = true;
+    app.agents[0].harness = crate::harness::Kind::Codex;
+    app.agents[0].status = Status::Working;
+    app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
+    app.submit("/context @alice");
+    assert!(!app.context_auto.contains("alice"));
+    assert!(!app.agents[0].context_waits());
+    assert!(!shown(&app).iter().any(|t| t.contains("could not reach @alice")));
+}
+
+#[test]
 fn a_context_reply_goes_to_its_sheet_not_the_stream() {
     // as Claude Code 2.1 wrote it, its later tables cut short
     let reply = "## Context Usage\n\n**Model:** claude-opus-5-5  \n**Tokens:** 14.6k / 1m (1%)\n\n### Estimated usage by category\n\n\
