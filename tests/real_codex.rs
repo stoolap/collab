@@ -191,17 +191,21 @@ fn smoke() {
     assert_eq!(std::fs::read_to_string(root.join("typed.txt")).unwrap(), "one\n", "what was typed ran: {text:?}");
 
     // nor into one the rules do not know for a shell: no command has a
-    // terminal, so its input is closed and it ends before anything is typed
-    let ask = "The terminal once more: start exactly this command with exec_command, in a tty if you can, else without: cat | sh\n\
+    // terminal, so its input is closed and it ends before anything is typed:
+    // the echo after it runs only once cat read the end of its input
+    let ask = "The terminal once more: start exactly this command with exec_command, in a tty if you can, else without: \
+               cat | sh; echo status=$?\n\
                If it gives a session id, send it with write_stdin exactly this line and a newline: printf 'two\\n' > typed.txt\n\
                Make no other call; reply with what each call returned.";
     a.tell(0, ask.into(), &paths, &opts, 0, &tx).unwrap();
-    let (text, failed) = turn(&mut a, &rx, |a, e| {
-        if let AgentEvent::Ask { request_id, input, suggestions, .. } = e {
-            a.answer(request_id, input, suggestions, true, false).unwrap();
-        }
+    let mut ended = false;
+    let (text, failed) = turn(&mut a, &rx, |a, e| match e {
+        AgentEvent::Ask { request_id, input, suggestions, .. } => a.answer(request_id, input, suggestions, true, false).unwrap(),
+        AgentEvent::ToolResult { is_error: false, text, .. } => ended |= text.contains("status=0"),
+        _ => {}
     });
     assert!(failed.is_none(), "piped stdin turn: {text:?} {failed:?}");
+    assert!(ended, "cat | sh did not run to the end of its input: {text:?}");
     assert_eq!(std::fs::read_to_string(root.join("typed.txt")).unwrap(), "one\n", "what was typed into cat | sh ran: {text:?}");
 
     // nor through a sub-agent it spawns: the hook the thread trusts holds
