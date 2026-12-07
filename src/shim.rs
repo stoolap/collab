@@ -60,7 +60,7 @@ pub fn run(paths: &Paths, name: &str, mode: Option<&str>) -> io::Result<()> {
     }
     up.write_all(b"\n")?;
     thread::spawn(move || {
-        let _ = io::copy(&mut io::stdin().lock(), &mut up);
+        let _ = relay(&mut io::stdin().lock(), &mut up);
         let _ = ipc::shutdown_write(&up);
         // a named pipe's other end sees no end of the writing: Claude Code
         // is gone, so the shim goes, and collab sees the member leave
@@ -68,6 +68,24 @@ pub fn run(paths: &Paths, name: &str, mode: Option<&str>) -> io::Result<()> {
         std::process::exit(0);
     });
     let mut down = sock;
-    io::copy(&mut down, &mut io::stdout().lock())?;
-    Ok(())
+    relay(&mut down, &mut io::stdout().lock())
+}
+
+/// Copies `from` to `to` as each read comes, until `from` ends. Not
+/// `io::copy`: on Linux it moves a pipe's bytes to a socket with splice,
+/// and under Codex's app-server the member's MCP requests never reached
+/// collab that way (task 755).
+fn relay(from: &mut impl io::Read, to: &mut impl Write) -> io::Result<()> {
+    let mut buf = vec![0; 64 << 10];
+    loop {
+        match from.read(&mut buf) {
+            Ok(0) => return Ok(()),
+            Ok(n) => {
+                to.write_all(&buf[..n])?;
+                to.flush()?;
+            }
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
 }
