@@ -5,6 +5,18 @@ pub(super) fn app() -> App {
 }
 
 #[test]
+fn spend_skips_a_missing_codex_after_the_retry_interval() {
+    let mut app = app();
+    let (tx, _rx) = mpsc::channel();
+    app.tx = Some(tx);
+    let last = Instant::now() - Duration::from_secs(61);
+    app.codex_read = Some(last);
+    app.handle(Ev::CodexMissing);
+    app.submit("/spend");
+    assert_eq!(app.codex_read, Some(last));
+}
+
+#[test]
 fn a_codex_member_s_limits_model_and_spend_are_its_own() {
     // Codex's windows are another account's, named apart from Claude's
     assert_eq!((limit_name("seven_day"), limit_name("codex_seven_day")), ("7-day".into(), "Codex 7-day".into()));

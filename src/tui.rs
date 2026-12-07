@@ -118,6 +118,7 @@ enum Ev {
     Btw(String, String, Result<serde_json::Value, String>),
     /// Codex's plan limits, read for /spend (`codex::read_limits`).
     CodexLimits(Vec<agents::Limit>),
+    CodexMissing,
     /// The person's `$ command` ended: its card's id in `tools`, whether it
     /// succeeded, and its output as a member's Bash call gives it.
     Shell(String, bool, String),
@@ -552,6 +553,7 @@ struct App {
     limits: Vec<agents::Limit>,
     /// When /spend last asked codex for its plan's limits.
     codex_read: Option<Instant>,
+    codex_missing: bool,
     /// What the group spent on each of the last DAYS days, by date, the
     /// last the day it was read: the Spend sheet's, read at the start and
     /// as each turn ends.
@@ -947,6 +949,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         context_auto: HashSet::new(),
         limits: Vec::new(),
         codex_read: None,
+        codex_missing: false,
         days: Vec::new(),
         rewind_pick: String::new(),
         steps: String::new(),
@@ -1643,6 +1646,7 @@ impl App {
             }
             Ev::Btw(name, question, answer) => self.btw_answer(&name, question, answer),
             Ev::CodexLimits(limits) => self.take_limits(limits),
+            Ev::CodexMissing => self.codex_missing = true,
             // its card, unless it was dropped as the stream grew
             Ev::Shell(id, ok, mut text) => {
                 self.shells.retain(|pid| id != format!("$ {pid}"));
@@ -4163,7 +4167,7 @@ impl App {
     /// background, as no Codex member may be running to say them (semih
     /// #7431); at most once a minute. With no codex there is none to show.
     fn read_codex_limits(&mut self) {
-        if self.codex_read.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {
+        if self.codex_missing || self.codex_read.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {
             return;
         }
         let Some(tx) = self.tx.clone() else { return };
@@ -4172,7 +4176,12 @@ impl App {
             Ok(limits) => {
                 let _ = tx.send(Ev::CodexLimits(limits));
             }
-            Err(e) => crate::log!("collab: reading codex's rate limits: {e}"),
+            Err(e) => {
+                crate::log!("collab: reading codex's rate limits: {e}");
+                if e.kind() == io::ErrorKind::NotFound {
+                    let _ = tx.send(Ev::CodexMissing);
+                }
+            }
         });
     }
 
@@ -7883,6 +7892,7 @@ impl App {
             context_auto: HashSet::new(),
             limits: Vec::new(),
             codex_read: None,
+            codex_missing: false,
             days: Vec::new(),
             rewind_pick: String::new(),
             steps: String::new(),

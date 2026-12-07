@@ -594,6 +594,6 @@ sleep 5"#,
         assert!(read_limits(&mute, Duration::from_millis(300)).is_err());
         assert!(at.elapsed() < Duration::from_secs(5));
         // nor is a codex that is not there an answer
-        assert!(read_limits(tmp.path().join("none").to_str().unwrap(), Duration::from_secs(1)).is_err());
+        assert_eq!(read_limits(tmp.path().join("none").to_str().unwrap(), Duration::from_secs(1)).unwrap_err().kind(), io::ErrorKind::NotFound);
     }
 }
