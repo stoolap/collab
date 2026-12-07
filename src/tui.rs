@@ -5189,7 +5189,7 @@ impl App {
                     lines.push(Line::raw(""));
                     let name_w = members.iter().map(|a| a.name.len() + 1).max().unwrap_or(0);
                     for a in &members {
-                        let context = if a.window > 0 { format!("  {}K of {}K tokens", a.context / 1000, a.window / 1000) } else { String::new() };
+                        let context = if a.window > 0 { format!("  {} tokens", of_window(a.context, a.window)) } else { String::new() };
                         lines.push(Line::from(vec![
                             Span::styled(format!("{:<name_w$}", format!("@{}", a.name)), bold),
                             Span::styled(context, dim),
@@ -6263,7 +6263,7 @@ impl App {
         if let Some((text, style)) = context_span(a.context, a.window) {
             let mut context = vec![Span::styled("context ", dim), Span::styled(text, style)];
             if a.window > 0 {
-                context.push(Span::styled(format!(" ({}K of {}K tokens)", a.context / 1000, a.window / 1000), dim));
+                context.push(Span::styled(format!(" ({} tokens)", of_window(a.context, a.window)), dim));
             }
             facts.push(context);
         }
@@ -6341,7 +6341,7 @@ impl App {
                 (0..self.entries.len()).rev().filter(|&n| self.entries[n].agent == i && matches!(self.entries[n].kind, Kind::Tool(_))).collect();
             let mut facts = Vec::new();
             if a.window > 0 {
-                facts.push(format!("{}K of {}K tokens", a.context / 1000, a.window / 1000));
+                facts.push(format!("{} tokens", of_window(a.context, a.window)));
             }
             if a.cost() > 0.0 {
                 facts.push(format!("${:.2}", a.cost()));
@@ -6759,7 +6759,7 @@ impl App {
             .map(|(n, a)| {
                 let mut spans = vec![Span::styled(format!("@{}", a.name), Style::default().fg(name_color(&a.name)).add_modifier(Modifier::BOLD))];
                 if a.window > 0 {
-                    spans.push(Span::styled(format!("  {}K of {}K", a.context / 1000, a.window / 1000), dim));
+                    spans.push(Span::styled(format!("  {}", of_window(a.context, a.window)), dim));
                 }
                 if a.context_waits() {
                     spans.push(Span::styled("  asked", Style::default().fg(Color::Cyan)));
@@ -6775,9 +6775,7 @@ impl App {
         let wait = match a.status {
             Status::NotStarted | Status::Exited => Some(format!("@{} is not running: it has no context", a.name)),
             _ if saved.is_some() => None,
-            _ if a.window > 0 => {
-                Some(format!("{}K of {}K tokens; its table by category comes once @{}'s turn ends", a.context / 1000, a.window / 1000, a.name))
-            }
+            _ if a.window > 0 => Some(format!("{} tokens; its table by category comes once @{}'s turn ends", of_window(a.context, a.window), a.name)),
             _ => Some(format!("its table by category comes once @{}'s turn ends", a.name)),
         };
         if let Some(w) = wait {
@@ -8269,6 +8267,15 @@ fn context_span(tokens: u64, window: u64) -> Option<(String, Style)> {
         _ => Color::Red,
     };
     Some((format!("{pct}%"), Style::default().fg(color)))
+}
+
+/// A member's tokens of its window, "97K of 200K"; "? of 200K" from a
+/// compaction until its next reply counts them (0, Fable via semih #8035).
+fn of_window(tokens: u64, window: u64) -> String {
+    match tokens {
+        0 => format!("? of {}K", window / 1000),
+        t => format!("{}K of {}K", t / 1000, window / 1000),
+    }
 }
 
 /// A diff's line `l` as Claude Code draws it: a removed or added one its

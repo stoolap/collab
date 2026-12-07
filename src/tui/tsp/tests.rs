@@ -86,6 +86,11 @@ fn the_context_picker_says_a_member_in_a_turn_answers_after_it() {
     app.submit("/context");
     let picker = app.context_picker().to_json().to_string();
     assert!(picker.contains("40K of 1000K tokens; its table by category comes once @alice's turn ends") && picker.contains("\"asked\""), "{picker}");
+    // compacted, its size is unknown until its next reply counts it, not 0K
+    app.agents[0].context = 0;
+    let picker = app.context_picker().to_json().to_string();
+    assert!(picker.contains("? of 1000K tokens; its table") && !picker.contains("0K of"), "{picker}");
+    app.agents[0].context = 40_000;
     // its close is an X, as every picker's (semih #4341, #4792)
     assert!(picker.contains(r#""role":"collab.context""#) && SHEET.contains("\n.pk-esc::before { content: '×';"), "{picker}");
     // and no bare count stands beside it, only Branch's "N rows" (semih #4801)
@@ -2297,6 +2302,10 @@ fn an_idle_tray_card_says_how_long_its_prompt_cache_stays_warm() {
     app.agents[0].cache = Some((Instant::now() - Duration::from_secs(3700), hour));
     let c = card(&app);
     assert!(c.contains("cache cold · next wake re-sends ~151k") && c.contains("warning"), "{c}");
+    // compacted, how much it re-sends is not known
+    app.agents[0].context = 0;
+    let c = card(&app);
+    assert!(c.contains("cache cold") && !c.contains("re-sends"), "{c}");
 }
 
 #[test]

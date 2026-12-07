@@ -338,6 +338,8 @@ pub(in crate::tui) fn cache_state(a: &Agent) -> Option<(String, bool)> {
     let (t, ttl) = a.cache.filter(|_| a.status == Status::Idle)?;
     Some(match ttl.checked_sub(t.elapsed()) {
         Some(left) => (format!("cache warm · {}m left", left.as_secs().div_ceil(60)), false),
+        // nor how much, from a compaction until its next reply counts it
+        None if a.context == 0 => ("cache cold".to_owned(), true),
         None => (format!("cache cold · next wake re-sends ~{}k", a.context.div_ceil(1000)), true),
     })
 }

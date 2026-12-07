@@ -2485,6 +2485,26 @@ fn a_background_shell_and_subagent_are_in_the_status_line_to_peek_and_open() {
 }
 
 #[test]
+fn a_context_not_counted_since_its_compaction_is_unknown_not_0k() {
+    let mut app = App::offline(&["alice"]);
+    app.agents[0].status = Status::Working;
+    app.agents[0].window = 200_000;
+    app.agent_event(0, AgentEvent::Compacted { auto: true, before: 160_000, after: 0 });
+    app.submit("/context");
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+    let mut draw = |app: &mut App| {
+        term.draw(|f| app.draw(f)).unwrap();
+        buffer_text(term.backend().buffer(), false)
+    };
+    let s = draw(&mut app);
+    assert!(s.contains("@alice  ? of 200K") && s.contains("? of 200K tokens; its table") && !s.contains("0K of"), "{s}");
+    // its next reply counts it
+    app.agent_event(0, AgentEvent::Context(97_000, None));
+    let s = draw(&mut app);
+    assert!(s.contains("@alice  97K of 200K") && s.contains("97K of 200K tokens; its table"), "{s}");
+}
+
+#[test]
 fn context_with_no_one_named_is_a_picker_with_the_picked_ones_table() {
     let mut app = App::offline(&["alice", "bob"]);
     app.submit("/context");

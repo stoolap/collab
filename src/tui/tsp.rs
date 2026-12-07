@@ -1650,7 +1650,7 @@ impl App {
         // branch against the main checkout
         let mut facts = Vec::new();
         if a.window > 0 {
-            facts.push(format!("{}K of {}K tokens", a.context / 1000, a.window / 1000));
+            facts.push(format!("{} tokens", super::of_window(a.context, a.window)));
         }
         if a.cost() > 0.0 {
             facts.push(format!("${:.2}", a.cost()));
@@ -2116,7 +2116,7 @@ impl App {
         let items = members
             .iter()
             .map(|a| {
-                let context = if a.window > 0 { format!("{}K of {}K tokens", a.context / 1000, a.window / 1000) } else { String::new() };
+                let context = if a.window > 0 { format!("{} tokens", super::of_window(a.context, a.window)) } else { String::new() };
                 ui::item(format!("@{}", a.name)).key(a.name.clone()).detail(context).value(super::spent(a)).into()
             })
             .collect::<Vec<Node<Msg>>>();
@@ -2419,7 +2419,7 @@ impl App {
         // row's badge and meter label, which tern cuts or does not draw
         let mut facts = Vec::new();
         if a.window > 0 {
-            facts.push(format!("{}K of {}K tokens", a.context / 1000, a.window / 1000));
+            facts.push(format!("{} tokens", super::of_window(a.context, a.window)));
         }
         if let Some(&(ahead, behind)) = self.branches.get(&a.name) {
             facts.push(format!("collab/{} {}", a.name, super::ahead_behind(ahead, behind)));
@@ -3174,7 +3174,7 @@ impl App {
                 let mut item = PickerItem::new(&a.name, format!("@{}", a.name));
                 item.mark = Some(serde_json::json!({"text": a.name, "seed": a.name}));
                 if a.window > 0 {
-                    item.detail = Some(format!("{}K of {}K tokens", a.context / 1000, a.window / 1000).into());
+                    item.detail = Some(format!("{} tokens", super::of_window(a.context, a.window)).into());
                 }
                 if a.context_waits() {
                     item.badges.push(BadgeSpec::new("asked").tone(Tone::Info));
@@ -3191,7 +3191,7 @@ impl App {
                 // a saved table is shown meanwhile, brought to now
                 _ if saved.is_some() => None,
                 _ if a.window > 0 => {
-                    Some(format!("{}K of {}K tokens; its table by category comes once @{}'s turn ends", a.context / 1000, a.window / 1000, a.name))
+                    Some(format!("{} tokens; its table by category comes once @{}'s turn ends", super::of_window(a.context, a.window), a.name))
                 }
                 _ => Some(format!("its table by category comes once @{}'s turn ends", a.name)),
             };
