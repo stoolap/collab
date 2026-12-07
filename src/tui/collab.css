@@ -12,6 +12,18 @@
 .sf-status[data-role='collab.beside'] .sf-seg { max-width: 100%; min-width: 0; }
 .sf-status[data-role='collab.beside'] .sf-seg-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sf-col.sf-tray .sf-col[data-role='omp.tray.peek'] > .sf-col[data-role='omp.tray.tail'] { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
+/* with every card in view, each one's bar under the cards stands under its card: it starts where the card does and is as
+   wide, and only the last gives way to the counts and Tape (semih #7952); with more cards than fit, the bars stay tern's map */
+.sf-col.sf-tray:not(.more-l, .more-r) .sf-tray-lane { left: 20px; right: 0; }
+/* the bars span the lane, as the cards do, on its top edge: the counts and Tape stand under the last, not beside it */
+.sf-col.sf-tray:not(.more-l, .more-r) .sf-tray-scrub { position: static; }
+.sf-col.sf-tray:not(.more-l, .more-r) .sf-tray-segs { top: -1px; }
+.sf-col.sf-tray:not(.more-l, .more-r) .sf-tray-win { display: none; }
+/* a bar's marks (picked, seen, failed) hang under it, clear of the card's last line */
+.sf-col.sf-tray:not(.more-l, .more-r) .sf-tray-segs > i.sel::after, .sf-col.sf-tray:not(.more-l, .more-r) .sf-tray-segs > i.viewed::before,
+.sf-col.sf-tray:not(.more-l, .more-r) .sf-tray-segs > i > .sf-fg { bottom: auto; top: 5px; }
+.sf-col.sf-tray:not(.more-l, .more-r) .sf-tray-segs > i.sel.viewed::after { bottom: auto; top: 9px; }
+.sf-col.sf-tray:not(.more-l, .more-r) .sf-tray-tape { margin-right: 8px; }
 .sf-row[data-role='omp.hud.activity'] > [data-role='omp.hud.todo'] { margin-right: 0; }
 :where(*) { overflow-wrap: break-word; }
 [data-role='omp.queue.item'] > .sf-text[data-role='omp.queue.count'] { flex: none; position: relative; top: 3px; }
