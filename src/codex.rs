@@ -16,6 +16,9 @@
 //! as the `AgentEvent`s a Claude Code member's stream-json gives (task
 //! 763). What app-server sends is in tests/codex, from task 755's spike.
 
+use std::collections::HashMap;
+use std::io::{self, Write};
+
 use serde_json::{Value, json};
 
 use crate::agents::{AgentEvent, Init, Limit};
@@ -108,6 +111,174 @@ impl Reader {
             _ => {}
         }
         out
+    }
+}
+
+/// The server requests `Reader` turns into Asks, which the person answers;
+/// app-server's other requests are refused at once, as nothing would
+/// answer them and its turn would wait for ever.
+const ASKED: [&str; 2] = ["item/commandExecution/requestApproval", "item/fileChange/requestApproval"];
+
+/// A Codex member's requests to its app-server, JSON-RPC over its stdin
+/// (task 764). The UI thread asks; the reader thread hands it each line
+/// app-server sends (`heard`), whose answers give the thread and the turn
+/// the next requests name. A request that needs one not yet known waits
+/// for it: the first turn for the thread, an interrupt for its turn.
+///
+/// Opening: initialize, then hooks/list for the hash of collab's hook,
+/// which the thread's config trusts (app-server ignores
+/// --dangerously-bypass-hook-trust), then thread/start or thread/resume.
+pub struct Rpc {
+    out: Box<dyn Write + Send>,
+    next: u64,
+    /// The method of each request not yet answered, by its id.
+    asked: HashMap<u64, String>,
+    thread: Option<String>,
+    turn: Option<String>,
+    /// The thread's model, which a turn's collaborationMode names.
+    model: String,
+    /// collab's hook command, as hooks/list gives it back.
+    hook: String,
+    /// thread/start or thread/resume, sent once the hook is trusted.
+    open: Option<(String, Value)>,
+    waiting: Vec<(String, Value)>,
+}
+
+impl Rpc {
+    /// Starts the opening: `open` is thread/start or thread/resume with its
+    /// params, `hook` the PreToolUse command it must trust.
+    pub fn new(out: Box<dyn Write + Send>, hook: String, open: (&str, Value)) -> io::Result<Rpc> {
+        let cwd = open.1["cwd"].clone();
+        let mut rpc = Rpc {
+            out,
+            next: 0,
+            asked: HashMap::new(),
+            thread: None,
+            turn: None,
+            model: String::new(),
+            hook,
+            open: Some((open.0.to_owned(), open.1)),
+            waiting: Vec::new(),
+        };
+        let client = json!({"name": "collab", "title": "collab", "version": env!("CARGO_PKG_VERSION")});
+        // plan mode's collaborationMode is experimental
+        rpc.request("initialize", json!({"clientInfo": client, "capabilities": {"experimentalApi": true}}))?;
+        rpc.line(&json!({"jsonrpc": "2.0", "method": "initialized"}))?;
+        rpc.request("hooks/list", json!({"cwds": [cwd]}))?;
+        Ok(rpc)
+    }
+
+    /// Sends `method` now, or once the thread (and, for an interrupt, the
+    /// turn) it names is known. A turn's `collaborationMode` is given as
+    /// its mode alone ("plan", "default"); the thread's model fills it in.
+    pub fn request(&mut self, method: &str, params: Value) -> io::Result<()> {
+        let ready = match method {
+            "initialize" | "hooks/list" | "thread/start" | "thread/resume" => true,
+            "turn/interrupt" => self.thread.is_some() && self.turn.is_some(),
+            _ => self.thread.is_some(),
+        };
+        if !ready {
+            self.waiting.push((method.to_owned(), params));
+            return Ok(());
+        }
+        let mut params = params;
+        if let (Some(t), Some(p)) = (&self.thread, params.as_object_mut()) {
+            p.entry("threadId").or_insert(t.as_str().into());
+            if method == "turn/interrupt"
+                && let Some(turn) = &self.turn
+            {
+                p.insert("turnId".into(), turn.as_str().into());
+            }
+            if let Some(mode) = p.get("collaborationMode").and_then(Value::as_str).map(str::to_owned) {
+                let model = p.get("model").and_then(Value::as_str).unwrap_or(&self.model).to_owned();
+                p.insert("collaborationMode".into(), json!({"mode": mode, "settings": {"model": model}}));
+            }
+        }
+        self.next += 1;
+        self.asked.insert(self.next, method.to_owned());
+        self.line(&json!({"jsonrpc": "2.0", "id": self.next, "method": method, "params": params}))
+    }
+
+    /// Answers app-server's request `id` (an approval) with `result`.
+    pub fn respond(&mut self, id: Value, result: Value) -> io::Result<()> {
+        self.line(&json!({"jsonrpc": "2.0", "id": id, "result": result}))
+    }
+
+    fn line(&mut self, msg: &Value) -> io::Result<()> {
+        let mut line = serde_json::to_vec(msg)?;
+        line.push(b'\n');
+        self.out.write_all(&line)?;
+        self.out.flush()
+    }
+
+    /// Sends what waited and can go now, in the order it was asked.
+    fn flush(&mut self) -> io::Result<()> {
+        for (method, params) in std::mem::take(&mut self.waiting) {
+            self.request(&method, params)?;
+        }
+        Ok(())
+    }
+
+    /// Takes in a line from app-server: an answer to a request, the turn
+    /// starting or ending, or a request of its own. What it means for the
+    /// member beyond `Reader`'s events: its thread (`Session`), or a turn
+    /// that cannot run (`TurnEnd` with the error).
+    pub fn heard(&mut self, m: &Value) -> io::Result<Vec<AgentEvent>> {
+        let fail = |error: String| vec![AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error }];
+        let error = m["error"]["message"].as_str().map(str::to_owned);
+        match (m["method"].as_str(), m.get("id")) {
+            (Some("turn/started"), _) => {
+                self.turn = m["params"]["turn"]["id"].as_str().map(str::to_owned);
+                self.flush()?;
+            }
+            (Some("turn/completed"), _) => self.turn = None,
+            (Some(method), Some(id)) if !ASKED.contains(&method) => {
+                self.line(&json!({"jsonrpc": "2.0", "id": id, "error": {"code": -32601, "message": "collab does not answer this request"}}))?;
+            }
+            (None, Some(id)) => match self.asked.remove(&id.as_u64().unwrap_or(0)).as_deref() {
+                Some("hooks/list") => {
+                    let hooks = m["result"]["data"].as_array().into_iter().flatten().flat_map(|d| d["hooks"].as_array().into_iter().flatten());
+                    let ours = hooks.into_iter().find(|h| h["command"] == self.hook.as_str());
+                    // unguarded, a member would run what collab's rules refuse
+                    let Some(h) = ours else {
+                        return Ok(fail(format!("codex did not load collab's hook, so the member does not start: {}", error.unwrap_or_default())));
+                    };
+                    let Some((method, mut params)) = self.open.take() else { return Ok(Vec::new()) };
+                    params["config"] = json!({"hooks.state": {h["key"].as_str().unwrap_or_default(): {"trusted_hash": h["currentHash"]}}});
+                    // a resume that fails starts a new thread with these
+                    self.open = Some(("thread/start".into(), params.clone()));
+                    self.request(&method, params)?;
+                }
+                Some(open @ ("thread/start" | "thread/resume")) => {
+                    let Some(e) = error else {
+                        let r = &m["result"];
+                        self.thread = r["thread"]["id"].as_str().map(str::to_owned);
+                        self.model = r["model"].as_str().unwrap_or_default().to_owned();
+                        self.open = None;
+                        self.flush()?;
+                        return Ok(self.thread.clone().map(AgentEvent::Session).into_iter().collect());
+                    };
+                    match self.open.take() {
+                        Some((method, mut params)) if open == "thread/resume" => {
+                            if let Some(p) = params.as_object_mut() {
+                                p.remove("threadId");
+                            }
+                            self.request(&method, params)?;
+                        }
+                        _ => return Ok(fail(format!("codex could not start a thread: {e}"))),
+                    }
+                }
+                Some("turn/start") if error.is_some() => {
+                    // no turn comes for an interrupt to wait for
+                    self.waiting.retain(|(m, _)| m != "turn/interrupt");
+                    return Ok(fail(error.unwrap_or_default()));
+                }
+                Some(method) if error.is_some() => crate::log!("codex: {method}: {}", error.unwrap_or_default()),
+                _ => {}
+            },
+            _ => {}
+        }
+        Ok(Vec::new())
     }
 }
 
@@ -222,5 +393,98 @@ mod tests {
     fn the_plan_s_rate_limit_reads_as_a_usage_window() {
         let limits = read().into_iter().find_map(|e| if let AgentEvent::Limits(l) = e { Some(l) } else { None }).unwrap();
         assert_eq!(limits, [Limit { name: "seven_day".into(), used: 0.85, resets: 1796895171, status: "allowed".into() }]);
+    }
+
+    /// What an Rpc wrote, a line each, taken as it is read.
+    #[derive(Clone, Default)]
+    struct Sink(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl Write for Sink {
+        fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Sink {
+        fn take(&self) -> Vec<Value> {
+            let out = std::mem::take(&mut *self.0.lock().unwrap());
+            String::from_utf8(out).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect()
+        }
+    }
+
+    /// app-server's hooks/list answer (request 2), as task 764 saw it.
+    fn hooks(command: &str) -> Value {
+        let hook =
+            json!({"key": "/<session-flags>/config.toml:pre_tool_use:0:0", "command": command, "currentHash": "sha256:4cff", "trustStatus": "untrusted"});
+        json!({"id": 2, "result": {"data": [{"cwd": "/w", "hooks": [hook]}]}})
+    }
+
+    #[test]
+    fn a_codex_member_opens_its_thread_with_the_hook_trusted_and_its_turns_wait_for_it() {
+        let sink = Sink::default();
+        let open = json!({"cwd": "/w", "sandbox": "danger-full-access", "threadId": "old"});
+        let mut rpc = Rpc::new(Box::new(sink.clone()), "'collab' hook '/d' 'carol'".into(), ("thread/resume", open)).unwrap();
+        let sent = sink.take();
+        let methods: Vec<_> = sent.iter().map(|m| m["method"].as_str().unwrap()).collect();
+        assert_eq!(methods, ["initialize", "initialized", "hooks/list"]);
+        assert_eq!(sent[0]["params"]["capabilities"]["experimentalApi"], true);
+        assert_eq!(sent[2]["params"]["cwds"], json!(["/w"]));
+        // a wake before the thread is open waits for it, as does its interrupt
+        rpc.request("turn/start", json!({"input": [{"type": "text", "text": "hi"}], "collaborationMode": "plan"})).unwrap();
+        rpc.request("turn/interrupt", json!({})).unwrap();
+        assert!(sink.take().is_empty());
+        // the thread's config trusts collab's hook by the hash hooks/list gave
+        assert!(rpc.heard(&hooks("'collab' hook '/d' 'carol'")).unwrap().is_empty());
+        let resume = sink.take();
+        assert_eq!(resume[0]["method"], "thread/resume");
+        assert_eq!(resume[0]["params"]["threadId"], "old");
+        assert_eq!(resume[0]["params"]["config"], json!({"hooks.state": {"/<session-flags>/config.toml:pre_tool_use:0:0": {"trusted_hash": "sha256:4cff"}}}));
+        // a thread gone starts a new one with the same settings
+        assert!(rpc.heard(&json!({"id": 3, "error": {"code": -1, "message": "no rollout"}})).unwrap().is_empty());
+        let start = sink.take();
+        assert_eq!((start[0]["method"].as_str(), start[0]["params"].get("threadId")), (Some("thread/start"), None));
+        assert_eq!(start[0]["params"]["config"], resume[0]["params"]["config"]);
+        // open: its id is the member's session, and the turn goes, on the thread's model
+        let opened = rpc.heard(&json!({"id": 4, "result": {"thread": {"id": "t1"}, "model": "gpt-6.2-astra"}})).unwrap();
+        assert!(matches!(&opened[..], [AgentEvent::Session(id)] if id == "t1"));
+        let turn = sink.take();
+        assert_eq!(turn.len(), 1, "{turn:?}");
+        assert_eq!(turn[0]["method"], "turn/start");
+        assert_eq!(turn[0]["params"]["threadId"], "t1");
+        assert_eq!(turn[0]["params"]["collaborationMode"], json!({"mode": "plan", "settings": {"model": "gpt-6.2-astra"}}));
+        // the interrupt goes once the turn has an id
+        rpc.heard(&json!({"method": "turn/started", "params": {"threadId": "t1", "turn": {"id": "u1"}}})).unwrap();
+        let stop = sink.take();
+        assert_eq!((stop[0]["method"].as_str(), stop[0]["params"]["turnId"].as_str()), (Some("turn/interrupt"), Some("u1")));
+        // an approval is answered by its id; a request nothing answers is refused
+        rpc.respond(json!(0), json!({"decision": "accept"})).unwrap();
+        assert_eq!(sink.take()[0], json!({"jsonrpc": "2.0", "id": 0, "result": {"decision": "accept"}}));
+        rpc.heard(&json!({"id": 7, "method": "item/tool/requestUserInput", "params": {}})).unwrap();
+        assert_eq!(sink.take()[0]["error"]["code"], -32601);
+        rpc.heard(&json!({"id": 8, "method": "item/commandExecution/requestApproval", "params": {}})).unwrap();
+        assert!(sink.take().is_empty());
+    }
+
+    #[test]
+    fn a_member_without_collab_s_hook_or_a_turn_that_fails_ends_with_the_error() {
+        let sink = Sink::default();
+        let mut rpc = Rpc::new(Box::new(sink.clone()), "'collab' hook '/d' 'carol'".into(), ("thread/start", json!({"cwd": "/w"}))).unwrap();
+        // unguarded it would run what the rules refuse: no thread opens
+        let ended = rpc.heard(&hooks("echo other")).unwrap();
+        assert!(matches!(&ended[..], [AgentEvent::TurnEnd { is_error: true, error, .. }] if error.contains("collab's hook")));
+        assert_eq!(sink.take().len(), 3);
+        // a turn app-server refuses (a model it lacks) ends, and its interrupt is dropped
+        let mut rpc = Rpc::new(Box::new(sink.clone()), "h".into(), ("thread/start", json!({"cwd": "/w"}))).unwrap();
+        rpc.heard(&hooks("h")).unwrap();
+        rpc.heard(&json!({"id": 3, "result": {"thread": {"id": "t1"}, "model": "m"}})).unwrap();
+        rpc.request("turn/start", json!({"input": []})).unwrap();
+        rpc.request("turn/interrupt", json!({})).unwrap();
+        let ended = rpc.heard(&json!({"id": 4, "error": {"message": "unknown model"}})).unwrap();
+        assert!(matches!(&ended[..], [AgentEvent::TurnEnd { is_error: true, error, .. }] if error == "unknown model"));
+        assert!(rpc.waiting.is_empty());
     }
 }

@@ -24,11 +24,13 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
+use crate::codex;
 use crate::paths::Paths;
 
 /// The permission rules the person allowed always, in the group's data
@@ -422,11 +424,20 @@ pub struct Agent {
     /// Its plan from plan mode waits for its review and the user's
     /// approval: a process starts in plan mode until then.
     pub planning: bool,
+    /// What its process runs, as its model said when it started.
+    pub harness: Harness,
 }
 
 struct Proc {
     child: Child,
-    stdin: ChildStdin,
+    input: Input,
+}
+
+/// Where a process's input goes: Claude Code's stdin, stream-json; codex
+/// app-server's JSON-RPC, which its reader thread shares.
+enum Input {
+    Claude(ChildStdin),
+    Codex(Arc<Mutex<codex::Rpc>>),
 }
 
 impl Agent {
@@ -456,6 +467,7 @@ impl Agent {
             context_asked: false,
             stopped: false,
             planning: false,
+            harness: Harness::Claude,
             removed: false,
             calls: HashMap::new(),
             repeat: None,
@@ -582,8 +594,12 @@ impl Agent {
                 Ok(())
             }
             Status::Idle => {
-                // Claude Code's command, alone in its message: the brief waits
-                self.write(&json!({"type": "user", "message": {"role": "user", "content": COMPACT}}))?;
+                match self.harness {
+                    // Claude Code's command, alone in its message: the brief waits
+                    Harness::Claude => self.write(&json!({"type": "user", "message": {"role": "user", "content": COMPACT}}))?,
+                    // a turn of its own, which ends as any does
+                    Harness::Codex => self.rpc("thread/compact/start", json!({}))?,
+                }
                 self.status = Status::Working;
                 self.compacting = true;
                 self.since.get_or_insert_with(Instant::now);
@@ -602,6 +618,9 @@ impl Agent {
     /// its turn ends (not again when that turn is the /context). A member
     /// not running has no context.
     pub fn ask_context(&mut self) -> io::Result<()> {
+        if self.harness == Harness::Codex && self.proc.is_some() {
+            return Err(io::Error::other("/context is Claude Code's: a Codex member has none"));
+        }
         match self.status {
             Status::Working | Status::Asking => {
                 self.context_due = !self.context_asked;
@@ -621,7 +640,24 @@ impl Agent {
 
     fn send_user(&mut self, text: &str) -> io::Result<()> {
         let text = if self.brief_due { format!("{}\n\n{text}", self.brief_note) } else { text.to_owned() };
-        self.write(&json!({"type": "user", "message": {"role": "user", "content": text}}))?;
+        match self.harness {
+            Harness::Claude => self.write(&json!({"type": "user", "message": {"role": "user", "content": text}}))?,
+            // its model and effort go with each turn; plan mode too, and its
+            // end once the plan is approved
+            Harness::Codex => {
+                let mut turn = json!({
+                    "input": [{"type": "text", "text": text}],
+                    "collaborationMode": if self.planning { "plan" } else { "default" },
+                });
+                if let Some(m) = self.model.as_deref().and_then(|m| m.strip_prefix("openai/")) {
+                    turn["model"] = m.into();
+                }
+                if let Some(e) = &self.effort {
+                    turn["effort"] = e.as_str().into();
+                }
+                self.rpc("turn/start", turn)?;
+            }
+        }
         self.brief_due = false;
         self.status = Status::Working;
         self.doing = None;
@@ -633,9 +669,21 @@ impl Agent {
     /// Code's): a running process switches at once, its next turn on it;
     /// a stopped one starts on it.
     pub fn set_model(&mut self, model: Option<String>, default: Option<&str>) -> io::Result<()> {
+        // another company's model runs in another program: its conversation
+        // cannot go with it, so the member starts a new one there
+        let moves = self.proc.is_some() && Harness::of(model.as_deref().or(default)) != self.harness;
+        if moves && matches!(self.status, Status::Working | Status::Asking) {
+            return Err(io::Error::other(format!("@{} is at work: move it to another company's model once its turn ends", self.name)));
+        }
         self.model = model;
         // a new model reads none of the old one's cache
         self.cache = None;
+        if moves {
+            self.kill();
+            self.session = None;
+            // its next message starts the other program
+            self.status = Status::Exited;
+        }
         if self.proc.is_none() {
             // its last process's model is not the one it starts on next
             if let Some(init) = &mut self.init {
@@ -643,7 +691,11 @@ impl Agent {
             }
             return Ok(());
         }
-        self.write(&set_model(self.model.as_deref().or(default)))
+        match self.harness {
+            Harness::Claude => self.write(&set_model(self.model.as_deref().or(default))),
+            // its next turn carries it
+            Harness::Codex => Ok(()),
+        }
     }
 
     /// Its own effort from now (none: Claude Code's default): a running
@@ -651,21 +703,28 @@ impl Agent {
     /// stays: the model is the same.
     pub fn set_effort(&mut self, effort: Option<String>) -> io::Result<()> {
         self.effort = effort;
-        if self.proc.is_none() {
+        // a Codex member's next turn carries it
+        if self.proc.is_none() || self.harness == Harness::Codex {
             return Ok(());
         }
         self.write(&set_effort(self.effort.as_deref()))
     }
 
     /// Stops the shell `id` it runs in the background; its next
-    /// background_tasks_changed leaves it out.
+    /// background_tasks_changed leaves it out. A Codex member runs none.
     pub fn stop_job(&mut self, id: &str) -> io::Result<()> {
-        self.write(&stop_task(id))
+        match self.harness {
+            Harness::Claude => self.write(&stop_task(id)),
+            Harness::Codex => Ok(()),
+        }
     }
 
     pub fn interrupt(&mut self) -> io::Result<()> {
         if matches!(self.status, Status::Working | Status::Asking) {
-            self.write(&json!({"type": "control_request", "request_id": "stop", "request": {"subtype": "interrupt"}}))?;
+            match self.harness {
+                Harness::Claude => self.write(&json!({"type": "control_request", "request_id": "stop", "request": {"subtype": "interrupt"}}))?,
+                Harness::Codex => self.rpc("turn/interrupt", json!({}))?,
+            }
             self.stopped = true;
         }
         Ok(())
@@ -681,7 +740,8 @@ impl Agent {
     /// Its plan approved: out of plan mode, a running process at once.
     pub fn leave_plan(&mut self, opts: &Options) -> io::Result<()> {
         self.planning = false;
-        if self.proc.is_none() {
+        // a Codex member's next turn leaves plan mode
+        if self.proc.is_none() || self.harness == Harness::Codex {
             return Ok(());
         }
         let mode = self.mode(opts);
@@ -690,6 +750,13 @@ impl Agent {
 
     /// Refuses a permission request with `message`, which it reads.
     pub fn refuse(&mut self, request_id: &str, message: &str) -> io::Result<()> {
+        if self.harness == Harness::Codex {
+            // its plan's Ask is no request: nothing waits for the answer
+            if request_id.starts_with(codex::PLAN_ASK) {
+                return Ok(());
+            }
+            return self.decide(request_id, "decline");
+        }
         self.write(&json!({"type": "control_response", "response": {"subtype": "success", "request_id": request_id, "response": {"behavior": "deny", "message": message}}}))
     }
 
@@ -697,6 +764,14 @@ impl Agent {
     /// suggested rules for the rest of the session; the group keeps them
     /// (see `ALLOWED`).
     pub fn answer(&mut self, request_id: &str, input: &Value, suggestions: &Value, allow: bool, always: bool) -> io::Result<()> {
+        if self.harness == Harness::Codex {
+            let decision = match (allow, always) {
+                (false, _) => "decline",
+                (true, false) => "accept",
+                (true, true) => "acceptForSession",
+            };
+            return self.decide(request_id, decision);
+        }
         let response = if allow {
             let mut r = json!({"behavior": "allow", "updatedInput": input});
             if always && suggestions.as_array().is_some_and(|s| !s.is_empty()) {
@@ -710,11 +785,31 @@ impl Agent {
     }
 
     fn write(&mut self, msg: &Value) -> io::Result<()> {
-        let p = self.proc.as_mut().ok_or_else(|| io::Error::other("not running"))?;
+        let Some(Proc { input: Input::Claude(stdin), .. }) = &mut self.proc else {
+            return Err(io::Error::other("not running"));
+        };
         let mut line = serde_json::to_vec(msg)?;
         line.push(b'\n');
-        p.stdin.write_all(&line)?;
-        p.stdin.flush()
+        stdin.write_all(&line)?;
+        stdin.flush()
+    }
+
+    /// Sends a Codex member's app-server `method` (see `codex::Rpc`).
+    fn rpc(&mut self, method: &str, params: Value) -> io::Result<()> {
+        let Some(Proc { input: Input::Codex(rpc), .. }) = &self.proc else {
+            return Err(io::Error::other("no codex process running"));
+        };
+        rpc.lock().unwrap_or_else(|e| e.into_inner()).request(method, params)
+    }
+
+    /// Answers a Codex member's approval request: its Ask's id is the
+    /// JSON-RPC id, as text.
+    fn decide(&mut self, request_id: &str, decision: &str) -> io::Result<()> {
+        let Some(Proc { input: Input::Codex(rpc), .. }) = &self.proc else {
+            return Err(io::Error::other("no codex process running"));
+        };
+        let id = serde_json::from_str(request_id).unwrap_or_else(|_| request_id.into());
+        rpc.lock().unwrap_or_else(|e| e.into_inner()).respond(id, json!({"decision": decision}))
     }
 
     pub fn on_turn_end(&mut self, cost: f64, window: u64) {
@@ -815,16 +910,33 @@ impl Agent {
         if std::env::var_os(NO_CONNECTORS.0).is_none() {
             cmd.env(NO_CONNECTORS.0, NO_CONNECTORS.1);
         }
-        // this member's own, a KEY=VALUE a line in env/<name> in the data:
-        // a trial on one member, such as a shorter prompt cache (Fable #6921 §2);
-        // a shell's `export X=1` and `X = 1` read as X=1 (Fable via semih #7099)
-        for l in std::fs::read_to_string(paths.data.join("env").join(&self.name)).unwrap_or_default().lines() {
-            let l = l.trim();
-            let l = l.strip_prefix("export ").unwrap_or(l);
-            if let Some((k, v)) = l.split_once('=').map(|(k, v)| (k.trim(), v.trim())).filter(|(k, _)| !k.is_empty() && !k.starts_with('#')) {
-                cmd.env(k, v);
-            }
+        own_env(&mut cmd, paths, &self.name);
+        Ok(cmd)
+    }
+
+    /// codex app-server as this member runs it (task 764): collab's MCP
+    /// server with its tools unasked, and the group's hook, which the
+    /// thread trusts (`codex::Rpc`). It has full access, as a Claude Code
+    /// member has: a sandbox kept the worktree's git dir read-only, so a
+    /// commit asked each time (task 755); the hook is the guard.
+    fn codex(&self, paths: &Paths) -> io::Result<Command> {
+        let exe = crate::paths::exe()?;
+        // TOML's basic strings read JSON's
+        let s = |v: &str| Value::from(v).to_string();
+        let args = ["mcp", "--as", &self.name, "--managed", &paths.root.to_string_lossy()].map(s).join(",");
+        let hook = s(&hook_command(&exe, &paths.data, &self.name));
+        let mut cmd = Command::new("codex");
+        cmd.args(["app-server", "--listen", "stdio://"]);
+        for c in [
+            format!("mcp_servers.collab.command={}", s(&exe.to_string_lossy())),
+            format!("mcp_servers.collab.args=[{args}]"),
+            r#"mcp_servers.collab.default_tools_approval_mode="approve""#.to_owned(),
+            format!(r#"hooks.PreToolUse=[{{matcher=".*",hooks=[{{type="command",command={hook}}}]}}]"#),
+        ] {
+            cmd.arg("-c").arg(c);
         }
+        cmd.current_dir(&self.dir).env("COLLAB_MEMBER", &self.name);
+        own_env(&mut cmd, paths, &self.name);
         Ok(cmd)
     }
 
@@ -835,6 +947,9 @@ impl Agent {
     /// asked aside before; the fork itself is always of the member's latest.
     /// None before it has a session.
     pub fn btw(&self, paths: &Paths, opts: &Options, question: &str) -> io::Result<Option<Command>> {
+        if Harness::of(self.model.as_deref().or(opts.model.as_deref())) == Harness::Codex {
+            return Err(io::Error::other("a side question is Claude Code's: a Codex member has none"));
+        }
         let Some(s) = &self.session else { return Ok(None) };
         // its collab server answers as the member but joins nothing: the
         // member's slot, tasks and reviews stay as they are
@@ -892,6 +1007,10 @@ impl Agent {
     }
 
     fn start(&mut self, paths: &Paths, opts: &Options, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<()> {
+        self.harness = Harness::of(self.model.as_deref().or(opts.model.as_deref()));
+        if self.harness == Harness::Codex {
+            return self.start_codex(paths, opts, ix, tx);
+        }
         let mut cmd = self.claude(paths, opts, "--managed")?;
         // a new session begins with this system prompt and tool list; one
         // it continues began with those kept in the data
@@ -936,11 +1055,82 @@ impl Agent {
         let stdin = child.stdin.take().expect("piped");
         let stdout = child.stdout.take().expect("piped");
         let tx = tx.clone();
-        thread::Builder::new().name(format!("read-{}", self.name)).spawn(move || read(stdout, ix, tx))?;
-        self.proc = Some(Proc { child, stdin });
+        thread::Builder::new().name(format!("read-{}", self.name)).spawn(move || read(stdout, ix, tx, events))?;
+        self.proc = Some(Proc { child, input: Input::Claude(stdin) });
         self.status = Status::Idle;
         // a new process says anew how it started: a collab server failing
         // again after a restart is said again
+        self.init = None;
+        Ok(())
+    }
+
+    /// Starts its codex app-server on its thread (`session`), or a new one
+    /// if it has none or that one cannot be resumed; its brief and place
+    /// are the thread's developer instructions. What collab sends waits in
+    /// `codex::Rpc` until the thread is open.
+    fn start_codex(&mut self, paths: &Paths, opts: &Options, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<()> {
+        let mut cmd = self.codex(paths)?;
+        // Rpc starts a new thread itself when the resume fails; a thread
+        // keeps no Claude Code prompt to compare, nor a reply to rewind to
+        self.resuming = false;
+        self.prompt.clear();
+        self.prompt_stale = false;
+        self.rewind_at = None;
+        if self.session.is_none() {
+            self.cost_before += self.cost_now;
+            self.cost_now = 0.0;
+        }
+        if let Some(note) = self.first_note() {
+            self.brief_note = note;
+            self.brief_due = true;
+        }
+        let brief = crate::mcp::BRIEF.replace("{name}", &self.name).replace("{idle}", crate::mcp::IDLE_MANAGED);
+        let mut open = json!({
+            "cwd": self.dir,
+            "sandbox": "danger-full-access",
+            "approvalPolicy": "on-request",
+            "developerInstructions": format!("{brief}\n\n{}", self.place(paths, &opts.human)),
+        });
+        if let Some(m) = self.model.as_deref().or(opts.model.as_deref()).and_then(|m| m.strip_prefix("openai/")) {
+            open["model"] = m.into();
+        }
+        let open = match &self.session {
+            Some(s) => {
+                open["threadId"] = s.as_str().into();
+                ("thread/resume", open)
+            }
+            None => ("thread/start", open),
+        };
+        let err = std::fs::File::create(paths.data.join(format!("{}.stderr", self.name)))?;
+        let mut child = cmd
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(err)
+            .spawn()
+            .map_err(|e| io::Error::new(e.kind(), format!("starting codex for @{}: {e}", self.name)))?;
+        let stdin = child.stdin.take().expect("piped");
+        let stdout = child.stdout.take().expect("piped");
+        let hook = hook_command(&crate::paths::exe()?, &paths.data, &self.name);
+        let rpc = match codex::Rpc::new(Box::new(stdin), hook, open) {
+            Ok(rpc) => Arc::new(Mutex::new(rpc)),
+            Err(e) => {
+                crate::proc::kill_tree(&mut child);
+                return Err(e);
+            }
+        };
+        let (shared, tx, mut reader) = (rpc.clone(), tx.clone(), codex::Reader::default());
+        let name = self.name.clone();
+        let parse = move |m: Value| {
+            let mut out = shared.lock().unwrap_or_else(|e| e.into_inner()).heard(&m).unwrap_or_else(|e| {
+                crate::log!("collab: writing to @{name}'s codex: {e}");
+                Vec::new()
+            });
+            out.extend(reader.events(m));
+            out
+        };
+        thread::Builder::new().name(format!("read-{}", self.name)).spawn(move || read(stdout, ix, tx, parse))?;
+        self.proc = Some(Proc { child, input: Input::Codex(rpc) });
+        self.status = Status::Idle;
         self.init = None;
         Ok(())
     }
@@ -1033,8 +1223,21 @@ impl Agent {
 
     pub fn kill(&mut self) {
         if let Some(mut p) = self.proc.take() {
-            drop(p.stdin);
+            drop(p.input);
             crate::proc::kill_tree(&mut p.child);
+        }
+    }
+}
+
+/// Member `name`'s own environment, a KEY=VALUE a line in env/<name> in the
+/// data: a trial on one member, such as a shorter prompt cache (Fable #6921
+/// §2); a shell's `export X=1` and `X = 1` read as X=1 (Fable via semih #7099).
+fn own_env(cmd: &mut Command, paths: &Paths, name: &str) {
+    for l in std::fs::read_to_string(paths.data.join("env").join(name)).unwrap_or_default().lines() {
+        let l = l.trim();
+        let l = l.strip_prefix("export ").unwrap_or(l);
+        if let Some((k, v)) = l.split_once('=').map(|(k, v)| (k.trim(), v.trim())).filter(|(k, _)| !k.is_empty() && !k.starts_with('#')) {
+            cmd.env(k, v);
         }
     }
 }
@@ -1188,8 +1391,9 @@ fn size(path: &Path) -> u64 {
     std::fs::read_dir(path).map_or(0, |dirs| dirs.flatten().map(|d| size(&d.path())).sum())
 }
 
-/// Turns one process's stdout into events until it ends.
-fn read(stdout: impl io::Read, ix: usize, tx: Sender<(usize, AgentEvent)>) {
+/// Turns one process's stdout into events until it ends, each line by
+/// `parse`: Claude Code's `events`, or a Codex member's reader.
+fn read(stdout: impl io::Read, ix: usize, tx: Sender<(usize, AgentEvent)>, mut parse: impl FnMut(Value) -> Vec<AgentEvent>) {
     let mut r = BufReader::with_capacity(256 << 10, stdout);
     let mut line = String::new();
     loop {
@@ -1199,7 +1403,7 @@ fn read(stdout: impl io::Read, ix: usize, tx: Sender<(usize, AgentEvent)>) {
             Ok(_) => {}
         }
         let Ok(m) = serde_json::from_str::<Value>(&line) else { continue };
-        for e in events(m) {
+        for e in parse(m) {
             if tx.send((ix, e)).is_err() {
                 return;
             }
@@ -1925,6 +2129,24 @@ mod tests {
         // its answer names the model it runs on now
         let m = json!({"type": "control_response", "response": {"subtype": "success", "request_id": "model", "response": {"model": "claude-haiku-5-5"}}});
         assert!(matches!(&events(m)[..], [AgentEvent::Model(m)] if m == "claude-haiku-5-5"));
+    }
+
+    #[test]
+    fn a_codex_member_runs_app_server_with_collab_s_server_and_hook() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path().to_owned(), dir.path().join("sock"));
+        let a = Agent::new("carol", dir.path().to_owned(), None, None);
+        let args: Vec<String> = a.codex(&paths).unwrap().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(args[..3], ["app-server", "--listen", "stdio://"]);
+        let hook = Value::from(hook_command(&crate::paths::exe().unwrap(), &paths.data, "carol")).to_string();
+        assert!(args.contains(&format!(r#"hooks.PreToolUse=[{{matcher=".*",hooks=[{{type="command",command={hook}}}]}}]"#)), "{args:?}");
+        assert!(args.iter().any(|a| a.starts_with(r#"mcp_servers.collab.args=["mcp","--as","carol","--managed","#)), "{args:?}");
+        assert!(args.contains(&r#"mcp_servers.collab.default_tools_approval_mode="approve""#.to_owned()));
+        // a side question and /context are Claude Code's
+        let mut a = Agent::new("carol", dir.path().to_owned(), None, Some("t1".into()));
+        a.model = Some("openai/gpt-6.2-astra".into());
+        let opts = Options { model: None, permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None };
+        assert!(a.btw(&paths, &opts, "q").is_err());
     }
 
     #[test]
