@@ -746,7 +746,7 @@ const COMMANDS: &[(&str, &str)] = &[
         "/btw @name Q",
         "ask a member aside, even mid-turn: a fork of its conversation answers without tools; neither it nor the group sees it; the next carries its last 3 (/btw @name alone forgets them)",
     ),
-    ("/spawn name", "add a member while the group runs"),
+    ("/spawn name", "add a member while the group runs; a model after the name: on it"),
     ("/kill @name", "stop a member and take it out; its claimed tasks reopen"),
     ("/rename name", "name this session: shown here, in the terminal's title and in the members' Claude Code sessions; /rename - takes your name away"),
     ("/restart", "build collab if it is this project's, then stop every member and start again; members go on with their conversations"),
@@ -3941,21 +3941,33 @@ impl App {
         }
     }
 
-    /// Adds a member while the group runs; it starts on its first message.
+    /// Adds a member while the group runs, on its own model if given (an
+    /// "openai/…" one runs codex); it starts on its first message.
     fn spawn(&mut self, rest: &str) {
-        let name = rest.trim_start_matches('@');
-        if !valid_name(name) || name == self.opts.human {
-            return self.info("/spawn name: 1 to 32 of a-z 0-9 _ -, not yours".into());
+        let mut words = rest.split_whitespace();
+        let name = words.next().unwrap_or_default().trim_start_matches('@');
+        let model = words.next();
+        let known = |m: &str| MODELS.contains(&m) && m != "default" || m.starts_with("openai/") && m.len() > "openai/".len();
+        if !valid_name(name) || name == self.opts.human || words.next().is_some() || model.is_some_and(|m| !known(m)) {
+            return self.info(format!(
+                "/spawn name [MODEL]: a name of 1 to 32 of a-z 0-9 _ -, not yours; a model of {}, or openai/…",
+                MODELS.iter().filter(|m| **m != "default").copied().collect::<Vec<_>>().join(", ")
+            ));
         }
         match agents::find(&self.agents, name) {
             Some(i) if !self.agents[i].removed => return self.info(format!("@{name} is already a member")),
+            // its session goes on: /model switches what it runs on
+            Some(_) if model.is_some() => return self.info(format!("/spawn {name} brings it back on its own model; /model @{name} then switches it")),
             Some(i) => {
                 self.agents[i].removed = false;
                 self.agents[i].status = Status::NotStarted;
             }
             None => {
                 let dir = agents::workdir(&self.paths, name);
-                self.agents.push(Agent::new(name, dir, None, None));
+                let mut a = Agent::new(name, dir, None, None);
+                a.model = model.map(str::to_owned);
+                self.agents.push(a);
+                self.keep_picks();
                 self.turns.push((false, None));
                 self.runs.push(None);
                 self.live.push(None);

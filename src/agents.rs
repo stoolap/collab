@@ -299,6 +299,25 @@ pub struct Job {
 /// How many side questions (/btw) a member's next one carries.
 pub const SIDE: usize = 3;
 
+/// What a member runs: Claude Code, or OpenAI's codex.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Harness {
+    #[default]
+    Claude,
+    Codex,
+}
+
+impl Harness {
+    /// What runs `model`, by its company: "openai/gpt-…" codex; any other,
+    /// "anthropic/…" or a bare "opus", Claude Code (semih #7321).
+    pub fn of(model: Option<&str>) -> Harness {
+        match model {
+            Some(m) if m.starts_with("openai/") => Harness::Codex,
+            _ => Harness::Claude,
+        }
+    }
+}
+
 pub struct Agent {
     pub name: String,
     pub dir: PathBuf,
@@ -1416,6 +1435,14 @@ pub fn find(agents: &[Agent], name: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_models_company_names_its_harness() {
+        assert_eq!(Harness::of(Some("openai/gpt-6.2-astra")), Harness::Codex);
+        assert_eq!(Harness::of(Some("anthropic/claude-opus-5-5")), Harness::Claude);
+        assert_eq!(Harness::of(Some("opus")), Harness::Claude);
+        assert_eq!(Harness::of(None), Harness::Claude);
+    }
 
     #[test]
     fn a_heredoc_argument_reads_as_its_first_line() {

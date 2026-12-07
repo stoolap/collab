@@ -3789,3 +3789,32 @@ fn a_scheduled_task_held_for_one_removed_waits_for_anyone() {
     app.hub.board(&mut board).unwrap();
     assert!(board.contains("measure") && !board.contains("@carol"), "{board}");
 }
+
+#[test]
+fn a_member_spawned_on_a_model_is_kept_on_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::offline(&["alice"]);
+    app.paths = Paths::new(dir.path().to_owned(), dir.path().join("sock"));
+    app.paths.make_data().unwrap();
+    app.submit("/spawn carol openai/gpt-6.2-astra");
+    app.submit("/spawn dan haiku");
+    app.submit("/spawn erin");
+    let harness = |app: &App, i: usize| agents::Harness::of(app.agents[i].model.as_deref());
+    assert_eq!(harness(&app, 1), agents::Harness::Codex);
+    assert_eq!(harness(&app, 2), agents::Harness::Claude);
+    assert_eq!(app.agents[3].model, None);
+    // the next start reads them from picks
+    assert_eq!(app.paths.picks("carol").0.as_deref(), Some("openai/gpt-6.2-astra"));
+    assert_eq!(app.paths.picks("dan").0.as_deref(), Some("haiku"));
+    // not a model: nobody joins
+    for bad in ["/spawn fred gpt", "/spawn fred openai/", "/spawn fred default", "/spawn fred haiku x"] {
+        app.submit(bad);
+    }
+    assert_eq!(app.agents.len(), 4);
+    // back after /kill on its own model; /model switches it
+    app.agents[1].removed = true;
+    app.submit("/spawn carol haiku");
+    assert!(app.agents[1].removed);
+    app.submit("/spawn carol");
+    assert!(!app.agents[1].removed && harness(&app, 1) == agents::Harness::Codex);
+}
