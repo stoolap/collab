@@ -134,8 +134,9 @@ fn ran(args: &[&str], depth: u32) -> Option<String> {
     let (first, rest) = args.get(command_at(args)..)?.split_first()?;
     let name = program(first);
     let in_place = match name {
-        "sed" | "gsed" => sed_in_place(rest),
-        "perl" | "ruby" => switch_in_place(rest),
+        // a scratch file in /tmp is no change to review (Fable #7099 §3)
+        "sed" | "gsed" => sed_in_place(rest) && !scratch(rest, "ef", "ef"),
+        "perl" | "ruby" => switch_in_place(rest) && !scratch(rest, "eEMmIr", "eE"),
         "awk" | "gawk" => rest.windows(2).any(|w| w == ["-i", "inplace"]) || rest.iter().any(|a| matches!(*a, "-iinplace" | "--include=inplace")),
         "bash" | "sh" | "zsh" | "dash" | "eval" if depth < 3 => return inner(name, rest).and_then(|c| runs(&c, depth + 1)),
         "find" if depth < 3 => return found_runs(rest).into_iter().find_map(|cmd| ran(cmd, depth + 1)),
@@ -199,6 +200,31 @@ fn found_runs<'a>(rest: &'a [&'a str]) -> Vec<&'a [&'a str]> {
         i += 1;
     }
     out
+}
+
+/// Whether every file a sed's or perl's `args` change is in /tmp: the
+/// words past its script, the first word that is no flag unless a flag in
+/// `script` gave it (-e). A flag of `takes` at a cluster's end takes the
+/// next word.
+fn scratch(args: &[&str], takes: &str, script: &str) -> bool {
+    let (mut given, mut skip, mut files) = (false, false, Vec::new());
+    for a in args {
+        if std::mem::take(&mut skip) {
+            continue;
+        }
+        match a.strip_prefix('-').filter(|f| !f.is_empty()) {
+            Some(flags) if !flags.starts_with('-') => {
+                if let Some((i, c)) = flags.char_indices().find(|&(_, c)| takes.contains(c)) {
+                    given |= script.contains(c);
+                    skip = i + c.len_utf8() == flags.len();
+                }
+            }
+            Some(_) => {}
+            None if !given => given = true,
+            None => files.push(*a),
+        }
+    }
+    !files.is_empty() && files.iter().all(|f| f.starts_with("/tmp/") && !f.contains("/../"))
 }
 
 /// Whether sed's `args` hold -i, alone or in a cluster (-Ei, -ni, -i.bak),
@@ -542,7 +568,9 @@ fn reads(name: &str, rest: &[&str]) -> bool {
     match name {
         "cat" | "ls" | "grep" | "rg" | "egrep" | "fgrep" | "head" | "tail" | "wc" | "diff" | "cmp" | "file" | "stat" | "du" | "tree" | "realpath"
         | "readlink" | "basename" | "dirname" | "pwd" | "echo" | "printf" | "test" | "[" | "true" | "sort" | "uniq" | "cut" | "jq" | "less" | "nl"
-        | "sha256sum" | "md5sum" | "xxd" | "od" | "strings" => true,
+        | "sha256sum" | "md5sum" | "xxd" | "od" | "strings" | "tac" | "column" | "bat" | "batcat" | "tr" => true,
+        // fd lists, unless it runs a command on what it found
+        "fd" | "fdfind" => !rest.iter().any(|a| matches!(*a, "-x" | "-X" | "--exec" | "--exec-batch") || a.starts_with("--exec")),
         "sed" => sed_written(rest).is_empty(),
         // a program that prints: none that writes (>), pipes or runs
         "awk" | "gawk" | "mawk" => !rest.iter().any(|a| a.starts_with("-f") || a.starts_with("-i") || a.contains(['>', '|']) || a.contains("system")),
@@ -1179,6 +1207,31 @@ mod tests {
         for c in ["awk '{print > \"x\"}' ../alice/a.rs", "python3 -c 'print(1)' ../alice/a.rs", "python3 ../alice/x.py"] {
             assert!(said(c).is_some(), "{c}");
         }
+    }
+
+    #[test]
+    fn a_scratch_file_in_tmp_and_a_read_of_another_s_tree_go_on() {
+        // Fable via semih #7099 §3: refused, though nothing to review changed
+        for c in ["sed -i 's/a/b/' /tmp/x.txt", "sed -i -e s/a/b/ /tmp/a /tmp/b", "perl -pi -e 's/a/b/' /tmp/x", "sed -n -i.bak 1p /tmp/x"] {
+            assert_eq!(runs(c, 0), None, "{c}");
+        }
+        // one file of the worktree among them, or a script taken for a file, is still a change
+        for c in [
+            "sed -i 's/a/b/' src/a.rs",
+            "sed -i 's/a/b/' /tmp/x src/a.rs",
+            "sed -i /tmp/x",
+            "perl -pi -e 's/a/b/' /tmp/x src/a.rs",
+            "sed -i s/a/b/ /tmp/../home/a.rs",
+        ] {
+            assert!(runs(c, 0).is_some(), "{c}");
+        }
+        let data = Path::new("/h/.collab/p/1");
+        let cwd = Path::new("/h/.collab/p/1/worktrees/bob");
+        let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/h")), c);
+        for c in ["tac ../alice/a.log", "column -t ../alice/a.tsv", "fd rs ../alice", "bat ../alice/src/a.rs", "tr a b < ../alice/a.txt"] {
+            assert_eq!(said(c), None, "{c}");
+        }
+        assert!(said("fd -x rm {} . ../alice").is_some());
     }
 
     #[test]
