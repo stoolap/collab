@@ -53,6 +53,10 @@ pub fn run(dir: &Path) -> std::io::Result<bool> {
     let off_path = exe.as_os_str() != "claude";
     let v = output(&exe, &["--version"], None).map(|(ok, v)| if off_path { (ok, format!("{} at {}", first(&v), exe.display())) } else { (ok, v) });
     let mut lines = claude(v, output(&exe, &["auth", "status"], None), key);
+    // only auth_mode is read from it, never the tokens
+    let codex_home = std::env::var_os("CODEX_HOME").map(std::path::PathBuf::from).or_else(|| std::env::home_dir().map(|h| h.join(".codex")));
+    let mode = codex_home.and_then(|h| std::fs::read_to_string(h.join("auth.json")).ok()).and_then(|a| auth_mode(&a));
+    lines.extend(codex(output("codex", &["--version"], None), mode));
     lines.extend(git(output("git", &["--version"], None), output("git", &["rev-parse", "--verify", "HEAD"], Some(root)).is_some_and(|o| o.0), root));
     lines.extend(gh(output("gh", &["--version"], None), output("gh", &["auth", "status"], None).is_some_and(|o| o.0)));
     lines.push(version(update::latest(), update::automatic()));
@@ -108,6 +112,24 @@ fn claude(version: Option<(bool, String)>, auth: Option<(bool, String)>, key: bo
         None => line(Mark::Warn, "claude: could not tell whether it is signed in", "claude auth status"),
     };
     vec![line(Mark::Ok, format!("claude {}", first(&v)), ""), auth]
+}
+
+/// How codex is signed in ("chatgpt", "apikey"), from its auth.json.
+fn auth_mode(json: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    v["auth_mode"].as_str().filter(|m| !m.is_empty()).map(str::to_owned)
+}
+
+/// The codex CLI, which only a Codex member needs, and how it is signed in.
+fn codex(version: Option<(bool, String)>, mode: Option<String>) -> Vec<Line> {
+    let Some((_, v)) = version else {
+        return vec![line(Mark::Warn, "codex: not found: members can only be Claude Code", "install it: npm install -g @openai/codex")];
+    };
+    let auth = match mode {
+        Some(m) => line(Mark::Ok, format!("codex: signed in ({m})"), ""),
+        None => line(Mark::Warn, "codex: not signed in: a Codex member cannot start", "codex login"),
+    };
+    vec![line(Mark::Ok, first(&v).to_owned(), ""), auth]
 }
 
 /// git, and whether the project is a repository with a commit: each
@@ -197,6 +219,13 @@ mod tests {
         assert_eq!(claude(ok("2.1.0"), Some((false, "error".into())), false)[1].mark, Mark::Warn);
         let none = claude(None, None, false);
         assert!(none.len() == 1 && none[0].mark == Mark::Bad && none[0].fix.contains("npm install"));
+        // codex: signed in from auth.json's auth_mode; not signed in; not there
+        let mode = auth_mode(r#"{"auth_mode": "chatgpt", "tokens": {"id_token": "x"}}"#);
+        assert_eq!(codex(ok("codex-cli 0.172.0\n"), mode).iter().map(shown).collect::<Vec<_>>(), ["✓ codex-cli 0.172.0", "✓ codex: signed in (chatgpt)"]);
+        assert_eq!(auth_mode(r#"{"OPENAI_API_KEY": null}"#), None);
+        assert_eq!(auth_mode("not json"), None);
+        assert_eq!(shown(&codex(ok("codex-cli 0.172.0"), None)[1]), "! codex: not signed in: a Codex member cannot start → codex login");
+        assert_eq!(codex(None, None)[0].mark, Mark::Warn);
         // git: a repository, or not; gh: signed in or not, or not there
         assert_eq!(git(ok("git version 2.53.0"), true, Path::new("/r"))[1].mark, Mark::Ok);
         let bare = git(ok("git version 2.53.0"), false, Path::new("/r"));
