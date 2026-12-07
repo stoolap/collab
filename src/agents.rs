@@ -385,7 +385,7 @@ pub struct Agent {
     compact_due: bool,
     /// Its turn is a /compact: neither its end nor a merge on the way
     /// compacts it again.
-    compacting: bool,
+    pub compacting: bool,
     /// The session it continues began with another system prompt or tool
     /// list than this process's, which a resumed session keeps until a
     /// compaction takes this one (Fable via semih #7099 §1.3).

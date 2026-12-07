@@ -7,7 +7,11 @@ pub(super) fn app() -> App {
 #[test]
 fn a_compacted_member_is_told_what_it_holds_and_owes() {
     let mut app = App::offline(&["alice", "bob", "carol"]);
-    let compacted = |app: &mut App, i: usize| app.agent_event(i, AgentEvent::Compacted { auto: true, before: 0, after: 0 });
+    // one collab asked for: a turn of its own
+    let compacted = |app: &mut App, i: usize| {
+        app.agents[i].compacting = true;
+        app.agent_event(i, AgentEvent::Compacted { auto: false, before: 0, after: 0 })
+    };
     let mine = app.hub.add_task("lexer", "alice", None, &["a test for tabs"], i64::MAX, &mut String::new()).unwrap().unwrap();
     let theirs = app.hub.add_task("parser", "bob", None, &[], i64::MAX, &mut String::new()).unwrap().unwrap();
     let done = app.hub.add_task("planner", "alice", None, &[], i64::MAX, &mut String::new()).unwrap().unwrap();
@@ -21,6 +25,16 @@ fn a_compacted_member_is_told_what_it_holds_and_owes() {
         })
         .unwrap();
     app.agents[0].status = Status::Working;
+    // one in the middle of its work: it goes on in that turn, and a note
+    // at its end would start another for nothing (#7099 §2.9)
+    app.agent_event(0, AgentEvent::Compacted { auto: true, before: 0, after: 0 });
+    assert!(app.agents[0].queue.is_empty());
+    // a review whose check still runs is not owed yet
+    app.hub.check_start(theirs, "c1");
+    compacted(&mut app, 0);
+    assert!(!app.agents[0].queue.last().expect("no note").1.contains("waits on your review"));
+    app.agents[0].queue.clear();
+    app.hub.check_end(theirs, "c1");
     compacted(&mut app, 0);
     let note = &app.agents[0].queue.last().expect("no note").1;
     assert_eq!(
@@ -2539,8 +2553,10 @@ fn a_merge_compacts_a_context_past_100k_or_half_a_small_window() {
     assert!(compacts(220_000, 1_000_000, COMPACT_AT));
     // a window under 200k: its half
     assert!(!compacts(59_999, 120_000, COMPACT_AT) && compacts(60_000, 120_000, COMPACT_AT));
-    // no window known yet: not
-    assert!(!compacts(300_000, 0, COMPACT_AT));
+    // no window known yet, as in the first turn after a start: the
+    // smallest, 200k (#7099 §2.10)
+    assert!(!compacts(99_999, 0, COMPACT_AT) && compacts(100_000, 0, COMPACT_AT));
+    assert!(compacts(100_000, 0, TURN_COMPACT_AT));
     // a turn with no task: 150k, or half a window under 300k
     assert!(!compacts(149_999, 1_000_000, TURN_COMPACT_AT) && compacts(150_000, 1_000_000, TURN_COMPACT_AT));
     assert!(compacts(100_000, 200_000, TURN_COMPACT_AT));

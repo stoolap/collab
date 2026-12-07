@@ -2829,8 +2829,12 @@ impl App {
                 // the board it read may be gone from its context: whole again
                 self.hub.forget_board(&name);
                 // a summary may drop what it holds and owes: the board's word
-                // on it, after the turn under way (alive only: no start)
-                if let Some(note) = self.compacted_note(&name)
+                // on it, after the turn under way (alive only: no start);
+                // only after one collab asked for, a turn of its own: one
+                // in the middle of its work goes on in that turn, and the
+                // note at its end would start another for nothing (#7099 §2.9)
+                if self.agents[i].compacting
+                    && let Some(note) = self.compacted_note(&name)
                     && matches!(self.agents[i].status, Status::Idle | Status::Working | Status::Asking)
                 {
                     self.tell(i, 0, note);
@@ -4124,10 +4128,12 @@ impl App {
     /// tasks it holds, with what they are accepted on, its own in review,
     /// and the reviews it owes; none when it holds no task and owes no
     /// review: with only its own in review it has nothing to do, and the
-    /// note would start a turn for nothing.
+    /// note would start a turn for nothing. A review whose check still
+    /// runs is not owed yet: collab wakes its reviewer once it passes.
     fn compacted_note(&self, name: &str) -> Option<String> {
         let mut held = Vec::new();
         self.hub.write(|s| s.held(&mut held)).ok()?;
+        held.retain(|h| !(h.review && h.reviewer.as_deref() == Some(name) && self.hub.checking(h.id)));
         if !held.iter().any(|h| (h.owner == name && !h.review) || (h.review && h.reviewer.as_deref() == Some(name))) {
             return None;
         }
@@ -8226,9 +8232,12 @@ fn pr_url(text: &str) -> Option<&str> {
 /// Whether a member is compacted: its context is past `at`, or past half
 /// a smaller window. Every call reads the whole context, and with a 1M
 /// window half of it would be 500k, which a member's context rarely
-/// reaches: it would run on at 200k and more.
+/// reaches: it would run on at 200k and more. A window not known yet (0,
+/// before the first turn's end after a start) is taken as the smallest,
+/// 200k, so a merge in that turn compacts too (#7099 §2.10).
 fn compacts(context: u64, window: u64, at: u64) -> bool {
-    window > 0 && context >= at.min(window / 2)
+    let window = if window == 0 { 200_000 } else { window };
+    context >= at.min(window / 2)
 }
 
 /// The context past which a member whose branch just merged is compacted.
