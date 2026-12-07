@@ -88,7 +88,7 @@ impl Paths {
 
     /// Keeps the members the group runs with, for the next start.
     pub fn keep_members(&self, names: &[String]) -> io::Result<()> {
-        std::fs::write(self.data.join(MEMBERS), names.join(","))
+        whole(&self.data.join(MEMBERS), &names.join(","))
     }
 
     /// The model and effort the person picked for `name` (none: collab's
@@ -105,13 +105,13 @@ impl Paths {
         for (name, model, effort) in picks.filter(|(_, m, e)| m.is_some() || e.is_some()) {
             text.push_str(&format!("{name} {} {}\n", model.unwrap_or("-"), effort.unwrap_or("-")));
         }
-        std::fs::write(self.data.join(PICKS), text)
+        whole(&self.data.join(PICKS), &text)
     }
 
     /// Notes that member `old` is being renamed `new`, before anything
     /// moves: a start that finds it finishes the rename (Alice #8249).
     pub fn begin_rename(&self, old: &str, new: &str) -> io::Result<()> {
-        std::fs::write(self.data.join(RENAME), format!("{old} {new}"))
+        whole(&self.data.join(RENAME), &format!("{old} {new}"))
     }
 
     /// The rename a stopped collab left half done: (old, new).
@@ -128,11 +128,17 @@ impl Paths {
 
     /// Calls `old` `new` in the kept members and picks.
     pub fn rename_kept(&self, old: &str, new: &str) -> io::Result<()> {
-        if let Some(names) = self.last_members() {
-            let names: Vec<String> = names.split(',').map(|n| if n == old { new.to_owned() } else { n.to_owned() }).collect();
+        // none kept is nothing to rename; one unread is an error
+        let read = |file: &str| match std::fs::read_to_string(self.data.join(file)) {
+            Ok(text) => Ok(Some(text)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        };
+        if let Some(names) = read(MEMBERS)? {
+            let names: Vec<String> = names.trim().split(',').map(|n| if n == old { new.to_owned() } else { n.to_owned() }).collect();
             self.keep_members(&names)?;
         }
-        let Ok(text) = std::fs::read_to_string(self.data.join(PICKS)) else {
+        let Some(text) = read(PICKS)? else {
             return Ok(());
         };
         let lines: Vec<String> = text
@@ -142,8 +148,16 @@ impl Paths {
                 _ => format!("{l}\n"),
             })
             .collect();
-        std::fs::write(self.data.join(PICKS), lines.concat())
+        whole(&self.data.join(PICKS), &lines.concat())
     }
+}
+
+/// Writes `text` to `path` whole or not at all: a stop mid-write leaves
+/// the old file, not a cut one (Alice #8271).
+fn whole(path: &Path, text: &str) -> io::Result<()> {
+    let tmp = path.with_extension("new");
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, path)
 }
 
 /// The file in a project's data that holds a rename under way: "old new".

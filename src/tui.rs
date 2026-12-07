@@ -830,24 +830,21 @@ fn keycap(id: &str) -> String {
 
 /// Finishes the /rename a stopped collab left half done (Alice #8249):
 /// its branch, worktree, env file, rows and kept members and picks all
-/// under the new name. The rename, (old, new); none when none was left,
-/// or when finishing it failed, which the next start tries again.
-fn finish_rename(paths: &Paths, hub: &Hub) -> Option<(String, String)> {
-    let (old, new) = paths.pending_rename()?;
-    let done = agents::finish_tree(paths, &old, &new)
-        .and_then(|()| hub.write(|s| if s.known(&old)? && !s.known(&new)? { s.rename_member(&old, &new) } else { Ok(()) }).map_err(|e| e.to_string()))
-        .and_then(|()| paths.rename_kept(&old, &new).map_err(|e| e.to_string()));
-    match done {
-        Ok(()) => {
-            paths.end_rename();
-            crate::log!("collab: finished renaming @{old} to @{new}");
-            Some((old, new))
-        }
-        Err(e) => {
-            crate::log!("collab: finishing the rename of @{old} to @{new}: {e}");
-            None
-        }
-    }
+/// under the new name. The rename, (old, new); none when none was left.
+/// One that cannot be finished stops the start, its record kept for the
+/// next (Alice #8271): no member starts half moved.
+fn finish_rename(paths: &Paths, hub: &Hub) -> io::Result<Option<(String, String)>> {
+    let Some((old, new)) = paths.pending_rename() else {
+        return Ok(None);
+    };
+    // its rows under the new name already when the old has none
+    agents::finish_tree(paths, &old, &new)
+        .and_then(|()| hub.write(|s| if s.known(&old)? { s.rename_member(&old, &new) } else { Ok(()) }).map_err(|e| e.to_string()))
+        .and_then(|()| paths.rename_kept(&old, &new).map_err(|e| e.to_string()))
+        .map_err(|e| io::Error::other(format!("finishing the rename of @{old} to @{new}, which collab stopped in: {e}")))?;
+    paths.end_rename();
+    crate::log!("collab: finished renaming @{old} to @{new}");
+    Ok(Some((old, new)))
 }
 
 /// Runs the screen until the user quits. Returns whether the user asked
@@ -890,7 +887,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
     agents::main_tree(&paths);
     // a /rename collab stopped in, finished: the members read before it
     // under their new names
-    let renamed = finish_rename(&paths, &hub);
+    let renamed = finish_rename(&paths, &hub)?;
     let names: Vec<String> = names.into_iter().map(|n| renamed.as_ref().filter(|(old, _)| *old == n).map_or(n, |(_, new)| new.clone())).collect();
     let agents: Vec<Agent> = names
         .iter()
@@ -4720,8 +4717,9 @@ impl App {
             Ok(Some(why)) => return self.info(format!("/rename @{old}: {why}; rename it once that is done")),
             Err(e) => return self.error(format!("database error: {e}")),
         }
-        // a collab stopped from here on finishes it at its next start
-        if let Err(e) = self.paths.begin_rename(old, new) {
+        // a collab stopped from here on finishes it at its next start: onto
+        // nothing of another's (Alice #8271)
+        if let Err(e) = agents::rename_free(&self.paths, new).and_then(|()| self.paths.begin_rename(old, new).map_err(|e| e.to_string())) {
             return self.error(format!("could not rename @{old}: {e}"));
         }
         let dir = match agents::rename_tree(&self.paths, old, new) {
