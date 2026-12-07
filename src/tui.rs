@@ -1141,7 +1141,6 @@ fn first_line(text: &str) -> String {
     }
 }
 
-/// A usage limit's window as said: "five_hour" is "5-hour".
 /// What member `a` spent: dollars, or for a Codex member its plan, whose
 /// share /spend's Codex limits show.
 fn spent(a: &Agent) -> String {
@@ -1151,6 +1150,7 @@ fn spent(a: &Agent) -> String {
     }
 }
 
+/// A usage limit's window as said: "five_hour" is "5-hour".
 fn limit_name(name: &str) -> String {
     // a Codex member's plan's, apart from Claude's (codex::window_name)
     if let Some(n) = name.strip_prefix("codex_") {

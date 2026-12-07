@@ -82,9 +82,6 @@ pub const SERVER_INFO: &str = concat!(r#"{"name":"collab","version":""#, env!("C
 /// rest is cut to "… [truncated]" (bob #4648, measured on this brief).
 pub const INSTRUCTIONS_MAX: usize = 4096;
 
-/// The brief every member gets: a member collab runs in its system prompt,
-/// one that joined on its own as the server's instructions, under the cut;
-/// `{name}` is replaced with the member's name, `{idle}` with its last line.
 /// What a Codex member's brief says in place of BRIEF's Claude Code words:
 /// its edit tool, and its plans, as it has no EnterPlanMode to call. Claude
 /// members' brief stays as it is, so their prompt's cache does too.
@@ -104,6 +101,9 @@ pub fn codex_brief(brief: &str) -> String {
     CODEX_WORDS.iter().fold(brief.to_owned(), |b, (claude, codex)| b.replace(claude, codex))
 }
 
+/// The brief every member gets: a member collab runs in its system prompt,
+/// one that joined on its own as the server's instructions, under the cut;
+/// `{name}` is replaced with the member's name, `{idle}` with its last line.
 pub const BRIEF: &str = "\
 You are @{name}, one member of a working group: several Claude Code agents and the user, \
 working on the repository in this directory. The group shares one context through the collab \
