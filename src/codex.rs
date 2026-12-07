@@ -178,6 +178,13 @@ impl Rpc {
             _ => self.thread.is_some(),
         };
         if !ready {
+            // an interrupt waits for a turn that is coming; with none, as
+            // after its turn ended, it would stop the member's next turn
+            let turns = ["turn/start", "thread/compact/start"];
+            let coming = self.waiting.iter().map(|(m, _)| m).chain(self.asked.values()).any(|m| turns.contains(&m.as_str()));
+            if method == "turn/interrupt" && !coming {
+                return Ok(());
+            }
             self.waiting.push((method.to_owned(), params));
             return Ok(());
         }
@@ -272,6 +279,11 @@ impl Rpc {
                     // no turn comes for an interrupt to wait for
                     self.waiting.retain(|(m, _)| m != "turn/interrupt");
                     return Ok(fail(error.unwrap_or_default()));
+                }
+                // the answer names the turn, which turn/started may not have yet
+                Some("turn/start") if self.turn.is_none() => {
+                    self.turn = m["result"]["turn"]["id"].as_str().map(str::to_owned);
+                    self.flush()?;
                 }
                 Some(method) if error.is_some() => crate::log!("codex: {method}: {}", error.unwrap_or_default()),
                 _ => {}
@@ -460,6 +472,21 @@ mod tests {
         rpc.heard(&json!({"method": "turn/started", "params": {"threadId": "t1", "turn": {"id": "u1"}}})).unwrap();
         let stop = sink.take();
         assert_eq!((stop[0]["method"].as_str(), stop[0]["params"]["turnId"].as_str()), (Some("turn/interrupt"), Some("u1")));
+        // a /stop that comes after its turn ended does not stop the next turn
+        rpc.heard(&json!({"id": 5, "result": {"turn": {"id": "u1"}}})).unwrap();
+        rpc.heard(&json!({"method": "turn/completed", "params": {"turn": {"id": "u1", "status": "completed"}}})).unwrap();
+        rpc.request("turn/interrupt", json!({})).unwrap();
+        rpc.request("turn/start", json!({"input": []})).unwrap();
+        assert_eq!(sink.take().len(), 1);
+        rpc.heard(&json!({"method": "turn/started", "params": {"threadId": "t1", "turn": {"id": "u2"}}})).unwrap();
+        assert!(sink.take().is_empty());
+        // one for a turn just asked goes once turn/start's answer names it
+        rpc.heard(&json!({"method": "turn/completed", "params": {"turn": {"id": "u2", "status": "completed"}}})).unwrap();
+        rpc.request("turn/start", json!({"input": []})).unwrap();
+        rpc.request("turn/interrupt", json!({})).unwrap();
+        sink.take();
+        rpc.heard(&json!({"id": 8, "result": {"turn": {"id": "u3"}}})).unwrap();
+        assert_eq!(sink.take()[0]["params"]["turnId"], "u3");
         // an approval is answered by its id; a request nothing answers is refused
         rpc.respond(json!(0), json!({"decision": "accept"})).unwrap();
         assert_eq!(sink.take()[0], json!({"jsonrpc": "2.0", "id": 0, "result": {"decision": "accept"}}));
