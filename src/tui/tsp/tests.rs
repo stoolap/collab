@@ -2,6 +2,23 @@ use super::super::tests::app;
 use super::*;
 
 #[test]
+fn a_task_s_cost_is_said_to_the_cent() {
+    let m = |unit: &str, values: &[f64]| crate::store::Measured {
+        task: 1,
+        name: "cost".into(),
+        first: values[0],
+        last: values[values.len() - 1],
+        unit: unit.into(),
+        n: values.len() as i64,
+        values: values.to_vec(),
+    };
+    // semih #8281: "cost 1.4029721999999936 $"
+    assert_eq!(measure(&m("$", &[1.4029721999999936])), "cost $1.40");
+    assert_eq!(measure(&m("$", &[0.5, 1.4029721999999936])), "cost $0.50 → $1.40 (2)");
+    assert_eq!(measure(&m("ms", &[12.5, 7.25])), "cost 12.5 → 7.25 ms (2)");
+}
+
+#[test]
 fn what_is_typed_is_completed_from_what_was_sent() {
     let mut app = app();
     app.tern = true;

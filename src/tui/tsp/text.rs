@@ -418,8 +418,15 @@ pub(super) fn check_item(id: &str, state: &str, title: &str) -> serde_json::Valu
 }
 
 /// A task's measurements by one name, first to last: "q6 12.5 → 7.25 ms
-/// (3)"; one alone, "q6 12.5 ms".
+/// (3)"; one alone, "q6 12.5 ms"; dollars to the cent, "cost $1.40"
+/// (semih #8281).
 pub(in crate::tui) fn measure(m: &crate::store::Measured) -> String {
+    if m.unit == "$" {
+        return match m.n {
+            1 => format!("{} ${:.2}", m.name, m.last),
+            n => format!("{} ${:.2} → ${:.2} ({n})", m.name, m.first, m.last),
+        };
+    }
     let unit = if m.unit.is_empty() { String::new() } else { format!(" {}", m.unit) };
     match m.n {
         1 => format!("{} {}{unit}", m.name, m.last),
