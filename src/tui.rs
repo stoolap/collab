@@ -4777,6 +4777,13 @@ impl App {
             }
             Err(b) => format!("could not rename @{old}: {e}; nor undo it: {b}; /restart finishes it"),
         };
+        // its process runs as the old name, in the old worktree: ended
+        // before that moves, as Windows moves no directory a process is
+        // in; a rename that fails leaves it to start on its next message
+        let a = &mut self.agents[i];
+        a.kill();
+        a.on_exit();
+        a.status = Status::NotStarted;
         let dir = match agents::rename_tree(&self.paths, old, new) {
             Ok(dir) => dir,
             // what it moved before it failed, moved back: none of it is
@@ -4814,10 +4821,6 @@ impl App {
         }
         self.paths.end_rename();
         let a = &mut self.agents[i];
-        // its process runs as the old name, in the old worktree
-        a.kill();
-        a.on_exit();
-        a.status = Status::NotStarted;
         new.clone_into(&mut a.name);
         a.dir = dir;
         a.renamed_from = Some(old.to_owned());
