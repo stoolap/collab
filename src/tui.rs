@@ -788,10 +788,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ),
     ("/spawn name", "add a member while the group runs; a model after the name: on it"),
     ("/kill @name", "stop a member and take it out; its claimed tasks reopen"),
-    (
-        "/rename name",
-        "name this session: shown here, in the terminal's title and in the members' Claude Code sessions; /rename - takes your name away; /rename @ann bea renames a member, its branch, worktree, tasks and conversation with it",
-    ),
+    ("/rename …", "Rename a member: /rename @ann bea. Name the session: /rename <title>."),
     ("/restart", "build collab if it is this project's, then stop every member and start again; members go on with their conversations"),
     ("/pause", "let members end the turns under way, then send them nothing new: posts and wakes wait; a restart ends the pause"),
     ("/resume", "end /pause: what waited goes to the members"),
