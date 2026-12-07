@@ -2378,6 +2378,9 @@ fn a_background_subagent_is_a_job_card_in_the_tray() {
     for want in [r#""text":"Review the branch""#, r#""text":"@alice""#, r#""k":"elapsed""#, r#""text":"Reading tui.rs · Read · 3 tool calls""#] {
         assert!(s.contains(want), "{want} missing: {s}");
     }
+    // what it does is words in the member cards' font, not a shell's output
+    let doing = c["c"].as_array().unwrap().iter().find(|n| n["p"]["key"] == "doing").unwrap();
+    assert_eq!((&doing["p"]["role"], &doing["c"][0]["p"]["role"]), (&serde_json::json!("omp.tray.doing"), &serde_json::json!("omp.tray.call")));
     // a click opens its member
     app.open("alice/t1");
     assert!(matches!(app.panel, Some((Panel::Member(0), _))));

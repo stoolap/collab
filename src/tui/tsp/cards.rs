@@ -443,7 +443,8 @@ pub(super) fn sub_card(a: &Agent, id: &str, e: &Entry) -> Node<Msg> {
         .prop("tone", "accent")
         .prop("look", false)
         .child(head)
-        .child(ui::text(doing).key("out").role("omp.tray.out").prop("wrap", "none").prop("truncate", "end"))
+        // what it does is words, as a member card's line, not a shell's output
+        .child(ui::row().key("doing").role("omp.tray.doing").child(ui::text(doing).key("call").role("omp.tray.call").prop("wrap", "none").prop("truncate", "end")))
         .into()
 }
 
