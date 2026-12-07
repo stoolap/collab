@@ -1729,6 +1729,11 @@ fn model_switches_a_members_model_from_a_picker() {
     app.submit("/model @alice sonnet");
     assert_eq!(runs(&app).unwrap()["p"]["text"], "sonnet");
     assert!(app.agents[0].cache.is_none());
+    // a Codex model by its name alone, as Claude's (semih #7622)
+    app.agents[0].init = None;
+    app.agents[0].model = Some("openai/gpt-6.2-astra".into());
+    app.agents[0].effort = Some("medium".into());
+    assert_eq!(runs(&app).unwrap()["p"]["text"], "gpt-6.2-astra · medium");
 }
 
 #[test]
