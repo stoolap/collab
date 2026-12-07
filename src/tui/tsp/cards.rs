@@ -267,7 +267,9 @@ pub(super) fn tray_card(a: &Agent, board: &str, room: Option<usize>) -> Node<Msg
     // the model it runs on, by its name with its version and without its
     // company, "claude-haiku-5-5" or "gpt-6.2-astra" (semih #7622, #7758);
     // and its own effort as tern's effort glyph, not its name (semih #7791)
-    let model = a.init.as_ref().map(|x| x.model.as_str()).filter(|m| !m.is_empty()).or(a.model.as_deref());
+    // before its first turn says it, an alias by the version it stands for (semih #8140)
+    let alias = a.model.as_deref().map(|m| a.harness.features().versions.iter().find(|(alias, _)| *alias == m).map_or(m, |&(_, v)| v));
+    let model = a.init.as_ref().map(|x| x.model.as_str()).filter(|m| !m.is_empty()).or(alias);
     let mut runs = model.map(|m| m.split_once('/').map_or(m, |(_, name)| name));
     // a card too narrow for it names the model by its family, "fable", or
     // a model of no family by its last word, "astra" (semih #7770, #7816):

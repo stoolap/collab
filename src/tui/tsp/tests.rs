@@ -1778,7 +1778,8 @@ fn model_switches_a_members_model_from_a_picker() {
     app.agents[0].harness = crate::harness::Kind::Claude;
     app.agent_event(0, AgentEvent::Model("claude-haiku-5-5".into()));
     // its tray card says it with its version, as a Codex model's (semih
-    // #7758), and a switch makes it cold: the alias until it starts on it
+    // #7758), and a switch makes it cold: the alias's version until it
+    // starts on it (semih #8140)
     let runs_in = |app: &App, room| {
         tray_card(&app.agents[0], "", room).to_json()["c"][2]["c"].as_array().and_then(|c| c.iter().find(|c| c["p"]["key"] == "runs").cloned())
     };
@@ -1795,7 +1796,7 @@ fn model_switches_a_members_model_from_a_picker() {
     assert_eq!(runs_in(&app, Some(30)).unwrap()["p"]["text"], "haiku");
     app.agents[0].cache = Some((std::time::Instant::now(), Duration::from_secs(3600)));
     app.submit("/model @alice sonnet");
-    assert_eq!(runs(&app).unwrap()["p"]["text"], "sonnet");
+    assert_eq!(runs(&app).unwrap()["p"]["text"], "claude-sonnet-5-5");
     assert!(app.agents[0].cache.is_none());
     // a Codex model by its name alone, as Claude's (semih #7622)
     app.agents[0].init = None;
@@ -1834,7 +1835,8 @@ fn effort_sets_how_hard_a_member_thinks_from_a_picker() {
     // name (semih #7791)
     app.agents[0].model = Some("opus".into());
     let card = tray_card(&app.agents[0], "", None).to_json().to_string();
-    assert!(card.contains(r#""text":"opus""#) && card.contains(r#""level":"max""#) && !card.contains("opus · max"), "{card}");
+    // an alias by its version before the member said it (semih #8140)
+    assert!(card.contains(r#""text":"claude-opus-5-5""#) && card.contains(r#""level":"max""#) && !card.contains("opus · max"), "{card}");
     app.submit("/effort @alice default");
     assert_eq!(app.agents[0].effort, None);
     // a Codex member's: only the levels its model takes (Fable via semih #8035)
