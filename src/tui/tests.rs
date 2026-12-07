@@ -1734,9 +1734,13 @@ fn task_at_a_time_is_scheduled_for_a_member() {
     assert_eq!(scheduled("at 18:00 @alice measure it", now), Ok(Some((at(8, 18), Some("alice"), "measure it"))));
     assert_eq!(scheduled("at 2026-12-09 10:00 look again", now), Ok(Some((at(9, 10), None, "look again"))));
     assert_eq!(scheduled("at +2h look", now), Ok(Some((at(7, 22), None, "look"))));
-    for bad in ["at soon look", "at 18:00", "at 18:00 @alice", "at 2026-12-01 10:00 past"] {
+    for bad in ["at 18:00", "at 18:00 @alice", "at 2026-12-01 10:00 past"] {
         assert!(scheduled(bad, now).is_err(), "{bad}");
     }
+    // a title may start with "at": no time follows (Fable via semih #7099)
+    assert_eq!(scheduled("at least one test", now), Ok(None));
+    assert_eq!(scheduled("at soon look", now), Ok(None));
+    assert!(scheduled("at 18;00 x", now).is_err());
     // from the screen: off the board until then, held for alice
     let mut app = app();
     app.submit("/task at +1h @alice measure it");

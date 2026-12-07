@@ -797,9 +797,12 @@ impl Agent {
             cmd.env(NO_CONNECTORS.0, NO_CONNECTORS.1);
         }
         // this member's own, a KEY=VALUE a line in env/<name> in the data:
-        // a trial on one member, such as a shorter prompt cache (Fable #6921 §2)
+        // a trial on one member, such as a shorter prompt cache (Fable #6921 §2);
+        // a shell's `export X=1` and `X = 1` read as X=1 (Fable via semih #7099)
         for l in std::fs::read_to_string(paths.data.join("env").join(&self.name)).unwrap_or_default().lines() {
-            if let Some((k, v)) = l.trim().split_once('=').filter(|(k, _)| !k.is_empty() && !k.starts_with('#')) {
+            let l = l.trim();
+            let l = l.strip_prefix("export ").unwrap_or(l);
+            if let Some((k, v)) = l.split_once('=').map(|(k, v)| (k.trim(), v.trim())).filter(|(k, _)| !k.is_empty() && !k.starts_with('#')) {
                 cmd.env(k, v);
             }
         }
@@ -1571,6 +1574,11 @@ mod tests {
         let mut b = Agent::new("bob", tmp.path().to_owned(), None, None);
         b.session = Some("s2".into());
         assert_eq!(ttl(&b.btw(&paths, &opts, "q").unwrap().unwrap()), None);
+        // a shell's export and spaces around = read the same
+        for line in ["export CLAUDE_CODE_PROMPT_CACHE_TTL=5m", "CLAUDE_CODE_PROMPT_CACHE_TTL = 5m"] {
+            std::fs::write(paths.data.join("env/ann"), line).unwrap();
+            assert_eq!(ttl(&a.btw(&paths, &opts, "q").unwrap().unwrap()).as_deref(), Some("5m".as_ref()), "{line}");
+        }
         assert!(!args.last().unwrap().contains("Earlier side questions"));
         assert_eq!(cmd.get_current_dir(), Some(tmp.path()));
     }

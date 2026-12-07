@@ -570,7 +570,8 @@ fn reads(name: &str, rest: &[&str]) -> bool {
         | "readlink" | "basename" | "dirname" | "pwd" | "echo" | "printf" | "test" | "[" | "true" | "sort" | "uniq" | "cut" | "jq" | "less" | "nl"
         | "sha256sum" | "md5sum" | "xxd" | "od" | "strings" | "tac" | "column" | "bat" | "batcat" | "tr" => true,
         // fd lists, unless it runs a command on what it found
-        "fd" | "fdfind" => !rest.iter().any(|a| matches!(*a, "-x" | "-X" | "--exec" | "--exec-batch") || a.starts_with("--exec")),
+        // (-x or -X, alone or in a cluster such as -Hx)
+        "fd" | "fdfind" => !rest.iter().any(|a| a.starts_with("--exec") || (!a.starts_with("--") && a.starts_with('-') && a.contains(['x', 'X']))),
         "sed" => sed_written(rest).is_empty(),
         // a program that prints: none that writes (>), pipes or runs
         "awk" | "gawk" | "mawk" => !rest.iter().any(|a| a.starts_with("-f") || a.starts_with("-i") || a.contains(['>', '|']) || a.contains("system")),
@@ -1232,6 +1233,9 @@ mod tests {
             assert_eq!(said(c), None, "{c}");
         }
         assert!(said("fd -x rm {} . ../alice").is_some());
+        assert!(said("fd -Hx rm {} . ../alice").is_some());
+        assert!(said("fd -uX rm . ../alice").is_some());
+        assert!(said("fd -H rs ../alice").is_none());
     }
 
     #[test]

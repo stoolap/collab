@@ -341,23 +341,28 @@ impl Hub {
 
     /// Brings the scheduled tasks due by `now` (unix seconds) on the board:
     /// one held for an owner is claimed by it and wakes it, any other is
-    /// open and wakes everyone. Returns how many came on.
+    /// open and wakes its author when a member, else everyone: one member
+    /// is enough to take it (Fable via semih #7099). Returns how many came on.
     pub fn fire_due(&self, now: i64) -> stoolap::Result<usize> {
         let mut due = Vec::new();
+        let members;
         {
             let mut st = self.lock();
             st.session.due_tasks(now, &mut due)?;
-            due.retain(|(id, _, owner)| st.session.open_due(*id, owner.is_some()).unwrap_or(false));
+            due.retain(|(id, _, owner, _)| st.session.open_due(*id, owner.is_some()).unwrap_or(false));
             if !due.is_empty() {
                 st.board_ok = false;
             }
+            members = voters(&st);
         }
-        for (id, title, owner) in &due {
-            let body = match owner {
-                Some(o) => format!("task {id} is due now and yours, @{o}: {title}"),
-                None => format!("@all task {id} is due now and open: {title}"),
+        for (id, title, owner, author) in &due {
+            let to = owner.as_deref().or(members.contains(author).then_some(author.as_str()));
+            let body = match (owner, to) {
+                (Some(o), _) => format!("task {id} is due now and yours, @{o}: {title}"),
+                (None, Some(a)) => format!("task {id} is due now and open, @{a}: {title}"),
+                (None, None) => format!("@all task {id} is due now and open: {title}"),
             };
-            self.notice_to("task", &body, Some(owner.as_deref().unwrap_or("all")), About::of(SYSTEM, Some(*id), Some("task.due")))?;
+            self.notice_to("task", &body, Some(to.unwrap_or("all")), About::of(SYSTEM, Some(*id), Some("task.due")))?;
         }
         Ok(due.len())
     }
@@ -1335,12 +1340,13 @@ mod tests {
         hub.board(&mut board).unwrap();
         assert!(board.contains(&format!("task {id} (@bob) measure the trial")), "{board}");
         // one past its time when collab starts again comes on at once,
-        // open, and wakes everyone; once only
-        let hub = Hub::new(Session::new(db).unwrap()).unwrap();
+        // open, and wakes its author alone, a member; once only
+        let hub = Hub::new(Session::new(db.clone()).unwrap()).unwrap();
         hub.join("alice");
+        hub.join("carol");
         assert_eq!(hub.fire_due(5000).unwrap(), 1);
         assert_eq!(hub.fire_due(6000).unwrap(), 0);
-        assert!(hub.lock().agents.iter().all(|s| s.mentioned > 0));
+        assert!(hub.lock().agents.iter().all(|s| (s.name == "alice") == (s.mentioned > 0)));
         board.clear();
         hub.board(&mut board).unwrap();
         assert!(board.contains(&format!("task {open} (open) look again")), "{board}");
@@ -1355,6 +1361,15 @@ mod tests {
         board.clear();
         hub.board(&mut board).unwrap();
         assert!(board.contains(&format!("task {part} (open) [part of {trial}] decide")), "{board}");
+        // its author bob is no member here, so it wakes everyone
+        assert!(hub.lock().agents.iter().all(|s| s.mentioned > 0));
+        // and one the person added wakes everyone too
+        let hub = Hub::new(Session::new(db).unwrap()).unwrap();
+        hub.join("alice");
+        hub.join("carol");
+        hub.add_task_due("look later", "semih", None, &[], i64::MAX, Some((10_000, None)), &mut body).unwrap().unwrap();
+        assert_eq!(hub.fire_due(10_500).unwrap(), 1);
+        assert!(hub.lock().agents.iter().all(|s| s.mentioned > 0));
     }
 
     #[test]

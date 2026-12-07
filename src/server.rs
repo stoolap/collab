@@ -956,8 +956,8 @@ impl Conn {
                     return Ok(Some(false));
                 };
                 let _ = write!(b.text, "added task {n}");
-                if let Some((at, owner)) = due {
-                    let _ = write!(b.text, ", scheduled for {}: collab wakes {} then", hub::local_time(at), if owner.is_some() { "you" } else { "everyone" });
+                if let Some((at, _)) = due {
+                    let _ = write!(b.text, ", scheduled for {}: collab wakes you then", hub::local_time(at));
                 }
                 // claimed as a claim call claims it, its answer after this one
                 let done = if a.claim && due.is_none() {

@@ -415,7 +415,7 @@ impl Session {
             // a scheduled task waits off the board until `due`, then is
             // open, or claimed by the owner it was given
             schedule: db.prepare("UPDATE tasks SET status = 'scheduled', due = $1, owner = $2 WHERE id = $3")?,
-            due_tasks: db.prepare("SELECT id, title, owner FROM tasks WHERE status = 'scheduled' AND due <= $1 ORDER BY id")?,
+            due_tasks: db.prepare("SELECT id, title, owner, author FROM tasks WHERE status = 'scheduled' AND due <= $1 ORDER BY id")?,
             open_due: db.prepare("UPDATE tasks SET status = $1 WHERE id = $2 AND status = 'scheduled'")?,
             undone: db.prepare("UPDATE tasks SET status = 'claimed' WHERE id = $1 AND status = 'done'")?,
             release: db.prepare("UPDATE tasks SET status = 'open', owner = NULL WHERE owner = $1 AND status = 'claimed' RETURNING id")?,
@@ -1096,12 +1096,12 @@ impl Session {
     }
 
     /// The scheduled tasks due by `now` (unix seconds), appended to `out`:
-    /// id, title, owner.
-    pub fn due_tasks(&self, now: i64, out: &mut Vec<(i64, String, Option<String>)>) -> Result<()> {
+    /// id, title, owner, author.
+    pub fn due_tasks(&self, now: i64, out: &mut Vec<(i64, String, Option<String>, String)>) -> Result<()> {
         let mut rows = self.due_tasks.query((now,))?;
         while rows.advance() {
             let r = rows.current_row();
-            out.push((int(r, 0), text(r, 1).to_owned(), r.get(2).and_then(Value::as_str).map(str::to_owned)));
+            out.push((int(r, 0), text(r, 1).to_owned(), r.get(2).and_then(Value::as_str).map(str::to_owned), text(r, 3).to_owned()));
         }
         rows.error().map_or(Ok(()), Err)
     }

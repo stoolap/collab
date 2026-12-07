@@ -134,12 +134,17 @@ enum Ev {
 type Scheduled<'a> = (i64, Option<&'a str>, &'a str);
 
 /// /task's `rest` read as `at TIME [@name] title`: the time (unix
-/// seconds), whom it is held for and the title; None without `at`. TIME is
-/// [`hub::parse_due`]'s, a date and a time two words.
+/// seconds), whom it is held for and the title; None without `at`, or with
+/// a word after it that is no time (a digit or `+` starts one): "at least
+/// one test" is a title. TIME is [`hub::parse_due`]'s, a date and a time
+/// two words.
 fn scheduled(rest: &str, now: chrono::DateTime<chrono::Local>) -> Result<Option<Scheduled<'_>>, String> {
     const USE: &str = "/task at 18:00 @bob title: 18:00, 2026-12-08 18:00, +30m, +2h or +1d, a time to come; @name optional";
     let Some(rest) = rest.strip_prefix("at ") else { return Ok(None) };
     let rest = rest.trim_start();
+    if !rest.starts_with(|c: char| c.is_ascii_digit() || c == '+') {
+        return Ok(None);
+    }
     let (first, after) = rest.split_once(' ').ok_or(USE)?;
     // a date takes the time after it
     let (when, after) = match after.trim_start().split_once(' ') {
