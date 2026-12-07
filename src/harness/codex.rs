@@ -464,8 +464,9 @@ impl Rpc {
                         _ => return Ok(fail(format!("codex could not start a thread: {e}"))),
                     }
                 }
-                Some("turn/start") if error.is_some() => {
-                    // no turn comes for an interrupt to wait for
+                Some("turn/start" | "thread/compact/start") if error.is_some() => {
+                    // no turn comes to end the member's work, nor for an
+                    // interrupt to wait for
                     self.waiting.retain(|(m, _)| m != "turn/interrupt");
                     return Ok(fail(error.unwrap_or_default()));
                 }
@@ -769,6 +770,18 @@ mod tests {
         assert_eq!(sink.take()[0]["error"]["code"], -32601);
         rpc.heard(&json!({"id": 8, "method": "item/commandExecution/requestApproval", "params": {}})).unwrap();
         assert!(sink.take().is_empty());
+    }
+
+    #[test]
+    fn a_compaction_refused_ends_the_member_s_work() {
+        let hook = "'collab' hook '/d' 'carol'";
+        let mut rpc = Rpc::new(Box::new(Sink::default()), hook.into(), ("thread/start", json!({"cwd": "/w"}))).unwrap();
+        rpc.heard(&hooks(hook)).unwrap();
+        rpc.heard(&json!({"id": 3, "result": {"thread": {"id": "t1"}, "model": "gpt-6.2-astra"}})).unwrap();
+        rpc.request("thread/compact/start", json!({})).unwrap();
+        // no turn/completed comes: the member would stay at work for ever
+        let failed = rpc.heard(&json!({"id": 4, "error": {"code": -1, "message": "nothing to compact"}})).unwrap();
+        assert!(matches!(&failed[..], [AgentEvent::TurnEnd { is_error: true, error, .. }] if error == "nothing to compact"));
     }
 
     /// What collab asked app-server before the harness split, byte for
