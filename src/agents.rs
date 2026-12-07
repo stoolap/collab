@@ -863,7 +863,9 @@ impl Agent {
             self.brief_note = note;
             self.brief_due = true;
         }
-        self.renamed_from = None;
+        if self.renamed_from.take().is_some() {
+            let _ = std::fs::remove_file(renamed_file(paths, &self.name));
+        }
         let place = self.place(paths, &opts.human);
         let started = self.harness.start(&self.launch(paths, opts, &place, self.rewind_at.as_deref()), ix, tx)?;
         if self.harness != Kind::Codex {
@@ -910,6 +912,11 @@ impl Agent {
                  the group your system prompt describes, with collab's tools (read, post, task, claim, done). \
                  What came before stays yours: bring it to the group where it helps.",
                 name = self.name
+            )),
+            // one cleared with its plan waiting knows no plan of its own
+            (None, None) if self.planning => Some(format!(
+                "{NEWCOMER} A plan you posted before this conversation waits for its approval, and you are in plan \
+                 mode until it is approved: `query` the group's messages of kind plan for it."
             )),
             (None, None) => Some(NEWCOMER.to_owned()),
         }
@@ -994,6 +1001,28 @@ impl Agent {
 /// Where member `name`'s session's system prompt and tool list are kept.
 fn prompt_file(paths: &Paths, name: &str) -> PathBuf {
     paths.data.join("prompt").join(name)
+}
+
+/// Where the name member `name` had until /rename is kept until it is
+/// told: a restart before its next start does not lose it.
+fn renamed_file(paths: &Paths, name: &str) -> PathBuf {
+    paths.data.join("renamed").join(name)
+}
+
+/// Keeps that member `new` was `old`, for its next start to tell it.
+pub fn keep_renamed(paths: &Paths, old: &str, new: &str) {
+    let file = renamed_file(paths, new);
+    let kept = file.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&file, old));
+    if let Err(e) = kept {
+        crate::log!("collab: keeping @{new}'s old name: {e}");
+    }
+    // renamed again before it was told: only its last name is told
+    let _ = std::fs::remove_file(renamed_file(paths, old));
+}
+
+/// The name member `name` had, if it was renamed and not told yet.
+pub fn kept_renamed(paths: &Paths, name: &str) -> Option<String> {
+    std::fs::read_to_string(renamed_file(paths, name)).ok().map(|n| n.trim().to_owned()).filter(|n| !n.is_empty())
 }
 
 /// What a new member is told with its first message: the group was here
@@ -1864,6 +1893,9 @@ mod tests {
         // a new conversation: nothing of the old one's, nor a compaction of it
         assert!(!a.clear_due && !a.compact_due && a.session.is_none() && a.context == 0);
         assert_eq!(a.first_note().as_deref(), Some(NEWCOMER));
+        // its plan still waits: the new conversation is told of it
+        a.planning = true;
+        assert!(a.first_note().is_some_and(|n| n.starts_with(NEWCOMER) && n.contains("waits for its approval")));
     }
 
     #[test]

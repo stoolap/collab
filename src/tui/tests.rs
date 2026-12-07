@@ -4088,8 +4088,16 @@ fn clear_starts_the_members_on_new_conversations() {
         assert!(session(&app, "alice").is_some() && session(&app, "bob").is_some(), "{bad}");
         assert!(app.entries.iter().any(|e| e.text == "before"), "{bad}");
     }
-    // one named: only it; the stream stays
+    // one named: only it; the stream stays, its old conversation's context
+    // table goes
+    let dir = tempfile::tempdir().unwrap();
+    app.paths = Paths::new(dir.path().to_owned(), dir.path().join("sock"));
+    let table = context_file(&app.paths, "bob");
+    std::fs::create_dir_all(table.parent().unwrap()).unwrap();
+    std::fs::write(&table, "a table").unwrap();
+    app.usages.insert("bob".into(), Usage { model: "m".into(), used: 1, window: 2, rows: Vec::new() });
     app.submit("/clear @bob");
+    assert!(!table.exists() && !app.usages.contains_key("bob"));
     assert!(app.entries.iter().any(|e| e.text == "before"));
     assert_eq!((app.agents[1].session.clone(), session(&app, "bob")), (None, None));
     assert!(session(&app, "alice").is_some());
@@ -4145,8 +4153,17 @@ fn a_renamed_member_keeps_its_task_and_conversation_under_its_new_name() {
     app.submit("/rename @alice ann");
     assert!(last(&app).contains(&format!("@alice reviews plan #{bobs}")), "{}", last(&app));
     app.hub.write(|s| s.set_plan(bobs, "plan.approved")).unwrap();
+    let table = context_file(&app.paths, "alice");
+    std::fs::create_dir_all(table.parent().unwrap()).unwrap();
+    std::fs::write(&table, "a table").unwrap();
+    app.usages.insert("alice".into(), Usage { model: "m".into(), used: 1, window: 2, rows: Vec::new() });
     app.submit("/rename @alice ann");
     assert_eq!(app.agents[0].name, "ann");
+    // its context table goes with it, and its old name is kept for a
+    // restart before it is told
+    assert!(!table.exists() && context_file(&app.paths, "ann").exists());
+    assert!(app.usages.contains_key("ann") && !app.usages.contains_key("alice"));
+    assert_eq!(agents::kept_renamed(&app.paths, "ann").as_deref(), Some("alice"));
     // no repository: no branch nor worktree to move; it works in the root
     assert_eq!(app.agents[0].dir, dir.path());
     assert_eq!(agents::workdir(&app.paths, "ann"), dir.path());

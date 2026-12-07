@@ -413,6 +413,11 @@ fn context_file(paths: &Paths, name: &str) -> std::path::PathBuf {
     paths.data.join("context").join(format!("{name}.md"))
 }
 
+/// A renamed member's kept table goes with it: its conversation is the same.
+fn rename_context(paths: &Paths, old: &str, new: &str) {
+    let _ = std::fs::rename(context_file(paths, old), context_file(paths, new));
+}
+
 /// The members' tables kept before a restart.
 fn kept_usages(paths: &Paths, names: &[String]) -> HashMap<String, Usage> {
     names.iter().filter_map(|n| Some((n.clone(), usage(&std::fs::read_to_string(context_file(paths, n)).ok()?)?))).collect()
@@ -843,6 +848,8 @@ fn finish_rename(paths: &Paths, hub: &Hub) -> io::Result<Option<(String, String)
         .and_then(|()| paths.rename_kept(&old, &new).map_err(|e| e.to_string()))
         .map_err(|e| io::Error::other(format!("finishing the rename of @{old} to @{new}, which collab stopped in: {e}")))?;
     paths.end_rename();
+    agents::keep_renamed(paths, &old, &new);
+    rename_context(paths, &old, &new);
     crate::log!("collab: finished renaming @{old} to @{new}");
     Ok(Some((old, new)))
 }
@@ -922,7 +929,8 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
                 false
             });
             // told its new name, as /rename tells it
-            a.renamed_from = renamed.as_ref().filter(|(_, new)| new == n).map(|(old, _)| old.clone());
+            // (kept: a restart before its next start does not lose it)
+            a.renamed_from = agents::kept_renamed(&paths, n);
             a
         })
         .collect();
@@ -2462,6 +2470,9 @@ impl App {
         if let Err(e) = self.hub.write(|s| s.forget_session(&name)) {
             self.error(format!("could not forget @{name}'s session: {e}"));
         }
+        // the old conversation's table is not the new one's
+        self.usages.remove(&name);
+        let _ = std::fs::remove_file(context_file(&self.paths, &name));
         self.info(format!("@{name} starts a new conversation; its tasks, branch and worktree stay"));
     }
 
@@ -4824,6 +4835,11 @@ impl App {
         new.clone_into(&mut a.name);
         a.dir = dir;
         a.renamed_from = Some(old.to_owned());
+        agents::keep_renamed(&self.paths, old, new);
+        rename_context(&self.paths, old, new);
+        if let Some(u) = self.usages.remove(old) {
+            self.usages.insert(new.to_owned(), u);
+        }
         self.sync_roster();
         if let Err(e) = self.hub.post(SYSTEM, "join", &format!("@{old} is now @{new}: its branch is collab/{new}; its tasks and reviews went with it")) {
             self.error(format!("database error: {e}"));
