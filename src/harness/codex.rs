@@ -1198,7 +1198,14 @@ mod tests {
 echo '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":85,"windowDurationMins":10080,"resetsAt":1796895171},"secondary":null,"rateLimitReachedType":null}}}'
 sleep 5"#,
         );
-        let limits = read_limits(&answers, Duration::from_secs(5)).unwrap();
+        // a test forking meanwhile holds the script open for writing for a
+        // moment, and the run is then refused as busy: again
+        let limits = loop {
+            match read_limits(&answers, Duration::from_secs(5)) {
+                Err(e) if e.kind() == io::ErrorKind::ExecutableFileBusy => std::thread::sleep(Duration::from_millis(10)),
+                read => break read.unwrap(),
+            }
+        };
         assert_eq!(limits, [Limit { name: "codex_seven_day".into(), used: 0.85, resets: 1796895171, status: "allowed".into() }]);
         // one that says nothing is given up, not waited on
         let mute = fake("mute", "sleep 30");
