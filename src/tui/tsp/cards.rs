@@ -280,7 +280,10 @@ pub(super) fn tray_card(a: &Agent, board: &str, room: Option<usize>) -> Node<Msg
         runs = Some(family.unwrap_or_else(|| m.rsplit(['-', '/']).next().unwrap_or(m)));
     }
     if let Some(runs) = runs {
-        meta = meta.child(line(runs.to_owned(), "runs", "omp.tray.stats"));
+        let runs = line(runs.to_owned(), "runs", "omp.tray.stats");
+        // with no task before it, the model starts the line, under what the
+        // member does, and its glyph and context stand at the right (plan #8014)
+        meta = meta.child(if owned.is_none() { runs.prop("grow", 1).prop("shrink", 1) } else { runs });
     }
     if let Some(effort) = a.effort.as_deref() {
         // the glyph alone is no word: a hover names it (semih #7994)

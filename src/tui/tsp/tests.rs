@@ -1779,6 +1779,12 @@ fn model_switches_a_members_model_from_a_picker() {
     };
     let runs = |app: &App| runs_in(app, None);
     assert_eq!(runs(&app).unwrap()["p"]["text"], "claude-haiku-5-5");
+    // with no task before it, it starts the line and pushes the rest right
+    assert_eq!(runs(&app).unwrap()["p"]["grow"], 1);
+    let board = "task 7 (@alice) Fix the lexer";
+    let meta = tray_card(&app.agents[0], board, None).to_json()["c"][2]["c"].clone();
+    let held = meta.as_array().and_then(|c| c.iter().find(|c| c["p"]["key"] == "runs").cloned()).unwrap();
+    assert!(held["p"].get("grow").is_none(), "{held}");
     // a card too narrow for it says its family (semih #7770)
     assert_eq!(runs_in(&app, Some(40)).unwrap()["p"]["text"], "claude-haiku-5-5");
     assert_eq!(runs_in(&app, Some(30)).unwrap()["p"]["text"], "haiku");
