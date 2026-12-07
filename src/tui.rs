@@ -1201,11 +1201,6 @@ fn limit_name(name: &str) -> String {
     format!("{company} {window}")
 }
 
-/// Codex displays the share still available. Claude displays the share used.
-fn limit_share(limit: &agents::Limit) -> (f64, &'static str) {
-    if limit.name.starts_with("codex_") { ((1.0 - limit.used).clamp(0.0, 1.0), "left") } else { (limit.used, "used") }
-}
-
 fn limit_window(name: &str) -> (&'static str, String) {
     let (company, name) = name.strip_prefix("codex_").map_or(("Claude", name), |n| ("Codex", n));
     let window = match name {
@@ -5213,7 +5208,6 @@ impl App {
                     lines.push(Line::from(stats));
                     // the account's limits as the last call left them
                     for l in &self.limits {
-                        let (share, label) = limit_share(l);
                         let color = if l.used >= 0.9 {
                             Color::Red
                         } else if l.used >= 0.75 {
@@ -5224,8 +5218,8 @@ impl App {
                         lines.push(Line::raw(""));
                         lines.push(Line::from(vec![
                             Span::raw(format!("{} limit  ", limit_name(&l.name))),
-                            Span::styled(meter(share, 20), Style::default().fg(color)),
-                            Span::raw(format!(" {:.0}% {label}", share * 100.0)),
+                            Span::styled(meter(l.used, 20), Style::default().fg(color)),
+                            Span::raw(format!(" {:.0}%", l.used * 100.0)),
                             Span::styled(format!(" · resets {}", resets_at(l.resets)), dim),
                         ]));
                     }
