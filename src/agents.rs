@@ -1559,8 +1559,9 @@ mod tests {
         let first = prompt_of(&a.claude(&paths, &opts("opus"), "--managed").unwrap());
         a.effort = Some("low".into());
         assert_eq!(prompt_of(&a.claude(&paths, &opts("sonnet"), "--managed").unwrap()), first);
-        // the brief and settings are in it, the flags and model not
-        assert!(first.contains("@ann") && first.contains("PreToolUse") && !first.contains("--append-system-prompt") && !first.contains("opus"), "{first}");
+        // the brief and settings are in it, the flags not; the model not, as
+        // the assert above shows: "opus" is in a worktree path of a member so named
+        assert!(first.contains("@ann") && first.contains("PreToolUse") && !first.contains("--append-system-prompt"), "{first}");
         // a session from before collab kept any, or an outside one, is stale
         let mut b = Agent::new("bo", tmp.path().to_owned(), Some("outside".into()), None);
         b.prompt = "brief 2".into();
