@@ -2628,6 +2628,13 @@ impl App {
 
     fn agent_event(&mut self, i: usize, e: AgentEvent) {
         let name = self.agents[i].name.clone();
+        // a turn collab did not start, as Claude Code's own on a background
+        // shell's end: it works, and what comes for it waits for the turn's end
+        let a = &mut self.agents[i];
+        if a.status == Status::Idle && matches!(e, AgentEvent::Delta(_) | AgentEvent::Text(_) | AgentEvent::Thinking(_) | AgentEvent::ToolUse { .. }) {
+            a.status = Status::Working;
+            a.since.get_or_insert_with(Instant::now);
+        }
         match e {
             // the /context the person asked for: its table goes to the
             // sheet, not the stream

@@ -695,6 +695,17 @@ fn a_context_reply_goes_to_its_sheet_not_the_stream() {
 }
 
 #[test]
+fn a_turn_the_member_starts_itself_shows_it_working_until_its_end() {
+    let mut app = app();
+    app.agents[0].status = Status::Idle;
+    // Claude Code's own turn on a background shell's end: no send started it
+    app.agent_event(0, AgentEvent::Thinking("The tests ended.".into()));
+    assert!(app.agents[0].status == Status::Working && app.agents[0].since.is_some());
+    app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
+    assert!(app.agents[0].status == Status::Idle);
+}
+
+#[test]
 fn uses_lists_the_commands_used_most_first_then_those_never_used() {
     let mut app = app();
     app.submit("/context @nobody");
