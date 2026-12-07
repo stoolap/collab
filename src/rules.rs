@@ -349,7 +349,7 @@ fn closed(data: &Path, name: Option<&str>, cwd: &Path, tool: &str, input: &serde
     };
     let at = resolve(cwd, path);
     let own = own_tree(data, name, cwd);
-    (at.starts_with(data) && !own.is_some_and(|o| at.starts_with(o)))
+    (under(&at, data) && !own.is_some_and(|o| under(&at, &o)))
         .then(|| format!("{} is collab's, not yours to change: post what should change in it, or ask the person", at.display()))
 }
 
@@ -360,6 +360,17 @@ fn own_tree(data: &Path, name: Option<&str>, cwd: &Path) -> Option<PathBuf> {
     match name {
         Some(n) => Some(trees.join(n)),
         None => cwd.strip_prefix(&trees).ok().and_then(|r| r.components().next()).map(|c| trees.join(c)),
+    }
+}
+
+/// Whether `at` is `base` or under it; on Windows in any letter case, as
+/// NTFS takes a path (/c/users/u is C:\Users\u).
+fn under(at: &Path, base: &Path) -> bool {
+    if cfg!(windows) {
+        let low = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+        low(at).starts_with(low(base))
+    } else {
+        at.starts_with(base)
     }
 }
 
@@ -451,9 +462,9 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
             None => None,
         }
     };
-    let ours = |at: &Path| at.starts_with(cwd) || at.starts_with(data) || own.is_some_and(|o| at.starts_with(o));
+    let ours = |at: &Path| under(at, cwd) || under(at, data) || own.is_some_and(|o| under(at, o));
     // collab's or another member's: in the data, past its own tree
-    let shut = |at: &Path| at.starts_with(data) && !own.is_some_and(|o| at.starts_with(o));
+    let shut = |at: &Path| under(at, data) && !own.is_some_and(|o| under(at, o));
     let refused = |t: &str| {
         format!(
             "this writes {t} with a shell redirect or tee. Change files with your Edit or Write tool: each change then stays one \
@@ -531,7 +542,7 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
                         .copied()
                         .flat_map(paths)
                         .chain(sed)
-                        .find_map(|t| at(&here, t, &vars).filter(|a| shut(a) || data.starts_with(a)))
+                        .find_map(|t| at(&here, t, &vars).filter(|a| shut(a) || under(data, a)))
                 });
                 if let Some(a) = hit {
                     return Some(format!(
@@ -1313,12 +1324,20 @@ mod tests {
             "echo x > /c/Users/u/.collab/p/1/worktrees/alice/a.rs",
             "D=/c/Users/u/.collab/p/1; rm $D/rules",
             "rm -rf C:/Users/u/.collab",
+            // NTFS takes a path in any case (alice's 748 nit)
+            "rm -rf /c/users/U/.Collab",
+            "rm -rf c:/USERS/u/.collab/P",
+            r#"echo x > "c:\users\u\.collab\p\1\worktrees\ALICE\a.rs""#,
         ] {
             assert!(said(c).is_some(), "{c}");
         }
         for c in ["rm -rf /c/Users/u/notes", "echo x > /tmp/a", "rm -rf $USERPROFILE/.cache/x"] {
             assert_eq!(said(c), None, "{c}");
         }
+        let edit = |p: &str| closed(data, Some("bob"), cwd, "Edit", &json!({ "file_path": p }));
+        assert!(edit(r"c:\users\u\.collab\p\1\worktrees\Alice\a.rs").is_some());
+        assert!(edit(r"c:\USERS\u\.collab\p\1\rules").is_some());
+        assert_eq!(edit(r"c:\users\u\.collab\p\1\worktrees\BOB\a.rs"), None);
     }
 
     #[test]
