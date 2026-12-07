@@ -1741,6 +1741,10 @@ fn model_switches_a_members_model_from_a_picker() {
     app.agents[0].init = Some(Init::default());
     assert!(label(&mut app, "team/opus-test").contains(r#""label":"anthropic/claude-opus-5-5""#));
     assert!(label(&mut app, "claude-opus-5-6").contains(r#""label":"anthropic/claude-opus-5-6""#));
+    // nor a Codex member's of the same family's name (openai/claude-opus-custom)
+    app.agents[0].harness = crate::harness::Kind::Codex;
+    assert!(label(&mut app, "claude-opus-custom").contains(r#""label":"anthropic/claude-opus-5-5""#));
+    app.agents[0].harness = crate::harness::Kind::Claude;
     app.agents[0].init = None;
     // a move to another company's model says what it is: a new conversation
     app.submit("/model @alice openai/gpt-6-luna");
