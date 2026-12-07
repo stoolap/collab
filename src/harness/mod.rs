@@ -21,11 +21,47 @@ pub mod claude;
 pub mod codex;
 
 use std::io::{self, BufRead, BufReader};
+use std::path::Path;
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::sync::mpsc::Sender;
 
 use serde_json::Value;
 
 use crate::agents::AgentEvent;
+use crate::paths::Paths;
+
+/// What a member's program starts with: who and where it is, and how it
+/// goes on.
+pub struct Launch<'a> {
+    pub name: &'a str,
+    pub dir: &'a Path,
+    pub paths: &'a Paths,
+    /// The member's model, else the group's.
+    pub model: Option<&'a str>,
+    pub effort: Option<&'a str>,
+    /// Its session or thread, to go on with.
+    pub session: Option<&'a str>,
+    /// The outside session it continues, as a copy.
+    pub origin: Option<&'a str>,
+    /// /rewind: the reply its copy of the session ends at.
+    pub rewind_at: Option<&'a str>,
+    /// Where it works and who the user is, after its brief.
+    pub place: &'a str,
+    /// Its permission mode.
+    pub mode: &'a str,
+    /// The group's name, for its session's title.
+    pub group: Option<&'a str>,
+}
+
+/// A member's program, started.
+pub struct Started {
+    pub proc: Box<dyn Harness>,
+    /// What of its system prompt its session keeps, to compare when it
+    /// resumes; none for a program that keeps nothing to compare.
+    pub prompt: Option<String>,
+    /// It goes on with its session.
+    pub resuming: bool,
+}
 
 /// Which program runs a member, by its model's company.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -42,6 +78,47 @@ impl Kind {
         match model {
             Some(m) if m.starts_with("openai/") => Kind::Codex,
             _ => Kind::Claude,
+        }
+    }
+
+    /// Starts member `l`'s program; its events come on `tx` as `ix`'s.
+    pub fn start(self, l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<Started> {
+        match self {
+            Kind::Claude => claude::start(l, ix, tx),
+            Kind::Codex => codex::start(l, ix, tx),
+        }
+    }
+}
+
+/// Runs `cmd` piped, its stderr to <name>.stderr in the data.
+fn spawn(mut cmd: Command, l: &Launch, what: &str) -> io::Result<(Child, ChildStdin, ChildStdout)> {
+    let err = std::fs::File::create(l.paths.data.join(format!("{}.stderr", l.name)))?;
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(err)
+        .spawn()
+        .map_err(|e| io::Error::new(e.kind(), format!("starting {what} for @{}: {e}", l.name)))?;
+    let stdin = child.stdin.take().expect("piped");
+    let stdout = child.stdout.take().expect("piped");
+    Ok((child, stdin, stdout))
+}
+
+/// The group's hook as a shell runs it, each word quoted.
+pub(crate) fn hook_command(exe: &Path, data: &Path, name: &str) -> String {
+    let q = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
+    format!("{} hook {} {}", q(&exe.to_string_lossy()), q(&data.to_string_lossy()), q(name))
+}
+
+/// Member `name`'s own environment, a KEY=VALUE a line in env/<name> in the
+/// data: a trial on one member, such as a shorter prompt cache (Fable #6921
+/// §2); a shell's `export X=1` and `X = 1` read as X=1 (Fable via semih #7099).
+pub(crate) fn own_env(cmd: &mut Command, paths: &Paths, name: &str) {
+    for l in std::fs::read_to_string(paths.data.join("env").join(name)).unwrap_or_default().lines() {
+        let l = l.trim();
+        let l = l.strip_prefix("export ").unwrap_or(l);
+        if let Some((k, v)) = l.split_once('=').map(|(k, v)| (k.trim(), v.trim())).filter(|(k, _)| !k.is_empty() && !k.starts_with('#')) {
+            cmd.env(k, v);
         }
     }
 }

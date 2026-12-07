@@ -24,15 +24,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc::Sender;
-use std::sync::{Arc, Mutex};
-use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use crate::harness::claude::Claude;
-use crate::harness::codex::{self, Codex};
-use crate::harness::{self, Answer, Harness, Kind, read};
+use crate::harness::{self, Answer, Harness, Kind, claude};
 use crate::paths::Paths;
 
 /// The permission rules the person allowed always, in the group's data
@@ -40,27 +36,6 @@ use crate::paths::Paths;
 /// test:*)"): every member starts with them, so an "always" outlives the
 /// member's session and holds for the whole group.
 pub const ALLOWED: &str = "allowed";
-
-/// Claude Code's switch for the claude.ai connectors (Claude Docs, Gmail...),
-/// off in a member unless the person set it: the MCP servers of the project
-/// and the user's own config still load.
-const NO_CONNECTORS: (&str, &str) = ("ENABLE_CLAUDEAI_MCP_SERVERS", "false");
-
-/// The built-in tools a member starts with: what its work uses. Each tool's
-/// definition is in every call's prefix; Claude Code's full set made it 30k
-/// tokens, this with skill descriptions cut 18k, skills kept (task 725,
-/// semih #6978, #6982). collab's own tools come from its server, not this.
-const TOOLS: &str = "Bash,Read,Edit,Write,EnterPlanMode,ExitPlanMode,ToolSearch,WebSearch,WebFetch,AskUserQuestion,TaskStop,Skill";
-
-/// The person's own list in `COLLAB_TOOLS` (`set`) over [`TOOLS`];
-/// `default` is Claude Code's full set, no `--tools` at all.
-fn tools(set: Option<&str>) -> Option<&str> {
-    match set {
-        Some("default") => None,
-        Some(t) => Some(t),
-        None => Some(TOOLS),
-    }
-}
 
 /// How many turns' contexts a member keeps, for the Spend sheet's line.
 pub const CONTEXTS: usize = 200;
@@ -87,7 +62,7 @@ pub fn allow_rules(suggestions: &Value) -> Vec<String> {
 /// the exact command for Bash, the tool otherwise. A command of several
 /// lines gets none: `allowed` keeps a rule a line, so its lines would come
 /// back as rules of their own.
-fn with_rule(suggestions: Value, tool: &str, input: &Value) -> Value {
+pub(crate) fn with_rule(suggestions: Value, tool: &str, input: &Value) -> Value {
     if !allow_rules(&suggestions).is_empty() {
         return suggestions;
     }
@@ -728,92 +703,22 @@ impl Agent {
         self.context_asked = false;
     }
 
-    /// Claude Code as this member runs: its collab server, the group's
-    /// hook, its system prompt, model and effort; what its prompt cache is
-    /// keyed on, so a side question (/btw) reads the same cache. `mode` is
-    /// its server's: --managed, or --btw, which joins nothing.
-    fn claude(&self, paths: &Paths, opts: &Options, mode: &str) -> io::Result<Command> {
-        let exe = crate::paths::exe()?;
-        // its tools in the prompt from the start, not deferred behind tool
-        // search: every wake would cost a ToolSearch first
-        let mcp = json!({"mcpServers": {"collab": {
-            "command": exe,
-            "args": ["mcp", "--as", self.name, mode, paths.root],
-            "alwaysLoad": true,
-        }}});
-        // every call is checked against the group's rules before it runs; a
-        // skill's description cut at 500 characters, when to use it, in
-        // every call's prefix: a person's own skill is whole, a long bundled
-        // one is cut (task 725, semih #6995)
-        let hooks = json!({
-            "hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": hook_command(&exe, &paths.data, &self.name)}]}]},
-            "skillListingMaxDescChars": 500,
-        });
-        // the brief in the system prompt, where nothing cuts it, and not in
-        // the server's instructions, which Claude Code cuts at 4096 chars
-        // (16 KB came whole, alice task 698)
-        let brief = crate::mcp::BRIEF.replace("{name}", &self.name).replace("{idle}", crate::mcp::IDLE_MANAGED);
-        let mut cmd = Command::new(crate::paths::claude());
-        cmd.arg("--mcp-config")
-            .arg(mcp.to_string())
-            .arg("--settings")
-            .arg(hooks.to_string())
-            .arg("--append-system-prompt")
-            .arg(format!("{brief}\n\n{}", self.place(paths, &opts.human)));
-        if let Some(t) = tools(std::env::var("COLLAB_TOOLS").ok().as_deref()) {
-            cmd.args(["--tools", t]);
+    /// What its program starts with; `place` is its place's text, as
+    /// `place` gives it.
+    fn launch<'a>(&'a self, paths: &'a Paths, opts: &'a Options, place: &'a str, rewind_at: Option<&'a str>) -> harness::Launch<'a> {
+        harness::Launch {
+            name: &self.name,
+            dir: &self.dir,
+            paths,
+            model: self.model.as_deref().or(opts.model.as_deref()),
+            effort: self.effort.as_deref(),
+            session: self.session.as_deref(),
+            origin: self.origin.as_deref(),
+            rewind_at,
+            place,
+            mode: self.mode(opts),
+            group: opts.name.as_deref(),
         }
-        if let Some(m) = self.model.as_ref().or(opts.model.as_ref()) {
-            cmd.args(["--model", m]);
-        }
-        if let Some(e) = &self.effort {
-            cmd.args(["--effort", e]);
-        }
-        cmd.current_dir(&self.dir).env("COLLAB_MEMBER", &self.name);
-        // one that continues an outside session runs in the root, where its
-        // session is; its worktree is its own to change, unasked
-        if self.origin.is_some() {
-            let w = workdir(paths, &self.name);
-            if w != paths.root {
-                cmd.arg("--add-dir").arg(w);
-            }
-        }
-        // no claude.ai connectors: they reconnect on most wakes, each time a
-        // notice in its context (GitHub #2); the person's own setting wins
-        if std::env::var_os(NO_CONNECTORS.0).is_none() {
-            cmd.env(NO_CONNECTORS.0, NO_CONNECTORS.1);
-        }
-        own_env(&mut cmd, paths, &self.name);
-        Ok(cmd)
-    }
-
-    /// codex app-server as this member runs it (task 764): collab's MCP
-    /// server with its tools unasked, and the group's hook, which the
-    /// thread trusts (`codex::Rpc`). It has full access, as a Claude Code
-    /// member has: a sandbox kept the worktree's git dir read-only, so a
-    /// commit asked each time (task 755); the hook is the guard.
-    fn codex(&self, paths: &Paths) -> io::Result<Command> {
-        let exe = crate::paths::exe()?;
-        // TOML's basic strings read JSON's
-        let s = |v: &str| Value::from(v).to_string();
-        let args = ["mcp", "--as", &self.name, "--codex", &paths.root.to_string_lossy()].map(s).join(",");
-        let hook = s(&hook_command(&exe, &paths.data, &self.name));
-        let mut cmd = Command::new("codex");
-        cmd.args(["app-server", "--listen", "stdio://"]);
-        for c in [
-            format!("mcp_servers.collab.command={}", s(&exe.to_string_lossy())),
-            format!("mcp_servers.collab.args=[{args}]"),
-            r#"mcp_servers.collab.default_tools_approval_mode="approve""#.to_owned(),
-            // codex gives an MCP server only a few of its variables: these
-            // two say where the group's socket is
-            r#"mcp_servers.collab.env_vars=["COLLAB_HOME","XDG_RUNTIME_DIR"]"#.to_owned(),
-            format!(r#"hooks.PreToolUse=[{{matcher=".*",hooks=[{{type="command",command={hook}}}]}}]"#),
-        ] {
-            cmd.arg("-c").arg(c);
-        }
-        cmd.current_dir(&self.dir).env("COLLAB_MEMBER", &self.name);
-        own_env(&mut cmd, paths, &self.name);
-        Ok(cmd)
     }
 
     /// A side question to this member (/btw): one answer from a fork of its
@@ -827,9 +732,6 @@ impl Agent {
             return Err(io::Error::other("a side question is Claude Code's: a Codex member has none"));
         }
         let Some(s) = &self.session else { return Ok(None) };
-        // its collab server answers as the member but joins nothing: the
-        // member's slot, tasks and reviews stay as they are
-        let mut cmd = self.claude(paths, opts, "--btw")?;
         let mut prompt = format!(
             "[collab] A side question from @{}, asked aside while you work: answer it from what you already know, \
              in a few lines, without any tool; it does not go into your conversation.",
@@ -844,10 +746,8 @@ impl Agent {
         }
         prompt.push_str("\n\n");
         prompt.push_str(question);
-        cmd.args(["-p", "--output-format", "json", "--resume", s, "--fork-session", "--no-session-persistence", "--max-turns", "1"])
-            .args(["--permission-mode", "dontAsk"])
-            .arg(prompt);
-        Ok(Some(cmd))
+        let place = self.place(paths, &opts.human);
+        claude::btw(&self.launch(paths, opts, &place, None), s, prompt).map(Some)
     }
 
     /// A new session begins with this process's system prompt and tool
@@ -884,113 +784,35 @@ impl Agent {
 
     fn start(&mut self, paths: &Paths, opts: &Options, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<()> {
         self.harness = Kind::of(self.model.as_deref().or(opts.model.as_deref()));
-        if self.harness == Kind::Codex {
-            return self.start_codex(paths, opts, ix, tx);
-        }
-        let mut cmd = self.claude(paths, opts, "--managed")?;
-        // a new session begins with this system prompt and tool list; one
-        // it continues began with those kept in the data
-        self.prompt = prompt_of(&cmd);
-        self.prompt_check(paths);
-        cmd.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
-            .arg("--include-partial-messages")
-            // after each turn, what its user would write next: the person's
-            // composer offers it
-            .arg("--prompt-suggestions")
-            .args(["--permission-prompts", "host", "--permission-prompt-tool", "stdio"])
-            // collab's own tools need no card; every other rule stays the user's
-            .args(["--allowedTools", "mcp__collab"])
-            // and what the person allowed always, for any member
-            .args(allowed(paths));
-        self.resuming = self.session.is_some();
         // a new session counts from nothing: its spend so far is left behind
         if self.session.is_none() {
             self.cost_before += self.cost_now;
             self.cost_now = 0.0;
         }
-        if let Some(s) = &self.session {
-            cmd.args(resume_args(s, self.rewind_at.take().as_deref()));
-        } else if let Some(s) = &self.origin {
-            cmd.args(["--resume", s, "--fork-session"]);
-        }
         if let Some(note) = self.first_note() {
             self.brief_note = note;
             self.brief_due = true;
         }
-        if let Some(n) = &opts.name {
-            cmd.arg("--name").arg(format!("{n} · {}", self.name));
+        let place = self.place(paths, &opts.human);
+        let rewind_at = self.rewind_at.take();
+        let started = self.harness.start(&self.launch(paths, opts, &place, rewind_at.as_deref()), ix, tx)?;
+        self.resuming = started.resuming;
+        match started.prompt {
+            // a new session begins with this system prompt and tool list;
+            // one it continues began with those kept in the data
+            Some(p) => {
+                self.prompt = p;
+                self.prompt_check(paths);
+            }
+            None => {
+                self.prompt.clear();
+                self.prompt_stale = false;
+            }
         }
-        cmd.args(["--permission-mode", self.mode(opts)]);
-        let err = std::fs::File::create(paths.data.join(format!("{}.stderr", self.name)))?;
-        let mut child = cmd
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(err)
-            .spawn()
-            .map_err(|e| io::Error::new(e.kind(), format!("starting claude for @{}: {e}", self.name)))?;
-        let stdin = child.stdin.take().expect("piped");
-        let stdout = child.stdout.take().expect("piped");
-        let tx = tx.clone();
-        thread::Builder::new().name(format!("read-{}", self.name)).spawn(move || read(stdout, ix, tx, events))?;
-        self.proc = Some(Box::new(Claude::new(child, stdin)));
+        self.proc = Some(started.proc);
         self.status = Status::Idle;
         // a new process says anew how it started: a collab server failing
         // again after a restart is said again
-        self.init = None;
-        Ok(())
-    }
-
-    /// Starts its codex app-server on its thread (`session`), or a new one
-    /// if it has none or that one cannot be resumed; its brief and place
-    /// are the thread's developer instructions. What collab sends waits in
-    /// `codex::Rpc` until the thread is open.
-    fn start_codex(&mut self, paths: &Paths, opts: &Options, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<()> {
-        let mut cmd = self.codex(paths)?;
-        // Rpc starts a new thread itself when the resume fails; a thread
-        // keeps no Claude Code prompt to compare, nor a reply to rewind to
-        self.resuming = false;
-        self.prompt.clear();
-        self.prompt_stale = false;
-        self.rewind_at = None;
-        if self.session.is_none() {
-            self.cost_before += self.cost_now;
-            self.cost_now = 0.0;
-        }
-        if let Some(note) = self.first_note() {
-            self.brief_note = note;
-            self.brief_due = true;
-        }
-        let open = self.codex_open(paths, opts);
-        let err = std::fs::File::create(paths.data.join(format!("{}.stderr", self.name)))?;
-        let mut child = cmd
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(err)
-            .spawn()
-            .map_err(|e| io::Error::new(e.kind(), format!("starting codex for @{}: {e}", self.name)))?;
-        let stdin = child.stdin.take().expect("piped");
-        let stdout = child.stdout.take().expect("piped");
-        let hook = hook_command(&crate::paths::exe()?, &paths.data, &self.name);
-        let rpc = match codex::Rpc::new(Box::new(stdin), hook, open) {
-            Ok(rpc) => Arc::new(Mutex::new(rpc)),
-            Err(e) => {
-                crate::proc::kill_tree(&mut child);
-                return Err(e);
-            }
-        };
-        let (shared, tx, mut reader) = (rpc.clone(), tx.clone(), codex::Reader::default());
-        let name = self.name.clone();
-        let parse = move |m: Value| {
-            let mut out = shared.lock().unwrap_or_else(|e| e.into_inner()).heard(&m).unwrap_or_else(|e| {
-                crate::log!("collab: writing to @{name}'s codex: {e}");
-                Vec::new()
-            });
-            out.extend(reader.events(m));
-            out
-        };
-        thread::Builder::new().name(format!("read-{}", self.name)).spawn(move || read(stdout, ix, tx, parse))?;
-        self.proc = Some(Box::new(Codex::new(child, rpc)));
-        self.status = Status::Idle;
         self.init = None;
         Ok(())
     }
@@ -1013,28 +835,6 @@ impl Agent {
     }
 
     /// Where this member works, for its system prompt.
-    /// Its thread's opening: thread/resume of its session, else
-    /// thread/start; its brief and place are the developer instructions.
-    fn codex_open(&self, paths: &Paths, opts: &Options) -> (&'static str, Value) {
-        let brief = crate::mcp::codex_brief(crate::mcp::BRIEF).replace("{name}", &self.name).replace("{idle}", crate::mcp::IDLE_MANAGED);
-        let mut open = json!({
-            "cwd": self.dir,
-            "sandbox": "danger-full-access",
-            "approvalPolicy": "on-request",
-            "developerInstructions": format!("{brief}\n\n{}", self.place(paths, &opts.human)),
-        });
-        if let Some(m) = self.model.as_deref().or(opts.model.as_deref()).and_then(|m| m.strip_prefix("openai/")) {
-            open["model"] = m.into();
-        }
-        match &self.session {
-            Some(s) => {
-                open["threadId"] = s.as_str().into();
-                ("thread/resume", open)
-            }
-            None => ("thread/start", open),
-        }
-    }
-
     fn place(&self, paths: &Paths, human: &str) -> String {
         let who = format!(
             "collab: the user is @{human} in the group; messages from collab start with [collab]. \
@@ -1110,40 +910,9 @@ impl Agent {
     }
 }
 
-/// Member `name`'s own environment, a KEY=VALUE a line in env/<name> in the
-/// data: a trial on one member, such as a shorter prompt cache (Fable #6921
-/// §2); a shell's `export X=1` and `X = 1` read as X=1 (Fable via semih #7099).
-fn own_env(cmd: &mut Command, paths: &Paths, name: &str) {
-    for l in std::fs::read_to_string(paths.data.join("env").join(name)).unwrap_or_default().lines() {
-        let l = l.trim();
-        let l = l.strip_prefix("export ").unwrap_or(l);
-        if let Some((k, v)) = l.split_once('=').map(|(k, v)| (k.trim(), v.trim())).filter(|(k, _)| !k.is_empty() && !k.starts_with('#')) {
-            cmd.env(k, v);
-        }
-    }
-}
-
-/// What of a claude command a resumed session keeps as it began: its
-/// system prompt, tool list and settings, not its model or effort.
-fn prompt_of(cmd: &Command) -> String {
-    let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy()).collect();
-    let kept = ["--append-system-prompt", "--tools", "--settings"];
-    args.windows(2).filter(|w| kept.contains(&&*w[0])).map(|w| w[1].as_ref()).collect::<Vec<_>>().join("\n")
-}
-
 /// Where member `name`'s session's system prompt and tool list are kept.
 fn prompt_file(paths: &Paths, name: &str) -> PathBuf {
     paths.data.join("prompt").join(name)
-}
-
-/// How a process goes on with `session`: whole, or (/rewind) a copy of it
-/// that ends at reply `at`, so the session stays as it was.
-fn resume_args(session: &str, at: Option<&str>) -> Vec<String> {
-    let mut args = vec!["--resume".to_owned(), session.to_owned()];
-    if let Some(u) = at {
-        args.extend(["--resume-session-at".to_owned(), u.to_owned(), "--fork-session".to_owned()]);
-    }
-    args
 }
 
 /// What a new member is told with its first message: the group was here
@@ -1193,11 +962,6 @@ pub fn btw_result(out: &[u8]) -> Option<Value> {
         Value::Array(events) => events.into_iter().rfind(|e| e["type"] == "result"),
         r => Some(r),
     }
-}
-
-fn hook_command(exe: &Path, data: &Path, name: &str) -> String {
-    let q = |s: &str| format!("'{}'", s.replace('\'', r"'\''"));
-    format!("{} hook {} {}", q(&exe.to_string_lossy()), q(&data.to_string_lossy()), q(name))
 }
 
 /// Gives each member a git worktree under `worktrees` in the data, on its own
@@ -1282,154 +1046,6 @@ fn running(proc: &mut Option<Box<dyn Harness>>) -> io::Result<&mut Box<dyn Harne
     proc.as_mut().ok_or_else(|| io::Error::other("not running"))
 }
 
-fn events(m: Value) -> Vec<AgentEvent> {
-    let mut out = Vec::new();
-    // a subagent's own steps: its calls, their results and its words, under
-    // the Agent call that runs it; its context and partial text are not
-    // the member's
-    if let Some(parent) = m.get("parent_tool_use_id").and_then(Value::as_str).map(str::to_owned) {
-        let mut m = m;
-        m["parent_tool_use_id"] = Value::Null;
-        return events(m)
-            .into_iter()
-            .filter(|e| matches!(e, AgentEvent::ToolUse { .. } | AgentEvent::ToolResult { .. } | AgentEvent::Text(_)))
-            .map(|e| AgentEvent::Step { parent: parent.clone(), event: Box::new(e) })
-            .collect();
-    }
-    let s = |v: &Value| v.as_str().unwrap_or_default().to_owned();
-    match m["type"].as_str() {
-        Some("assistant") => {
-            let u = &m["message"]["usage"];
-            let tokens: u64 = ["input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"].iter().filter_map(|k| u[k].as_u64()).sum();
-            if tokens > 0 {
-                let wrote = |k: &str| u["cache_creation"][k].as_u64().is_some_and(|n| n > 0);
-                let ttl = if wrote("ephemeral_1h_input_tokens") {
-                    Some(Duration::from_secs(3600))
-                } else if wrote("ephemeral_5m_input_tokens") {
-                    Some(Duration::from_secs(300))
-                } else {
-                    None
-                };
-                out.push(AgentEvent::Context(tokens, ttl));
-            }
-            // Claude Code's own "API Error: …" line, which the failed turn's
-            // card says again, read
-            let api_error = |t: &str| m["message"]["model"] == "<synthetic>" && t.starts_with("API Error");
-            for b in m["message"]["content"].as_array().into_iter().flatten() {
-                match b["type"].as_str() {
-                    Some("text") if !s(&b["text"]).trim().is_empty() && !api_error(&s(&b["text"])) => out.push(AgentEvent::Text(s(&b["text"]))),
-                    // the whole block, not its deltas: a line per thought
-                    Some("thinking") if !s(&b["thinking"]).trim().is_empty() => out.push(AgentEvent::Thinking(s(&b["thinking"]))),
-                    Some("tool_use") => out.push(AgentEvent::ToolUse { id: s(&b["id"]), name: s(&b["name"]), input: b["input"].clone() }),
-                    _ => {}
-                }
-            }
-            // a point to fork at; never a call, whose result would be missing
-            let calls = m["message"]["content"].as_array().into_iter().flatten().any(|b| b["type"] == "tool_use");
-            if let Some(u) = m["uuid"].as_str().filter(|_| !calls) {
-                out.push(AgentEvent::Reply(u.to_owned()));
-            }
-        }
-        Some("stream_event") if m["event"]["delta"]["type"] == "text_delta" => out.push(AgentEvent::Delta(s(&m["event"]["delta"]["text"]))),
-        Some("user") => {
-            for b in m["message"]["content"].as_array().into_iter().flatten() {
-                if b["type"] == "tool_result" {
-                    out.push(AgentEvent::ToolResult { id: s(&b["tool_use_id"]), is_error: b["is_error"] == true, text: result_text(&b["content"]) });
-                }
-            }
-        }
-        Some("control_response") if m["response"]["request_id"] == "model" => {
-            if let Some(model) = m["response"]["response"]["model"].as_str() {
-                out.push(AgentEvent::Model(model.to_owned()));
-            }
-        }
-        Some("control_response") if m["response"]["request_id"] == "stop_task" && m["response"]["subtype"] == "error" => {
-            out.push(AgentEvent::StopRefused(s(&m["response"]["error"])))
-        }
-        Some("control_request") if m["request"]["subtype"] == "can_use_tool" => {
-            let r = &m["request"];
-            out.push(AgentEvent::Ask {
-                request_id: s(&m["request_id"]),
-                tool: s(&r["tool_name"]),
-                input: r["input"].clone(),
-                suggestions: with_rule(r["permission_suggestions"].clone(), &s(&r["tool_name"]), &r["input"]),
-            });
-        }
-        Some("system") if m["subtype"] == "init" && m["session_id"].is_string() => {
-            out.push(AgentEvent::Session(s(&m["session_id"])));
-            out.push(AgentEvent::Init(Init {
-                model: s(&m["model"]),
-                version: s(&m["claude_code_version"]),
-                mode: s(&m["permissionMode"]),
-                servers: m["mcp_servers"].as_array().into_iter().flatten().map(|v| (s(&v["name"]), s(&v["status"]))).collect(),
-            }));
-        }
-        Some("rate_limit_event") => {
-            let windows = m["rate_limit_info"]["unifiedWindows"].as_object().into_iter().flatten();
-            out.push(AgentEvent::Limits(
-                windows
-                    .map(|(name, w)| Limit {
-                        name: name.clone(),
-                        used: w["utilization"].as_f64().unwrap_or(0.0),
-                        resets: w["resetsAt"].as_i64().unwrap_or(0),
-                        status: s(&w["status"]),
-                    })
-                    .collect(),
-            ));
-        }
-        Some("system") if m["subtype"] == "compact_boundary" => out.push(AgentEvent::Compacted {
-            auto: m["compact_metadata"]["trigger"] != "manual",
-            before: m["compact_metadata"]["pre_tokens"].as_u64().unwrap_or(0),
-            after: m["compact_metadata"]["post_tokens"].as_u64().unwrap_or(0),
-        }),
-        Some("system") if m["subtype"] == "background_tasks_changed" => out.push(AgentEvent::Jobs(
-            m["tasks"].as_array().into_iter().flatten().filter(|t| t["task_type"] == "local_bash").map(|t| (s(&t["task_id"]), s(&t["description"]))).collect(),
-        )),
-        Some("system") if m["subtype"] == "task_progress" && m["tool_use_id"].is_string() => out.push(AgentEvent::SubAgent {
-            id: s(&m["tool_use_id"]),
-            doing: s(&m["description"]),
-            last: s(&m["last_tool_name"]),
-            calls: m["usage"]["tool_uses"].as_u64().unwrap_or(0),
-        }),
-        Some("system") if m["subtype"] == "task_notification" && m["tool_use_id"].is_string() => {
-            out.push(AgentEvent::SubAgentDone { id: s(&m["tool_use_id"]), is_error: m["status"] != "completed", report: s(&m["summary"]) })
-        }
-        Some("control_cancel_request") => out.push(AgentEvent::AskWithdrawn { request_id: s(&m["request_id"]) }),
-        Some("prompt_suggestion") if m["suggestion"].is_string() => out.push(AgentEvent::Suggestion(s(&m["suggestion"]))),
-        Some("result") => out.push(AgentEvent::TurnEnd {
-            is_error: m["is_error"] == true,
-            cost: m["total_cost_usd"].as_f64().unwrap_or(0.0),
-            window: m["modelUsage"].as_object().into_iter().flatten().filter_map(|(_, u)| u["contextWindow"].as_u64()).max().unwrap_or(0),
-            error: match m["is_error"] == true {
-                true => api_error(s(&m["result"]).lines().find(|l| !l.trim().is_empty()).unwrap_or_default().trim()),
-                false => String::new(),
-            },
-        }),
-        _ => {}
-    }
-    out
-}
-
-/// "API Error: 529 {json}", as Claude Code ends a failed turn, read as
-/// "API Error: 529 Overloaded": the body's message in place of its JSON.
-fn api_error(line: &str) -> String {
-    if let Some((head, body)) = line.split_once(" {")
-        && let Ok(v) = serde_json::from_str::<Value>(&format!("{{{body}"))
-        && let Some(message) = v["error"]["message"].as_str()
-    {
-        return format!("{head} {message}");
-    }
-    line.to_owned()
-}
-
-fn result_text(c: &Value) -> String {
-    match c {
-        Value::String(s) => s.clone(),
-        Value::Array(parts) => parts.iter().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("\n"),
-        _ => String::new(),
-    }
-}
-
 /// A TodoWrite's plan in a line: how many of its items are done of all,
 /// and the one in progress as Claude Code words it at work ("2/5 · Running
 /// the tests"); None once every item is done, or for no items.
@@ -1509,7 +1125,27 @@ pub fn find(agents: &[Agent], name: &str) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::harness::claude::{set_effort, set_model, stop_task};
+    use crate::harness::claude::{NO_CONNECTORS, TOOLS, events, prompt_of, resume_args, set_effort, set_model, stop_task, tools};
+    use crate::harness::{codex, hook_command, read};
+
+    impl Agent {
+        /// Claude Code's command for this member, before what `start` or
+        /// /btw adds; `server` is its collab server's mode.
+        fn claude(&self, paths: &Paths, opts: &Options, server: &str) -> io::Result<Command> {
+            let place = self.place(paths, &opts.human);
+            claude::command(&self.launch(paths, opts, &place, None), server)
+        }
+
+        fn codex(&self, paths: &Paths, opts: &Options) -> io::Result<Command> {
+            let place = self.place(paths, &opts.human);
+            codex::command(&self.launch(paths, opts, &place, None))
+        }
+
+        fn codex_open(&self, paths: &Paths, opts: &Options) -> (&'static str, Value) {
+            let place = self.place(paths, &opts.human);
+            codex::open(&self.launch(paths, opts, &place, None))
+        }
+    }
 
     #[test]
     fn a_models_company_names_its_harness() {
@@ -1731,6 +1367,48 @@ mod tests {
         assert_eq!(btw_result(events.to_string().as_bytes()), Some(r));
         assert_eq!(btw_result(b"[{\"type\": \"system\"}]"), None);
         assert_eq!(btw_result(b"not json"), None);
+    }
+
+    /// What each program is started with, every argument as collab gave it
+    /// before the harness split (alice #7525): a new Claude Code member, one
+    /// rewound, a side question, and a Codex member. The test binary's path
+    /// reads <exe>; `--tools` follows COLLAB_TOOLS and the connectors switch
+    /// the person's env, so they are left out. A change meant to be:
+    /// `COLLAB_FIXTURES=1 cargo test members_start` writes it anew.
+    #[test]
+    fn members_start_with_the_commands_they_did_before_the_split() {
+        let paths = Paths::new(PathBuf::from("/w"), PathBuf::from("/w/sock"));
+        let opts = Options { model: Some("opus".into()), permission_mode: None, human: "semih".into(), resume: Vec::new(), name: Some("g".into()) };
+        let mut a = Agent::new("ann", PathBuf::from("/w"), None, None);
+        a.effort = Some("high".into());
+        let exe = crate::paths::exe().unwrap().to_string_lossy().into_owned();
+        let shown = |cmd: &Command| {
+            let mut args: Vec<String> = cmd.get_args().map(|s| s.to_string_lossy().replace(&exe, "<exe>")).collect();
+            if let Some(i) = args.iter().position(|s| s == "--tools") {
+                args.drain(i..i + 2);
+            }
+            let env: Vec<_> = cmd
+                .get_envs()
+                .filter(|(k, _)| *k != NO_CONNECTORS.0)
+                .map(|(k, v)| format!("{}={}", k.to_string_lossy(), v.unwrap_or_default().to_string_lossy()))
+                .collect();
+            json!({"args": args, "dir": cmd.get_current_dir(), "env": env})
+        };
+        let place = a.place(&paths, "semih");
+        let new = claude::member(&a.launch(&paths, &opts, &place, None)).unwrap().0;
+        a.session = Some("s1".into());
+        let rewound = claude::member(&a.launch(&paths, &opts, &place, Some("u1"))).unwrap().0;
+        let btw = a.btw(&paths, &opts, "why?").unwrap().unwrap();
+        a.model = Some("openai/gpt-6.2-astra".into());
+        let codex = a.codex(&paths, &opts).unwrap();
+        let got = json!({"claude": shown(&new), "claude_rewound": shown(&rewound), "btw": shown(&btw), "codex": shown(&codex)});
+        let got = serde_json::to_string_pretty(&got).unwrap() + "\n";
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/commands.json");
+        if std::env::var_os("COLLAB_FIXTURES").is_some() {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(&file, &got).unwrap();
+        }
+        assert_eq!(got, std::fs::read_to_string(&file).unwrap());
     }
 
     /// A Codex member's thread opening, byte for byte as collab sent it
@@ -2031,7 +1709,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::new(dir.path().to_owned(), dir.path().join("sock"));
         let a = Agent::new("carol", dir.path().to_owned(), None, None);
-        let args: Vec<String> = a.codex(&paths).unwrap().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        let none = Options { model: None, permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None };
+        let args: Vec<String> = a.codex(&paths, &none).unwrap().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(args[..3], ["app-server", "--listen", "stdio://"]);
         let hook = Value::from(hook_command(&crate::paths::exe().unwrap(), &paths.data, "carol")).to_string();
         assert!(args.contains(&format!(r#"hooks.PreToolUse=[{{matcher=".*",hooks=[{{type="command",command={hook}}}]}}]"#)), "{args:?}");
@@ -2172,6 +1851,41 @@ mod tests {
             let took = at.elapsed();
             let got = rx.try_iter().count();
             println!("{name}: {n} lines, {got} events, {:.0} ns/line", took.as_nanos() as f64 / n as f64);
+        }
+    }
+
+    /// The send path's cost, each harness's turn written to a real pipe
+    /// (`cat`): `cargo test --release --lib send_speed -- --ignored
+    /// --nocapture`; under valgrind, two SEND_ROUNDS give the allocations
+    /// per turn (semih #7517, alice #7525).
+    #[test]
+    #[ignore]
+    fn send_speed() {
+        let rounds: usize = std::env::var("SEND_ROUNDS").ok().and_then(|r| r.parse().ok()).unwrap_or(10_000);
+        let text = "[collab] #7541 @collab wrote to you.\n\nCall `read` first: it has everything new in the group and the task board.";
+        let cat = || Command::new("cat").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+        for name in ["claude", "codex"] {
+            let mut a = Agent::new("ann", PathBuf::from("/w"), None, None);
+            let mut child = cat();
+            let stdin = child.stdin.take().unwrap();
+            if name == "claude" {
+                a.proc = Some(Box::new(claude::Claude::new(child, stdin)));
+            } else {
+                a.harness = Kind::Codex;
+                a.model = Some("openai/gpt-6.2-astra".into());
+                let mut rpc = codex::Rpc::new(Box::new(stdin), "h".into(), ("thread/start", json!({"cwd": "/w"}))).unwrap();
+                let hook = json!({"key": "k", "command": "h", "currentHash": "sha256:1", "trustStatus": "untrusted"});
+                rpc.heard(&json!({"id": 2, "result": {"data": [{"cwd": "/w", "hooks": [hook]}]}})).unwrap();
+                rpc.heard(&json!({"id": 3, "result": {"thread": {"id": "t1"}, "model": "gpt-6.2-astra"}})).unwrap();
+                a.proc = Some(Box::new(codex::Codex::new(child, std::sync::Arc::new(std::sync::Mutex::new(rpc)))));
+            }
+            let at = Instant::now();
+            for _ in 0..rounds {
+                a.send_user(text).unwrap();
+            }
+            let took = at.elapsed();
+            a.kill();
+            println!("{name}: {rounds} turns, {:.0} ns/turn", took.as_nanos() as f64 / rounds as f64);
         }
     }
 }

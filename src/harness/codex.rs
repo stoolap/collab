@@ -24,12 +24,94 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
-use super::{Answer, Harness, Turn};
+use super::{Answer, Harness, Launch, Started, Turn, hook_command, own_env, read};
 use crate::agents::{AgentEvent, Init, Limit};
 
 /// The id an Ask carries for a plan from plan mode: no request of
 /// app-server's waits on it, so its answer is not sent (task 764).
 pub const PLAN_ASK: &str = "plan:";
+
+/// codex app-server as member `l` runs it (task 764): collab's MCP
+/// server with its tools unasked, and the group's hook, which the
+/// thread trusts (`Rpc`). It has full access, as a Claude Code member
+/// has: a sandbox kept the worktree's git dir read-only, so a commit
+/// asked each time (task 755); the hook is the guard.
+pub(crate) fn command(l: &Launch) -> io::Result<Command> {
+    let exe = crate::paths::exe()?;
+    // TOML's basic strings read JSON's
+    let s = |v: &str| Value::from(v).to_string();
+    let args = ["mcp", "--as", l.name, "--codex", &l.paths.root.to_string_lossy()].map(s).join(",");
+    let hook = s(&hook_command(&exe, &l.paths.data, l.name));
+    let mut cmd = Command::new("codex");
+    cmd.args(["app-server", "--listen", "stdio://"]);
+    for c in [
+        format!("mcp_servers.collab.command={}", s(&exe.to_string_lossy())),
+        format!("mcp_servers.collab.args=[{args}]"),
+        r#"mcp_servers.collab.default_tools_approval_mode="approve""#.to_owned(),
+        // codex gives an MCP server only a few of its variables: these
+        // two say where the group's socket is
+        r#"mcp_servers.collab.env_vars=["COLLAB_HOME","XDG_RUNTIME_DIR"]"#.to_owned(),
+        format!(r#"hooks.PreToolUse=[{{matcher=".*",hooks=[{{type="command",command={hook}}}]}}]"#),
+    ] {
+        cmd.arg("-c").arg(c);
+    }
+    cmd.current_dir(l.dir).env("COLLAB_MEMBER", l.name);
+    own_env(&mut cmd, l.paths, l.name);
+    Ok(cmd)
+}
+
+/// Its thread's opening: thread/resume of its session, else
+/// thread/start; its brief and place are the developer instructions.
+pub(crate) fn open(l: &Launch) -> (&'static str, Value) {
+    let brief = crate::mcp::codex_brief(crate::mcp::BRIEF).replace("{name}", l.name).replace("{idle}", crate::mcp::IDLE_MANAGED);
+    let mut open = json!({
+        "cwd": l.dir,
+        "sandbox": "danger-full-access",
+        "approvalPolicy": "on-request",
+        "developerInstructions": format!("{brief}\n\n{}", l.place),
+    });
+    if let Some(m) = l.model.and_then(|m| m.strip_prefix("openai/")) {
+        open["model"] = m.into();
+    }
+    match l.session {
+        Some(s) => {
+            open["threadId"] = s.into();
+            ("thread/resume", open)
+        }
+        None => ("thread/start", open),
+    }
+}
+
+/// Starts member `l`'s codex app-server on its thread, or a new one if it
+/// has none or that one cannot be resumed. What collab sends waits in
+/// `Rpc` until the thread is open.
+pub fn start(l: &Launch, ix: usize, tx: &mpsc::Sender<(usize, AgentEvent)>) -> io::Result<Started> {
+    let cmd = command(l)?;
+    let open = open(l);
+    let (mut child, stdin, stdout) = super::spawn(cmd, l, "codex")?;
+    let hook = hook_command(&crate::paths::exe()?, &l.paths.data, l.name);
+    let rpc = match Rpc::new(Box::new(stdin), hook, open) {
+        Ok(rpc) => Arc::new(Mutex::new(rpc)),
+        Err(e) => {
+            crate::proc::kill_tree(&mut child);
+            return Err(e);
+        }
+    };
+    let (shared, tx, mut reader) = (rpc.clone(), tx.clone(), Reader::default());
+    let name = l.name.to_owned();
+    let parse = move |m: Value| {
+        let mut out = shared.lock().unwrap_or_else(|e| e.into_inner()).heard(&m).unwrap_or_else(|e| {
+            crate::log!("collab: writing to @{name}'s codex: {e}");
+            Vec::new()
+        });
+        out.extend(reader.events(m));
+        out
+    };
+    std::thread::Builder::new().name(format!("read-{}", l.name)).spawn(move || read(stdout, ix, tx, parse))?;
+    // Rpc starts a new thread itself when the resume fails; a thread
+    // keeps no Claude Code prompt to compare, nor a reply to rewind to
+    Ok(Started { proc: Box::new(Codex::new(child, rpc)), prompt: None, resuming: false })
+}
 
 /// A Codex member's running app-server: its requests go through `Rpc`,
 /// which its reader thread shares.
