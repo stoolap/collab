@@ -788,7 +788,10 @@ const COMMANDS: &[(&str, &str)] = &[
     ),
     ("/spawn name", "add a member while the group runs; a model after the name: on it"),
     ("/kill @name", "stop a member and take it out; its claimed tasks reopen"),
-    ("/rename name", "name this session: shown here, in the terminal's title and in the members' Claude Code sessions; /rename - takes your name away"),
+    (
+        "/rename name",
+        "name this session: shown here, in the terminal's title and in the members' Claude Code sessions; /rename - takes your name away; /rename @ann bea renames a member, its branch, worktree, tasks and conversation with it",
+    ),
     ("/restart", "build collab if it is this project's, then stop every member and start again; members go on with their conversations"),
     ("/pause", "let members end the turns under way, then send them nothing new: posts and wakes wait; a restart ends the pause"),
     ("/resume", "end /pause: what waited goes to the members"),
@@ -4634,6 +4637,9 @@ impl App {
     /// Names the session: kept in `.collab/`, set as the terminal's title,
     /// and given to each member's Claude Code session when it next starts.
     fn rename(&mut self, name: &str) {
+        if name.starts_with('@') {
+            return self.rename_member(name);
+        }
         if name.is_empty() {
             match &self.opts.name {
                 Some(n) => self.info(format!("This session is {n}. /rename name changes it, /rename - takes it away.")),
@@ -4658,6 +4664,50 @@ impl App {
         name.clone_into(&mut self.title);
         self.opts.name = Some(name.to_owned());
         self.info(format!("This session is now {name}. Members' Claude Code sessions take the name when they next start (/restart)."));
+    }
+
+    /// /rename @old new: member `old` is `new` from now on, its branch,
+    /// worktree, env, tasks, read and session with it (semih #8198). Only
+    /// between its turns: its process stops, and its next start goes on
+    /// with its conversation under the new name, told so once.
+    fn rename_member(&mut self, rest: &str) {
+        let mut words = rest.split_whitespace();
+        let old = words.next().unwrap_or_default().trim_start_matches('@');
+        let new = words.next().unwrap_or_default().trim_start_matches('@');
+        if !crate::hub::valid_name(new) || new == self.opts.human || words.next().is_some() {
+            return self.info("/rename @name new: a new name of 1 to 32 of a-z 0-9 _ -, not yours".into());
+        }
+        let Some(i) = agents::find(&self.agents, old).filter(|&i| !self.agents[i].removed) else {
+            return self.info(format!("/rename @{old} {new}: @{old} is not a member"));
+        };
+        if agents::find(&self.agents, new).is_some() {
+            return self.info(format!("@{new} is a member here, or was: /spawn {new} brings it back"));
+        }
+        if matches!(self.agents[i].status, Status::Working | Status::Asking) {
+            return self.info(format!("@{old} is in a turn: /stop @{old} or wait for it to end, then /rename again"));
+        }
+        let dir = match agents::rename_tree(&self.paths, old, new) {
+            Ok(dir) => dir,
+            Err(e) => return self.error(format!("could not rename @{old}: {e}")),
+        };
+        if let Err(e) = self.hub.rename_member(old, new) {
+            let _ = agents::rename_tree(&self.paths, new, old);
+            return self.error(format!("could not rename @{old}: {e}"));
+        }
+        let a = &mut self.agents[i];
+        // its process runs as the old name, in the old worktree
+        a.kill();
+        a.on_exit();
+        a.status = Status::NotStarted;
+        new.clone_into(&mut a.name);
+        a.dir = dir;
+        a.renamed_from = Some(old.to_owned());
+        self.keep_picks();
+        self.sync_roster();
+        if let Err(e) = self.hub.post(SYSTEM, "join", &format!("@{old} is now @{new}: its branch is collab/{new}; its tasks and reviews went with it")) {
+            self.error(format!("database error: {e}"));
+        }
+        self.info(format!("@{old} is now @{new}; it goes on with its conversation on its next message"));
     }
 
     /// /export: every message, or task N's thread (the notices about it and

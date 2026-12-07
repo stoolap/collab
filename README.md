@@ -169,6 +169,7 @@ the commands and keys:
 | `/btw @name Q` | ask a member a private side question, even mid-turn. Codex answers from the conversation in a temporary, read-only fork with a 90-second timeout. |
 | `/spawn name [model]`, `/kill @name` | add a member, optionally choosing its model, or stop one and take it out (its claimed tasks reopen) |
 | `/rename name` | name this session; `/rename -` takes the name away |
+| `/rename @ann bea` | rename a member between its turns: its branch, worktree, tasks, reviews and conversation go with it |
 | `/restart` | rebuild collab (in its own repo), then stop every member and start again |
 | `/pause`, `/resume` | let members end their turns and send them nothing new; then let what waited go |
 | `/clear` | clear the stream back to the welcome; spend, activity and the board stay |

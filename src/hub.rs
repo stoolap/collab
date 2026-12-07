@@ -765,6 +765,27 @@ impl Hub {
         }
     }
 
+    /// Member `old` is `new` from now on: its rows in the database and
+    /// what collab keeps of it here (/rename @old new).
+    pub fn rename_member(&self, old: &str, new: &str) -> stoolap::Result<()> {
+        let mut st = self.lock();
+        if st.agents.iter().any(|s| s.name == new) {
+            return Err(stoolap::Error::internal(format!("@{new} is a member here")));
+        }
+        st.session.rename_member(old, new)?;
+        st.board_ok = false;
+        let to = |n: &mut String| {
+            if n == old {
+                new.clone_into(n);
+            }
+        };
+        st.ready.iter_mut().for_each(|(n, _)| to(n));
+        st.approved.iter_mut().for_each(|(n, _)| to(n));
+        st.changes.iter_mut().for_each(|c| to(&mut c.1));
+        st.agents.iter_mut().for_each(|s| to(&mut s.name));
+        Ok(())
+    }
+
     /// Makes member `name`'s next connection read again the last `back`
     /// messages: it starts a conversation that has not read them.
     pub fn rewind(&self, name: &str, back: i64) {
@@ -1290,6 +1311,37 @@ mod tests {
         assert!(hub.lock().agents.iter().all(|s| s.mentioned == 0));
         hub.post("alice", "answer", "@bob \"x\"").unwrap();
         assert!(hub.lock().agents.iter().any(|s| s.name == "bob" && s.mentioned > 0));
+    }
+
+    #[test]
+    fn a_renamed_member_keeps_its_tasks_read_and_session_its_posts_stay_as_written() {
+        let db = stoolap::Database::open_in_memory().unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let hub = Hub::new(Session::new(db.clone()).unwrap()).unwrap();
+        let ann = hub.join("ann").unwrap();
+        hub.join("bob");
+        hub.write(|s| s.join("ann")).unwrap();
+        let mut body = String::new();
+        let id = hub.add_task("parse", "ann", None, &[], i64::MAX, &mut body).unwrap().unwrap();
+        hub.write(|s| s.claim(id, "ann", &mut String::new())).unwrap();
+        let said = hub.post("ann", "finding", "a finding").unwrap();
+        hub.set_seen(ann, said);
+        hub.write(|s| s.save_session("ann", "s-1", None)).unwrap();
+        hub.set_approved("ann", "abc").unwrap();
+        // bob's name is taken
+        assert!(hub.rename_member("ann", "bob").is_err());
+        hub.rename_member("ann", "bea").unwrap();
+        let mut board = String::new();
+        hub.board(&mut board).unwrap();
+        assert!(board.contains(&format!("task {id} (@bea) parse")), "{board}");
+        assert_eq!(hub.seen("bea"), said);
+        assert_eq!(hub.read(|s| s.seen_of("bea")).unwrap(), said);
+        assert_eq!(hub.read(|s| s.saved_session("bea")).unwrap(), Some(("s-1".into(), None)));
+        assert_eq!(hub.read(|s| s.saved_session("ann")).unwrap(), None);
+        assert_eq!(hub.approved_at("bea").as_deref(), Some("abc"));
+        let mut rows = db.query("SELECT author FROM messages WHERE id = $1", (said,)).unwrap();
+        assert!(rows.advance());
+        assert_eq!(rows.current_row().get(0).and_then(stoolap::Value::as_str), Some("ann"));
     }
 
     #[test]

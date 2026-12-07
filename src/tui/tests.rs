@@ -4047,6 +4047,43 @@ fn a_member_spawned_on_a_model_is_kept_on_it() {
 }
 
 #[test]
+fn a_renamed_member_keeps_its_task_and_conversation_under_its_new_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::offline(&["alice", "bob"]);
+    app.paths = Paths::new(dir.path().to_owned(), dir.path().join("sock"));
+    app.paths.make_data().unwrap();
+    app.agents[0].session = Some("s-1".into());
+    app.hub.write(|s| s.save_session("alice", "s-1", None)).unwrap();
+    let mut body = String::new();
+    let id = app.hub.add_task("parse", "semih", None, &[], i64::MAX, &mut body).unwrap().unwrap();
+    app.hub.write(|s| s.claim(id, "alice", &mut String::new())).unwrap();
+    let last = |app: &App| app.entries.last().unwrap().text.clone();
+    // mid-turn, a taken name, a bad one: nothing changes
+    app.agents[0].status = Status::Working;
+    app.submit("/rename @alice ann");
+    assert!(last(&app).contains("is in a turn"), "{}", last(&app));
+    app.agents[0].status = Status::Idle;
+    for bad in ["/rename @alice bob", "/rename @alice semih", "/rename @alice A!", "/rename @carol ann"] {
+        app.submit(bad);
+    }
+    assert_eq!(app.agents[0].name, "alice");
+    app.submit("/rename @alice ann");
+    assert_eq!(app.agents[0].name, "ann");
+    assert_eq!(app.agents[0].renamed_from.as_deref(), Some("alice"));
+    assert!(matches!(app.agents[0].status, Status::NotStarted));
+    let mut board = String::new();
+    app.hub.board(&mut board).unwrap();
+    assert!(board.contains(&format!("task {id} (@ann) parse")), "{board}");
+    assert_eq!(app.hub.read(|s| s.saved_session("ann")).unwrap(), Some(("s-1".into(), None)));
+    assert_eq!(app.paths.last_members().as_deref(), Some("ann,bob"));
+    // the old name is no member now; the session's own /rename still works
+    app.submit("/rename @alice bea");
+    assert!(last(&app).contains("@alice is not a member"), "{}", last(&app));
+    app.submit("/rename work");
+    assert_eq!(app.opts.name.as_deref(), Some("work"));
+}
+
+#[test]
 fn a_member_not_running_moved_to_another_company_leaves_its_session() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = App::offline(&["alice"]);

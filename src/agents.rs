@@ -370,6 +370,8 @@ pub struct Agent {
     pub planning: bool,
     /// What its process runs, as its model said when it started.
     pub harness: Kind,
+    /// The name it had until /rename: its next start tells it, once.
+    pub renamed_from: Option<String>,
 }
 
 impl Agent {
@@ -401,6 +403,7 @@ impl Agent {
             stopped: false,
             planning: false,
             harness: Kind::default(),
+            renamed_from: None,
             removed: false,
             calls: HashMap::new(),
             repeat: None,
@@ -831,6 +834,7 @@ impl Agent {
             self.brief_note = note;
             self.brief_due = true;
         }
+        self.renamed_from = None;
         let place = self.place(paths, &opts.human);
         let started = self.harness.start(&self.launch(paths, opts, &place, self.rewind_at.as_deref()), ix, tx)?;
         if self.harness != Kind::Codex {
@@ -864,7 +868,14 @@ impl Agent {
     /// group before it acts (semih #6341). None for one that resumes.
     fn first_note(&self) -> Option<String> {
         match (&self.session, &self.origin) {
-            (Some(_), _) => None,
+            (Some(_), _) => self.renamed_from.as_ref().map(|old| {
+                format!(
+                    "[collab] The user renamed you: you were @{old}, from now on you are @{name}. Your branch, \
+                     worktree, tasks and reviews go with you under your new name; what you posted before stays \
+                     as @{old}.",
+                    name = self.name
+                )
+            }),
             (None, Some(_)) => Some(format!(
                 "[collab] This conversation now goes on inside collab: from here on you are @{name}, a member of \
                  the group your system prompt describes, with collab's tools (read, post, task, claim, done). \
@@ -1014,6 +1025,46 @@ pub fn workdir(paths: &Paths, name: &str) -> PathBuf {
         crate::log!("collab: no worktree for @{name}; it works in the root");
         paths.root.clone()
     }
+}
+
+/// Moves member `old`'s branch, worktree and env file to `new`'s names
+/// (/rename @old new); its uncommitted files go with the worktree. One
+/// that works in the root has none to move. All or nothing: a step that
+/// fails undoes those before it. The worktree it works in now.
+pub fn rename_tree(paths: &Paths, old: &str, new: &str) -> Result<PathBuf, String> {
+    let git = |args: &[&str]| {
+        let out = Command::new("git").arg("-C").arg(&paths.root).args(args).stdout(Stdio::null()).stderr(Stdio::piped()).output();
+        match out {
+            Ok(o) if o.status.success() => Ok(()),
+            Ok(o) => Err(format!("git {}: {}", args.join(" "), String::from_utf8_lossy(&o.stderr).trim())),
+            Err(e) => Err(format!("git: {e}")),
+        }
+    };
+    let trees = paths.data.join("worktrees");
+    let (from, to) = (trees.join(old), trees.join(new));
+    if to.exists() {
+        return Err(format!("{} is there already", to.display()));
+    }
+    let (ob, nb) = (format!("collab/{old}"), format!("collab/{new}"));
+    let moved = from.exists();
+    if moved {
+        git(&["branch", "-m", &ob, &nb])?;
+        if let Err(e) = git(&["worktree", "move", &from.to_string_lossy(), &to.to_string_lossy()]) {
+            let _ = git(&["branch", "-m", &nb, &ob]);
+            return Err(e);
+        }
+    }
+    let env = paths.data.join("env");
+    if env.join(old).exists()
+        && let Err(e) = std::fs::rename(env.join(old), env.join(new))
+    {
+        if moved {
+            let _ = git(&["worktree", "move", &to.to_string_lossy(), &from.to_string_lossy()]);
+            let _ = git(&["branch", "-m", &nb, &ob]);
+        }
+        return Err(format!("{}: {e}", env.join(old).display()));
+    }
+    Ok(if moved { to } else { paths.root.clone() })
 }
 
 /// Puts `main` in the data, a detached worktree, at the main checkout's
@@ -1262,6 +1313,45 @@ mod tests {
         assert!(place.contains(&format!("your worktree is {}", w.display())) && place.contains("on the branch collab/ann"), "{place}");
         // a member of its own is not given one
         assert_eq!(add_dir(&Agent::new("bob", tmp.path().to_owned(), None, None)), None);
+    }
+
+    #[test]
+    fn a_renamed_member_s_branch_worktree_and_env_move_with_its_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
+        let git = |at: &Path, args: &[&str]| {
+            let o = Command::new("git").arg("-C").arg(at).args(args).output().unwrap();
+            assert!(o.status.success(), "git {args:?}");
+            String::from_utf8_lossy(&o.stdout).into_owned()
+        };
+        // no repository: it works in the root, nothing to move
+        assert_eq!(rename_tree(&paths, "ann", "bea").unwrap(), tmp.path());
+        git(tmp.path(), &["init", "-q", "-b", "main"]);
+        std::fs::write(tmp.path().join(".gitignore"), ".collab\n").unwrap();
+        git(tmp.path(), &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]);
+        let from = workdir(&paths, "ann");
+        workdir(&paths, "bob");
+        std::fs::write(from.join("wip.rs"), "not committed").unwrap();
+        std::fs::create_dir_all(paths.data.join("env")).unwrap();
+        std::fs::write(paths.data.join("env/ann"), "X=1\n").unwrap();
+        // a name whose worktree is there is refused, and nothing moves
+        assert!(rename_tree(&paths, "ann", "bob").is_err());
+        assert!(from.exists() && paths.data.join("env/ann").exists());
+        let to = rename_tree(&paths, "ann", "bea").unwrap();
+        assert_eq!(to, paths.data.join("worktrees/bea"));
+        assert!(!from.exists());
+        assert_eq!(std::fs::read_to_string(to.join("wip.rs")).unwrap(), "not committed");
+        assert_eq!(git(&to, &["branch", "--show-current"]).trim(), "collab/bea");
+        assert!(git(tmp.path(), &["worktree", "list"]).contains(&to.to_string_lossy().into_owned()));
+        assert!(git(tmp.path(), &["branch", "--list", "collab/ann"]).trim().is_empty());
+        assert_eq!(std::fs::read_to_string(paths.data.join("env/bea")).unwrap(), "X=1\n");
+        // workdir finds it by its new name
+        assert_eq!(workdir(&paths, "bea"), to);
+        // its conversation goes on, told its new name once
+        let mut a = Agent::new("bea", to, None, Some("s-1".into()));
+        assert_eq!(a.first_note(), None);
+        a.renamed_from = Some("ann".into());
+        assert!(a.first_note().is_some_and(|n| n.contains("you were @ann, from now on you are @bea")));
     }
 
     #[test]

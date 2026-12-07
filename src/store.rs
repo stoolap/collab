@@ -756,6 +756,40 @@ impl Session {
         Ok(())
     }
 
+    /// Member `old` is called `new` from now on (/rename @old new): what it
+    /// holds, its read, session, spend, measurements and votes go with it,
+    /// in one transaction; what it wrote stays as written. Refused when
+    /// `new` was a member here before.
+    pub fn rename_member(&self, old: &str, new: &str) -> Result<()> {
+        let db = self.db.clone();
+        let mut taken = db.query("SELECT 1 FROM agents WHERE name = $1 UNION ALL SELECT 1 FROM sessions WHERE name = $1", (new,))?;
+        if taken.advance() {
+            return Err(stoolap::Error::internal(format!("@{new} was a member here before")));
+        }
+        drop(taken);
+        db.execute("BEGIN", ())?;
+        let moved = [
+            "UPDATE agents SET name = $2 WHERE name = $1",
+            "UPDATE sessions SET name = $2 WHERE name = $1",
+            "UPDATE tasks SET owner = $2 WHERE owner = $1",
+            "UPDATE tasks SET author = $2 WHERE author = $1",
+            "UPDATE tasks SET reviewer = $2 WHERE reviewer = $1",
+            "UPDATE turns SET name = $2 WHERE name = $1",
+            "UPDATE metrics SET author = $2 WHERE author = $1",
+            "UPDATE votes SET voter = $2 WHERE voter = $1",
+            "UPDATE polls SET author = $2 WHERE author = $1",
+        ]
+        .iter()
+        .try_for_each(|sql| db.execute(sql, (old, new)).map(drop));
+        match moved {
+            Ok(()) => db.execute("COMMIT", ()).map(drop),
+            Err(e) => {
+                let _ = db.execute("ROLLBACK", ());
+                Err(e)
+            }
+        }
+    }
+
     pub fn set_done_at(&self, id: i64, commit: &str) -> Result<()> {
         self.set_done_at.execute((commit, id))?;
         Ok(())
