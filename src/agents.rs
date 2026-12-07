@@ -1374,7 +1374,9 @@ mod tests {
     /// rewound, a side question, and a Codex member. The test binary's path
     /// reads <exe>; `--tools` follows COLLAB_TOOLS and the connectors switch
     /// the person's env, so they are left out. A change meant to be:
-    /// `COLLAB_FIXTURES=1 cargo test members_start` writes it anew.
+    /// `COLLAB_FIXTURES=1 cargo test members_start` writes it anew. Unix
+    /// only: its paths are Unix ones, and Windows escapes its own in JSON.
+    #[cfg(unix)]
     #[test]
     fn members_start_with_the_commands_they_did_before_the_split() {
         let paths = Paths::new(PathBuf::from("/w"), PathBuf::from("/w/sock"));
