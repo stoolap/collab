@@ -960,23 +960,7 @@ impl Agent {
             self.brief_note = note;
             self.brief_due = true;
         }
-        let brief = crate::mcp::codex_brief(crate::mcp::BRIEF).replace("{name}", &self.name).replace("{idle}", crate::mcp::IDLE_MANAGED);
-        let mut open = json!({
-            "cwd": self.dir,
-            "sandbox": "danger-full-access",
-            "approvalPolicy": "on-request",
-            "developerInstructions": format!("{brief}\n\n{}", self.place(paths, &opts.human)),
-        });
-        if let Some(m) = self.model.as_deref().or(opts.model.as_deref()).and_then(|m| m.strip_prefix("openai/")) {
-            open["model"] = m.into();
-        }
-        let open = match &self.session {
-            Some(s) => {
-                open["threadId"] = s.as_str().into();
-                ("thread/resume", open)
-            }
-            None => ("thread/start", open),
-        };
+        let open = self.codex_open(paths, opts);
         let err = std::fs::File::create(paths.data.join(format!("{}.stderr", self.name)))?;
         let mut child = cmd
             .stdin(Stdio::piped())
@@ -1029,6 +1013,28 @@ impl Agent {
     }
 
     /// Where this member works, for its system prompt.
+    /// Its thread's opening: thread/resume of its session, else
+    /// thread/start; its brief and place are the developer instructions.
+    fn codex_open(&self, paths: &Paths, opts: &Options) -> (&'static str, Value) {
+        let brief = crate::mcp::codex_brief(crate::mcp::BRIEF).replace("{name}", &self.name).replace("{idle}", crate::mcp::IDLE_MANAGED);
+        let mut open = json!({
+            "cwd": self.dir,
+            "sandbox": "danger-full-access",
+            "approvalPolicy": "on-request",
+            "developerInstructions": format!("{brief}\n\n{}", self.place(paths, &opts.human)),
+        });
+        if let Some(m) = self.model.as_deref().or(opts.model.as_deref()).and_then(|m| m.strip_prefix("openai/")) {
+            open["model"] = m.into();
+        }
+        match &self.session {
+            Some(s) => {
+                open["threadId"] = s.as_str().into();
+                ("thread/resume", open)
+            }
+            None => ("thread/start", open),
+        }
+    }
+
     fn place(&self, paths: &Paths, human: &str) -> String {
         let who = format!(
             "collab: the user is @{human} in the group; messages from collab start with [collab]. \
@@ -1725,6 +1731,30 @@ mod tests {
         assert_eq!(btw_result(events.to_string().as_bytes()), Some(r));
         assert_eq!(btw_result(b"[{\"type\": \"system\"}]"), None);
         assert_eq!(btw_result(b"not json"), None);
+    }
+
+    /// A Codex member's thread opening, byte for byte as collab sent it
+    /// before the harness split (alice, task 773): a changed brief or
+    /// setting is a changed prompt on every wake (semih #7517). A change
+    /// meant to be: `COLLAB_FIXTURES=1 cargo test codex_thread_opens` writes
+    /// the fixture anew, and its diff is reviewed.
+    #[test]
+    fn codex_thread_opens_as_before_the_split() {
+        let paths = Paths::new(PathBuf::from("/w"), PathBuf::from("/w/sock"));
+        let opts = Options { model: Some("openai/gpt-6.2-astra".into()), permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None };
+        // in the root, so its place asks no git
+        let mut a = Agent::new("alice", PathBuf::from("/w"), None, None);
+        let start = a.codex_open(&paths, &opts);
+        a.session = Some("t1".into());
+        a.model = Some("openai/gpt-6-luna".into());
+        let resume = a.codex_open(&paths, &opts);
+        let got = [start, resume].map(|(method, params)| json!({"method": method, "params": params}));
+        let got = serde_json::to_string_pretty(&got).unwrap() + "\n";
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/codex/thread_open.json");
+        if std::env::var_os("COLLAB_FIXTURES").is_some() {
+            std::fs::write(&file, &got).unwrap();
+        }
+        assert_eq!(got, std::fs::read_to_string(&file).unwrap());
     }
 
     #[test]
