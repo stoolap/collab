@@ -2403,21 +2403,26 @@ impl Drop for Served {
 #[test]
 fn a_check_a_restart_kills_runs_again_at_the_next_start() {
     let mut s = Served::new();
-    // the first run hangs until the kill; the next passes
+    // the first run hangs, its pid in the mark; the next passes
     let mark = s.data.join("ran-once");
-    std::fs::write(s.data.join("check"), format!("[ -e '{0}' ] || {{ touch '{0}'; sleep 600; }}\n", mark.display())).unwrap();
+    std::fs::write(s.data.join("check"), format!("[ -e '{0}' ] || {{ echo $$ > '{0}'; exec sleep 600; }}\n", mark.display())).unwrap();
     let mut a = s.join("alice");
     let mut b = s.join("bob");
     a.call("task", json!({"title": "parser"}));
     a.call("claim", json!({"id": 1}));
     a.call("done", json!({"id": 1, "note": "x"}));
     let end = Instant::now() + Duration::from_secs(30);
-    while !mark.exists() {
+    let pid = loop {
         assert!(Instant::now() < end, "the check never started");
-        thread::sleep(Duration::from_millis(20));
-    }
+        match std::fs::read_to_string(&mark) {
+            Ok(p) if p.ends_with('\n') => break p.trim().to_owned(),
+            _ => thread::sleep(Duration::from_millis(20)),
+        }
+    };
     b.call("read", json!({}));
     s.kill();
+    // the killed collab's check outlives it: no sleep left after the test
+    std::process::Command::new("kill").arg(&pid).status().unwrap();
     s.start();
     // bob, back, is woken by its pass and reviews it; alice's claim stays
     let mut b = s.join("bob");
