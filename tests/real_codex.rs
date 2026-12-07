@@ -46,7 +46,7 @@ fn main() {
     println!("real_codex: ok");
 }
 
-/// `collab mcp --as NAME [--managed | --btw] DIR`
+/// `collab mcp --as NAME [--managed | --codex | --btw] DIR`
 fn mcp(args: &[String]) {
     let [flag, name, mode, dir] = args else { panic!("mcp {args:?}") };
     assert_eq!(flag, "--as");

@@ -904,6 +904,22 @@ fn an_edit_stays_out_of_runs_and_shows_its_diff() {
 }
 
 #[test]
+fn a_codex_member_s_plan_mode_call_makes_its_next_turn_a_plan_mode_one() {
+    let mut app = App::offline(&["alice", "bob"]);
+    let call = |id: &str| AgentEvent::ToolUse { id: id.into(), name: "mcp__collab__plan_mode".into(), input: serde_json::json!({}) };
+    // a Claude member has EnterPlanMode: the call does nothing to it
+    app.agent_event(1, call("c0"));
+    assert!(!app.agents[1].planning && app.agents[1].queue.is_empty());
+    app.agents[0].harness = agents::Harness::Codex;
+    app.agent_event(0, call("c1"));
+    assert!(app.agents[0].planning);
+    assert_eq!(app.agents[0].queue, vec![(0, agents::PLAN_TURN.to_owned())]);
+    // a second call queues no second turn
+    app.agent_event(0, call("c2"));
+    assert_eq!(app.agents[0].queue.len(), 1);
+}
+
+#[test]
 fn a_plan_mode_exit_is_a_plan_post_and_the_persons_approval_ends_plan_mode() {
     let mut app = App::offline(&["alice", "bob"]);
     app.hub.set_person("semih");

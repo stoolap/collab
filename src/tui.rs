@@ -2565,6 +2565,11 @@ impl App {
                 self.entry(&name, Some(i), Kind::Thinking, t, String::new());
             }
             AgentEvent::ToolUse { id, name: tool, input } => {
+                // a Codex member's way into plan mode: its next turn is one
+                if tool == "mcp__collab__plan_mode" && self.agents[i].harness == agents::Harness::Codex && !self.agents[i].planning {
+                    self.agents[i].planning = true;
+                    self.agents[i].queue.push((0, agents::PLAN_TURN.into()));
+                }
                 if agents::is_quiet_tool(&tool) {
                     // a call still running stays what it is doing
                     if self.agents[i].calls.is_empty() {

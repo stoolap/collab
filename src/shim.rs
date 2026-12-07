@@ -48,7 +48,7 @@ pub fn ask(paths: &Paths, name: &str, cmd: &str, arg: &str, body: &str) -> io::R
     }
 }
 
-/// `mode` is "managed" or "btw", said after the name in the hello.
+/// `mode` is "managed", "codex" or "btw", said after the name in the hello.
 pub fn run(paths: &Paths, name: &str, mode: Option<&str>) -> io::Result<()> {
     let sock = connect(paths)?;
     let mut up = sock.try_clone()?;

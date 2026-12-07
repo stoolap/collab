@@ -165,6 +165,8 @@ struct Conn {
     data: Arc<Path>,
     name: String,
     managed: bool,
+    /// A Codex member collab runs: it has `plan_mode`.
+    codex: bool,
     slot: usize,
     writer: Mutex<Stream>,
     /// The last message id this member has read; stored when it leaves.
@@ -204,13 +206,13 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
     let Some(hello) = line.strip_prefix(HELLO).and_then(|n| std::str::from_utf8(n).ok()) else {
         return Ok(()); // not a member: a probe from a second `collab up`
     };
-    // "NAME", "NAME managed" (collab runs the member's process) or "NAME btw"
-    // (a side question's fork of it)
+    // "NAME", "NAME managed" (collab runs the member's process), "NAME codex"
+    // (a Codex member it runs) or "NAME btw" (a side question's fork of it)
     let (name, mode) = match hello.trim_end().split_once(' ') {
-        Some((n, m @ ("managed" | "btw"))) => (n, m),
+        Some((n, m @ ("managed" | "codex" | "btw"))) => (n, m),
         _ => (hello.trim_end(), ""),
     };
-    let managed = mode == "managed";
+    let (managed, codex) = (matches!(mode, "managed" | "codex"), mode == "codex");
     if !hub::valid_name(name) {
         return Err(other(format!("refused the name {name:?}")));
     }
@@ -234,6 +236,7 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
         data,
         name: name.to_owned(),
         managed,
+        codex,
         slot,
         writer: Mutex::new(stream),
         seen: AtomicI64::new(seen),
@@ -366,7 +369,7 @@ fn serve_btw(session: &Session, name: &str, mut reader: BufReader<Stream>, mut s
         match method {
             "initialize" => initialize(session, name, true, msg.id, msg.params, &mut b),
             "ping" => mcp::result(&mut b.out, msg.id, "{}"),
-            "tools/list" => mcp::result(&mut b.out, msg.id, mcp::TOOLS),
+            "tools/list" => mcp::result(&mut b.out, msg.id, &mcp::tools(false, false)),
             "tools/call" => mcp::tool_text(&mut b.out, msg.id.map_or("null", RawValue::get), "a side question runs no tool", true),
             _ if method.starts_with("notifications/") => {}
             _ => mcp::error(&mut b.out, msg.id, mcp::METHOD_NOT_FOUND, "method not found"),
@@ -771,7 +774,7 @@ impl Conn {
         match method {
             "initialize" => initialize(&self.session, &self.name, self.managed, id, msg.params, b),
             "ping" => mcp::result(&mut b.out, id, "{}"),
-            "tools/list" => mcp::result(&mut b.out, id, &mcp::tools(self.managed)),
+            "tools/list" => mcp::result(&mut b.out, id, &mcp::tools(self.managed, self.codex)),
             "tools/call" => self.call(id, msg.params, jobs, b),
             "notifications/cancelled" => {
                 if let Ok(c) = args::<Cancelled>(msg.params) {
@@ -1360,6 +1363,12 @@ impl Conn {
                 }
                 std::fs::write(self.data.join(crate::tui::TITLE_FILE), title).map_err(|e| e.to_string())?;
                 let _ = write!(b.text, "the session is named \"{title}\"");
+                Ok(Some(true))
+            }
+            // a Codex member's way in: the TUI sees the call and starts its
+            // next turn in plan mode
+            "plan_mode" if self.codex => {
+                b.text.push_str("collab starts your next turn in plan mode: end this turn now");
                 Ok(Some(true))
             }
             "query" => {

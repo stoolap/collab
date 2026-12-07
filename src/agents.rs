@@ -923,7 +923,7 @@ impl Agent {
         let exe = crate::paths::exe()?;
         // TOML's basic strings read JSON's
         let s = |v: &str| Value::from(v).to_string();
-        let args = ["mcp", "--as", &self.name, "--managed", &paths.root.to_string_lossy()].map(s).join(",");
+        let args = ["mcp", "--as", &self.name, "--codex", &paths.root.to_string_lossy()].map(s).join(",");
         let hook = s(&hook_command(&exe, &paths.data, &self.name));
         let mut cmd = Command::new("codex");
         cmd.args(["app-server", "--listen", "stdio://"]);
@@ -1278,6 +1278,10 @@ pub const NEWCOMER: &str = "[collab] Your conversation starts here; the group's 
 
 /// What collab's own word that should carry a member's read says when the
 /// read cannot be had.
+/// The turn a Codex member's `plan_mode` call starts, in plan mode.
+pub const PLAN_TURN: &str = "You are in plan mode now: read what the work touches, then write the plan. \
+collab posts it, a member reviews it, the user approves it, and your next turn after the approval leaves plan mode.";
+
 pub const READ_FIRST: &str = "\n\nCall `read` first: it has everything new in the group and the task board.";
 
 /// What a member is told with its read: each message's wake ("[collab] #7
@@ -2143,7 +2147,7 @@ mod tests {
         assert_eq!(args[..3], ["app-server", "--listen", "stdio://"]);
         let hook = Value::from(hook_command(&crate::paths::exe().unwrap(), &paths.data, "carol")).to_string();
         assert!(args.contains(&format!(r#"hooks.PreToolUse=[{{matcher=".*",hooks=[{{type="command",command={hook}}}]}}]"#)), "{args:?}");
-        assert!(args.iter().any(|a| a.starts_with(r#"mcp_servers.collab.args=["mcp","--as","carol","--managed","#)), "{args:?}");
+        assert!(args.iter().any(|a| a.starts_with(r#"mcp_servers.collab.args=["mcp","--as","carol","--codex","#)), "{args:?}");
         assert!(args.contains(&r#"mcp_servers.collab.default_tools_approval_mode="approve""#.to_owned()));
         // without them the server looks for another group's socket
         assert!(args.contains(&r#"mcp_servers.collab.env_vars=["COLLAB_HOME","XDG_RUNTIME_DIR"]"#.to_owned()));

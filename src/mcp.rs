@@ -90,8 +90,9 @@ const CODEX_WORDS: [(&str, &str); 3] = [
     (
         "starts in plan mode: EnterPlanMode, read what it touches, write the plan, ExitPlanMode; \
 collab posts it, a member reviews it, the user approves it, and collab takes you out of plan mode.",
-        "starts as a plan: read what it touches, post the plan as a `plan`, and change nothing until \
-the user approves it.",
+        "starts in plan mode: call `plan_mode` and end your turn, collab starts your next one in plan \
+mode; read what it touches, write the plan, end the turn; collab posts it, a member reviews it, the \
+user approves it, and collab takes you out of plan mode.",
     ),
     ("Change files with Edit and Write,", "Change files with apply_patch,"),
 ];
@@ -163,14 +164,12 @@ Work for later (a cron, a reminder, tomorrow's measurement) is a task with `at`.
 pub const IDLE_JOINED: &str = "- When you see nothing worth doing, or are blocked on someone, call `wait`: it returns when you are mentioned.";
 
 /// The tools a member sees: one collab runs ends its turn instead of
-/// waiting, so `wait` is left out of its list (token report v2 §4.4).
-pub fn tools(managed: bool) -> String {
-    if !managed {
-        return TOOLS.to_owned();
-    }
+/// waiting, so `wait` is left out of its list (token report v2 §4.4);
+/// `plan_mode` is a Codex member's only, Claude Code has EnterPlanMode.
+pub fn tools(managed: bool, codex: bool) -> String {
     let mut list: serde_json::Value = serde_json::from_str(TOOLS).expect("TOOLS is JSON");
     if let Some(tools) = list["tools"].as_array_mut() {
-        tools.retain(|t| t["name"] != "wait");
+        tools.retain(|t| !(managed && t["name"] == "wait") && (codex || t["name"] != "plan_mode"));
     }
     list.to_string()
 }
@@ -192,7 +191,8 @@ pub const TOOLS: &str = concat!(
     r#"{"name":"title","description":"Name the session by its work, in a few words: the screen shows it. Refused while the user has named it with /rename: their name stays.","inputSchema":{"type":"object","properties":{"title":{"type":"string","description":"A few words, as a tab's title."}},"required":["title"]}},"#,
     r#"{"name":"poll","description":"Ask the group to decide between options: everyone is woken to vote, and the votes stay hidden until every member and the user have voted or you close it; then the result, each vote with its reason, is posted. A last option, None of these, is always added: a vote for it says why none fits. Pass close with a poll's id to close yours early.","inputSchema":{"type":"object","properties":{"question":{"type":"string"},"options":{"type":"array","items":{"type":"string"},"description":"Two or more, each one line."},"close":{"type":"integer","description":"Close your poll with this id instead of opening one."}}}},"#,
     r#"{"name":"vote","description":"Vote on an open poll, once: give the option (its number or its text) and why, in one line. You do not see the others' votes until it closes, so give your own view.","inputSchema":{"type":"object","properties":{"id":{"type":"integer"},"option":{"type":"string"},"reason":{"type":"string"}},"required":["id","option","reason"]}},"#,
-    r#"{"name":"metric","description":"Record a measurement on a task (a benchmark's time or rate, a size, a count), at your branch's commit: the first before you change anything, then one after each change. The group sees it with the first of its name on that task, so a review sees what changed; the metrics table keeps them all.","inputSchema":{"type":"object","properties":{"task":{"type":"integer"},"name":{"type":"string","description":"What is measured, the same name each time, e.g. tpch_q6."},"value":{"type":"number"},"unit":{"type":"string","description":"e.g. ms, ops/s, MB."},"note":{"type":"string","description":"How it was measured or what changed, in one line."},"sha":{"type":"string","description":"The commit it was measured at, a sha or a ref, when not your branch's now: e.g. a before measured on the main branch's build."}},"required":["task","name","value"]}}"#,
+    r#"{"name":"metric","description":"Record a measurement on a task (a benchmark's time or rate, a size, a count), at your branch's commit: the first before you change anything, then one after each change. The group sees it with the first of its name on that task, so a review sees what changed; the metrics table keeps them all.","inputSchema":{"type":"object","properties":{"task":{"type":"integer"},"name":{"type":"string","description":"What is measured, the same name each time, e.g. tpch_q6."},"value":{"type":"number"},"unit":{"type":"string","description":"e.g. ms, ops/s, MB."},"note":{"type":"string","description":"How it was measured or what changed, in one line."},"sha":{"type":"string","description":"The commit it was measured at, a sha or a ref, when not your branch's now: e.g. a before measured on the main branch's build."}},"required":["task","name","value"]}},"#,
+    r#"{"name":"plan_mode","description":"Enter plan mode, for work wider than one commit or one area and work the user must approve: end your turn after it, and collab starts your next one in plan mode. There, read what the work touches and write the plan; collab posts it for a member's review and the user's approval, and takes you out of plan mode once it is approved.","inputSchema":{"type":"object","properties":{}}}"#,
     r#"]}"#,
 );
 
@@ -212,6 +212,19 @@ mod tests {
         for gone in ["EnterPlanMode", "ExitPlanMode", "Edit and Write", "Claude Code agents"] {
             assert!(!codex.contains(gone), "{gone}");
         }
-        assert!(codex.contains("apply_patch") && codex.contains("post the plan as a `plan`"));
+        assert!(codex.contains("apply_patch") && codex.contains("call `plan_mode`"));
+    }
+
+    #[test]
+    fn plan_mode_is_a_codex_member_s_and_wait_a_member_s_that_joined_on_its_own() {
+        let names = |managed, codex| {
+            let list: serde_json::Value = serde_json::from_str(&tools(managed, codex)).unwrap();
+            list["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_owned()).collect::<Vec<_>>()
+        };
+        let has = |l: &[String], n: &str| l.iter().any(|t| t == n);
+        let (joined, claude, codex) = (names(false, false), names(true, false), names(true, true));
+        assert!(has(&joined, "wait") && !has(&joined, "plan_mode"));
+        assert!(!has(&claude, "wait") && !has(&claude, "plan_mode"));
+        assert!(!has(&codex, "wait") && has(&codex, "plan_mode") && has(&codex, "read"));
     }
 }
