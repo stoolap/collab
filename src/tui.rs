@@ -4738,13 +4738,15 @@ impl App {
         };
         let dir = match agents::rename_tree(&self.paths, old, new) {
             Ok(dir) => dir,
+            // what it moved before it failed, moved back: none of it is
+            // another's (rename_free), so whatever is under `new` is its
             Err(e) => {
-                self.paths.end_rename();
-                return self.error(format!("could not rename @{old}: {e}"));
+                let back = agents::finish_tree(&self.paths, new, old);
+                return self.error(undone(&self.paths, back, e));
             }
         };
         if let Err(e) = self.hub.rename_member(old, new) {
-            let back = agents::rename_tree(&self.paths, new, old).map(drop);
+            let back = agents::finish_tree(&self.paths, new, old);
             return self.error(undone(&self.paths, back, e.to_string()));
         }
         // the next start's members and picks under the new name, or none of
@@ -4754,9 +4756,19 @@ impl App {
         let picks: Vec<(String, Option<&str>, Option<&str>)> = self.agents.iter().map(|a| (named(&a.name), a.model.as_deref(), a.effort.as_deref())).collect();
         let kept = self.paths.keep_members(&members).and_then(|()| self.paths.keep_picks(picks.iter().map(|(n, m, e)| (n.as_str(), *m, *e))));
         if let Err(e) = kept {
-            let back = self.hub.rename_member(new, old).map_err(|e| e.to_string()).and_then(|()| agents::rename_tree(&self.paths, new, old).map(drop));
-            self.sync_roster();
-            self.keep_picks();
+            // the members and picks as they are, under the old name, kept
+            // again: one of them may have been written (Alice #8300)
+            let members: Vec<String> = self.agents.iter().filter(|a| !a.removed).map(|a| a.name.clone()).collect();
+            let back = self
+                .hub
+                .rename_member(new, old)
+                .map_err(|e| e.to_string())
+                .and_then(|()| agents::finish_tree(&self.paths, new, old))
+                .and_then(|()| self.paths.keep_members(&members).map_err(|e| e.to_string()))
+                .and_then(|()| {
+                    let picks = self.agents.iter().map(|a| (a.name.as_str(), a.model.as_deref(), a.effort.as_deref()));
+                    self.paths.keep_picks(picks).map_err(|e| e.to_string())
+                });
             return self.error(undone(&self.paths, back, format!("keeping the members: {e}")));
         }
         self.paths.end_rename();

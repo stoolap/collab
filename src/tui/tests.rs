@@ -4087,13 +4087,6 @@ fn a_renamed_member_keeps_its_task_and_conversation_under_its_new_name() {
     app.submit("/rename @alice ann");
     assert!(last(&app).contains(&format!("@alice reviews plan #{bobs}")), "{}", last(&app));
     app.hub.write(|s| s.set_plan(bobs, "plan.approved")).unwrap();
-    // the members not kept: nothing renamed, one name everywhere
-    std::fs::create_dir_all(dir.path().join(".collab/members")).unwrap();
-    app.submit("/rename @alice ann");
-    assert!(last(&app).contains("keeping the members"), "{}", last(&app));
-    assert_eq!(app.agents[0].name, "alice");
-    assert_eq!(app.hub.read(|s| s.saved_session("alice")).unwrap(), Some(("s-1".into(), None)));
-    std::fs::remove_dir(dir.path().join(".collab/members")).unwrap();
     app.submit("/rename @alice ann");
     assert_eq!(app.agents[0].name, "ann");
     // no repository: no branch nor worktree to move; it works in the root
@@ -4111,6 +4104,17 @@ fn a_renamed_member_keeps_its_task_and_conversation_under_its_new_name() {
     assert!(last(&app).contains("@alice is not a member"), "{}", last(&app));
     app.submit("/rename work");
     assert_eq!(app.opts.name.as_deref(), Some("work"));
+    // the members not kept, nor kept back as they were: the record stays
+    // and the next start finishes the rename (Alice #8300)
+    std::fs::remove_file(dir.path().join(".collab/members")).unwrap();
+    std::fs::create_dir_all(dir.path().join(".collab/members.new")).unwrap();
+    app.submit("/rename @ann bea");
+    assert!(last(&app).contains("keeping the members") && last(&app).contains("/restart finishes it"), "{}", last(&app));
+    assert_eq!(app.paths.pending_rename().unwrap(), Some(("ann".into(), "bea".into())));
+    std::fs::remove_dir(dir.path().join(".collab/members.new")).unwrap();
+    assert_eq!(finish_rename(&app.paths, &app.hub).unwrap(), Some(("ann".into(), "bea".into())));
+    assert_eq!(app.hub.read(|s| s.saved_session("bea")).unwrap(), Some(("s-1".into(), None)));
+    assert_eq!(app.paths.pending_rename().unwrap(), None);
 }
 
 #[test]

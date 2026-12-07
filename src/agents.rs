@@ -1068,9 +1068,16 @@ pub fn rename_tree(paths: &Paths, old: &str, new: &str) -> Result<PathBuf, Strin
 /// Refused when a worktree or an env file is there under `new`'s name:
 /// a rename would move onto it.
 pub fn rename_free(paths: &Paths, new: &str) -> Result<(), String> {
-    match [paths.data.join("worktrees").join(new), paths.data.join("env").join(new)].into_iter().find(|p| p.exists()) {
-        Some(there) => Err(format!("{} is there already", there.display())),
-        None => Ok(()),
+    if let Some(there) = [paths.data.join("worktrees").join(new), paths.data.join("env").join(new)].into_iter().find(|p| p.exists()) {
+        return Err(format!("{} is there already", there.display()));
+    }
+    // nor its branch: an undo would find one under both names (Alice #8300)
+    let branch = format!("refs/heads/collab/{new}");
+    let has =
+        Command::new("git").arg("-C").arg(&paths.root).args(["rev-parse", "--verify", "--quiet", &branch]).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    match has {
+        Ok(s) if s.success() => Err(format!("branch collab/{new} is there already")),
+        _ => Ok(()),
     }
 }
 
@@ -1387,6 +1394,9 @@ mod tests {
         // so is one whose env file is there, which stays as it was
         std::fs::write(paths.data.join("env/cy"), "Y=2\n").unwrap();
         assert!(rename_tree(&paths, "ann", "cy").is_err());
+        // and one whose branch is there
+        git(tmp.path(), &["branch", "collab/zed"]);
+        assert!(rename_free(&paths, "zed").unwrap_err().contains("branch collab/zed"));
         assert_eq!(std::fs::read_to_string(paths.data.join("env/cy")).unwrap(), "Y=2\n");
         assert!(from.exists() && git(&from, &["branch", "--show-current"]).trim() == "collab/ann");
         let to = rename_tree(&paths, "ann", "bea").unwrap();
