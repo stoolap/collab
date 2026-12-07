@@ -2250,4 +2250,40 @@ mod tests {
         let good = json!({"type": "result", "is_error": false, "result": "Done."});
         assert!(matches!(&events(good)[..], [AgentEvent::TurnEnd { error, .. }] if error.is_empty()));
     }
+
+    /// Each harness's stream read into events, as a member's reader thread
+    /// does: the time and heap a line costs, before and after a change to
+    /// the read path (semih #7517). `cargo test -q --release --lib
+    /// parse_speed -- --ignored --nocapture`; under valgrind with
+    /// PARSE_ROUNDS=100 for the allocations.
+    #[test]
+    #[ignore]
+    fn parse_speed() {
+        let rounds: usize = std::env::var("PARSE_ROUNDS").ok().and_then(|r| r.parse().ok()).unwrap_or(10_000);
+        let claude = [
+            json!({"type": "stream_event", "event": {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "Riv"}}, "parent_tool_use_id": null}),
+            json!({"type": "assistant", "uuid": "u2", "message": {"usage": {"input_tokens": 9000}, "content": [{"type": "tool_use", "id": "r1", "name": "Read", "input": {"file_path": "/tmp/a.txt"}}]}}),
+            json!({"type": "user", "message": {"content": [{"tool_use_id": "r1", "type": "tool_result", "content": "1\thello"}]}}),
+            json!({"type": "assistant", "uuid": "u1", "message": {"content": [{"type": "text", "text": "It holds hello."}]}}),
+            json!({"type": "result", "is_error": false, "result": "Done.", "total_cost_usd": 0.5}),
+        ]
+        .map(|l| l.to_string() + "\n")
+        .concat();
+        let codex = include_str!("../tests/codex/events.jsonl");
+        for (name, lines, is_codex) in [("claude", claude.as_str(), false), ("codex", codex, true)] {
+            let input = lines.repeat(rounds);
+            let n = input.lines().count();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let at = Instant::now();
+            if is_codex {
+                let mut r = codex::Reader::default();
+                read(input.as_bytes(), 0, tx, move |m| r.events(m));
+            } else {
+                read(input.as_bytes(), 0, tx, events);
+            }
+            let took = at.elapsed();
+            let got = rx.try_iter().count();
+            println!("{name}: {n} lines, {got} events, {:.0} ns/line", took.as_nanos() as f64 / n as f64);
+        }
+    }
 }
