@@ -883,18 +883,33 @@ fn looped(data: &Path, name: &str, tool: &str, input: &serde_json::Value) -> Opt
 /// read: a rule never stops the work by failing.
 pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
     let e: serde_json::Value = serde_json::from_str(event).ok()?;
-    let tool = e["tool_name"].as_str()?;
+    let original_tool = e["tool_name"].as_str()?;
+    let input = &e["tool_input"];
     let cwd = Path::new(e["cwd"].as_str().unwrap_or(""));
-    let message = closed(data, name, cwd, tool, &e["tool_input"])
-        .or_else(|| match (tool, e["tool_input"]["command"].as_str()) {
+    let effective = input["workdir"].as_str().map(|dir| resolve(cwd, dir));
+    let cwd = effective.as_deref().unwrap_or(cwd);
+    let shell_input;
+    let (tool, input) = match original_tool {
+        "write_stdin" if input["chars"].as_str().is_some_and(|s| !s.is_empty()) => {
+            shell_input = serde_json::json!({"command": input["chars"]});
+            ("Bash", &shell_input)
+        }
+        "exec_command" => {
+            shell_input = serde_json::json!({"command": input["cmd"]});
+            ("Bash", &shell_input)
+        }
+        _ => (original_tool, input),
+    };
+    let message = closed(data, name, cwd, tool, input)
+        .or_else(|| match (tool, input["command"].as_str()) {
             ("Bash", Some(c)) if !cwd.as_os_str().is_empty() => redirected(data, name, cwd, std::env::home_dir().as_deref(), c),
             _ => None,
         })
-        .or_else(|| runs(e["tool_input"]["command"].as_str().filter(|_| tool == "Bash")?, 0))
-        .or_else(|| looped(data, name?, tool, &e["tool_input"]))
+        .or_else(|| runs(input["command"].as_str().filter(|_| tool == "Bash")?, 0))
+        .or_else(|| looped(data, name?, original_tool, &e["tool_input"]))
         .or_else(|| {
             let rules = std::fs::read_to_string(data.join(FILE)).ok()?;
-            broken(&rules, tool, &e["tool_input"])
+            broken(&rules, tool, input)
         })?;
     // each harness is named only its own edit tool: codex's events carry a
     // turn_id, Claude Code's none (alice #7477); the group's own rules
@@ -918,6 +933,20 @@ pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codex_shell_workdir_and_terminal_input_follow_group_rules() {
+        let data = tempfile::tempdir().unwrap();
+        let cwd = data.path().join("worktrees/alice");
+        let event = |tool, input| serde_json::json!({"cwd": cwd, "tool_name": tool, "tool_input": input}).to_string();
+        let shell = |dir| event("Bash", serde_json::json!({"command":"touch note", "workdir":dir}));
+        assert!(hook(data.path(), Some("alice"), &shell("../bob")).is_some());
+        assert!(hook(data.path(), Some("alice"), &shell(".")).is_none());
+        std::fs::write(data.path().join(FILE), "Bash | echo | terminal marker").unwrap();
+        let stdin = |chars| event("write_stdin", serde_json::json!({"chars":chars}));
+        assert!(hook(data.path(), Some("alice"), &stdin("echo hello\n")).unwrap().contains("terminal marker"));
+        assert!(hook(data.path(), Some("alice"), &stdin("")).is_none());
+    }
     use serde_json::json;
 
     #[test]

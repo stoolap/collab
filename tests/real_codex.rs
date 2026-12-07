@@ -62,6 +62,10 @@ fn hook(args: &[String]) {
     let [data, name] = args else { panic!("hook {args:?}") };
     let mut event = String::new();
     std::io::stdin().read_to_string(&mut event).unwrap();
+    let shape: serde_json::Value = serde_json::from_str(&event).unwrap();
+    let input = &shape["tool_input"];
+    let mut log = std::fs::OpenOptions::new().create(true).append(true).open(Path::new(data).join("hook-shapes")).unwrap();
+    writeln!(log, "tool={} cwd={} workdir={} chars={}", shape["tool_name"], shape["cwd"], input["workdir"], input.get("chars").is_some()).unwrap();
     if let Some(out) = collab::rules::hook(Path::new(data), Some(name), &event) {
         // what it refused, for the test to see: a refused call is no item
         let mut log = std::fs::OpenOptions::new().create(true).append(true).open(Path::new(data).join("refused")).unwrap();
@@ -116,6 +120,22 @@ fn smoke() {
     let mut online = String::new();
     hub.online(&mut online);
     assert!(online.contains("alice"), "alice is not online: {online:?}");
+
+    std::fs::create_dir(root.join("probe")).unwrap();
+    std::fs::write(paths.data.join(collab::rules::FILE), "Bash | pwd | probe directory").unwrap();
+    a.tell(0, "Use exec_command with workdir set to probe and command pwd. Its refusal is expected. Then open cat in a tty and send HELLO and a newline with write_stdin. End the tty with EOF.".into(), &paths, &opts, 0, &tx).unwrap();
+    let (text, failed) = turn(&mut a, &rx, |_, _| {});
+    assert!(failed.is_none(), "probe: {text:?} {failed:?}");
+    let refused = std::fs::read_to_string(paths.data.join("refused")).unwrap();
+    assert!(
+        refused.lines().any(|line| {
+            let e: serde_json::Value = serde_json::from_str(line).unwrap();
+            e["tool_input"]["command"] == "pwd" && e["cwd"].as_str().is_some_and(|dir| Path::new(dir) == root.join("probe"))
+        }),
+        "missing workdir probe refusal: {refused}"
+    );
+    println!("probe hook events: {}", std::fs::read_to_string(paths.data.join("hook-shapes")).unwrap_or_default());
+    std::fs::remove_file(paths.data.join(collab::rules::FILE)).unwrap();
 
     // the rules hold it: a sed -i is refused before it runs
     std::fs::write(root.join("note.txt"), "one\n").unwrap();
