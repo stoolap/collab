@@ -657,6 +657,8 @@ impl Agent {
         self.origin = None;
         self.rewind_at = None;
         self.cache = None;
+        // the new conversation's size is unknown until it reports one
+        self.context = 0;
         self.compacted_context = None;
         self.compact_due = false;
         self.context_due = false;
@@ -1852,13 +1854,14 @@ mod tests {
         let mut a = Agent::new("bob", std::env::temp_dir(), None, Some("s1".into()));
         a.status = Status::Working;
         a.compact_due = true;
+        a.context = 120_000;
         // mid-turn: it waits for the turn's end, the session stays
         assert!(!a.clear());
         assert!(a.clear_due && a.session.as_deref() == Some("s1"));
         a.status = Status::Idle;
         assert!(a.clear());
         // a new conversation: nothing of the old one's, nor a compaction of it
-        assert!(!a.clear_due && !a.compact_due && a.session.is_none());
+        assert!(!a.clear_due && !a.compact_due && a.session.is_none() && a.context == 0);
         assert_eq!(a.first_note().as_deref(), Some(NEWCOMER));
     }
 

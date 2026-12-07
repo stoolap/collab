@@ -4067,8 +4067,15 @@ fn clear_starts_the_members_on_new_conversations() {
         app.hub.write(|s| s.save_session(name, &format!("s-{name}"), None)).unwrap();
     }
     let session = |app: &App, name: &str| app.hub.read(|s| s.saved_session(name)).unwrap();
-    // one named: only it; the stream stays
     app.info("before".into());
+    // a target named wrong: its usage, no one cleared, the stream kept (Alice #8334)
+    for bad in ["/clear alice", "/clear @", "/clear @carol", "/clear @bob @carol"] {
+        app.submit(bad);
+        assert!(app.entries.last().unwrap().text.starts_with("/clear: the stream"), "{bad}");
+        assert!(session(&app, "alice").is_some() && session(&app, "bob").is_some(), "{bad}");
+        assert!(app.entries.iter().any(|e| e.text == "before"), "{bad}");
+    }
+    // one named: only it; the stream stays
     app.submit("/clear @bob");
     assert!(app.entries.iter().any(|e| e.text == "before"));
     assert_eq!((app.agents[1].session.clone(), session(&app, "bob")), (None, None));
