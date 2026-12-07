@@ -268,7 +268,7 @@ pub(super) fn tray_card(a: &Agent, board: &str) -> Node<Msg> {
     // its own effort, "opus · high"; a company's model by its name alone,
     // "gpt-6.2-astra" (semih #7622)
     let model = a.init.as_ref().map(|x| x.model.as_str()).filter(|m| !m.is_empty()).or(a.model.as_deref());
-    let short = model.map(|m| crate::tui::model_ids().find(|f| m.contains(*f)).unwrap_or(m)).map(|m| m.rsplit('/').next().unwrap_or(m));
+    let short = model.map(|m| crate::tui::model_ids().find(|f| m.contains(*f)).unwrap_or(m)).map(|m| m.split_once('/').map_or(m, |(_, name)| name));
     let runs: Vec<&str> = short.into_iter().chain(a.effort.as_deref()).collect();
     if !runs.is_empty() {
         meta = meta.child(line(runs.join(" · "), "runs", "omp.tray.stats"));

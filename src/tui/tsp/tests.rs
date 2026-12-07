@@ -1734,6 +1734,9 @@ fn model_switches_a_members_model_from_a_picker() {
     app.agents[0].model = Some("openai/gpt-6.2-astra".into());
     app.agents[0].effort = Some("medium".into());
     assert_eq!(runs(&app).unwrap()["p"]["text"], "gpt-6.2-astra · medium");
+    // only the company's prefix goes: a typed openai/team/custom keeps its path
+    app.agents[0].model = Some("openai/team/custom".into());
+    assert_eq!(runs(&app).unwrap()["p"]["text"], "team/custom · medium");
 }
 
 #[test]
