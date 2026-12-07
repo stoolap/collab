@@ -283,7 +283,8 @@ pub(super) fn tray_card(a: &Agent, board: &str, room: Option<usize>) -> Node<Msg
         meta = meta.child(line(runs.to_owned(), "runs", "omp.tray.stats"));
     }
     if let Some(effort) = a.effort.as_deref() {
-        meta = meta.child(ui::effort(effort).key("effort"));
+        // the glyph alone is no word: a hover names it (semih #7994)
+        meta = meta.child(ui::effort(effort).key("effort").title(format!("{effort} effort")));
     }
     // the context as a bar of its window, warning past 70% and bad past
     // 90%, where a compaction nears, as the ratatui status line has it;
