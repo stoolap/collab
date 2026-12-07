@@ -1038,8 +1038,8 @@ impl Conn {
                 let mut since = None;
                 // and the git command that shows its reviewer that change
                 let mut changed: Option<Vec<String>> = None;
-                // the project's check, run on what was done
-                let check = if claim { None } else { check_command(&self.data) };
+                // the project's check and the task's own, run on what was done
+                let check = if claim { None } else { task_checks(&self.hub, &self.data, a.id) };
                 // a rebase that changed none of the branch's own lines keeps
                 // its approval once the check passes: no reviewer
                 let mut carry = false;
@@ -2063,7 +2063,7 @@ pub fn review(
     let mut checks = false;
     if let Some(c) = &rebased {
         hub.set_done_at(id, c)?;
-        match check_command(data) {
+        match task_checks(hub, data, id) {
             Some(cmd) => {
                 checks = true;
                 run_check(hub.clone(), Arc::from(root), Arc::from(data), id, c.clone(), cmd, owner.clone(), None, true);
@@ -2243,10 +2243,18 @@ fn check_command(data: &Path) -> Option<String> {
     (!line.is_empty()).then(|| line.to_owned())
 }
 
+/// What a done of task `id` checks: Some with the project's check, if any,
+/// when that or the task's own accept lines written "$ cmd" are there to
+/// run; None when nothing is.
+fn task_checks(hub: &Hub, data: &Path, id: i64) -> Option<Option<String>> {
+    let project = check_command(data);
+    let own = hub.write(|s| s.accept(id)).unwrap_or_default().lines().any(|l| l.starts_with("$ "));
+    (project.is_some() || own).then_some(project)
+}
+
 /// Runs again the checks a restart cut short: a task in review whose done
 /// commit has no pass yet, for its pass is its reviewer's one wake.
 pub fn resume_checks(hub: &Arc<Hub>, root: &Arc<Path>, data: &Arc<Path>) {
-    let Some(cmd) = check_command(data) else { return };
     let (mut held, mut approved, mut done_at) = (Vec::new(), Vec::new(), Vec::new());
     if let Err(e) = hub.write(|s| s.held(&mut held).and_then(|()| s.commits(&mut approved, &mut done_at))) {
         crate::log!("collab: the checks to run again: {e}");
@@ -2258,7 +2266,8 @@ pub fn resume_checks(hub: &Arc<Hub>, root: &Arc<Path>, data: &Arc<Path>) {
         if hub.write(|s| s.passed(h.id, &commit[..commit.len().min(7)])).unwrap_or(true) {
             continue;
         }
-        run_check(hub.clone(), root.clone(), data.clone(), h.id, commit.clone(), cmd.clone(), h.owner, Some(reviewer), false);
+        let Some(cmd) = task_checks(hub, data, h.id) else { continue };
+        run_check(hub.clone(), root.clone(), data.clone(), h.id, commit.clone(), cmd, h.owner, Some(reviewer), false);
     }
     // and a rebase's whose approval waits on it: a done task its branch is
     // at, not yet approved there (Fable #7099 §2.2)
@@ -2273,15 +2282,17 @@ pub fn resume_checks(hub: &Arc<Hub>, root: &Arc<Path>, data: &Arc<Path>) {
         {
             continue;
         }
-        run_check(hub.clone(), root.clone(), data.clone(), *id, commit.clone(), cmd.clone(), owner, None, true);
+        let Some(cmd) = task_checks(hub, data, *id) else { continue };
+        run_check(hub.clone(), root.clone(), data.clone(), *id, commit.clone(), cmd, owner, None, true);
     }
 }
 
 /// How many of a failed check's last lines go back with the task.
 const CHECK_TAIL: usize = 15;
 
-/// Runs the project's check on task `id`'s `commit` in a worktree of its
-/// own, then the task's "$ cmd" accept lines, one check at a time, and
+/// Runs the `project`'s check, if it has one, on task `id`'s `commit` in a
+/// worktree of its own, then the task's "$ cmd" accept lines, one check at
+/// a time, and
 /// says how it went: a pass wakes the
 /// reviewer, a failure sends the task back to `owner` with the output's
 /// last lines. With no reviewer, a member alone or `carry` (a rebase of an
@@ -2289,7 +2300,17 @@ const CHECK_TAIL: usize = 15;
 /// `commit` and wakes the owner instead.
 /// A check a later done made stale says nothing.
 #[allow(clippy::too_many_arguments)]
-fn run_check(hub: Arc<Hub>, root: Arc<Path>, data: Arc<Path>, id: i64, commit: String, cmd: String, owner: String, reviewer: Option<String>, carry: bool) {
+fn run_check(
+    hub: Arc<Hub>,
+    root: Arc<Path>,
+    data: Arc<Path>,
+    id: i64,
+    commit: String,
+    project: Option<String>,
+    owner: String,
+    reviewer: Option<String>,
+    carry: bool,
+) {
     static ONE: Mutex<()> = Mutex::new(());
     hub.check_start(id, &commit);
     thread::spawn(move || {
@@ -2305,12 +2326,13 @@ fn run_check(hub: Arc<Hub>, root: Arc<Path>, data: Arc<Path>, id: i64, commit: S
         // the task's own accept lines written "$ cmd" run after the
         // project's check, in the same tree, until one fails
         let accept = hub.write(|s| s.accept(id)).unwrap_or_default();
-        let mut cmd = cmd.as_str();
+        let mut cmds = project.iter().map(String::as_str).chain(accept.lines().filter_map(|l| l.strip_prefix("$ ")));
+        let mut cmd = cmds.next().unwrap_or_default();
         let run = match git(&root, &["worktree", "add", "--detach", "--force", &d, &commit]) {
             None => Err(format!("git worktree add {d} {short} failed")),
             Some(_) => {
                 let mut run = run_limited(&dir, cmd, &data.join("check-target"), CHECK_LIMIT);
-                for c in accept.lines().filter_map(|l| l.strip_prefix("$ ")) {
+                for c in cmds {
                     if !matches!(&run, Ok((Some(s), _)) if s.success()) {
                         break;
                     }
