@@ -157,7 +157,9 @@ fn ran(args: &[&str], depth: u32) -> Option<String> {
         }
         _ => false,
     };
-    in_place.then(|| format!("Change files with your Edit or Write tool, not {name} in place: each change then stays one exact, reviewable edit."))
+    in_place.then(|| {
+        format!("Change files with your Edit or Write tool (apply_patch on Codex), not {name} in place: each change then stays one exact, reviewable edit.")
+    })
 }
 
 /// Where in a command's words `args` its program is: past what only runs
@@ -341,16 +343,23 @@ fn stash_popped(args: &[&str]) -> bool {
 /// member's worktree is that member's; member `name` at `cwd` changes only
 /// what is in its own worktree there (with no name, a hook of an older
 /// collab, the tree `cwd` is in). None for a call that edits no file in it.
+/// Codex's `apply_patch` edits every file its patch names.
 fn closed(data: &Path, name: Option<&str>, cwd: &Path, tool: &str, input: &serde_json::Value) -> Option<String> {
-    let path = match tool {
-        "Edit" | "Write" | "MultiEdit" => input["file_path"].as_str()?,
-        "NotebookEdit" => input["notebook_path"].as_str()?,
+    let paths = match tool {
+        "Edit" | "Write" | "MultiEdit" => vec![input["file_path"].as_str()?],
+        "NotebookEdit" => vec![input["notebook_path"].as_str()?],
+        "apply_patch" => patched(input["command"].as_str()?),
         _ => return None,
     };
-    let at = resolve(cwd, path);
     let own = own_tree(data, name, cwd);
-    (under(&at, data) && !own.is_some_and(|o| under(&at, &o)))
-        .then(|| format!("{} is collab's, not yours to change: post what should change in it, or ask the person", at.display()))
+    let at = paths.into_iter().map(|p| resolve(cwd, p)).find(|at| under(at, data) && !own.as_ref().is_some_and(|o| under(at, o)))?;
+    Some(format!("{} is collab's, not yours to change: post what should change in it, or ask the person", at.display()))
+}
+
+/// The files a Codex patch adds, updates, deletes or moves one to.
+fn patched(patch: &str) -> Vec<&str> {
+    let heads = ["*** Add File: ", "*** Update File: ", "*** Delete File: ", "*** Move to: "];
+    patch.lines().filter_map(|l| heads.iter().find_map(|h| l.strip_prefix(h))).map(str::trim).collect()
 }
 
 /// Member `name`'s worktree in collab's data `data`; with no name, a hook
@@ -467,7 +476,7 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
     let shut = |at: &Path| under(at, data) && !own.is_some_and(|o| under(at, o));
     let refused = |t: &str| {
         format!(
-            "this writes {t} with a shell redirect or tee. Change files with your Edit or Write tool: each change then stays one \
+            "this writes {t} with a shell redirect or tee. Change files with your Edit or Write tool (apply_patch on Codex): each change then stays one \
              exact, reviewable edit. Writing to /dev/null or outside your worktree (/tmp) is fine"
         )
     };
@@ -1371,5 +1380,34 @@ mod tests {
         let cwd = dir.path().join("worktrees/bob");
         let event = json!({ "tool_name": "Edit", "cwd": cwd, "tool_input": { "file_path": "../../check" } }).to_string();
         assert!(hook(dir.path(), bob, &event).is_some_and(|o| o.contains("deny")));
+    }
+
+    #[test]
+    fn a_codex_member_s_calls_are_held_to_the_same_rules() {
+        // what codex 0.172.0 gave the hook in task 755's spike, member carol
+        let data = Path::new("/tmp/cx/home/repo/c3a62d13");
+        let calls: Vec<&str> = include_str!("../tests/codex/hook.jsonl").lines().collect();
+        let [patch, commit, branch] = calls[..] else { panic!("{calls:?}") };
+        let deny = |e: &str| hook(data, Some("carol"), e).is_some_and(|o| o.contains("deny"));
+        // its own tree's patch and commit go on; moving main is refused
+        assert!(!deny(patch) && !deny(commit));
+        assert!(deny(branch));
+        // a patch reaching into collab's data or another's tree, by any of its heads
+        let mut e: serde_json::Value = serde_json::from_str(patch).unwrap();
+        for p in [
+            "*** Add File: ../../rules\n+x",
+            "*** Update File: src/a.rs\n@@\n-a\n+b\n*** Update File: ../alice/src/a.rs\n@@\n-a\n+b",
+            "*** Delete File: /tmp/cx/home/repo/c3a62d13/check",
+            "*** Update File: a.rs\n*** Move to: ../bob/a.rs",
+        ] {
+            e["tool_input"]["command"] = format!("*** Begin Patch\n{p}\n*** End Patch").into();
+            assert!(deny(&e.to_string()), "{p}");
+        }
+        e["tool_input"]["command"] = "*** Begin Patch\n*** Update File: src/a.rs\n*** Move to: src/b.rs\n*** Add File: /tmp/x\n+x\n*** End Patch".into();
+        assert!(!deny(&e.to_string()));
+        // a shell redirect is Bash, as Claude Code's, and names Codex's edit tool
+        e["tool_name"] = "Bash".into();
+        e["tool_input"]["command"] = "echo hi > notes.txt".into();
+        assert!(hook(data, Some("carol"), &e.to_string()).is_some_and(|o| o.contains("apply_patch on Codex")));
     }
 }
