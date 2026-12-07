@@ -869,7 +869,7 @@ impl Agent {
         let mut cmd = self.claude(paths, opts, "--managed")?;
         // a new session begins with this system prompt and tool list; one
         // it continues began with those kept in the data
-        self.prompt = cmd.get_args().map(|a| a.to_string_lossy()).collect::<Vec<_>>().join("\n");
+        self.prompt = prompt_of(&cmd);
         self.prompt_check(paths);
         cmd.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
             .arg("--include-partial-messages")
@@ -1011,6 +1011,14 @@ impl Agent {
             crate::proc::kill_tree(&mut p.child);
         }
     }
+}
+
+/// What of a claude command a resumed session keeps as it began: its
+/// system prompt, tool list and settings, not its model or effort.
+fn prompt_of(cmd: &Command) -> String {
+    let args: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy()).collect();
+    let kept = ["--append-system-prompt", "--tools", "--settings"];
+    args.windows(2).filter(|w| kept.contains(&&*w[0])).map(|w| w[1].as_ref()).collect::<Vec<_>>().join("\n")
 }
 
 /// Where member `name`'s session's system prompt and tool list are kept.
@@ -1586,6 +1594,13 @@ mod tests {
         assert!(!a.prompt_stale);
         a.prompt_check(&paths);
         assert!(!a.prompt_stale);
+        // another model or effort is the same prompt (alice, task 737)
+        let opts = |m: &str| Options { model: Some(m.into()), permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None };
+        let first = prompt_of(&a.claude(&paths, &opts("opus"), "--managed").unwrap());
+        a.effort = Some("low".into());
+        assert_eq!(prompt_of(&a.claude(&paths, &opts("sonnet"), "--managed").unwrap()), first);
+        // the brief and settings are in it, the flags and model not
+        assert!(first.contains("@ann") && first.contains("PreToolUse") && !first.contains("--append-system-prompt") && !first.contains("opus"), "{first}");
         // a session from before collab kept any, or an outside one, is stale
         let mut b = Agent::new("bo", tmp.path().to_owned(), Some("outside".into()), None);
         b.prompt = "brief 2".into();
