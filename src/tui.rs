@@ -795,7 +795,10 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/restart", "build collab if it is this project's, then stop every member and start again; members go on with their conversations"),
     ("/pause", "let members end the turns under way, then send them nothing new: posts and wakes wait; a restart ends the pause"),
     ("/resume", "end /pause: what waited goes to the members"),
-    ("/clear", "clear the stream back to the welcome; spend, activity and the board stay"),
+    (
+        "/clear",
+        "clear the stream back to the welcome and start every member on a new conversation, after its turn if it is in one; /clear @name: that member only; tasks, branches, spend and the board stay",
+    ),
     ("/copy", "copy a recent message, or a code block, command, sha or link in it"),
     ("/uses", "how often you used each command and button, kept on this machine only; the commands never used last"),
     ("/spend", "what the group spent: in all, a merge and a task on average, the limits, each day, each member's context, who worked when"),
@@ -2452,7 +2455,22 @@ impl App {
         self.flush_member(i);
     }
 
+    /// Starts member `i` on a new conversation, or once its turn ends.
+    fn clear_member(&mut self, i: usize) {
+        let name = self.agents[i].name.clone();
+        if !self.agents[i].clear() {
+            return self.info(format!("@{name} starts a new conversation once its turn ends"));
+        }
+        if let Err(e) = self.hub.write(|s| s.forget_session(&name)) {
+            self.error(format!("could not forget @{name}'s session: {e}"));
+        }
+        self.info(format!("@{name} starts a new conversation; its tasks, branch and worktree stay"));
+    }
+
     fn flush_member(&mut self, i: usize) {
+        if self.agents[i].clear_due && self.agents[i].status == Status::Idle {
+            return self.clear_member(i);
+        }
         let a = &mut self.agents[i];
         let name = a.name.clone();
         let by_command = a.harness.features().diff_by_command;
@@ -3907,8 +3925,22 @@ impl App {
             "/pause" => self.pause(true),
             "/resume" => self.pause(false),
             "/rename" => self.rename(rest),
-            // the stream starts over at the welcome; spend and activity stay
-            "/clear" => self.drop_oldest(self.entries.len()),
+            // the stream starts over at the welcome, and every member on a new
+            // conversation; spend and activity stay (semih #8317)
+            "/clear" => {
+                let mut named = Vec::new();
+                for_each_mention(rest, |n| named.push(n.to_owned()));
+                for i in 0..self.agents.len() {
+                    let a = &self.agents[i];
+                    if !a.removed && (named.is_empty() || named.iter().any(|n| n == "all" || *n == a.name)) {
+                        self.clear_member(i);
+                    }
+                }
+                // after the members' notes: the welcome alone
+                if named.is_empty() {
+                    self.drop_oldest(self.entries.len());
+                }
+            }
             "$" if !rest.is_empty() => self.shell(rest),
             // both screens list them in a panel
             "/help" => self.panel = Some((Panel::Keys, 0)),

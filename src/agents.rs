@@ -348,6 +348,8 @@ pub struct Agent {
     brief_note: String,
     /// A /compact waits for the turn running to end.
     compact_due: bool,
+    /// A /clear waits for the turn running to end.
+    pub clear_due: bool,
     /// Its turn is a /compact: neither its end nor a merge on the way
     /// compacts it again.
     pub compacting: bool,
@@ -395,6 +397,7 @@ impl Agent {
             read_due: false,
             brief_due: false,
             compact_due: false,
+            clear_due: false,
             compacting: false,
             prompt_stale: false,
             prompt: String::new(),
@@ -636,6 +639,30 @@ impl Agent {
         }
         let model = self.model.as_deref().or(default);
         running(&mut self.proc)?.set_model(model)
+    }
+
+    /// Starts it over on a new conversation (/clear): now if it is not in a
+    /// turn, else once its turn ends. Its name, branch, worktree and tasks
+    /// stay. Whether it was cleared now.
+    pub fn clear(&mut self) -> bool {
+        if matches!(self.status, Status::Working | Status::Asking) {
+            self.clear_due = true;
+            return false;
+        }
+        self.clear_due = false;
+        // its process's end, as a rewind's, starts it again for what waits;
+        // else its next message does, on a new conversation
+        self.kill();
+        self.session = None;
+        self.origin = None;
+        self.rewind_at = None;
+        self.cache = None;
+        self.compacted_context = None;
+        self.compact_due = false;
+        self.context_due = false;
+        self.turns.clear();
+        self.last_reply.clear();
+        true
     }
 
     /// Its own effort from now (none: Claude Code's default): a running
@@ -1818,6 +1845,21 @@ mod tests {
         // one continuing an outside session is told it goes on in the group
         let joined = Agent::new("carol", tmp.path().to_owned(), Some("o1".into()), None);
         assert!(joined.first_note().is_some_and(|n| n.contains("now goes on inside collab")));
+    }
+
+    #[test]
+    fn a_clear_forgets_the_conversation_after_the_turn() {
+        let mut a = Agent::new("bob", std::env::temp_dir(), None, Some("s1".into()));
+        a.status = Status::Working;
+        a.compact_due = true;
+        // mid-turn: it waits for the turn's end, the session stays
+        assert!(!a.clear());
+        assert!(a.clear_due && a.session.as_deref() == Some("s1"));
+        a.status = Status::Idle;
+        assert!(a.clear());
+        // a new conversation: nothing of the old one's, nor a compaction of it
+        assert!(!a.clear_due && !a.compact_due && a.session.is_none());
+        assert_eq!(a.first_note().as_deref(), Some(NEWCOMER));
     }
 
     #[test]

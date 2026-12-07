@@ -172,7 +172,7 @@ the commands and keys:
 | `/rename @ann bea` | rename a member between its turns: its branch, worktree, tasks, reviews and conversation go with it |
 | `/restart` | rebuild collab (in its own repo), then stop every member and start again |
 | `/pause`, `/resume` | let members end their turns and send them nothing new; then let what waited go |
-| `/clear` | clear the stream back to the welcome; spend, activity and the board stay |
+| `/clear`, `/clear @name` | clear the stream and start every member on a new conversation, after its turn; `@name`: that member only; tasks, branches, spend and the board stay |
 | `/copy` | copy a recent message, or a code block, command, sha or link in it |
 | `/uses` | how often you used each command and button, kept on this machine only |
 | `/spend` | see reported dollar costs, daily and per-member spend, and limits by provider. Codex usage appears as “on Codex's plan”. |

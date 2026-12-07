@@ -4060,6 +4060,30 @@ fn a_member_spawned_on_a_model_is_kept_on_it() {
 }
 
 #[test]
+fn clear_starts_the_members_on_new_conversations() {
+    let mut app = App::offline(&["alice", "bob"]);
+    for (i, name) in ["alice", "bob"].into_iter().enumerate() {
+        app.agents[i].session = Some(format!("s-{name}"));
+        app.hub.write(|s| s.save_session(name, &format!("s-{name}"), None)).unwrap();
+    }
+    let session = |app: &App, name: &str| app.hub.read(|s| s.saved_session(name)).unwrap();
+    // one named: only it; the stream stays
+    app.info("before".into());
+    app.submit("/clear @bob");
+    assert!(app.entries.iter().any(|e| e.text == "before"));
+    assert_eq!((app.agents[1].session.clone(), session(&app, "bob")), (None, None));
+    assert!(session(&app, "alice").is_some());
+    // all, with alice in a turn: hers goes once it ends
+    app.agents[0].status = Status::Working;
+    app.submit("/clear");
+    assert!(!app.entries.iter().any(|e| e.text == "before"));
+    assert!(app.agents[0].clear_due && session(&app, "alice").is_some());
+    app.agents[0].status = Status::Idle;
+    app.flush_member(0);
+    assert_eq!((app.agents[0].session.clone(), session(&app, "alice")), (None, None));
+}
+
+#[test]
 fn a_renamed_member_keeps_its_task_and_conversation_under_its_new_name() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = App::offline(&["alice", "bob"]);
