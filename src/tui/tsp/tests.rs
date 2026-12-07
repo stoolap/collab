@@ -1119,13 +1119,13 @@ fn the_usage_limits_are_in_the_spend_sheet_and_a_warning_is_said_once() {
     // a card: a gauge, the head in bold, when it resets, its bar
     assert_eq!(cards(&app), 1);
     let c = card(&app);
-    for want in ["The account's 7-day usage limit is 92% used", " · resets at ", "\"gauge\"", "\"92%\"", "\"warning\""] {
+    for want in ["The account's Claude 7-day usage limit is 92% used", " · resets at ", "\"gauge\"", "\"92%\"", "\"warning\""] {
         assert!(c.contains(want), "{want} missing: {c}");
     }
     app.agent_event(0, limits(1.0, "rejected"));
     assert_eq!(cards(&app), 2);
     let c = card(&app);
-    assert!(c.contains("The account's 7-day usage limit is reached") && c.contains("\"error\""), "{c}");
+    assert!(c.contains("The account's Claude 7-day usage limit is reached") && c.contains("\"error\""), "{c}");
     // an event with only the other window keeps this one, and its
     // state, so it is not said again when it comes back
     app.agent_event(0, AgentEvent::Limits(vec![Limit { name: "five_hour".into(), used: 0.1, resets: 0, status: "allowed".into() }]));

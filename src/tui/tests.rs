@@ -19,7 +19,7 @@ fn spend_skips_a_missing_codex_after_the_retry_interval() {
 #[test]
 fn a_codex_member_s_limits_model_and_spend_are_its_own() {
     // Codex's windows are another account's, named apart from Claude's
-    assert_eq!((limit_name("seven_day"), limit_name("codex_seven_day")), ("7-day".into(), "Codex 7-day".into()));
+    assert_eq!((limit_name("seven_day"), limit_name("codex_seven_day")), ("Claude 7-day".into(), "Codex 7-day".into()));
     assert!(known_model("openai/gpt-6.2-astra") && known_model("opus") && !known_model("openai/") && !known_model("gpt-6"));
     let mut a = Agent::new("carol", std::env::temp_dir(), None, None);
     assert_eq!(spent(&a), "$0.00");

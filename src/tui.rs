@@ -1175,16 +1175,15 @@ fn spent(a: &Agent) -> String {
     }
 }
 
-/// A usage limit's window as said: "five_hour" is "5-hour".
+/// A usage limit's window as said, by its company: "five_hour" is "Claude
+/// 5-hour", "codex_five_hour" "Codex 5-hour" (semih #7493).
 fn limit_name(name: &str) -> String {
     // a Codex member's plan's, apart from Claude's (codex::window_name)
-    if let Some(n) = name.strip_prefix("codex_") {
-        return format!("Codex {}", limit_name(n));
-    }
+    let (company, name) = name.strip_prefix("codex_").map_or(("Claude", name), |n| ("Codex", n));
     match name {
-        "five_hour" => "5-hour".into(),
-        "seven_day" => "7-day".into(),
-        _ => name.replace('_', " "),
+        "five_hour" => format!("{company} 5-hour"),
+        "seven_day" => format!("{company} 7-day"),
+        _ => format!("{company} {}", name.replace('_', " ")),
     }
 }
 
