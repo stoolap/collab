@@ -794,7 +794,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/resume", "end /pause: what waited goes to the members"),
     (
         "/clear",
-        "clear the stream back to the welcome and start every member on a new conversation, after its turn if it is in one; /clear @name: that member only; tasks, branches, spend and the board stay",
+        "clear every member's context and the stream; /clear @ann: only ann's context. A member in a turn is cleared after it; tasks, branches, spend and the board stay",
     ),
     ("/copy", "copy a recent message, or a code block, command, sha or link in it"),
     ("/uses", "how often you used each command and button, kept on this machine only; the commands never used last"),
