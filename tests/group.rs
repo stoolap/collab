@@ -13,6 +13,7 @@
 // limitations under the License.
 
 use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Barrier};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -45,16 +46,16 @@ struct Client {
 
 impl Client {
     fn join(g: &Group, name: &str) -> Client {
-        Client::hello(g, name, "")
+        Client::hello(&g.paths.sock, name, "")
     }
 
     /// As a member collab runs ("NAME managed").
     fn managed(g: &Group, name: &str) -> Client {
-        Client::hello(g, name, " managed")
+        Client::hello(&g.paths.sock, name, " managed")
     }
 
-    fn hello(g: &Group, name: &str, mode: &str) -> Client {
-        let w = ipc::connect(&g.paths.sock).unwrap();
+    fn hello(sock: &Path, name: &str, mode: &str) -> Client {
+        let w = ipc::connect(sock).unwrap();
         ipc::read_timeout(&w, Some(Duration::from_secs(10))).unwrap();
         let mut c = Client { r: BufReader::new(ipc::clone(&w).unwrap()), w, next: 0, brief: String::new() };
         writeln!(c.w, "collab-hello {name}{mode}").unwrap();
@@ -2303,4 +2304,180 @@ fn status_without_collab_reads_the_database() {
         }
     };
     assert!(s.contains("\nMembers when it last ran: ann,bob\n\nTasks:\ntask 1 (open) Fix the parser"), "{s}");
+}
+
+/// A group served by collab's own binary (`collab serve`) over a git
+/// repository, so a restart is a real one: the process killed mid-work and
+/// a new one started on the same data (semih #7210).
+struct Served {
+    _home: tempfile::TempDir,
+    _repo: tempfile::TempDir,
+    root: PathBuf,
+    data: PathBuf,
+    sock: PathBuf,
+    child: Option<std::process::Child>,
+}
+
+impl Served {
+    /// A repository with a base commit on main and alice's branch there.
+    fn new() -> Served {
+        let home = tempfile::tempdir().unwrap();
+        let repo = tempfile::tempdir().unwrap();
+        let root = collab::paths::canonical(repo.path()).unwrap();
+        let mut s = Served { _home: home, _repo: repo, root, data: PathBuf::new(), sock: PathBuf::new(), child: None };
+        s.git(&["init", "-q", "-b", "main"]);
+        s.commit("base");
+        s.git(&["branch", "collab/alice"]);
+        s.start();
+        s
+    }
+
+    fn git(&self, args: &[&str]) -> String {
+        let o = std::process::Command::new("git").arg("-C").arg(&self.root).args(args).output().unwrap();
+        assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).trim().to_owned()
+    }
+
+    /// An empty commit on the branch checked out.
+    fn commit(&self, msg: &str) {
+        self.git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", msg]);
+    }
+
+    /// Starts collab: once it says where it serves, members can join.
+    fn start(&mut self) {
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_collab"))
+            .env("COLLAB_HOME", self._home.path())
+            .arg("serve")
+            .arg(&self.root)
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut err = BufReader::new(child.stderr.take().unwrap());
+        let mut said = String::new();
+        err.read_line(&mut said).unwrap();
+        let sock = said.trim_end().rsplit_once(" on ").map(|(_, s)| PathBuf::from(s)).unwrap_or_else(|| panic!("{said}"));
+        // with COLLAB_HOME the socket is in the data
+        self.data = sock.parent().unwrap().to_owned();
+        self.sock = sock;
+        // what it logs later goes somewhere
+        thread::spawn(move || std::io::copy(&mut err, &mut std::io::sink()));
+        self.child = Some(child);
+    }
+
+    /// Kills collab where it is, as a crash or a restart's exec would cut
+    /// it, and waits until its database is free.
+    fn kill(&mut self) {
+        let mut child = self.child.take().unwrap();
+        child.kill().unwrap();
+        child.wait().unwrap();
+    }
+
+    fn join(&self, name: &str) -> Client {
+        Client::hello(&self.sock, name, "")
+    }
+
+    /// The group's database while collab is down, to do what only time
+    /// would do here (a task's due time passing).
+    fn hub(&self) -> Hub {
+        let dsn = format!("file://{}", self.data.join("db").display());
+        let end = Instant::now() + Duration::from_secs(10);
+        let db = loop {
+            match stoolap::Database::open(&dsn) {
+                Err(_) if Instant::now() < end => thread::sleep(Duration::from_millis(50)),
+                r => break r.unwrap(),
+            }
+        };
+        Hub::new(collab::store::Session::new(db).unwrap()).unwrap()
+    }
+}
+
+impl Drop for Served {
+    fn drop(&mut self) {
+        if let Some(mut c) = self.child.take() {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+    }
+}
+
+#[test]
+fn a_check_a_restart_kills_runs_again_at_the_next_start() {
+    let mut s = Served::new();
+    // the first run hangs until the kill; the next passes
+    let mark = s.data.join("ran-once");
+    std::fs::write(s.data.join("check"), format!("[ -e '{0}' ] || {{ touch '{0}'; sleep 600; }}\n", mark.display())).unwrap();
+    let mut a = s.join("alice");
+    let mut b = s.join("bob");
+    a.call("task", json!({"title": "parser"}));
+    a.call("claim", json!({"id": 1}));
+    a.call("done", json!({"id": 1, "note": "x"}));
+    let end = Instant::now() + Duration::from_secs(30);
+    while !mark.exists() {
+        assert!(Instant::now() < end, "the check never started");
+        thread::sleep(Duration::from_millis(20));
+    }
+    b.call("read", json!({}));
+    s.kill();
+    s.start();
+    // bob, back, is woken by its pass and reviews it; alice's claim stays
+    let mut b = s.join("bob");
+    let t = waited(&mut b, "✓ task 1's check passed at");
+    assert!(t.contains("@bob reviews it"), "{t}");
+    let (t, _) = b.call("query", json!({"sql": "SELECT status, owner, reviewer FROM tasks WHERE id = 1"}));
+    assert!(t.contains("review | alice | bob"), "{t}");
+    let (_, err) = b.call("review", json!({"id": 1, "approve": true, "note": "ok"}));
+    assert!(!err);
+}
+
+#[test]
+fn an_approval_merged_before_a_restart_is_neither_merged_nor_checked_again() {
+    let mut s = Served::new();
+    std::fs::write(s.data.join("check"), "true\n").unwrap();
+    s.git(&["checkout", "-q", "collab/alice"]);
+    s.commit("parser");
+    s.git(&["checkout", "-q", "main"]);
+    let tip = s.git(&["rev-parse", "collab/alice"]);
+    let mut a = s.join("alice");
+    let mut b = s.join("bob");
+    a.call("task", json!({"title": "parser"}));
+    a.call("claim", json!({"id": 1}));
+    a.call("done", json!({"id": 1, "note": "x"}));
+    waited(&mut b, "check passed");
+    // it fast-forwards main: the approval merges it at once
+    b.call("review", json!({"id": 1, "approve": true, "note": "ok"}));
+    waited(&mut a, "merged collab/alice into main");
+    assert_eq!(s.git(&["rev-parse", "main"]), tip);
+    b.call("read", json!({}));
+    s.kill();
+    s.start();
+    let mut b = s.join("bob");
+    // no check runs again, and nothing merges twice
+    let (t, _) = b.call("wait", json!({"timeout_seconds": 3}));
+    assert!(!t.contains("check passed") && !t.contains("merged"), "{t}");
+    let (t, _) = b.call("query", json!({"sql": "SELECT status FROM tasks WHERE id = 1"}));
+    assert!(t.contains("done"), "{t}");
+    let (t, _) = b.call("query", json!({"sql": "SELECT COUNT(*) FROM messages WHERE kind = 'merge'"}));
+    assert!(t.lines().last() == Some("1"), "{t}");
+    assert_eq!(s.git(&["rev-parse", "main"]), tip);
+}
+
+#[test]
+fn a_scheduled_task_due_while_collab_was_down_comes_on_at_the_restart() {
+    let mut s = Served::new();
+    let mut b = s.join("bob");
+    b.call("read", json!({}));
+    s.kill();
+    // its time passed while collab was down
+    {
+        let hub = s.hub();
+        let due = chrono::Local::now().timestamp() - 60;
+        hub.add_task_due("nightly bench", "alice", None, &[], i64::MAX, Some((due, Some("bob"))), &mut String::new()).unwrap().unwrap();
+        hub.add_task_due("docs", "alice", None, &[], i64::MAX, Some((due, None)), &mut String::new()).unwrap().unwrap();
+    }
+    s.start();
+    let mut b = s.join("bob");
+    // held for bob: his, and he is told; the other open for anyone
+    waited(&mut b, "nightly bench");
+    let (t, _) = b.call("query", json!({"sql": "SELECT id, status, owner FROM tasks ORDER BY id"}));
+    assert!(t.contains("1 | claimed | bob") && t.contains("2 | open | NULL"), "{t}");
 }

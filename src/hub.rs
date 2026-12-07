@@ -748,11 +748,20 @@ impl Hub {
         self.wake.notify_all();
     }
 
-    /// Records that the member in `slot` has read up to message `id`.
+    /// Records that the member in `slot` has read up to message `id`, in
+    /// the database too: a collab killed or crashed stores no leave, and
+    /// its members would read again all since they joined (task 747).
     pub fn set_seen(&self, slot: usize, id: i64) {
         let mut st = self.lock();
         let s = &mut st.agents[slot];
-        s.seen = s.seen.max(id);
+        if id <= s.seen {
+            return;
+        }
+        s.seen = id;
+        let name = s.name.clone();
+        if let Err(e) = st.session.set_seen(&name, id) {
+            crate::log!("collab: storing @{name}'s read position: {e}");
+        }
     }
 
     /// Makes member `name`'s next connection read again the last `back`

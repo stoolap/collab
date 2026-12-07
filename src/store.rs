@@ -387,7 +387,7 @@ impl Session {
             votes: db.prepare("SELECT voter, choice, reason FROM votes WHERE poll = $1 ORDER BY id")?,
             agent_add: db.prepare("INSERT INTO agents (name) VALUES ($1) ON CONFLICT (name) DO NOTHING")?,
             agent_seen: db.prepare("SELECT id, seen FROM agents WHERE name = $1")?,
-            set_seen: db.prepare("UPDATE agents SET seen = $1 WHERE id = $2")?,
+            set_seen: db.prepare("UPDATE agents SET seen = $1 WHERE name = $2")?,
             task_add: db.prepare("INSERT INTO tasks (id, title, author, parent, accept) VALUES ($1, $2, $3, $4, $5)")?,
             task_accept: db.prepare("SELECT accept FROM tasks WHERE id = $1")?,
             set_accept: db.prepare("UPDATE tasks SET accept = $2 WHERE id = $1")?,
@@ -734,8 +734,8 @@ impl Session {
         Ok(int(rows.current_row(), 1))
     }
 
-    pub fn set_seen(&self, agent: i64, seen: i64) -> Result<()> {
-        self.set_seen.execute((seen, agent))?;
+    pub fn set_seen(&self, name: &str, seen: i64) -> Result<()> {
+        self.set_seen.execute((seen, name))?;
         Ok(())
     }
 

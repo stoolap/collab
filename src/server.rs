@@ -164,8 +164,6 @@ struct Conn {
     data: Arc<Path>,
     name: String,
     managed: bool,
-    /// The member's row in `agents`.
-    agent: i64,
     slot: usize,
     writer: Mutex<Stream>,
     /// The last message id this member has read; stored when it leaves.
@@ -223,7 +221,7 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
     if mode == "btw" {
         return serve_btw(&session, name, reader, stream);
     }
-    let (agent, seen) = session.join(name).map_err(other)?;
+    let (_, seen) = session.join(name).map_err(other)?;
     let Some(slot) = hub.join(name) else {
         return Err(other(format!("@{name} is already connected")));
     };
@@ -235,7 +233,6 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
         data,
         name: name.to_owned(),
         managed,
-        agent,
         slot,
         writer: Mutex::new(stream),
         seen: AtomicI64::new(seen),
@@ -1817,7 +1814,7 @@ impl Conn {
     /// connection drops on a /rewind or a crash and it comes back: only
     /// the person's /kill takes it (`give_back`).
     fn leave(&self, b: &mut Bufs) {
-        if let Err(e) = self.session.set_seen(self.agent, self.seen()) {
+        if let Err(e) = self.session.set_seen(&self.name, self.seen()) {
             crate::log!("collab: storing @{}'s read position: {e}", self.name);
         }
         // collab stopping takes everyone: its "collab started again" says so

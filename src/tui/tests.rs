@@ -2677,7 +2677,7 @@ fn export_writes_the_stream_or_a_tasks_thread_as_markdown() {
 fn a_wake_held_over_a_restart_goes_if_its_member_read_past_it() {
     let app = App::offline(&["alice", "bob"]);
     // bob read to message 10 while the restart waited; alice never joined
-    app.hub.write(|s| s.join("bob").and_then(|(id, _)| s.set_seen(id, 10))).unwrap();
+    app.hub.write(|s| s.join("bob").and_then(|_| s.set_seen("bob", 10))).unwrap();
     let wake = |name: &str, about: i64| (name.to_owned(), about, format!("{name} {about}"));
     let mut told = vec![wake("bob", 7), wake("bob", 12), wake("bob", 0), wake("alice", 7)];
     app.unread_wakes(&mut told);
