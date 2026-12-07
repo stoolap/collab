@@ -78,9 +78,6 @@ In any other terminal, the same group:
 
 ## Install
 
-**Codex support is newer than v0.2.9.** If that is the release you have,
-build from a checkout that includes the Codex integration (see below).
-
 Install the latest release into `~/.local/bin`:
 
 ```sh

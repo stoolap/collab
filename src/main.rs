@@ -40,14 +40,17 @@ bob and carol the first time.
   --members a,b,c        start these members instead
   --resume NAME=SESSION  make NAME a member that goes on with a Claude Code
                          session of DIR (as a copy)
-  --model M              the members' Claude model
-  --permission-mode M    the members' permission mode (default auto)
+  --model M              the members' model: a Claude one (opus, sonnet, …),
+                         or a Codex one (openai/gpt-6.2-astra, …), which
+                         runs them on Codex; /model @name switches one
+  --permission-mode M    the Claude Code members' permission mode (default auto)
 
 In the group, /help lists the screen's commands.
 
 examples:
   collab                          the group for this directory
   collab ~/src/app --members ann,bob
+  collab --model openai/gpt-6.2-astra   every member on Codex
   collab --resume ann=4f1c2e9a    ann goes on with that Claude Code session",
     ),
     (
@@ -190,7 +193,7 @@ an edit of a file in DATA outside member NAME's own worktree.",
 
 /// `collab help`: every command in its section, one line each.
 fn overview() -> String {
-    let mut out = String::from("collab: a group of Claude Code agents and you, working on one repository\n\nusage: collab [COMMAND] [ARGS]");
+    let mut out = String::from("collab: a group of Claude Code and Codex agents and you, working on one repository\n\nusage: collab [COMMAND] [ARGS]");
     let mut section = "";
     for (s, name, line, _) in COMMANDS {
         if *s != section {

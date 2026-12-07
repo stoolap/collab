@@ -674,6 +674,11 @@ fn a_context_reply_goes_to_its_sheet_not_the_stream() {
     // no name, or one not in the group: how to use it
     app.submit("/context @nobody");
     assert!(shown(&app).last().is_some_and(|t| t.starts_with("/context @name")));
+    // a Codex member's program says no categories: not "could not reach" it
+    app.tern = false;
+    app.agents[0].harness = crate::harness::Kind::Codex;
+    app.submit("/context @alice");
+    assert_eq!(shown(&app).last().map(String::as_str), Some("@alice's program does not say what fills its context, only how much: see its facts"));
 }
 
 #[test]

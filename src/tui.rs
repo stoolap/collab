@@ -4029,6 +4029,10 @@ impl App {
                 let name = self.agents[i].name.clone();
                 match self.agents[i].status {
                     Status::NotStarted | Status::Exited => self.info(format!("@{name} is not running: it has no context")),
+                    // not a failure to reach it: Codex says no categories, only a size
+                    _ if !self.agents[i].harness.features().context => {
+                        self.info(format!("@{name}'s program does not say what fills its context, only how much: see its facts"))
+                    }
                     _ => {
                         if let Err(e) = self.agents[i].ask_context() {
                             self.error(format!("could not reach @{name}: {e}"));
