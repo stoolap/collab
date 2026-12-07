@@ -847,6 +847,13 @@ fn copied_to<'a>(rest: &[&'a str]) -> Option<&'a str> {
     last
 }
 
+/// The message of the group's rule a call breaks: by its input as the
+/// member `written` it, or, for a PowerShell command, as it is `read`,
+/// with the rules' own \ and $env: read the same way.
+fn ruled(rules: &str, tool: &str, written: &serde_json::Value, read: &serde_json::Value) -> Option<String> {
+    broken(rules, tool, written).or_else(|| broken(&powershell(rules), tool, read).filter(|_| !std::ptr::eq(written, read)))
+}
+
 /// A PowerShell `command` as the rules read a shell's: its \ is a path's /
 /// (PowerShell escapes with a backtick, not \), and $env:NAME is $NAME.
 fn powershell(command: &str) -> String {
@@ -1112,6 +1119,7 @@ pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
     };
     // a Codex member's shell on Windows is PowerShell
     let ps_input;
+    let written = input;
     let input = match input["command"].as_str() {
         Some(c) if cfg!(windows) && tool == "Bash" && e.get("turn_id").is_some() => {
             ps_input = serde_json::json!({"command": powershell(c)});
@@ -1156,7 +1164,7 @@ pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
                     return refusal;
                 }
             }
-            broken(&rules, tool, input)
+            ruled(&rules, tool, written, input)
         })?;
     // each harness is named only its own edit tool: codex's events carry a
     // turn_id, Claude Code's none (alice #7477); the group's own rules
@@ -1770,6 +1778,32 @@ mod tests {
             assert_eq!(said(c), None, "{c}");
         }
         assert_eq!(powershell(r"gc $Env:USERPROFILE\.collab\p"), "gc $USERPROFILE/.collab/p");
+        // the group's own rule, written as PowerShell writes it or not
+        let rules = "Bash | Remove-Item build\\out | keep the build\nBash | $env:TOKEN | no token\nBash | Get-Date | no dates";
+        let ruled = |c: &str| ruled(rules, "Bash", &json!({ "command": c }), &json!({ "command": powershell(c) }));
+        assert_eq!(ruled(r"Remove-Item build\out\x.o").as_deref(), Some("keep the build"));
+        assert_eq!(ruled("Remove-Item build/out/x.o").as_deref(), Some("keep the build"));
+        assert_eq!(ruled("Write-Output $env:TOKEN").as_deref(), Some("no token"));
+        assert_eq!(ruled("Get-Date").as_deref(), Some("no dates"));
+        assert_eq!(ruled(r"Remove-Item build\tmp\x.o"), None);
+    }
+
+    /// The group's own rule, written as PowerShell writes a path or a
+    /// variable, holds a Codex member's command through the hook.
+    #[cfg(windows)]
+    #[test]
+    fn a_rule_written_for_powershell_holds_through_the_hook() {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().join(r"worktrees\bob");
+        std::fs::write(dir.path().join(FILE), "Bash | Remove-Item build\\out | keep the build\nBash | $env:TOKEN | no token\nBash | Get-Date | no dates")
+            .unwrap();
+        let said =
+            |c: &str| hook(dir.path(), Some("bob"), &json!({ "tool_name": "Bash", "turn_id": "t", "cwd": cwd, "tool_input": { "command": c } }).to_string());
+        assert!(said(r"Remove-Item build\out\x.o").is_some_and(|o| o.contains("keep the build")));
+        assert!(said("Remove-Item build/out/x.o").is_some_and(|o| o.contains("keep the build")));
+        assert!(said("Write-Output $env:TOKEN").is_some_and(|o| o.contains("no token")));
+        assert!(said("Get-Date").is_some_and(|o| o.contains("no dates")));
+        assert_eq!(said(r"Remove-Item build\tmp\x.o"), None);
     }
 
     /// A junction in its own tree opens nothing past it, as a symlink does
