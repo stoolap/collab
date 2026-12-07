@@ -1221,7 +1221,7 @@ impl Conn {
                                 });
                                 let args: Vec<&str> = args.iter().map(String::as_str).collect();
                                 if let Some(diff) = change(&self.root, &args) {
-                                    self.hub.set_change(a.id, r, diff, !checked);
+                                    self.hub.set_change(a.id, r, diff, format!("git {}", args.join(" ")), !checked);
                                 }
                             }
                             if reviewer.is_none() && !carry && check.is_none() {
@@ -1566,7 +1566,7 @@ impl Conn {
     fn digest(&self, out: &mut String) -> stoolap::Result<()> {
         let mut news = String::new();
         self.news(&mut news)?;
-        digest(&self.hub, self.slot, &news, out)
+        digest(&self.hub, self.slot, self.codex, &news, out)
     }
 
     /// Appends the others' messages since this member's last read, and marks
@@ -1625,7 +1625,8 @@ fn news(session: &Session, name: &str, members: &[String], since: i64, out: &mut
 /// read before who is online: a member leaves the roster before its "left"
 /// is posted, so a leave read here never stands beside that member online.
 /// The board only when it changed since the reader in `slot` last read it.
-fn digest(hub: &Hub, slot: usize, news: &str, out: &mut String) -> stoolap::Result<()> {
+/// A Codex reader (`codex`) is given a change's git command, not its diff.
+fn digest(hub: &Hub, slot: usize, codex: bool, news: &str, out: &mut String) -> stoolap::Result<()> {
     out.push_str("Online: ");
     let start = out.len();
     hub.online(out);
@@ -1638,9 +1639,15 @@ fn digest(hub: &Hub, slot: usize, news: &str, out: &mut String) -> stoolap::Resu
     }
     out.push_str(news);
     // the change collab asked this member to review, so it need not dig
-    // it out of git
-    for (id, diff) in hub.take_changes(slot) {
-        let _ = write!(out, "\nThe change of task {id} to review:\n{diff}\n");
+    // it out of git; a Codex member gets the command that shows it, as
+    // its compaction keeps a wake's text whole but drops a tool's output
+    // (Fable #7819 2.1)
+    for (id, diff, cmd) in hub.take_changes(slot) {
+        if codex {
+            let _ = writeln!(out, "\nThe change of task {id} to review: run `{cmd}` in your worktree");
+        } else {
+            let _ = write!(out, "\nThe change of task {id} to review:\n{diff}\n");
+        }
     }
     out.push_str("\nTasks:\n");
     hub.board_for(slot, out)
@@ -1724,14 +1731,14 @@ fn change(root: &Path, args: &[&str]) -> Option<String> {
 
 /// What `read` gives member `name` now, marked read: a wake carries it,
 /// so the member need not call read. None when it is not connected.
-pub fn read_for(hub: &Hub, name: &str) -> Option<String> {
+pub fn read_for(hub: &Hub, name: &str, codex: bool) -> Option<String> {
     let slot = hub.online_slot(name)?;
     let since = hub.seen_at(slot);
     let mut news = String::new();
     let members = hub.members();
     let last = hub.read(|s| self::news(s, name, &members, since, &mut news)).ok()?;
     let mut out = String::new();
-    digest(hub, slot, &news, &mut out).ok()?;
+    digest(hub, slot, codex, &news, &mut out).ok()?;
     hub.set_seen(slot, last);
     Some(out)
 }

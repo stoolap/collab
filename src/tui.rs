@@ -2353,7 +2353,7 @@ impl App {
         }
         // an idle member's wake goes now, with its read
         let now = a.status == Status::Idle && !a.joining;
-        let text = match ((about > 0 || a.read_due) && now).then(|| server::read_for(&self.hub, &a.name)).flatten() {
+        let text = match ((about > 0 || a.read_due) && now).then(|| server::read_for(&self.hub, &a.name, a.harness.features().diff_by_command)).flatten() {
             Some(read) => agents::woken(&[(about, text)], &read),
             None if now && std::mem::take(&mut a.read_due) => text + agents::READ_FIRST,
             None => text,
@@ -2393,9 +2393,10 @@ impl App {
             return;
         }
         let name = a.name.clone();
+        let by_command = a.harness.features().diff_by_command;
         let seen = self.hub.seen(&name);
         let hub = &self.hub;
-        if let Err(e) = self.agents[i].flush(seen, || server::read_for(hub, &name)) {
+        if let Err(e) = self.agents[i].flush(seen, || server::read_for(hub, &name, by_command)) {
             self.error(format!("could not reach @{name}: {e}"));
         }
     }
@@ -2876,7 +2877,8 @@ impl App {
                 }
                 let seen = self.hub.seen(&name);
                 let hub = &self.hub;
-                if let Err(e) = self.agents[i].flush(seen, || server::read_for(hub, &name)) {
+                let by_command = self.agents[i].harness.features().diff_by_command;
+                if let Err(e) = self.agents[i].flush(seen, || server::read_for(hub, &name, by_command)) {
                     self.error(format!("could not reach @{name}: {e}"));
                 }
             }

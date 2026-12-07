@@ -97,6 +97,9 @@ pub struct Features {
     /// a picker's row names it until a member on it reports its own.
     pub versions: &'static [(&'static str, &'static str)],
     pub bare_aliases: bool,
+    /// Its compaction keeps a wake's text whole: a review's diff comes as
+    /// the command that shows it, not in the wake (Fable #7819 2.1).
+    pub diff_by_command: bool,
     pub plan_price: Option<&'static str>,
     pub plan_mode_tool: bool,
     pub context: bool,

@@ -1861,6 +1861,31 @@ fn a_reviewer_that_leaves_hands_its_reviews_over() {
 }
 
 #[test]
+fn a_codex_reviewers_read_names_the_changes_command_not_its_diff() {
+    let g = group();
+    let root = g.paths.root.clone();
+    let git = |args: &[&str]| {
+        let o = std::process::Command::new("git").arg("-C").arg(&root).args(args).output().unwrap();
+        assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"]);
+    git(&["checkout", "-q", "-b", "collab/alice"]);
+    std::fs::write(root.join("lex.rs"), "fn lex() {}\n").unwrap();
+    git(&["add", "lex.rs"]);
+    git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x"]);
+    git(&["checkout", "-q", "main"]);
+    let mut a = Client::join(&g, "alice");
+    // Codex's compaction keeps a wake's text whole (Fable #7819 2.1)
+    let mut b = Client::hello(&g.paths.sock, "bob", " codex");
+    a.call("task", json!({"title": "lexer"}));
+    a.call("claim", json!({"id": 1}));
+    assert!(a.call("done", json!({"id": 1, "note": "x"})).0.contains("@bob reviews it"));
+    let (t, _) = b.call("read", json!({}));
+    assert!(t.contains("The change of task 1 to review: run `git diff main...") && t.contains("` in your worktree") && !t.contains("+fn lex() {}"), "{t}");
+}
+
+#[test]
 fn a_reviewers_read_carries_the_change_once() {
     let g = group();
     let root = g.paths.root.clone();
@@ -2312,15 +2337,15 @@ fn a_wake_carries_the_read_and_marks_it_read() {
     a.call("read", json!({}));
     b.call("post", json!({"kind": "question", "body": "@alice which parser?"}));
     // what alice's read would give, given in her wake instead
-    let r = server::read_for(&g.hub, "alice").unwrap();
+    let r = server::read_for(&g.hub, "alice", false).unwrap();
     assert!(r.starts_with("Online: alice, bob\n\nNew messages:\n#3 bob [question] @alice which parser?\n\nTasks:\n"), "{r}");
     // so her read has nothing new, and her post is not held back as behind
     assert!(a.call("read", json!({})).0.contains("New messages:\n(none)"));
     b.call("post", json!({"kind": "answer", "body": "the old one"}));
-    assert!(server::read_for(&g.hub, "alice").unwrap().contains("#4 bob [answer] the old one"));
+    assert!(server::read_for(&g.hub, "alice", false).unwrap().contains("#4 bob [answer] the old one"));
     assert_eq!(a.call("post", json!({"kind": "answer", "body": "ok"})).0, "posted #5");
     // a member not connected reads for itself
-    assert!(server::read_for(&g.hub, "carol").is_none());
+    assert!(server::read_for(&g.hub, "carol", false).is_none());
 }
 
 #[test]
@@ -2334,10 +2359,10 @@ fn the_board_is_read_whole_only_when_it_changed() {
     a.call("claim", json!({"id": 1}));
     assert!(a.call("read", json!({})).0.ends_with("Tasks:\ntask 1 (@alice) Fix the parser\n"));
     // a wake's read counts as hers
-    assert!(server::read_for(&g.hub, "alice").unwrap().ends_with("(unchanged since your last read)\n"));
+    assert!(server::read_for(&g.hub, "alice", false).unwrap().ends_with("(unchanged since your last read)\n"));
     // her context compacted: whole again
     g.hub.forget_board("alice");
-    assert!(server::read_for(&g.hub, "alice").unwrap().ends_with("Tasks:\ntask 1 (@alice) Fix the parser\n"));
+    assert!(server::read_for(&g.hub, "alice", false).unwrap().ends_with("Tasks:\ntask 1 (@alice) Fix the parser\n"));
     // a new connection: whole again
     drop(a);
     let deadline = Instant::now() + Duration::from_secs(5);

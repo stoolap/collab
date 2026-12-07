@@ -177,6 +177,7 @@ pub(super) const FEATURES: super::Features = super::Features {
     models: &["opus", "sonnet", "haiku", "fable"],
     versions: &[("opus", "claude-opus-5-5"), ("sonnet", "claude-sonnet-5-5"), ("haiku", "claude-haiku-5-5"), ("fable", "claude-fable-5-2")],
     bare_aliases: true,
+    diff_by_command: false,
     plan_price: None,
     plan_mode_tool: false,
     context: true,
