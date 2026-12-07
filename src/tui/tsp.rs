@@ -3218,11 +3218,12 @@ impl App {
         if m == "default" || !f.bare_aliases {
             return super::shown(m);
         }
-        let seen = self.agents.iter().filter_map(|a| a.init.as_ref()).map(|x| x.model.as_str()).find(|v| v.contains(m));
-        match seen.or_else(|| f.versions.iter().find(|(alias, _)| *alias == m).map(|(_, v)| *v)) {
-            Some(v) => format!("{}{v}", f.prefix),
-            None => super::shown(m),
-        }
+        let Some(&(_, known)) = f.versions.iter().find(|(alias, _)| *alias == m) else { return super::shown(m) };
+        // a member's own, of the same family ("claude-opus-"): another
+        // company's model that holds the alias is not it (alice re://7852)
+        let family = known.find(m).and_then(|at| known.get(..at + m.len() + 1));
+        let seen = self.agents.iter().filter_map(|a| a.init.as_ref()).map(|x| x.model.as_str()).find(|v| family.is_some_and(|f| v.starts_with(f)));
+        format!("{}{}", f.prefix, seen.unwrap_or(known))
     }
 
     /// The /model picker: the models member `i` can switch to, the one it

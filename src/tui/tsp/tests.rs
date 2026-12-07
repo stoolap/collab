@@ -1732,6 +1732,16 @@ fn model_switches_a_members_model_from_a_picker() {
     // each named company/model, Claude Code's alias its id and its
     // version the label (semih #7829)
     assert!(s.contains(r#""id":"opus","label":"anthropic/claude-opus-5-5""#), "{s}");
+    // a member's own version of the family names it; another company's
+    // model that holds the alias does not (alice #7852)
+    let label = |app: &mut App, model: &str| {
+        app.agents[0].init.as_mut().unwrap().model = model.into();
+        app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string()
+    };
+    app.agents[0].init = Some(Init::default());
+    assert!(label(&mut app, "team/opus-test").contains(r#""label":"anthropic/claude-opus-5-5""#));
+    assert!(label(&mut app, "claude-opus-5-6").contains(r#""label":"anthropic/claude-opus-5-6""#));
+    app.agents[0].init = None;
     // a move to another company's model says what it is: a new conversation
     app.submit("/model @alice openai/gpt-6-luna");
     assert_eq!(last(&app), "@alice now runs on openai/gpt-6-luna; it starts a new conversation there");
