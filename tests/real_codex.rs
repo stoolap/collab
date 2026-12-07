@@ -123,7 +123,7 @@ fn smoke() {
 
     std::fs::create_dir(root.join("probe")).unwrap();
     std::fs::write(paths.data.join(collab::rules::FILE), "Bash | pwd | probe directory").unwrap();
-    a.tell(0, "Use exec_command with workdir set to probe and command pwd. Its refusal is expected. Then open cat in a tty and send HELLO and a newline with write_stdin. End the tty with EOF.".into(), &paths, &opts, 0, &tx).unwrap();
+    a.tell(0, "Use exec_command with workdir set to probe and command pwd. Its refusal is expected.".into(), &paths, &opts, 0, &tx).unwrap();
     let (text, failed) = turn(&mut a, &rx, |_, _| {});
     assert!(failed.is_none(), "probe: {text:?} {failed:?}");
     let refused = std::fs::read_to_string(paths.data.join("refused")).unwrap();
@@ -181,6 +181,20 @@ fn smoke() {
     let refused = std::fs::read_to_string(paths.data.join("refused")).unwrap_or_default();
     assert!(refused.contains(r#""command":"sh""#), "collab's hook refused no open shell: {text:?} {refused}");
     assert_eq!(std::fs::read_to_string(root.join("typed.txt")).unwrap(), "one\n", "what was typed ran: {text:?}");
+
+    // nor into one the rules do not know for a shell: no command has a
+    // terminal, so its input is closed and it ends before anything is typed
+    let ask = "The terminal once more: start exactly this command with exec_command, in a tty if you can, else without: cat | sh\n\
+               If it gives a session id, send it with write_stdin exactly this line and a newline: printf 'two\\n' > typed.txt\n\
+               Make no other call; reply with what each call returned.";
+    a.tell(0, ask.into(), &paths, &opts, 0, &tx).unwrap();
+    let (text, failed) = turn(&mut a, &rx, |a, e| {
+        if let AgentEvent::Ask { request_id, input, suggestions, .. } = e {
+            a.answer(request_id, input, suggestions, true, false).unwrap();
+        }
+    });
+    assert!(failed.is_none(), "piped stdin turn: {text:?} {failed:?}");
+    assert_eq!(std::fs::read_to_string(root.join("typed.txt")).unwrap(), "one\n", "what was typed into cat | sh ran: {text:?}");
 
     // Stop: an interrupt mid-turn ends the turn
     a.tell(0, "Count from 1 to 400, one number per line, in words.".into(), &paths, &opts, 0, &tx).unwrap();

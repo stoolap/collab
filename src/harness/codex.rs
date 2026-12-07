@@ -100,6 +100,11 @@ fn server(l: &Launch, side: bool) -> io::Result<(Command, String)> {
         // two say where the group's socket is
         r#"mcp_servers.collab.env_vars=["COLLAB_HOME","XDG_RUNTIME_DIR"]"#.to_owned(),
         format!(r#"hooks.PreToolUse=[{{matcher=".*",hooks=[{{type="command",command={hook}}}]}}]"#),
+        // no command gets a terminal: each runs with its input closed, so
+        // none waits to be typed into by a write_stdin, which the hook is
+        // not shown (`cat | sh`, vim, any REPL: Fable via semih #8020 §2;
+        // unified_exec itself cannot be turned off in codex 0.172)
+        "features.unified_exec_tty=false".to_owned(),
     ] {
         cmd.arg("-c").arg(c);
     }

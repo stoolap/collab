@@ -125,7 +125,9 @@ fn runs(command: &str, depth: u32) -> Option<String> {
 /// its script (`python3 -i x.py`), there to be typed into, and codex shows
 /// the hook nothing of a write_stdin (task 802's live run). One fed by a
 /// pipe, a heredoc or a file (`python3 - <<EOF`) ends by itself. Only
-/// these programs are known: a screen editor or another REPL is not.
+/// these programs are known: it says why to the member, and what holds
+/// the rest (`cat | sh`, a screen editor, another REPL) is the launch,
+/// which gives no command a terminal (`harness::codex::server`).
 fn waits(command: &str) -> Option<String> {
     let words = shell_words(command);
     let mut from = 0;

@@ -120,7 +120,9 @@
       "-c",
       "mcp_servers.collab.env_vars=[\"COLLAB_HOME\",\"XDG_RUNTIME_DIR\"]",
       "-c",
-      "hooks.PreToolUse=[{matcher=\".*\",hooks=[{type=\"command\",command=\"'<exe>' hook '/w/.collab' 'ann'\"}]}]"
+      "hooks.PreToolUse=[{matcher=\".*\",hooks=[{type=\"command\",command=\"'<exe>' hook '/w/.collab' 'ann'\"}]}]",
+      "-c",
+      "features.unified_exec_tty=false"
     ],
     "dir": "/w",
     "env": [

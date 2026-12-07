@@ -1747,6 +1747,8 @@ mod tests {
         assert!(args.contains(&r#"mcp_servers.collab.default_tools_approval_mode="approve""#.to_owned()));
         // without them the server looks for another group's socket
         assert!(args.contains(&r#"mcp_servers.collab.env_vars=["COLLAB_HOME","XDG_RUNTIME_DIR"]"#.to_owned()));
+        // no command of its has a terminal to be typed into later
+        assert!(args.contains(&"features.unified_exec_tty=false".to_owned()));
         // A kept thread can answer a side question before the member restarts.
         let mut a = Agent::new("carol", dir.path().to_owned(), None, Some("t1".into()));
         a.model = Some("openai/gpt-6.2-astra".into());
