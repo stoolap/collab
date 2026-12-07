@@ -271,6 +271,9 @@ pub struct Agent {
     /// turn ends).
     pub context: u64,
     pub window: u64,
+    /// Codex's first context measurement after compaction. Zero awaits
+    /// that measurement; None means this conversation has no baseline.
+    pub compacted_context: Option<u64>,
     /// Its context at each turn's end since collab started, the last
     /// CONTEXTS of them: a compaction is a drop.
     pub contexts: Vec<u64>,
@@ -406,6 +409,7 @@ impl Agent {
             doing: None,
             since: None,
             context: 0,
+            compacted_context: None,
             window: 0,
             contexts: Vec::new(),
             cache: None,
@@ -507,6 +511,12 @@ impl Agent {
         self.send_user(&text)
     }
 
+    /// A repeat compaction should reclaim enough to justify reading the
+    /// summary into a cold cache (Fable #8020).
+    pub fn context_has_grown(&self) -> bool {
+        self.compacted_context.is_none_or(|base| base > 0 && self.context.saturating_sub(base) >= 50_000)
+    }
+
     /// Compacts its context, keeping what its work goes on from: now if it
     /// is idle, else once its turn ends. A member not running has nothing to
     /// compact, and one compacting now nothing more: a second would only
@@ -599,6 +609,7 @@ impl Agent {
                 self.status = Status::Exited;
             }
             self.session = None;
+            self.compacted_context = None;
             // nor does it go back to the conversation it joined from: a
             // move back would fork that one again, from before the group
             self.origin = None;

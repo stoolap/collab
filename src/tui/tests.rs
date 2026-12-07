@@ -2544,6 +2544,37 @@ fn a_pasted_path_is_sent_and_a_wrong_command_is_not() {
 }
 
 #[test]
+fn a_codex_summary_needs_room_to_grow_before_the_next_auto_compaction() {
+    let mut app = app();
+    app.agents[0].harness = harness::Kind::Codex;
+    app.agent_event(0, AgentEvent::Session("one".into()));
+    let compacted = || AgentEvent::Compacted { auto: true, before: 160_000, after: 0 };
+    app.agent_event(0, compacted());
+    assert!(!app.agents[0].context_has_grown());
+    for (tokens, grown) in [(0, false), (97_000, false), (102_000, false), (139_000, false), (146_999, false), (147_000, true)] {
+        app.agent_event(0, AgentEvent::Context(tokens, None));
+        assert_eq!(app.agents[0].context_has_grown(), grown, "{tokens}");
+    }
+    app.agent_event(0, AgentEvent::Session("one".into()));
+    assert_eq!(app.agents[0].compacted_context, Some(97_000));
+    // The turn-end threshold still applies at 147k in a large window.
+    app.agents[0].status = Status::Working;
+    app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 1_000_000, error: String::new() });
+    let tried = |app: &App| app.entries.iter().any(|e| e.text.contains("could not reach @alice"));
+    assert!(!tried(&app));
+    app.agent_event(0, compacted());
+    // An explicit request reaches the offline member even before its first measurement.
+    app.agents[0].status = Status::Idle;
+    app.submit("/compact @alice");
+    assert!(tried(&app));
+    app.agent_event(0, AgentEvent::Session("two".into()));
+    assert!(app.agents[0].context_has_grown());
+    app.agents[0].harness = harness::Kind::Claude;
+    app.agent_event(0, compacted());
+    assert_eq!(app.agents[0].compacted_context, None);
+}
+
+#[test]
 fn a_turn_ending_with_no_task_under_way_compacts_a_big_context() {
     let mut app = App::offline(&["alice"]);
     // here no process takes the /compact: trying it is the error

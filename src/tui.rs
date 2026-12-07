@@ -1689,6 +1689,7 @@ impl App {
                     && self.agents[i].status == Status::Idle
                     && self.agents[i].cache.is_some_and(|(t, _)| t == at)
                     && self.agents[i].context >= IDLE_COMPACT_AT
+                    && self.agents[i].context_has_grown()
                     && !self.waiting
                     && !self.paused
                     && !self.works_on(&name)
@@ -2768,6 +2769,9 @@ impl App {
             AgentEvent::Context(tokens, ttl) => {
                 let a = &mut self.agents[i];
                 a.context = tokens;
+                if a.compacted_context == Some(0) && tokens > 0 {
+                    a.compacted_context = Some(tokens);
+                }
                 // a reply that only read the cache keeps it as long again
                 if let Some(ttl) = ttl.or(a.cache.map(|c| c.1)) {
                     a.cache = Some((Instant::now(), ttl));
@@ -2808,7 +2812,7 @@ impl App {
                 if !is_error
                     && !self.waiting
                     && !self.paused
-                    && (compacts(self.agents[i].context, w, TURN_COMPACT_AT) || self.agents[i].prompt_stale)
+                    && ((compacts(self.agents[i].context, w, TURN_COMPACT_AT) && self.agents[i].context_has_grown()) || self.agents[i].prompt_stale)
                     && !self.works_on(&name)
                     && let Err(e) = self.agents[i].compact()
                 {
@@ -2822,6 +2826,7 @@ impl App {
                 if let (false, Some((at, ttl)), Some(tx)) = (is_error, self.agents[i].cache, self.tx.clone())
                     && ttl > IDLE_MARGIN * 2
                     && self.agents[i].context >= IDLE_COMPACT_AT
+                    && self.agents[i].context_has_grown()
                 {
                     let who = name.clone();
                     let _ = thread::Builder::new().name("idle".into()).spawn(move || {
@@ -2913,6 +2918,9 @@ impl App {
                 // With no count of it (codex, Claude Code's own), unknown
                 // until that reply: the old size would compact it again
                 self.agents[i].context = after;
+                if self.agents[i].harness == harness::Kind::Codex {
+                    self.agents[i].compacted_context = Some(after);
+                }
                 // and goes on with this process's system prompt and tools
                 self.agents[i].prompt_taken(&self.paths);
                 // the board it read may be gone from its context: whole again
@@ -2998,6 +3006,7 @@ impl App {
                 a.resuming = false;
                 a.first = None;
                 if a.session.as_deref() != Some(&id) {
+                    a.compacted_context = None;
                     let origin = a.origin.clone();
                     if let Err(e) = self.hub.write(|s| s.save_session(&name, &id, origin.as_deref())) {
                         self.error(format!("could not save @{name}'s session: {e}"));
@@ -3020,6 +3029,7 @@ impl App {
             AgentEvent::SessionGone => {
                 self.hub.rewind(&name, REREAD);
                 let a = &mut self.agents[i];
+                a.compacted_context = None;
                 a.queue.push((0, agents::NEWCOMER.into()));
                 a.read_due = true;
                 // the old conversation's points to rewind to and to ask
@@ -4341,6 +4351,7 @@ impl App {
         self.info(format!("@{name} goes back to before its message of {}; its files stay as they are", turn.at));
         let a = &mut self.agents[i];
         a.rewind_at = Some(turn.uuid);
+        a.compacted_context = None;
         a.last_reply.clear();
         a.queue.clear();
         if matches!(a.status, Status::NotStarted | Status::Exited) {
@@ -4659,6 +4670,7 @@ impl App {
                 // call reads less
                 if let Some(i) = crate::agents::find(&self.agents, who)
                     && compacts(self.agents[i].context, self.agents[i].window, COMPACT_AT)
+                    && self.agents[i].context_has_grown()
                     && let Err(e) = self.agents[i].compact()
                 {
                     self.error(format!("could not reach @{who}: {e}"));
