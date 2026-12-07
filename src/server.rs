@@ -2216,6 +2216,8 @@ pub fn resume_checks(hub: &Arc<Hub>, root: &Arc<Path>, data: &Arc<Path>) {
             || hub.approved_at(&owner).as_deref() == Some(commit)
             || git(root, &["rev-parse", "--verify", "--quiet", &format!("collab/{owner}")]).as_deref() != Some(commit)
             || hub.write(|s| s.passed(*id, &commit[..commit.len().min(7)])).unwrap_or(true)
+            // one merged already is past checking
+            || git(root, &["merge-base", "--is-ancestor", commit, "HEAD"]).is_some()
         {
             continue;
         }
@@ -2399,7 +2401,9 @@ fn rebase_approved(hub: &Hub, root: &Path, data: &Path, owner: &str) -> Option<S
     // the branch moves only from the approved commit, at once, so a commit
     // made meanwhile stays; then its worktree's files and index follow as
     // a checkout's do, its staged and unstaged changes kept, or the branch
-    // goes back (Fable #7099 §2.4)
+    // goes back (Fable #7099 §2.4). A commit made in the few ms between
+    // the two lands on the rebased commit with the approved tree's index:
+    // far narrower than a reset after a HEAD check
     let r = format!("refs/heads/{branch}");
     git(root, &["update-ref", &r, &rebased, &approved])?;
     if let Some(w) = at
