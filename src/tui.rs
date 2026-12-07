@@ -1187,13 +1187,19 @@ fn spent(a: &Agent) -> String {
 /// A usage limit's window as said, by its company: "five_hour" is "Claude
 /// 5-hour", "codex_five_hour" "Codex 5-hour" (semih #7493).
 fn limit_name(name: &str) -> String {
-    // a Codex member's plan's, apart from Claude's (codex::window_name)
+    let (company, window) = limit_window(name);
+    format!("{company} {window}")
+}
+
+fn limit_window(name: &str) -> (&'static str, String) {
     let (company, name) = name.strip_prefix("codex_").map_or(("Claude", name), |n| ("Codex", n));
-    match name {
-        "five_hour" => format!("{company} 5-hour"),
-        "seven_day" => format!("{company} 7-day"),
-        _ => format!("{company} {}", name.replace('_', " ")),
-    }
+    let window = match name {
+        "five_hour" => "5-hour".into(),
+        "seven_day" => "7-day".into(),
+        "seven_day_overage_included" => "7-day included overage".into(),
+        _ => name.replace('_', " "),
+    };
+    (company, window)
 }
 
 /// When a usage limit resets (unix seconds), local time: its time within a

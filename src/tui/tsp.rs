@@ -2040,18 +2040,22 @@ impl App {
         let mut rows: Vec<Node<Msg>> = vec![ui::row().key("stats").role("omp.usage.stats").children(stats).into()];
         // the account's usage limits, as the last call left them: a bar
         // each, warning past 75% and bad past 90%
-        if !self.limits.is_empty() {
-            let bars = self.limits.iter().map(|l| {
-                ui::meter()
-                    .key(l.name.clone())
-                    .value(l.used)
-                    .thresholds(ui::Thresholds { warn: Some(0.75), bad: Some(0.9) })
-                    .style(ui::MeterStyle::Bar)
-                    .label(format!("{} limit · {:.0}%", super::limit_name(&l.name), l.used * 100.0))
-                    .total(format!("resets {}", super::resets_at(l.resets)))
-                    .into()
-            });
-            rows.push(ui::col().key("limits").gap("sm").children(bars.collect::<Vec<Node<Msg>>>()).into());
+        for company in ["Claude", "Codex"] {
+            let mut group = ui::col().key(format!("limits-{company}")).gap("sm").child(ui::text(company).role("omp.usage.stat.label"));
+            let mut populated = false;
+            for l in &self.limits {
+                let (provider, window) = super::limit_window(&l.name);
+                if provider != company {
+                    continue;
+                }
+                populated = true;
+                let caption = format!("{window} limit · {:.0}% · resets {}", l.used * 100.0, super::resets_at(l.resets));
+                let bar = ui::meter().value(l.used).thresholds(ui::Thresholds { warn: Some(0.75), bad: Some(0.9) }).style(ui::MeterStyle::Bar);
+                group = group.child(ui::col().key(l.name.clone()).child(ui::text(caption)).child(bar));
+            }
+            if populated {
+                rows.push(group.into());
+            }
         }
         if merges.len() > 1 {
             let points: Vec<_> = merges.iter().map(|&value| ui::Point { value, ..ui::Point::default() }).collect();
