@@ -266,20 +266,21 @@ pub(super) fn tray_card(a: &Agent, board: &str, room: Option<usize>) -> Node<Msg
     }
     // the model it runs on, by its name with its version and without its
     // company, "claude-haiku-5-5" or "gpt-6.2-astra" (semih #7622, #7758);
-    // and its own effort, "claude-opus-5-5 · high"
+    // and its own effort as tern's effort glyph, not its name (semih #7791)
     let model = a.init.as_ref().map(|x| x.model.as_str()).filter(|m| !m.is_empty()).or(a.model.as_deref());
-    let short = model.map(|m| m.split_once('/').map_or(m, |(_, name)| name));
-    let runs: Vec<&str> = short.into_iter().chain(a.effort.as_deref()).collect();
-    let mut runs = runs.join(" · ");
-    // a card too narrow for it names the model by its family, "fable ·
-    // medium" (semih #7770): its edges, the context meter (~12) and a
+    let mut runs = model.map(|m| m.split_once('/').map_or(m, |(_, name)| name));
+    // a card too narrow for it names the model by its family, "fable"
+    // (semih #7770): its edges, the glyph, the context meter (~12) and a
     // task's first columns (~8) beside it
-    let needs = runs.chars().count() + 4 + 12 + if owned.is_some() { 8 } else { 0 };
+    let needs = runs.map_or(0, |r| r.chars().count()) + 4 + 2 + 12 + if owned.is_some() { 8 } else { 0 };
     if let Some(family) = model.and_then(|m| crate::tui::model_ids().find(|f| m.contains(*f))).filter(|_| room.is_some_and(|w| needs > w)) {
-        runs = std::iter::once(family.split_once('/').map_or(family, |(_, name)| name)).chain(a.effort.as_deref()).collect::<Vec<_>>().join(" · ");
+        runs = Some(family.split_once('/').map_or(family, |(_, name)| name));
     }
-    if !runs.is_empty() {
-        meta = meta.child(line(runs, "runs", "omp.tray.stats"));
+    if let Some(runs) = runs {
+        meta = meta.child(line(runs.to_owned(), "runs", "omp.tray.stats"));
+    }
+    if let Some(effort) = a.effort.as_deref() {
+        meta = meta.child(ui::effort(effort).key("effort"));
     }
     // the context as a bar of its window, warning past 70% and bad past
     // 90%, where a compaction nears, as the ratatui status line has it;

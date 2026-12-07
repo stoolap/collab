@@ -1775,10 +1775,10 @@ fn model_switches_a_members_model_from_a_picker() {
     app.agents[0].init = None;
     app.agents[0].model = Some("openai/gpt-6.2-astra".into());
     app.agents[0].effort = Some("medium".into());
-    assert_eq!(runs(&app).unwrap()["p"]["text"], "gpt-6.2-astra · medium");
+    assert_eq!(runs(&app).unwrap()["p"]["text"], "gpt-6.2-astra");
     // only the company's prefix goes: a typed openai/team/custom keeps its path
     app.agents[0].model = Some("openai/team/custom".into());
-    assert_eq!(runs(&app).unwrap()["p"]["text"], "team/custom · medium");
+    assert_eq!(runs(&app).unwrap()["p"]["text"], "team/custom");
 }
 
 #[test]
@@ -1798,10 +1798,11 @@ fn effort_sets_how_hard_a_member_thinks_from_a_picker() {
     assert!(app.agents[0].cache.is_some());
     app.submit("/effort @alice hard");
     assert!(last(&app).contains("not one of low, medium, high, xhigh, max, default"));
-    // its tray card says it beside the model
+    // its tray card shows it beside the model as tern's glyph, not its
+    // name (semih #7791)
     app.agents[0].model = Some("opus".into());
     let card = tray_card(&app.agents[0], "", None).to_json().to_string();
-    assert!(card.contains(r#""text":"opus · max""#), "{card}");
+    assert!(card.contains(r#""text":"opus""#) && card.contains(r#""level":"max""#) && !card.contains("opus · max"), "{card}");
     app.submit("/effort @alice default");
     assert_eq!(app.agents[0].effort, None);
 }
