@@ -1432,9 +1432,16 @@ fn a_fix_after_a_send_back_shows_its_reviewer_only_what_changed() {
     assert!(a.call("done", json!({"id": 1, "note": "x"})).0.contains("@bob reviews it"));
     assert!(b.call("read", json!({})).0.contains("+parser line"));
     b.call("review", json!({"id": 1, "approve": false, "note": "a bug", "findings": ["parser:1 off by one"]}));
-    // carol joins, with less in hand than bob: bob still reviews the fix,
-    // and reads only it
+    // carol joins, with as little in hand as bob: an answer with no new
+    // commit goes to bob still, with no code to read
     let mut c = Client::join(&g, "carol");
+    a.call("read", json!({}));
+    let (t, err) = a.call("done", json!({"id": 1, "note": "not a bug: the test shows why"}));
+    assert!(!err && t.contains("@bob reviews it"), "{t}");
+    let (t, _) = b.call("read", json!({}));
+    assert!(t.contains(&format!("(it was sent back at {first}; its code has not changed since)")) && !t.contains("The change of task"), "{t}");
+    b.call("review", json!({"id": 1, "approve": false, "note": "still a bug", "findings": ["parser:1 off by one"]}));
+    // the fix: bob reads only it
     let second = commit("fix");
     a.call("read", json!({}));
     let (t, err) = a.call("done", json!({"id": 1, "note": "the fix"}));

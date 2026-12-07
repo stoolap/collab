@@ -1104,11 +1104,15 @@ impl Conn {
                     && by != self.name
                     && self.hub.members().contains(&by)
                     && let Some(commit) = git(&self.root, &["rev-parse", "--verify", "--quiet", &branch])
-                    && commit != prev
                 {
                     let (p, c) = (&prev[..prev.len().min(7)], &commit[..commit.len().min(7)]);
-                    // a rebase since: range-diff, as after an approval
+                    // a rebase since: range-diff, as after an approval; the
+                    // same commit, an answer to the findings: no code to read
                     changed = Some(match git(&self.root, &["merge-base", "--is-ancestor", &prev, &commit]) {
+                        _ if commit == prev => {
+                            since = Some(format!("sent back at {p}; its code has not changed since"));
+                            vec!["diff".into(), format!("{prev}..{commit}")]
+                        }
                         Some(_) => {
                             since = Some(format!("sent back at {p}; what changed since: git diff {p}..{c}"));
                             vec!["diff".into(), format!("{prev}..{commit}")]
