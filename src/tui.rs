@@ -714,8 +714,9 @@ pub(crate) const NAME_FILE: &str = "name";
 pub(crate) const TITLE_FILE: &str = "title";
 
 /// The commands, as /help and the list under a typed `/` show them.
-/// What /model takes: Claude Code's aliases, and collab's own model back.
-const MODELS: [&str; 5] = ["opus", "sonnet", "haiku", "fable", "default"];
+/// The models the pickers list: Claude Code's aliases, codex's current
+/// three (any other openai/… is typed), and collab's own model back.
+const MODELS: [&str; 8] = ["opus", "sonnet", "haiku", "fable", "openai/gpt-6.2-astra", "openai/gpt-6.2-sol", "openai/gpt-6-luna", "default"];
 
 /// A model /model and /spawn take: one of `MODELS`, or an OpenAI one
 /// ("openai/gpt-…"), which runs codex.

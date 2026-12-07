@@ -1688,7 +1688,7 @@ fn model_switches_a_members_model_from_a_picker() {
     app.submit("/model @alice haiku");
     assert_eq!((app.agents[0].model.as_deref(), last(&app).as_str()), (Some("haiku"), "@alice now runs on haiku; its prompt cache starts cold"));
     app.submit("/model @alice gpt");
-    assert!(last(&app).contains("not one of opus, sonnet, haiku, fable, default"));
+    assert!(last(&app).contains("not one of opus, sonnet, haiku, fable, openai/gpt-6.2-astra"));
     assert_eq!(app.agents[0].model.as_deref(), Some("haiku"));
     app.submit("/model @alice default");
     assert_eq!(app.agents[0].model, None);
@@ -3075,6 +3075,13 @@ fn the_stream_is_drawn_as_messages_and_tool_cards() {
     let view = app.view();
     let card = &view.regions()[2].unwrap().child_nodes()[0];
     assert_eq!((card.kind(), &card.props()["title"]), ("picker", &serde_json::json!("Members")));
+    // codex's models beside Claude's, each by its company's mark; a click
+    // on one switches the member to it
+    let s = card.to_json().to_string();
+    assert!(s.contains(r#"{"text":"openai/gpt-6.2-astra","icon":"provider:openai"}"#) && s.contains(r#"{"text":"opus","icon":"provider:anthropic"}"#), "{s}");
+    app.on_msg(Msg::SetModel(0, "openai/gpt-6.2-astra".into()));
+    assert_eq!(app.agents[0].model.as_deref(), Some("openai/gpt-6.2-astra"));
+    app.on_msg(Msg::SetModel(0, "default".into()));
     // the picked member, the first, is a tern agent row in the preview: state, the task it holds, the tool it runs, its stats
     app.agents[0].status = crate::agents::Status::Working;
     app.agents[0].since = Some(Instant::now());

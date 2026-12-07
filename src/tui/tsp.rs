@@ -667,7 +667,7 @@ impl App {
             }
             Msg::Model(m) => {
                 if let Some((Panel::Model(i), _)) = self.panel
-                    && super::MODELS.contains(&m.as_str())
+                    && super::known_model(&m)
                 {
                     self.panel = None;
                     self.set_model(i, &m);
@@ -691,7 +691,7 @@ impl App {
             }
             // a click on the one it is on already switches nothing
             Msg::SetModel(i, m) => {
-                if i < self.agents.len() && super::MODELS.contains(&m.as_str()) && self.agents[i].model.as_deref().unwrap_or("default") != m {
+                if i < self.agents.len() && super::known_model(&m) && self.agents[i].model.as_deref().unwrap_or("default") != m {
                     self.set_model(i, &m);
                 }
                 if let (Some((Panel::Members, at)), false) = (&mut self.panel, self.tern) {
@@ -3282,7 +3282,8 @@ impl App {
                     item.detail = Some(self.opts.model.as_ref().map_or("Claude Code's own".to_owned(), |d| format!("collab's: {d}")).into());
                     item.icon = Some("settings".into());
                 } else {
-                    item.mark = Some(serde_json::json!({ "text": m, "icon": "provider:anthropic" }));
+                    let provider = if m.starts_with("openai/") { "provider:openai" } else { "provider:anthropic" };
+                    item.mark = Some(serde_json::json!({ "text": m, "icon": provider }));
                 }
                 item
             })

@@ -2231,13 +2231,15 @@ fn model_effort_and_rewind_with_no_choice_are_pickers() {
     };
     // the models, on the one it runs on; ↑ and Enter switch it
     app.submit("/model @alice");
-    assert!(app.panel == Some((Panel::Model(0), 4)));
+    assert!(app.panel == Some((Panel::Model(0), 7)));
     let s = draw(&mut app);
-    assert!(s.contains("Model · @alice") && s.contains("✓ default   Claude Code's own · now") && s.contains("  haiku"), "{s}");
+    assert!(s.contains("Model · @alice") && s.contains("✓ default") && s.contains("Claude Code's own · now") && s.contains("  haiku"), "{s}");
+    // codex's too
+    assert!(s.contains("  openai/gpt-6.2-astra"), "{s}");
     app.key(KeyEvent::from(KeyCode::Up));
     app.key(KeyEvent::from(KeyCode::Up));
     app.key(KeyEvent::from(KeyCode::Enter));
-    assert!(app.agents[0].model.as_deref() == Some("haiku") && app.panel.is_none());
+    assert!(app.agents[0].model.as_deref() == Some("openai/gpt-6.2-sol") && app.panel.is_none());
     // the levels with a bar of their depth
     app.submit("/effort @alice");
     assert!(app.panel == Some((Panel::Effort(0), 5)));
@@ -2269,7 +2271,7 @@ fn the_members_window_switches_a_members_model_and_effort() {
     }
     app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
     // on the model it runs on
-    assert!(app.panel == Some((Panel::Members, 4)));
+    assert!(app.panel == Some((Panel::Members, 7)));
     // as high as its lines, on a screen of its own: nothing of the
     // stream beside or under it, nor a click on it
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
@@ -2277,7 +2279,7 @@ fn the_members_window_switches_a_members_model_and_effort() {
     let s = buffer_text(term.backend().buffer(), false);
     let rows: Vec<&str> = s.lines().collect();
     let bottom = rows.iter().position(|l| l.contains("Esc closes")).unwrap();
-    assert!(bottom == 12 && !s.contains("bob says"), "{s}");
+    assert!(bottom == 15 && !s.contains("bob says"), "{s}");
     assert!(rows[bottom + 1..].iter().take(10).all(|l| l.trim().is_empty()), "{s}");
     assert!(app.hits.borrow().iter().all(|(r, m)| r.y < 2 || r.y > 20 || matches!(m, tsp::Msg::SetEffort(..) | tsp::Msg::Crew(_) | tsp::Msg::SetModel(..))));
     // Tab the next member; ↑ and Enter switch its model, → its effort
@@ -2285,7 +2287,7 @@ fn the_members_window_switches_a_members_model_and_effort() {
     assert_eq!(app.crew.as_deref(), Some("bob"));
     app.key(KeyEvent::from(KeyCode::Up));
     app.key(KeyEvent::from(KeyCode::Enter));
-    assert_eq!((app.agents[1].model.as_deref(), app.agents[0].model.as_deref()), (Some("fable"), None));
+    assert_eq!((app.agents[1].model.as_deref(), app.agents[0].model.as_deref()), (Some("openai/gpt-6-luna"), None));
     // effort runs low .. max, default: ← from default is max
     app.key(KeyEvent::from(KeyCode::Left));
     assert_eq!(app.agents[1].effort.as_deref(), Some("max"));
@@ -2301,7 +2303,7 @@ fn the_members_window_switches_a_members_model_and_effort() {
     assert!(s.contains(&format!("│ {}{} ", "━".repeat(24), "─".repeat(16))), "{s}");
     // back on alice, on her own model
     app.key(KeyEvent::from(KeyCode::BackTab));
-    assert!(app.crew.as_deref() == Some("alice") && app.panel == Some((Panel::Members, 4)));
+    assert!(app.crew.as_deref() == Some("alice") && app.panel == Some((Panel::Members, 7)));
     // a click on bob in the rail picks him, on his model (Fable #11);
     // one on a model row switches him to it
     let at = |app: &mut App, term: &mut ratatui::Terminal<ratatui::backend::TestBackend>, text: &str| {
@@ -2313,7 +2315,7 @@ fn the_members_window_switches_a_members_model_and_effort() {
     };
     let bob = at(&mut app, &mut term, "@bob");
     app.click(bob);
-    assert!(app.crew.as_deref() == Some("bob") && app.panel == Some((Panel::Members, 3)), "{:?}", app.crew);
+    assert!(app.crew.as_deref() == Some("bob") && app.panel == Some((Panel::Members, 6)), "{:?}", app.crew);
     let opus = at(&mut app, &mut term, "opus ");
     app.click(opus);
     assert!(app.agents[1].model.as_deref() == Some("opus") && app.panel == Some((Panel::Members, MODELS.iter().position(|m| *m == "opus").unwrap() as u16)));
@@ -2323,7 +2325,7 @@ fn the_members_window_switches_a_members_model_and_effort() {
     // default, not the first row
     app.crew = Some("alice".into());
     app.on_msg(tsp::Msg::Members);
-    assert!(app.panel == Some((Panel::Members, 4)));
+    assert!(app.panel == Some((Panel::Members, 7)));
 }
 
 #[test]
