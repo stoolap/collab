@@ -17,7 +17,10 @@
 //! 763). What app-server sends is in tests/codex, from task 755's spike.
 
 use std::collections::HashMap;
-use std::io::{self, Write};
+use std::io::{self, BufRead, BufReader, Write};
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 
@@ -87,20 +90,7 @@ impl Reader {
                     out.push(AgentEvent::Context(n, None));
                 }
             }
-            "account/rateLimits/updated" => {
-                let r = &p["rateLimits"];
-                let reached = !r["rateLimitReachedType"].is_null();
-                let limits = ["primary", "secondary"].iter().filter(|k| r[**k].is_object()).map(|k| {
-                    let w = &r[*k];
-                    Limit {
-                        name: window_name(w["windowDurationMins"].as_u64().unwrap_or(0)),
-                        used: w["usedPercent"].as_f64().unwrap_or(0.0) / 100.0,
-                        resets: w["resetsAt"].as_i64().unwrap_or(0),
-                        status: if reached { "rejected" } else { "allowed" }.into(),
-                    }
-                });
-                out.push(AgentEvent::Limits(limits.collect()));
-            }
+            "account/rateLimits/updated" => out.push(AgentEvent::Limits(limits(&p["rateLimits"]))),
             "turn/completed" => {
                 let t = &p["turn"];
                 // an interrupt (/stop, a steer) is no failure (alice #7305)
@@ -335,6 +325,68 @@ fn result(item: &Value) -> String {
     }
 }
 
+/// The plan's limits in app-server's `rateLimits`: its primary and
+/// secondary windows, each reached once any is.
+fn limits(r: &Value) -> Vec<Limit> {
+    let reached = !r["rateLimitReachedType"].is_null();
+    ["primary", "secondary"]
+        .iter()
+        .filter(|k| r[**k].is_object())
+        .map(|k| {
+            let w = &r[*k];
+            Limit {
+                name: window_name(w["windowDurationMins"].as_u64().unwrap_or(0)),
+                used: w["usedPercent"].as_f64().unwrap_or(0.0) / 100.0,
+                resets: w["resetsAt"].as_i64().unwrap_or(0),
+                status: if reached { "rejected" } else { "allowed" }.into(),
+            }
+        })
+        .collect()
+}
+
+/// The plan's limits now, asked of a `codex app-server` of its own, for
+/// /spend when no Codex member has said them (semih #7431). It opens no
+/// thread, so it uses none of the plan; one that does not answer in
+/// `wait` is stopped. `codex` is its program: "codex", or a test's.
+pub fn read_limits(codex: &str, wait: Duration) -> io::Result<Vec<Limit>> {
+    let mut child =
+        Command::new(codex).args(["app-server", "--listen", "stdio://"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+    let out = child.stdout.take().ok_or_else(|| io::Error::other("no stdout"))?;
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(out).lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let mut stdin = child.stdin.take().ok_or_else(|| io::Error::other("no stdin"))?;
+    let client = json!({"name": "collab", "title": "collab", "version": env!("CARGO_PKG_VERSION")});
+    for msg in [
+        json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"clientInfo": client}}),
+        json!({"jsonrpc": "2.0", "method": "initialized"}),
+        json!({"jsonrpc": "2.0", "id": 2, "method": "account/rateLimits/read"}),
+    ] {
+        writeln!(stdin, "{msg}")?;
+    }
+    let end = Instant::now() + wait;
+    let answer = loop {
+        let Ok(line) = rx.recv_timeout(end.saturating_duration_since(Instant::now())) else {
+            break Err(io::Error::other("codex app-server gave no rate limits"));
+        };
+        let Ok(m) = serde_json::from_str::<Value>(&line) else { continue };
+        if m["id"] == 2 {
+            break match m["result"]["rateLimits"].is_object() {
+                true => Ok(limits(&m["result"]["rateLimits"])),
+                false => Err(io::Error::other(m["error"]["message"].as_str().unwrap_or("no rate limits").to_owned())),
+            };
+        }
+    };
+    let _ = child.kill();
+    let _ = child.wait();
+    answer
+}
+
 /// A rate limit's window by its length, as Claude Code's are named, with
 /// "codex_" before it: another account's, kept apart from Claude's.
 fn window_name(mins: u64) -> String {
@@ -514,5 +566,33 @@ mod tests {
         let ended = rpc.heard(&json!({"id": 4, "error": {"message": "unknown model"}})).unwrap();
         assert!(matches!(&ended[..], [AgentEvent::TurnEnd { is_error: true, error, .. }] if error == "unknown model"));
         assert!(rpc.waiting.is_empty());
+    }
+
+    #[test]
+    fn the_plan_s_limits_are_read_of_an_app_server_of_their_own() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let fake = |name: &str, body: &str| {
+            let p = tmp.path().join(name);
+            std::fs::write(&p, format!("#!/bin/sh\n{body}\n")).unwrap();
+            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+            p.to_str().unwrap().to_owned()
+        };
+        // as the real one answered: its initialize, then the limits
+        let answers = fake(
+            "codex",
+            r#"read a; echo '{"id":1,"result":{}}'; read b; read c
+echo '{"id":2,"result":{"rateLimits":{"primary":{"usedPercent":85,"windowDurationMins":10080,"resetsAt":1796895171},"secondary":null,"rateLimitReachedType":null}}}'
+sleep 5"#,
+        );
+        let limits = read_limits(&answers, Duration::from_secs(5)).unwrap();
+        assert_eq!(limits, [Limit { name: "codex_seven_day".into(), used: 0.85, resets: 1796895171, status: "allowed".into() }]);
+        // one that says nothing is given up, not waited on
+        let mute = fake("mute", "sleep 30");
+        let at = Instant::now();
+        assert!(read_limits(&mute, Duration::from_millis(300)).is_err());
+        assert!(at.elapsed() < Duration::from_secs(5));
+        // nor is a codex that is not there an answer
+        assert!(read_limits(tmp.path().join("none").to_str().unwrap(), Duration::from_secs(1)).is_err());
     }
 }

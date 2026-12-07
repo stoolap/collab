@@ -513,6 +513,9 @@ impl App {
             }
             Msg::Spend => {
                 self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Spend)).then_some((Panel::Spend, 0));
+                if self.panel.is_some() {
+                    self.read_codex_limits();
+                }
             }
             Msg::Goto(i) => {
                 self.goto(i);
@@ -2100,7 +2103,7 @@ impl App {
             .iter()
             .map(|a| {
                 let context = if a.window > 0 { format!("{}K of {}K tokens", a.context / 1000, a.window / 1000) } else { String::new() };
-                ui::item(format!("@{}", a.name)).key(a.name.clone()).detail(context).value(format!("${:.2}", a.cost())).into()
+                ui::item(format!("@{}", a.name)).key(a.name.clone()).detail(context).value(super::spent(a)).into()
             })
             .collect::<Vec<Node<Msg>>>();
         rows.push(ui::list().key("members").children(items).into());

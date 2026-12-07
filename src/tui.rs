@@ -116,6 +116,8 @@ enum Ev {
     /// A side question's (/btw) answer came: the member asked, and Claude
     /// Code's json result, or why there is none.
     Btw(String, String, Result<serde_json::Value, String>),
+    /// Codex's plan limits, read for /spend (`codex::read_limits`).
+    CodexLimits(Vec<agents::Limit>),
     /// The person's `$ command` ended: its card's id in `tools`, whether it
     /// succeeded, and its output as a member's Bash call gives it.
     Shell(String, bool, String),
@@ -548,6 +550,8 @@ struct App {
     /// The account's usage limits, as the last call of any member left
     /// them: the Spend sheet's.
     limits: Vec<agents::Limit>,
+    /// When /spend last asked codex for its plan's limits.
+    codex_read: Option<Instant>,
     /// What the group spent on each of the last DAYS days, by date, the
     /// last the day it was read: the Spend sheet's, read at the start and
     /// as each turn ends.
@@ -942,6 +946,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         context_pick: String::new(),
         context_auto: HashSet::new(),
         limits: Vec::new(),
+        codex_read: None,
         days: Vec::new(),
         rewind_pick: String::new(),
         steps: String::new(),
@@ -1637,6 +1642,7 @@ impl App {
                 self.read_run(r, args, RUN_EVERY);
             }
             Ev::Btw(name, question, answer) => self.btw_answer(&name, question, answer),
+            Ev::CodexLimits(limits) => self.take_limits(limits),
             // its card, unless it was dropped as the stream grew
             Ev::Shell(id, ok, mut text) => {
                 self.shells.retain(|pid| id != format!("$ {pid}"));
@@ -2995,23 +3001,7 @@ impl App {
                 }
             }
             AgentEvent::StopRefused(why) => self.error(format!("@{name} could not stop a background task: {why}")),
-            AgentEvent::Limits(limits) => {
-                for l in limits {
-                    let was = self.limits.iter().position(|o| o.name == l.name);
-                    if l.status != "allowed" && was.map(|w| &self.limits[w].status) != Some(&l.status) {
-                        let state = if l.status == "rejected" { "is reached".to_owned() } else { format!("is {:.0}% used", l.used * 100.0) };
-                        // a card: its share and whether it is reached in
-                        // the detail, for its bar and its tone
-                        let text = format!("The account's {} usage limit {state} · resets {}", limit_name(&l.name), resets_at(l.resets));
-                        let ix = self.entry("collab", None, Kind::Info, text, format!("{} {}", l.used, l.status));
-                        self.entries[ix].topic = "limit".into();
-                    }
-                    match was {
-                        Some(w) => self.limits[w] = l,
-                        None => self.limits.push(l),
-                    }
-                }
-            }
+            AgentEvent::Limits(limits) => self.take_limits(limits),
             // what the person might write next, to the member that thought
             // of it: the empty composer offers it, Tab takes it;
             // not one that guesses collab's own word to it
@@ -3803,7 +3793,10 @@ impl App {
         match cmd {
             "/quit" | "/exit" => self.quit = true,
             "/uses" => self.uses(),
-            "/spend" => self.panel = Some((Panel::Spend, 0)),
+            "/spend" => {
+                self.panel = Some((Panel::Spend, 0));
+                self.read_codex_limits();
+            }
             "/tape" => self.tape = true,
             "/restart" => self.restart(),
             "/pause" => self.pause(true),
@@ -4049,9 +4042,15 @@ impl App {
     /// starts on.
     fn model_of(&self, i: usize) -> String {
         let a = &self.agents[i];
-        match a.init.as_ref().filter(|x| !x.model.is_empty()) {
+        let m = match a.init.as_ref().filter(|x| !x.model.is_empty()) {
             Some(x) => x.model.clone(),
             None => a.model.clone().or(self.opts.model.clone()).unwrap_or_else(|| "Claude Code's default".into()),
+        };
+        // company/model, as the pickers' rows (alice #7442)
+        match a.harness {
+            _ if m.contains('/') || m.contains(' ') => m,
+            agents::Harness::Codex => format!("openai/{m}"),
+            agents::Harness::Claude => format!("anthropic/{m}"),
         }
     }
 
@@ -4136,6 +4135,44 @@ impl App {
                 Err(e) => Err(e.to_string()),
             };
             let _ = tx.send(Ev::Btw(name, question, answer));
+        });
+    }
+
+    /// The account's usage limits as a call left them, each kept by its
+    /// name, as an event may carry only some; one that turns from allowed
+    /// is said once, as a card.
+    fn take_limits(&mut self, limits: Vec<agents::Limit>) {
+        for l in limits {
+            let was = self.limits.iter().position(|o| o.name == l.name);
+            if l.status != "allowed" && was.map(|w| &self.limits[w].status) != Some(&l.status) {
+                let state = if l.status == "rejected" { "is reached".to_owned() } else { format!("is {:.0}% used", l.used * 100.0) };
+                // a card: its share and whether it is reached in
+                // the detail, for its bar and its tone
+                let text = format!("The account's {} usage limit {state} · resets {}", limit_name(&l.name), resets_at(l.resets));
+                let ix = self.entry("collab", None, Kind::Info, text, format!("{} {}", l.used, l.status));
+                self.entries[ix].topic = "limit".into();
+            }
+            match was {
+                Some(w) => self.limits[w] = l,
+                None => self.limits.push(l),
+            }
+        }
+    }
+
+    /// /spend opened: Codex's plan limits, asked of codex in the
+    /// background, as no Codex member may be running to say them (semih
+    /// #7431); at most once a minute. With no codex there is none to show.
+    fn read_codex_limits(&mut self) {
+        if self.codex_read.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {
+            return;
+        }
+        let Some(tx) = self.tx.clone() else { return };
+        self.codex_read = Some(Instant::now());
+        let _ = thread::Builder::new().name("codex-limits".into()).spawn(move || match crate::codex::read_limits("codex", Duration::from_secs(20)) {
+            Ok(limits) => {
+                let _ = tx.send(Ev::CodexLimits(limits));
+            }
+            Err(e) => crate::log!("collab: reading codex's rate limits: {e}"),
         });
     }
 
@@ -7845,6 +7882,7 @@ impl App {
             context_pick: String::new(),
             context_auto: HashSet::new(),
             limits: Vec::new(),
+            codex_read: None,
             days: Vec::new(),
             rewind_pick: String::new(),
             steps: String::new(),
