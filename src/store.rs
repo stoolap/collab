@@ -783,12 +783,10 @@ impl Session {
     /// in one transaction; what it wrote stays as written. Refused when
     /// `new` was a member here before.
     pub fn rename_member(&self, old: &str, new: &str) -> Result<()> {
-        let db = self.db.clone();
-        let mut taken = db.query("SELECT 1 FROM agents WHERE name = $1 UNION ALL SELECT 1 FROM sessions WHERE name = $1", (new,))?;
-        if taken.advance() {
+        if self.known(new)? {
             return Err(stoolap::Error::internal(format!("@{new} was a member here before")));
         }
-        drop(taken);
+        let db = self.db.clone();
         db.execute("BEGIN", ())?;
         let moved = [
             "UPDATE agents SET name = $2 WHERE name = $1",
@@ -810,6 +808,12 @@ impl Session {
                 Err(e)
             }
         }
+    }
+
+    /// Whether `name` has a read or a session here.
+    pub fn known(&self, name: &str) -> Result<bool> {
+        let mut rows = self.db.query("SELECT 1 FROM agents WHERE name = $1 UNION ALL SELECT 1 FROM sessions WHERE name = $1", (name,))?;
+        Ok(rows.advance())
     }
 
     pub fn set_done_at(&self, id: i64, commit: &str) -> Result<()> {

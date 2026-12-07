@@ -1067,6 +1067,33 @@ pub fn rename_tree(paths: &Paths, old: &str, new: &str) -> Result<PathBuf, Strin
     Ok(if moved { to } else { paths.root.clone() })
 }
 
+/// Finishes what rename_tree began before collab stopped: each of the
+/// branch, the worktree and the env file still under `old`'s name moves
+/// to `new`'s, unless `new`'s is there.
+pub fn finish_tree(paths: &Paths, old: &str, new: &str) -> Result<(), String> {
+    let git = |args: &[&str]| Command::new("git").arg("-C").arg(&paths.root).args(args).stdout(Stdio::null()).stderr(Stdio::piped()).output();
+    let has = |b: &str| git(&["rev-parse", "--verify", "--quiet", &format!("refs/heads/{b}")]).is_ok_and(|o| o.status.success());
+    let run = |args: &[&str]| match git(args) {
+        Ok(o) if o.status.success() => Ok(()),
+        Ok(o) => Err(format!("git {}: {}", args.join(" "), String::from_utf8_lossy(&o.stderr).trim())),
+        Err(e) => Err(format!("git: {e}")),
+    };
+    let (ob, nb) = (format!("collab/{old}"), format!("collab/{new}"));
+    if has(&ob) && !has(&nb) {
+        run(&["branch", "-m", &ob, &nb])?;
+    }
+    let trees = paths.data.join("worktrees");
+    let (from, to) = (trees.join(old), trees.join(new));
+    if from.exists() && !to.exists() {
+        run(&["worktree", "move", &from.to_string_lossy(), &to.to_string_lossy()])?;
+    }
+    let env = paths.data.join("env");
+    if env.join(old).exists() && !env.join(new).exists() {
+        std::fs::rename(env.join(old), env.join(new)).map_err(|e| format!("{}: {e}", env.join(old).display()))?;
+    }
+    Ok(())
+}
+
 /// Puts `main` in the data, a detached worktree, at the main checkout's
 /// HEAD: where members build, measure or try the main branch without a
 /// build of their own. Made at start, moved on each merge; its untracked

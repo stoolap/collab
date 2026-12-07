@@ -4114,6 +4114,59 @@ fn a_renamed_member_keeps_its_task_and_conversation_under_its_new_name() {
 }
 
 #[test]
+fn a_rename_collab_stopped_in_is_finished_at_the_next_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = App::offline(&["alice", "bob"]);
+    let paths = Paths::new(dir.path().to_owned(), dir.path().join("sock"));
+    paths.make_data().unwrap();
+    let git = |args: &[&str]| {
+        let o = std::process::Command::new("git").arg("-C").arg(dir.path()).args(args).output().unwrap();
+        assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).into_owned()
+    };
+    git(&["init", "-q", "-b", "main"]);
+    std::fs::write(dir.path().join(".gitignore"), ".collab\n").unwrap();
+    git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "one"]);
+    let from = agents::workdir(&paths, "alice");
+    std::fs::write(from.join("wip.rs"), "not committed").unwrap();
+    std::fs::create_dir_all(paths.data.join("env")).unwrap();
+    std::fs::write(paths.data.join("env/alice"), "X=1\n").unwrap();
+    paths.keep_members(&["alice".into(), "bob".into()]).unwrap();
+    paths.keep_picks([("alice", Some("opus"), Some("high")), ("bob", None, Some("low"))].into_iter()).unwrap();
+    app.hub.write(|s| s.save_session("alice", "s-1", None)).unwrap();
+    let id = app.hub.add_task("parse", "semih", None, &[], i64::MAX, &mut String::new()).unwrap().unwrap();
+    app.hub.write(|s| s.claim(id, "alice", &mut String::new())).unwrap();
+    // nothing left: a start as before
+    assert_eq!(finish_rename(&paths, &app.hub), None);
+    // stopped with its branch moved, nothing else
+    paths.begin_rename("alice", "ann").unwrap();
+    git(&["branch", "-m", "collab/alice", "collab/ann"]);
+    assert_eq!(finish_rename(&paths, &app.hub), Some(("alice".into(), "ann".into())));
+    let to = paths.data.join("worktrees/ann");
+    assert!(!from.exists());
+    assert_eq!(std::fs::read_to_string(to.join("wip.rs")).unwrap(), "not committed");
+    assert_eq!(git(&["-C", &to.to_string_lossy(), "branch", "--show-current"]).trim(), "collab/ann");
+    assert_eq!(std::fs::read_to_string(paths.data.join("env/ann")).unwrap(), "X=1\n");
+    assert_eq!(app.hub.read(|s| s.saved_session("ann")).unwrap(), Some(("s-1".into(), None)));
+    let mut board = String::new();
+    app.hub.board(&mut board).unwrap();
+    assert!(board.contains(&format!("task {id} (@ann) parse")), "{board}");
+    assert_eq!(paths.last_members().as_deref(), Some("ann,bob"));
+    assert_eq!(paths.picks("ann"), (Some("opus".into()), Some("high".into())));
+    assert_eq!(paths.picks("bob"), (None, Some("low".into())));
+    // done once: the next start finds nothing to finish
+    assert_eq!(paths.pending_rename(), None);
+    // stopped after all but the members and picks: those alone are left
+    paths.begin_rename("ann", "bea").unwrap();
+    assert_eq!(agents::rename_tree(&paths, "ann", "bea").unwrap(), paths.data.join("worktrees/bea"));
+    app.hub.rename_member("ann", "bea").unwrap();
+    assert_eq!(finish_rename(&paths, &app.hub), Some(("ann".into(), "bea".into())));
+    assert_eq!(app.hub.read(|s| s.saved_session("bea")).unwrap(), Some(("s-1".into(), None)));
+    assert_eq!(paths.last_members().as_deref(), Some("bea,bob"));
+    assert_eq!(paths.picks("bea"), (Some("opus".into()), Some("high".into())));
+}
+
+#[test]
 fn a_member_not_running_moved_to_another_company_leaves_its_session() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = App::offline(&["alice"]);

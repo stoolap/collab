@@ -107,7 +107,47 @@ impl Paths {
         }
         std::fs::write(self.data.join(PICKS), text)
     }
+
+    /// Notes that member `old` is being renamed `new`, before anything
+    /// moves: a start that finds it finishes the rename (Alice #8249).
+    pub fn begin_rename(&self, old: &str, new: &str) -> io::Result<()> {
+        std::fs::write(self.data.join(RENAME), format!("{old} {new}"))
+    }
+
+    /// The rename a stopped collab left half done: (old, new).
+    pub fn pending_rename(&self) -> Option<(String, String)> {
+        let text = std::fs::read_to_string(self.data.join(RENAME)).ok()?;
+        let (old, new) = text.trim().split_once(' ')?;
+        Some((old.to_owned(), new.to_owned()))
+    }
+
+    /// The rename is done, or undone.
+    pub fn end_rename(&self) {
+        let _ = std::fs::remove_file(self.data.join(RENAME));
+    }
+
+    /// Calls `old` `new` in the kept members and picks.
+    pub fn rename_kept(&self, old: &str, new: &str) -> io::Result<()> {
+        if let Some(names) = self.last_members() {
+            let names: Vec<String> = names.split(',').map(|n| if n == old { new.to_owned() } else { n.to_owned() }).collect();
+            self.keep_members(&names)?;
+        }
+        let Ok(text) = std::fs::read_to_string(self.data.join(PICKS)) else {
+            return Ok(());
+        };
+        let lines: Vec<String> = text
+            .lines()
+            .map(|l| match l.split_once(' ') {
+                Some((n, rest)) if n == old => format!("{new} {rest}\n"),
+                _ => format!("{l}\n"),
+            })
+            .collect();
+        std::fs::write(self.data.join(PICKS), lines.concat())
+    }
 }
+
+/// The file in a project's data that holds a rename under way: "old new".
+const RENAME: &str = "rename";
 
 /// The file in a project's data that holds its members.
 const MEMBERS: &str = "members";
