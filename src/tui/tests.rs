@@ -4145,20 +4145,33 @@ fn a_rename_collab_stopped_in_is_finished_at_the_next_start() {
     screen.paths = Paths::new(dir.path().to_owned(), dir.path().join("sock"));
     screen.submit("/rename @alice ann");
     assert!(screen.entries.last().unwrap().text.contains("is there already"), "{}", screen.entries.last().unwrap().text);
-    assert_eq!(paths.pending_rename(), None);
+    assert_eq!(paths.pending_rename().unwrap(), None);
+    // a record cut or unread stops the start too (Alice #8285)
+    for bad in ["alice", "alice ann bea", ""] {
+        std::fs::write(paths.data.join("rename"), bad).unwrap();
+        assert!(finish_rename(&paths, &app.hub).is_err(), "{bad:?}");
+    }
+    std::fs::remove_file(paths.data.join("rename")).unwrap();
+    std::fs::create_dir(paths.data.join("rename")).unwrap();
+    assert!(finish_rename(&paths, &app.hub).is_err());
+    std::fs::remove_dir(paths.data.join("rename")).unwrap();
     // one left with something under both names stops the start and is
     // kept for the next, nothing moved
     paths.begin_rename("alice", "ann").unwrap();
     git(&["branch", "-m", "collab/alice", "collab/ann"]);
     assert!(finish_rename(&paths, &app.hub).unwrap_err().to_string().contains("under both @alice's and @ann's names"));
-    assert_eq!(paths.pending_rename(), Some(("alice".into(), "ann".into())));
+    assert_eq!(paths.pending_rename().unwrap(), Some(("alice".into(), "ann".into())));
+    // while it is kept, no other rename begins over it
+    screen.submit("/rename @bob cy");
+    assert!(screen.entries.last().unwrap().text.contains("the rename of @alice to @ann is not finished"), "{}", screen.entries.last().unwrap().text);
+    assert_eq!(paths.pending_rename().unwrap(), Some(("alice".into(), "ann".into())));
     assert!(from.exists() && paths.last_members().as_deref() == Some("alice,bob"));
     std::fs::remove_file(paths.data.join("env/ann")).unwrap();
     // so does picks it cannot read
     std::fs::rename(paths.data.join("picks"), paths.data.join("picks.kept")).unwrap();
     std::fs::create_dir(paths.data.join("picks")).unwrap();
     assert!(finish_rename(&paths, &app.hub).is_err());
-    assert_eq!(paths.pending_rename(), Some(("alice".into(), "ann".into())));
+    assert_eq!(paths.pending_rename().unwrap(), Some(("alice".into(), "ann".into())));
     std::fs::remove_dir(paths.data.join("picks")).unwrap();
     std::fs::rename(paths.data.join("picks.kept"), paths.data.join("picks")).unwrap();
     // stopped with its branch moved, nothing else (and, from the try
@@ -4177,7 +4190,7 @@ fn a_rename_collab_stopped_in_is_finished_at_the_next_start() {
     assert_eq!(paths.picks("ann"), (Some("opus".into()), Some("high".into())));
     assert_eq!(paths.picks("bob"), (None, Some("low".into())));
     // done once: the next start finds nothing to finish
-    assert_eq!(paths.pending_rename(), None);
+    assert_eq!(paths.pending_rename().unwrap(), None);
     // stopped after all but the members and picks: those alone are left
     paths.begin_rename("ann", "bea").unwrap();
     assert_eq!(agents::rename_tree(&paths, "ann", "bea").unwrap(), paths.data.join("worktrees/bea"));

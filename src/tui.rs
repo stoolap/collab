@@ -834,7 +834,7 @@ fn keycap(id: &str) -> String {
 /// One that cannot be finished stops the start, its record kept for the
 /// next (Alice #8271): no member starts half moved.
 fn finish_rename(paths: &Paths, hub: &Hub) -> io::Result<Option<(String, String)>> {
-    let Some((old, new)) = paths.pending_rename() else {
+    let Some((old, new)) = paths.pending_rename()? else {
         return Ok(None);
     };
     // its rows under the new name already when the old has none
@@ -4717,11 +4717,25 @@ impl App {
             Ok(Some(why)) => return self.info(format!("/rename @{old}: {why}; rename it once that is done")),
             Err(e) => return self.error(format!("database error: {e}")),
         }
+        // one left unfinished is the next start's to finish (Alice #8285)
+        match self.paths.pending_rename() {
+            Ok(None) => {}
+            Ok(Some((o, n))) => return self.info(format!("the rename of @{o} to @{n} is not finished: /restart finishes it, then /rename again")),
+            Err(e) => return self.error(format!("could not rename @{old}: {e}")),
+        }
         // a collab stopped from here on finishes it at its next start: onto
         // nothing of another's (Alice #8271)
         if let Err(e) = agents::rename_free(&self.paths, new).and_then(|()| self.paths.begin_rename(old, new).map_err(|e| e.to_string())) {
             return self.error(format!("could not rename @{old}: {e}"));
         }
+        // undone whole, the record goes; else the next start finishes it
+        let undone = |paths: &Paths, back: Result<(), String>, e: String| match back {
+            Ok(()) => {
+                paths.end_rename();
+                format!("could not rename @{old}: {e}")
+            }
+            Err(b) => format!("could not rename @{old}: {e}; nor undo it: {b}; /restart finishes it"),
+        };
         let dir = match agents::rename_tree(&self.paths, old, new) {
             Ok(dir) => dir,
             Err(e) => {
@@ -4730,9 +4744,8 @@ impl App {
             }
         };
         if let Err(e) = self.hub.rename_member(old, new) {
-            let _ = agents::rename_tree(&self.paths, new, old);
-            self.paths.end_rename();
-            return self.error(format!("could not rename @{old}: {e}"));
+            let back = agents::rename_tree(&self.paths, new, old).map(drop);
+            return self.error(undone(&self.paths, back, e.to_string()));
         }
         // the next start's members and picks under the new name, or none of
         // it: a restart then finds one name everywhere
@@ -4741,12 +4754,10 @@ impl App {
         let picks: Vec<(String, Option<&str>, Option<&str>)> = self.agents.iter().map(|a| (named(&a.name), a.model.as_deref(), a.effort.as_deref())).collect();
         let kept = self.paths.keep_members(&members).and_then(|()| self.paths.keep_picks(picks.iter().map(|(n, m, e)| (n.as_str(), *m, *e))));
         if let Err(e) = kept {
-            let _ = self.hub.rename_member(new, old);
-            let _ = agents::rename_tree(&self.paths, new, old);
+            let back = self.hub.rename_member(new, old).map_err(|e| e.to_string()).and_then(|()| agents::rename_tree(&self.paths, new, old).map(drop));
             self.sync_roster();
             self.keep_picks();
-            self.paths.end_rename();
-            return self.error(format!("could not rename @{old}: keeping the members: {e}"));
+            return self.error(undone(&self.paths, back, format!("keeping the members: {e}")));
         }
         self.paths.end_rename();
         let a = &mut self.agents[i];

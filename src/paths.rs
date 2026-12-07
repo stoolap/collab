@@ -114,11 +114,20 @@ impl Paths {
         whole(&self.data.join(RENAME), &format!("{old} {new}"))
     }
 
-    /// The rename a stopped collab left half done: (old, new).
-    pub fn pending_rename(&self) -> Option<(String, String)> {
-        let text = std::fs::read_to_string(self.data.join(RENAME)).ok()?;
-        let (old, new) = text.trim().split_once(' ')?;
-        Some((old.to_owned(), new.to_owned()))
+    /// The rename a stopped collab left half done: (old, new). A record
+    /// that cannot be read, or is not two names, is an error, not none
+    /// (Alice #8285).
+    pub fn pending_rename(&self) -> io::Result<Option<(String, String)>> {
+        let path = self.data.join(RENAME);
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(io::Error::other(format!("{}: {e}", path.display()))),
+        };
+        match text.split_whitespace().collect::<Vec<_>>()[..] {
+            [old, new] => Ok(Some((old.to_owned(), new.to_owned()))),
+            _ => Err(io::Error::other(format!("{}: {text:?} is not \"old new\"", path.display()))),
+        }
     }
 
     /// The rename is done, or undone.
