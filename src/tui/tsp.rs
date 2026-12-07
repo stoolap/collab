@@ -158,6 +158,22 @@ impl TaskLane {
     }
 }
 
+/// The tasks in review, each with what its commit (the one done, else the
+/// owner's branch) changes against the main checkout. Runs git: read with
+/// `stale`, not on every frame.
+pub(super) fn in_review(hub: &crate::hub::Hub, root: &std::path::Path) -> Vec<(i64, String, String)> {
+    let mut board = String::new();
+    let _ = hub.board(&mut board);
+    let mut out = Vec::new();
+    for (id, state, _) in board.lines().filter_map(board_item) {
+        let (Ok(id), Some((owner, _))) = (id.parse::<i64>(), state.split_once(", in review")) else { continue };
+        let commit = hub.done_at(id).unwrap_or_else(|| format!("collab/{}", owner.trim_start_matches('@')));
+        let stat = crate::server::git(root, &["diff", "--numstat", &format!("HEAD...{commit}")]).map(|o| numstat(&o)).unwrap_or_default();
+        out.push((id, commit, stat));
+    }
+    out
+}
+
 /// The tasks' lanes from collab's notices, oldest first: the owner works
 /// (claim, or a send-back, to done), the check runs (done to its result),
 /// the reviewer reads (check to approval), the branch waits (approval to
@@ -888,9 +904,7 @@ impl App {
             }
             self.restart_if_idle();
             if self.checked.is_none_or(|t| t.elapsed() > Duration::from_secs(15)) {
-                self.stale = stale(&self.paths.root);
                 self.announce_update();
-                self.branches = super::branches(&self.paths.root, &self.agents);
                 self.refresh_git();
                 self.retitle();
                 // kept as it goes too, so a crash loses no more than this
@@ -2674,27 +2688,25 @@ impl App {
         cards
     }
 
-    /// The main checkout's branch and the tasks in review, read again with
-    /// `stale`, on either screen.
+    /// Every 15 s, on either screen: whether a newer collab waits, the main
+    /// checkout's branch, the members' branches and the tasks in review.
+    /// git runs on a thread of its own, one at a time, so the screen never
+    /// waits on it; Ev::Git brings what it read.
     pub(super) fn refresh_git(&mut self) {
         self.head = head(&self.paths.root);
-        self.reviews = self.in_review();
-    }
-
-    /// The tasks in review, each with what its commit (the one done, else
-    /// the owner's branch) changes against the main checkout. Runs git:
-    /// read with `stale`, not on every frame.
-    pub(super) fn in_review(&self) -> Vec<(i64, String, String)> {
-        let mut board = String::new();
-        let _ = self.hub.board(&mut board);
-        let mut out = Vec::new();
-        for (id, state, _) in board.lines().filter_map(board_item) {
-            let (Ok(id), Some((owner, _))) = (id.parse::<i64>(), state.split_once(", in review")) else { continue };
-            let commit = self.hub.done_at(id).unwrap_or_else(|| format!("collab/{}", owner.trim_start_matches('@')));
-            let stat = crate::server::git(&self.paths.root, &["diff", "--numstat", &format!("HEAD...{commit}")]).map(|o| numstat(&o)).unwrap_or_default();
-            out.push((id, commit, stat));
+        let (root, hub) = (self.paths.root.clone(), self.hub.clone());
+        let names: Vec<String> = self.agents.iter().filter(|a| !a.removed).map(|a| a.name.clone()).collect();
+        let read = move || Ev::Git(stale(&root), super::branches(&root, &names), in_review(&hub, &root));
+        match self.tx.clone() {
+            Some(tx) if !self.reading_git => {
+                self.reading_git = true;
+                let _ = thread::Builder::new().name("git".into()).spawn(move || {
+                    let _ = tx.send(read());
+                });
+            }
+            Some(_) => {}
+            None => self.handle(read()),
         }
-        out
     }
 
     /// Task `id`'s change for the Diff panel, a file at a time: read from

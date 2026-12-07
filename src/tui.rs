@@ -128,6 +128,9 @@ enum Ev {
     /// A member started for a wake: its collab server joined, or waiting
     /// for it gave up.
     Joined(usize),
+    /// What the 15 s git read found: `stale`, the members' branches, the
+    /// tasks in review.
+    Git(Option<&'static str>, HashMap<String, (u32, u32)>, Vec<(i64, String, String)>),
 }
 
 /// A scheduled /task: its time (unix seconds), whom it is held for, its title.
@@ -613,6 +616,8 @@ struct App {
     /// keeps what the group spent since.
     spent_merged: f64,
     checked: Option<std::time::Instant>,
+    /// The 15 s git read runs on its thread: the next waits for it.
+    reading_git: bool,
     /// Posts that mention the user and that the user has not looked at yet,
     /// oldest first: Ctrl+G goes to the first.
     unread: Vec<usize>,
@@ -939,6 +944,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         unpriced: Vec::new(),
         spent_merged,
         checked: None,
+        reading_git: false,
         unread: Vec::new(),
         opened: Vec::new(),
         quiet: false,
@@ -1190,9 +1196,7 @@ impl App {
                 }
             }
             if self.checked.is_none_or(|t| t.elapsed() > Duration::from_secs(15)) {
-                self.stale = stale(&self.paths.root);
                 self.announce_update();
-                self.branches = branches(&self.paths.root, &self.agents);
                 self.refresh_git();
                 self.retitle();
                 // kept as it goes too, so a crash loses no more than this
@@ -1634,6 +1638,10 @@ impl App {
                 }
             }
             Ev::Joined(i) => self.joined(i),
+            Ev::Git(stale, branches, reviews) => {
+                self.reading_git = false;
+                (self.stale, self.branches, self.reviews) = (stale, branches, reviews);
+            }
         }
     }
 
@@ -7655,16 +7663,16 @@ fn base64(s: &str, out: &mut String) {
 
 /// Each member's branch against the main checkout's HEAD: commits ahead
 /// and behind. A member without a branch is left out.
-fn branches(root: &Path, agents: &[Agent]) -> HashMap<String, (u32, u32)> {
+fn branches(root: &Path, names: &[String]) -> HashMap<String, (u32, u32)> {
     let mut out = HashMap::new();
-    for a in agents.iter().filter(|a| !a.removed) {
-        let range = format!("HEAD...collab/{}", a.name);
+    for name in names {
+        let range = format!("HEAD...collab/{name}");
         let Ok(o) = std::process::Command::new("git").arg("-C").arg(root).args(["rev-list", "--left-right", "--count", &range]).output() else { continue };
         let text = String::from_utf8_lossy(&o.stdout);
         if let (true, Some((behind, ahead))) = (o.status.success(), text.trim().split_once('\t'))
             && let (Ok(behind), Ok(ahead)) = (behind.parse(), ahead.parse())
         {
-            out.insert(a.name.clone(), (ahead, behind));
+            out.insert(name.clone(), (ahead, behind));
         }
     }
     out
@@ -7803,6 +7811,7 @@ impl App {
             unpriced: Vec::new(),
             spent_merged: 0.0,
             checked: None,
+            reading_git: false,
             unread: Vec::new(),
             opened: Vec::new(),
             quiet: true,

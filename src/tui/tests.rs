@@ -3049,12 +3049,29 @@ fn a_branch_is_counted_ahead_and_behind() {
     commit("one");
     commit("two");
     git(&["checkout", "-q", "main"]);
-    let agents = vec![Agent::new("alice", dir.path().into(), None, None), Agent::new("bob", dir.path().into(), None, None)];
-    let b = branches(dir.path(), &agents);
+    let b = branches(dir.path(), &["alice".into(), "bob".into()]);
     assert_eq!(b.get("alice"), Some(&(2, 1)));
     assert!(!b.contains_key("bob"));
     assert_eq!(ahead_behind(2, 1), "2 ahead, 1 behind");
     assert_eq!(ahead_behind(0, 0), "even with the main checkout");
+}
+
+/// The 15 s git read runs on a thread, one at a time; its result comes
+/// back as an event (Fable #7099).
+#[test]
+fn the_git_read_runs_off_the_screen_one_at_a_time() {
+    let mut app = app();
+    let (tx, rx) = mpsc::channel();
+    app.tx = Some(tx);
+    app.refresh_git();
+    assert!(app.reading_git);
+    // the first still reads: no second
+    app.refresh_git();
+    let ev = rx.recv_timeout(Duration::from_secs(30)).expect("the git read");
+    assert!(matches!(ev, Ev::Git(..)));
+    assert!(rx.recv_timeout(Duration::from_millis(300)).is_err());
+    app.handle(ev);
+    assert!(!app.reading_git);
 }
 
 #[test]

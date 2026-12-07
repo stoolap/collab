@@ -1502,7 +1502,7 @@ fn a_task_in_review_is_a_card_the_person_approves_or_sends_back() {
         about: Default::default(),
     });
     let ix = app.entries.len() - 1;
-    app.reviews = app.in_review();
+    app.reviews = in_review(&app.hub, &app.paths.root);
     // on the done notice in the stream, not over the composer
     let card = |app: &App| app.node(ix, false, false).to_json().to_string();
     let view = app.view();
@@ -1528,7 +1528,7 @@ fn a_task_in_review_is_a_card_the_person_approves_or_sends_back() {
     assert!(app.entries.last().is_some_and(|e| e.text.contains("the note too")));
     app.submit("/review 1 back the EOF case fails");
     assert_eq!(app.entries.last().map(|e| e.text.as_str()), Some("sent back task 1"));
-    app.reviews = app.in_review();
+    app.reviews = in_review(&app.hub, &app.paths.root);
     assert!(!card(&app).contains("Approve"));
     // a card while it waits for the person; reviewed, a line on the rail
     assert!(!app.boxed(&app.entries[ix]));
@@ -1560,7 +1560,7 @@ fn a_task_only_the_person_can_review_waits_in_my_messages_with_its_buttons() {
     };
     app.posted(notice(9, "done", &format!("@alice finished task 1 (x); @{human} reviews it once its check passes"), "done.check"));
     let ix = app.entries.len() - 1;
-    app.reviews = app.in_review();
+    app.reviews = in_review(&app.hub, &app.paths.root);
     // in My messages at once, but unread only once its check passed
     assert!(app.inbox().iter().any(|r| r.0 == ix) && !app.unread.contains(&ix));
     app.posted(notice(10, "check", &format!("✓ task 1's check passed: @{human} reviews it"), "check.pass"));
@@ -1572,7 +1572,7 @@ fn a_task_only_the_person_can_review_waits_in_my_messages_with_its_buttons() {
     assert!(sheet.contains(r#""text":"Diff""#) && sheet.contains(r#""text":"Approve""#) && sheet.contains(r#""text":"Send back""#), "{sheet}");
     // answered, it leaves My messages
     app.submit("/review 1 ok good");
-    app.reviews = app.in_review();
+    app.reviews = in_review(&app.hub, &app.paths.root);
     assert!(!app.inbox().iter().any(|r| r.0 == ix));
 }
 
@@ -1632,7 +1632,7 @@ fn notes_on_a_tasks_lines_go_with_its_review() {
     app.input.set("lost".into());
     app.add_note();
     assert!(app.notes.is_empty() && app.input.text() == "my draft");
-    app.reviews = app.in_review();
+    app.reviews = in_review(&app.hub, &app.paths.root);
     // a line picked: its field opens, the keys write there, Enter adds it
     app.note_on(2);
     assert_eq!(app.input.text(), "");
