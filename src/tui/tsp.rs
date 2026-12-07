@@ -3215,6 +3215,10 @@ impl App {
                     item.detail = Some(detail.into());
                 }
                 item.icon = Some(if m == on { "check" } else { "cpu" }.into());
+                if m != "default" {
+                    let provider = if m.starts_with("openai/") { "provider:openai" } else { "provider:anthropic" };
+                    item.mark = Some(serde_json::json!({ "text": m, "icon": provider }));
+                }
                 item
             })
             .collect();

@@ -1684,6 +1684,12 @@ fn model_switches_a_members_model_from_a_picker() {
     assert!(app.panel == Some((Panel::Model(0), 0)));
     let s = app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string();
     assert!(s.contains("Model · @alice") && s.contains(r#""selected":"default""#) && s.contains("Claude Code's own · now"), "{s}");
+    // each by its company's mark, as in the Members window
+    assert!(s.contains(r#"{"text":"openai/gpt-6.2-astra","icon":"provider:openai"}"#) && s.contains(r#"{"text":"opus","icon":"provider:anthropic"}"#), "{s}");
+    // a move to another company's model says what it is: a new conversation
+    app.submit("/model @alice openai/gpt-6-luna");
+    assert_eq!(last(&app), "@alice now runs on openai/gpt-6-luna; it starts a new conversation there");
+    app.submit("/model @alice default");
     // a switch: kept for its next process, said once
     app.submit("/model @alice haiku");
     assert_eq!((app.agents[0].model.as_deref(), last(&app).as_str()), (Some("haiku"), "@alice now runs on haiku; its prompt cache starts cold"));

@@ -3980,7 +3980,7 @@ impl App {
         let model = words.next();
         if !valid_name(name) || name == self.opts.human || words.next().is_some() || model.is_some_and(|m| m == "default" || !known_model(m)) {
             return self.info(format!(
-                "/spawn name [MODEL]: a name of 1 to 32 of a-z 0-9 _ -, not yours; a model of {}, or openai/…",
+                "/spawn name [MODEL]: a name of 1 to 32 of a-z 0-9 _ -, not yours; a model of {}, or any openai/…",
                 MODELS.iter().filter(|m| **m != "default").copied().collect::<Vec<_>>().join(", ")
             ));
         }
@@ -4018,7 +4018,7 @@ impl App {
         let mut words = rest.split_whitespace();
         let name = words.next().unwrap_or_default().trim_start_matches('@');
         let Some(i) = agents::find(&self.agents, name).filter(|&i| !self.agents[i].removed) else {
-            return self.info(format!("/model @name MODEL: one of {}, or openai/…", MODELS.join(", ")));
+            return self.info(format!("/model @name MODEL: one of {}, or any openai/…", MODELS.join(", ")));
         };
         match words.next() {
             // the picker, on both screens; the terminal's on the one it runs on
@@ -4028,7 +4028,7 @@ impl App {
                 self.panel = Some((Panel::Model(i), at as u16));
             }
             Some(m) if known_model(m) => self.set_model(i, m),
-            Some(m) => self.info(format!("/model @{name} {m}: not one of {}, nor openai/…", MODELS.join(", "))),
+            Some(m) => self.info(format!("/model @{name} {m}: not one of {}, nor any openai/…", MODELS.join(", "))),
         }
     }
 
@@ -4048,7 +4048,11 @@ impl App {
         let own = (m != "default").then(|| m.to_owned());
         let a = &mut self.agents[i];
         let name = a.name.clone();
-        match a.set_model(own, self.opts.model.as_deref()) {
+        let default = self.opts.model.as_deref();
+        // another company's model is another program: a new conversation
+        let moves = agents::Harness::of(a.model.as_deref().or(default)) != agents::Harness::of(own.as_deref().or(default));
+        match a.set_model(own, default) {
+            Ok(()) if moves => self.info(format!("@{name} now runs on {m}; it starts a new conversation there")),
             Ok(()) => self.info(format!("@{name} now runs on {m}; its prompt cache starts cold")),
             Err(e) => self.error(format!("could not switch @{name}'s model: {e}")),
         }
