@@ -1025,11 +1025,11 @@ fn a_side_questions_fork_answers_as_the_member_and_joins_nothing() {
         assert_eq!(r["id"], tools);
         r["result"].clone()
     };
-    for _ in 0..2 {
+    for mode in ["btw", "btw-codex"] {
         let w = ipc::connect(&g.paths.sock).unwrap();
         ipc::read_timeout(&w, Some(Duration::from_secs(10))).unwrap();
         let mut f = Client { r: BufReader::new(ipc::clone(&w).unwrap()), w, next: 0, brief: String::new() };
-        writeln!(f.w, "collab-hello alice btw").unwrap();
+        writeln!(f.w, "collab-hello alice {mode}").unwrap();
         // the member's instructions and tools: its prompt cache's key; as a
         // member collab runs, what the person keeps (here nothing), its
         // brief in the system prompt
@@ -1037,7 +1037,12 @@ fn a_side_questions_fork_answers_as_the_member_and_joins_nothing() {
         let r = f.recv();
         assert_eq!(r["result"]["instructions"], "", "{r}");
         f.send("tools/list", json!({}));
-        assert_eq!(f.recv()["result"], tools);
+        let listed = f.recv();
+        if mode == "btw-codex" {
+            assert_eq!(listed["result"], serde_json::from_str::<serde_json::Value>(&collab::mcp::tools(true, true)).unwrap());
+        } else {
+            assert_eq!(listed["result"], tools);
+        }
         // and no tool runs
         let (t, err) = f.call("claim", json!({"id": 1}));
         assert!(err && t == "a side question runs no tool", "{t}");

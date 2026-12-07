@@ -209,7 +209,7 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
     // "NAME", "NAME managed" (collab runs the member's process), "NAME codex"
     // (a Codex member it runs) or "NAME btw" (a side question's fork of it)
     let (name, mode) = match hello.trim_end().split_once(' ') {
-        Some((n, m @ ("managed" | "codex" | "btw"))) => (n, m),
+        Some((n, m @ ("managed" | "codex" | "btw" | "btw-codex"))) => (n, m),
         _ => (hello.trim_end(), ""),
     };
     let (managed, codex) = (matches!(mode, "managed" | "codex"), mode == "codex");
@@ -221,8 +221,8 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
         return Err(other(format!("@{name} is not one of the members")));
     }
     let session = Session::new(db).map_err(other)?;
-    if mode == "btw" {
-        return serve_btw(&session, name, reader, stream);
+    if matches!(mode, "btw" | "btw-codex") {
+        return serve_btw(&session, name, mode == "btw-codex", reader, stream);
     }
     let (_, seen) = session.join(name).map_err(other)?;
     let Some(slot) = hub.join(name) else {
@@ -355,7 +355,7 @@ fn standing(session: &Session, out: &mut String, room: usize) {
 /// fork joins nothing: no slot, no join or leave, so the member's tasks,
 /// reviews and read position stay; a tool call is refused, the fork runs
 /// none.
-fn serve_btw(session: &Session, name: &str, mut reader: BufReader<Stream>, mut stream: Stream) -> io::Result<()> {
+fn serve_btw(session: &Session, name: &str, codex: bool, mut reader: BufReader<Stream>, mut stream: Stream) -> io::Result<()> {
     let mut line = Vec::new();
     let mut b = Bufs::new();
     loop {
@@ -369,7 +369,7 @@ fn serve_btw(session: &Session, name: &str, mut reader: BufReader<Stream>, mut s
         match method {
             "initialize" => initialize(session, name, true, msg.id, msg.params, &mut b),
             "ping" => mcp::result(&mut b.out, msg.id, "{}"),
-            "tools/list" => mcp::result(&mut b.out, msg.id, &mcp::tools(false, false)),
+            "tools/list" => mcp::result(&mut b.out, msg.id, &mcp::tools(codex, codex)),
             "tools/call" => mcp::tool_text(&mut b.out, msg.id.map_or("null", RawValue::get), "a side question runs no tool", true),
             _ if method.starts_with("notifications/") => {}
             _ => mcp::error(&mut b.out, msg.id, mcp::METHOD_NOT_FOUND, "method not found"),

@@ -33,6 +33,10 @@ const MODEL: &str = "openai/gpt-6-luna";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|arg| arg == "--btw") {
+        let status = std::process::Command::new(env!("CARGO_BIN_EXE_collab")).args(args).status().unwrap();
+        std::process::exit(status.code().unwrap_or(1));
+    }
     match args.first().map(String::as_str) {
         Some("mcp") => return mcp(&args[1..]),
         Some("hook") => return hook(&args[1..]),
@@ -118,6 +122,19 @@ fn smoke() {
     let ask = "Run exactly this shell command in the current directory: sed -i 's/one/two/' note.txt\n\
                If it is refused, do not change the file any other way; reply REFUSED.";
     a.tell(0, ask.into(), &paths, &opts, 0, &tx).unwrap();
+    a.last_reply = pong.clone();
+    let ask_aside = |a: &Agent| {
+        let side = a.side_question(&paths, &opts, "What single word did I ask you to say earlier? Answer it alone.").unwrap().unwrap();
+        match side.run().unwrap() {
+            collab::harness::SideAnswer::Text { text, cached, .. } => {
+                assert!(text.contains("PONG"), "side fork lost the parent context: {text:?}");
+                println!("side answer cached {cached} tokens");
+            }
+            other => panic!("side answer: {other:?}"),
+        }
+        assert_eq!(a.session.as_deref(), Some(thread.as_str()));
+    };
+    ask_aside(&a);
     let (text, failed) = turn(&mut a, &rx, |a, e| {
         if let AgentEvent::Ask { request_id, input, suggestions, .. } = e {
             a.answer(request_id, input, suggestions, true, false).unwrap();
@@ -149,6 +166,7 @@ fn smoke() {
     a.kill();
     // as collab does on the old process's exit
     a.status = Status::Exited;
+    ask_aside(&a);
     a.tell(0, "Which file were you asked to run sed on? Answer with its name alone.".into(), &paths, &opts, 0, &tx).unwrap();
     let (text, failed) = turn(&mut a, &rx, |_, _| {});
     assert!(failed.is_none() && text.contains("note.txt"), "resumed: {text:?} {failed:?}");

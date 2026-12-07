@@ -104,8 +104,8 @@ fn a_side_question_answers_as_the_member_marked_btw() {
     // its answer: alice's, marked, then what it cost and that it is aside
     let r = serde_json::json!({"type": "result", "subtype": "success", "is_error": false, "result": "The planner reads each key twice.",
             "total_cost_usd": 0.031, "usage": {"cache_read_input_tokens": 120400}});
-    let chat = harness::Kind::default().features().side_chat.unwrap();
-    app.btw_answer("alice", "why so slow?".into(), Ok((chat.answer)(&serde_json::to_vec(&r).unwrap()).unwrap()));
+    let answer = harness::claude::side_answer;
+    app.btw_answer("alice", "why so slow?".into(), Ok(answer(&serde_json::to_vec(&r).unwrap()).unwrap()));
     let n = app.entries.len();
     let answer = &app.entries[n - 2];
     assert!(answer.kind == Kind::Text && answer.agent == Some(0) && answer.text == "**btw** The planner reads each key twice.");
@@ -115,7 +115,7 @@ fn a_side_question_answers_as_the_member_marked_btw() {
     // it reached for a tool, so one turn ended it with no answer, which
     // the thread does not keep
     let r = serde_json::json!({"type": "result", "subtype": "error_max_turns", "is_error": true});
-    app.btw_answer("alice", "and the lexer?".into(), Ok((chat.answer)(&serde_json::to_vec(&r).unwrap()).unwrap()));
+    app.btw_answer("alice", "and the lexer?".into(), Ok(harness::claude::side_answer(&serde_json::to_vec(&r).unwrap()).unwrap()));
     assert_eq!(last(&app), "@alice gave no side answer (error_max_turns)");
     assert_eq!(app.agents[0].side.len(), 1);
     // /btw @alice alone forgets the thread

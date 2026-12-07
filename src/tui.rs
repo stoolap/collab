@@ -4141,7 +4141,7 @@ impl App {
             let name = a.name.clone();
             return self.info(format!("@{name}'s side questions are forgotten: the next /btw starts afresh"));
         }
-        let (cmd, chat) = match self.agents[i].side_question(&self.paths, &self.opts, question) {
+        let side = match self.agents[i].side_question(&self.paths, &self.opts, question) {
             Ok(Some(run)) => run,
             Ok(None) => return self.info(format!("@{name} has no conversation yet to ask aside")),
             Err(e) => return self.error(format!("could not ask @{name} aside: {e}")),
@@ -4151,11 +4151,7 @@ impl App {
         self.info(format!("asking @{name} aside: {question}"));
         let question = question.to_owned();
         let _ = thread::Builder::new().name("btw".into()).spawn(move || {
-            let mut cmd = cmd;
-            let answer = match cmd.stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output() {
-                Ok(o) => (chat.answer)(&o.stdout).ok_or_else(|| format!("{} ended with {}", cmd.get_program().to_string_lossy(), o.status)),
-                Err(e) => Err(e.to_string()),
-            };
+            let answer = side.run().map_err(|e| e.to_string());
             let _ = tx.send(Ev::Btw(name, question, answer));
         });
     }
@@ -4217,7 +4213,8 @@ impl App {
             self.agents[i].side_answer(question, text.to_owned());
         }
         self.entry(name, i, Kind::Text, format!("**btw** {text}"), String::new());
-        self.info(format!("@{name}'s side answer: ${cost:.2}, {}k tokens read from its cache; not in its conversation", cached / 1000));
+        let cost = cost.map(|usd| format!("${usd:.2}, ")).unwrap_or_default();
+        self.info(format!("@{name}'s side answer: {cost}{}k tokens read from its cache; not in its conversation", cached / 1000));
     }
 
     /// Member `i` thinks at `e` from now (one of `EFFORTS`; "default" is

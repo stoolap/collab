@@ -741,19 +741,29 @@ impl Agent {
     /// asked aside before; the fork itself is always of the member's latest.
     /// None before it has a session.
     pub fn btw(&self, paths: &Paths, opts: &Options, question: &str) -> io::Result<Option<Command>> {
-        Ok(self.side_question(paths, opts, question)?.map(|(cmd, _)| cmd))
+        match self.side_question(paths, opts, question)? {
+            Some(harness::SideRun::Command(cmd, _)) => Ok(Some(cmd)),
+            Some(harness::SideRun::Exchange(_)) => Err(io::Error::other("this side question requires a protocol exchange")),
+            None => Ok(None),
+        }
     }
 
-    pub(crate) fn side_question(&self, paths: &Paths, opts: &Options, question: &str) -> io::Result<Option<(Command, &'static harness::SideChat)>> {
+    pub fn side_question(&self, paths: &Paths, opts: &Options, question: &str) -> io::Result<Option<harness::SideRun>> {
         let chat = Kind::of(self.model.as_deref().or(opts.model.as_deref()))
             .features()
             .side_chat
             .ok_or_else(|| io::Error::other("this member's program does not support /btw"))?;
         let Some(session) = &self.session else { return Ok(None) };
         let place = self.place(paths, &opts.human);
-        let side = harness::SideQuestion { session, human: &opts.human, history: &self.side, question };
-        let cmd = (chat.command)(&self.launch(paths, opts, &place, None), side)?;
-        Ok(Some((cmd, chat)))
+        let side = harness::SideQuestion {
+            session,
+            active: matches!(self.status, Status::Working | Status::Asking),
+            last_reply: &self.last_reply,
+            human: &opts.human,
+            history: &self.side,
+            question,
+        };
+        (chat.prepare)(&self.launch(paths, opts, &place, None), side).map(Some)
     }
 
     /// A new session begins with this process's system prompt and tool
@@ -1734,11 +1744,11 @@ mod tests {
         assert!(args.contains(&r#"mcp_servers.collab.default_tools_approval_mode="approve""#.to_owned()));
         // without them the server looks for another group's socket
         assert!(args.contains(&r#"mcp_servers.collab.env_vars=["COLLAB_HOME","XDG_RUNTIME_DIR"]"#.to_owned()));
-        // a side question and /context are Claude Code's
+        // A kept thread can answer a side question before the member restarts.
         let mut a = Agent::new("carol", dir.path().to_owned(), None, Some("t1".into()));
         a.model = Some("openai/gpt-6.2-astra".into());
         let opts = Options { model: None, permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None };
-        assert!(a.btw(&paths, &opts, "q").is_err());
+        assert!(a.side_question(&paths, &opts, "q").unwrap().is_some());
     }
 
     #[test]

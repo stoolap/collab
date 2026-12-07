@@ -104,20 +104,56 @@ pub struct Features {
 }
 
 pub struct SideChat {
-    pub command: fn(&Launch, SideQuestion) -> io::Result<Command>,
-    pub answer: fn(&[u8]) -> Option<SideAnswer>,
+    pub prepare: fn(&Launch, SideQuestion) -> io::Result<SideRun>,
+}
+
+pub enum SideRun {
+    Command(Command, fn(&[u8]) -> Option<SideAnswer>),
+    Exchange(Box<dyn FnOnce() -> io::Result<SideAnswer> + Send>),
+}
+
+impl SideRun {
+    pub fn run(self) -> io::Result<SideAnswer> {
+        match self {
+            Self::Command(mut cmd, parse) => {
+                let output = cmd.stdin(Stdio::null()).stderr(Stdio::null()).output()?;
+                parse(&output.stdout).ok_or_else(|| io::Error::other(format!("{} ended with {}", cmd.get_program().to_string_lossy(), output.status)))
+            }
+            Self::Exchange(run) => run(),
+        }
+    }
 }
 
 pub struct SideQuestion<'a> {
     pub session: &'a str,
+    pub active: bool,
+    pub last_reply: &'a str,
     pub human: &'a str,
     pub history: &'a [(String, String)],
     pub question: &'a str,
 }
 
+pub(super) fn side_prompt(side: &SideQuestion) -> String {
+    let SideQuestion { human, history, question, .. } = *side;
+    let mut prompt = format!(
+        "[collab] A side question from @{human}, asked aside while you work: answer it from what you already know, \
+         in a few lines, without any tool; it does not go into your conversation."
+    );
+    if !history.is_empty() {
+        prompt.push_str("\n\nEarlier side questions and your answers, oldest first:");
+        for (q, a) in history {
+            prompt.push_str(&format!("\n\nQ: {q}\nA: {a}"));
+        }
+        prompt.push_str("\n\nThe question now:");
+    }
+    prompt.push_str("\n\n");
+    prompt.push_str(question);
+    prompt
+}
+
 #[derive(Debug)]
 pub enum SideAnswer {
-    Text { text: String, cost: f64, cached: u64 },
+    Text { text: String, cost: Option<f64>, cached: u64 },
     Empty(String),
 }
 

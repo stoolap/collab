@@ -246,6 +246,12 @@ fn main() -> ExitCode {
         Some("status") if args.len() <= 2 => status(&args[1..]),
         Some("mcp") => mcp(&args[1..]),
         Some("screen") => screen(&args[1..]),
+        Some("hook") if args.len() == 4 && args[3] == "--btw" => std::io::copy(&mut std::io::stdin(), &mut std::io::sink()).map(|_| {
+            println!(
+                "{}",
+                serde_json::json!({"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"a side question runs no tool"}})
+            );
+        }),
         Some("hook") if (2..=3).contains(&args.len()) => hook(&args[1], args.get(2).map(String::as_str)),
         Some("update") if args.len() == 1 => update(),
         Some("doctor") if args.len() <= 2 => doctor(args.get(1).map_or(".", String::as_str)),
@@ -464,6 +470,7 @@ fn mcp(args: &[String]) -> std::io::Result<()> {
         _ => return Err(usage("mcp")),
     };
     let (mode, rest) = match rest {
+        [side, kind, rest @ ..] if side == "--btw" && kind == "--codex" => (Some("btw-codex"), rest),
         [m, rest @ ..] if m == "--managed" || m == "--codex" || m == "--btw" => (Some(&m[2..]), rest),
         _ => (None, rest),
     };

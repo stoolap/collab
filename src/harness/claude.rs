@@ -141,28 +141,16 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
 
 /// A side question's process (/btw) on `l.session`: a fork of it that is
 /// not kept, one turn, no tool (dontAsk with nothing allowed).
-fn btw(l: &Launch, side: super::SideQuestion) -> io::Result<Command> {
-    let super::SideQuestion { session, human, history, question } = side;
-    let mut prompt = format!(
-        "[collab] A side question from @{human}, asked aside while you work: answer it from what you already know, \
-         in a few lines, without any tool; it does not go into your conversation."
-    );
-    if !history.is_empty() {
-        prompt.push_str("\n\nEarlier side questions and your answers, oldest first:");
-        for (q, a) in history {
-            prompt.push_str(&format!("\n\nQ: {q}\nA: {a}"));
-        }
-        prompt.push_str("\n\nThe question now:");
-    }
-    prompt.push_str("\n\n");
-    prompt.push_str(question);
+fn btw(l: &Launch, side: super::SideQuestion) -> io::Result<super::SideRun> {
+    let prompt = super::side_prompt(&side);
+    let session = side.session;
     // its collab server answers as the member but joins nothing: the
     // member's slot, tasks and reviews stay as they are
     let mut cmd = command(l, "--btw")?;
     cmd.args(["-p", "--output-format", "json", "--resume", session, "--fork-session", "--no-session-persistence", "--max-turns", "1"])
         .args(["--permission-mode", "dontAsk"])
         .arg(prompt);
-    Ok(cmd)
+    Ok(super::SideRun::Command(cmd, side_answer))
 }
 
 /// What of a claude command a resumed session keeps as it began: its
@@ -194,7 +182,7 @@ pub(super) const FEATURES: super::Features = super::Features {
     rewind: true,
     jobs: true,
     suggestions: true,
-    side_chat: Some(&super::SideChat { command: btw, answer: side_answer }),
+    side_chat: Some(&super::SideChat { prepare: btw }),
 };
 
 pub fn btw_result(out: &[u8]) -> Option<Value> {
@@ -204,12 +192,12 @@ pub fn btw_result(out: &[u8]) -> Option<Value> {
     }
 }
 
-fn side_answer(out: &[u8]) -> Option<super::SideAnswer> {
+pub(crate) fn side_answer(out: &[u8]) -> Option<super::SideAnswer> {
     let mut r = btw_result(out)?;
     Some(match r.get_mut("result").map(Value::take).unwrap_or_default() {
         Value::String(text) if r["is_error"] != true && !text.trim().is_empty() => super::SideAnswer::Text {
             text,
-            cost: r["total_cost_usd"].as_f64().unwrap_or_default(),
+            cost: Some(r["total_cost_usd"].as_f64().unwrap_or_default()),
             cached: r["usage"]["cache_read_input_tokens"].as_u64().unwrap_or_default(),
         },
         _ => super::SideAnswer::Empty(r["subtype"].as_str().unwrap_or("no answer").into()),

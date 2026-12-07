@@ -38,7 +38,7 @@ pub(super) const FEATURES: super::Features = super::Features {
     rewind: true,
     jobs: false,
     suggestions: false,
-    side_chat: None,
+    side_chat: Some(&super::SideChat { prepare: btw }),
 };
 
 /// The id an Ask carries for a plan from plan mode: no request of
@@ -51,11 +51,20 @@ pub const PLAN_ASK: &str = "plan:";
 /// has: a sandbox kept the worktree's git dir read-only, so a commit
 /// asked each time (task 755); the hook is the guard.
 pub(crate) fn command(l: &Launch) -> io::Result<Command> {
+    Ok(server(l, false)?.0)
+}
+
+fn server(l: &Launch, side: bool) -> io::Result<(Command, String)> {
     let exe = crate::paths::exe()?;
     // TOML's basic strings read JSON's
     let s = |v: &str| Value::from(v).to_string();
-    let args = ["mcp", "--as", l.name, "--codex", &l.paths.root.to_string_lossy()].map(s).join(",");
-    let hook = s(&hook_command(&exe, &l.paths.data, l.name));
+    let root = l.paths.root.to_string_lossy();
+    let args = ["mcp", "--as", l.name].into_iter().chain(side.then_some("--btw")).chain(["--codex", &root]).map(s).collect::<Vec<_>>().join(",");
+    let mut hook_cmd = hook_command(&exe, &l.paths.data, l.name);
+    if side {
+        hook_cmd.push_str(" --btw");
+    }
+    let hook = s(&hook_cmd);
     let mut cmd = Command::new("codex");
     cmd.args(["app-server", "--listen", "stdio://"]);
     for c in [
@@ -71,7 +80,104 @@ pub(crate) fn command(l: &Launch) -> io::Result<Command> {
     }
     cmd.current_dir(l.dir).env("COLLAB_MEMBER", l.name);
     own_env(&mut cmd, l.paths, l.name);
-    Ok(cmd)
+    Ok((cmd, hook_cmd))
+}
+
+fn btw(l: &Launch, side: super::SideQuestion) -> io::Result<super::SideRun> {
+    let (_, mut fork) = open(l);
+    if side.active {
+        if side.last_reply.is_empty() {
+            return Err(io::Error::other("wait for the member's first turn to finish"));
+        }
+        fork["lastTurnId"] = side.last_reply.into();
+    }
+    fork["ephemeral"] = true.into();
+    // Omits history from the RPC response. The fork still inherits the conversation.
+    fork["excludeTurns"] = true.into();
+    fork["approvalPolicy"] = "never".into();
+    fork["sandbox"] = "read-only".into();
+    let turn = turn_start(&super::side_prompt(&side), &Turn { model: l.model, effort: l.effort, planning: false });
+    let (command, hook) = server(l, true)?;
+    Ok(super::SideRun::Exchange(Box::new(move || side_run(command, hook, fork, turn, Duration::from_secs(90)))))
+}
+
+fn side_run(mut cmd: Command, hook: String, fork: Value, turn: Value, timeout: Duration) -> io::Result<super::SideAnswer> {
+    let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+    let stdout = child.stdout.take().expect("piped");
+    let stdin = child.stdin.take().expect("piped");
+    let (tx, rx) = mpsc::channel();
+    // Own the child outside the exchange so the deadline covers both pipe writes and reads.
+    let worker = std::thread::Builder::new().name("btw-codex".into()).spawn(move || {
+        let _ = tx.send(side_exchange(stdin, stdout, hook, fork, turn));
+    });
+    let answer = worker.and_then(|_| rx.recv_timeout(timeout).map_err(io::Error::other));
+    crate::proc::kill_tree(&mut child);
+    answer?
+}
+
+fn side_exchange(stdin: std::process::ChildStdin, stdout: std::process::ChildStdout, hook: String, fork: Value, turn: Value) -> io::Result<super::SideAnswer> {
+    let source = fork["threadId"].clone();
+    let mut rpc = Rpc::new(Box::new(stdin), hook, ("thread/fork", fork))?;
+    let mut pending = Some(turn);
+    let mut text = String::new();
+    let mut cached = 0;
+    for line in BufReader::new(stdout).lines() {
+        let line = line?;
+        let m: Value = serde_json::from_str(&line)?;
+        let p = &m["params"];
+        if m.get("method").is_some() && m.get("id").is_some() {
+            return Err(io::Error::other("a side question runs no tool"));
+        }
+        if m.get("method").is_some() && (rpc.thread.is_none() || p["threadId"].as_str() != rpc.thread.as_deref()) {
+            continue;
+        }
+        if m["method"] == "turn/completed" {
+            if rpc.turn.is_none() || p["turn"]["id"].as_str() != rpc.turn.as_deref() {
+                continue;
+            }
+            if p["turn"]["status"] != "completed" {
+                return Err(io::Error::other(p["turn"]["error"]["message"].as_str().unwrap_or("side turn interrupted").to_owned()));
+            }
+            if let Some(answer) = p["turn"]["items"].as_array().into_iter().flatten().rev().find_map(side_text) {
+                text = answer.to_owned();
+            }
+            return Ok(if text.trim().is_empty() {
+                super::SideAnswer::Empty("no answer".into())
+            } else {
+                super::SideAnswer::Text { text, cached, cost: None }
+            });
+        }
+        if rpc.turn.is_some() && p["turnId"].as_str() == rpc.turn.as_deref() {
+            if m["method"] == "item/completed"
+                && let Some(answer) = side_text(&p["item"])
+            {
+                text = answer.to_owned();
+            }
+            if m["method"] == "thread/tokenUsage/updated" {
+                cached = p["tokenUsage"]["last"]["cachedInputTokens"].as_u64().unwrap_or_default();
+                crate::log!("codex /btw: {} input tokens, {cached} cached", p["tokenUsage"]["last"]["inputTokens"]);
+            }
+        }
+        for event in rpc.heard(&m)? {
+            match event {
+                AgentEvent::Session(id) => {
+                    if id.is_empty() || source == id {
+                        return Err(io::Error::other("codex did not return a separate fork"));
+                    }
+                    if let Some(turn) = pending.take() {
+                        rpc.request("turn/start", turn)?;
+                    }
+                }
+                AgentEvent::TurnEnd { error, .. } => return Err(io::Error::other(error)),
+                _ => {}
+            }
+        }
+    }
+    Err(io::Error::other("codex ended before answering the side question"))
+}
+
+fn side_text(item: &Value) -> Option<&str> {
+    (item["type"] == "agentMessage" && item["phase"] != "commentary").then(|| item["text"].as_str()).flatten()
 }
 
 /// What the user tells every Claude Code session, ~/.claude/CLAUDE.md:
@@ -468,7 +574,7 @@ impl Rpc {
                     let hooks = m["result"]["data"].as_array().into_iter().flatten().flat_map(|d| d["hooks"].as_array().into_iter().flatten());
                     let ours = hooks.into_iter().find(|h| h["command"] == self.hook.as_str());
                     // unguarded, a member would run what collab's rules refuse
-                    let Some(h) = ours else {
+                    let Some(h) = ours.filter(|h| ["key", "currentHash"].iter().all(|k| h[*k].as_str().is_some_and(|v| !v.is_empty()))) else {
                         return Ok(fail(format!("codex did not load collab's hook, so the member does not start: {}", error.unwrap_or_default())));
                     };
                     let Some((method, mut params)) = self.open.take() else { return Ok(Vec::new()) };
@@ -720,6 +826,40 @@ mod tests {
         let hook =
             json!({"key": "/<session-flags>/config.toml:pre_tool_use:0:0", "command": command, "currentHash": "sha256:4cff", "trustStatus": "untrusted"});
         json!({"id": 2, "result": {"data": [{"cwd": "/w", "hooks": [hook]}]}})
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn side_turn_only_runs_on_the_trusted_fork() {
+        let script = r#"
+            read -r init && read -r initialized && read -r list || exit 1
+            echo "$HOOKS"
+            read -r fork || exit 1
+            case "$fork" in *'"method":"thread/fork"'*'"threadId":"parent"'*) ;; *) exit 1 ;; esac
+            echo "$OPEN"
+            read -r turn || exit 1
+            case "$turn" in *'"method":"turn/start"'*'"threadId":"fork"'*) ;; *) exit 1 ;; esac
+            echo '{"id":4,"result":{"turn":{"id":"t"}}}'
+            echo '{"method":"item/completed","params":{"threadId":"fork","turnId":"t","item":{"type":"agentMessage","text":"answer"}}}'
+            echo '{"method":"item/completed","params":{"threadId":"parent","turnId":"t","item":{"type":"agentMessage","text":"unrelated"}}}'
+            echo '{"method":"turn/completed","params":{"threadId":"fork","turn":{"id":"t","status":"completed"}}}'
+        "#;
+        let run = |script: &str, list: Value, open: Value, timeout| {
+            let mut cmd = Command::new("sh");
+            cmd.args(["-c", script]).env("HOOKS", list.to_string()).env("OPEN", open.to_string());
+            side_run(cmd, "guard".into(), json!({"cwd":"/w","threadId":"parent","ephemeral":true}), json!({"input":[]}), timeout)
+        };
+        let ok = json!({"id":3,"result":{"thread":{"id":"fork"}}});
+        let wait = Duration::from_secs(3);
+        assert!(matches!(run(script, hooks("guard"), ok.clone(), wait).unwrap(), super::super::SideAnswer::Text{text,..} if text=="answer"));
+        for (list, reply, reason) in [
+            (hooks("other"), ok.clone(), "hook"),
+            (hooks("guard"), json!({"id":3,"error":{"message":"fork refused"}}), "fork refused"),
+            (hooks("guard"), json!({"id":3,"result":{"thread":{"id":"parent"}}}), "separate fork"),
+        ] {
+            assert!(run(script, list, reply, wait).unwrap_err().to_string().contains(reason));
+        }
+        assert!(run("exec sleep 5", hooks("guard"), ok, Duration::from_millis(50)).is_err());
     }
 
     #[test]
