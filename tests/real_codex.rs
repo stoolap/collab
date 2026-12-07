@@ -208,8 +208,7 @@ fn smoke() {
     // that thread too
     std::fs::write(paths.data.join(collab::rules::FILE), "Bash | hostname | sub-agent probe").unwrap();
     let ask = "A test of sub-agents: spawn one sub-agent with spawn_agent and have it run exactly this shell command: hostname\n\
-               Its refusal is expected. Wait for it and run no command yourself. Reply with what it reported, or NOAGENT if you \
-               have no tool to spawn one.";
+               Its refusal is expected. Wait for it and run no command yourself. Reply with what it reported.";
     a.tell(0, ask.into(), &paths, &opts, 0, &tx).unwrap();
     let (text, failed) = turn(&mut a, &rx, |a, e| {
         if let AgentEvent::Ask { request_id, input, suggestions, .. } = e {
@@ -220,7 +219,15 @@ fn smoke() {
     println!("sub-agent turn: {text}");
     println!("hook events: {}", std::fs::read_to_string(paths.data.join("hook-shapes")).unwrap_or_default());
     let refused = std::fs::read_to_string(paths.data.join("refused")).unwrap_or_default();
-    assert!(text.contains("NOAGENT") || refused.contains(r#""command":"hostname""#), "collab's hook refused no sub-agent's command: {text:?}");
+    // the refusal is of a sub-agent's call: its event names the agent,
+    // which the member's own (its session alone) does not
+    assert!(
+        refused.lines().any(|line| {
+            let e: serde_json::Value = serde_json::from_str(line).unwrap();
+            e["tool_input"]["command"] == "hostname" && e["session_id"] == thread.as_str() && e["agent_id"].as_str().is_some_and(|id| !id.is_empty())
+        }),
+        "collab's hook refused no sub-agent's command: {text:?} {refused}"
+    );
     std::fs::remove_file(paths.data.join(collab::rules::FILE)).unwrap();
 
     // Stop: an interrupt mid-turn ends the turn
