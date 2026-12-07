@@ -3,7 +3,7 @@
 
   <h1>collab</h1>
 
-  <h3>Work with Claude Code and Codex agents on one repository</h3>
+  <h3>A working group for you and your Claude Code and Codex agents</h3>
 
   <p>
     <a href="#install">Install</a> •
