@@ -1757,9 +1757,10 @@ fn model_switches_a_members_model_from_a_picker() {
     assert_eq!(app.model_of(0), "openai/gpt-6.2-astra");
     app.agents[0].harness = crate::harness::Kind::Claude;
     app.agent_event(0, AgentEvent::Model("claude-haiku-5-5".into()));
-    // its tray card says it by its family, and a switch makes it cold
+    // its tray card says it with its version, as a Codex model's (semih
+    // #7758), and a switch makes it cold: the alias until it starts on it
     let runs = |app: &App| tray_card(&app.agents[0], "").to_json()["c"][2]["c"].as_array().and_then(|c| c.iter().find(|c| c["p"]["key"] == "runs").cloned());
-    assert_eq!(runs(&app).unwrap()["p"]["text"], "haiku");
+    assert_eq!(runs(&app).unwrap()["p"]["text"], "claude-haiku-5-5");
     app.agents[0].cache = Some((std::time::Instant::now(), Duration::from_secs(3600)));
     app.submit("/model @alice sonnet");
     assert_eq!(runs(&app).unwrap()["p"]["text"], "sonnet");
