@@ -8036,16 +8036,16 @@ fn staged(scene: &str) -> io::Result<App> {
     match scene {
         "group" | "commands" | "tasks" | "members" | "messages" | "message" | "spend" | "tape" | "markdown" => {
             // an edit is placed by the file it changes
-            let dir = std::env::temp_dir().join(format!("collab-screen-{}", std::process::id()));
-            let file = dir.join("src/tui.rs");
-            std::fs::create_dir_all(dir.join("src"))?;
+            let dir = tempfile::tempdir()?;
+            let file = dir.path().join("src/tui.rs");
+            std::fs::create_dir(dir.path().join("src"))?;
             std::fs::write(&file, "fn draw(&self) {\n    let rows = self.rows();\n    let h = rows.len().clamp(1, 8);\n    self.input(h);\n}\n")?;
             let edit = serde_json::json!({ "file_path": file, "old_string": "    let h = rows.len().clamp(3, 10);", "new_string": "    let h = rows.len().clamp(1, 8);" });
-            app.agents[2].dir = dir.clone();
+            app.agents[2].dir = dir.path().to_owned();
             app.posted(post(1, "semih", "say", "How does the new screen look?"));
             app.posted(post(2, "claude", "decision", "**Wave 1**, in parallel:\n- **@alice** the tool rows\n- **@bob** the status line, `status_line`"));
             app.agent_event(2, call("e1", "Edit", edit));
-            let _ = std::fs::remove_dir_all(&dir);
+            drop(dir);
             app.agent_event(2, done("e1", false, "ok"));
             app.agent_event(1, call("b1", "Bash", serde_json::json!({ "command": "cargo test" })));
             app.agent_event(1, done("b1", true, "Exit code 101\n   Compiling collab\nerror[E0425]: cannot find value `rows` in this scope"));

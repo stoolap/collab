@@ -18,6 +18,7 @@ serde_json = { version = "1.0.154", features = ["raw_value"] }
 sha2 = "0.10.9"
 stoolap = { version = "0.5.2", default-features = false }
 stoolap-jemalloc = "0.1"
+tempfile = "3.27.0"
 tern-sdk = "0.2.0"
 unicode-width = { version = "0.2.3", default-features = false }
 
@@ -30,9 +31,6 @@ libc = "0.2.191"
 interprocess = "2.4.11"
 # a check's or a $ command's processes in one Job Object (src/proc.rs)
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
-
-[dev-dependencies]
-tempfile = "3.27.0"
 
 # a real Claude Code, on haiku, as a member: `cargo test --test real -- --ignored`
 [[test]]
