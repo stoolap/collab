@@ -697,12 +697,15 @@ impl Rpc {
                         // only a thread that is not there is left for a
                         // new one: another error may pass, and its
                         // conversation is kept for the next start
-                        Some((method, mut params)) if open == "thread/resume" && GONE.iter().any(|g| e.contains(g)) => {
+                        Some((method, mut params))
+                            if (open == "thread/resume" || (open == "thread/fork" && params["ephemeral"] != true)) && GONE.iter().any(|g| e.contains(g)) =>
+                        {
                             if let Some(p) = params.as_object_mut() {
                                 p.remove("threadId");
+                                p.remove("lastTurnId");
                             }
                             self.request(&method, params)?;
-                            crate::log!("codex: thread/resume: {e}");
+                            crate::log!("codex: {open}: {e}");
                             return Ok(vec![AgentEvent::SessionGone]);
                         }
                         _ => {
@@ -1013,6 +1016,7 @@ mod tests {
         for (list, reply, reason) in [
             (hooks("other"), ok.clone(), "hook"),
             (hooks("guard"), json!({"id":3,"error":{"message":"fork refused"}}), "fork refused"),
+            (hooks("guard"), json!({"id":3,"error":{"message":"no rollout found for thread id parent"}}), "no rollout found"),
             (hooks("guard"), json!({"id":3,"result":{"thread":{"id":"parent"}}}), "separate fork"),
         ] {
             assert!(run(script, list, reply, wait).unwrap_err().to_string().contains(reason));
@@ -1041,6 +1045,22 @@ mod tests {
         let failed = rpc.heard(&json!({"id": 3, "error": {"code": -1, "message": "no such turn"}})).unwrap();
         assert!(matches!(&failed[..], [AgentEvent::TurnEnd { is_error: true, error, .. }] if error.contains("no such turn")));
         assert!(sink.take().is_empty());
+
+        let mut rpc = Rpc::new(Box::new(sink.clone()), hook.into(), ("thread/fork", open())).unwrap();
+        rpc.request("turn/start", json!({"input": ["wake"]})).unwrap();
+        rpc.heard(&hooks(hook)).unwrap();
+        sink.take();
+        let gone = rpc.heard(&json!({"id":3,"error":{"message":"no rollout found for thread id old"}})).unwrap();
+        assert!(matches!(&gone[..], [AgentEvent::SessionGone]));
+        let start = sink.take();
+        assert_eq!(start.len(), 1);
+        assert_eq!(start[0]["method"], "thread/start");
+        assert!(start[0]["params"].get("threadId").is_none() && start[0]["params"].get("lastTurnId").is_none());
+        rpc.heard(&json!({"id":4,"result":{"thread":{"id":"new"}}})).unwrap();
+        let sent = sink.take();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["params"]["threadId"], "new");
+        assert_eq!(sent[0]["params"]["input"], json!(["wake"]));
     }
 
     #[test]

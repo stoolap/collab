@@ -3015,6 +3015,7 @@ impl App {
                     self.agents[i].session = Some(id);
                 }
                 if std::mem::take(&mut self.agents[i].opening) {
+                    self.agents[i].rewind_at = None;
                     self.flush_member(i);
                 }
             }
@@ -3034,7 +3035,11 @@ impl App {
                 self.hub.rewind(&name, REREAD);
                 let a = &mut self.agents[i];
                 a.compacted_context = None;
-                a.queue.push((0, agents::NEWCOMER.into()));
+                if a.rewind_at.take().is_some() {
+                    a.queue.push((0, format!("The rewind could not restore your history.\n{}", agents::NEWCOMER)));
+                } else {
+                    a.queue.push((0, agents::NEWCOMER.into()));
+                }
                 a.read_due = true;
                 // the old conversation's points to rewind to and to ask
                 // beside (/btw) went with it

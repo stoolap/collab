@@ -618,6 +618,7 @@ impl Agent {
             // nor does it go back to the conversation it joined from: a
             // move back would fork that one again, from before the group
             self.origin = None;
+            self.rewind_at = None;
             self.harness = to;
             // the old conversation's points to rewind to went with it
             self.turns.clear();
@@ -831,8 +832,10 @@ impl Agent {
             self.brief_due = true;
         }
         let place = self.place(paths, &opts.human);
-        let rewind_at = self.rewind_at.take();
-        let started = self.harness.start(&self.launch(paths, opts, &place, rewind_at.as_deref()), ix, tx)?;
+        let started = self.harness.start(&self.launch(paths, opts, &place, self.rewind_at.as_deref()), ix, tx)?;
+        if self.harness != Kind::Codex {
+            self.rewind_at = None;
+        }
         self.resuming = started.resuming;
         match started.prompt {
             // a new session begins with this system prompt and tool list;
