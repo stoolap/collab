@@ -1250,7 +1250,8 @@ fn ready_marks_a_branch_that_fast_forwards() {
     assert!(!err && t.contains("@bob reviews it"), "{t}");
     let now = git(&["rev-parse", "collab/alice"]);
     let (t, _) = b.call("read", json!({}));
-    let range = format!("git range-diff main..{} main..{}", &approved[..7], &now[..7]);
+    let main = git(&["rev-parse", "--short", "main"]);
+    let range = format!("git range-diff {main}..{} {main}..{}", &approved[..7], &now[..7]);
     assert!(t.contains(&range), "{t}");
     assert!(!b.call("review", json!({"id": 1, "approve": true, "note": "ok"})).1);
     // a task in review after the approved commit stays on the branch
@@ -1881,8 +1882,21 @@ fn a_codex_reviewers_read_names_the_changes_command_not_its_diff() {
     a.call("task", json!({"title": "lexer"}));
     a.call("claim", json!({"id": 1}));
     assert!(a.call("done", json!({"id": 1, "note": "x"})).0.contains("@bob reviews it"));
+    // main moves on before bob reads: the command is against main's commit
+    // at the done, not its name, or it would show nothing (alice #7859)
+    git(&["merge", "-q", "--ff-only", "collab/alice"]);
     let (t, _) = b.call("read", json!({}));
-    assert!(t.contains("The change of task 1 to review: run `git diff main...") && t.contains("` in your worktree") && !t.contains("+fn lex() {}"), "{t}");
+    let cmd = t.split("run `").nth(1).and_then(|r| r.split('`').next()).unwrap_or_default();
+    assert!(
+        t.contains("The change of task 1 to review: run `git diff ")
+            && !cmd.contains("main")
+            && t.contains("` in your worktree")
+            && !t.contains("+fn lex() {}"),
+        "{t}"
+    );
+    let args: Vec<&str> = cmd.split(' ').skip(1).collect();
+    let o = std::process::Command::new("git").arg("-C").arg(&root).args(&args).output().unwrap();
+    assert!(String::from_utf8_lossy(&o.stdout).contains("+fn lex() {}"), "{cmd}");
 }
 
 #[test]
@@ -1919,7 +1933,7 @@ fn a_reviewers_read_carries_the_change_once() {
     let (t, _) = b.call("read", json!({}));
     let (code, test) = (t.find("+fn lex() {}").expect(&t), t.find("+fn lex_test() {}").expect(&t));
     assert!(t.contains("The change of task 1 to review:") && code < test, "{t}");
-    assert!(t.contains("+line 290") && !t.contains("+line 390") && t.contains("more lines: git diff main...") && t.contains("-- src/long.rs"), "{t}");
+    assert!(t.contains("+line 290") && !t.contains("+line 390") && t.contains("more lines: git diff ") && t.contains("-- src/long.rs"), "{t}");
     // once
     assert!(!b.call("read", json!({})).0.contains("The change of task"));
     // a fix in review: only what changed since
@@ -1954,8 +1968,8 @@ fn a_reviewers_read_carries_the_change_once() {
     a.call("done", json!({"id": 3, "note": "wide"}));
     let (t, _) = b.call("read", json!({}));
     assert!(t.len() < 45_000, "{} bytes", t.len());
-    assert!(t.contains("more bytes\n… lines cut past 400 bytes: git diff main...") && t.contains("-- src/a.json"), "{t}");
-    assert!(t.contains("more lines: git diff main...") && t.contains("-- src/b.rs"), "{t}");
+    assert!(t.contains("more bytes\n… lines cut past 400 bytes: git diff ") && t.contains("-- src/a.json"), "{t}");
+    assert!(t.contains("more lines: git diff ") && t.contains("-- src/b.rs"), "{t}");
     assert!(t.contains("Not shown, past 1500 lines or 40 KB: src/f0.rs ("), "{t}");
 }
 

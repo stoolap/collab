@@ -1059,7 +1059,7 @@ impl Conn {
                             let _ = write!(b.text, "task {} is done and {branch} has not changed since its approval: {next}", a.id);
                             return Ok(Some(false));
                         }
-                        let base = git(&self.root, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_else(|| "HEAD".into());
+                        let base = main_at(&self.root);
                         since = Some(format!(
                             "approved at {}; only what changed since: git range-diff {base}..{} {base}..{}",
                             &approved[..approved.len().min(7)],
@@ -1118,7 +1118,7 @@ impl Conn {
                             vec!["diff".into(), format!("{prev}..{commit}")]
                         }
                         None => {
-                            let base = git(&self.root, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_else(|| "HEAD".into());
+                            let base = main_at(&self.root);
                             since = Some(format!("sent back at {p}; what changed since: git range-diff {base}..{p} {base}..{c}"));
                             vec!["range-diff".into(), format!("{base}..{prev}"), format!("{base}..{commit}")]
                         }
@@ -1215,10 +1215,7 @@ impl Conn {
                             // what its reviewer's read carries once it is woken:
                             // now, or when the check passes
                             if let Some(r) = &reviewer {
-                                let args = changed.unwrap_or_else(|| {
-                                    let base = git(&self.root, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_else(|| "HEAD".into());
-                                    vec!["diff".into(), format!("{base}...{c}")]
-                                });
+                                let args = changed.unwrap_or_else(|| vec!["diff".into(), format!("{}...{c}", main_at(&self.root))]);
                                 let args: Vec<&str> = args.iter().map(String::as_str).collect();
                                 if let Some(diff) = change(&self.root, &args) {
                                     self.hub.set_change(a.id, r, diff, format!("git {}", args.join(" ")), !checked);
@@ -1664,6 +1661,13 @@ const CHANGE_TOTAL: usize = 1500;
 /// minified file or a one-line JSON is lines few but bytes many.
 const CHANGE_BYTES: usize = 40_000;
 const CHANGE_LINE_BYTES: usize = 400;
+
+/// The main checkout's commit now, which a review's diff is against: its
+/// branch's name would move on with a merge before the reviewer runs the
+/// command, and a detached HEAD names the reviewer's own (alice #7859).
+fn main_at(root: &Path) -> String {
+    git(root, &["rev-parse", "--short", "HEAD"]).unwrap_or_else(|| "HEAD".into())
+}
 
 /// What a reviewer reads of a change, `git args`' output: a file at a time,
 /// the code before the tests, a file cut past `CHANGE_LINES` or the bytes
