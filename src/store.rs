@@ -401,7 +401,9 @@ impl Session {
             done: db.prepare(
                 "UPDATE tasks SET status = $4, note = $1, reviewer = $5 WHERE id = $2 AND owner = $3 AND (status = 'claimed' OR status = 'done' OR status = 'review')",
             )?,
-            parts: db.prepare("SELECT id FROM tasks WHERE parent = $1 AND (status = 'open' OR status = 'claimed' OR status = 'review') ORDER BY id")?,
+            parts: db.prepare(
+                "SELECT id FROM tasks WHERE parent = $1 AND (status = 'open' OR status = 'claimed' OR status = 'review' OR status = 'scheduled') ORDER BY id",
+            )?,
             settled_parts: db.prepare(
                 "SELECT id, status, title FROM tasks WHERE parent = $1 AND status <> 'open' AND status <> 'claimed' AND status <> 'review' ORDER BY id",
             )?,

@@ -1298,6 +1298,12 @@ mod tests {
         let id = hub.add_task_due("measure the trial", "semih", None, &[], i64::MAX, Some((1000, Some("bob"))), &mut body).unwrap().unwrap();
         assert!(body.contains(", scheduled for ") && body.contains(" for @bob: measure the trial"), "{body}");
         let open = hub.add_task_due("look again", "alice", None, &[], i64::MAX, Some((2000, None)), &mut body).unwrap().unwrap();
+        // a scheduled part keeps its parent from being finished
+        let trial = hub.add_task("the trial", "bob", None, &[], i64::MAX, &mut body).unwrap().unwrap();
+        let part = hub.add_task_due("decide", "bob", Some(trial), &[], i64::MAX, Some((9000, Some("bob"))), &mut body).unwrap().unwrap();
+        let mut left = Vec::new();
+        hub.write(|s| s.parts(trial, &mut left)).unwrap();
+        assert_eq!(left, [part]);
         let mut board = String::new();
         hub.board(&mut board).unwrap();
         assert!(board.contains(&format!("task {id} (scheduled for {}, @bob) measure the trial", local_time(1000))), "{board}");
