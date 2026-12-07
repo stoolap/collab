@@ -188,7 +188,7 @@ impl App {
 
 /// collab's notice of a release's notes or an installed update.
 fn is_update(e: &Entry) -> bool {
-    e.who == SYSTEM && e.kind == Kind::Info && matches!(e.topic.as_str(), "news" | "update")
+    e.who == SYSTEM && e.kind == Kind::Info && matches!(e.topic.as_str(), "news" | "update" | "cleared")
 }
 
 #[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -1825,8 +1825,9 @@ impl App {
         let _ = std::fs::remove_file(&file);
         let mut any = false;
         for mut k in text.lines().filter_map(|l| serde_json::from_str::<Kept>(l).ok()) {
-            // a start's own lines come again with this one, not once per restart
-            if k.who == SYSTEM && k.kind == Kind::Info && (k.topic == "restarted" || k.text.starts_with("collab for ")) {
+            // a start's own lines come again with this one, not once per
+            // restart; what /clear said was for then
+            if k.who == SYSTEM && k.kind == Kind::Info && (matches!(k.topic.as_str(), "restarted" | "cleared") || k.text.starts_with("collab for ")) {
                 continue;
             }
             let kind = match k.kind {
@@ -3936,9 +3937,17 @@ impl App {
                         self.clear_member(i);
                     }
                 }
-                // after the members' notes: the welcome alone
+                // the members' notes go with the stream: one under the
+                // welcome says it all
                 if named.is_empty() {
                     self.drop_oldest(self.entries.len());
+                    self.update_notice(
+                        "cleared",
+                        "Cleared: every member starts a new conversation, after its turn if it is in one. Tasks, branches, \
+                         worktrees, spend and the board stay. /clear @name clears one member and keeps the stream."
+                            .into(),
+                        String::new(),
+                    );
                 }
             }
             "$" if !rest.is_empty() => self.shell(rest),

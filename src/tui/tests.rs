@@ -4077,6 +4077,7 @@ fn clear_starts_the_members_on_new_conversations() {
     app.agents[0].status = Status::Working;
     app.submit("/clear");
     assert!(!app.entries.iter().any(|e| e.text == "before"));
+    assert_eq!(app.entries.len(), 1, "/clear says what it did, alone");
     assert!(app.agents[0].clear_due && session(&app, "alice").is_some());
     app.agents[0].status = Status::Idle;
     app.flush_member(0);

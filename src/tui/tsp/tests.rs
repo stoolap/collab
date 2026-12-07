@@ -2112,6 +2112,8 @@ fn the_first_screen_is_a_welcome_until_something_is_said() {
     let main = app.view().regions()[0].unwrap().to_json().to_string();
     assert!(main.contains(r#""role":"collab.welcome""#) && !main.contains("hello"), "{main}");
     assert_eq!(app.reading, None);
+    // and says under it what it did: the members start new conversations (semih #8333)
+    assert!(main.contains("Cleared: every member starts a new conversation"), "{main}");
     // its words rise in one by one after the logo's bloom, at once for reduced motion (semih #4885)
     assert!(SHEET.contains("\n[data-role='collab.word'] { animation-delay: 1.2s; }"));
     assert!(SHEET.contains("\n[data-role='collab.tip'] { animation-delay: 1.65s; }"));
