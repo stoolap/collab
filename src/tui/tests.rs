@@ -1137,6 +1137,19 @@ fn rename_names_the_session_and_keeps_it() {
     // taken away, the members' name or Collab comes back
     app.submit("/rename -");
     assert!(app.opts.name.is_none() && !app.paths.data.join(NAME_FILE).exists());
+    for name in [None, Some("lexer ideas")] {
+        app.opts.name = name.map(str::to_owned);
+        app.submit("/rename");
+        let help = &app.entries.last().unwrap().text;
+        assert!(
+            help.contains(name.unwrap_or("No session name set."))
+                && help.contains("/rename <title>")
+                && help.contains("/rename -")
+                && help.contains("/rename @ann bea"),
+            "{help}"
+        );
+        assert_eq!(app.opts.name.as_deref(), name);
+    }
 }
 
 #[test]

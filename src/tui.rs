@@ -4666,10 +4666,8 @@ impl App {
             return self.rename_member(name);
         }
         if name.is_empty() {
-            match &self.opts.name {
-                Some(n) => self.info(format!("This session is {n}. /rename name changes it, /rename - takes it away.")),
-                None => self.info("This session has no name: /rename name gives it one.".into()),
-            }
+            let session = self.opts.name.as_ref().map_or_else(|| "No session name set.".to_owned(), |n| format!("Session name: {n}"));
+            self.info(format!("{session}\n/rename <title> sets the session name. /rename - clears it.\n/rename @ann bea renames member @ann to @bea between turns. Its conversation, tasks, branch and worktree go with it."));
             return;
         }
         // the person's name taken away: the members name the session by
