@@ -291,6 +291,7 @@ pub struct Session {
     schedule: Statement,
     due_tasks: Statement,
     open_due: Statement,
+    undone: Statement,
     release: Statement,
     release_scheduled: Statement,
     board: Statement,
@@ -415,6 +416,7 @@ impl Session {
             schedule: db.prepare("UPDATE tasks SET status = 'scheduled', due = $1, owner = $2 WHERE id = $3")?,
             due_tasks: db.prepare("SELECT id, title, owner FROM tasks WHERE status = 'scheduled' AND due <= $1 ORDER BY id")?,
             open_due: db.prepare("UPDATE tasks SET status = $1 WHERE id = $2 AND status = 'scheduled'")?,
+            undone: db.prepare("UPDATE tasks SET status = 'claimed' WHERE id = $1 AND status = 'done'")?,
             release: db.prepare("UPDATE tasks SET status = 'open', owner = NULL WHERE owner = $1 AND status = 'claimed' RETURNING id")?,
             // one scheduled for it still waits, then comes on open
             release_scheduled: db.prepare("UPDATE tasks SET owner = NULL WHERE owner = $1 AND status = 'scheduled'")?,
@@ -1100,6 +1102,12 @@ impl Session {
             out.push((int(r, 0), text(r, 1).to_owned(), r.get(2).and_then(Value::as_str).map(str::to_owned)));
         }
         rows.error().map_or(Ok(()), Err)
+    }
+
+    /// Gives done task `id` back to its owner, held as a sent-back one is:
+    /// a rebase of it whose check failed. False when it was not done.
+    pub fn undone(&self, id: i64) -> Result<bool> {
+        Ok(self.undone.execute((id,))? == 1)
     }
 
     /// Brings scheduled task `id` on the board: claimed with an owner,

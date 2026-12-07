@@ -1697,6 +1697,58 @@ fn an_approved_branch_main_moved_past_is_rebased_by_collab_when_clean() {
 }
 
 #[test]
+fn a_rebase_keeps_the_owners_index_and_one_that_fails_its_check_is_not_merged() {
+    let g = group();
+    let root = g.paths.root.clone();
+    let tree = g.paths.data.join("alice-tree");
+    let git_in = |dir: &std::path::Path, args: &[&str]| {
+        let o = std::process::Command::new("git").arg("-C").arg(dir).args(args).output().unwrap();
+        assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).trim().to_owned()
+    };
+    let git = |args: &[&str]| git_in(&root, args);
+    git(&["init", "-q", "-b", "main"]);
+    git(&["config", "user.name", "t"]);
+    git(&["config", "user.email", "t@t"]);
+    std::fs::write(root.join("f"), "a\n").unwrap();
+    git(&["add", "f"]);
+    git(&["commit", "-q", "-m", "base"]);
+    git(&["worktree", "add", "-q", "-b", "collab/alice", &tree.to_string_lossy(), "main"]);
+    // the check passes on alice's commit, fails once main's g is in it
+    std::fs::write(g.paths.data.join("check"), "! test -f g\n").unwrap();
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    std::fs::write(tree.join("e"), "e\n").unwrap();
+    git_in(&tree, &["add", "e"]);
+    git_in(&tree, &["commit", "-q", "-m", "e"]);
+    a.call("task", json!({"title": "e"}));
+    a.call("claim", json!({"id": 1}));
+    a.call("done", json!({"id": 1, "note": "x"}));
+    b.call("read", json!({}));
+    waited(&mut b, "check passed at");
+    // main moves on; alice has a change staged in her worktree
+    std::fs::write(root.join("g"), "g\n").unwrap();
+    git(&["add", "g"]);
+    git(&["commit", "-q", "-m", "g"]);
+    std::fs::write(tree.join("s"), "staged\n").unwrap();
+    git_in(&tree, &["add", "s"]);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while b.call("review", json!({"id": 1, "approve": true, "note": "ok"})).1 {
+        assert!(Instant::now() < deadline, "never approved");
+        thread::sleep(Duration::from_millis(50));
+    }
+    let (t, _) = a.call("read", json!({}));
+    assert!(t.contains("collab rebased collab/alice"), "{t}");
+    assert_eq!(git_in(&tree, &["diff", "--cached", "--name-only"]), "s");
+    assert!(tree.join("g").exists());
+    // its check fails on the rebase: held by alice again, and ready refuses
+    waited(&mut a, "on collab's rebase of collab/alice, so it is not merged");
+    let (t, err) = a.call("ready", json!({}));
+    assert!(err && t.contains("task 1 was sent back"), "{t}");
+    assert!(g.hub.ready_at("alice").is_none());
+}
+
+#[test]
 fn a_reviewer_that_leaves_hands_its_reviews_over() {
     let g = group();
     let mut a = Client::join(&g, "alice");

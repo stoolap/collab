@@ -2208,6 +2208,19 @@ pub fn resume_checks(hub: &Arc<Hub>, root: &Arc<Path>, data: &Arc<Path>) {
         }
         run_check(hub.clone(), root.clone(), data.clone(), h.id, commit.clone(), cmd.clone(), h.owner, Some(reviewer), false);
     }
+    // and a rebase's whose approval waits on it: a done task its branch is
+    // at, not yet approved there (Fable #7099 §2.2)
+    for (id, commit) in &done_at {
+        let Ok(Some((status, Some(owner), ..))) = hub.write(|s| s.task(*id)) else { continue };
+        if status != "done"
+            || hub.approved_at(&owner).as_deref() == Some(commit)
+            || git(root, &["rev-parse", "--verify", "--quiet", &format!("collab/{owner}")]).as_deref() != Some(commit)
+            || hub.write(|s| s.passed(*id, &commit[..commit.len().min(7)])).unwrap_or(true)
+        {
+            continue;
+        }
+        run_check(hub.clone(), root.clone(), data.clone(), *id, commit.clone(), cmd.clone(), owner, None, true);
+    }
 }
 
 /// How many of a failed check's last lines go back with the task.
@@ -2306,6 +2319,17 @@ fn run_check(hub: Arc<Hub>, root: Arc<Path>, data: Arc<Path>, id: i64, commit: S
                     true => format!("its check failed at {short} in {took}"),
                     false => format!("its check could not run at {short}, which is collab's, not the change's: call done again to run it"),
                 };
+                // a rebase's: the task is done, so no review sends it back;
+                // held by its owner again, ready refuses it (Fable #7099 §2.3)
+                if carry {
+                    let back = hub.write(|s| s.undone(id)).map(|_| ());
+                    let text = format!("✗ task {id}: {note}, on collab's rebase of collab/{owner}, so it is not merged: fix it and call done again: {why}");
+                    let result = back.and_then(|()| hub.notice_to("check", &text, Some(&owner), about("check.fail")).map(|_| ()));
+                    if let Err(e) = result {
+                        crate::log!("collab: task {id}'s check: {e}");
+                    }
+                    return;
+                }
                 match review(&hub, &root, &data, SYSTEM, id, false, &note, &[why.as_str()], &[], &[], &mut out) {
                     Ok(true) => Ok(0),
                     _ => hub.notice_to("check", &format!("✗ task {id}: {note}, so it is not approved: {why}"), Some(&owner), about("check.fail")),
@@ -2332,6 +2356,10 @@ fn rebase_approved(hub: &Hub, root: &Path, data: &Path, owner: &str) -> Option<S
         return None;
     }
     let base = git(root, &["rev-parse", "HEAD"])?;
+    // one main has not moved past has nothing to rebase (Fable #7099 §2.1)
+    if git(root, &["merge-base", "--is-ancestor", &base, &approved]).is_some() {
+        return None;
+    }
     let dir = data.join("rebase").join(owner);
     let d = dir.to_string_lossy().into_owned();
     // one a restart left in the way
@@ -2347,7 +2375,7 @@ fn rebase_approved(hub: &Hub, root: &Path, data: &Path, owner: &str) -> Option<S
         let _ = git(&dir, &["rebase", "--abort"]);
     }
     clear();
-    let rebased = rebased?;
+    let rebased = rebased.filter(|r| *r != base)?;
     // a line next to its own changed: reviewed again, as a member's rebase is
     let lines = own_lines(root, &approved);
     if lines.is_none() || lines != own_lines(root, &rebased) {
@@ -2368,11 +2396,19 @@ fn rebase_approved(hub: &Hub, root: &Path, data: &Path, owner: &str) -> Option<S
             }
         }
     }
-    let moved = match at {
-        Some(w) => git(w, &["rev-parse", "HEAD"]).as_deref() == Some(&approved) && git(w, &["reset", "--quiet", "--keep", &rebased]).is_some(),
-        None => git(root, &["update-ref", &format!("refs/heads/{branch}"), &rebased, &approved]).is_some(),
-    };
-    moved.then_some(rebased)
+    // the branch moves only from the approved commit, at once, so a commit
+    // made meanwhile stays; then its worktree's files and index follow as
+    // a checkout's do, its staged and unstaged changes kept, or the branch
+    // goes back (Fable #7099 §2.4)
+    let r = format!("refs/heads/{branch}");
+    git(root, &["update-ref", &r, &rebased, &approved])?;
+    if let Some(w) = at
+        && git(w, &["read-tree", "-m", "-u", &approved, &rebased]).is_none()
+    {
+        let _ = git(root, &["update-ref", &r, &approved, &rebased]);
+        return None;
+    }
+    Some(rebased)
 }
 
 /// The lines `commit` adds and takes out since it left the main checkout's
