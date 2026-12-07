@@ -137,7 +137,15 @@ fn waits(command: &str) -> Option<String> {
         from = i + 1;
         // a heredoc leaves no word behind: any in the command counts
         let fed = piped || command.contains("<<") || cmd.iter().any(|w| matches!(w, Word::Op(op) if op.starts_with('<')));
-        let args = texts(cmd);
+        // a redirect's target (sh 2> err) is no script of its
+        let args: Vec<&str> = cmd
+            .iter()
+            .enumerate()
+            .filter_map(|(k, w)| match w {
+                Word::Text(t, _) if !matches!(k.checked_sub(1).map(|p| &cmd[p]), Some(Word::Op(_))) => Some(t.as_str()),
+                _ => None,
+            })
+            .collect();
         let (first, rest) = args.get(command_at(&args)..)?.split_first()?;
         let name = program(first);
         let shell = matches!(name, "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish");
@@ -153,6 +161,8 @@ fn waits(command: &str) -> Option<String> {
             "python" | "python3" | "node" => {
                 rest[..flags].iter().any(|a| !a.starts_with("--") && !a.starts_with("-W") && !a.starts_with("-X") && a.contains('i'))
             }
+            // a line editor reads its commands of its input, file or not
+            "ed" | "ex" => true,
             _ => false,
         };
         let bare = flags == rest.len() && !rest.iter().any(|a| matches!(*a, "--version" | "--help" | "-V" | "-v"));
@@ -1179,6 +1189,11 @@ mod tests {
             "node -i x.js",
             "bash --rcfile x -i",
             "echo a | cat; python3",
+            "ed note.txt",
+            "ex -s note.txt",
+            "bash -lc 'ed x'",
+            "sh > /tmp/log",
+            "python3 2>/dev/null",
         ];
         for c in open {
             assert!(said(c, true).is_some_and(|m| m.contains("open to type into")), "{c}");
