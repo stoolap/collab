@@ -359,7 +359,23 @@ fn closed(data: &Path, name: Option<&str>, cwd: &Path, tool: &str, input: &serde
 /// The files a Codex patch adds, updates, deletes or moves one to.
 fn patched(patch: &str) -> Vec<&str> {
     let heads = ["*** Add File: ", "*** Update File: ", "*** Delete File: ", "*** Move to: "];
-    patch.lines().filter_map(|l| heads.iter().find_map(|h| l.strip_prefix(h))).map(str::trim).collect()
+    let mut hunk = false;
+    patch
+        .lines()
+        .filter_map(|line| {
+            let trimmed = line.trim_start();
+            if trimmed.starts_with("@@") {
+                hunk = true;
+            }
+            // Inside a hunk a single leading space marks a context line.
+            if hunk && line.starts_with(' ') && !line.starts_with("  ") {
+                return None;
+            }
+            let path = heads.iter().find_map(|h| trimmed.strip_prefix(h))?;
+            hunk = false;
+            Some(path.trim())
+        })
+        .collect()
 }
 
 /// Member `name`'s worktree in collab's data `data`; with no name, a hook
@@ -724,11 +740,15 @@ enum Word {
 }
 
 fn shell_words(command: &str) -> Vec<Word> {
+    shell_words_with_patches(command, |_| {})
+}
+
+fn shell_words_with_patches(command: &str, mut patch: impl FnMut(&str)) -> Vec<Word> {
     let mut out = Vec::new();
     let mut word = String::new();
     let (mut in_word, mut quoted) = (false, false);
     // heredoc delimiters whose bodies start at the next line end
-    let mut heredocs: Vec<String> = Vec::new();
+    let mut heredocs = Vec::new();
     let mut chars = command.chars().peekable();
     let end = |out: &mut Vec<Word>, word: &mut String, in_word: &mut bool, quoted: &mut bool| {
         if *in_word {
@@ -769,16 +789,24 @@ fn shell_words(command: &str) -> Vec<Word> {
                 end(&mut out, &mut word, &mut in_word, &mut quoted);
                 out.push(Word::Op("\n".into()));
                 // each heredoc's body, in order, to its delimiter's line
-                for d in std::mem::take(&mut heredocs) {
+                for (d, is_patch) in std::mem::take(&mut heredocs) {
                     let mut line = String::new();
+                    let mut body = String::new();
                     for l in chars.by_ref() {
                         if l != '\n' {
                             line.push(l);
                         } else if line.trim() == d {
                             break;
                         } else {
+                            if is_patch {
+                                body.push_str(&line);
+                                body.push('\n');
+                            }
                             line.clear();
                         }
+                    }
+                    if is_patch {
+                        patch(&body);
                     }
                 }
             }
@@ -819,7 +847,9 @@ fn shell_words(command: &str) -> Vec<Word> {
                             }
                             chars.next();
                         }
-                        heredocs.push(d);
+                        let segment = out.rsplit(|w| matches!(w, Word::Op(op) if starts(op))).next().unwrap_or_default();
+                        let args = texts(segment);
+                        heredocs.push((d, args.get(command_at(&args)).is_some_and(|p| program(p) == "apply_patch")));
                     }
                     _ => out.push(Word::Op(op)),
                 }
@@ -900,6 +930,36 @@ pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
         }
         _ => (original_tool, input),
     };
+    let argv_input;
+    let input = if tool == "Bash"
+        && let Some(array) = input["command"].as_array()
+    {
+        let args = array.iter().map(|v| v.as_str()).collect::<Option<Vec<_>>>()?;
+        let program_at = command_at(&args);
+        let tail = args.get(program_at..).unwrap_or_default();
+        let command = if let [shell, option, script, ..] = tail
+            && matches!(program(shell), "bash" | "sh" | "zsh" | "dash")
+            && option.starts_with('-')
+            && option.ends_with('c')
+        {
+            script.to_string()
+        } else {
+            args.iter()
+                .map(|arg| {
+                    if !arg.is_empty() && arg.bytes().all(|b| b.is_ascii_alphanumeric() || b"_./=-".contains(&b)) {
+                        arg.to_string()
+                    } else {
+                        format!("'{}'", arg.replace('\'', "'\\''"))
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        argv_input = serde_json::json!({"command":command});
+        &argv_input
+    } else {
+        input
+    };
     let message = closed(data, name, cwd, tool, input)
         .or_else(|| match (tool, input["command"].as_str()) {
             ("Bash", Some(c)) if !cwd.as_os_str().is_empty() => redirected(data, name, cwd, std::env::home_dir().as_deref(), c),
@@ -908,7 +968,33 @@ pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
         .or_else(|| runs(input["command"].as_str().filter(|_| tool == "Bash")?, 0))
         .or_else(|| looped(data, name?, original_tool, &e["tool_input"]))
         .or_else(|| {
-            let rules = std::fs::read_to_string(data.join(FILE)).ok()?;
+            let rules = std::fs::read_to_string(data.join(FILE)).unwrap_or_default();
+            let check_patch = |patch: &str| {
+                closed(data, name, cwd, "apply_patch", &serde_json::json!({"command":patch})).or_else(|| {
+                    patched(patch).into_iter().find_map(|path| {
+                        let target = serde_json::json!({"file_path":path});
+                        let resolved = serde_json::json!({"file_path":resolve(cwd,path)});
+                        ["Edit", "Write"].into_iter().find_map(|edit| broken(&rules, edit, &target).or_else(|| broken(&rules, edit, &resolved)))
+                    })
+                })
+            };
+            if tool == "apply_patch" {
+                if let Some(reason) = input["command"].as_str().and_then(check_patch) {
+                    return Some(reason);
+                }
+            } else if tool == "Bash"
+                && let Some(command) = input["command"].as_str().filter(|c| c.contains("apply_patch") && c.contains("<<"))
+            {
+                let mut refusal = None;
+                shell_words_with_patches(command, |patch| {
+                    if refusal.is_none() {
+                        refusal = check_patch(patch);
+                    }
+                });
+                if refusal.is_some() {
+                    return refusal;
+                }
+            }
             broken(&rules, tool, input)
         })?;
     // each harness is named only its own edit tool: codex's events carry a
@@ -933,6 +1019,28 @@ pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn patch_targets_follow_edit_rules_across_shell_and_direct_calls() {
+        let data = tempfile::tempdir().unwrap();
+        let cwd = data.path().join("worktrees/alice");
+        std::fs::write(data.path().join(FILE), "Write | private.txt | private file\nEdit | local.cfg | config file").unwrap();
+        let check = |tool, command| {
+            let e = serde_json::json!({"cwd":cwd,"tool_name":tool,"tool_input":{"command":command}});
+            hook(data.path(), Some("alice"), &e.to_string())
+        };
+        for header in ["  *** Add File: private.txt", "\t*** Delete File: local.cfg", "*** Move to: private.txt"] {
+            let patch = format!("*** Begin Patch\n{header}\n*** End Patch");
+            assert!(check("apply_patch", serde_json::json!(patch)).is_some());
+            let document = format!(" <<'DOC'\n{patch}\nDOC");
+            assert!(check("Bash", serde_json::json!(format!("cat{document}"))).is_none());
+            for shell in ["bash", "sh", "zsh"] {
+                assert!(check("Bash", serde_json::json!(["env", "A=B", shell, "-c", format!("apply_patch{document}")])).is_some());
+            }
+        }
+        assert!(check("apply_patch", serde_json::json!("*** Update File: notes\n@@\n *** Delete File: private.txt")).is_none());
+        assert!(check("Bash", serde_json::json!(["echo", "a > private.txt"])).is_none());
+    }
 
     #[test]
     fn codex_shell_workdir_and_terminal_input_follow_group_rules() {
