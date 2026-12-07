@@ -1462,7 +1462,8 @@ mod tests {
         assert!(!from.exists());
         assert_eq!(std::fs::read_to_string(to.join("wip.rs")).unwrap(), "not committed");
         assert_eq!(git(&to, &["branch", "--show-current"]).trim(), "collab/bea");
-        assert!(git(tmp.path(), &["worktree", "list"]).contains(&to.to_string_lossy().into_owned()));
+        // git on Windows lists it with /, maybe under a short 8.3 temp name
+        assert!(git(tmp.path(), &["worktree", "list"]).replace('\\', "/").contains("/worktrees/bea "));
         assert!(git(tmp.path(), &["branch", "--list", "collab/ann"]).trim().is_empty());
         assert_eq!(std::fs::read_to_string(paths.data.join("env/bea")).unwrap(), "X=1\n");
         // workdir finds it by its new name
