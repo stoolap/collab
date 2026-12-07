@@ -386,6 +386,13 @@ pub struct Agent {
     /// Its turn is a /compact: neither its end nor a merge on the way
     /// compacts it again.
     compacting: bool,
+    /// The session it continues began with another system prompt or tool
+    /// list than this process's, which a resumed session keeps until a
+    /// compaction takes this one (Fable via semih #7099 §1.3).
+    pub prompt_stale: bool,
+    /// This process's system prompt and tool list, as `prompt_stale`
+    /// compares them.
+    prompt: String,
     /// A /context waits for the turn running to end.
     context_due: bool,
     /// Its turn is a /context the person asked for: its reply is read into
@@ -424,6 +431,8 @@ impl Agent {
             brief_due: false,
             compact_due: false,
             compacting: false,
+            prompt_stale: false,
+            prompt: String::new(),
             context_due: false,
             context_asked: false,
             stopped: false,
@@ -824,6 +833,31 @@ impl Agent {
         Ok(Some(cmd))
     }
 
+    /// A new session begins with this process's system prompt and tool
+    /// list; one it continues began with those kept in the data, else with
+    /// an outside session's.
+    fn prompt_check(&mut self, paths: &Paths) {
+        if self.session.is_none() && self.origin.is_none() {
+            self.prompt_taken(paths);
+        } else {
+            self.prompt_stale = std::fs::read_to_string(prompt_file(paths, &self.name)).ok().as_deref() != Some(self.prompt.as_str());
+        }
+    }
+
+    /// Its session has this process's system prompt and tool list now: a
+    /// new session began with them, or a compaction took them.
+    pub fn prompt_taken(&mut self, paths: &Paths) {
+        self.prompt_stale = false;
+        if self.prompt.is_empty() {
+            return;
+        }
+        let file = prompt_file(paths, &self.name);
+        let kept = file.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&file, &self.prompt));
+        if let Err(e) = kept {
+            crate::log!("collab: keeping @{}'s prompt: {e}", self.name);
+        }
+    }
+
     /// A side answer joins the side thread, which keeps the last `SIDE`.
     pub fn side_answer(&mut self, question: String, answer: String) {
         self.side.push((question, answer));
@@ -833,6 +867,10 @@ impl Agent {
 
     fn start(&mut self, paths: &Paths, opts: &Options, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<()> {
         let mut cmd = self.claude(paths, opts, "--managed")?;
+        // a new session begins with this system prompt and tool list; one
+        // it continues began with those kept in the data
+        self.prompt = cmd.get_args().map(|a| a.to_string_lossy()).collect::<Vec<_>>().join("\n");
+        self.prompt_check(paths);
         cmd.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"])
             .arg("--include-partial-messages")
             // after each turn, what its user would write next: the person's
@@ -973,6 +1011,11 @@ impl Agent {
             crate::proc::kill_tree(&mut p.child);
         }
     }
+}
+
+/// Where member `name`'s session's system prompt and tool list are kept.
+fn prompt_file(paths: &Paths, name: &str) -> PathBuf {
+    paths.data.join("prompt").join(name)
 }
 
 /// How a process goes on with `session`: whole, or (/rewind) a copy of it
@@ -1518,6 +1561,36 @@ mod tests {
         assert_eq!(ttl(&b.btw(&paths, &opts, "q").unwrap().unwrap()), None);
         assert!(!args.last().unwrap().contains("Earlier side questions"));
         assert_eq!(cmd.get_current_dir(), Some(tmp.path()));
+    }
+
+    #[test]
+    fn a_resumed_session_that_began_with_another_prompt_is_stale_until_compacted() {
+        // Fable via semih #7099 §1.3: a resumed session keeps its first
+        // system prompt and tool list; a compaction takes the process's
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
+        let mut a = Agent::new("ann", tmp.path().to_owned(), None, None);
+        // a new session begins with this one's
+        a.prompt = "brief 1".into();
+        a.prompt_check(&paths);
+        assert!(!a.prompt_stale);
+        // continued under the same, it is not stale
+        a.session = Some("s1".into());
+        a.prompt_check(&paths);
+        assert!(!a.prompt_stale);
+        // under another brief or tool list it is, until a compaction
+        a.prompt = "brief 2".into();
+        a.prompt_check(&paths);
+        assert!(a.prompt_stale);
+        a.prompt_taken(&paths);
+        assert!(!a.prompt_stale);
+        a.prompt_check(&paths);
+        assert!(!a.prompt_stale);
+        // a session from before collab kept any, or an outside one, is stale
+        let mut b = Agent::new("bo", tmp.path().to_owned(), Some("outside".into()), None);
+        b.prompt = "brief 2".into();
+        b.prompt_check(&paths);
+        assert!(b.prompt_stale);
     }
 
     #[test]

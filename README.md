@@ -145,7 +145,7 @@ the commands and keys:
 | `/export 12` | write task 12's thread to a markdown file in the data directory; `/export` alone, every message |
 | `/merge @name` | fast-forward the main checkout to a member's branch, at the commit it marked ready |
 | `/stop @name` | interrupt a member (`@all`: everyone; `$`: your own running commands) |
-| `/compact @name` | compact a member's context (collab does it after a member's merge past 100k tokens, and at the end of a turn with no task under way past 150k) |
+| `/compact @name` | compact a member's context (collab does it after a member's merge past 100k tokens, and at the end of a turn with no task under way past 150k; with none under way, also an idle one past 50k ten minutes before its hour-long prompt cache ends, and once one whose session began with an older system prompt or tool list) |
 | `/context @name` | what fills a member's context, by category |
 | `/rewind @name` | take a member's conversation back to before one of its messages; its files stay |
 | `/model @name M` | switch a member's model: `opus`, `sonnet`, `haiku`, `fable` or `default` |

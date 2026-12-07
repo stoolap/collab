@@ -2489,6 +2489,49 @@ fn a_turn_ending_with_no_task_under_way_compacts_a_big_context() {
 }
 
 #[test]
+fn an_idle_member_is_compacted_before_its_cache_ends_and_a_stale_prompt_at_its_turns_end() {
+    let mut app = App::offline(&["alice"]);
+    // here no process takes the /compact: trying it is the error
+    let tried = |app: &App| app.entries.iter().filter(|e| e.text.contains("could not reach @alice")).count();
+    let at = Instant::now();
+    app.agents[0].status = Status::Idle;
+    app.agents[0].cache = Some((at, Duration::from_secs(3600)));
+    // a small context stays: a summary would save little
+    app.agents[0].context = IDLE_COMPACT_AT - 1;
+    app.handle(Ev::Idle("alice".into(), at));
+    assert_eq!(tried(&app), 0);
+    // a call since kept the cache warm: that one's timer is the one
+    app.agents[0].context = IDLE_COMPACT_AT;
+    app.handle(Ev::Idle("alice".into(), at - Duration::from_secs(1)));
+    assert_eq!(tried(&app), 0);
+    // with a task under way it stays whole, as at a turn's end
+    let mut t = String::new();
+    app.hub.add_task("parser", "semih", None, &[], i64::MAX, &mut t).unwrap();
+    app.hub.write(|s| s.claim(1, "alice", &mut t)).unwrap();
+    app.handle(Ev::Idle("alice".into(), at));
+    assert_eq!(tried(&app), 0);
+    // at a boundary, idle since, a big one is compacted while warm
+    app.hub.write(|s| s.done(1, "alice", Some("x"), Some("bob"), &mut t)).unwrap();
+    app.handle(Ev::Idle("alice".into(), at));
+    assert_eq!(tried(&app), 1);
+    // a session that began with another system prompt is compacted at its
+    // turn's end, however small its context (Fable via semih #7099 §1.3)
+    let end = |app: &mut App| {
+        app.agents[0].status = Status::Working;
+        app.agents[0].context = 10_000;
+        app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 1_000_000, error: String::new() });
+    };
+    end(&mut app);
+    assert_eq!(tried(&app), 1);
+    app.agents[0].prompt_stale = true;
+    end(&mut app);
+    assert_eq!(tried(&app), 2);
+    // and once compacted, it has this one's
+    app.agent_event(0, AgentEvent::Compacted { auto: false, before: 10_000, after: 8_000 });
+    assert!(!app.agents[0].prompt_stale);
+}
+
+#[test]
 fn a_merge_compacts_a_context_past_100k_or_half_a_small_window() {
     // a 1M window: 100k, not 500k
     assert!(!compacts(99_999, 1_000_000, COMPACT_AT));

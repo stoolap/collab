@@ -122,6 +122,9 @@ enum Ev {
     /// A member's failed turn is due to be retried: its name, and which
     /// try this is, so a turn that went on meanwhile is not retried.
     Retry(String, u32),
+    /// A member's prompt cache, last read or written at this instant, is
+    /// about to end: its name.
+    Idle(String, Instant),
     /// A member started for a wake: its collab server joined, or waiting
     /// for it gave up.
     Joined(usize),
@@ -1610,6 +1613,21 @@ impl App {
                     self.retry(ix);
                 }
             }
+            // idle since, its cache about to end: a big context is compacted
+            // while it is warm, at a boundary as at a turn's end
+            Ev::Idle(name, at) => {
+                if let Some(i) = agents::find(&self.agents, &name)
+                    && self.agents[i].status == Status::Idle
+                    && self.agents[i].cache.is_some_and(|(t, _)| t == at)
+                    && self.agents[i].context >= IDLE_COMPACT_AT
+                    && !self.waiting
+                    && !self.paused
+                    && !self.works_on(&name)
+                    && let Err(e) = self.agents[i].compact()
+                {
+                    self.error(format!("could not reach @{name}: {e}"));
+                }
+            }
             Ev::Joined(i) => self.joined(i),
         }
     }
@@ -2695,16 +2713,32 @@ impl App {
                 // under way, so a big context is compacted, as after a merge,
                 // and each later call reads less (Fable via semih #6696)
                 let w = if window > 0 { window } else { self.agents[i].window };
+                // so is one whose session began with another system prompt
+                // or tool list, which only a compaction brings it (#7099)
                 if !is_error
                     && !self.waiting
                     && !self.paused
-                    && compacts(self.agents[i].context, w, TURN_COMPACT_AT)
+                    && (compacts(self.agents[i].context, w, TURN_COMPACT_AT) || self.agents[i].prompt_stale)
                     && !self.works_on(&name)
                     && let Err(e) = self.agents[i].compact()
                 {
                     self.error(format!("could not reach @{name}: {e}"));
                 }
                 self.agents[i].on_turn_end(cost, window);
+                // a long cache ends with an hour idle, and the next call
+                // writes the whole context again at twice the input's price:
+                // shortly before, a big one is compacted while it is warm
+                // (Fable via semih #7099 §1.2); a 5m cache has no time for it
+                if let (false, Some((at, ttl)), Some(tx)) = (is_error, self.agents[i].cache, self.tx.clone())
+                    && ttl > IDLE_MARGIN * 2
+                    && self.agents[i].context >= IDLE_COMPACT_AT
+                {
+                    let who = name.clone();
+                    let _ = thread::Builder::new().name("idle".into()).spawn(move || {
+                        thread::sleep(ttl - IDLE_MARGIN);
+                        let _ = tx.send(Ev::Idle(who, at));
+                    });
+                }
                 // tern: a member's /context table once, after its first
                 // turn, so the Context picker has it at once from then on
                 if self.tern
@@ -2786,6 +2820,8 @@ impl App {
                 if after > 0 {
                     self.agents[i].context = after;
                 }
+                // and goes on with this process's system prompt and tools
+                self.agents[i].prompt_taken(&self.paths);
                 // the board it read may be gone from its context: whole again
                 self.hub.forget_board(&name);
                 // a summary may drop what it holds and owes: the board's word
@@ -8179,6 +8215,14 @@ const COMPACT_AT: u64 = 100_000;
 /// is compacted: such turns are many, and at 150k they compact half as
 /// often as at 100k for more saved (semih's token report, #6753).
 const TURN_COMPACT_AT: u64 = 150_000;
+
+/// The context past which a member idle until shortly before its prompt
+/// cache ends is compacted: a summary of ~28k written then costs less than
+/// all of it written again after (Fable via semih #7099 §1.2).
+const IDLE_COMPACT_AT: u64 = 50_000;
+
+/// How long before its prompt cache ends an idle member is compacted.
+const IDLE_MARGIN: Duration = Duration::from_secs(600);
 
 /// How many days the Spend sheet shows what the group spent on.
 const DAYS: usize = 14;
