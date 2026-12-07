@@ -230,6 +230,11 @@ where these rules and what you allowed always are kept, to change them.
 Codex runs with `on-request` approval and `danger-full-access` so it can
 commit to the shared git directory. For a Codex command, Always grants
 session approval. For a file change it approves only the patch shown.
+
+collab's own rules read a command as a POSIX shell's. On Windows a Codex
+member runs PowerShell: there the rules know its paths, redirects and file
+cmdlets (`Set-Content`, `Out-File`, `Remove-Item`), not what a .NET call or
+a script block writes. They catch a member's mistakes; they are no sandbox.
 Both programs receive collab's rule checks. These checks guide members;
 they do not isolate repository data from the programs you run.
 

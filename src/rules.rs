@@ -635,6 +635,12 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
                     return Some(refused(t));
                 }
             }
+            // PowerShell's own writers (Set-Content, Out-File), as tee is
+            _ if ps_writer(name) => {
+                if let Some(t) = ps_written(rest).filter(|t| at(&here, t, &vars).is_some_and(|a| ours(&a))) {
+                    return Some(refused(t));
+                }
+            }
             // a copy reads its sources: only where it writes counts
             "cp" => {
                 if let Some(t) = copied_to(rest)
@@ -745,7 +751,10 @@ fn reads(name: &str, rest: &[&str]) -> bool {
                 || (sub() == Some("fmt") && rest.contains(&"--check"))
         }
         "git" => git_reads(rest),
-        _ => false,
+        // PowerShell's own readers, in any letter case
+        _ => ["get-content", "get-childitem", "get-item", "select-string", "test-path", "resolve-path", "select-object", "measure-object"]
+            .iter()
+            .any(|r| name.eq_ignore_ascii_case(r)),
     }
 }
 
@@ -836,6 +845,39 @@ fn copied_to<'a>(rest: &[&'a str]) -> Option<&'a str> {
         }
     }
     last
+}
+
+/// A PowerShell `command` as the rules read a shell's: its \ is a path's /
+/// (PowerShell escapes with a backtick, not \), and $env:NAME is $NAME.
+fn powershell(command: &str) -> String {
+    let mut out = String::with_capacity(command.len());
+    let mut rest = command;
+    while let Some(c) = rest.chars().next() {
+        if c == '$' && rest.get(1..5).is_some_and(|e| e.eq_ignore_ascii_case("env:")) {
+            out.push('$');
+            rest = &rest[5..];
+            continue;
+        }
+        out.push(if c == '\\' { '/' } else { c });
+        rest = &rest[c.len_utf8()..];
+    }
+    out
+}
+
+/// Whether `name` is a PowerShell command that writes the file it names,
+/// as tee does; PowerShell takes a name in any letter case.
+fn ps_writer(name: &str) -> bool {
+    ["set-content", "add-content", "out-file", "tee-object"].iter().any(|w| name.eq_ignore_ascii_case(w))
+}
+
+/// The file a PowerShell writer's words `rest` name: what follows -Path,
+/// -LiteralPath or -FilePath, else its first word that is no flag nor
+/// follows one (-Value x).
+fn ps_written<'a>(rest: &[&'a str]) -> Option<&'a str> {
+    let flag = |a: &str| ["-path", "-literalpath", "-filepath"].iter().any(|f| a.eq_ignore_ascii_case(f));
+    let after = rest.iter().position(|a| flag(a)).and_then(|i| rest.get(i + 1));
+    let free = |i: &usize| !rest[*i].starts_with('-') && !i.checked_sub(1).is_some_and(|p| rest[p].starts_with('-'));
+    after.copied().or_else(|| (0..rest.len()).find(free).map(|i| rest[i])).or_else(|| rest.iter().copied().find(|a| !a.starts_with('-')))
 }
 
 /// A shell command's words and operators, as far as a redirect's target
@@ -1067,6 +1109,15 @@ pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
         &argv_input
     } else {
         input
+    };
+    // a Codex member's shell on Windows is PowerShell
+    let ps_input;
+    let input = match input["command"].as_str() {
+        Some(c) if cfg!(windows) && tool == "Bash" && e.get("turn_id").is_some() => {
+            ps_input = serde_json::json!({"command": powershell(c)});
+            &ps_input
+        }
+        _ => input,
     };
     let message = closed(data, name, cwd, tool, input)
         .or_else(|| match (tool, input["command"].as_str()) {
@@ -1668,6 +1719,86 @@ mod tests {
         assert!(edit(r"c:\users\u\.collab\p\1\worktrees\Alice\a.rs").is_some());
         assert!(edit(r"c:\USERS\u\.collab\p\1\rules").is_some());
         assert_eq!(edit(r"c:\users\u\.collab\p\1\worktrees\BOB\a.rs"), None);
+    }
+
+    /// A Codex member on Windows runs PowerShell (task 836): its commands
+    /// are held as a shell's are, once their \ and $env: are read.
+    #[test]
+    fn powershell_s_own_commands_are_held_as_a_shell_s() {
+        let data = Path::new("/home/u/.collab/p/1");
+        let cwd = Path::new("/home/u/.collab/p/1/worktrees/bob");
+        let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/home/u")), &powershell(c));
+        // collab's data and another's tree: only a read runs
+        for c in [
+            r"Remove-Item ..\..\rules",
+            r"Remove-Item -Recurse -Force ..\alice",
+            r"Set-Content -Path ..\alice\a.rs -Value x",
+            r"Set-Content ..\..\rules x",
+            r"'x' | Out-File -FilePath ..\..\rules",
+            r"Copy-Item a.rs ..\alice\a.rs",
+            r"Move-Item ..\alice\a.rs a.rs",
+            r"New-Item -ItemType Junction -Path up -Target ..\..",
+            r"cmd /c mklink /J up ..\..",
+            r"[IO.File]::WriteAllText('..\..\rules','x')",
+            r"Remove-Item $env:HOME\.collab -Recurse",
+            r"del ..\..\rules",
+        ] {
+            assert!(said(c).is_some(), "{c}");
+        }
+        for c in [
+            r"Get-Content ..\..\rules",
+            r"get-childitem ..\alice\src",
+            r"Select-String x ..\alice\src\a.rs | Select-Object -First 3",
+            r"Test-Path ..\alice\a.rs",
+            r"git -C ..\alice log --oneline -3",
+        ] {
+            assert_eq!(said(c), None, "{c}");
+        }
+        // in its own tree a file is written by apply_patch, not by a cmdlet
+        for c in [
+            "Set-Content note.txt x",
+            "set-content -Value x -Path note.txt",
+            "'x' | Out-File note.txt",
+            "Add-Content -Force note.txt x",
+            r"(Get-Content src\a.rs) -replace 'a','b' | Set-Content src\a.rs",
+            r"echo x > src\note.txt",
+            "git log | Tee-Object -FilePath log.txt",
+        ] {
+            assert!(said(c).is_some_and(|m| m.contains("Change files with")), "{c}");
+        }
+        for c in ["Set-Content /tmp/note.txt x", "'x' | Out-File -FilePath /tmp/x", "Get-Content note.txt", r"cargo test > $env:TEMP\out.txt"] {
+            assert_eq!(said(c), None, "{c}");
+        }
+        assert_eq!(powershell(r"gc $Env:USERPROFILE\.collab\p"), "gc $USERPROFILE/.collab/p");
+    }
+
+    /// A junction in its own tree opens nothing past it, as a symlink does
+    /// not: Windows makes one with no right a symlink needs (task 836).
+    #[cfg(windows)]
+    #[test]
+    fn a_junction_in_its_own_tree_opens_nothing_past_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path();
+        let cwd = data.join(r"worktrees\bob");
+        std::fs::create_dir_all(cwd.join("src")).unwrap();
+        std::fs::create_dir_all(data.join(r"worktrees\alice\src")).unwrap();
+        let junction = |name: &str, to: &Path| {
+            let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(cwd.join(name)).arg(to).output().unwrap();
+            assert!(made.status.success(), "{made:?}");
+        };
+        junction("up", data);
+        junction("her", &data.join(r"worktrees\alice"));
+        let edit = |p: &str| closed(data, Some("bob"), &cwd, "Edit", &json!({ "file_path": p }));
+        for p in [r"up\check", r"up\worktrees\alice\a.rs", r"her\a.rs", r"her\src\new.rs", "up/main/new.rs"] {
+            assert!(edit(p).is_some_and(|m| m.contains("is collab's")), "{p}");
+        }
+        for p in [r"up\worktrees\bob\src\a.rs", r"src\a.rs"] {
+            assert_eq!(edit(p), None, "{p}");
+        }
+        let shell = |c: &str| redirected(data, Some("bob"), &cwd, None, &powershell(c));
+        assert!(shell(r"Set-Content up\check x").is_some());
+        assert!(shell(r"Remove-Item her\src\a.rs").is_some());
+        assert!(shell(r"Copy-Item src\a.rs her\a.rs").is_some());
     }
 
     #[test]
