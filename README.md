@@ -169,7 +169,7 @@ the commands and keys:
 | `/rewind @name` | take a member's conversation back to before one of its messages; its files stay |
 | `/model @name M` | switch models using a Claude alias such as `sonnet`, a Codex ID such as `openai/gpt-6.2-astra`, or `default`. Omit the model to open the picker. |
 | `/effort @name L` | choose a reasoning effort supported by the member's model, or `default` to use its default |
-| `/btw @name Q` | ask a member a private side question, even mid-turn. Codex answers in a temporary, tool-free fork of its conversation, with a 90-second timeout. |
+| `/btw @name Q` | ask a member a private side question, even mid-turn. Codex answers from the conversation in a temporary, read-only fork with a 90-second timeout. |
 | `/spawn name [model]`, `/kill @name` | add a member, optionally choosing its model, or stop one and take it out (its claimed tasks reopen) |
 | `/rename name` | name this session; `/rename -` takes the name away |
 | `/restart` | rebuild collab (in its own repo), then stop every member and start again |
@@ -270,8 +270,9 @@ chat, the same panels as tern's windows.
 - **Data.** A project's messages, tasks and worktrees live in
   `~/.collab/<project>/<id>/` (`%USERPROFILE%\.collab` on Windows;
   `COLLAB_HOME` moves it). A [Stoolap](https://github.com/stoolap/stoolap)
-  database stores the messages and tasks. Member worktrees are directories
-  on disk. Merging a member's branch brings its commits into the main checkout.
+  database stores the messages and tasks. In a repository with a commit,
+  each member edits its own worktree on `collab/<name>`. Its changes reach
+  the main checkout when its branch merges.
 
 ## Development
 
