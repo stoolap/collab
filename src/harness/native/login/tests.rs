@@ -635,6 +635,10 @@ fn a_terminal_refresh_error_signs_out_and_a_passing_one_keeps_the_sign_in() {
         f.answer_token(status, json!({"error": {"code": code, "message": "rt-1 was sent"}}));
         let err = s.access(&stop).unwrap_err();
         assert_eq!(matches!(&err, Failure::SignIn(_)), ends, "{code}: {err:?}");
+        // the window says it ended, not that none is kept (astra, task 1006)
+        if ends {
+            assert_eq!(err.need(), crate::harness::login::Need::Ended, "{code}");
+        }
         let err = String::from(err);
         assert!(err.contains(code) && !err.contains("rt-1"), "{code}: {err}");
         let on_disk = f.store(&dir).read().unwrap().unwrap();
@@ -643,6 +647,7 @@ fn a_terminal_refresh_error_signs_out_and_a_passing_one_keeps_the_sign_in() {
         assert_eq!(on_disk.client_id.as_deref(), Some(CLIENT), "the client is kept for the next sign-in");
         if ends {
             assert_eq!(Signed::at(f.store(&dir)).err(), Some(missing()));
+            assert_eq!(missing().need(), crate::harness::login::Need::Missing);
         }
     }
 }

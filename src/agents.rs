@@ -173,8 +173,8 @@ pub enum AgentEvent {
     },
     /// The process's session id, to continue it if the process ends.
     Session(String),
-    /// The member needs a sign-in. Reply on success; drop on cancel.
-    LoginNeeded(crate::harness::login::Provider, std::sync::mpsc::Sender<()>),
+    /// The member needs a sign-in, and why. Reply on success; drop on cancel.
+    LoginNeeded(crate::harness::login::Provider, crate::harness::login::Need, std::sync::mpsc::Sender<()>),
     /// The session it was to continue is gone, and its program went on in
     /// a new one (a Codex thread; Claude Code ends over it instead): why,
     /// when known.

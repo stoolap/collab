@@ -25,6 +25,18 @@ pub enum SignInEvent<'a> {
     InvalidAddress(BadAddress),
 }
 
+/// Why the sign-in window opens: the window says it (astra, task 1006).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Need {
+    /// The user asked for it: /login or a model choice.
+    Asked,
+    /// No sign-in is kept.
+    Missing,
+    /// The kept sign-in can no longer be used: its refresh was refused,
+    /// or it does not allow the plan's use.
+    Ended,
+}
+
 /// Why a pasted return address was refused (semih #10462).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BadAddress {

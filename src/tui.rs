@@ -2919,10 +2919,12 @@ impl App {
             a.since.get_or_insert_with(Instant::now);
         }
         match e {
-            AgentEvent::LoginNeeded(provider, reply) => {
+            AgentEvent::LoginNeeded(provider, need, reply) => {
                 if !self.waiting && !self.quit && !self.agents[i].removed && !self.agents[i].stopped {
                     self.open_sign_in(provider);
                     if let Some(group) = self.sign_in.as_mut().filter(|g| g.window.provider == provider) {
+                        // the member's reason, not the /login's that opened it
+                        group.window.need = need;
                         group.waiters.push((i, reply));
                     }
                 }

@@ -209,15 +209,15 @@ enum Reply {
 const SIGN_IN_TIME: Duration = Duration::from_secs(600);
 
 impl SignIn {
-    fn ask(&mut self) {
+    fn ask(&mut self, why: &Failure) {
         if matches!(self.reply, Reply::NotAsked) {
             let (reply, rx) = mpsc::channel();
-            let _ = self.events.send((self.ix, AgentEvent::LoginNeeded(Provider::Codex, reply)));
+            let _ = self.events.send((self.ix, AgentEvent::LoginNeeded(Provider::Codex, why.need(), reply)));
             self.reply = Reply::Waiting(rx, Instant::now() + SIGN_IN_TIME);
         }
     }
 
-    fn recover(&mut self, stop: &AtomicBool) -> Result<(), Failure> {
+    fn recover(&mut self, why: &Failure, stop: &AtomicBool) -> Result<(), Failure> {
         let stopped = || Failure::SignIn("native: sign-in stopped; run `collab login codex`".into());
         if stop.load(Ordering::Acquire) {
             self.reply = Reply::Cancelled;
@@ -231,7 +231,7 @@ impl SignIn {
             self.reply = Reply::NotAsked;
             return Ok(());
         }
-        self.ask();
+        self.ask(why);
         if let Reply::Waiting(rx, end) = std::mem::replace(&mut self.reply, Reply::Cancelled) {
             while !stop.load(Ordering::Acquire) {
                 let left = end.saturating_duration_since(Instant::now());
@@ -260,14 +260,12 @@ impl Login for SignIn {
             Ok(login) => login.access(stop),
             Err(error) => Err(error.clone()),
         };
-        if matches!(got, Err(Failure::SignIn(_))) {
+        if let Err(why @ Failure::SignIn(_)) = &got {
             if self.starting {
-                if let Err(error) = &got {
-                    self.login = Err(error.clone());
-                }
+                self.login = Err(why.clone());
                 return got;
             }
-            self.recover(stop)?;
+            self.recover(&why.clone(), stop)?;
             if let Ok(login) = &mut self.login {
                 return login.access(stop);
             }
@@ -277,8 +275,8 @@ impl Login for SignIn {
 
     fn refused(&mut self, token: &str, stop: &AtomicBool) -> Result<bool, Failure> {
         let got = self.login.as_mut().map_err(|failure| failure.clone())?.refused(token, stop);
-        if matches!(got, Err(Failure::SignIn(_))) {
-            self.recover(stop)?;
+        if let Err(why @ Failure::SignIn(_)) = &got {
+            self.recover(&why.clone(), stop)?;
             // This 401 rejected the request before its stream started.
             return Ok(true);
         }
@@ -388,8 +386,9 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         let _ = super::models::refresh(&url, &mut own.login, &flag);
         own.login.starting = false;
         let _ = tx.send((ix, AgentEvent::Session(own.session.clone())));
-        if own.login.login.is_err() && !flag.load(Ordering::Acquire) {
-            own.login.ask();
+        if let (Err(why), false) = (&own.login.login, flag.load(Ordering::Acquire)) {
+            let why = why.clone();
+            own.login.ask(&why);
         }
         if let Some(why) = gone {
             let _ = tx.send((ix, AgentEvent::SessionGone(why)));
@@ -1125,6 +1124,34 @@ mod tests {
         }
         fn refused(&mut self, _: &str, _: &AtomicBool) -> Result<bool, Failure> {
             Ok(false)
+        }
+    }
+
+    /// astra, task 1006: a member's sign-in request says why, as its
+    /// login failed: none kept, or one that can no longer be used (a
+    /// refused refresh: login's tests give its failure that need).
+    #[test]
+    fn a_sign_in_request_says_why() {
+        use crate::harness::login::Need;
+        struct Fails(Failure);
+        impl Login for Fails {
+            fn access(&mut self, _: &AtomicBool) -> Result<String, Failure> {
+                Err(self.0.clone())
+            }
+            fn refused(&mut self, _: &str, _: &AtomicBool) -> Result<bool, Failure> {
+                Ok(false)
+            }
+        }
+        for (failure, need) in [(auth::NOT_SIGNED_IN, Need::Missing), ("signed out", Need::Ended)] {
+            let (tx, events) = mpsc::channel();
+            let login: Box<dyn Login> = Box::new(Fails(Failure::SignIn(failure.into())));
+            let mut s = SignIn { ix: 0, events: tx, reply: Reply::NotAsked, starting: false, login: Ok(login) };
+            let asked = std::thread::spawn(move || s.access(&AtomicBool::new(false)));
+            let Ok((0, AgentEvent::LoginNeeded(Provider::Codex, got, reply))) = events.recv_timeout(Duration::from_secs(5)) else { panic!("no sign-in asked") };
+            assert_eq!(got, need, "{failure}");
+            // the window canceled: the access fails, nothing waits on
+            drop(reply);
+            assert!(asked.join().unwrap().is_err());
         }
     }
 

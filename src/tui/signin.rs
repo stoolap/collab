@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::harness::login::{BadAddress, Provider, SignInEvent};
+use crate::harness::login::{BadAddress, Need, Provider, SignInEvent};
 
 const WAIT: Duration = Duration::from_secs(600);
 const MAX_ADDRESS: usize = 16 * 1024;
@@ -65,8 +65,8 @@ pub(super) struct Window {
     submitted: bool,
     invalid: Option<BadAddress>,
     failure: Option<String>,
-    /// A sign-in was there and can no longer be used, as it opened.
-    expired: bool,
+    /// Why it opened: a waiting member's reason, else the user's ask.
+    pub(super) need: Need,
 }
 
 pub(super) struct Group {
@@ -123,9 +123,6 @@ impl super::App {
 
 impl Window {
     pub(super) fn new(provider: Provider) -> Self {
-        // a usable record, yet a member asks to sign in: its refresh was
-        // refused
-        let expired = provider.ready() == Ok(true);
         Self {
             provider,
             end: Instant::now() + WAIT,
@@ -135,7 +132,7 @@ impl Window {
             submitted: false,
             invalid: None,
             failure: None,
-            expired,
+            need: Need::Asked,
         }
     }
 
@@ -281,9 +278,14 @@ impl Window {
     /// names.
     fn before(&self, waiting: &[&str]) -> [String; 2] {
         let name = self.provider.name();
-        let lack = if self.expired { "has expired" } else { "is missing" };
+        let page = format!("Your browser opens the {name} sign-in page.");
+        let lack = match self.need {
+            Need::Asked if waiting.is_empty() => return [format!("Sign in to {name}."), page],
+            Need::Asked | Need::Missing => "is missing",
+            Need::Ended => "can no longer be used",
+        };
         let who = match waiting {
-            [] => return [format!("The {name} sign-in {lack}."), format!("Your browser opens the {name} sign-in page.")],
+            [] => return [format!("The {name} sign-in {lack}."), page],
             [one] => format!("@{one} is waiting"),
             [some @ .., last] => format!("@{} and @{last} are waiting", some.join(", @")),
         };
@@ -313,7 +315,9 @@ impl Window {
     pub(super) fn tern<M: Clone + Send + Sync + 'static>(&self, waiting: &[&str], msg: impl Fn(Action) -> M) -> tern_sdk::Node<M> {
         use tern_sdk::ui;
         let mut body = ui::col().key("body").gap(ui::Gap::Sm);
-        if let Some((url, port)) = &self.address {
+        // the link is not shown: its state is this attempt's (astra, task
+        // 1006); Open and Copy take it
+        if let Some((_, port)) = &self.address {
             let [first, second, left] = self.steps(*port);
             body = body
                 .child(ui::text(first).key("first"))
@@ -324,7 +328,6 @@ impl Window {
                         .child(ui::button("Open sign-in page").key("open").on_click(msg(Action::Open)))
                         .child(ui::button("Copy sign-in link").key("copy").on_click(msg(Action::Copy))),
                 )
-                .child(ui::text(ui::span(url.clone()).href(url.clone())).key("address"))
                 .child(ui::text(second).key("second"));
             // a field the paste goes to, as the terminal's: Tern's keys
             // and pastes come to the window, not to the field
@@ -395,12 +398,11 @@ impl Window {
         let link = Style::default().fg(Color::Cyan);
         row(Line::styled(" Cancel [Esc] ", link), Some(Action::Cancel));
         row(Line::raw(""), None);
-        if let Some((url, port)) = &self.address {
+        if let Some((_, port)) = &self.address {
             let [first, second, left] = self.steps(*port);
             row(Line::raw(first), None);
             row(Line::styled(" Open sign-in page [Ctrl+O] ", link), Some(Action::Open));
             row(Line::styled(" Copy sign-in link [Ctrl+C] ", link), Some(Action::Copy));
-            row(Line::styled(url, link), Some(Action::Open));
             row(Line::raw(""), None);
             row(Line::raw(second), None);
             // the field: a bar the width of the window, less its count
@@ -411,6 +413,9 @@ impl Window {
             };
             let width = (inner.width as usize).saturating_sub(count.chars().count() + 3).max(20);
             row(Line::from(vec![Span::styled(format!(" {text:<width$}"), style), Span::raw(format!("  {count}"))]), None);
+            if !self.input.is_empty() && !self.submitted {
+                row(Line::styled(" Submit return address [Enter] ", link), Some(Action::Submit));
+            }
             if let Some((said, error)) = self.verdict(*port) {
                 row(if error { Line::styled(said, Style::default().fg(Color::Red)) } else { Line::raw(said) }, None);
             }
@@ -447,7 +452,7 @@ mod tests {
         let mut app = App::offline(&["ann", "bob"]);
         let replies = std::array::from_fn(|i| {
             let (reply, rx) = mpsc::channel();
-            app.agent_event(i, AgentEvent::LoginNeeded(Provider::Codex, reply));
+            app.agent_event(i, AgentEvent::LoginNeeded(Provider::Codex, Need::Missing, reply));
             rx
         });
         assert_eq!(app.sign_in.as_ref().unwrap().waiters.len(), 2);
@@ -467,17 +472,29 @@ mod tests {
         let (mut app, replies) = waiting();
         app.input.set("keep the draft".into());
         let (_, send, returned) = attach(&mut app);
-        send.send(Event::Address("http://127.0.0.1:55444/authorize".into(), 1455)).unwrap();
+        let link = "http://127.0.0.1:55444/authorize?state=LINKSTATE";
+        send.send(Event::Address(link.into(), 1455)).unwrap();
         app.poll_sign_in();
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+        let tern = |app: &App| serde_json::to_string(&app.sign_in.as_ref().unwrap().window.tern(&[], |_| ()).to_json()).unwrap();
+        // the link's state is the attempt's: neither front end shows it,
+        // Copy gives it (astra, task 1006)
+        term.draw(|f| app.draw(f)).unwrap();
+        let frame = crate::tui::buffer_text(term.backend().buffer(), false);
+        assert!(!frame.contains("LINKSTATE") && !tern(&app).contains("LINKSTATE"), "{frame}");
+        assert!(!frame.contains("[Enter]"), "{frame}");
+        assert_eq!(app.sign_in.as_mut().unwrap().window.act(Action::Copy), Some(link));
         let return_address = "http://127.0.0.1:1455/auth/callback?state=test&code=HIDDEN";
         app.handle(Ev::Paste(return_address.into()));
-        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
         term.draw(|f| app.draw(f)).unwrap();
         let frame = crate::tui::buffer_text(term.backend().buffer(), false);
         assert!(frame.contains("••••••••") && frame.contains("waits for the user") && !frame.contains("HIDDEN"), "{frame}");
         // its start shows, and its length; not its state (semih #10462)
         let count = format!("{} characters", return_address.len());
         assert!(frame.contains("http://127.0.0.1:1455/auth/callback?••••••••") && frame.contains(&count) && !frame.contains("state=test"), "{frame}");
+        assert!(!tern(&app).contains("HIDDEN") && !tern(&app).contains("state=test"));
+        // the terminal says which key sends it
+        assert!(frame.contains("Submit return address [Enter]"), "{frame}");
         app.key(KeyEvent::from(KeyCode::Enter));
         assert_eq!(returned.try_recv().unwrap(), return_address);
         send.send(Event::Invalid(BadAddress::Attempt)).unwrap();
@@ -540,13 +557,38 @@ mod tests {
         );
         assert_eq!(w.before(&["ann", "bob", "cy"])[0], "@ann, @bob and @cy are waiting: the ChatGPT sign-in is missing.");
         assert!(w.before(&["ann", "bob"])[1].ends_with("the waiting messages."));
-        w.expired = true;
-        assert_eq!(w.before(&[]), ["The ChatGPT sign-in has expired.", "Your browser opens the ChatGPT sign-in page."]);
+        w.need = Need::Ended;
+        assert_eq!(w.before(&["ann"])[0], "@ann is waiting: the ChatGPT sign-in can no longer be used.");
         let [first, second, left] = w.steps(1455);
         assert!(
             first.starts_with("1. Sign in in the browser.") && second.contains("127.0.0.1:1455") && left == "This sign-in attempt ends in 10 min.",
             "{left}"
         );
+    }
+
+    /// astra, task 1006: the window says why it opened, from where it
+    /// opened: /login is the user's ask, whatever is kept; a member's
+    /// request brings its own reason.
+    #[test]
+    fn the_window_says_why_it_opened() {
+        let mut app = App::offline(&["ann"]);
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+        let mut frame = |app: &App| {
+            term.draw(|f| app.draw(f)).unwrap();
+            crate::tui::buffer_text(term.backend().buffer(), false)
+        };
+        app.submit("/login codex");
+        let shown = frame(&app);
+        assert!(shown.contains("Sign in to ChatGPT.") && !shown.contains("expired") && !shown.contains("missing"), "{shown}");
+        let (reply, _rx) = mpsc::channel();
+        app.agent_event(0, AgentEvent::LoginNeeded(Provider::Codex, Need::Ended, reply));
+        let shown = frame(&app);
+        assert!(shown.contains("@ann is waiting: the ChatGPT sign-in can no longer be used."), "{shown}");
+        app.key(KeyEvent::from(KeyCode::Esc));
+        let (reply, _rx) = mpsc::channel();
+        app.agent_event(0, AgentEvent::LoginNeeded(Provider::Codex, Need::Missing, reply));
+        let shown = frame(&app);
+        assert!(shown.contains("@ann is waiting: the ChatGPT sign-in is missing."), "{shown}");
     }
 
     #[test]

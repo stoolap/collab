@@ -694,7 +694,7 @@ fn relogin(paths: &Paths, opts: &Options, fake: &Fake, home: &std::path::Path) {
     let wait_login = |a: &mut Agent, rx: &Receiver<(usize, AgentEvent)>| loop {
         match rx.recv_timeout(Duration::from_secs(3)).unwrap().1 {
             AgentEvent::Session(s) => a.session = Some(s),
-            AgentEvent::LoginNeeded(collab::harness::login::Provider::Codex, reply) => break reply,
+            AgentEvent::LoginNeeded(collab::harness::login::Provider::Codex, _, reply) => break reply,
             AgentEvent::TurnEnd { error, .. } => panic!("ended before asking for sign-in: {error}"),
             _ => {}
         }

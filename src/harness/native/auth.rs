@@ -32,6 +32,14 @@ pub enum Failure {
     Other(String),
 }
 
+impl Failure {
+    /// Why a member that failed so asks the user to sign in.
+    pub fn need(&self) -> crate::harness::login::Need {
+        use crate::harness::login::Need;
+        if matches!(self, Self::SignIn(m) if m == NOT_SIGNED_IN) { Need::Missing } else { Need::Ended }
+    }
+}
+
 impl std::fmt::Display for Failure {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
