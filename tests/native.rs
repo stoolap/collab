@@ -93,6 +93,13 @@ impl Fake {
                         let _ = write!(s, "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{models}", models.len());
                         return;
                     }
+                    if head.starts_with("POST /api/accounts/oauth/token ") {
+                        let mut ignored = vec![0; len];
+                        rd.read_exact(&mut ignored).unwrap();
+                        let body = r#"{"error":{"code":"invalid_grant"}}"#;
+                        let _ = write!(s, "HTTP/1.1 400 Bad Request\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+                        return;
+                    }
                     let mut body = vec![0; len];
                     rd.read_exact(&mut body).unwrap();
                     // the head first: a test that waits for the body reads both
@@ -653,4 +660,116 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     assert!(said[summary].contains("This is a summary of the earlier conversation"), "{}", said[summary]);
     assert!(at(r#""kept""#) < summary && summary < at(r#""later""#) && at(r#""later""#) < at("Go on."), "{said:?}");
     c.kill();
+
+    // All earlier workers have stopped. The login and Responses routes
+    // below are fake and use the same temporary home as the rest of the test.
+    unsafe {
+        std::env::remove_var("COLLAB_NATIVE_TOKEN");
+        std::env::set_var("COLLAB_AUTH_URL", fake.url.strip_suffix("/v1").unwrap());
+    }
+    relogin(&paths, &opts, &fake, &tmp.path().join("home"));
+}
+
+fn relogin(paths: &Paths, opts: &Options, fake: &Fake, home: &std::path::Path) {
+    let mut a = Agent::new("recover", paths.root.clone(), None, None);
+    a.model = Some("native/gpt-test".into());
+    let (tx, rx) = channel::<(usize, AgentEvent)>();
+    let store = collab::store::Session::new(stoolap::Database::open(&paths.dsn).unwrap()).unwrap();
+    let record = home.join("codex-login.json");
+    let save = |token: &str| {
+        std::fs::write(
+            &record,
+            serde_json::json!({
+                "issuer": fake.url.strip_suffix("/v1").unwrap(), "client_id": "fake-client",
+                "access_token": token, "refresh_token": "fake-refresh", "scopes": ["chatgpt.tokens.use.direct"],
+                "expires_at": chrono::Utc::now().timestamp() + 3600
+            })
+            .to_string(),
+        )
+        .unwrap();
+    };
+    let wait_login = |a: &mut Agent, rx: &Receiver<(usize, AgentEvent)>| loop {
+        match rx.recv_timeout(Duration::from_secs(3)).unwrap().1 {
+            AgentEvent::Session(s) => a.session = Some(s),
+            AgentEvent::LoginNeeded(collab::harness::login::Provider::Codex, reply) => break reply,
+            AgentEvent::TurnEnd { error, .. } => panic!("ended before asking for sign-in: {error}"),
+            _ => {}
+        }
+    };
+    let saved_once = |session: &str, text: &str| {
+        let end = Instant::now() + Duration::from_secs(3);
+        loop {
+            let mut items = Vec::new();
+            store.items_of(session, &mut items).unwrap();
+            let count = items.iter().filter(|i| i.get().contains(text)).count();
+            if count != 0 || Instant::now() >= end {
+                assert_eq!(count, 1, "{items:?}");
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    };
+
+    // Startup signals a missing login, but the turn has not sent any POST.
+    let (n, lists) = (fake.requests(), fake.lists());
+    a.tell(0, "Keep this before login.".into(), paths, opts, 0, &tx).unwrap();
+    let reply = wait_login(&mut a, &rx);
+    let session = a.session.clone().unwrap();
+    saved_once(&session, "Keep this before login.");
+    assert_eq!(fake.requests(), n);
+    // Stop without completing the window. The queued follow-up does not open a second one.
+    a.interrupt().unwrap();
+    let (_, failed) = turn(&mut a, &rx, |_, _| {});
+    assert!(failed.unwrap().contains("sign-in stopped"));
+    assert!(reply.send(()).is_err());
+    let (_, failed) = tell(&mut a, "Do not reopen the cancelled window.", paths, opts, &tx, &rx);
+    assert!(failed.unwrap().contains("not signed in"));
+    assert_eq!(fake.requests(), n);
+    a.kill();
+
+    let (tx, rx) = channel();
+    let mut a = Agent::new("recover", paths.root.clone(), None, Some(session.clone()));
+    a.model = Some("native/gpt-test".into());
+    a.tell(0, "Keep this through shutdown.".into(), paths, opts, 0, &tx).unwrap();
+    let reply = wait_login(&mut a, &rx);
+    saved_once(&session, "Keep this through shutdown.");
+    a.kill();
+    while !matches!(rx.recv_timeout(Duration::from_secs(3)).unwrap().1, AgentEvent::Exited) {}
+    assert!(reply.send(()).is_err());
+
+    // Restart uses the kept session, not a second copy or an automatic replay.
+    let (tx, rx2) = channel::<(usize, AgentEvent)>();
+    let mut a = Agent::new("recover", paths.root.clone(), None, Some(session.clone()));
+    a.model = Some("native/gpt-test".into());
+    a.tell(0, "Continue after restart.".into(), paths, opts, 0, &tx).unwrap();
+    let reply = wait_login(&mut a, &rx2);
+    saved_once(&session, "Keep this before login.");
+    saved_once(&session, "Keep this through shutdown.");
+    saved_once(&session, "Continue after restart.");
+    assert_eq!(fake.requests(), n);
+    save("signed-in");
+    reply.send(()).unwrap();
+    assert!(turn(&mut a, &rx2, |_, _| {}).1.is_none());
+    assert_eq!((fake.requests(), fake.lists()), (n + 1, lists));
+    let said = input(&fake.body(n));
+    assert_eq!(said.iter().filter(|i| i.contains("Keep this before login.")).count(), 1);
+
+    // A stream that ran a tool is accepted once. The next round's HTTP 401
+    // rejects it before streaming; only that same round is retried after sign-in.
+    fake.then(Reply::Sse(call("auth-post", "post", serde_json::json!({"kind":"finding","body":"sign-in effect once"}))));
+    fake.then(Reply::Refuse(401, serde_json::json!({"error": {"code": "invalid_token"}})));
+    a.tell(0, "Keep the tool result.".into(), paths, opts, 0, &tx).unwrap();
+    let reply = wait_login(&mut a, &rx2);
+    saved_once(&session, "Keep the tool result.");
+    assert_eq!(fake.requests(), n + 3);
+    save("signed-in-again");
+    reply.send(()).unwrap();
+    assert!(turn(&mut a, &rx2, |_, _| {}).1.is_none());
+    assert_eq!(fake.requests(), n + 4);
+    assert_eq!(fake.body(n + 2), fake.body(n + 3));
+    assert!(fake.head(n + 3).contains("Bearer signed-in-again"));
+    let mut recent = Vec::new();
+    opts.hub.as_ref().unwrap().read(|s| s.recent(100, &mut recent)).unwrap();
+    assert_eq!(recent.iter().filter(|m| m.body == "sign-in effect once").count(), 1);
+    a.kill();
 }

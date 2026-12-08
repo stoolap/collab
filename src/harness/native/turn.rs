@@ -79,7 +79,7 @@ pub fn send(
             return Err(Error::Status(429, responses::meaning(super::USAGE_LIMIT, None).unwrap_or_default()));
         }
         // a sign-in that fails here sends nothing: no try
-        let token = login.access(stop).map_err(Error::Failed)?;
+        let token = login.access(stop).map_err(login_error)?;
         tried.tries += 1;
         (tried.status, tried.code) = (None, None);
         let bearer = format!("Bearer {token}");
@@ -92,7 +92,7 @@ pub fn send(
         match &got {
             Err(Error::Status(401, _)) if !renewed => {
                 renewed = true;
-                if login.refused(&token, stop).map_err(Error::Failed)? {
+                if login.refused(&token, stop).map_err(login_error)? {
                     continue;
                 }
             }
@@ -106,6 +106,10 @@ pub fn send(
         }
         return got;
     }
+}
+
+fn login_error(failure: super::auth::Failure) -> Error {
+    Error::Failed(failure.into())
 }
 
 /// What a request's tries came to, besides its answer (task 943).
@@ -532,15 +536,22 @@ impl Member<'_> {
     /// Runs the turn for `text` on `items`, the conversation, which it adds
     /// to; tells `emit` what happens, the turn's end last.
     pub fn turn(&mut self, text: &str, set: &Settings, tools: &RawValue, items: &mut Vec<Box<RawValue>>, emit: &mut dyn FnMut(AgentEvent)) {
-        if self.auto
-            && self.context >= compact_at(set.window)
-            && let Err(error) = self.compact(set, tools, items, true, emit)
-        {
-            return emit(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: 0.0, window: 0, error });
+        let user = item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}));
+        // Authentication can stop before the first request. Keep the user
+        // item before that wait, including when a compaction comes first.
+        if let Err(e) = self.store.items_add(self.session, std::slice::from_ref(&user)) {
+            return emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: format!("collab cannot keep the conversation: {e}") });
+        }
+        if self.auto && self.context >= compact_at(set.window) {
+            if let Err(error) = self.compact_before(set, tools, items, true, Some(&user), emit) {
+                items.push(user);
+                return emit(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: 0.0, window: 0, error });
+            }
+        } else {
+            items.push(user);
         }
         // items[kept..] are not in the store yet
         let mut kept = items.len();
-        items.push(item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]})));
         let mut pending: Vec<Pending> = Vec::new();
         let (mut said, mut thought) = (String::new(), String::new());
         // in plan mode, the last message: its plan block goes to the group
@@ -682,6 +693,18 @@ impl Member<'_> {
         auto: bool,
         emit: &mut dyn FnMut(AgentEvent),
     ) -> Result<(), String> {
+        self.compact_before(set, tools, items, auto, None, emit)
+    }
+
+    fn compact_before(
+        &mut self,
+        set: &Settings,
+        tools: &RawValue,
+        items: &mut Vec<Box<RawValue>>,
+        auto: bool,
+        next: Option<&RawValue>,
+        emit: &mut dyn FnMut(AgentEvent),
+    ) -> Result<(), String> {
         // items[from..] are sent: a request too long for the window drops
         // the oldest user turn whole, so no output loses its call (codex
         // drops the oldest item)
@@ -776,6 +799,9 @@ impl Member<'_> {
         // the next request's prefix is new anyway: it takes the
         // instructions as they are now, kept with the items or neither (950)
         let fresh = Some((self.fresh)()).filter(|f| f != self.instructions);
+        if let Some(user) = next {
+            new.push(user.to_owned());
+        }
         self.store.items_set(self.session, &new, fresh.as_deref()).map_err(|e| format!("collab cannot keep the compaction: {e}"))?;
         *items = new;
         if let Some(f) = fresh {
@@ -2000,10 +2026,10 @@ mod tests {
     struct NoSignIn;
 
     impl Login for NoSignIn {
-        fn access(&mut self, _: &AtomicBool) -> Result<String, String> {
+        fn access(&mut self, _: &AtomicBool) -> Result<String, super::super::auth::Failure> {
             Err("signed out".into())
         }
-        fn refused(&mut self, _: &str, _: &AtomicBool) -> Result<bool, String> {
+        fn refused(&mut self, _: &str, _: &AtomicBool) -> Result<bool, super::super::auth::Failure> {
             Ok(false)
         }
     }

@@ -2791,6 +2791,9 @@ impl App {
             a.since.get_or_insert_with(Instant::now);
         }
         match e {
+            // The sign-in window takes this reply in task 973. Until then
+            // dropping it stops the request with the CLI sign-in hint.
+            AgentEvent::LoginNeeded(..) => {}
             // the /context the person asked for: its table goes to the
             // sheet, not the stream
             AgentEvent::Delta(_) if self.agents[i].context_asked => {}

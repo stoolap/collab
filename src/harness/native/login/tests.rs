@@ -566,7 +566,7 @@ fn stop_ends_a_wait_for_the_lock() {
     let (dir, mut s) = kept(&f, &signed(now() + 60));
     let _held = f.store(&dir).lock(&AtomicBool::new(false)).unwrap();
     let t = Instant::now();
-    assert_eq!(s.access(&AtomicBool::new(true)).unwrap_err(), http::Error::Stopped.to_string());
+    assert_eq!(s.access(&AtomicBool::new(true)).unwrap_err(), Failure::Other(http::Error::Stopped.to_string()));
     assert!(t.elapsed() < Duration::from_millis(500));
     assert!(f.log.lock().unwrap().is_empty());
 }
@@ -601,17 +601,20 @@ fn a_terminal_refresh_error_signs_out_and_a_passing_one_keeps_the_sign_in() {
         (401, "refresh_token_invalidated", true),
         (401, "invalid_client", false),
         (503, "temporarily_unavailable", false),
+        (503, "invalid_grant", false),
     ] {
         let (dir, mut s) = kept(&f, &signed(now() + 60));
         f.answer_token(status, json!({"error": {"code": code, "message": "rt-1 was sent"}}));
         let err = s.access(&stop).unwrap_err();
+        assert_eq!(matches!(&err, Failure::SignIn(_)), ends, "{code}: {err:?}");
+        let err = String::from(err);
         assert!(err.contains(code) && !err.contains("rt-1"), "{code}: {err}");
         let on_disk = f.store(&dir).read().unwrap().unwrap();
         assert_eq!(on_disk.refresh_token.is_none(), ends, "{code}");
         assert_eq!(err.contains("run `collab login codex`"), ends, "{code}: {err}");
         assert_eq!(on_disk.client_id.as_deref(), Some(CLIENT), "the client is kept for the next sign-in");
         if ends {
-            assert_eq!(Signed::at(f.store(&dir)).err().as_deref(), Some(NOT_SIGNED_IN));
+            assert_eq!(Signed::at(f.store(&dir)).err(), Some(missing()));
         }
     }
 }
@@ -632,7 +635,7 @@ fn a_refresh_the_network_cuts_keeps_the_sign_in() {
     store.write(&signed(now() + 60)).unwrap();
     let mut s = Signed::at(Store { dir: dir.path().to_owned(), issuer: store.issuer.clone() }).unwrap();
     let err = s.access(&AtomicBool::new(false)).unwrap_err();
-    assert!(err.contains("the sign-in is kept"), "{err}");
+    assert!(matches!(&err, Failure::Other(message) if message.contains("the sign-in is kept")), "{err:?}");
     assert!(store.read().unwrap().unwrap().refresh_token.is_some());
 }
 
@@ -642,7 +645,7 @@ fn without_the_plan_s_scope_the_sign_in_is_kept_but_sends_nothing() {
     let mut rec = signed(now() + 3600);
     rec.scopes.retain(|s| s != DIRECT);
     let (_dir, mut s) = kept(&f, &rec);
-    let err = s.access(&AtomicBool::new(false)).unwrap_err();
+    let err = String::from(s.access(&AtomicBool::new(false)).unwrap_err());
     assert!(err.contains("does not allow the plan's use"), "{err}");
 }
 
@@ -669,7 +672,7 @@ fn a_new_sign_in_without_the_plan_s_scope_keeps_none_of_the_old_one() {
     let on_disk = f.store(&dir).read().unwrap().unwrap();
     assert_eq!((on_disk.access_token.as_deref(), on_disk.scopes.len()), (Some("at-2"), 0));
     assert!(!listed.exists());
-    let err = Signed::at(f.store(&dir)).unwrap().access(&AtomicBool::new(false)).unwrap_err();
+    let err = String::from(Signed::at(f.store(&dir)).unwrap().access(&AtomicBool::new(false)).unwrap_err());
     assert!(err.contains("does not allow the plan's use"), "{err}");
 }
 
@@ -680,7 +683,7 @@ fn a_refresh_that_narrows_the_scope_returns_no_token() {
     let mut g = granted("at-2", "rt-2");
     g["scope"] = "openid offline_access".into();
     f.answer_token(200, g);
-    let err = s.access(&AtomicBool::new(false)).unwrap_err();
+    let err = String::from(s.access(&AtomicBool::new(false)).unwrap_err());
     assert!(err.contains("does not allow the plan's use"), "{err}");
     assert_eq!(f.sent(TOKEN).len(), 1);
 }
@@ -690,7 +693,7 @@ fn a_sign_in_kept_for_one_server_is_never_sent_to_another() {
     let (a, b) = (Fake::start(), Fake::start());
     let (dir, _) = kept(&a, &signed(now() + 60));
     let stop = AtomicBool::new(false);
-    let err = Signed::at(b.store(&dir)).err().unwrap();
+    let err = String::from(Signed::at(b.store(&dir)).err().unwrap());
     assert!(err.contains("another authorization server"), "{err}");
     let err = sign_out_at(&b.store(&dir), &stop, Duration::ZERO).unwrap_err();
     assert!(err.contains("another authorization server"), "{err}");
@@ -737,7 +740,7 @@ fn sign_out_of_a_grant_with_no_refresh_token_revokes_its_access_token() {
     assert_eq!(sign_out_at(&f.store(&dir), &AtomicBool::new(false), Duration::ZERO).unwrap(), "Signed out.");
     let sent = f.sent(REVOKE);
     assert_eq!((pair(&sent[0], "token"), pair(&sent[0], "token_type_hint")), (Some("at-1"), Some("access_token")));
-    assert_eq!(Signed::at(f.store(&dir)).err().as_deref(), Some(NOT_SIGNED_IN));
+    assert_eq!(Signed::at(f.store(&dir)).err(), Some(missing()));
     assert_eq!(f.store(&dir).read().unwrap().unwrap().client_id.as_deref(), Some(CLIENT));
 }
 
@@ -899,9 +902,9 @@ fn a_models_list_outlived_by_its_sign_in_is_not_kept() {
 fn with_no_sign_in_kept_a_member_is_told_to_sign_in() {
     let dir = tempfile::tempdir().unwrap();
     let store = || Store { dir: dir.path().to_owned(), issuer: ISSUER.into() };
-    assert_eq!(Signed::at(store()).err().as_deref(), Some(NOT_SIGNED_IN));
+    assert_eq!(Signed::at(store()).err(), Some(missing()));
     store().write(&Record { host_id: "h".into(), ..Record::default() }).unwrap();
-    assert_eq!(Signed::at(store()).err().as_deref(), Some(NOT_SIGNED_IN));
+    assert_eq!(Signed::at(store()).err(), Some(missing()));
 }
 
 #[test]

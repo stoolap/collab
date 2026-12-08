@@ -33,7 +33,7 @@ use sha2::{Digest, Sha256};
 
 use crate::harness::login::SignInEvent;
 
-use super::auth::{Login, NOT_SIGNED_IN, local};
+use super::auth::{Failure, Login, NOT_SIGNED_IN, local};
 use super::http;
 
 /// OpenAI's authorization server.
@@ -720,21 +720,21 @@ pub struct Signed {
 
 impl Signed {
     /// The sign-in `collab login codex` kept.
-    pub fn load() -> Result<Signed, String> {
+    pub fn load() -> Result<Signed, Failure> {
         Signed::at(Store::here()?)
     }
 
-    fn at(store: Store) -> Result<Signed, String> {
-        let rec = store.read()?.filter(|r| r.access_token.is_some()).ok_or(NOT_SIGNED_IN)?;
+    fn at(store: Store) -> Result<Signed, Failure> {
+        let rec = store.read()?.filter(|r| r.access_token.is_some()).ok_or_else(missing)?;
         Ok(Signed { store, rec })
     }
 
     /// Refreshes the access token under the lock: one another process
     /// refreshed while this waited is taken as it is, unless it is due too
     /// or is the `refused` one.
-    fn refresh(&mut self, refused: Option<&str>, stop: &AtomicBool) -> Result<(), String> {
+    fn refresh(&mut self, refused: Option<&str>, stop: &AtomicBool) -> Result<(), Failure> {
         let _lock = self.store.lock(stop)?;
-        let kept = self.store.read()?.filter(|r| r.access_token.is_some()).ok_or(NOT_SIGNED_IN)?;
+        let kept = self.store.read()?.filter(|r| r.access_token.is_some()).ok_or_else(missing)?;
         let now = chrono::Utc::now().timestamp();
         self.rec = kept;
         // a token another process refreshed is taken: due, or the refused
@@ -762,38 +762,42 @@ impl Signed {
                 "refresh_token_reused",
                 "unauthorized",
             ];
-            if AGAIN.contains(&c.as_str()) {
+            if (400..500).contains(&status) && AGAIN.contains(&c.as_str()) {
                 self.rec.sign_out();
                 self.store.write(&self.rec)?;
-                return Err(format!("native: the ChatGPT sign-in ended ({c}): run `collab login codex`"));
+                return Err(Failure::SignIn(format!("native: the ChatGPT sign-in ended ({c}): run `collab login codex`")));
             }
             if c == "invalid_client" {
                 return Err("native: OpenAI refused collab's client (invalid_client); the sign-in is kept".into());
             }
-            return Err(format!("native: the token refresh failed (HTTP {status}, {c}); the sign-in is kept"));
+            return Err(format!("native: the token refresh failed (HTTP {status}, {c}); the sign-in is kept").into());
         }
         let g: Granted = serde_json::from_str(&text).map_err(|_| "the token answer is not as OpenAI's page has it; the sign-in is kept")?;
         self.rec.take(g, now);
-        self.store.write(&self.rec)
+        Ok(self.store.write(&self.rec)?)
     }
+}
+
+fn missing() -> Failure {
+    Failure::SignIn(NOT_SIGNED_IN.into())
 }
 
 impl Login for Signed {
     /// The access token, refreshed first when it is due; none without the
     /// plan's scope, checked on the token it returns.
-    fn access(&mut self, stop: &AtomicBool) -> Result<String, String> {
+    fn access(&mut self, stop: &AtomicBool) -> Result<String, Failure> {
         if self.rec.due(chrono::Utc::now().timestamp()) {
             self.refresh(None, stop)?;
         }
         if !self.rec.scopes.iter().any(|s| s == DIRECT) {
-            return Err("native: the ChatGPT sign-in does not allow the plan's use; run `collab login codex` and allow it".into());
+            return Err(Failure::SignIn("native: the ChatGPT sign-in does not allow the plan's use; run `collab login codex` and allow it".into()));
         }
-        self.rec.access_token.clone().ok_or_else(|| NOT_SIGNED_IN.into())
+        self.rec.access_token.clone().ok_or_else(missing)
     }
 
     /// A newer token when another process has one, else one refreshed,
     /// once the server allows it.
-    fn refused(&mut self, token: &str, stop: &AtomicBool) -> Result<bool, String> {
+    fn refused(&mut self, token: &str, stop: &AtomicBool) -> Result<bool, Failure> {
         self.refresh(Some(token), stop)?;
         Ok(self.rec.access_token.as_deref().is_some_and(|t| t != token))
     }

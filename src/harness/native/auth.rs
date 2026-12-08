@@ -25,13 +25,48 @@ pub const SERVICE: &str = "https://api.openai.com/v1";
 /// Why a member has no login, and what to do.
 pub const NOT_SIGNED_IN: &str = "native: not signed in; run `collab login codex`";
 
+/// Whether a failed token operation needs a new sign-in, rather than a retry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Failure {
+    SignIn(String),
+    Other(String),
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::SignIn(message) | Self::Other(message) => f.write_str(message),
+        }
+    }
+}
+
+impl From<String> for Failure {
+    fn from(message: String) -> Self {
+        Self::Other(message)
+    }
+}
+
+impl From<&str> for Failure {
+    fn from(message: &str) -> Self {
+        message.to_owned().into()
+    }
+}
+
+impl From<Failure> for String {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::SignIn(message) | Failure::Other(message) => message,
+        }
+    }
+}
+
 /// A login: the token each request carries.
 pub trait Login: Send {
     /// The access token for the next request.
-    fn access(&mut self, stop: &AtomicBool) -> Result<String, String>;
+    fn access(&mut self, stop: &AtomicBool) -> Result<String, Failure>;
     /// The service refused `token` (HTTP 401): true when a new token is
     /// to be tried, once; false when the member stops.
-    fn refused(&mut self, token: &str, stop: &AtomicBool) -> Result<bool, String>;
+    fn refused(&mut self, token: &str, stop: &AtomicBool) -> Result<bool, Failure>;
     /// Runs `write`, what this sign-in keeps beside it, while the sign-in
     /// is still the one this login read: Err when it ended or changed
     /// meanwhile, and nothing written.
@@ -45,16 +80,16 @@ pub trait Login: Send {
 pub struct Token(pub String);
 
 impl Login for Token {
-    fn access(&mut self, _: &AtomicBool) -> Result<String, String> {
+    fn access(&mut self, _: &AtomicBool) -> Result<String, Failure> {
         Ok(self.0.clone())
     }
-    fn refused(&mut self, _: &str, _: &AtomicBool) -> Result<bool, String> {
+    fn refused(&mut self, _: &str, _: &AtomicBool) -> Result<bool, Failure> {
         Ok(false)
     }
 }
 
 /// The login `collab login codex` keeps.
-pub fn signed_in() -> Result<Box<dyn Login>, String> {
+pub fn signed_in() -> Result<Box<dyn Login>, Failure> {
     Ok(Box::new(super::login::Signed::load()?))
 }
 
@@ -63,13 +98,23 @@ pub fn signed_in() -> Result<Box<dyn Login>, String> {
 /// signed-in login, or COLLAB_NATIVE_TOKEN for a fake service. That url is
 /// on this machine only, so the token goes nowhere else.
 pub fn login() -> Result<(String, Box<dyn Login>), String> {
-    let Some(url) = std::env::var_os("COLLAB_NATIVE_URL") else { return Ok((SERVICE.to_owned(), signed_in()?)) };
-    let url = local("COLLAB_NATIVE_URL", url.to_str().ok_or("COLLAB_NATIVE_URL is not UTF-8")?)?;
-    match std::env::var("COLLAB_NATIVE_TOKEN") {
-        Ok(token) => Ok((url, Box::new(Token(token)))),
-        Err(_) => Ok((url, signed_in()?)),
-    }
+    let (url, login) = locate()?;
+    Ok((url, login?))
 }
+
+/// The service and the result of loading the login, separately: a native
+/// member can start without a login, but never with an invalid service URL.
+pub(super) fn locate() -> Result<(String, Loaded), String> {
+    let Some(url) = std::env::var_os("COLLAB_NATIVE_URL") else { return Ok((SERVICE.to_owned(), signed_in())) };
+    let url = local("COLLAB_NATIVE_URL", url.to_str().ok_or("COLLAB_NATIVE_URL is not UTF-8")?)?;
+    let login = match std::env::var("COLLAB_NATIVE_TOKEN") {
+        Ok(token) => Ok(Box::new(Token(token)) as Box<dyn Login>),
+        Err(_) => signed_in(),
+    };
+    Ok((url, login))
+}
+
+pub(super) type Loaded = Result<Box<dyn Login>, Failure>;
 
 /// `url`, environment variable `var`'s, when it is on this machine:
 /// 127.0.0.1, ::1 or localhost.

@@ -25,16 +25,17 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use serde_json::value::RawValue;
 
-use super::auth::{self, Login};
+use super::auth::{self, Failure, Login};
 use super::rollout;
 use super::turn::{Answered, Member, Settings, item};
 use super::{Call, Output, Tools};
 use crate::agents::AgentEvent;
+use crate::harness::login::Provider;
 use crate::harness::{Answer, Features, Harness, Launch, SideAnswer, SideQuestion, SideRun, Started, Turn};
 use crate::store::{self, Session};
 
@@ -152,13 +153,113 @@ struct Own {
     model: Option<String>,
     effort: Option<String>,
     mode: String,
-    login: Box<dyn Login>,
+    login: SignIn,
     store: Session,
     /// The tokens its context held after the last answer; 0 at its start.
     context: u64,
     /// A full context compacts itself: turn::Member's `auto`.
     auto: bool,
     collab: Collab,
+}
+
+/// A worker's sign-in request. The screen can start it before the first
+/// message arrives. Only a turn's own token operation waits for the reply.
+struct SignIn {
+    ix: usize,
+    events: Sender<(usize, AgentEvent)>,
+    reply: Reply,
+    starting: bool,
+    login: auth::Loaded,
+}
+
+enum Reply {
+    NotAsked,
+    Waiting(Receiver<()>, Instant),
+    Cancelled,
+}
+
+const SIGN_IN_TIME: Duration = Duration::from_secs(600);
+
+impl SignIn {
+    fn ask(&mut self) {
+        if matches!(self.reply, Reply::NotAsked) {
+            let (reply, rx) = mpsc::channel();
+            let _ = self.events.send((self.ix, AgentEvent::LoginNeeded(Provider::Codex, reply)));
+            self.reply = Reply::Waiting(rx, Instant::now() + SIGN_IN_TIME);
+        }
+    }
+
+    fn recover(&mut self, stop: &AtomicBool) -> Result<(), Failure> {
+        let stopped = || Failure::SignIn("native: sign-in stopped; run `collab login codex`".into());
+        if stop.load(Ordering::Acquire) {
+            self.reply = Reply::Cancelled;
+            return Err(stopped());
+        }
+        if matches!(self.reply, Reply::Cancelled) {
+            // A new wake must not open a window again after cancellation.
+            // A separate sign-in can still give it a usable login.
+            self.login = auth::signed_in();
+            self.login.as_ref().map_err(Clone::clone)?;
+            self.reply = Reply::NotAsked;
+            return Ok(());
+        }
+        self.ask();
+        if let Reply::Waiting(rx, end) = std::mem::replace(&mut self.reply, Reply::Cancelled) {
+            while !stop.load(Ordering::Acquire) {
+                let left = end.saturating_duration_since(Instant::now());
+                match rx.recv_timeout(left.min(Duration::from_millis(50))) {
+                    Ok(()) if !stop.load(Ordering::Acquire) => {
+                        self.login = auth::signed_in();
+                        self.login.as_ref().map_err(Clone::clone)?;
+                        self.reply = Reply::NotAsked;
+                        return Ok(());
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) if left.is_zero() => {
+                        return Err(Failure::SignIn("native: sign-in timed out; run `collab login codex`".into()));
+                    }
+                    Err(mpsc::RecvTimeoutError::Timeout) => {}
+                    _ => break,
+                }
+            }
+        }
+        Err(stopped())
+    }
+}
+
+impl Login for SignIn {
+    fn access(&mut self, stop: &AtomicBool) -> Result<String, Failure> {
+        let got = match &mut self.login {
+            Ok(login) => login.access(stop),
+            Err(error) => Err(error.clone()),
+        };
+        if matches!(got, Err(Failure::SignIn(_))) {
+            if self.starting {
+                if let Err(error) = &got {
+                    self.login = Err(error.clone());
+                }
+                return got;
+            }
+            self.recover(stop)?;
+            if let Ok(login) = &mut self.login {
+                return login.access(stop);
+            }
+        }
+        got
+    }
+
+    fn refused(&mut self, token: &str, stop: &AtomicBool) -> Result<bool, Failure> {
+        let got = self.login.as_mut().map_err(|failure| failure.clone())?.refused(token, stop);
+        if matches!(got, Err(Failure::SignIn(_))) {
+            self.recover(stop)?;
+            // This 401 rejected the request before its stream started.
+            return Ok(true);
+        }
+        got
+    }
+
+    fn keep(&mut self, stop: &AtomicBool, write: &mut dyn FnMut() -> Result<(), String>) -> Result<(), String> {
+        self.login.as_mut().map_err(|failure| failure.clone())?.keep(stop, write)
+    }
 }
 
 /// The most of a project's AGENTS.md a member is told, in bytes: codex's
@@ -193,7 +294,11 @@ fn doc_start(path: &Path) -> Option<String> {
 /// `ix`'s. It goes on with the conversation kept for its session, or a
 /// codex thread's from its rollout; else it begins a new one.
 pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<Started> {
-    let (url, login) = auth::login().map_err(io::Error::other)?;
+    let (url, login) = auth::locate().map_err(io::Error::other)?;
+    let login = match login {
+        Err(Failure::Other(error)) => return Err(io::Error::other(error)),
+        login => login,
+    };
     let home = rollout::home().ok_or_else(|| io::Error::other("no home directory for codex's threads"))?;
     let db = stoolap::Database::open(&l.paths.dsn).map_err(io::Error::other)?;
     let store = Session::new(db).map_err(io::Error::other)?;
@@ -212,7 +317,13 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
             fresh
         }
     };
-    let own = Own {
+    let (cmds, rx) = mpsc::channel();
+    let (answers, answered) = mpsc::channel();
+    let stop = Arc::new(AtomicBool::new(false));
+    let cut = Arc::new(AtomicU64::new(0));
+    let (tx, flag, cut_) = (tx.clone(), stop.clone(), cut.clone());
+    let thread_name = format!("native-{}", l.name);
+    let mut own = Own {
         name: l.name.to_owned(),
         dir: l.dir.to_path_buf(),
         data: l.paths.data.clone(),
@@ -224,25 +335,23 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         model: l.model.map(str::to_owned),
         effort: l.effort.map(str::to_owned),
         mode: l.mode.to_owned(),
-        login,
+        login: SignIn { ix, events: tx.clone(), reply: Reply::NotAsked, starting: true, login },
         store,
         context: 0,
         auto: true,
         // it joins the group here: one already connected is the start's error
         collab: Collab(l.hub.map(|h| crate::server::Local::join(h.clone(), l.paths, l.name)).transpose()?),
     };
-    let (cmds, rx) = mpsc::channel();
-    let (answers, answered) = mpsc::channel();
-    let stop = Arc::new(AtomicBool::new(false));
-    let cut = Arc::new(AtomicU64::new(0));
-    let (tx, flag, cut_) = (tx.clone(), stop.clone(), cut.clone());
-    let thread = std::thread::Builder::new().name(format!("native-{}", l.name)).spawn(move || {
-        let mut own = own;
+    let thread = std::thread::Builder::new().name(thread_name).spawn(move || {
         // the models the plan lists, once as it starts (fable #9487): a
         // failure keeps the list before; a login's or the service's shows
         // in its first turn
-        let _ = super::models::refresh(&url, &mut *own.login, &flag);
+        let _ = super::models::refresh(&url, &mut own.login, &flag);
+        own.login.starting = false;
         let _ = tx.send((ix, AgentEvent::Session(own.session.clone())));
+        if own.login.login.is_err() && !flag.load(Ordering::Acquire) {
+            own.login.ask();
+        }
         if let Some(why) = gone {
             let _ = tx.send((ix, AgentEvent::SessionGone(why)));
         }
@@ -443,7 +552,7 @@ fn turn(
 ) {
     let mut m = Member {
         url: &own.url,
-        login: &mut *own.login,
+        login: &mut own.login,
         name: &own.name,
         session: &own.session,
         dir: &own.dir,
@@ -618,6 +727,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let db = stoolap::Database::open_in_memory().unwrap();
         crate::store::init_schema(&db).unwrap();
+        let (tx, events) = mpsc::channel();
         let own = Own {
             name: "ann".into(),
             dir: dir.path().into(),
@@ -630,13 +740,12 @@ mod tests {
             model: None,
             effort: None,
             mode: "auto".into(),
-            login: Box::new(auth::Token("sk-test".into())),
+            login: SignIn { ix: 0, events: tx.clone(), reply: Reply::NotAsked, starting: false, login: Ok(Box::new(auth::Token("sk-test".into()))) },
             store: Session::new(db).unwrap(),
             context: 0,
             auto: true,
             collab: Collab(None),
         };
-        let (tx, events) = mpsc::channel();
         let (cmds, rx) = mpsc::channel();
         let (answers, answered) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
