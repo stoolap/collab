@@ -2284,12 +2284,15 @@ impl App {
         for (i, a) in self.spend_members() {
             let shown = self.spend_detail == Some(i);
             let label = format!("@{}", a.name);
-            let mut row = ui::item(label).key(i).detail(format!("· {}", super::spend_context(a))).value(super::spend_value(a));
-            // The chevron marks the rows whose counts can be opened.
-            if a.tokens[0] > 0 {
-                row = row.hint(vec![if shown { "▾" } else { "▸" }.into()]);
-            }
-            list = list.child(row);
+            let mark = if shown {
+                " ▾"
+            } else if a.tokens[0] > 0 {
+                " ▸"
+            } else {
+                ""
+            };
+            let context = format!("· {}{mark}", super::spend_context(a));
+            list = list.child(ui::item(label).key(i).detail(context).value(super::spend_value(a)));
             if shown && let Some(text) = super::requests(a) {
                 list = list.child(ui::item(text).key("counts").disabled(true));
             }

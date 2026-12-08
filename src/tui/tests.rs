@@ -1575,7 +1575,7 @@ fn spend_draws_the_costs_the_limits_and_who_worked_when() {
 }
 
 #[test]
-fn spend_sorts_all_members_and_tab_opens_their_counts() {
+fn spend_sorts_all_members_and_the_arrow_keys_open_their_counts() {
     let mut app = App::offline(&["astra", "sol", "opus", "claude", "luna", "fable"]);
     for (i, a) in app.agents.iter_mut().enumerate() {
         a.harness = if matches!(i, 0 | 1 | 4) { harness::Kind::Native } else { harness::Kind::Claude };
@@ -1594,11 +1594,11 @@ fn spend_sorts_all_members_and_tab_opens_their_counts() {
     assert_eq!(spend_value(&app.agents[0]), "$90.29 + plan");
     assert_eq!(spend_value(&app.agents[4]), "ChatGPT plan");
     app.panel = Some((Panel::Spend, 0));
-    app.key(KeyEvent::from(KeyCode::Tab));
+    app.key(KeyEvent::from(KeyCode::Right));
     assert_eq!(app.spend_detail, Some(3));
-    app.key(KeyEvent::from(KeyCode::Tab));
+    app.key(KeyEvent::from(KeyCode::Right));
     assert_eq!(app.spend_detail, Some(0));
-    app.key(KeyEvent::from(KeyCode::BackTab));
+    app.key(KeyEvent::from(KeyCode::Left));
     assert_eq!(app.spend_detail, Some(3));
     app.key(KeyEvent::from(KeyCode::Enter));
     assert_eq!(app.spend_detail, None);

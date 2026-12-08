@@ -4226,7 +4226,7 @@ impl App {
                     self.spend_detail = None;
                     return;
                 }
-                KeyCode::Tab | KeyCode::BackTab => return self.next_spend_detail(k.code == KeyCode::BackTab),
+                KeyCode::Left | KeyCode::Right => return self.next_spend_detail(k.code == KeyCode::Left),
                 _ => {}
             }
         }
@@ -6508,7 +6508,7 @@ impl App {
                             }
                         }
                     }
-                    " Spend · ↑↓ scroll · Esc closes · Tab shows usage · Enter hides usage "
+                    " Spend · ↑↓ scroll · Esc closes · ←→ show usage · Enter hides usage "
                 }
                 Panel::Members
                 | Panel::Member(_)
