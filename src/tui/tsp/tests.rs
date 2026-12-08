@@ -1419,12 +1419,54 @@ fn a_subagents_steps_are_in_its_sheet_not_the_stream() {
 }
 
 #[test]
+fn a_member_s_steps_in_a_row_fold_to_one_head_of_their_own() {
+    use crate::agents::AgentEvent;
+    let mut app = App::offline(&["alice", "bob"]);
+    let edit = |app: &mut App, who: usize, id: &str| {
+        let input = serde_json::json!({ "file_path": format!("/x/{id}.rs"), "old_string": "a", "new_string": "b\nc" });
+        app.agent_event(who, AgentEvent::ToolUse { id: id.into(), name: "Edit".into(), input });
+        app.agent_event(who, AgentEvent::ToolResult { id: id.into(), is_error: false, text: "ok".into() });
+    };
+    edit(&mut app, 0, "1");
+    edit(&mut app, 0, "2");
+    // another member's step heads its own: one call is its card
+    edit(&mut app, 1, "3");
+    edit(&mut app, 0, "4");
+    app.agent_event(0, AgentEvent::ToolUse { id: "5".into(), name: "Bash".into(), input: serde_json::json!({ "command": "sleep 9" }) });
+    let view = app.view();
+    let nodes: Vec<_> = view.regions()[0].unwrap().child_nodes().iter().filter(|n| matches!(n.kind(), "tool" | "trace" | "section")).collect();
+    assert_eq!(nodes.iter().map(|n| n.kind()).collect::<Vec<_>>(), ["section", "tool", "section"]);
+    // a run that ended is closed to its head: who, how many, what it changed
+    let done = nodes[0].to_json().to_string();
+    assert_eq!(nodes[0].props()["collapsed"], true);
+    assert!(done.contains("@alice · 2 steps") && done.contains(" +4") && done.contains(" −2"), "{done}");
+    // its cards are built only once it is opened
+    let cards = |app: &App, k: usize| {
+        let view = app.view();
+        let nodes: Vec<_> = view.regions()[0].unwrap().child_nodes().iter().filter(|n| n.kind() == "section").cloned().collect();
+        (nodes[k].props()["collapsed"].clone(), nodes[k].child_nodes().iter().filter(|n| n.kind() == "tool").count())
+    };
+    assert_eq!(cards(&app, 0), (serde_json::json!(true), 0));
+    assert_eq!(nodes[1].props()["meta"][0], "@bob");
+    // one that still works is open
+    assert_eq!(nodes[2].props()["collapsed"], false);
+    assert!(nodes[2].to_json().to_string().contains("@alice · 2 steps"));
+    assert_eq!(cards(&app, 1), (serde_json::json!(false), 2));
+    // opened, the closed one has its cards; closed again, tern hides them
+    app.on_msg(Msg::Unfold(0, true));
+    assert_eq!(cards(&app, 0), (serde_json::json!(false), 2));
+}
+
+#[test]
 fn a_background_subagent_runs_on_its_call_until_its_report() {
     use crate::agents::AgentEvent;
     let mut app = app();
     let card = |app: &App| {
         let view = app.view();
-        view.regions()[0].unwrap().child_nodes().iter().find(|n| n.kind() == "tool" && n.props()["title"] == "Agent").expect("the Agent card").props().clone()
+        // in its member's run of steps, with the calls after it
+        let nodes = view.regions()[0].unwrap().child_nodes();
+        let all = nodes.iter().flat_map(|n| if n.kind() == "section" { n.child_nodes() } else { std::slice::from_ref(n) });
+        all.into_iter().find(|n| n.kind() == "tool" && n.props()["title"] == "Agent").expect("the Agent card").props().clone()
     };
     let input = serde_json::json!({ "description": "Read a file", "subagent_type": "general-purpose", "prompt": "Read a.txt", "run_in_background": true });
     app.agent_event(0, AgentEvent::ToolUse { id: "t1".into(), name: "Agent".into(), input });
@@ -3670,6 +3712,39 @@ impl tern_sdk::term::Terminal for Fake {
     fn waker(&self) -> Option<tern_sdk::Waker> {
         None
     }
+}
+
+/// What the view costs each frame with runs of steps: alice's edits and
+/// commands in a row, then one of bob's, 150 times (task 968). FRAMES=0
+/// and FRAMES=n under `perf stat -e instructions:u` give a frame's
+/// instructions. Run alone:
+/// cargo test --release steps_cost -- --ignored --nocapture
+#[test]
+#[ignore]
+fn steps_cost() {
+    use crate::agents::AgentEvent;
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut app = App::offline(&["alice", "bob"]);
+    let call = |app: &mut App, who: usize, id: String, name: &str, input: serde_json::Value| {
+        app.agent_event(who, AgentEvent::ToolUse { id: id.clone(), name: name.into(), input });
+        app.agent_event(who, AgentEvent::ToolResult { id, is_error: false, text: "ok".into() });
+    };
+    for i in 0..150 {
+        let edit = |n: usize| serde_json::json!({ "file_path": format!("/x/{i}.rs"), "old_string": format!("a{n}"), "new_string": "b\nc" });
+        call(&mut app, 0, format!("a{i}"), "Edit", edit(0));
+        call(&mut app, 0, format!("b{i}"), "Bash", serde_json::json!({ "command": format!("cargo test {i}") }));
+        call(&mut app, 0, format!("c{i}"), "Edit", edit(1));
+        call(&mut app, 1, format!("d{i}"), "Edit", edit(2));
+    }
+    let n: u64 = std::env::var("FRAMES").ok().and_then(|n| n.parse().ok()).unwrap_or(500);
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let start = Instant::now();
+    for _ in 0..n {
+        drop(std::hint::black_box(app.view()));
+    }
+    let took = start.elapsed() / n.max(1) as u32;
+    let (allocs, bytes) = ((crate::ALLOCS.load(Relaxed) - allocs) / n.max(1), (crate::ALLOC_BYTES.load(Relaxed) - bytes) / n.max(1));
+    println!("view: {allocs} allocations, {bytes} bytes, {took:?} per frame");
 }
 
 /// What a frame costs with a long stream: building the view, and the
