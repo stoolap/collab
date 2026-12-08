@@ -1142,6 +1142,8 @@ mod tests {
             let store = Session::new(db.clone()).unwrap();
             store.save_session("ann", "s1", Some("origin")).unwrap();
             store.prompt_set("s1", BASE, Some(tools(true, false).get())).unwrap();
+            store.post(1, "semih", "say", "old rule", &crate::store::About::default()).unwrap();
+            store.toggle_kept(1).unwrap();
             let login = Box::new(super::super::api_key::ApiKey::parse("sk-test".into()).unwrap());
             let (mut n, events, work, go) = member_on(&url, Some("openai/gpt-test"), db, login);
             drop(go);
@@ -1176,6 +1178,9 @@ mod tests {
             let store = Session::new(open()).unwrap();
             assert_eq!(store.saved_session("ann").unwrap().unwrap().0, "s1");
             assert_eq!(store.request_route("s1").unwrap(), Some(auth::Route::Api));
+            store.toggle_kept(1).unwrap();
+            store.post(906, "semih", "say", "Use apply_patch for edits.", &crate::store::About::default()).unwrap();
+            store.toggle_kept(906).unwrap();
         }
         ask(open(), "s1", "try again", true);
         let (resumed, forked) = {
@@ -1194,6 +1199,14 @@ mod tests {
         let rewound = store.saved_session("ann").unwrap().unwrap().0;
         assert_ne!(rewound, forked);
         assert_eq!(store.request_route(&rewound).unwrap(), Some(auth::Route::Plan));
+        let only_standing = |body: &Value| texts(body).into_iter().filter(|text| text.starts_with(crate::server::STANDING)).collect::<Vec<_>>();
+        let current = format!("{}#906 semih [say] Use apply_patch for edits.\n\n", crate::server::STANDING);
+        let old = format!("{}#1 semih [say] old rule\n\n", crate::server::STANDING);
+        for (session, expected) in [("s1", &old), (resumed.as_str(), &current), (rewound.as_str(), &current)] {
+            let mut items = Vec::new();
+            store.items_of(session, &mut items).unwrap();
+            assert_eq!(only_standing(&serde_json::json!({"input": items})), [expected.as_str()], "{session}");
+        }
         let got = got.lock().unwrap();
         assert_eq!(got.len(), 10);
         for (reject, summarize, old) in [(2, 3, "s1"), (4, 5, "s1"), (7, 8, forked.as_str())] {
@@ -1204,9 +1217,11 @@ mod tests {
             assert_eq!(output(&got[summarize], "call-1"), output(&got[1], "call-1"));
         }
         assert_eq!(got[6]["prompt_cache_key"], resumed);
+        assert_eq!(only_standing(&got[6]), [current.as_str()]);
         assert!(texts(&got[6]).iter().any(|t| t.contains("kept summary")));
         assert!(texts(&got[6]).iter().all(|t| !t.contains("uncommitted summary")));
         assert_eq!(got[9]["prompt_cache_key"], rewound);
+        assert_eq!(only_standing(&got[9]), [current.as_str()]);
         assert!(texts(&got[8]).iter().all(|t| t != "try again"));
         assert!(texts(&got[9]).iter().any(|t| t.contains("rewind summary")));
     }

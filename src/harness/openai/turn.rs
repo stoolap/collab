@@ -622,10 +622,10 @@ fn text_of(raw: &RawValue, role: &str, kind: &str) -> Option<String> {
 }
 
 /// A compaction's list: the user's latest messages that fit in RETAINED,
-/// in their order, then `summary`. A message too long for what is left is
-/// left out, and older ones may still fit. An earlier summary is left out,
-/// as codex's is_summary_message: the new one holds what it said.
-fn retained(items: &[Box<RawValue>], summary: Box<RawValue>) -> Vec<Box<RawValue>> {
+/// in their order, then the current standing decisions and `summary`.
+/// A message too long for what is left is left out, and older ones may
+/// still fit. The new summary replaces an earlier summary.
+fn retained(store: &Session, items: &[Box<RawValue>], summary: Box<RawValue>) -> Vec<Box<RawValue>> {
     let mut left = RETAINED;
     let mut kept: Vec<&RawValue> = Vec::new();
     for raw in items.iter().rev() {
@@ -638,6 +638,11 @@ fn retained(items: &[Box<RawValue>], summary: Box<RawValue>) -> Vec<Box<RawValue
         }
     }
     let mut new: Vec<Box<RawValue>> = kept.into_iter().rev().map(|r| r.to_owned()).collect();
+    // The first message that carried the decisions may be gone (945).
+    let standing = crate::server::standing_decisions(store);
+    if !standing.is_empty() {
+        new.push(item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": standing}]})));
+    }
     new.push(summary);
     new
 }
@@ -1105,7 +1110,7 @@ impl Member<'_> {
         };
         let summary =
             item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": format!("{SUMMARY}\n{summary}")}]}));
-        let new = retained(items, summary);
+        let new = retained(self.store, items, summary);
         let session = super::member::new_session();
         let route = self.login.route();
         if let Err(e) =
@@ -1292,14 +1297,7 @@ impl Member<'_> {
         };
         let summary =
             item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": format!("{SUMMARY}\n{summary}")}]}));
-        let mut new = retained(&items[from..], summary);
-        // the decisions the user keeps, as they are now, beside the
-        // summary: the first message that carried them may be gone (945)
-        let standing = crate::server::standing_decisions(self.store);
-        if !standing.is_empty() {
-            let at = new.len() - 1;
-            new.insert(at, item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": standing}]})));
-        }
+        let mut new = retained(self.store, &items[from..], summary);
         // the next request's prefix is new anyway: it takes the
         // instructions and tools as they are now, kept with the items or
         // neither (950, 983)
@@ -2371,7 +2369,7 @@ pub(super) mod tests {
             raw(r#"{"type":"function_call_output","call_id":"c","output":"o"}"#.into()),
             user("last"),
         ];
-        let new = retained(&items, user("new"));
+        let new = retained(&db(), &items, user("new"));
         let said: Vec<&str> = new.iter().map(|i| i.get().split("\"text\":\"").nth(1).map_or(i.get(), |t| t.split('"').next().unwrap())).collect();
         assert_eq!(said, ["first", "last", "new"]);
     }
