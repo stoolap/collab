@@ -8633,7 +8633,8 @@ fn dot(a: &Agent) -> (String, Color) {
             None => ("●", Color::Yellow),
         },
         Status::Asking => ("●", Color::Magenta),
-        Status::Exited => ("○", Color::Red),
+        Status::Exited if a.crashed => ("○", Color::Red),
+        Status::Exited => ("○", Color::DarkGray),
     };
     (mark.to_owned(), color)
 }
@@ -8645,6 +8646,7 @@ fn activity(a: &Agent) -> String {
         Status::Idle => "idle".to_owned(),
         Status::Working => a.doing.clone().unwrap_or_else(|| "thinking".into()),
         Status::Asking => "asks you".to_owned(),
+        Status::Exited if a.crashed => "crashed".to_owned(),
         Status::Exited => "stopped".to_owned(),
     }
 }

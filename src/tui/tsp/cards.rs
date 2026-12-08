@@ -223,6 +223,8 @@ pub(super) fn tray_status(a: &Agent) -> (&'static str, &'static str) {
         Status::Asking => ("running", "warning"),
         Status::NotStarted => ("queued", "muted"),
         Status::Idle => ("done", "success"),
+        // a process that ended on its own is an error; one stopped, not
+        Status::Exited if a.crashed => ("stopped", "error"),
         Status::Exited => ("stopped", "muted"),
     }
 }

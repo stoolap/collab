@@ -3323,8 +3323,8 @@ impl App {
                 let dot = match a.status {
                     Status::Working => ui::Tone::Success,
                     Status::Asking => ui::Tone::Warning,
-                    Status::Exited => ui::Tone::Error,
-                    Status::Idle | Status::NotStarted => ui::Tone::Muted,
+                    Status::Exited if a.crashed => ui::Tone::Error,
+                    Status::Idle | Status::NotStarted | Status::Exited => ui::Tone::Muted,
                 };
                 Scope {
                     id: a.name.clone(),

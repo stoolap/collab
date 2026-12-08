@@ -30,6 +30,8 @@
 .sf-col.sf-tray .sf-tray-card[data-tone='success']::after { background: var(--sf-c-success); opacity: 1; }
 .sf-col.sf-tray .sf-tray-card[data-tone='warning']::after { background: var(--sf-c-warning); opacity: 1; }
 .sf-col.sf-tray .sf-tray-card[data-waiting]::after { background: var(--sf-c-error); opacity: 1; }
+/* a process that ended on its own: red, dashed, apart from a wait's solid red (task 923) */
+.sf-col.sf-tray .sf-tray-card[data-tone='error']::after { background: repeating-linear-gradient(90deg, var(--sf-c-error) 0 6px, transparent 6px 10px); opacity: 1; }
 /* the arrows stand at the strip's edges, and a card's words start clear of them: the first and last card stay legible */
 .sf-col.sf-tray .sf-tray-chev.prev { left: 2px; }
 .sf-col.sf-tray .sf-tray-chev.next { right: 2px; }

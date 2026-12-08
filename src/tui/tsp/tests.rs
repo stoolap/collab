@@ -1899,6 +1899,29 @@ fn effort_sets_how_hard_a_member_thinks_from_a_picker() {
 }
 
 #[test]
+fn a_crashed_member_s_card_is_in_error_tone_and_a_stopped_one_s_muted() {
+    let mut app = app();
+    let card = |app: &App| tray_card(&app.agents[0], None, "", None).to_json();
+    let dot = |app: &App| {
+        let picker = app.members_picker().to_json().to_string();
+        let at = picker.find(r#""id":"alice""#).unwrap();
+        picker[at..].split_once(r#""dot":""#).and_then(|(_, d)| d.split_once('"')).map(|(d, _)| d.to_owned()).unwrap()
+    };
+    // stopped by collab or the person: muted, in the tray, the picker and
+    // the terminal
+    app.agents[0].status = Status::Exited;
+    assert_eq!(card(&app)["p"]["tone"], "muted");
+    assert_eq!(dot(&app), "muted");
+    assert_eq!(crate::tui::dot(&app.agents[0]).1, ratatui::style::Color::DarkGray);
+    // ended on its own: an error
+    app.agents[0].crashed = true;
+    assert_eq!(card(&app)["p"]["tone"], "error");
+    assert_eq!(dot(&app), "error");
+    assert_eq!(crate::tui::dot(&app.agents[0]).1, ratatui::style::Color::Red);
+    assert!(card(&app).to_string().contains("crashed"));
+}
+
+#[test]
 fn a_plan_is_noted_line_by_line_and_answered_in_one_post() {
     let body = "Two parts:\n\n1. the lexer\n```\nfn lex()\n\n```\n2. the parser";
     assert_eq!(plan_rows(body), ["Two parts:", "1. the lexer", "```\nfn lex()\n\n```", "2. the parser"]);

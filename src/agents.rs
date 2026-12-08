@@ -378,6 +378,9 @@ pub struct Agent {
     /// Its plan_mode call that waits for its result: only a call that
     /// succeeds puts it in plan mode.
     pub plan_call: Option<String>,
+    /// Its process ended with no stop from collab or the person (a crash,
+    /// a kill from outside): an error, not a stop.
+    pub crashed: bool,
     /// What its process runs, as its model said when it started.
     pub harness: Kind,
     /// The name it had until /rename: its next start tells it, once.
@@ -414,6 +417,7 @@ impl Agent {
             stopped: false,
             planning: false,
             plan_call: None,
+            crashed: false,
             harness: Kind::default(),
             renamed_from: None,
             removed: false,
@@ -762,6 +766,9 @@ impl Agent {
     }
 
     pub fn on_exit(&mut self) {
+        // a process collab stopped (kill) has no proc here: one still
+        // here ended on its own
+        self.crashed = self.proc.is_some();
         if let Some(mut p) = self.proc.take() {
             p.wait();
         }
@@ -902,6 +909,7 @@ impl Agent {
         self.proc = Some(started.proc);
         self.opening = self.harness == Kind::Codex;
         self.status = Status::Idle;
+        self.crashed = false;
         // a new process says anew how it started: a collab server failing
         // again after a restart is said again
         self.init = None;
@@ -1960,6 +1968,54 @@ mod tests {
         a.context_asked = true;
         a.on_exit();
         assert!(!a.compacting && !a.context_asked);
+    }
+
+    /// A process that does nothing: one running, for a test.
+    struct Still;
+
+    impl harness::Harness for Still {
+        fn send(&mut self, _: &str, _: &harness::Turn) -> io::Result<()> {
+            Ok(())
+        }
+        fn compact(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+        fn interrupt(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+        fn set_model(&mut self, _: Option<&str>) -> io::Result<()> {
+            Ok(())
+        }
+        fn set_effort(&mut self, _: Option<&str>) -> io::Result<()> {
+            Ok(())
+        }
+        fn set_mode(&mut self, _: &str) -> io::Result<()> {
+            Ok(())
+        }
+        fn answer(&mut self, _: &str, _: Answer) -> io::Result<()> {
+            Ok(())
+        }
+        fn kill(&mut self) {}
+        fn wait(&mut self) {}
+    }
+
+    #[test]
+    fn a_process_that_ends_on_its_own_crashed_and_one_stopped_did_not() {
+        let mut a = Agent::new("bob", std::env::temp_dir(), None, None);
+        // it ends with no stop from collab: a crash, or a kill from outside
+        a.proc = Some(Box::new(Still));
+        a.status = Status::Idle;
+        a.on_exit();
+        assert!(a.status == Status::Exited && a.crashed);
+        // collab stops it (a move to another model, /clear, its removal):
+        // its end then is no crash
+        for stop in [|a: &mut Agent| a.kill(), |a: &mut Agent| a.remove()] {
+            a.proc = Some(Box::new(Still));
+            a.crashed = false;
+            stop(&mut a);
+            a.on_exit();
+            assert!(a.status == Status::Exited && !a.crashed);
+        }
     }
 
     #[test]
