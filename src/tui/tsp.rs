@@ -601,6 +601,9 @@ impl App {
             // a click placing the caret, or a selection typed over; one
             // measured on text that has changed since is stale
             Msg::Edit(from, to, text, cursor, len) => {
+                if crate::harness::login::Provider::is_return_address(&text) {
+                    return fx;
+                }
                 if len == self.input.text().encode_utf16().count() {
                     // a Backspace into a reference ("pr://1364") takes it whole
                     let (from, to, cursor) = match text.is_empty() {

@@ -4515,6 +4515,9 @@ impl App {
                 self.panel = Some((Panel::Model(i), at as u16));
             }
             Some(m) if known_model(m) => self.set_model(i, m),
+            Some(m) if let Some(provider) = sign_in_choice(m).or_else(|| harness::login::Provider::for_model(m).filter(|p| matches!(p.ready(), Ok(false)))) => {
+                self.open_sign_in(provider);
+            }
             Some(m) => self.info(format!("/model @{name} {m}: not one of {}", models_shown(true))),
         }
     }
@@ -4535,6 +4538,12 @@ impl App {
     pub(crate) fn set_model(&mut self, i: usize, m: &str) {
         let m = typed(m);
         let own = (m != "default").then(|| m.to_owned());
+        if let Some(provider) = own.as_deref().or(self.opts.model.as_deref()).and_then(harness::login::Provider::for_model)
+            && matches!(provider.ready(), Ok(false))
+        {
+            self.open_sign_in(provider);
+            return;
+        }
         let a = &mut self.agents[i];
         let name = a.name.clone();
         let default = self.opts.model.as_deref();
