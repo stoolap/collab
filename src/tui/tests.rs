@@ -4202,7 +4202,7 @@ fn a_scheduled_task_held_for_one_removed_waits_for_anyone() {
     // 739's review: held() has no scheduled tasks, so the sweep missed them
     let mut app = App::offline(&["alice"]);
     let mut t = String::new();
-    app.hub.add_task_due("measure", "semih", None, &[], i64::MAX, Some((i64::MAX - 1, Some("carol"))), &mut t).unwrap();
+    app.hub.add_task_due("measure", "semih", None, &[], i64::MAX, Some((i64::MAX - 1, Some("carol"))), None, &mut t).unwrap();
     app.resume_held(None, &[]);
     let mut board = String::new();
     app.hub.board(&mut board).unwrap();

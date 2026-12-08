@@ -1021,8 +1021,16 @@ impl Conn {
                 };
                 // someone wrote since its last read, before its own notice
                 let others = self.hub.said_since(&self.name, seen);
+                // an open task from a non-writer wakes the writer with the
+                // least in hand, unless its title names whom it is for
+                let mut named = false;
+                hub::for_each_mention(&title, |_| named = true);
+                let wake = match a.claim || due.is_some() || named || self.hub.role(&self.name) == Some(Role::Writer) {
+                    true => None,
+                    false => taker(&self.hub, &self.name, true),
+                };
                 let due = due.map(|at| (at, a.claim.then_some(self.name.as_str())));
-                let Some(n) = self.hub.add_task_due(&title, &self.name, a.parent, &accept, seen, due, &mut b.scratch).map_err(db)? else {
+                let Some(n) = self.hub.add_task_due(&title, &self.name, a.parent, &accept, seen, due, wake.as_deref(), &mut b.scratch).map_err(db)? else {
                     b.text.push_str(
                         "Not added: the group has new messages since your last read that bear on it \
                          (to you, from the same message, or on the same task); someone may \
@@ -1368,7 +1376,7 @@ impl Conn {
                         let title = std::mem::take(&mut b.scratch);
                         let verb = if a.reopen { "gave back" } else { "dropped" };
                         let _ = write!(b.scratch, "@{} {verb} task {} ({title}): {reason}", self.name, a.id);
-                        let to = if a.reopen { taker(&self.hub, &self.name, &mut b.scratch) } else { None };
+                        let to = if a.reopen { back_taker(&self.hub, &self.name, &mut b.scratch) } else { None };
                         let about = About { whom: to.clone(), ..About::of(&self.name, Some(a.id), Some(if a.reopen { "drop.give" } else { "drop.drop" })) };
                         self.hub.notice_to("drop", &b.scratch, to.as_deref(), about).map_err(db)?;
                         if !a.reopen {
@@ -1988,7 +1996,7 @@ pub fn give_back(hub: &Hub, gone: &str, left: &str) {
         Ok(()) => {}
         Err(e) => crate::log!("collab: releasing @{gone}'s tasks: {e}"),
     }
-    let to = if ids.is_empty() { None } else { taker(hub, gone, &mut body) };
+    let to = if ids.is_empty() { None } else { back_taker(hub, gone, &mut body) };
     let _ = hub.notice_to("leave", &body, to.as_deref(), About { whom: to.clone(), ..About::default() });
     if let Err(e) = hand_over_reviews(hub, gone).map(drop) {
         crate::log!("collab: handing over @{gone}'s reviews: {e}");
@@ -2054,12 +2062,18 @@ fn reviews(hub: &Hub, reviewer: &str, id: i64) -> String {
     }
 }
 
-/// The member woken to take what `gone` gave back to the board: a writer
-/// first, as `pick_reviewer` chooses. Its line goes on `body`; None when
-/// no one else is here.
-fn taker(hub: &Hub, gone: &str, body: &mut String) -> Option<String> {
+/// The member woken to take an open task that `from` put on the board: a
+/// writer first, as `pick_reviewer` chooses. With `writer`, only a member
+/// with the writer role. None when there is no one.
+fn taker(hub: &Hub, from: &str, writer: bool) -> Option<String> {
     let crew = Crew::of(hub);
-    let to = hub.write(|s| pick_reviewer(s, &crew, Role::Writer, gone, "")).ok().flatten()?;
+    let to = hub.write(|s| pick_reviewer(s, &crew, Role::Writer, from, "")).ok().flatten()?;
+    (!writer || hub::role_of(&crew.roles, &to) == Some(Role::Writer)).then_some(to)
+}
+
+/// [`taker`] of what `gone` gave back, with its line on `body`.
+fn back_taker(hub: &Hub, gone: &str, body: &mut String) -> Option<String> {
+    let to = taker(hub, gone, false)?;
     let _ = write!(body, "\n@{to}: it is back on the board; claim it if you can take it.");
     Some(to)
 }

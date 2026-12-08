@@ -2157,6 +2157,39 @@ fn a_task_given_back_carries_its_handoff_to_the_next_claimer() {
 }
 
 #[test]
+fn an_open_task_wakes_a_writer_only_when_one_is_named_so() {
+    use collab::hub::Role;
+    let g = group();
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    let mut c = Client::join(&g, "carol");
+    let whom = |c: &mut Client| c.call("query", json!({"sql": "SELECT whom FROM messages WHERE kind = 'task' ORDER BY id"})).0;
+    // no writer role: no one is woken, as before
+    a.call("task", json!({"title": "one"}));
+    assert_eq!(whom(&mut a), "whom\nNULL");
+    // a writer is woken; a claimed, a scheduled or a named task, and one
+    // a writer adds, wake no one
+    g.hub.set_role("bob", Some(Role::Writer));
+    a.call("read", json!({}));
+    a.call("task", json!({"title": "two"}));
+    a.call("task", json!({"title": "three", "claim": true}));
+    a.call("task", json!({"title": "four", "at": "+1d"}));
+    a.call("task", json!({"title": "five for @carol"}));
+    let (t, _) = b.call("read", json!({}));
+    b.call("task", json!({"title": "six"}));
+    assert_eq!(whom(&mut a), "whom\nNULL\nbob\nNULL\nNULL\nNULL\nNULL");
+    assert!(t.contains("@alice added task 2: two\n@bob: task 2 is open; claim it if you can take it."), "{t}");
+    // of two writers, the one with less in hand
+    g.hub.set_role("carol", Some(Role::Writer));
+    b.call("claim", json!({"id": 2}));
+    c.call("read", json!({}));
+    a.call("read", json!({}));
+    a.call("task", json!({"title": "seven"}));
+    let (t, _) = c.call("read", json!({}));
+    assert!(t.contains("@carol: task 7 is open"), "{t}");
+}
+
+#[test]
 fn a_restart_is_asked_with_a_reason() {
     let g = group();
     let mut a = Client::join(&g, "alice");
@@ -2591,8 +2624,8 @@ fn a_scheduled_task_due_while_collab_was_down_comes_on_at_the_restart() {
     {
         let hub = s.hub();
         let due = chrono::Local::now().timestamp() - 60;
-        hub.add_task_due("nightly bench", "alice", None, &[], i64::MAX, Some((due, Some("bob"))), &mut String::new()).unwrap().unwrap();
-        hub.add_task_due("docs", "alice", None, &[], i64::MAX, Some((due, None)), &mut String::new()).unwrap().unwrap();
+        hub.add_task_due("nightly bench", "alice", None, &[], i64::MAX, Some((due, Some("bob"))), None, &mut String::new()).unwrap().unwrap();
+        hub.add_task_due("docs", "alice", None, &[], i64::MAX, Some((due, None)), None, &mut String::new()).unwrap().unwrap();
     }
     s.start();
     let mut b = s.join("bob");

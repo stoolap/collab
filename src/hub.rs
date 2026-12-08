@@ -291,12 +291,13 @@ impl Hub {
     /// its `parent`. Its `accept` criteria, if any, are kept with it and said
     /// in the notice. `body` is scratch space for the notice.
     pub fn add_task(&self, title: &str, author: &str, parent: Option<i64>, accept: &[&str], seen: i64, body: &mut String) -> stoolap::Result<Option<i64>> {
-        self.add_task_due(title, author, parent, accept, seen, None, body)
+        self.add_task_due(title, author, parent, accept, seen, None, None, body)
     }
 
     /// [`add_task`](Self::add_task) with a `due` time: then it waits off the
     /// board until that time (unix seconds), held for the owner given with
-    /// it if any, and [`fire_due`](Self::fire_due) brings it on.
+    /// it if any, and [`fire_due`](Self::fire_due) brings it on. Its notice
+    /// wakes `wake`, told to claim it if it can.
     #[allow(clippy::too_many_arguments)]
     pub fn add_task_due(
         &self,
@@ -306,6 +307,7 @@ impl Hub {
         accept: &[&str],
         seen: i64,
         due: Option<(i64, Option<&str>)>,
+        wake: Option<&str>,
         body: &mut String,
     ) -> stoolap::Result<Option<i64>> {
         let mut st = self.lock();
@@ -338,8 +340,11 @@ impl Hub {
         for c in accept {
             let _ = write!(body, "\n- accept: {c}");
         }
-        let about = About::of(author, Some(id), None);
-        self.insert_locked(st, SYSTEM, "task", body, Some(author), None, &about)?;
+        if let Some(w) = wake {
+            let _ = write!(body, "\n@{w}: task {id} is open; claim it if you can take it.");
+        }
+        let about = About { whom: wake.map(str::to_owned), ..About::of(author, Some(id), None) };
+        self.insert_locked(st, SYSTEM, "task", body, Some(author), wake, &about)?;
         Ok(Some(id))
     }
 
@@ -1462,12 +1467,12 @@ mod tests {
         hub.join("alice");
         hub.join("bob");
         let mut body = String::new();
-        let id = hub.add_task_due("measure the trial", "semih", None, &[], i64::MAX, Some((1000, Some("bob"))), &mut body).unwrap().unwrap();
+        let id = hub.add_task_due("measure the trial", "semih", None, &[], i64::MAX, Some((1000, Some("bob"))), None, &mut body).unwrap().unwrap();
         assert!(body.contains(", scheduled for ") && body.contains(" for @bob: measure the trial"), "{body}");
-        let open = hub.add_task_due("look again", "alice", None, &[], i64::MAX, Some((2000, None)), &mut body).unwrap().unwrap();
+        let open = hub.add_task_due("look again", "alice", None, &[], i64::MAX, Some((2000, None)), None, &mut body).unwrap().unwrap();
         // a scheduled part keeps its parent from being finished
         let trial = hub.add_task("the trial", "bob", None, &[], i64::MAX, &mut body).unwrap().unwrap();
-        let part = hub.add_task_due("decide", "bob", Some(trial), &[], i64::MAX, Some((9000, Some("bob"))), &mut body).unwrap().unwrap();
+        let part = hub.add_task_due("decide", "bob", Some(trial), &[], i64::MAX, Some((9000, Some("bob"))), None, &mut body).unwrap().unwrap();
         let mut left = Vec::new();
         hub.write(|s| s.parts(trial, &mut left)).unwrap();
         assert_eq!(left, [part]);
@@ -1487,8 +1492,8 @@ mod tests {
         assert!(matches!(hub.write(|s| s.claim(id, "alice", &mut title)).unwrap(), Some(crate::store::Refusal::Held { .. })));
         // a wrong one is dropped before its time by its author or the
         // member it is held for, no one else
-        let wrong = hub.add_task_due("wrong time", "semih", None, &[], i64::MAX, Some((1000, Some("bob"))), &mut body).unwrap().unwrap();
-        let other = hub.add_task_due("wrong title", "semih", None, &[], i64::MAX, Some((1000, Some("bob"))), &mut body).unwrap().unwrap();
+        let wrong = hub.add_task_due("wrong time", "semih", None, &[], i64::MAX, Some((1000, Some("bob"))), None, &mut body).unwrap().unwrap();
+        let other = hub.add_task_due("wrong title", "semih", None, &[], i64::MAX, Some((1000, Some("bob"))), None, &mut body).unwrap().unwrap();
         assert!(hub.write(|s| s.drop_task(wrong, "alice", "no", &mut title)).unwrap().is_some());
         assert!(hub.write(|s| s.drop_task(wrong, "semih", "wrong time", &mut title)).unwrap().is_none());
         assert!(hub.write(|s| s.drop_task(other, "bob", "wrong title", &mut title)).unwrap().is_none());
@@ -1527,7 +1532,7 @@ mod tests {
         let hub = Hub::new(Session::new(db).unwrap()).unwrap();
         hub.join("alice");
         hub.join("carol");
-        hub.add_task_due("look later", "semih", None, &[], i64::MAX, Some((10_000, None)), &mut body).unwrap().unwrap();
+        hub.add_task_due("look later", "semih", None, &[], i64::MAX, Some((10_000, None)), None, &mut body).unwrap().unwrap();
         assert_eq!(hub.fire_due(10_500).unwrap(), 1);
         assert!(hub.lock().agents.iter().all(|s| s.mentioned > 0));
     }

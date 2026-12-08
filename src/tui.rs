@@ -4021,7 +4021,7 @@ impl App {
                     Ok(None) => (None, rest),
                     Err(e) => return self.info(e),
                 };
-                if let Err(e) = self.hub.add_task_due(title, &human, None, &[], i64::MAX, due, &mut String::new()) {
+                if let Err(e) = self.hub.add_task_due(title, &human, None, &[], i64::MAX, due, None, &mut String::new()) {
                     self.error(format!("database error: {e}"));
                 }
             }
