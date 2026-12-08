@@ -32,6 +32,7 @@ pub mod permit;
 pub mod responses;
 pub mod rollout;
 pub mod shell;
+pub mod skills;
 pub mod turn;
 
 /// OpenAI's ChatGPT plan usage page (SIWC UI guidelines).

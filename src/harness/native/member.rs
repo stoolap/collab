@@ -399,13 +399,24 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
 }
 
 /// What member `name`'s model is told before its conversation, now: its
-/// place in the group and its worktree `dir`'s AGENTS.md (else `root`'s).
+/// place in the group, its worktree `dir`'s AGENTS.md (else `root`'s) and
+/// the skills of the user ($HOME, read here) and of the project.
 fn instructions(name: &str, place: &str, dir: &Path, root: &Path) -> String {
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    instructions_at(name, place, dir, root, home.as_deref())
+}
+
+/// [`instructions`], with the user's skills under `home`.
+fn instructions_at(name: &str, place: &str, dir: &Path, root: &Path, home: Option<&Path>) -> String {
     let brief = crate::mcp::codex_brief(crate::mcp::BRIEF).replace("{name}", name).replace("{idle}", crate::mcp::IDLE_MANAGED);
     let mut instructions = format!("{BASE}\n\n{}", super::super::codex::instructions(&brief, place, super::super::codex::users().as_deref()));
     if let Some(doc) = project_doc(dir, root) {
         instructions.push_str("\n\nThe project's own instructions (its AGENTS.md):\n\n");
         instructions.push_str(&doc);
+    }
+    if let Some(skills) = super::skills::list(home, dir, root) {
+        instructions.push_str("\n\n");
+        instructions.push_str(&skills);
     }
     instructions
 }
@@ -1252,12 +1263,21 @@ mod tests {
         // the same file makes the same bytes, so a prefix made from them
         // stays in the prompt cache
         let (dir, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let now = || instructions("ann", "", dir.path(), root.path());
+        let home = tempfile::tempdir().unwrap();
+        let now = || instructions_at("ann", "", dir.path(), root.path(), Some(home.path()));
         assert!(!now().contains("AGENTS.md"));
         std::fs::write(dir.path().join("AGENTS.md"), "worktree rules").unwrap();
         let said = now();
         assert!(said.ends_with("The project's own instructions (its AGENTS.md):\n\nworktree rules"), "{said}");
         assert_eq!(said, now());
+        // the user's skills come after it (task 986)
+        let at = home.path().join(".claude/skills/pin");
+        std::fs::create_dir_all(&at).unwrap();
+        std::fs::write(at.join("SKILL.md"), "---\nname: pin\ndescription: Pin a run.\n---\n").unwrap();
+        let said = now();
+        let list = super::super::skills::list(Some(home.path()), dir.path(), root.path()).unwrap();
+        assert!(said.ends_with(&format!("worktree rules\n\n{list}")), "{said}");
+        assert!(list.ends_with(&format!("- pin: Pin a run. ({})", at.join("SKILL.md").display())));
     }
 
     #[test]

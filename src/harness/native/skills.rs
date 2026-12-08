@@ -1,0 +1,259 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! The skills a native member is told of (task 986, design #10146, fable
+//! #10154): the user's `~/.claude/skills` and the project's
+//! `.claude/skills`, each a directory with a SKILL.md. Its instructions
+//! get each skill's name, description and file; the member reads the
+//! file with the shell when its work needs it.
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+
+/// The most of a SKILL.md read for its frontmatter, in bytes.
+const HEAD_MAX: u64 = 4096;
+/// The most of a description told, in bytes: codex's is 1024 characters
+/// (ext/skills render.rs); a member's window is smaller.
+const DESCRIPTION_MAX: usize = 512;
+/// The most of the list told, in bytes; the rest is a count per directory.
+const LIST_MAX: usize = 4096;
+
+const INTRO: &str = "Skills: a skill is a file of instructions for one type of work. When your work is that type, read the skill's file with the shell before you start. Then obey it. The rules of collab and of AGENTS.md apply first. If the skill names a tool that you do not have, do the same work with the shell.";
+
+/// The skills under `home`'s `.claude/skills` and the project's (its
+/// worktree `dir`'s, else the main checkout `root`'s), as the
+/// instructions tell them: sorted by name, so the same files make the
+/// same bytes. A project skill hides the user's of the same name. None
+/// when there is no skill; a missing or unreadable directory or file
+/// adds nothing.
+pub fn list(home: Option<&Path>, dir: &Path, root: &Path) -> Option<String> {
+    let project = [dir, root].iter().map(|d| d.join(".claude/skills")).find(|p| p.is_dir());
+    let mut found = BTreeMap::new();
+    for base in home.map(|h| h.join(".claude/skills")).into_iter().chain(project) {
+        let Ok(entries) = std::fs::read_dir(&base) else { continue };
+        for entry in entries.flatten() {
+            let file = entry.path().join("SKILL.md");
+            if let Some((name, description)) = read(&file, &entry.file_name().to_string_lossy()) {
+                found.insert(name, (description, file, base.clone()));
+            }
+        }
+    }
+    if found.is_empty() {
+        return None;
+    }
+    let mut out = String::from(INTRO);
+    let (start, mut line) = (out.len(), String::new());
+    let mut more: BTreeMap<&PathBuf, usize> = BTreeMap::new();
+    for (name, (description, file, base)) in &found {
+        line.clear();
+        let _ = match description {
+            Some(d) => write!(line, "\n- {name}: {d} ({})", file.display()),
+            None => write!(line, "\n- {name} ({})", file.display()),
+        };
+        // once one is cut, the rest are too: the list stays in name order
+        if more.is_empty() && out.len() - start + line.len() <= LIST_MAX {
+            out.push_str(&line);
+        } else {
+            *more.entry(base).or_default() += 1;
+        }
+    }
+    for (base, n) in more {
+        let _ = write!(out, "\n{n} more {} in {}.", if n == 1 { "skill is" } else { "skills are" }, base.display());
+    }
+    Some(out)
+}
+
+/// The name and description in the frontmatter of the SKILL.md at
+/// `file`; the name is its directory's, `dir_name`, when it has none.
+/// None for no file, no closed frontmatter, neither field, or
+/// `disable-model-invocation: true` (the user starts those by hand).
+/// A description it cannot read is None: the skill shows with no
+/// description.
+fn read(file: &Path, dir_name: &str) -> Option<(String, Option<String>)> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(file).ok()?.take(HEAD_MAX).read_to_end(&mut bytes).ok()?;
+    let valid = std::str::from_utf8(&bytes).map_or_else(|e| e.valid_up_to(), str::len);
+    let text = std::str::from_utf8(&bytes[..valid]).ok()?;
+    let mut lines = text.strip_prefix('\u{feff}').unwrap_or(text).lines();
+    if lines.next()?.trim_end() != "---" {
+        return None;
+    }
+    // each top-level key with its value's first line and the lines under it
+    let mut fields: Vec<(&str, &str, Vec<&str>)> = Vec::new();
+    let mut closed = false;
+    for line in lines {
+        if line.trim_end() == "---" {
+            closed = true;
+            break;
+        }
+        if line.starts_with([' ', '\t']) || line.trim().is_empty() {
+            if let Some((_, _, under)) = fields.last_mut() {
+                under.push(line.trim());
+            }
+        } else if let Some((key, value)) = line.split_once(':')
+            && !line.starts_with('#')
+        {
+            fields.push((key.trim(), value.trim(), Vec::new()));
+        }
+    }
+    if !closed {
+        return None;
+    }
+    let (mut name, mut description) = (None, None);
+    for (key, value, under) in &fields {
+        match *key {
+            "name" => name = scalar(value, under),
+            "description" => description = scalar(value, under),
+            "disable-model-invocation" if *value == "true" => return None,
+            _ => {}
+        }
+    }
+    if name.is_none() && description.is_none() {
+        return None;
+    }
+    Some((name.unwrap_or_else(|| dir_name.to_owned()), description.map(cut)))
+}
+
+/// A YAML scalar from its first line and the lines under it, on one
+/// line: plain, quoted, or a block (`>` or `|`); its lines are joined
+/// with a space. None for an empty one or a quote that does not close.
+fn scalar(first: &str, under: &[&str]) -> Option<String> {
+    let lines = |head: Option<&str>| head.into_iter().chain(under.iter().copied()).filter(|l| !l.is_empty()).collect::<Vec<_>>().join(" ");
+    let text = match first.chars().next() {
+        Some('>' | '|') => lines(None),
+        Some(q @ ('"' | '\'')) => {
+            let all = lines(Some(first));
+            let inner = all[1..].strip_suffix(q)?;
+            match q {
+                '\'' => inner.replace("''", "'"),
+                _ => inner.replace("\\\"", "\"").replace("\\\\", "\\"),
+            }
+        }
+        _ => lines(Some(first)),
+    };
+    let text = text.trim();
+    (!text.is_empty()).then(|| text.to_owned())
+}
+
+/// `d` to DESCRIPTION_MAX bytes, cut at a character's start and ended
+/// with "…" when it is longer.
+fn cut(mut d: String) -> String {
+    if d.len() > DESCRIPTION_MAX {
+        let mut end = DESCRIPTION_MAX;
+        while !d.is_char_boundary(end) {
+            end -= 1;
+        }
+        d.truncate(end);
+        d.truncate(d.trim_end().len());
+        d.push('…');
+    }
+    d
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn skill(base: &Path, dir: &str, text: &str) -> PathBuf {
+        let at = base.join(".claude/skills").join(dir);
+        std::fs::create_dir_all(&at).unwrap();
+        std::fs::write(at.join("SKILL.md"), text).unwrap();
+        at.join("SKILL.md")
+    }
+
+    #[test]
+    fn the_list_has_each_skill_by_name_and_a_project_s_hides_the_user_s() {
+        let (home, dir, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (home, dir, root) = (home.path(), dir.path(), root.path());
+        assert_eq!(list(Some(home), dir, root), None, "no skill adds nothing");
+        let zeta = skill(home, "zeta", "---\nname: zeta\ndescription: Last one.\n---\nbody\n");
+        skill(home, "alpha", "---\nname: alpha\ndescription: The user's.\n---\n");
+        // the main checkout's holds while the worktree has none
+        let main = skill(root, "alpha", "---\nname: alpha\ndescription: The main checkout's.\n---\n");
+        let said = list(Some(home), dir, root).unwrap();
+        let want = format!("{INTRO}\n- alpha: The main checkout's. ({})\n- zeta: Last one. ({})", main.display(), zeta.display());
+        assert_eq!(said, want);
+        let own = skill(dir, "alpha", "---\nname: alpha\ndescription: The worktree's.\n---\n");
+        assert!(list(Some(home), dir, root).unwrap().contains(&format!("- alpha: The worktree's. ({})", own.display())));
+        // the same files, the same bytes
+        assert_eq!(list(Some(home), dir, root), list(Some(home), dir, root));
+    }
+
+    #[test]
+    fn descriptions_are_read_in_each_form() {
+        let home = tempfile::tempdir().unwrap();
+        let read_as = |text: &str| {
+            let file = skill(home.path(), "s", text);
+            read(&file, "s")
+        };
+        let d = |text: &str| read_as(text).unwrap().1;
+        assert_eq!(d("---\nname: s\ndescription: Plain words.\n---\n").as_deref(), Some("Plain words."));
+        assert_eq!(d("---\nname: s\ndescription: >\n  Folded\n  lines.\n---\n").as_deref(), Some("Folded lines."));
+        assert_eq!(d("---\nname: s\ndescription: |-\n  Kept\n\n  lines.\nother: x\n---\n").as_deref(), Some("Kept lines."));
+        assert_eq!(d("---\nname: s\ndescription: \"Say \\\"it\\\": now.\"\n---\n").as_deref(), Some("Say \"it\": now."));
+        assert_eq!(d("---\nname: s\ndescription: 'It''s here.'\n---\n").as_deref(), Some("It's here."));
+        assert_eq!(d("---\nname: s\ndescription: A plain one\n  that runs on.\n---\n").as_deref(), Some("A plain one that runs on."));
+        // one it cannot read: the name and file only
+        assert_eq!(read_as("---\nname: s\ndescription: \"no close\n---\n"), Some(("s".into(), None)));
+        assert_eq!(read_as("---\nname: s\n---\n"), Some(("s".into(), None)));
+        // no name: its directory's
+        assert_eq!(read_as("---\ndescription: Only this.\n---\n"), Some(("s".into(), Some("Only this.".into()))));
+        // not told: the user starts it, or it has nothing to tell
+        assert_eq!(read_as("---\nname: s\ndescription: x\ndisable-model-invocation: true\n---\n"), None);
+        assert_eq!(read_as("---\nother: x\n---\n"), None);
+        assert_eq!(read_as("---\nname: s\ndescription: never closes\n"), None);
+        assert_eq!(read_as("# no frontmatter\n"), None);
+        assert_eq!(read(&home.path().join("missing/SKILL.md"), "missing"), None);
+    }
+
+    #[test]
+    fn a_long_description_and_a_long_list_are_cut_and_say_so() {
+        let (home, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let long = "é".repeat(DESCRIPTION_MAX);
+        let file = skill(home.path(), "s", &format!("---\nname: s\ndescription: a{long}\n---\n"));
+        let d = read(&file, "s").unwrap().1.unwrap();
+        assert!(d.ends_with('…') && d.len() <= DESCRIPTION_MAX + '…'.len_utf8(), "{}", d.len());
+        // 20 skills of ~500 bytes each are over the limit: the rest is counted
+        for i in 0..20 {
+            skill(home.path(), &format!("k{i:02}"), &format!("---\nname: k{i:02}\ndescription: {}\n---\n", "w ".repeat(240)));
+        }
+        let said = list(Some(home.path()), dir.path(), dir.path()).unwrap();
+        let shown = said.matches("\n- ").count();
+        assert!(shown > 0 && shown < 21, "{shown}");
+        let base = home.path().join(".claude/skills");
+        assert!(said.ends_with(&format!("\n{} more skills are in {}.", 21 - shown, base.display())), "{said}");
+        assert!(said.len() - INTRO.len() <= LIST_MAX + 200);
+    }
+
+    #[test]
+    fn a_missing_or_unreadable_directory_adds_nothing() {
+        let (home, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        assert_eq!(list(None, dir.path(), dir.path()), None);
+        assert_eq!(list(Some(&home.path().join("gone")), dir.path(), dir.path()), None);
+        // .claude/skills a file, not a directory
+        std::fs::create_dir_all(home.path().join(".claude")).unwrap();
+        std::fs::write(home.path().join(".claude/skills"), "x").unwrap();
+        assert_eq!(list(Some(home.path()), dir.path(), dir.path()), None);
+        // a directory it may not read
+        use std::os::unix::fs::PermissionsExt;
+        let shut = skill(dir.path(), "s", "---\nname: s\n---\n");
+        let skills = shut.parent().unwrap().parent().unwrap();
+        std::fs::set_permissions(skills, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let said = list(None, dir.path(), dir.path());
+        std::fs::set_permissions(skills, std::fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(said, None);
+    }
+}
