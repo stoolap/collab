@@ -64,6 +64,11 @@ fn spend_asks_the_codex_program_only_for_a_plan_member() {
     let native = agents::Limit { name: "native_seven_day".into(), used: 0.5, resets: 0, status: "allowed".into() };
     app.limits.push(native);
     assert_eq!(shown_limits(&app.limits).map(|l| l.name.as_str()).collect::<Vec<_>>(), ["native_seven_day"]);
+    // a native 5-hour hides only the codex 5-hour: the 7-day stays (astra)
+    let limit = |name: &str| agents::Limit { name: name.into(), used: 0.1, resets: 0, status: "allowed".into() };
+    app.limits = vec![limit("native_five_hour"), limit("codex_five_hour"), limit("codex_seven_day")];
+    let shown: Vec<_> = shown_limits(&app.limits).map(|l| limit_name(&l.name)).collect();
+    assert_eq!(shown, ["OpenAI 5-hour", "OpenAI 7-day"]);
 }
 
 #[test]

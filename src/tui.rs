@@ -1501,11 +1501,14 @@ const NATIVE_LIMIT: &str = "native_";
 /// How a limit the codex program read starts (semih #7493).
 const CODEX_LIMIT: &str = "codex_";
 
-/// The usage limits Spend shows: the codex program's only with none of a
-/// native answer's, as both are the ChatGPT plan's (task 1039).
+/// The usage limits Spend shows: a window the codex program read only when
+/// no native answer said the same window, as both are the ChatGPT plan's
+/// (task 1039; astra: the other windows stay).
 fn shown_limits(limits: &[agents::Limit]) -> impl Iterator<Item = &agents::Limit> {
-    let native = limits.iter().any(|l| l.name.starts_with(NATIVE_LIMIT));
-    limits.iter().filter(move |l| !(native && l.name.starts_with(CODEX_LIMIT)))
+    limits.iter().filter(|l| {
+        let Some(window) = l.name.strip_prefix(CODEX_LIMIT) else { return true };
+        !limits.iter().any(|n| n.name.strip_prefix(NATIVE_LIMIT) == Some(window))
+    })
 }
 
 /// The ChatGPT plan's usage on a native member's card, "plan 5-hour 12% ·
