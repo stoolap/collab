@@ -4926,6 +4926,12 @@ fn a_native_member_s_card_has_its_context_share_and_requests_and_keeps_them_past
         card(&after)
     };
     assert_eq!(restarted(&app).0, now.0);
+    // its last request's tokens for the Context panel, live and after a restart (task 992)
+    assert_eq!(app.agents[0].last, [173_500, 172_500, 500, 0]);
+    let mut after = App::offline(&["test"]);
+    (after.agents[0].harness, after.agents[0].session) = (harness::Kind::Native, Some("s1".into()));
+    native_card(&mut after.agents[0], &app.hub, None);
+    assert_eq!(after.agents[0].last, [173_500, 172_500, 500, 0]);
     // a compaction answered whose summary was not kept: the context as it
     // was (astra #10080); one kept last: none of it is in the context any more
     app.hub.write(sent("compact", 174_000, 2_000, Some("unkept")));
@@ -4933,11 +4939,58 @@ fn a_native_member_s_card_has_its_context_share_and_requests_and_keeps_them_past
     assert_eq!(restarted(&app).0, now.0);
     app.hub.write(sent("compact", 174_000, 2_000, None));
     assert_eq!(app.hub.write(|s| s.context_in("s1")).unwrap(), 0);
+    // after a restart its card says so, not "?" (fable #10222)
+    let mut after = App::offline(&["test"]);
+    (after.agents[0].harness, after.agents[0].session) = (harness::Kind::Native, Some("s1".into()));
+    native_card(&mut after.agents[0], &app.hub, None);
+    let facts = after.member_facts(&after.agents[0], "", 90).iter().map(|l| l.to_string()).collect::<Vec<_>>().join("\n");
+    assert!(facts.contains("context compacted") && !facts.contains('?'), "{facts}");
     // one not native, or with no session, is left to its turns
     let mut b = Agent::new("bob", std::env::temp_dir(), None, Some("s1".into()));
     native_card(&mut b, &app.hub, None);
     assert_eq!((b.window, b.context, b.tokens), (0, 0, [0; 4]));
     models::HOME.set(None);
+}
+
+/// Task 992's cost: a native member's request reads its last request's
+/// tokens too (one more query), and the Context sheet builds its rows each
+/// frame. `cargo test --release native_context_cost -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn native_context_cost() {
+    use crate::store::{Ended, Request};
+    use harness::native::responses::Usage;
+    use std::sync::atomic::Ordering::Relaxed;
+    use std::time::{Duration, Instant};
+    let mut app = App::offline(&["test"]);
+    let a = &mut app.agents[0];
+    (a.harness, a.model, a.session, a.status, a.window) = (harness::Kind::Native, Some("native/gpt-6-sol".into()), Some("s1".into()), Status::Idle, 272_000);
+    // ROWS requests, a tenth of them the member's session's (200 at 2000)
+    let rows: u64 = std::env::var("ROWS").ok().and_then(|n| n.parse().ok()).unwrap_or(2_000);
+    for seq in 0..rows {
+        let usage = Usage { input: 100_000 + seq, cached: 90_000, output: 900, reasoning: 300 };
+        let session = if seq % 10 == 0 { "s1" } else { "other" };
+        let r = Request { name: "test", session, turn: 1, seq: seq as i64, kind: "turn", model: "gpt-6-sol", effort: None };
+        app.hub.write(|s| s.request_add(&r, &Ended { usage: &usage, status: Some(200), error: None, tries: 1, ms: 9 })).unwrap();
+    }
+    app.agents[0].context = 101_000;
+    let n: u32 = std::env::var("RUNS").ok().and_then(|n| n.parse().ok()).unwrap_or(2_000);
+    let mut measure = |what: &str, f: &mut dyn FnMut(&mut App)| {
+        let (mut allocs, mut bytes, mut took) = (0, 0, Duration::ZERO);
+        for _ in 0..n {
+            let (c, b, t) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed), Instant::now());
+            f(&mut app);
+            took += t.elapsed();
+            (allocs, bytes) = (allocs + crate::ALLOCS.load(Relaxed) - c, bytes + crate::ALLOC_BYTES.load(Relaxed) - b);
+        }
+        println!("{what}: {} allocations, {} bytes, {:?} per call", allocs / n as u64, bytes / n as u64, took / n);
+    };
+    measure("requests_in (before)", &mut |app| {
+        app.hub.write(|s| s.requests_in("s1")).unwrap();
+    });
+    measure("tokens (after: + last_in)", &mut |app| app.tokens(0));
+    // the rows the Context sheet adds each frame
+    measure("requested (a frame's rows)", &mut |app| drop(requested(&app.agents[0])));
 }
 
 #[test]

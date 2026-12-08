@@ -220,6 +220,46 @@ fn the_context_picker_says_a_member_in_a_turn_answers_after_it() {
     assert!(!picker.contains("its table by category") && picker.contains("40k of 1m") && picker.contains("20k · 2%"), "{picker}");
 }
 
+/// Task 992: a native member's Context is its last request's tokens, not
+/// the wrapper's "total tokens only"; compacted or with none, it says why.
+#[test]
+fn the_context_picker_shows_a_native_members_last_request() {
+    let mut app = app();
+    app.tern = true;
+    let a = &mut app.agents[0];
+    (a.harness, a.model, a.status) = (crate::harness::Kind::Native, Some("native/gpt-6-sol".into()), Status::Idle);
+    (a.context, a.window) = (0, 272_000);
+    app.submit("/context");
+    let picker = |app: &App| app.context_picker().to_json().to_string();
+    let p = picker(&app);
+    assert!(p.contains("@alice has sent no request in this conversation") && !p.contains("total tokens only"), "{p}");
+    // input 100K of which 80K cached, output 2K of which 1.5K reasoning
+    (app.agents[0].context, app.agents[0].last) = (102_000, [100_000, 80_000, 2_000, 1_500]);
+    let p = picker(&app);
+    for row in ["gpt-6-sol · last request", "102k of 272k", "Cached input", "80k · 29.4%", "New input", "20k · 7.4%", "Reasoning", "1.5k", "Answer", "500"] {
+        assert!(p.contains(row), "{row}: {p}");
+    }
+    // compacted: the last request held the context before it
+    app.agents[0].context = 0;
+    let p = picker(&app);
+    assert!(p.contains("@alice's context was compacted: its size comes with its next request") && !p.contains("Cached input"), "{p}");
+    // the word, not "?", in the list and on its card; no empty bar (fable #10222)
+    assert!(p.contains("compacted · 272K tokens") && !p.contains("? of"), "{p}");
+    let card = tray_card(&app.agents[0], None, "", None).to_json().to_string();
+    assert!(card.contains(r#""compacted""#) && !card.contains("\"meter\""), "{card}");
+    // its next request counts it: the word goes
+    app.agent_event(0, crate::agents::AgentEvent::Context(30_000, None));
+    let card = tray_card(&app.agents[0], None, "", None).to_json().to_string();
+    assert!(!card.contains(r#""compacted""#) && card.contains("\"meter\""), "{card}");
+    assert!(picker(&app).contains("30K of 272K tokens"));
+    // a session with no request at all keeps "?"
+    (app.agents[0].context, app.agents[0].last) = (0, [0; 4]);
+    assert!(picker(&app).contains("? of 272K tokens"));
+    // a wrapper member keeps its sentence
+    (app.agents[0].harness, app.agents[0].context) = (crate::harness::Kind::Codex, 102_000);
+    assert!(picker(&app).contains("Codex reports total tokens only."));
+}
+
 #[test]
 fn a_saved_context_table_is_brought_to_the_count_now() {
     let row = |c: &str, n: u64, s: f64| (c.to_owned(), n, s);

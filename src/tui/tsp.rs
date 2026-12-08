@@ -2246,13 +2246,13 @@ impl App {
             .iter()
             .filter(|a| a.harness.features().prefix != "native/")
             .map(|a| {
-                let context = if a.window > 0 { format!("{} tokens", super::of_window(a.context, a.window)) } else { String::new() };
+                let context = if a.window > 0 { format!("{} tokens", super::of_window(a)) } else { String::new() };
                 ui::item(format!("@{}", a.name)).key(a.name.clone()).detail(context).value(super::spent(a)).into()
             })
             .collect::<Vec<Node<Msg>>>();
         rows.push(ui::list().key("members").children(items).into());
         for a in members.iter().filter(|a| a.harness.features().prefix == "native/") {
-            let name = if a.window > 0 { format!("@{} · {} tokens", a.name, super::of_window(a.context, a.window)) } else { format!("@{}", a.name) };
+            let name = if a.window > 0 { format!("@{} · {} tokens", a.name, super::of_window(a)) } else { format!("@{}", a.name) };
             rows.push(ui::col().key(format!("native-{}", a.name)).child(ui::text(name).key("name")).child(ui::text(super::spent(a)).key("usage")).into());
         }
         rows
@@ -3332,7 +3332,7 @@ impl App {
                 let mut item = PickerItem::new(&a.name, format!("@{}", a.name));
                 item.mark = Some(serde_json::json!({"text": a.name, "seed": a.name}));
                 if a.window > 0 {
-                    item.detail = Some(format!("{} tokens", super::of_window(a.context, a.window)).into());
+                    item.detail = Some(format!("{} tokens", super::of_window(a)).into());
                 }
                 if a.context_waits() {
                     item.badges.push(BadgeSpec::new("asked").tone(Tone::Info));
@@ -3343,15 +3343,16 @@ impl App {
         let picked = members.iter().find(|a| a.name == self.context_pick).or(members.first());
         let mut preview: Vec<Node<Msg>> = Vec::new();
         if let Some(a) = picked {
-            let saved = self.usages.get(&a.name).filter(|_| a.harness.features().context);
+            // a native member's: its last request's tokens (task 992)
+            let requested = super::requested(a);
+            let saved = self.usages.get(&a.name).filter(|_| a.harness.features().context).or(requested.as_ref());
             let wait = match a.status {
                 Status::NotStarted | Status::Exited => Some(format!("@{} is not running: it has no context", a.name)),
-                _ if !a.harness.features().context => Some("Codex reports total tokens only.".into()),
                 // a saved table is shown meanwhile, brought to now
                 _ if saved.is_some() => None,
-                _ if a.window > 0 => {
-                    Some(format!("{} tokens; its table by category comes once @{}'s turn ends", super::of_window(a.context, a.window), a.name))
-                }
+                _ if a.harness == crate::harness::Kind::Native => Some(super::unmeasured(a)),
+                _ if !a.harness.features().context => Some("Codex reports total tokens only.".into()),
+                _ if a.window > 0 => Some(format!("{} tokens; its table by category comes once @{}'s turn ends", super::of_window(a), a.name)),
                 _ => Some(format!("its table by category comes once @{}'s turn ends", a.name)),
             };
             if let Some(w) = wait {

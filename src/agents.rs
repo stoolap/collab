@@ -318,6 +318,9 @@ pub struct Agent {
     /// many, input, cached and output, as native_requests holds them after
     /// its last request (tasks 943, 966).
     pub tokens: [u64; 4],
+    /// A native member's last answered request of its conversation: input,
+    /// cached, output and reasoning tokens (task 992).
+    pub last: [u64; 4],
     /// What the turn under way used so far, as `AgentEvent::Used` says:
     /// requests, input, cached and output tokens.
     pub used: [u64; 4],
@@ -466,6 +469,7 @@ impl Agent {
             init: None,
             queue: Vec::new(),
             tokens: [0; 4],
+            last: [0; 4],
             used: [0; 4],
             cost_before: 0.0,
             cost_now: 0.0,
@@ -733,6 +737,7 @@ impl Agent {
         self.status = if ending { Status::Working } else { Status::Exited };
         self.session = None;
         self.tokens = [0; 4];
+        self.last = [0; 4];
         self.origin = None;
         self.rewind_at = None;
         self.cache = None;

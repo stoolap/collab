@@ -1,0 +1,13 @@
+# The Context sheet of native members (task 992), with
+# MODEL=native/gpt-6.2-sol: ann's turn goes to tokens.py's fake service,
+# and her row shows her last request's tokens; bob sent none yet
+type "@ann run the tests"
+key Return
+settle 2
+type "/context"
+key Return
+settle 2
+shot ann
+key Down
+settle 1
+shot bob

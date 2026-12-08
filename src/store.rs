@@ -366,6 +366,7 @@ pub struct Session {
     requests_since: Statement,
     requests_in: Statement,
     context_in: Statement,
+    last_in: Statement,
     set_done_at: Statement,
     no_commit: Statement,
     passed_since_done: Statement,
@@ -579,6 +580,10 @@ impl Session {
             requests_in: db.prepare("SELECT COUNT(*), SUM(input), SUM(cached), SUM(output) FROM native_requests WHERE session = $1")?,
             context_in: db.prepare(
                 "SELECT CASE WHEN kind = 'compact' THEN 1 ELSE 0 END, input, output, 0 FROM native_requests \
+                 WHERE session = $1 AND kind IN ('turn', 'compact') AND error IS NULL ORDER BY id DESC LIMIT 1",
+            )?,
+            last_in: db.prepare(
+                "SELECT input, cached, output, reasoning FROM native_requests \
                  WHERE session = $1 AND kind IN ('turn', 'compact') AND error IS NULL ORDER BY id DESC LIMIT 1",
             )?,
             set_done_at: db.prepare("UPDATE tasks SET done_at = $1, no_commit = false WHERE id = $2")?,
@@ -1087,6 +1092,12 @@ impl Session {
     pub fn context_in(&self, session: &str) -> Result<u64> {
         let [compact, input, output, _] = sums(self.context_in.query((session,))?)?;
         Ok(if compact == 1 { 0 } else { input + output })
+    }
+
+    /// The tokens of the last answered request of `session`'s main
+    /// conversation: input, cached, output and reasoning (task 992).
+    pub fn last_in(&self, session: &str) -> Result<[u64; 4]> {
+        sums(self.last_in.query((session,))?)
     }
 
     /// Why member `name` cannot be renamed now, if it cannot: a plan of its

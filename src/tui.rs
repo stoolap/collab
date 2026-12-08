@@ -347,6 +347,41 @@ pub struct Usage {
     pub rows: Vec<(String, u64, f64)>,
 }
 
+/// A native member's context as its last answered request filled it, in
+/// the /context table's form: none before its first, after a compaction
+/// (its request held the context before it) or with no window known. Its
+/// rows are the request's tokens, not categories (task 992).
+fn requested(a: &Agent) -> Option<Usage> {
+    let [input, cached, output, reasoning] = a.last;
+    if a.harness != harness::Kind::Native || a.window == 0 || a.context == 0 || input == 0 {
+        return None;
+    }
+    let share = |n: u64| (n as f64 * 1000.0 / a.window as f64).round() / 10.0;
+    let rows = [
+        ("Cached input", cached),
+        ("New input", input.saturating_sub(cached)),
+        ("Reasoning", reasoning),
+        ("Answer", output.saturating_sub(reasoning)),
+        ("Free space", a.window.saturating_sub(input + output)),
+    ];
+    // the group's model has no pick of its own: then no name
+    let model = match a.model.as_deref() {
+        Some(m) => format!("{} · last request", m.strip_prefix("native/").unwrap_or(m)),
+        None => "last request".to_owned(),
+    };
+    Some(Usage { model, used: input + output, window: a.window, rows: rows.into_iter().map(|(c, n)| (c.to_owned(), n, share(n))).collect() })
+}
+
+/// Why a native member's Context shows no tokens: it compacted, or it sent
+/// no request in this conversation (task 992).
+fn unmeasured(a: &Agent) -> String {
+    if a.last[0] > 0 {
+        format!("@{}'s context was compacted: its size comes with its next request", a.name)
+    } else {
+        format!("@{} has sent no request in this conversation", a.name)
+    }
+}
+
 /// A member's last /context table brought to its context now (`tokens`,
 /// as each call tells it): what else fills it hardly moves in a session,
 /// so the difference is its messages', and less free space.
@@ -1330,7 +1365,8 @@ fn requests(a: &Agent) -> Option<String> {
 fn native_card(a: &mut Agent, hub: &Hub, default: Option<&str>) {
     let Some(session) = a.session.as_deref().filter(|_| a.harness == harness::Kind::Native) else { return };
     a.window = harness::native::member::window(a.model.as_deref().or(default).unwrap_or_default());
-    (a.context, a.tokens) = hub.write(|s| stoolap::Result::Ok((s.context_in(session)?, s.requests_in(session)?))).unwrap_or_default();
+    (a.context, a.tokens, a.last) =
+        hub.write(|s| stoolap::Result::Ok((s.context_in(session)?, s.requests_in(session)?, s.last_in(session)?))).unwrap_or_default();
 }
 
 /// A count of tokens, short: "950", "12K", "3.4M".
@@ -2306,8 +2342,8 @@ impl App {
             return;
         }
         let Some(session) = a.session.clone() else { return };
-        if let Ok(used) = self.hub.write(|s| s.requests_in(&session)) {
-            self.agents[i].tokens = used;
+        if let Ok((used, last)) = self.hub.write(|s| stoolap::Result::Ok((s.requests_in(&session)?, s.last_in(&session)?))) {
+            (self.agents[i].tokens, self.agents[i].last) = (used, last);
         }
     }
 
@@ -5879,7 +5915,7 @@ impl App {
                     lines.push(Line::raw(""));
                     let name_w = members.iter().map(|a| a.name.len() + 1).max().unwrap_or(0);
                     for a in &members {
-                        let context = if a.window > 0 { format!("  {} tokens", of_window(a.context, a.window)) } else { String::new() };
+                        let context = if a.window > 0 { format!("  {} tokens", of_window(a)) } else { String::new() };
                         lines.push(Line::from(vec![
                             Span::styled(format!("{:<name_w$}", format!("@{}", a.name)), bold),
                             Span::styled(context, dim),
@@ -6967,9 +7003,11 @@ impl App {
         if let Some((text, style)) = context_span(a.context, a.window) {
             let mut context = vec![Span::styled("context ", dim), Span::styled(text, style)];
             if a.window > 0 {
-                context.push(Span::styled(format!(" ({} tokens)", of_window(a.context, a.window)), dim));
+                context.push(Span::styled(format!(" ({} tokens)", of_window(a)), dim));
             }
             facts.push(context);
+        } else if compacted(a) {
+            facts.push(vec![Span::styled("context compacted", dim)]);
         }
         facts.push(vec![Span::styled(format!("spent {}", spent(a)), dim)]);
         if a.harness.features().prefix == "native/" {
@@ -7048,7 +7086,7 @@ impl App {
                 (0..self.entries.len()).rev().filter(|&n| self.entries[n].agent == i && matches!(self.entries[n].kind, Kind::Tool(_))).collect();
             let mut facts = Vec::new();
             if a.window > 0 {
-                facts.push(format!("{} tokens", of_window(a.context, a.window)));
+                facts.push(format!("{} tokens", of_window(a)));
             }
             if a.cost() > 0.0 {
                 facts.push(format!("${:.2}", a.cost()));
@@ -7519,7 +7557,7 @@ impl App {
             .map(|(n, a)| {
                 let mut spans = vec![Span::styled(format!("@{}", a.name), Style::default().fg(name_color(&a.name)).add_modifier(Modifier::BOLD))];
                 if a.window > 0 {
-                    spans.push(Span::styled(format!("  {}", of_window(a.context, a.window)), dim));
+                    spans.push(Span::styled(format!("  {}", of_window(a)), dim));
                 }
                 if a.context_waits() {
                     spans.push(Span::styled("  asked", Style::default().fg(Color::Cyan)));
@@ -7530,12 +7568,15 @@ impl App {
             .collect();
         f.render_widget(Paragraph::new(rows).block(Block::default().borders(Borders::RIGHT).border_style(dim)), left);
         let Some(a) = members.get(picked) else { return };
-        let saved = self.usages.get(&a.name);
+        // a native member's: its last request's tokens (task 992)
+        let requested = requested(a);
+        let saved = self.usages.get(&a.name).or(requested.as_ref());
         let mut lines = Vec::new();
         let wait = match a.status {
             Status::NotStarted | Status::Exited => Some(format!("@{} is not running: it has no context", a.name)),
             _ if saved.is_some() => None,
-            _ if a.window > 0 => Some(format!("{} tokens; its table by category comes once @{}'s turn ends", of_window(a.context, a.window), a.name)),
+            _ if a.harness == harness::Kind::Native => Some(unmeasured(a)),
+            _ if a.window > 0 => Some(format!("{} tokens; its table by category comes once @{}'s turn ends", of_window(a), a.name)),
             _ => Some(format!("its table by category comes once @{}'s turn ends", a.name)),
         };
         if let Some(w) = wait {
@@ -9071,17 +9112,26 @@ fn context_span(tokens: u64, window: u64) -> Option<(String, Style)> {
 /// A member's context as its terminal card says it, "context 48% (97K of
 /// 200K tokens)"; its tokens alone while they are not known (task 966).
 fn context_words(a: &Agent) -> String {
-    let tokens = of_window(a.context, a.window);
+    let tokens = of_window(a);
     match context_span(a.context, a.window) {
         Some((share, _)) => format!("context {share} ({tokens} tokens)"),
         None => format!("{tokens} tokens"),
     }
 }
 
+/// Whether a native member's context is unknown because it compacted: its
+/// size comes with its next request (fable #10222).
+fn compacted(a: &Agent) -> bool {
+    a.harness == harness::Kind::Native && a.context == 0 && a.last[0] > 0
+}
+
 /// A member's tokens of its window, "97K of 200K"; "? of 200K" from a
-/// compaction until its next reply counts them (0, Fable via semih #8035).
-fn of_window(tokens: u64, window: u64) -> String {
-    match tokens {
+/// compaction until its next reply counts them (0, Fable via semih #8035),
+/// "compacted · 200K" when the native member's last request was one.
+fn of_window(a: &Agent) -> String {
+    let window = a.window;
+    match a.context {
+        0 if compacted(a) => format!("compacted · {}K", window / 1000),
         0 => format!("? of {}K", window / 1000),
         t => format!("{}K of {}K", t / 1000, window / 1000),
     }

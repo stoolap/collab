@@ -320,6 +320,9 @@ pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str, room: Option
             line(share, "stats", "omp.tray.stats").prop("shrink", 0).into()
         };
         meta = meta.child(stats);
+    } else if crate::tui::compacted(a) {
+        // its size comes with its next request: a word, not an empty bar (fable #10222)
+        meta = meta.child(line("compacted".to_owned(), "stats", "omp.tray.stats"));
     }
     let mut card = ui::col()
         .key(a.name.clone())
