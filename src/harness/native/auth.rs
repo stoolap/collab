@@ -179,7 +179,9 @@ impl Auth {
         self.stale_at(chrono::Utc::now().timestamp())
     }
 
-    fn stale_at(&self, now: i64) -> bool {
+    /// Whether it is stale at `now`, in unix seconds: real_native asks it
+    /// of a later time, so that no refresh comes in the test's turns.
+    pub fn stale_at(&self, now: i64) -> bool {
         if self.refresh.is_none() {
             return false;
         }

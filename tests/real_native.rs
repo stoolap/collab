@@ -1,0 +1,485 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! A native member on the live service (task 922, semih #9173): a small
+//! turn with one shell call, then a second turn for the prompt cache. It
+//! uses the ChatGPT login in codex's home and the plan's quota, so it runs
+//! only when asked: `cargo test --test real_native -- --ignored`. The
+//! pilot's requests are counted over all its runs (#9176): each run needs
+//! semih's OK for its requests, and a run that fails is fixed against the
+//! record, not run again.
+//!
+//! The member's requests go through a local proxy, which sends them on to
+//! the service and keeps each answer raw. The answers, with their ids and
+//! encrypted parts taken out, are `tests/fixtures/native_live`; the tests
+//! that are not ignored check that the fake service in `native.rs` sends
+//! the fields the live one sends, that the parser reads the record, and
+//! that the record holds no id.
+
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpListener;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+
+use collab::harness::native::auth::{self, Auth};
+use collab::harness::native::responses::{self, Event};
+use serde_json::{Map, Value};
+
+/// The plan's limit headers, as responses.rs reads them.
+const LIMITS: [&str; 7] = [
+    "x-codex-primary-used-percent",
+    "x-codex-primary-window-minutes",
+    "x-codex-primary-reset-at",
+    "x-codex-secondary-used-percent",
+    "x-codex-secondary-window-minutes",
+    "x-codex-secondary-reset-at",
+    "x-codex-rate-limit-reached-type",
+];
+/// The answer's headers the record keeps: the limits, and those codex
+/// reads that the member does not (codex-api sse/responses.rs). The last
+/// two are ids, kept redacted.
+const KEPT: [&str; 11] =
+    [LIMITS[0], LIMITS[1], LIMITS[2], LIMITS[3], LIMITS[4], LIMITS[5], LIMITS[6], "openai-model", "x-reasoning-included", "x-codex-turn-state", "x-request-id"];
+
+/// The service the pilot is approved for: the ChatGPT login's.
+const CHATGPT: &str = "https://chatgpt.com/backend-api/codex";
+
+fn fixtures() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/native_live")
+}
+
+/// The login in `home` and the service its requests go to, when they are
+/// the ones the pilot is approved for: a ChatGPT login, on the ChatGPT
+/// service. Else why not, before any request or refresh.
+fn pilot_target(home: &Path) -> Result<(Auth, String), String> {
+    let login = Auth::load(home).map_err(|e| format!("no codex login: {e}"))?;
+    if login.base_url() != CHATGPT {
+        return Err("the pilot is approved for a ChatGPT login only, not an API key".into());
+    }
+    let service = auth::base_url(home, &login)?;
+    if service != CHATGPT {
+        return Err(format!("config.toml's openai_base_url sends the requests to {service}; the pilot is approved for {CHATGPT} only"));
+    }
+    Ok((login, service))
+}
+
+/// The data of each event in an SSE body, as JSON.
+fn events(sse: &[u8]) -> Vec<Value> {
+    sse.split(|b| *b == b'\n').filter_map(|l| l.strip_prefix(b"data: ")).filter_map(|d| serde_json::from_slice(d).ok()).collect()
+}
+
+/// An answer's head and body, split at the blank line.
+fn split(answer: &[u8]) -> (&str, &[u8]) {
+    let at = answer.windows(4).position(|w| w == b"\r\n\r\n").expect("no head") + 4;
+    (std::str::from_utf8(&answer[..at]).unwrap(), &answer[at..])
+}
+
+/// The keys whose values say who or what: ids, the encrypted reasoning,
+/// and the request's own parts that the response repeats.
+const REDACT: [&str; 10] =
+    ["id", "response_id", "item_id", "call_id", "encrypted_content", "prompt_cache_key", "safety_identifier", "user", "instructions", "tools"];
+
+/// Whether `s` is an id as the service makes them: a short lowercase
+/// prefix, `_`, then at least 16 letters and digits (msg_…, fc_…, resp_…).
+fn is_id(s: &str) -> bool {
+    s.split_once('_').is_some_and(|(p, rest)| {
+        (1..=5).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_lowercase()) && rest.len() >= 16 && rest.bytes().all(|b| b.is_ascii_alphanumeric())
+    })
+}
+
+/// `v` with the values of REDACT's keys, every id in a value, and every
+/// key that is an id redacted; an id key is `redacted-N`, N its place.
+fn redact(v: &mut Value) {
+    match v {
+        Value::Object(m) => {
+            let mut out = Map::new();
+            for (n, (k, mut v)) in std::mem::take(m).into_iter().enumerate() {
+                if REDACT.contains(&k.as_str()) && !v.is_null() {
+                    v = Value::String("redacted".into());
+                } else {
+                    redact(&mut v);
+                }
+                out.insert(if is_id(&k) { format!("redacted-{n}") } else { k }, v);
+            }
+            *m = out;
+        }
+        Value::Array(a) => a.iter_mut().for_each(redact),
+        Value::String(s) if is_id(s) => *s = "redacted".into(),
+        _ => {}
+    }
+}
+
+/// `answer` with each event's data redacted, and the id headers; every
+/// other line as it came.
+fn redacted(answer: &[u8]) -> Vec<u8> {
+    let (head, body) = split(answer);
+    let mut out = Vec::new();
+    for l in head.split_inclusive("\r\n") {
+        match l.split_once(':') {
+            Some((k, _)) if KEPT[9..].contains(&k) => out.extend_from_slice(format!("{k}: redacted\r\n").as_bytes()),
+            _ => out.extend_from_slice(l.as_bytes()),
+        }
+    }
+    for l in body.split_inclusive(|b| *b == b'\n') {
+        let data = l.strip_prefix(b"data: ").map(|d| d.strip_suffix(b"\n").unwrap_or(d));
+        match data.and_then(|d| serde_json::from_slice::<Value>(d).ok()) {
+            Some(mut v) => {
+                redact(&mut v);
+                out.extend_from_slice(b"data: ");
+                out.extend_from_slice(v.to_string().as_bytes());
+                out.push(b'\n');
+            }
+            None => out.extend_from_slice(l),
+        }
+    }
+    out
+}
+
+/// The live run: Unix only, as the temporary home links the login.
+#[cfg(unix)]
+mod live {
+    use super::*;
+    use std::io::Read;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc::{Receiver, channel};
+    use std::sync::{Arc, Mutex};
+    use std::time::Instant;
+
+    use collab::agents::{Agent, AgentEvent, Options};
+    use collab::harness::Kind;
+    use collab::harness::native::http;
+    use collab::paths::Paths;
+    use collab::server;
+
+    /// The smallest model, as real_codex runs.
+    const MODEL: &str = "native/gpt-6-luna";
+    /// The most requests one run may send; the proxy refuses the rest.
+    const MOST: usize = 10;
+
+    /// The local proxy: each request goes on to `service`, and its answer
+    /// comes back as it came, kept whole in `answers` once it ended.
+    struct Proxy {
+        url: String,
+        /// The requests sent on.
+        asked: Arc<AtomicUsize>,
+        answers: Arc<Mutex<Vec<Vec<u8>>>>,
+    }
+
+    impl Proxy {
+        fn start(service: String) -> Proxy {
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}", l.local_addr().unwrap());
+            let asked = Arc::new(AtomicUsize::new(0));
+            let answers = Arc::new(Mutex::new(Vec::new()));
+            let (sent, kept) = (asked.clone(), answers.clone());
+            std::thread::spawn(move || {
+                for s in l.incoming() {
+                    let Ok(mut s) = s else { return };
+                    let mut rd = BufReader::new(s.try_clone().unwrap());
+                    let mut line = String::new();
+                    rd.read_line(&mut line).unwrap();
+                    let path = line.split_ascii_whitespace().nth(1).unwrap().to_owned();
+                    let (mut headers, mut len) = (Vec::new(), 0);
+                    loop {
+                        line.clear();
+                        rd.read_line(&mut line).unwrap();
+                        let l = line.trim_end();
+                        if l.is_empty() {
+                            break;
+                        }
+                        let (k, v) = l.split_once(':').unwrap();
+                        let v = v.trim();
+                        match k.to_ascii_lowercase().as_str() {
+                            "content-length" => len = v.parse().unwrap(),
+                            // post writes these itself
+                            "host" | "content-type" | "connection" => {}
+                            _ => headers.push((k.to_owned(), v.to_owned())),
+                        }
+                    }
+                    let mut body = vec![0; len];
+                    rd.read_exact(&mut body).unwrap();
+                    if sent.fetch_add(1, Ordering::SeqCst) >= MOST {
+                        let _ = s.write_all(b"HTTP/1.1 429 Too Many Requests\r\nconnection: close\r\n\r\nthe test's request limit");
+                        continue;
+                    }
+                    let h: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+                    let stop = AtomicBool::new(false);
+                    let mut res = match http::post(&format!("{service}{path}"), &h, &body, &KEPT, &stop, Duration::from_secs(120)) {
+                        Ok(res) => res,
+                        Err(e) => {
+                            let _ = s.write_all(format!("HTTP/1.1 502 Bad Gateway\r\nconnection: close\r\n\r\nproxy: {e}").as_bytes());
+                            continue;
+                        }
+                    };
+                    let mut answer = format!("HTTP/1.1 {} -\r\n", res.status).into_bytes();
+                    for k in KEPT {
+                        if let Some(v) = res.header(k) {
+                            answer.extend_from_slice(format!("{k}: {v}\r\n").as_bytes());
+                        }
+                    }
+                    answer.extend_from_slice(b"content-type: text/event-stream\r\nconnection: close\r\n\r\n");
+                    let _ = s.write_all(&answer);
+                    let mut at = answer.len();
+                    while let Ok(true) = res.line(&mut answer) {
+                        let _ = s.write_all(&answer[at..]);
+                        at = answer.len();
+                    }
+                    kept.lock().unwrap().push(answer);
+                }
+            });
+            Proxy { url, asked, answers }
+        }
+    }
+
+    /// A turn's events until it ends, each told to `each`; the error it
+    /// ended on.
+    fn turn(a: &mut Agent, rx: &Receiver<(usize, AgentEvent)>, mut each: impl FnMut(&AgentEvent)) -> Option<String> {
+        let end = Instant::now() + Duration::from_secs(300);
+        loop {
+            let (_, e) = rx.recv_timeout(end.saturating_duration_since(Instant::now())).expect("the turn did not end in time");
+            each(&e);
+            match e {
+                AgentEvent::Session(id) => a.session = Some(id),
+                AgentEvent::Reply(id) => a.last_reply = id,
+                AgentEvent::TurnEnd { is_error, cost, window, error } => {
+                    a.on_turn_end(cost, window);
+                    return is_error.then_some(error);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// The usage `response.completed` gives: input, cached, output tokens.
+    fn usage(sse: &[u8]) -> (u64, u64, u64) {
+        let done = events(sse).into_iter().find(|e| e["type"] == "response.completed").expect("no response.completed");
+        let u = &done["response"]["usage"];
+        let n = |v: &Value| v.as_u64().unwrap_or(0);
+        (n(&u["input_tokens"]), n(&u["input_tokens_details"]["cached_tokens"]), n(&u["output_tokens"]))
+    }
+
+    #[test]
+    #[ignore = "a live request on the ChatGPT login: cargo test --test real_native -- --ignored"]
+    fn a_native_member_takes_a_live_turn_with_a_shell_call() {
+        let real = auth::home().expect("no codex home");
+        let (mut login, service) = pilot_target(&real).unwrap_or_else(|why| panic!("{why}"));
+        // the member's own refresh would write the temporary home: a
+        // refresh the test's turns could need is made first, in codex's
+        // own home
+        let later = chrono::Utc::now().timestamp() + 30 * 60;
+        if login.stale_at(later) {
+            login.refresh(&real, auth::REFRESH_URL, &AtomicBool::new(false)).expect("the refresh failed: run `codex login`");
+        }
+        assert!(!login.stale_at(later), "the login ends within 30 minutes: run `codex login`");
+        let proxy = Proxy::start(service);
+
+        // a codex home whose auth.json is the real one, linked, not
+        // copied, and whose config sends the requests to the proxy
+        let tmp = tempfile::tempdir().unwrap();
+        let codex = tmp.path().join("codex");
+        std::fs::create_dir(&codex).unwrap();
+        std::os::unix::fs::symlink(real.join("auth.json"), codex.join("auth.json")).unwrap();
+        std::fs::write(codex.join("config.toml"), format!("openai_base_url = \"{}\"\n", proxy.url)).unwrap();
+        // the one test here that reads the environment
+        unsafe { std::env::set_var("CODEX_HOME", &codex) };
+        let root = tmp.path().join("repo");
+        std::fs::create_dir(&root).unwrap();
+        let paths = Paths::new(root.clone(), tmp.path().join("sock"));
+        let (hub, _) = server::start(&paths).unwrap();
+        let opts = Options { model: None, permission_mode: None, human: "user".into(), resume: Vec::new(), name: None, hub: Some(hub) };
+        let mut a = Agent::new("alice", root, None, None);
+        a.model = Some(MODEL.into());
+        a.effort = Some("low".into());
+        a.harness = Kind::of(a.model.as_deref());
+        assert_eq!(a.harness, Kind::Native);
+        let (tx, rx) = channel();
+
+        // turn 1: one shell call, its output, the answer
+        let mark = "native-pilot-42";
+        let ask = format!("Run the shell command `echo {mark}` with the shell tool. Then reply with its output only.");
+        a.tell(0, ask, &paths, &opts, 0, &tx).unwrap();
+        let (mut text, mut calls, mut result, mut limits, mut context) = (String::new(), Vec::new(), String::new(), None, 0);
+        let failed = turn(&mut a, &rx, |e| match e {
+            AgentEvent::Text(t) => text.push_str(t),
+            AgentEvent::ToolUse { name, input, .. } => calls.push((name.clone(), input.clone())),
+            AgentEvent::ToolResult { text, .. } => result.push_str(text),
+            AgentEvent::Limits(l) => limits = Some(l.clone()),
+            AgentEvent::Context(n, _) => context = *n,
+            _ => {}
+        });
+        assert!(failed.is_none(), "turn 1 failed: {failed:?}");
+        // the group's brief may have it read the group first
+        let shell: Vec<_> = calls.iter().filter(|(name, _)| name == "shell").collect();
+        assert!(matches!(&shell[..], [(_, input)] if input["command"].as_str().is_some_and(|c| c.contains(mark))), "calls: {calls:?}");
+        assert!(result.contains(mark), "the command's output: {result:?}");
+        assert!(text.contains(mark), "the answer: {text:?}");
+        assert!(limits.as_ref().is_some_and(|l| !l.is_empty()), "no x-codex-* limits: {limits:?}");
+        assert!(context > 0, "no usage");
+
+        // turn 2: the same prefix, so the prompt cache serves it
+        a.tell(0, "Reply with OK only.".into(), &paths, &opts, 0, &tx).unwrap();
+        let failed = turn(&mut a, &rx, |_| {});
+        assert!(failed.is_none(), "turn 2 failed: {failed:?}");
+        a.kill();
+        assert!(codex.join("auth.json").symlink_metadata().unwrap().file_type().is_symlink(), "the member refreshed the login in the temporary home");
+
+        // the member reads an answer's end before the service closes it:
+        // the proxy keeps it a little after the turn ends
+        let end = Instant::now() + Duration::from_secs(30);
+        while proxy.answers.lock().unwrap().len() < proxy.asked.load(Ordering::SeqCst).min(MOST) {
+            assert!(Instant::now() < end, "an answer did not end");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let answers = proxy.answers.lock().unwrap().clone();
+        assert!((3..=MOST).contains(&answers.len()), "{} requests", answers.len());
+        let mut total = (0, 0, 0);
+        for (i, answer) in answers.iter().enumerate() {
+            let (head, body) = split(answer);
+            assert!(head.starts_with("HTTP/1.1 200"), "answer {i}: {head}");
+            let (input, cached, output) = usage(body);
+            println!("real_native: request {} input {input} cached {cached} output {output}", i + 1);
+            total = (total.0 + input, total.1 + cached, total.2 + output);
+        }
+        println!("real_native: {} requests, input {} cached {} output {}", answers.len(), total.0, total.1, total.2);
+
+        // the record, redacted, for the tests below; kept also when the
+        // cache fails, as that is what the record is for
+        let dir = fixtures();
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (i, answer) in answers.iter().enumerate() {
+            std::fs::write(dir.join(format!("{}.sse", i + 1)), redacted(answer)).unwrap();
+        }
+        let (_, cached, _) = usage(split(answers.last().unwrap()).1);
+        assert!(cached > 0, "turn 2 read nothing from the prompt cache");
+    }
+}
+
+/// The record's answers, in their order.
+fn record() -> Vec<Vec<u8>> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(fixtures()).unwrap().map(|e| e.unwrap().path()).collect();
+    files.sort();
+    assert!(files.len() >= 3, "{files:?}");
+    files.iter().map(|f| std::fs::read(f).unwrap()).collect()
+}
+
+/// The fake service in native.rs sends these events and fields; each is
+/// in the live record, so a test on the fake reads what the service sends.
+#[test]
+fn the_fake_service_sends_what_the_live_one_sent() {
+    let answers = record();
+    let all: Vec<Value> = answers.iter().flat_map(|a| events(split(a).1)).collect();
+    let of = |kind: &'static str| all.iter().filter(move |e| e["type"] == kind);
+    assert!(of("response.output_text.delta").all(|e| e["delta"].is_string()));
+    assert!(of("response.output_text.delta").next().is_some());
+    assert!(of("response.output_item.done").any(|e| e["item"]["type"] == "message" && e["item"]["role"] == "assistant"));
+    let call = of("response.output_item.done").find(|e| e["item"]["type"] == "function_call").expect("no function_call");
+    for field in ["call_id", "name", "arguments"] {
+        assert!(call["item"][field].is_string(), "function_call.{field}: {call}");
+    }
+    let usage = &of("response.completed").next().expect("no response.completed")["response"]["usage"];
+    for field in ["input_tokens", "output_tokens"] {
+        assert!(usage[field].is_u64(), "usage.{field}: {usage}");
+    }
+    assert!(usage["input_tokens_details"]["cached_tokens"].is_u64(), "{usage}");
+
+    // and the parser reads each answer as it came, from a local server
+    for (i, answer) in answers.into_iter().enumerate() {
+        assert!(split(&answer).0.contains("x-codex-primary-used-percent"), "answer {i} has no limits");
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/responses", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let mut rd = BufReader::new(s.try_clone().unwrap());
+            let mut line = String::new();
+            while rd.read_line(&mut line).unwrap() > 2 {
+                line.clear();
+            }
+            let _ = s.write_all(&answer);
+        });
+        let (mut limits, mut items) = (false, 0);
+        let got = responses::stream(&url, &[], b"{}", &AtomicBool::new(false), Duration::from_secs(10), |e| match e {
+            Event::Limits(l) => limits = !l.is_empty(),
+            Event::Item(_) => items += 1,
+            _ => {}
+        });
+        let used = got.unwrap_or_else(|e| panic!("answer {i}: {e}"));
+        assert!(limits && items > 0 && used.input > 0, "answer {i}: limits {limits}, items {items}, {used:?}");
+    }
+}
+
+/// The record holds no id, as a key or as a value, and each part that
+/// says who or what is redacted.
+#[test]
+fn the_record_holds_no_id() {
+    fn walk(v: &Value, at: &str, bad: &mut Vec<String>) {
+        match v {
+            Value::Object(m) => {
+                for (k, v) in m {
+                    if is_id(k) {
+                        bad.push(format!("{at}: the key {k}"));
+                    }
+                    if REDACT.contains(&k.as_str()) && !(v.is_null() || v == "redacted") {
+                        bad.push(format!("{at}.{k}: {v}"));
+                    }
+                    walk(v, &format!("{at}.{k}"), bad);
+                }
+            }
+            Value::Array(a) => a.iter().for_each(|v| walk(v, at, bad)),
+            Value::String(s) if is_id(s) => bad.push(format!("{at}: {s}")),
+            _ => {}
+        }
+    }
+    let mut bad = Vec::new();
+    for (i, answer) in record().iter().enumerate() {
+        let (head, body) = split(answer);
+        for k in &KEPT[9..] {
+            if let Some(l) = head.lines().find(|l| l.starts_with(&format!("{k}:"))) {
+                assert_eq!(l, format!("{k}: redacted"), "answer {i}");
+            }
+        }
+        for e in events(body) {
+            walk(&e, &format!("answer {i}"), &mut bad);
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+#[test]
+fn redact_takes_ids_out_of_keys_and_values() {
+    let mut v = serde_json::json!({"attribution": {"items": {"fc_0ced5d054a1bb3ac016b17e7": {"input_tokens": 15}}},
+        "id": "resp_1", "note": "msg_0ced5d054a1bb3ac016b17e7", "call_id": null, "input_tokens": 3, "cache_write_tokens": 0});
+    redact(&mut v);
+    assert_eq!(
+        v,
+        serde_json::json!({"attribution": {"items": {"redacted-0": {"input_tokens": 15}}},
+            "id": "redacted", "note": "redacted", "call_id": null, "input_tokens": 3, "cache_write_tokens": 0})
+    );
+}
+
+/// The pilot sends nothing with a login or to a service it is not
+/// approved for (fake logins, no request).
+#[test]
+fn the_pilot_refuses_an_api_key_or_another_service() {
+    let home = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(home.path().join(name), text).unwrap();
+    write("auth.json", r#"{"OPENAI_API_KEY": "sk-fake"}"#);
+    assert!(pilot_target(home.path()).unwrap_err().contains("API key"));
+    write("auth.json", r#"{"auth_mode": "chatgpt", "tokens": {"access_token": "at-fake", "refresh_token": "rt-fake", "account_id": "acct-fake"}}"#);
+    let (_, service) = pilot_target(home.path()).unwrap();
+    assert_eq!(service, CHATGPT);
+    write("config.toml", "openai_base_url = \"https://proxy.example/v1\"\n");
+    assert!(pilot_target(home.path()).unwrap_err().contains("proxy.example"));
+}

@@ -1,2 +1,4 @@
 # LF everywhere, a Windows checkout too: tests compare text and diffs
 * text=auto eol=lf
+# a recorded HTTP answer: its head's CRLF is part of it
+tests/fixtures/native_live/*.sse -text
