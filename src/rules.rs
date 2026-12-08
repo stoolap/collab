@@ -141,15 +141,15 @@ fn runs(command: &str, depth: u32) -> Option<String> {
     })
 }
 
-/// Why a Codex member's `command` is refused for what it leaves open: one
+/// Why a native member's `command` is refused for what it leaves open: one
 /// of its commands is a shell or an interpreter with no script and no
 /// input of its own (`sh`, `bash -i`, `python3`), or one kept open after
-/// its script (`python3 -i x.py`), there to be typed into, and codex shows
-/// the hook nothing of a write_stdin (task 802's live run). One fed by a
-/// pipe, a heredoc or a file (`python3 - <<EOF`) ends by itself. Only
-/// these programs are known: it says why to the member, and what holds
-/// the rest (`cat | sh`, a screen editor, another REPL) is the launch,
-/// which gives no command a terminal (`harness::codex::server`).
+/// its script (`python3 -i x.py`), there to be typed into, with nothing to
+/// type into it (task 802's live run). One fed by a pipe, a heredoc or a
+/// file (`python3 - <<EOF`) ends by itself. Only these programs are known:
+/// it says why to the member, and what holds the rest (`cat | sh`, a
+/// screen editor, another REPL) is its shell, which gives no command a
+/// terminal.
 fn waits(command: &str) -> Option<String> {
     let words = shell_words(command);
     let mut from = 0;
@@ -1098,10 +1098,7 @@ pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
     let e: serde_json::Value = serde_json::from_str(event).ok()?;
     let tool = e["tool_name"].as_str()?;
     let cwd = Path::new(e["cwd"].as_str().unwrap_or(""));
-    // codex's events carry a turn_id, Claude Code's none; a Codex member's
-    // shell on Windows is PowerShell
-    let codex = e.get("turn_id").is_some();
-    let message = refusal(data, name, tool, &e["tool_input"], cwd, codex, codex && cfg!(windows))?;
+    let message = refusal(data, name, tool, &e["tool_input"], cwd, false, false)?;
     Some(
         serde_json::json!({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
@@ -1306,12 +1303,10 @@ mod tests {
     #[test]
     fn a_codex_member_leaves_no_shell_open_to_type_into() {
         let data = tempfile::tempdir().unwrap();
-        let said = |c: &str, codex: bool| {
-            let mut e = json!({"cwd": "/w", "tool_name": "Bash", "tool_input": {"command": c}});
-            if codex {
-                e["turn_id"] = "t1".into();
-            }
-            hook(data.path(), Some("alice"), &e.to_string())
+        // a native member's call, as permit.rs asks; Claude Code's through the hook
+        let said = |c: &str, codex: bool| match codex {
+            true => refusal(data.path(), Some("alice"), "Bash", &json!({"command": c}), Path::new("/w"), true, false),
+            false => hook(data.path(), Some("alice"), &json!({"cwd": "/w", "tool_name": "Bash", "tool_input": {"command": c}}).to_string()),
         };
         let open = [
             "sh",
@@ -1505,14 +1500,15 @@ mod tests {
         assert_eq!(out["hookSpecificOutput"]["permissionDecision"], "deny");
         assert!(out["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().starts_with("collab's rule: Never publish"));
         assert_eq!(hook(dir.path(), None, "not json"), None);
-        // the group's own rule names Edit or Write: a Codex member reads its
+        // the group's own rule names Edit or Write: a native member reads its
         // apply_patch, a Claude Code member as written (task 780)
         std::fs::write(dir.path().join(FILE), "Bash | sed -i | Change files with your Edit or Write tool, not sed.").unwrap();
-        let mut e = json!({ "tool_name": "Bash", "tool_input": { "command": "sed -i s/a/b/ /tmp/x" }, "turn_id": "t1" });
-        let said = |e: &serde_json::Value| hook(dir.path(), None, &e.to_string()).unwrap();
-        assert!(said(&e).contains("Change files with your apply_patch tool, not sed."), "{}", said(&e));
-        e.as_object_mut().unwrap().remove("turn_id");
-        assert!(said(&e).contains("Change files with your Edit or Write tool, not sed."), "{}", said(&e));
+        let input = json!({ "command": "sed -i s/a/b/ /tmp/x" });
+        let native = refusal(dir.path(), None, "Bash", &input, Path::new(""), true, false).unwrap();
+        assert!(native.contains("Change files with your apply_patch tool, not sed."), "{native}");
+        let e = json!({ "tool_name": "Bash", "tool_input": input });
+        let said = hook(dir.path(), None, &e.to_string()).unwrap();
+        assert!(said.contains("Change files with your Edit or Write tool, not sed."), "{said}");
     }
 
     #[test]
@@ -1980,35 +1976,32 @@ mod tests {
     }
 
     #[test]
-    fn a_codex_member_s_calls_are_held_to_the_same_rules() {
-        // what codex 0.172.0 gave the hook in task 755's spike, member carol
+    fn a_native_member_s_calls_are_held_to_the_same_rules() {
+        // member carol in her worktree, as native's permit.rs asks
         let data = Path::new("/tmp/cx/home/repo/c3a62d13");
-        let calls: Vec<&str> = include_str!("../tests/codex/hook.jsonl").lines().collect();
-        let [patch, commit, branch] = calls[..] else { panic!("{calls:?}") };
-        let deny = |e: &str| hook(data, Some("carol"), e).is_some_and(|o| o.contains("deny"));
+        let cwd = data.join("worktrees/carol");
+        let said = |tool: &str, command: &str| refusal(data, Some("carol"), tool, &serde_json::json!({"command": command}), &cwd, true, false);
+        let patch = |p: &str| said("apply_patch", &format!("*** Begin Patch\n{p}\n*** End Patch"));
         // its own tree's patch and commit go on; moving main is refused
-        assert!(!deny(patch) && !deny(commit));
-        assert!(deny(branch));
+        assert!(patch("*** Add File: SPIKE.md\n+spike").is_none());
+        assert!(said("Bash", "git add SPIKE.md && git commit -m 'spike commit'").is_none());
+        assert!(said("Bash", "git branch -f main HEAD").is_some());
         // a patch reaching into collab's data or another's tree, by any of its heads
-        let mut e: serde_json::Value = serde_json::from_str(patch).unwrap();
         for p in [
             "*** Add File: ../../rules\n+x",
             "*** Update File: src/a.rs\n@@\n-a\n+b\n*** Update File: ../alice/src/a.rs\n@@\n-a\n+b",
             "*** Delete File: /tmp/cx/home/repo/c3a62d13/check",
             "*** Update File: a.rs\n*** Move to: ../bob/a.rs",
         ] {
-            e["tool_input"]["command"] = format!("*** Begin Patch\n{p}\n*** End Patch").into();
-            assert!(deny(&e.to_string()), "{p}");
+            assert!(patch(p).is_some(), "{p}");
         }
-        e["tool_input"]["command"] = "*** Begin Patch\n*** Update File: src/a.rs\n*** Move to: src/b.rs\n*** Add File: /tmp/x\n+x\n*** End Patch".into();
-        assert!(!deny(&e.to_string()));
-        // a shell redirect is Bash, as Claude Code's, and names Codex's edit tool
-        e["tool_name"] = "Bash".into();
-        e["tool_input"]["command"] = "echo hi > notes.txt".into();
-        let said = |e: &serde_json::Value| hook(data, Some("carol"), &e.to_string()).unwrap();
-        assert!(said(&e).contains("your apply_patch tool") && !said(&e).contains("Edit or Write"));
-        // Claude Code's event, with no turn_id, is named Edit or Write only
-        e.as_object_mut().unwrap().remove("turn_id");
-        assert!(said(&e).contains("your Edit or Write tool:") && !said(&e).contains("apply_patch"));
+        assert!(patch("*** Update File: src/a.rs\n*** Move to: src/b.rs\n*** Add File: /tmp/x\n+x").is_none());
+        // a shell redirect is Bash, as Claude Code's, and names its edit tool
+        let redirect = said("Bash", "echo hi > notes.txt").unwrap();
+        assert!(redirect.contains("your apply_patch tool") && !redirect.contains("Edit or Write"), "{redirect}");
+        // Claude Code's hook event is named Edit or Write only
+        let event = serde_json::json!({"tool_name": "Bash", "tool_input": {"command": "echo hi > notes.txt"}, "cwd": cwd});
+        let hooked = hook(data, Some("carol"), &event.to_string()).unwrap();
+        assert!(hooked.contains("your Edit or Write tool:") && !hooked.contains("apply_patch"), "{hooked}");
     }
 }

@@ -1064,11 +1064,11 @@ fn a_side_questions_fork_answers_as_the_member_and_joins_nothing() {
         assert_eq!(r["id"], tools);
         r["result"].clone()
     };
-    for mode in ["btw", "btw-codex"] {
+    {
         let w = ipc::connect(&g.paths.sock).unwrap();
         ipc::read_timeout(&w, Some(Duration::from_secs(10))).unwrap();
         let mut f = Client { r: BufReader::new(ipc::clone(&w).unwrap()), w, next: 0, brief: String::new() };
-        writeln!(f.w, "collab-hello alice {mode}").unwrap();
+        writeln!(f.w, "collab-hello alice btw").unwrap();
         // the member's instructions and tools: its prompt cache's key; as a
         // member collab runs, what the person keeps (here nothing), its
         // brief in the system prompt
@@ -1079,7 +1079,7 @@ fn a_side_questions_fork_answers_as_the_member_and_joins_nothing() {
         let listed = f.recv();
         // a member collab runs has no `wait`, so its fork lists none: the
         // tools come first in the prompt, and another list misses its cache
-        assert_eq!(listed["result"], serde_json::from_str::<serde_json::Value>(&collab::mcp::tools(true, mode == "btw-codex")).unwrap());
+        assert_eq!(listed["result"], serde_json::from_str::<serde_json::Value>(&collab::mcp::tools(true, false)).unwrap());
         assert_ne!(listed["result"], tools);
         // and no tool runs
         let (t, err) = f.call("claim", json!({"id": 1}));
@@ -2191,15 +2191,16 @@ fn a_codex_reviewers_read_names_the_changes_command_not_its_diff() {
     git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x"]);
     git(&["checkout", "-q", "main"]);
     let mut a = Client::join(&g, "alice");
-    // Codex's compaction keeps a wake's text whole (Fable #7819 2.1)
-    let mut b = Client::hello(&g.paths.sock, "bob", " codex");
+    // Codex's compaction keeps a wake's text whole (Fable #7819 2.1): a
+    // native member's wake reads it as `read_for` makes it
+    let _b = Client::join(&g, "bob");
     a.call("task", json!({"title": "lexer"}));
     a.call("claim", json!({"id": 1}));
     assert!(a.call("done", json!({"id": 1, "note": "x"})).0.contains("@bob reviews it"));
     // main moves on before bob reads: the command is against main's commit
     // at the done, not its name, or it would show nothing (alice #7859)
     git(&["merge", "-q", "--ff-only", "collab/alice"]);
-    let (t, _) = b.call("read", json!({}));
+    let t = server::read_for(&g.hub, "bob", true).unwrap();
     let cmd = t.split("run `").nth(1).and_then(|r| r.split('`').next()).unwrap_or_default();
     assert!(
         t.contains("The change of task 1 to review: run `git diff ")

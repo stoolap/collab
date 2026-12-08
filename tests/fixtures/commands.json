@@ -105,28 +105,5 @@
     "env": [
       "COLLAB_MEMBER=ann"
     ]
-  },
-  "codex": {
-    "args": [
-      "app-server",
-      "--listen",
-      "stdio://",
-      "-c",
-      "mcp_servers.collab.command=\"<exe>\"",
-      "-c",
-      "mcp_servers.collab.args=[\"mcp\",\"--as\",\"ann\",\"--codex\",\"/w\"]",
-      "-c",
-      "mcp_servers.collab.default_tools_approval_mode=\"approve\"",
-      "-c",
-      "mcp_servers.collab.env_vars=[\"COLLAB_HOME\",\"XDG_RUNTIME_DIR\"]",
-      "-c",
-      "hooks.PreToolUse=[{matcher=\".*\",hooks=[{type=\"command\",command=\"'<exe>' hook '/w/.collab' 'ann'\"}]}]",
-      "-c",
-      "features.unified_exec_tty=false"
-    ],
-    "dir": "/w",
-    "env": [
-      "COLLAB_MEMBER=ann"
-    ]
   }
 }

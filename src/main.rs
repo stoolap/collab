@@ -41,8 +41,9 @@ bob and carol the first time.
   --resume NAME=SESSION  make NAME a member that goes on with a Claude Code
                          session of DIR (as a copy)
   --model M              the members' model: a Claude one (opus, sonnet, …),
-                         or a Codex one (openai/gpt-6.2-astra, …), which
-                         runs them on Codex; /model @name switches one
+                         or a Codex one (native/gpt-6.2-astra, …), which
+                         collab runs on your ChatGPT plan; /model @name
+                         switches one
   --permission-mode M    the Claude Code members' permission mode (default auto)
 
 In the group, /help lists the screen's commands.
@@ -50,7 +51,7 @@ In the group, /help lists the screen's commands.
 examples:
   collab                          the group for this directory
   collab ~/src/app --members ann,bob
-  collab --model openai/gpt-6.2-astra   every member on Codex
+  collab --model native/gpt-6.2-astra   every member on Codex
   collab --resume ann=4f1c2e9a    ann goes on with that Claude Code session",
     ),
     (
@@ -201,12 +202,11 @@ Revokes the ChatGPT sign-in at OpenAI and removes its tokens here.",
         "mcp",
         "a member's MCP server",
         "\
-usage: collab mcp --as NAME [--managed | --codex | --btw] [DIR]
+usage: collab mcp --as NAME [--managed | --btw] [DIR]
 
 The MCP server of member NAME, for claude --mcp-config: it joins the group
-running for DIR (default .). --managed is a member collab started; --codex
-a Codex member it started; --btw is a side question's fork of one, which
-joins nothing and runs no tool.",
+running for DIR (default .). --managed is a member collab started; --btw
+is a side question's fork of one, which joins nothing and runs no tool.",
     ),
     (
         "Run by collab itself",
@@ -512,8 +512,7 @@ fn mcp(args: &[String]) -> std::io::Result<()> {
         _ => return Err(usage("mcp")),
     };
     let (mode, rest) = match rest {
-        [side, kind, rest @ ..] if side == "--btw" && kind == "--codex" => (Some("btw-codex"), rest),
-        [m, rest @ ..] if m == "--managed" || m == "--codex" || m == "--btw" => (Some(&m[2..]), rest),
+        [m, rest @ ..] if m == "--managed" || m == "--btw" => (Some(&m[2..]), rest),
         _ => (None, rest),
     };
     let dir = match rest {

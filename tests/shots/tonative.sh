@@ -1,4 +1,5 @@
-# the plan's models and a fake sign-in, as threadmove.sh; then, once
+# the plan's models and a fake sign-in, so a move to native opens no
+# sign-in window; then, once
 # collab is up, bob kept on the codex wrapper's model, as a start before
 # task 1030 kept him: the scenario's relaunch reads it
 mkdir -p "$COLLAB_HOME"

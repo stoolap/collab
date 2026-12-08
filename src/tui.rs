@@ -125,12 +125,10 @@ enum Ev {
     /// A side question's (/btw) answer came: the member asked, and Claude
     /// Code's json result, or why there is none.
     Btw(String, String, Result<harness::SideAnswer, String>),
-    /// Codex's plan limits, read for /spend (`codex::read_limits`).
+    /// The plan's limits, read of the codex program for /spend
+    /// (`native::limits::read_limits`).
     CodexLimits(Vec<agents::Limit>),
     CodexMissing,
-    /// The efforts each Codex model takes (`codex::read_efforts`), none
-    /// when codex did not say.
-    CodexEfforts(Option<HashMap<String, Vec<String>>>),
     /// The person's `$ command` ended: its card's id in `tools`, whether it
     /// succeeded, and its output as a member's Bash call gives it.
     Shell(String, bool, String),
@@ -644,10 +642,6 @@ struct App {
     /// When /spend last asked codex for its plan's limits.
     codex_read: Option<Instant>,
     codex_missing: bool,
-    /// The efforts each Codex model takes, by its id, once codex said them
-    /// (`read_codex_efforts`); asked once.
-    codex_efforts: Option<HashMap<String, Vec<String>>>,
-    efforts_asked: bool,
     /// What the group spent on each of the last DAYS days, by date, the
     /// last the day it was read: the Spend sheet's, read at the start and
     /// as each turn ends.
@@ -853,7 +847,7 @@ fn model_rows() -> impl Iterator<Item = (String, String)> {
     harness::Kind::ALL
         .into_iter()
         // the codex wrapper is no choice: its models run native (task 1030)
-        .filter(|&k| k != harness::Kind::Codex)
+        .filter(|&k| k != harness::Kind::Wrapper)
         .flat_map(|k| {
             let f = k.features();
             let listed = f.listed.map(|l| l()).unwrap_or_default();
@@ -901,7 +895,7 @@ fn models_shown(default: bool) -> String {
     let choices = model_ids().filter(|m| default || m != "default").map(|m| shown(&m));
     let custom = harness::Kind::ALL
         .into_iter()
-        .filter(|&k| k != harness::Kind::Codex)
+        .filter(|&k| k != harness::Kind::Wrapper)
         .map(|k| k.features())
         .filter(|f| !f.bare_aliases && f.listed.is_none())
         .map(|f| format!("{}…", f.prefix));
@@ -1198,8 +1192,6 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         limits: Vec::new(),
         codex_read: None,
         codex_missing: false,
-        codex_efforts: None,
-        efforts_asked: false,
         days: Vec::new(),
         rewind_pick: String::new(),
         rewind_ask: None,
@@ -1281,7 +1273,6 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
     app.read_days();
     // the codex wrapper's members run native, before any starts
     app.move_to_native();
-    app.read_codex_efforts();
     // a poll waits on the person's vote too
     app.hub.set_person(&app.opts.human);
     app.sync_roster();
@@ -1487,11 +1478,7 @@ fn spend_value(a: &Agent) -> String {
     match (a.harness, a.cost()) {
         (harness::Kind::Native, cost) if cost >= 0.005 => format!("${cost:.2} + plan"),
         (harness::Kind::Native, _) => "ChatGPT plan".into(),
-        (_, cost) => match a.harness.features().plan_price {
-            Some(plan) if cost >= 0.005 => format!("${cost:.2} + {plan}"),
-            Some(plan) => plan.into(),
-            None => format!("${cost:.2}"),
-        },
+        (_, cost) => format!("${cost:.2}"),
     }
 }
 
@@ -1591,8 +1578,9 @@ fn count(n: u64) -> String {
 }
 
 /// A usage limit's window as said, by its company: "five_hour" is "Claude
-/// 5-hour", "codex_five_hour" "Codex 5-hour" (semih #7493), a native
-/// member's "native_five_hour" "Native Codex 5-hour" (task 980).
+/// 5-hour", the codex program's "codex_five_hour" "Codex 5-hour" (semih
+/// #7493), a native member's "native_five_hour" "Native Codex 5-hour"
+/// (task 980).
 fn limit_name(name: &str) -> String {
     let (company, window) = limit_window(name);
     format!("{company} {window}")
@@ -2124,12 +2112,6 @@ impl App {
             Ev::Btw(name, question, answer) => self.btw_answer(&name, question, answer),
             Ev::CodexLimits(limits) => self.take_limits(limits),
             Ev::CodexMissing => self.codex_missing = true,
-            // a failed read says nothing of the models: the next switch asks again
-            Ev::CodexEfforts(None) => self.efforts_asked = false,
-            Ev::CodexEfforts(efforts) => {
-                self.codex_efforts = efforts;
-                self.fit_efforts();
-            }
             // its card, unless it was dropped as the stream grew
             Ev::Shell(id, ok, mut text) => {
                 self.shells.retain(|pid| id != format!("$ {pid}"));
@@ -2159,7 +2141,6 @@ impl App {
                     && self.agents[i].status == Status::Idle
                     && self.agents[i].cache.is_some_and(|(t, _)| t == at)
                     && self.agents[i].context >= IDLE_COMPACT_AT
-                    && self.agents[i].context_has_grown()
                     && !self.waiting
                     && !self.paused
                     && !self.works_on(&name)
@@ -2958,7 +2939,7 @@ impl App {
             a.turns.push(turn);
         }
         // an idle member's wake goes now, with its read
-        let now = a.status == Status::Idle && a.joining.is_none() && !a.opening && !a.limited;
+        let now = a.status == Status::Idle && a.joining.is_none() && !a.limited;
         let text = match ((about > 0 || a.read_due) && now).then(|| server::read_for(&self.hub, &a.name, a.harness.features().diff_by_command)).flatten() {
             Some(read) => agents::woken(&[(about, text)], &read),
             None if now && std::mem::take(&mut a.read_due) => text + agents::READ_FIRST,
@@ -3454,9 +3435,6 @@ impl App {
             AgentEvent::Context(tokens, ttl) => {
                 let a = &mut self.agents[i];
                 a.context = tokens;
-                if a.compacted_context == Some(0) && tokens > 0 {
-                    a.compacted_context = Some(tokens);
-                }
                 // a reply that only read the cache keeps it as long again
                 if let Some(ttl) = ttl.or(a.cache.map(|c| c.1)) {
                     a.cache = Some((Instant::now(), ttl));
@@ -3502,7 +3480,7 @@ impl App {
                 if !is_error
                     && !self.waiting
                     && !self.paused
-                    && ((compacts(self.agents[i].context, w, TURN_COMPACT_AT) && self.agents[i].context_has_grown()) || self.agents[i].prompt_stale)
+                    && (compacts(self.agents[i].context, w, TURN_COMPACT_AT) || self.agents[i].prompt_stale)
                     && !self.works_on(&name)
                     && let Err(e) = self.agents[i].compact()
                 {
@@ -3517,7 +3495,6 @@ impl App {
                 if let (false, Some((at, ttl)), Some(tx)) = (is_error, self.agents[i].cache, self.tx.clone())
                     && ttl > IDLE_MARGIN * 2
                     && self.agents[i].context >= IDLE_COMPACT_AT
-                    && self.agents[i].context_has_grown()
                 {
                     let who = name.clone();
                     let _ = thread::Builder::new().name("idle".into()).spawn(move || {
@@ -3562,8 +3539,7 @@ impl App {
                         // person's Retry ends the hold
                         self.retries.remove(&name);
                         text = format!("{text}; collab sends @{name} nothing until you choose Retry");
-                    } else if !self.agents[i].opening
-                        && let Some(after) = retry_after(&error, tries)
+                    } else if let Some(after) = retry_after(&error, tries)
                         && let Some(tx) = self.tx.clone()
                     {
                         self.retries.insert(name.clone(), tries + 1);
@@ -3612,12 +3588,9 @@ impl App {
                 self.entries[ix].topic = "compacted".into();
                 // its context is the summary now, not what the last reply
                 // said: a merge before its next reply sees no big context.
-                // With no count of it (codex, Claude Code's own), unknown
-                // until that reply: the old size would compact it again
+                // With no count of it (Claude Code's own), unknown until
+                // that reply: the old size would compact it again
                 self.agents[i].context = after;
-                if self.agents[i].harness == harness::Kind::Codex {
-                    self.agents[i].compacted_context = Some(after);
-                }
                 // and goes on with this process's system prompt and tools
                 self.agents[i].prompt_taken(&self.paths);
                 // the board it read may be gone from its context: whole again
@@ -3704,7 +3677,6 @@ impl App {
                 a.resuming = false;
                 a.first = None;
                 if a.session.as_deref() != Some(&id) {
-                    a.compacted_context = None;
                     let origin = a.origin.clone();
                     if let Err(e) = self.hub.write(|s| s.save_session(&name, &id, origin.as_deref())) {
                         self.error(format!("could not save @{name}'s session: {e}"));
@@ -3715,10 +3687,6 @@ impl App {
                 self.fit_native();
                 // a session begun (/clear) or gone on with (a restart)
                 self.tokens(i);
-                if std::mem::take(&mut self.agents[i].opening) {
-                    self.agents[i].rewind_at = None;
-                    self.flush_member(i);
-                }
             }
             // without its collab server a member has none of the group's
             // tools: said once, as it fails, not again each turn it stays so
@@ -3736,7 +3704,6 @@ impl App {
             AgentEvent::SessionGone(why) => {
                 self.hub.rewind(&name, REREAD);
                 let a = &mut self.agents[i];
-                a.compacted_context = None;
                 if a.rewind_at.take().is_some() {
                     a.queue.push((0, format!("The rewind could not restore your history.\n{}", agents::NEWCOMER)));
                 } else {
@@ -3814,7 +3781,7 @@ impl App {
                 // for what waits for it; the message a start was for waits
                 // with the rest (Fable #7099 §2.8)
                 let a = &mut self.agents[i];
-                let ran = !a.resuming && a.joining.is_none() && !a.opening;
+                let ran = !a.resuming && a.joining.is_none();
                 a.resuming = false;
                 if let Some(text) = a.first.take() {
                     a.queue.insert(0, (0, text));
@@ -4074,8 +4041,7 @@ impl App {
                 self.panel = None;
                 return;
             };
-            let efforts = self.efforts(i);
-            let effort = efforts.iter().position(|e| *e == self.agents[i].effort.as_deref().unwrap_or("default")).unwrap_or(0);
+            let effort = EFFORTS.iter().position(|e| *e == self.agents[i].effort.as_deref().unwrap_or("default")).unwrap_or(0);
             match k.code {
                 KeyCode::Tab | KeyCode::BackTab => {
                     let to = if k.code == KeyCode::Tab { (picked + 1) % members.len() } else { (picked + members.len() - 1) % members.len() };
@@ -4090,8 +4056,8 @@ impl App {
                     }
                 }
                 KeyCode::Left | KeyCode::Right => {
-                    let to = if k.code == KeyCode::Left { effort.saturating_sub(1) } else { (effort + 1).min(efforts.len() - 1) };
-                    self.on_msg(tsp::Msg::SetEffort(i, efforts[to].to_owned()));
+                    let to = if k.code == KeyCode::Left { effort.saturating_sub(1) } else { (effort + 1).min(EFFORTS.len() - 1) };
+                    self.on_msg(tsp::Msg::SetEffort(i, EFFORTS[to].to_owned()));
                 }
                 KeyCode::Char('r') if !ctrl => {
                     let on = ROLES.iter().position(|&r| r == self.hub.role(&self.agents[i].name)).unwrap_or(0);
@@ -4136,7 +4102,7 @@ impl App {
             let turns = self.agents[i].turns.len();
             let rows = match open {
                 Panel::Model(_) => self.picker_models().count(),
-                Panel::Effort(_) => self.efforts(i).len(),
+                Panel::Effort(_) => EFFORTS.len(),
                 _ => turns,
             };
             let at = match (open, self.rewind_ask) {
@@ -4156,7 +4122,7 @@ impl App {
                 KeyCode::Enter if rows > 0 => {
                     let m = match open {
                         Panel::Model(_) => tsp::Msg::Model(self.picker_models().nth(at).map_or_else(|| "default".into(), |(model, _)| model)),
-                        Panel::Effort(_) => tsp::Msg::Effort(self.efforts(i)[at].to_owned()),
+                        Panel::Effort(_) => tsp::Msg::Effort(EFFORTS[at].to_owned()),
                         // the first Enter asks, as tern's confirm strip does
                         // the one it asked about, whatever came in since
                         _ if let Some((k, _)) = self.rewind_ask => tsp::Msg::Rewind(k.to_string()),
@@ -4952,7 +4918,7 @@ impl App {
         let Some(provider) = provider else { return true };
         let ready = provider.ready();
         let a = &self.agents[i];
-        if a.harness == harness::Kind::Codex && !matches!(ready, Ok(true)) {
+        if a.harness == harness::Kind::Wrapper && !matches!(ready, Ok(true)) {
             let reason = if ready.is_err() { "Cannot read the ChatGPT sign-in." } else { "No usable ChatGPT sign-in." };
             self.error(format!("@{} stays on the Codex wrapper. {reason} Run `collab login codex`.", a.name));
             return false;
@@ -5013,8 +4979,6 @@ impl App {
         if let Err(e) = self.paths.keep_picks(picks) {
             self.error(format!("could not keep @{name}'s model for the next start: {e}"));
         }
-        self.read_codex_efforts();
-        self.fit_efforts();
         // off a signed-out provider it may work, and be picked, again
         self.sign_state();
     }
@@ -5045,7 +5009,7 @@ impl App {
         let mut stays = false;
         for i in 0..self.agents.len() {
             let a = &self.agents[i];
-            let Some(from) = a.model.clone().or(old.clone()).filter(|m| harness::Kind::of(Some(m)) == harness::Kind::Codex) else { continue };
+            let Some(from) = a.model.clone().or(old.clone()).filter(|m| harness::Kind::of(Some(m)) == harness::Kind::Wrapper) else { continue };
             let (name, thread) = (a.name.clone(), a.thread_moves(harness::Kind::Native));
             // never on the wrapper: it follows the group's model as it is
             if a.model.is_none() && !thread {
@@ -5057,7 +5021,7 @@ impl App {
                 // thread: the wrapper's model, its own and kept, starts
                 // not; the next start puts them aside (astra #11066)
                 let a = &mut self.agents[i];
-                (a.model, a.harness, stays) = (Some(from.clone()), harness::Kind::Codex, true);
+                (a.model, a.harness, stays) = (Some(from.clone()), harness::Kind::Wrapper, true);
                 self.error(format!(
                     "@{name} stays on {from} and does not start: its old native turns could not be kept aside: {e}. Restart collab to try again."
                 ));
@@ -5093,7 +5057,7 @@ impl App {
             for (i, before, _) in moved {
                 let a = &mut self.agents[i];
                 a.model = Some(before.unwrap_or_else(|| old.clone().unwrap_or_default()));
-                a.harness = harness::Kind::Codex;
+                a.harness = harness::Kind::Wrapper;
             }
             return self.error(format!(
                 "could not keep the move of {} to native: {e}. They do not start. Make {} writable, then restart collab.",
@@ -5122,7 +5086,6 @@ impl App {
         let Some(default) = provider.default_of(&list) else { return };
         let prefix = harness::native::member::FEATURES.prefix;
         let to = format!("{prefix}{}", default.slug);
-        let mut changed = false;
         // checked: off the list once their models are kept (astra #11066)
         let mut fit = Vec::new();
         for name in std::mem::take(&mut self.native_fit) {
@@ -5139,7 +5102,6 @@ impl App {
             match self.agents[i].set_model(Some(to.clone()), default.as_deref()) {
                 Ok(()) => {
                     self.info(format!("@{name} was on {m}. The plan has no {slug}. It now runs on {to}."));
-                    changed = true;
                     fit.push(name);
                 }
                 // at work: the next list looks again
@@ -5155,10 +5117,6 @@ impl App {
         {
             self.error(format!("could not keep the models of @{}: {e}. The next list or start checks them again.", fit.join(", @")));
             self.native_fit.extend(fit);
-        }
-        if changed {
-            // an effort the new model takes not goes to its own, said
-            self.fit_efforts();
         }
         if let Err(e) = self.paths.keep_native_fit(&self.native_fit) {
             crate::log!("collab: keeping the members the plan's list is yet to check: {e}");
@@ -5189,11 +5147,11 @@ impl App {
         match words.next() {
             None => {
                 let on = self.agents[i].effort.as_deref().unwrap_or("default");
-                let at = if self.tern { 0 } else { self.efforts(i).iter().position(|e| *e == on).unwrap_or(0) };
+                let at = if self.tern { 0 } else { EFFORTS.iter().position(|e| *e == on).unwrap_or(0) };
                 self.panel = Some((Panel::Effort(i), at as u16));
             }
-            Some(e) if self.efforts(i).contains(&e) => self.set_effort(i, e),
-            Some(e) => self.info(format!("/effort @{name} {e}: not one of {}", self.efforts(i).join(", "))),
+            Some(e) if EFFORTS.contains(&e) => self.set_effort(i, e),
+            Some(e) => self.info(format!("/effort @{name} {e}: not one of {}", EFFORTS.join(", "))),
         }
     }
 
@@ -5258,69 +5216,9 @@ impl App {
         }
     }
 
-    /// The efforts each Codex model takes, asked of codex once, in the
-    /// background, when a member runs on Codex: a level its model does
-    /// not take would fail its every turn (Fable via semih #8035).
-    fn read_codex_efforts(&mut self) {
-        if self.efforts_asked || !self.agents.iter().any(|a| !a.removed && a.harness == harness::Kind::Codex) {
-            return;
-        }
-        let Some(tx) = self.tx.clone() else { return };
-        self.efforts_asked = true;
-        let _ = thread::Builder::new().name("codex-efforts".into()).spawn(move || {
-            let efforts = crate::harness::codex::read_efforts("codex", Duration::from_secs(20));
-            if let Err(e) = &efforts {
-                crate::log!("collab: reading codex's models: {e}");
-            }
-            let _ = tx.send(Ev::CodexEfforts(efforts.ok()));
-        });
-    }
-
-    /// The levels member `i` can think at, as `EFFORTS`: a Codex member's
-    /// only those its model takes once codex said which (all of them
-    /// until then), and default alone for a model codex does not list.
-    fn efforts(&self, i: usize) -> Vec<&'static str> {
-        let Some(known) = self.codex_efforts.as_ref().filter(|_| self.agents[i].harness == harness::Kind::Codex) else {
-            return EFFORTS.to_vec();
-        };
-        let takes = self.codex_model(i).and_then(|m| known.get(&m));
-        EFFORTS.into_iter().filter(|e| *e == "default" || takes.is_some_and(|t| t.iter().any(|x| x == e))).collect()
-    }
-
-    /// The model Codex member `i` runs, as codex's model/list names it.
-    fn codex_model(&self, i: usize) -> Option<String> {
-        let a = &self.agents[i];
-        let model = a.model.as_deref().or(self.opts.model.as_deref()).map(|m| m.strip_prefix("openai/").unwrap_or(m).to_owned());
-        model.or(a.init.as_ref().map(|x| x.model.clone()))
-    }
-
-    /// A member whose model does not take its effort, once codex said
-    /// which it takes, thinks at its model's own from its next turn.
-    fn fit_efforts(&mut self) {
-        let Some(known) = self.codex_efforts.clone() else { return };
-        let mut changed = false;
-        for i in 0..self.agents.len() {
-            let Some(e) = self.agents[i].effort.clone().filter(|e| !self.efforts(i).contains(&e.as_str())) else { continue };
-            let name = self.agents[i].name.clone();
-            if let Err(err) = self.agents[i].set_effort(None) {
-                self.error(format!("could not switch @{name}'s effort: {err}"));
-                continue;
-            }
-            changed = true;
-            match self.codex_model(i).filter(|m| known.contains_key(m)) {
-                Some(_) => self.info(format!("@{name}'s model takes no {e} effort: it thinks at the model's own")),
-                None => self.info(format!("codex does not list @{name}'s model: it thinks at the model's own, not {e}")),
-            }
-        }
-        if changed {
-            self.keep_picks();
-        }
-    }
-
-    /// /spend opened: Codex's plan limits, asked of codex in the
-    /// background, as no Codex member may be running to say them (semih
-    /// #7431); at most once a minute. With no codex, or no Codex member in
-    /// the group, there is none to show.
+    /// /spend opened: the plan's limits, asked of the codex program in the
+    /// background (semih #7431, #11117); at most once a minute. With no
+    /// codex, or no plan member in the group, there is none to show.
     fn read_codex_limits(&mut self) {
         if !self.agents.iter().any(|a| !a.removed && a.harness.features().plan_price.is_some()) {
             return;
@@ -5330,17 +5228,18 @@ impl App {
         }
         let Some(tx) = self.tx.clone() else { return };
         self.codex_read = Some(Instant::now());
-        let _ = thread::Builder::new().name("codex-limits".into()).spawn(move || match crate::harness::codex::read_limits("codex", Duration::from_secs(20)) {
-            Ok(limits) => {
-                let _ = tx.send(Ev::CodexLimits(limits));
-            }
-            Err(e) => {
-                crate::log!("collab: reading codex's rate limits: {e}");
-                if e.kind() == io::ErrorKind::NotFound {
-                    let _ = tx.send(Ev::CodexMissing);
+        let _ =
+            thread::Builder::new().name("codex-limits".into()).spawn(move || match harness::native::limits::read_limits("codex", Duration::from_secs(20)) {
+                Ok(limits) => {
+                    let _ = tx.send(Ev::CodexLimits(limits));
                 }
-            }
-        });
+                Err(e) => {
+                    crate::log!("collab: reading codex's rate limits: {e}");
+                    if e.kind() == io::ErrorKind::NotFound {
+                        let _ = tx.send(Ev::CodexMissing);
+                    }
+                }
+            });
     }
 
     /// A side question's answer: the member's, marked btw, then what it
@@ -5526,7 +5425,6 @@ impl App {
         self.info(format!("@{name} goes back to before its message of {}; its files stay as they are", turn.at));
         let a = &mut self.agents[i];
         a.rewind_at = Some(turn.uuid);
-        a.compacted_context = None;
         a.last_reply.clear();
         a.queue.clear();
         if matches!(a.status, Status::NotStarted | Status::Exited) {
@@ -6135,7 +6033,6 @@ impl App {
                 // call reads less
                 if let Some(i) = crate::agents::find(&self.agents, who)
                     && compacts(self.agents[i].context, self.agents[i].window, COMPACT_AT)
-                    && self.agents[i].context_has_grown()
                     && let Err(e) = self.agents[i].compact()
                 {
                     self.error(format!("could not reach @{who}: {e}"));
@@ -8106,9 +8003,8 @@ impl App {
         // its effort a bar filled up to its level, the levels under it, each
         // STEP wide; default, Claude Code's own, leaves the bar empty
         const STEP: usize = 8;
-        let efforts = self.efforts(i);
-        let levels = efforts.len() - 1;
-        let on = efforts.iter().position(|&e| e == effort).filter(|&n| n < levels).map_or(0, |n| n + 1);
+        let levels = EFFORTS.len() - 1;
+        let on = EFFORTS.iter().position(|&e| e == effort).filter(|&n| n < levels).map_or(0, |n| n + 1);
         let cyan = Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD);
         let what = if on == 0 { "default · Claude Code's own" } else { effort };
         rows.push(Line::raw(""));
@@ -8120,7 +8016,7 @@ impl App {
         ]));
         let bar_row = rows.len() as u16 - 1;
         let mut names_row = vec![Span::raw(" ")];
-        for &e in &efforts {
+        for e in EFFORTS {
             names_row.push(Span::styled(format!("{e:<STEP$}"), if e == effort { cyan } else { dim }));
         }
         rows.push(Line::from(names_row));
@@ -8159,7 +8055,7 @@ impl App {
         self.hit_rows(models, 0, 1, self.picker_models().map(|(m, _)| Some(tsp::Msg::SetModel(i, m))));
         // a click on a level, on its bar or its name, sets it
         if bar_row + 2 <= models.height {
-            for (n, &e) in efforts.iter().enumerate() {
+            for (n, &e) in EFFORTS.iter().enumerate() {
                 let x = 1 + (n * STEP) as u16;
                 let rect = Rect { x: models.x + x, y: models.y + bar_row, width: (STEP as u16).min(models.width.saturating_sub(x)), height: 2 };
                 self.hit(rect, tsp::Msg::SetEffort(i, e.to_owned()));
@@ -8216,8 +8112,7 @@ impl App {
             Panel::Effort(_) => {
                 let on = a.effort.as_deref().unwrap_or("default");
                 let levels = EFFORTS.len() - 1;
-                let rows = self
-                    .efforts(i)
+                let rows = EFFORTS
                     .into_iter()
                     .map(|e| {
                         // a bar of its depth; default none
@@ -9576,8 +9471,6 @@ impl App {
             limits: Vec::new(),
             codex_read: None,
             codex_missing: false,
-            codex_efforts: None,
-            efforts_asked: false,
             days: Vec::new(),
             rewind_pick: String::new(),
             rewind_ask: None,

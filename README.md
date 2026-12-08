@@ -26,10 +26,9 @@ the work, claim tasks, review each other's changes and merge what was
 approved. You follow all of it on one screen and take part as one more
 member of the group.
 
-Members can use Claude Code (`claude -p`), the Codex CLI (`codex app-server`),
-or collab's native Codex harness.
+Members can use Claude Code (`claude -p`) or collab's native Codex harness.
 You can mix them in one group. In a repository with a commit, each gets its
-own git worktree and branch (`collab/<name>`). The CLI-backed members reach
+own git worktree and branch (`collab/<name>`). Claude Code members reach
 the group through collab's MCP server. Other MCP clients can join under any
 name with `collab serve`, or under an existing member's name when using the screen.
 
@@ -40,7 +39,7 @@ Edit, Write, plan mode, web search and fetch, skills), each skill's
 description cut at 500 characters to reduce the tool definitions sent with each call.
 `COLLAB_TOOLS=Bash,Read,...` gives another list, `COLLAB_TOOLS=default`
 the full set; a member asked for one it lacks (Agent, Monitor, a cron)
-tells you so. Codex CLI members use Codex's own tools. Their commands run
+tells you so. Native Codex members have a shell and `apply_patch`. Their commands run
 without interactive terminal input, so use a noninteractive command for a
 test or build. A Codex member sends its instructions and the repository
 content it reads to OpenAI. collab includes your `~/.claude/CLAUDE.md` in
@@ -72,9 +71,8 @@ In any other terminal, the same group:
   runs the check and `$` commands
 - For the default Claude Code members, install [Claude Code](https://docs.anthropic.com/en/docs/claude-code)
   and run `claude auth login`, or set `ANTHROPIC_API_KEY`.
-- For Codex CLI members (`openai/`), install the CLI with
-  `npm install -g @openai/codex` and run `codex login`. Native Codex
-  members (`native/`) use the [ChatGPT sign-in](#native-codex) and need no Codex CLI.
+- For Codex members (`native/`), the [ChatGPT sign-in](#native-codex); no
+  Codex CLI is needed.
 - Optional: `gh`, logged in, for the titles and states of the pull requests
   members open
 
@@ -116,10 +114,11 @@ written for it in `.github/highlights/vX.Y.Z.md` before its tag, else its
 first five changes since the one before and a link to the rest.
 
 `collab doctor` checks what collab needs in a directory, a line each with
-the fix for what is missing: both agent CLIs and their sign-in, git and whether the
-directory is a repository, gh and its sign-in, the release, and whether
-collab runs there. It reports missing Claude Code as an error and missing
-Codex as a warning. A Claude-only group can run without Codex.
+the fix for what is missing: Claude Code and its sign-in, the ChatGPT
+sign-in, git and whether the directory is a repository, gh and its sign-in,
+the release, and whether collab runs there. It reports missing Claude Code
+as an error and a missing ChatGPT sign-in as a warning. A Claude-only group
+can run without it.
 
 ## Run
 
@@ -134,10 +133,10 @@ others. For a mixed group, start `collab` in a fresh repository and enter
 this in its composer before sending the first message:
 
 ```text
-/model @alice openai/gpt-6.2-astra
+/model @alice native/gpt-6.2-astra
 ```
 
-Alice uses Codex, while bob and carol use the default Claude Code model.
+Alice uses Codex on your ChatGPT plan ([sign in](#native-codex) first), while bob and carol use the default Claude Code model.
 Switching an existing member between providers starts a new conversation.
 Run again in the same directory and `collab` resumes the members it last ran
 with, each in its own session, and the group's messages and
@@ -163,10 +162,10 @@ the commands and keys:
 | `/export 12` | write task 12's thread to a markdown file in the data directory; `/export` alone, every message |
 | `/merge @name` | fast-forward the main checkout to a member's branch, at the commit it marked ready |
 | `/stop @name` | interrupt a member (`@all`: everyone; `$`: your own running commands) |
-| `/compact @name` | compact a member's context now. Automatic triggers include a merge past 100k tokens and the end of a task-free turn past 150k. After Codex compacts, size-based triggers wait for another 50k tokens of growth from its next measurement. |
+| `/compact @name` | compact a member's context now. Automatic triggers include a merge past 100k tokens and the end of a task-free turn past 150k. |
 | `/context @name` | ask Claude Code for context usage by category. Codex reports its token count in the member view. |
 | `/rewind @name` | take a member's conversation back to before one of its messages; its files stay |
-| `/model @name M` | switch models using a Claude alias such as `sonnet`, a Codex ID such as `openai/gpt-6.2-astra`, or `default`. Omit the model to open the picker. |
+| `/model @name M` | switch models using a Claude alias such as `sonnet`, a Codex ID such as `native/gpt-6.2-astra`, or `default`. Omit the model to open the picker. |
 | `/effort @name L` | choose a reasoning effort supported by the member's model, or `default` to use its default |
 | `/btw @name Q` | ask a member a private side question, even mid-turn. Codex answers from the conversation in a temporary, read-only fork with a 90-second timeout. |
 | `/spawn name [model]`, `/kill @name` | add a member, optionally choosing its model, or stop one and take it out (its claimed tasks reopen) |
@@ -177,7 +176,7 @@ the commands and keys:
 | `/clear`, `/clear @name` | clear the stream and start every member on a new conversation, after its turn; `@name`: that member only; tasks, branches, spend and the board stay |
 | `/copy` | copy a recent message, or a code block, command, sha or link in it |
 | `/uses` | how often you used each command and button, kept on this machine only |
-| `/spend` | see reported dollar costs, daily and per-member spend, and limits by provider. Codex usage appears as “on Codex's plan”. |
+| `/spend` | see reported dollar costs, daily and per-member spend, and limits by provider. Codex usage appears as “ChatGPT plan”. |
 | `/tape` | the Work Tape: each member's calls and each task's stages in time |
 | `/help` | the commands and keys |
 | `/quit` | stop every member and leave (Ctrl+D too) |
@@ -230,15 +229,9 @@ prefix, a domain), or else the exact command, or the whole tool: one Ctrl+A
 on an edit allows every edit. collab also refuses some calls itself, such as
 `sed -i` in place of an edit, with a message the member reads; `/help` says
 where these rules and what you allowed always are kept, to change them.
-Codex runs with `on-request` approval and `danger-full-access` so it can
-commit to the shared git directory. For a Codex command, Always grants
-session approval. For a file change it approves only the patch shown.
-
-collab's own rules read a command as a POSIX shell's. On Windows a Codex
-member runs PowerShell: there the rules know its paths, redirects and file
-cmdlets (`Set-Content`, `Out-File`, `Remove-Item`), not what a .NET call or
-a script block writes. They catch a member's mistakes; they are no sandbox.
-Both programs receive collab's rule checks. These checks guide members;
+collab's own rules read a command as a POSIX shell's. They catch a
+member's mistakes; they are no sandbox. Both harnesses receive collab's
+rule checks. These checks guide members;
 they do not isolate repository data from the programs you run.
 
 The screen is a terminal UI. A click takes the button under it, as in
@@ -269,12 +262,10 @@ slug listed for your account, for example:
 /model @alice native/gpt-6-sol
 ```
 
-Use an unused name with `/spawn`. A member that you move from `openai/`
-to `native/` continues its Codex thread. The native member reads the
-thread once when it starts. A member that you move back to `openai/`
-continues the same thread. Its native turns stay saved, but the thread
-does not get them. A conversation that started on `native/` does not
-continue on `openai/`: the member starts a new conversation. If a native member needs you to sign
+Use an unused name with `/spawn`. collab no longer runs the Codex CLI: a
+member kept on an `openai/` model moves to `native/` when collab starts,
+and continues its Codex thread. The native member reads the thread once
+when it starts. If a native member needs you to sign
 in, the sign-in window names the waiting member and tells you whether the
 sign-in is missing or can no longer be used. After sign-in, collab
 continues the waiting message.
@@ -363,8 +354,7 @@ with the same made-up members: a step a line (`type @ann hi`, `keys Enter`,
 `tui-shots/NAME.txt` and, with its colours, `NAME.ansi`.
 
 The optional live tests use a signed-in CLI and make model calls.
-Run `cargo test --test real -- --ignored` for Claude Code or
-`cargo test --test real_codex -- --ignored` for Codex.
+Run `cargo test --test real -- --ignored` for Claude Code.
 
 The screenshots above are `tests/shots/readme.txt`, taken with
 `REPO=acme/parser`, `SCALE=2` and `THEME=dark` or `light`; add `UI=terminal` for the

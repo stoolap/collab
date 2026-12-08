@@ -175,7 +175,7 @@ struct Conn {
     data: Arc<Path>,
     name: String,
     managed: bool,
-    /// A Codex member collab runs: it has `plan_mode`.
+    /// A native member, in collab's own process: it has `plan_mode`.
     codex: bool,
     slot: usize,
     /// None for a member in collab's own process (`Local`): its answers
@@ -218,13 +218,13 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
     let Some(hello) = line.strip_prefix(HELLO).and_then(|n| std::str::from_utf8(n).ok()) else {
         return Ok(()); // not a member: a probe from a second `collab up`
     };
-    // "NAME", "NAME managed" (collab runs the member's process), "NAME codex"
-    // (a Codex member it runs) or "NAME btw" (a side question's fork of it)
+    // "NAME", "NAME managed" (collab runs the member's process) or "NAME
+    // btw" (a side question's fork of it)
     let (name, mode) = match hello.trim_end().split_once(' ') {
-        Some((n, m @ ("managed" | "codex" | "btw" | "btw-codex"))) => (n, m),
+        Some((n, m @ ("managed" | "btw"))) => (n, m),
         _ => (hello.trim_end(), ""),
     };
-    let (managed, codex) = (matches!(mode, "managed" | "codex"), mode == "codex");
+    let managed = mode == "managed";
     if !hub::valid_name(name) {
         return Err(other(format!("refused the name {name:?}")));
     }
@@ -233,8 +233,8 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
         return Err(other(format!("@{name} is not one of the members")));
     }
     let session = Session::new(db).map_err(other)?;
-    if matches!(mode, "btw" | "btw-codex") {
-        return serve_btw(&session, name, mode == "btw-codex", reader, stream);
+    if mode == "btw" {
+        return serve_btw(&session, name, reader, stream);
     }
     let (_, seen) = session.join(name).map_err(other)?;
     let Some(slot) = hub.join(name) else {
@@ -248,7 +248,7 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
         data,
         name: name.to_owned(),
         managed,
-        codex,
+        codex: false,
         slot,
         writer: Some(Mutex::new(stream)),
         seen: AtomicI64::new(seen),
@@ -443,7 +443,7 @@ fn standing(session: &Session, out: &mut String, room: usize) {
 /// fork joins nothing: no slot, no join or leave, so the member's tasks,
 /// reviews and read position stay; a tool call is refused, the fork runs
 /// none.
-fn serve_btw(session: &Session, name: &str, codex: bool, mut reader: BufReader<Stream>, mut stream: Stream) -> io::Result<()> {
+fn serve_btw(session: &Session, name: &str, mut reader: BufReader<Stream>, mut stream: Stream) -> io::Result<()> {
     let mut line = Vec::new();
     let mut b = Bufs::new();
     loop {
@@ -457,7 +457,7 @@ fn serve_btw(session: &Session, name: &str, codex: bool, mut reader: BufReader<S
         match method {
             "initialize" => initialize(session, name, true, msg.id, msg.params, &mut b),
             "ping" => mcp::result(&mut b.out, msg.id, "{}"),
-            "tools/list" => mcp::result(&mut b.out, msg.id, &mcp::tools(true, codex)),
+            "tools/list" => mcp::result(&mut b.out, msg.id, &mcp::tools(true, false)),
             "tools/call" => mcp::tool_text(&mut b.out, msg.id.map_or("null", RawValue::get), "a side question runs no tool", true),
             _ if method.starts_with("notifications/") => {}
             _ => mcp::error(&mut b.out, msg.id, mcp::METHOD_NOT_FOUND, "method not found"),

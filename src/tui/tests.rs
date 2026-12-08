@@ -29,6 +29,7 @@ fn spend_skips_a_missing_codex_after_the_retry_interval() {
     let mut app = app();
     let (tx, _rx) = mpsc::channel();
     app.tx = Some(tx);
+    app.agents[0].harness = harness::Kind::Native;
     let last = Instant::now() - Duration::from_secs(61);
     app.codex_read = Some(last);
     app.handle(Ev::CodexMissing);
@@ -36,44 +37,53 @@ fn spend_skips_a_missing_codex_after_the_retry_interval() {
     assert_eq!(app.codex_read, Some(last));
 }
 
+/// The codex program's limits reader (semih #11117): /spend asks it only
+/// with a plan member in the group, not for one removed; with no codex
+/// there is no row and no error; what it reads is its own row.
+#[test]
+fn spend_asks_the_codex_program_only_for_a_plan_member() {
+    let mut app = app();
+    let (tx, _rx) = mpsc::channel();
+    app.tx = Some(tx);
+    app.submit("/spend");
+    assert_eq!(app.codex_read, None);
+    app.agents[0].harness = harness::Kind::Native;
+    app.codex_missing = true;
+    app.submit("/spend");
+    assert_eq!(app.codex_read, None);
+    assert!(app.limits.is_empty() && !app.entries.iter().any(|e| e.kind == Kind::Error));
+    app.codex_missing = false;
+    app.agents[0].removed = true;
+    app.submit("/spend");
+    assert_eq!(app.codex_read, None);
+    let week = agents::Limit { name: "codex_seven_day".into(), used: 0.85, resets: 0, status: "allowed".into() };
+    app.handle(Ev::CodexLimits(vec![week]));
+    assert_eq!(limit_name(&app.limits[0].name), "Codex 7-day");
+}
+
 #[test]
 fn a_codex_member_s_limits_model_and_spend_are_its_own() {
-    // Codex's windows are another account's, named apart from Claude's
-    assert_eq!((limit_name("seven_day"), limit_name("codex_seven_day")), ("Claude 7-day".into(), "Codex 7-day".into()));
+    // native's windows are another account's, named apart from Claude's
+    assert_eq!((limit_name("seven_day"), limit_name("native_seven_day")), ("Claude 7-day".into(), "Native Codex 7-day".into()));
     // the wrapper's openai/X is native's native/X: none with no plan's list (task 1030)
     assert!(!known_model("openai/gpt-6.2-astra") && known_model("opus") && !known_model("openai/") && !known_model("gpt-6"));
     assert!(known_model("anthropic/opus") && !known_model("anthropic/unknown") && !known_model("anthropic/openai/custom"));
     let mut a = Agent::new("carol", std::env::temp_dir(), None, None);
     assert_eq!(spent(&a), "$0.00");
-    a.harness = harness::Kind::Codex;
-    assert_eq!(spent(&a), "on Codex's plan");
+    a.harness = harness::Kind::Native;
+    assert_eq!(spent(&a), "Using ChatGPT plan");
     // one moved there keeps the dollars it spent before, as the total does
     a.carry(&[(1.5, 0)], Some(1.5));
-    assert_eq!(spent(&a), "$1.50 + on Codex's plan");
+    assert_eq!(spent(&a), "$1.50 + Using ChatGPT plan");
     // a native member's tokens, as native_requests holds them
     a.tokens = [225, 3_412_000, 2_900_000, 41_500];
-    assert_eq!(spent(&a), "$1.50 + on Codex's plan · 3.4M in, 2.9M cached, 41K out in 225 requests");
+    assert_eq!(spent(&a), "$1.50 + Using ChatGPT plan · 3.4M in, 2.9M cached, 41K out in 225 requests");
     // with no dollars, native usage still identifies whose plan it consumes
     let mut b = Agent::new("dan", std::env::temp_dir(), None, None);
     (b.harness, b.tokens) = (harness::Kind::Native, [1, 41_200, 38_900, 812]);
     assert_eq!(spent(&b), "Using ChatGPT plan · 41K in, 38K cached, 812 out in 1 request");
     let details = app().member_facts(&b, "", 90).iter().map(|line| line.to_string()).collect::<Vec<_>>().join("\n");
     assert!(details.contains("Using ChatGPT plan") && details.contains(harness::native::MANAGE_USAGE), "{details}");
-    // /spend asks codex for its limits only with a Codex member in the group
-    let mut app = app();
-    let (tx, _rx) = mpsc::channel();
-    app.tx = Some(tx);
-    app.submit("/spend");
-    assert_eq!(app.codex_read, None);
-    app.agents[0].harness = harness::Kind::Codex;
-    app.codex_missing = true;
-    app.submit("/spend");
-    assert_eq!(app.codex_read, None);
-    // nor for one removed from the group
-    app.codex_missing = false;
-    app.agents[0].removed = true;
-    app.submit("/spend");
-    assert_eq!(app.codex_read, None);
 }
 
 #[test]
@@ -683,7 +693,7 @@ fn a_members_context_is_asked_on_its_own_once() {
 fn codex_context_is_not_requested_after_a_turn_or_from_the_picker() {
     let mut app = app();
     app.tern = true;
-    app.agents[0].harness = crate::harness::Kind::Codex;
+    app.agents[0].harness = crate::harness::Kind::Native;
     app.agents[0].status = Status::Working;
     app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
     app.submit("/context @alice");
@@ -743,7 +753,7 @@ fn a_context_reply_goes_to_its_sheet_not_the_stream() {
     assert!(shown(&app).last().is_some_and(|t| t.starts_with("/context @name")));
     // a Codex member's program says no categories: not "could not reach" it
     app.tern = false;
-    app.agents[0].harness = crate::harness::Kind::Codex;
+    app.agents[0].harness = crate::harness::Kind::Native;
     app.submit("/context @alice");
     assert_eq!(shown(&app).last().map(String::as_str), Some("@alice's program does not say what fills its context, only how much: see its facts"));
 }
@@ -1118,7 +1128,7 @@ fn a_codex_member_s_plan_mode_call_makes_its_next_turn_a_plan_mode_one() {
     let result = |id: &str, is_error: bool| AgentEvent::ToolResult { id: id.into(), is_error, text: String::new() };
     app.agent_event(1, result("c0", false));
     assert!(!app.agents[1].planning && app.agents[1].queue.is_empty());
-    app.agents[0].harness = harness::Kind::Codex;
+    app.agents[0].harness = harness::Kind::Native;
     // a call collab refused (it could not keep the mode) leaves it as it was
     app.agent_event(0, call("c1"));
     assert!(!app.agents[0].planning);
@@ -2737,9 +2747,7 @@ fn model_effort_and_rewind_with_no_choice_are_pickers() {
     app.key(KeyEvent::from(KeyCode::Up));
     app.key(KeyEvent::from(KeyCode::Enter));
     assert!(app.agents[0].model.as_deref() == Some("haiku") && app.panel.is_none());
-    // the levels with a bar of their depth, those codex says its model takes
-    let all = ["low", "medium", "high", "xhigh", "max", "ultra"].map(String::from).to_vec();
-    app.handle(Ev::CodexEfforts(Some(HashMap::from([("gpt-6.2-sol".to_owned(), all)]))));
+    // the levels with a bar of their depth
     app.submit("/effort @alice");
     assert!(app.panel == Some((Panel::Effort(0), 5)));
     let s = draw(&mut app);
@@ -2785,55 +2793,6 @@ fn model_effort_and_rewind_with_no_choice_are_pickers() {
     app.submit("/rewind @alice");
     app.key(KeyEvent::from(KeyCode::Esc));
     assert!(app.panel.is_none());
-}
-
-#[test]
-fn a_codex_member_is_offered_only_the_efforts_its_model_takes() {
-    let mut app = App::offline(&["alice"]);
-    let last = |app: &App| app.entries.last().unwrap().text.clone();
-    // on the wrapper, which /model offers no more (task 1030) till 1031 removes it
-    let on = |app: &mut App, m: &str| {
-        (app.agents[0].model, app.agents[0].harness) = (Some(m.into()), harness::Kind::Codex);
-        app.fit_efforts();
-    };
-    on(&mut app, "openai/gpt-6.2-astra");
-    app.agents[0].effort = Some("max".into());
-    // before codex says which: every level, and the kept one stays
-    assert_eq!(app.efforts(0), EFFORTS);
-    // a failed read neither drops the kept level nor says anything
-    app.efforts_asked = true;
-    let said = app.entries.len();
-    app.handle(Ev::CodexEfforts(None));
-    assert_eq!((app.agents[0].effort.as_deref(), app.entries.len(), app.efforts_asked), (Some("max"), said, false));
-    assert_eq!(app.efforts(0), EFFORTS);
-    let takes = |l: &[&str]| l.iter().map(|e| e.to_string()).collect::<Vec<_>>();
-    let models = HashMap::from([
-        ("gpt-6.2-astra".to_owned(), takes(&["low", "medium", "high", "xhigh", "max", "ultra"])),
-        ("gpt-6-luna".to_owned(), takes(&["low", "medium"])),
-    ]);
-    app.handle(Ev::CodexEfforts(Some(models)));
-    assert_eq!(app.efforts(0), ["low", "medium", "high", "xhigh", "max", "default"]);
-    assert_eq!(app.agents[0].effort.as_deref(), Some("max"));
-    // luna takes no max: the next turn goes at the model's own, said once
-    on(&mut app, "openai/gpt-6-luna");
-    assert_eq!(app.efforts(0), ["low", "medium", "default"]);
-    assert_eq!(app.agents[0].effort, None);
-    assert!(app.entries.iter().any(|e| e.text == "@alice's model takes no max effort: it thinks at the model's own"));
-    app.submit("/effort @alice high");
-    assert_eq!((app.agents[0].effort.as_deref(), last(&app)), (None, "/effort @alice high: not one of low, medium, default".to_owned()));
-    // the picker offers the same (tern's: tsp's effort test)
-    app.submit("/effort @alice");
-    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
-    term.draw(|f| app.draw(f)).unwrap();
-    let s = buffer_text(term.backend().buffer(), false);
-    assert!(s.contains("  medium    ▮▮▮") && !s.contains("high"), "{s}");
-    // a model codex does not list: default alone, said as such; a Claude member all
-    app.agents[0].effort = Some("low".into());
-    on(&mut app, "openai/gpt-new");
-    assert_eq!((app.efforts(0), app.agents[0].effort.as_deref()), (vec!["default"], None));
-    assert_eq!(last(&app), "codex does not list @alice's model: it thinks at the model's own, not low");
-    app.set_model(0, "opus");
-    assert_eq!(app.efforts(0), EFFORTS);
 }
 
 #[test]
@@ -3141,37 +3100,6 @@ fn a_pasted_path_is_sent_and_a_wrong_command_is_not() {
     app.hub.set_listener(tx);
     app.submit("/tmp/shots/Screenshot\\ 1.png bu ne?");
     assert!(rx.try_recv().is_ok_and(|p| p.body.starts_with("/tmp/shots/Screenshot")));
-}
-
-#[test]
-fn a_codex_summary_needs_room_to_grow_before_the_next_auto_compaction() {
-    let mut app = app();
-    app.agents[0].harness = harness::Kind::Codex;
-    app.agent_event(0, AgentEvent::Session("one".into()));
-    let compacted = || AgentEvent::Compacted { auto: true, before: 160_000, after: 0 };
-    app.agent_event(0, compacted());
-    assert!(!app.agents[0].context_has_grown());
-    for (tokens, grown) in [(0, false), (97_000, false), (102_000, false), (139_000, false), (146_999, false), (147_000, true)] {
-        app.agent_event(0, AgentEvent::Context(tokens, None));
-        assert_eq!(app.agents[0].context_has_grown(), grown, "{tokens}");
-    }
-    app.agent_event(0, AgentEvent::Session("one".into()));
-    assert_eq!(app.agents[0].compacted_context, Some(97_000));
-    // The turn-end threshold still applies at 147k in a large window.
-    app.agents[0].status = Status::Working;
-    app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 1_000_000, error: String::new() });
-    let tried = |app: &App| app.entries.iter().any(|e| e.text.contains("could not reach @alice"));
-    assert!(!tried(&app));
-    app.agent_event(0, compacted());
-    // An explicit request reaches the offline member even before its first measurement.
-    app.agents[0].status = Status::Idle;
-    app.submit("/compact @alice");
-    assert!(tried(&app));
-    app.agent_event(0, AgentEvent::Session("two".into()));
-    assert!(app.agents[0].context_has_grown());
-    app.agents[0].harness = harness::Kind::Claude;
-    app.agent_event(0, compacted());
-    assert_eq!(app.agents[0].compacted_context, None);
 }
 
 #[test]
@@ -4655,53 +4583,6 @@ fn a_wake_to_a_member_started_for_it_waits_for_its_server() {
 }
 
 #[test]
-fn a_codex_open_failure_keeps_its_unread_wake_for_the_next_start() {
-    for joined_first in [true, false] {
-        let mut app = App::offline(&["alice"]);
-        app.hub.join("alice");
-        let first = app.hub.post("semih", "say", "first").unwrap();
-        let start = Instant::now();
-        let a = &mut app.agents[0];
-        a.harness = crate::harness::Kind::Codex;
-        a.status = Status::Idle;
-        a.opening = true;
-        a.joining = Some(start);
-        app.tell(0, first, "first".into());
-        if joined_first {
-            app.joined(0, start);
-        }
-        app.agent_event(0, AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: "thread refused".into() });
-        app.agent_event(0, AgentEvent::Exited);
-        assert!(app.agents[0].status == Status::Exited);
-        assert_eq!(app.agents[0].queue, [(first, "first".to_owned())]);
-        assert!(app.hub.seen("alice") < first);
-
-        let next = start + Duration::from_secs(1);
-        app.agents[0].status = Status::Idle;
-        app.agents[0].opening = true;
-        app.agents[0].joining = Some(next);
-        let second = app.hub.post("semih", "say", "second").unwrap();
-        app.tell(0, second, "second".into());
-        app.joined(0, start); // a late timeout from the failed process
-        assert_eq!(app.agents[0].joining, Some(next));
-        if joined_first {
-            app.joined(0, next);
-        }
-        app.agent_event(0, AgentEvent::Session("new".into()));
-        if !joined_first {
-            assert!(app.hub.seen("alice") < first);
-            app.joined(0, next);
-        }
-        assert_eq!(app.hub.seen("alice"), second);
-        assert!(app.agents[0].queue.is_empty());
-        app.joined(0, next);
-        app.agent_event(0, AgentEvent::Session("new".into()));
-        // Offline, each attempted send reports that it has no process.
-        assert_eq!(app.entries.iter().filter(|e| e.text.contains("could not reach @alice")).count(), 1);
-    }
-}
-
-#[test]
 fn keep_marks_a_message_a_standing_decision_and_again_takes_it_back() {
     let mut app = App::offline(&["alice"]);
     let id = app.hub.post("semih", "say", "no sed").unwrap();
@@ -5069,9 +4950,9 @@ fn a_codex_thread_moves_to_native_and_back() {
     let mut app = App::offline(&["ann"]);
     app.paths = Paths::new(dir.path().to_owned(), dir.path().join("sock"));
     app.paths.make_data().unwrap();
-    // on the wrapper, which /model offers no more (task 1030) till 1031 removes it
+    // a pick kept from the wrapper, which /model offers no more (task 1030)
     let codex = |app: &mut App| {
-        (app.agents[0].model, app.agents[0].harness) = (Some("openai/gpt-6.2-astra".into()), harness::Kind::Codex);
+        (app.agents[0].model, app.agents[0].harness) = (Some("openai/gpt-6.2-astra".into()), harness::Kind::Wrapper);
         app.keep_picks();
     };
     codex(&mut app);
@@ -5080,7 +4961,7 @@ fn a_codex_thread_moves_to_native_and_back() {
     // working: refused, nothing moves
     app.agents[0].status = Status::Working;
     app.submit("/model @ann native/gpt-6.2-sol");
-    assert_eq!(app.agents[0].harness, harness::Kind::Codex);
+    assert_eq!(app.agents[0].harness, harness::Kind::Wrapper);
     app.agents[0].status = Status::NotStarted;
     app.submit("/model @ann native/gpt-6.2-sol");
     let a = &app.agents[0];
@@ -5134,7 +5015,7 @@ fn a_codex_thread_moves_to_native_and_back() {
 /// after they are puts none of the new native turns aside.
 #[test]
 fn a_wrapper_member_moves_to_native_at_a_start_once() {
-    use harness::Kind::{Claude, Codex, Native};
+    use harness::Kind::{Claude, Native, Wrapper};
     let home = tempfile::tempdir().unwrap();
     // signed out: no plan's list
     harness::native::models::HOME.set(Some(home.path().to_owned()));
@@ -5157,7 +5038,7 @@ fn a_wrapper_member_moves_to_native_at_a_start_once() {
         }
         app
     };
-    let on_wrapper = |app: &App| assert_eq!(app.agents.iter().map(|a| a.harness).collect::<Vec<_>>(), [Codex, Codex, Claude, Codex]);
+    let on_wrapper = |app: &App| assert_eq!(app.agents.iter().map(|a| a.harness).collect::<Vec<_>>(), [Wrapper, Wrapper, Claude, Wrapper]);
     // ann's native turns from before it went back to codex
     let item = serde_json::value::RawValue::from_string(r#"{"type":"message","role":"user"}"#.into()).unwrap();
     hub.write(|s| s.items_add("t1", &[item.clone(), item.clone()])).unwrap();
@@ -5200,7 +5081,7 @@ fn a_wrapper_member_moves_to_native_at_a_start_once() {
     let a = &app.agents;
     assert_eq!(
         [(a[0].harness, a[0].model.as_deref()), (a[1].harness, a[1].model.as_deref()), (a[3].harness, a[3].model.as_deref())],
-        [(Codex, Some("openai/gpt-6.2-astra")), (Codex, Some("openai/gpt-6.2-sol")), (Native, None)]
+        [(Wrapper, Some("openai/gpt-6.2-astra")), (Wrapper, Some("openai/gpt-6.2-sol")), (Native, None)]
     );
     assert_eq!(paths().picks("bob").0.as_deref(), Some("openai/gpt-6.2-sol"));
     let said: Vec<&str> = app.entries.iter().map(|e| e.text.as_str()).filter(|t| t.contains("does not start")).collect();
@@ -5229,7 +5110,7 @@ fn a_wrapper_member_moves_to_native_at_a_start_once() {
     let a = &app.agents;
     assert_eq!(
         [(a[0].harness, a[0].model.as_deref()), (a[1].harness, a[1].model.as_deref())],
-        [(Codex, Some("openai/gpt-6.2-astra")), (Codex, Some("openai/gpt-6.2-sol"))]
+        [(Wrapper, Some("openai/gpt-6.2-astra")), (Wrapper, Some("openai/gpt-6.2-sol"))]
     );
     let said = &app.entries.last().unwrap().text;
     let end = format!("They do not start. Make {} writable, then restart collab.", dir.path().join(".collab").display());
@@ -5282,7 +5163,7 @@ fn a_moved_member_waits_signed_out_for_the_first_sign_in() {
     let home = tempfile::tempdir().unwrap();
     models::HOME.set(Some(home.path().to_owned()));
     let mut app = App::offline(&["ann", "bob"]);
-    (app.agents[0].model, app.agents[0].harness) = (Some("openai/gpt-6.2-astra".into()), harness::Kind::Codex);
+    (app.agents[0].model, app.agents[0].harness) = (Some("openai/gpt-6.2-astra".into()), harness::Kind::Wrapper);
     app.move_to_native();
     app.sign_state();
     assert!(app.signed_out && app.agents[0].signed_out && !app.agents[1].signed_out);
@@ -5379,8 +5260,8 @@ fn wrapper_migration_requires_a_usable_sign_in() {
     let mut app = App::offline(&["ann"]);
     app.paths = Paths::new(dir.path().to_owned(), dir.path().join("sock"));
     app.paths.make_data().unwrap();
-    // on the wrapper, which /model offers no more (task 1030) till 1031 removes it
-    (app.agents[0].model, app.agents[0].harness) = (Some("openai/gpt-6.2-astra".into()), harness::Kind::Codex);
+    // a pick kept from the wrapper, which /model offers no more (task 1030)
+    (app.agents[0].model, app.agents[0].harness) = (Some("openai/gpt-6.2-astra".into()), harness::Kind::Wrapper);
     app.keep_picks();
     (app.agents[0].session, app.agents[0].origin) = (Some("t1".into()), Some("joined".into()));
     app.hub.write(|s| s.save_session("ann", "t1", Some("joined"))).unwrap();
@@ -5388,7 +5269,7 @@ fn wrapper_migration_requires_a_usable_sign_in() {
     let switch = "/model @ann native/gpt-6.2-sol";
     let refused = |app: &App, reason: &str| {
         let a = &app.agents[0];
-        assert_eq!(a.harness, harness::Kind::Codex);
+        assert_eq!(a.harness, harness::Kind::Wrapper);
         assert_eq!((a.session.as_deref(), a.origin.as_deref()), (Some("t1"), Some("joined")));
         assert_eq!(app.hub.read(|s| s.saved_session("ann")).unwrap(), Some(("t1".into(), Some("joined".into()))));
         assert!(app.hub.read(|s| s.prompt_of("t1")).unwrap().is_some());
@@ -5689,27 +5570,27 @@ fn context_cost() {
 
 /// The plan's usage a native answer's head said goes to /spend's limits,
 /// as a Codex member's does, and to the native member's card; another's
-/// card has none, nor a native one before any came (task 980). A Codex
-/// member's limits, maybe another account's, are apart from them: in
-/// /spend, and on no native card (astra #10149).
+/// card has none, nor a native one before any came (task 980). A Claude
+/// member's limits, another account's, are apart from them: in /spend,
+/// and on no native card (astra #10149).
 #[test]
 fn a_native_answer_s_plan_usage_is_on_the_card_and_in_spend() {
     let mut app = App::offline(&["ann", "bob"]);
     app.agents[0].harness = harness::Kind::Native;
     assert_eq!(plan_words(&app.agents[0], &app.limits), None);
     let at = chrono::Utc::now().timestamp() + 3600;
-    // only the wrapper said its account's usage: not the native card's
-    let wrapper = agents::Limit { name: "codex_five_hour".into(), used: 0.7, resets: at, status: "allowed".into() };
-    app.agent_event(1, AgentEvent::Limits(vec![wrapper.clone()]));
+    // only Claude said its account's usage: not the native card's
+    let claude = agents::Limit { name: "five_hour".into(), used: 0.7, resets: at, status: "allowed".into() };
+    app.agent_event(1, AgentEvent::Limits(vec![claude.clone()]));
     assert_eq!(plan_words(&app.agents[0], &app.limits), None);
     let five = agents::Limit { name: "native_five_hour".into(), used: 0.125, resets: at - 1800, status: "allowed".into() };
     let week = agents::Limit { name: "native_seven_day".into(), used: 0.4, resets: at, status: "allowed".into() };
     app.agent_event(0, AgentEvent::Limits(vec![five.clone(), week.clone()]));
-    assert_eq!(app.limits, [wrapper, five, week]);
+    assert_eq!(app.limits, [claude, five, week]);
     let words = format!("plan 5-hour 12% · 7-day 40% · resets {}", resets_at(at));
     assert_eq!(plan_words(&app.agents[0], &app.limits), Some(words));
     assert_eq!(plan_words(&app.agents[1], &app.limits), None);
-    assert_eq!((limit_name("codex_five_hour"), limit_name("native_five_hour")), ("Codex 5-hour".into(), "Native Codex 5-hour".into()));
+    assert_eq!((limit_name("five_hour"), limit_name("native_five_hour")), ("Claude 5-hour".into(), "Native Codex 5-hour".into()));
     // a native side answer's usage is taken too
     let side = agents::Limit { name: "native_seven_day".into(), used: 0.81, resets: at, status: "allowed".into() };
     app.btw_answer("ann", "q".into(), Ok(harness::SideAnswer::Text { text: "a".into(), cost: None, cached: 0, limits: vec![side] }));
@@ -5719,11 +5600,11 @@ fn a_native_answer_s_plan_usage_is_on_the_card_and_in_spend() {
     app.btw_answer("ann", "q".into(), Ok(harness::SideAnswer::Text { text: " ".into(), cost: None, cached: 0, limits: vec![side] }));
     assert!(plan_words(&app.agents[0], &app.limits).is_some_and(|w| w.contains("7-day 85%")));
     assert!(app.entries.last().unwrap().text.contains("@ann gave no side answer"));
-    // signed out: that account's usage goes, the wrapper's stays; signed
-    // in again, none shows until an answer says it
+    // signed out: that account's usage goes, Claude's stays; signed in
+    // again, none shows until an answer says it
     app.logging_out = true;
     app.sign_state();
-    assert_eq!(app.limits.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["codex_five_hour"]);
+    assert_eq!(app.limits.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["five_hour"]);
     app.logging_out = false;
     app.sign_state();
     assert_eq!(plan_words(&app.agents[0], &app.limits), None);

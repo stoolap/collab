@@ -745,7 +745,7 @@ impl App {
             }
             Msg::Effort(e) => {
                 if let Some((Panel::Effort(i), _)) = self.panel
-                    && self.efforts(i).contains(&e.as_str())
+                    && super::EFFORTS.contains(&e.as_str())
                 {
                     self.panel = None;
                     self.set_effort(i, &e);
@@ -774,7 +774,7 @@ impl App {
                 }
             }
             Msg::SetEffort(i, e) => {
-                if i < self.agents.len() && self.efforts(i).contains(&e.as_str()) && self.agents[i].effort.as_deref().unwrap_or("default") != e {
+                if i < self.agents.len() && super::EFFORTS.contains(&e.as_str()) && self.agents[i].effort.as_deref().unwrap_or("default") != e {
                     self.set_effort(i, &e);
                 }
             }
@@ -3398,7 +3398,6 @@ impl App {
                 // a saved table is shown meanwhile, brought to now
                 _ if saved.is_some() => None,
                 _ if a.harness == crate::harness::Kind::Native => Some(super::unmeasured(a)),
-                _ if !a.harness.features().context => Some("Codex reports total tokens only.".into()),
                 _ if a.window > 0 => Some(format!("{} tokens; its table by category comes once @{}'s turn ends", super::of_window(a), a.name)),
                 _ => Some(format!("its table by category comes once @{}'s turn ends", a.name)),
             };
@@ -3573,7 +3572,7 @@ impl App {
         // fit the preview (semih #6062); each in its level's color, gray
         // blue purple magenta pink orange, the member's pressed and filled
         // with it (collab.css, semih #6070)
-        let efforts = self.efforts(i);
+        let efforts = super::EFFORTS;
         let tabs = std::iter::once(&"default").chain(&efforts[..efforts.len() - 1]).fold(
             ui::buttons().key("effort").variant(ui::ButtonsVariant::Joined).size(ui::ButtonSize::Sm).label("Effort"),
             |b, &e| {
@@ -3617,8 +3616,7 @@ impl App {
         let a = &self.agents[i];
         let on = a.effort.as_deref().unwrap_or("default");
         let levels = super::EFFORTS.len() - 1;
-        let items: Vec<PickerItem> = self
-            .efforts(i)
+        let items: Vec<PickerItem> = super::EFFORTS
             .into_iter()
             .map(|e| {
                 let n = super::EFFORTS.iter().position(|&x| x == e).unwrap_or(0);

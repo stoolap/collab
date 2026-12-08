@@ -1,9 +1,8 @@
 # The Context sheet after a restart (task 992), with
-# MODEL=native/gpt-6.2-sol: ann's turn goes to tokens.py's fake service and
-# bob is put on openai/, the Codex wrapper (bin/codex); collab starts
-# again, and ann's row shows her saved last request before she sends a
-# new one; bob, running again, has his program's sentence. Plain waits
-# once the sheet is open: settle's typing would go to it
+# MODEL=native/gpt-6.2-sol: ann's turn goes to tokens.py's fake service;
+# collab starts again, and ann's row shows her saved last request before
+# she sends a new one. Plain waits once the sheet is open: settle's typing
+# would go to it
 type "@ann run the tests"
 key Return
 settle 1
@@ -12,17 +11,7 @@ split down
 run "sleep 3" done
 close
 settle 1
-type "/model @bob openai/gpt-6.2-astra"
-key Return
-settle 1
 relaunch
-settle 1
-type "@bob are you up?"
-key Return
-settle 1
-split down
-run "sleep 3" done
-close
 settle 1
 type "/context"
 key Return
@@ -32,11 +21,3 @@ wait 3000
 key Up
 wait 3000
 shot ann
-# tern's sheet moves on a click on bob's row, the terminal's on Down
-click 108 175
-wait 3000
-key Down
-wait 3000
-key Down
-wait 3000
-shot bob

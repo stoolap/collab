@@ -296,9 +296,6 @@ pub struct Agent {
     /// none did: Claude Code compacts by it, where a turn's end gives the
     /// model's largest (semih #10533, task 1011).
     pub told_window: u64,
-    /// Codex's first context measurement after compaction. Zero awaits
-    /// that measurement; None means this conversation has no baseline.
-    pub compacted_context: Option<u64>,
     /// Its context at each turn's end since collab started, the last
     /// CONTEXTS of them: a compaction is a drop.
     pub contexts: Vec<u64>,
@@ -380,8 +377,6 @@ pub struct Agent {
     /// Started for a wake that waits in `queue` until its collab server
     /// joins, so the wake can carry its read.
     pub joining: Option<Instant>,
-    /// The current Codex process has not confirmed its thread yet.
-    pub opening: bool,
     /// The ChatGPT plan's usage limit stopped its last turn: what comes
     /// waits in `queue` until the person chooses Retry (task 958).
     pub limited: bool,
@@ -452,7 +447,6 @@ impl Agent {
             resuming: false,
             first: None,
             joining: None,
-            opening: false,
             limited: false,
             asked: Vec::new(),
             read_due: false,
@@ -483,7 +477,6 @@ impl Agent {
             doing_since: None,
             since: None,
             context: 0,
-            compacted_context: None,
             window: 0,
             told_window: 0,
             contexts: Vec::new(),
@@ -542,7 +535,7 @@ impl Agent {
                 self.queue.push((about, text));
                 Ok(())
             }
-            Status::Idle if self.joining.is_some() || self.opening || self.limited => {
+            Status::Idle if self.joining.is_some() || self.limited => {
                 self.queue.push((about, text));
                 Ok(())
             }
@@ -551,7 +544,7 @@ impl Agent {
                 if about > 0 || self.read_due {
                     self.joining = Some(Instant::now());
                 }
-                if self.joining.is_some() || self.opening || self.limited {
+                if self.joining.is_some() || self.limited {
                     self.queue.push((about, text));
                     return Ok(());
                 }
@@ -595,7 +588,7 @@ impl Agent {
     /// A message's wake goes with the member's read (`read`, None when it
     /// cannot be had), as `woken` makes it.
     pub fn flush(&mut self, seen: i64, read: impl FnOnce() -> Option<String>) -> io::Result<()> {
-        if self.status != Status::Idle || self.joining.is_some() || self.opening || self.limited {
+        if self.status != Status::Idle || self.joining.is_some() || self.limited {
             return Ok(());
         }
         // the compaction first; what was queued goes after its turn
@@ -618,12 +611,6 @@ impl Agent {
             None => fresh.into_iter().map(|(_, t)| t).collect::<Vec<_>>().join("\n\n") + if due { READ_FIRST } else { "" },
         };
         self.send_user(&text, suggest)
-    }
-
-    /// A repeat compaction should reclaim enough to justify reading the
-    /// summary into a cold cache (Fable #8020).
-    pub fn context_has_grown(&self) -> bool {
-        self.compacted_context.is_none_or(|base| base > 0 && self.context.saturating_sub(base) >= 50_000)
     }
 
     /// When what it shows it does began: a compaction's start, else its
@@ -726,7 +713,7 @@ impl Agent {
         self.model = model;
         // a new model reads none of the old one's cache
         self.cache = None;
-        // a codex thread goes on between codex and native (task 964)
+        // a codex thread goes on from the wrapper to native (task 964)
         let thread = moves && self.thread_moves(to);
         if moves {
             if self.proc.is_some() {
@@ -739,7 +726,6 @@ impl Agent {
             }
             // its tokens were the session's
             (self.tokens, self.tokens_to) = ([0; 4], None);
-            self.compacted_context = None;
             // nor does it go back to the conversation it joined from: a
             // move back would fork that one again, from before the group
             if !thread {
@@ -763,12 +749,10 @@ impl Agent {
     }
 
     /// Whether its session, a codex thread, goes on when it moves to `to`:
-    /// codex's own to native, which reads it once from its rollout, or a
-    /// native one read from a thread back to codex (task 964). A native
-    /// session begun here ("native-…") is no codex thread.
+    /// the wrapper's to native, which reads it once from its rollout (task
+    /// 964). A native session begun here ("native-…") is no codex thread.
     pub fn thread_moves(&self, to: Kind) -> bool {
-        let from = self.harness;
-        matches!((from, to), (Kind::Codex, Kind::Native) | (Kind::Native, Kind::Codex)) && self.session.as_deref().is_some_and(|s| !s.starts_with("native-"))
+        (self.harness, to) == (Kind::Wrapper, Kind::Native) && self.session.as_deref().is_some_and(|s| !s.starts_with("native-"))
     }
 
     /// Starts it over on a new conversation (/clear): now if it is not in a
@@ -793,7 +777,6 @@ impl Agent {
         self.cache = None;
         // the new conversation's size is unknown until it reports one
         self.context = 0;
-        self.compacted_context = None;
         self.compact_due = false;
         self.context_due = false;
         self.turns.clear();
@@ -899,7 +882,6 @@ impl Agent {
         self.stopped = false;
         self.status = Status::Exited;
         self.joining = None;
-        self.opening = false;
         (self.doing, self.doing_since) = (None, None);
         self.calls.clear();
         self.since = None;
@@ -1014,9 +996,7 @@ impl Agent {
         }
         let place = self.place(paths, &opts.human);
         let started = self.harness.start(&self.launch(paths, opts, &place, self.rewind_at.as_deref()), ix, tx)?;
-        if self.harness != Kind::Codex {
-            self.rewind_at = None;
-        }
+        self.rewind_at = None;
         self.resuming = started.resuming;
         match started.prompt {
             // a new session begins with this system prompt and tool list;
@@ -1031,7 +1011,6 @@ impl Agent {
             }
         }
         self.proc = Some(started.proc);
-        self.opening = self.harness == Kind::Codex;
         self.status = Status::Idle;
         self.crashed = false;
         // a new process says anew how it started: a collab server failing
@@ -1515,7 +1494,7 @@ pub fn find(agents: &[Agent], name: &str) -> Option<usize> {
 mod tests {
     use super::*;
     use crate::harness::claude::{self, NO_CONNECTORS, TOOLS, events, prompt_of, resume_args, set_effort, set_model, stop_task, tools};
-    use crate::harness::{codex, read};
+    use crate::harness::read;
 
     impl Agent {
         /// Claude Code's command for this member, before what `start` or
@@ -1524,21 +1503,12 @@ mod tests {
             let place = self.place(paths, &opts.human);
             claude::command(&self.launch(paths, opts, &place, None), server)
         }
-
-        fn codex(&self, paths: &Paths, opts: &Options) -> io::Result<Command> {
-            let place = self.place(paths, &opts.human);
-            codex::command(&self.launch(paths, opts, &place, None))
-        }
-
-        fn codex_open(&self, paths: &Paths, opts: &Options) -> (&'static str, Value) {
-            let place = self.place(paths, &opts.human);
-            codex::open(&self.launch(paths, opts, &place, None))
-        }
     }
 
     #[test]
     fn a_models_company_names_its_harness() {
-        assert_eq!(Kind::of(Some("openai/gpt-6.2-astra")), Kind::Codex);
+        assert_eq!(Kind::of(Some("openai/gpt-6.2-astra")), Kind::Wrapper);
+        assert_eq!(Kind::of(Some("native/gpt-6.2-astra")), Kind::Native);
         assert_eq!(Kind::of(Some("anthropic/claude-opus-5-5")), Kind::Claude);
         assert_eq!(Kind::of(Some("opus")), Kind::Claude);
         assert_eq!(Kind::of(None), Kind::Claude);
@@ -1558,7 +1528,7 @@ mod tests {
         a.model = Some("openai/gpt-6.2-astra".into());
         let opts = Options { model: None, permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None, hub: None };
         let (tx, _rx) = std::sync::mpsc::channel();
-        let Err(e) = Kind::Codex.start(&a.launch(&paths, &opts, "", None), 0, &tx) else { panic!("the wrapper started") };
+        let Err(e) = Kind::Wrapper.start(&a.launch(&paths, &opts, "", None), 0, &tx) else { panic!("the wrapper started") };
         assert!(e.to_string().contains("collab no longer starts"), "{e}");
         assert!(!paths.data.join("ann.stderr").exists());
     }
@@ -1861,9 +1831,7 @@ mod tests {
         a.session = Some("s1".into());
         let rewound = claude::member(&a.launch(&paths, &opts, &place, Some("u1"))).unwrap().0;
         let btw = a.btw(&paths, &opts, "why?").unwrap().unwrap();
-        a.model = Some("openai/gpt-6.2-astra".into());
-        let codex = a.codex(&paths, &opts).unwrap();
-        let got = json!({"claude": shown(&new), "claude_rewound": shown(&rewound), "btw": shown(&btw), "codex": shown(&codex)});
+        let got = json!({"claude": shown(&new), "claude_rewound": shown(&rewound), "btw": shown(&btw)});
         let got = serde_json::to_string_pretty(&got).unwrap() + "\n";
         let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/commands.json");
         if std::env::var_os("COLLAB_FIXTURES").is_some() {
@@ -1871,52 +1839,6 @@ mod tests {
             std::fs::write(&file, &got).unwrap();
         }
         assert_eq!(got, std::fs::read_to_string(&file).unwrap());
-    }
-
-    /// A Codex member's thread opening, byte for byte as collab sent it
-    /// before the harness split (alice, task 773): a changed brief or
-    /// setting is a changed prompt on every wake (semih #7517). A change
-    /// meant to be: `COLLAB_FIXTURES=1 cargo test codex_thread_opens` writes
-    /// the fixture anew, and its diff is reviewed.
-    #[test]
-    fn codex_thread_opens_as_before_the_split() {
-        let paths = Paths::new(PathBuf::from("/w"), PathBuf::from("/w/sock"));
-        let opts =
-            Options { model: Some("openai/gpt-6.2-astra".into()), permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None, hub: None };
-        // in the root, so its place asks no git
-        let mut a = Agent::new("alice", PathBuf::from("/w"), None, None);
-        let start = a.codex_open(&paths, &opts);
-        a.session = Some("t1".into());
-        a.model = Some("openai/gpt-6-luna".into());
-        let resume = a.codex_open(&paths, &opts);
-        let got = [start, resume].map(|(method, params)| json!({"method": method, "params": params}));
-        let got = serde_json::to_string_pretty(&got).unwrap() + "\n";
-        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/codex/thread_open.json");
-        if std::env::var_os("COLLAB_FIXTURES").is_some() {
-            std::fs::write(&file, &got).unwrap();
-        }
-        assert_eq!(got, std::fs::read_to_string(&file).unwrap());
-    }
-
-    /// /rewind on a Codex member: thread/fork of its thread, ending with
-    /// the turn before the message, with what a resume carries.
-    #[test]
-    fn a_codex_rewind_forks_its_thread_at_the_turn_before() {
-        let paths = Paths::new(PathBuf::from("/w"), PathBuf::from("/w/sock"));
-        let opts =
-            Options { model: Some("openai/gpt-6.2-astra".into()), permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None, hub: None };
-        let mut a = Agent::new("alice", PathBuf::from("/w"), None, None);
-        a.session = Some("t1".into());
-        let (_, resume) = a.codex_open(&paths, &opts);
-        let place = a.place(&paths, &opts.human);
-        let (method, mut fork) = codex::open(&a.launch(&paths, &opts, &place, Some("turn-7")));
-        assert_eq!(method, "thread/fork");
-        assert_eq!((&fork["threadId"], &fork["lastTurnId"]), (&json!("t1"), &json!("turn-7")));
-        fork.as_object_mut().unwrap().remove("lastTurnId");
-        assert_eq!(fork, resume);
-        // each turn that ended is a point to fork at
-        let end = json!({"method": "turn/completed", "params": {"turn": {"id": "turn-7", "status": "completed"}}});
-        assert!(matches!(&codex::Reader::default().events(end)[..], [AgentEvent::Reply(u), AgentEvent::TurnEnd { .. }] if u == "turn-7"));
     }
 
     #[test]
@@ -2334,29 +2256,6 @@ mod tests {
     }
 
     #[test]
-    fn a_codex_member_runs_app_server_with_collab_s_server_and_hook() {
-        let dir = tempfile::tempdir().unwrap();
-        let paths = Paths::new(dir.path().to_owned(), dir.path().join("sock"));
-        let a = Agent::new("carol", dir.path().to_owned(), None, None);
-        let none = Options { model: None, permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None, hub: None };
-        let args: Vec<String> = a.codex(&paths, &none).unwrap().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
-        assert_eq!(args[..3], ["app-server", "--listen", "stdio://"]);
-        let hook = Value::from(codex::hook_command(&crate::paths::exe().unwrap(), &paths.data, "carol")).to_string();
-        assert!(args.contains(&format!(r#"hooks.PreToolUse=[{{matcher=".*",hooks=[{{type="command",command={hook}}}]}}]"#)), "{args:?}");
-        assert!(args.iter().any(|a| a.starts_with(r#"mcp_servers.collab.args=["mcp","--as","carol","--codex","#)), "{args:?}");
-        assert!(args.contains(&r#"mcp_servers.collab.default_tools_approval_mode="approve""#.to_owned()));
-        // without them the server looks for another group's socket
-        assert!(args.contains(&r#"mcp_servers.collab.env_vars=["COLLAB_HOME","XDG_RUNTIME_DIR"]"#.to_owned()));
-        // no command of its has a terminal to be typed into later
-        assert!(args.contains(&"features.unified_exec_tty=false".to_owned()));
-        // A kept thread can answer a side question before the member restarts.
-        let mut a = Agent::new("carol", dir.path().to_owned(), None, Some("t1".into()));
-        a.model = Some("openai/gpt-6.2-astra".into());
-        let opts = Options { model: None, permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None, hub: None };
-        assert!(a.side_question(&paths, &opts, "q").unwrap().is_some());
-    }
-
-    #[test]
     fn a_members_effort_switches_live_and_keeps_its_cache() {
         let mut a = Agent::new("bob", std::env::temp_dir(), None, None);
         a.cache = Some((Instant::now(), Duration::from_secs(3600)));
@@ -2472,22 +2371,14 @@ mod tests {
         ]
         .map(|l| l.to_string() + "\n")
         .concat();
-        let codex = include_str!("../tests/codex/events.jsonl");
-        for (name, lines, is_codex) in [("claude", claude.as_str(), false), ("codex", codex, true)] {
-            let input = lines.repeat(rounds);
-            let n = input.lines().count();
-            let (tx, rx) = std::sync::mpsc::channel();
-            let at = Instant::now();
-            if is_codex {
-                let mut r = codex::Reader::default();
-                read(input.as_bytes(), 0, tx, move |m| r.events(m));
-            } else {
-                read(input.as_bytes(), 0, tx, events);
-            }
-            let took = at.elapsed();
-            let got = rx.try_iter().count();
-            println!("{name}: {n} lines, {got} events, {:.0} ns/line", took.as_nanos() as f64 / n as f64);
-        }
+        let input = claude.repeat(rounds);
+        let n = input.lines().count();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let at = Instant::now();
+        read(input.as_bytes(), 0, tx, events);
+        let took = at.elapsed();
+        let got = rx.try_iter().count();
+        println!("claude: {n} lines, {got} events, {:.0} ns/line", took.as_nanos() as f64 / n as f64);
     }
 
     /// The send path's cost, each harness's turn written to a real pipe
@@ -2500,28 +2391,16 @@ mod tests {
         let rounds: usize = std::env::var("SEND_ROUNDS").ok().and_then(|r| r.parse().ok()).unwrap_or(10_000);
         let text = "[collab] #7541 @collab wrote to you.\n\nCall `read` first: it has everything new in the group and the task board.";
         let cat = || Command::new("cat").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
-        for name in ["claude", "codex"] {
-            let mut a = Agent::new("ann", PathBuf::from("/w"), None, None);
-            let mut child = cat();
-            let stdin = child.stdin.take().unwrap();
-            if name == "claude" {
-                a.proc = Some(Box::new(claude::Claude::new(child, stdin)));
-            } else {
-                a.harness = Kind::Codex;
-                a.model = Some("openai/gpt-6.2-astra".into());
-                let mut rpc = codex::Rpc::new(Box::new(stdin), "h".into(), ("thread/start", json!({"cwd": "/w"}))).unwrap();
-                let hook = json!({"key": "k", "command": "h", "currentHash": "sha256:1", "trustStatus": "untrusted"});
-                rpc.heard(&json!({"id": 2, "result": {"data": [{"cwd": "/w", "hooks": [hook]}]}})).unwrap();
-                rpc.heard(&json!({"id": 3, "result": {"thread": {"id": "t1"}, "model": "gpt-6.2-astra"}})).unwrap();
-                a.proc = Some(Box::new(codex::Codex::new(child, std::sync::Arc::new(std::sync::Mutex::new(rpc)))));
-            }
-            let at = Instant::now();
-            for _ in 0..rounds {
-                a.send_user(text, None).unwrap();
-            }
-            let took = at.elapsed();
-            a.kill();
-            println!("{name}: {rounds} turns, {:.0} ns/turn", took.as_nanos() as f64 / rounds as f64);
+        let mut a = Agent::new("ann", PathBuf::from("/w"), None, None);
+        let mut child = cat();
+        let stdin = child.stdin.take().unwrap();
+        a.proc = Some(Box::new(claude::Claude::new(child, stdin)));
+        let at = Instant::now();
+        for _ in 0..rounds {
+            a.send_user(text, None).unwrap();
         }
+        let took = at.elapsed();
+        a.kill();
+        println!("claude: {rounds} turns, {:.0} ns/turn", took.as_nanos() as f64 / rounds as f64);
     }
 }

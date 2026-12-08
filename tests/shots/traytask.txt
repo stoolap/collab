@@ -10,8 +10,6 @@ size 1760 700
 settle 1
 type "/model @ann anthropic/opus"
 key Return
-type "/model @astra openai/gpt-6.2-astra"
-key Return
 type "/model @sol native/gpt-6.2-sol"
 key Return
 settle 1

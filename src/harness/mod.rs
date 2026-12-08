@@ -18,7 +18,6 @@
 //! collab reads alone.
 
 pub mod claude;
-pub mod codex;
 pub mod login;
 pub mod native;
 
@@ -72,25 +71,45 @@ pub struct Started {
 pub enum Kind {
     #[default]
     Claude,
-    Codex,
-    /// Codex's models run by collab itself, no program (task 867); its
-    /// pick is hidden until the pilot.
+    /// A pick kept from the codex wrapper, "openai/…": it starts not, and
+    /// collab moves it to native at its start (tasks 1030, 1031).
+    Wrapper,
+    /// Codex's models run by collab itself, no program (task 867).
     Native,
 }
 
+/// The codex wrapper's picks, read only to move them to native.
+const WRAPPER: Features = Features {
+    prefix: "openai/",
+    icon: "provider:openai",
+    models: &[],
+    listed: None,
+    versions: &[],
+    bare_aliases: false,
+    diff_by_command: true,
+    plan_price: None,
+    plan_mode_tool: false,
+    context: false,
+    rewind: false,
+    jobs: false,
+    suggestions: false,
+    side_chat: None,
+};
+
 impl Kind {
-    pub const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::Native];
+    pub const ALL: [Self; 3] = [Self::Claude, Self::Wrapper, Self::Native];
 
     pub fn features(self) -> &'static Features {
         match self {
             Self::Claude => &claude::FEATURES,
-            Self::Codex => &codex::FEATURES,
+            Self::Wrapper => &WRAPPER,
             Self::Native => &native::member::FEATURES,
         }
     }
 
-    /// What runs `model`, by its company: "openai/gpt-…" codex; any other,
-    /// "anthropic/…" or a bare "opus", Claude Code (semih #7321).
+    /// What runs `model`, by its company: "native/…" collab, "openai/…"
+    /// the wrapper, which starts not; any other, "anthropic/…" or a bare
+    /// "opus", Claude Code (semih #7321).
     pub fn of(model: Option<&str>) -> Kind {
         model.and_then(|m| Self::ALL.into_iter().find(|k| m.starts_with(k.features().prefix))).unwrap_or_default()
     }
@@ -99,7 +118,7 @@ impl Kind {
 /// A codex wrapper's model as native runs it: "openai/X" is "native/X"
 /// (task 1030); any other is itself.
 pub fn native_of(model: &str) -> std::borrow::Cow<'_, str> {
-    match model.strip_prefix(codex::FEATURES.prefix) {
+    match model.strip_prefix(WRAPPER.prefix) {
         Some(name) => format!("{}{name}", native::member::FEATURES.prefix).into(),
         None => model.into(),
     }
@@ -254,7 +273,7 @@ impl Kind {
         match self {
             Kind::Claude => claude::start(l, ix, tx),
             // the wrapper starts no more: its members run native (task 1030)
-            Kind::Codex => {
+            Kind::Wrapper => {
                 Err(io::Error::other(format!("@{} is on the codex wrapper, which collab no longer starts. Restart collab to move it to native.", l.name)))
             }
             Kind::Native => native::member::start(l, ix, tx),
@@ -350,7 +369,7 @@ pub trait Harness: Send {
 }
 
 /// Turns one process's stdout into events until it ends, each line by
-/// `parse`: Claude Code's `events`, or a Codex member's reader.
+/// `parse`: Claude Code's `events`.
 pub fn read(stdout: impl io::Read, ix: usize, tx: Sender<(usize, AgentEvent)>, mut parse: impl FnMut(Value) -> Vec<AgentEvent>) {
     let mut r = BufReader::with_capacity(256 << 10, stdout);
     let mut line = String::new();

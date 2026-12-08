@@ -44,8 +44,3 @@ windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Secur
 [[test]]
 name = "real"
 harness = false
-
-# a real Codex as a member: `cargo test --test real_codex -- --ignored`
-[[test]]
-name = "real_codex"
-harness = false

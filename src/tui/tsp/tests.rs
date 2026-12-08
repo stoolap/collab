@@ -352,10 +352,6 @@ fn the_context_picker_shows_a_native_members_last_request() {
     assert!(picker(&app).contains("? of 272k tokens"));
     app.agents[0].status = Status::NotStarted;
     assert!(picker(&app).contains("@alice has sent no request in this conversation"));
-    app.agents[0].status = Status::Idle;
-    // a wrapper member keeps its sentence
-    (app.agents[0].harness, app.agents[0].context) = (crate::harness::Kind::Codex, 102_000);
-    assert!(picker(&app).contains("Codex reports total tokens only."));
 }
 
 #[test]
@@ -1675,12 +1671,12 @@ fn the_usage_limits_are_in_the_spend_sheet_and_a_warning_is_said_once() {
     assert_eq!(app.limits.len(), 2);
     app.agent_event(0, limits(1.0, "rejected"));
     assert_eq!(cards(&app), 2);
-    // Codex's plan's, read for /spend with no Codex member running, sit
-    // beside Claude's; a Codex member's row is its plan's, not $0.00
-    app.handle(super::super::Ev::CodexLimits(vec![Limit { name: "codex_seven_day".into(), used: 0.85, resets: 0, status: "allowed".into() }]));
-    app.agents[0].harness = crate::harness::Kind::Codex;
+    // a native member's plan's sit beside Claude's; its row is its plan's,
+    // not $0.00
+    app.agents[0].harness = crate::harness::Kind::Native;
+    app.agent_event(0, AgentEvent::Limits(vec![Limit { name: "native_seven_day".into(), used: 0.85, resets: 0, status: "allowed".into() }]));
     let s = app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string();
-    for want in ["limits-Claude", "limits-Codex", "7-day limit · 85%", "7-day limit · 100%", "on Codex's plan"] {
+    for want in ["limits-Claude", "limits-Native Codex", "7-day limit · 85%", "7-day limit · 100%", "ChatGPT plan"] {
         assert!(s.contains(want), "{want} missing: {s}");
     }
 }
@@ -2305,8 +2301,8 @@ fn model_switches_a_members_model_from_a_picker() {
     app.agents[0].init = Some(Init::default());
     assert!(label(&mut app, "team/opus-test").contains(r#""label":"anthropic/claude-opus-5-5""#));
     assert!(label(&mut app, "claude-opus-5-6").contains(r#""label":"anthropic/claude-opus-5-6""#));
-    // nor a Codex member's of the same family's name (openai/claude-opus-custom)
-    app.agents[0].harness = crate::harness::Kind::Codex;
+    // nor a Codex member's of the same family's name (native/claude-opus-custom)
+    app.agents[0].harness = crate::harness::Kind::Native;
     assert!(label(&mut app, "claude-opus-custom").contains(r#""label":"anthropic/claude-opus-5-5""#));
     app.agents[0].harness = crate::harness::Kind::Claude;
     app.agents[0].init = None;
@@ -2327,9 +2323,9 @@ fn model_switches_a_members_model_from_a_picker() {
     app.agent_event(0, AgentEvent::Model("claude-haiku-5-5".into()));
     assert_eq!(app.model_of(0), "anthropic/claude-haiku-5-5");
     // a Codex member's, by its company too
-    app.agents[0].harness = crate::harness::Kind::Codex;
+    app.agents[0].harness = crate::harness::Kind::Native;
     app.agent_event(0, AgentEvent::Model("gpt-6.2-astra".into()));
-    assert_eq!(app.model_of(0), "openai/gpt-6.2-astra");
+    assert_eq!(app.model_of(0), "native/gpt-6.2-astra");
     app.agents[0].harness = crate::harness::Kind::Claude;
     app.agent_event(0, AgentEvent::Model("claude-haiku-5-5".into()));
     // its tray card says it with its version, as a Codex model's (semih
@@ -2367,9 +2363,7 @@ fn model_switches_a_members_model_from_a_picker() {
     let meta = tray_card(&app.agents[0], None, "").to_json()["c"][2]["c"].clone();
     let glyph = meta.as_array().and_then(|c| c.iter().find(|c| c["p"]["key"] == "effort").cloned()).unwrap();
     assert_eq!(glyph["p"]["title"], "medium effort");
-    // Keep the full wrapper and native names available to Tern too.
-    app.agents[0].harness = crate::harness::Kind::Codex;
-    assert_eq!(runs(&app).unwrap()["p"]["text"], "gpt-6.2-astra");
+    // Keep the full native names available to Tern too.
     app.agents[0].harness = crate::harness::Kind::Native;
     app.agents[0].model = Some("native/gpt-6.2-sol".into());
     assert_eq!(runs(&app).unwrap()["p"]["text"], "gpt-6.2-sol");
@@ -2403,15 +2397,10 @@ fn effort_sets_how_hard_a_member_thinks_from_a_picker() {
     assert!(card.contains(r#""text":"claude-opus-5-5""#) && card.contains(r#""level":"max""#) && !card.contains("opus · max"), "{card}");
     app.submit("/effort @alice default");
     assert_eq!(app.agents[0].effort, None);
-    // a Codex member's: only the levels its model takes (Fable via semih
-    // #8035); on the wrapper, which /model offers no more (task 1030)
-    (app.agents[0].model, app.agents[0].harness) = (Some("openai/gpt-6-luna".into()), crate::harness::Kind::Codex);
-    let luna = std::collections::HashMap::from([("gpt-6-luna".to_owned(), vec!["low".to_owned(), "medium".to_owned()])]);
-    app.handle(super::super::Ev::CodexEfforts(Some(luna)));
     let picker = app.effort_picker(0).to_json().to_string();
-    assert!(picker.contains(r#""id":"medium""#) && !picker.contains(r#""id":"high""#), "{picker}");
+    assert!(picker.contains(r#""id":"medium""#) && picker.contains(r#""id":"high""#), "{picker}");
     let tabs = app.members_picker().to_json().to_string();
-    assert!(tabs.contains(r#""collab.effort.medium""#) && !tabs.contains("collab.effort.high"), "{tabs}");
+    assert!(tabs.contains(r#""collab.effort.medium""#) && tabs.contains("collab.effort.high"), "{tabs}");
 }
 
 #[test]
@@ -2979,33 +2968,6 @@ fn a_tray_card_shows_its_context_as_a_meter_of_its_window() {
     assert_eq!(m["p"]["thresholds"], serde_json::json!({ "warn": 0.7, "bad": 0.9 }));
 }
 
-fn wrapper_usage(app: &mut App) {
-    let usage = include_str!("../../../tests/codex/events.jsonl")
-        .lines()
-        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
-        .find(|m| m["method"] == "thread/tokenUsage/updated")
-        .unwrap();
-    for event in crate::harness::codex::Reader::default().events(usage) {
-        app.agent_event(0, event);
-    }
-}
-
-#[test]
-fn a_wrapper_s_context_share_shows_before_its_turn_ends() {
-    let mut app = app();
-    app.agents[0].harness = crate::harness::Kind::Codex;
-    app.agents[0].status = crate::agents::Status::Working;
-    let card = |app: &App| tray_card(&app.agents[0], None, "").to_json().to_string();
-    assert!(!card(&app).contains("omp.tray.stats"));
-    wrapper_usage(&mut app);
-    assert!(card(&app).contains(r#""label":"6%""#));
-    app.peek = Some("alice".into());
-    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
-    term.draw(|f| app.draw(f)).unwrap();
-    let text: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
-    assert!(text.contains("context 6%"), "{text}");
-}
-
 #[test]
 fn a_restarted_native_member_s_saved_share_renders_in_both_cards() {
     use crate::harness::native::{models, responses::Usage};
@@ -3040,8 +3002,7 @@ fn a_restarted_native_member_s_saved_share_renders_in_both_cards() {
 // Open the same three cards in Tern without any processes or account.
 // Run this ignored test binary in a Tern pane. Set NARROW=1 to constrain
 // each card, not the viewport; Tern scrolls its tray on a narrow viewport.
-// WRAPPER_USAGE=1 replays a recorded notice before turn end. TERMINAL=1
-// shows the same scene with the wrapper's terminal card open.
+// TERMINAL=1 shows the same scene with astra's terminal card open.
 #[test]
 #[ignore]
 fn tray_model_names_shot() {
@@ -3050,7 +3011,7 @@ fn tray_model_names_shot() {
     // A pane with few reported columns can still have wide tray cards.
     app.cols = 72;
     for (a, (model, context, window)) in
-        app.agents.iter_mut().zip([("openai/gpt-6.2-astra", 109_000, 258_000), ("haiku", 90_000, 200_000), ("native/gpt-6.2-sol", 167_000, 500_000)])
+        app.agents.iter_mut().zip([("native/gpt-6.2-astra", 109_000, 258_000), ("haiku", 90_000, 200_000), ("native/gpt-6.2-sol", 167_000, 500_000)])
     {
         a.harness = crate::harness::Kind::of(Some(model));
         a.model = Some(model.into());
@@ -3060,10 +3021,6 @@ fn tray_model_names_shot() {
         a.window = window;
     }
     app.agent_event(0, crate::agents::AgentEvent::Text("These cards use fixed sample values.".into()));
-    if std::env::var_os("WRAPPER_USAGE").is_some() {
-        app.agents[0].window = 0;
-        wrapper_usage(&mut app);
-    }
     if std::env::var_os("TERMINAL").is_some() {
         app.tern = false;
         app.peek = Some("astra".into());
