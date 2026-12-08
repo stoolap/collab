@@ -1123,7 +1123,7 @@ impl App {
                     let m = ui::message().key(j).prop("time", time).prop("chatPart", "reply").child(ui::md(body).key("t"));
                     // a plan is reviewed from here too, as from its card in
                     // the stream (semih #6282)
-                    let plan = if e.text.starts_with("[plan] ") && e.post > 0 { Some(j) } else { self.approval_plan(e) };
+                    let plan = if e.text.starts_with("[plan] ") && e.post > 0 && self.plan_for_person(j) { Some(j) } else { self.approval_plan(e) };
                     let m = if let Some(p) = plan { m.child(self.plan_buttons(p)) } else { m };
                     // and a task that waits for their review
                     let m = match self.review_for_me(e).then(|| done_task(e)).flatten() {
@@ -2844,6 +2844,16 @@ impl App {
         row.child(review).into()
     }
 
+    /// Plan entry `p` is for the person, so it has Approve and Review:
+    /// collab's plan.user notice said it waits for them, or it names them
+    /// or answers theirs. A plan among members has none (plan #9215).
+    pub(super) fn plan_for_person(&self, p: usize) -> bool {
+        let e = &self.entries[p];
+        let mut named = false;
+        crate::hub::for_each_mention(&e.text, |m| named |= m == self.opts.human);
+        self.waiting_plans.contains(&e.post) || named || self.answers_mine(&e.text)
+    }
+
     /// Plan entry `p` waits for the person: collab's plan.user notice said
     /// so, not a mention of them, and they have not answered it yet.
     pub(super) fn plan_waiting(&self, p: usize) -> bool {
@@ -3954,7 +3964,7 @@ impl App {
                             .child(ui::md(body.to_owned()).key("t"));
                         // a plan, line by line to note and answer; from the
                         // notice that it waits for the person too
-                        let plan = if kind == "plan" && e.post > 0 { Some(i) } else { self.approval_plan(e) };
+                        let plan = if kind == "plan" && e.post > 0 && self.plan_for_person(i) { Some(i) } else { self.approval_plan(e) };
                         if let Some(j) = plan { m.child(self.plan_buttons(j)).into() } else { m.into() }
                     }
                     None => message("start", "reply"),

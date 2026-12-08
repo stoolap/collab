@@ -1927,7 +1927,7 @@ fn a_plan_is_noted_line_by_line_and_answered_in_one_post() {
     assert_eq!(plan_rows(body), ["Two parts:", "1. the lexer", "```\nfn lex()\n\n```", "2. the parser"]);
     let mut app = app();
     app.tern = true;
-    let plan = app.entry("bob", None, Kind::Post { to_me: false }, format!("[plan] {body}"), body.into());
+    let plan = app.entry("bob", None, Kind::Post { to_me: true }, format!("[plan] @semih {body}"), body.into());
     app.entries[plan].post = 7;
     let finding = app.entry("bob", None, Kind::Post { to_me: false }, "[finding] x".into(), "x".into());
     app.entries[finding].post = 8;
@@ -1993,7 +1993,7 @@ fn a_plan_is_noted_line_by_line_and_answered_in_one_post() {
 fn a_plan_waiting_for_the_person_is_approved_from_its_notice_in_my_messages() {
     let mut app = app();
     app.tern = true;
-    let plan = app.entry("bob", None, Kind::Post { to_me: false }, "[plan] 1. the lexer".into(), "1. the lexer".into());
+    let plan = app.entry("bob", None, Kind::Post { to_me: true }, "[plan] @semih 1. the lexer".into(), "1. the lexer".into());
     app.entries[plan].post = 7;
     let text = "@semih re://7 bob's plan #7 waits for your approval: Approve on it, Review to note its rows";
     let notice = app.entry("alice", None, Kind::Post { to_me: true }, format!("[review] {text}"), text.into());
@@ -2021,10 +2021,39 @@ fn a_plan_waiting_for_the_person_is_approved_from_its_notice_in_my_messages() {
 }
 
 #[test]
+fn only_a_plan_for_the_person_has_approve_and_review() {
+    let mut app = app();
+    let mine = app.entry("semih", None, Kind::Mine, "split the parser?".into(), "split the parser?".into());
+    app.entries[mine].post = 3;
+    let mut plan = |who: &str, text: &str, post: i64| {
+        let i = app.entry(who, None, Kind::Post { to_me: false }, format!("[plan] {text}"), text.into());
+        app.entries[i].post = post;
+        i
+    };
+    // one among members, one that names the person, one that answers
+    // theirs, one from plan mode that waits for them (plan #9215)
+    let (team, named, answer, waits) =
+        (plan("fable", "@opus fix 921 first", 4), plan("fable", "@semih two kinds", 5), plan("fable", "re://3 two parts", 6), plan("bob", "1. the lexer", 7));
+    app.waiting_plans.insert(7);
+    let card = |app: &App, i| app.node(i, false, false).to_json().to_string();
+    app.tern = true;
+    assert!(!card(&app, team).contains(r#""text":"Review""#), "{}", card(&app, team));
+    for i in [named, answer, waits] {
+        assert!(card(&app, i).contains(r#""text":"Review""#), "{}", card(&app, i));
+    }
+    // the terminal's Review under each, the same
+    app.tern = false;
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let s = crate::tui::buffer_text(term.backend().buffer(), false);
+    assert!(s.contains("fix 921 first") && s.matches(" Review   its rows to note").count() == 3, "{s}");
+}
+
+#[test]
 fn a_plan_s_approve_and_review_have_a_gap_between_them() {
     let mut app = app();
     app.tern = true;
-    let plan = app.entry("bob", None, Kind::Post { to_me: false }, "[plan] 1. the lexer".into(), "1. the lexer".into());
+    let plan = app.entry("bob", None, Kind::Post { to_me: true }, "[plan] @semih 1. the lexer".into(), "1. the lexer".into());
     app.entries[plan].post = 7;
     let card = app.node(plan, false, false).to_json();
     // the row that holds the two buttons: stuck together without a gap (semih #9207)

@@ -1110,6 +1110,7 @@ fn review_answers_a_plan_waiting_for_the_person_and_its_notice_opens_it() {
     // the notice opens the plan, as its own card does
     let plan = app.entry("alice", None, Kind::Post { to_me: false }, "[plan] 1. split the parser".into(), "1. split the parser".into());
     app.entries[plan].post = id;
+    app.waiting_plans.insert(id);
     let text = format!("[review] @semih re://{id} alice's plan #{id} waits for your approval: Approve on it, Review to note its rows");
     let notice = app.entry("alice", None, Kind::Post { to_me: true }, text.clone(), text);
     assert_eq!(app.approval_plan(&app.entries[notice]), Some(plan));
@@ -2009,7 +2010,7 @@ fn widths_count_cells_and_a_long_path_keeps_its_file_name() {
 fn a_plan_post_opens_to_note_its_rows_and_answer_in_one_post() {
     let mut app = app();
     let body = "Two parts:\n\n1. the lexer\n2. the parser";
-    let plan = app.entry("bob", None, Kind::Post { to_me: false }, format!("[plan] {body}"), body.into());
+    let plan = app.entry("bob", None, Kind::Post { to_me: true }, format!("[plan] @semih {body}"), body.into());
     app.entries[plan].post = 7;
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
     let mut draw = |app: &mut App| {

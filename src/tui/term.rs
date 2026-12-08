@@ -409,7 +409,7 @@ impl App {
             }
         }
         // a plan, or the notice that it waits for the person
-        let plan = if e.post > 0 && e.text.starts_with("[plan] ") { Some(i) } else { self.approval_plan(e) };
+        let plan = if e.post > 0 && e.text.starts_with("[plan] ") && self.plan_for_person(i) { Some(i) } else { self.approval_plan(e) };
         if let Some(p) = plan {
             let indent = lines.first().map_or(0, |l| l.spans.iter().take(3).map(|s| s.width()).sum());
             let label = " Review ";
