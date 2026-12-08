@@ -46,6 +46,8 @@ const CATCH_UP_LATEST: usize = 30;
 /// The most a catch-up's earlier lines take, ~8k tokens (task 945): past
 /// it the oldest are left to `read` before=N and `query`.
 const CATCH_UP_BYTES: usize = 32 * 1024;
+/// The longest message a catch-up shows whole, in bytes.
+const CATCH_UP_WHOLE: usize = READ_BYTES / 2;
 /// Where a catch-up cuts an earlier message, in chars.
 const CATCH_UP_LINE: usize = 200;
 /// The longest a member's post to others comes whole in a read; a longer
@@ -1871,9 +1873,9 @@ fn catch_up(name: &str, members: &[String], msgs: &[Msg], out: &mut String) {
     }
     let (older, latest) = msgs.split_at(tail);
     let (Some(first), Some(newest)) = (older.first(), latest.first()) else {
-        // one message alone is too long: it is still read whole
+        // one message alone is too long: read whole up to its cap
         for m in msgs {
-            line(out, m, usize::MAX);
+            capped(out, m);
         }
         return;
     };
@@ -1891,15 +1893,14 @@ fn catch_up(name: &str, members: &[String], msgs: &[Msg], out: &mut String) {
     for (i, m) in older.iter().enumerate().rev() {
         let mut mine = false;
         hub::for_each_mention(&m.body, |n| mine |= n == name || n == "all");
-        let max = if mine || m.kind == "say" {
-            usize::MAX
+        let mut l = String::new();
+        if mine || m.kind == "say" {
+            capped(&mut l, m);
         } else if matches!(&*m.kind, "plan" | "decision") {
-            CATCH_UP_LINE
+            line(&mut l, m, CATCH_UP_LINE);
         } else {
             continue;
-        };
-        let mut l = String::new();
-        line(&mut l, m, max);
+        }
         if used + l.len() + CUT_ROOM > CATCH_UP_BYTES {
             cut = Some(older[i].id);
             break;
@@ -1918,9 +1919,21 @@ fn catch_up(name: &str, members: &[String], msgs: &[Msg], out: &mut String) {
         if aside(name, members, &m.author, &m.kind, &m.body) {
             aside_line(out, m.id, &m.author, &m.kind, &m.body);
         } else {
-            line(out, m, usize::MAX);
+            capped(out, m);
         }
     }
+}
+
+/// A catch-up's message: whole, or past CATCH_UP_WHOLE bytes its first
+/// line and how to read it whole, so one long message keeps the catch-up
+/// in its budget (task 945).
+fn capped(out: &mut String, m: &Msg) {
+    if m.body.len() <= CATCH_UP_WHOLE {
+        return line(out, m, usize::MAX);
+    }
+    line(out, m, CATCH_UP_LINE);
+    out.pop();
+    let _ = writeln!(out, " (long: `read` before={} shows it whole)", m.id + 1);
 }
 
 impl Conn {

@@ -243,6 +243,14 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     assert_eq!(a.harness, Kind::Native);
     let (tx, rx) = channel();
 
+    // a decision the user keeps: in the new conversation's first message,
+    // not in the instructions, which stay the same for the session (945)
+    // kept in the store, past the hub's ids: a post would leave alice a
+    // message behind, and her own post would wait for its read
+    let keep = |id: i64, body: &str| {
+        hub.write(|s| s.post(id, "user", "say", body, &collab::store::About::default()).and_then(|()| s.toggle_kept(id))).unwrap();
+    };
+    keep(90_001, "no sed in the worktree");
     // a turn and its answer; the member is in the group
     fake.then(Reply::Sse(answer("PONG")));
     let (text, failed) = tell(&mut a, "Reply with PONG.", &paths, &opts, &tx, &rx);
@@ -260,6 +268,9 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     // the request: the fake key, the model, the session's cache key
     let first = fake.body(0);
     let f = fields(&first);
+    let said = input(&first);
+    assert!(said.len() == 1 && said[0].contains("Standing decisions") && said[0].contains("no sed in the worktree"), "{said:?}");
+    assert!(!f["instructions"].get().contains("no sed in the worktree"));
     assert_eq!(f["model"].get(), r#""gpt-test""#);
     assert_eq!(f["prompt_cache_key"].get(), format!("\"{session}\""));
     assert_eq!((f["store"].get(), f["stream"].get()), ("false", "true"));
@@ -342,6 +353,8 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     // bytes as before
     // the last request of a turn, before the side question's
     let before = fake.body(n - 1);
+    // one kept since changes neither the instructions nor the kept items
+    keep(90_002, "commit with -F");
     a.kill();
     a.status = Status::Exited;
     let n = fake.requests();

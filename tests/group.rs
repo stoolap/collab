@@ -294,6 +294,16 @@ fn a_new_members_first_catch_up_keeps_to_its_budget() {
     assert!(!t.contains(&format!("#{} semih [say] ask 0 ", said[0])), "{t}");
     let kept = said.iter().filter(|id| t.contains(&format!("#{id} semih [say] "))).min().unwrap();
     assert!(*kept > end, "{kept} {end}");
+    // the newest, 64 KiB long, comes as its first line and where to read
+    // it whole: the catch-up stays in its budget
+    let huge = format!("the last ask\n{}", "y".repeat(64 * 1024));
+    let last = g.hub.post("semih", "say", &huge).unwrap();
+    let mut c = Client::join(&g, "carol");
+    let (t, _) = c.call("read", json!({}));
+    assert!(t.len() < 48 * 1024, "{}", t.len());
+    assert!(t.contains(&format!("#{last} semih [say] the last ask… (long: `read` before={} shows it whole)\n", last + 1)), "{t}");
+    let (t, _) = c.call("read", json!({"before": last + 1}));
+    assert!(t.contains(&format!("#{last} semih [say] {huge}\n")), "{}", t.len());
 }
 
 #[test]
