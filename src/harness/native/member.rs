@@ -183,8 +183,12 @@ struct Own {
     live: Arc<Live>,
     login: SignIn,
     store: Session,
-    /// The tokens its context held after the last answer; 0 at its start.
+    /// The tokens its context held after the last answer; at its start,
+    /// its session's last answer's, 0 after a compaction or with none.
     context: u64,
+    /// turn::Member's `estimate`: what its conversation holds while no
+    /// answer has measured it (task 963).
+    estimate: u64,
     /// A full context compacts itself: turn::Member's `auto`.
     auto: bool,
     collab: Collab,
@@ -354,6 +358,10 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     let cut = Arc::new(AtomicU64::new(0));
     let (tx, flag, hint_, cut_) = (tx.clone(), stop.clone(), hint.clone(), cut.clone());
     let thread_name = format!("native-{}", l.name);
+    // the conversation it goes on with, unmeasured until its first answer:
+    // a full one compacts before its first request, not after the service
+    // refuses it (task 963)
+    let estimate = estimated_context(&instructions, &specs, &items);
     let mut own = Own {
         name: l.name.to_owned(),
         dir: l.dir.to_path_buf(),
@@ -374,6 +382,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         login: SignIn { ix, events: tx.clone(), reply: Reply::NotAsked, starting: true, login },
         store,
         context: 0,
+        estimate,
         auto: true,
         // it joins the group here: one already connected is the start's error
         collab: Collab(l.hub.map(|h| crate::server::Local::join(h.clone(), l.paths, l.name)).transpose()?),
@@ -440,7 +449,8 @@ const JSON_BYTES_PER_TOKEN: f64 = 4.1;
 
 /// The tokens `bytes` of text, or of JSON, take, estimated from their size:
 /// collab's one estimate (fable #10617). Not for images or encrypted
-/// reasoning, whose tokens are not in proportion to their bytes.
+/// reasoning, whose tokens are not in proportion to their bytes: those
+/// [`estimated_context`] counts as codex does.
 pub fn estimated_tokens(bytes: usize, json: bool) -> u64 {
     (bytes as f64 / if json { JSON_BYTES_PER_TOKEN } else { TEXT_BYTES_PER_TOKEN }).round() as u64
 }
@@ -464,6 +474,59 @@ pub fn prompt_tokens(instructions: &str, tools: Option<String>) -> [u64; 4] {
         estimated_tokens(end - skills, false),
         estimated_tokens(kept_tools(tools).get().len(), true),
     ]
+}
+
+/// What one image costs the context, in bytes at 4 a token: codex's
+/// RESIZED_IMAGE_BYTES_ESTIMATE (context_manager/history.rs), 1844 tokens.
+const IMAGE_BYTES: usize = 7373;
+
+/// The tokens a request with `instructions`, `specs` and `items` holds,
+/// estimated as codex's estimate_token_count does, with no tokenizer: each
+/// item's JSON with its images and encrypted reasoning taken out, an image
+/// at IMAGE_BYTES, encrypted reasoning at 3/4 of its length less 650 bytes,
+/// at 4 bytes a token. The item's keys and escapes count too, so it errs
+/// high a little: a compaction a little early, never a refusal (task 963).
+pub(super) fn estimated_context(instructions: &str, specs: &RawValue, items: &[Box<RawValue>]) -> u64 {
+    estimated_tokens(instructions.len(), false) + estimated_tokens(specs.get().len(), true) + items.iter().map(|i| estimated_item(i)).sum::<u64>()
+}
+
+/// One item's tokens, as [`estimated_context`] counts them.
+pub(super) fn estimated_item(raw: &RawValue) -> u64 {
+    #[derive(serde::Deserialize)]
+    struct Part<'a> {
+        // its length alone: as JSON, borrowed, never copied
+        #[serde(default, borrow)]
+        image_url: Option<&'a RawValue>,
+    }
+    #[derive(serde::Deserialize)]
+    struct Est<'a> {
+        #[serde(default, borrow)]
+        encrypted_content: Option<&'a RawValue>,
+        #[serde(default, borrow)]
+        content: Option<Vec<Part<'a>>>,
+        // a text, or parts with an image: read as parts only then, so a
+        // long text is not copied
+        #[serde(default, borrow)]
+        output: Option<&'a RawValue>,
+    }
+    let mut json = raw.get().len();
+    let Ok(e) = serde_json::from_str::<Est>(raw.get()) else {
+        return estimated_tokens(json, true);
+    };
+    let output: Vec<Part> = e.output.filter(|o| o.get().starts_with('[')).and_then(|o| serde_json::from_str(o.get()).ok()).unwrap_or_default();
+    let parts = e.content.iter().flatten().chain(&output);
+    let mut other = 0;
+    // a string's length, its quotes left out
+    let len = |v: &RawValue| v.get().len().saturating_sub(2);
+    for url in parts.filter_map(|p| p.image_url) {
+        json = json.saturating_sub(len(url));
+        other += IMAGE_BYTES;
+    }
+    if let Some(sealed) = e.encrypted_content {
+        json = json.saturating_sub(len(sealed));
+        other += (len(sealed) * 3 / 4).saturating_sub(650);
+    }
+    estimated_tokens(json, true) + other.div_ceil(4) as u64
 }
 
 /// A side question (/btw): one request on a copy of the member's kept
@@ -680,6 +743,7 @@ fn turn(
         stop,
         live: &own.live,
         context: own.context,
+        estimate: own.estimate,
         auto: own.auto,
         turn: super::turn::now_ms(),
         seq: 0,
@@ -721,7 +785,7 @@ fn turn(
             hold(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: 0.0, window: 0, error });
         }
     }
-    own.context = m.context;
+    (own.context, own.estimate) = (m.context, m.estimate);
     own.auto = m.auto;
     if let Some(id) = reply_id(items) {
         emit(AgentEvent::Reply(id));
@@ -932,6 +996,8 @@ mod tests {
         let mut items = Vec::new();
         store.items_of("s1", &mut items).unwrap();
         let (instructions, specs) = store.prompt_of("s1").unwrap().map_or_else(|| (BASE.into(), tools(true, false)), |(text, specs)| (text, kept_tools(specs)));
+        // as start() has it
+        let estimate = estimated_context(&instructions, &specs, &items);
         let own = Own {
             name: "ann".into(),
             dir: dir.path().into(),
@@ -952,6 +1018,7 @@ mod tests {
             login: SignIn { ix: 0, events: tx.clone(), reply: Reply::NotAsked, starting: false, login: Ok(login) },
             store,
             context: 0,
+            estimate,
             auto: true,
             collab: Collab(None),
         };
@@ -1448,6 +1515,179 @@ mod tests {
         assert_eq!((session.as_str(), items.len(), gone.as_deref()), ("new", 0, Some("no rollout of thread thread-1")));
         let (session, items, gone) = resume(&store, home.path(), None, || "new".into()).unwrap();
         assert_eq!((session.as_str(), items.len(), gone), ("new", 0, None));
+    }
+
+    /// Session "s1" kept in `db`: `turns` user messages, of BASE's
+    /// instructions and tools, estimated at `tokens` in all.
+    fn kept_session(db: &stoolap::Database, tokens: u64, turns: usize) {
+        let msg = |n: usize| item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "a".repeat(n)}]}));
+        let specs = tools(true, false);
+        let mut items: Vec<_> = (0..turns).map(|_| msg(0)).collect();
+        let each = (tokens - estimated_context(BASE, &specs, &items)) as f64 * JSON_BYTES_PER_TOKEN / turns as f64;
+        items = (0..turns).map(|_| msg(each as usize)).collect();
+        // the last one to the token
+        let mut n = each as usize;
+        while estimated_context(BASE, &specs, &items) != tokens {
+            n = if estimated_context(BASE, &specs, &items) < tokens { n + 1 } else { n - 1 };
+            items[turns - 1] = msg(n);
+        }
+        Session::new(db.clone()).unwrap().items_add("s1", &items).unwrap();
+    }
+
+    /// The kinds of the requests kept in `db`, in order.
+    fn kinds(db: &stoolap::Database) -> Vec<String> {
+        let mut out = String::new();
+        Session::new(db.clone()).unwrap().query("SELECT kind FROM native_requests ORDER BY id", 4096, &mut out).unwrap();
+        out.lines().skip(1).filter(|l| !l.starts_with('(')).map(|l| l.trim().to_owned()).collect()
+    }
+
+    /// Task 963: a conversation it goes on with (a codex thread, a session
+    /// after a restart) is estimated before its first request: one past
+    /// 90% of the window compacts first, not after a refusal; near the
+    /// line, 89% does not, 91% does (fable #10617).
+    #[test]
+    fn a_full_conversation_it_goes_on_with_compacts_before_its_first_request() {
+        use super::super::turn::WINDOW;
+        use super::super::turn::tests::{answer, server};
+        for (share, want) in [(89, vec!["turn"]), (91, vec!["compact", "turn"])] {
+            let db = stoolap::Database::open_in_memory().unwrap();
+            crate::store::init_schema(&db).unwrap();
+            kept_session(&db, WINDOW * share / 100, 4);
+            let (url, _) = server(vec![Some(answer(if want.len() == 2 { "sum" } else { "ok" })), Some(answer("ok"))]);
+            let (mut n, events, _dir, go) = member_at(&url, Some("native/gpt-test"), db.clone());
+            drop(go);
+            n.send("go on", &NO_MODEL).unwrap();
+            assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "), "{share}%");
+            assert_eq!(kinds(&db), want, "{share}%");
+        }
+    }
+
+    /// Task 963: one larger than the window: the compaction's own request
+    /// leaves the oldest user turns out until it fits, so no request is
+    /// refused; after it, a restart estimates the summary and does not
+    /// compact again (fable #10617, 4).
+    #[test]
+    fn one_larger_than_the_window_is_compacted_in_a_request_that_fits() {
+        use super::super::turn::WINDOW;
+        use super::super::turn::tests::{answer, server};
+        let db = stoolap::Database::open_in_memory().unwrap();
+        crate::store::init_schema(&db).unwrap();
+        kept_session(&db, WINDOW * 3 / 2, 6);
+        let (url, got) = server(vec![Some(answer("sum")), Some(answer("ok")), Some(answer("ok"))]);
+        let (mut n, events, _dir, go) = member_at(&url, Some("native/gpt-test"), db.clone());
+        drop(go);
+        n.send("go on", &NO_MODEL).unwrap();
+        assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
+        assert_eq!(kinds(&db), ["compact", "turn"]);
+        let sent = got.lock().unwrap()[0].clone();
+        let input: Vec<Box<RawValue>> = sent["input"].as_array().unwrap().iter().map(|i| RawValue::from_string(i.to_string()).unwrap()).collect();
+        let size = estimated_context(sent["instructions"].as_str().unwrap(), &RawValue::from_string(sent["tools"].to_string()).unwrap(), &input);
+        // 3 of the 6 turns, 64.6k tokens each, and the ask for a summary
+        assert!(size <= WINDOW && input.len() == 4, "{size} tokens in {} items", input.len());
+        drop(n);
+        // a restart on the compacted session: its summary is small
+        let (mut n, events, _dir, go) = member_at(&url, Some("native/gpt-test"), db.clone());
+        drop(go);
+        n.send("and now", &NO_MODEL).unwrap();
+        assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
+        assert_eq!(kinds(&db), ["compact", "turn", "turn"]);
+    }
+
+    /// Task 963: /stop while the compaction before the first request
+    /// runs ends the turn with the conversation as it was kept; the next
+    /// start decides the same (fable #10617, 6).
+    #[test]
+    fn a_stop_in_the_compaction_before_the_first_request_keeps_the_conversation() {
+        use super::super::turn::WINDOW;
+        use super::super::turn::tests::{answer, server};
+        let db = stoolap::Database::open_in_memory().unwrap();
+        crate::store::init_schema(&db).unwrap();
+        kept_session(&db, WINDOW * 95 / 100, 4);
+        let mut before = Vec::new();
+        Session::new(db.clone()).unwrap().items_of("s1", &mut before).unwrap();
+        let (url, got) = server(vec![None, Some(answer("sum")), Some(answer("ok"))]);
+        let (mut n, events, _dir, go) = member_at(&url, Some("native/gpt-test"), db.clone());
+        drop(go);
+        n.send("go on", &NO_MODEL).unwrap();
+        // the compaction's request waits on the server
+        let start = Instant::now();
+        while got.lock().unwrap().is_empty() && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let start = Instant::now();
+        n.interrupt().unwrap();
+        let (ended, _) = turn_and_next(&events, Duration::ZERO);
+        assert!(ended.last().is_some_and(|e| e.starts_with("end: ")), "{ended:?}");
+        assert!(start.elapsed() < Duration::from_secs(5), "/stop cut the wait");
+        // kept as it was, the message too
+        let mut after = Vec::new();
+        Session::new(db.clone()).unwrap().items_of("s1", &mut after).unwrap();
+        assert_eq!(after[..before.len()].iter().map(|i| i.get()).collect::<Vec<_>>(), before.iter().map(|i| i.get()).collect::<Vec<_>>());
+        drop(n);
+        let (mut n, events, _dir, go) = member_at(&url, Some("native/gpt-test"), db.clone());
+        drop(go);
+        n.send("go on", &NO_MODEL).unwrap();
+        assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
+        assert_eq!(kinds(&db).iter().filter(|k| *k == "compact").count(), 2, "{:?}", kinds(&db));
+    }
+
+    /// What the estimate costs a member's start (task 963, fable #10617 5):
+    /// a 1 MB conversation of text, tool calls and reasoning, and a 20 MB
+    /// one that holds 16 images of 1 MB too. Run alone:
+    /// cargo test --release estimate_cost -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn estimate_cost() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let raw = |v: Value| RawValue::from_string(v.to_string()).unwrap();
+        // a round as a turn keeps it: ~10 KB
+        let round = |n: usize| {
+            [
+                raw(
+                    serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": format!("ask {n}\n{}", "x".repeat(2_000))}]}),
+                ),
+                raw(serde_json::json!({"type": "reasoning", "summary": [], "encrypted_content": "e".repeat(3_000)})),
+                raw(serde_json::json!({"type": "function_call", "call_id": format!("c{n}"), "name": "shell", "arguments": "{\"command\":\"cargo test -q\"}"})),
+                raw(serde_json::json!({"type": "function_call_output", "call_id": format!("c{n}"), "output": "ok \"quoted\"\n".repeat(300)})),
+                raw(serde_json::json!({"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "done ".repeat(200)}]})),
+            ]
+        };
+        let small: Vec<Box<RawValue>> = (0..100).flat_map(round).collect();
+        let mut large: Vec<Box<RawValue>> = (0..400).flat_map(round).collect();
+        let url = format!("data:image/png;base64,{}", "A".repeat(1 << 20));
+        large.extend((0..16).map(|n| {
+            raw(serde_json::json!({"type": "function_call_output", "call_id": format!("i{n}"), "output": [{"type": "input_image", "image_url": url}]}))
+        }));
+        let specs = tools(true, false);
+        for (what, items) in [("1 MB", &small), ("20 MB with 16 images", &large)] {
+            let bytes: usize = items.iter().map(|i| i.get().len()).sum();
+            let (allocs, heap) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+            let start = Instant::now();
+            let tokens = estimated_context(BASE, &specs, items);
+            let took = start.elapsed();
+            let (allocs, heap) = (crate::ALLOCS.load(Relaxed) - allocs, crate::ALLOC_BYTES.load(Relaxed) - heap);
+            println!("{what}: {bytes} bytes, {} items, {tokens} tokens: {took:?}, {allocs} allocations, {heap} bytes", items.len());
+        }
+    }
+
+    /// What the estimate counts: an image at codex's 1844 tokens, not its
+    /// bytes; encrypted reasoning at 3/4 of its length less 650 bytes.
+    #[test]
+    fn an_image_and_encrypted_reasoning_are_estimated_as_codex_does() {
+        let raw = |v: Value| RawValue::from_string(v.to_string()).unwrap();
+        let url = format!("data:image/png;base64,{}", "A".repeat(400_000));
+        let image = raw(serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_image", "image_url": url}]}));
+        let none = raw(serde_json::json!({"type": "message", "role": "user", "content": []}));
+        assert_eq!(estimated_item(&image), estimated_item(&none) + 1844 + 9, "1844 and the part's own JSON");
+        let shot = raw(serde_json::json!({"type": "function_call_output", "call_id": "c", "output": [{"type": "input_image", "image_url": url}]}));
+        let none = raw(serde_json::json!({"type": "function_call_output", "call_id": "c", "output": []}));
+        assert_eq!(estimated_item(&shot), estimated_item(&none) + 1844 + 9);
+        let sealed = raw(serde_json::json!({"type": "reasoning", "summary": [], "encrypted_content": "x".repeat(4_000)}));
+        let open = raw(serde_json::json!({"type": "reasoning", "summary": [], "encrypted_content": ""}));
+        assert_eq!(estimated_item(&sealed), estimated_item(&open) + (3_000_u64 - 650).div_ceil(4));
+        // text: its JSON at 4.1 bytes a token
+        let text = raw(serde_json::json!({"type": "function_call_output", "call_id": "c", "output": "b".repeat(4_100)}));
+        assert_eq!(estimated_item(&text), estimated_tokens(text.get().len(), true));
     }
 
     #[test]

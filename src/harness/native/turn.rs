@@ -193,10 +193,14 @@ fn pause(d: Duration, stop: &AtomicBool) -> Result<(), Error> {
     }
 }
 
+/// The tokens a request may hold when the model's window is not known:
+/// the usable 95% of codex's 272K.
+pub(super) const WINDOW: u64 = 272_000 * 95 / 100;
+
 /// The tokens a context holds when it is compacted before the next
 /// request, when the model's window is not known: codex's limit for a
 /// 272K window, 90% of its usable 95%.
-const COMPACT_AT: u64 = 272_000 * 95 / 100 * 9 / 10;
+const COMPACT_AT: u64 = WINDOW * 9 / 10;
 
 /// The tokens a context holds when it is compacted: 90% of the model's
 /// `window`, as codex's auto_compact_token_limit (openai_models.rs), else
@@ -260,6 +264,11 @@ pub struct Member<'a> {
     pub live: &'a Live,
     /// The tokens its context held after the last answer.
     pub context: u64,
+    /// The tokens its context is estimated to hold while no answer has
+    /// measured it (a thread imported, a session after a restart or a
+    /// compaction): it decides a compaction before the first request
+    /// only, never shown nor kept (task 963); 0 once one is measured.
+    pub estimate: u64,
     /// A full context compacts itself before the next request. Off after
     /// a compaction the model answered twice with no summary, until a
     /// /compact succeeds, so no turn sends that request again (fable #9487).
@@ -758,7 +767,7 @@ impl Member<'_> {
             items.push(user);
             return emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: e });
         }
-        if self.auto && self.context >= compact_at(set.window) {
+        if self.auto && self.context.max(self.estimate) >= compact_at(set.window) {
             if let Err(error) = self.compact_before(set, items, true, Some(&user), emit) {
                 items.push(user);
                 return emit(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: 0.0, window: 0, error });
@@ -894,7 +903,7 @@ impl Member<'_> {
             }
             let failed = match got {
                 Ok(usage) => {
-                    self.context = usage.input + usage.output;
+                    (self.context, self.estimate) = (usage.input + usage.output, 0);
                     emit(AgentEvent::Context(self.context, None));
                     // the service took the web search: each new session of
                     // this sign-in gets it now, once this run says so
@@ -1009,6 +1018,19 @@ impl Member<'_> {
         // and how many it cuts
         let mut short: Option<(Vec<Box<RawValue>>, usize)> = None;
         let limit = compact_at(set.window);
+        // unmeasured and estimated past the window (a thread imported, a
+        // session after a restart): the oldest user turns go before the
+        // first request, as its refusal would take them (task 963)
+        let room = set.window.unwrap_or(WINDOW);
+        if self.estimate > room {
+            let sizes: Vec<u64> = items.iter().map(|i| super::member::estimated_item(i)).collect();
+            let mut over = super::member::estimated_context(self.instructions, self.specs, &[]) + sizes.iter().sum::<u64>();
+            while over > room {
+                let Some(next) = items.iter().skip(from + 1).position(|r| is_user(r)) else { break };
+                over -= sizes[from..from + 1 + next].iter().sum::<u64>();
+                from += 1 + next;
+            }
+        }
         // an answer with no summary is asked once more (fable #9487)
         let mut again = true;
         // why a copy without the new images is sent
@@ -1134,6 +1156,7 @@ impl Member<'_> {
             *self.specs = t;
         }
         self.auto = true;
+        self.estimate = 0;
         emit(AgentEvent::Compacted { auto, before: std::mem::take(&mut self.context), after: 0 });
         Ok(())
     }
@@ -1468,6 +1491,7 @@ pub(super) mod tests {
             stop,
             live,
             context: 0,
+            estimate: 0,
             auto,
             turn: 1,
             seq: 0,
@@ -1664,6 +1688,7 @@ pub(super) mod tests {
             stop: &AtomicBool::new(false),
             live: &Live::default(),
             context: 0,
+            estimate: 0,
             auto: true,
             turn: 7,
             seq: 0,
@@ -2270,6 +2295,7 @@ pub(super) mod tests {
             stop: &AtomicBool::new(false),
             live: &Live::default(),
             context,
+            estimate: 0,
             auto: true,
             turn: 1,
             seq: 0,
@@ -2432,6 +2458,7 @@ pub(super) mod tests {
             stop: &AtomicBool::new(false),
             live: &Live::default(),
             context: 0,
+            estimate: 0,
             auto: true,
             turn: 1,
             seq: 0,
@@ -2857,6 +2884,7 @@ pub(super) mod tests {
             stop: &AtomicBool::new(false),
             live: &Live::default(),
             context: 0,
+            estimate: 0,
             auto: true,
             turn: 7,
             seq: 0,
@@ -3057,6 +3085,7 @@ pub(super) mod tests {
             stop: &stop,
             live: &Live::default(),
             context: 0,
+            estimate: 0,
             auto: true,
             turn: 7,
             seq: 0,
