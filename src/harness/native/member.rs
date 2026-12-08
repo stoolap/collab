@@ -1495,6 +1495,55 @@ mod tests {
         assert_eq!(kept.len(), 3);
     }
 
+    /// Task 964, astra #10730: a codex thread moved to native goes to the
+    /// service once in its first request, the native answer is kept across
+    /// a restart, and moved aside, the thread is read again with what codex
+    /// added after it, without the native turns.
+    #[test]
+    fn a_thread_moved_to_native_is_sent_once_and_its_native_turns_kept() {
+        use super::super::turn::tests::{answer, server};
+        let db = stoolap::Database::open_in_memory().unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let store = Session::new(db.clone()).unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("sessions/2026/12/08");
+        std::fs::create_dir_all(&dir).unwrap();
+        let rollout = dir.join("rollout-2026-12-08T10-00-00-s1.jsonl");
+        let say = |n: u32, role: &str, kind: &str, text: &str| {
+            format!(
+                r#"{{"ordinal":{n},"type":"response_item","payload":{{"type":"message","role":"{role}","content":[{{"type":"{kind}","text":"{text}"}}]}}}}"#
+            )
+        };
+        let lines = [
+            r#"{"ordinal":0,"type":"session_meta","payload":{"id":"s1"}}"#.to_owned(),
+            say(1, "user", "input_text", "on codex"),
+            say(2, "assistant", "output_text", "codex says"),
+        ];
+        std::fs::write(&rollout, lines.join("\n")).unwrap();
+        resume(&store, home.path(), Some("s1"), || "new".into()).unwrap();
+        let (url, got) = server(vec![Some(answer("native says")), Some(answer("ok"))]);
+        for ask in ["on native", "after a restart"] {
+            let (mut n, events, _dir, go) = member_at(&url, Some("native/gpt-test"), db.clone());
+            drop(go);
+            n.send(ask, &NO_MODEL).unwrap();
+            let (end, _) = turn_and_next(&events, Duration::ZERO);
+            assert_eq!(end.last().map(String::as_str), Some("end: false "));
+        }
+        let got = got.lock().unwrap();
+        assert_eq!(texts(&got[0]), ["on codex", "codex says", "on native"]);
+        assert_eq!(texts(&got[1]), ["on codex", "codex says", "on native", "native says", "after a restart"]);
+        // moved back and to native again: the thread with codex's turn after it
+        store.native_move("s1", "s1~native-1").unwrap();
+        let more = [lines[0].clone(), lines[1].clone(), lines[2].clone(), say(3, "user", "input_text", "back on codex")];
+        std::fs::write(&rollout, more.join("\n")).unwrap();
+        let (_, items, _) = resume(&store, home.path(), Some("s1"), || "new".into()).unwrap();
+        let text = |i: &RawValue| serde_json::from_str::<Value>(i.get()).unwrap()["content"][0]["text"].as_str().unwrap().to_owned();
+        assert_eq!(items.iter().map(|i| text(i)).collect::<Vec<_>>(), ["on codex", "codex says", "back on codex"]);
+        let mut kept = Vec::new();
+        store.items_of("s1~native-1", &mut kept).unwrap();
+        assert_eq!(kept.len(), 6, "the native turns stay saved");
+    }
+
     #[test]
     fn a_rewind_forks_the_conversation_at_a_reply_and_keeps_the_old_one() {
         let db = stoolap::Database::open_in_memory().unwrap();

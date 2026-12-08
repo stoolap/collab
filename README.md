@@ -269,8 +269,12 @@ slug listed for your account, for example:
 /model @alice native/gpt-6-sol
 ```
 
-Use an unused name with `/spawn`. Switching between `openai/` and
-`native/` starts a new conversation. If a native member needs you to sign
+Use an unused name with `/spawn`. A member that you move from `openai/`
+to `native/` continues its Codex thread. The native member reads the
+thread once when it starts. A member that you move back to `openai/`
+continues the same thread. Its native turns stay saved, but the thread
+does not get them. A conversation that started on `native/` does not
+continue on `openai/`: the member starts a new conversation. If a native member needs you to sign
 in, the sign-in window names the waiting member and tells you whether the
 sign-in is missing or can no longer be used. After sign-in, collab
 continues the waiting message.

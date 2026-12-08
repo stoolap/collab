@@ -4774,15 +4774,17 @@ impl App {
         // another company's model is another program: a new conversation
         let to = harness::Kind::of(own.as_deref().or(default));
         let moves = harness::Kind::of(a.model.as_deref().or(default)) != to;
-        // a codex thread goes on (task 964); back on codex, the native
-        // session read from it moves to a name of its own, so a next move
-        // to native reads the thread again with what codex added
+        // a codex thread goes on (task 964). Codex owns it: native rows kept
+        // under its name, from a move back, are older than it, and move to a
+        // name of their own first, so the native start reads the thread
+        // again with what codex added. A cut after it changes nothing: the
+        // member is still on codex (astra #10730)
         let thread = moves && a.thread_moves(to);
-        if thread && to != harness::Kind::Native && !matches!(a.status, agents::Status::Working | agents::Status::Asking) {
+        if thread && to == harness::Kind::Native && !matches!(a.status, agents::Status::Working | agents::Status::Asking) {
             let from = a.session.clone().unwrap_or_default();
             let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
             if let Err(e) = self.hub.write(|s| s.native_move(&from, &format!("{from}~native-{nanos:x}"))) {
-                return self.error(format!("could not switch @{name}'s model: its native turns did not move: {e}"));
+                return self.error(format!("could not switch @{name}'s model: its old native turns could not be kept aside: {e}"));
             }
         }
         let a = &mut self.agents[i];
@@ -4802,7 +4804,10 @@ impl App {
             Ok(()) => self.info(format!("@{name} now runs on {}; its prompt cache starts cold", shown(m))),
             Err(e) => self.error(format!("could not switch @{name}'s model: {e}")),
         }
-        self.keep_picks();
+        let picks = self.agents.iter().map(|a| (a.name.as_str(), a.model.as_deref(), a.effort.as_deref()));
+        if let Err(e) = self.paths.keep_picks(picks) {
+            self.error(format!("could not keep @{name}'s model for the next start: {e}"));
+        }
         self.read_codex_efforts();
         self.fit_efforts();
         // off a signed-out provider it may work, and be picked, again

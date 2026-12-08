@@ -4947,8 +4947,9 @@ fn a_listed_native_model_moves_a_member_to_native_and_keeps_it_there() {
 }
 
 /// Task 964, fable #10688: a codex member moved to native goes on with its
-/// thread; moved back, it goes on with the thread on codex, and its native
-/// rows move to a name of their own, none removed. A native session begun
+/// thread; moved back, it goes on with the thread on codex, and on its next
+/// move to native its old native rows move to a name of their own first,
+/// none removed. A native session begun
 /// here is no thread: a move starts a new conversation, as before.
 #[test]
 fn a_codex_thread_moves_to_native_and_back() {
@@ -4984,13 +4985,30 @@ fn a_codex_thread_moves_to_native_and_back() {
     let a = &app.agents[0];
     assert_eq!((a.harness, a.session.as_deref()), (harness::Kind::Codex, Some("t1")));
     assert!(app.entries.last().unwrap().text.ends_with("Its native turns stay saved, but the codex thread does not have them"));
-    // none left under the thread's name; all under the new one
+    // nothing moves yet: a cut here leaves a member on codex or on native,
+    // each with its own conversation (astra #10730)
     let mut left = Vec::new();
+    app.hub.read(|s| s.items_of("t1", &mut left)).unwrap();
+    assert_eq!(left.len(), 2);
+    assert_eq!(app.paths.picks("ann").0.as_deref(), Some("openai/gpt-6.2-astra"));
+    // on the next move to native they move aside first: none left under the
+    // thread's name, all under the new one; its model kept
+    app.submit("/model @ann native/gpt-6.2-sol");
+    left.clear();
     app.hub.read(|s| s.items_of("t1", &mut left)).unwrap();
     assert!(left.is_empty() && app.hub.read(|s| s.prompt_of("t1")).unwrap().is_none());
     let mut moved = String::new();
     app.hub.read(|s| s.query("SELECT session, COUNT(*) FROM native_items GROUP BY session", 1000, &mut moved)).unwrap();
     assert!(moved.contains("t1~native-") && moved.contains("| 2"), "{moved}");
+    assert_eq!(app.paths.picks("ann").0.as_deref(), Some("native/gpt-6.2-sol"));
+    // a model it cannot keep for the next start is said, not hidden
+    let picks = app.paths.data.join("picks");
+    assert!(picks.exists(), "the picks file is not named picks");
+    std::fs::remove_file(&picks).unwrap();
+    std::fs::create_dir(&picks).unwrap();
+    app.submit("/model @ann openai/gpt-6.2-astra");
+    assert!(app.entries.last().unwrap().text.starts_with("could not keep @ann's model for the next start"), "{}", app.entries.last().unwrap().text);
+    std::fs::remove_dir(&picks).unwrap();
     // a native session begun here is no thread
     app.submit("/model @ann native/gpt-6.2-sol");
     app.agents[0].session = Some("native-1".into());
