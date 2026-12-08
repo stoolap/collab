@@ -4978,15 +4978,17 @@ impl App {
     }
 
     fn interrupt(&mut self, named: &[String]) {
-        if named.iter().any(|n| n == "all") || self.sign_in.as_ref().is_some_and(|g| g.waiters.iter().any(|(i, _)| named.contains(&self.agents[*i].name))) {
+        let all = named.iter().any(|n| n == "all");
+        if all {
             self.sign_in = None;
         }
         for i in 0..self.agents.len() {
-            if named.iter().any(|n| n == "all" || *n == self.agents[i].name)
-                && let Err(e) = self.agents[i].interrupt()
-            {
-                let name = self.agents[i].name.clone();
-                self.error(format!("could not interrupt @{name}: {e}"));
+            if all || named.contains(&self.agents[i].name) {
+                if let Err(e) = self.agents[i].interrupt() {
+                    let name = self.agents[i].name.clone();
+                    self.error(format!("could not interrupt @{name}: {e}"));
+                }
+                self.remove_sign_in_waiter(i);
             }
         }
     }

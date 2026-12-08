@@ -407,6 +407,39 @@ mod tests {
     }
 
     #[test]
+    fn stopping_one_member_keeps_the_other_waiting_for_the_same_sign_in() {
+        for tern in [false, true] {
+            let (mut app, [ann, bob]) = waiting();
+            let (stop, send, _) = attach(&mut app);
+            if tern {
+                app.on_msg(Msg::Stop("ann".into()));
+            } else {
+                app.submit("/stop @ann");
+            }
+            assert_eq!(ann.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+            assert_eq!(bob.try_recv(), Err(mpsc::TryRecvError::Empty));
+            assert!(!stop.load(Ordering::Acquire));
+            send.send(Event::End(Ok("Signed in.".into()))).unwrap();
+            app.poll_sign_in();
+            assert!(app.sign_in.is_none());
+            assert_eq!(bob.try_recv(), Ok(()));
+            assert_eq!(bob.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+        }
+    }
+
+    #[test]
+    fn stopping_the_last_waiter_closes_the_sign_in() {
+        let (mut app, [ann, bob]) = waiting();
+        let (stop, _, _) = attach(&mut app);
+        app.submit("/stop @ann @bob");
+        assert!(app.sign_in.is_none());
+        assert!(stop.load(Ordering::Acquire));
+        for reply in [ann, bob] {
+            assert_eq!(reply.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+        }
+    }
+
+    #[test]
     fn cancel_stop_restart_and_shutdown_drop_sign_in_replies() {
         let (mut app, replies) = waiting();
         app.key(KeyEvent::from(KeyCode::Esc));
