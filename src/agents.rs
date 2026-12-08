@@ -853,6 +853,11 @@ impl Agent {
     }
 
     fn start(&mut self, paths: &Paths, opts: &Options, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<()> {
+        // a unit test starts no real member: each was a paid Opus session
+        // in /tmp, thousands a day (semih #8546)
+        if cfg!(test) {
+            return Err(io::Error::other("a unit test starts no member"));
+        }
         self.harness = Kind::of(self.model.as_deref().or(opts.model.as_deref()));
         // a new session counts from nothing: its spend so far is left behind
         if self.session.is_none() {
