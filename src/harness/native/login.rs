@@ -81,8 +81,6 @@ struct Record {
     #[serde(skip_serializing_if = "Option::is_none")]
     email: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    id_token: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     access_token: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     refresh_token: Option<String>,
@@ -107,12 +105,8 @@ impl std::fmt::Debug for Record {
 }
 
 impl Record {
-    /// Signed out: the tokens gone; with `hint`, the ID token kept for the
-    /// next sign-in's hint.
-    fn sign_out(&mut self, hint: bool) {
-        if !hint {
-            self.id_token = None;
-        }
+    /// Signed out: the tokens and their scopes gone.
+    fn sign_out(&mut self) {
         self.access_token = None;
         self.refresh_token = None;
         self.token_type = None;
@@ -127,14 +121,12 @@ impl Record {
         self.expires_at.is_none_or(|end| end - now <= WINDOW) && self.earliest_refresh_at.is_none_or(|t| now >= t)
     }
 
-    /// A token answer's tokens, taken together.
+    /// A token answer's tokens, taken together. A refresh's answer with no
+    /// scope keeps the grant's scopes; a new sign-in starts signed out.
     fn take(&mut self, g: Granted, now: i64) {
         self.access_token = Some(g.access_token);
         if let Some(r) = g.refresh_token {
             self.refresh_token = Some(r);
-        }
-        if let Some(id) = g.id_token {
-            self.id_token = Some(id);
         }
         if let Some(t) = g.token_type {
             self.token_type = Some(t);
@@ -182,16 +174,24 @@ impl Store {
         format!("{}{path}", self.issuer)
     }
 
+    /// The kept record, when it is this server's: one kept for another is
+    /// refused, so that no token goes to a server it is not for.
     fn read(&self) -> Result<Option<Record>, String> {
-        match std::fs::read_to_string(self.dir.join(FILE)) {
-            Ok(text) => serde_json::from_str(&text).map(Some).map_err(|_| format!("{FILE} is not as collab writes it")),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(format!("{FILE}: {e}")),
+        let rec: Record = match std::fs::read_to_string(self.dir.join(FILE)) {
+            Ok(text) => serde_json::from_str(&text).map_err(|_| format!("{FILE} is not as collab writes it"))?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(format!("{FILE}: {e}")),
+        };
+        if rec.issuer.as_deref() != Some(&self.issuer) {
+            return Err(format!("{FILE} is kept for another authorization server than {}: collab uses none of it", self.issuer));
         }
+        Ok(Some(rec))
     }
 
-    /// The record written whole or not at all, readable by its owner only.
+    /// The record written whole or not at all, readable by its owner only,
+    /// with this server's name.
     fn write(&self, rec: &Record) -> Result<(), String> {
+        let rec = &Record { issuer: Some(self.issuer.clone()), ..rec.clone() };
         let write = || -> io::Result<()> {
             make_dir(&self.dir)?;
             let mut tmp = tempfile::NamedTempFile::new_in(&self.dir)?;
@@ -260,8 +260,8 @@ fn begin(store: &Store, rec: &Record, port: u16) -> Result<Attempt, String> {
     q.push(("ext_agent_host_id", &rec.host_id));
     match &rec.client_id {
         Some(id) => {
+            // no id_token_hint: the address is printed and given to a browser
             q.push(("client_id", id));
-            q.extend(rec.id_token.as_deref().map(|t| ("id_token_hint", t)));
             q.extend(rec.email.as_deref().map(|e| ("login_hint", e)));
         }
         None => q.extend([("client_id", DYNAMIC), ("agent_name_hint", "collab")]),
@@ -311,9 +311,9 @@ fn finish(store: &Store, mut rec: Record, a: &Attempt, query: &str, stop: &Atomi
         return Err(format!("this is another ChatGPT account than the one collab registered: remove {FILE} in collab's home to register it"));
     }
     rec.client_id = Some(client);
-    rec.issuer = Some(store.issuer.clone());
     rec.subject = Some(who.sub);
     rec.email = who.email;
+    rec.sign_out();
     rec.take(g, chrono::Utc::now().timestamp());
     let _lock = store.lock(stop)?;
     store.write(&rec)?;
@@ -533,7 +533,10 @@ pub fn sign_out(out: &mut dyn Write, stop: &AtomicBool) -> Result<(), String> {
     writeln!(out, "{said}").map_err(|e| e.to_string())
 }
 
+/// Under the refresh lock throughout: a refresh's new token is the one
+/// revoked and removed, not one it replaced.
 fn sign_out_at(store: &Store, stop: &AtomicBool, pause: Duration) -> Result<&'static str, String> {
+    let _lock = store.lock(stop)?;
     let Some(mut rec) = store.read()? else { return Ok("Not signed in.") };
     let Some(refresh) = rec.refresh_token.clone() else { return Ok("Not signed in.") };
     let client = rec.client_id.clone().unwrap_or_default();
@@ -552,9 +555,7 @@ fn sign_out_at(store: &Store, stop: &AtomicBool, pause: Duration) -> Result<&'st
             Ok(_) => break,
         }
     }
-    let _lock = store.lock(stop)?;
-    rec = store.read()?.unwrap_or(rec);
-    rec.sign_out(false);
+    rec.sign_out();
     store.write(&rec)?;
     Ok(if revoked { "Signed out." } else { "Signed out here, but OpenAI did not confirm it: disconnect collab in ChatGPT's settings (Connected apps)." })
 }
@@ -623,7 +624,7 @@ impl Signed {
                 "unauthorized",
             ];
             if AGAIN.contains(&c.as_str()) {
-                self.rec.sign_out(true);
+                self.rec.sign_out();
                 self.store.write(&self.rec)?;
                 return Err(format!("native: the ChatGPT sign-in ended ({c}): run `collab login codex`"));
             }
@@ -640,13 +641,13 @@ impl Signed {
 
 impl Login for Signed {
     /// The access token, refreshed first when it is due; none without the
-    /// plan's scope.
+    /// plan's scope, checked on the token it returns.
     fn access(&mut self, stop: &AtomicBool) -> Result<String, String> {
-        if !self.rec.scopes.iter().any(|s| s == DIRECT) {
-            return Err("native: the ChatGPT sign-in does not allow the plan's use; run `collab login codex` and allow it".into());
-        }
         if self.rec.due(chrono::Utc::now().timestamp()) {
             self.refresh(None, stop)?;
+        }
+        if !self.rec.scopes.iter().any(|s| s == DIRECT) {
+            return Err("native: the ChatGPT sign-in does not allow the plan's use; run `collab login codex` and allow it".into());
         }
         self.rec.access_token.clone().ok_or_else(|| NOT_SIGNED_IN.into())
     }

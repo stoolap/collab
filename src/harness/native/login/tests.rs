@@ -137,7 +137,6 @@ fn signed(end: i64) -> Record {
         client_id: Some(CLIENT.into()),
         subject: Some("user-1".into()),
         email: Some("a@example.com".into()),
-        id_token: Some("old-id".into()),
         access_token: Some("at-1".into()),
         refresh_token: Some("rt-1".into()),
         scopes: SCOPE.split(' ').map(str::to_owned).collect(),
@@ -217,11 +216,11 @@ fn a_later_sign_in_goes_with_the_kept_client_and_its_hints() {
     let dir = tempfile::tempdir().unwrap();
     let store = f.store(&dir);
     let mut rec = signed(0);
-    rec.sign_out(true);
+    rec.sign_out();
     let a = begin(&store, &rec, 1455).unwrap();
     let q = params(a.url.split_once('?').unwrap().1);
     assert_eq!(pair(&q, "client_id"), Some(CLIENT));
-    assert_eq!(pair(&q, "id_token_hint"), Some("old-id"));
+    assert_eq!(pair(&q, "id_token_hint"), None, "the address is printed: no ID token in it");
     assert_eq!(pair(&q, "login_hint"), Some("a@example.com"));
     assert_eq!(pair(&q, "agent_name_hint"), None);
     let stop = AtomicBool::new(false);
@@ -522,7 +521,7 @@ fn a_terminal_refresh_error_signs_out_and_a_passing_one_keeps_the_sign_in() {
         let on_disk = f.store(&dir).read().unwrap().unwrap();
         assert_eq!(on_disk.refresh_token.is_none(), ends, "{code}");
         assert_eq!(err.contains("run `collab login codex`"), ends, "{code}: {err}");
-        assert_eq!(on_disk.id_token.as_deref(), Some("old-id"), "the hint is kept for the next sign-in");
+        assert_eq!(on_disk.client_id.as_deref(), Some(CLIENT), "the client is kept for the next sign-in");
         if ends {
             assert_eq!(Signed::at(f.store(&dir)).err().as_deref(), Some(NOT_SIGNED_IN));
         }
@@ -540,6 +539,82 @@ fn without_the_plan_s_scope_the_sign_in_is_kept_but_sends_nothing() {
 }
 
 #[test]
+fn a_new_sign_in_without_the_plan_s_scope_keeps_none_of_the_old_one() {
+    let f = Fake::start();
+    let dir = tempfile::tempdir().unwrap();
+    f.store(&dir).write(&signed(now() + 3600)).unwrap();
+    let (url, paste, t) = browserless(&f, &dir);
+    let q = params(url.split_once('?').unwrap().1);
+    let (state, nonce) = (pair(&q, "state").unwrap(), pair(&q, "nonce").unwrap());
+    let mut g = granted("at-2", "rt-2");
+    g.as_object_mut().unwrap().remove("scope");
+    g["id_token"] = id_token(&f.url, nonce).into();
+    f.answer_token(200, g);
+    paste.send(format!("http://127.0.0.1:1455/auth/callback?code=C2&state={state}")).unwrap();
+    let (got, out) = t.join().unwrap();
+    assert!(got.unwrap().contains("was not allowed"));
+    assert!(out.contains("login_hint") && !out.contains("id_token_hint"), "a signed-in account's address has no ID token: {out}");
+    let on_disk = f.store(&dir).read().unwrap().unwrap();
+    assert_eq!((on_disk.access_token.as_deref(), on_disk.scopes.len()), (Some("at-2"), 0));
+    let err = Signed::at(f.store(&dir)).unwrap().access(&AtomicBool::new(false)).unwrap_err();
+    assert!(err.contains("does not allow the plan's use"), "{err}");
+}
+
+#[test]
+fn a_refresh_that_narrows_the_scope_returns_no_token() {
+    let f = Fake::start();
+    let (_dir, mut s) = kept(&f, &signed(now() + 60));
+    let mut g = granted("at-2", "rt-2");
+    g["scope"] = "openid offline_access".into();
+    f.answer_token(200, g);
+    let err = s.access(&AtomicBool::new(false)).unwrap_err();
+    assert!(err.contains("does not allow the plan's use"), "{err}");
+    assert_eq!(f.sent(TOKEN).len(), 1);
+}
+
+#[test]
+fn a_sign_in_kept_for_one_server_is_never_sent_to_another() {
+    let (a, b) = (Fake::start(), Fake::start());
+    let (dir, _) = kept(&a, &signed(now() + 60));
+    let stop = AtomicBool::new(false);
+    let err = Signed::at(b.store(&dir)).err().unwrap();
+    assert!(err.contains("another authorization server"), "{err}");
+    let err = sign_out_at(&b.store(&dir), &stop, Duration::ZERO).unwrap_err();
+    assert!(err.contains("another authorization server"), "{err}");
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (_tx, rx) = mpsc::channel();
+    let err = sign_in_at(&b.store(&dir), &l, &rx, &mut Vec::new(), |_| panic!("no attempt"), &stop).unwrap_err();
+    assert!(err.contains("another authorization server"), "{err}");
+    assert!(b.log.lock().unwrap().is_empty(), "the second server has no request");
+    assert_eq!(a.store(&dir).read().unwrap().unwrap().refresh_token.as_deref(), Some("rt-1"));
+}
+
+#[test]
+fn sign_out_waits_for_a_refresh_and_revokes_its_new_token() {
+    let f = Fake::start();
+    let (dir, _) = kept(&f, &signed(now() + 3600));
+    let store = f.store(&dir);
+    let held = store.lock(&AtomicBool::new(false)).unwrap();
+    // stopped while it waits: nothing revoked, nothing removed
+    let t = Instant::now();
+    assert_eq!(sign_out_at(&store, &AtomicBool::new(true), Duration::ZERO).unwrap_err(), http::Error::Stopped.to_string());
+    assert!(t.elapsed() < Duration::from_millis(500));
+
+    f.answer_revoke(200);
+    let theirs = f.store(&dir);
+    let t = std::thread::spawn(move || sign_out_at(&theirs, &AtomicBool::new(false), Duration::ZERO));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!t.is_finished() && f.sent(REVOKE).is_empty(), "sign-out waits for the refresh");
+    let mut rotated = signed(now() + 3600);
+    rotated.refresh_token = Some("rt-2".into());
+    store.write(&rotated).unwrap();
+    drop(held);
+    assert_eq!(t.join().unwrap().unwrap(), "Signed out.");
+    assert_eq!(pair(&f.sent(REVOKE)[0], "token"), Some("rt-2"));
+    assert!(store.read().unwrap().unwrap().refresh_token.is_none());
+}
+
+#[test]
 fn sign_out_revokes_then_forgets_the_tokens_and_keeps_the_client() {
     let f = Fake::start();
     let (dir, _) = kept(&f, &signed(now() + 3600));
@@ -554,7 +629,7 @@ fn sign_out_revokes_then_forgets_the_tokens_and_keeps_the_client() {
         assert_eq!(pair(&sent[1], k), Some(v), "{k}");
     }
     let left = store.read().unwrap().unwrap();
-    assert!(left.access_token.is_none() && left.refresh_token.is_none() && left.id_token.is_none());
+    assert!(left.access_token.is_none() && left.refresh_token.is_none() && left.scopes.is_empty());
     assert_eq!((left.host_id.as_str(), left.client_id.as_deref(), left.email.as_deref()), ("urn:uuid:h", Some(CLIENT), Some("a@example.com")));
     assert_eq!(sign_out_at(&store, &stop, Duration::ZERO).unwrap(), "Not signed in.");
 
