@@ -113,6 +113,21 @@ impl Paths {
         whole(&self.data.join(PICKS), &text)
     }
 
+    /// The members moved off the codex wrapper whose model the plan's list
+    /// is yet to check (task 1030), a name a line; kept across restarts.
+    pub fn native_fit(&self) -> Vec<String> {
+        let text = std::fs::read_to_string(self.data.join(NATIVE_FIT)).unwrap_or_default();
+        text.lines().filter(|l| !l.is_empty()).map(str::to_owned).collect()
+    }
+
+    /// Keeps `native_fit`'s names; with none, removes the file.
+    pub fn keep_native_fit(&self, names: &[String]) -> io::Result<()> {
+        if names.is_empty() {
+            return std::fs::remove_file(self.data.join(NATIVE_FIT)).or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) });
+        }
+        whole(&self.data.join(NATIVE_FIT), &(names.join("\n") + "\n"))
+    }
+
     /// The members' roles the person set, kept across restarts: (name,
     /// role) for each line "name role". None kept is none.
     pub fn roles(&self) -> Vec<(String, String)> {
@@ -211,6 +226,8 @@ const MEMBERS: &str = "members";
 
 /// The file in a project's data that holds the members' models and efforts.
 const PICKS: &str = "picks";
+/// The file in a project's data that holds `Paths::native_fit`'s names.
+const NATIVE_FIT: &str = "native-fit";
 
 /// The file in a project's data that holds the members' roles.
 const ROLES: &str = "roles";

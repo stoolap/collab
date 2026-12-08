@@ -574,9 +574,11 @@ pub(in crate::harness) fn has_token() -> Result<bool, String> {
 }
 
 /// Whether the person signed out, and did not sign in since: not a
-/// sign-in that ended on its own (task 1007).
+/// sign-in that ended on its own (task 1007). None kept is signed out
+/// too: a member moved off the codex wrapper waits for the first sign-in
+/// (astra #11020).
 pub(in crate::harness) fn signed_out() -> Result<bool, String> {
-    Ok(kept()?.read()?.is_some_and(|r| r.access_token.is_none() && r.signed_out_at.is_some()))
+    Ok(kept()?.read()?.is_none_or(|r| r.access_token.is_none() && r.signed_out_at.is_some()))
 }
 
 /// Whose the kept sign-in is: its subject, which a refresh keeps. None

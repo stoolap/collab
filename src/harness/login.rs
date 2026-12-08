@@ -210,8 +210,9 @@ impl Provider {
         }
     }
 
-    /// The person signed out, and did not sign in since: its members wait,
-    /// and no wake opens a sign-in window (task 1007). Reads local state.
+    /// The person signed out, and did not sign in since, or never signed
+    /// in: its members wait, and no wake opens a sign-in window (task
+    /// 1007, astra #11020). Reads local state.
     pub fn signed_out(self) -> bool {
         match self {
             Self::Codex => native::login::signed_out().unwrap_or(false),
@@ -253,6 +254,15 @@ impl Provider {
     pub fn models(self) -> Arc<[Model]> {
         match self {
             Self::Codex => native::models::kept(),
+        }
+    }
+
+    /// The plan's default of `list`, one of its `models`: the first start
+    /// offers it, and a member moved off a model the plan has no more goes
+    /// on it. None: the list does not say it.
+    pub fn default_of(self, list: &[Model]) -> Option<&Model> {
+        match self {
+            Self::Codex => native::models::default_of(list),
         }
     }
 

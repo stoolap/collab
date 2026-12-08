@@ -1,0 +1,6 @@
+# Task 1030, astra #11020: bob, kept on the codex wrapper's model with no
+# sign-in, runs native after a start and waits signed out on his card
+settle 1
+relaunch
+settle 2
+shot moved

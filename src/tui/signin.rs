@@ -109,6 +109,9 @@ impl super::App {
                     let _ = reply.send(());
                 }
                 self.info(note);
+                // the sign-in read the plan's list: the members moved off
+                // the wrapper fit it before what waited starts them
+                self.fit_native();
                 // what waited for the sign-in goes now (task 1007)
                 self.sign_state();
             }

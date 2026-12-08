@@ -201,7 +201,12 @@ impl SignInFrame {
 }
 
 fn kept_models(provider: Provider, models: Arc<[Model]>) -> Step {
-    if models.is_empty() { Step::Error(Retry::Models(provider), "No models are available. Retry to check again.".into()) } else { Step::Models(models, 0) }
+    if models.is_empty() {
+        return Step::Error(Retry::Models(provider), "No models are available. Retry to check again.".into());
+    }
+    // the plan's default first (fable #11023)
+    let at = provider.default_of(&models).and_then(|d| models.iter().position(|m| m == d)).unwrap_or(0);
+    Step::Models(models, at)
 }
 
 /// The front ends share readiness, actions, and the decision to start.

@@ -4959,7 +4959,7 @@ fn a_member_spawned_on_a_model_is_kept_on_it() {
     // the wrapper's openai/X runs native, as the plan lists X (task 1030)
     use harness::native::models::{self, Model};
     let home = tempfile::tempdir().unwrap();
-    let astra = Model { slug: "gpt-6.2-astra".into(), display_name: "GPT-6.2 Astra".into(), window: None };
+    let astra = Model { slug: "gpt-6.2-astra".into(), display_name: "GPT-6.2 Astra".into(), window: None, priority: None };
     // signed in first: a sign-in drops the list kept before it
     harness::native::login::sign_in_fake(home.path());
     std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&[astra]).unwrap()).unwrap();
@@ -4993,7 +4993,7 @@ fn a_listed_native_model_moves_a_member_to_native_and_keeps_it_there() {
     // task 944: native/<slug> was kept as <slug>, which is Claude's
     use harness::native::models::{self, Model};
     let home = tempfile::tempdir().unwrap();
-    let sol = Model { slug: "gpt-6.2-sol".into(), display_name: "GPT-6.2 Sol".into(), window: Some(500_000) };
+    let sol = Model { slug: "gpt-6.2-sol".into(), display_name: "GPT-6.2 Sol".into(), window: Some(500_000), priority: None };
     // signed in here, whatever this machine's sign-in is (task 1005)
     harness::native::login::sign_in_fake(home.path());
     std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&[sol]).unwrap()).unwrap();
@@ -5035,7 +5035,7 @@ fn a_listed_native_model_moves_a_member_to_native_and_keeps_it_there() {
 fn a_codex_thread_moves_to_native_and_back() {
     use harness::native::models::{self, Model};
     let home = tempfile::tempdir().unwrap();
-    let sol = Model { slug: "gpt-6.2-sol".into(), display_name: "GPT-6.2 Sol".into(), window: Some(500_000) };
+    let sol = Model { slug: "gpt-6.2-sol".into(), display_name: "GPT-6.2 Sol".into(), window: Some(500_000), priority: None };
     harness::native::login::sign_in_fake(home.path());
     std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&[sol]).unwrap()).unwrap();
     models::HOME.set(Some(home.path().to_owned()));
@@ -5099,10 +5099,13 @@ fn a_codex_thread_moves_to_native_and_back() {
     models::HOME.set(None);
 }
 
-/// Task 1030, fable #11004: at a start, each member on the codex wrapper,
-/// its own model or the group's, runs native with its thread, signed out
-/// too; what waits for it stays. Once: a second start moves nothing, and
-/// a cut before its model is kept moves it again with no second archive.
+/// Task 1030, fable #11004, astra #11020: at a start, each member on the
+/// codex wrapper, its own model or the group's (`--model`, given again
+/// at each start), runs native with its thread, signed out too; what
+/// waits for it stays. Each start here is a new screen on the picks the
+/// disk keeps. Not kept: none moves, nor starts. Once: a cut before the
+/// picks are kept moves them again with no second archive, and a start
+/// after they are puts none of the new native turns aside.
 #[test]
 fn a_wrapper_member_moves_to_native_at_a_start_once() {
     use harness::Kind::{Claude, Codex, Native};
@@ -5110,45 +5113,85 @@ fn a_wrapper_member_moves_to_native_at_a_start_once() {
     // signed out: no plan's list
     harness::native::models::HOME.set(Some(home.path().to_owned()));
     let dir = tempfile::tempdir().unwrap();
-    let mut app = App::offline(&["ann", "bob", "carol"]);
-    app.paths = Paths::new(dir.path().to_owned(), dir.path().join("sock"));
-    app.paths.make_data().unwrap();
-    let wrapper = |app: &mut App| {
-        (app.agents[0].model, app.agents[0].harness, app.agents[0].session) = (Some("openai/gpt-6.2-astra".into()), Codex, Some("t1".into()));
-        (app.agents[1].model, app.agents[1].harness, app.agents[1].session) = (None, Codex, Some("t2".into()));
+    let paths = || Paths::new(dir.path().to_owned(), dir.path().join("sock"));
+    paths().make_data().unwrap();
+    let wrapper = || paths().keep_picks([("ann", Some("openai/gpt-6.2-astra"), None), ("carol", Some("opus"), None)].into_iter()).unwrap();
+    wrapper();
+    let first = App::offline(&["ann"]);
+    let hub = first.hub.clone();
+    // a start as `run`'s: the kept picks, `--model` the wrapper's; ann and
+    // bob have codex threads, dan none
+    let start = || {
+        let mut app = App::offline(&["ann", "bob", "carol", "dan"]);
+        (app.paths, app.hub) = (paths(), hub.clone());
         app.opts.model = Some("openai/gpt-6.2-sol".into());
-        app.keep_picks();
+        (app.agents[0].session, app.agents[1].session) = (Some("t1".into()), Some("t2".into()));
+        for a in &mut app.agents {
+            super::kept_pick(a, &app.paths, app.opts.model.as_deref());
+        }
+        app
     };
-    wrapper(&mut app);
-    (app.agents[2].model, app.agents[2].harness) = (Some("opus".into()), Claude);
+    let on_wrapper = |app: &App| assert_eq!(app.agents.iter().map(|a| a.harness).collect::<Vec<_>>(), [Codex, Codex, Claude, Codex]);
+    // ann's native turns from before it went back to codex
+    let item = serde_json::value::RawValue::from_string(r#"{"type":"message","role":"user"}"#.into()).unwrap();
+    hub.write(|s| s.items_add("t1", &[item.clone(), item.clone()])).unwrap();
+    let archives = |thread: &str| {
+        let mut out = String::new();
+        hub.read(|s| s.query(&format!("SELECT session, COUNT(*) FROM native_items WHERE session LIKE '{thread}~native-%' GROUP BY session"), 1000, &mut out))
+            .unwrap();
+        out.lines().filter(|l| l.contains("~native-")).map(str::to_owned).collect::<Vec<_>>()
+    };
+    let items = |thread: &str| {
+        let mut out = Vec::new();
+        hub.read(|s| s.items_of(thread, &mut out)).unwrap();
+        out.len()
+    };
+    let moved = |app: &App| {
+        let [ann, bob, carol, dan] = &app.agents[..] else { unreachable!() };
+        assert_eq!((ann.harness, ann.model.as_deref(), ann.session.as_deref()), (Native, Some("native/gpt-6.2-astra"), Some("t1")));
+        // the group's model, its thread: the native one becomes its own
+        assert_eq!((bob.harness, bob.model.as_deref(), bob.session.as_deref()), (Native, Some("native/gpt-6.2-sol"), Some("t2")));
+        assert_eq!((carol.harness, carol.model.as_deref()), (Claude, Some("opus")));
+        // never on the wrapper: it follows the group's model
+        assert_eq!((dan.harness, dan.model.as_deref()), (Native, None));
+        assert_eq!(app.opts.model.as_deref(), Some("native/gpt-6.2-sol"));
+        let kept = paths();
+        assert_eq!(
+            [kept.picks("ann").0, kept.picks("bob").0, kept.picks("dan").0],
+            [Some("native/gpt-6.2-astra".into()), Some("native/gpt-6.2-sol".into()), None]
+        );
+        assert_eq!(items("t1"), 0);
+        let aside = archives("t1");
+        assert!(aside.len() == 1 && aside[0].ends_with("| 2"), "{aside:?}");
+    };
+    let wrapper_lines = |app: &App| app.entries.iter().filter(|e| e.text.contains("the codex wrapper. It now runs")).count();
+
+    // the picks cannot be kept: both stay on the wrapper, which starts not
+    let mut app = start();
+    on_wrapper(&app);
+    std::fs::remove_file(dir.path().join(".collab/picks")).unwrap();
+    std::fs::create_dir(dir.path().join(".collab/picks")).unwrap();
+    app.move_to_native();
+    let a = &app.agents;
+    assert_eq!(
+        [(a[0].harness, a[0].model.as_deref()), (a[1].harness, a[1].model.as_deref())],
+        [(Codex, Some("openai/gpt-6.2-astra")), (Codex, Some("openai/gpt-6.2-sol"))]
+    );
+    let said = &app.entries.last().unwrap().text;
+    let end = format!("They do not start. Make {} writable, then restart collab.", dir.path().join(".collab").display());
+    assert!(said.starts_with("could not keep the move of @ann, @bob to native: ") && said.ends_with(&end), "{said}");
+    assert_eq!(wrapper_lines(&app), 0);
+    std::fs::remove_dir(dir.path().join(".collab/picks")).unwrap();
+    wrapper();
+
+    let mut app = start();
+    on_wrapper(&app);
     app.agents[0].queue.push((7, "review task 3".into()));
     // what it spent on the wrapper stays in its total
     app.agents[0].carry(&[(1.5, 0)], Some(1.5));
-    // ann's native turns from before it went back to codex
-    let item = serde_json::value::RawValue::from_string(r#"{"type":"message","role":"user"}"#.into()).unwrap();
-    app.hub.write(|s| s.items_add("t1", &[item.clone(), item])).unwrap();
-    let archives = |app: &App| {
-        let mut out = String::new();
-        app.hub.read(|s| s.query("SELECT session, COUNT(*) FROM native_items WHERE session LIKE 't1~native-%' GROUP BY session", 1000, &mut out)).unwrap();
-        out.lines().filter(|l| l.contains("t1~native-")).map(str::to_owned).collect::<Vec<_>>()
-    };
-    let moved = |app: &App| {
-        let [ann, bob, carol] = &app.agents[..] else { unreachable!() };
-        assert_eq!((ann.harness, ann.model.as_deref(), ann.session.as_deref()), (Native, Some("native/gpt-6.2-astra"), Some("t1")));
-        assert_eq!((bob.harness, bob.model.as_deref(), bob.session.as_deref()), (Native, None, Some("t2")));
-        assert_eq!((carol.harness, carol.model.as_deref()), (Claude, Some("opus")));
-        assert_eq!(app.opts.model.as_deref(), Some("native/gpt-6.2-sol"));
-        assert_eq!(ann.queue, [(7, "review task 3".to_owned())]);
-        assert_eq!(ann.cost(), 1.5);
-        assert_eq!(app.paths.picks("ann").0.as_deref(), Some("native/gpt-6.2-astra"));
-        let mut left = Vec::new();
-        app.hub.read(|s| s.items_of("t1", &mut left)).unwrap();
-        assert!(left.is_empty());
-        let kept = archives(app);
-        assert!(kept.len() == 1 && kept[0].ends_with("| 2"), "{kept:?}");
-    };
     app.move_to_native();
     moved(&app);
+    assert_eq!((&app.agents[0].queue[..], app.agents[0].cost()), (&[(7, "review task 3".to_owned())][..], 1.5));
     let said: Vec<&str> = app.entries.iter().rev().take(2).map(|e| e.text.as_str()).collect();
     assert_eq!(
         said,
@@ -5157,38 +5200,106 @@ fn a_wrapper_member_moves_to_native_at_a_start_once() {
             "@ann ran on openai/gpt-6.2-astra, the codex wrapper. It now runs on native/gpt-6.2-astra. It continues its codex thread."
         ]
     );
-    // cut before its model was kept: the next start finds the wrapper again
-    wrapper(&mut app);
+    // cut before the picks were kept: the next start moves them again
+    wrapper();
+    let mut app = start();
+    on_wrapper(&app);
     app.move_to_native();
     moved(&app);
-    // kept: the second start moves nothing and says nothing
-    let said = app.entries.len();
+    assert_eq!(wrapper_lines(&app), 2);
+    // kept: bob's native turns, then a start with the same `--model`
+    // moves nothing, says nothing, and puts none of them aside
+    hub.write(|s| s.items_add("t2", std::slice::from_ref(&item))).unwrap();
+    let mut app = start();
     app.move_to_native();
     moved(&app);
-    assert_eq!(app.entries.len(), said);
+    assert_eq!((wrapper_lines(&app), items("t2")), (0, 1));
+    assert!(archives("t2").is_empty());
+    drop(first);
     harness::native::models::HOME.set(None);
+}
+
+/// Task 1030, astra #11020: with no sign-in kept at all, a member moved
+/// off the wrapper waits signed out: none picks it to review, collab's
+/// wake opens no window; the first sign-in sends what waited, once.
+#[test]
+fn a_moved_member_waits_signed_out_for_the_first_sign_in() {
+    use harness::native::{login::sign_in_fake, models};
+    let home = tempfile::tempdir().unwrap();
+    models::HOME.set(Some(home.path().to_owned()));
+    let mut app = App::offline(&["ann", "bob"]);
+    (app.agents[0].model, app.agents[0].harness) = (Some("openai/gpt-6.2-astra".into()), harness::Kind::Codex);
+    app.move_to_native();
+    app.sign_state();
+    assert!(app.signed_out && app.agents[0].signed_out && !app.agents[1].signed_out);
+    assert_eq!(app.hub.signed_out(), ["ann"]);
+    // at work when the sign-in comes, what goes to her waits in her queue
+    app.agents[0].status = Status::Working;
+    app.tell(0, 5, "[collab] #5 @bob wrote to you".into());
+    assert!(app.held.len() == 1 && app.sign_in.is_none());
+    sign_in_fake(home.path());
+    app.sign_state();
+    assert!(!app.agents[0].signed_out && app.hub.signed_out().is_empty() && app.held.is_empty());
+    app.sign_state();
+    assert_eq!(app.agents[0].queue.iter().map(|q| q.0).collect::<Vec<_>>(), [5]);
+    models::HOME.set(None);
 }
 
 /// Task 1030: a native member on a model the plan does not list goes on
 /// the plan's first, said once; with no list, none moves.
+/// Task 1030, astra #11020, fable #11023: a member moved off the wrapper
+/// signed out waits, across a restart, for the plan's list; on a model
+/// the plan has no more, it goes on the plan's default, once. A list kept
+/// with no order decides nothing; a native member not moved stays as it
+/// is.
 #[test]
-fn a_native_member_off_the_plans_list_goes_on_its_first() {
+fn a_moved_member_off_the_plans_list_goes_on_its_default_once() {
     use harness::native::models::{self, Model};
     let home = tempfile::tempdir().unwrap();
     models::HOME.set(Some(home.path().to_owned()));
-    let mut app = App::offline(&["ann"]);
-    (app.agents[0].model, app.agents[0].harness) = (Some("native/gpt-6.2-astra".into()), harness::Kind::Native);
+    let dir = tempfile::tempdir().unwrap();
+    let paths = || Paths::new(dir.path().to_owned(), dir.path().join("sock"));
+    paths().make_data().unwrap();
+    paths().keep_picks([("ann", Some("openai/gpt-5.6-terra"), None), ("bob", Some("native/gpt-5.6-terra"), None)].into_iter()).unwrap();
+    let start = || {
+        let mut app = App::offline(&["ann", "bob"]);
+        app.paths = paths();
+        for a in &mut app.agents {
+            super::kept_pick(a, &app.paths, None);
+        }
+        app.move_to_native();
+        app
+    };
+    let models_of = |app: &App| app.agents.iter().map(|a| a.model.clone().unwrap_or_default()).collect::<Vec<_>>();
+    let terra = ["native/gpt-5.6-terra", "native/gpt-5.6-terra"];
+    // signed out: no list, ann waits for one
+    let app = start();
+    assert_eq!(models_of(&app), terra);
+    assert_eq!(paths().native_fit(), ["ann"]);
+    // a restart: still waits
+    let mut app = start();
+    assert_eq!((models_of(&app), &app.native_fit[..]), (terra.map(String::from).to_vec(), &["ann".to_owned()][..]));
+    // a list kept before collab read the plan's order decides nothing
+    let model = |slug: &str, priority: Option<i32>| Model { slug: slug.into(), display_name: slug.into(), window: None, priority };
+    let write = |list: &[Model]| std::fs::write(home.path().join(models::FILE), serde_json::to_vec(list).unwrap()).unwrap();
+    write(&[model("gpt-6.2-sol", None), model("gpt-6-luna", None)]);
     app.fit_native();
-    assert_eq!(app.agents[0].model.as_deref(), Some("native/gpt-6.2-astra"));
-    let sol = Model { slug: "gpt-6.2-sol".into(), display_name: "GPT-6.2 Sol".into(), window: None };
-    std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&[sol]).unwrap()).unwrap();
-    app.fit_native();
-    assert_eq!(app.agents[0].model.as_deref(), Some("native/gpt-6.2-sol"));
-    let line = "@ann was on native/gpt-6.2-astra. The plan has no gpt-6.2-astra. It now runs on native/gpt-6.2-sol.";
-    assert_eq!(app.entries.last().unwrap().text, line);
+    assert_eq!((models_of(&app), paths().native_fit()), (terra.map(String::from).to_vec(), vec!["ann".to_owned()]));
+    // a sign-in outside brings the plan's list: its default, not its
+    // first, the slug sorted after
+    harness::native::login::sign_in_fake(home.path());
+    write(&[model("gpt-6.2-sol", Some(2)), model("gpt-6-luna", Some(1)), model("gpt-6-astra", Some(1))]);
     let said = app.entries.len();
+    app.handle(Ev::SignChanged);
+    assert_eq!(models_of(&app), ["native/gpt-6-astra", "native/gpt-5.6-terra"]);
+    let line = "@ann was on native/gpt-5.6-terra. The plan has no gpt-5.6-terra. It now runs on native/gpt-6-astra.";
+    assert_eq!(app.entries[said..].iter().map(|e| e.text.as_str()).collect::<Vec<_>>(), [line]);
+    assert_eq!((paths().picks("ann").0.as_deref(), paths().native_fit()), (Some("native/gpt-6-astra"), vec![]));
+    // once: neither a list again nor a restart moves it
     app.fit_native();
-    assert_eq!(app.entries.len(), said);
+    assert_eq!(app.entries.len(), said + 1);
+    let app = start();
+    assert_eq!(models_of(&app), ["native/gpt-6-astra", "native/gpt-5.6-terra"]);
     models::HOME.set(None);
 }
 
@@ -5228,7 +5339,7 @@ fn wrapper_migration_requires_a_usable_sign_in() {
     refused(&app, "Cannot read the ChatGPT sign-in.");
 
     harness::native::login::sign_in_fake(home.path());
-    let sol = Model { slug: "gpt-6.2-sol".into(), display_name: "GPT-6.2 Sol".into(), window: Some(500_000) };
+    let sol = Model { slug: "gpt-6.2-sol".into(), display_name: "GPT-6.2 Sol".into(), window: Some(500_000), priority: None };
     std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&[sol]).unwrap()).unwrap();
     app.submit(switch);
     assert_eq!(app.agents[0].harness, harness::Kind::Native);
@@ -5589,7 +5700,7 @@ fn a_native_member_s_card_has_its_context_share_and_requests_and_keeps_them_past
     use crate::store::{Ended, Request};
     use harness::native::models::{self, Model};
     let home = tempfile::tempdir().unwrap();
-    let sol = Model { slug: "gpt-6-sol".into(), display_name: "GPT-6 Sol".into(), window: Some(272_000) };
+    let sol = Model { slug: "gpt-6-sol".into(), display_name: "GPT-6 Sol".into(), window: Some(272_000), priority: None };
     std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&[sol]).unwrap()).unwrap();
     models::HOME.set(Some(home.path().to_owned()));
     let mut app = App::offline(&["test"]);
@@ -6088,7 +6199,7 @@ fn a_member_not_running_moved_to_another_company_leaves_its_session() {
     // the wrapper's openai/X runs native (task 1030), signed in, as the plan lists X
     use harness::native::models::{self, Model};
     let home = tempfile::tempdir().unwrap();
-    let listed = ["gpt-6.2-astra", "gpt-6-luna"].map(|m| Model { slug: m.into(), display_name: m.into(), window: None });
+    let listed = ["gpt-6.2-astra", "gpt-6-luna"].map(|m| Model { slug: m.into(), display_name: m.into(), window: None, priority: None });
     harness::native::login::sign_in_fake(home.path());
     std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&listed).unwrap()).unwrap();
     models::HOME.set(Some(home.path().to_owned()));

@@ -44,6 +44,11 @@ pub struct Model {
     pub display_name: String,
     /// Its context window in tokens, when the service says it.
     pub window: Option<u64>,
+    /// Its place in the plan's order, lowest first, as codex-rs sorts the
+    /// list (models-manager `build_available_models`). None: a list kept
+    /// before collab read it.
+    #[serde(default)]
+    pub priority: Option<i32>,
 }
 
 /// A model as the service lists it: the fields read, the rest ignored.
@@ -55,6 +60,19 @@ struct Listed {
     visibility: Option<String>,
     context_window: Option<u64>,
     max_context_window: Option<u64>,
+    priority: Option<i32>,
+}
+
+/// The plan's default model: the first of the list in its order, as
+/// codex-rs marks it (`mark_default_by_picker_visibility`), a slug first
+/// on a tie. The first start's picker offers it, and a member moved off
+/// a model the plan has no more goes on it. None: no list, or one kept
+/// without the order, which decides nothing (fable #11023).
+pub fn default_of(list: &[Model]) -> Option<&Model> {
+    if list.iter().any(|m| m.priority.is_none()) {
+        return None;
+    }
+    list.iter().min_by(|a, b| (a.priority, &a.slug).cmp(&(b.priority, &b.slug)))
 }
 
 #[derive(Deserialize)]
@@ -73,6 +91,7 @@ fn parse(text: &str) -> Result<Vec<Model>, String> {
         .map(|m| Model {
             display_name: if m.display_name.is_empty() { m.slug.clone() } else { m.display_name },
             window: m.context_window.or(m.max_context_window),
+            priority: m.priority,
             slug: m.slug,
         })
         .collect())
@@ -185,8 +204,8 @@ mod tests {
         assert_eq!(
             ms,
             [
-                Model { slug: "gpt-6.2-sol".into(), display_name: "GPT-6.2 Sol".into(), window: Some(500_000) },
-                Model { slug: "gpt-max".into(), display_name: "gpt-max".into(), window: Some(9) },
+                Model { slug: "gpt-6.2-sol".into(), display_name: "GPT-6.2 Sol".into(), window: Some(500_000), priority: None },
+                Model { slug: "gpt-max".into(), display_name: "gpt-max".into(), window: Some(9), priority: None },
             ]
         );
         assert!(parse("[]").is_err() && parse(r#"{"models": 1}"#).is_err());
@@ -258,5 +277,40 @@ mod tests {
         assert!(why.contains("HTTP 401"), "{why}");
         head.recv().unwrap();
         assert_eq!(*kept_at(&home.path().join(FILE)), *list);
+    }
+
+    /// Fable #11023: the default is the list's first in the plan's order
+    /// (`priority`, as codex-rs's `ModelInfo` names it), not in the order
+    /// it comes in; a hidden one is none; a list kept without the order
+    /// decides nothing.
+    #[test]
+    fn the_default_is_the_plans_first_in_its_order() {
+        // Pilot A's record keeps no priority: as codex-rs's own test's,
+        // each its own, the last listed the first
+        let mut record: serde_json::Value = serde_json::from_str(&listing()).unwrap();
+        let models = record["models"].as_array_mut().unwrap();
+        let n = models.len() as i64;
+        for (i, m) in models.iter_mut().enumerate() {
+            m["priority"] = (n - i as i64).into();
+        }
+        let mut list = parse(&record.to_string()).unwrap();
+        let last = list.last().unwrap().slug.clone();
+        assert_eq!(default_of(&list).map(|m| &m.slug), Some(&last));
+        list.reverse();
+        assert_eq!(default_of(&list).map(|m| &m.slug), Some(&last));
+        // the hidden one first in the order: not listed, not the default
+        let models = record["models"].as_array_mut().unwrap();
+        let astra = models.iter().position(|m| m["slug"] == "gpt-6.2-astra").unwrap();
+        models[astra]["priority"] = (-1).into();
+        assert_eq!(default_of(&parse(&record.to_string()).unwrap()).map(|m| &m.slug), Some(&last));
+        // kept whole, and read again with the order
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(home.path().join(FILE), serde_json::to_vec(&list).unwrap()).unwrap();
+        assert_eq!(*kept_at(&home.path().join(FILE)), *list);
+        // a list kept before: no order, no default
+        let old = r#"[{"slug":"gpt-6.2-sol","display_name":"GPT-6.2-Sol","window":500000}]"#;
+        let old: Vec<Model> = serde_json::from_str(old).unwrap();
+        assert_eq!((old[0].priority, default_of(&old)), (None, None));
+        assert_eq!(default_of(&[]), None);
     }
 }

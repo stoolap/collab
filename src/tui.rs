@@ -757,10 +757,10 @@ struct App {
     /// members do nothing, and what comes for them waits in `held`, until
     /// they sign in again, here or outside (task 1007).
     signed_out: bool,
-    /// The kept sign-in as last read: when it changed and its size,
-    /// whether the person signed out in it, and whether it lets a native
-    /// member run (`ready` of Provider).
-    sign_stamp: (Option<(std::time::SystemTime, u64)>, bool, bool),
+    /// The kept sign-in as last read (None: not read yet): when it changed
+    /// and its size, whether the person signed out in it, and whether it
+    /// lets a native member run (`ready` of Provider).
+    sign_stamp: (Option<Option<(std::time::SystemTime, u64)>>, bool, bool),
     /// Whose the kept sign-in was as last read (`account` of Provider).
     sign_who: Option<String>,
     /// /logout asked to confirm: for which provider, until when a second
@@ -771,6 +771,9 @@ struct App {
     /// A sign-out is under way: the native members count as signed out
     /// already, so no turn starts before it ends.
     logging_out: bool,
+    /// The members moved off the codex wrapper whose model the plan's
+    /// list is yet to check, as `Paths::native_fit` keeps them.
+    native_fit: Vec<String>,
     /// How many times in a row each member's turn failed and was set to
     /// be retried by collab; gone once a turn ends otherwise.
     retries: HashMap<String, u32>,
@@ -1024,6 +1027,13 @@ fn load_roles(paths: &Paths, hub: &Hub) {
     hub.set_roles(paths.roles().into_iter().filter_map(|(n, r)| Some((n, Role::parse(&r)?))).collect());
 }
 
+/// The model and effort the person picked for member `a`, before a
+/// restart, and its program by them (`default`: `--model`).
+fn kept_pick(a: &mut Agent, paths: &Paths, default: Option<&str>) {
+    (a.model, a.effort) = paths.picks(&a.name);
+    a.harness = harness::Kind::of(a.model.as_deref().or(default));
+}
+
 pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool) -> io::Result<bool> {
     let mut tsp = tsp::connect();
     signin::in_tern(tsp.is_some());
@@ -1104,10 +1114,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
             // a session belongs to the directory it began in
             let dir = if origin.is_some() { paths.root.clone() } else { agents::workdir(&paths, n) };
             let mut a = Agent::new(n, dir, origin, session);
-            // the model and effort the person picked for it, before a restart
-            (a.model, a.effort) = paths.picks(n);
-            // its program by that model, before its first start too
-            a.harness = harness::Kind::of(a.model.as_deref().or(opts.model.as_deref()));
+            kept_pick(&mut a, &paths, opts.model.as_deref());
             // its spend and contexts before a restart
             match hub.write(|s| stoolap::Result::Ok((s.turns(n, agents::CONTEXTS)?, s.turn_base(n)?))) {
                 Ok((turns, base)) => {
@@ -1237,6 +1244,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         logout_ask: None,
         logout_stop: Arc::new(AtomicBool::new(false)),
         logging_out: false,
+        native_fit: Vec::new(),
         retries: HashMap::new(),
         phases: Default::default(),
         flow_lanes: Default::default(),
@@ -1971,7 +1979,12 @@ impl App {
     fn handle(&mut self, ev: Ev) {
         match ev {
             Ev::SignedOut(provider, got) => self.signed_out_ended(provider, got),
-            Ev::SignChanged => self.sign_state(),
+            Ev::SignChanged => {
+                // a sign-in outside may bring the plan's list, before what
+                // waited starts the members moved off the wrapper
+                self.fit_native();
+                self.sign_state();
+            }
             Ev::Built(Ok(())) => {
                 self.sign_in = None;
                 self.building = false;
@@ -3698,6 +3711,8 @@ impl App {
                     }
                     self.agents[i].session = Some(id);
                 }
+                // a native start reads the plan's list first
+                self.fit_native();
                 // a session begun (/clear) or gone on with (a restart)
                 self.tokens(i);
                 if std::mem::take(&mut self.agents[i].opening) {
@@ -5015,76 +5030,130 @@ impl App {
     /// Moves each member on the codex wrapper to native, with its thread,
     /// before any starts (task 1030): signed in or not, as the wrapper
     /// starts no more. Its tasks, role, spend and what waits for it stay;
-    /// its first native start reads the thread once (964). Kept at once,
-    /// so a second start finds none; a cut before that does it again,
-    /// with nothing left to put aside.
+    /// its first native start reads the thread once (964). One on the
+    /// group's model (`--model`) with a codex thread gets the native one
+    /// as its own: the next start's `--model` is the wrapper's again
+    /// (astra #11020). None starts before the move is kept, so a second
+    /// start finds none; a cut before that does it again, with nothing
+    /// left to put aside.
     fn move_to_native(&mut self) {
         let old = self.opts.model.clone();
         let new = old.as_deref().map(|m| harness::native_of(m).into_owned());
-        let mut moved = false;
+        self.opts.model = new.clone();
+        // (member, its model before, the line that says the move)
+        let mut moved: Vec<(usize, Option<String>, String)> = Vec::new();
         for i in 0..self.agents.len() {
             let a = &self.agents[i];
             let Some(from) = a.model.clone().or(old.clone()).filter(|m| harness::Kind::of(Some(m)) == harness::Kind::Codex) else { continue };
             let (name, thread) = (a.name.clone(), a.thread_moves(harness::Kind::Native));
+            // never on the wrapper: it follows the group's model as it is
+            if a.model.is_none() && !thread {
+                self.agents[i].harness = harness::Kind::of(new.as_deref());
+                continue;
+            }
             if thread && let Err(e) = self.native_aside(a.session.as_deref().unwrap_or_default()) {
                 self.error(format!("@{name} stays on {from}: its old native turns could not be kept aside: {e}"));
                 continue;
             }
             let a = &mut self.agents[i];
-            let own = a.model.as_deref().map(|m| harness::native_of(m).into_owned());
+            let before = a.model.clone();
+            let to = harness::native_of(&from).into_owned();
             // from the wrapper's model, its own or the group's
             a.model = Some(from.clone());
-            if let Err(e) = a.set_model(own.clone(), new.as_deref()) {
+            if let Err(e) = a.set_model(Some(to.clone()), new.as_deref()) {
                 self.error(format!("could not move @{name} to native: {e}"));
                 continue;
             }
-            let to = own.or(new.clone()).unwrap_or_default();
             let goes_on = if thread { " It continues its codex thread." } else { "" };
-            self.info(format!("@{name} ran on {from}, the codex wrapper. It now runs on {to}.{goes_on}"));
-            moved = true;
+            moved.push((i, before, format!("@{name} ran on {from}, the codex wrapper. It now runs on {to}.{goes_on}")));
         }
-        self.opts.model = new;
-        if moved {
-            self.keep_picks();
+        self.native_fit = self.paths.native_fit();
+        if moved.is_empty() {
+            return self.fit_native();
+        }
+        // the plan's list checks their models once, after a restart too:
+        // kept before the move is (fable #11023)
+        let mut fit = self.native_fit.clone();
+        fit.extend(moved.iter().map(|(i, ..)| self.agents[*i].name.clone()).filter(|n| !self.native_fit.contains(n)));
+        if let Err(e) = self.paths.keep_native_fit(&fit).and_then(|()| self.kept_picks()) {
+            // not kept: on native now, the next start would put its new
+            // turns aside; it stays on the wrapper, which starts not
+            let names: Vec<String> = moved.iter().map(|(i, ..)| format!("@{}", self.agents[*i].name)).collect();
+            for (i, before, _) in moved {
+                let a = &mut self.agents[i];
+                a.model = Some(before.unwrap_or_else(|| old.clone().unwrap_or_default()));
+                a.harness = harness::Kind::Codex;
+            }
+            return self.error(format!(
+                "could not keep the move of {} to native: {e}. They do not start. Make {} writable, then restart collab.",
+                names.join(", "),
+                self.paths.data.display()
+            ));
+        }
+        self.native_fit = fit;
+        for (_, _, said) in moved {
+            self.info(said);
         }
         self.fit_native();
     }
 
-    /// A native member on a model the plan does not list goes on the
-    /// plan's first (task 1030). With no list (signed out, or not read
-    /// yet) none changes: the next sign-in looks again.
+    /// Each member moved off the codex wrapper whose model the plan's
+    /// list is yet to check: one the plan has no more goes on the plan's
+    /// default (task 1030, fable #11023). Once each, when a list comes: at
+    /// the start, a sign-in here or outside, a native member's start. With
+    /// no list, or one with no order, none changes and they wait on.
     fn fit_native(&mut self) {
-        let list = harness::native::models::kept();
-        let Some(first) = list.first() else { return };
+        if self.native_fit.is_empty() {
+            return;
+        }
+        let provider = harness::login::Provider::Codex;
+        let list = provider.models();
+        let Some(default) = provider.default_of(&list) else { return };
+        let prefix = harness::native::member::FEATURES.prefix;
+        let to = format!("{prefix}{}", default.slug);
         let mut changed = false;
-        for i in 0..self.agents.len() {
-            let a = &self.agents[i];
-            let Some(m) = a.model.clone().or(self.opts.model.clone()).filter(|m| !a.removed && harness::Kind::of(Some(m)) == harness::Kind::Native) else {
+        for name in std::mem::take(&mut self.native_fit) {
+            let Some(i) = agents::find(&self.agents, &name).filter(|&i| !self.agents[i].removed) else { continue };
+            let Some(m) = self.agents[i].model.clone().or(self.opts.model.clone()).filter(|m| harness::Kind::of(Some(m)) == harness::Kind::Native) else {
                 continue;
             };
-            let slug = m.strip_prefix(harness::native::member::FEATURES.prefix).unwrap_or(&m);
+            let slug = m.strip_prefix(prefix).unwrap_or(&m);
             if list.iter().any(|x| x.slug == slug) {
                 continue;
             }
-            let to = format!("{}{}", harness::native::member::FEATURES.prefix, first.slug);
-            let (name, default) = (a.name.clone(), self.opts.model.clone());
+            let default = self.opts.model.clone();
             match self.agents[i].set_model(Some(to.clone()), default.as_deref()) {
-                Ok(()) => self.info(format!("@{name} was on {m}. The plan has no {slug}. It now runs on {to}.")),
-                Err(e) => self.error(format!("could not move @{name} off {m}: {e}")),
+                Ok(()) => {
+                    self.info(format!("@{name} was on {m}. The plan has no {slug}. It now runs on {to}."));
+                    changed = true;
+                }
+                // at work: the next list looks again
+                Err(e) => {
+                    self.error(format!("could not move @{name} off {m}: {e}"));
+                    self.native_fit.push(name);
+                }
             }
-            changed = true;
         }
         if changed {
             self.keep_picks();
+            // an effort the new model takes not goes to its own, said
+            self.fit_efforts();
+        }
+        if let Err(e) = self.paths.keep_native_fit(&self.native_fit) {
+            crate::log!("collab: keeping the members the plan's list is yet to check: {e}");
         }
     }
 
     /// Keeps the members' models and efforts for collab's next start.
     fn keep_picks(&self) {
-        let picks = self.agents.iter().map(|a| (a.name.as_str(), a.model.as_deref(), a.effort.as_deref()));
-        if let Err(e) = self.paths.keep_picks(picks) {
+        if let Err(e) = self.kept_picks() {
             crate::log!("collab: keeping the members' models and efforts: {e}");
         }
+    }
+
+    /// `keep_picks`, whether they were kept.
+    fn kept_picks(&self) -> io::Result<()> {
+        self.paths.keep_picks(self.agents.iter().map(|a| (a.name.as_str(), a.model.as_deref(), a.effort.as_deref())))
     }
 
     /// /effort @name [LEVEL]: how hard a member thinks, switched at once
@@ -5593,7 +5662,7 @@ impl App {
     /// when it changed (fable #10529).
     fn sign_read(&mut self) {
         let p = harness::login::Provider::Codex;
-        let stamp = p.changed_at();
+        let stamp = Some(p.changed_at());
         if stamp != self.sign_stamp.0 {
             self.sign_stamp = (stamp, p.signed_out(), matches!(p.ready(), Ok(true)));
             // another account's sign-in, with no sign-out seen between:
@@ -5633,8 +5702,6 @@ impl App {
     /// again, what waited goes to them, once each (fable #10488).
     fn sign_state(&mut self) {
         self.sign_read();
-        // a sign-in brings the plan's list: a member on a model not in it moves
-        self.fit_native();
         let out = self.logging_out || self.sign_stamp.1;
         // a member moved to another model follows its new one (astra #10582)
         let want = |i: usize| out && !self.agents[i].removed && self.provider_of(i).is_some();
@@ -9525,6 +9592,7 @@ impl App {
             logout_ask: None,
             logout_stop: Arc::new(AtomicBool::new(false)),
             logging_out: false,
+            native_fit: Vec::new(),
             retries: HashMap::new(),
             phases: Default::default(),
             flow_lanes: Default::default(),

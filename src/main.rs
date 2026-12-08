@@ -368,7 +368,7 @@ fn up(args: &[String]) -> std::io::Result<()> {
     while let Some(a) = it.next() {
         match a.as_str() {
             "--members" => members = Some(it.next().ok_or_else(|| usage("up"))?.clone()),
-            "--model" => opts.model = Some(collab::harness::native_of(it.next().ok_or_else(|| usage("up"))?).into_owned()),
+            "--model" => opts.model = Some(it.next().ok_or_else(|| usage("up"))?.clone()),
             "--permission-mode" => opts.permission_mode = Some(it.next().ok_or_else(|| usage("up"))?.clone()),
             "--resume" => {
                 let (n, s) = it.next().and_then(|v| v.split_once('=')).ok_or_else(|| usage("up"))?;
