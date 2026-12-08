@@ -1691,7 +1691,7 @@ impl App {
         self.entry("collab", None, Kind::Info, text, String::new());
     }
 
-    /// The Spend sheet's days, read again: a turn ended, or collab started.
+    /// The Spend sheet's days, read as collab starts.
     fn read_days(&mut self) {
         match self.hub.write(|s| s.days(DAYS)) {
             Ok(days) => {
@@ -2375,12 +2375,30 @@ impl App {
     /// waits on its spend gets it, on the receipt and as the task's cost.
     /// Keeps member `i`'s turn as it ended, so a restart carries on from
     /// it: its spend, its context and what its requests used.
+    /// Keeps member i's turn, and adds its spend to today's on the Spend
+    /// sheet: the days are read in all only as collab starts (task 1001).
     fn keep_turn(&mut self, i: usize) {
         let a = &mut self.agents[i];
         let (spent, base, context, used) = (a.cost(), a.base(), a.context, std::mem::take(&mut a.used));
         let name = &a.name;
-        if let Err(e) = self.hub.write(|s| s.add_turn(name, spent, base, context, used)) {
-            crate::log!("collab: @{name}'s turn: {e}");
+        match self.hub.write(|s| s.add_turn(name, spent, base, context, used)) {
+            Ok(turn) => {
+                // a new day: the window moves on in memory, the days
+                // skipped at $0
+                let today = chrono::Local::now().date_naive();
+                if self.days.last().is_none_or(|&(day, _)| day != today) {
+                    let old = std::mem::take(&mut self.days);
+                    self.days = (0..DAYS)
+                        .rev()
+                        .map(|back| today - chrono::Days::new(back as u64))
+                        .map(|day| (day, old.iter().find(|&&(d, _)| d == day).map_or(0.0, |&(_, v)| v)))
+                        .collect();
+                }
+                if let Some((_, d)) = self.days.last_mut() {
+                    *d += turn;
+                }
+            }
+            Err(e) => crate::log!("collab: @{name}'s turn: {e}"),
         }
     }
 
@@ -3234,7 +3252,6 @@ impl App {
                     self.error(format!("could not reach @{name}: {e}"));
                 }
                 self.keep_turn(i);
-                self.read_days();
                 self.costed(&name);
                 self.over_budget(i);
                 // a turn ended since its last failure: that card's Retry and

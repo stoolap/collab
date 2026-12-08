@@ -1843,6 +1843,13 @@ mod tests {
         turn("dave", 89.0, 0);
         let hub = Hub::new(Session::new(db.clone()).unwrap()).unwrap();
         assert_eq!(hub.write(|s| s.days(3)).unwrap(), vec![0.0, 2.0, 4.25]);
+        // a turn kept now gives its spend as days counts it, which the
+        // Spend sheet adds to today's (task 1001)
+        let add = |name: &str, cost: f64| hub.write(|s| s.add_turn(name, cost, 0.0, 0, [0; 4])).unwrap();
+        assert_eq!(add("dave", 90.5), 1.5);
+        assert_eq!(add("carol", 0.5), 0.0);
+        assert_eq!(add("erin", 7.0), 0.0);
+        assert_eq!(hub.write(|s| s.days(3)).unwrap(), vec![0.0, 2.0, 5.75]);
     }
 
     #[test]

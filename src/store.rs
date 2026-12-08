@@ -1339,11 +1339,14 @@ impl Session {
 
     /// Records member `name`'s turn as it ended: its spend in all, what of
     /// it was in the sessions it left, its context, and what its requests
-    /// used (AgentEvent::Used).
-    pub fn add_turn(&self, name: &str, cost: f64, base: f64, context: u64, used: [u64; 4]) -> Result<()> {
+    /// used (AgentEvent::Used). Returns the turn's spend as days counts
+    /// it: its cost less its turn before, none for its first turn or a
+    /// cost that fell.
+    pub fn add_turn(&self, name: &str, cost: f64, base: f64, context: u64, used: [u64; 4]) -> Result<f64> {
+        let before = self.turns(name, 1)?.first().map_or(cost, |t| t.0);
         let [n, input, cached, output] = used.map(|v| i64::try_from(v).unwrap_or(i64::MAX));
         self.turn_add.execute((name, cost, base, context as i64, n, input, cached, output))?;
-        Ok(())
+        Ok(if cost < before { 0.0 } else { cost - before })
     }
 
     /// What member `name`'s turns used from its first claim of `task` to

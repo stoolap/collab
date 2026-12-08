@@ -1369,14 +1369,12 @@ fn the_spend_sheet_charts_the_days_once_a_turn_spent() {
         app.agent_event(0, crate::agents::AgentEvent::TurnEnd { is_error: false, cost, window: 0, error: String::new() });
     };
     end(&mut app, 1.0);
-    // the days are read as a turn ends, not as the sheet is drawn
-    app.hub.write(|s| s.add_turn("bob", 2.0, 0.0, 0, [0; 4])).unwrap();
-    app.hub.write(|s| s.add_turn("bob", 2.5, 0.0, 0, [0; 4])).unwrap();
     assert!(!sheet(&app).contains("spent each day"));
+    // the next adds its spend to today's as it ends (task 1001)
     end(&mut app, 1.75);
     let s = sheet(&app);
     let today = chrono::Local::now().format("%b %-d").to_string();
-    for want in ["spent each day, the last 14; today $1.25", &format!("{today}: $1.25")] {
+    for want in ["spent each day, the last 14; today $0.75", &format!("{today}: $0.75")] {
         assert!(s.contains(want), "{want} missing: {s}");
     }
 }

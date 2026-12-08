@@ -622,6 +622,30 @@ fn a_member_s_text_grows_as_it_is_written_and_comes_once() {
 }
 
 #[test]
+fn a_turns_spend_is_added_to_today_without_reading_the_days_again() {
+    let mut app = app();
+    app.read_days();
+    let end = |app: &mut App, cost: f64| {
+        app.agents[0].status = Status::Working;
+        app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost, window: 0, error: String::new() });
+    };
+    let today = |app: &App| app.days.last().map(|d| d.1);
+    // the first turn counts none, the next its spend over the first
+    end(&mut app, 1.0);
+    end(&mut app, 2.5);
+    assert_eq!(today(&app), Some(1.5));
+    // a turn three days on moves the window in memory: the days skipped
+    // are $0, the $1.50 stays on its own day, the turn's $0.50 is today's
+    let now = chrono::Local::now().date_naive();
+    let back = |n: u64| now - chrono::Days::new(n);
+    app.days = (3..DAYS as u64 + 3).rev().map(|n| (back(n), 0.0)).collect();
+    app.days.last_mut().unwrap().1 = 1.5;
+    end(&mut app, 3.0);
+    assert_eq!(app.days.len(), DAYS);
+    assert_eq!(app.days[DAYS - 4..], [(back(3), 1.5), (back(2), 0.0), (back(1), 0.0), (now, 0.5)]);
+}
+
+#[test]
 fn a_members_context_is_asked_on_its_own_once() {
     let mut app = app();
     app.tern = true;
