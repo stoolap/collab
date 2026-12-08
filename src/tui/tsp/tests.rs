@@ -564,28 +564,22 @@ fn a_sign_in_is_offered_only_when_none_lets_a_member_run() {
     use crate::harness::native::login::{sign_in_fake, sign_out_fake};
     use crate::harness::native::models;
     let home = tempfile::tempdir().unwrap();
-    // a plan's list kept from before: its row shows in every state
-    let keep = || {
-        let sol = models::Model { slug: "gpt-6.2-sol".into(), display_name: "GPT-6.2 Sol".into(), window: None };
-        std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&[sol]).unwrap()).unwrap();
-    };
-    keep();
     models::HOME.set(Some(home.path().to_owned()));
     let mut app = app();
     let area = ratatui::layout::Rect::new(0, 0, 160, 45);
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 45)).unwrap();
     // where each shows it: tern's two pickers, the terminal's two, the
     // /spawn usage in tern's stream and in the terminal's; then whether the
-    // four pickers mark the native row as needing it (astra #10758)
+    // four pickers list the plan's model (astra #10783)
     let mut offered = |app: &mut App| {
         let button = crate::harness::login::Provider::Codex.button();
-        let marked = "GPT-6.2 Sol · needs sign-in";
+        let row = "native/gpt-6.2-sol";
         (app.panel, app.tern) = (None, false);
         app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
         let (mut shown, mut marks) = (Vec::new(), Vec::new());
         for json in [app.model_picker(0).to_json().to_string(), app.members_picker().to_json().to_string()] {
             shown.push(json.contains(button));
-            marks.push(json.contains(marked));
+            marks.push(json.contains(row));
         }
         for panel in [None, Some(crate::tui::Panel::Model(0))] {
             term.draw(|f| match panel {
@@ -595,7 +589,7 @@ fn a_sign_in_is_offered_only_when_none_lets_a_member_run() {
             .unwrap();
             let text = crate::tui::buffer_text(term.backend().buffer(), false);
             shown.push(text.contains(button));
-            marks.push(text.contains(marked));
+            marks.push(text.contains(row));
         }
         app.panel = None;
         app.submit("/spawn");
@@ -607,13 +601,16 @@ fn a_sign_in_is_offered_only_when_none_lets_a_member_run() {
         shown.extend(marks);
         shown
     };
-    assert_eq!(offered(&mut app), [true; 10], "none kept");
+    // the button where no model of the plan is listed, the model where no
+    // button: a sign-in lists the plan's models, a sign-out takes them
+    let want = |button: bool| [[button; 6].as_slice(), &[!button; 4]].concat();
+    assert_eq!(offered(&mut app), want(true), "none kept");
     sign_in_fake(home.path());
-    assert_eq!(offered(&mut app), [false; 10], "signed in");
-    // a sign-out takes the list with it; one listed again keeps its row
+    let sol = models::Model { slug: "gpt-6.2-sol".into(), display_name: "GPT-6.2 Sol".into(), window: None };
+    std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&[sol]).unwrap()).unwrap();
+    assert_eq!(offered(&mut app), want(false), "signed in");
     sign_out_fake(home.path(), true);
-    keep();
-    assert_eq!(offered(&mut app), [true; 10], "signed out");
+    assert_eq!(offered(&mut app), want(true), "signed out");
 }
 
 #[test]

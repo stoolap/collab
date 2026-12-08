@@ -840,9 +840,6 @@ fn model_ids() -> impl Iterator<Item = String> {
     model_rows().map(|(m, _)| m)
 }
 
-/// A picker row's note on a model that needs a sign-in first.
-const NEEDS_SIGN_IN: &str = "needs sign-in";
-
 fn sign_in_choice(id: &str) -> Option<harness::login::Provider> {
     harness::login::Provider::named(id.strip_prefix("login:")?)
 }
@@ -5347,19 +5344,10 @@ impl App {
         harness::login::Provider::ALL.into_iter().filter(move |_| !ready)
     }
 
-    /// The model pickers' rows: `model_rows`, each that needs a sign-in
-    /// marked so (astra #10758), then a sign-in that is needed.
+    /// The model pickers' rows: `model_rows`, then a sign-in that is
+    /// needed.
     fn picker_models(&self) -> impl Iterator<Item = (String, String)> + use<> {
-        let ready = self.sign_stamp.2;
-        model_rows()
-            .map(move |(m, name)| {
-                if ready || harness::login::Provider::for_model(&m).is_none() {
-                    return (m, name);
-                }
-                let name = if name.is_empty() { NEEDS_SIGN_IN.to_owned() } else { format!("{name} · {NEEDS_SIGN_IN}") };
-                (m, name)
-            })
-            .chain(self.sign_in_rows().map(|p| (format!("login:{}", p.id()), p.button().to_owned())))
+        model_rows().chain(self.sign_in_rows().map(|p| (format!("login:{}", p.id()), p.button().to_owned())))
     }
 
     /// Reads whether the person signed out of codex, here or outside, and
