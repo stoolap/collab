@@ -47,6 +47,7 @@ mod gitdiff;
 mod matches;
 mod refs;
 mod secrets;
+mod setup;
 mod term;
 mod testrun;
 mod tsp;
@@ -907,7 +908,14 @@ fn load_roles(paths: &Paths, hub: &Hub) {
     hub.set_roles(paths.roles().into_iter().filter_map(|(n, r)| Some((n, Role::parse(&r)?))).collect());
 }
 
-pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bool> {
+pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool) -> io::Result<bool> {
+    let mut tsp = tsp::connect();
+    if setup && !setup::run(tsp.as_mut())? {
+        if let Some(session) = tsp {
+            session.close().map_err(io::Error::other)?;
+        }
+        return Ok(false);
+    }
     paths.make_data()?;
     opts.name = std::fs::read_to_string(paths.data.join(NAME_FILE)).ok().map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
     crate::log::to_file(&paths.data.join("collab.log"))?;
@@ -922,7 +930,6 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
     forward(agent_rx, tx.clone(), |(i, e)| Ev::Agent(i, e));
 
     // in tern the session reads the keys
-    let tsp = tsp::connect();
     if tsp.is_none() {
         // asked before the keys' reader starts, which would take the answer
         LIGHT.store(light_ground(), std::sync::atomic::Ordering::Relaxed);

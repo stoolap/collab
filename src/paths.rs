@@ -86,6 +86,11 @@ impl Paths {
         (!names.is_empty()).then(|| names.to_owned())
     }
 
+    /// Setup only applies to a new group, even if an older group has no roster.
+    pub fn has_group(&self) -> bool {
+        ["db", MEMBERS, PICKS, ROLES].iter().any(|file| self.data.join(file).exists())
+    }
+
     /// Keeps the members the group runs with, for the next start.
     pub fn keep_members(&self, names: &[String]) -> io::Result<()> {
         whole(&self.data.join(MEMBERS), &names.join(","))

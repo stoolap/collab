@@ -379,6 +379,7 @@ fn up(args: &[String]) -> std::io::Result<()> {
         }
     }
     let paths = Paths::for_dir(Path::new(dir))?;
+    let setup = members.is_none() && opts.model.is_none() && opts.resume.is_empty() && !paths.has_group();
     // without --members, the group goes on with the members it last ran with here
     let members = members.or_else(|| paths.last_members()).unwrap_or_else(|| "alice,bob,carol".into());
     let mut names: Vec<String> = members.split(',').map(|n| n.trim().to_owned()).filter(|n| !n.is_empty()).collect();
@@ -398,7 +399,7 @@ fn up(args: &[String]) -> std::io::Result<()> {
     }
     #[cfg(windows)]
     windows_restarts()?;
-    if tui::run(paths, names, opts)? {
+    if tui::run(paths, names, opts, setup)? {
         // the same command again, from the file a new build may have replaced
         #[cfg(unix)]
         {

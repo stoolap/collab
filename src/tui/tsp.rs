@@ -25,7 +25,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use tern_sdk::ui::{self, Side, Span, Tone, View};
 use tern_sdk::{Input, Key, Node, Options, Session, SurfaceOptions, wire::RevealAt, wire::feature};
 
-use super::{App, AskState, Ev, Filter, Kind, Mark, Panel, ToolState, activity, board_item, cut, part_of, poll_item, stale};
+use super::{App, AskState, Ev, Filter, Kind, Mark, Panel, ToolState, activity, board_item, cut, part_of, poll_item, setup, stale};
 use crate::agents::{Agent, Job, Status};
 
 mod cards;
@@ -310,6 +310,8 @@ fn step_said(kind: &str, body: &str) -> &'static str {
 // Debug: a button's use is counted by its variant's name
 #[derive(Clone, Debug)]
 pub(super) enum Msg {
+    /// First-run actions, before the group is open.
+    Setup(setup::Action),
     /// tern submits text into the composer.
     Send(String),
     /// Native editing: UTF-16 `[from, to)` becomes the text, the caret goes
@@ -510,6 +512,7 @@ impl App {
     pub(super) fn on_msg(&mut self, m: Msg) -> Effect {
         let mut fx = Effect::default();
         match m {
+            Msg::Setup(_) => {}
             Msg::Inbox => {
                 self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Inbox)).then_some((Panel::Inbox, 0));
             }
