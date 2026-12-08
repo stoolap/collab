@@ -680,6 +680,24 @@ fn the_spend_seg_opens_what_the_group_spent() {
     assert_eq!(alice, [serde_json::json!(1.0), serde_json::json!(0.5), serde_json::Value::Null]);
     let tips = p["tips"][0].to_string();
     assert!(tips.contains("@alice 14:00: 2 calls") && tips.contains("@alice 14:10: 1 call\""), "{tips}");
+    // past MERGE_POINTS merges the line has the last ones, the tile all
+    // of them (task 1002)
+    for task in 10..10 + MERGE_POINTS as i64 {
+        app.hub.add_metric(task, "collab", "group cost", task as f64, Some("$"), None, None).unwrap();
+    }
+    let o = sheet(&app);
+    assert_eq!(o["c"][0]["c"][1]["c"][2]["p"]["text"], serde_json::json!(format!("mean of {}", MERGE_POINTS + 2)));
+    let p = &o["c"][1]["p"];
+    assert_eq!(p["series"].as_array().unwrap().len(), MERGE_POINTS);
+    let summary = format!("each merge's group cost, the {MERGE_POINTS} highest-numbered tasks, $10.00 → ${:.2}", (9 + MERGE_POINTS) as f64);
+    assert_eq!(p["summary"], serde_json::json!(summary));
+    // a low-numbered task merged last: in the tile's mean, not in the
+    // line of the highest-numbered tasks, as its summary says
+    app.hub.add_metric(5, "collab", "group cost", 50.0, Some("$"), None, None).unwrap();
+    let o = sheet(&app);
+    assert_eq!(o["c"][0]["c"][1]["c"][2]["p"]["text"], serde_json::json!(format!("mean of {}", MERGE_POINTS + 3)));
+    let p = &o["c"][1]["p"];
+    assert_eq!((p["series"].as_array().unwrap().len(), &p["summary"]), (MERGE_POINTS, &serde_json::json!(summary)));
     app.key(KeyEvent::from(KeyCode::Esc));
     assert!(app.panel.is_none());
 }

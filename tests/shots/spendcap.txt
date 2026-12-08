@@ -1,0 +1,17 @@
+# the Spend sheet past 120 merges (task 1002): the cost line has the last
+# 120, its summary says so; the Merge tile is the mean of all 130
+type "@ann go"
+key Return
+settle 1
+# real time for the measurements, sent ten at a time: one long run of
+# calls has its connection reset
+split down
+run "sleep 15" done
+run "sleep 15" done
+run "sleep 15" done
+close
+settle 2
+# the $ seg in the composer's bar
+click 667 648
+settle 2
+shot spend

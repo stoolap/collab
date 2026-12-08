@@ -51,6 +51,8 @@ pub(super) const COMMITS_SHOWN: usize = 5;
 const COPY_SHOWN: usize = 20;
 /// How many of the last tasks done the board lists under "finished".
 const FINISHED: usize = 10;
+/// How many of the last merges the Spend sheet's cost line shows.
+const MERGE_POINTS: usize = 120;
 /// The composer's id: `dock` region, key `ed`.
 const EDITOR: &str = "dock.line.ed";
 /// The reply under a post read in My messages.
@@ -2151,8 +2153,16 @@ impl App {
         // as before 359 every one was
         self.hub
             .measured(|all| {
-                let of = |name: &str| all.iter().filter(|m| m.name == name && m.last > 0.0).map(|m| m.last).collect::<Vec<f64>>();
-                (of("group cost"), of("cost"))
+                // one pass over them: there can be 100k (task 1002)
+                let (mut merges, mut tasks) = (Vec::new(), Vec::new());
+                for m in all.iter().filter(|m| m.last > 0.0) {
+                    match m.name.as_str() {
+                        "group cost" => merges.push(m.last),
+                        "cost" => tasks.push(m.last),
+                        _ => {}
+                    }
+                }
+                (merges, tasks)
             })
             .unwrap_or_default()
     }
@@ -2202,8 +2212,13 @@ impl App {
             }
         }
         if merges.len() > 1 {
-            let points: Vec<_> = merges.iter().map(|&value| ui::Point { value, ..ui::Point::default() }).collect();
-            let summary = format!("each merge's group cost, ${:.2} → ${:.2}", merges[0], merges[merges.len() - 1]);
+            // in task order, the last MERGE_POINTS, as the terminal's line
+            // has the last that fit: each point is a node a frame (task
+            // 1002); an old task merged late is left out with the rest
+            let shown = &merges[merges.len().saturating_sub(MERGE_POINTS)..];
+            let points: Vec<_> = shown.iter().map(|&value| ui::Point { value, ..ui::Point::default() }).collect();
+            let last = if shown.len() < merges.len() { format!(", the {} highest-numbered tasks", shown.len()) } else { String::new() };
+            let summary = format!("each merge's group cost{last}, ${:.2} → ${:.2}", shown[0], shown[shown.len() - 1]);
             rows.push(ui::chart(ui::ChartKind::Line).series(points).summary(summary).unit("$").last(true).key("merges").into());
         }
         // what the group spent each day, from the turns kept, so it outlives
