@@ -892,6 +892,10 @@ mod tests {
     ) -> (Native, Receiver<(usize, AgentEvent)>, tempfile::TempDir, Sender<()>) {
         let dir = tempfile::tempdir().unwrap();
         let (tx, events) = mpsc::channel();
+        let store = Session::new(db).unwrap();
+        let mut items = Vec::new();
+        store.items_of("s1", &mut items).unwrap();
+        let (instructions, specs) = store.prompt_of("s1").unwrap().map_or_else(|| (BASE.into(), tools(true, false)), |(text, specs)| (text, kept_tools(specs)));
         let own = Own {
             name: "ann".into(),
             dir: dir.path().into(),
@@ -899,8 +903,8 @@ mod tests {
             data: dir.path().join("data"),
             url: url.into(),
             session: "s1".into(),
-            instructions: BASE.into(),
-            specs: tools(true, false),
+            instructions,
+            specs,
             no_images: None,
             web_ok: false,
             place: String::new(),
@@ -910,7 +914,7 @@ mod tests {
             mode: "auto".into(),
             live: Arc::new(Live::default()),
             login: SignIn { ix: 0, events: tx.clone(), reply: Reply::NotAsked, starting: false, login: Ok(login) },
-            store: Session::new(db).unwrap(),
+            store,
             context: 0,
             auto: true,
             collab: Collab(None),
@@ -924,7 +928,7 @@ mod tests {
         let (go, held) = mpsc::channel::<()>();
         let thread = std::thread::spawn(move || {
             let _ = held.recv();
-            run(own, Vec::new(), &rx, &answered, &flag, &hint_, &cut_, &mut |e| {
+            run(own, items, &rx, &answered, &flag, &hint_, &cut_, &mut |e| {
                 let _ = tx.send((0, e));
             });
             let _ = tx.send((0, AgentEvent::Exited));
@@ -962,6 +966,44 @@ mod tests {
 
     fn texts(body: &Value) -> Vec<String> {
         body["input"].as_array().unwrap().iter().map(|i| i["content"][0]["text"].as_str().unwrap_or_default().to_owned()).collect()
+    }
+
+    #[test]
+    fn a_new_attachment_names_the_native_tool_only_if_the_session_has_it() {
+        use super::super::turn::tests::{answer, server};
+        let old = "#1 semih [say] See [image: /tmp/my shot.png (open it with Read)]";
+        let new = "#1 semih [say] See [image: /tmp/my shot.png (open it with view_image)]";
+        let old_user = item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": old}]}));
+        for (specs, expected) in [(None, old), (Some(tools(false, false)), old), (Some(tools(true, false)), new)] {
+            let db = stoolap::Database::open_in_memory().unwrap();
+            crate::store::init_schema(&db).unwrap();
+            let store = Session::new(db.clone()).unwrap();
+            store.prompt_set("s1", BASE, specs.as_deref().map(RawValue::get)).unwrap();
+            store.items_add("s1", std::slice::from_ref(&old_user)).unwrap();
+            let (url, got) = server(vec![Some(answer("ok")), Some(answer("continue")), Some(answer("ok"))]);
+            let (mut n, events, _dir, go) = member_at(&url, Some("native/gpt-test"), db.clone());
+            drop(go);
+            n.send(old, &FROM_SEMIH).unwrap();
+            let (end, next) = turn_and_next(&events, Duration::from_secs(5));
+            assert_eq!(end.last().map(String::as_str), Some("end: false "));
+            assert_eq!(next.as_deref(), Some("suggestion: continue"));
+            drop(n);
+            let mut kept = Vec::new();
+            store.items_of("s1", &mut kept).unwrap();
+            assert_eq!(kept[0].get(), old_user.get());
+            let (mut n, events, _dir, go) = member_at(&url, Some("native/gpt-test"), db);
+            drop(go);
+            n.send("continue", &NO_MODEL).unwrap();
+            let (end, _) = turn_and_next(&events, Duration::ZERO);
+            assert_eq!(end.last().map(String::as_str), Some("end: false "));
+            let got = got.lock().unwrap();
+            assert_eq!(got.len(), 3);
+            let from_store: Value = serde_json::from_str(kept[1].get()).unwrap();
+            for request in got.iter() {
+                assert_eq!(texts(request)[..2], [old, expected]);
+                assert_eq!(request["input"][1], from_store);
+            }
+        }
     }
 
     /// semih #9966: after a turn @semih's post started, one request on the

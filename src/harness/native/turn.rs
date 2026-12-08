@@ -341,6 +341,47 @@ fn has_web(specs: &RawValue) -> bool {
     specs.get().strip_suffix(']').is_some_and(|s| s.ends_with(WEB_SEARCH))
 }
 
+/// Change the hint on a new attachment only when this session has the tool.
+/// Its kept items and the group's copy of the message stay as they were.
+fn attachment_hint<'a>(text: &'a str, specs: &RawValue) -> Cow<'a, str> {
+    const OPEN: &str = "[image: ";
+    const READ: &str = " (open it with Read)]";
+    const VIEW: &str = " (open it with view_image)]";
+    if !text.contains(OPEN) || !specs.get().contains(r#"{"type":"function","name":"view_image","#) {
+        return Cow::Borrowed(text);
+    }
+    let (mut at, mut copied) = (0, 0);
+    let mut out = None;
+    for line in text.split_inclusive('\n') {
+        let body = line.strip_prefix('#').and_then(|s| s.split_once("] ")).map_or(line, |(_, body)| body);
+        if !body.trim_start().starts_with('>') {
+            let mut from = 0;
+            for (end, _) in line.match_indices(READ) {
+                let next = end + READ.len();
+                if let Some((before, path)) = line[from..end].rsplit_once(OPEN)
+                    && (before.is_empty() || before.ends_with(char::is_whitespace))
+                    && !path.trim().is_empty()
+                    && (next == line.len() || line[next..].starts_with(char::is_whitespace))
+                {
+                    let out = out.get_or_insert_with(|| String::with_capacity(text.len() + VIEW.len() - READ.len()));
+                    out.push_str(&text[copied..at + end]);
+                    out.push_str(VIEW);
+                    copied = at + next;
+                }
+                from = next;
+            }
+        }
+        at += line.len();
+    }
+    match out {
+        Some(mut out) => {
+            out.push_str(&text[copied..]);
+            Cow::Owned(out)
+        }
+        None => Cow::Borrowed(text),
+    }
+}
+
 /// A kept prefix without the web search and its line, the rest as it
 /// was: AGENTS.md and the tools are not made again (astra #10483).
 fn unweb(instructions: &str, specs: &RawValue) -> (String, Box<RawValue>) {
@@ -706,6 +747,7 @@ impl Member<'_> {
     /// Runs the turn for `text` on `items`, the conversation, which it adds
     /// to; tells `emit` what happens, the turn's end last.
     pub fn turn(&mut self, text: &str, set: &Settings, items: &mut Vec<Box<RawValue>>, emit: &mut dyn FnMut(AgentEvent)) {
+        let text = attachment_hint(text, self.specs);
         let user = item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}));
         // Authentication can stop before the first request. Keep the user
         // item before that wait, including when a compaction comes first.
@@ -1345,6 +1387,21 @@ pub(super) mod tests {
     pub(in super::super) fn calls(id: &str, name: &str, args: Value) -> String {
         let call = serde_json::json!({"type": "function_call", "call_id": id, "name": name, "arguments": args.to_string()});
         sse(&[serde_json::json!({"type": "response.output_item.done", "item": call}), done(50)])
+    }
+
+    #[test]
+    fn attachment_hint_leaves_prose_quotes_and_partial_markers_alone() {
+        let specs = specs(&[], true, false);
+        let untouched = "Use the words (open it with Read)] without a marker.\n\
+                         > [image: /one.png (open it with Read)]\n\
+                         #1 semih [say] > [image: /two.png (open it with Read)]\n\
+                         The marker is `[image: /three.png (open it with Read)]`.\n\
+                         [image:  (open it with Read)]\n\
+                         [image: /four.png\n(open it with Read)]\n";
+        assert!(matches!(attachment_hint(untouched, &specs), Cow::Borrowed(s) if s == untouched));
+        let attachments = "See [image: /one.png (open it with Read)] and [image: /İki [3].png (open it with Read)]\n";
+        let expected = "See [image: /one.png (open it with view_image)] and [image: /İki [3].png (open it with view_image)]\n";
+        assert_eq!(attachment_hint(&format!("{untouched}{attachments}"), &specs), format!("{untouched}{expected}"));
     }
 
     /// collab's tools: each call is named in it, and answered `{name} ran`.
