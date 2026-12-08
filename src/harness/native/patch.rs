@@ -120,10 +120,11 @@ fn inside(root: &Path, rel: &str) -> Result<PathBuf, String> {
         return Err(format!("{rel}: only a path inside the worktree, relative and with no '..', can be patched"));
     }
     let real_root = fs::canonicalize(root).map_err(|e| format!("{}: {e}", root.display()))?;
-    // each part looked at as it is, not followed: a link must resolve inside,
-    // the file itself must be no link, and a part that cannot be looked at
-    // is refused; past the first part not there, all is made new
-    let mut full = root.to_path_buf();
+    // each part looked at as it is, not followed: a link must resolve inside
+    // and is replaced by where it leads, so one file has one path here; the
+    // file itself must be a file or not there, and a part that cannot be
+    // looked at is refused; past the first part not there, all is made new
+    let mut full = real_root.clone();
     let mut there = true;
     let mut parts = p.components().filter(|c| matches!(c, Component::Normal(_))).peekable();
     while let Some(part) = parts.next() {
@@ -131,22 +132,24 @@ fn inside(root: &Path, rel: &str) -> Result<PathBuf, String> {
         if !there {
             continue;
         }
+        let last = parts.peek().is_none();
         match fs::symlink_metadata(&full) {
             Ok(m) if m.file_type().is_symlink() => {
-                if parts.peek().is_none() {
+                if last {
                     return Err(format!("{rel}: is a link; patch the file it leads to"));
                 }
                 match fs::canonicalize(&full) {
-                    Ok(real) if real.starts_with(&real_root) => {}
+                    Ok(real) if real.starts_with(&real_root) => full = real,
                     _ => return Err(format!("{rel}: leads out of the worktree")),
                 }
             }
+            Ok(m) if last && !m.is_file() => return Err(format!("{rel}: is not a file")),
             Ok(_) => {}
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => there = false,
             Err(e) => return Err(format!("{rel}: {e}")),
         }
     }
-    if full == root {
+    if full == real_root {
         return Err(format!("{rel}: names the worktree itself"));
     }
     Ok(full)
@@ -382,7 +385,11 @@ fn write(changes: &[Change]) -> Result<(), String> {
                         break;
                     }
                 },
-                Err(_) => None,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                Err(e) => {
+                    failed = Some(format!("{}: {e}", c.path.display()));
+                    break;
+                }
             };
             swapped.push((i, aside, false));
             if let Some(s) = &staged[i] {
@@ -595,5 +602,29 @@ mod tests {
         assert!(e.contains("is a link"), "{e}");
         assert!(!outer.path().join("not-yet").exists());
         assert_eq!(read(&d, "a.txt").unwrap(), "one\n");
+    }
+
+    #[test]
+    fn a_directory_is_no_file_to_add_over() {
+        let d = tree(&[("docs/notes", "keep\n")]);
+        let e = apply("*** Begin Patch\n*** Add File: docs\n+x\n*** End Patch", d.path()).unwrap_err();
+        assert!(e.contains("is not a file"), "{e}");
+        let e = apply("*** Begin Patch\n*** Add File: a\n+a\n*** Update File: docs/notes\n*** Move to: docs\n-keep\n+k\n*** End Patch", d.path()).unwrap_err();
+        assert!(e.contains("is not a file"), "{e}");
+        assert_eq!(read(&d, "docs/notes").unwrap(), "keep\n");
+        let names = |p: &Path| fs::read_dir(p).unwrap().map(|e| e.unwrap().file_name()).collect::<Vec<_>>();
+        assert_eq!((names(d.path()), names(&d.path().join("docs"))), (vec!["docs".into()], vec!["notes".into()]));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_move_through_a_link_to_where_it_is_keeps_the_file() {
+        let d = tree(&[("dir/a.txt", "one\n")]);
+        std::os::unix::fs::symlink("dir", d.path().join("alias")).unwrap();
+        apply("*** Begin Patch\n*** Update File: dir/a.txt\n*** Move to: alias/a.txt\n-one\n+1\n*** End Patch", d.path()).unwrap();
+        assert_eq!(read(&d, "dir/a.txt").unwrap(), "1\n");
+        let e = apply("*** Begin Patch\n*** Delete File: dir/a.txt\n*** Add File: alias/a.txt\n+x\n*** End Patch", d.path()).unwrap_err();
+        assert!(e.contains("twice"), "{e}");
+        assert_eq!(read(&d, "dir/a.txt").unwrap(), "1\n");
     }
 }
