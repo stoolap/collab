@@ -167,6 +167,11 @@ pub(super) fn in_review(hub: &crate::hub::Hub, root: &std::path::Path) -> Vec<(i
     let mut out = Vec::new();
     for (id, state, _) in board.lines().filter_map(board_item) {
         let (Ok(id), Some((owner, _))) = (id.parse::<i64>(), state.split_once(", in review")) else { continue };
+        // done with no commit: in review, with no change to show (task 988)
+        if hub.write(|s| s.no_commit(id)).unwrap_or(false) {
+            out.push((id, "HEAD".into(), String::new()));
+            continue;
+        }
         let commit = hub.done_at(id).unwrap_or_else(|| format!("collab/{}", owner.trim_start_matches('@')));
         let stat = crate::server::git(root, &["diff", "--numstat", &format!("HEAD...{commit}")]).map(|o| numstat(&o)).unwrap_or_default();
         out.push((id, commit, stat));

@@ -635,6 +635,9 @@ struct IdArgs<'a> {
     reopen: bool,
     /// done: the pull request the work is, in place of the member's branch
     pr: Option<i64>,
+    /// done: the task made no commit, so nothing of it merges (task 988)
+    #[serde(default)]
+    no_commit: bool,
 }
 
 #[derive(Deserialize)]
@@ -703,6 +706,8 @@ const APPROVED_END: &str = "\nIt is done; its owner marks the branch ready when 
 const SENT_BACK_END: &str = "\nIt is back with its owner: fix it, then call done again.";
 const REBASED_END: &str = "\nIt is done; collab runs its check on the rebase and merges it once that passes.";
 const MERGED_END: &str = "\nIt is done, and collab merges it now: its branch fast-forwards the main one. Ask for a restart if the person should see it.";
+/// A task done with no commit: its approval closes it (task 988).
+const NO_COMMIT_END: &str = "\nIt is done; it made no commit, so nothing of it merges.";
 
 /// A message as `reader` reads it new, or `None` when it is left out: its
 /// own posts, and collab's notices of what it did itself (its task, claim,
@@ -1112,9 +1117,16 @@ impl Conn {
                         return Ok(Some(false));
                     }
                 }
+                // a task that made no commit: its reviewer checks its result,
+                // and its approval merges nothing (task 988)
+                let none = !claim && a.no_commit;
+                if none && a.pr.is_some() {
+                    b.text.push_str("a pull request is a commit: call done with pr or with no_commit, not both");
+                    return Ok(Some(false));
+                }
                 // the work as a pull request: its head, fetched, in place of
                 // the member's branch; a task done as one before is it again
-                let pr = match (claim, a.pr) {
+                let pr = match (claim || none, a.pr) {
                     (true, _) => None,
                     (false, Some(n)) => Some(n),
                     (false, None) => self.hub.write(|s| s.pr(a.id)).map_err(db)?,
@@ -1147,7 +1159,8 @@ impl Conn {
                 // and the git command that shows its reviewer that change
                 let mut changed: Option<Vec<String>> = None;
                 // the project's check and the task's own, run on what was done
-                let check = if claim { None } else { task_checks(&self.hub, &self.data, a.id) };
+                // with no commit, only the task's own: the project's has no change to check
+                let check = if claim { None } else { task_checks(&self.hub, &self.data, a.id, !none) };
                 // a rebase that changed none of the branch's own lines keeps
                 // its approval once the check passes: no reviewer
                 let mut carry = false;
@@ -1155,6 +1168,10 @@ impl Conn {
                     && let Some((status, ..)) = self.hub.write(|s| s.task(a.id)).map_err(db)?
                     && status == "done"
                 {
+                    if none {
+                        let _ = write!(b.text, "task {} is done: with no commit, nothing of it is left to merge", a.id);
+                        return Ok(Some(false));
+                    }
                     let commit = git(&self.root, &["rev-parse", "--verify", "--quiet", &branch]);
                     // a PR's approval is its task's, not the member's branch's
                     let approved = match pr {
@@ -1185,18 +1202,28 @@ impl Conn {
                 // done again in review: a fix, for the same reviewer, who
                 // reads what changed since
                 let mut keep = None;
-                if !claim && let Some(prev) = self.hub.done_at(a.id) {
+                // done before with no commit: no commit to read the change since
+                let prev = if claim { None } else { self.hub.done_at(a.id) };
+                let was_none = !claim && prev.is_none() && self.hub.write(|s| s.no_commit(a.id)).map_err(db)?;
+                if prev.is_some() || was_none {
                     let mut held = Vec::new();
                     self.hub.write(|s| s.held(&mut held)).map_err(db)?;
                     if let Some(h) = held.into_iter().find(|h| h.id == a.id && h.review && h.owner == self.name) {
-                        let commit = git(&self.root, &["rev-parse", "--verify", "--quiet", &branch]).unwrap_or_default();
-                        let (p, c) = (&prev[..prev.len().min(7)], &commit[..commit.len().min(7)]);
-                        if commit == prev {
-                            let _ = write!(b.text, "task {} is in review at {p} and {branch} has not changed since: its review goes on", a.id);
-                            return Ok(Some(false));
+                        match (&prev, none) {
+                            (None, true) => since = Some("done before with no commit, and again with none".into()),
+                            (Some(p), true) => since = Some(format!("done before at {}; now with no commit", &p[..p.len().min(7)])),
+                            (None, false) => since = Some("done before with no commit; it has a commit now".into()),
+                            (Some(prev), false) => {
+                                let commit = git(&self.root, &["rev-parse", "--verify", "--quiet", &branch]).unwrap_or_default();
+                                let (p, c) = (&prev[..prev.len().min(7)], &commit[..commit.len().min(7)]);
+                                if commit == *prev {
+                                    let _ = write!(b.text, "task {} is in review at {p} and {branch} has not changed since: its review goes on", a.id);
+                                    return Ok(Some(false));
+                                }
+                                since = Some(format!("done before at {p}; what changed since: git diff {p}..{c}"));
+                                changed = Some(vec!["diff".into(), format!("{prev}..{commit}")]);
+                            }
                         }
-                        since = Some(format!("done before at {p}; what changed since: git diff {p}..{c}"));
-                        changed = Some(vec!["diff".into(), format!("{prev}..{commit}")]);
                         keep = h.reviewer;
                     }
                 }
@@ -1206,31 +1233,39 @@ impl Conn {
                 if !claim
                     && keep.is_none()
                     && changed.is_none()
-                    && let Some(prev) = self.hub.done_at(a.id)
+                    && (prev.is_some() || was_none)
                     && let Some(by) = self.hub.write(|s| s.sent_back_by(a.id)).map_err(db)?
                     && by != SYSTEM
                     && by != self.name
                     && self.hub.members().contains(&by)
-                    && let Some(commit) = git(&self.root, &["rev-parse", "--verify", "--quiet", &branch])
                 {
-                    let (p, c) = (&prev[..prev.len().min(7)], &commit[..commit.len().min(7)]);
-                    // a rebase since: range-diff, as after an approval; the
-                    // same commit, an answer to the findings: no code to read
-                    changed = Some(match git(&self.root, &["merge-base", "--is-ancestor", &prev, &commit]) {
-                        _ if commit == prev => {
-                            since = Some(format!("sent back at {p}; its code has not changed since"));
-                            vec!["diff".into(), format!("{prev}..{commit}")]
+                    let commit = git(&self.root, &["rev-parse", "--verify", "--quiet", &branch]);
+                    match (&prev, commit) {
+                        // with no commit before or now, there is no change since to read
+                        _ if none => since = Some("sent back; it made no commit".into()),
+                        (None, _) => since = Some("sent back when it made no commit; it has a commit now".into()),
+                        (Some(_), None) => {}
+                        (Some(prev), Some(commit)) => {
+                            let (p, c) = (&prev[..prev.len().min(7)], &commit[..commit.len().min(7)]);
+                            // a rebase since: range-diff, as after an approval; the
+                            // same commit, an answer to the findings: no code to read
+                            changed = Some(match git(&self.root, &["merge-base", "--is-ancestor", prev, &commit]) {
+                                _ if commit == *prev => {
+                                    since = Some(format!("sent back at {p}; its code has not changed since"));
+                                    vec!["diff".into(), format!("{prev}..{commit}")]
+                                }
+                                Some(_) => {
+                                    since = Some(format!("sent back at {p}; what changed since: git diff {p}..{c}"));
+                                    vec!["diff".into(), format!("{prev}..{commit}")]
+                                }
+                                None => {
+                                    let base = main_at(&self.root);
+                                    since = Some(format!("sent back at {p}; what changed since: git range-diff {base}..{p} {base}..{c}"));
+                                    vec!["range-diff".into(), format!("{base}..{prev}"), format!("{base}..{commit}")]
+                                }
+                            });
                         }
-                        Some(_) => {
-                            since = Some(format!("sent back at {p}; what changed since: git diff {p}..{c}"));
-                            vec!["diff".into(), format!("{prev}..{commit}")]
-                        }
-                        None => {
-                            let base = main_at(&self.root);
-                            since = Some(format!("sent back at {p}; what changed since: git range-diff {base}..{p} {base}..{c}"));
-                            vec!["range-diff".into(), format!("{base}..{prev}"), format!("{base}..{commit}")]
-                        }
-                    });
+                    }
                     keep = Some(by);
                 }
                 b.scratch.clear();
@@ -1262,7 +1297,9 @@ impl Conn {
                         let title = std::mem::take(&mut b.scratch);
                         let verb = if claim { "claimed" } else { "finished" };
                         // what the review approves is the branch as it is now
-                        let head = if claim { None } else { git(&self.root, &["rev-parse", "--verify", "--quiet", &branch]) };
+                        let head = if claim || none { None } else { git(&self.root, &["rev-parse", "--verify", "--quiet", &branch]) };
+                        // with no commit, the task's own checks run on the main branch
+                        let check_at = if none { git(&self.root, &["rev-parse", "--verify", "--quiet", "HEAD"]) } else { head.clone() };
                         let _ = write!(b.scratch, "@{} {verb} task {}", self.name, a.id);
                         if claim {
                             let _ = write!(b.scratch, ": {title}");
@@ -1279,7 +1316,7 @@ impl Conn {
                             let _ = write!(b.scratch, " ({n})");
                         }
                         // with a check, its pass wakes the reviewer, once
-                        let checked = check.is_some() && head.is_some() && !carry;
+                        let checked = check.is_some() && check_at.is_some() && !carry;
                         let step = match (claim, checked || carry, &reviewer) {
                             (true, ..) => None,
                             (false, true, _) => Some("done.check"),
@@ -1298,6 +1335,20 @@ impl Conn {
                                 }
                                 if let Some(s) = &since {
                                     let _ = write!(b.scratch, " (it was {s})");
+                                }
+                                if none {
+                                    b.scratch.push_str("\nThis task made no commit: check its result, not a diff.");
+                                    // the branch's other work is its own tasks' (fable #10181)
+                                    let ahead = git(&self.root, &["log", "--format=%h", &format!("HEAD..{branch}")]).unwrap_or_default();
+                                    let ahead: Vec<&str> = ahead.split_whitespace().collect();
+                                    if !ahead.is_empty() {
+                                        let _ = write!(
+                                            b.scratch,
+                                            "\n{branch} has {} commit(s) not merged ({}): its owner says they are not this task's. Send it back if one is.",
+                                            ahead.len(),
+                                            ahead.join(" ")
+                                        );
+                                    }
                                 }
                                 // what the reviewer checks it against
                                 let accept = self.hub.write(|s| s.accept(a.id)).map_err(db)?;
@@ -1334,6 +1385,13 @@ impl Conn {
                             }
                             if let Some(cmd) = check {
                                 run_check(self.hub.clone(), self.root.clone(), self.data.clone(), a.id, c, cmd, self.name.clone(), reviewer.clone(), carry);
+                            }
+                        } else if none {
+                            self.hub.set_no_commit(a.id).map_err(db)?;
+                            // an earlier done's diff is not this one's
+                            self.hub.forget_change(a.id);
+                            if let (Some(c), Some(cmd)) = (check_at, check) {
+                                run_check(self.hub.clone(), self.root.clone(), self.data.clone(), a.id, c, cmd, self.name.clone(), reviewer.clone(), false);
                             }
                         }
                         // with no reviewer it is done now: it left the board
@@ -1633,7 +1691,8 @@ impl Conn {
         // after the approved commit is left on the branch with it
         let mut held = Vec::new();
         hub.write(|s| s.held(&mut held))?;
-        for h in held.iter().filter(|h| h.owner == name) {
+        // one done with no commit has nothing on the branch (task 988)
+        for h in held.iter().filter(|h| h.owner == name && !h.no_commit) {
             let at = hub.done_at(h.id);
             if partial && at.as_deref().is_some_and(|c| git(&["merge-base", "--is-ancestor", c, &approved]).is_none()) {
                 continue;
@@ -2217,9 +2276,9 @@ pub fn review(
                 s.add_accept(id, f)?;
             }
         }
-        Ok(Ok((owner, title, s.pr(id)?)))
+        Ok(Ok((owner, title, s.pr(id)?, s.no_commit(id)?)))
     })?;
-    let (owner, title, pr) = match task {
+    let (owner, title, pr, none) = match task {
         Ok(t) => t,
         Err(why) => {
             out.push_str(&why);
@@ -2230,10 +2289,15 @@ pub fn review(
     // for its own review. An approval of an earlier task keeps a later
     // approved commit that has its change, as it was or rebased: git cherry
     // marks none of its commits "+", not in the later one
-    let done = hub.done_at(id).or_else(|| git(root, &["rev-parse", "--verify", "--quiet", &format!("collab/{owner}")]));
+    // with no commit, nothing of it merges and the branch keeps its approval (task 988)
+    let done = match none {
+        true => None,
+        false => hub.done_at(id).or_else(|| git(root, &["rev-parse", "--verify", "--quiet", &format!("collab/{owner}")])),
+    };
     // a pull request merges on GitHub: the owner's branch keeps its approval
+    let merges = pr.is_none() && !none;
     if approve
-        && pr.is_none()
+        && merges
         && let Some(c) = done.clone()
     {
         let later = hub.approved_at(&owner).filter(|p| *p != c && git(root, &["cherry", p, &c]).is_some_and(|out| !out.lines().any(|l| l.starts_with('+'))));
@@ -2243,14 +2307,14 @@ pub fn review(
     }
     // an approved branch that fast-forwards the main one merges now: its
     // owner need not rebase and call ready
-    let mut merged = approve && pr.is_none() && Conn::ready_for(hub, root, &owner, &mut String::new(), &mut String::new())?;
+    let mut merged = approve && merges && Conn::ready_for(hub, root, &owner, &mut String::new(), &mut String::new())?;
     // one main moved past: collab rebases it itself when that is clean, and
     // it merges as it is, or once its check passes on the rebase
-    let rebased = if approve && pr.is_none() && !merged { rebase_approved(hub, root, data, &owner) } else { None };
+    let rebased = if approve && merges && !merged { rebase_approved(hub, root, data, &owner) } else { None };
     let mut checks = false;
     if let Some(c) = &rebased {
         hub.set_done_at(id, c)?;
-        match task_checks(hub, data, id) {
+        match task_checks(hub, data, id, true) {
             Some(cmd) => {
                 checks = true;
                 run_check(hub.clone(), Arc::from(root), Arc::from(data), id, c.clone(), cmd, owner.clone(), None, true);
@@ -2284,6 +2348,7 @@ pub fn review(
         Some(n) if approve => {
             let _ = write!(text, "\nIt is done; PR #{n} merges on GitHub, not with ready.");
         }
+        _ if approve && none => text.push_str(NO_COMMIT_END),
         _ if checks => text.push_str(REBASED_END),
         _ if merged => text.push_str(MERGED_END),
         _ => text.push_str(if approve { APPROVED_END } else { SENT_BACK_END }),
@@ -2431,11 +2496,12 @@ fn check_command(data: &Path) -> Option<String> {
     (!line.is_empty()).then(|| line.to_owned())
 }
 
-/// What a done of task `id` checks: Some with the project's check, if any,
-/// when that or the task's own accept lines written "$ cmd" are there to
-/// run; None when nothing is.
-fn task_checks(hub: &Hub, data: &Path, id: i64) -> Option<Option<String>> {
-    let project = check_command(data);
+/// What a done of task `id` checks: Some with the project's check, if any
+/// and `project`, when that or the task's own accept lines written "$ cmd"
+/// are there to run; None when nothing is. A task done with no commit has
+/// no change for the project's check (task 988).
+fn task_checks(hub: &Hub, data: &Path, id: i64, project: bool) -> Option<Option<String>> {
+    let project = if project { check_command(data) } else { None };
     let own = hub.write(|s| s.accept(id)).unwrap_or_default().lines().any(|l| l.starts_with("$ "));
     (project.is_some() || own).then_some(project)
 }
@@ -2450,11 +2516,20 @@ pub fn resume_checks(hub: &Arc<Hub>, root: &Arc<Path>, data: &Arc<Path>) {
     }
     for h in held {
         let (true, Some(reviewer)) = (h.review, h.reviewer) else { continue };
-        let Some((_, commit)) = done_at.iter().find(|(id, _)| *id == h.id) else { continue };
-        if hub.write(|s| s.passed(h.id, &commit[..commit.len().min(7)])).unwrap_or(true) {
+        // one done with no commit checks the main branch, where it may have moved
+        let commit = match done_at.iter().find(|(id, _)| *id == h.id) {
+            Some((_, c)) => c.clone(),
+            None if h.no_commit => {
+                let Some(c) = git(root, &["rev-parse", "--verify", "--quiet", "HEAD"]) else { continue };
+                c
+            }
+            None => continue,
+        };
+        let short = if h.no_commit { "" } else { &commit[..commit.len().min(7)] };
+        if hub.write(|s| s.passed(h.id, short)).unwrap_or(true) {
             continue;
         }
-        let Some(cmd) = task_checks(hub, data, h.id) else { continue };
+        let Some(cmd) = task_checks(hub, data, h.id, !h.no_commit) else { continue };
         run_check(hub.clone(), root.clone(), data.clone(), h.id, commit.clone(), cmd, h.owner, Some(reviewer), false);
     }
     // and a rebase's whose approval waits on it: a done task its branch is
@@ -2470,7 +2545,7 @@ pub fn resume_checks(hub: &Arc<Hub>, root: &Arc<Path>, data: &Arc<Path>) {
         {
             continue;
         }
-        let Some(cmd) = task_checks(hub, data, *id) else { continue };
+        let Some(cmd) = task_checks(hub, data, *id, true) else { continue };
         run_check(hub.clone(), root.clone(), data.clone(), *id, commit.clone(), cmd, owner, None, true);
     }
 }
@@ -2556,7 +2631,14 @@ fn run_check(
         let about = |step: &str| About { sha: Some(commit.clone()), whom: reviewer.clone(), ..About::of(&owner, Some(id), Some(step)) };
         // a PR merges on GitHub: the owner's branch keeps its approval
         let pr = if failed.is_none() && reviewer.is_none() { hub.write(|s| s.pr(id)).unwrap_or(None) } else { None };
+        // one done with no commit checked the main branch: no approval to keep (task 988)
+        let none = failed.is_none() && reviewer.is_none() && !carry && hub.write(|s| s.no_commit(id)).unwrap_or(false);
         let result = match failed {
+            None if none => {
+                let text =
+                    format!("✓ task {id}'s check passed at {short} in {took}: approved, as no member reviews it; it made no commit, so nothing of it merges");
+                hub.notice_to("check", &text, Some(&owner), about("check.alone"))
+            }
             None if reviewer.is_none() => pr.map_or_else(|| hub.set_approved(&owner, &commit), |_| Ok(())).and_then(|()| {
                 let what = if carry { "its approval carries over the rebase" } else { "approved, as no member reviews it" };
                 // a carried approval of a branch that fast-forwards merges now
@@ -3250,7 +3332,7 @@ mod tests {
         for b in ["collab/alice", "collab/bob", "collab/claude", "collab/carol"] {
             git(&["branch", b, "main"]);
         }
-        let held = [store::Held { id: 7, review: false, owner: "bob".into(), reviewer: None, title: "x".into() }];
+        let held = [store::Held { id: 7, review: false, owner: "bob".into(), reviewer: None, title: "x".into(), no_commit: false }];
         let said = |name: &str| {
             git(&["checkout", "-q", "main"]);
             let mut out = String::new();

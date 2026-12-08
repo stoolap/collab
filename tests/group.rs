@@ -1514,6 +1514,132 @@ fn a_fix_after_a_send_back_shows_its_reviewer_only_what_changed() {
     );
 }
 
+/// A repo with an empty base commit on main and the branch collab/alice;
+/// `commit(file)` adds one on that branch and gives its short sha.
+fn no_commit_repo(g: &Group) -> (impl Fn(&[&str]) -> String, impl Fn(&str) -> String) {
+    let git = {
+        let root = g.paths.root.clone();
+        move |args: &[&str]| {
+            let o = std::process::Command::new("git").arg("-C").arg(&root).args(args).output().unwrap();
+            assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+            String::from_utf8_lossy(&o.stdout).trim().to_owned()
+        }
+    };
+    let commit = {
+        let (root, git) = (g.paths.root.clone(), git.clone());
+        move |file: &str| {
+            git(&["checkout", "-q", "collab/alice"]);
+            std::fs::write(root.join(file), format!("{file} line\n")).unwrap();
+            git(&["add", file]);
+            git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", file]);
+            git(&["checkout", "-q", "main"]);
+            git(&["rev-parse", "--short=7", "collab/alice"])
+        }
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"]);
+    git(&["branch", "collab/alice"]);
+    (git, commit)
+}
+
+#[test]
+fn a_task_done_with_no_commit_is_approved_with_nothing_to_merge() {
+    // task 988: a measurement or a cleanup goes through no merge step
+    let g = group();
+    let (git, commit) = no_commit_repo(&g);
+    // the project's check has no change to check: it would fail if it ran
+    std::fs::write(g.paths.data.join("check"), "echo the project's check ran; exit 1\n").unwrap();
+    let base = git(&["rev-parse", "main"]);
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    a.call("task", json!({"title": "lexer"}));
+    a.call("claim", json!({"id": 1}));
+    let other = commit("lexer");
+    a.call("task", json!({"title": "measure"}));
+    a.call("claim", json!({"id": 2}));
+    // a pull request is a commit
+    let (t, err) = a.call("done", json!({"id": 2, "note": "x", "pr": 4, "no_commit": true}));
+    assert!(err && t.contains("not both"), "{t}");
+    let (t, err) = a.call("done", json!({"id": 2, "note": "measured: 3 ms, metric parse_ms", "no_commit": true}));
+    assert!(!err && t.contains("@bob reviews it"), "{t}");
+    // no commit named, no diff to read, no check run; the branch's other
+    // commit is listed as not this task's
+    let (t, _) = b.call("read", json!({}));
+    assert!(t.contains("@alice finished task 2 (measured: 3 ms, metric parse_ms); @bob reviews it"), "{t}");
+    assert!(t.contains("This task made no commit: check its result, not a diff."), "{t}");
+    assert!(t.contains(&format!("collab/alice has 1 commit(s) not merged ({other}): its owner says they are not this task's")), "{t}");
+    assert!(!t.contains("The change of task 2") && !t.contains("check passes"), "{t}");
+    let (t, err) = b.call("review", json!({"id": 2, "approve": true, "note": "the metric is there"}));
+    assert!(!err, "{t}");
+    // the approval closes it: no ready, no merge, the branch not approved
+    let (t, _) = a.call("read", json!({}));
+    assert!(t.contains("It is done; it made no commit, so nothing of it merges."), "{t}");
+    assert!(!t.contains("ready") && !t.contains("merges it now") && !t.contains("collab/alice"), "{t}");
+    assert_eq!(g.hub.approved_at("alice"), None);
+    assert_eq!(git(&["rev-parse", "main"]), base);
+    let (t, err) = a.call("done", json!({"id": 2, "note": "again", "no_commit": true}));
+    assert!(err && t.contains("task 2 is done: with no commit, nothing of it is left to merge"), "{t}");
+    // the other task's commit waits on its own review: ready refuses it
+    let (t, err) = a.call("ready", json!({}));
+    assert!(err && t.contains("nothing on collab/alice is approved"), "{t}");
+}
+
+#[test]
+fn a_task_done_with_no_commit_goes_back_to_its_reviewer_with_no_diff() {
+    let g = group();
+    let (_git, commit) = no_commit_repo(&g);
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    a.call("task", json!({"title": "measure"}));
+    a.call("claim", json!({"id": 1}));
+    a.call("done", json!({"id": 1, "note": "x", "no_commit": true}));
+    b.call("read", json!({}));
+    b.call("review", json!({"id": 1, "approve": false, "note": "no metric", "findings": ["the metric is missing"]}));
+    // carol has as little in hand: bob, who sent it back, reviews it again
+    let mut c = Client::join(&g, "carol");
+    a.call("read", json!({}));
+    let (t, err) = a.call("done", json!({"id": 1, "note": "the metric now", "no_commit": true}));
+    assert!(!err && t.contains("@bob reviews it"), "{t}");
+    let (t, _) = b.call("read", json!({}));
+    assert!(t.contains("(it was sent back; it made no commit)") && !t.contains("git diff") && !t.contains("The change of task"), "{t}");
+    // in review, done again with no commit: the same reviewer
+    let (t, err) = a.call("done", json!({"id": 1, "note": "and its unit", "no_commit": true}));
+    assert!(!err && t.contains("@bob reviews it"), "{t}");
+    let (t, _) = b.call("read", json!({}));
+    assert!(t.contains("(it was done before with no commit, and again with none)"), "{t}");
+    b.call("review", json!({"id": 1, "approve": false, "note": "it needs code", "findings": ["src/a.rs: the counter"]}));
+    // then a commit: its whole change, with no range from a commit it never had
+    let fix = commit("fix");
+    a.call("read", json!({}));
+    let (t, err) = a.call("done", json!({"id": 1, "note": "the counter"}));
+    assert!(!err && t.contains("@bob reviews it"), "{t}");
+    let (t, _) = b.call("read", json!({}));
+    assert!(t.contains(&format!("finished task 1 at {fix}")) && t.contains("(it was sent back when it made no commit; it has a commit now)"), "{t}");
+    assert!(t.contains("+fix line") && !t.contains("git diff .."), "{t}");
+    assert!(!b.call("review", json!({"id": 1, "approve": true, "note": "ok"})).1);
+    let (t, _) = a.call("read", json!({}));
+    assert!(!t.contains("nothing of it merges"), "{t}");
+    assert!(c.call("read", json!({})).0.contains("@bob approved task 1"));
+}
+
+#[test]
+fn a_task_done_with_no_commit_runs_only_its_own_checks() {
+    let g = group();
+    let (_git, _commit) = no_commit_repo(&g);
+    std::fs::write(g.paths.data.join("check"), "echo the project's check ran; exit 1\n").unwrap();
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    a.call("task", json!({"title": "measure", "accept": ["$ git log -1 --format=%s | grep -q base"]}));
+    a.call("claim", json!({"id": 1}));
+    let (t, err) = a.call("done", json!({"id": 1, "note": "x", "no_commit": true}));
+    assert!(!err && t.contains("@bob reviews it"), "{t}");
+    // the task's own line runs on the main branch, and its pass wakes bob
+    let (t, _) = b.call("wait", json!({"timeout_seconds": 30}));
+    assert!(t.contains("@bob reviews it once its check passes"), "{t}");
+    assert!(t.contains("✓ task 1's check passed at") && !t.contains("The change of task 1"), "{t}");
+    assert!(!b.call("review", json!({"id": 1, "approve": true, "note": "ok"})).1);
+}
+
 #[test]
 fn a_done_task_is_checked_before_it_is_approved() {
     let g = group();

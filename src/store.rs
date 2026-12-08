@@ -127,6 +127,8 @@ pub fn init_schema(db: &Database) -> Result<()> {
         // a native session's tools' JSON, kept with its instructions (task
         // 983); none: a session from before, sent the tools of then
         "ALTER TABLE native_prompts ADD COLUMN tools TEXT",
+        // a task done with no commit: nothing of it merges (task 988)
+        "ALTER TABLE tasks ADD COLUMN no_commit BOOLEAN",
     ] {
         match db.execute(sql, ()) {
             Ok(_) | Err(stoolap::Error::DuplicateColumn) => {}
@@ -280,6 +282,8 @@ pub struct Held {
     pub owner: String,
     pub reviewer: Option<String>,
     pub title: String,
+    /// done with no commit: no branch waits on it (task 988)
+    pub no_commit: bool,
 }
 
 /// A task's measurements by one name (poll 11).
@@ -363,6 +367,8 @@ pub struct Session {
     requests_in: Statement,
     context_in: Statement,
     set_done_at: Statement,
+    set_no_commit: Statement,
+    no_commit: Statement,
     set_approved: Statement,
     approved: Statement,
     done_ats: Statement,
@@ -523,7 +529,7 @@ impl Session {
                 "SELECT id, status, owner, title, reviewer, parent, pr, due FROM tasks \
                  WHERE status = 'open' OR status = 'claimed' OR status = 'review' OR status = 'scheduled' ORDER BY COALESCE(parent, id), id",
             )?,
-            held: db.prepare("SELECT id, status, owner, reviewer, title FROM tasks WHERE status = 'claimed' OR status = 'review' ORDER BY id")?,
+            held: db.prepare("SELECT id, status, owner, reviewer, title, no_commit FROM tasks WHERE status = 'claimed' OR status = 'review' ORDER BY id")?,
             // approved: done; returned: back to its owner
             review: db.prepare("UPDATE tasks SET status = $1, note = $2 WHERE id = $3 AND status = 'review'")?,
             reviews_of: db.prepare("SELECT id, owner FROM tasks WHERE reviewer = $1 AND status = 'review' ORDER BY id")?,
@@ -572,7 +578,9 @@ impl Session {
                 "SELECT CASE WHEN kind = 'compact' THEN 1 ELSE 0 END, input, output, 0 FROM native_requests \
                  WHERE session = $1 AND kind IN ('turn', 'compact') AND error IS NULL ORDER BY id DESC LIMIT 1",
             )?,
-            set_done_at: db.prepare("UPDATE tasks SET done_at = $1 WHERE id = $2")?,
+            set_done_at: db.prepare("UPDATE tasks SET done_at = $1, no_commit = false WHERE id = $2")?,
+            set_no_commit: db.prepare("UPDATE tasks SET done_at = NULL, no_commit = true WHERE id = $1")?,
+            no_commit: db.prepare("SELECT no_commit FROM tasks WHERE id = $1")?,
             set_approved: db.prepare("INSERT INTO agents (name, approved) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET approved = $2")?,
             approved: db.prepare("SELECT name, approved FROM agents WHERE approved IS NOT NULL")?,
             done_ats: db.prepare("SELECT id, done_at FROM tasks WHERE done_at IS NOT NULL")?,
@@ -1140,6 +1148,21 @@ impl Session {
         Ok(())
     }
 
+    /// Task `id` was done with no commit: it has no done commit.
+    pub fn set_no_commit(&self, id: i64) -> Result<()> {
+        self.set_no_commit.execute((id,))?;
+        Ok(())
+    }
+
+    /// Whether task `id` was last done with no commit.
+    pub fn no_commit(&self, id: i64) -> Result<bool> {
+        let mut rows = self.no_commit.query((id,))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(false), Err);
+        }
+        Ok(rows.current_row().get(0).and_then(Value::as_boolean).unwrap_or(false))
+    }
+
     pub fn set_approved(&self, name: &str, commit: &str) -> Result<()> {
         self.set_approved.execute((name, commit))?;
         Ok(())
@@ -1532,6 +1555,7 @@ impl Session {
                 owner: text(r, 2).to_owned(),
                 reviewer: r.get(3).and_then(Value::as_str).map(str::to_owned),
                 title: text(r, 4).to_owned(),
+                no_commit: r.get(5).and_then(Value::as_boolean).unwrap_or(false),
             });
         }
         rows.error().map_or(Ok(()), Err)

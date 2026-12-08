@@ -911,6 +911,15 @@ impl Hub {
         Ok(())
     }
 
+    /// Records that task `id` was done with no commit: it has no done
+    /// commit, and its approval merges nothing (task 988).
+    pub fn set_no_commit(&self, id: i64) -> stoolap::Result<()> {
+        let mut st = self.lock();
+        st.session.set_no_commit(id)?;
+        st.done_at.retain(|(t, _)| *t != id);
+        Ok(())
+    }
+
     /// Keeps `diff`, task `id`'s change, and `cmd`, the git command that
     /// shows it, for `reviewer`: its read carries it once `due` (or
     /// `change_due` later), in place of an earlier one.
