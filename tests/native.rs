@@ -251,6 +251,14 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
         hub.write(|s| s.post(id, "user", "say", body, &collab::store::About::default()).and_then(|()| s.toggle_kept(id))).unwrap();
     };
     keep(90_001, "no sed in the worktree");
+    // decisions collab cannot keep end the turn before any request, and
+    // the next turn puts them first again
+    let db = stoolap::Database::open(&paths.dsn).unwrap();
+    db.execute("DROP TABLE native_items", ()).unwrap();
+    let (_, failed) = tell(&mut a, "Reply with PONG.", &paths, &opts, &tx, &rx);
+    assert!(failed.as_deref().is_some_and(|f| f.contains("collab cannot keep the conversation")), "{failed:?}");
+    assert_eq!(fake.requests(), 0);
+    collab::store::init_schema(&db).unwrap();
     // a turn and its answer; the member is in the group
     fake.then(Reply::Sse(answer("PONG")));
     let (text, failed) = tell(&mut a, "Reply with PONG.", &paths, &opts, &tx, &rx);

@@ -452,19 +452,22 @@ fn turn(
     // before it is sent, so the instructions stay the same bytes for the
     // session and a compaction can put them anew (task 945); one kept
     // later comes as its notice in a read
+    // one not kept ends the turn before any request: the next goes again
+    let mut kept = Ok(());
     if text.is_some() && items.is_empty() {
         let standing = crate::server::standing_decisions(&own.store);
         if !standing.is_empty() {
             let it = item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": standing}]}));
             match own.store.items_add(&own.session, std::slice::from_ref(&it)) {
                 Ok(()) => items.push(it),
-                Err(e) => crate::log!("collab: keeping @{}'s standing decisions: {e}", own.name),
+                Err(e) => kept = Err(format!("collab cannot keep the conversation: {e}")),
             }
         }
     }
-    match text {
-        Some(text) => m.turn(text, set, tools, items, &mut hold),
-        None => {
+    match (text, kept) {
+        (Some(_), Err(error)) => hold(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error }),
+        (Some(text), Ok(())) => m.turn(text, set, tools, items, &mut hold),
+        (None, _) => {
             let error = m.compact(set, tools, items, false, &mut hold).err().unwrap_or_default();
             hold(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: 0.0, window: 0, error });
         }
