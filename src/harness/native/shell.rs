@@ -1,0 +1,177 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! A native member's command: run in a group of its own (`proc`), its
+//! input closed, its output and errors together; the group ends with it,
+//! so nothing it left in the background outlives the call, and /stop or
+//! its time ends the group at once.
+
+use std::io::{self, Read};
+use std::path::Path;
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+
+use crate::proc;
+
+/// The output a call keeps; the rest is counted.
+const KEEP: usize = 64 << 10;
+
+/// How a command ended.
+#[derive(Debug, PartialEq, Eq)]
+pub enum End {
+    Exited(Option<i32>),
+    TimedOut,
+    Stopped,
+}
+
+#[derive(Debug)]
+pub struct Ran {
+    pub output: String,
+    pub end: End,
+}
+
+/// Runs `cmd` in the shell in `dir` until it exits, `timeout` passes or
+/// `stop` is set; then whatever is left of its group is killed.
+pub fn run(cmd: &str, dir: &Path, timeout: Duration, stop: &AtomicBool) -> io::Result<Ran> {
+    let mut c = crate::shell::merged(cmd);
+    c.current_dir(dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let mut child = proc::spawn_group(&mut c)?;
+    let pid = child.id();
+    let mut out = child.stdout.take().expect("piped");
+    let reader = std::thread::spawn(move || {
+        let (mut kept, mut more, mut buf) = (Vec::new(), 0usize, [0u8; 8192]);
+        while let Ok(n) = out.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            let room = KEEP.saturating_sub(kept.len()).min(n);
+            kept.extend_from_slice(&buf[..room]);
+            more += n - room;
+        }
+        (kept, more)
+    });
+    let start = Instant::now();
+    let end = loop {
+        if let Some(status) = child.try_wait()? {
+            break End::Exited(status.code());
+        }
+        if stop.load(Ordering::Relaxed) {
+            break End::Stopped;
+        }
+        if start.elapsed() >= timeout {
+            break End::TimedOut;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    // its leader or what it left: the group ends here either way, and the
+    // reader then sees its output close
+    let _ = proc::kill_groups(&[pid], false);
+    let _ = child.wait();
+    proc::ended(pid);
+    let (kept, more) = reader.join().unwrap_or_default();
+    let mut output = String::from_utf8_lossy(&kept).into_owned();
+    if more > 0 {
+        output.push_str(&format!("\n[{more} bytes more not shown]"));
+    }
+    Ok(Ran { output, end })
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    /// Whether `kill(target, 0)` finds a process: `-pgid` a group. A killed
+    /// process is gone once its parent reaps it, so this waits a little.
+    fn alive(target: i32) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            // SAFETY: signal 0 only asks whether the target exists
+            let found = unsafe { libc::kill(target, 0) } == 0 || io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH);
+            if !found || Instant::now() >= deadline {
+                return found;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// The leader's pid (its group) and its background child's, as the
+    /// command wrote them to `f`.
+    fn pids(f: &Path) -> (i32, i32) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let s = std::fs::read_to_string(f).unwrap_or_default();
+            if let Some((a, b)) = s.trim().split_once(' ') {
+                return (a.parse().unwrap(), b.parse().unwrap());
+            }
+            assert!(Instant::now() < deadline, "the command never wrote its pids");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn a_command_runs_and_its_output_comes_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let start = Instant::now();
+        let ran = run("echo hi; echo err >&2; exit 3", dir.path(), Duration::from_secs(10), &AtomicBool::new(false)).unwrap();
+        assert_eq!(ran.end, End::Exited(Some(3)));
+        assert_eq!(ran.output, "hi\nerr\n");
+        assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn stop_ends_the_command_and_what_it_started() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("pids");
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let (stop2, f2) = (stop.clone(), f.clone());
+        let setter = std::thread::spawn(move || {
+            let p = pids(&f2);
+            stop2.store(true, Ordering::Relaxed);
+            p
+        });
+        let ran = run("sleep 300 & echo $$ $! > pids; sleep 300", dir.path(), Duration::from_secs(60), &stop).unwrap();
+        let (leader, child) = setter.join().unwrap();
+        assert_eq!(ran.end, End::Stopped);
+        assert!(!alive(-leader), "group {leader} lives on");
+        assert!(!alive(child), "its background child {child} lives on");
+    }
+
+    #[test]
+    fn a_command_past_its_time_is_ended() {
+        let dir = tempfile::tempdir().unwrap();
+        let start = Instant::now();
+        let ran = run("sleep 300", dir.path(), Duration::from_millis(200), &AtomicBool::new(false)).unwrap();
+        assert_eq!(ran.end, End::TimedOut);
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn what_a_command_leaves_in_the_background_ends_with_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let ran = run("sleep 300 & echo $$ $! > pids", dir.path(), Duration::from_secs(60), &AtomicBool::new(false)).unwrap();
+        assert_eq!(ran.end, End::Exited(Some(0)));
+        let (leader, child) = pids(&dir.path().join("pids"));
+        assert!(!alive(-leader), "group {leader} lives on");
+        assert!(!alive(child), "its background child {child} lives on");
+    }
+
+    #[test]
+    fn output_past_the_limit_is_counted_not_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let ran = run("head -c 70000 /dev/zero | tr '\\0' a", dir.path(), Duration::from_secs(10), &AtomicBool::new(false)).unwrap();
+        assert!(ran.output.starts_with(&"a".repeat(KEEP)));
+        assert!(ran.output.ends_with(&format!("[{} bytes more not shown]", 70000 - KEEP)), "{}", &ran.output[KEEP..]);
+    }
+}

@@ -19,6 +19,7 @@
 
 pub mod claude;
 pub mod codex;
+pub mod native;
 
 use std::io::{self, BufRead, BufReader};
 use std::path::Path;
