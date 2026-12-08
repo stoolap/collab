@@ -461,6 +461,9 @@ mod tests {
             "openai_base_url = \"http://127.0.0.1:99999/v1\"",
             "openai_base_url = \"http://[::1]:x/v1\"",
             "openai_base_url = \"http://[::1/v1\"",
+            "openai_base_url = \"http://[::1]x]/v1\"",
+            "openai_base_url = \"http://127.0.0.1/v1\\r\\nX: y\"",
+            "openai_base_url = \"http://127.0.0.1/v 1\"",
         ] {
             let e = at(bad).unwrap_err();
             assert!(e.starts_with("openai_base_url in ") && e.contains("config.toml"), "{bad}: {e}");

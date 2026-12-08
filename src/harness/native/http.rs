@@ -168,8 +168,13 @@ fn tls() -> Result<Arc<rustls::ClientConfig>, Error> {
 
 /// `url`'s parts: whether it is https, host:port as the Host header has it,
 /// host, port and path. An IPv6 host is in brackets, and its host has
-/// none; one with a user name is refused, as it could hide the host.
+/// none; one with a user name is refused, as it could hide the host. A
+/// space or a control character is refused too: the path goes into the
+/// request line as it is.
 pub fn split(url: &str) -> Result<(bool, &str, &str, u16, &str), Error> {
+    if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(Error::Bad("a url with a space or a control character"));
+    }
     let (tls, rest) = match (url.strip_prefix("https://"), url.strip_prefix("http://")) {
         (Some(r), _) => (true, r),
         (_, Some(r)) => (false, r),
@@ -182,8 +187,10 @@ pub fn split(url: &str) -> Result<(bool, &str, &str, u16, &str), Error> {
     let (host, port) = match authority.strip_prefix('[') {
         Some(v6) => v6
             .split_once(']')
-            .map(|(h, p)| (h, p.strip_prefix(':')))
-            .filter(|(_, p)| p.is_some() || authority.ends_with(']'))
+            .and_then(|(h, p)| match p.strip_prefix(':') {
+                Some(port) => Some((h, Some(port))),
+                None => p.is_empty().then_some((h, None)),
+            })
             .ok_or(Error::Bad("a url's IPv6 host is not in brackets"))?,
         None => match authority.split_once(':') {
             Some((h, p)) => (h, Some(p)),
@@ -427,7 +434,22 @@ mod tests {
         // the host's address as the connection asks for it
         let (_, _, host, port, _) = ok("http://[::1]:9/v1");
         assert!((host, port).to_socket_addrs().unwrap().all(|a| a.ip().is_loopback() && a.port() == 9));
-        for bad in ["http://[::1]:x/v1", "http://h:99999/", "http://h:/", "http://[::1/v1", "http://[::1]x/", "http:///v1", "http://u@h/", "ftp://h/"] {
+        for bad in [
+            "http://[::1]:x/v1",
+            "http://h:99999/",
+            "http://h:/",
+            "http://[::1/v1",
+            "http://[::1]x/",
+            "http://[::1]x]/",
+            "http://[::1]]/",
+            "http://h/v1 x",
+            "http://h/v1\r\nX: y",
+            "http://h/v1\t",
+            "http://h/\u{85}",
+            "http:///v1",
+            "http://u@h/",
+            "ftp://h/",
+        ] {
             assert!(matches!(split(bad), Err(Error::Bad(_))), "{bad}");
         }
     }
