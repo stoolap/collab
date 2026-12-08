@@ -1145,7 +1145,23 @@ impl Member<'_> {
         let (out, image) = match &*p.name {
             "view_image" => match self.no_images.as_deref() {
                 Some(why) => (error(format!("view_image refused: {why}.")), None),
-                None => match image::view(args["path"].as_str().unwrap_or_default(), self.dir, self.data, IMAGE_MAX, &|| self.stop.load(Ordering::Relaxed)) {
+                None => match image::view(
+                    args["path"].as_str().unwrap_or_default(),
+                    self.dir,
+                    self.data,
+                    IMAGE_MAX,
+                    &|| self.stop.load(Ordering::Relaxed),
+                    &mut |at| {
+                        // one outside, as a person's attachment: as the mode
+                        // says, the card showing its real path (semih #10531)
+                        let real = serde_json::json!({ "path": at });
+                        match permit::decide(self.data, self.name, self.dir, mode, "view_image", &real) {
+                            Decision::Allow => Ok(()),
+                            Decision::Deny(why) => Err(why),
+                            Decision::Ask => self.ask(p, &real, emit).map_or(Ok(()), Err),
+                        }
+                    },
+                ) {
                     Ok((said, url)) => (Output { text: said, is_error: false }, Some(url)),
                     Err(why) => (error(format!("view_image refused: {why}")), None),
                 },
@@ -2059,6 +2075,34 @@ pub(super) mod tests {
         assert_eq!(end(&r.events), (false, ""));
         assert!(r.items.iter().any(|i| i.get() == kept));
         assert_eq!(out(&got.lock().unwrap()[0]), sent);
+    }
+
+    /// semih #10531: an image outside the worktrees and shots, as a Tern
+    /// attachment, opens in auto with no card; in the default mode the
+    /// card asks with its real path, and a refusal reads nothing.
+    #[test]
+    fn an_attachment_opens_as_the_mode_says() {
+        let (_data, dir) = worktree();
+        let attachments = tempfile::tempdir().unwrap();
+        let file = attachments.path().join("Screenshot 1.png");
+        std::fs::write(&file, b"\x89PNG\r\n\x1a\none").unwrap();
+        let real = file.canonicalize().unwrap();
+        let view = || Some(calls("c1", "view_image", serde_json::json!({"path": file})));
+        for mode in ["auto", "default"] {
+            let (url, got) = server(vec![view(), Some(answer("ok"))]);
+            let r = turn(&url, &dir, &db(), mode, &AtomicBool::new(false), |_| {});
+            assert_eq!(end(&r.events), (false, ""));
+            let asks: Vec<_> =
+                r.events.iter().filter_map(|e| if let AgentEvent::Ask { tool, input, .. } = e { Some((tool.as_str(), input)) } else { None }).collect();
+            let out = &got.lock().unwrap()[1]["input"].as_array().unwrap().iter().find(|i| i["type"] == "function_call_output").cloned().unwrap()["output"];
+            if mode == "auto" {
+                assert!(asks.is_empty(), "{asks:?}");
+                assert_eq!(out[0]["image_url"], "data:image/png;base64,iVBORw0KGgpvbmU=");
+            } else {
+                assert_eq!(asks, [("Read", &serde_json::json!({"file_path": real}))]);
+                assert_eq!(out, "view_image refused: not now");
+            }
+        }
     }
 
     /// fable #10129: an image the service refuses (HTTP 400) does not

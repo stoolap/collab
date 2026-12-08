@@ -13,9 +13,9 @@
 // limitations under the License.
 
 //! view_image (task 983): a PNG or JPEG file read for the model, as codex's
-//! view_image gives it (core/src/tools/handlers/view_image.rs), from the
-//! worktrees or the shots a done card keeps only. It reads; it changes
-//! nothing. The text the model reads here is Simplified Technical English.
+//! view_image gives it (core/src/tools/handlers/view_image.rs): from the
+//! worktrees or the shots a done card keeps, or elsewhere as the member's
+//! permission mode allows (task 1010). It reads; it changes nothing. The text the model reads here is Simplified Technical English.
 
 use std::io::Read;
 use std::path::Path;
@@ -25,17 +25,26 @@ const CHUNK: usize = 64 << 10;
 
 /// The file at `path` (relative to `dir`, the member's worktree, or
 /// absolute) as a data URL, with what the screen shows of it: its path,
-/// type and size, never its bytes. It must be in `data`'s worktrees or
-/// shots, at most `max` bytes, and a PNG or JPEG by its first bytes. Err
-/// says why not. `stopped` (/stop) is asked before each chunk read.
-pub fn view(path: &str, dir: &Path, data: &Path, max: u64, stopped: &dyn Fn() -> bool) -> Result<(String, String), String> {
+/// type and size, never its bytes. It must be at most `max` bytes, and a
+/// PNG or JPEG by its first bytes. One outside `data`'s worktrees and
+/// shots, as a person's attachment, opens only if `outside` allows its
+/// real path: the member's permission mode (semih #10531). Err says why
+/// not. `stopped` (/stop) is asked before each chunk read.
+pub fn view(
+    path: &str,
+    dir: &Path,
+    data: &Path,
+    max: u64,
+    stopped: &dyn Fn() -> bool,
+    outside: &mut dyn FnMut(&Path) -> Result<(), String>,
+) -> Result<(String, String), String> {
     if path.is_empty() {
         return Err("the call has no path.".into());
     }
     let at = dir.join(path).canonicalize().map_err(|e| format!("{path} cannot be read: {e}."))?;
     let inside = ["worktrees", "shots"].iter().any(|d| data.join(d).canonicalize().is_ok_and(|root| at.starts_with(root)));
     if !inside {
-        return Err(format!("{path} is not in a worktree or in the shots directory."));
+        outside(&at)?;
     }
     if stopped() {
         return Err("the person stopped the turn.".into());
@@ -94,6 +103,11 @@ mod tests {
         false
     }
 
+    /// The permission a path outside is asked for: refused here.
+    fn shut(at: &Path) -> Result<(), String> {
+        Err(format!("{} is not allowed.", at.display()))
+    }
+
     /// A group's data with ann's worktree and a shot.
     fn data() -> (tempfile::TempDir, std::path::PathBuf) {
         let data = tempfile::tempdir().unwrap();
@@ -110,13 +124,14 @@ mod tests {
         let shot = data.path().join("shots/task-1.png");
         std::fs::write(&shot, b"\xff\xd8\xff\xe0jpeg").unwrap();
         let stop = on;
-        let (said, url) = view("a.png", &dir, data.path(), 100, &stop).unwrap();
+        // no permission is asked in them
+        let (said, url) = view("a.png", &dir, data.path(), 100, &stop, &mut shut).unwrap();
         assert_eq!((said.as_str(), url.as_str()), ("a.png: PNG, 12 bytes", "data:image/png;base64,iVBORw0KGgpyZXN0"));
         // the other members' worktrees and the done card's copy
         std::fs::create_dir_all(data.path().join("worktrees/bob")).unwrap();
         std::fs::write(data.path().join("worktrees/bob/b.png"), PNG).unwrap();
-        assert!(view("../bob/b.png", &dir, data.path(), 100, &stop).is_ok());
-        let (said, url) = view(shot.to_str().unwrap(), &dir, data.path(), 100, &stop).unwrap();
+        assert!(view("../bob/b.png", &dir, data.path(), 100, &stop, &mut shut).is_ok());
+        let (said, url) = view(shot.to_str().unwrap(), &dir, data.path(), 100, &stop, &mut shut).unwrap();
         assert!(said.ends_with(": JPEG, 8 bytes"), "{said}");
         assert!(url.starts_with("data:image/jpeg;base64,"), "{url}");
     }
@@ -131,19 +146,45 @@ mod tests {
         std::fs::write(data.path().join("rules"), PNG).unwrap();
         let stop = on;
         let o = outside.path().join("o.png");
+        let real = |p: &Path| format!("{} is not allowed.", p.canonicalize().unwrap().display());
         let cases = [
-            ("", "the call has no path."),
-            ("none.png", "none.png cannot be read: No such file or directory (os error 2)."),
-            (o.to_str().unwrap(), "is not in a worktree or in the shots directory."),
-            ("../../rules", "../../rules is not in a worktree or in the shots directory."),
-            (".", ". is not a file."),
-            ("t.png", "t.png is not a PNG or JPEG file."),
-            ("big.png", "big.png has 112 bytes. The limit is 100 bytes."),
+            ("", "the call has no path.".into()),
+            ("none.png", "none.png cannot be read: No such file or directory (os error 2).".into()),
+            (o.to_str().unwrap(), real(&o)),
+            ("../../rules", real(&data.path().join("rules"))),
+            (".", ". is not a file.".into()),
+            ("t.png", "t.png is not a PNG or JPEG file.".into()),
+            ("big.png", "big.png has 112 bytes. The limit is 100 bytes.".into()),
         ];
         for (path, why) in cases {
-            let got = view(path, &dir, data.path(), 100, &stop).unwrap_err();
-            assert!(got.ends_with(why), "{path}: {got}");
+            let got = view(path, &dir, data.path(), 100, &stop, &mut shut).unwrap_err();
+            assert_eq!(got, why, "{path}");
         }
+    }
+
+    /// semih #10531: a file outside, as a Tern attachment, opens once its
+    /// permission allows it, asked with its real path: a link or `..` in
+    /// a worktree that leads out is asked as the file it leads to.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_outside_opens_as_its_permission_says() {
+        let (data, dir) = data();
+        let outside = tempfile::tempdir().unwrap();
+        let o = outside.path().join("o.png");
+        std::fs::write(&o, PNG).unwrap();
+        std::os::unix::fs::symlink(&o, dir.join("link.png")).unwrap();
+        let mut asked = Vec::new();
+        let mut allow = |at: &Path| {
+            asked.push(at.to_owned());
+            Ok(())
+        };
+        let rel = format!("{}{}", "../".repeat(dir.components().count()), o.strip_prefix("/").unwrap().display());
+        for path in [o.to_str().unwrap(), "link.png", rel.as_str()] {
+            let (said, url) = view(path, &dir, data.path(), 100, &on, &mut allow).unwrap();
+            assert!(said.ends_with(": PNG, 12 bytes") && url.starts_with("data:image/png;base64,"), "{said}");
+        }
+        let real = o.canonicalize().unwrap();
+        assert_eq!(asked, [real.clone(), real.clone(), real]);
     }
 
     /// /stop before the read and while it reads (each chunk looks).
@@ -151,7 +192,7 @@ mod tests {
     fn a_stop_ends_the_read() {
         let (data, dir) = data();
         std::fs::write(dir.join("a.png"), [PNG, &vec![0; 3 * CHUNK]].concat()).unwrap();
-        assert_eq!(view("a.png", &dir, data.path(), 1 << 20, &|| true).unwrap_err(), "the person stopped the turn.");
+        assert_eq!(view("a.png", &dir, data.path(), 1 << 20, &|| true, &mut shut).unwrap_err(), "the person stopped the turn.");
         // set after the first chunk (one look before the open, one before
         // each chunk): the third look sees it
         let looks = Cell::new(0);
@@ -159,7 +200,7 @@ mod tests {
             looks.set(looks.get() + 1);
             looks.get() > 2
         };
-        assert_eq!(view("a.png", &dir, data.path(), 1 << 20, &stop).unwrap_err(), "the person stopped the turn.");
+        assert_eq!(view("a.png", &dir, data.path(), 1 << 20, &stop, &mut shut).unwrap_err(), "the person stopped the turn.");
         assert_eq!(looks.get(), 3);
     }
 
@@ -173,8 +214,8 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let root = data.path().to_owned();
         std::thread::spawn(move || {
-            let not = view("f.png", &dir, &root, 100, &on);
-            let stopped = view("f.png", &dir, &root, 100, &|| true);
+            let not = view("f.png", &dir, &root, 100, &on, &mut shut);
+            let stopped = view("f.png", &dir, &root, 100, &|| true, &mut shut);
             let _ = tx.send((not, stopped));
         });
         let (not, stopped) = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("view blocked on the FIFO");

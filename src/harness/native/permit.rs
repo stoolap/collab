@@ -37,14 +37,22 @@ pub enum Decision {
 /// - ask (`default`): a command that only reads runs, anything else Asks;
 ///   `acceptEdits` runs a patch and Asks for any other command;
 /// - else (auto, the members' mode): it runs, as a Codex member's does.
+///
+/// `view_image` with `{"path"}`, a file outside the worktrees and shots
+/// (a person's attachment), is a read: it opens in auto and plan, and
+/// Asks in the modes that ask (semih #10531).
 pub fn decide(data: &Path, name: &str, cwd: &Path, mode: &str, tool: &str, input: &Value) -> Decision {
     let refused = match tool {
         "shell" => crate::rules::refusal(data, Some(name), "Bash", input, cwd, true, false),
         "apply_patch" => crate::rules::refusal(data, Some(name), "apply_patch", &json!({"command": input["patch"]}), cwd, true, false),
+        "view_image" => crate::rules::refusal(data, Some(name), "Read", &json!({"file_path": input["path"]}), cwd, true, false),
         _ => return Decision::Deny(format!("no tool {tool}")),
     };
     if let Some(why) = refused {
         return Decision::Deny(format!("collab's rule: {why}"));
+    }
+    if tool == "view_image" {
+        return if matches!(mode, "default" | "acceptEdits") { Decision::Ask } else { Decision::Allow };
     }
     let reads = tool == "shell" && input["command"].as_str().is_some_and(crate::rules::reads_only);
     match mode {
@@ -88,5 +96,11 @@ mod tests {
         assert_eq!(d("acceptEdits", "shell", sh("touch x")), Decision::Ask);
 
         assert!(matches!(d("auto", "nope", json!({})), Decision::Deny(_)));
+
+        // an image outside: a read in auto and plan, asked where a mode asks
+        let image = json!({"path": "/home/u/.cache/tern/attachments/a/s.png"});
+        for (mode, want) in [("auto", Decision::Allow), ("plan", Decision::Allow), ("default", Decision::Ask), ("acceptEdits", Decision::Ask)] {
+            assert_eq!(d(mode, "view_image", image.clone()), want, "{mode}");
+        }
     }
 }
