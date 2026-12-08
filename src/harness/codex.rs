@@ -504,8 +504,9 @@ impl Reader {
             }
             "thread/tokenUsage/updated" => {
                 let u = &p["tokenUsage"];
-                if let Some(w) = u["modelContextWindow"].as_u64() {
+                if let Some(w) = u["modelContextWindow"].as_u64().filter(|&w| w > 0 && w != self.window) {
                     self.window = w;
+                    out.push(AgentEvent::Window(w));
                 }
                 if let Some(n) = u["last"]["inputTokens"].as_u64().filter(|&n| n > 0) {
                     self.context = n;
@@ -952,6 +953,47 @@ mod tests {
         assert_eq!(ends, [(false, 258_400, String::new()), (false, 258_400, String::new())]);
         let failed = json!({"method": "turn/completed", "params": {"turn": {"status": "failed", "error": {"message": "usage limit reached\nmore"}}}});
         assert!(matches!(&Reader::default().events(failed)[..], [AgentEvent::TurnEnd { is_error: true, error, .. }] if error == "usage limit reached"));
+    }
+
+    #[test]
+    fn token_usage_sends_a_new_window_before_its_context() {
+        let mut r = Reader::default();
+        let first = EVENTS.lines().map(|l| serde_json::from_str::<Value>(l).unwrap()).find(|m| m["method"] == "thread/tokenUsage/updated").unwrap();
+        let ev = r.events(first.clone());
+        assert!(matches!(&ev[..], [AgentEvent::Window(258_400), AgentEvent::Context(17_136, None), AgentEvent::Used(_)]));
+        for window in [Some(258_400), None, Some(0), Some(258_400), Some(200_000), None, Some(0)] {
+            let mut m = first.clone();
+            let usage = m["params"]["tokenUsage"].as_object_mut().unwrap();
+            usage.remove("modelContextWindow");
+            if let Some(w) = window {
+                usage.insert("modelContextWindow".into(), json!(w));
+            }
+            let ev = r.events(m);
+            if window == Some(200_000) {
+                assert!(matches!(&ev[..], [AgentEvent::Window(200_000), AgentEvent::Context(17_136, None)]));
+            } else {
+                assert!(matches!(&ev[..], [AgentEvent::Context(17_136, None)]));
+            }
+        }
+        let ev = r.events(json!({"method": "turn/completed", "params": {"turn": {"status": "completed"}}}));
+        assert!(matches!(&ev[..], [AgentEvent::TurnEnd { window: 200_000, .. }]));
+    }
+
+    #[test]
+    #[ignore]
+    fn wrapper_usage_cost() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let n = std::env::var("N").ok().and_then(|s| s.parse::<u32>().ok()).unwrap_or(30_000);
+        let m = EVENTS.lines().map(|l| serde_json::from_str::<Value>(l).unwrap()).find(|m| m["method"] == "thread/tokenUsage/updated").unwrap();
+        let inputs = vec![m; n as usize];
+        let mut r = Reader::default();
+        let (a, b) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+        let start = std::time::Instant::now();
+        for m in inputs {
+            std::hint::black_box(r.events(m));
+        }
+        let (allocs, bytes) = (crate::ALLOCS.load(Relaxed) - a, crate::ALLOC_BYTES.load(Relaxed) - b);
+        println!("wrapper usage: {allocs} allocations, {bytes} bytes, {:?} per event ({n} events)", start.elapsed() / n.max(1));
     }
 
     #[test]

@@ -2722,9 +2722,38 @@ fn a_tray_card_shows_its_context_as_a_meter_of_its_window() {
     assert_eq!(m["p"]["thresholds"], serde_json::json!({ "warn": 0.7, "bad": 0.9 }));
 }
 
+fn wrapper_usage(app: &mut App) {
+    let usage = include_str!("../../../tests/codex/events.jsonl")
+        .lines()
+        .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+        .find(|m| m["method"] == "thread/tokenUsage/updated")
+        .unwrap();
+    for event in crate::harness::codex::Reader::default().events(usage) {
+        app.agent_event(0, event);
+    }
+}
+
+#[test]
+fn a_wrapper_s_context_share_shows_before_its_turn_ends() {
+    let mut app = app();
+    app.agents[0].harness = crate::harness::Kind::Codex;
+    app.agents[0].status = crate::agents::Status::Working;
+    let card = |app: &App| tray_card(&app.agents[0], None, "", None).to_json().to_string();
+    assert!(!card(&app).contains("omp.tray.stats"));
+    wrapper_usage(&mut app);
+    assert!(card(&app).contains(r#""label":"6%""#));
+    app.peek = Some("alice".into());
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let text: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
+    assert!(text.contains("context 6%"), "{text}");
+}
+
 // Open the same three cards in Tern without any processes or account.
 // Run this ignored test binary in a Tern pane. Set NARROW=1 to constrain
 // each card, not the viewport; Tern scrolls its tray on a narrow viewport.
+// WRAPPER_USAGE=1 replays a recorded notice before turn end. TERMINAL=1
+// shows the same scene with the wrapper's terminal card open.
 #[test]
 #[ignore]
 fn tray_model_names_shot() {
@@ -2743,6 +2772,22 @@ fn tray_model_names_shot() {
         a.window = window;
     }
     app.agent_event(0, crate::agents::AgentEvent::Text("These cards use fixed sample values.".into()));
+    if std::env::var_os("WRAPPER_USAGE").is_some() {
+        app.agents[0].window = 0;
+        wrapper_usage(&mut app);
+    }
+    if std::env::var_os("TERMINAL").is_some() {
+        app.tern = false;
+        app.peek = Some("astra".into());
+        let backend = ratatui::backend::CrosstermBackend::new(std::io::stdout());
+        let mut term = ratatui::Terminal::new(backend).unwrap();
+        term.clear().unwrap();
+        for _ in 0..32 {
+            term.draw(|f| app.draw(f)).unwrap();
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        return;
+    }
     let mut s = connect().expect("run in a Tern pane");
     let sf = s.open(SurfaceOptions::inline().title("Member cards").role("omp.session")).unwrap();
     s.stylesheet(sf, "collab", Some(SHEET)).unwrap();
