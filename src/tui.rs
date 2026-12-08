@@ -111,6 +111,9 @@ enum Ev {
     Built(Result<(), String>),
     /// /logout's sign-out ended: what came of it, or why it failed.
     SignedOut(harness::login::Provider, Result<String, String>),
+    /// The kept sign-in changed on disk, as another session or the CLI
+    /// signed in or out: `watch_sign_in` saw it.
+    SignChanged,
     /// What gh read of a pull request: its url, and its title and state
     /// unless gh failed.
     Pr(String, Option<(String, String)>),
@@ -1046,6 +1049,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         LIGHT.store(light_ground(), std::sync::atomic::Ordering::Relaxed);
         read_keys(tx.clone())?;
     }
+    watch_sign_in(tx.clone(), SIGN_EVERY, || harness::login::Provider::Codex.changed_at())?;
     // a newer release, installed in the background, hourly till one is:
     // the restart seg then offers it
     if crate::update::automatic() {
@@ -1345,6 +1349,30 @@ fn read_keys(tx: Sender<Ev>) -> io::Result<()> {
             };
             if tx.send(ev).is_err() {
                 break;
+            }
+        }
+    })?;
+    Ok(())
+}
+
+/// How often `watch_sign_in` looks at the kept sign-in.
+const SIGN_EVERY: Duration = Duration::from_secs(1);
+
+/// Sends Ev::SignChanged when `stamp` (the kept sign-in's time and size)
+/// changes, looked at each `every`: a sign-in or sign-out in another
+/// session or the CLI moves the members without a message (task 1025).
+/// One stat each time, on a thread of its own; it ends with the screen.
+fn watch_sign_in(tx: Sender<Ev>, every: Duration, stamp: impl Fn() -> Option<(std::time::SystemTime, u64)> + Send + 'static) -> io::Result<()> {
+    thread::Builder::new().name("sign-in".into()).spawn(move || {
+        let mut last = stamp();
+        loop {
+            thread::sleep(every);
+            let now = stamp();
+            if now != last {
+                last = now;
+                if tx.send(Ev::SignChanged).is_err() {
+                    break;
+                }
             }
         }
     })?;
@@ -1873,6 +1901,7 @@ impl App {
     fn handle(&mut self, ev: Ev) {
         match ev {
             Ev::SignedOut(provider, got) => self.signed_out_ended(provider, got),
+            Ev::SignChanged => self.sign_state(),
             Ev::Built(Ok(())) => {
                 self.sign_in = None;
                 self.building = false;

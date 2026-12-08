@@ -5188,6 +5188,65 @@ fn a_sign_out_stops_the_native_members_and_keeps_what_comes_for_them() {
     models::HOME.set(None);
 }
 
+/// Task 1025 (astra #10869): a sign-out and a sign-in kept by another
+/// session or the CLI move this one's native members with no message to
+/// them: its watch on the record wakes it, and what waited goes once.
+#[test]
+fn a_sign_in_kept_outside_moves_the_members_with_no_message() {
+    use harness::native::login::{sign_in_fake, sign_out_fake};
+    use harness::native::models;
+    let home = tempfile::tempdir().unwrap();
+    sign_in_fake(home.path());
+    models::HOME.set(Some(home.path().to_owned()));
+    let mut app = App::offline(&["ann", "bob"]);
+    app.agents[0].model = Some("native/gpt-6.2-sol".into());
+    app.agents[0].status = Status::Working;
+    app.hub.set_roster(vec!["ann".into(), "bob".into(), "cat".into()]);
+    app.hub
+        .write(|s| {
+            s.add_task(1, "lexer", "cat", None, None)?;
+            s.claim(1, "cat", &mut String::new())?;
+            s.done(1, "cat", None, Some("ann"), &mut String::new()).map(drop)
+        })
+        .unwrap();
+    let reviews = |app: &App, who: &str| {
+        let mut out = Vec::new();
+        app.hub.write(|s| s.reviews_of(who, &mut out)).unwrap();
+        out.into_iter().map(|r| r.0).collect::<Vec<_>>()
+    };
+    app.sign_state();
+    assert!(!app.agents[0].signed_out);
+    // the watch reads the record on a thread of its own, as `run` starts it
+    let (tx, rx) = mpsc::channel();
+    let dir = home.path().to_owned();
+    super::watch_sign_in(tx, Duration::from_millis(10), move || {
+        models::HOME.set(Some(dir.clone()));
+        harness::login::Provider::Codex.changed_at()
+    })
+    .unwrap();
+    let next = |app: &mut App| {
+        let ev = rx.recv_timeout(Duration::from_secs(5)).expect("the watch saw the change");
+        assert!(matches!(ev, Ev::SignChanged));
+        app.handle(ev);
+    };
+    // signed out in another session: ann stops, her review goes to bob
+    sign_out_fake(home.path(), true);
+    next(&mut app);
+    assert!(app.agents[0].signed_out && app.hub.signed_out() == ["ann"]);
+    assert_eq!((reviews(&app, "ann"), reviews(&app, "bob")), (vec![], vec![1]));
+    // working, what goes to her waits in her queue: nothing starts here
+    app.tell(0, 5, "[collab] #5 @bob wrote to you".into());
+    assert_eq!(app.held.len(), 1);
+    // signed in again there: she is back, and what waited goes once
+    sign_in_fake(home.path());
+    next(&mut app);
+    assert!(!app.agents[0].signed_out && app.hub.signed_out().is_empty() && app.held.is_empty());
+    assert_eq!(app.agents[0].queue.iter().map(|q| q.0).collect::<Vec<_>>(), [5]);
+    // with the record unchanged, the watch sends nothing more
+    assert!(rx.recv_timeout(Duration::from_millis(100)).is_err());
+    models::HOME.set(None);
+}
+
 /// Task 1007, astra #10582: a signed-out member moved to another company's
 /// model works and is picked again, and gets what waited for it; /logout
 /// counts a token without the plan's scope, says a record it cannot read,
