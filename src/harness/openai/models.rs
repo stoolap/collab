@@ -60,13 +60,16 @@ pub struct ApiModel<'a> {
     pub effort: Option<&'static str>,
 }
 
-// See developers.openai.com/api/docs/models/{gpt-5-mini,gpt-5,gpt-5-nano}
-// for the context windows. The order and medium effort are Collab defaults.
+// See developers.openai.com/api/docs/models/gpt-5.4-mini.md and
+// developers.openai.com/api/docs/models/gpt-5.4.md for the context windows
+// and supported efforts. The order and medium effort are Collab defaults;
+// the API defaults to none for both. The window is not the input limit.
 // Do not use metadata from the ChatGPT catalog for the billed API.
-const API_MODELS: [(&str, u64); 3] = [("gpt-5-mini", 400_000), ("gpt-5", 400_000), ("gpt-5-nano", 400_000)];
+const API_MODELS: [(&str, u64); 2] = [("gpt-5.4-mini", 400_000), ("gpt-5.4", 1_050_000)];
 
 /// Give known models priority without dropping IDs that have no metadata.
-/// With no API listing (for example after a 403), show the local defaults.
+/// With no API listing (for example after a 403), suggest the local
+/// defaults. The API key might not have access to them.
 pub fn api_models(ids: Option<&[String]>) -> Vec<ApiModel<'_>> {
     let known = API_MODELS.iter().filter(|(slug, _)| ids.is_none_or(|ids| ids.iter().any(|id| id == slug))).map(|&(slug, window)| ApiModel {
         slug,
@@ -219,12 +222,13 @@ mod tests {
 
     #[test]
     fn api_model_list_uses_known_metadata_without_hiding_unknown_ids() {
-        let ids = ["another-model".to_owned(), "gpt-5-nano".to_owned(), "gpt-5-mini".to_owned()];
+        let ids = ["another-model".to_owned(), "gpt-5.4".to_owned(), "gpt-5.4-mini".to_owned()];
         let list = api_models(Some(&ids));
-        assert_eq!(list.iter().map(|m| m.slug).collect::<Vec<_>>(), ["gpt-5-mini", "gpt-5-nano", "another-model"]);
+        assert_eq!(list.iter().map(|m| m.slug).collect::<Vec<_>>(), ["gpt-5.4-mini", "gpt-5.4", "another-model"]);
         assert_eq!((list[0].window, list[0].effort), (Some(400_000), Some("medium")));
+        assert_eq!((list[1].window, list[1].effort), (Some(1_050_000), Some("medium")));
         assert_eq!((list[2].window, list[2].effort), (None, None));
-        assert_eq!(api_models(None).len(), API_MODELS.len());
+        assert_eq!(api_models(None), list[..2]);
         assert!(api_models(Some(&[])).is_empty());
     }
 
