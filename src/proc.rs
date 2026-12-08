@@ -17,7 +17,17 @@ pub fn spawn_group(cmd: &mut Command) -> std::io::Result<Child> {
         cmd.process_group(0).spawn()
     }
     #[cfg(windows)]
-    job::spawn(cmd)
+    job::spawn(cmd, false)
+}
+
+/// `spawn_group`, but on Windows its job also ends when collab does, however
+/// collab ends: a native member's command (plan #8608). On Unix collab's
+/// start looks for what is left (`harness::native::group`).
+pub fn spawn_tied(cmd: &mut Command) -> std::io::Result<Child> {
+    #[cfg(unix)]
+    return spawn_group(cmd);
+    #[cfg(windows)]
+    job::spawn(cmd, true)
 }
 
 /// The group `spawn_group` started as `pid` is waited for: on Windows its
@@ -57,7 +67,10 @@ mod job {
     use std::process::{Child, Command};
     use std::sync::Mutex;
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
-    use windows_sys::Win32::System::JobObjects::{AssignProcessToJobObject, CreateJobObjectW, TerminateJobObject};
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JobObjectExtendedLimitInformation, SetInformationJobObject, TerminateJobObject,
+    };
     use windows_sys::Win32::System::Threading::CREATE_SUSPENDED;
 
     #[link(name = "ntdll")]
@@ -69,12 +82,21 @@ mod job {
     /// Each running group's job by its pid; a handle as usize, to be Send.
     static JOBS: Mutex<Vec<(u32, usize)>> = Mutex::new(Vec::new());
 
-    pub fn spawn(cmd: &mut Command) -> io::Result<Child> {
+    /// `tied`: the job's processes end when its last handle, collab's, is
+    /// closed, as when collab ends.
+    pub fn spawn(cmd: &mut Command, tied: bool) -> io::Result<Child> {
         let mut child = cmd.creation_flags(CREATE_SUSPENDED).spawn()?;
         let process = child.as_raw_handle() as HANDLE;
         // SAFETY: process is the child's live handle; job is checked before use
         let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
-        if job.is_null() || unsafe { AssignProcessToJobObject(job, process) } == 0 {
+        let tie = |job: HANDLE| {
+            // SAFETY: a zeroed limit is no limit; job is a live job handle
+            let mut limit: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+            limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let size = std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32;
+            unsafe { SetInformationJobObject(job, JobObjectExtendedLimitInformation, (&raw const limit).cast(), size) != 0 }
+        };
+        if job.is_null() || (tied && !tie(job)) || unsafe { AssignProcessToJobObject(job, process) } == 0 {
             let e = io::Error::last_os_error();
             if !job.is_null() {
                 unsafe { CloseHandle(job) };
@@ -207,5 +229,60 @@ mod tests {
             !alive()
         });
         assert!(gone, "sleep {pid} lives on");
+    }
+}
+
+#[cfg(all(test, windows))]
+mod windows_tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// Run as its own process by the test below: starts a tied command,
+    /// says its pid on a file, and waits to be killed.
+    #[test]
+    #[ignore]
+    fn tied_owner() {
+        let Some(f) = std::env::var_os("COLLAB_TIED_PIDS") else { return };
+        let mut c = Command::new("ping");
+        c.args(["-n", "300", "127.0.0.1"]).stdout(Stdio::null());
+        let mut child = spawn_tied(&mut c).unwrap();
+        std::fs::write(f, child.id().to_string()).unwrap();
+        let _ = child.wait();
+    }
+
+    fn running(pid: &str) -> bool {
+        let out = Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/NH"]).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).contains(pid)
+    }
+
+    #[test]
+    fn a_tied_command_ends_when_collab_is_killed() {
+        let dir = tempfile::tempdir().unwrap();
+        let f = dir.path().join("pid");
+        let mut owner = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "proc::windows_tests::tied_owner", "--ignored", "--nocapture"])
+            .env("COLLAB_TIED_PIDS", &f)
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let pid = loop {
+            if let Ok(p) = std::fs::read_to_string(&f).map(|s| s.trim().to_owned())
+                && !p.is_empty()
+            {
+                break p;
+            }
+            assert!(Instant::now() < deadline, "the owner never started its command");
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        assert!(running(&pid));
+        // TerminateProcess: no unwinding, no handle closed by collab itself
+        owner.kill().unwrap();
+        owner.wait().unwrap();
+        let gone = (0..100).any(|_| {
+            std::thread::sleep(Duration::from_millis(50));
+            !running(&pid)
+        });
+        assert!(gone, "ping {pid} outlived its owner");
     }
 }

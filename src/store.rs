@@ -56,6 +56,13 @@ const SCHEMA: &[&str] = &[
     // how often the person used each slash command and button, kept here
     // only, so what nobody uses can be cut
     "CREATE TABLE IF NOT EXISTS uses (id INTEGER PRIMARY KEY AUTO_INCREMENT, name TEXT NOT NULL UNIQUE, n INTEGER NOT NULL)",
+    // a native member's tool call by its session and the model's id for
+    // it: 'started' before its effect, 'done' with its result after, so
+    // the same call delivered again is answered, not run again (plan
+    // #8608); a command's group (pgid, its leader's start) once it runs
+    "CREATE TABLE IF NOT EXISTS calls (id INTEGER PRIMARY KEY AUTO_INCREMENT, session TEXT NOT NULL, call TEXT NOT NULL, tool TEXT NOT NULL, \
+     status TEXT NOT NULL, result TEXT, pgid INTEGER, started INTEGER)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS calls_key ON calls (session, call)",
 ];
 
 /// Creates the tables and indexes if they are missing.
@@ -305,6 +312,11 @@ pub struct Session {
     session_get: Statement,
     session_set: Statement,
     session_drop: Statement,
+    call_get: Statement,
+    call_start: Statement,
+    call_group: Statement,
+    call_finish: Statement,
+    calls_open: Statement,
     set_done_at: Statement,
     set_approved: Statement,
     approved: Statement,
@@ -332,6 +344,18 @@ pub struct Session {
     vote_add: Statement,
     votes: Statement,
 }
+
+/// A native member's tool call as kept: started, with its command's group
+/// (pgid, its leader's start) once known, or done with its result.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Call {
+    Started(Option<(i64, i64)>),
+    Done(String),
+}
+
+/// A call kept as started and never done: its session, its id and its
+/// command's group, if kept.
+pub type OpenCall = (String, String, Option<(i64, i64)>);
 
 /// A message as stored.
 pub struct Msg {
@@ -448,6 +472,11 @@ impl Session {
                  ON CONFLICT (name) DO UPDATE SET session = $2, origin = $3",
             )?,
             session_drop: db.prepare("DELETE FROM sessions WHERE name = $1")?,
+            call_get: db.prepare("SELECT status, result, pgid, started FROM calls WHERE session = $1 AND call = $2")?,
+            call_start: db.prepare("INSERT INTO calls (session, call, tool, status) VALUES ($1, $2, $3, 'started')")?,
+            call_group: db.prepare("UPDATE calls SET pgid = $3, started = $4 WHERE session = $1 AND call = $2")?,
+            call_finish: db.prepare("UPDATE calls SET status = 'done', result = $3 WHERE session = $1 AND call = $2")?,
+            calls_open: db.prepare("SELECT session, call, pgid, started FROM calls WHERE status = 'started' AND tool = $1")?,
             set_done_at: db.prepare("UPDATE tasks SET done_at = $1 WHERE id = $2")?,
             set_approved: db.prepare("INSERT INTO agents (name, approved) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET approved = $2")?,
             approved: db.prepare("SELECT name, approved FROM agents WHERE approved IS NOT NULL")?,
@@ -754,6 +783,50 @@ impl Session {
     pub fn save_session(&self, name: &str, session: &str, origin: Option<&str>) -> Result<()> {
         self.session_set.execute((name, session, origin))?;
         Ok(())
+    }
+
+    /// Native call `call` of `session` as it was kept, if it was.
+    pub fn call_of(&self, session: &str, call: &str) -> Result<Option<Call>> {
+        let mut rows = self.call_get.query((session, call))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(None), Err);
+        }
+        let r = rows.current_row();
+        let group = r.get(2).and_then(Value::as_int64).map(|pgid| (pgid, int(r, 3)));
+        Ok(Some(match text(r, 0) {
+            "done" => Call::Done(text(r, 1).to_owned()),
+            _ => Call::Started(group),
+        }))
+    }
+
+    /// Native call `call` of `session`, a `tool`'s, is about to take
+    /// effect: kept before it does.
+    pub fn call_started(&self, session: &str, call: &str, tool: &str) -> Result<()> {
+        self.call_start.execute((session, call, tool))?;
+        Ok(())
+    }
+
+    /// The group its command runs in: `pgid`, and when its leader started.
+    pub fn call_group(&self, session: &str, call: &str, pgid: i64, started: i64) -> Result<()> {
+        self.call_group.execute((session, call, pgid, started))?;
+        Ok(())
+    }
+
+    pub fn call_done(&self, session: &str, call: &str, result: &str) -> Result<()> {
+        self.call_finish.execute((session, call, result))?;
+        Ok(())
+    }
+
+    /// The `tool` calls kept as started and never done: (session, call,
+    /// group), for collab's start to look at before members resume.
+    pub fn calls_started(&self, tool: &str, out: &mut Vec<OpenCall>) -> Result<()> {
+        let mut rows = self.calls_open.query((tool,))?;
+        while rows.advance() {
+            let r = rows.current_row();
+            let group = r.get(2).and_then(Value::as_int64).map(|pgid| (pgid, int(r, 3)));
+            out.push((text(r, 0).to_owned(), text(r, 1).to_owned(), group));
+        }
+        rows.error().map_or(Ok(()), Err)
     }
 
     /// Why member `name` cannot be renamed now, if it cannot: a plan of its
@@ -1370,6 +1443,30 @@ fn about(r: &Row, i: usize) -> About {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_native_call_is_kept_from_its_start_to_its_result() {
+        let db = Database::open_in_memory().unwrap();
+        init_schema(&db).unwrap();
+        let s = Session::new(db).unwrap();
+        assert_eq!(s.call_of("s1", "c1").unwrap(), None);
+        s.call_started("s1", "c1", "shell").unwrap();
+        // the same call again is one kept already
+        assert!(s.call_started("s1", "c1", "shell").is_err());
+        // another session's call of the same id is its own
+        s.call_started("s2", "c1", "apply_patch").unwrap();
+        assert_eq!(s.call_of("s1", "c1").unwrap(), Some(Call::Started(None)));
+        s.call_group("s1", "c1", 4242, 17).unwrap();
+        assert_eq!(s.call_of("s1", "c1").unwrap(), Some(Call::Started(Some((4242, 17)))));
+        let mut open = Vec::new();
+        s.calls_started("shell", &mut open).unwrap();
+        assert_eq!(open, [("s1".to_owned(), "c1".to_owned(), Some((4242, 17)))]);
+        s.call_done("s1", "c1", "exit 0\nhi").unwrap();
+        assert_eq!(s.call_of("s1", "c1").unwrap(), Some(Call::Done("exit 0\nhi".into())));
+        open.clear();
+        s.calls_started("shell", &mut open).unwrap();
+        assert!(open.is_empty());
+    }
 
     #[test]
     fn the_spend_kept_before_the_base_loses_its_restart_jumps_once() {
