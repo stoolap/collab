@@ -117,17 +117,25 @@ pub enum Credential {
 /// Find a credential for the official endpoint. This must not be used on
 /// the plan's proxy or test endpoint.
 pub fn credential() -> Result<Credential, Failure> {
-    if let Some(plan) = super::login::Signed::before_api()? {
+    let home = crate::paths::collab_home().map_err(|_| "Collab cannot find its credential files.")?;
+    credential_in(&home, super::login::Signed::before_api(), || std::env::var(super::api_key::ENV))
+}
+
+pub(super) fn credential_in(
+    home: &std::path::Path,
+    plan: Result<Option<super::login::Signed>, Failure>,
+    env: impl FnOnce() -> Result<String, std::env::VarError>,
+) -> Result<Credential, Failure> {
+    if let Some(plan) = plan? {
         return Ok(Credential::Plan(Box::new(plan)));
     }
-    use super::api_key::{ApiKey, ENV, Saved};
-    match std::env::var(ENV) {
+    use super::api_key::{ApiKey, Saved};
+    match env() {
         Ok(value) => return Ok(Credential::Api { key: ApiKey::parse(value)?, models: None, from_env: true }),
         Err(std::env::VarError::NotUnicode(_)) => return Err("OPENAI_API_KEY is not valid text.".into()),
         Err(std::env::VarError::NotPresent) => (),
     }
-    let home = crate::paths::collab_home().map_err(|_| "Collab cannot find its credential files.")?;
-    let saved = Saved::read(&home)?.ok_or_else(|| Failure::SignIn(NOT_SIGNED_IN.to_owned()))?;
+    let saved = Saved::read(home)?.ok_or_else(|| Failure::SignIn(NOT_SIGNED_IN.to_owned()))?;
     Ok(Credential::Api { key: saved.key, models: saved.models, from_env: false })
 }
 

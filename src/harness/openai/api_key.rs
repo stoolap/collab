@@ -79,6 +79,10 @@ pub struct Saved {
 }
 
 impl Saved {
+    pub(super) fn write(&self, home: &Path) -> Result<(), String> {
+        login::write_secret(home, FILE, self).map_err(|_| "Collab cannot save the OpenAI API key.".to_owned())
+    }
+
     pub fn read(home: &Path) -> Result<Option<Self>, String> {
         match std::fs::read(home.join(FILE)) {
             Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|_| "Collab cannot read the saved OpenAI API key.".to_owned()),
@@ -145,7 +149,7 @@ fn check_and_save_at(home: &Path, mut key: ApiKey, url: &str, stop: &AtomicBool)
         return Err("stopped".to_owned());
     }
     let checked = if models.is_some() { Checked::Listed } else { Checked::ListDenied };
-    login::write_secret(home, FILE, &Saved { key, models }).map_err(|_| "Collab cannot save the OpenAI API key.")?;
+    Saved { key, models }.write(home)?;
     Ok(checked)
 }
 

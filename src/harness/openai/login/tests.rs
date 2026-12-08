@@ -27,18 +27,35 @@ const KEY: &[u8] = include_bytes!("../../../../tests/fixtures/fake-login-rsa.pk8
 const CLIENT: &str = "oaiapp_test1";
 
 #[test]
-fn reloading_an_ended_plan_does_not_allow_the_api_key() {
+fn credential_selection_prefers_plan_then_the_environment_then_the_saved_key() {
+    use super::super::api_key::{ApiKey, Saved};
+    use super::super::auth::{Credential, credential_in};
+
     let dir = tempfile::tempdir().unwrap();
     let store = || Store { dir: dir.path().to_owned(), issuer: ISSUER.to_owned() };
-    assert!(Signed::before_api_at(store()).unwrap().is_none());
-    store().write(&Record { access_token: Some("fake-plan".into()), ..Record::default() }).unwrap();
-    assert!(Signed::before_api_at(store()).unwrap().is_some());
+    let choose = |read_env: fn() -> Result<String, std::env::VarError>| credential_in(dir.path(), Signed::before_api_at(store()), read_env);
+    let no_env = || Err(std::env::VarError::NotPresent);
+    let env_key = || Ok("fake-env-key".to_owned());
+    let stop = AtomicBool::new(false);
+
+    assert!(matches!(choose(no_env), Err(Failure::SignIn(_))));
+    assert!(matches!(choose(env_key), Ok(Credential::Api { from_env: true, models: None, .. })));
+    Saved { key: ApiKey::parse("fake-file-key".to_owned()).unwrap(), models: Some(vec!["model-for-file-key".to_owned()]) }.write(dir.path()).unwrap();
+
+    sign_in_fake(dir.path());
+    assert!(matches!(choose(env_key), Ok(Credential::Plan(_))));
     sign_out_fake(dir.path(), false);
-    assert!(matches!(Signed::before_api_at(store()), Err(Failure::SignIn(_))));
+    // Reload both files, as a restarted process does. A permanent refusal
+    // still blocks the environment and saved API keys.
+    assert!(matches!(choose(env_key), Err(Failure::SignIn(_))));
     sign_out_fake(dir.path(), true);
-    assert!(Signed::before_api_at(store()).unwrap().is_none());
+    let Credential::Api { mut key, from_env: true, models: None } = choose(env_key).unwrap() else { panic!("expected environment key") };
+    assert_eq!(key.access(&stop).unwrap(), "fake-env-key");
+    let Credential::Api { mut key, from_env: false, models: Some(ids) } = choose(no_env).unwrap() else { panic!("expected saved key and its catalog") };
+    assert_eq!(key.access(&stop).unwrap(), "fake-file-key");
+    assert_eq!(ids, ["model-for-file-key"]);
     std::fs::write(dir.path().join(FILE), "invalid").unwrap();
-    assert!(Signed::before_api_at(store()).is_err());
+    assert!(choose(env_key).is_err());
 }
 
 fn key() -> RsaKeyPair {
