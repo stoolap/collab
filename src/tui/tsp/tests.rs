@@ -2,6 +2,25 @@ use super::super::tests::app;
 use super::*;
 
 #[test]
+fn a_collab_permission_uses_the_same_plain_action_in_tern() {
+    let mut app = app();
+    app.tern = true;
+    let input = serde_json::json!({"id": 952, "reopen": true, "note": "A different writer takes it"});
+    app.agent_event(
+        0,
+        crate::agents::AgentEvent::Ask { request_id: "c1".into(), tool: "mcp__collab__drop".into(), input, suggestions: serde_json::Value::Null },
+    );
+    let screen = app.view().regions().iter().flatten().map(|n| n.to_json().to_string()).collect::<String>();
+    assert!(
+        screen.contains("\"title\":\"Return\"")
+            && screen.contains("task 952: A different writer takes it")
+            && !screen.contains("mcp__collab__")
+            && !screen.contains("{\\\"id\\\""),
+        "{screen}"
+    );
+}
+
+#[test]
 fn a_task_s_cost_is_said_to_the_cent() {
     let m = |unit: &str, values: &[f64]| crate::store::Measured {
         task: 1,

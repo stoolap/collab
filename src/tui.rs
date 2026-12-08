@@ -2834,7 +2834,7 @@ impl App {
                 if agents::is_quiet_tool(&tool) {
                     // a call still running stays what it is doing
                     if self.agents[i].calls.is_empty() {
-                        self.agents[i].doing = Some(tool.trim_start_matches("mcp__collab__").to_owned());
+                        self.agents[i].doing = Some(secrets::mask(&agents::summary(&tool, &input, &self.agents[i].dir)));
                     }
                     return;
                 }
@@ -2966,8 +2966,8 @@ impl App {
                 }
             }
             AgentEvent::Ask { request_id, tool, input, suggestions } => {
-                let s = agents::summary(&tool, &input, &self.agents[i].dir);
-                let detail = serde_json::to_string_pretty(&input).unwrap_or_default();
+                let s = secrets::mask(&agents::summary(&tool, &input, &self.agents[i].dir));
+                let detail = if tool.starts_with("mcp__collab__") { s.clone() } else { serde_json::to_string_pretty(&input).unwrap_or_default() };
                 // what the person allowed always for another member, or before
                 // this member's session, is allowed again unasked
                 let rules = agents::allow_rules(&suggestions);

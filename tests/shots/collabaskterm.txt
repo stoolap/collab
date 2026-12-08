@@ -1,0 +1,7 @@
+# The terminal screen's collab tool permission card, without internal JSON.
+type "@ann return the task"
+key Return
+settle 3
+split down
+run "sleep 3" done
+shot collabaskterm

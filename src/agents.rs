@@ -1313,6 +1313,7 @@ pub fn summary(name: &str, input: &Value, dir: &Path) -> String {
         Path::new(p).strip_prefix(dir).map_or(p.to_owned(), |r| r.display().to_string())
     };
     let what = match name {
+        name if name.starts_with("mcp__collab__") => return collab_summary(&name[13..], input),
         "Bash" => heredoc_arg(field("command")).unwrap_or_else(|| field("command").to_owned()),
         // a native member's patch asked: each file it changes (task 948)
         "Write" | "Edit" | "MultiEdit" if input["changes"].is_array() => {
@@ -1340,6 +1341,30 @@ pub fn summary(name: &str, input: &Value, dir: &Path) -> String {
     };
     let what = what.lines().next().unwrap_or_default();
     if what.is_empty() { name.to_owned() } else { format!("{name} {what}") }
+}
+
+/// One readable line for a collab call on the permission card and status.
+fn collab_summary(name: &str, input: &Value) -> String {
+    let id = input["id"].as_i64().map(|n| n.to_string()).unwrap_or_default();
+    let one = |key: &str| input[key].as_str().unwrap_or_default().lines().next().unwrap_or_default().to_owned();
+    match name {
+        "drop" => format!("{} task {id}: {}", if input["reopen"] == true { "Return" } else { "Drop" }, one("note")),
+        "claim" => format!("Claim task {id}"),
+        "done" => format!("Finish task {id}: {}", one("note")),
+        "review" => format!("Review task {id}: {}", one("note")),
+        "task" => format!("Add task: {}", one("title")),
+        "post" => format!("Post {}: {}", one("kind"), one("body")),
+        "query" => format!("Search group history: {}", one("sql")),
+        "read" => "Read group history".into(),
+        "plan_mode" => "Enter plan mode".into(),
+        "ready" => "Merge approved branch".into(),
+        "restart" => format!("Restart collab: {}", one("reason")),
+        "metric" => format!("Record task {} metric: {}", input["task"], one("name")),
+        "title" => format!("Name session: {}", one("title")),
+        "poll" => format!("Poll group: {}", one("question")),
+        "vote" => format!("Vote in poll {id}"),
+        _ => "Use collab tool".into(),
+    }
 }
 
 /// A command that passes a heredoc as an argument as one line, the

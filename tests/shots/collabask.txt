@@ -1,0 +1,10 @@
+# A collab tool permission ask says what the member wants, not its tool id
+# and JSON; the same text appears in tern and the terminal.
+type "@ann return the task"
+key Return
+settle 1
+split down
+run "sleep 3" done
+close
+settle 2
+shot collabask

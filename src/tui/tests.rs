@@ -1191,6 +1191,25 @@ fn a_pending_ask_outlives_the_streams_cut() {
 }
 
 #[test]
+fn a_collab_permission_and_status_name_the_action_without_json() {
+    let mut app = app();
+    let input = serde_json::json!({"id": 952, "reopen": true, "note": "A different writer takes it"});
+    app.agent_event(0, AgentEvent::ToolUse { id: "c1".into(), name: "mcp__collab__drop".into(), input: input.clone() });
+    assert_eq!(app.agents[0].doing.as_deref(), Some("Return task 952: A different writer takes it"));
+    app.agent_event(0, AgentEvent::Ask { request_id: "c1".into(), tool: "mcp__collab__drop".into(), input: input.clone(), suggestions: Value::Null });
+    let ask = &app.entries[*app.asks.front().unwrap()];
+    assert_eq!((ask.text.as_str(), ask.detail.as_str()), ("Return task 952: A different writer takes it", "Return task 952: A different writer takes it"));
+    assert_eq!(ask.ask.as_ref().unwrap().input, input, "the approval keeps the original input");
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 20)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let terminal = buffer_text(term.backend().buffer(), false);
+    assert!(
+        terminal.contains("Return task 952: A different writer takes it") && !terminal.contains("mcp__collab__") && !terminal.contains("{\""),
+        "{terminal}"
+    );
+}
+
+#[test]
 fn always_allowed_is_the_group_s_and_not_asked_again() {
     let mut app = App::offline(&["alice", "bob"]);
     let dir = tempfile::tempdir().unwrap();
