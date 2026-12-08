@@ -552,7 +552,9 @@ impl Hub {
         note: Option<&str>,
     ) -> stoolap::Result<(f64, i64)> {
         let mut st = self.lock();
-        let (first, n) = st.session.add_metric(task, author, name, value, unit, sha, note)?;
+        // The insert may have landed before the count failed: the next
+        // read loads the table again.
+        let (first, n) = st.session.add_metric(task, author, name, value, unit, sha, note).inspect_err(|_| st.measured = None)?;
         if let Some(all) = &mut st.measured {
             let unit = unit.unwrap_or_default().to_owned();
             match all.binary_search_by(|m| (m.task, m.name.as_str()).cmp(&(task, name))) {
@@ -1749,8 +1751,16 @@ mod tests {
         assert_eq!(kept[2].6, vec![12.5, 9.0]);
         // a restart's first read has every one of them
         drop(hub);
-        let hub = Hub::new(Session::new(db).unwrap()).unwrap();
+        let hub = Hub::new(Session::new(db.clone()).unwrap()).unwrap();
         assert_eq!(hub.measured(rows).unwrap(), kept);
+        // a write that fails may have landed in part: the kept copy goes,
+        // and the next read is the table's
+        db.execute("DROP TABLE metrics", ()).unwrap();
+        assert!(hub.add_metric(8, "alice", "q6", 7.0, Some("ms"), None, None).is_err());
+        assert!(hub.lock().measured.is_none());
+        crate::store::init_schema(&db).unwrap();
+        db.execute("INSERT INTO metrics (task, author, name, value) VALUES (5, 'bob', 'rows', 2.0)", ()).unwrap();
+        assert_eq!(hub.measured(rows).unwrap(), vec![(5, "rows".into(), 2.0, 2.0, String::new(), 1, vec![2.0])]);
     }
 
     #[test]
