@@ -159,11 +159,49 @@ enum Step {
     SignIn(signin::Window),
     Loading(Provider, Fetch),
     Models(Arc<[Model]>, usize),
-    Error(Provider, String),
+    Error(Retry, String),
+}
+
+enum Retry {
+    SignIn(Provider),
+    Models(Provider),
+}
+
+impl Retry {
+    fn start(&self) -> Step {
+        match *self {
+            Self::SignIn(p) => Step::SignIn(signin::Window::first_member(p)),
+            Self::Models(p) => load(p),
+        }
+    }
+}
+
+#[derive(Default)]
+struct SignInFrame(Option<(u64, Option<u64>)>);
+
+impl SignInFrame {
+    fn poll(&mut self, step: &mut Step) -> (bool, Option<Provider>) {
+        let Step::SignIn(window) = step else {
+            self.0 = None;
+            return (false, None);
+        };
+        let provider = window.provider;
+        match window.poll() {
+            Some(Ok(_)) => (true, Some(provider)),
+            Some(Err(error)) => {
+                *step = Step::Error(Retry::SignIn(provider), error);
+                (true, None)
+            }
+            None => {
+                let key = window.frame_key();
+                (self.0.replace(key) != Some(key), None)
+            }
+        }
+    }
 }
 
 fn kept_models(provider: Provider, models: Arc<[Model]>) -> Step {
-    if models.is_empty() { Step::Error(provider, "No models are available. Retry to check again.".into()) } else { Step::Models(models, 0) }
+    if models.is_empty() { Step::Error(Retry::Models(provider), "No models are available. Retry to check again.".into()) } else { Step::Models(models, 0) }
 }
 
 /// The front ends share readiness, actions, and the decision to start.
@@ -173,6 +211,7 @@ fn choose(mut show: impl FnMut(&[Route], bool, &Step) -> io::Result<()>, mut inp
     let mut report = None;
     let mut dirty = true;
     let mut step = Step::Routes;
+    let mut sign_in_frame = SignInFrame::default();
     loop {
         if let Some(result) = probe.as_mut().map(Probe::take).transpose()?.flatten() {
             if report.is_none() && direct(&result) {
@@ -191,39 +230,30 @@ fn choose(mut show: impl FnMut(&[Route], bool, &Step) -> io::Result<()>, mut inp
             report = Some(result);
             dirty = true;
         }
-        match &mut step {
-            Step::SignIn(window) => {
-                dirty = true;
-                let p = window.provider;
-                match window.poll() {
-                    Some(Ok(_)) => {
-                        if let Some(routes) = &mut report {
-                            for route in routes {
-                                if let Route::Provider(provider, ready) = route
-                                    && *provider == p
-                                {
-                                    *ready = Some(true);
-                                }
-                            }
-                        }
-                        step = load(p);
+        let (changed, signed_in) = sign_in_frame.poll(&mut step);
+        dirty |= changed;
+        if let Some(p) = signed_in {
+            if let Some(routes) = &mut report {
+                for route in routes {
+                    if let Route::Provider(provider, ready) = route
+                        && *provider == p
+                    {
+                        *ready = Some(true);
                     }
-                    Some(Err(error)) => step = Step::Error(p, error),
-                    None => {}
                 }
             }
-            Step::Loading(p, fetch) => {
-                let result = match fetch.result.try_recv() {
-                    Ok(result) => Some(result),
-                    Err(std::sync::mpsc::TryRecvError::Empty) => None,
-                    Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(Err("The model check stopped.".into())),
-                };
-                if let Some(result) = result {
-                    step = result.map_or_else(|error| Step::Error(*p, error), |models| kept_models(*p, models));
-                    dirty = true;
-                }
+            step = load(p);
+        }
+        if let Step::Loading(p, fetch) = &step {
+            let result = match fetch.result.try_recv() {
+                Ok(result) => Some(result),
+                Err(std::sync::mpsc::TryRecvError::Empty) => None,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => Some(Err("The model check stopped.".into())),
+            };
+            if let Some(result) = result {
+                step = result.map_or_else(|error| Step::Error(Retry::Models(*p), error), |models| kept_models(*p, models));
+                dirty = true;
             }
-            _ => {}
         }
         if dirty && let Some(report) = &report {
             show(report, probe.is_some(), &step)?;
@@ -246,7 +276,7 @@ fn choose(mut show: impl FnMut(&[Route], bool, &Step) -> io::Result<()>, mut inp
             (Action::Recheck, Step::Routes) if probe.is_none() => {
                 probe = Some(Probe::start()?);
             }
-            (Action::Retry, Step::Error(p, _)) => step = load(*p),
+            (Action::Retry, Step::Error(retry, _)) => step = retry.start(),
             (Action::Move(down), Step::Models(models, i)) => {
                 *i = if down { i.saturating_add(1).min(models.len() - 1) } else { i.saturating_sub(1) };
             }
@@ -258,7 +288,7 @@ fn choose(mut show: impl FnMut(&[Route], bool, &Step) -> io::Result<()>, mut inp
 }
 
 fn load(p: Provider) -> Step {
-    Fetch::start(p).map_or_else(|e| Step::Error(p, format!("Could not start the model check: {e}")), |fetch| Step::Loading(p, fetch))
+    Fetch::start(p).map_or_else(|e| Step::Error(Retry::Models(p), format!("Could not start the model check: {e}")), |fetch| Step::Loading(p, fetch))
 }
 
 pub(super) fn run(session: Option<&mut Session<Msg>>) -> io::Result<Start> {
@@ -342,7 +372,7 @@ fn sign_in_action(step: &mut Step, action: signin::Action, copy: impl FnOnce(&st
     if let Some(url) = window.act(action) {
         copy(&super::tsp::osc52(url));
     }
-    Some(Action::Redraw)
+    None
 }
 
 fn key_action(step: &mut Step, key: event::KeyEvent, copy: impl FnOnce(&str)) -> Option<Action> {
@@ -446,6 +476,35 @@ fn tern(session: &mut Session<Msg>) -> io::Result<Start> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timed_out_sign_in_retries_sign_in_not_models() {
+        let provider = Provider::Codex;
+        let mut window = signin::Window::first_member(provider);
+        window.expire();
+        let mut step = Step::SignIn(window);
+        let mut frame = SignInFrame::default();
+        // Only a successful poll returns a provider to the model loader.
+        assert_eq!(frame.poll(&mut step), (true, None));
+        let Step::Error(retry, message) = &step else { panic!("expected sign-in timeout") };
+        assert_eq!(message, "Sign-in timed out.");
+        step = retry.start();
+        assert!(matches!(step, Step::SignIn(_)));
+        assert_eq!(frame.poll(&mut step), (true, None));
+    }
+
+    #[test]
+    fn idle_sign_in_does_not_request_another_frame() {
+        let mut step = Step::SignIn(signin::Window::first_member(Provider::Codex));
+        let mut frame = SignInFrame::default();
+        assert_eq!(frame.poll(&mut step), (true, None));
+        for _ in 0..200 {
+            assert_eq!(frame.poll(&mut step), (false, None));
+        }
+        let Step::SignIn(window) = &mut step else { panic!("expected sign-in window") };
+        window.expire();
+        assert_eq!(frame.poll(&mut step), (true, None));
+    }
 
     #[test]
     fn only_local_claude_ready_starts_without_choices() {

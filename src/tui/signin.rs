@@ -66,6 +66,7 @@ pub(super) struct Window {
     submitted: bool,
     invalid: Option<BadAddress>,
     failure: Option<String>,
+    revision: u64,
     /// Why it opened: a waiting member's reason, else the user's ask.
     pub(super) need: Need,
 }
@@ -136,12 +137,23 @@ impl Window {
             submitted: false,
             invalid: None,
             failure: None,
+            revision: 0,
             need: Need::Asked,
         }
     }
 
     pub(super) fn first_member(provider: Provider) -> Self {
         Self { first_member: true, ..Self::new(provider) }
+    }
+
+    /// Changes only when input, worker progress, or the displayed timer changes.
+    pub(super) fn frame_key(&self) -> (u64, Option<u64>) {
+        (self.revision, self.address.as_ref().map(|_| self.minutes_left()))
+    }
+
+    #[cfg(test)]
+    pub(super) fn expire(&mut self) {
+        self.end = Instant::now();
     }
 
     pub(super) fn poll(&mut self) -> Option<Result<String, String>> {
@@ -152,10 +164,14 @@ impl Window {
         let worker = self.worker.as_ref()?;
         let result = loop {
             match worker.events.try_recv() {
-                Ok(Event::Address(url, port)) => self.address = Some((url, port)),
+                Ok(Event::Address(url, port)) => {
+                    self.address = Some((url, port));
+                    self.revision += 1;
+                }
                 Ok(Event::Invalid(why)) => {
                     self.invalid = Some(why);
                     self.submitted = false;
+                    self.revision += 1;
                 }
                 Ok(Event::End(result)) => break result,
                 Err(mpsc::TryRecvError::Empty) => return None,
@@ -167,6 +183,7 @@ impl Window {
         self.input = String::new();
         self.submitted = false;
         self.invalid = None;
+        self.revision += 1;
         match result {
             Ok(note) => Some(Ok(note)),
             Err(error) => {
@@ -177,7 +194,8 @@ impl Window {
     }
 
     pub(super) fn paste(&mut self, address: String) {
-        if self.address.is_some() && !self.submitted {
+        if self.address.is_some() && !self.submitted && !address.is_empty() {
+            self.revision += 1;
             // added to what is there, as a field's paste: one that comes
             // in parts keeps them all (a refused address empties the field)
             if self.input.len() + address.len() <= MAX_ADDRESS {
@@ -198,7 +216,9 @@ impl Window {
             KeyCode::Enter if self.worker.is_none() => Some(Action::Begin),
             KeyCode::Enter => Some(Action::Submit),
             KeyCode::Backspace => {
-                self.input.pop();
+                if self.input.pop().is_some() {
+                    self.revision += 1;
+                }
                 None
             }
             KeyCode::Char(c)
@@ -208,6 +228,7 @@ impl Window {
                     && !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
             {
                 self.input.push(c);
+                self.revision += 1;
                 None
             }
             _ => None,
@@ -220,6 +241,7 @@ impl Window {
         match action {
             Action::Begin if self.worker.is_none() => {
                 self.failure = self.begin().err();
+                self.revision += 1;
             }
             Action::Open => {
                 if let (Some((url, _)), Some(worker)) = (&self.address, &self.worker) {
@@ -231,6 +253,7 @@ impl Window {
                 if let Some(worker) = &self.worker {
                     self.invalid = None;
                     self.submitted = worker.paste.send(std::mem::take(&mut self.input)).is_ok();
+                    self.revision += 1;
                 }
             }
             _ => {}
@@ -305,9 +328,13 @@ impl Window {
         [format!("{who}: the {name} sign-in {lack}."), format!("Your browser opens. After you sign in, collab continues the waiting {messages}.")]
     }
 
+    fn minutes_left(&self) -> u64 {
+        self.end.saturating_duration_since(Instant::now()).as_secs().div_ceil(60)
+    }
+
     /// The steps once the sign-in page is known, and the time left.
     fn steps(&self, port: u16) -> [String; 3] {
-        let left = self.end.saturating_duration_since(Instant::now()).as_secs().div_ceil(60);
+        let left = self.minutes_left();
         [
             "1. Sign in in the browser. If the browser did not open, open the sign-in page or copy its link.".into(),
             format!("2. The browser then goes to 127.0.0.1:{port}. If it cannot connect, copy the address from the address bar and paste it here."),
@@ -531,6 +558,30 @@ mod tests {
         assert_eq!(app.input.text(), "keep the draft");
         assert!(app.sent.is_empty() && app.pasted.is_empty());
         assert!(!app.entries.iter().any(|e| e.text.contains("HIDDEN") || e.detail.contains("HIDDEN")));
+    }
+
+    #[test]
+    fn frame_changes_on_worker_progress_input_and_timer() {
+        let mut window = Window::first_member(Provider::Codex);
+        let (send, events) = mpsc::channel();
+        let (paste, _receive) = mpsc::channel();
+        window.worker = Some(Worker { paste, events, stop: Arc::new(AtomicBool::new(false)) });
+        let before = window.frame_key();
+        send.send(Event::Address("http://127.0.0.1:1/authorize".into(), 1455)).unwrap();
+        assert!(window.poll().is_none());
+        assert_ne!(window.frame_key(), before);
+
+        window.end = Instant::now() + Duration::from_secs(125);
+        let address = window.frame_key();
+        window.paste("not an address".into());
+        assert_ne!(window.frame_key(), address);
+        let pasted = window.frame_key();
+        window.end -= Duration::from_secs(60);
+        assert_eq!(window.frame_key(), (pasted.0, Some(2)));
+        let timer = window.frame_key();
+        send.send(Event::Invalid(BadAddress::Start)).unwrap();
+        assert!(window.poll().is_none());
+        assert_ne!(window.frame_key(), timer);
     }
 
     #[test]
