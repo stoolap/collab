@@ -17,7 +17,7 @@
 
 use super::*;
 use std::collections::VecDeque;
-use std::io::Read;
+use std::io::{BufReader, Read};
 use std::sync::{Arc, Mutex};
 
 use ring::signature::{RSA_PKCS1_SHA256, RsaKeyPair, RsaPublicKeyComponents};
@@ -328,23 +328,40 @@ fn the_listener_answers_only_its_callback_and_shows_no_code() {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = l.local_addr().unwrap();
     let (_tx, rx) = mpsc::channel();
-    let t = std::thread::spawn(move || wait(&l, &rx, Instant::now() + Duration::from_secs(10), &AtomicBool::new(false)));
+    let f = Fake::start();
+    let dir = tempfile::tempdir().unwrap();
+    let a = begin(&f.store(&dir), &Record::default(), addr.port()).unwrap();
+    let target = format!("/auth/callback?code=SECRET-CODE&state={}", a.state);
+    let t = std::thread::spawn(move || wait(&l, &rx, Instant::now() + Duration::from_secs(10), &AtomicBool::new(false), &a, || Ok(())));
     assert!(get(addr, "/favicon.ico").starts_with("HTTP/1.1 404"));
     assert!(get(addr, "/auth/callbackx?code=1").starts_with("HTTP/1.1 404"));
-    let page = get(addr, "/auth/callback?code=SECRET-CODE&state=s1");
+    let rejected = get(addr, "/auth/callback?code=SECRET-CODE&state=old");
+    assert!(rejected.starts_with("HTTP/1.1 400") && !rejected.contains("SECRET"), "{rejected}");
+    let page = get(addr, &target);
     assert!(page.starts_with("HTTP/1.1 200") && !page.contains("SECRET"), "{page}");
     // one request only: the wait ends on the first callback; a freed port
     // is not checked, as a parallel test may take it
-    assert_eq!(t.join().unwrap().unwrap(), "code=SECRET-CODE&state=s1");
+    assert_eq!(t.join().unwrap().unwrap(), target.split_once('?').unwrap().1);
 }
 
 #[test]
 fn an_address_pasted_from_another_machine_signs_in_too() {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let (tx, rx) = mpsc::channel();
-    tx.send("not it".into()).unwrap();
-    tx.send("  http://127.0.0.1:1455/auth/callback?code=c&state=s#top ".into()).unwrap();
-    assert_eq!(wait(&l, &rx, Instant::now() + Duration::from_secs(10), &AtomicBool::new(false)).unwrap(), "code=c&state=s");
+    let f = Fake::start();
+    let dir = tempfile::tempdir().unwrap();
+    let a = begin(&f.store(&dir), &Record::default(), l.local_addr().unwrap().port()).unwrap();
+    tx.send(format!("{}?code=secret&state=wrong", a.redirect)).unwrap();
+    tx.send(format!("https://example.test/{}?code=secret&state={}", a.redirect, a.state)).unwrap();
+    let query = format!("code=c&state={}", a.state);
+    tx.send(format!("  {}?{query}#top ", a.redirect)).unwrap();
+    let mut invalid = 0;
+    let got = wait(&l, &rx, Instant::now() + Duration::from_secs(10), &AtomicBool::new(false), &a, || {
+        invalid += 1;
+        Ok(())
+    });
+    assert_eq!(got.unwrap(), query);
+    assert_eq!(invalid, 2);
 }
 
 /// A sign-in's end, and what it wrote.
@@ -398,13 +415,65 @@ fn with_no_browser_a_pasted_address_alone_signs_in() {
 }
 
 #[test]
+fn the_fallback_listener_uses_the_same_redirect_in_both_requests() {
+    let f = Fake::start();
+    let dir = tempfile::tempdir().unwrap();
+    let occupied = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = occupied.local_addr().unwrap().port();
+    let l = listener(port).unwrap();
+    let addr = l.local_addr().unwrap();
+    assert_ne!(addr.port(), port);
+    let store = f.store(&dir);
+    let (_tx, rx) = mpsc::channel();
+    let (tx, url) = mpsc::channel();
+    let t = std::thread::spawn(move || {
+        sign_in_with(&store, &l, &rx, &AtomicBool::new(false), |event| {
+            if let SignInEvent::Address { url, port } = event {
+                assert_eq!(port, addr.port());
+                tx.send(url.to_owned()).unwrap();
+            }
+            Ok(())
+        })
+    });
+    let url = url.recv_timeout(Duration::from_secs(5)).unwrap();
+    let q = params(url.split_once('?').unwrap().1);
+    let redirect = format!("http://{addr}{CALLBACK}");
+    assert_eq!(pair(&q, "redirect_uri"), Some(redirect.as_str()));
+    let mut g = granted("at-1", "rt-1");
+    g["id_token"] = id_token(&f.url, pair(&q, "nonce").unwrap()).into();
+    f.answer_token(200, g);
+    let target = format!("{CALLBACK}?code=SECRET-CODE&state={}&client_id={CLIENT}", pair(&q, "state").unwrap());
+    let page = get(addr, &target);
+    assert!(page.starts_with("HTTP/1.1 200") && !page.contains("SECRET-CODE"));
+    let (said, allowed) = t.join().unwrap().unwrap();
+    assert!(allowed && !said.contains("SECRET-CODE") && !said.contains("at-1"));
+    let log = f.log.lock().unwrap();
+    let token = params(&log[0].1);
+    assert_eq!(pair(&token, "redirect_uri"), Some(redirect.as_str()));
+}
+
+#[test]
 fn with_no_browser_a_pasted_address_of_another_attempt_is_refused() {
     let f = Fake::start();
     let dir = tempfile::tempdir().unwrap();
-    let (_url, paste, t) = browserless(&f, &dir);
-    paste.send(format!("http://127.0.0.1:1455/auth/callback?code=C1&state=old&client_id={CLIENT}")).unwrap();
-    let err = t.join().unwrap().0.unwrap_err();
-    assert!(err.contains("not this attempt's"), "{err}");
+    let store = f.store(&dir);
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (tx, rx) = mpsc::channel();
+    let stop = AtomicBool::new(false);
+    let mut rejected = false;
+    let err = sign_in_with(&store, &l, &rx, &stop, |event| {
+        match event {
+            SignInEvent::Address { port, .. } => tx.send(format!("http://127.0.0.1:{port}/auth/callback?code=C1&state=old&client_id={CLIENT}")).unwrap(),
+            SignInEvent::InvalidAddress => {
+                rejected = true;
+                stop.store(true, Ordering::Relaxed);
+            }
+        }
+        Ok(())
+    })
+    .unwrap_err();
+    assert!(rejected);
+    assert_eq!(err, http::Error::Stopped.to_string());
     assert!(f.log.lock().unwrap().is_empty());
     // the host's ID alone is kept, for the next attempt
     let left = f.store(&dir).read().unwrap().unwrap();
@@ -422,10 +491,13 @@ fn with_a_browser_the_steps_are_still_there_for_another_machine() {
 fn the_listener_ends_at_its_time_and_on_stop() {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let (_tx, rx) = mpsc::channel::<String>();
-    let err = wait(&l, &rx, Instant::now() + Duration::from_millis(150), &AtomicBool::new(false)).unwrap_err();
+    let f = Fake::start();
+    let dir = tempfile::tempdir().unwrap();
+    let a = begin(&f.store(&dir), &Record::default(), l.local_addr().unwrap().port()).unwrap();
+    let err = wait(&l, &rx, Instant::now() + Duration::from_millis(150), &AtomicBool::new(false), &a, || Ok(())).unwrap_err();
     assert!(err.contains("10 minutes"), "{err}");
     let t = Instant::now();
-    let err = wait(&l, &rx, Instant::now() + Duration::from_secs(10), &AtomicBool::new(true)).unwrap_err();
+    let err = wait(&l, &rx, Instant::now() + Duration::from_secs(10), &AtomicBool::new(true), &a, || Ok(())).unwrap_err();
     assert_eq!(err, http::Error::Stopped.to_string());
     assert!(t.elapsed() < Duration::from_millis(500));
 }
@@ -562,11 +634,12 @@ fn a_new_sign_in_without_the_plan_s_scope_keeps_none_of_the_old_one() {
     let (url, paste, t) = browserless(&f, &dir);
     let q = params(url.split_once('?').unwrap().1);
     let (state, nonce) = (pair(&q, "state").unwrap(), pair(&q, "nonce").unwrap());
+    let redirect = pair(&q, "redirect_uri").unwrap();
     let mut g = granted("at-2", "rt-2");
     g.as_object_mut().unwrap().remove("scope");
     g["id_token"] = id_token(&f.url, nonce).into();
     f.answer_token(200, g);
-    paste.send(format!("http://127.0.0.1:1455/auth/callback?code=C2&state={state}")).unwrap();
+    paste.send(format!("{redirect}?code=C2&state={state}")).unwrap();
     let (got, out) = t.join().unwrap();
     assert!(got.unwrap().contains("was not allowed"));
     assert!(out.contains("login_hint") && !out.contains("id_token_hint"), "a signed-in account's address has no ID token: {out}");
@@ -677,21 +750,73 @@ fn sign_out_revokes_then_forgets_the_tokens_and_keeps_the_client() {
 
 /// A models service that answers one GET with `status` once `go` says so.
 fn models_later(status: u16) -> (String, mpsc::Sender<()>) {
+    let (url, go, _) = models_observed(status);
+    (url, go)
+}
+
+fn models_observed(status: u16) -> (String, mpsc::Sender<()>, mpsc::Receiver<()>) {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/v1", l.local_addr().unwrap());
     let (go, wait) = mpsc::channel();
+    let (seen, read) = mpsc::channel();
     std::thread::spawn(move || {
         let (mut s, _) = l.accept().unwrap();
         let mut r = BufReader::new(s.try_clone().unwrap());
         let mut line = String::new();
+        r.read_line(&mut line).unwrap();
+        assert!(line.starts_with("GET /v1/models "));
+        line.clear();
         while r.read_line(&mut line).unwrap() > 2 {
             line.clear();
         }
+        let _ = seen.send(());
         let _ = wait.recv();
         let body = r#"{"models":[{"slug":"gpt-x","display_name":"X","visibility":"list"}]}"#;
         let _ = write!(s, "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
     });
-    (url, go)
+    (url, go, read)
+}
+
+#[test]
+fn cancel_during_the_models_get_is_not_a_successful_sign_in() {
+    use crate::harness::native::models::refresh_in;
+    let f = Fake::start();
+    let (dir, mut signed) = kept(&f, &signed(now() + 3600));
+    let store = f.store(&dir);
+    let stop = AtomicBool::new(false);
+    let (url, reply, seen) = models_observed(200);
+    let got = std::thread::scope(|scope| {
+        let t = scope.spawn(|| list_models_with(&store, &stop, || refresh_in(dir.path(), &url, &mut signed, &stop)));
+        seen.recv_timeout(Duration::from_secs(3)).unwrap();
+        stop.store(true, Ordering::Relaxed);
+        let got = t.join().unwrap();
+        let _ = reply.send(());
+        got
+    });
+    assert_eq!(got.unwrap_err(), http::Error::Stopped.to_string());
+    assert!(store.read().unwrap().unwrap().access_token.is_some());
+}
+
+#[cfg(unix)]
+#[test]
+fn stop_kills_a_waiting_browser_launcher() {
+    use std::process::Command;
+    let dir = tempfile::tempdir().unwrap();
+    let marker = dir.path().join("started");
+    let mut command = Command::new("sh");
+    command.args(["-c", "printf ready > \"$1\"; exec sleep 30", "sh"]).arg(&marker);
+    let stop = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let t = scope.spawn(|| open_with(&mut command, &stop, Duration::from_secs(10)));
+        let until = Instant::now() + Duration::from_secs(3);
+        while !marker.exists() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        stop.store(true, Ordering::Relaxed);
+        let at = Instant::now();
+        assert!(!t.join().unwrap());
+        assert!(marker.exists() && at.elapsed() < Duration::from_secs(2));
+    });
 }
 
 /// A new sign-in of the same person keeps the list kept before until one

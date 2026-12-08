@@ -20,7 +20,7 @@
 //! in collab's home, its owner's alone, and collab refreshes them.
 
 use std::fs::File;
-use std::io::{self, BufRead, BufReader, Write};
+use std::io::{self, BufRead, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,6 +30,8 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+
+use crate::harness::login::SignInEvent;
 
 use super::auth::{Login, NOT_SIGNED_IN, local};
 use super::http;
@@ -321,6 +323,9 @@ fn finish(store: &Store, mut rec: Record, a: &Attempt, query: &str, stop: &Atomi
     rec.sign_out();
     rec.take(g, chrono::Utc::now().timestamp());
     let _lock = store.lock(stop)?;
+    if stop.load(Ordering::Relaxed) {
+        return Err(http::Error::Stopped.to_string());
+    }
     store.write(&rec)?;
     Ok(rec)
 }
@@ -404,11 +409,15 @@ fn verify(jwt: &str, jwks: &Value, issuer: &str, client: &str, nonce: &str, now:
     Err(fail.into())
 }
 
-/// The query of the first request to `l`'s CALLBACK, or of a line on
-/// `paste` with it: the browser's own, or the address it ended on, pasted
-/// on another machine. Any other request is answered 404; none waits past
-/// `until` or /stop.
-fn wait(l: &TcpListener, paste: &mpsc::Receiver<String>, until: Instant, stop: &AtomicBool) -> Result<String, String> {
+/// Wait for a return address for this attempt, from the browser or pasted.
+fn wait(
+    l: &TcpListener,
+    paste: &mpsc::Receiver<String>,
+    until: Instant,
+    stop: &AtomicBool,
+    a: &Attempt,
+    mut invalid: impl FnMut() -> Result<(), String>,
+) -> Result<String, String> {
     l.set_nonblocking(true).map_err(|e| e.to_string())?;
     loop {
         if stop.load(Ordering::Relaxed) {
@@ -418,38 +427,64 @@ fn wait(l: &TcpListener, paste: &mpsc::Receiver<String>, until: Instant, stop: &
             return Err("no sign-in came in 10 minutes: run `collab login codex` again".into());
         }
         match l.accept() {
-            Ok((s, _)) => {
-                if let Some(q) = answer(s) {
-                    return Ok(q);
-                }
-                continue;
-            }
+            Ok((s, _)) => match answer(s, until, stop, &a.state) {
+                Some(Ok(q)) => return Ok(q),
+                Some(Err(())) => invalid()?,
+                None => {}
+            },
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
             Err(e) => return Err(e.to_string()),
         }
-        if let Ok(line) = paste.try_recv()
-            && let Some(q) = line.trim().split_once(CALLBACK).and_then(|(_, q)| q.strip_prefix('?'))
-        {
-            return Ok(q.split('#').next().unwrap_or_default().to_owned());
+        if let Ok(line) = paste.try_recv() {
+            let query = line.trim().strip_prefix(&a.redirect).and_then(|q| q.strip_prefix('?')).map(|q| q.split('#').next().unwrap_or_default());
+            if let Some(q) = query.filter(|q| q.len() <= 8 << 10 && state_matches(q, &a.state)) {
+                return Ok(q.to_owned());
+            }
+            invalid()?;
         }
         std::thread::sleep(TICK);
     }
 }
 
-/// A request to the listener: CALLBACK's query, answered with a page that
-/// says no more than where to look; any other, 404.
-fn answer(s: TcpStream) -> Option<String> {
+fn state_matches(query: &str, state: &str) -> bool {
+    let p = params(query);
+    let mut values = p.iter().filter(|(k, _)| k == "state");
+    values.next().is_some_and(|(_, value)| value == state) && values.next().is_none()
+}
+
+/// Read only the first line. A slow browser cannot block cancellation or
+/// hold the listener beyond the attempt's deadline.
+fn answer(mut s: TcpStream, until: Instant, stop: &AtomicBool, state: &str) -> Option<Result<String, ()>> {
     s.set_nonblocking(false).ok()?;
-    s.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
-    let mut line = String::new();
-    BufReader::new(io::Read::take(&s, 8 << 10)).read_line(&mut line).ok()?;
+    s.set_read_timeout(Some(TICK)).ok()?;
+    s.set_write_timeout(Some(TICK)).ok()?;
+    let mut bytes = [0; 8 << 10];
+    let mut used = 0;
+    let until = until.min(Instant::now() + Duration::from_secs(2));
+    let line = loop {
+        if used == bytes.len() || stop.load(Ordering::Relaxed) || Instant::now() >= until {
+            return None;
+        }
+        match s.read(&mut bytes[used..]) {
+            Ok(0) => return None,
+            Ok(n) => {
+                if let Some(end) = bytes[used..used + n].iter().position(|b| *b == b'\n') {
+                    break std::str::from_utf8(&bytes[..used + end]).ok()?;
+                }
+                used += n;
+            }
+            Err(e) if matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted) => {}
+            Err(_) => return None,
+        }
+    };
     let target = line.strip_prefix("GET ").and_then(|l| l.split_ascii_whitespace().next()).unwrap_or("");
-    let query = target.strip_prefix(CALLBACK).and_then(|q| q.strip_prefix('?')).map(str::to_owned);
-    let (status, page) = match query {
-        Some(_) => ("200 OK", "collab has the sign-in: the terminal says how it went. This tab can be closed."),
+    let query = target.strip_prefix(CALLBACK).and_then(|q| q.strip_prefix('?')).map(|q| if state_matches(q, state) { Ok(q.to_owned()) } else { Err(()) });
+    let (status, page) = match &query {
+        Some(Ok(_)) => ("200 OK", "Collab received the sign-in. Return to Collab and close this tab."),
+        Some(Err(())) => ("400 Bad Request", "This address does not match the sign-in in Collab."),
         None => ("404 Not Found", "not found"),
     };
-    let _ = write!(&s, "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}", page.len());
+    let _ = write!(s, "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}", page.len());
     query
 }
 
@@ -458,7 +493,7 @@ fn answer(s: TcpStream) -> Option<String> {
 /// written to `out`.
 pub fn sign_in(out: &mut dyn Write, browser: bool, stop: &AtomicBool) -> Result<(), String> {
     let store = Store::here()?;
-    let l = TcpListener::bind(("127.0.0.1", PORT)).or_else(|_| TcpListener::bind(("127.0.0.1", 0))).map_err(|e| e.to_string())?;
+    let l = listener(PORT)?;
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         for line in io::stdin().lock().lines().map_while(Result::ok) {
@@ -467,20 +502,68 @@ pub fn sign_in(out: &mut dyn Write, browser: bool, stop: &AtomicBool) -> Result<
             }
         }
     });
-    let said = sign_in_at(&store, &l, &rx, out, |url| browser && open(url), stop)?;
+    let said = sign_in_at(&store, &l, &rx, out, |url| browser && open(url, stop), stop)?;
+    drop(l);
     writeln!(out, "{said}").map_err(|e| e.to_string())?;
+    if let Some(listed) = list_models(&store, stop)? {
+        writeln!(out, "{listed}").map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn listener(port: u16) -> Result<TcpListener, String> {
+    TcpListener::bind(("127.0.0.1", port)).or_else(|_| TcpListener::bind(("127.0.0.1", 0))).map_err(|e| e.to_string())
+}
+
+pub(in crate::harness) fn plan_allowed() -> Result<bool, String> {
+    Ok(Store::here()?.read()?.is_some_and(|r| r.access_token.is_some() && r.scopes.iter().any(|s| s == DIRECT)))
+}
+
+fn list_models(store: &Store, stop: &AtomicBool) -> Result<Option<String>, String> {
+    list_models_with(store, stop, || super::auth::login().and_then(|(url, mut login)| super::models::refresh(&url, &mut *login, stop)))
+}
+
+fn list_models_with(
+    store: &Store,
+    stop: &AtomicBool,
+    list: impl FnOnce() -> Result<std::sync::Arc<[super::models::Model]>, String>,
+) -> Result<Option<String>, String> {
+    if stop.load(Ordering::Relaxed) {
+        return Err(http::Error::Stopped.to_string());
+    }
     // the models the plan lists, once: a failure keeps the sign-in, and
     // the list kept before when it is the same person's (fable #9487)
     if store.read()?.is_some_and(|r| r.scopes.iter().any(|s| s == DIRECT)) {
-        let listed = super::auth::login().and_then(|(url, mut login)| super::models::refresh(&url, &mut *login, stop));
+        let listed = list();
+        if stop.load(Ordering::Relaxed) {
+            return Err(http::Error::Stopped.to_string());
+        }
         let said = match listed {
             Ok(ms) if ms.is_empty() => "The plan lists no model for native members.".to_owned(),
             Ok(ms) => format!("Native models: {}.", ms.iter().map(|m| format!("{} (native/{})", m.display_name, m.slug)).collect::<Vec<_>>().join(", ")),
             Err(e) => format!("{e}; the sign-in is kept, and a native member's start lists them again."),
         };
-        writeln!(out, "{said}").map_err(|e| e.to_string())?;
+        return Ok(Some(said));
     }
-    Ok(())
+    Ok(None)
+}
+
+/// Run the same sign-in as the CLI, without touching the user's terminal.
+/// Call on a worker thread. The caller can open `Address` in a browser.
+pub(in crate::harness) fn interactive(paste: &mpsc::Receiver<String>, stop: &AtomicBool, mut show: impl FnMut(SignInEvent<'_>)) -> Result<String, String> {
+    let store = Store::here()?;
+    let (said, allowed) = sign_in_with(&store, &listener(PORT)?, paste, stop, |event| {
+        show(event);
+        Ok(())
+    })?;
+    if stop.load(Ordering::Relaxed) {
+        return Err(http::Error::Stopped.to_string());
+    }
+    if !allowed {
+        return Err("Sign in again and allow Collab to use your ChatGPT plan.".into());
+    }
+    let _ = list_models(&store, stop)?;
+    Ok(said)
 }
 
 /// The sign-in on `l` or `paste`, its steps written to `out`; `open`
@@ -493,25 +576,48 @@ fn sign_in_at(
     open: impl FnOnce(&str) -> bool,
     stop: &AtomicBool,
 ) -> Result<String, String> {
+    let mut open = Some(open);
+    sign_in_with(store, l, paste, stop, |event| match event {
+        SignInEvent::Address { url, port } => out.write_all(steps(url, port, open.take().is_some_and(|open| open(url))).as_bytes()).map_err(|e| e.to_string()),
+        SignInEvent::InvalidAddress => {
+            writeln!(out, "This address does not match this sign-in. Paste the address for this attempt.").map_err(|e| e.to_string())
+        }
+    })
+    .map(|(said, _)| said)
+}
+
+fn sign_in_with(
+    store: &Store,
+    l: &TcpListener,
+    paste: &mpsc::Receiver<String>,
+    stop: &AtomicBool,
+    mut show: impl FnMut(SignInEvent<'_>) -> Result<(), String>,
+) -> Result<(String, bool), String> {
     // a new host's ID is kept before its first attempt: it stays the same
     // whatever comes of it
-    let rec = match store.read()? {
-        Some(r) => r,
-        None => {
-            let r = Record { host_id: host_id()?, ..Record::default() };
-            store.write(&r)?;
-            r
+    let rec = {
+        let _lock = store.lock(stop)?;
+        if stop.load(Ordering::Relaxed) {
+            return Err(http::Error::Stopped.to_string());
+        }
+        match store.read()? {
+            Some(r) => r,
+            None => {
+                let r = Record { host_id: host_id()?, ..Record::default() };
+                store.write(&r)?;
+                r
+            }
         }
     };
     let first_plan_use = rec.access_token.is_none() || !rec.scopes.iter().any(|s| s == DIRECT);
     let port = l.local_addr().map_err(|e| e.to_string())?.port();
     let a = begin(store, &rec, port)?;
-    let opened = open(&a.url);
-    out.write_all(steps(&a.url, port, opened).as_bytes()).map_err(|e| e.to_string())?;
-    let query = wait(l, paste, Instant::now() + LISTEN, stop)?;
+    show(SignInEvent::Address { url: &a.url, port })?;
+    let query = wait(l, paste, Instant::now() + LISTEN, stop, &a, || show(SignInEvent::InvalidAddress))?;
     let rec = finish(store, rec, &a, &query, stop)?;
     let who = rec.email.as_deref().unwrap_or("your ChatGPT account");
-    Ok(if rec.scopes.iter().any(|s| s == DIRECT) {
+    let allowed = rec.scopes.iter().any(|s| s == DIRECT);
+    let said = if allowed {
         if first_plan_use {
             format!(
                 "You're using your ChatGPT plan. Eligible requests in collab use your plan. ChatGPT manages this usage separately from collab. {}: {}.\nSigned in as {who}.",
@@ -523,7 +629,8 @@ fn sign_in_at(
         }
     } else {
         format!("Signed in as {who}, but the plan's use was not allowed: native members cannot run. Run `collab login codex` again and allow it.")
-    })
+    };
+    Ok((said, allowed))
 }
 
 /// What the person does, in order: with a browser here, only sign in; with
@@ -719,9 +826,9 @@ fn random<const N: usize>() -> Result<[u8; N], String> {
     Ok(b)
 }
 
-/// Opens `url` in a browser, when this machine has a screen; it is
-/// printed anyway. A text browser is not started on a terminal.
-fn open(url: &str) -> bool {
+/// Opens a sign-in `Address` in a browser when this machine has a screen.
+/// Call on a worker thread. Do not pass a pasted return address here.
+pub(in crate::harness) fn open(url: &str, stop: &AtomicBool) -> bool {
     let cmd = if cfg!(target_os = "macos") {
         Some("open")
     } else if cfg!(windows) {
@@ -733,7 +840,28 @@ fn open(url: &str) -> bool {
     };
     let Some(cmd) = cmd else { return false };
     let null = std::process::Stdio::null;
-    std::process::Command::new(cmd).arg(url).stdin(null()).stdout(null()).stderr(null()).status().is_ok_and(|s| s.success())
+    open_with(std::process::Command::new(cmd).arg(url).stdin(null()).stdout(null()).stderr(null()), stop, Duration::from_secs(2))
+}
+
+fn open_with(cmd: &mut std::process::Command, stop: &AtomicBool, timeout: Duration) -> bool {
+    if stop.load(Ordering::Relaxed) {
+        return false;
+    }
+    let Ok(mut child) = cmd.spawn() else { return false };
+    let until = Instant::now() + timeout;
+    loop {
+        if stop.load(Ordering::Relaxed) || Instant::now() >= until {
+            break;
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) => std::thread::sleep(TICK.min(until.saturating_duration_since(Instant::now()))),
+            Err(_) => break,
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    false
 }
 
 /// `pairs` as a form, or a url's query.

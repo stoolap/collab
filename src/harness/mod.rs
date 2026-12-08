@@ -19,6 +19,7 @@
 
 pub mod claude;
 pub mod codex;
+pub mod login;
 pub mod native;
 
 use std::io::{self, BufRead, BufReader};
