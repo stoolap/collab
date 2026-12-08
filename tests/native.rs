@@ -233,6 +233,14 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     assert_eq!(std::fs::read_to_string(root.join("note.txt")).unwrap(), "one\n");
     let output = input(&fake.body(n + 1)).into_iter().find(|i| i.contains(r#""call_id":"s1""#) && i.contains("function_call_output")).unwrap();
     assert!(output.contains("collab's rule") && output.contains("sed"), "{output}");
+    // the turn's first request starts with the bytes of the turn before's last, so the prompt cache serves it
+    let (last, first) = (fake.body(n - 1), fake.body(n));
+    for field in ["model", "instructions", "tools", "prompt_cache_key", "reasoning", "store", "include"] {
+        assert_eq!(fields(&last).get(field).map(|v| v.get()), fields(&first).get(field).map(|v| v.get()), "{field} changed between turns");
+    }
+    let (old, new) = (input(&last), input(&first));
+    assert!(new.len() > old.len() && new[..old.len()] == old[..], "the next turn's request does not start as the last one:\n{old:?}\n{new:?}");
+    assert!(first.starts_with(&last[..last.find(r#""input""#).unwrap()]), "the request's bytes before input changed between turns");
 
     // /btw: one request on the conversation as it is, and nothing kept
     let mut kept = Vec::new();
