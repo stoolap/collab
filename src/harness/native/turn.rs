@@ -105,6 +105,43 @@ pub fn specs(collab: &[Value]) -> Box<RawValue> {
     RawValue::from_string(s).unwrap_or_else(|_| RawValue::from_string(format!("[{OWN_TOOLS}]")).expect("the own tools are JSON"))
 }
 
+/// A side question (/btw): one request on `input`, a copy of the
+/// conversation with the question last, that may call no tool; its answer.
+/// The tools and `session` stay the member's, so the prompt cache serves it.
+#[allow(clippy::too_many_arguments)]
+pub fn aside(
+    url: &str,
+    headers: &[(&str, &str)],
+    model: &str,
+    effort: Option<&str>,
+    instructions: &str,
+    input: &[Box<RawValue>],
+    tools: &RawValue,
+    session: &str,
+) -> Result<String, Error> {
+    let req = Request {
+        model,
+        instructions,
+        input,
+        tools,
+        tool_choice: "none",
+        parallel_tool_calls: false,
+        reasoning: Reasoning { effort, summary: "auto" },
+        store: false,
+        stream: true,
+        include: ["reasoning.encrypted_content"],
+        prompt_cache_key: session,
+    };
+    let body = serde_json::to_vec(&req).map_err(|_| Error::Bad("the side question's request is not JSON"))?;
+    let mut text = String::new();
+    responses::stream(url, headers, &body, &AtomicBool::new(false), IDLE, |e| {
+        if let Event::Text(d) = e {
+            text.push_str(d);
+        }
+    })?;
+    Ok(text)
+}
+
 #[derive(Serialize)]
 struct Request<'a> {
     model: &'a str,
@@ -732,6 +769,21 @@ mod tests {
         assert_eq!(end(&r.events), (true, "the compaction: the conversation is longer than the model's context window"));
         assert_eq!(got.lock().unwrap().len(), 2);
         assert_eq!(kept(&store), texts(&r.items));
+    }
+
+    #[test]
+    fn a_side_question_calls_no_tool_and_keeps_nothing() {
+        let store = db();
+        let (url, got) = server(vec![Some(answer("it builds"))]);
+        let input = vec![item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "does it build?"}]}))];
+        let text = aside(&url, &[], "gpt-test", Some("low"), "Work.", &input, &specs(&[]), "s1").unwrap();
+        assert_eq!(text, "it builds");
+        let req = &got.lock().unwrap()[0];
+        // the member's tools and cache key, so the prompt cache serves it
+        assert_eq!((req["tool_choice"].as_str(), req["prompt_cache_key"].as_str()), (Some("none"), Some("s1")));
+        assert_eq!(req["tools"].as_array().unwrap().len(), 2);
+        assert_eq!(req["input"][0]["content"][0]["text"], "does it build?");
+        assert!(kept(&store).is_empty());
     }
 
     #[test]

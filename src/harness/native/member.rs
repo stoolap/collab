@@ -33,7 +33,7 @@ use super::rollout;
 use super::turn::{Answered, Member, Settings, item};
 use super::{Call, Output, Tools};
 use crate::agents::AgentEvent;
-use crate::harness::{Answer, Features, Harness, Launch, Started, Turn};
+use crate::harness::{Answer, Features, Harness, Launch, SideAnswer, SideQuestion, SideRun, Started, Turn};
 use crate::store::{self, Session};
 
 /// Hidden from the pickers until the pilot (task 874): no model is listed,
@@ -52,7 +52,7 @@ pub(crate) const FEATURES: Features = Features {
     rewind: true,
     jobs: false,
     suggestions: false,
-    side_chat: None,
+    side_chat: Some(&crate::harness::SideChat { prepare: btw }),
 };
 
 /// How the native member works, before its brief: the model has no other
@@ -163,12 +163,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         (Some(s), Some(at)) => fork(&store, s, at, new)?,
         _ => resume(&store, &home, l.session, new)?,
     };
-    let brief = crate::mcp::codex_brief(crate::mcp::BRIEF).replace("{name}", l.name).replace("{idle}", crate::mcp::IDLE_MANAGED);
-    let mut instructions = format!("{BASE}\n\n{}", super::super::codex::instructions(&brief, l.place, super::super::codex::users().as_deref()));
-    if let Some(doc) = project_doc(l.dir, &l.paths.root) {
-        instructions.push_str("\n\nThe project's own instructions (its AGENTS.md):\n\n");
-        instructions.push_str(&doc);
-    }
+    let instructions = instructions(l);
     let own = Own {
         name: l.name.to_owned(),
         dir: l.dir.to_path_buf(),
@@ -203,6 +198,54 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         let _ = tx.send((ix, AgentEvent::Exited));
     })?;
     Ok(Started { proc: Box::new(Native { cmds: Some(cmds), answers, stop, cut, sent: 0, thread: Some(thread) }), prompt: None, resuming: false })
+}
+
+/// What member `l`'s model is told before its conversation.
+fn instructions(l: &Launch) -> String {
+    let brief = crate::mcp::codex_brief(crate::mcp::BRIEF).replace("{name}", l.name).replace("{idle}", crate::mcp::IDLE_MANAGED);
+    let mut instructions = format!("{BASE}\n\n{}", super::super::codex::instructions(&brief, l.place, super::super::codex::users().as_deref()));
+    if let Some(doc) = project_doc(l.dir, &l.paths.root) {
+        instructions.push_str("\n\nThe project's own instructions (its AGENTS.md):\n\n");
+        instructions.push_str(&doc);
+    }
+    instructions
+}
+
+/// A side question (/btw): one request on a copy of the member's kept
+/// conversation, with no tool and nothing kept or called. While a turn
+/// runs, the copy ends at its last reply, as no call in it is open there.
+fn btw(l: &Launch, side: SideQuestion) -> io::Result<SideRun> {
+    let model = l.model.map(|m| FEATURES.typed(m).to_owned()).ok_or_else(|| io::Error::other("no model: pick native/<model>"))?;
+    let home = auth::home().ok_or_else(|| io::Error::other("no home directory for codex's login"))?;
+    let auth = Auth::load(&home).map_err(|e| io::Error::other(e.to_string()))?;
+    // a refresh here would race the member's own with one refresh token
+    if auth.stale() {
+        return Err(io::Error::other("codex's login is out of date: ask after the member's next turn renews it"));
+    }
+    let store = Session::new(stoolap::Database::open(&l.paths.dsn).map_err(io::Error::other)?).map_err(io::Error::other)?;
+    let mut items = Vec::new();
+    store.items_of(side.session, &mut items).map_err(io::Error::other)?;
+    if side.active {
+        let n = reply_at(&items, side.last_reply).ok_or_else(|| io::Error::other("wait for the member's turn to end"))?;
+        items.truncate(n);
+    }
+    items.push(item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": super::super::side_prompt(&side)}]})));
+    let (instructions, session, effort) = (instructions(l), side.session.to_owned(), l.effort.map(str::to_owned));
+    Ok(SideRun::Exchange(Box::new(move || {
+        let url = format!("{}/responses", auth.base_url());
+        let headers: Vec<(&str, &str)> = auth.headers().collect();
+        let tools = super::turn::specs(&[]);
+        match super::turn::aside(&url, &headers, &model, effort.as_deref(), &instructions, &items, &tools, &session) {
+            Ok(text) if text.trim().is_empty() => Ok(SideAnswer::Empty("no answer".into())),
+            Ok(text) => Ok(SideAnswer::Text { text, cost: None, cached: 0 }),
+            Err(e) => Err(io::Error::other(e.to_string())),
+        }
+    })))
+}
+
+/// How many of `items` reply `at` ends: none when `at` is not one of them.
+fn reply_at(items: &[Box<RawValue>], at: &str) -> Option<usize> {
+    at.split_once('-').and_then(|(n, _)| n.parse::<usize>().ok()).filter(|&n| n <= items.len() && reply_id(&items[..n]).as_deref() == Some(at))
 }
 
 /// The session to go on with, its conversation, and why `asked` is gone
@@ -397,7 +440,7 @@ fn reply_id(items: &[Box<RawValue>]) -> Option<String> {
 fn fork(store: &Session, from: &str, at: &str, new: impl FnOnce() -> String) -> io::Result<(String, Vec<Box<RawValue>>, Option<String>)> {
     let mut items = Vec::new();
     store.items_of(from, &mut items).map_err(io::Error::other)?;
-    let n = at.split_once('-').and_then(|(n, _)| n.parse::<usize>().ok()).filter(|&n| n <= items.len() && reply_id(&items[..n]).as_deref() == Some(at));
+    let n = reply_at(&items, at);
     let session = new();
     let Some(n) = n else {
         return Ok((session, Vec::new(), Some(format!("session {from} no longer holds that reply: a compaction replaced it"))));
