@@ -791,6 +791,10 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/model @name M", "switch a member's model; /model @name lists its choices"),
     ("/effort @name L", "set how hard a member thinks: low, medium, high, xhigh, max or default"),
     (
+        "/role @name R",
+        "set a member's role: a writer writes code, a reviewer reviews it, an advisor plans and writes no code; none takes it away (Members window: r)",
+    ),
+    (
         "/btw @name Q",
         "ask a member aside, even mid-turn: a fork of its conversation answers without tools; neither it nor the group sees it; the next carries its last 3 (/btw @name alone forgets them)",
     ),
@@ -4142,6 +4146,7 @@ impl App {
             "/rewind" => self.rewind(rest),
             "/model" => self.model(rest),
             "/effort" => self.effort(rest),
+            "/role" => self.role(rest),
             "/btw" => self.btw(rest),
             "/stop" if rest == "$" => self.stop_shells(),
             "/stop" => {
@@ -4514,6 +4519,26 @@ impl App {
             Err(err) => self.error(format!("could not switch @{name}'s effort: {err}")),
         }
         self.keep_picks();
+    }
+
+    /// /role @name ROLE: a member's role, set as the Members window's r
+    /// sets it; none takes it away. No role or a wrong one: the choices.
+    fn role(&mut self, rest: &str) {
+        let mut words = rest.split_whitespace();
+        let name = words.next().unwrap_or_default().trim_start_matches('@');
+        let choices = "writer, reviewer, advisor, none";
+        let Some(i) = agents::find(&self.agents, name).filter(|&i| !self.agents[i].removed) else {
+            return self.info(format!("/role @name ROLE: one of {choices}"));
+        };
+        match words.next() {
+            Some("none") => self.set_role(i, None),
+            Some(r) if Role::parse(r).is_some() => self.set_role(i, Role::parse(r)),
+            Some(r) => self.info(format!("/role @{name} {r}: not one of {choices}")),
+            None => {
+                let on = hub::role_of(&self.hub.roles(), &self.agents[i].name).map_or("none", Role::name);
+                self.info(format!("@{name} is {on}: /role @{name} ROLE, one of {choices}"))
+            }
+        }
     }
 
     /// Sets member `i`'s role (none: takes it away), kept for collab's

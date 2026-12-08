@@ -1,0 +1,24 @@
+# /role @ann R sets ann's role as the Members window's r does, its tray
+# card says it; the command list offers /role with what each role does,
+# and /help lists it
+# the terminal UI started headless may drop its first Return
+type "/effort @ann high"
+key Return
+settle 1
+type "/role @ann reviewer"
+key Return
+settle 2
+shot set
+type "/r"
+settle 1
+shot list
+key BackSpace
+key BackSpace
+type "/help"
+key Return
+settle 1
+# the commands are under the keys
+move 600 400
+wheel 0 1500
+settle 1
+shot help

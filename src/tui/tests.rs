@@ -2368,6 +2368,34 @@ fn copy_lists_the_latest_messages_and_their_pieces_and_enter_copies_one() {
 }
 
 #[test]
+fn role_sets_a_members_role_as_the_members_window_does() {
+    let mut app = app();
+    let last = |app: &App| app.entries.last().unwrap().text.clone();
+    app.submit("/role @alice reviewer");
+    assert_eq!((app.hub.role("alice"), last(&app)), (Some(Role::Reviewer), "@alice is a reviewer now".to_owned()));
+    // kept for the next start, as r keeps it
+    assert_eq!(app.paths.roles(), [("alice".into(), "reviewer".into())]);
+    // a wrong role, no role, no member: the choices, nothing changed
+    app.submit("/role @alice boss");
+    assert_eq!(last(&app), "/role @alice boss: not one of writer, reviewer, advisor, none");
+    app.submit("/role @alice");
+    assert_eq!(last(&app), "@alice is reviewer: /role @alice ROLE, one of writer, reviewer, advisor, none");
+    app.submit("/role @nobody writer");
+    assert_eq!(last(&app), "/role @name ROLE: one of writer, reviewer, advisor, none");
+    assert_eq!(app.hub.role("alice"), Some(Role::Reviewer));
+    // none takes it away
+    app.submit("/role @alice none");
+    assert_eq!((app.hub.role("alice"), last(&app)), (None, "@alice has no role now".to_owned()));
+    assert!(app.paths.roles().is_empty());
+    // listed when / is typed, and in /help
+    assert!(COMMANDS.iter().any(|(c, what)| c.starts_with("/role ") && what.contains("Members window")));
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let s = buffer_text(term.backend().buffer(), false);
+    assert!(s.contains("@alice has no role now"), "{s}");
+}
+
+#[test]
 fn model_effort_and_rewind_with_no_choice_are_pickers() {
     let mut app = app();
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
