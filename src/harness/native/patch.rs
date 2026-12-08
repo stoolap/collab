@@ -311,6 +311,10 @@ pub fn apply(patch: &str, root: &Path) -> Result<String, String> {
         if writes[..i].iter().any(|o| o.path == c.path) {
             return Err(format!("{}: changed twice in one patch", c.path.display()));
         }
+        // a file one change names cannot be another's directory
+        if writes.iter().any(|o| o.path != c.path && o.path.starts_with(&c.path)) {
+            return Err(format!("{}: is a file and a directory in one patch", c.path.display()));
+        }
     }
     write(&writes)?;
     Ok(said)
@@ -378,6 +382,10 @@ fn write(changes: &[Change]) -> Result<(), String> {
     if failed.is_none() {
         for (i, c) in changes.iter().enumerate() {
             let aside = match fs::symlink_metadata(&c.path) {
+                Ok(m) if !m.is_file() => {
+                    failed = Some(format!("{}: is not a file", c.path.display()));
+                    break;
+                }
                 Ok(_) => match spare(&c.path).and_then(|b| fs::rename(&c.path, &b).map(|()| b)) {
                     Ok(b) => Some(b),
                     Err(e) => {
@@ -614,6 +622,19 @@ mod tests {
         assert_eq!(read(&d, "docs/notes").unwrap(), "keep\n");
         let names = |p: &Path| fs::read_dir(p).unwrap().map(|e| e.unwrap().file_name()).collect::<Vec<_>>();
         assert_eq!((names(d.path()), names(&d.path().join("docs"))), (vec!["docs".into()], vec!["notes".into()]));
+    }
+
+    #[test]
+    fn a_path_cannot_be_a_file_and_a_directory_in_one_patch() {
+        let d = tempfile::tempdir().unwrap();
+        for patch in [
+            "*** Begin Patch\n*** Add File: new/sub\n+s\n*** Add File: new\n+n\n*** End Patch",
+            "*** Begin Patch\n*** Add File: new\n+n\n*** Add File: new/sub\n+s\n*** End Patch",
+        ] {
+            let e = apply(patch, d.path()).unwrap_err();
+            assert!(e.contains("a file and a directory"), "{e}");
+            assert_eq!(fs::read_dir(d.path()).unwrap().count(), 0, "{patch}");
+        }
     }
 
     #[cfg(unix)]
