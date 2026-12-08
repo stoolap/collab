@@ -727,6 +727,52 @@ fn a_context_reply_goes_to_its_sheet_not_the_stream() {
     assert_eq!(shown(&app).last().map(String::as_str), Some("@alice's program does not say what fills its context, only how much: see its facts"));
 }
 
+/// semih #10533: the list said a turn's end's size (the model's largest),
+/// the table its own /context's, and a table of the model before a
+/// /model stayed: both now say the size of the model it runs.
+#[test]
+fn a_members_context_size_is_its_own_context_tables_for_the_model_it_runs() {
+    let table = |model: &str| {
+        format!(
+            "## Context Usage\n\n**Model:** {model}  \n**Tokens:** 129.5k / 400k (32%)\n\n### Estimated usage by category\n\n\
+            | Category | Tokens | Percentage |\n|----------|--------|------------|\n| Messages | 114.3k | 28.6% |\n| Free space | 237.5k | 59.4% |\n"
+        )
+    };
+    let init = |model: &str| AgentEvent::Init(crate::agents::Init { model: model.into(), ..Default::default() });
+    let end = |app: &mut App, window| app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window, error: String::new() });
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = app();
+    app.paths = Paths::new(dir.path().into(), dir.path().join("unused.sock"));
+    app.agent_event(0, init("claude-opus-5-5"));
+    end(&mut app, 1_000_000);
+    assert_eq!(app.agents[0].window, 1_000_000);
+    // its table says the size Claude Code compacts by: a turn's end keeps it
+    app.agents[0].context = 129_500;
+    app.agents[0].context_asked = true;
+    app.agent_event(0, AgentEvent::Text(table("claude-opus-5-5")));
+    end(&mut app, 1_000_000);
+    assert_eq!((app.agents[0].window, super::of_window(&app.agents[0]).as_str()), (400_000, "129K of 400K"));
+    // a restart has it from the kept table once the model is known
+    let kept = kept_usages(&app.paths, &["alice".into()]);
+    assert_eq!(kept.len(), 1);
+    // /model: the table of the model before is not shown, nor kept, and a
+    // turn's end gives the size until a new table comes
+    app.agent_event(0, AgentEvent::Model("claude-fable-5-2".into()));
+    assert!(app.usages.is_empty() && kept_usages(&app.paths, &["alice".into()]).is_empty());
+    end(&mut app, 1_000_000);
+    assert_eq!(app.agents[0].window, 1_000_000);
+    // after a restart: the kept table of its model gives the size, one of
+    // another model goes ("[1m]" is the same model)
+    for (model, window, has) in [("claude-opus-5-5[1m]", 400_000, true), ("", 400_000, true), ("claude-fable-5-2", 0, false)] {
+        let mut app = super::tests::app();
+        app.paths = Paths::new(dir.path().into(), dir.path().join("unused.sock"));
+        std::fs::write(context_file(&app.paths, "alice"), table("claude-opus-5-5")).unwrap();
+        app.usages = kept.clone();
+        app.agent_event(0, init(model));
+        assert_eq!((app.agents[0].window, app.usages.contains_key("alice")), (window, has), "{model}");
+    }
+}
+
 #[test]
 fn a_turn_the_member_starts_itself_shows_it_working_until_its_end() {
     let mut app = app();

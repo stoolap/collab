@@ -447,6 +447,14 @@ pub fn usage(text: &str) -> Option<Usage> {
     (u.window > 0 && !u.rows.is_empty()).then_some(u)
 }
 
+/// Whether a /context table is of the model member `a` runs ("claude-opus-5-5"
+/// both, a "[1m]" tail aside); a member not started yet, or whose program
+/// says no model, is not known to run another.
+fn of_its_model(a: &Agent, u: &Usage) -> bool {
+    let base = |m: &str| m.split('[').next().unwrap_or_default().trim().to_owned();
+    a.init.as_ref().is_none_or(|i| i.model.is_empty() || base(&i.model) == base(&u.model))
+}
+
 /// Where a member's last /context reply is kept, so a restart, which goes
 /// on with its session, has its table at once.
 fn context_file(paths: &Paths, name: &str) -> std::path::PathBuf {
@@ -2804,6 +2812,23 @@ impl App {
         self.flush_member(i);
     }
 
+    /// Member `i`'s kept /context table against the model it runs now: of
+    /// it, its context size is the member's; of another (a model changed
+    /// since), it is gone, and a turn's end gives the size until a new one
+    /// comes (semih #10533, task 1011).
+    fn its_model(&mut self, i: usize) {
+        let a = &mut self.agents[i];
+        match self.usages.get(&a.name) {
+            Some(u) if of_its_model(a, u) => (a.told_window, a.window) = (u.window, u.window),
+            Some(_) => {
+                self.usages.remove(&a.name);
+                let _ = std::fs::remove_file(context_file(&self.paths, &a.name));
+                a.told_window = 0;
+            }
+            None => a.told_window = 0,
+        }
+    }
+
     /// Starts member `i` on a new conversation, or once its turn ends.
     fn clear_member(&mut self, i: usize) {
         let name = self.agents[i].name.clone();
@@ -3013,6 +3038,7 @@ impl App {
                     crate::log!("collab: @{name}'s context table: {e}");
                 }
                 self.usages.insert(name, u);
+                self.its_model(i);
             }
             AgentEvent::Delta(d) => match self.live[i] {
                 Some(ix) => {
@@ -3497,6 +3523,7 @@ impl App {
                     self.error(format!("@{name}'s collab MCP server failed to connect: it cannot read, post or claim; /restart starts it again"));
                 }
                 self.agents[i].init = Some(init);
+                self.its_model(i);
             }
             // its new conversation knows nothing: it starts as a newcomer
             // does, the group unread, as when Claude Code's session is gone
@@ -3527,6 +3554,7 @@ impl App {
                 if let Some(init) = &mut self.agents[i].init {
                     init.model = model;
                 }
+                self.its_model(i);
             }
             AgentEvent::StopRefused(why) => self.error(format!("@{name} could not stop a background task: {why}")),
             AgentEvent::Limits(limits) => self.take_limits(limits),

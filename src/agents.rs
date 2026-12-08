@@ -286,6 +286,10 @@ pub struct Agent {
     /// turn ends).
     pub context: u64,
     pub window: u64,
+    /// The context size its own /context gave for the model it runs, 0 when
+    /// none did: Claude Code compacts by it, where a turn's end gives the
+    /// model's largest (semih #10533, task 1011).
+    pub told_window: u64,
     /// Codex's first context measurement after compaction. Zero awaits
     /// that measurement; None means this conversation has no baseline.
     pub compacted_context: Option<u64>,
@@ -471,6 +475,7 @@ impl Agent {
             context: 0,
             compacted_context: None,
             window: 0,
+            told_window: 0,
             contexts: Vec::new(),
             cache: None,
             jobs: Vec::new(),
@@ -831,7 +836,7 @@ impl Agent {
         self.cost_now = cost;
         self.context_asked = false;
         self.compacting = false;
-        if window > 0 {
+        if window > 0 && self.told_window == 0 {
             self.window = window;
         }
         if self.context > 0 {
