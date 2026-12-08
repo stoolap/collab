@@ -65,9 +65,32 @@ pub(crate) fn mark_low(url: &str, code: Option<&str>) {
     }
 }
 
-/// Whether a request to `url` found the plan's usage low in this process.
+/// The most of the plan a guess may take: at or over it in any window, the
+/// service's members make no suggestion (task 987).
+const GUESS_UP_TO: f64 = 0.8;
+
+/// The services whose last answer told a window of the plan used at
+/// GUESS_UP_TO or over.
+static HIGH: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Keeps what `url`'s answer told of the plan's usage; an answer that told
+/// none changes nothing.
+pub(crate) fn mark_used(url: &str, limits: &[crate::agents::Limit]) {
+    if limits.is_empty() {
+        return;
+    }
+    let mut high = HIGH.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    high.retain(|u| u != url);
+    if limits.iter().any(|l| l.used >= GUESS_UP_TO) {
+        high.push(url.to_owned());
+    }
+}
+
+/// Whether a request to `url` found the plan's usage low in this process,
+/// or its last answer told a window at GUESS_UP_TO or over.
 pub(crate) fn low(url: &str) -> bool {
-    LOW.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().any(|u| u == url)
+    let has = |m: &std::sync::Mutex<Vec<String>>| m.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().any(|u| u == url);
+    has(&LOW) || has(&HIGH)
 }
 
 /// A call the model made to one of collab's own tools (post, read, task …).

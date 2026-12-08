@@ -114,6 +114,7 @@ pub fn send(
             e => on(e),
         });
         super::mark_low(url, tried.code.as_deref());
+        super::mark_used(url, &tried.limits);
         match &got {
             Err(Error::Status(401, _)) if !renewed => {
                 renewed = true;

@@ -808,7 +808,7 @@ const GUESS_WORDS: usize = 20;
 /// question's, for `human`'s next message, which the empty composer offers
 /// (task 978). Nothing of it is kept but its row. It ends at `hint`; a
 /// failure, an empty or a long answer, and a plan whose usage is low this
-/// run give none, and nothing else happens.
+/// run or at 80% in a window give none, and nothing else happens.
 fn guess(own: &mut Own, human: &str, set: &Settings, items: &mut Vec<Box<RawValue>>, hint: &AtomicBool, emit: &mut dyn FnMut(AgentEvent)) {
     if hint.load(Ordering::SeqCst) || super::low(&own.url) {
         return;
@@ -1345,6 +1345,27 @@ mod tests {
         let (_, next) = turn_and_next(&events, Duration::from_millis(500));
         assert!(next.is_none(), "{next:?}");
         assert_eq!(got.lock().unwrap().len(), 3);
+    }
+
+    /// task 987: an answer that tells a window of the plan at 80% or over
+    /// stops the guesses; one that tells less starts them again.
+    #[test]
+    fn no_guess_while_a_plan_window_is_at_80_percent() {
+        use super::super::turn::tests::{answer, server};
+        let db = stoolap::Database::open_in_memory().unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let head =
+            |used: u32| format!("HTTP/1.1 200 OK\r\nx-codex-primary-used-percent: {used}\r\nx-codex-primary-window-minutes: 300\r\nconnection: close\r\n\r\n");
+        let (url, got) = server(vec![Some(format!("{}{}", head(80), answer("a"))), Some(format!("{}{}", head(79), answer("b"))), Some(answer("go on"))]);
+        let (mut n, events, _dir, go) = member_at(&url, Some("native/gpt-test"), db);
+        drop(go);
+        n.send("one", &FROM_SEMIH).unwrap();
+        let (_, next) = turn_and_next(&events, Duration::from_millis(500));
+        assert!(next.is_none(), "{next:?}");
+        assert_eq!(got.lock().unwrap().len(), 1);
+        n.send("two", &FROM_SEMIH).unwrap();
+        let (_, next) = turn_and_next(&events, Duration::from_secs(5));
+        assert_eq!(next.as_deref(), Some("suggestion: go on"));
     }
 
     /// The next event: a turn's end, as (is_error, error).
