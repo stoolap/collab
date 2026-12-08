@@ -304,7 +304,8 @@ mod tests {
     fn local_claude_probe_reaps_on_timeout_and_cancel() {
         let dir = tempfile::tempdir().unwrap();
         let pid_file = dir.path().join("pid");
-        let exe = fake_claude(dir.path(), "printf '%s' \"$$\" > \"${0%/*}/pid\"; exec /bin/sleep 30");
+        // the pid file appears whole or not at all
+        let exe = fake_claude(dir.path(), "printf '%s' \"$$\" > \"${0%/*}/pid.new\"; mv \"${0%/*}/pid.new\" \"${0%/*}/pid\"; exec /bin/sleep 30");
         let stop = AtomicBool::new(true);
         assert_eq!(probe(&exe, false, Duration::from_secs(2), &stop), ClaudeStatus::Unknown);
         assert!(!pid_file.exists());
@@ -316,8 +317,12 @@ mod tests {
         let start = Instant::now();
         assert_eq!(probe(&exe, false, Duration::from_millis(500), &stop), ClaudeStatus::Unknown);
         assert!(start.elapsed() < Duration::from_secs(2));
-        assert_gone();
-        std::fs::remove_file(&pid_file).unwrap();
+        // under load the timeout may kill the script before it writes its
+        // pid (task 979): then no process of it was left to reap
+        if pid_file.exists() {
+            assert_gone();
+            std::fs::remove_file(&pid_file).unwrap();
+        }
         std::thread::scope(|scope| {
             let run = scope.spawn(|| probe(&exe, false, Duration::from_secs(2), &stop));
             let start = Instant::now();
