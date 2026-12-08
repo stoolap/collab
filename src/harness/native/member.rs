@@ -268,12 +268,13 @@ fn btw(l: &Launch, side: SideQuestion) -> io::Result<SideRun> {
         items.truncate(n);
     }
     items.push(item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": super::super::side_prompt(&side)}]})));
-    let (instructions, session, effort) = (instructions(l), side.session.to_owned(), l.effort.map(str::to_owned));
+    let (instructions, session, effort, name) = (instructions(l), side.session.to_owned(), l.effort.map(str::to_owned), l.name.to_owned());
     let url = format!("{url}/responses");
     Ok(SideRun::Exchange(Box::new(move || {
         let tools = tools();
         // the codex wrapper's side question ends after 90 s too
-        match super::turn::aside(&url, &mut *login, &model, effort.as_deref(), &instructions, &items, &tools, &session, Duration::from_secs(90)) {
+        match super::turn::aside(&url, &mut *login, &store, &name, &model, effort.as_deref(), &instructions, &items, &tools, &session, Duration::from_secs(90))
+        {
             Ok((text, _)) if text.trim().is_empty() => Ok(SideAnswer::Empty("no answer".into())),
             Ok((text, usage)) => Ok(SideAnswer::Text { text, cost: None, cached: usage.cached }),
             Err(e) => Err(io::Error::other(e.to_string())),
@@ -435,6 +436,8 @@ fn turn(
         stop,
         context: own.context,
         auto: own.auto,
+        turn: super::turn::now_ms(),
+        seq: 0,
     };
     // the turn's end waits for its reply's id: collab takes a turn's
     // rewind point at its end; it gives the screen the model's window

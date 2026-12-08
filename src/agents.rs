@@ -304,6 +304,9 @@ pub struct Agent {
     pub repeat: Option<(String, String, u32)>,
     /// The tasks it holds that are over their budget, with what each cost.
     pub over: Vec<(i64, f64)>,
+    /// A native member's tokens in all its requests: input, cached and
+    /// output, as native_requests holds them after its last turn (task 943).
+    pub tokens: [u64; 3],
     /// Dollars spent in the sessions it left.
     cost_before: f64,
     /// Dollars its session reported: a process that resumes or forks a
@@ -439,6 +442,7 @@ impl Agent {
             plan: None,
             init: None,
             queue: Vec::new(),
+            tokens: [0; 3],
             cost_before: 0.0,
             cost_now: 0.0,
             base_unknown: false,

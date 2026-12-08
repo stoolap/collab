@@ -35,6 +35,11 @@ pub enum Event<'a> {
     /// An output item whole: a message, a reasoning, a function call; as
     /// the model sent it, to be sent back as it is.
     Item(&'a RawValue),
+    /// The answer's HTTP status, before any other event.
+    Status(u16),
+    /// The code of the error the service refused or failed the request
+    /// with ("subscription_sharing_…", "rate_limit_exceeded"), as it named it.
+    Code(&'a str),
 }
 
 /// The header that names a request: a refused login's report gives it.
@@ -70,11 +75,16 @@ struct Refusal {
 }
 
 /// Why the service refused a request with `status` and `body`; a refused
-/// login gives the request's id too.
-fn refusal(status: u16, body: &str, request: Option<&str>) -> String {
+/// login gives the request's id too. `on` is told its error's code.
+fn refusal(status: u16, body: &str, request: Option<&str>, on: &mut impl FnMut(Event<'_>)) -> String {
     let r: Refusal = serde_json::from_str(body).unwrap_or_default();
     let mut why = match r.error {
-        Some(e) => meaning(&e.code, e.param.as_deref()).unwrap_or(if e.message.is_empty() { e.code } else { e.message }),
+        Some(e) => {
+            if !e.code.is_empty() {
+                on(Event::Code(&e.code));
+            }
+            meaning(&e.code, e.param.as_deref()).unwrap_or(if e.message.is_empty() { e.code } else { e.message })
+        }
         None => r.detail.unwrap_or_else(|| body.to_owned()),
     };
     if status == 401
@@ -183,6 +193,7 @@ fn stream_upto(
     mut on: impl FnMut(Event<'_>),
 ) -> Result<Usage, Error> {
     let mut res = http::post(url, headers, body, &[REQUEST_ID], stop, idle)?;
+    on(Event::Status(res.status));
     if !(200..300).contains(&res.status) {
         // the status is the answer; a body cut short still has it
         let text = match res.text(16 << 10) {
@@ -190,9 +201,10 @@ fn stream_upto(
             r => r.unwrap_or_default(),
         };
         if res.status == 400 && text.contains(FULL) {
+            on(Event::Code(FULL));
             return Err(Error::Full);
         }
-        return Err(Error::Status(res.status, refusal(res.status, &text, res.header(REQUEST_ID))));
+        return Err(Error::Status(res.status, refusal(res.status, &text, res.header(REQUEST_ID), &mut on)));
     }
     let (mut line, mut data) = (Vec::with_capacity(4 << 10), Vec::with_capacity(4 << 10));
     loop {
@@ -235,7 +247,11 @@ fn event(data: &[u8], on: &mut impl FnMut(Event<'_>)) -> Result<Option<Usage>, E
         }
         "response.completed" => return Ok(Some(d.response.and_then(|r| r.usage).unwrap_or_default())),
         "response.failed" => {
-            return Err(match d.response.and_then(|r| r.error) {
+            let error = d.response.and_then(|r| r.error);
+            if let Some(e) = error.as_ref().filter(|e| !e.code.is_empty()) {
+                on(Event::Code(&e.code));
+            }
+            return Err(match error {
                 Some(e) if e.code == FULL => Error::Full,
                 Some(e) => Error::Failed(meaning(&e.code, e.param.as_deref()).unwrap_or(e.message)),
                 None => Error::Failed("the response failed".into()),
@@ -315,6 +331,7 @@ mod tests {
                 Event::Text(t) => format!("text {t}"),
                 Event::Summary(t) => format!("summary {t}"),
                 Event::Item(i) => format!("item {}", i.get()),
+                Event::Status(_) | Event::Code(_) => return,
             })
         });
         (r, got)
@@ -450,8 +467,8 @@ mod tests {
         let r = stream(&url, &[], b"{}", &stop, Duration::from_secs(10), |e| {
             if let Event::Text(t) = e {
                 got.push(t.to_owned());
+                stop.store(true, Ordering::Relaxed);
             }
-            stop.store(true, Ordering::Relaxed);
         });
         assert!(matches!(r, Err(Error::Stopped)), "{r:?}");
         assert_eq!(got, ["a"]);

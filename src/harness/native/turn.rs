@@ -23,7 +23,7 @@ use std::borrow::Cow;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -58,13 +58,28 @@ const BUSY: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(2), Dur
 /// each of BUSY's waits. A wait ends at /stop. `session`, the prompt
 /// cache's key, names the session and the thread, as codex's
 /// build_session_headers (codex-api requests/headers.rs; fable #9487).
-pub fn send(url: &str, login: &mut dyn Login, session: &str, body: &[u8], stop: &AtomicBool, mut on: impl FnMut(Event<'_>)) -> Result<responses::Usage, Error> {
+/// `tried` gets the tries and the last one's status and error code.
+pub fn send(
+    url: &str,
+    login: &mut dyn Login,
+    session: &str,
+    body: &[u8],
+    stop: &AtomicBool,
+    tried: &mut Tried,
+    mut on: impl FnMut(Event<'_>),
+) -> Result<responses::Usage, Error> {
     let (mut renewed, mut busy) = (false, BUSY.iter());
     loop {
+        tried.tries += 1;
+        (tried.status, tried.code) = (None, None);
         let token = login.access(stop).map_err(Error::Failed)?;
         let bearer = format!("Bearer {token}");
         let headers = [("Authorization", bearer.as_str()), ("User-Agent", http::USER_AGENT), ("session-id", session), ("thread-id", session)];
-        let got = responses::stream(url, &headers, body, stop, IDLE, &mut on);
+        let got = responses::stream(url, &headers, body, stop, IDLE, |e| match e {
+            Event::Status(s) => tried.status = Some(s),
+            Event::Code(c) => tried.code = Some(c.to_owned()),
+            e => on(e),
+        });
         match &got {
             Err(Error::Status(401, _)) if !renewed => {
                 renewed = true;
@@ -82,6 +97,41 @@ pub fn send(url: &str, login: &mut dyn Login, session: &str, body: &[u8], stop: 
         }
         return got;
     }
+}
+
+/// What a request's tries came to, besides its answer (task 943).
+#[derive(Default)]
+pub struct Tried {
+    pub tries: u32,
+    /// The last try's HTTP status; none when no answer came.
+    pub status: Option<u16>,
+    /// The code of the last try's error, as the service named it.
+    pub code: Option<String>,
+}
+
+/// Keeps the request that `got` as a row of native_requests; a row that
+/// cannot be kept is lost, and the turn goes on.
+pub fn keep(store: &Session, row: &store::Request, got: &Result<responses::Usage, Error>, tried: &Tried, start: Instant) {
+    let none = responses::Usage::default();
+    let error = match got {
+        Ok(_) => None,
+        Err(e) => tried.code.as_deref().or(Some(match e {
+            Error::Stopped => "stopped",
+            Error::Idle => "idle",
+            Error::Io(_) => "io",
+            Error::Status(..) => "status",
+            Error::Bad(_) => "bad",
+            Error::Failed(_) => "failed",
+            Error::Full => "full",
+        })),
+    };
+    let ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
+    let _ = store.request_add(row, &store::Ended { usage: got.as_ref().unwrap_or(&none), status: tried.status, error, tries: tried.tries, ms });
+}
+
+/// Now, in unix ms: a turn's key in native_requests.
+pub fn now_ms() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
 
 /// Waits `d`, or until /stop.
@@ -153,6 +203,10 @@ pub struct Member<'a> {
     /// a compaction the model answered twice with no summary, until a
     /// /compact succeeds, so no turn sends that request again (fable #9487).
     pub auto: bool,
+    /// The turn's start, unix ms, and the requests it sent: the key of
+    /// the next one's row in native_requests.
+    pub turn: i64,
+    pub seq: i64,
 }
 
 /// What one turn runs with.
@@ -189,10 +243,13 @@ pub fn specs(collab: &[Value]) -> Box<RawValue> {
 /// A side question (/btw): one request on `input`, a copy of the
 /// conversation with the question last, that may call no tool; its answer.
 /// The tools and `session` stay the member's, so the prompt cache serves it.
+/// The request is kept in `store` as member `name`'s.
 #[allow(clippy::too_many_arguments)]
 pub fn aside(
     url: &str,
     login: &mut dyn Login,
+    store: &Session,
+    name: &str,
     model: &str,
     effort: Option<&str>,
     instructions: &str,
@@ -219,13 +276,14 @@ pub fn aside(
     // a timer sets stop after `limit`; the stream's end wakes it at once
     let stop = &AtomicBool::new(false);
     let (done, wait) = std::sync::mpsc::channel::<()>();
+    let (start, mut tried) = (Instant::now(), Tried::default());
     let got = std::thread::scope(|s| {
         s.spawn(move || {
             if wait.recv_timeout(limit) == Err(RecvTimeoutError::Timeout) {
                 stop.store(true, Ordering::Relaxed);
             }
         });
-        let got = send(url, login, session, &body, stop, |e| {
+        let got = send(url, login, session, &body, stop, &mut tried, |e| {
             if let Event::Text(d) = e {
                 text.push_str(d);
             }
@@ -233,6 +291,8 @@ pub fn aside(
         drop(done);
         got
     });
+    let row = store::Request { name, session, turn: now_ms(), seq: 0, kind: "btw", model, effort };
+    keep(store, &row, &got, &tried, start);
     match got {
         Ok(usage) => Ok((text, usage)),
         Err(Error::Stopped) => Err(Error::Bad("the side question got no answer in time")),
@@ -416,6 +476,17 @@ fn error(text: String) -> Output {
 }
 
 impl Member<'_> {
+    /// Sends `body`, a request of `kind` (turn or compact), as `send`, and
+    /// keeps it in native_requests.
+    fn request(&mut self, kind: &str, set: &Settings, body: &[u8], on: impl FnMut(Event<'_>)) -> Result<responses::Usage, Error> {
+        let (start, mut tried) = (Instant::now(), Tried::default());
+        let got = send(self.url, self.login, self.session, body, self.stop, &mut tried, on);
+        let row = store::Request { name: self.name, session: self.session, turn: self.turn, seq: self.seq, kind, model: set.model, effort: set.effort };
+        keep(self.store, &row, &got, &tried, start);
+        self.seq += 1;
+        got
+    }
+
     /// Runs the turn for `text` on `items`, the conversation, which it adds
     /// to; tells `emit` what happens, the turn's end last.
     pub fn turn(&mut self, text: &str, set: &Settings, tools: &RawValue, items: &mut Vec<Box<RawValue>>, emit: &mut dyn FnMut(AgentEvent)) {
@@ -453,7 +524,7 @@ impl Member<'_> {
                 Ok(b) => b,
                 Err(e) => return self.end(format!("the request: {e}"), &items[kept..], emit),
             };
-            let got = send(self.url, self.login, self.session, &body, self.stop, |e| match e {
+            let got = self.request("turn", set, &body, |e| match e {
                 Event::Text(d) => {
                     said.push_str(d);
                     emit(AgentEvent::Delta(d.to_owned()));
@@ -478,6 +549,8 @@ impl Member<'_> {
                     }
                     items.push(raw.to_owned());
                 }
+                // send takes them
+                Event::Status(_) | Event::Code(_) => {}
             });
             drop(body);
             // full before COMPACT_AT showed it (after a resume, context is
@@ -603,7 +676,7 @@ impl Member<'_> {
             // the last message's text, as codex's last assistant message,
             // and whether the model called a tool in its place
             let (mut summary, mut called) = (None, false);
-            let got = send(self.url, self.login, self.session, &body, self.stop, |e| {
+            let got = self.request("compact", set, &body, |e| {
                 if let Event::Item(raw) = e {
                     match text_of(raw, "assistant", "output_text") {
                         Some(text) => summary = Some(text),
@@ -814,6 +887,8 @@ mod tests {
                 kept.lock().unwrap().push(body);
                 let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
                 match a {
+                    // an answer whole, its status line on
+                    Some(raw) if raw.starts_with("HTTP/") => s.write_all(raw.as_bytes()).unwrap(),
                     Some(sse) => s.write_all(format!("{head}{sse}").as_bytes()).unwrap(),
                     None => {
                         let delta = serde_json::json!({"type": "response.output_text.delta", "delta": "wait"});
@@ -903,6 +978,8 @@ mod tests {
             stop,
             context: 0,
             auto,
+            turn: 1,
+            seq: 0,
         };
         let specs = specs(&[]);
         let mut events = Vec::new();
@@ -994,6 +1071,15 @@ mod tests {
         let mut items = Vec::new();
         store.items_of("s1", &mut items).unwrap();
         items.iter().map(|i| i.get().to_owned()).collect()
+    }
+
+    /// The requests kept, each a row of native_requests from name to
+    /// tries, in their order.
+    fn requests(store: &Session) -> Vec<String> {
+        let mut out = String::new();
+        let sql = "SELECT name, session, seq, kind, model, effort, input, cached, output, reasoning, status, error, tries FROM native_requests ORDER BY id";
+        store.query(sql, 64 << 10, &mut out).unwrap();
+        out.lines().skip(1).filter(|l| !l.starts_with('(')).map(str::to_owned).collect()
     }
 
     fn texts(items: &[Box<RawValue>]) -> Vec<String> {
@@ -1281,9 +1367,8 @@ mod tests {
         let store = db();
         let (url, got) = server(vec![Some(answer("it builds"))]);
         let input = vec![item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "does it build?"}]}))];
-        let (text, _) =
-            aside(&url, &mut super::super::auth::Token("t".into()), "gpt-test", Some("low"), "Work.", &input, &specs(&[]), "s1", Duration::from_secs(10))
-                .unwrap();
+        let login = &mut super::super::auth::Token("t".into());
+        let (text, _) = aside(&url, login, &store, "ann", "gpt-test", Some("low"), "Work.", &input, &specs(&[]), "s1", Duration::from_secs(10)).unwrap();
         assert_eq!(text, "it builds");
         let req = &got.lock().unwrap()[0];
         // the member's tools and cache key, so the prompt cache serves it
@@ -1292,6 +1377,8 @@ mod tests {
         assert_eq!(req["input"][0]["content"][0]["text"], "does it build?");
         session_named(req, "s1");
         assert!(kept(&store).is_empty());
+        // its request is kept, as the member's
+        assert_eq!(requests(&store), ["ann | s1 | 0 | btw | gpt-test | low | 100 | 0 | 5 | 0 | 200 | NULL | 1"]);
     }
 
     #[test]
@@ -1300,9 +1387,13 @@ mod tests {
         let (url, _got) = server(vec![None]);
         let input = vec![item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "does it build?"}]}))];
         let start = Instant::now();
-        let r = aside(&url, &mut super::super::auth::Token("t".into()), "gpt-test", None, "Work.", &input, &specs(&[]), "s1", Duration::from_millis(300));
+        let store = db();
+        let login = &mut super::super::auth::Token("t".into());
+        let r = aside(&url, login, &store, "ann", "gpt-test", None, "Work.", &input, &specs(&[]), "s1", Duration::from_millis(300));
         assert!(matches!(r, Err(Error::Bad(why)) if why.contains("in time")));
         assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
+        // the answer began: its status is kept, and the stop that cut it
+        assert_eq!(requests(&store), ["ann | s1 | 0 | btw | gpt-test | NULL | 0 | 0 | 0 | 0 | 200 | stopped | 1"]);
     }
 
     #[test]
@@ -1516,5 +1607,96 @@ mod tests {
         let r = turn(&url, dir.path(), &db(), "auto", &AtomicBool::new(false), |_| {});
         let (is_error, why) = end(&r.events);
         assert!(is_error && why.contains("usage limit reached"), "{why}");
+    }
+
+    #[test]
+    fn each_request_is_kept_with_its_tokens_status_and_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = db();
+        // a round with a call and a cache read, then the answer
+        let usage = serde_json::json!({"input_tokens": 50, "input_tokens_details": {"cached_tokens": 40}, "output_tokens": 7, "output_tokens_details": {"reasoning_tokens": 3}});
+        let call =
+            serde_json::json!({"type": "function_call", "call_id": "c1", "name": "shell", "arguments": serde_json::json!({"command": "true"}).to_string()});
+        let round = sse(&[
+            serde_json::json!({"type": "response.output_item.done", "item": call}),
+            serde_json::json!({"type": "response.completed", "response": {"usage": usage}}),
+        ]);
+        let (url, _got) = server(vec![Some(round), Some(answer("ok"))]);
+        turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
+        assert_eq!(
+            requests(&store),
+            [
+                "ann | s1 | 0 | turn | gpt-test | low | 50 | 40 | 7 | 3 | 200 | NULL | 1",
+                "ann | s1 | 1 | turn | gpt-test | low | 100 | 0 | 5 | 0 | 200 | NULL | 1"
+            ]
+        );
+        // a refusal: its status and code, no token, nothing of its body
+        let store = db();
+        let body = r#"{"error":{"code":"subscription_sharing_user_not_eligible","message":"secret detail"}}"#;
+        let refused = format!("HTTP/1.1 403 Forbidden\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+        let (url, _got) = server(vec![Some(refused)]);
+        turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
+        assert_eq!(requests(&store), ["ann | s1 | 0 | turn | gpt-test | low | 0 | 0 | 0 | 0 | 403 | subscription_sharing_user_not_eligible | 1"]);
+        // a failure in the stream, with no code: collab's word for it
+        let store = db();
+        let failed = sse(&[serde_json::json!({"type": "response.failed", "response": {"error": {"message": "usage limit reached"}}})]);
+        let (url, _got) = server(vec![Some(failed)]);
+        turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
+        assert_eq!(requests(&store), ["ann | s1 | 0 | turn | gpt-test | low | 0 | 0 | 0 | 0 | 200 | failed | 1"]);
+    }
+
+    #[test]
+    fn a_stopped_request_and_a_compaction_are_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = db();
+        let (url, _got) = server(vec![None]);
+        let stop = AtomicBool::new(false);
+        turn(&url, dir.path(), &store, "auto", &stop, |e| {
+            if matches!(e, AgentEvent::Delta(_)) {
+                stop.store(true, Ordering::Relaxed);
+            }
+        });
+        assert_eq!(requests(&store), ["ann | s1 | 0 | turn | gpt-test | low | 0 | 0 | 0 | 0 | 200 | stopped | 1"]);
+        // refused as too long, compacted, sent once more: three in the turn
+        let store = db();
+        let full = sse(&[serde_json::json!({"type": "response.failed", "response": {"error": {"code": "context_length_exceeded", "message": "too long"}}})]);
+        let (url, _got) = server(vec![Some(full), Some(summed(&[], "sum")), Some(answer("ok"))]);
+        turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
+        assert_eq!(
+            requests(&store),
+            [
+                "ann | s1 | 0 | turn | gpt-test | low | 0 | 0 | 0 | 0 | 200 | context_length_exceeded | 1",
+                "ann | s1 | 1 | compact | gpt-test | low | 10 | 0 | 5 | 0 | 200 | NULL | 1",
+                "ann | s1 | 2 | turn | gpt-test | low | 100 | 0 | 5 | 0 | 200 | NULL | 1",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_refusal_tried_again_is_one_row_with_its_tries() {
+        let store = db();
+        let busy = "HTTP/1.1 503 Busy\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_owned();
+        let (url, _got) = server(vec![Some(busy), Some(answer("ok"))]);
+        let mut login = super::super::auth::Token("t".into());
+        let mut m = Member {
+            url: &url,
+            login: &mut login,
+            name: "ann",
+            session: "s1",
+            dir: Path::new("."),
+            data: Path::new("."),
+            store: &store,
+            tools: &mut NoTools(Vec::new()),
+            instructions: "Work.",
+            answers: &channel().1,
+            stop: &AtomicBool::new(false),
+            context: 0,
+            auto: true,
+            turn: 7,
+            seq: 0,
+        };
+        let set = Settings { model: "gpt-test", effort: None, mode: "auto", window: None };
+        assert!(m.request("turn", &set, b"{}", |_| {}).is_ok());
+        assert_eq!(requests(&store), ["ann | s1 | 0 | turn | gpt-test | NULL | 100 | 0 | 5 | 0 | 200 | NULL | 2"]);
     }
 }

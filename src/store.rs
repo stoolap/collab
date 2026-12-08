@@ -70,6 +70,17 @@ const SCHEMA: &[&str] = &[
     // here, as the request's input
     "CREATE TABLE IF NOT EXISTS native_items (id INTEGER PRIMARY KEY AUTO_INCREMENT, session TEXT NOT NULL, item TEXT NOT NULL)",
     "CREATE INDEX IF NOT EXISTS native_items_session ON native_items (session)",
+    // a native member's request to the model's service, as it ended (task
+    // 943): its turn (the turn's start, unix ms) and its place in it,
+    // kind turn, compact or btw, the tokens, the last try's HTTP status
+    // (none: no answer), the error's code (none: it went well), the tries
+    // and how long they took; no body, text or credential
+    "CREATE TABLE IF NOT EXISTS native_requests (id INTEGER PRIMARY KEY AUTO_INCREMENT, at TIMESTAMP DEFAULT NOW(), name TEXT NOT NULL, \
+     session TEXT NOT NULL, turn INTEGER NOT NULL, seq INTEGER NOT NULL, kind TEXT NOT NULL, model TEXT NOT NULL, effort TEXT, \
+     input INTEGER NOT NULL, cached INTEGER NOT NULL, output INTEGER NOT NULL, reasoning INTEGER NOT NULL, status INTEGER, error TEXT, \
+     tries INTEGER NOT NULL, ms INTEGER NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS native_requests_name ON native_requests (name)",
+    "CREATE INDEX IF NOT EXISTS native_requests_session ON native_requests (session)",
 ];
 
 /// Creates the tables and indexes if they are missing.
@@ -327,6 +338,9 @@ pub struct Session {
     item_add: Statement,
     items_get: Statement,
     items_drop: Statement,
+    request_add: Statement,
+    requests_since: Statement,
+    requests_of: Statement,
     set_done_at: Statement,
     set_approved: Statement,
     approved: Statement,
@@ -353,6 +367,32 @@ pub struct Session {
     polls_open: Statement,
     vote_add: Statement,
     votes: Statement,
+}
+
+/// A native member's request to the model's service, as it ended (task 943).
+pub struct Request<'a> {
+    pub name: &'a str,
+    pub session: &'a str,
+    /// The turn's start, unix ms.
+    pub turn: i64,
+    /// Its place in the turn, from 0.
+    pub seq: i64,
+    /// turn, compact or btw.
+    pub kind: &'a str,
+    pub model: &'a str,
+    pub effort: Option<&'a str>,
+}
+
+/// How a native member's request ended.
+pub struct Ended<'a> {
+    pub usage: &'a crate::harness::native::responses::Usage,
+    /// The last try's HTTP status; none when no answer came.
+    pub status: Option<u16>,
+    /// The error's code, as the service named it, else collab's word
+    /// for it; none when it went well.
+    pub error: Option<&'a str>,
+    pub tries: u32,
+    pub ms: u64,
 }
 
 /// A native member's tool call as kept: started, with its command's group
@@ -490,6 +530,16 @@ impl Session {
             item_add: db.prepare("INSERT INTO native_items (session, item) VALUES ($1, $2)")?,
             items_get: db.prepare("SELECT item FROM native_items WHERE session = $1 ORDER BY id")?,
             items_drop: db.prepare("DELETE FROM native_items WHERE session = $1")?,
+            request_add: db.prepare(
+                "INSERT INTO native_requests (name, session, turn, seq, kind, model, effort, input, cached, output, reasoning, status, error, tries, ms) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
+            )?,
+            // since the member's first claim of the task, as its cost
+            requests_since: db.prepare(
+                "SELECT COUNT(*), SUM(input), SUM(cached), SUM(output) FROM native_requests WHERE name = $1 \
+                 AND at >= (SELECT MIN(at) FROM messages WHERE kind = 'claim' AND task = $2 AND actor = $1)",
+            )?,
+            requests_of: db.prepare("SELECT COUNT(*), SUM(input), SUM(cached), SUM(output) FROM native_requests WHERE name = $1")?,
             set_done_at: db.prepare("UPDATE tasks SET done_at = $1 WHERE id = $2")?,
             set_approved: db.prepare("INSERT INTO agents (name, approved) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET approved = $2")?,
             approved: db.prepare("SELECT name, approved FROM agents WHERE approved IS NOT NULL")?,
@@ -891,6 +941,42 @@ impl Session {
     pub fn items_drop(&self, session: &str) -> Result<()> {
         self.items_drop.execute((session,))?;
         Ok(())
+    }
+
+    /// Keeps a native member's request as it ended, a row of native_requests.
+    pub fn request_add(&self, r: &Request, e: &Ended) -> Result<()> {
+        let n = |v: u64| Value::Integer(i64::try_from(v).unwrap_or(i64::MAX));
+        let text = |s: Option<&str>| s.map_or_else(Value::null_unknown, Value::text);
+        let row = [
+            Value::text(r.name),
+            Value::text(r.session),
+            Value::Integer(r.turn),
+            Value::Integer(r.seq),
+            Value::text(r.kind),
+            Value::text(r.model),
+            text(r.effort),
+            n(e.usage.input),
+            n(e.usage.cached),
+            n(e.usage.output),
+            n(e.usage.reasoning),
+            e.status.map_or_else(Value::null_unknown, |s| Value::Integer(s.into())),
+            text(e.error),
+            Value::Integer(e.tries.into()),
+            n(e.ms),
+        ];
+        self.request_add.execute(row)?;
+        Ok(())
+    }
+
+    /// Member `name`'s requests since its first claim of `task`: how many,
+    /// and their input, cached and output tokens.
+    pub fn requests_since(&self, name: &str, task: i64) -> Result<[u64; 4]> {
+        sums(self.requests_since.query((name, task))?)
+    }
+
+    /// Member `name`'s requests in all, as requests_since.
+    pub fn requests_of(&self, name: &str) -> Result<[u64; 4]> {
+        sums(self.requests_of.query((name,))?)
     }
 
     /// Why member `name` cannot be renamed now, if it cannot: a plan of its
@@ -1488,6 +1574,18 @@ fn msgs(mut rows: Rows, out: &mut Vec<Msg>) -> Result<()> {
         out.push(Msg { id: int(r, 0), author: text(r, 1).to_owned(), kind: text(r, 2).to_owned(), body: text(r, 3).to_owned() });
     }
     rows.error().map_or(Ok(()), Err)
+}
+
+/// The one row of a COUNT and three SUMs, as counts; none summed is 0.
+fn sums(mut rows: Rows) -> Result<[u64; 4]> {
+    let mut sums = [0; 4];
+    if rows.advance() {
+        let r = rows.current_row();
+        for (i, s) in sums.iter_mut().enumerate() {
+            *s = u64::try_from(int(r, i)).unwrap_or(0);
+        }
+    }
+    rows.error().map_or(Ok(sums), Err)
 }
 
 fn int(r: &Row, i: usize) -> i64 {

@@ -29,6 +29,9 @@ fn a_codex_member_s_limits_model_and_spend_are_its_own() {
     // one moved there keeps the dollars it spent before, as the total does
     a.carry(&[(1.5, 0)], Some(1.5));
     assert_eq!(spent(&a), "$1.50 + on Codex's plan");
+    // a native member's tokens, as native_requests holds them
+    a.tokens = [3_412_000, 2_900_000, 41_500];
+    assert_eq!(spent(&a), "$1.50 + on Codex's plan · 3.4M in, 2.9M cached, 41K out");
     // /spend asks codex for its limits only with a Codex member in the group
     let mut app = app();
     let (tx, _rx) = mpsc::channel();
@@ -1382,8 +1385,13 @@ fn spend_draws_the_costs_the_limits_and_who_worked_when() {
     app.submit("/spend");
     assert!(matches!(app.panel, Some((Panel::Spend, 0))));
     let text = screen("spend", 100, 45, false).unwrap();
-    for said in ["Spent $13.50   a merge $3.15 (mean of 4)", "5-hour limit  ████████████████░░░░ 80%", "@alice   ██", "@bob     190K of 200K tokens  $2.20"]
-    {
+    for said in [
+        "Spent $13.50   a merge $3.15 (mean of 4)",
+        "5-hour limit  ████████████████░░░░ 80%",
+        "@alice   ██",
+        "@bob     190K of 200K tokens  $2.20",
+        "$4.90 + on Codex's plan · 3.4M in, 2.9M cached, 41K out",
+    ] {
         assert!(text.contains(said), "{said}\n{text}");
     }
 }
@@ -3368,6 +3376,37 @@ fn a_post_has_no_line_of_whom_it_reached_and_a_done_task_says_what_it_took() {
     app.posted(Posted { about: about.clone(), ..post(7, SYSTEM, "claim", "a claim", &[]) });
     app.posted(Posted { about, ..post(8, SYSTEM, "done", "a done", &[]) });
     assert!(app.entries.last().unwrap().text.ends_with("\n· 0s · $0.00"), "{}", app.entries.last().unwrap().text);
+}
+
+#[test]
+fn a_done_task_keeps_the_native_requests_since_its_claim_as_tokens() {
+    use crate::harness::native::responses::Usage;
+    use crate::store::{Ended, Request};
+    let mut app = App::offline(&["alice"]);
+    let about = About::of("alice", Some(7), None);
+    let usage = Usage { input: 50, cached: 40, output: 7, reasoning: 3 };
+    let row = |s: &crate::store::Session| {
+        let r = Request { name: "alice", session: "s", turn: 1, seq: 0, kind: "turn", model: "m", effort: None };
+        s.request_add(&r, &Ended { usage: &usage, status: Some(200), error: None, tries: 1, ms: 9 }).unwrap();
+    };
+    // one before the claim, not the task's; two after it
+    app.hub.write(row);
+    std::thread::sleep(Duration::from_millis(5));
+    app.hub.write(|s| s.post(1, SYSTEM, "claim", "@alice claimed task 7: parser", &about)).unwrap();
+    app.hub.write(row);
+    app.hub.write(row);
+    let post =
+        |id, kind: &str, body: &str| Posted { id, author: SYSTEM.into(), kind: kind.into(), body: body.into(), mentions: Vec::new(), about: about.clone() };
+    app.posted(post(1, "claim", "@alice claimed task 7: parser"));
+    app.posted(post(2, "done", "@alice finished task 7 (x)"));
+    let mut kept = Vec::new();
+    app.hub.metrics(&mut kept).unwrap();
+    let of = |name: &str| kept.iter().find(|m| m.task == 7 && m.name == name).map(|m| m.last);
+    assert_eq!([of("requests"), of("tokens_input"), of("tokens_cached"), of("tokens_output")], [Some(2.0), Some(100.0), Some(80.0), Some(14.0)]);
+    // its card counts them all once its turn ends
+    app.agents[0].harness = harness::Kind::Native;
+    app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
+    assert_eq!(app.agents[0].tokens, [150, 120, 21]);
 }
 
 #[test]

@@ -1266,10 +1266,26 @@ fn first_line(text: &str) -> String {
 /// share /spend's Codex limits show; before it, the dollars of one moved
 /// there from another company's model, which the total counts.
 fn spent(a: &Agent) -> String {
-    match a.harness.features().plan_price {
+    let mut s = match a.harness.features().plan_price {
         Some(plan) if a.cost() >= 0.005 => format!("${:.2} + {plan}", a.cost()),
         Some(plan) => plan.to_owned(),
         None => format!("${:.2}", a.cost()),
+    };
+    // a native member's plan has no dollars: its tokens say what it took
+    if let [input, cached, output] = a.tokens
+        && input > 0
+    {
+        s.push_str(&format!(" · {} in, {} cached, {} out", count(input), count(cached), count(output)));
+    }
+    s
+}
+
+/// A count of tokens, short: "950", "12K", "3.4M".
+fn count(n: u64) -> String {
+    match n {
+        0..1_000 => n.to_string(),
+        1_000..1_000_000 => format!("{}K", n / 1000),
+        _ => format!("{:.1}M", n as f64 / 1e6),
     }
 }
 
@@ -2220,6 +2236,18 @@ impl App {
         let (mine, rest) = std::mem::take(&mut self.unpriced).into_iter().partition(|u| u.0 == who);
         self.unpriced = rest;
         for (_, id, before, ix, post) in mine {
+            // a native member's plan has no dollars: its tokens since the
+            // claim are the task's cost, to weigh against another harness
+            // (task 943)
+            let _ = self.hub.write(|s| {
+                let [n, input, cached, output] = s.requests_since(who, id)?;
+                if n > 0 {
+                    for (name, v) in [("requests", n), ("tokens_input", input), ("tokens_cached", cached), ("tokens_output", output)] {
+                        s.add_metric(id, SYSTEM, name, v as f64, None, None, None)?;
+                    }
+                }
+                stoolap::Result::Ok(())
+            });
             let cost = (spent - before).max(0.0);
             // a Codex member's plan has no dollars: a $0 would pull the
             // budget's median down for everyone; what one moved there
@@ -2991,6 +3019,12 @@ impl App {
                     self.error(format!("could not reach @{name}: {e}"));
                 }
                 self.agents[i].on_turn_end(cost, window);
+                // a plan's member: what native_requests holds of it
+                if self.agents[i].harness.features().plan_price.is_some()
+                    && let Ok([_, input, cached, output]) = self.hub.write(|s| s.requests_of(&name))
+                {
+                    self.agents[i].tokens = [input, cached, output];
+                }
                 // a long cache ends with an hour idle, and the next call
                 // writes the whole context again at twice the input's price:
                 // shortly before, a big one is compacted while it is warm
@@ -8604,6 +8638,9 @@ fn staged(scene: &str) -> io::Result<App> {
                 for (a, (cost, contexts)) in app.agents.iter_mut().zip([(6.4, vec![40, 90, 130, 30, 70]), (4.9, vec![60, 110, 20, 50]), (2.2, vec![30, 45])]) {
                     a.carry(&contexts.into_iter().map(|k| (cost, k * 1000)).collect::<Vec<_>>(), None);
                 }
+                // alice moved to a native model on the plan: its tokens (task 943)
+                app.agents[1].harness = crate::harness::Kind::Native;
+                app.agents[1].tokens = [3_412_000, 2_900_000, 41_500];
                 app.panel = Some((Panel::Spend, 0));
             }
             // a member's report in markdown: a table, a list, a rule, a link
