@@ -639,6 +639,32 @@ mod tests {
     }
 
     #[test]
+    fn the_instructions_hold_the_project_s_agents_md() {
+        // start and btw both send instructions(l), so /btw's prefix is the
+        // member's byte for byte and the prompt cache serves it
+        let (dir, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let paths = crate::paths::Paths::new(root.path().to_owned(), root.path().join("sock"));
+        let l = Launch {
+            name: "ann",
+            dir: dir.path(),
+            paths: &paths,
+            model: None,
+            effort: None,
+            session: None,
+            origin: None,
+            rewind_at: None,
+            place: "",
+            mode: "auto",
+            group: None,
+        };
+        assert!(!instructions(&l).contains("AGENTS.md"));
+        std::fs::write(dir.path().join("AGENTS.md"), "worktree rules").unwrap();
+        let said = instructions(&l);
+        assert!(said.ends_with("The project's own instructions (its AGENTS.md):\n\nworktree rules"), "{said}");
+        assert_eq!(said, instructions(&l));
+    }
+
+    #[test]
     fn a_kept_session_goes_on_and_one_with_nothing_kept_is_new() {
         let db = stoolap::Database::open_in_memory().unwrap();
         crate::store::init_schema(&db).unwrap();
