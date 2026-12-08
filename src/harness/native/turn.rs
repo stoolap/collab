@@ -1,0 +1,586 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! A native member's turn (task 882): its request sent, the stream told as
+//! `AgentEvent`s, each function call run and its output sent back, again
+//! until the model calls nothing. A command or patch is asked of `permit`
+//! first and kept in `calls`, so a call delivered again is not run again.
+//! The text the model reads here is Simplified Technical English (#8724):
+//! short sentences, one instruction each, one term for one thing.
+
+use std::borrow::Cow;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use serde_json::value::RawValue;
+
+use super::http::Error;
+use super::permit::{self, Decision};
+use super::responses::{self, Event};
+use super::{Call, Output, Tools, group, patch, shell};
+use crate::agents::AgentEvent;
+use crate::store::{self, Session};
+
+/// The tools the model calls that are not collab's: a command and a patch.
+const OWN_TOOLS: &str = r#"{"type":"function","name":"shell","description":"Run a command in your worktree. Use the command to read files, search, build and test. You get the output and the exit code.","strict":false,"parameters":{"type":"object","properties":{"command":{"type":"string","description":"The command line for the shell."},"timeout_ms":{"type":"integer","description":"The maximum time for the command in milliseconds. The default is 120000. The limit is 600000."}},"required":["command"],"additionalProperties":false}},{"type":"function","name":"apply_patch","description":"Change files in your worktree with a patch. Use apply_patch for each file edit. Write the patch in this format:\n*** Begin Patch\n*** Add File: <path>\n+<line>\n*** Delete File: <path>\n*** Update File: <path>\n*** Move to: <new path>\n@@ <a line before the change>\n <context line>\n-<removed line>\n+<added line>\n*** End Patch\nWrite each path relative to the worktree. Give 3 context lines before and after each change.","strict":false,"parameters":{"type":"object","properties":{"patch":{"type":"string","description":"The patch, from *** Begin Patch to *** End Patch."}},"required":["patch"],"additionalProperties":false}}"#;
+
+/// A command's time when the call gives none, and the most it may ask.
+const SHELL_TIME: u64 = 120_000;
+const SHELL_TIME_MAX: u64 = 600_000;
+
+/// How long the stream may say nothing before the turn fails.
+const IDLE: Duration = Duration::from_secs(300);
+
+/// The person's answer to an `Ask`: its request id (the call's), and why
+/// not if refused.
+pub struct Answered {
+    pub id: String,
+    pub refused: Option<String>,
+}
+
+/// A native member as its turns run: where it calls and works, what keeps
+/// its calls, and how /stop and the person's answers reach it.
+pub struct Member<'a> {
+    pub url: &'a str,
+    pub headers: &'a [(&'a str, &'a str)],
+    pub name: &'a str,
+    /// Its session: the calls' key and the prompt cache's.
+    pub session: &'a str,
+    pub dir: &'a Path,
+    /// collab's data: the group's rules.
+    pub data: &'a Path,
+    pub store: &'a Session,
+    pub tools: &'a mut dyn Tools,
+    pub instructions: &'a str,
+    pub answers: &'a Receiver<Answered>,
+    pub stop: &'a AtomicBool,
+}
+
+/// What one turn runs with.
+pub struct Settings<'a> {
+    pub model: &'a str,
+    pub effort: Option<&'a str>,
+    /// Its permission mode: plan, default, acceptEdits, auto.
+    pub mode: &'a str,
+}
+
+/// The JSON array of every tool's spec: shell, apply_patch, then
+/// `collab`'s, each a function spec of its own; made once per member.
+pub fn specs(collab: &[Value]) -> Box<RawValue> {
+    let mut s = String::with_capacity(OWN_TOOLS.len() + 2 + collab.len() * 512);
+    s.push('[');
+    s.push_str(OWN_TOOLS);
+    for t in collab {
+        s.push(',');
+        // a Value always writes as JSON
+        s.push_str(&t.to_string());
+    }
+    s.push(']');
+    RawValue::from_string(s).unwrap_or_else(|_| RawValue::from_string(format!("[{OWN_TOOLS}]")).expect("the own tools are JSON"))
+}
+
+#[derive(Serialize)]
+struct Request<'a> {
+    model: &'a str,
+    instructions: &'a str,
+    input: &'a [Box<RawValue>],
+    tools: &'a RawValue,
+    tool_choice: &'static str,
+    parallel_tool_calls: bool,
+    reasoning: Reasoning<'a>,
+    store: bool,
+    stream: bool,
+    include: [&'static str; 1],
+    prompt_cache_key: &'a str,
+}
+
+#[derive(Serialize)]
+struct Reasoning<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    effort: Option<&'a str>,
+    summary: &'static str,
+}
+
+/// An output item, only what is read of it.
+#[derive(Deserialize)]
+struct Item<'a> {
+    #[serde(rename = "type", borrow)]
+    kind: Cow<'a, str>,
+    #[serde(borrow, default)]
+    call_id: Option<Cow<'a, str>>,
+    #[serde(borrow, default)]
+    name: Option<Cow<'a, str>>,
+    #[serde(borrow, default)]
+    arguments: Option<Cow<'a, str>>,
+}
+
+/// A function call the model made: its id, name and arguments.
+struct Pending {
+    id: String,
+    name: String,
+    args: String,
+}
+
+/// `v` as an item of the input.
+fn item(v: &Value) -> Box<RawValue> {
+    // a Value always writes as JSON
+    RawValue::from_string(v.to_string()).expect("a Value is JSON")
+}
+
+fn error(text: String) -> Output {
+    Output { text, is_error: true }
+}
+
+impl Member<'_> {
+    /// Runs the turn for `text` on `items`, the conversation, which it adds
+    /// to; tells `emit` what happens, the turn's end last.
+    pub fn turn(&mut self, text: &str, set: &Settings, tools: &RawValue, items: &mut Vec<Box<RawValue>>, emit: &mut dyn FnMut(AgentEvent)) {
+        items.push(item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]})));
+        let mut pending: Vec<Pending> = Vec::new();
+        let (mut said, mut thought) = (String::new(), String::new());
+        loop {
+            let req = Request {
+                model: set.model,
+                instructions: self.instructions,
+                input: items,
+                tools,
+                tool_choice: "auto",
+                parallel_tool_calls: false,
+                reasoning: Reasoning { effort: set.effort, summary: "auto" },
+                store: false,
+                stream: true,
+                include: ["reasoning.encrypted_content"],
+                prompt_cache_key: self.session,
+            };
+            let body = match serde_json::to_vec(&req) {
+                Ok(b) => b,
+                Err(e) => return emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: format!("the request: {e}") }),
+            };
+            let got = responses::stream(self.url, self.headers, &body, self.stop, IDLE, |e| match e {
+                Event::Text(d) => {
+                    said.push_str(d);
+                    emit(AgentEvent::Delta(d.to_owned()));
+                }
+                Event::Summary(d) => thought.push_str(d),
+                Event::Item(raw) => {
+                    let Ok(it) = serde_json::from_str::<Item>(raw.get()) else { return };
+                    match &*it.kind {
+                        "message" if !said.is_empty() => emit(AgentEvent::Text(std::mem::take(&mut said))),
+                        "reasoning" if !thought.is_empty() => emit(AgentEvent::Thinking(std::mem::take(&mut thought))),
+                        "function_call" => pending.push(Pending {
+                            id: it.call_id.map(Cow::into_owned).unwrap_or_default(),
+                            name: it.name.map(Cow::into_owned).unwrap_or_default(),
+                            args: it.arguments.map(Cow::into_owned).unwrap_or_default(),
+                        }),
+                        _ => {}
+                    }
+                    items.push(raw.to_owned());
+                }
+            });
+            drop(body);
+            let failed = match got {
+                Ok(usage) => {
+                    emit(AgentEvent::Context(usage.input + usage.output, None));
+                    None
+                }
+                Err(Error::Stopped) => Some(String::new()),
+                Err(e) => Some(e.to_string()),
+            };
+            let called = !pending.is_empty();
+            // every call the model made gets its output, run or not, or
+            // the next request is refused for a call with none
+            for p in pending.drain(..) {
+                let out = if failed.is_some() || self.stop.load(Ordering::Relaxed) {
+                    error(format!("{} not run: the turn stopped before the call.", p.name))
+                } else {
+                    self.run(&p, set.mode, emit)
+                };
+                items.push(item(&serde_json::json!({"type": "function_call_output", "call_id": p.id, "output": out.text})));
+            }
+            if let Some(error) = failed {
+                return emit(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: 0.0, window: 0, error });
+            }
+            if !called || self.stop.load(Ordering::Relaxed) {
+                return emit(AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
+            }
+        }
+    }
+
+    /// Call `p`, its use and result told: a command or patch through
+    /// `permit` and `calls`, any other tool collab's.
+    fn run(&mut self, p: &Pending, mode: &str, emit: &mut dyn FnMut(AgentEvent)) -> Output {
+        let args: Value = match serde_json::from_str(if p.args.is_empty() { "{}" } else { &p.args }) {
+            Ok(v) => v,
+            Err(e) => return error(format!("{} refused: the arguments are not JSON: {e}", p.name)),
+        };
+        emit(AgentEvent::ToolUse { id: p.id.clone(), name: p.name.clone(), input: args.clone() });
+        let out = self.call(p, &args, mode, emit);
+        emit(AgentEvent::ToolResult { id: p.id.clone(), is_error: out.is_error, text: out.text.clone() });
+        out
+    }
+
+    fn call(&mut self, p: &Pending, args: &Value, mode: &str, emit: &mut dyn FnMut(AgentEvent)) -> Output {
+        match self.store.call_of(self.session, &p.id) {
+            Ok(Some(store::Call::Done { text, is_error })) => return Output { text, is_error },
+            Ok(Some(store::Call::Started(_))) => {
+                return error(format!("{} not run again: the call started before, and its result is unknown. Check the files and state.", p.name));
+            }
+            Ok(None) => {}
+            Err(e) => return error(format!("{} not run: collab cannot read its calls: {e}", p.name)),
+        }
+        if p.name != "shell" && p.name != "apply_patch" {
+            return self.tools.call(&Call { session: self.session, id: &p.id, name: &p.name, args }, self.stop);
+        }
+        match permit::decide(self.data, self.name, self.dir, mode, &p.name, args) {
+            Decision::Allow => {}
+            Decision::Deny(why) => return error(format!("{} refused: {why}", p.name)),
+            Decision::Ask => {
+                if let Some(why) = self.ask(p, args, emit) {
+                    return error(format!("{} refused: {why}", p.name));
+                }
+            }
+        }
+        if let Err(e) = self.store.call_started(self.session, &p.id, &p.name) {
+            return error(format!("{} not run: collab cannot keep the call: {e}", p.name));
+        }
+        let out = if p.name == "shell" { self.shell(p, args) } else { self.patch(args) };
+        if let Err(e) = self.store.call_done(self.session, &p.id, &out.text, out.is_error) {
+            return error(format!("{}\n[collab cannot keep the result: {e}]", out.text));
+        }
+        out
+    }
+
+    /// The person asked on the card; why not if refused or stopped.
+    fn ask(&self, p: &Pending, args: &Value, emit: &mut dyn FnMut(AgentEvent)) -> Option<String> {
+        emit(AgentEvent::Ask { request_id: p.id.clone(), tool: p.name.clone(), input: args.clone(), suggestions: Value::Null });
+        loop {
+            if self.stop.load(Ordering::Relaxed) {
+                emit(AgentEvent::AskWithdrawn { request_id: p.id.clone() });
+                return Some("the person stopped the turn".into());
+            }
+            match self.answers.recv_timeout(Duration::from_millis(100)) {
+                Ok(a) if a.id == p.id => return a.refused,
+                // an answer to an ask already gone
+                Ok(_) | Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return Some("collab ended the member".into()),
+            }
+        }
+    }
+
+    fn shell(&self, p: &Pending, args: &Value) -> Output {
+        let Some(cmd) = args["command"].as_str() else { return error("shell refused: the call has no command.".into()) };
+        let ms = args["timeout_ms"].as_u64().unwrap_or(SHELL_TIME).min(SHELL_TIME_MAX);
+        let ran = shell::run(cmd, self.dir, Duration::from_millis(ms), self.stop, |pid| {
+            // a start this system cannot say is kept as 0: never proven, never killed
+            let started = group::started_at(pid).unwrap_or(0);
+            self.store.call_group(self.session, &p.id, i64::from(pid), started).map_err(|e| std::io::Error::other(e.to_string()))
+        });
+        match ran {
+            Ok(r) => {
+                let (head, is_error) = match r.end {
+                    shell::End::Exited(Some(c)) => (format!("exit code: {c}\n"), c != 0),
+                    shell::End::Exited(None) => ("exit code: none, a signal ended the command\n".into(), true),
+                    shell::End::TimedOut => (format!("timed out: the command ran {ms} ms and was ended\n"), true),
+                    shell::End::Stopped => ("stopped: the person stopped the turn\n".into(), true),
+                };
+                let mut text = head;
+                text.push_str(&r.output);
+                Output { text, is_error }
+            }
+            Err(e) => error(format!("shell failed: {e}")),
+        }
+    }
+
+    fn patch(&self, args: &Value) -> Output {
+        let Some(text) = args["patch"].as_str() else { return error("apply_patch refused: the call has no patch.".into()) };
+        match patch::apply(text, self.dir) {
+            Ok(said) => Output { text: said, is_error: false },
+            Err(why) => error(format!("apply_patch refused: {why}")),
+        }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::sync::mpsc::{Sender, channel};
+    use std::sync::{Arc, Mutex};
+    use std::time::Instant;
+
+    /// A Responses server that answers each request with the next of
+    /// `answers`, an SSE body, or holds the stream open for `None`; the
+    /// requests' bodies are kept.
+    fn server(answers: Vec<Option<String>>) -> (String, Arc<Mutex<Vec<Value>>>) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1/responses", l.local_addr().unwrap());
+        let got = Arc::new(Mutex::new(Vec::new()));
+        let kept = got.clone();
+        std::thread::spawn(move || {
+            for a in answers {
+                let Ok((mut s, _)) = l.accept() else { return };
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                let mut len = 0;
+                loop {
+                    let mut line = String::new();
+                    r.read_line(&mut line).unwrap();
+                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        len = v.trim().parse().unwrap();
+                    }
+                    if line == "\r\n" {
+                        break;
+                    }
+                }
+                let mut body = vec![0; len];
+                r.read_exact(&mut body).unwrap();
+                kept.lock().unwrap().push(serde_json::from_slice(&body).unwrap());
+                let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
+                match a {
+                    Some(sse) => s.write_all(format!("{head}{sse}").as_bytes()).unwrap(),
+                    None => {
+                        let delta = serde_json::json!({"type": "response.output_text.delta", "delta": "wait"});
+                        s.write_all(format!("{head}data: {delta}\n\n").as_bytes()).unwrap();
+                        std::thread::sleep(Duration::from_secs(10));
+                    }
+                }
+            }
+        });
+        (url, got)
+    }
+
+    fn sse(events: &[Value]) -> String {
+        events.iter().map(|e| format!("data: {e}\n\n")).collect()
+    }
+
+    fn done(input: u64) -> Value {
+        serde_json::json!({"type": "response.completed", "response": {"usage": {"input_tokens": input, "output_tokens": 5}}})
+    }
+
+    fn answer(text: &str) -> String {
+        sse(&[
+            serde_json::json!({"type": "response.output_text.delta", "delta": text}),
+            serde_json::json!({"type": "response.output_item.done", "item": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": text}]}}),
+            done(100),
+        ])
+    }
+
+    fn calls(id: &str, name: &str, args: Value) -> String {
+        let call = serde_json::json!({"type": "function_call", "call_id": id, "name": name, "arguments": args.to_string()});
+        sse(&[serde_json::json!({"type": "response.output_item.done", "item": call}), done(50)])
+    }
+
+    struct NoTools;
+    impl Tools for NoTools {
+        fn call(&mut self, call: &Call, _: &AtomicBool) -> Output {
+            error(format!("no tool {}", call.name))
+        }
+    }
+
+    struct Run {
+        events: Vec<AgentEvent>,
+        items: Vec<Box<RawValue>>,
+    }
+
+    /// One turn of member "ann" in `dir`, mode `mode`, against `url`; an
+    /// Ask is answered with `refuse`.
+    fn turn(url: &str, dir: &Path, store: &Session, mode: &str, stop: &AtomicBool, mut on: impl FnMut(&AgentEvent)) -> Run {
+        let (tx, rx): (Sender<Answered>, _) = channel();
+        let mut tools = NoTools;
+        // the group's data, with no rule of its own, apart from the worktree
+        let data = tempfile::tempdir().unwrap();
+        let mut m = Member {
+            url,
+            headers: &[],
+            name: "ann",
+            session: "s1",
+            dir,
+            data: data.path(),
+            store,
+            tools: &mut tools,
+            instructions: "Work.",
+            answers: &rx,
+            stop,
+        };
+        let specs = specs(&[]);
+        let mut events = Vec::new();
+        let mut items = Vec::new();
+        m.turn("hi", &Settings { model: "gpt-test", effort: Some("low"), mode }, &specs, &mut items, &mut |e| {
+            if let AgentEvent::Ask { request_id, .. } = &e {
+                tx.send(Answered { id: request_id.clone(), refused: Some("not now".into()) }).unwrap();
+            }
+            on(&e);
+            events.push(e);
+        });
+        Run { events, items }
+    }
+
+    fn db() -> Session {
+        let db = stoolap::Database::open_in_memory().unwrap();
+        store::init_schema(&db).unwrap();
+        Session::new(db).unwrap()
+    }
+
+    fn end(events: &[AgentEvent]) -> (bool, &str) {
+        match events.last() {
+            Some(AgentEvent::TurnEnd { is_error, error, .. }) => (*is_error, error),
+            _ => panic!("the turn did not end with TurnEnd"),
+        }
+    }
+
+    fn output(req: &Value, id: &str) -> String {
+        let out = req["input"].as_array().unwrap().iter().find(|i| i["type"] == "function_call_output" && i["call_id"] == id);
+        out.unwrap_or_else(|| panic!("no output for {id} in {req}"))["output"].as_str().unwrap().to_owned()
+    }
+
+    #[test]
+    fn a_text_answer_is_told_and_the_turn_ends() {
+        let dir = tempfile::tempdir().unwrap();
+        let (url, got) = server(vec![Some(answer("hello"))]);
+        let r = turn(&url, dir.path(), &db(), "auto", &AtomicBool::new(false), |_| {});
+        assert!(
+            matches!(&r.events[..], [AgentEvent::Delta(d), AgentEvent::Text(t), AgentEvent::Context(105, None), AgentEvent::TurnEnd { is_error: false, .. }] if d == "hello" && t == "hello")
+        );
+        let req = &got.lock().unwrap()[0];
+        assert_eq!((req["model"].as_str(), req["store"].as_bool(), req["stream"].as_bool()), (Some("gpt-test"), Some(false), Some(true)));
+        assert_eq!((req["reasoning"]["effort"].as_str(), req["prompt_cache_key"].as_str()), (Some("low"), Some("s1")));
+        assert_eq!(req["input"][0]["content"][0]["text"], "hi");
+        let names: Vec<_> = req["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["shell", "apply_patch"]);
+        assert_eq!(r.items.len(), 2, "the user's message and the answer");
+    }
+
+    #[test]
+    fn a_command_runs_is_kept_and_its_output_goes_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = db();
+        let (url, got) = server(vec![Some(calls("c1", "shell", serde_json::json!({"command": "echo hi"}))), Some(answer("done"))]);
+        let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
+        assert_eq!(end(&r.events), (false, ""));
+        assert!(r.events.iter().any(|e| matches!(e, AgentEvent::ToolUse { id, name, .. } if id == "c1" && name == "shell")));
+        assert!(r.events.iter().any(|e| matches!(e, AgentEvent::ToolResult { id, is_error: false, text } if id == "c1" && text == "exit code: 0\nhi\n")));
+        assert!(matches!(store.call_of("s1", "c1").unwrap(), Some(store::Call::Done { text, is_error: false }) if text == "exit code: 0\nhi\n"));
+        let reqs = got.lock().unwrap();
+        assert_eq!(reqs.len(), 2);
+        assert_eq!(output(&reqs[1], "c1"), "exit code: 0\nhi\n");
+        assert!(reqs[1]["input"].as_array().unwrap().iter().any(|i| i["type"] == "function_call" && i["call_id"] == "c1"));
+    }
+
+    #[test]
+    fn a_call_already_done_is_answered_from_calls_not_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = db();
+        store.call_started("s1", "c1", "shell").unwrap();
+        store.call_done("s1", "c1", "exit code: 0\nkept\n", false).unwrap();
+        let (url, got) = server(vec![Some(calls("c1", "shell", serde_json::json!({"command": "touch ran"}))), Some(answer("ok"))]);
+        turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
+        assert_eq!(output(&got.lock().unwrap()[1], "c1"), "exit code: 0\nkept\n");
+        assert!(!dir.path().join("ran").exists());
+    }
+
+    #[test]
+    fn a_refused_call_never_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = db();
+        // plan mode refuses; the default mode asks, and the person refuses
+        for (mode, why) in [("plan", "planning"), ("default", "not now")] {
+            let (url, got) = server(vec![Some(calls("c1", "shell", serde_json::json!({"command": "touch ran"}))), Some(answer("ok"))]);
+            let r = turn(&url, dir.path(), &store, mode, &AtomicBool::new(false), |_| {});
+            let out = output(&got.lock().unwrap()[1], "c1");
+            assert!(out.starts_with("shell refused: ") && out.contains(why), "{mode}: {out}");
+            assert_eq!(r.events.iter().any(|e| matches!(e, AgentEvent::Ask { .. })), mode == "default");
+            assert!(store.call_of("s1", "c1").unwrap().is_none(), "{mode}: a refused call was kept");
+            assert!(!dir.path().join("ran").exists(), "{mode}: the command ran");
+        }
+    }
+
+    #[test]
+    fn a_patch_is_applied_and_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = db();
+        let patch = "*** Begin Patch\n*** Add File: a.txt\n+one\n*** End Patch";
+        let (url, got) = server(vec![Some(calls("p1", "apply_patch", serde_json::json!({"patch": patch}))), Some(answer("ok"))]);
+        turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
+        assert_eq!(std::fs::read_to_string(dir.path().join("a.txt")).unwrap(), "one\n");
+        assert!(output(&got.lock().unwrap()[1], "p1").contains("A a.txt"));
+        assert!(matches!(store.call_of("s1", "p1").unwrap(), Some(store::Call::Done { is_error: false, .. })));
+    }
+
+    #[test]
+    fn stop_in_the_stream_ends_the_turn_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let (url, _got) = server(vec![None]);
+        let stop = AtomicBool::new(false);
+        let start = Instant::now();
+        let r = turn(&url, dir.path(), &db(), "auto", &stop, |e| {
+            if matches!(e, AgentEvent::Delta(_)) {
+                stop.store(true, Ordering::Relaxed);
+            }
+        });
+        assert_eq!(end(&r.events), (false, ""));
+        assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn stop_in_a_command_ends_its_group_and_the_turn() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = db();
+        // the pids written out of the worktree: a redirect in it is refused
+        let outer = tempfile::tempdir().unwrap();
+        let f = outer.path().join("pids");
+        let cmd = format!("sleep 300 & echo $$ $! > {}; sleep 300", f.display());
+        let (url, got) = server(vec![Some(calls("c1", "shell", serde_json::json!({"command": cmd}))), Some(answer("never"))]);
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop2 = stop.clone();
+        let setter = std::thread::spawn(move || {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                if let Some((a, b)) = std::fs::read_to_string(&f).unwrap_or_default().trim().split_once(' ') {
+                    let p: (i32, i32) = (a.parse().unwrap(), b.parse().unwrap());
+                    stop2.store(true, Ordering::Relaxed);
+                    return p;
+                }
+                assert!(Instant::now() < deadline, "the command never wrote its pids");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        let r = turn(&url, dir.path(), &store, "auto", &stop, |_| {});
+        let (leader, child) = setter.join().unwrap();
+        assert_eq!(end(&r.events), (false, ""));
+        assert_eq!(got.lock().unwrap().len(), 1, "a request went after /stop");
+        assert!(r.items.last().unwrap().get().contains("stopped: the person stopped the turn"));
+        assert!(matches!(store.call_of("s1", "c1").unwrap(), Some(store::Call::Done { is_error: true, .. })));
+        let deadline = Instant::now() + Duration::from_secs(3);
+        // SAFETY: signal 0 only asks whether the target exists
+        let gone = |t: i32| unsafe { libc::kill(t, 0) } != 0 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH);
+        while !(gone(-leader) && gone(child)) {
+            assert!(Instant::now() < deadline, "group {leader} or its child {child} lives on");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    #[test]
+    fn a_failed_response_ends_the_turn_with_its_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let failed = sse(&[serde_json::json!({"type": "response.failed", "response": {"error": {"message": "usage limit reached"}}})]);
+        let (url, _got) = server(vec![Some(failed)]);
+        let r = turn(&url, dir.path(), &db(), "auto", &AtomicBool::new(false), |_| {});
+        let (is_error, why) = end(&r.events);
+        assert!(is_error && why.contains("usage limit reached"), "{why}");
+    }
+}

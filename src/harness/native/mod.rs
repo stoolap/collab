@@ -23,6 +23,7 @@ pub mod patch;
 pub mod permit;
 pub mod responses;
 pub mod shell;
+pub mod turn;
 
 use std::sync::atomic::AtomicBool;
 
