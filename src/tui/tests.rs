@@ -2482,7 +2482,7 @@ fn model_effort_and_rewind_with_no_choice_are_pickers() {
     assert_eq!(app.agents[0].effort.as_deref(), Some("max"));
     // the messages it was sent, newest first, the picked one whole
     for t in ["first ask", "second ask\nin two lines"] {
-        app.agents[0].turns.push(agents::Turn { at: "12:00".into(), text: t.into(), seen: 0, uuid: String::new() });
+        app.agents[0].turns.push(agents::Turn { at: "12:00".into(), text: t.into(), seen: 0, uuid: format!("u-{t}") });
     }
     app.submit("/rewind @alice");
     assert!(app.panel == Some((Panel::Rewind(0), 0)));
@@ -2491,6 +2491,23 @@ fn model_effort_and_rewind_with_no_choice_are_pickers() {
     app.key(KeyEvent::from(KeyCode::Down));
     assert_eq!(app.rewind_pick, "0");
     assert!(draw(&mut app).contains("first ask"));
+    // Enter asks first, with what goes; Esc keeps the conversation and the picker
+    app.key(KeyEvent::from(KeyCode::Enter));
+    let s = draw(&mut app);
+    assert!(s.contains("It forgets 2 messages: this one and the 1 after it.") && s.contains("Enter rewinds · Esc keeps it"), "{s}");
+    app.key(KeyEvent::from(KeyCode::Esc));
+    assert!(app.panel == Some((Panel::Rewind(0), 1)) && !app.rewind_ask && app.agents[0].turns.len() == 2);
+    // a move closes the question; the newest asks for itself alone
+    app.key(KeyEvent::from(KeyCode::Enter));
+    app.key(KeyEvent::from(KeyCode::Up));
+    assert!(!app.rewind_ask && app.agents[0].turns.len() == 2);
+    app.key(KeyEvent::from(KeyCode::Enter));
+    assert!(draw(&mut app).contains("It forgets this one message."));
+    // the second Enter goes back to before the picked one
+    app.key(KeyEvent::from(KeyCode::Enter));
+    assert!(app.panel.is_none());
+    assert_eq!(app.agents[0].turns.iter().map(|t| t.text.as_str()).collect::<Vec<_>>(), ["first ask"]);
+    app.submit("/rewind @alice");
     app.key(KeyEvent::from(KeyCode::Esc));
     assert!(app.panel.is_none());
 }

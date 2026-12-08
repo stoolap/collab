@@ -134,7 +134,7 @@ fn copy_offers_a_message_and_the_blocks_links_and_shas_in_it() {
 fn a_rewind_row_opened_asks_before_it_goes_back() {
     let mut app = app();
     app.tern = true;
-    for t in ["first ask", "second ask"] {
+    for t in ["first ask", "second ask", "third ask"] {
         app.agents[0].turns.push(crate::agents::Turn { at: "12:00".into(), text: t.into(), seen: 0, uuid: String::new() });
     }
     app.submit("/rewind @alice");
@@ -146,8 +146,12 @@ fn a_rewind_row_opened_asks_before_it_goes_back() {
     app.on_msg(Msg::RewindAsk("0".into()));
     let p = picker(&app)["p"].clone();
     assert_eq!((p["confirm"]["act"].as_str(), p["confirm"]["label"].as_str()), (Some("rewind"), Some("Rewind")));
+    // it says what goes: the picked one and every newer one
+    assert_eq!(p["confirm"]["text"].as_str(), Some("Take @alice back to before this message? It forgets 3 messages: this one and the 2 after it."));
     assert_eq!((p["selected"].as_str(), p["role"].as_str()), (Some("0"), Some("collab.rewind")));
-    assert!(app.panel == Some((Panel::Rewind(0), 0)) && app.agents[0].turns.len() == 2);
+    assert!(app.panel == Some((Panel::Rewind(0), 0)) && app.agents[0].turns.len() == 3);
+    app.on_msg(Msg::RewindAsk("2".into()));
+    assert_eq!(picker(&app)["p"]["confirm"]["text"].as_str(), Some("Take @alice back to before this message? It forgets this one message."));
     // Keep closes the strip; the picker stays
     app.on_msg(Msg::RewindPick("0".into()));
     assert!(picker(&app)["p"].get("confirm").is_none() && app.panel.is_some());

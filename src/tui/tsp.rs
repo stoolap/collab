@@ -3508,11 +3508,7 @@ impl App {
         // conversation (semih #9716)
         if let Some(k) = picked.filter(|_| self.rewind_ask) {
             picker = picker
-                .confirm(ui::Confirm {
-                    text: format!("Take @{} back to before this message?", a.name),
-                    act: Some("rewind".into()),
-                    label: Some("Rewind".into()),
-                })
+                .confirm(ui::Confirm { text: self.rewind_question(i, k), act: Some("rewind".into()), label: Some("Rewind".into()) })
                 .on_action("rewind", Msg::Rewind(k.to_string()))
                 .on_action("cancel", Msg::RewindPick(k.to_string()));
         }

@@ -3660,17 +3660,21 @@ impl App {
                     self.panel = Some((open, to as u16));
                     // the newest first: the preview shows the one picked
                     if let Panel::Rewind(_) = open {
-                        self.rewind_pick = (turns - 1 - to).to_string();
+                        self.on_msg(tsp::Msg::RewindPick((turns - 1 - to).to_string()));
                     }
                 }
                 KeyCode::Enter if rows > 0 => {
                     let m = match open {
                         Panel::Model(_) => tsp::Msg::Model(model_ids().nth(at).unwrap_or_else(|| "default".into())),
                         Panel::Effort(_) => tsp::Msg::Effort(self.efforts(i)[at].to_owned()),
-                        _ => tsp::Msg::Rewind((turns - 1 - at).to_string()),
+                        // the first Enter asks, as tern's confirm strip does
+                        _ if self.rewind_ask => tsp::Msg::Rewind((turns - 1 - at).to_string()),
+                        _ => tsp::Msg::RewindAsk((turns - 1 - at).to_string()),
                     };
                     self.on_msg(m);
                 }
+                // Esc on the question keeps the conversation and the picker
+                KeyCode::Esc | KeyCode::Char('q') if matches!(open, Panel::Rewind(_)) && self.rewind_ask => self.rewind_ask = false,
                 KeyCode::Esc | KeyCode::Char('q') => self.panel = None,
                 _ => {}
             }
@@ -4712,6 +4716,17 @@ impl App {
     /// Goes back to before member `i`'s turn `k`: its process ends, the
     /// next forks its session at the reply before it, with its read back
     /// there too, and is first told what stays done since (bob #3969).
+    /// What a rewind to before member i's kth message asks first: the
+    /// messages it takes back, that one with them (both front ends).
+    fn rewind_question(&self, i: usize, k: usize) -> String {
+        let a = &self.agents[i];
+        let what = match a.turns.len().saturating_sub(k) {
+            0 | 1 => "this one message".to_owned(),
+            n => format!("{n} messages: this one and the {} after it", n - 1),
+        };
+        format!("Take @{} back to before this message? It forgets {what}.", a.name)
+    }
+
     fn rewind_to(&mut self, i: usize, k: usize) {
         let name = self.agents[i].name.clone();
         if !self.agents[i].harness.features().rewind {
@@ -7199,15 +7214,21 @@ impl App {
             }
             _ => {
                 let rows = a.turns.iter().rev().map(|t| Line::from(vec![Span::styled(format!("{} ", t.at), dim), Span::raw(first_line(&t.text))])).collect();
-                (format!(" Rewind @{} ", a.name), "Back to before a message; files stay as they are".into(), rows)
+                let sub = match a.turns.len().checked_sub(1 + at).filter(|_| self.rewind_ask) {
+                    Some(k) => self.rewind_question(i, k),
+                    None => "Back to before a message; files stay as they are".into(),
+                };
+                (format!(" Rewind @{} ", a.name), sub, rows)
             }
         };
-        let block = Block::default().borders(Borders::ALL).title(title).title_bottom(Line::styled(" ↑↓ pick · Enter takes it · Esc closes ", dim));
+        let ask = matches!(open, Panel::Rewind(_)) && self.rewind_ask;
+        let hint = if ask { " Enter rewinds · Esc keeps it " } else { " ↑↓ pick · Enter takes it · Esc closes " };
+        let block = Block::default().borders(Borders::ALL).title(title).title_bottom(Line::styled(hint, dim));
         f.render_widget(Clear, area);
         let inner = block.inner(area);
         f.render_widget(block, area);
         let [sub_area, _, body] = Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Min(1)]).areas(inner);
-        f.render_widget(Paragraph::new(Line::styled(sub, dim)), sub_area);
+        f.render_widget(Paragraph::new(Line::styled(sub, if ask { Style::default().fg(Color::Red) } else { dim })), sub_area);
         let (list, preview) = match open {
             Panel::Rewind(_) => {
                 let [l, r] = Layout::horizontal([Constraint::Percentage(45), Constraint::Percentage(55)]).areas(body);
