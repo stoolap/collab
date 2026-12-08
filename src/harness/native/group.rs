@@ -49,14 +49,32 @@ impl Swept {
     }
 }
 
-/// When process `pid` started, as the system counts it; none if it is gone
-/// or this system cannot say.
+/// Linux counts a start in ticks since boot, the same again after a reboot
+/// for an early process: the low 40 bits hold them (348 years at 100 Hz),
+/// the bits above this boot's (opus #8660).
+#[cfg(target_os = "linux")]
+const TICKS: u32 = 40;
+
+/// This boot, as 23 bits of its boot id; 0 if it cannot be read, as every
+/// boot then, so a start is told apart by its ticks alone.
+#[cfg(target_os = "linux")]
+fn boot() -> i64 {
+    static BOOT: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    *BOOT.get_or_init(|| {
+        let id = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").ok();
+        id.and_then(|s| i64::from_str_radix(s.get(..6)?, 16).ok()).map_or(0, |b| b & 0x7f_ffff)
+    })
+}
+
+/// When process `pid` started, as the system counts it, on Linux with the
+/// boot it started in; none if it is gone or this system cannot say.
 pub fn started_at(pid: u32) -> Option<i64> {
     #[cfg(target_os = "linux")]
     {
         // field 22, starttime: after the name's closing paren, the 20th
         let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
-        stat.rsplit_once(')')?.1.split_whitespace().nth(19)?.parse().ok()
+        let ticks: i64 = stat.rsplit_once(')')?.1.split_whitespace().nth(19)?.parse().ok()?;
+        Some(boot() << TICKS | ticks & ((1 << TICKS) - 1))
     }
     #[cfg(target_os = "macos")]
     {
@@ -80,6 +98,11 @@ pub fn started_at(pid: u32) -> Option<i64> {
 pub fn sweep_group(pgid: i64, started: i64) -> Swept {
     let Ok(pid) = i32::try_from(pgid) else { return Swept::Gone };
     if pid <= 1 {
+        return Swept::Gone;
+    }
+    // kept in another boot: nothing of it can run now, whatever has its pid
+    #[cfg(target_os = "linux")]
+    if started >> TICKS != boot() {
         return Swept::Gone;
     }
     if started_at(pid as u32) == Some(started) {
@@ -181,6 +204,19 @@ mod tests {
         unsafe { libc::kill(-leader, libc::SIGKILL) };
         assert!(!alive(-leader));
         assert_eq!(sweep_group(leader as i64, started), Swept::Gone);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_group_kept_in_another_boot_is_gone_and_left_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let (leader, child) = group(dir.path());
+        // the same pid and ticks, kept in another boot
+        let other = started_at(leader as u32).unwrap() ^ 1 << TICKS;
+        assert_eq!(sweep_group(leader as i64, other), Swept::Gone);
+        assert!(exists(leader) && exists(child), "a group of this boot was killed");
+        unsafe { libc::kill(-leader, libc::SIGKILL) };
+        assert!(!alive(-leader));
     }
 
     #[test]
