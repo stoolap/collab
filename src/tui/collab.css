@@ -21,9 +21,9 @@
 .sf-col.sf-tray .sf-tray-cards:has(> .sf-tray-main:not(.live, .sel)) > .sf-tray-strip { margin-left: 0; }
 .sf-col.sf-tray:not(.more-l, .more-r):has(.sf-tray-main:not(.live, .sel)) .sf-tray-lane { left: 0; }
 /* the counts and Tape on a line of their own: clear of the bars over them and of the composer under them (semih #9069) */
-.sf-col.sf-tray .sf-tray-cards { height: 90px; }
-.sf-col.sf-tray .sf-tray-lane { height: 26px; }
-.sf-col.sf-tray:not(.more-l, .more-r) :is(.sf-tray-counts, .sf-tray-tape) { margin-top: 4px; }
+.sf-col.sf-tray .sf-tray-cards { height: 86px; }
+.sf-col.sf-tray .sf-tray-lane { height: 22px; }
+.sf-col.sf-tray:not(.more-l, .more-r) :is(.sf-tray-counts, .sf-tray-tape) { margin-top: 2px; }
 /* the bars span the lane, as the cards do, on its top edge: the counts and Tape stand under the last, not beside it */
 .sf-col.sf-tray:not(.more-l, .more-r) .sf-tray-scrub { position: static; }
 .sf-col.sf-tray:not(.more-l, .more-r) .sf-tray-segs { top: -1px; }
