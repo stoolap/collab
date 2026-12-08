@@ -1046,12 +1046,23 @@ mod tests {
         db: stoolap::Database,
         login: Box<dyn Login>,
     ) -> (OpenAi, Receiver<(usize, AgentEvent)>, tempfile::TempDir, Sender<()>) {
+        member_on_session(url, model, db, login, "s1")
+    }
+
+    fn member_on_session(
+        url: &str,
+        model: Option<&str>,
+        db: stoolap::Database,
+        login: Box<dyn Login>,
+        session: &str,
+    ) -> (OpenAi, Receiver<(usize, AgentEvent)>, tempfile::TempDir, Sender<()>) {
         let dir = tempfile::tempdir().unwrap();
         let (tx, events) = mpsc::channel();
         let store = Session::new(db).unwrap();
         let mut items = Vec::new();
-        store.items_of("s1", &mut items).unwrap();
-        let (instructions, specs) = store.prompt_of("s1").unwrap().map_or_else(|| (BASE.into(), tools(true, false)), |(text, specs)| (text, kept_tools(specs)));
+        store.items_of(session, &mut items).unwrap();
+        let (instructions, specs) =
+            store.prompt_of(session).unwrap().map_or_else(|| (BASE.into(), tools(true, false)), |(text, specs)| (text, kept_tools(specs)));
         // as start() has it
         let estimate = estimated_context(&instructions, &specs, &items);
         let own = Own {
@@ -1060,8 +1071,8 @@ mod tests {
             // apart from its dir, where a write runs
             data: dir.path().join("data"),
             url: url.into(),
-            session: "s1".into(),
-            history_route: store.request_route("s1").unwrap().unwrap_or_default(),
+            session: session.into(),
+            history_route: store.request_route(session).unwrap().unwrap_or_default(),
             instructions,
             specs,
             no_images: None,
@@ -1094,6 +1105,110 @@ mod tests {
             let _ = tx.send((0, AgentEvent::Exited));
         });
         (OpenAi { cmds: Some(cmds), answers, stop, hint, cut, live, sent: 0, thread: Some(thread) }, events, dir, go)
+    }
+
+    #[test]
+    fn a_credential_transition_retries_after_reopen_and_after_rewind() {
+        use super::super::turn::tests::{answer, calls, output, server};
+        let dir = tempfile::tempdir().unwrap();
+        let dsn = format!("file://{}", dir.path().join("db").display());
+        let open = || {
+            let db = stoolap::Database::open(&dsn).unwrap();
+            crate::store::init_schema(&db).unwrap();
+            db
+        };
+        let refused = r#"{"error":{"code":"invalid_encrypted_content"}}"#;
+        let refusal = format!("HTTP/1.1 400 No\r\ncontent-length: {}\r\n\r\n{refused}", refused.len());
+        let sealed = r#"data: {"type":"response.output_item.done","item":{"type":"reasoning","encrypted_content":"sealed"}}"#;
+        let first = format!("{sealed}\n\n{}", answer("old reply"));
+        let summary = answer("uncommitted summary");
+        let (partial, completed) = summary.rsplit_once("data: ").unwrap();
+        assert!(partial.contains("response.output_item.done") && completed.contains("response.completed"));
+        let (url, got) = server(vec![
+            Some(calls("call-1", "shell", serde_json::json!({"command":"touch marker"}))),
+            Some(first),
+            Some(refusal.clone()),
+            Some(partial.to_owned()),
+            Some(refusal.clone()),
+            Some(answer("kept summary")),
+            Some(answer("resumed")),
+            Some(refusal),
+            Some(answer("rewind summary")),
+            Some(answer("rewound")),
+        ]);
+
+        let at = {
+            let db = open();
+            let store = Session::new(db.clone()).unwrap();
+            store.save_session("ann", "s1", Some("origin")).unwrap();
+            store.prompt_set("s1", BASE, Some(tools(true, false).get())).unwrap();
+            let login = Box::new(super::super::api_key::ApiKey::parse("sk-test".into()).unwrap());
+            let (mut n, events, work, go) = member_on(&url, Some("openai/gpt-test"), db, login);
+            drop(go);
+            n.send("do it once", &NO_MODEL).unwrap();
+            assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
+            assert!(work.path().join("marker").is_file());
+            n.kill();
+            n.wait();
+            assert_eq!(store.request_route("s1").unwrap(), Some(auth::Route::Api));
+            let mut items = Vec::new();
+            store.items_of("s1", &mut items).unwrap();
+            reply_id(&items).unwrap()
+        };
+        let ask = |db, session: &str, text: &str, ok| {
+            let login = Box::new(auth::Token("test-plan".into()));
+            let (mut n, events, work, go) = member_on_session(&url, Some("openai/gpt-test"), db, login, session);
+            drop(go);
+            n.send(text, &NO_MODEL).unwrap();
+            let (events, _) = turn_and_next(&events, Duration::ZERO);
+            let last = events.last().unwrap();
+            if ok {
+                assert_eq!(last, "end: false ");
+            } else {
+                assert!(last.contains("stream ended before the response completed"), "{last}");
+            }
+            n.kill();
+            n.wait();
+            assert!(!work.path().join("marker").exists(), "the saved tool must not run again");
+        };
+        ask(open(), "s1", "change credential", false);
+        {
+            let store = Session::new(open()).unwrap();
+            assert_eq!(store.saved_session("ann").unwrap().unwrap().0, "s1");
+            assert_eq!(store.request_route("s1").unwrap(), Some(auth::Route::Api));
+        }
+        ask(open(), "s1", "try again", true);
+        let (resumed, forked) = {
+            let store = Session::new(open()).unwrap();
+            let (resumed, origin) = store.saved_session("ann").unwrap().unwrap();
+            assert_ne!(resumed, "s1");
+            assert_eq!(origin.as_deref(), Some("origin"));
+            assert_eq!(store.request_route(&resumed).unwrap(), Some(auth::Route::Plan));
+            let (forked, _, gone) = fork(&store, "s1", &at, || "rewind".into()).unwrap();
+            assert!(gone.is_none());
+            store.save_session("ann", &forked, Some("origin")).unwrap();
+            (resumed, forked)
+        };
+        ask(open(), &forked, "back to the old reply", true);
+        let store = Session::new(open()).unwrap();
+        let rewound = store.saved_session("ann").unwrap().unwrap().0;
+        assert_ne!(rewound, forked);
+        assert_eq!(store.request_route(&rewound).unwrap(), Some(auth::Route::Plan));
+        let got = got.lock().unwrap();
+        assert_eq!(got.len(), 10);
+        for (reject, summarize, old) in [(2, 3, "s1"), (4, 5, "s1"), (7, 8, forked.as_str())] {
+            assert_eq!(got[reject]["prompt_cache_key"], old);
+            assert_eq!(got[summarize]["prompt_cache_key"], old);
+            assert!(got[reject]["input"].as_array().unwrap().iter().any(|item| item["encrypted_content"] == "sealed"));
+            assert!(got[summarize]["input"].as_array().unwrap().iter().all(|item| item.get("encrypted_content").is_none()));
+            assert_eq!(output(&got[summarize], "call-1"), output(&got[1], "call-1"));
+        }
+        assert_eq!(got[6]["prompt_cache_key"], resumed);
+        assert!(texts(&got[6]).iter().any(|t| t.contains("kept summary")));
+        assert!(texts(&got[6]).iter().all(|t| !t.contains("uncommitted summary")));
+        assert_eq!(got[9]["prompt_cache_key"], rewound);
+        assert!(texts(&got[8]).iter().all(|t| t != "try again"));
+        assert!(texts(&got[9]).iter().any(|t| t.contains("rewind summary")));
     }
 
     const NO_MODEL: Turn = Turn { model: None, effort: None, planning: false, suggest: None };

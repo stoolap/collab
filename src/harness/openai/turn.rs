@@ -1837,6 +1837,33 @@ pub(super) mod tests {
         Session::new(db).unwrap()
     }
 
+    /// The cost to keep a successful plan request with an unchanged route.
+    #[test]
+    #[ignore]
+    fn keep_plan_request_cost() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let n: u32 = std::env::var("N").ok().and_then(|n| n.parse().ok()).unwrap_or(2000);
+        let store = db();
+        let mut row = store::Request { name: "ann", session: "s1", turn: 1, seq: 0, kind: "turn", model: "gpt-test", effort: Some("low") };
+        let got = Ok(responses::Usage { input: 100, cached: 80, output: 10, reasoning: 4 });
+        let tried = Tried { tries: 1, status: Some(200), ..Tried::default() };
+        keep(&store, &row, &got, &tried, Instant::now()).unwrap();
+        let (allocs, bytes, start) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed), Instant::now());
+        for seq in 1..=n {
+            row.seq = seq as i64;
+            std::hint::black_box(keep(&store, &row, &got, &tried, Instant::now()).unwrap());
+        }
+        let elapsed = start.elapsed();
+        if let Some(n) = std::num::NonZeroU32::new(n) {
+            println!(
+                "one saved plan request: {} allocations, {} B, {:?}",
+                (crate::ALLOCS.load(Relaxed) - allocs) / u64::from(n.get()),
+                (crate::ALLOC_BYTES.load(Relaxed) - bytes) / u64::from(n.get()),
+                elapsed / n.get()
+            );
+        }
+    }
+
     /// The conversation kept for session s1, as the turn holds it.
     fn kept(store: &Session) -> Vec<String> {
         let mut items = Vec::new();
