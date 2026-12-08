@@ -119,19 +119,37 @@ fn inside(root: &Path, rel: &str) -> Result<PathBuf, String> {
     if rel.is_empty() || !p.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir)) {
         return Err(format!("{rel}: only a path inside the worktree, relative and with no '..', can be patched"));
     }
-    let full = root.join(p);
-    // the deepest part that exists, as the system resolves it
     let real_root = fs::canonicalize(root).map_err(|e| format!("{}: {e}", root.display()))?;
-    let mut probe = full.as_path();
-    loop {
-        if let Ok(real) = fs::canonicalize(probe) {
-            if !real.starts_with(&real_root) {
-                return Err(format!("{rel}: leads out of the worktree"));
-            }
-            return Ok(full);
+    // each part looked at as it is, not followed: a link must resolve inside,
+    // the file itself must be no link, and a part that cannot be looked at
+    // is refused; past the first part not there, all is made new
+    let mut full = root.to_path_buf();
+    let mut there = true;
+    let mut parts = p.components().filter(|c| matches!(c, Component::Normal(_))).peekable();
+    while let Some(part) = parts.next() {
+        full.push(part);
+        if !there {
+            continue;
         }
-        probe = probe.parent().ok_or_else(|| format!("{rel}: leads out of the worktree"))?;
+        match fs::symlink_metadata(&full) {
+            Ok(m) if m.file_type().is_symlink() => {
+                if parts.peek().is_none() {
+                    return Err(format!("{rel}: is a link; patch the file it leads to"));
+                }
+                match fs::canonicalize(&full) {
+                    Ok(real) if real.starts_with(&real_root) => {}
+                    _ => return Err(format!("{rel}: leads out of the worktree")),
+                }
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => there = false,
+            Err(e) => return Err(format!("{rel}: {e}")),
+        }
     }
+    if full == root {
+        return Err(format!("{rel}: names the worktree itself"));
+    }
+    Ok(full)
 }
 
 /// Whether `a` and `b` are one line at `level`: 0 exact, 1 but trailing
@@ -226,16 +244,21 @@ fn update(text: &str, chunks: &[Chunk], path: &str) -> Result<String, String> {
     Ok(out)
 }
 
-/// What a file is to be once the patch applies: its text, or none to
-/// delete it.
-type Write_ = (PathBuf, Option<String>);
+/// What a file is to be once the patch applies.
+struct Change {
+    path: PathBuf,
+    /// Its text, or none to delete it.
+    text: Option<String>,
+    /// The file whose mode it takes: itself, or the one moved to it.
+    like: Option<PathBuf>,
+}
 
 /// Applies `patch` in `root`, the worktree: every file is worked out
 /// first, and only then written; if a write fails, those written are put
 /// back. The model reads what it says.
 pub fn apply(patch: &str, root: &Path) -> Result<String, String> {
     let hunks = parse(patch)?;
-    let mut writes: Vec<Write_> = Vec::with_capacity(hunks.len() + 1);
+    let mut writes: Vec<Change> = Vec::with_capacity(hunks.len() + 1);
     let mut said = String::from("Success. Updated the following files:");
     let mut lines = |mark: char, path: &str| {
         said.push('\n');
@@ -251,7 +274,7 @@ pub fn apply(patch: &str, root: &Path) -> Result<String, String> {
                     text.push_str(l);
                     text.push('\n');
                 }
-                writes.push((inside(root, path)?, Some(text)));
+                writes.push(Change { path: inside(root, path)?, text: Some(text), like: None });
                 lines('A', path);
             }
             Hunk::Delete { path } => {
@@ -259,52 +282,147 @@ pub fn apply(patch: &str, root: &Path) -> Result<String, String> {
                 if !p.is_file() {
                     return Err(format!("{path}: no such file to delete"));
                 }
-                writes.push((p, None));
+                writes.push(Change { path: p, text: None, like: None });
                 lines('D', path);
             }
             Hunk::Update { path, to, chunks } => {
                 let p = inside(root, path)?;
                 let text = fs::read_to_string(&p).map_err(|e| format!("{path}: {e}"))?;
                 let text = update(&text, chunks, path)?;
-                match to {
-                    Some(to) => {
-                        writes.push((inside(root, to)?, Some(text)));
-                        writes.push((p, None));
-                        lines('M', to);
+                // a move to where it is, `./a` for `a`, is no move
+                match to.map(|to| inside(root, to)).transpose()?.filter(|t| *t != p) {
+                    Some(t) => {
+                        writes.push(Change { path: t, text: Some(text), like: Some(p.clone()) });
+                        writes.push(Change { path: p, text: None, like: None });
+                        lines('M', to.unwrap_or(path));
                     }
                     None => {
-                        writes.push((p, Some(text)));
+                        writes.push(Change { path: p, text: Some(text), like: None });
                         lines('M', path);
                     }
                 }
             }
         }
     }
-    write(writes)?;
+    for (i, c) in writes.iter().enumerate() {
+        if writes[..i].iter().any(|o| o.path == c.path) {
+            return Err(format!("{}: changed twice in one patch", c.path.display()));
+        }
+    }
+    write(&writes)?;
     Ok(said)
 }
 
-/// Each write done in turn; on a failure, each done is put back as it was.
-fn write(writes: Vec<Write_>) -> Result<(), String> {
-    let mut done: Vec<(PathBuf, Option<Vec<u8>>)> = Vec::with_capacity(writes.len());
-    for (path, text) in writes {
-        let before = fs::read(&path).ok();
-        let r = match &text {
-            Some(t) => path.parent().map_or(Ok(()), fs::create_dir_all).and_then(|()| fs::write(&path, t)),
-            None => fs::remove_file(&path),
-        };
-        if let Err(e) = r {
-            for (p, was) in done.into_iter().rev() {
-                let _ = match was {
-                    Some(b) => fs::write(&p, b),
-                    None => fs::remove_file(&p),
-                };
-            }
-            return Err(format!("{}: {e}; the files written before it were put back", path.display()));
+/// A name beside `path` that nothing has: `.name.collab-patch-<pid>-<n>`.
+fn spare(path: &Path) -> std::io::Result<PathBuf> {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let pid = std::process::id();
+    for n in 0..1000 {
+        let p = path.with_file_name(format!(".{name}.collab-patch-{pid}-{n}"));
+        if fs::symlink_metadata(&p).is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) {
+            return Ok(p);
         }
-        done.push((path, before));
     }
-    Ok(())
+    Err(std::io::Error::other("no spare name beside it"))
+}
+
+/// `c`'s text written beside it, with the mode of the file it replaces or
+/// comes from; its directories made, each kept in `made`.
+fn stage(c: &Change, text: &str, made: &mut Vec<PathBuf>) -> std::io::Result<PathBuf> {
+    if let Some(dir) = c.path.parent() {
+        let mut missing: Vec<&Path> = dir.ancestors().take_while(|d| !d.exists()).collect();
+        while let Some(d) = missing.pop() {
+            fs::create_dir(d)?;
+            made.push(d.to_path_buf());
+        }
+    }
+    let p = spare(&c.path)?;
+    let mut f = fs::OpenOptions::new().write(true).create_new(true).open(&p)?;
+    let staged = std::io::Write::write_all(&mut f, text.as_bytes()).and_then(|()| f.sync_all()).and_then(|()| {
+        match fs::metadata(c.like.as_deref().unwrap_or(&c.path)) {
+            Ok(m) => fs::set_permissions(&p, m.permissions()),
+            Err(_) => Ok(()),
+        }
+    });
+    match staged {
+        Ok(()) => Ok(p),
+        Err(e) => {
+            let _ = fs::remove_file(&p);
+            Err(e)
+        }
+    }
+}
+
+/// The changes made: each text staged beside its file first, then each
+/// file there moved aside and the staged one put in its place, by rename,
+/// so a file's bytes and mode are never half written. On a failure every
+/// file is put back as it was; what could not be is said.
+fn write(changes: &[Change]) -> Result<(), String> {
+    let mut made = Vec::new();
+    let mut staged: Vec<Option<PathBuf>> = Vec::with_capacity(changes.len());
+    let mut failed = None;
+    for c in changes {
+        match c.text.as_deref().map(|t| stage(c, t, &mut made)).transpose() {
+            Ok(s) => staged.push(s),
+            Err(e) => {
+                failed = Some(format!("{}: {e}", c.path.display()));
+                break;
+            }
+        }
+    }
+    // (index, the file moved aside, whether the new one is in place)
+    let mut swapped: Vec<(usize, Option<PathBuf>, bool)> = Vec::with_capacity(changes.len());
+    if failed.is_none() {
+        for (i, c) in changes.iter().enumerate() {
+            let aside = match fs::symlink_metadata(&c.path) {
+                Ok(_) => match spare(&c.path).and_then(|b| fs::rename(&c.path, &b).map(|()| b)) {
+                    Ok(b) => Some(b),
+                    Err(e) => {
+                        failed = Some(format!("{}: {e}", c.path.display()));
+                        break;
+                    }
+                },
+                Err(_) => None,
+            };
+            swapped.push((i, aside, false));
+            if let Some(s) = &staged[i] {
+                if let Err(e) = fs::rename(s, &c.path) {
+                    failed = Some(format!("{}: {e}", c.path.display()));
+                    break;
+                }
+                if let Some(last) = swapped.last_mut() {
+                    last.2 = true;
+                }
+            }
+        }
+    }
+    let Some(failed) = failed else {
+        for (_, aside, _) in swapped {
+            if let Some(b) = aside {
+                let _ = fs::remove_file(b);
+            }
+        }
+        return Ok(());
+    };
+    let mut lost = Vec::new();
+    for (i, aside, placed) in swapped.into_iter().rev() {
+        let path = &changes[i].path;
+        if placed && let Err(e) = fs::remove_file(path) {
+            lost.push(format!("{}: {e}", path.display()));
+        }
+        if let Some(b) = aside
+            && let Err(e) = fs::rename(&b, path)
+        {
+            lost.push(format!("{} (kept as {}): {e}", path.display(), b.display()));
+        }
+    }
+    for s in staged.into_iter().flatten() {
+        let _ = fs::remove_file(s);
+    }
+    for d in made.into_iter().rev() {
+        let _ = fs::remove_dir(d);
+    }
+    if lost.is_empty() { Err(format!("{failed}; no file was changed")) } else { Err(format!("{failed}; these could not be put back: {}", lost.join("; "))) }
 }
 
 #[cfg(test)]
@@ -413,14 +531,69 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_write_puts_back_the_files_written_before_it() {
-        let d = tree(&[("a.txt", "one\n")]);
-        // a directory where the file is to be written: the write fails
-        fs::create_dir(d.path().join("dir.txt")).unwrap();
-        let writes =
-            vec![(d.path().join("a.txt"), Some("1\n".into())), (d.path().join("new.txt"), Some("n\n".into())), (d.path().join("dir.txt"), Some("x".into()))];
-        assert!(write(writes).unwrap_err().contains("put back"));
+    #[cfg(unix)]
+    fn a_file_that_cannot_be_staged_changes_nothing() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tree(&[("a.txt", "one\n"), ("ro/keep", "k\n")]);
+        // a directory no file can be made in: the third cannot be staged
+        fs::set_permissions(d.path().join("ro"), fs::Permissions::from_mode(0o555)).unwrap();
+        let patch = "*** Begin Patch\n*** Update File: a.txt\n-one\n+1\n*** Add File: new/n.txt\n+n\n*** Add File: ro/x\n+x\n*** End Patch";
+        let e = apply(patch, d.path()).unwrap_err();
+        fs::set_permissions(d.path().join("ro"), fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(e.contains("no file was changed"), "{e}");
         assert_eq!(read(&d, "a.txt").unwrap(), "one\n");
-        assert_eq!(read(&d, "new.txt"), None);
+        assert!(!d.path().join("new").exists());
+        assert_eq!(fs::read_dir(d.path()).unwrap().count(), 2, "a staged file was left");
+    }
+
+    #[test]
+    fn a_move_to_where_it_is_is_an_update() {
+        let d = tree(&[("sample", "one\n")]);
+        apply("*** Begin Patch\n*** Update File: sample\n*** Move to: ./sample\n-one\n+1\n*** End Patch", d.path()).unwrap();
+        assert_eq!(read(&d, "sample").unwrap(), "1\n");
+        assert!(apply("*** Begin Patch\n*** Delete File: sample\n*** Add File: ./sample\n+x\n*** End Patch", d.path()).unwrap_err().contains("twice"));
+    }
+
+    #[cfg(unix)]
+    fn mode(d: &tempfile::TempDir, p: &str) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        fs::metadata(d.path().join(p)).unwrap().permissions().mode() & 0o777
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_keeps_its_mode_when_moved_and_when_put_back() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tree(&[("run.sh", "echo 1\n"), ("b.sh", "b\n"), ("ro/f", "f\n")]);
+        for p in ["run.sh", "b.sh"] {
+            fs::set_permissions(d.path().join(p), fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        apply("*** Begin Patch\n*** Update File: run.sh\n*** Move to: bin/run.sh\n-echo 1\n+echo 2\n*** End Patch", d.path()).unwrap();
+        assert_eq!((read(&d, "bin/run.sh").unwrap(), mode(&d, "bin/run.sh")), ("echo 2\n".into(), 0o755));
+        // ro/f cannot be moved aside: the update and the delete before it are put back
+        fs::set_permissions(d.path().join("ro"), fs::Permissions::from_mode(0o555)).unwrap();
+        let patch = "*** Begin Patch\n*** Update File: bin/run.sh\n-echo 2\n+echo 3\n*** Delete File: b.sh\n*** Delete File: ro/f\n*** End Patch";
+        let e = apply(patch, d.path()).unwrap_err();
+        fs::set_permissions(d.path().join("ro"), fs::Permissions::from_mode(0o755)).unwrap();
+        assert!(e.contains("no file was changed"), "{e}");
+        assert_eq!((read(&d, "bin/run.sh").unwrap(), mode(&d, "bin/run.sh")), ("echo 2\n".into(), 0o755));
+        assert_eq!((read(&d, "b.sh").unwrap(), mode(&d, "b.sh")), ("b\n".into(), 0o755));
+        let left: Vec<_> = fs::read_dir(d.path().join("bin")).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(left, ["run.sh"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_that_leads_nowhere_or_is_the_file_is_refused() {
+        let outer = tempfile::tempdir().unwrap();
+        let d = tree(&[("a.txt", "one\n")]);
+        std::os::unix::fs::symlink(outer.path().join("not-yet"), d.path().join("dangling")).unwrap();
+        std::os::unix::fs::symlink("a.txt", d.path().join("alias")).unwrap();
+        let e = apply("*** Begin Patch\n*** Add File: dangling/x\n+x\n*** End Patch", d.path()).unwrap_err();
+        assert!(e.contains("leads out"), "{e}");
+        let e = apply("*** Begin Patch\n*** Update File: alias\n-one\n+1\n*** End Patch", d.path()).unwrap_err();
+        assert!(e.contains("is a link"), "{e}");
+        assert!(!outer.path().join("not-yet").exists());
+        assert_eq!(read(&d, "a.txt").unwrap(), "one\n");
     }
 }
