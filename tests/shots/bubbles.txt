@@ -1,5 +1,6 @@
 # ann's answers in bubbles: the stream, then the long one read whole in My
-# messages (task 1029)
+# messages (task 1029); each at its end, then scrolled up to ann's short
+# answer, her avatar, name and time
 settle 2
 # real time for bubbles.sh's four posts: waits are app time
 split down
@@ -10,6 +11,10 @@ run "sleep 12" done
 close
 settle 2
 shot stream
+move 600 250
+wheel 0 -3000
+wait 800
+shot stream-top
 click 463 647
 wait 3000
 move 600 147
@@ -19,3 +24,6 @@ wait 1500
 move 600 300
 wait 800
 shot read
+wheel 0 -3000
+wait 800
+shot read-top

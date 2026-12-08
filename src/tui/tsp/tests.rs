@@ -396,7 +396,7 @@ fn view_cost() {
     app.agents[0].since = Some(Instant::now());
     let mut last = Doc::from_view(app.view()).unwrap();
     let (n, mut ops_bytes) = (200u32, 0usize);
-    let allocs = crate::ALLOCS.load(std::sync::atomic::Ordering::Relaxed);
+    let (allocs, bytes) = (crate::ALLOCS.load(std::sync::atomic::Ordering::Relaxed), crate::ALLOC_BYTES.load(std::sync::atomic::Ordering::Relaxed));
     let mut parts = [std::time::Duration::ZERO; 3];
     let start = Instant::now();
     for i in 0..n {
@@ -414,7 +414,12 @@ fn view_cost() {
     }
     let took = start.elapsed() / n;
     let allocs = (crate::ALLOCS.load(std::sync::atomic::Ordering::Relaxed) - allocs) / u64::from(n);
-    println!("{} entries: {took:?}, {allocs} allocations and {} bytes sent per streamed token", app.entries.len(), ops_bytes / n as usize);
+    let bytes = (crate::ALLOC_BYTES.load(std::sync::atomic::Ordering::Relaxed) - bytes) / u64::from(n);
+    println!(
+        "{} entries: {took:?}, {allocs} allocations, {bytes} bytes allocated and {} bytes sent per streamed token",
+        app.entries.len(),
+        ops_bytes / n as usize
+    );
     println!("view {:?}, tree {:?}, diff {:?}", parts[0] / n, parts[1] / n, parts[2] / n);
 }
 
