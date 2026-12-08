@@ -41,24 +41,36 @@ pub enum Event<'a> {
     Limits(Vec<Limit>),
 }
 
+/// The headers the plan's limits come in: each window's used percent,
+/// length in minutes and end, then whether a limit is reached.
+const LIMIT_HEADERS: [&str; 7] = [
+    "x-codex-primary-used-percent",
+    "x-codex-primary-window-minutes",
+    "x-codex-primary-reset-at",
+    "x-codex-secondary-used-percent",
+    "x-codex-secondary-window-minutes",
+    "x-codex-secondary-reset-at",
+    "x-codex-rate-limit-reached-type",
+];
+
 /// The plan's limits in an answer's x-codex-* headers, read as the Codex
 /// wrapper reads app-server's (codex.rs `limits`); none when it sent none.
 fn limits(res: &http::Response) -> Option<Vec<Limit>> {
-    let num = |w: &str, part: &str| res.header(&format!("x-codex-{w}-{part}")).map(str::trim);
+    let h = |name: &str| res.header(name).map(str::trim);
     // (used %, window in minutes, resets at): a window the head names
-    let windows: Vec<(f64, u64, i64)> = ["primary", "secondary"]
+    let windows: Vec<(f64, u64, i64)> = [&LIMIT_HEADERS[0..3], &LIMIT_HEADERS[3..6]]
         .into_iter()
         .filter_map(|w| {
-            let used = num(w, "used-percent")?.parse::<f64>().ok().filter(|u| u.is_finite())?;
-            let mins = num(w, "window-minutes").and_then(|m| m.parse().ok()).unwrap_or(0);
-            let resets = num(w, "reset-at").and_then(|r| r.parse().ok());
+            let used = h(w[0])?.parse::<f64>().ok().filter(|u| u.is_finite())?;
+            let mins = h(w[1]).and_then(|m| m.parse().ok()).unwrap_or(0);
+            let resets = h(w[2]).and_then(|r| r.parse().ok());
             (used != 0.0 || mins != 0 || resets.is_some()).then_some((used, mins, resets.unwrap_or(0)))
         })
         .collect();
     if windows.is_empty() {
         return None;
     }
-    let reached = res.header("x-codex-rate-limit-reached-type").is_some_and(|t| !t.trim().is_empty());
+    let reached = h(LIMIT_HEADERS[6]).is_some_and(|t| !t.is_empty());
     // a limit reached names no window: the full one is, the other still has
     // room; with none full, each is
     let any_full = windows.iter().any(|w| w.0 >= 100.0);
@@ -160,7 +172,7 @@ fn stream_upto(
     event_max: usize,
     mut on: impl FnMut(Event<'_>),
 ) -> Result<Usage, Error> {
-    let mut res = http::post(url, headers, body, stop, idle)?;
+    let mut res = http::post(url, headers, body, &LIMIT_HEADERS, stop, idle)?;
     if let Some(l) = limits(&res) {
         on(Event::Limits(l));
     }
@@ -339,10 +351,14 @@ mod tests {
         let (r, got) = collect(&url, &AtomicBool::new(false), Duration::from_secs(10));
         assert!(r.is_ok());
         assert_eq!(got[0], "limits codex_five_hour 0.425 1796895171 allowed, codex_seven_day 0 0 allowed");
-        // a 429 with one window full: that one is reached, the other not
-        let head = "x-codex-primary-used-percent: 100\r\nx-codex-primary-window-minutes: 300\r\n\
-                    x-codex-secondary-used-percent: 60\r\nx-codex-secondary-window-minutes: 10080\r\n\
-                    x-codex-rate-limit-reached-type: rate_limit_reached\r\n";
+        // a 429 with one window full: that one is reached, the other not;
+        // many other headers before them change nothing
+        let other: String = (0..200).map(|i| format!("x-other-{i}: {i}\r\n")).collect();
+        let head = format!(
+            "{other}x-codex-primary-used-percent: 100\r\nx-codex-primary-window-minutes: 300\r\n\
+             x-codex-secondary-used-percent: 60\r\nx-codex-secondary-window-minutes: 10080\r\n\
+             x-codex-rate-limit-reached-type: rate_limit_reached\r\nx-codex-primary-used-percent: 5\r\n"
+        );
         let url = serve(move |mut s, _| write!(s, "HTTP/1.1 429 Too Many Requests\r\n{head}content-length: 2\r\n\r\n{{}}").unwrap());
         let (r, got) = collect(&url, &AtomicBool::new(false), Duration::from_secs(10));
         assert!(matches!(r, Err(Error::Status(429, _))));

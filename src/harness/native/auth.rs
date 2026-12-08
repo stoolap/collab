@@ -219,7 +219,7 @@ impl Auth {
         }
         let token = self.refresh.as_deref().unwrap_or_default();
         let body = serde_json::json!({"client_id": CLIENT_ID, "grant_type": "refresh_token", "refresh_token": token});
-        let mut res = http::post(url, &[], body.to_string().as_bytes(), stop, IDLE)?;
+        let mut res = http::post(url, &[], body.to_string().as_bytes(), &[], stop, IDLE)?;
         let text = res.text(BODY_MAX)?;
         if !(200..300).contains(&res.status) {
             return Err(refused(res.status, &text).unwrap_or(Error::Http(http::Error::Status(res.status, String::new()))));

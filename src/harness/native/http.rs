@@ -30,8 +30,6 @@ const TICK: Duration = Duration::from_millis(100);
 const CONNECT: Duration = Duration::from_secs(15);
 /// The most an answer's head, or a line of it, may be.
 const LINE_MAX: usize = 1 << 20;
-/// The most headers of an answer kept; the rest are read and dropped.
-const HEADERS_MAX: usize = 128;
 
 #[derive(Debug)]
 pub enum Error {
@@ -138,8 +136,8 @@ enum Framing {
 /// An answer, its body read a line at a time.
 pub struct Response<'a> {
     pub status: u16,
-    /// Its headers, each name in lower case.
-    headers: Vec<(String, String)>,
+    /// The headers `post` was asked to keep that came, by their name there.
+    headers: Vec<(&'static str, String)>,
     r: BufReader<Conn>,
     framing: Framing,
     clock: Clock<'a>,
@@ -185,9 +183,9 @@ fn split(url: &str) -> Result<(bool, &str, &str, u16, &str), Error> {
 }
 
 /// POSTs `body` as JSON to `url` with `headers`, and reads the answer's
-/// head; its body is the `Response`'s to read. Waits until /stop or `idle`
-/// with nothing heard.
-pub fn post<'a>(url: &str, headers: &[(&str, &str)], body: &[u8], stop: &'a AtomicBool, idle: Duration) -> Result<Response<'a>, Error> {
+/// head, keeping the headers named in `keep`; its body is the
+/// `Response`'s to read. Waits until /stop or `idle` with nothing heard.
+pub fn post<'a>(url: &str, headers: &[(&str, &str)], body: &[u8], keep: &[&'static str], stop: &'a AtomicBool, idle: Duration) -> Result<Response<'a>, Error> {
     let (secure, authority, host, port, path) = split(url)?;
     let mut clock = Clock { stop, idle, heard: Instant::now() };
     // stopped before it is sent: no connection at all
@@ -259,20 +257,22 @@ pub fn post<'a>(url: &str, headers: &[(&str, &str)], body: &[u8], stop: &'a Atom
             let n = std::str::from_utf8(value).ok().and_then(|v| v.parse().ok());
             res.framing = Framing::Length(n.ok_or(Error::Bad("a content-length not a number"))?);
         }
-        if res.headers.len() < HEADERS_MAX
-            && let (Ok(name), Ok(value)) = (std::str::from_utf8(name), std::str::from_utf8(value))
+        // only the headers asked for, each once: no other is copied
+        if let Some(k) = keep.iter().find(|k| name.eq_ignore_ascii_case(k.as_bytes()))
+            && !res.headers.iter().any(|(n, _)| n == k)
+            && let Ok(value) = std::str::from_utf8(value)
         {
-            res.headers.push((name.to_ascii_lowercase(), value.to_owned()));
+            res.headers.push((k, value.to_owned()));
         }
     }
     Ok(res)
 }
 
 impl Response<'_> {
-    /// Header `name`'s value, `name` in lower case; the first if it came
-    /// more than once.
+    /// Header `name`'s value, `name` as `post` was asked to keep it; the
+    /// first if it came more than once.
     pub fn header(&self, name: &str) -> Option<&str> {
-        self.headers.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str())
+        self.headers.iter().find(|(n, _)| *n == name).map(|(_, v)| v.as_str())
     }
 
     /// Bytes buffered, read in if none are; 0 at the connection's end.
