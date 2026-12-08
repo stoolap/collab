@@ -746,16 +746,25 @@ impl App {
             Msg::ContextAsk(name) => self.pick_context(&name, true),
             Msg::RewindPick(id) => {
                 self.rewind_pick = id;
-                self.rewind_ask = false;
+                self.rewind_ask = None;
             }
             Msg::RewindAsk(id) => {
+                if let (Some((Panel::Rewind(i), _)), Ok(k)) = (self.panel, id.parse::<usize>())
+                    && k < self.agents[i].turns.len()
+                {
+                    self.rewind_ask = Some((k, self.agents[i].turns.len()));
+                }
                 self.rewind_pick = id;
-                self.rewind_ask = true;
             }
             Msg::Rewind(id) => {
                 if let (Some((Panel::Rewind(i), _)), Ok(k)) = (self.panel, id.parse::<usize>())
                     && k < self.agents[i].turns.len()
                 {
+                    // only what the question said: a message since asks again
+                    if self.rewind_ask != Some((k, self.agents[i].turns.len())) {
+                        return self.on_msg(Msg::RewindAsk(id));
+                    }
+                    self.rewind_ask = None;
                     self.panel = None;
                     self.rewind_to(i, k);
                 }
@@ -3506,7 +3515,7 @@ impl App {
         let mut picker = ui::picker();
         // a click picks a row, opening one asks: going back cuts the
         // conversation (semih #9716)
-        if let Some(k) = picked.filter(|_| self.rewind_ask) {
+        if let Some((k, _)) = self.rewind_ask {
             picker = picker
                 .confirm(ui::Confirm { text: self.rewind_question(i, k), act: Some("rewind".into()), label: Some("Rewind".into()) })
                 .on_action("rewind", Msg::Rewind(k.to_string()))

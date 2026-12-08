@@ -2496,13 +2496,18 @@ fn model_effort_and_rewind_with_no_choice_are_pickers() {
     let s = draw(&mut app);
     assert!(s.contains("It forgets 2 messages: this one and the 1 after it.") && s.contains("Enter rewinds · Esc keeps it"), "{s}");
     app.key(KeyEvent::from(KeyCode::Esc));
-    assert!(app.panel == Some((Panel::Rewind(0), 1)) && !app.rewind_ask && app.agents[0].turns.len() == 2);
+    assert!(app.panel == Some((Panel::Rewind(0), 1)) && app.rewind_ask.is_none() && app.agents[0].turns.len() == 2);
     // a move closes the question; the newest asks for itself alone
     app.key(KeyEvent::from(KeyCode::Enter));
     app.key(KeyEvent::from(KeyCode::Up));
-    assert!(!app.rewind_ask && app.agents[0].turns.len() == 2);
+    assert!(app.rewind_ask.is_none() && app.agents[0].turns.len() == 2);
     app.key(KeyEvent::from(KeyCode::Enter));
     assert!(draw(&mut app).contains("It forgets this one message."));
+    // a message in between: the next Enter asks again, about the same one
+    app.agents[0].turns.push(agents::Turn { at: "12:01".into(), text: "third ask".into(), seen: 0, uuid: "u-3".into() });
+    app.key(KeyEvent::from(KeyCode::Enter));
+    assert_eq!(app.agents[0].turns.len(), 3);
+    assert!(draw(&mut app).contains("It forgets 2 messages: this one and the 1 after it."));
     // the second Enter goes back to before the picked one
     app.key(KeyEvent::from(KeyCode::Enter));
     assert!(app.panel.is_none());

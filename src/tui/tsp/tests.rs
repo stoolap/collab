@@ -159,6 +159,15 @@ fn a_rewind_row_opened_asks_before_it_goes_back() {
     app.on_msg(Msg::RewindAsk("1".into()));
     app.submit("/rewind @alice");
     assert!(picker(&app)["p"].get("confirm").is_none());
+    // a message after the question: Rewind asks again with the new count
+    app.on_msg(Msg::RewindAsk("2".into()));
+    app.agents[0].turns.push(crate::agents::Turn { at: "12:01".into(), text: "fourth ask".into(), seen: 0, uuid: String::new() });
+    app.on_msg(Msg::Rewind("2".into()));
+    assert!(app.panel.is_some() && app.agents[0].turns.len() == 4);
+    assert_eq!(
+        picker(&app)["p"]["confirm"]["text"].as_str(),
+        Some("Take @alice back to before this message? It forgets 2 messages: this one and the 1 after it.")
+    );
 }
 
 #[test]

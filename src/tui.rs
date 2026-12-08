@@ -573,8 +573,10 @@ struct App {
     days: Vec<(chrono::NaiveDate, f64)>,
     /// The /rewind picker's picked row: a turn's index.
     rewind_pick: String,
-    /// Tern's /rewind picker asks to confirm its picked row (semih #9716).
-    rewind_ask: bool,
+    /// The /rewind picker asks to confirm (semih #9716): the message it
+    /// goes back to before, and the member's message count it said
+    /// would go. A rewind takes only that; a changed count asks again.
+    rewind_ask: Option<(usize, usize)>,
     /// The Agent call whose subagent's steps the Steps sheet shows.
     steps: String,
     /// The pull requests members opened, newest first, for the Branch panel:
@@ -1048,7 +1050,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         efforts_asked: false,
         days: Vec::new(),
         rewind_pick: String::new(),
-        rewind_ask: false,
+        rewind_ask: None,
         steps: String::new(),
         prs: Vec::new(),
         pr_seen: HashMap::new(),
@@ -3668,13 +3670,14 @@ impl App {
                         Panel::Model(_) => tsp::Msg::Model(model_ids().nth(at).unwrap_or_else(|| "default".into())),
                         Panel::Effort(_) => tsp::Msg::Effort(self.efforts(i)[at].to_owned()),
                         // the first Enter asks, as tern's confirm strip does
-                        _ if self.rewind_ask => tsp::Msg::Rewind((turns - 1 - at).to_string()),
+                        // the one it asked about, whatever came in since
+                        _ if let Some((k, _)) = self.rewind_ask => tsp::Msg::Rewind(k.to_string()),
                         _ => tsp::Msg::RewindAsk((turns - 1 - at).to_string()),
                     };
                     self.on_msg(m);
                 }
                 // Esc on the question keeps the conversation and the picker
-                KeyCode::Esc | KeyCode::Char('q') if matches!(open, Panel::Rewind(_)) && self.rewind_ask => self.rewind_ask = false,
+                KeyCode::Esc | KeyCode::Char('q') if matches!(open, Panel::Rewind(_)) && self.rewind_ask.is_some() => self.rewind_ask = None,
                 KeyCode::Esc | KeyCode::Char('q') => self.panel = None,
                 _ => {}
             }
@@ -4671,7 +4674,7 @@ impl App {
         match words.next().map(str::parse::<usize>) {
             None => {
                 self.rewind_pick.clear();
-                self.rewind_ask = false;
+                self.rewind_ask = None;
                 self.panel = Some((Panel::Rewind(i), 0));
             }
             Some(Ok(n)) if (1..=self.agents[i].turns.len()).contains(&n) => {
@@ -7214,14 +7217,14 @@ impl App {
             }
             _ => {
                 let rows = a.turns.iter().rev().map(|t| Line::from(vec![Span::styled(format!("{} ", t.at), dim), Span::raw(first_line(&t.text))])).collect();
-                let sub = match a.turns.len().checked_sub(1 + at).filter(|_| self.rewind_ask) {
-                    Some(k) => self.rewind_question(i, k),
+                let sub = match self.rewind_ask {
+                    Some((k, _)) => self.rewind_question(i, k),
                     None => "Back to before a message; files stay as they are".into(),
                 };
                 (format!(" Rewind @{} ", a.name), sub, rows)
             }
         };
-        let ask = matches!(open, Panel::Rewind(_)) && self.rewind_ask;
+        let ask = matches!(open, Panel::Rewind(_)) && self.rewind_ask.is_some();
         let hint = if ask { " Enter rewinds · Esc keeps it " } else { " ↑↓ pick · Enter takes it · Esc closes " };
         let block = Block::default().borders(Borders::ALL).title(title).title_bottom(Line::styled(hint, dim));
         f.render_widget(Clear, area);
@@ -8542,7 +8545,7 @@ impl App {
             efforts_asked: false,
             days: Vec::new(),
             rewind_pick: String::new(),
-            rewind_ask: false,
+            rewind_ask: None,
             steps: String::new(),
             prs: Vec::new(),
             pr_seen: HashMap::new(),
