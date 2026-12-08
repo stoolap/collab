@@ -150,6 +150,9 @@ impl Member<'_> {
     /// Runs the turn for `text` on `items`, the conversation, which it adds
     /// to; tells `emit` what happens, the turn's end last.
     pub fn turn(&mut self, text: &str, set: &Settings, tools: &RawValue, items: &mut Vec<Box<RawValue>>, emit: &mut dyn FnMut(AgentEvent)) {
+        // items[kept..] are not in the store yet: a request's items are
+        // written with their calls' outputs, so none is kept without one
+        let mut kept = items.len();
         items.push(item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]})));
         let mut pending: Vec<Pending> = Vec::new();
         let (mut said, mut thought) = (String::new(), String::new());
@@ -169,7 +172,7 @@ impl Member<'_> {
             };
             let body = match serde_json::to_vec(&req) {
                 Ok(b) => b,
-                Err(e) => return emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: format!("the request: {e}") }),
+                Err(e) => return self.end(format!("the request: {e}"), &items[kept..], emit),
             };
             let got = responses::stream(self.url, self.headers, &body, self.stop, IDLE, |e| match e {
                 Event::Text(d) => {
@@ -213,13 +216,26 @@ impl Member<'_> {
                 };
                 items.push(item(&serde_json::json!({"type": "function_call_output", "call_id": p.id, "output": out.text})));
             }
-            if let Some(error) = failed {
-                return emit(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: 0.0, window: 0, error });
+            if let Some(error) = failed.or_else(|| (!called || self.stop.load(Ordering::Relaxed)).then(String::new)) {
+                return self.end(error, &items[kept..], emit);
             }
-            if !called || self.stop.load(Ordering::Relaxed) {
-                return emit(AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
+            if let Err(e) = self.store.items_add(self.session, &items[kept..]) {
+                return emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: format!("collab cannot keep the conversation: {e}") });
             }
+            kept = items.len();
         }
+    }
+
+    /// Ends the turn with `error` (none: it went well or was stopped), the
+    /// items it has not kept yet written first.
+    fn end(&self, mut error: String, new: &[Box<RawValue>], emit: &mut dyn FnMut(AgentEvent)) {
+        if let Err(e) = self.store.items_add(self.session, new) {
+            if !error.is_empty() {
+                error.push('\n');
+            }
+            error.push_str(&format!("collab cannot keep the conversation: {e}"));
+        }
+        emit(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: 0.0, window: 0, error });
     }
 
     /// Call `p`, its use and result told: a command or patch through
@@ -437,6 +453,17 @@ mod tests {
         Session::new(db).unwrap()
     }
 
+    /// The conversation kept for session s1, as the turn holds it.
+    fn kept(store: &Session) -> Vec<String> {
+        let mut items = Vec::new();
+        store.items_of("s1", &mut items).unwrap();
+        items.iter().map(|i| i.get().to_owned()).collect()
+    }
+
+    fn texts(items: &[Box<RawValue>]) -> Vec<String> {
+        items.iter().map(|i| i.get().to_owned()).collect()
+    }
+
     fn end(events: &[AgentEvent]) -> (bool, &str) {
         match events.last() {
             Some(AgentEvent::TurnEnd { is_error, error, .. }) => (*is_error, error),
@@ -480,6 +507,9 @@ mod tests {
         assert_eq!(reqs.len(), 2);
         assert_eq!(output(&reqs[1], "c1"), "exit code: 0\nhi\n");
         assert!(reqs[1]["input"].as_array().unwrap().iter().any(|i| i["type"] == "function_call" && i["call_id"] == "c1"));
+        // message, call, its output, answer: all kept, in order
+        assert_eq!(r.items.len(), 4);
+        assert_eq!(kept(&store), texts(&r.items));
     }
 
     #[test]
@@ -565,6 +595,8 @@ mod tests {
         assert_eq!(end(&r.events), (false, ""));
         assert_eq!(got.lock().unwrap().len(), 1, "a request went after /stop");
         assert!(r.items.last().unwrap().get().contains("stopped: the person stopped the turn"));
+        // a stopped turn is kept too, its call with its output
+        assert_eq!(kept(&store), texts(&r.items));
         assert!(matches!(store.call_of("s1", "c1").unwrap(), Some(store::Call::Done { is_error: true, .. })));
         let deadline = Instant::now() + Duration::from_secs(3);
         // SAFETY: signal 0 only asks whether the target exists
