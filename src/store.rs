@@ -476,7 +476,7 @@ impl Session {
             call_get: db.prepare("SELECT status, result, pgid, started, is_error FROM calls WHERE session = $1 AND call = $2")?,
             call_start: db.prepare("INSERT INTO calls (session, call, tool, status) VALUES ($1, $2, $3, 'started')")?,
             call_group: db.prepare("UPDATE calls SET pgid = $3, started = $4 WHERE session = $1 AND call = $2")?,
-            call_finish: db.prepare("UPDATE calls SET status = 'done', result = $3, is_error = $4 WHERE session = $1 AND call = $2")?,
+            call_finish: db.prepare("UPDATE calls SET status = 'done', result = $3, is_error = $4 WHERE session = $1 AND call = $2 AND status = 'started'")?,
             calls_open: db.prepare("SELECT session, call, pgid, started FROM calls WHERE status = 'started' AND tool = $1")?,
             set_done_at: db.prepare("UPDATE tasks SET done_at = $1 WHERE id = $2")?,
             set_approved: db.prepare("INSERT INTO agents (name, approved) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET approved = $2")?,
@@ -814,9 +814,10 @@ impl Session {
         Ok(())
     }
 
-    pub fn call_done(&self, session: &str, call: &str, result: &str, is_error: bool) -> Result<()> {
-        self.call_finish.execute((session, call, result, is_error))?;
-        Ok(())
+    /// Keeps a started call's result; whether it did: a call never started,
+    /// or done already, keeps the result it had (the first stays).
+    pub fn call_done(&self, session: &str, call: &str, result: &str, is_error: bool) -> Result<bool> {
+        Ok(self.call_finish.execute((session, call, result, is_error))? == 1)
     }
 
     /// The `tool` calls kept as started and never done: (session, call,
@@ -1465,8 +1466,13 @@ mod tests {
         assert_eq!(open, [("s1".to_owned(), "c1".to_owned(), Some((4242, 17)))]);
         // a second start of a kept call leaves it as it was
         assert_eq!(s.call_of("s1", "c1").unwrap(), Some(Call::Started(Some((4242, 17)))));
-        s.call_done("s1", "c1", "exit 0\nhi", false).unwrap();
+        assert!(s.call_done("s1", "c1", "exit 0\nhi", false).unwrap());
         assert_eq!(s.call_of("s1", "c1").unwrap(), Some(Call::Done { text: "exit 0\nhi".into(), is_error: false }));
+        // the first result stays; none is kept for a call never started
+        assert!(!s.call_done("s1", "c1", "other", true).unwrap());
+        assert_eq!(s.call_of("s1", "c1").unwrap(), Some(Call::Done { text: "exit 0\nhi".into(), is_error: false }));
+        assert!(!s.call_done("s1", "never", "x", false).unwrap());
+        assert_eq!(s.call_of("s1", "never").unwrap(), None);
         s.call_done("s2", "c1", "refused", true).unwrap();
         assert_eq!(s.call_of("s2", "c1").unwrap(), Some(Call::Done { text: "refused".into(), is_error: true }));
         open.clear();
