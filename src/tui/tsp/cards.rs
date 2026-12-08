@@ -237,23 +237,20 @@ pub(super) fn tray_status(a: &Agent) -> (&'static str, &'static str) {
 
 /// A member's card in the tray: its state as tern's shape, its name, the
 /// turn's time, what it does now, the task it holds and its context; Stop
-/// turn in its menu while it works. `room`: the card's columns, when known.
-pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str, room: Option<usize>) -> Node<Msg> {
+/// turn in its menu while it works.
+pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str) -> Node<Msg> {
     let (status, tone) = tray_status(a);
     let me = format!("@{}", a.name);
     // the task it holds: its own, not one it reviews ("@bob, in review by @alice")
     let owned = board.lines().filter_map(board_item).find(|(_, state, _)| state.split([' ', ',']).next() == Some(me.as_str()));
-    // its role, dim after its name (semih #9056); a card too narrow for it
-    // drops it first: its edges and dot (6), "@", a space and the turn's
-    // time (~9) stay
-    let fits = |r: &str| room.is_none_or(|w| a.name.chars().count() + r.len() + 16 <= w);
     let mut head = ui::row()
         .key("head")
         .role("omp.tray.head")
         .child(ui::text("").key("dot").role("omp.tray.dot").prop("status", status))
-        .child(ui::text(me).key("name").role("omp.tray.name"));
-    // plain text, dim by collab.css: styled spans cost a map each per frame
-    if let Some(r) = role.map(Role::name).filter(|r| fits(r)) {
+        .child(ui::text(me).key("name").role("omp.tray.name").prop("wrap", "none"));
+    // Tern fits these labels to the card it lays out, not a share of the pane.
+    // collab.css dims the role and lets it give up room before the name.
+    if let Some(r) = role.map(Role::name) {
         head = head.child(ui::text(r).role("omp.tray.role"));
     }
     // a compaction before its turn's first request is timed while idle too

@@ -3,6 +3,12 @@ size 1600 700
 prefs search Chat width
 click 1157 298
 prefs close
+type "/role @ann writer"
+key Return
+type "/role @bob reviewer"
+key Return
+type "/role @carol advisor"
+key Return
 type "@ann run the tests"
 key Return
 settle 1

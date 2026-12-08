@@ -27,7 +27,7 @@ fn a_collab_permission_uses_the_same_plain_action_in_tern() {
 fn a_compacting_card_is_timed_from_the_compaction() {
     let mut app = app();
     app.tern = true;
-    let time = |app: &App| tray_card(&app.agents[0], None, "", None).to_json()["c"][0]["c"][2]["p"]["age"].as_u64();
+    let time = |app: &App| tray_card(&app.agents[0], None, "").to_json()["c"][0]["c"][2]["p"]["age"].as_u64();
     let age = |app: &App| time(app).unwrap();
     // idle, before its turn's first request: timed only while it compacts
     app.agents[0].status = Status::Idle;
@@ -52,7 +52,7 @@ fn a_native_member_shows_the_chatgpt_plan_and_usage_link() {
     app.agents[0].harness = crate::harness::Kind::Native;
     app.agents[0].model = Some("native/gpt-6-sol".into());
     app.agents[0].tokens = [1, 16_000, 15_000, 324];
-    let card = super::cards::tray_card(&app.agents[0], None, "", None).to_json().to_string();
+    let card = super::cards::tray_card(&app.agents[0], None, "").to_json().to_string();
     assert!(card.contains("Using ChatGPT plan") && card.contains(crate::harness::native::MANAGE_USAGE), "{card}");
     app.panel = Some((Panel::Spend, 0));
     let screen = app.view().regions().iter().flatten().map(|n| n.to_json().to_string()).collect::<String>();
@@ -264,7 +264,7 @@ fn the_context_list_its_table_and_the_card_say_one_size() {
         let picker = app.context_picker().to_json().to_string();
         let size = format!("129.5k of {said}");
         assert!(picker.contains(&format!(r#""{size} tokens""#)) && picker.contains(&format!(r#""{size}""#)), "{model}: {picker}");
-        let card = tray_card(&app.agents[0], None, "", None).to_json();
+        let card = tray_card(&app.agents[0], None, "").to_json();
         let meter = card.to_string();
         let value = 129_500.0 / window as f64;
         assert!(meter.contains(&format!(r#""value":{value}"#)), "{model}: {meter}");
@@ -324,11 +324,11 @@ fn the_context_picker_shows_a_native_members_last_request() {
     let p = picker(&app);
     // the word, not "?", in the list and on its card; no empty bar (fable #10222)
     assert!(p.contains("compacted · 272k tokens") && !p.contains("? of"), "{p}");
-    let card = tray_card(&app.agents[0], None, "", None).to_json().to_string();
+    let card = tray_card(&app.agents[0], None, "").to_json().to_string();
     assert!(card.contains(r#""compacted""#) && !card.contains("\"meter\""), "{card}");
     // its next request counts it: the word goes
     app.agent_event(0, crate::agents::AgentEvent::Context(30_000, None));
-    let card = tray_card(&app.agents[0], None, "", None).to_json().to_string();
+    let card = tray_card(&app.agents[0], None, "").to_json().to_string();
     assert!(!card.contains(r#""compacted""#) && card.contains("\"meter\""), "{card}");
     assert!(picker(&app).contains("30k of 272k tokens"));
     // a session with no request at all keeps "?"
@@ -606,10 +606,10 @@ fn a_todo_list_shows_as_a_checklist() {
     // the member's tray card says where it is in it
     assert_eq!(app.agents[0].plan.as_deref(), Some("0/1 · Committing"));
     app.agents[0].status = Status::Working;
-    assert!(super::cards::tray_card(&app.agents[0], None, "", None).to_json().to_string().contains("0/1 · Committing"));
+    assert!(super::cards::tray_card(&app.agents[0], None, "").to_json().to_string().contains("0/1 · Committing"));
     // idle, its plan left open says nothing: it is not at work on it
     app.agents[0].status = Status::Idle;
-    assert!(!super::cards::tray_card(&app.agents[0], None, "", None).to_json().to_string().contains("Committing"));
+    assert!(!super::cards::tray_card(&app.agents[0], None, "").to_json().to_string().contains("Committing"));
     // another member's plan leaves this one's be
     let theirs = serde_json::json!({ "todos": [{ "content": "Review", "activeForm": "Reviewing", "status": "in_progress" }] });
     app.spawn("bob");
@@ -2214,21 +2214,18 @@ fn model_switches_a_members_model_from_a_picker() {
     // its tray card says it with its version, as a Codex model's (semih
     // #7758), and a switch makes it cold: the alias's version until it
     // starts on it (semih #8140)
-    let runs_in = |app: &App, room| {
-        tray_card(&app.agents[0], None, "", room).to_json()["c"][2]["c"].as_array().and_then(|c| c.iter().find(|c| c["p"]["key"] == "runs").cloned())
-    };
-    let runs = |app: &App| runs_in(app, None);
+    let runs =
+        |app: &App| tray_card(&app.agents[0], None, "").to_json()["c"][2]["c"].as_array().and_then(|c| c.iter().find(|c| c["p"]["key"] == "runs").cloned());
     assert_eq!(runs(&app).unwrap()["p"]["text"], "claude-haiku-5-5");
     // with no task before it, it starts the line and pushes the rest right
     assert_eq!(runs(&app).unwrap()["p"]["grow"], 1);
     let board = "task 7 (@alice) Fix the lexer";
-    let meta = tray_card(&app.agents[0], None, board, None).to_json()["c"][2]["c"].clone();
+    let meta = tray_card(&app.agents[0], None, board).to_json()["c"][2]["c"].clone();
     let held = meta.as_array().and_then(|c| c.iter().find(|c| c["p"]["key"] == "runs").cloned()).unwrap();
     assert!(held["p"].get("grow").is_none(), "{held}");
     // Tern clips the name to the card's actual width, not an estimate
     // based on how many members share the pane.
-    assert_eq!(runs_in(&app, Some(40)).unwrap()["p"]["text"], "claude-haiku-5-5");
-    let tight = runs_in(&app, Some(30)).unwrap();
+    let tight = runs(&app).unwrap();
     assert_eq!(tight["p"]["text"], "claude-haiku-5-5");
     assert_eq!(tight["p"]["truncate"], "start");
     app.agents[0].cache = Some((std::time::Instant::now(), Duration::from_secs(3600)));
@@ -2241,15 +2238,15 @@ fn model_switches_a_members_model_from_a_picker() {
     app.agents[0].effort = Some("medium".into());
     assert_eq!(runs(&app).unwrap()["p"]["text"], "gpt-6.2-astra");
     // its effort glyph names its level on a hover (semih #7994)
-    let meta = tray_card(&app.agents[0], None, "", None).to_json()["c"][2]["c"].clone();
+    let meta = tray_card(&app.agents[0], None, "").to_json()["c"][2]["c"].clone();
     let glyph = meta.as_array().and_then(|c| c.iter().find(|c| c["p"]["key"] == "effort").cloned()).unwrap();
     assert_eq!(glyph["p"]["title"], "medium effort");
     // Keep the full wrapper and native names available to Tern too.
     app.agents[0].harness = crate::harness::Kind::Codex;
-    assert_eq!(runs_in(&app, Some(30)).unwrap()["p"]["text"], "gpt-6.2-astra");
+    assert_eq!(runs(&app).unwrap()["p"]["text"], "gpt-6.2-astra");
     app.agents[0].harness = crate::harness::Kind::Native;
     app.agents[0].model = Some("native/gpt-6.2-sol".into());
-    assert_eq!(runs_in(&app, Some(30)).unwrap()["p"]["text"], "gpt-6.2-sol");
+    assert_eq!(runs(&app).unwrap()["p"]["text"], "gpt-6.2-sol");
     // only the company's prefix goes: a typed openai/team/custom keeps its path
     app.agents[0].model = Some("openai/team/custom".into());
     assert_eq!(runs(&app).unwrap()["p"]["text"], "team/custom");
@@ -2275,7 +2272,7 @@ fn effort_sets_how_hard_a_member_thinks_from_a_picker() {
     // its tray card shows it beside the model as tern's glyph, not its
     // name (semih #7791)
     app.agents[0].model = Some("opus".into());
-    let card = tray_card(&app.agents[0], None, "", None).to_json().to_string();
+    let card = tray_card(&app.agents[0], None, "").to_json().to_string();
     // an alias by its version before the member said it (semih #8140)
     assert!(card.contains(r#""text":"claude-opus-5-5""#) && card.contains(r#""level":"max""#) && !card.contains("opus · max"), "{card}");
     app.submit("/effort @alice default");
@@ -2293,7 +2290,7 @@ fn effort_sets_how_hard_a_member_thinks_from_a_picker() {
 #[test]
 fn a_crashed_member_s_card_is_in_error_tone_and_a_stopped_one_s_muted() {
     let mut app = app();
-    let card = |app: &App| tray_card(&app.agents[0], None, "", None).to_json();
+    let card = |app: &App| tray_card(&app.agents[0], None, "").to_json();
     let dot = |app: &App| {
         let picker = app.members_picker().to_json().to_string();
         let at = picker.find(r#""id":"alice""#).unwrap();
@@ -2842,7 +2839,7 @@ fn a_compaction_is_a_rule_across_the_stream() {
 fn a_tray_card_shows_its_context_as_a_meter_of_its_window() {
     let mut app = app();
     let stats = |app: &App| {
-        let card = tray_card(&app.agents[0], None, "", None).to_json();
+        let card = tray_card(&app.agents[0], None, "").to_json();
         card["c"][2]["c"].as_array().and_then(|c| c.iter().find(|c| c["p"]["role"] == "omp.tray.stats").cloned())
     };
     assert!(stats(&app).is_none());
@@ -2871,7 +2868,7 @@ fn a_wrapper_s_context_share_shows_before_its_turn_ends() {
     let mut app = app();
     app.agents[0].harness = crate::harness::Kind::Codex;
     app.agents[0].status = crate::agents::Status::Working;
-    let card = |app: &App| tray_card(&app.agents[0], None, "", None).to_json().to_string();
+    let card = |app: &App| tray_card(&app.agents[0], None, "").to_json().to_string();
     assert!(!card(&app).contains("omp.tray.stats"));
     wrapper_usage(&mut app);
     assert!(card(&app).contains(r#""label":"6%""#));
@@ -2902,7 +2899,7 @@ fn a_restarted_native_member_s_saved_share_renders_in_both_cards() {
         a.model = Some("native/gpt-6-sol".into());
         a.session = Some("s1".into());
         super::super::native_card(a, &before.hub, None);
-        let card = tray_card(a, None, "", None).to_json().to_string();
+        let card = tray_card(a, None, "").to_json().to_string();
         assert!(card.contains(r#""k":"meter""#) && card.contains(&format!(r#""label":"{share}""#)), "{card}");
         after.peek = Some("test".into());
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
@@ -2968,30 +2965,29 @@ fn tray_model_names_shot() {
 }
 
 #[test]
-fn a_tray_card_names_its_member_s_role_dim_and_drops_it_first() {
+fn a_tray_card_passes_the_role_to_tern_at_any_pane_width() {
     use crate::hub::Role;
-    let app = app();
-    // the head's name and what follows it
-    let head = |role, room| {
-        let card = tray_card(&app.agents[0], role, "", room).to_json();
-        card["c"][0]["c"].as_array().unwrap()[1..].iter().map(|n| (n["p"]["role"].clone(), n["p"]["text"].clone())).collect::<Vec<_>>()
+    let mut app = app();
+    let head = |app: &App| {
+        let tray = app.tray("").to_json();
+        tray["c"][0]["c"][0]["c"].as_array().unwrap()[1..].iter().map(|n| (n["p"]["role"].clone(), n["p"]["text"].clone())).collect::<Vec<_>>()
     };
     let name = (serde_json::json!("omp.tray.name"), serde_json::json!("@alice"));
-    // no role: the card's name as before
-    assert_eq!(head(None, None), std::slice::from_ref(&name));
-    // its role after its name, plain text collab.css dims (semih #9056)
-    let writer = vec![name.clone(), (serde_json::json!("omp.tray.role"), serde_json::json!("writer"))];
-    assert_eq!(head(Some(Role::Writer), None), writer);
-    // a card too narrow drops it; "alice" and "writer" need 27 columns
-    assert_eq!(head(Some(Role::Writer), Some(27)), writer);
-    assert_eq!(head(Some(Role::Writer), Some(26)), [name]);
+    app.hub.set_roles(Vec::new());
+    assert_eq!(head(&app), std::slice::from_ref(&name));
+    app.hub.set_roles(vec![("alice".into(), Role::Writer)]);
+    let writer = [name, (serde_json::json!("omp.tray.role"), serde_json::json!("writer"))];
+    for cols in [0, 20, 160] {
+        app.cols = cols;
+        assert_eq!(head(&app), writer);
+    }
 }
 
 #[test]
 fn an_idle_tray_card_says_how_long_its_prompt_cache_stays_warm() {
     use crate::agents::{AgentEvent, Status};
     let mut app = app();
-    let card = |app: &App| tray_card(&app.agents[0], None, "", None).to_json().to_string();
+    let card = |app: &App| tray_card(&app.agents[0], None, "").to_json().to_string();
     let hour = Duration::from_secs(3600);
     // a reply that wrote a 1h cache, then one that only read it
     app.agent_event(0, AgentEvent::Context(150_000, Some(hour)));
@@ -3279,12 +3275,12 @@ fn the_members_are_tern_tray_over_the_composer() {
     assert!(app.panel.is_none());
     // the card names the task the member holds, not one it reviews, on one line
     let board = "task 97 (@bob, in review by @alice) [part of 72] Tern: the toast\ntask 98 (@alice) [part of 72] Tern: the tape";
-    let card = serde_json::to_string(&tray_card(&app.agents[0], None, board, None).to_json()).unwrap();
+    let card = serde_json::to_string(&tray_card(&app.agents[0], None, board).to_json()).unwrap();
     assert!(card.contains(r#""text":"98 · Tern: the tape""#) && !card.contains("97"), "{card}");
     assert!(card.contains(r#""wrap":"none""#), "{card}");
     // a task over its budget says what it cost, the card in warning tone
     app.agents[0].over = vec![(98, 4.5)];
-    let card = serde_json::to_string(&tray_card(&app.agents[0], None, board, None).to_json()).unwrap();
+    let card = serde_json::to_string(&tray_card(&app.agents[0], None, board).to_json()).unwrap();
     assert!(card.contains(r#""text":"98 · $4.50 over budget · Tern: the tape""#) && card.contains(r#""tone":"warning""#), "{card}");
     app.agents[0].over.clear();
     // the Tape: a lane per member, a span per call, open while it runs

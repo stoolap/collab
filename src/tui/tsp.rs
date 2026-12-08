@@ -1673,8 +1673,6 @@ impl App {
     fn tray(&self, board: &str) -> Node<Msg> {
         let members: Vec<&Agent> = self.agents.iter().filter(|a| !a.removed).collect();
         let quiet = self.quiet();
-        // the cards share the pane's row: each one's columns, unknown at 0
-        let room = (self.cols as usize).checked_div(members.len()).filter(|&w| w > 0);
         let value = |a: &tern_sdk::wire::Action| a.value.as_ref().and_then(|v| v.as_str()).unwrap_or_default().to_owned();
         let jobs: Vec<(&Agent, &Job)> = members.iter().flat_map(|&a| a.jobs.iter().map(move |j| (a, j))).collect();
         let run = |a: &Agent, j: &Job| self.watched.get(&job_ref(a, j)).and_then(|r| r.as_deref());
@@ -1687,7 +1685,7 @@ impl App {
             .role("omp.tray")
             .hidden(members.is_empty())
             .prop("quiet", quiet)
-            .children(members.into_iter().map(|a| tray_card(a, self.hub.role(&a.name), board, room)))
+            .children(members.into_iter().map(|a| tray_card(a, self.hub.role(&a.name), board)))
             .children(jobs.into_iter().map(|(a, j)| job_card(a, j, run(a, j))))
             .children(self.subs().map(|(id, e)| sub_card(&self.agents[e.agent.unwrap_or_default()], id, e)));
         if let Some(peek) = peek {
