@@ -2039,9 +2039,12 @@ fn model_switches_a_members_model_from_a_picker() {
     let meta = tray_card(&app.agents[0], None, board, None).to_json()["c"][2]["c"].clone();
     let held = meta.as_array().and_then(|c| c.iter().find(|c| c["p"]["key"] == "runs").cloned()).unwrap();
     assert!(held["p"].get("grow").is_none(), "{held}");
-    // a card too narrow for it says its family (semih #7770)
+    // Tern clips the name to the card's actual width, not an estimate
+    // based on how many members share the pane.
     assert_eq!(runs_in(&app, Some(40)).unwrap()["p"]["text"], "claude-haiku-5-5");
-    assert_eq!(runs_in(&app, Some(30)).unwrap()["p"]["text"], "haiku");
+    let tight = runs_in(&app, Some(30)).unwrap();
+    assert_eq!(tight["p"]["text"], "claude-haiku-5-5");
+    assert_eq!(tight["p"]["truncate"], "start");
     app.agents[0].cache = Some((std::time::Instant::now(), Duration::from_secs(3600)));
     app.submit("/model @alice sonnet");
     assert_eq!(runs(&app).unwrap()["p"]["text"], "claude-sonnet-5-5");
@@ -2055,8 +2058,12 @@ fn model_switches_a_members_model_from_a_picker() {
     let meta = tray_card(&app.agents[0], None, "", None).to_json()["c"][2]["c"].clone();
     let glyph = meta.as_array().and_then(|c| c.iter().find(|c| c["p"]["key"] == "effort").cloned()).unwrap();
     assert_eq!(glyph["p"]["title"], "medium effort");
-    // a narrow card shortens it too, to its last word (semih #7816)
-    assert_eq!(runs_in(&app, Some(30)).unwrap()["p"]["text"], "astra");
+    // Keep the full wrapper and native names available to Tern too.
+    app.agents[0].harness = crate::harness::Kind::Codex;
+    assert_eq!(runs_in(&app, Some(30)).unwrap()["p"]["text"], "gpt-6.2-astra");
+    app.agents[0].harness = crate::harness::Kind::Native;
+    app.agents[0].model = Some("native/gpt-6.2-sol".into());
+    assert_eq!(runs_in(&app, Some(30)).unwrap()["p"]["text"], "gpt-6.2-sol");
     // only the company's prefix goes: a typed openai/team/custom keeps its path
     app.agents[0].model = Some("openai/team/custom".into());
     assert_eq!(runs(&app).unwrap()["p"]["text"], "team/custom");

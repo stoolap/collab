@@ -289,32 +289,17 @@ pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str, room: Option
     // before its first turn says it, an alias by the version it stands for (semih #8140)
     let alias = a.model.as_deref().map(|m| a.harness.features().versions.iter().find(|(alias, _)| *alias == m).map_or(m, |&(_, v)| v));
     let model = a.init.as_ref().map(|x| x.model.as_str()).filter(|m| !m.is_empty()).or(alias);
-    let mut runs = model.map(|m| m.split_once('/').map_or(m, |(_, name)| name));
-    // a card too narrow for it names the model by its family, "fable", or
-    // a model of no family by its last word, "astra" (semih #7770, #7816):
-    // its edges, the glyph, the context meter (~12) and a task's first
-    // columns (~8) beside it
-    let needs = runs.map_or(0, |r| r.chars().count()) + 4 + 2 + 12 + if owned.is_some() { 8 } else { 0 };
-    if let Some(m) = model.filter(|_| room.is_some_and(|w| needs > w)) {
-        // a Codex id is its own family in the list: no shorter
-        let family = crate::tui::model_ids()
-            .find(|f| m.contains(f.as_str()))
-            .and_then(|f| {
-                let name = f.split_once('/').map_or(f.as_str(), |(_, name)| name);
-                m.find(name).map(|at| &m[at..at + name.len()])
-            })
-            .filter(|&f| Some(f) != runs);
-        runs = Some(family.unwrap_or_else(|| m.rsplit(['-', '/']).next().unwrap_or(m)));
-    }
-    if let Some(runs) = runs {
-        let runs = line(runs.to_owned(), "runs", "omp.tray.stats");
+    if let Some(runs) = model.map(|m| m.split_once('/').map_or(m, |(_, name)| name)) {
+        // Tern knows the width of this card. The pane's column count does
+        // not: the tray can scroll, and an absent meter takes no space.
+        let runs = line(runs.to_owned(), "runs", "omp.tray.stats").prop("truncate", "start").prop("shrink", 1);
         // with no task before it, the model starts the line, under what the
         // member does, and its glyph and context stand at the right (plan #8014)
-        meta = meta.child(if owned.is_none() { runs.prop("grow", 1).prop("shrink", 1) } else { runs });
+        meta = meta.child(if owned.is_none() { runs.prop("grow", 1) } else { runs });
     }
     if let Some(effort) = a.effort.as_deref() {
         // the glyph alone is no word: a hover names it (semih #7994)
-        meta = meta.child(ui::effort(effort).key("effort").title(format!("{effort} effort")));
+        meta = meta.child(ui::effort(effort).key("effort").title(format!("{effort} effort")).prop("shrink", 0));
     }
     // the context as a bar of its window, warning past 70% and bad past
     // 90%, where a compaction nears, as the ratatui status line has it;
@@ -329,9 +314,10 @@ pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str, room: Option
                 .style(ui::MeterStyle::Bar)
                 .size(ui::Size::Sm)
                 .label(share)
+                .prop("shrink", 0)
                 .into()
         } else {
-            line(share, "stats", "omp.tray.stats").into()
+            line(share, "stats", "omp.tray.stats").prop("shrink", 0).into()
         };
         meta = meta.child(stats);
     }
