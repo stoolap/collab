@@ -3447,7 +3447,8 @@ impl App {
         use ui::PickerItem;
         let a = &self.agents[i];
         let on = a.model.as_deref().unwrap_or("default");
-        let items: Vec<PickerItem> = super::picker_models()
+        let items: Vec<PickerItem> = self
+            .picker_models()
             .map(|(m, name)| {
                 if super::sign_in_choice(&m).is_some() {
                     return PickerItem::new(&m, name);
@@ -3530,7 +3531,8 @@ impl App {
         };
         let model = a.model.as_deref().unwrap_or("default");
         let effort = a.effort.as_deref().unwrap_or("default");
-        let items: Vec<PickerItem> = super::picker_models()
+        let items: Vec<PickerItem> = self
+            .picker_models()
             .map(|(m, name)| {
                 if super::sign_in_choice(&m).is_some() {
                     return PickerItem::new(&m, name);
@@ -4434,7 +4436,9 @@ impl App {
             Kind::Info if e.topic == "spawn models" => ui::col()
                 .key(i)
                 .child(ui::text(e.text.clone()).key("usage"))
-                .children(crate::harness::login::Provider::ALL.map(|p| ui::button(p.button()).key(p.id()).on_click(Msg::SignIn(p))))
+                .children(
+                    e.detail.split(' ').filter_map(crate::harness::login::Provider::named).map(|p| ui::button(p.button()).key(p.id()).on_click(Msg::SignIn(p))),
+                )
                 .into(),
             // the color is the span's: tern draws no text's tone in the stream;
             // collab's word dim as its quiet notices, its errors red

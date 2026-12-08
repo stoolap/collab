@@ -739,9 +739,10 @@ struct App {
     /// members do nothing, and what comes for them waits in `held`, until
     /// they sign in again, here or outside (task 1007).
     signed_out: bool,
-    /// The kept sign-in as last read: when it changed and its size, and
-    /// whether the person signed out in it.
-    sign_stamp: (Option<(std::time::SystemTime, u64)>, bool),
+    /// The kept sign-in as last read: when it changed and its size,
+    /// whether the person signed out in it, and whether it lets a native
+    /// member run (`ready` of Provider).
+    sign_stamp: (Option<(std::time::SystemTime, u64)>, bool, bool),
     /// /logout asked to confirm: for which provider, until when a second
     /// /logout of it signs out.
     logout_ask: Option<(harness::login::Provider, Instant)>,
@@ -837,10 +838,6 @@ fn model_rows() -> impl Iterator<Item = (String, String)> {
 /// `model_rows`' models alone.
 fn model_ids() -> impl Iterator<Item = String> {
     model_rows().map(|(m, _)| m)
-}
-
-fn picker_models() -> impl Iterator<Item = (String, String)> {
-    model_rows().chain(harness::login::Provider::ALL.map(|p| (format!("login:{}", p.id()), p.button().to_owned())))
 }
 
 fn sign_in_choice(id: &str) -> Option<harness::login::Provider> {
@@ -1199,7 +1196,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         held: Vec::new(),
         paused: false,
         signed_out: false,
-        sign_stamp: (None, false),
+        sign_stamp: (None, false, false),
         logout_ask: None,
         logout_stop: Arc::new(AtomicBool::new(false)),
         logging_out: false,
@@ -3924,9 +3921,9 @@ impl App {
                     self.panel = Some((Panel::Members, self.members_at()));
                 }
                 KeyCode::Up => self.panel = Some((Panel::Members, at.saturating_sub(1))),
-                KeyCode::Down => self.panel = Some((Panel::Members, (at + 1).min(picker_models().count() as u16 - 1))),
+                KeyCode::Down => self.panel = Some((Panel::Members, (at + 1).min(self.picker_models().count() as u16 - 1))),
                 KeyCode::Enter => {
-                    if let Some((model, _)) = picker_models().nth(at as usize) {
+                    if let Some((model, _)) = self.picker_models().nth(at as usize) {
                         self.on_msg(tsp::Msg::SetModel(i, model));
                     }
                 }
@@ -3976,7 +3973,7 @@ impl App {
         {
             let turns = self.agents[i].turns.len();
             let rows = match open {
-                Panel::Model(_) => picker_models().count(),
+                Panel::Model(_) => self.picker_models().count(),
                 Panel::Effort(_) => self.efforts(i).len(),
                 _ => turns,
             };
@@ -3996,7 +3993,7 @@ impl App {
                 }
                 KeyCode::Enter if rows > 0 => {
                     let m = match open {
-                        Panel::Model(_) => tsp::Msg::Model(picker_models().nth(at).map_or_else(|| "default".into(), |(model, _)| model)),
+                        Panel::Model(_) => tsp::Msg::Model(self.picker_models().nth(at).map_or_else(|| "default".into(), |(model, _)| model)),
                         Panel::Effort(_) => tsp::Msg::Effort(self.efforts(i)[at].to_owned()),
                         // the first Enter asks, as tern's confirm strip does
                         // the one it asked about, whatever came in since
@@ -4693,12 +4690,15 @@ impl App {
             return;
         }
         if !valid_name(name) || name == self.opts.human || words.next().is_some() || model.is_some_and(|m| m == "default" || !known_model(m)) {
+            // its sign-in buttons: those needed now, a provider's id each
+            self.sign_read();
+            let ids = self.sign_in_rows().map(|p| p.id()).collect::<Vec<_>>().join(" ");
             let ix = self.entry(
                 SYSTEM,
                 None,
                 Kind::Info,
                 format!("/spawn name [MODEL]: a name of 1 to 32 of a-z 0-9 _ -, not yours; a model of {}", models_shown(false)),
-                String::new(),
+                ids,
             );
             self.entries[ix].topic = "spawn models".into();
             return;
@@ -4746,6 +4746,7 @@ impl App {
                 let on = self.agents[i].model.as_deref().unwrap_or("default");
                 let at = if self.tern { 0 } else { model_ids().position(|m| m == on).unwrap_or(0) };
                 self.panel = Some((Panel::Model(i), at as u16));
+                self.sign_read();
             }
             Some(m) if known_model(m) => self.set_model(i, m),
             Some(m) if let Some(provider) = sign_in_choice(m).or_else(|| harness::login::Provider::for_model(m).filter(|p| matches!(p.ready(), Ok(false)))) => {
@@ -5326,16 +5327,35 @@ impl App {
         a.model.as_deref().or(self.opts.model.as_deref()).and_then(harness::login::Provider::for_model)
     }
 
+    /// Reads the kept sign-in into `sign_stamp`: the file read again only
+    /// when it changed (fable #10529).
+    fn sign_read(&mut self) {
+        let p = harness::login::Provider::Codex;
+        let stamp = p.changed_at();
+        if stamp != self.sign_stamp.0 {
+            self.sign_stamp = (stamp, p.signed_out(), matches!(p.ready(), Ok(true)));
+        }
+    }
+
+    /// The providers whose sign-in a picker and /spawn's usage offer: those
+    /// with none that lets a member run, as last read (task 1017).
+    fn sign_in_rows(&self) -> impl Iterator<Item = harness::login::Provider> + use<> {
+        let ready = self.sign_stamp.2;
+        harness::login::Provider::ALL.into_iter().filter(move |_| !ready)
+    }
+
+    /// The model pickers' rows: `model_rows`, then a sign-in that is
+    /// needed.
+    fn picker_models(&self) -> impl Iterator<Item = (String, String)> + use<> {
+        model_rows().chain(self.sign_in_rows().map(|p| (format!("login:{}", p.id()), p.button().to_owned())))
+    }
+
     /// Reads whether the person signed out of codex, here or outside, and
     /// moves the native members with it: signed out, none is picked to
     /// review or take a task, and their reviews go to others; signed in
     /// again, what waited goes to them, once each (fable #10488).
     fn sign_state(&mut self) {
-        // the file read again only when it changed (fable #10529)
-        let stamp = harness::login::Provider::Codex.changed_at();
-        if stamp != self.sign_stamp.0 {
-            self.sign_stamp = (stamp, harness::login::Provider::Codex.signed_out());
-        }
+        self.sign_read();
         let out = self.logging_out || self.sign_stamp.1;
         // a member moved to another model follows its new one (astra #10582)
         let want = |i: usize| out && !self.agents[i].removed && self.provider_of(i).is_some();
@@ -7324,8 +7344,10 @@ impl App {
     }
 
     /// Where the terminal's Members window opens: on the model the member
-    /// picked in it runs on; tern's keeps 0.
-    fn members_at(&self) -> u16 {
+    /// picked in it runs on; tern's keeps 0. Each opening reads the kept
+    /// sign-in once, for its rows; a frame reads none (task 1017).
+    fn members_at(&mut self) -> u16 {
+        self.sign_read();
         if self.tern {
             return 0;
         }
@@ -7652,7 +7674,8 @@ impl App {
                 if n == picked { line.patch_style(Modifier::REVERSED | Modifier::BOLD) } else { line }
             })
             .collect();
-        let mut rows: Vec<Line> = picker_models()
+        let mut rows: Vec<Line> = self
+            .picker_models()
             .enumerate()
             .map(|(n, (m, name))| {
                 let mark = if m == model { Span::styled(" ✓ ", Style::default().fg(Color::Green)) } else { Span::raw("   ") };
@@ -7720,7 +7743,7 @@ impl App {
         f.render_widget(Paragraph::new(rows).block(Block::default().borders(Borders::RIGHT).border_style(dim)), models);
         // a click on a member picks it, as Tab; on a model it switches to it
         self.hit_rows(rail, 0, 1, members.iter().map(|(_, a)| Some(tsp::Msg::Crew(a.name.clone()))));
-        self.hit_rows(models, 0, 1, picker_models().map(|(m, _)| Some(tsp::Msg::SetModel(i, m))));
+        self.hit_rows(models, 0, 1, self.picker_models().map(|(m, _)| Some(tsp::Msg::SetModel(i, m))));
         // a click on a level, on its bar or its name, sets it
         if bar_row + 2 <= models.height {
             for (n, &e) in efforts.iter().enumerate() {
@@ -7755,7 +7778,8 @@ impl App {
         let (title, sub, rows): (String, String, Vec<Line>) = match open {
             Panel::Model(_) => {
                 let on = a.model.as_deref().unwrap_or("default");
-                let rows = picker_models()
+                let rows = self
+                    .picker_models()
                     .map(|(m, name)| {
                         if sign_in_choice(&m).is_some() {
                             return Line::raw(format!("  {name}"));
@@ -7832,7 +7856,7 @@ impl App {
         let border = if preview.is_some() { Borders::RIGHT } else { Borders::NONE };
         f.render_widget(Paragraph::new(rows).scroll((top.min(u16::MAX as usize) as u16, 0)).block(Block::default().borders(border).border_style(dim)), list);
         if matches!(open, Panel::Model(_)) {
-            self.hit_rows(list, 0, 1, picker_models().skip(top).map(|(m, _)| Some(tsp::Msg::Model(m))));
+            self.hit_rows(list, 0, 1, self.picker_models().skip(top).map(|(m, _)| Some(tsp::Msg::Model(m))));
         }
         if let (Some(r), Some(t)) = (preview, a.turns.len().checked_sub(1 + at).and_then(|k| a.turns.get(k))) {
             f.render_widget(Paragraph::new(t.text.clone()).wrap(Wrap { trim: false }), r.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }));
@@ -9169,7 +9193,7 @@ impl App {
             held: Vec::new(),
             paused: false,
             signed_out: false,
-            sign_stamp: (None, false),
+            sign_stamp: (None, false, false),
             logout_ask: None,
             logout_stop: Arc::new(AtomicBool::new(false)),
             logging_out: false,

@@ -347,7 +347,8 @@ impl App {
             }
             Kind::Info if e.topic == "spawn models" => {
                 lines.push(Line::from(vec![pad(), Span::raw(e.text.clone())]));
-                for provider in crate::harness::login::Provider::ALL {
+                // the sign-ins needed when it was said (task 1017)
+                for provider in e.detail.split(' ').filter_map(crate::harness::login::Provider::named) {
                     let mut line = Line::from(pad());
                     let (label, hit) = button(&line, provider.button(), Msg::SignIn(provider), lines.len());
                     line.spans.push(label);

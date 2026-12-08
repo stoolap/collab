@@ -554,6 +554,48 @@ fn model_pickers_cost() {
     });
 }
 
+/// A sign-in is offered only when one is needed (task 1017, semih #10700):
+/// signed in, neither front end's model pickers nor /spawn's usage show
+/// "Continue with ChatGPT"; with none kept, or signed out, all of them do.
+#[test]
+fn a_sign_in_is_offered_only_when_none_lets_a_member_run() {
+    use crate::harness::native::login::{sign_in_fake, sign_out_fake};
+    let home = tempfile::tempdir().unwrap();
+    crate::harness::native::models::HOME.set(Some(home.path().to_owned()));
+    let mut app = app();
+    let area = ratatui::layout::Rect::new(0, 0, 160, 45);
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 45)).unwrap();
+    // where each shows it: tern's two pickers, the terminal's two, the
+    // /spawn usage in tern's stream and in the terminal's
+    let mut offered = |app: &mut App| {
+        let button = crate::harness::login::Provider::Codex.button();
+        (app.panel, app.tern) = (None, false);
+        app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
+        let mut shown = vec![app.model_picker(0).to_json().to_string().contains(button), app.members_picker().to_json().to_string().contains(button)];
+        for panel in [None, Some(crate::tui::Panel::Model(0))] {
+            term.draw(|f| match panel {
+                None => app.draw_members(f, area, 0),
+                Some(p) => app.draw_pick(f, area, p, 0),
+            })
+            .unwrap();
+            shown.push(crate::tui::buffer_text(term.backend().buffer(), false).contains(button));
+        }
+        app.panel = None;
+        app.submit("/spawn");
+        let at = app.entries.len() - 1;
+        assert_eq!(app.entries[at].topic, "spawn models");
+        shown.push(app.node(at, false, true).to_json().to_string().contains(button));
+        let (lines, _) = app.special_lines(at, &app.entries[at], false, 8, 150).unwrap();
+        shown.push(lines.iter().any(|l| l.to_string().contains(button)));
+        shown
+    };
+    assert_eq!(offered(&mut app), [true; 6], "none kept");
+    sign_in_fake(home.path());
+    assert_eq!(offered(&mut app), [false; 6], "signed in");
+    sign_out_fake(home.path(), true);
+    assert_eq!(offered(&mut app), [true; 6], "signed out");
+}
+
 #[test]
 fn what_members_think_comes_next_are_chips_over_the_composer() {
     use crate::agents::AgentEvent;
@@ -3992,7 +4034,7 @@ fn the_stream_is_drawn_as_messages_and_tool_cards() {
     assert_eq!(rail, app.agents.iter().map(|a| format!("@{}", a.name)).collect::<Vec<_>>());
     assert_eq!((&p["scope"], &p["current"], &p["selected"]), (&serde_json::json!("alice"), &serde_json::json!(["default"]), &serde_json::json!("default")));
     let models: Vec<_> = p["items"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
-    assert!(models.into_iter().eq(crate::tui::picker_models().map(|(m, _)| m)));
+    assert!(models.into_iter().eq(app.picker_models().map(|(m, _)| m)));
     assert!(p.get("strip").is_none(), "{p:?}");
     // a member picked in the rail that is gone: the first again
     app.agents[0].model = Some("opus".into());
