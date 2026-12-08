@@ -1268,14 +1268,19 @@ fn first_line(text: &str) -> String {
 fn spent(a: &Agent) -> String {
     let mut s = match a.harness.features().plan_price {
         Some(plan) if a.cost() >= 0.005 => format!("${:.2} + {plan}", a.cost()),
+        // a native member's plan has no dollars: its tokens say what it
+        // took, in the room tern's Spend sheet gives the line
+        Some(_) if a.tokens[0] > 0 => String::new(),
         Some(plan) => plan.to_owned(),
         None => format!("${:.2}", a.cost()),
     };
-    // a native member's plan has no dollars: its tokens say what it took
     if let [input, cached, output] = a.tokens
         && input > 0
     {
-        s.push_str(&format!(" · {} in, {} cached, {} out", count(input), count(cached), count(output)));
+        if !s.is_empty() {
+            s.push_str(" · ");
+        }
+        s.push_str(&format!("{} in, {} cached, {} out", count(input), count(cached), count(output)));
     }
     s
 }
@@ -2217,6 +2222,19 @@ impl App {
         if let Some(line) = line.strip_prefix(' ') {
             let _ = write!(self.entries[ix].text, "\n{line}");
         }
+        // a native member's plan has no dollars: its tokens from its claim
+        // to this done are the task's cost, to weigh against another
+        // harness; both are kept, so a restart between loses nothing
+        // (task 943)
+        let _ = self.hub.write(|s| {
+            let [n, input, cached, output] = s.requests_since(who, id, p.id)?;
+            if n > 0 {
+                for (name, v) in [("requests", n), ("tokens_input", input), ("tokens_cached", cached), ("tokens_output", output)] {
+                    s.add_metric(id, SYSTEM, name, v as f64, None, None, None)?;
+                }
+            }
+            stoolap::Result::Ok(())
+        });
         // what it cost: Claude Code counts a turn's spend only at its end,
         // so a done in a turn is costed when that turn ends
         if let Some(before) = before {
@@ -2224,6 +2242,19 @@ impl App {
             if !self.agents.iter().any(|a| a.name == who && matches!(a.status, Status::Working | Status::Asking)) {
                 self.costed(who);
             }
+        }
+    }
+
+    /// A plan's member `i`: what native_requests holds of its session, its
+    /// card's tokens (task 943).
+    fn tokens(&mut self, i: usize) {
+        let a = &self.agents[i];
+        if a.harness.features().plan_price.is_none() {
+            return;
+        }
+        let Some(session) = a.session.clone() else { return };
+        if let Ok([_, input, cached, output]) = self.hub.write(|s| s.requests_in(&session)) {
+            self.agents[i].tokens = [input, cached, output];
         }
     }
 
@@ -2236,18 +2267,6 @@ impl App {
         let (mine, rest) = std::mem::take(&mut self.unpriced).into_iter().partition(|u| u.0 == who);
         self.unpriced = rest;
         for (_, id, before, ix, post) in mine {
-            // a native member's plan has no dollars: its tokens since the
-            // claim are the task's cost, to weigh against another harness
-            // (task 943)
-            let _ = self.hub.write(|s| {
-                let [n, input, cached, output] = s.requests_since(who, id)?;
-                if n > 0 {
-                    for (name, v) in [("requests", n), ("tokens_input", input), ("tokens_cached", cached), ("tokens_output", output)] {
-                        s.add_metric(id, SYSTEM, name, v as f64, None, None, None)?;
-                    }
-                }
-                stoolap::Result::Ok(())
-            });
             let cost = (spent - before).max(0.0);
             // a Codex member's plan has no dollars: a $0 would pull the
             // budget's median down for everyone; what one moved there
@@ -3019,12 +3038,7 @@ impl App {
                     self.error(format!("could not reach @{name}: {e}"));
                 }
                 self.agents[i].on_turn_end(cost, window);
-                // a plan's member: what native_requests holds of it
-                if self.agents[i].harness.features().plan_price.is_some()
-                    && let Ok([_, input, cached, output]) = self.hub.write(|s| s.requests_of(&name))
-                {
-                    self.agents[i].tokens = [input, cached, output];
-                }
+                self.tokens(i);
                 // a long cache ends with an hour idle, and the next call
                 // writes the whole context again at twice the input's price:
                 // shortly before, a big one is compacted while it is warm
@@ -3216,6 +3230,8 @@ impl App {
                     }
                     self.agents[i].session = Some(id);
                 }
+                // a session begun (/clear) or gone on with (a restart)
+                self.tokens(i);
                 if std::mem::take(&mut self.agents[i].opening) {
                     self.agents[i].rewind_at = None;
                     self.flush_member(i);

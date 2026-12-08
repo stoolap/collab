@@ -340,7 +340,7 @@ pub struct Session {
     items_drop: Statement,
     request_add: Statement,
     requests_since: Statement,
-    requests_of: Statement,
+    requests_in: Statement,
     set_done_at: Statement,
     set_approved: Statement,
     approved: Statement,
@@ -534,12 +534,13 @@ impl Session {
                 "INSERT INTO native_requests (name, session, turn, seq, kind, model, effort, input, cached, output, reasoning, status, error, tries, ms) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
             )?,
-            // since the member's first claim of the task, as its cost
+            // from the member's first claim of the task to its done, as its cost
             requests_since: db.prepare(
                 "SELECT COUNT(*), SUM(input), SUM(cached), SUM(output) FROM native_requests WHERE name = $1 \
-                 AND at >= (SELECT MIN(at) FROM messages WHERE kind = 'claim' AND task = $2 AND actor = $1)",
+                 AND at >= (SELECT MIN(at) FROM messages WHERE kind = 'claim' AND task = $2 AND actor = $1) \
+                 AND at <= (SELECT at FROM messages WHERE id = $3)",
             )?,
-            requests_of: db.prepare("SELECT COUNT(*), SUM(input), SUM(cached), SUM(output) FROM native_requests WHERE name = $1")?,
+            requests_in: db.prepare("SELECT COUNT(*), SUM(input), SUM(cached), SUM(output) FROM native_requests WHERE session = $1")?,
             set_done_at: db.prepare("UPDATE tasks SET done_at = $1 WHERE id = $2")?,
             set_approved: db.prepare("INSERT INTO agents (name, approved) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET approved = $2")?,
             approved: db.prepare("SELECT name, approved FROM agents WHERE approved IS NOT NULL")?,
@@ -968,15 +969,15 @@ impl Session {
         Ok(())
     }
 
-    /// Member `name`'s requests since its first claim of `task`: how many,
-    /// and their input, cached and output tokens.
-    pub fn requests_since(&self, name: &str, task: i64) -> Result<[u64; 4]> {
-        sums(self.requests_since.query((name, task))?)
+    /// Member `name`'s requests from its first claim of `task` to its done
+    /// notice `done`: how many, and their input, cached and output tokens.
+    pub fn requests_since(&self, name: &str, task: i64, done: i64) -> Result<[u64; 4]> {
+        sums(self.requests_since.query((name, task, done))?)
     }
 
-    /// Member `name`'s requests in all, as requests_since.
-    pub fn requests_of(&self, name: &str) -> Result<[u64; 4]> {
-        sums(self.requests_of.query((name,))?)
+    /// The requests of `session`, as requests_since.
+    pub fn requests_in(&self, session: &str) -> Result<[u64; 4]> {
+        sums(self.requests_in.query((session,))?)
     }
 
     /// Why member `name` cannot be renamed now, if it cannot: a plan of its

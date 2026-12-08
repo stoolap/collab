@@ -6,7 +6,8 @@
 # ($THEME=light for the light one). Builds the release binary first.
 # $UI=terminal shoots the terminal UI in tern's terminal instead; $REPO
 # (acme/parser) puts the repo at /tmp/$REPO, which tern's footer shows
-# without the temp directory's random name.
+# without the temp directory's random name. $MODEL puts the group on that
+# model (collab up --model).
 #
 # A scenario is tests/shots/NAME.txt: tern scenario commands that start once
 # collab is up. Beside it, if present:
@@ -50,12 +51,22 @@ for scenario in "$@"; do
   [ -f "$dir/$name.sh" ] && setup="(SHOTS='$SHOTS' COLLAB='$COLLAB' $home sh '$dir/$name.sh' &); "
   plays=
   [ -d "$dir/$name" ] && plays="SHOTS_PLAYS='$dir/$name' SHOTS_DELAY='${SHOTS_DELAY:-0.3}' "
+  # NAME.py: a fake Responses service on 127.0.0.1, which writes its port
+  # to a file; native members' requests go there with a fake token
+  native=
+  if [ -f "$dir/$name.py" ]; then
+    python3 -I "$dir/$name.py" "$tmp/port" &
+    serve=$!
+    trap 'kill $serve 2>/dev/null; rm -rf "$tmp" "$repo"' EXIT
+    while [ ! -s "$tmp/port" ]; do sleep 0.1; done
+    native="COLLAB_NATIVE_URL=http://127.0.0.1:$(cat "$tmp/port")/v1 COLLAB_NATIVE_TOKEN=fake "
+  fi
   # COLLAB_TSP=0 keeps collab off tern's own screen, in its terminal
   ui=
   [ "$UI" = terminal ] && ui="COLLAB_TSP=0 "
   {
     echo ready
-    echo "run \"cd '$repo' && ${setup}PATH='$SHOTS/bin':\$PATH ${plays}$ui$home '$COLLAB' up --members $members\""
+    echo "run \"cd '$repo' && ${setup}PATH='$SHOTS/bin':\$PATH ${plays}$native$ui$home '$COLLAB' up --members $members${MODEL:+ --model $MODEL}\""
     echo "move 100 100"
     while IFS= read -r line; do
       case $line in
@@ -69,5 +80,6 @@ for scenario in "$@"; do
     done < "$dir/$name.txt"
   } > "$tmp/$name.txt"
   tern shot "$tmp/$name.txt" --out "$out" --size 1200x700 --scale "${SCALE:-1}" --theme "${THEME:-dark}"
+  [ -n "$native" ] && kill $serve
   rm -rf "$tmp" "$repo"
 done

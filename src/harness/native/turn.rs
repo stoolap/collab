@@ -70,9 +70,10 @@ pub fn send(
 ) -> Result<responses::Usage, Error> {
     let (mut renewed, mut busy) = (false, BUSY.iter());
     loop {
+        // a sign-in that fails here sends nothing: no try
+        let token = login.access(stop).map_err(Error::Failed)?;
         tried.tries += 1;
         (tried.status, tried.code) = (None, None);
-        let token = login.access(stop).map_err(Error::Failed)?;
         let bearer = format!("Bearer {token}");
         let headers = [("Authorization", bearer.as_str()), ("User-Agent", http::USER_AGENT), ("session-id", session), ("thread-id", session)];
         let got = responses::stream(url, &headers, body, stop, IDLE, |e| match e {
@@ -113,9 +114,13 @@ pub struct Tried {
 /// cannot be kept is lost, and the turn goes on.
 pub fn keep(store: &Session, row: &store::Request, got: &Result<responses::Usage, Error>, tried: &Tried, start: Instant) {
     let none = responses::Usage::default();
-    let error = match got {
-        Ok(_) => None,
-        Err(e) => tried.code.as_deref().or(Some(match e {
+    // a /stop in the wait after a refusal is why it ended, not the
+    // refusal's code; the refusal's status stays
+    let error = match (got, tried.code.as_deref()) {
+        (Ok(_), _) => None,
+        (Err(Error::Stopped), _) => Some("stopped"),
+        (Err(_), Some(code)) => Some(code),
+        (Err(e), None) => Some(match e {
             Error::Stopped => "stopped",
             Error::Idle => "idle",
             Error::Io(_) => "io",
@@ -123,7 +128,7 @@ pub fn keep(store: &Session, row: &store::Request, got: &Result<responses::Usage
             Error::Bad(_) => "bad",
             Error::Failed(_) => "failed",
             Error::Full => "full",
-        })),
+        }),
     };
     let ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
     let _ = store.request_add(row, &store::Ended { usage: got.as_ref().unwrap_or(&none), status: tried.status, error, tries: tried.tries, ms });
@@ -1698,5 +1703,63 @@ mod tests {
         let set = Settings { model: "gpt-test", effort: None, mode: "auto", window: None };
         assert!(m.request("turn", &set, b"{}", |_| {}).is_ok());
         assert_eq!(requests(&store), ["ann | s1 | 0 | turn | gpt-test | NULL | 100 | 0 | 5 | 0 | 200 | NULL | 2"]);
+    }
+
+    /// A sign-in that cannot give a token.
+    struct NoSignIn;
+
+    impl Login for NoSignIn {
+        fn access(&mut self, _: &AtomicBool) -> Result<String, String> {
+            Err("signed out".into())
+        }
+        fn refused(&mut self, _: &str, _: &AtomicBool) -> Result<bool, String> {
+            Ok(false)
+        }
+    }
+
+    #[test]
+    fn a_stop_in_the_wait_and_a_failed_sign_in_are_kept_as_what_they_were() {
+        let store = db();
+        let body = r#"{"error":{"code":"server_is_overloaded","message":"busy"}}"#;
+        let busy = format!("HTTP/1.1 503 Busy\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+        let (url, got) = server(vec![Some(busy)]);
+        let stop = AtomicBool::new(false);
+        let mut login = super::super::auth::Token("t".into());
+        let mut m = Member {
+            url: &url,
+            login: &mut login,
+            name: "ann",
+            session: "s1",
+            dir: Path::new("."),
+            data: Path::new("."),
+            store: &store,
+            tools: &mut NoTools(Vec::new()),
+            instructions: "Work.",
+            answers: &channel().1,
+            stop: &stop,
+            context: 0,
+            auto: true,
+            turn: 7,
+            seq: 0,
+        };
+        let set = Settings { model: "gpt-test", effort: None, mode: "auto", window: None };
+        // /stop while it waits to try the 503 again: one POST, its status, stopped
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(Duration::from_millis(300));
+                stop.store(true, Ordering::Relaxed);
+            });
+            assert!(matches!(m.request("turn", &set, b"{}", |_| {}), Err(Error::Stopped)));
+        });
+        assert_eq!(got.lock().unwrap().len(), 1);
+        assert_eq!(requests(&store), ["ann | s1 | 0 | turn | gpt-test | NULL | 0 | 0 | 0 | 0 | 503 | stopped | 1"]);
+        // a sign-in that fails before any POST: no try, no status
+        let store = db();
+        let (stop, mut login) = (AtomicBool::new(false), NoSignIn);
+        m.store = &store;
+        m.stop = &stop;
+        m.login = &mut login;
+        assert!(matches!(m.request("turn", &set, b"{}", |_| {}), Err(Error::Failed(_))));
+        assert_eq!(requests(&store), ["ann | s1 | 1 | turn | gpt-test | NULL | 0 | 0 | 0 | 0 | NULL | failed | 0"]);
     }
 }

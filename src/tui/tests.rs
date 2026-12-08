@@ -32,6 +32,10 @@ fn a_codex_member_s_limits_model_and_spend_are_its_own() {
     // a native member's tokens, as native_requests holds them
     a.tokens = [3_412_000, 2_900_000, 41_500];
     assert_eq!(spent(&a), "$1.50 + on Codex's plan · 3.4M in, 2.9M cached, 41K out");
+    // with no dollars, its tokens alone: the plan's word would cut them in tern
+    let mut b = Agent::new("dan", std::env::temp_dir(), None, None);
+    (b.harness, b.tokens) = (harness::Kind::Native, [41_200, 38_900, 812]);
+    assert_eq!(spent(&b), "41K in, 38K cached, 812 out");
     // /spend asks codex for its limits only with a Codex member in the group
     let mut app = app();
     let (tx, _rx) = mpsc::channel();
@@ -3385,26 +3389,48 @@ fn a_done_task_keeps_the_native_requests_since_its_claim_as_tokens() {
     let mut app = App::offline(&["alice"]);
     let about = About::of("alice", Some(7), None);
     let usage = Usage { input: 50, cached: 40, output: 7, reasoning: 3 };
-    let row = |s: &crate::store::Session| {
-        let r = Request { name: "alice", session: "s", turn: 1, seq: 0, kind: "turn", model: "m", effort: None };
-        s.request_add(&r, &Ended { usage: &usage, status: Some(200), error: None, tries: 1, ms: 9 }).unwrap();
+    let usage = &usage;
+    let row = |session: &'static str| {
+        move |s: &crate::store::Session| {
+            let r = Request { name: "alice", session, turn: 1, seq: 0, kind: "turn", model: "m", effort: None };
+            s.request_add(&r, &Ended { usage, status: Some(200), error: None, tries: 1, ms: 9 }).unwrap();
+        }
     };
+    let pause = || std::thread::sleep(Duration::from_millis(5));
     // one before the claim, not the task's; two after it
-    app.hub.write(row);
-    std::thread::sleep(Duration::from_millis(5));
+    app.hub.write(row("s"));
+    pause();
     app.hub.write(|s| s.post(1, SYSTEM, "claim", "@alice claimed task 7: parser", &about)).unwrap();
-    app.hub.write(row);
-    app.hub.write(row);
-    let post =
-        |id, kind: &str, body: &str| Posted { id, author: SYSTEM.into(), kind: kind.into(), body: body.into(), mentions: Vec::new(), about: about.clone() };
-    app.posted(post(1, "claim", "@alice claimed task 7: parser"));
-    app.posted(post(2, "done", "@alice finished task 7 (x)"));
+    app.hub.write(row("s"));
+    app.hub.write(row("s2"));
+    pause();
+    // collab restarted after the claim: this run saw no claim notice
+    let done = "@alice finished task 7 (x)";
+    app.hub.write(|s| s.post(2, SYSTEM, "done", done, &about)).unwrap();
+    pause();
+    // one after the done, not the task's
+    app.hub.write(row("s2"));
+    app.posted(Posted { id: 2, author: SYSTEM.into(), kind: "done".into(), body: done.into(), mentions: Vec::new(), about: about.clone() });
     let mut kept = Vec::new();
     app.hub.metrics(&mut kept).unwrap();
     let of = |name: &str| kept.iter().find(|m| m.task == 7 && m.name == name).map(|m| m.last);
     assert_eq!([of("requests"), of("tokens_input"), of("tokens_cached"), of("tokens_output")], [Some(2.0), Some(100.0), Some(80.0), Some(14.0)]);
-    // its card counts them all once its turn ends
+    // a member's query gives the same per task, from the rows themselves
+    let sql = "SELECT c.task, COUNT(*), SUM(r.input), SUM(r.cached), SUM(r.output) FROM native_requests r \
+               JOIN (SELECT task, actor, MIN(at) AS a FROM messages WHERE kind = 'claim' GROUP BY task, actor) c ON r.name = c.actor AND r.at >= c.a \
+               JOIN (SELECT task, actor, MAX(at) AS b FROM messages WHERE kind = 'done' GROUP BY task, actor) d ON d.task = c.task AND d.actor = c.actor AND r.at <= d.b \
+               GROUP BY c.task";
+    let mut out = String::new();
+    app.hub.write(|s| s.query(sql, 4096, &mut out)).unwrap();
+    assert_eq!(out.lines().nth(1), Some("7 | 2 | 100 | 80 | 14"), "{out}");
+    // its card counts its session's, from its start (a restart) and after
+    // each turn; a new session (/clear) counts from nothing
     app.agents[0].harness = harness::Kind::Native;
+    app.agent_event(0, AgentEvent::Session("s".into()));
+    assert_eq!(app.agents[0].tokens, [100, 80, 14]);
+    app.agent_event(0, AgentEvent::Session("s2".into()));
+    assert_eq!(app.agents[0].tokens, [100, 80, 14]);
+    app.hub.write(row("s2"));
     app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
     assert_eq!(app.agents[0].tokens, [150, 120, 21]);
 }
