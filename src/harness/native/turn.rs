@@ -231,9 +231,10 @@ fn retained(items: &[Box<RawValue>], summary: Box<RawValue>) -> Vec<Box<RawValue
 const CUT: &str = "The output was removed because it did not fit in the context window.";
 
 /// A copy of `items` with their largest outputs cut, largest first, until
-/// they come to COMPACT_AT tokens at 4 bytes a token; the largest always.
-/// None when they hold no output to cut.
-fn shortened(items: &[Box<RawValue>]) -> Option<Vec<Box<RawValue>>> {
+/// they come to COMPACT_AT tokens at 4 bytes a token, and the `least`
+/// largest always; with how many it cut. None when they hold fewer
+/// than `least` outputs.
+fn shortened(items: &[Box<RawValue>], least: usize) -> Option<(Vec<Box<RawValue>>, usize)> {
     let mut outputs: Vec<(usize, String)> = items
         .iter()
         .enumerate()
@@ -242,21 +243,23 @@ fn shortened(items: &[Box<RawValue>]) -> Option<Vec<Box<RawValue>>> {
             (it.kind == "function_call_output").then(|| (i, it.call_id.map(Cow::into_owned).unwrap_or_default()))
         })
         .collect();
-    if outputs.is_empty() {
+    if outputs.len() < least {
         return None;
     }
     outputs.sort_by_key(|(i, _)| std::cmp::Reverse(items[*i].get().len()));
     let mut out = items.to_vec();
     let mut size: usize = items.iter().map(|i| i.get().len()).sum();
-    for (k, (i, id)) in outputs.into_iter().enumerate() {
-        if k > 0 && (size / 4) as u64 <= COMPACT_AT {
+    let mut cut = 0;
+    for (i, id) in outputs {
+        if cut >= least && (size / 4) as u64 <= COMPACT_AT {
             break;
         }
-        let cut = item(&serde_json::json!({"type": "function_call_output", "call_id": id, "output": CUT}));
-        size = size - out[i].get().len() + cut.get().len();
-        out[i] = cut;
+        let new = item(&serde_json::json!({"type": "function_call_output", "call_id": id, "output": CUT}));
+        size = size - out[i].get().len() + new.get().len();
+        out[i] = new;
+        cut += 1;
     }
-    Some(out)
+    Some((out, cut))
 }
 
 fn is_user(raw: &RawValue) -> bool {
@@ -405,10 +408,11 @@ impl Member<'_> {
         let mut from = 0;
         // with only the newest user turn left, a copy of it whose largest
         // outputs are cut (codex cuts the newest)
-        let mut short: Option<Vec<Box<RawValue>>> = None;
+        // and how many it cuts
+        let mut short: Option<(Vec<Box<RawValue>>, usize)> = None;
         let summary = loop {
             let (list, at) = match short.as_mut() {
-                Some(s) => (s, 0),
+                Some((s, _)) => (s, 0),
                 None => (&mut *items, from),
             };
             list.push(item(&serde_json::json!({"type": "compaction_trigger"})));
@@ -440,12 +444,20 @@ impl Member<'_> {
             match got {
                 Ok(_) => {}
                 Err(Error::Stopped) => return Err(String::new()),
-                Err(Error::Full) if short.is_none() => {
-                    if let Some(next) = items.iter().skip(from + 1).position(|r| is_user(r)) {
-                        from += 1 + next;
-                        continue;
-                    }
-                    short = shortened(&items[from..]);
+                Err(Error::Full) => {
+                    // 4 bytes a token can be too few: each refusal of a cut
+                    // copy cuts one more output, until none is left whole
+                    let least = match &short {
+                        Some((_, cut)) => cut + 1,
+                        None => match items.iter().skip(from + 1).position(|r| is_user(r)) {
+                            Some(next) => {
+                                from += 1 + next;
+                                continue;
+                            }
+                            None => 1,
+                        },
+                    };
+                    short = shortened(&items[from..], least);
                     if short.is_none() {
                         return Err(format!("the compaction: {}", Error::Full));
                     }
@@ -856,15 +868,46 @@ mod tests {
     }
 
     #[test]
+    fn a_cut_copy_refused_again_has_one_more_output_cut() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = db();
+        let full = sse(&[serde_json::json!({"type": "response.failed", "response": {"error": {"code": "context_length_exceeded", "message": "too long"}}})]);
+        let cmp = serde_json::json!({"type": "compaction", "id": "cmp_1", "encrypted_content": "ENC"});
+        let (url, got) = server(vec![
+            Some(calls("c1", "shell", serde_json::json!({"command": "echo hi"}))),
+            Some(calls("c2", "shell", serde_json::json!({"command": "echo a longer output"}))),
+            Some(full.clone()),
+            Some(full.clone()),
+            Some(full),
+            Some(sse(&[serde_json::json!({"type": "response.output_item.done", "item": cmp}), done(10)])),
+            Some(answer("ok")),
+        ]);
+        let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
+        assert_eq!(end(&r.events), (false, ""));
+        let reqs = got.lock().unwrap();
+        // the first cut copy cuts c2, the larger; refused, the next cuts c1 too
+        assert_eq!((output(&reqs[4], "c1").as_str(), output(&reqs[4], "c2").as_str()), ("exit code: 0\nhi\n", CUT));
+        assert_eq!((output(&reqs[5], "c1").as_str(), output(&reqs[5], "c2").as_str()), (CUT, CUT));
+        drop(reqs);
+        assert_eq!(kept(&store), texts(&r.items));
+    }
+
+    #[test]
     fn shortened_cuts_the_largest_outputs_until_they_fit() {
         let out = |id: &str, n: usize| item(&serde_json::json!({"type": "function_call_output", "call_id": id, "output": "x".repeat(n)}));
         let big = COMPACT_AT as usize * 4;
         let items = vec![out("a", 10), out("b", big), out("c", big / 2), out("d", 20)];
-        let short = shortened(&items).unwrap();
-        let said: Vec<String> = short.iter().map(|i| serde_json::from_str::<Value>(i.get()).unwrap()["output"].as_str().unwrap().to_owned()).collect();
+        let said = |least| {
+            let (short, cut) = shortened(&items, least).unwrap();
+            let said: Vec<String> = short.iter().map(|i| serde_json::from_str::<Value>(i.get()).unwrap()["output"].as_str().unwrap().to_owned()).collect();
+            (said, cut)
+        };
         // b alone leaves c's half window, which fits: a, c and d stay
-        assert_eq!(said, ["x".repeat(10), CUT.into(), "x".repeat(big / 2), "x".repeat(20)]);
-        assert!(shortened(&[item(&serde_json::json!({"type": "message", "role": "user", "content": []}))]).is_none());
+        assert_eq!(said(1), (vec!["x".repeat(10), CUT.into(), "x".repeat(big / 2), "x".repeat(20)], 1));
+        // refused again, one more: c, the largest left whole
+        assert_eq!(said(2), (vec!["x".repeat(10), CUT.into(), CUT.into(), "x".repeat(20)], 2));
+        assert!(shortened(&items, 5).is_none());
+        assert!(shortened(&[item(&serde_json::json!({"type": "message", "role": "user", "content": []}))], 1).is_none());
     }
 
     #[test]
