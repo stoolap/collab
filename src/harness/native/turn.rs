@@ -55,7 +55,7 @@ const BUSY: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(2), Dur
 /// POSTs `body` to `url` with `login`'s token and tells `on` the answer's
 /// events, as responses::stream. A refusal before the stream starts is
 /// sent again: a 401 once, when `login` gives a new token; a 503 after
-/// each of BUSY's waits. A wait ends at /stop. `session`, the prompt
+/// each of `busy`'s waits (BUSY, or none). A wait ends at /stop. `session`, the prompt
 /// cache's key, names the session and the thread, as codex's
 /// build_session_headers (codex-api requests/headers.rs; fable #9487).
 /// `tried` gets the tries and the last one's status and error code.
@@ -69,10 +69,11 @@ pub fn send(
     body: &[u8],
     stop: &AtomicBool,
     held: &dyn Fn() -> bool,
+    busy: &[Duration],
     tried: &mut Tried,
     mut on: impl FnMut(Event<'_>),
 ) -> Result<responses::Usage, Error> {
-    let (mut renewed, mut busy) = (false, BUSY.iter());
+    let (mut renewed, mut busy) = (false, busy.iter());
     loop {
         // A sign-in can wait for the user. Check the plan's hold after
         // that wait, immediately before this POST.
@@ -93,6 +94,7 @@ pub fn send(
             Event::Code(c) => tried.code = Some(c.to_owned()),
             e => on(e),
         });
+        super::mark_low(url, tried.code.as_deref());
         match &got {
             Err(Error::Status(401, _)) if !renewed => {
                 renewed = true;
@@ -272,19 +274,23 @@ pub fn specs(collab: &[Value]) -> Box<RawValue> {
 /// A side question (/btw): one request on `input`, a copy of the
 /// conversation with the question last, that may call no tool; its answer.
 /// The tools and `session` stay the member's, so the prompt cache serves it.
-/// The request is kept in `store` as member `name`'s.
+/// The request is kept in `store` as member `name`'s, of `kind` (btw, or
+/// suggest for a guess at the person's next message). It ends at `stop`,
+/// which it sets itself after `limit`.
 #[allow(clippy::too_many_arguments)]
 pub fn aside(
     url: &str,
     login: &mut dyn Login,
     store: &Session,
     name: &str,
+    kind: &str,
     model: &str,
     effort: Option<&str>,
     instructions: &str,
     input: &[Box<RawValue>],
     tools: &RawValue,
     session: &str,
+    stop: &AtomicBool,
     limit: Duration,
 ) -> Result<(String, responses::Usage), Error> {
     let req = Request {
@@ -303,7 +309,6 @@ pub fn aside(
     let body = serde_json::to_vec(&req).map_err(|_| Error::Bad("the side question's request is not JSON"))?;
     let mut text = String::new();
     // a timer sets stop after `limit`; the stream's end wakes it at once
-    let stop = &AtomicBool::new(false);
     let (done, wait) = std::sync::mpsc::channel::<()>();
     let (start, mut tried) = (Instant::now(), Tried::default());
     let got = std::thread::scope(|s| {
@@ -312,7 +317,9 @@ pub fn aside(
                 stop.store(true, Ordering::Relaxed);
             }
         });
-        let got = send(url, login, session, &body, stop, &|| false, &mut tried, |e| {
+        // a guess is of no use late: it waits for no busy service
+        let busy: &[Duration] = if kind == "suggest" { &[] } else { &BUSY };
+        let got = send(url, login, session, &body, stop, &|| false, busy, &mut tried, |e| {
             if let Event::Text(d) = e {
                 text.push_str(d);
             }
@@ -320,7 +327,7 @@ pub fn aside(
         drop(done);
         got
     });
-    let row = store::Request { name, session, turn: now_ms(), seq: 0, kind: "btw", model, effort };
+    let row = store::Request { name, session, turn: now_ms(), seq: 0, kind, model, effort };
     keep(store, &row, &got, &tried, start);
     match got {
         Ok(usage) => Ok((text, usage)),
@@ -528,7 +535,7 @@ impl Member<'_> {
         let (store, session, turn) = (self.store, self.session, self.turn);
         let held = || store.side_refused(session, super::USAGE_LIMIT, turn).unwrap_or(false);
         let (start, mut tried) = (Instant::now(), Tried::default());
-        let got = send(self.url, self.login, self.session, body, self.stop, &held, &mut tried, on);
+        let got = send(self.url, self.login, self.session, body, self.stop, &held, &BUSY, &mut tried, on);
         // A hold or a failed sign-in before the first try sent no request.
         if tried.tries == 0 {
             return (got, None);
@@ -939,7 +946,7 @@ impl Member<'_> {
 }
 
 #[cfg(all(test, unix))]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
@@ -948,10 +955,10 @@ mod tests {
     use std::time::Instant;
 
     /// A Responses server that answers each request with the next of
-    /// `answers`, an SSE body, or holds the stream open for `None`; the
+    /// `answers`, an SSE body, or holds the stream open 10 s for `None`; the
     /// requests' bodies are kept, each with its headers under "_head",
     /// their names in lower case.
-    fn server(answers: Vec<Option<String>>) -> (String, Arc<Mutex<Vec<Value>>>) {
+    pub(in super::super) fn server(answers: Vec<Option<String>>) -> (String, Arc<Mutex<Vec<Value>>>) {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/v1/responses", l.local_addr().unwrap());
         let got = Arc::new(Mutex::new(Vec::new()));
@@ -985,10 +992,14 @@ mod tests {
                     // an answer whole, its status line on
                     Some(raw) if raw.starts_with("HTTP/") => s.write_all(raw.as_bytes()).unwrap(),
                     Some(sse) => s.write_all(format!("{head}{sse}").as_bytes()).unwrap(),
+                    // held on a thread of its own: the next request is served
                     None => {
                         let delta = serde_json::json!({"type": "response.output_text.delta", "delta": "wait"});
                         s.write_all(format!("{head}data: {delta}\n\n").as_bytes()).unwrap();
-                        std::thread::sleep(Duration::from_secs(10));
+                        std::thread::spawn(move || {
+                            std::thread::sleep(Duration::from_secs(10));
+                            drop(s);
+                        });
                     }
                 }
             }
@@ -1004,7 +1015,7 @@ mod tests {
         serde_json::json!({"type": "response.completed", "response": {"usage": {"input_tokens": input, "output_tokens": 5}}})
     }
 
-    fn answer(text: &str) -> String {
+    pub(in super::super) fn answer(text: &str) -> String {
         sse(&[
             serde_json::json!({"type": "response.output_text.delta", "delta": text}),
             serde_json::json!({"type": "response.output_item.done", "item": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": text}]}}),
@@ -1559,7 +1570,9 @@ mod tests {
         let (url, got) = server(vec![Some(answer("it builds"))]);
         let input = vec![item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "does it build?"}]}))];
         let login = &mut super::super::auth::Token("t".into());
-        let (text, _) = aside(&url, login, &store, "ann", "gpt-test", Some("low"), "Work.", &input, &specs(&[]), "s1", Duration::from_secs(10)).unwrap();
+        let stop = AtomicBool::new(false);
+        let (text, _) =
+            aside(&url, login, &store, "ann", "btw", "gpt-test", Some("low"), "Work.", &input, &specs(&[]), "s1", &stop, Duration::from_secs(10)).unwrap();
         assert_eq!(text, "it builds");
         let req = &got.lock().unwrap()[0];
         // the member's tools and cache key, so the prompt cache serves it
@@ -1581,7 +1594,8 @@ mod tests {
         let start = Instant::now();
         let store = db();
         let login = &mut super::super::auth::Token("t".into());
-        let r = aside(&url, login, &store, "ann", "gpt-test", None, "Work.", &input, &specs(&[]), "s1", Duration::from_millis(300));
+        let stop = AtomicBool::new(false);
+        let r = aside(&url, login, &store, "ann", "btw", "gpt-test", None, "Work.", &input, &specs(&[]), "s1", &stop, Duration::from_millis(300));
         assert!(matches!(r, Err(Error::Bad(why)) if why.contains("in time")));
         assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
         // the answer began: its status is kept, and the stop that cut it
@@ -1986,7 +2000,7 @@ mod tests {
         ] {
             let (url, got) = server(vec![refusal(status, code), Some(answer("ok"))]);
             let mut tried = Tried::default();
-            let r = send(&url, &mut super::super::auth::Token("t".into()), "s1", b"{}", &AtomicBool::new(false), &|| false, &mut tried, |_| {});
+            let r = send(&url, &mut super::super::auth::Token("t".into()), "s1", b"{}", &AtomicBool::new(false), &|| false, &BUSY, &mut tried, |_| {});
             assert!(matches!(r, Err(Error::Status(s, _)) if s == status), "{code}");
             assert_eq!((got.lock().unwrap().len(), tried.tries, tried.code.as_deref()), (1, 1, Some(code)));
         }
@@ -1994,7 +2008,7 @@ mod tests {
         let busy = refusal(503, "subscription_sharing_user_unavailable");
         let (url, got) = server(vec![busy.clone(), busy.clone(), busy.clone(), busy.clone(), busy, Some(answer("ok"))]);
         let mut tried = Tried::default();
-        let r = send(&url, &mut super::super::auth::Token("t".into()), "s1", b"{}", &AtomicBool::new(false), &|| false, &mut tried, |_| {});
+        let r = send(&url, &mut super::super::auth::Token("t".into()), "s1", b"{}", &AtomicBool::new(false), &|| false, &BUSY, &mut tried, |_| {});
         assert!(matches!(r, Err(Error::Status(503, _))));
         assert_eq!((got.lock().unwrap().len(), tried.tries), (BUSY.len() + 1, 4));
     }
@@ -2020,7 +2034,8 @@ mod tests {
             let store = Session::new(db).unwrap();
             let tools = RawValue::from_string("[]".into()).unwrap();
             let mut login = super::super::auth::Token("t".into());
-            aside(&side, &mut login, &store, "ann", "gpt-test", None, "Work.", &[], &tools, "s1", Duration::from_secs(5)).unwrap_err()
+            aside(&side, &mut login, &store, "ann", "btw", "gpt-test", None, "Work.", &[], &tools, "s1", &AtomicBool::new(false), Duration::from_secs(5))
+                .unwrap_err()
         });
         let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
         refused.join().unwrap();
@@ -2056,7 +2071,22 @@ mod tests {
                     let store = Session::new(db).unwrap();
                     let tools = RawValue::from_string("[]".into()).unwrap();
                     let mut login = super::super::auth::Token("t".into());
-                    aside(&side, &mut login, &store, "ann", "gpt-test", None, "Work.", &[], &tools, "s1", Duration::from_secs(5)).unwrap_err()
+                    aside(
+                        &side,
+                        &mut login,
+                        &store,
+                        "ann",
+                        "btw",
+                        "gpt-test",
+                        None,
+                        "Work.",
+                        &[],
+                        &tools,
+                        "s1",
+                        &AtomicBool::new(false),
+                        Duration::from_secs(5),
+                    )
+                    .unwrap_err()
                 })
                 .join()
                 .unwrap();
@@ -2096,14 +2126,14 @@ mod tests {
             let tools = RawValue::from_string("[]".into()).unwrap();
             let mut token = super::super::auth::Token("side-token".into());
             assert!(matches!(
-                aside(&side, &mut token, &store, "ann", "gpt-test", None, "Work.", &[], &tools, "s1", Duration::from_secs(5)),
+                aside(&side, &mut token, &store, "ann", "btw", "gpt-test", None, "Work.", &[], &tools, "s1", &AtomicBool::new(false), Duration::from_secs(5)),
                 Err(Error::Status(429, _))
             ));
         }));
         let mut tried = Tried::default();
         let held = || store.side_refused("s1", super::super::USAGE_LIMIT, 0).unwrap();
         assert!(!held());
-        let got = send(&url, &mut login, "s1", b"{}", &AtomicBool::new(false), &held, &mut tried, |_| {});
+        let got = send(&url, &mut login, "s1", b"{}", &AtomicBool::new(false), &held, &BUSY, &mut tried, |_| {});
         assert!(matches!(got, Err(Error::Status(429, _))));
         assert_eq!((asked.lock().unwrap().len(), sent.lock().unwrap().len(), tried.tries), (1, 0, 0));
     }

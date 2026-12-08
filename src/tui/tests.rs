@@ -1523,6 +1523,28 @@ fn the_queue_shows_over_the_composer_and_alt_up_takes_the_newest_back() {
     assert_eq!(app.input.text(), body);
 }
 
+/// Task 978: only the person's own post makes the member's next turn one
+/// it guesses their next message after; a member's post does not.
+#[test]
+fn only_the_person_s_post_asks_for_a_suggestion_after_the_turn() {
+    let mut app = App::offline(&["alice", "bob"]);
+    app.agents[0].status = Status::Working;
+    app.agents[1].status = Status::Working;
+    let post = |id, author: &str, to: &str| Posted {
+        id,
+        author: author.into(),
+        kind: "say".into(),
+        body: format!("@{to} look"),
+        mentions: vec![to.into()],
+        about: Default::default(),
+    };
+    app.posted(post(1, "bob", "alice"));
+    assert_eq!(app.agents[0].suggest_due, None);
+    app.posted(post(2, "semih", "bob"));
+    assert_eq!(app.agents[1].suggest_due.as_deref(), Some("semih"));
+    assert_eq!(app.agents[0].suggest_due, None);
+}
+
 #[test]
 fn the_dock_says_who_works_and_no_toast_says_again_what_came() {
     let text = screen("group", 120, 30, false).unwrap();

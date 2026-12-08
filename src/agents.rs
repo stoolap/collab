@@ -364,6 +364,9 @@ pub struct Agent {
     /// The ChatGPT plan's usage limit stopped its last turn: what comes
     /// waits in `queue` until the person chooses Retry (task 958).
     pub limited: bool,
+    /// The person whose post its next message carries: after that turn
+    /// the member may guess their next message (task 978).
+    pub suggest_due: Option<String>,
     /// Whether its next message, collab's own word, carries its read too
     /// (a restart's wake), or else asks for one.
     pub read_due: bool,
@@ -426,6 +429,7 @@ impl Agent {
             joining: None,
             opening: false,
             limited: false,
+            suggest_due: None,
             read_due: false,
             brief_due: false,
             compact_due: false,
@@ -629,7 +633,8 @@ impl Agent {
         } else {
             text
         };
-        let turn = harness::Turn { model: self.model.as_deref(), effort: self.effort.as_deref(), planning: self.planning };
+        let suggest = self.suggest_due.take();
+        let turn = harness::Turn { model: self.model.as_deref(), effort: self.effort.as_deref(), planning: self.planning, suggest: suggest.as_deref() };
         running(&mut self.proc)?.send(text, &turn)?;
         self.brief_due = false;
         self.status = Status::Working;

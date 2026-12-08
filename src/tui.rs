@@ -2220,6 +2220,11 @@ impl App {
             text.push_str(&p.body);
             text.push_str(plan_it);
             text.push_str(agents::READ_FIRST);
+            // the person's own post: a turn they may want a next message
+            // after; collab's wakes cost a guess for no one (fable #9972)
+            if p.author == human {
+                self.agents[i].suggest_due = Some(human.clone());
+            }
             self.tell(i, p.id, text);
         }
     }

@@ -55,7 +55,7 @@ pub(crate) const FEATURES: Features = Features {
     context: false,
     rewind: true,
     jobs: false,
-    suggestions: false,
+    suggestions: true,
     side_chat: Some(&crate::harness::SideChat { prepare: btw }),
 };
 
@@ -89,6 +89,8 @@ enum Cmd {
         model: Option<String>,
         effort: Option<String>,
         planning: bool,
+        /// The person whose next message it guesses after the turn.
+        suggest: Option<String>,
     },
     Model(Option<String>),
     Effort(Option<String>),
@@ -132,6 +134,9 @@ pub struct Native {
     answers: Sender<Answered>,
     /// The running turn's stop, which the stream and a command read.
     stop: Arc<AtomicBool>,
+    /// The stop of a guess at the person's next message: a new send,
+    /// /stop and the member's end make it of no use.
+    hint: Arc<AtomicBool>,
     /// The last send /stop cut; `ENDED` once the member ends. A send still
     /// in the channel then never runs.
     cut: Arc<AtomicU64>,
@@ -325,9 +330,9 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     };
     let (cmds, rx) = mpsc::channel();
     let (answers, answered) = mpsc::channel();
-    let stop = Arc::new(AtomicBool::new(false));
+    let (stop, hint) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
     let cut = Arc::new(AtomicU64::new(0));
-    let (tx, flag, cut_) = (tx.clone(), stop.clone(), cut.clone());
+    let (tx, flag, hint_, cut_) = (tx.clone(), stop.clone(), hint.clone(), cut.clone());
     let thread_name = format!("native-{}", l.name);
     let mut own = Own {
         name: l.name.to_owned(),
@@ -365,12 +370,12 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         if let Some(id) = reply_id(&items) {
             let _ = tx.send((ix, AgentEvent::Reply(id)));
         }
-        run(own, items, &rx, &answered, &flag, &cut_, &mut |e| {
+        run(own, items, &rx, &answered, &flag, &hint_, &cut_, &mut |e| {
             let _ = tx.send((ix, e));
         });
         let _ = tx.send((ix, AgentEvent::Exited));
     })?;
-    Ok(Started { proc: Box::new(Native { cmds: Some(cmds), answers, stop, cut, sent: 0, thread: Some(thread) }), prompt: None, resuming: false })
+    Ok(Started { proc: Box::new(Native { cmds: Some(cmds), answers, stop, hint, cut, sent: 0, thread: Some(thread) }), prompt: None, resuming: false })
 }
 
 /// What member `name`'s model is told before its conversation, now: its
@@ -407,8 +412,22 @@ fn btw(l: &Launch, side: SideQuestion) -> io::Result<SideRun> {
     Ok(SideRun::Exchange(Box::new(move || {
         let tools = tools();
         // the codex wrapper's side question ends after 90 s too
-        match super::turn::aside(&url, &mut *login, &store, &name, &model, effort.as_deref(), &instructions, &items, &tools, &session, Duration::from_secs(90))
-        {
+        let stop = AtomicBool::new(false);
+        match super::turn::aside(
+            &url,
+            &mut *login,
+            &store,
+            &name,
+            "btw",
+            &model,
+            effort.as_deref(),
+            &instructions,
+            &items,
+            &tools,
+            &session,
+            &stop,
+            Duration::from_secs(90),
+        ) {
             Ok((text, _)) if text.trim().is_empty() => Ok(SideAnswer::Empty("no answer".into())),
             Ok((text, usage)) => Ok(SideAnswer::Text { text, cost: None, cached: usage.cached }),
             Err(e) => Err(io::Error::other(e.to_string())),
@@ -484,12 +503,14 @@ fn answer_open(store: &Session, session: &str, items: &mut Vec<Box<RawValue>>) -
 
 /// The thread: each command as it comes, on the conversation `items`,
 /// until collab ends the member.
+#[allow(clippy::too_many_arguments)]
 fn run(
     mut own: Own,
     mut items: Vec<Box<RawValue>>,
     rx: &Receiver<Cmd>,
     answers: &Receiver<Answered>,
     stop: &AtomicBool,
+    hint: &AtomicBool,
     cut: &AtomicU64,
     emit: &mut dyn FnMut(AgentEvent),
 ) {
@@ -499,20 +520,21 @@ fn run(
             return;
         }
         // a send's text, or none for /compact
-        let (text, model, effort, planning) = match cmd {
-            Cmd::Send { seq, text, model, effort, planning } => {
+        let (text, model, effort, planning, suggest) = match cmd {
+            Cmd::Send { seq, text, model, effort, planning, suggest } => {
                 // a /stop of the turn before is spent; one that comes after
                 // this sees `cut` here, or sets `stop` after it
                 stop.store(false, Ordering::SeqCst);
+                hint.store(false, Ordering::SeqCst);
                 if seq <= cut.load(Ordering::SeqCst) {
                     emit(AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
                     continue;
                 }
-                (Some(text), model, effort, planning)
+                (Some(text), model, effort, planning, suggest)
             }
             Cmd::Compact => {
                 stop.store(false, Ordering::SeqCst);
-                (None, None, None, false)
+                (None, None, None, false, None)
             }
             Cmd::Model(m) => {
                 own.model = m;
@@ -537,7 +559,12 @@ fn run(
         };
         // the window comes with the model list (task 941)
         let set = Settings { model, effort: effort.as_deref(), mode: &mode, window: super::models::window(model) };
-        let done = catch_unwind(AssertUnwindSafe(|| turn(&mut own, text.as_deref(), &set, &tools, &mut items, answers, stop, emit)));
+        let done = catch_unwind(AssertUnwindSafe(|| {
+            let ended = turn(&mut own, text.as_deref(), &set, &tools, &mut items, answers, stop, emit);
+            if let Some(human) = suggest.as_deref().filter(|_| ended) {
+                guess(&mut own, human, &set, &tools, &mut items, hint, emit);
+            }
+        }));
         if done.is_err() {
             emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: "the native member failed in its turn (a panic)".into() });
             return;
@@ -545,6 +572,8 @@ fn run(
     }
 }
 
+/// Runs a turn on `text`, or a /compact with none; whether it ended with
+/// no error.
 #[allow(clippy::too_many_arguments)]
 fn turn(
     own: &mut Own,
@@ -555,7 +584,7 @@ fn turn(
     answers: &Receiver<Answered>,
     stop: &AtomicBool,
     emit: &mut dyn FnMut(AgentEvent),
-) {
+) -> bool {
     let mut m = Member {
         url: &own.url,
         login: &mut own.login,
@@ -616,8 +645,50 @@ fn turn(
     if let Some(id) = reply_id(items) {
         emit(AgentEvent::Reply(id));
     }
+    let ended = matches!(end, Some(AgentEvent::TurnEnd { is_error: false, .. }));
     if let Some(e) = end {
         emit(e);
+    }
+    ended
+}
+
+/// How long a guess at the person's next message may take.
+const GUESS_TIME: Duration = Duration::from_secs(20);
+
+/// The most words a guess may have: the prompt asks for 12.
+const GUESS_WORDS: usize = 20;
+
+/// After a turn the person's message started: one request, as a side
+/// question's, for `human`'s next message, which the empty composer offers
+/// (task 978). Nothing of it is kept but its row. It ends at `hint`; a
+/// failure, an empty or a long answer, and a plan whose usage is low this
+/// run give none, and nothing else happens.
+fn guess(own: &mut Own, human: &str, set: &Settings, tools: &RawValue, items: &mut Vec<Box<RawValue>>, hint: &AtomicBool, emit: &mut dyn FnMut(AgentEvent)) {
+    if hint.load(Ordering::SeqCst) || super::low(&own.url) {
+        return;
+    }
+    let ask = super::super::suggest_prompt(human);
+    items.push(item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": ask}]})));
+    let got = super::turn::aside(
+        &own.url,
+        &mut own.login,
+        &own.store,
+        &own.name,
+        "suggest",
+        set.model,
+        set.effort,
+        &own.instructions,
+        items,
+        tools,
+        &own.session,
+        hint,
+        GUESS_TIME,
+    );
+    items.pop();
+    let Ok((text, _)) = got else { return };
+    let line = text.trim().lines().next().unwrap_or_default().trim();
+    if !line.is_empty() && line.split_whitespace().count() <= GUESS_WORDS && !hint.load(Ordering::SeqCst) {
+        emit(AgentEvent::Suggestion(line.to_owned()));
     }
 }
 
@@ -659,23 +730,29 @@ impl Native {
 impl Harness for Native {
     fn send(&mut self, text: &str, turn: &Turn) -> io::Result<()> {
         self.sent += 1;
+        // a guess still asked is of no use now
+        self.hint.store(true, Ordering::SeqCst);
         self.tell(Cmd::Send {
             seq: self.sent,
             text: text.to_owned(),
             model: turn.model.map(str::to_owned),
             effort: turn.effort.map(str::to_owned),
             planning: turn.planning,
+            suggest: turn.suggest.map(str::to_owned),
         })
     }
 
     fn compact(&mut self) -> io::Result<()> {
+        self.hint.store(true, Ordering::SeqCst);
         self.tell(Cmd::Compact)
     }
 
-    /// Stops the running turn, and cuts each send still in the channel.
+    /// Stops the running turn and a guess after it, and cuts each send
+    /// still in the channel.
     fn interrupt(&mut self) -> io::Result<()> {
         self.cut.fetch_max(self.sent, Ordering::SeqCst);
         self.stop.store(true, Ordering::SeqCst);
+        self.hint.store(true, Ordering::SeqCst);
         Ok(())
     }
 
@@ -708,6 +785,7 @@ impl Harness for Native {
     fn kill(&mut self) {
         self.cut.store(ENDED, Ordering::SeqCst);
         self.stop.store(true, Ordering::SeqCst);
+        self.hint.store(true, Ordering::SeqCst);
         self.cmds = None;
     }
 
@@ -734,20 +812,25 @@ mod tests {
     /// The thread takes no command until `go` is sent or dropped, so a test
     /// can queue sends and /stop before it.
     fn member() -> (Native, Receiver<(usize, AgentEvent)>, tempfile::TempDir, Sender<()>) {
-        let dir = tempfile::tempdir().unwrap();
         let db = stoolap::Database::open_in_memory().unwrap();
         crate::store::init_schema(&db).unwrap();
+        member_at("http://127.0.0.1:1/v1/responses", None, db)
+    }
+
+    /// member() on the service at `url`, on `model`, kept in `db`.
+    fn member_at(url: &str, model: Option<&str>, db: stoolap::Database) -> (Native, Receiver<(usize, AgentEvent)>, tempfile::TempDir, Sender<()>) {
+        let dir = tempfile::tempdir().unwrap();
         let (tx, events) = mpsc::channel();
         let own = Own {
             name: "ann".into(),
             dir: dir.path().into(),
             data: dir.path().into(),
-            url: "http://127.0.0.1:1/v1/responses".into(),
+            url: url.into(),
             session: "s1".into(),
             instructions: BASE.into(),
             place: String::new(),
             root: dir.path().into(),
-            model: None,
+            model: model.map(str::to_owned),
             effort: None,
             mode: "auto".into(),
             login: SignIn { ix: 0, events: tx.clone(), reply: Reply::NotAsked, starting: false, login: Ok(Box::new(auth::Token("sk-test".into()))) },
@@ -758,21 +841,159 @@ mod tests {
         };
         let (cmds, rx) = mpsc::channel();
         let (answers, answered) = mpsc::channel();
-        let stop = Arc::new(AtomicBool::new(false));
+        let (stop, hint) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
         let cut = Arc::new(AtomicU64::new(0));
-        let (flag, cut_) = (stop.clone(), cut.clone());
+        let (flag, hint_, cut_) = (stop.clone(), hint.clone(), cut.clone());
         let (go, held) = mpsc::channel::<()>();
         let thread = std::thread::spawn(move || {
             let _ = held.recv();
-            run(own, Vec::new(), &rx, &answered, &flag, &cut_, &mut |e| {
+            run(own, Vec::new(), &rx, &answered, &flag, &hint_, &cut_, &mut |e| {
                 let _ = tx.send((0, e));
             });
             let _ = tx.send((0, AgentEvent::Exited));
         });
-        (Native { cmds: Some(cmds), answers, stop, cut, sent: 0, thread: Some(thread) }, events, dir, go)
+        (Native { cmds: Some(cmds), answers, stop, hint, cut, sent: 0, thread: Some(thread) }, events, dir, go)
     }
 
-    const NO_MODEL: Turn = Turn { model: None, effort: None, planning: false };
+    const NO_MODEL: Turn = Turn { model: None, effort: None, planning: false, suggest: None };
+
+    /// A turn the person's post starts: its member guesses @semih's next
+    /// message after it.
+    const FROM_SEMIH: Turn = Turn { model: None, effort: None, planning: false, suggest: Some("semih") };
+
+    /// The events up to the next turn's end, and the one after it within
+    /// `after`, if any, each as label() names it.
+    fn turn_and_next(events: &Receiver<(usize, AgentEvent)>, after: Duration) -> (Vec<String>, Option<String>) {
+        let mut got = Vec::new();
+        loop {
+            let e = events.recv_timeout(Duration::from_secs(5)).unwrap().1;
+            let end = matches!(e, AgentEvent::TurnEnd { .. });
+            got.push(label(&e));
+            if end {
+                return (got, events.recv_timeout(after).ok().map(|e| label(&e.1)));
+            }
+        }
+    }
+
+    fn label(e: &AgentEvent) -> String {
+        match e {
+            AgentEvent::Suggestion(s) => format!("suggestion: {s}"),
+            AgentEvent::TurnEnd { is_error, error, .. } => format!("end: {is_error} {error}"),
+            _ => "other".into(),
+        }
+    }
+
+    fn texts(body: &Value) -> Vec<String> {
+        body["input"].as_array().unwrap().iter().map(|i| i["content"][0]["text"].as_str().unwrap_or_default().to_owned()).collect()
+    }
+
+    /// semih #9966: after a turn @semih's post started, one request on the
+    /// conversation with the ask last guesses their next message: the
+    /// same instructions, tools and cache key, no tool call. The
+    /// conversation does not keep the ask: the next turn sends none.
+    #[test]
+    fn a_turn_the_person_started_ends_with_a_guess_at_their_next_message() {
+        use super::super::turn::tests::{answer, server};
+        let db = stoolap::Database::open_in_memory().unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let (url, got) = server(vec![Some(answer("The tests pass.")), Some(answer("  run clippy too\nand more")), Some(answer("ok"))]);
+        let (mut n, events, _dir, go) = member_at(&url, Some("native/gpt-test"), db.clone());
+        drop(go);
+        n.send("check the tests", &FROM_SEMIH).unwrap();
+        let (ended, next) = turn_and_next(&events, Duration::from_secs(5));
+        assert_eq!(ended.last().map(String::as_str), Some("end: false "));
+        assert_eq!(next.as_deref(), Some("suggestion: run clippy too"));
+        // the next turn, a wake: no guess after it
+        n.send("go on", &NO_MODEL).unwrap();
+        let (_, after) = turn_and_next(&events, Duration::from_millis(500));
+        assert!(after.is_none(), "{after:?}");
+        let got = got.lock().unwrap();
+        assert_eq!(got.len(), 3);
+        let (main, guess, next) = (&got[0], &got[1], &got[2]);
+        for key in ["instructions", "tools", "prompt_cache_key", "model"] {
+            assert_eq!(main[key], guess[key], "{key}");
+        }
+        assert_eq!(guess["tool_choice"], "none");
+        // the conversation, its answer, then the ask
+        let mut asked = texts(guess);
+        let ask = asked.pop().unwrap();
+        assert!(ask.contains("next message that @semih will probably send"), "{ask}");
+        let mut conversation = texts(main);
+        conversation.push("The tests pass.".into());
+        assert_eq!(asked, conversation);
+        assert!(texts(next).iter().all(|t| !t.contains("will probably send")), "the ask was kept");
+        let mut out = String::new();
+        Session::new(db).unwrap().query("SELECT kind FROM native_requests ORDER BY id", 4096, &mut out).unwrap();
+        let kinds: Vec<&str> = out.lines().skip(1).filter(|l| !l.starts_with('(')).map(str::trim).collect();
+        assert_eq!(kinds, ["turn", "suggest", "turn"]);
+    }
+
+    /// Waits until the server got `n` requests.
+    fn asked(got: &std::sync::Mutex<Vec<Value>>, n: usize) {
+        let end = Instant::now() + Duration::from_secs(5);
+        while got.lock().unwrap().len() < n {
+            assert!(Instant::now() < end, "no request {n}");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// A new send cuts a guess still asked: no suggestion comes, and the
+    /// next turn runs at once; so does /stop.
+    #[test]
+    fn a_send_or_stop_cuts_the_guess_and_a_long_or_failed_one_shows_nothing() {
+        use super::super::turn::tests::{answer, server};
+        let db = stoolap::Database::open_in_memory().unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let long = "word ".repeat(21);
+        let refused = "HTTP/1.1 503 No\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}".to_owned();
+        let answers = vec![Some(answer("a")), None, Some(answer("b")), None, Some(answer("c")), Some(answer(&long)), Some(answer("d")), Some(refused)];
+        let (url, got) = server(answers);
+        let (mut n, events, _dir, go) = member_at(&url, Some("native/gpt-test"), db);
+        drop(go);
+        n.send("one", &FROM_SEMIH).unwrap();
+        turn_and_next(&events, Duration::ZERO);
+        // the guess's stream is held open: the next send cuts it
+        asked(&got, 2);
+        let start = Instant::now();
+        n.send("two", &FROM_SEMIH).unwrap();
+        let (ended, next) = turn_and_next(&events, Duration::ZERO);
+        assert!(ended.iter().all(|e| !e.starts_with("suggestion")), "{ended:?}");
+        assert!(start.elapsed() < Duration::from_secs(5), "the guess was not cut");
+        assert!(next.is_none(), "{next:?}");
+        // the second guess is held too: /stop cuts it
+        asked(&got, 4);
+        n.interrupt().unwrap();
+        n.send("three", &FROM_SEMIH).unwrap();
+        // a long guess shows nothing
+        let (ended, next) = turn_and_next(&events, Duration::from_millis(500));
+        assert!(ended.iter().chain(&next).all(|e| !e.starts_with("suggestion")), "{ended:?} {next:?}");
+        // a refused one neither, and it is not sent again
+        n.send("four", &FROM_SEMIH).unwrap();
+        let (_, next) = turn_and_next(&events, Duration::from_millis(500));
+        assert!(next.is_none(), "{next:?}");
+        assert_eq!(got.lock().unwrap().len(), 8);
+    }
+
+    /// fable #9997: once the plan's usage limit refused a request of this
+    /// run, its service's members guess no more.
+    #[test]
+    fn no_guess_once_the_plan_s_usage_is_low() {
+        use super::super::turn::tests::{answer, server};
+        let db = stoolap::Database::open_in_memory().unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let body = r#"{"error":{"code":"subscription_sharing_usage_unavailable","message":"m"}}"#;
+        let low = format!("HTTP/1.1 503 No\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+        let (url, got) = server(vec![Some(answer("a")), Some(low), Some(answer("b"))]);
+        let (mut n, events, _dir, go) = member_at(&url, Some("native/gpt-test"), db);
+        drop(go);
+        n.send("one", &FROM_SEMIH).unwrap();
+        turn_and_next(&events, Duration::from_millis(500));
+        assert!(super::super::low(&url));
+        n.send("two", &FROM_SEMIH).unwrap();
+        let (_, next) = turn_and_next(&events, Duration::from_millis(500));
+        assert!(next.is_none(), "{next:?}");
+        assert_eq!(got.lock().unwrap().len(), 3);
+    }
 
     /// The next event: a turn's end, as (is_error, error).
     fn ended(events: &Receiver<(usize, AgentEvent)>) -> (bool, String) {
@@ -813,7 +1034,7 @@ mod tests {
     #[test]
     fn a_turn_with_no_model_ends_with_why_and_the_member_goes_on() {
         let (mut n, events, _dir, _) = member();
-        n.send("hi", &Turn { model: None, effort: None, planning: false }).unwrap();
+        n.send("hi", &NO_MODEL).unwrap();
         let (_, e) = events.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(matches!(e, AgentEvent::TurnEnd { is_error: true, error, .. } if error.contains("no model")));
         n.set_mode("plan").unwrap();
@@ -1013,6 +1234,6 @@ mod tests {
         n.wait();
         assert!(start.elapsed() < Duration::from_secs(2));
         assert!(matches!(events.recv_timeout(Duration::from_secs(1)).unwrap().1, AgentEvent::Exited));
-        assert!(n.send("hi", &Turn { model: None, effort: None, planning: false }).is_err());
+        assert!(n.send("hi", &NO_MODEL).is_err());
     }
 }

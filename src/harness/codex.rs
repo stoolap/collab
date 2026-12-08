@@ -127,7 +127,7 @@ fn btw(l: &Launch, side: super::SideQuestion) -> io::Result<super::SideRun> {
     fork["excludeTurns"] = true.into();
     fork["approvalPolicy"] = "never".into();
     fork["sandbox"] = "read-only".into();
-    let turn = turn_start(&super::side_prompt(&side), &Turn { model: l.model, effort: l.effort, planning: false });
+    let turn = turn_start(&super::side_prompt(&side), &Turn { model: l.model, effort: l.effort, planning: false, suggest: None });
     let (command, hook) = server(l, true)?;
     Ok(super::SideRun::Exchange(Box::new(move || side_run(command, hook, fork, turn, Duration::from_secs(90)))))
 }
@@ -1331,7 +1331,7 @@ mod tests {
         rpc.heard(&hooks("h")).unwrap();
         rpc.heard(&json!({"id": 3, "result": {"thread": {"id": "t1"}, "model": "m"}})).unwrap();
         sink.take();
-        let turn = |effort| turn_start("hi", &Turn { model: None, effort, planning: false });
+        let turn = |effort| turn_start("hi", &Turn { model: None, effort, planning: false, suggest: None });
         rpc.request("turn/start", turn(Some("low"))).unwrap();
         rpc.request("turn/start", turn(None)).unwrap();
         let sent = sink.take();
@@ -1356,13 +1356,13 @@ mod tests {
     /// approval's decision.
     #[test]
     fn codex_is_sent_what_it_was_before_the_split() {
-        let turn = Turn { model: Some("openai/gpt-6.2-sol"), effort: Some("high"), planning: true };
+        let turn = Turn { model: Some("openai/gpt-6.2-sol"), effort: Some("high"), planning: true, suggest: None };
         assert_eq!(
             turn_start("hi", &turn).to_string(),
             r#"{"input":[{"type":"text","text":"hi"}],"collaborationMode":"plan","model":"gpt-6.2-sol","effort":"high"}"#
         );
         // collab's default model and effort: the thread's own
-        let bare = Turn { model: None, effort: None, planning: false };
+        let bare = Turn { model: None, effort: None, planning: false, suggest: None };
         assert_eq!(turn_start("hi", &bare).to_string(), r#"{"input":[{"type":"text","text":"hi"}],"collaborationMode":"default"}"#);
         let v = Value::Null;
         let allow = |always| Answer::Allow { input: &v, suggestions: &v, always };

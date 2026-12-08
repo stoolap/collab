@@ -45,6 +45,29 @@ use serde_json::Value;
 /// collab sends no new request until the person chooses Retry (task 958).
 pub const USAGE_LIMIT: &str = "subscription_sharing_usage_limit_exceeded";
 
+/// The code of the refusal that says the plan's usage is not available now.
+pub const USAGE_UNAVAILABLE: &str = "subscription_sharing_usage_unavailable";
+
+/// The services (their urls) that refused a request of this process with
+/// USAGE_LIMIT or USAGE_UNAVAILABLE: the plan's usage is low, and their
+/// members make no suggestion until collab starts again (fable #9997).
+static LOW: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Marks `url`'s plan usage as low when `code` says so.
+pub(crate) fn mark_low(url: &str, code: Option<&str>) {
+    if matches!(code, Some(USAGE_LIMIT | USAGE_UNAVAILABLE)) {
+        let mut low = LOW.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !low.iter().any(|u| u == url) {
+            low.push(url.to_owned());
+        }
+    }
+}
+
+/// Whether a request to `url` found the plan's usage low in this process.
+pub(crate) fn low(url: &str) -> bool {
+    LOW.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().any(|u| u == url)
+}
+
 /// A call the model made to one of collab's own tools (post, read, task …).
 pub struct Call<'a> {
     /// The member's session: a call is known again by it and `id`.

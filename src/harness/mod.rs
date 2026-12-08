@@ -200,6 +200,16 @@ pub(super) fn side_prompt(side: &SideQuestion) -> String {
     prompt
 }
 
+/// What asks a member for `human`'s next message, after its turn (task 978;
+/// fable #9997).
+pub(super) fn suggest_prompt(human: &str) -> String {
+    format!(
+        "[collab] Do not answer this message and do not use a tool. Write the next message that @{human} will probably send to you. \
+         Write it as @{human} writes, in the language of @{human}'s last message. Write one line of at most 12 words. \
+         Write only that message. If you cannot tell, write nothing."
+    )
+}
+
 #[derive(Debug)]
 pub enum SideAnswer {
     Text { text: String, cost: Option<f64>, cached: u64 },
@@ -273,6 +283,9 @@ pub struct Turn<'a> {
     pub effort: Option<&'a str>,
     /// Its plan waits for approval: the turn is in plan mode.
     pub planning: bool,
+    /// The person whose message starts the turn: a member that makes its
+    /// own suggestions guesses their next message after it (task 978).
+    pub suggest: Option<&'a str>,
 }
 
 /// The person's answer to a permission request.
