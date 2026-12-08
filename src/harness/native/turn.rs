@@ -29,6 +29,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use serde_json::value::RawValue;
 
+use super::auth::Login;
 use super::http::Error;
 use super::permit::{self, Decision};
 use super::responses::{self, Event};
@@ -46,6 +47,57 @@ const SHELL_TIME_MAX: u64 = 600_000;
 
 /// How long the stream may say nothing before the turn fails.
 const IDLE: Duration = Duration::from_secs(300);
+
+/// The waits before a request is sent again after the service said it
+/// cannot serve the plan now (503): few and short, as its errors page asks.
+const BUSY: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)];
+
+/// Who sends the requests (semih #9279).
+const AGENT: &str = concat!("collab/", env!("CARGO_PKG_VERSION"));
+
+/// POSTs `body` to `url` with `login`'s token and tells `on` the answer's
+/// events, as responses::stream. A refusal before the stream starts is
+/// sent again: a 401 once, when `login` gives a new token; a 503 after
+/// each of BUSY's waits. A wait ends at /stop.
+pub fn send(url: &str, login: &mut dyn Login, body: &[u8], stop: &AtomicBool, mut on: impl FnMut(Event<'_>)) -> Result<responses::Usage, Error> {
+    let (mut renewed, mut busy) = (false, BUSY.iter());
+    loop {
+        let token = login.access(stop).map_err(Error::Failed)?;
+        let bearer = format!("Bearer {token}");
+        let got = responses::stream(url, &[("Authorization", &bearer), ("User-Agent", AGENT)], body, stop, IDLE, &mut on);
+        match &got {
+            Err(Error::Status(401, _)) if !renewed => {
+                renewed = true;
+                if login.refused(&token, stop).map_err(Error::Failed)? {
+                    continue;
+                }
+            }
+            Err(Error::Status(503, _)) => {
+                if let Some(wait) = busy.next() {
+                    pause(*wait, stop)?;
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        return got;
+    }
+}
+
+/// Waits `d`, or until /stop.
+fn pause(d: Duration, stop: &AtomicBool) -> Result<(), Error> {
+    let end = std::time::Instant::now() + d;
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return Err(Error::Stopped);
+        }
+        let left = end.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            return Ok(());
+        }
+        std::thread::sleep(left.min(Duration::from_millis(100)));
+    }
+}
 
 /// The tokens a context holds when it is compacted before the next
 /// request: codex's limit for a 272K window, 90% of its usable 95%. A
@@ -67,7 +119,7 @@ pub struct Answered {
 /// its calls, and how /stop and the person's answers reach it.
 pub struct Member<'a> {
     pub url: &'a str,
-    pub headers: &'a [(&'a str, &'a str)],
+    pub login: &'a mut dyn Login,
     pub name: &'a str,
     /// Its session: the calls' key and the prompt cache's.
     pub session: &'a str,
@@ -114,7 +166,7 @@ pub fn specs(collab: &[Value]) -> Box<RawValue> {
 #[allow(clippy::too_many_arguments)]
 pub fn aside(
     url: &str,
-    headers: &[(&str, &str)],
+    login: &mut dyn Login,
     model: &str,
     effort: Option<&str>,
     instructions: &str,
@@ -147,7 +199,7 @@ pub fn aside(
                 stop.store(true, Ordering::Relaxed);
             }
         });
-        let got = responses::stream(url, headers, &body, stop, IDLE, |e| {
+        let got = send(url, login, &body, stop, |e| {
             if let Event::Text(d) = e {
                 text.push_str(d);
             }
@@ -347,13 +399,12 @@ impl Member<'_> {
                 Ok(b) => b,
                 Err(e) => return self.end(format!("the request: {e}"), &items[kept..], emit),
             };
-            let got = responses::stream(self.url, self.headers, &body, self.stop, IDLE, |e| match e {
+            let got = send(self.url, self.login, &body, self.stop, |e| match e {
                 Event::Text(d) => {
                     said.push_str(d);
                     emit(AgentEvent::Delta(d.to_owned()));
                 }
                 Event::Summary(d) => thought.push_str(d),
-                Event::Limits(l) => emit(AgentEvent::Limits(l)),
                 Event::Item(raw) => {
                     let Ok(it) = serde_json::from_str::<Item>(raw.get()) else { return };
                     match &*it.kind {
@@ -491,8 +542,7 @@ impl Member<'_> {
             list.pop();
             let body = body.map_err(|e| format!("the compaction's request: {e}"))?;
             let (mut summary, mut n) = (None, 0);
-            let got = responses::stream(self.url, self.headers, &body, self.stop, IDLE, |e| match e {
-                Event::Limits(l) => emit(AgentEvent::Limits(l)),
+            let got = send(self.url, self.login, &body, self.stop, |e| match e {
                 Event::Item(raw) if serde_json::from_str::<Item>(raw.get()).is_ok_and(|it| it.kind == "compaction") => {
                     n += 1;
                     summary.get_or_insert_with(|| raw.to_owned());
@@ -745,9 +795,10 @@ mod tests {
         let mut tools = NoTools(Vec::new());
         // the group's data, with no rule of its own, apart from the worktree
         let data = tempfile::tempdir().unwrap();
+        let mut login = super::super::auth::Token("t".into());
         let mut m = Member {
             url,
-            headers: &[],
+            login: &mut login,
             name: "ann",
             session: "s1",
             dir,
@@ -1025,7 +1076,9 @@ mod tests {
         let store = db();
         let (url, got) = server(vec![Some(answer("it builds"))]);
         let input = vec![item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "does it build?"}]}))];
-        let (text, _) = aside(&url, &[], "gpt-test", Some("low"), "Work.", &input, &specs(&[]), "s1", Duration::from_secs(10)).unwrap();
+        let (text, _) =
+            aside(&url, &mut super::super::auth::Token("t".into()), "gpt-test", Some("low"), "Work.", &input, &specs(&[]), "s1", Duration::from_secs(10))
+                .unwrap();
         assert_eq!(text, "it builds");
         let req = &got.lock().unwrap()[0];
         // the member's tools and cache key, so the prompt cache serves it
@@ -1041,7 +1094,7 @@ mod tests {
         let (url, _got) = server(vec![None]);
         let input = vec![item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "does it build?"}]}))];
         let start = Instant::now();
-        let r = aside(&url, &[], "gpt-test", None, "Work.", &input, &specs(&[]), "s1", Duration::from_millis(300));
+        let r = aside(&url, &mut super::super::auth::Token("t".into()), "gpt-test", None, "Work.", &input, &specs(&[]), "s1", Duration::from_millis(300));
         assert!(matches!(r, Err(Error::Bad(why)) if why.contains("in time")));
         assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
     }

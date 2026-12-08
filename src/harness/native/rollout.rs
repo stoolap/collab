@@ -29,6 +29,12 @@ use serde_json::value::RawValue;
 /// How many forks deep a thread's parents are read.
 const FORKS_MAX: usize = 16;
 
+/// codex's home, whose sessions/ holds the rollouts: $CODEX_HOME, else
+/// ~/.codex.
+pub fn home() -> Option<PathBuf> {
+    std::env::var_os("CODEX_HOME").map(PathBuf::from).or_else(|| std::env::home_dir().map(|h| h.join(".codex")))
+}
+
 /// What codex puts first in a user message of its own, not the user's.
 const CONTEXT: &str = "<environment_context>";
 

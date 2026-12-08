@@ -37,13 +37,17 @@ enum Reply {
     Sse(String),
     /// One text delta, then the stream stays open: only /stop ends it.
     Hold,
+    /// A refusal: its status and JSON body.
+    Refuse(u16, Value),
 }
 
 /// The fake Responses server: each request takes the next reply, else a
-/// plain "ok" answer; each request's body is kept whole, as sent.
+/// plain "ok" answer; each request's head and body are kept whole, as
+/// sent.
 struct Fake {
     url: String,
     replies: Arc<Mutex<VecDeque<Reply>>>,
+    heads: Arc<Mutex<Vec<String>>>,
     bodies: Arc<Mutex<Vec<String>>>,
 }
 
@@ -52,16 +56,16 @@ impl Fake {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/v1", l.local_addr().unwrap());
         let replies = Arc::new(Mutex::new(VecDeque::new()));
-        let bodies = Arc::new(Mutex::new(Vec::new()));
-        let (r, b) = (replies.clone(), bodies.clone());
+        let (heads, bodies) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
+        let (r, h, b) = (replies.clone(), heads.clone(), bodies.clone());
         std::thread::spawn(move || {
             for s in l.incoming() {
                 let Ok(mut s) = s else { return };
-                let (r, b) = (r.clone(), b.clone());
+                let (r, h, b) = (r.clone(), h.clone(), b.clone());
                 // a held stream does not hold the next request
                 std::thread::spawn(move || {
                     let mut rd = BufReader::new(s.try_clone().unwrap());
-                    let mut len = 0;
+                    let (mut len, mut head) = (0, String::new());
                     loop {
                         let mut line = String::new();
                         if rd.read_line(&mut line).unwrap_or(0) == 0 {
@@ -73,9 +77,12 @@ impl Fake {
                         if line == "\r\n" {
                             break;
                         }
+                        head.push_str(&line);
                     }
                     let mut body = vec![0; len];
                     rd.read_exact(&mut body).unwrap();
+                    // the head first: a test that waits for the body reads both
+                    h.lock().unwrap().push(head);
                     b.lock().unwrap().push(String::from_utf8(body).unwrap());
                     let reply = r.lock().unwrap().pop_front().unwrap_or_else(|| Reply::Sse(answer("ok")));
                     let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
@@ -88,11 +95,20 @@ impl Fake {
                             let _ = s.write_all(format!("{head}data: {delta}\n\n").as_bytes());
                             std::thread::sleep(Duration::from_secs(30));
                         }
+                        Reply::Refuse(status, body) => {
+                            let body = body.to_string();
+                            let _ =
+                                write!(s, "HTTP/1.1 {status} No\r\nx-request-id: req-1\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+                        }
                     }
                 });
             }
         });
-        Fake { url, replies, bodies }
+        Fake { url, replies, heads, bodies }
+    }
+
+    fn head(&self, n: usize) -> String {
+        self.heads.lock().unwrap()[n].clone()
     }
 
     fn then(&self, reply: Reply) {
@@ -180,14 +196,19 @@ fn tell(
 fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     let tmp = tempfile::tempdir().unwrap();
     let fake = Fake::start();
-    // a fake login whose requests go to the fake service, as codex's
-    // openai_base_url sends them
+    // with no login, a member does not start, and says how to sign in
     let codex = tmp.path().join("codex");
     std::fs::create_dir(&codex).unwrap();
-    std::fs::write(codex.join("auth.json"), r#"{"OPENAI_API_KEY": "sk-test"}"#).unwrap();
-    std::fs::write(codex.join("config.toml"), format!("openai_base_url = \"{}\"\n", fake.url)).unwrap();
-    // the one test in this binary: no other thread reads the environment
+    // the one test in this binary: no other thread reads the environment;
+    // the codex home holds no thread to go on with
     unsafe { std::env::set_var("CODEX_HOME", &codex) };
+    let not = collab::harness::native::auth::login().err();
+    assert_eq!(not.as_deref(), Some(collab::harness::native::auth::NOT_SIGNED_IN));
+    // a fake token whose requests go to the fake service
+    unsafe {
+        std::env::set_var("COLLAB_NATIVE_URL", &fake.url);
+        std::env::set_var("COLLAB_NATIVE_TOKEN", "fake-token");
+    }
     let root = tmp.path().join("repo");
     std::fs::create_dir(&root).unwrap();
     let paths = Paths::new(root.clone(), tmp.path().join("sock"));
@@ -212,6 +233,15 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     let f = fields(&first);
     assert_eq!(f["model"].get(), r#""gpt-test""#);
     assert_eq!(f["prompt_cache_key"].get(), format!("\"{session}\""));
+    assert_eq!((f["store"].get(), f["stream"].get()), ("false", "true"));
+    // the head: the Responses route, the token, collab by name, no other
+    // id of its own
+    let head = fake.head(0);
+    assert!(head.starts_with("POST /v1/responses HTTP/1.1\r\n"), "{head}");
+    assert!(head.contains("\r\nAuthorization: Bearer fake-token\r\n"), "{head}");
+    assert!(head.contains(&format!("\r\nUser-Agent: collab/{}\r\n", env!("CARGO_PKG_VERSION"))), "{head}");
+    let names: Vec<String> = head.lines().skip(1).filter_map(|l| Some(l.split_once(':')?.0.to_ascii_lowercase())).collect();
+    assert_eq!(names, ["host", "content-type", "content-length", "connection", "authorization", "user-agent"], "{head}");
 
     // a collab tool: the post is in the group once
     fake.then(Reply::Sse(call("p1", "post", serde_json::json!({"kind": "finding", "body": "from the fake"}))));
@@ -275,6 +305,49 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     for field in ["instructions", "tools", "prompt_cache_key"] {
         assert_eq!(fields(&before)[field].get(), fields(&resumed)[field].get(), "{field} changed over the restart");
     }
+
+    // the plan's refusals, as the errors page says to meet them
+    let error = |code: &str, param: &str| serde_json::json!({"error": {"code": code, "message": "m", "param": param}});
+    // usage not available now: sent again after a wait, and the turn goes on
+    fake.then(Reply::Refuse(503, error("subscription_sharing_usage_unavailable", "")));
+    fake.then(Reply::Sse(answer("BACK")));
+    let n = fake.requests();
+    let (text, failed) = tell(&mut a, "Say BACK.", &paths, &opts, &tx, &rx);
+    assert!(failed.is_none() && text.contains("BACK"), "503: {text:?} {failed:?}");
+    assert_eq!(fake.requests(), n + 2);
+    assert_eq!(fake.body(n), fake.body(n + 1), "the request sent again is not the same");
+    // the others end the turn with the reason, and are not sent again
+    for (status, code, param, said) in [
+        (429, "subscription_sharing_usage_limit_exceeded", "", "usage limit reached"),
+        (400, "subscription_sharing_unsupported_capability", "tools", "does not support tools"),
+        (401, "subscription_sharing_invalid_user", "", "refused the login (request id req-1)"),
+        (403, "subscription_sharing_user_not_eligible", "", "cannot use its plan"),
+    ] {
+        fake.then(Reply::Refuse(status, error(code, param)));
+        let n = fake.requests();
+        let (_, failed) = tell(&mut a, "Say OK.", &paths, &opts, &tx, &rx);
+        assert!(failed.as_deref().is_some_and(|f| f.contains(said)), "{code}: {failed:?}");
+        assert_eq!(fake.requests(), n + 1, "{code} was sent again");
+    }
+    // /stop in the wait before a request is sent again: the turn ends at
+    // once, and sends nothing more
+    for _ in 0..4 {
+        fake.then(Reply::Refuse(503, error("subscription_sharing_user_unavailable", "")));
+    }
+    let n = fake.requests();
+    a.tell(0, "Say OK.".into(), &paths, &opts, 0, &tx).unwrap();
+    let end = Instant::now() + Duration::from_secs(10);
+    while fake.requests() == n {
+        assert!(Instant::now() < end, "no request");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    a.interrupt().unwrap();
+    let stopped = Instant::now();
+    let (_, failed) = turn(&mut a, &rx, |_, _| {});
+    assert!(stopped.elapsed() < Duration::from_millis(900), "the wait ended {:?} after /stop", stopped.elapsed());
+    assert!(failed.is_none(), "a stopped turn is no error: {failed:?}");
+    assert_eq!(fake.requests(), n + 1, "a request went after /stop");
+    fake.replies.lock().unwrap().clear();
 
     // /stop on a stream that stays open: the turn ends at once
     fake.then(Reply::Hold);

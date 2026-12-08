@@ -14,8 +14,11 @@
 
 //! A native member on the live service (task 922, semih #9173): a small
 //! turn with one shell call, then a second turn for the prompt cache. It
-//! uses the ChatGPT login in codex's home and the plan's quota, so it runs
-//! only when asked: `cargo test --test real_native -- --ignored`. The
+//! uses the Sign in with ChatGPT login (`collab login codex`) and the
+//! plan's quota on api.openai.com, so it runs only when asked:
+//! `cargo test --test real_native -- --ignored`. The record here is still
+//! the one from the ChatGPT backend (task 922); the next pilot run on
+//! api.openai.com records it again (task 933). The
 //! pilot's requests are counted over all its runs (#9176): each run needs
 //! semih's OK for its requests, and a run that fails is fixed against the
 //! record, not run again.
@@ -33,11 +36,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use collab::harness::native::auth::{self, Auth};
 use collab::harness::native::responses::{self, Event};
 use serde_json::{Map, Value};
 
-/// The plan's limit headers, as responses.rs reads them.
+/// The plan's limit headers that the ChatGPT backend sent (task 922); a
+/// record keeps them, to show whether api.openai.com sends them too.
 const LIMITS: [&str; 7] = [
     "x-codex-primary-used-percent",
     "x-codex-primary-window-minutes",
@@ -53,26 +56,8 @@ const LIMITS: [&str; 7] = [
 const KEPT: [&str; 11] =
     [LIMITS[0], LIMITS[1], LIMITS[2], LIMITS[3], LIMITS[4], LIMITS[5], LIMITS[6], "openai-model", "x-reasoning-included", "x-codex-turn-state", "x-request-id"];
 
-/// The service the pilot is approved for: the ChatGPT login's.
-const CHATGPT: &str = "https://chatgpt.com/backend-api/codex";
-
 fn fixtures() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/native_live")
-}
-
-/// The login in `home` and the service its requests go to, when they are
-/// the ones the pilot is approved for: a ChatGPT login, on the ChatGPT
-/// service. Else why not, before any request or refresh.
-fn pilot_target(home: &Path) -> Result<(Auth, String), String> {
-    let login = Auth::load(home).map_err(|e| format!("no codex login: {e}"))?;
-    if login.base_url() != CHATGPT {
-        return Err("the pilot is approved for a ChatGPT login only, not an API key".into());
-    }
-    let service = auth::base_url(home, &login)?;
-    if service != CHATGPT {
-        return Err(format!("config.toml's openai_base_url sends the requests to {service}; the pilot is approved for {CHATGPT} only"));
-    }
-    Ok((login, service))
 }
 
 /// The data of each event in an SSE body, as JSON.
@@ -159,7 +144,7 @@ mod live {
 
     use collab::agents::{Agent, AgentEvent, Options};
     use collab::harness::Kind;
-    use collab::harness::native::http;
+    use collab::harness::native::{auth, http};
     use collab::paths::Paths;
     use collab::server;
 
@@ -273,27 +258,21 @@ mod live {
     #[test]
     #[ignore = "a live request on the ChatGPT login: cargo test --test real_native -- --ignored"]
     fn a_native_member_takes_a_live_turn_with_a_shell_call() {
-        let real = auth::home().expect("no codex home");
-        let (mut login, service) = pilot_target(&real).unwrap_or_else(|why| panic!("{why}"));
-        // the member's own refresh would write the temporary home: a
-        // refresh the test's turns could need is made first, in codex's
-        // own home
-        let later = chrono::Utc::now().timestamp() + 30 * 60;
-        if login.stale_at(later) {
-            login.refresh(&real, auth::REFRESH_URL, &AtomicBool::new(false)).expect("the refresh failed: run `codex login`");
-        }
-        assert!(!login.stale_at(later), "the login ends within 30 minutes: run `codex login`");
-        let proxy = Proxy::start(service);
+        let mut login = auth::signed_in().unwrap_or_else(|why| panic!("{why}"));
+        let token = login.access(&AtomicBool::new(false)).unwrap_or_else(|why| panic!("{why}"));
+        let proxy = Proxy::start(auth::SERVICE.into());
 
-        // a codex home whose auth.json is the real one, linked, not
-        // copied, and whose config sends the requests to the proxy
+        // the member sends its requests to the proxy, with the token; an
+        // empty codex home holds no thread to go on with
         let tmp = tempfile::tempdir().unwrap();
         let codex = tmp.path().join("codex");
         std::fs::create_dir(&codex).unwrap();
-        std::os::unix::fs::symlink(real.join("auth.json"), codex.join("auth.json")).unwrap();
-        std::fs::write(codex.join("config.toml"), format!("openai_base_url = \"{}\"\n", proxy.url)).unwrap();
         // the one test here that reads the environment
-        unsafe { std::env::set_var("CODEX_HOME", &codex) };
+        unsafe {
+            std::env::set_var("CODEX_HOME", &codex);
+            std::env::set_var("COLLAB_NATIVE_URL", &proxy.url);
+            std::env::set_var("COLLAB_NATIVE_TOKEN", &token);
+        }
         let root = tmp.path().join("repo");
         std::fs::create_dir(&root).unwrap();
         let paths = Paths::new(root.clone(), tmp.path().join("sock"));
@@ -310,12 +289,11 @@ mod live {
         let mark = "native-pilot-42";
         let ask = format!("Run the shell command `echo {mark}` with the shell tool. Then reply with its output only.");
         a.tell(0, ask, &paths, &opts, 0, &tx).unwrap();
-        let (mut text, mut calls, mut result, mut limits, mut context) = (String::new(), Vec::new(), String::new(), None, 0);
+        let (mut text, mut calls, mut result, mut context) = (String::new(), Vec::new(), String::new(), 0);
         let failed = turn(&mut a, &rx, |e| match e {
             AgentEvent::Text(t) => text.push_str(t),
             AgentEvent::ToolUse { name, input, .. } => calls.push((name.clone(), input.clone())),
             AgentEvent::ToolResult { text, .. } => result.push_str(text),
-            AgentEvent::Limits(l) => limits = Some(l.clone()),
             AgentEvent::Context(n, _) => context = *n,
             _ => {}
         });
@@ -325,7 +303,6 @@ mod live {
         assert!(matches!(&shell[..], [(_, input)] if input["command"].as_str().is_some_and(|c| c.contains(mark))), "calls: {calls:?}");
         assert!(result.contains(mark), "the command's output: {result:?}");
         assert!(text.contains(mark), "the answer: {text:?}");
-        assert!(limits.as_ref().is_some_and(|l| !l.is_empty()), "no x-codex-* limits: {limits:?}");
         assert!(context > 0, "no usage");
 
         // turn 2: the same prefix, so the prompt cache serves it
@@ -333,7 +310,6 @@ mod live {
         let failed = turn(&mut a, &rx, |_| {});
         assert!(failed.is_none(), "turn 2 failed: {failed:?}");
         a.kill();
-        assert!(codex.join("auth.json").symlink_metadata().unwrap().file_type().is_symlink(), "the member refreshed the login in the temporary home");
 
         // the member reads an answer's end before the service closes it:
         // the proxy keeps it a little after the turn ends
@@ -397,7 +373,6 @@ fn the_fake_service_sends_what_the_live_one_sent() {
 
     // and the parser reads each answer as it came, from a local server
     for (i, answer) in answers.into_iter().enumerate() {
-        assert!(split(&answer).0.contains("x-codex-primary-used-percent"), "answer {i} has no limits");
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/responses", l.local_addr().unwrap());
         std::thread::spawn(move || {
@@ -409,14 +384,14 @@ fn the_fake_service_sends_what_the_live_one_sent() {
             }
             let _ = s.write_all(&answer);
         });
-        let (mut limits, mut items) = (false, 0);
-        let got = responses::stream(&url, &[], b"{}", &AtomicBool::new(false), Duration::from_secs(10), |e| match e {
-            Event::Limits(l) => limits = !l.is_empty(),
-            Event::Item(_) => items += 1,
-            _ => {}
+        let mut items = 0;
+        let got = responses::stream(&url, &[], b"{}", &AtomicBool::new(false), Duration::from_secs(10), |e| {
+            if let Event::Item(_) = e {
+                items += 1;
+            }
         });
         let used = got.unwrap_or_else(|e| panic!("answer {i}: {e}"));
-        assert!(limits && items > 0 && used.input > 0, "answer {i}: limits {limits}, items {items}, {used:?}");
+        assert!(items > 0 && used.input > 0, "answer {i}: items {items}, {used:?}");
     }
 }
 
@@ -467,19 +442,4 @@ fn redact_takes_ids_out_of_keys_and_values() {
         serde_json::json!({"attribution": {"items": {"redacted-0": {"input_tokens": 15}}},
             "id": "redacted", "note": "redacted", "call_id": null, "input_tokens": 3, "cache_write_tokens": 0})
     );
-}
-
-/// The pilot sends nothing with a login or to a service it is not
-/// approved for (fake logins, no request).
-#[test]
-fn the_pilot_refuses_an_api_key_or_another_service() {
-    let home = tempfile::tempdir().unwrap();
-    let write = |name: &str, text: &str| std::fs::write(home.path().join(name), text).unwrap();
-    write("auth.json", r#"{"OPENAI_API_KEY": "sk-fake"}"#);
-    assert!(pilot_target(home.path()).unwrap_err().contains("API key"));
-    write("auth.json", r#"{"auth_mode": "chatgpt", "tokens": {"access_token": "at-fake", "refresh_token": "rt-fake", "account_id": "acct-fake"}}"#);
-    let (_, service) = pilot_target(home.path()).unwrap();
-    assert_eq!(service, CHATGPT);
-    write("config.toml", "openai_base_url = \"https://proxy.example/v1\"\n");
-    assert!(pilot_target(home.path()).unwrap_err().contains("proxy.example"));
 }

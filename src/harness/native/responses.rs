@@ -24,7 +24,6 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 
 use super::http::{self, Error};
-use crate::agents::Limit;
 
 /// What the stream tells as it comes.
 #[derive(Debug)]
@@ -36,51 +35,54 @@ pub enum Event<'a> {
     /// An output item whole: a message, a reasoning, a function call; as
     /// the model sent it, to be sent back as it is.
     Item(&'a RawValue),
-    /// The plan's limits, from the answer's head: told first, also for an
-    /// answer refused (429).
-    Limits(Vec<Limit>),
 }
 
-/// The headers the plan's limits come in: each window's used percent,
-/// length in minutes and end, then whether a limit is reached.
-const LIMIT_HEADERS: [&str; 7] = [
-    "x-codex-primary-used-percent",
-    "x-codex-primary-window-minutes",
-    "x-codex-primary-reset-at",
-    "x-codex-secondary-used-percent",
-    "x-codex-secondary-window-minutes",
-    "x-codex-secondary-reset-at",
-    "x-codex-rate-limit-reached-type",
-];
+/// The header that names a request: a refused login's report gives it.
+const REQUEST_ID: &str = "x-request-id";
 
-/// The plan's limits in an answer's x-codex-* headers, read as the Codex
-/// wrapper reads app-server's (codex.rs `limits`); none when it sent none.
-fn limits(res: &http::Response) -> Option<Vec<Limit>> {
-    let h = |name: &str| res.header(name).map(str::trim);
-    // (used %, window in minutes, resets at): a window the head names
-    let windows: Vec<(f64, u64, i64)> = [&LIMIT_HEADERS[0..3], &LIMIT_HEADERS[3..6]]
-        .into_iter()
-        .filter_map(|w| {
-            let used = h(w[0])?.parse::<f64>().ok().filter(|u| u.is_finite())?;
-            let mins = h(w[1]).and_then(|m| m.parse().ok()).unwrap_or(0);
-            let resets = h(w[2]).and_then(|r| r.parse().ok());
-            (used != 0.0 || mins != 0 || resets.is_some()).then_some((used, mins, resets.unwrap_or(0)))
-        })
-        .collect();
-    if windows.is_empty() {
-        return None;
-    }
-    let reached = h(LIMIT_HEADERS[6]).is_some_and(|t| !t.is_empty());
-    // a limit reached names no window: the full one is, the other still has
-    // room; with none full, each is
-    let any_full = windows.iter().any(|w| w.0 >= 100.0);
-    let limit = |(used, mins, resets): (f64, u64, i64)| Limit {
-        name: super::super::codex::window_name(mins),
-        used: used / 100.0,
-        resets,
-        status: if reached && (used >= 100.0 || !any_full) { "rejected" } else { "allowed" }.into(),
+/// What a refusal with `code` means for the member, as the service's
+/// errors page says (developers.openai.com/siwc/token-sharing-open-source/
+/// errors-and-recovery); none for a code the page does not name.
+fn meaning(code: &str, param: Option<&str>) -> Option<String> {
+    Some(match code {
+        // "limit reached": collab waits, then tries again (tui retry_after)
+        "subscription_sharing_usage_limit_exceeded" => "the ChatGPT plan's usage limit reached: see the usage settings in ChatGPT".into(),
+        "subscription_sharing_usage_unavailable" | "subscription_sharing_user_unavailable" => format!("ChatGPT plan usage is not available now ({code})"),
+        "subscription_sharing_user_not_eligible" => "this ChatGPT account cannot use its plan in collab".into(),
+        "subscription_sharing_unsupported_capability" => {
+            format!("the ChatGPT plan does not support {}: collab does not send this request again", param.unwrap_or("a part of the request"))
+        }
+        "subscription_sharing_route_not_supported" => "the service does not accept this route for the ChatGPT plan".into(),
+        "subscription_sharing_invalid_user" => "the service refused the login".into(),
+        "chatpass_v2_scope_not_authorized" | "chatpass_v2_invalid_authorization_context" => format!("the login's grant does not allow this request ({code})"),
+        _ => return None,
+    })
+}
+
+/// A refusal's body: an error with a code, or a `detail` when the service
+/// refuses before it looks at the plan.
+#[derive(Default, Deserialize)]
+struct Refusal {
+    #[serde(default)]
+    error: Option<Failure>,
+    #[serde(default)]
+    detail: Option<String>,
+}
+
+/// Why the service refused a request with `status` and `body`; a refused
+/// login gives the request's id too.
+fn refusal(status: u16, body: &str, request: Option<&str>) -> String {
+    let r: Refusal = serde_json::from_str(body).unwrap_or_default();
+    let mut why = match r.error {
+        Some(e) => meaning(&e.code, e.param.as_deref()).unwrap_or(if e.message.is_empty() { e.code } else { e.message }),
+        None => r.detail.unwrap_or_else(|| body.to_owned()),
     };
-    Some(windows.into_iter().map(limit).collect())
+    if status == 401
+        && let Some(id) = request
+    {
+        why.push_str(&format!(" (request id {id})"));
+    }
+    why
 }
 
 /// The tokens a response took.
@@ -145,6 +147,8 @@ struct Failure {
     message: String,
     #[serde(default)]
     code: String,
+    #[serde(default)]
+    param: Option<String>,
 }
 
 /// The code a request longer than the model's context window is refused
@@ -178,10 +182,7 @@ fn stream_upto(
     event_max: usize,
     mut on: impl FnMut(Event<'_>),
 ) -> Result<Usage, Error> {
-    let mut res = http::post(url, headers, body, &LIMIT_HEADERS, stop, idle)?;
-    if let Some(l) = limits(&res) {
-        on(Event::Limits(l));
-    }
+    let mut res = http::post(url, headers, body, &[REQUEST_ID], stop, idle)?;
     if !(200..300).contains(&res.status) {
         // the status is the answer; a body cut short still has it
         let text = match res.text(16 << 10) {
@@ -191,7 +192,7 @@ fn stream_upto(
         if res.status == 400 && text.contains(FULL) {
             return Err(Error::Full);
         }
-        return Err(Error::Status(res.status, text));
+        return Err(Error::Status(res.status, refusal(res.status, &text, res.header(REQUEST_ID))));
     }
     let (mut line, mut data) = (Vec::with_capacity(4 << 10), Vec::with_capacity(4 << 10));
     loop {
@@ -236,7 +237,7 @@ fn event(data: &[u8], on: &mut impl FnMut(Event<'_>)) -> Result<Option<Usage>, E
         "response.failed" => {
             return Err(match d.response.and_then(|r| r.error) {
                 Some(e) if e.code == FULL => Error::Full,
-                Some(e) => Error::Failed(e.message),
+                Some(e) => Error::Failed(meaning(&e.code, e.param.as_deref()).unwrap_or(e.message)),
                 None => Error::Failed("the response failed".into()),
             });
         }
@@ -314,9 +315,6 @@ mod tests {
                 Event::Text(t) => format!("text {t}"),
                 Event::Summary(t) => format!("summary {t}"),
                 Event::Item(i) => format!("item {}", i.get()),
-                Event::Limits(l) => {
-                    format!("limits {}", l.iter().map(|l| format!("{} {} {} {}", l.name, l.used, l.resets, l.status)).collect::<Vec<_>>().join(", "))
-                }
             })
         });
         (r, got)
@@ -356,28 +354,30 @@ mod tests {
     }
 
     #[test]
-    fn the_plan_s_limits_come_first_from_the_head() {
-        let head = "x-codex-primary-used-percent: 42.5\r\nX-Codex-Primary-Window-Minutes: 300\r\nx-codex-primary-reset-at: 1796895171\r\n\
-                    x-codex-secondary-used-percent: 0\r\nx-codex-secondary-window-minutes: 10080\r\n";
-        let url = serve(move |mut s, _| write!(s, "HTTP/1.1 200 OK\r\n{head}content-length: {}\r\n\r\n{SSE}", SSE.len()).unwrap());
-        let (r, got) = collect(&url, &AtomicBool::new(false), Duration::from_secs(10));
-        assert!(r.is_ok());
-        assert_eq!(got[0], "limits codex_five_hour 0.425 1796895171 allowed, codex_seven_day 0 0 allowed");
-        // a 429 with one window full: that one is reached, the other not;
-        // many other headers before them change nothing
-        let other: String = (0..200).map(|i| format!("x-other-{i}: {i}\r\n")).collect();
-        let head = format!(
-            "{other}x-codex-primary-used-percent: 100\r\nx-codex-primary-window-minutes: 300\r\n\
-             x-codex-secondary-used-percent: 60\r\nx-codex-secondary-window-minutes: 10080\r\n\
-             x-codex-rate-limit-reached-type: rate_limit_reached\r\nx-codex-primary-used-percent: 5\r\n"
-        );
-        let url = serve(move |mut s, _| write!(s, "HTTP/1.1 429 Too Many Requests\r\n{head}content-length: 2\r\n\r\n{{}}").unwrap());
-        let (r, got) = collect(&url, &AtomicBool::new(false), Duration::from_secs(10));
-        assert!(matches!(r, Err(Error::Status(429, _))));
-        assert_eq!(got, ["limits codex_five_hour 1 0 rejected, codex_seven_day 0.6 0 allowed"]);
-        // a head with no limits tells none
-        let url = serve(|mut s, _| write!(s, "HTTP/1.1 200 OK\r\nx-codex-primary-used-percent: 0\r\ncontent-length: {}\r\n\r\n{SSE}", SSE.len()).unwrap());
-        assert!(!collect(&url, &AtomicBool::new(false), Duration::from_secs(10)).1[0].starts_with("limits"));
+    fn a_refusal_says_what_the_errors_page_says_of_its_code() {
+        let error = |code: &str, param: &str| serde_json::json!({"error": {"code": code, "message": "m", "param": param}}).to_string();
+        for (status, body, said) in [
+            (429, error("subscription_sharing_usage_limit_exceeded", ""), "usage limit reached"),
+            (503, error("subscription_sharing_usage_unavailable", ""), "not available now"),
+            (400, error("subscription_sharing_unsupported_capability", "tools[2]"), "does not support tools[2]"),
+            (403, error("subscription_sharing_route_not_supported", ""), "route"),
+            (403, error("subscription_sharing_user_not_eligible", ""), "cannot use its plan"),
+            (403, error("chatpass_v2_scope_not_authorized", ""), "grant"),
+            (401, error("subscription_sharing_invalid_user", ""), "refused the login (request id req-1)"),
+            (403, r#"{"detail":"not in this region"}"#.into(), "not in this region"),
+            (400, error("other", ""), "m"),
+        ] {
+            let url = serve(move |mut s, _| write!(s, "HTTP/1.1 {status} No\r\nx-request-id: req-1\r\ncontent-length: {}\r\n\r\n{body}", body.len()).unwrap());
+            match collect(&url, &AtomicBool::new(false), Duration::from_secs(10)).0 {
+                Err(Error::Status(s, why)) => assert!(s == status && why.contains(said), "{status}: {why}"),
+                other => panic!("{other:?}"),
+            }
+        }
+        // the limit in the stream, after it started
+        let failed =
+            "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"subscription_sharing_usage_limit_exceeded\",\"message\":\"m\"}}}\n\n";
+        let url = serve(move |s, _| chunked(s, failed, 64));
+        assert!(matches!(collect(&url, &AtomicBool::new(false), Duration::from_secs(10)).0, Err(Error::Failed(why)) if why.contains("usage limit reached")));
     }
 
     #[test]

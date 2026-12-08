@@ -30,7 +30,7 @@ use std::time::Duration;
 use serde_json::Value;
 use serde_json::value::RawValue;
 
-use super::auth::{self, Auth};
+use super::auth::{self, Login};
 use super::rollout;
 use super::turn::{Answered, Member, Settings, item};
 use super::{Call, Output, Tools};
@@ -134,15 +134,14 @@ struct Own {
     name: String,
     dir: PathBuf,
     data: PathBuf,
-    home: PathBuf,
-    /// Where its requests go: the login's service, or config.toml's.
+    /// Where its requests go: the service, or a test's fake one.
     url: String,
     session: String,
     instructions: String,
     model: Option<String>,
     effort: Option<String>,
     mode: String,
-    auth: Auth,
+    login: Box<dyn Login>,
     store: Session,
     /// The tokens its context held after the last answer; 0 at its start.
     context: u64,
@@ -180,8 +179,8 @@ fn doc_start(path: &Path) -> Option<String> {
 /// `ix`'s. It goes on with the conversation kept for its session, or a
 /// codex thread's from its rollout; else it begins a new one.
 pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<Started> {
-    let home = auth::home().ok_or_else(|| io::Error::other("no home directory for codex's login"))?;
-    let auth = Auth::load(&home).map_err(|e| io::Error::other(e.to_string()))?;
+    let (url, login) = auth::login().map_err(io::Error::other)?;
+    let home = rollout::home().ok_or_else(|| io::Error::other("no home directory for codex's threads"))?;
     let db = stoolap::Database::open(&l.paths.dsn).map_err(io::Error::other)?;
     let store = Session::new(db).map_err(io::Error::other)?;
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
@@ -191,19 +190,17 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         _ => resume(&store, &home, l.session, new)?,
     };
     let instructions = instructions(l);
-    let url = format!("{}/responses", auth::base_url(&home, &auth).map_err(io::Error::other)?);
     let own = Own {
         name: l.name.to_owned(),
         dir: l.dir.to_path_buf(),
         data: l.paths.data.clone(),
-        home,
-        url,
+        url: format!("{url}/responses"),
         session,
         instructions,
         model: l.model.map(str::to_owned),
         effort: l.effort.map(str::to_owned),
         mode: l.mode.to_owned(),
-        auth,
+        login,
         store,
         context: 0,
         // it joins the group here: one already connected is the start's error
@@ -247,12 +244,7 @@ fn instructions(l: &Launch) -> String {
 /// runs, the copy ends at its last reply, as no call in it is open there.
 fn btw(l: &Launch, side: SideQuestion) -> io::Result<SideRun> {
     let model = l.model.map(|m| FEATURES.typed(m).to_owned()).ok_or_else(|| io::Error::other("no model: pick native/<model>"))?;
-    let home = auth::home().ok_or_else(|| io::Error::other("no home directory for codex's login"))?;
-    let auth = Auth::load(&home).map_err(|e| io::Error::other(e.to_string()))?;
-    // a refresh here would race the member's own with one refresh token
-    if auth.stale() {
-        return Err(io::Error::other("codex's login is out of date: ask after the member's next turn renews it"));
-    }
+    let (url, mut login) = auth::login().map_err(io::Error::other)?;
     let store = Session::new(stoolap::Database::open(&l.paths.dsn).map_err(io::Error::other)?).map_err(io::Error::other)?;
     let mut items = Vec::new();
     store.items_of(side.session, &mut items).map_err(io::Error::other)?;
@@ -262,12 +254,11 @@ fn btw(l: &Launch, side: SideQuestion) -> io::Result<SideRun> {
     }
     items.push(item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": super::super::side_prompt(&side)}]})));
     let (instructions, session, effort) = (instructions(l), side.session.to_owned(), l.effort.map(str::to_owned));
-    let url = format!("{}/responses", auth::base_url(&home, &auth).map_err(io::Error::other)?);
+    let url = format!("{url}/responses");
     Ok(SideRun::Exchange(Box::new(move || {
-        let headers: Vec<(&str, &str)> = auth.headers().collect();
         let tools = tools();
         // the codex wrapper's side question ends after 90 s too
-        match super::turn::aside(&url, &headers, &model, effort.as_deref(), &instructions, &items, &tools, &session, Duration::from_secs(90)) {
+        match super::turn::aside(&url, &mut *login, &model, effort.as_deref(), &instructions, &items, &tools, &session, Duration::from_secs(90)) {
             Ok((text, _)) if text.trim().is_empty() => Ok(SideAnswer::Empty("no answer".into())),
             Ok((text, usage)) => Ok(SideAnswer::Text { text, cost: None, cached: usage.cached }),
             Err(e) => Err(io::Error::other(e.to_string())),
@@ -414,15 +405,9 @@ fn turn(
     stop: &AtomicBool,
     emit: &mut dyn FnMut(AgentEvent),
 ) {
-    if own.auth.stale()
-        && let Err(e) = own.auth.refresh(&own.home, auth::REFRESH_URL, stop)
-    {
-        return emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: e.to_string() });
-    }
-    let headers: Vec<(&str, &str)> = own.auth.headers().collect();
     let mut m = Member {
         url: &own.url,
-        headers: &headers,
+        login: &mut *own.login,
         name: &own.name,
         session: &own.session,
         dir: &own.dir,
@@ -569,19 +554,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let db = stoolap::Database::open_in_memory().unwrap();
         crate::store::init_schema(&db).unwrap();
-        std::fs::write(dir.path().join("auth.json"), r#"{"OPENAI_API_KEY": "sk-test"}"#).unwrap();
         let own = Own {
             name: "ann".into(),
             dir: dir.path().into(),
             data: dir.path().into(),
-            home: dir.path().into(),
             url: "http://127.0.0.1:1/v1/responses".into(),
             session: "s1".into(),
             instructions: BASE.into(),
             model: None,
             effort: None,
             mode: "auto".into(),
-            auth: Auth::load(dir.path()).unwrap(),
+            login: Box::new(auth::Token("sk-test".into())),
             store: Session::new(db).unwrap(),
             context: 0,
             collab: Collab(None),
