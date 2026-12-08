@@ -42,40 +42,64 @@ pub struct Ran {
     pub end: End,
 }
 
+/// What the reader thread gives: the output kept and the bytes past it.
+type Kept = io::Result<(Vec<u8>, usize)>;
+
 /// Runs `cmd` in the shell in `dir` until it exits, `timeout` passes or
 /// `stop` is set; then whatever is left of its group is killed. `started`
 /// is told its group's pid as it starts, to keep it; if it cannot, the
-/// command is ended and that is the error.
+/// command is ended and that is the error. Stopped before it starts, it
+/// never starts.
 pub fn run(cmd: &str, dir: &Path, timeout: Duration, stop: &AtomicBool, started: impl FnOnce(u32) -> io::Result<()>) -> io::Result<Ran> {
+    if stop.load(Ordering::Relaxed) {
+        return Ok(Ran { output: String::new(), end: End::Stopped });
+    }
     let mut c = crate::shell::merged(cmd);
     c.current_dir(dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     let mut child = proc::spawn_tied(&mut c)?;
     let pid = child.id();
-    let out = match started(pid) {
-        Ok(()) => child.stdout.take().ok_or_else(|| io::Error::other("the command's output was not piped")),
-        Err(e) => Err(e),
-    };
-    let mut out = match out {
-        Ok(out) => out,
-        Err(e) => {
-            let _ = proc::kill_groups(&[pid], false);
-            let _ = child.wait();
-            proc::ended(pid);
-            return Err(e);
-        }
-    };
-    let reader = std::thread::spawn(move || {
+    let watched = watch(&mut child, pid, timeout, stop, started);
+    // every way out once it runs: its leader or what it left, the group
+    // ends here, and the reader then sees its output close
+    let _ = proc::kill_groups(&[pid], false);
+    let _ = child.wait();
+    proc::ended(pid);
+    let (end, reader) = watched?;
+    let (kept, more) = reader.join().map_err(|_| io::Error::other("the command's output reader panicked"))??;
+    // valid UTF-8, the usual case, is taken as it is, not copied
+    let mut output = String::from_utf8(kept).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
+    if more > 0 {
+        output.push_str(&format!("\n[{more} bytes more not shown]"));
+    }
+    Ok(Ran { output, end })
+}
+
+/// `child` told to `started`, its output read on a thread of its own, and
+/// waited on until it exits, `timeout` passes or `stop` is set; `run` ends
+/// its group whatever comes of this.
+fn watch(
+    child: &mut std::process::Child,
+    pid: u32,
+    timeout: Duration,
+    stop: &AtomicBool,
+    started: impl FnOnce(u32) -> io::Result<()>,
+) -> io::Result<(End, std::thread::JoinHandle<Kept>)> {
+    started(pid)?;
+    let mut out = child.stdout.take().ok_or_else(|| io::Error::other("the command's output was not piped"))?;
+    let reader = std::thread::Builder::new().spawn(move || -> Kept {
         let (mut kept, mut more, mut buf) = (Vec::new(), 0usize, [0u8; 8192]);
-        while let Ok(n) = out.read(&mut buf) {
-            if n == 0 {
-                break;
-            }
+        loop {
+            let n = match out.read(&mut buf) {
+                Ok(0) => return Ok((kept, more)),
+                Ok(n) => n,
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(e),
+            };
             let room = KEEP.saturating_sub(kept.len()).min(n);
             kept.extend_from_slice(&buf[..room]);
             more += n - room;
         }
-        (kept, more)
-    });
+    })?;
     let start = Instant::now();
     let end = loop {
         if let Some(status) = child.try_wait()? {
@@ -89,18 +113,7 @@ pub fn run(cmd: &str, dir: &Path, timeout: Duration, stop: &AtomicBool, started:
         }
         std::thread::sleep(Duration::from_millis(20));
     };
-    // its leader or what it left: the group ends here either way, and the
-    // reader then sees its output close
-    let _ = proc::kill_groups(&[pid], false);
-    let _ = child.wait();
-    proc::ended(pid);
-    let (kept, more) = reader.join().unwrap_or_default();
-    // valid UTF-8, the usual case, is taken as it is, not copied
-    let mut output = String::from_utf8(kept).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
-    if more > 0 {
-        output.push_str(&format!("\n[{more} bytes more not shown]"));
-    }
-    Ok(Ran { output, end })
+    Ok((end, reader))
 }
 
 #[cfg(all(test, unix))]
@@ -161,6 +174,21 @@ mod tests {
         assert_eq!(ran.end, End::Stopped);
         assert!(!alive(-leader), "group {leader} lives on");
         assert!(!alive(child), "its background child {child} lives on");
+    }
+
+    #[test]
+    fn a_command_stopped_before_it_starts_never_runs() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut told = false;
+        let ran = run("touch ran", dir.path(), Duration::from_secs(10), &AtomicBool::new(true), |_| {
+            told = true;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(ran.end, End::Stopped);
+        assert!(!told, "started was told of a command that never ran");
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!dir.path().join("ran").exists());
     }
 
     #[test]
