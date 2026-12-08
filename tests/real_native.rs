@@ -180,6 +180,7 @@ mod live {
             let asked = Arc::new(AtomicUsize::new(0));
             let answers = Arc::new(Mutex::new(Vec::new()));
             let (sent, kept) = (asked.clone(), answers.clone());
+            let halt = AtomicBool::new(false);
             std::thread::spawn(move || {
                 for s in l.incoming() {
                     let Ok(mut s) = s else { return };
@@ -206,6 +207,12 @@ mod live {
                     }
                     let mut body = vec![0; len];
                     rd.read_exact(&mut body).unwrap();
+                    // after a 401, a 403 or a subscription_sharing_* error
+                    // the run stops: no request goes again (task 937)
+                    if halt.load(Ordering::SeqCst) {
+                        let _ = s.write_all(b"HTTP/1.1 429 Too Many Requests\r\nconnection: close\r\n\r\nthe run stopped on a refusal");
+                        continue;
+                    }
                     if sent.fetch_add(1, Ordering::SeqCst) >= MOST {
                         let _ = s.write_all(b"HTTP/1.1 429 Too Many Requests\r\nconnection: close\r\n\r\nthe test's request limit");
                         continue;
@@ -232,10 +239,35 @@ mod live {
                         let _ = s.write_all(&answer[at..]);
                         at = answer.len();
                     }
+                    if matches!(res.status, 401 | 403) || answer.windows(21).any(|w| w == b"subscription_sharing_") {
+                        halt.store(true, Ordering::SeqCst);
+                    }
                     kept.lock().unwrap().push(answer);
                 }
             });
             Proxy { url, asked, answers }
+        }
+    }
+
+    /// The proxy's answers, redacted, written as the record when the run
+    /// ends, a failed run too: a failure is fixed against the record, not
+    /// by a second run (task 937).
+    struct Record<'a>(&'a Proxy);
+
+    impl Drop for Record<'_> {
+        fn drop(&mut self) {
+            // the member reads an answer's end before the service closes
+            // it: the proxy keeps it a little after the turn ends
+            let end = Instant::now() + Duration::from_secs(30);
+            while self.0.answers.lock().unwrap().len() < self.0.asked.load(Ordering::SeqCst).min(MOST) && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(50));
+            }
+            let dir = fixtures();
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            for (i, answer) in self.0.answers.lock().unwrap().iter().enumerate() {
+                std::fs::write(dir.join(format!("{}.sse", i + 1)), redacted(answer)).unwrap();
+            }
         }
     }
 
@@ -314,6 +346,7 @@ mod live {
         // signed in, else the run stops before any request
         auth::signed_in().unwrap_or_else(|why| panic!("{why}"));
         let proxy = Proxy::start(auth::SERVICE.into());
+        let _record = Record(&proxy);
 
         // the member sends its requests to the proxy, with its own login;
         // an empty codex home holds no thread to go on with
@@ -361,6 +394,23 @@ mod live {
         a.tell(0, "Reply with OK only.".into(), &paths, &opts, 0, &tx).unwrap();
         let failed = turn(&mut a, &rx, |_| {});
         assert!(failed.is_none(), "turn 2 failed: {failed:?}");
+
+        // the compaction: the conversation and a compaction_trigger, one
+        // compaction item back; then a turn that sends it. Its result is
+        // asserted last, so the other checks run when it fails
+        a.compact().unwrap();
+        let mut compacted = false;
+        let compaction = turn(&mut a, &rx, |e| compacted |= matches!(e, AgentEvent::Compacted { .. }));
+        println!("real_native: the compaction: {compaction:?}, compacted {compacted}");
+        let mut text = String::new();
+        a.tell(0, "Reply with DONE only.".into(), &paths, &opts, 0, &tx).unwrap();
+        let failed = turn(&mut a, &rx, |e| {
+            if let AgentEvent::Text(t) = e {
+                text.push_str(t)
+            }
+        });
+        assert!(failed.is_none(), "the turn after the compaction failed: {failed:?}");
+        assert!(text.contains("DONE"), "the answer after the compaction: {text:?}");
         a.kill();
 
         // the member reads an answer's end before the service closes it:
@@ -371,7 +421,15 @@ mod live {
             std::thread::sleep(Duration::from_millis(50));
         }
         let answers = proxy.answers.lock().unwrap().clone();
-        assert!((3..=MOST).contains(&answers.len()), "{} requests", answers.len());
+        assert!((5..=MOST).contains(&answers.len()), "{} requests", answers.len());
+        // the first answer's reasoning comes back encrypted, and the second
+        // request, which sends it back, is answered
+        let reasoning = events(split(&answers[0]).1).iter().any(|e| {
+            e["type"] == "response.output_item.done"
+                && e["item"]["type"] == "reasoning"
+                && e["item"]["encrypted_content"].as_str().is_some_and(|s| !s.is_empty())
+        });
+        println!("real_native: encrypted reasoning in the first answer: {reasoning}");
         let mut total = (0, 0, 0);
         for (i, answer) in answers.iter().enumerate() {
             let (head, body) = split(answer);
@@ -381,17 +439,10 @@ mod live {
             total = (total.0 + input, total.1 + cached, total.2 + output);
         }
         println!("real_native: {} requests, input {} cached {} output {}", answers.len(), total.0, total.1, total.2);
-
-        // the record, redacted, for the tests below; kept also when the
-        // cache fails, as that is what the record is for
-        let dir = fixtures();
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        for (i, answer) in answers.iter().enumerate() {
-            std::fs::write(dir.join(format!("{}.sse", i + 1)), redacted(answer)).unwrap();
-        }
-        let (_, cached, _) = usage(split(answers.last().unwrap()).1);
-        assert!(cached > 0, "turn 2 read nothing from the prompt cache");
+        // the turn's second request, and turn 2's first, read the cache
+        let cached = |i: usize| usage(split(&answers[i]).1).1;
+        assert!(cached(1) > 0 && cached(2) > 0, "the prompt cache: request 2 read {}, request 3 read {}", cached(1), cached(2));
+        assert!(compaction.is_none() && compacted, "the compaction failed: {compaction:?}");
     }
 }
 
