@@ -22,11 +22,14 @@
 # Shots are 1200x700: a scenario's clicks are at points of that size. They
 # are taken at scale 1, a quarter of the pixels (and of the tokens a member
 # reading one spends) of 2; $SCALE=2 sharpens a done shot for the person.
+# $COLLAB can name a prebuilt binary for a before/after comparison.
 set -e
 SHOTS=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$SHOTS/../.." && pwd)
-(cd "$root" && cargo build --release -q)
-COLLAB=$root/target/release/collab
+if [ -z "$COLLAB" ]; then
+  (cd "$root" && cargo build --release -q)
+  COLLAB=$root/target/release/collab
+fi
 out=${OUT:-$root/shots}
 members=${MEMBERS:-ann,bob}
 for scenario in "$@"; do

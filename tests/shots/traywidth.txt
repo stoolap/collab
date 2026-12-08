@@ -1,0 +1,18 @@
+# Set Full width before the first shot, then narrow the pane.
+size 1600 700
+prefs search Chat width
+click 1157 298
+prefs close
+type "@ann run the tests"
+key Return
+settle 1
+split down
+run "sleep 3" done
+close
+settle 1
+type "/effort @ann high"
+key Return
+settle 1
+shot wide
+size 1000 700
+shot narrow

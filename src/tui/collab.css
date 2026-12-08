@@ -38,6 +38,10 @@
 .sf-col.sf-tray:is(.more-l, .more-r) .sf-tray-card { padding-left: 30px; padding-right: 30px; }
 /* the time in a card's head ends clear of the ^ in its corner, and the context under it ends with it */
 .sf-tray-card:not([data-look='false']) > .sf-row:is([data-role='omp.tray.head'], [data-role='omp.tray.meta']) { padding-right: 8px; }
+/* A card's labels take their own width before the meter fills the rest.
+   On narrow cards the labels still shrink, not the effort or percentage. */
+.sf-tray-card[data-item='agent'] > [data-role='omp.tray.meta']:has(> .sf-meter) > .sf-text { flex-grow: 0 !important; }
+.sf-tray-card[data-item='agent'] > [data-role='omp.tray.meta'] > .sf-meter { flex-grow: 1; }
 .sf-col.sf-tray .sf-tray-tape { margin-right: 8px; }
 /* a member's role after its name, quiet as tern's dim token (semih #9056): a plain node, as a styled span costs a map per frame */
 .sf-tray-card [data-role='omp.tray.role'] { color: var(--sf-c-dim); white-space: nowrap; }
