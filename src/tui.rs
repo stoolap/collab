@@ -4461,12 +4461,16 @@ impl App {
     /// next start: collab picks whom it asks by it.
     pub(crate) fn set_role(&mut self, i: usize, role: Option<Role>) {
         let name = self.agents[i].name.clone();
-        self.hub.set_role(&name, role);
-        let roles = self.hub.roles();
-        match self.paths.keep_roles(roles.iter().map(|(n, r)| (n.as_str(), r.name()))) {
-            Ok(()) => self.info(format!("@{name} {}", role.map_or("has no role now".to_owned(), |r| format!("is a {} now", r.name())))),
-            Err(e) => self.error(format!("could not keep @{name}'s role: {e}")),
+        // kept first: a role not kept is not set, so a restart does not
+        // change it back
+        let mut roles = self.hub.roles();
+        roles.retain(|(n, _)| *n != name);
+        roles.extend(role.map(|r| (name.clone(), r)));
+        if let Err(e) = self.paths.keep_roles(roles.iter().map(|(n, r)| (n.as_str(), r.name()))) {
+            return self.error(format!("could not keep @{name}'s role: {e}"));
         }
+        self.hub.set_roles(roles);
+        self.info(format!("@{name} {}", role.map_or("has no role now".to_owned(), |r| format!("is a {} now", r.name()))));
     }
 
     fn rewind(&mut self, rest: &str) {
@@ -4838,15 +4842,22 @@ impl App {
             let back = agents::finish_tree(&self.paths, new, old);
             return self.error(undone(&self.paths, back, e.to_string()));
         }
-        // the next start's members and picks under the new name, or none of
-        // it: a restart then finds one name everywhere
+        // the next start's members, picks and roles under the new name, or
+        // none of it: a restart then finds one name everywhere
         let named = |n: &str| if n == old { new.to_owned() } else { n.to_owned() };
         let members: Vec<String> = self.agents.iter().filter(|a| !a.removed).map(|a| named(&a.name)).collect();
         let picks: Vec<(String, Option<&str>, Option<&str>)> = self.agents.iter().map(|a| (named(&a.name), a.model.as_deref(), a.effort.as_deref())).collect();
-        let kept = self.paths.keep_members(&members).and_then(|()| self.paths.keep_picks(picks.iter().map(|(n, m, e)| (n.as_str(), *m, *e))));
+        // the hub's roles already carry the new name
+        let roles = self.hub.roles();
+        let keep_roles = |paths: &Paths, roles: &[(String, Role)]| paths.keep_roles(roles.iter().map(|(n, r)| (n.as_str(), r.name())));
+        let kept = self
+            .paths
+            .keep_members(&members)
+            .and_then(|()| self.paths.keep_picks(picks.iter().map(|(n, m, e)| (n.as_str(), *m, *e))))
+            .and_then(|()| keep_roles(&self.paths, &roles));
         if let Err(e) = kept {
-            // the members and picks as they are, under the old name, kept
-            // again: one of them may have been written (Alice #8300)
+            // the members, picks and roles as they are, under the old name,
+            // kept again: one of them may have been written (Alice #8300)
             let members: Vec<String> = self.agents.iter().filter(|a| !a.removed).map(|a| a.name.clone()).collect();
             let back = self
                 .hub
@@ -4857,7 +4868,8 @@ impl App {
                 .and_then(|()| {
                     let picks = self.agents.iter().map(|a| (a.name.as_str(), a.model.as_deref(), a.effort.as_deref()));
                     self.paths.keep_picks(picks).map_err(|e| e.to_string())
-                });
+                })
+                .and_then(|()| keep_roles(&self.paths, &self.hub.roles()).map_err(|e| e.to_string()));
             return self.error(undone(&self.paths, back, format!("keeping the members: {e}")));
         }
         self.paths.end_rename();

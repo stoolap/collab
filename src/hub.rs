@@ -799,6 +799,7 @@ impl Hub {
         st.approved.iter_mut().for_each(|(n, _)| to(n));
         st.changes.iter_mut().for_each(|c| to(&mut c.1));
         st.agents.iter_mut().for_each(|s| to(&mut s.name));
+        st.roles.iter_mut().for_each(|(n, _)| to(n));
         Ok(())
     }
 
@@ -1097,15 +1098,30 @@ impl Hub {
                 out.push_str(", ");
             }
             out.push_str(&s.name);
-            let doing = match s.doing.char_indices().nth(40) {
-                Some((i, _)) => format!("{}…", &s.doing[..i]),
-                None => s.doing.clone(),
-            };
-            let role = role_of(&st.roles, &s.name).map(Role::name);
-            let since = s.since.filter(|_| !doing.is_empty()).map(|t| elapsed(t.elapsed()));
-            let parts: Vec<&str> = role.into_iter().chain((!doing.is_empty()).then_some(doing.as_str())).chain(since.as_deref()).collect();
-            if !parts.is_empty() {
-                let _ = write!(out, " ({})", parts.join(" · "));
+            // written straight to `out`, with no part made on its own
+            let mut sep = " (";
+            if let Some(role) = role_of(&st.roles, &s.name) {
+                out.push_str(sep);
+                out.push_str(role.name());
+                sep = " · ";
+            }
+            if !s.doing.is_empty() {
+                out.push_str(sep);
+                match s.doing.char_indices().nth(40) {
+                    Some((i, _)) => {
+                        out.push_str(&s.doing[..i]);
+                        out.push('…');
+                    }
+                    None => out.push_str(&s.doing),
+                }
+                sep = " · ";
+                if let Some(t) = s.since {
+                    out.push_str(sep);
+                    write_elapsed(out, t.elapsed());
+                }
+            }
+            if sep != " (" {
+                out.push(')');
             }
         }
     }
@@ -1181,12 +1197,19 @@ pub fn parse_due(s: &str, now: chrono::DateTime<chrono::Local>) -> Option<i64> {
 
 /// A duration as the status shows it: "42s", "3m", "1h5m".
 pub fn elapsed(d: Duration) -> String {
+    let mut out = String::new();
+    write_elapsed(&mut out, d);
+    out
+}
+
+/// Writes `elapsed(d)` to `out`.
+fn write_elapsed(out: &mut String, d: Duration) {
     let s = d.as_secs();
-    match s {
-        0..60 => format!("{s}s"),
-        60..3600 => format!("{}m", s / 60),
-        _ => format!("{}h{}m", s / 3600, s % 3600 / 60),
-    }
+    let _ = match s {
+        0..60 => write!(out, "{s}s"),
+        60..3600 => write!(out, "{}m", s / 60),
+        _ => write!(out, "{}h{}m", s / 3600, s % 3600 / 60),
+    };
 }
 
 /// Calls `f` with each `@name` in `body`: letters, digits, `_` and `-`.
@@ -1566,6 +1589,32 @@ mod tests {
         out.clear();
         hub.online(&mut out);
         assert_eq!(out, "alice (writer · Bash cargo test · 2m), bob (idle), carol (advisor)");
+    }
+
+    /// What one online line costs: every read writes one. `cargo test -q
+    /// online_cost -- --ignored --nocapture`, run alone for the allocations.
+    #[test]
+    #[ignore]
+    fn online_cost() {
+        let db = stoolap::Database::open("memory://").unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let hub = Hub::new(Session::new(db).unwrap()).unwrap();
+        for (name, doing, role) in [("alice", "Bash cargo test", Some(Role::Writer)), ("bob", "idle", Some(Role::Reviewer)), ("carol", "", None)] {
+            hub.join(name);
+            hub.set_doing(name, doing, Some(Instant::now() - Duration::from_secs(125)));
+            hub.set_role(name, role);
+        }
+        let mut out = String::with_capacity(256);
+        let n = 100_000u32;
+        let allocs = crate::ALLOCS.load(std::sync::atomic::Ordering::Relaxed);
+        let start = Instant::now();
+        for _ in 0..n {
+            out.clear();
+            hub.online(&mut out);
+        }
+        let took = start.elapsed() / n;
+        let allocs = (crate::ALLOCS.load(std::sync::atomic::Ordering::Relaxed) - allocs) as f64 / f64::from(n);
+        println!("{out}: {took:?}, {allocs} allocations per call");
     }
 
     #[test]

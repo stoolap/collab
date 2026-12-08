@@ -2457,6 +2457,12 @@ fn the_members_window_switches_a_members_model_and_effort() {
     app.key(KeyEvent::from(KeyCode::Char('r')));
     assert_eq!(app.hub.role("bob"), None);
     assert!(app.paths.roles().is_empty());
+    // a role not kept is not set: a restart would change it back
+    std::fs::create_dir_all(dir.path().join(".collab/roles.new")).unwrap();
+    app.key(KeyEvent::from(KeyCode::Char('r')));
+    assert_eq!(app.hub.role("bob"), None);
+    assert!(app.entries.last().unwrap().text.contains("could not keep @bob's role"), "{}", app.entries.last().unwrap().text);
+    std::fs::remove_dir(dir.path().join(".collab/roles.new")).unwrap();
     // back on alice, on her own model
     app.key(KeyEvent::from(KeyCode::BackTab));
     assert!(app.crew.as_deref() == Some("alice") && app.panel == Some((Panel::Members, 7)));
@@ -4189,8 +4195,12 @@ fn a_renamed_member_keeps_its_task_and_conversation_under_its_new_name() {
     std::fs::create_dir_all(table.parent().unwrap()).unwrap();
     std::fs::write(&table, "a table").unwrap();
     app.usages.insert("alice".into(), Usage { model: "m".into(), used: 1, window: 2, rows: Vec::new() });
+    app.set_role(0, Some(Role::Reviewer));
     app.submit("/rename @alice ann");
     assert_eq!(app.agents[0].name, "ann");
+    // its role goes with it, here and for the next start
+    assert_eq!((app.hub.role("ann"), app.hub.role("alice")), (Some(Role::Reviewer), None));
+    assert_eq!(app.paths.roles(), [("ann".into(), "reviewer".into())]);
     // its context table goes with it, and its old name is kept for a
     // restart before it is told
     assert!(!table.exists() && context_file(&app.paths, "ann").exists());
@@ -4211,6 +4221,15 @@ fn a_renamed_member_keeps_its_task_and_conversation_under_its_new_name() {
     assert!(last(&app).contains("@alice is not a member"), "{}", last(&app));
     app.submit("/rename work");
     assert_eq!(app.opts.name.as_deref(), Some("work"));
+    // the roles not kept: the rename is undone whole, its role on its
+    // name as it was
+    std::fs::create_dir_all(dir.path().join(".collab/roles.new")).unwrap();
+    app.submit("/rename @ann cy");
+    assert!(last(&app).contains("keeping the members"), "{}", last(&app));
+    assert_eq!((app.agents[0].name.as_str(), app.hub.role("ann")), ("ann", Some(Role::Reviewer)));
+    assert_eq!(app.paths.roles(), [("ann".into(), "reviewer".into())]);
+    std::fs::remove_dir(dir.path().join(".collab/roles.new")).unwrap();
+    app.paths.end_rename();
     // the members not kept, nor kept back as they were: the record stays
     // and the next start finishes the rename (Alice #8300)
     std::fs::remove_file(dir.path().join(".collab/members")).unwrap();
