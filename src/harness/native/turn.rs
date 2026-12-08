@@ -137,7 +137,7 @@ struct Pending {
 }
 
 /// `v` as an item of the input.
-fn item(v: &Value) -> Box<RawValue> {
+pub(super) fn item(v: &Value) -> Box<RawValue> {
     // a Value always writes as JSON
     RawValue::from_string(v.to_string()).expect("a Value is JSON")
 }
@@ -150,8 +150,7 @@ impl Member<'_> {
     /// Runs the turn for `text` on `items`, the conversation, which it adds
     /// to; tells `emit` what happens, the turn's end last.
     pub fn turn(&mut self, text: &str, set: &Settings, tools: &RawValue, items: &mut Vec<Box<RawValue>>, emit: &mut dyn FnMut(AgentEvent)) {
-        // items[kept..] are not in the store yet: a request's items are
-        // written with their calls' outputs, so none is kept without one
+        // items[kept..] are not in the store yet
         let mut kept = items.len();
         items.push(item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]})));
         let mut pending: Vec<Pending> = Vec::new();
@@ -204,6 +203,22 @@ impl Member<'_> {
                 }
                 Err(Error::Stopped) => Some(String::new()),
                 Err(e) => Some(e.to_string()),
+            };
+            // the round is kept before its calls run: collab may end while
+            // one runs, and a resume answers it from calls (member.rs)
+            let failed = match self.store.items_add(self.session, &items[kept..]) {
+                Ok(()) => {
+                    kept = items.len();
+                    failed
+                }
+                Err(e) => {
+                    let mut f = failed.unwrap_or_default();
+                    if !f.is_empty() {
+                        f.push('\n');
+                    }
+                    f.push_str(&format!("collab cannot keep the conversation: {e}"));
+                    Some(f)
+                }
             };
             let called = !pending.is_empty();
             // every call the model made gets its output, run or not, or

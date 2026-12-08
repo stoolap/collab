@@ -17,6 +17,7 @@
 //! /stop sets its stop flag, which the stream and a running command read;
 //! its end ends the thread, and a panic in a turn ends only this member.
 
+use std::borrow::Cow;
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
@@ -28,11 +29,11 @@ use std::thread::JoinHandle;
 use serde_json::value::RawValue;
 
 use super::auth::{self, Auth};
-use super::turn::{Answered, Member, Settings};
+use super::turn::{Answered, Member, Settings, item};
 use super::{Call, Output, Tools};
 use crate::agents::AgentEvent;
 use crate::harness::{Answer, Features, Harness, Launch, Started, Turn};
-use crate::store::Session;
+use crate::store::{self, Session};
 
 /// Hidden from the pickers until the pilot (task 874): no model is listed,
 /// and `accepts` takes none, so only a member kept as `native/<model>`
@@ -164,17 +165,53 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
 
 /// The session to go on with and its conversation: `asked`'s, kept in the
 /// store; one with none kept (a codex thread's) is gone, and `new` names
-/// the one begun instead. Each request round is kept with its calls'
-/// outputs (turn.rs), so no call read back lacks the output the API needs.
+/// the one begun instead.
 fn resume(store: &Session, asked: Option<&str>, new: impl FnOnce() -> String) -> io::Result<(String, Vec<Box<RawValue>>)> {
     let mut items = Vec::new();
     if let Some(s) = asked {
         store.items_of(s, &mut items).map_err(io::Error::other)?;
         if !items.is_empty() {
+            answer_open(store, s, &mut items)?;
             return Ok((s.to_owned(), items));
         }
     }
     Ok((new(), items))
+}
+
+#[derive(serde::Deserialize)]
+struct Seen<'a> {
+    #[serde(rename = "type")]
+    kind: Cow<'a, str>,
+    #[serde(default)]
+    call_id: Option<Cow<'a, str>>,
+    #[serde(default)]
+    name: Option<Cow<'a, str>>,
+}
+
+/// Gives each call in `items` with no output one, kept too: a round is
+/// kept before its calls run (turn.rs), so collab may have ended while one
+/// ran. A call done has its kept result; else it may have run, unknown.
+/// The API refuses a list with a call and no output.
+fn answer_open(store: &Session, session: &str, items: &mut Vec<Box<RawValue>>) -> io::Result<()> {
+    let mut open: Vec<(String, String)> = Vec::new();
+    for raw in items.iter() {
+        let Ok(seen) = serde_json::from_str::<Seen>(raw.get()) else { continue };
+        let id = seen.call_id.unwrap_or_default();
+        match &*seen.kind {
+            "function_call" => open.push((id.into_owned(), seen.name.map(Cow::into_owned).unwrap_or_default())),
+            "function_call_output" => open.retain(|(o, _)| *o != id),
+            _ => {}
+        }
+    }
+    let from = items.len();
+    for (id, name) in open {
+        let text = match store.call_of(session, &id).map_err(io::Error::other)? {
+            Some(store::Call::Done { text, .. }) => text,
+            _ => format!("{name}: collab ended while the call ran, and its result is unknown: it may have run. Check the files and state."),
+        };
+        items.push(item(&serde_json::json!({"type": "function_call_output", "call_id": id, "output": text})));
+    }
+    store.items_add(session, &items[from..]).map_err(io::Error::other)
 }
 
 /// The thread: each command as it comes, on the conversation `items`,
@@ -442,6 +479,45 @@ mod tests {
             let (session, items) = resume(&store, asked, || "new".into()).unwrap();
             assert_eq!((session.as_str(), items.len()), ("new", 0));
         }
+    }
+
+    #[test]
+    fn a_call_cut_by_collab_s_end_gets_its_output_on_resume() {
+        let db = stoolap::Database::open_in_memory().unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let store = Session::new(db).unwrap();
+        // a round kept before its calls ran, and collab ended: c1 had
+        // finished, c2 was running, c0 was answered in a round before
+        let round: Vec<Box<RawValue>> = [
+            r#"{"type":"function_call","call_id":"c0","name":"shell","arguments":"{}"}"#,
+            r#"{"type":"function_call_output","call_id":"c0","output":"zero"}"#,
+            r#"{"type":"message","role":"user"}"#,
+            r#"{"type":"function_call","call_id":"c1","name":"shell","arguments":"{}"}"#,
+            r#"{"type":"function_call","call_id":"c2","name":"apply_patch","arguments":"{}"}"#,
+        ]
+        .iter()
+        .map(|s| RawValue::from_string((*s).into()).unwrap())
+        .collect();
+        store.items_add("s1", &round).unwrap();
+        store.call_started("s1", "c1", "shell").unwrap();
+        store.call_done("s1", "c1", "exit code: 0\none\n", false).unwrap();
+        store.call_started("s1", "c2", "apply_patch").unwrap();
+        let (_, items) = resume(&store, Some("s1"), || "new".into()).unwrap();
+        let out = |id: &str| -> Vec<String> {
+            items
+                .iter()
+                .map(|i| serde_json::from_str::<serde_json::Value>(i.get()).unwrap())
+                .filter(|v| v["type"] == "function_call_output" && v["call_id"] == id)
+                .map(|v| v["output"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(out("c0"), ["zero"]);
+        assert_eq!(out("c1"), ["exit code: 0\none\n"], "the kept result");
+        assert!(matches!(&out("c2")[..], [t] if t.starts_with("apply_patch: collab ended while the call ran")));
+        assert_eq!(items.len(), 7);
+        // the outputs are kept: a second resume adds none
+        let (_, again) = resume(&store, Some("s1"), || "new".into()).unwrap();
+        assert_eq!(again.iter().map(|i| i.get()).collect::<Vec<_>>(), items.iter().map(|i| i.get()).collect::<Vec<_>>());
     }
 
     #[test]
