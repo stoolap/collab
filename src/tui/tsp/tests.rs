@@ -2020,6 +2020,31 @@ fn a_plan_waiting_for_the_person_is_approved_from_its_notice_in_my_messages() {
     assert!(!c.contains(r#""text":"Approve""#) && c.contains(r#""text":"Review""#), "{c}");
 }
 
+/// What plans among members cost a frame: tern's view of a stream of 50,
+/// none for the person, each a long body. Run alone:
+/// cargo test --release plan_cards_cost -- --ignored --nocapture
+#[test]
+#[ignore]
+fn plan_cards_cost() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut app = app();
+    app.tern = true;
+    let body = format!("@bob fix it first, then {}", "the lexer's spans `as byte offsets` and \"the parser\". ".repeat(40));
+    for post in 1..=50 {
+        let i = app.entry(if post % 2 == 0 { "ann" } else { "fable" }, None, Kind::Post { to_me: false }, format!("[plan] {body}"), body.clone());
+        app.entries[i].post = post;
+    }
+    let n: u64 = 500;
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let start = Instant::now();
+    for _ in 0..n {
+        drop(std::hint::black_box(app.view()));
+    }
+    let took = start.elapsed() / n as u32;
+    let (allocs, bytes) = ((crate::ALLOCS.load(Relaxed) - allocs) / n, (crate::ALLOC_BYTES.load(Relaxed) - bytes) / n);
+    println!("50 plans: {allocs} allocations, {bytes} bytes, {took:?} per frame");
+}
+
 #[test]
 fn a_post_of_another_kind_heads_its_own_message() {
     let mut app = app();

@@ -2859,7 +2859,7 @@ impl App {
         let e = &self.entries[p];
         let mut named = false;
         // as the hub addresses: a name in a quote or code is an example
-        crate::hub::for_each_mention(&crate::hub::unquoted(&e.text), |m| named |= m == self.opts.human);
+        crate::hub::for_each_addressed(&e.text, |m| named |= m == self.opts.human);
         self.waiting_plans.contains(&e.post) || named || self.answers_mine(&e.text)
     }
 

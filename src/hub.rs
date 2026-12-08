@@ -1255,27 +1255,45 @@ fn addressed(st: &State, n: &str) -> bool {
 /// `body` with what it quotes blanked: each `…`, "…" and “…” that closes, so
 /// an @name there (an example, a reply's quote, code) addresses no one. A
 /// quote that never closes hides nothing.
-pub(crate) fn unquoted(body: &str) -> String {
+fn unquoted(body: &str) -> String {
+    // a space for each quote that closes: between two parts
     let mut out = String::with_capacity(body.len());
-    let mut rest = body;
-    while let Some(open) = rest.find(['`', '"', '“']) {
-        let q = rest[open..].chars().next().unwrap_or('"');
+    let mut first = true;
+    for_each_unquoted(body, |part| {
+        if !std::mem::take(&mut first) {
+            out.push(' ');
+        }
+        out.push_str(part);
+    });
+    out
+}
+
+/// Each part of `body` that `unquoted` keeps, as a slice of it: the text
+/// between the quotes that close, with no copy.
+fn for_each_unquoted(body: &str, mut f: impl FnMut(&str)) {
+    let (mut start, mut at) = (0, 0);
+    while let Some(off) = body[at..].find(['`', '"', '“']) {
+        let open = at + off;
+        let q = body[open..].chars().next().unwrap_or('"');
         let close = if q == '“' { '”' } else { q };
         let after = open + q.len_utf8();
-        out.push_str(&rest[..open]);
-        match rest[after..].find(close) {
+        match body[after..].find(close) {
             Some(end) => {
-                out.push(' ');
-                rest = &rest[after + end + close.len_utf8()..];
+                f(&body[start..open]);
+                start = after + end + close.len_utf8();
+                at = start;
             }
-            None => {
-                out.push(q);
-                rest = &rest[after..];
-            }
+            None => at = after,
         }
     }
-    out.push_str(rest);
-    out
+    f(&body[start..]);
+}
+
+/// Calls `f` with each `@name` in `body` that addresses: none in a quote
+/// or code, as the hub reads a post's mentions. It copies nothing, for
+/// what runs each frame.
+pub(crate) fn for_each_addressed(body: &str, mut f: impl FnMut(&str)) {
+    for_each_unquoted(body, |part| for_each_mention(part, &mut f));
 }
 
 /// `text` from `me` as a reply to post `id` by `to`, which it names and
@@ -1379,7 +1397,15 @@ mod tests {
 
     #[test]
     fn a_quoted_name_addresses_no_one() {
-        let to = |body: &str| mentions(&unquoted(body));
+        // the scan that copies nothing reads the same names
+        let to = |body: &str| {
+            let mut slices = Vec::new();
+            for_each_addressed(body, |m| slices.push(m.to_owned()));
+            let names = mentions(&unquoted(body));
+            assert_eq!(slices, names, "{body}");
+            names
+        };
+        assert_eq!(unquoted("a `b` c \"d"), "a   c \"d");
         // bob #4610: #4529 and #4560 named bob only as an example
         assert_eq!(to("@semih re #4556: kalıyor (\"@semih @bob re #4:\"), kime gittiğini"), ["semih"]);
         assert_eq!(to("`@bob` and “@carol” and ```\n@alice\n``` cc @all"), ["all"]);
