@@ -3316,7 +3316,12 @@ fn the_user_s_message_to_no_one_wakes_the_advisors_first() {
     let id = say(&mut app, "add a parser", &[]);
     let w = woken(&mut app);
     assert_eq!(w.len(), 1, "{w:?}");
-    assert!(w[0].starts_with("bob: ") && w[0].contains("add a parser\n\nPlan it and add its tasks; the writer claims them.\n\nCall `read`"), "{w:?}");
+    assert!(
+        w[0].starts_with(&format!(
+            "bob: [collab] #{id} @semih wrote to everyone, for you to plan:\nadd a parser\n\nPlan it and add its tasks; the writer claims them.\n\nCall `read`"
+        )),
+        "{w:?}"
+    );
     assert!(app.hub.seen("alice") == seen && seen < id);
     // delivered with its read, the wake is cut to its first line; what it
     // tells the advisor to do stays, as the read does not have it
@@ -3324,9 +3329,17 @@ fn the_user_s_message_to_no_one_wakes_the_advisors_first() {
     assert_eq!(
         agents::woken(&[(id, text)], "the read"),
         format!(
-            "[collab] #{id} @semih wrote to everyone.\n\nPlan it and add its tasks; the writer claims them.\n\nYour read, done for you (no need to call read now):\nthe read"
+            "[collab] #{id} @semih wrote to everyone, for you to plan.\n\nPlan it and add its tasks; the writer claims them.\n\nYour read, done for you (no need to call read now):\nthe read"
         )
     );
+    // a message that ends with the same words is not told to plan: only
+    // collab's first line says so
+    let quote = "@alice it said:\n\nPlan it and add its tasks; the writer claims them.";
+    let id = say(&mut app, quote, &["alice"]);
+    let w = woken(&mut app);
+    assert!(w.len() == 1 && w[0].starts_with("alice: "), "{w:?}");
+    let text = w[0].strip_prefix("alice: ").unwrap().to_owned();
+    assert_eq!(agents::woken(&[(id, text)], "r"), format!("[collab] #{id} @semih wrote to you.\n\nYour read, done for you (no need to call read now):\nr"));
     // two advisors: both
     app.hub.set_role("carol", Some(Role::Advisor));
     say(&mut app, "add a checker", &[]);
@@ -3365,9 +3378,11 @@ fn user_post_cost() {
     for a in &mut app.agents {
         a.status = Status::Working;
     }
-    let n = 2000u32;
+    // POSTS sets the count: perf stat's instructions at two counts, less
+    // one another, are the posts' own
+    let n: u32 = std::env::var("POSTS").ok().and_then(|n| n.parse().ok()).unwrap_or(2000);
     let mut took = Duration::ZERO;
-    let mut allocs = 0;
+    let (mut allocs, mut bytes) = (0, 0);
     for i in 0..n {
         let p = Posted {
             id: i64::from(i) + 1,
@@ -3378,16 +3393,17 @@ fn user_post_cost() {
             about: Default::default(),
         };
         let start = Instant::now();
-        let before = crate::ALLOCS.load(std::sync::atomic::Ordering::Relaxed);
+        let before = (crate::ALLOCS.load(std::sync::atomic::Ordering::Relaxed), crate::ALLOC_BYTES.load(std::sync::atomic::Ordering::Relaxed));
         app.posted(p);
-        allocs += crate::ALLOCS.load(std::sync::atomic::Ordering::Relaxed) - before;
+        allocs += crate::ALLOCS.load(std::sync::atomic::Ordering::Relaxed) - before.0;
+        bytes += crate::ALLOC_BYTES.load(std::sync::atomic::Ordering::Relaxed) - before.1;
         took += start.elapsed();
         for a in &mut app.agents {
             a.queue.clear();
         }
         app.entries.clear();
     }
-    println!("{:?}, {} allocations per post", took / n, allocs as f64 / f64::from(n));
+    println!("{:?}, {} allocations, {} bytes per post", took / n, allocs as f64 / f64::from(n), bytes as f64 / f64::from(n));
 }
 
 #[test]

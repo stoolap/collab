@@ -1052,8 +1052,13 @@ collab posts it, a member reviews it, the user approves it, and your next turn a
 /// read cannot be had.
 pub const READ_FIRST: &str = "\n\nCall `read` first: it has everything new in the group and the task board.";
 
+/// Whom the user's message to no one is for, in an advisor's wake: its
+/// first line, which collab writes, so no message's text can make it
+/// (semih #8973, fable #8993).
+pub const FOR_PLAN: &str = "everyone, for you to plan";
+
 /// What an advisor's wake for the user's message to no one adds, after the
-/// message (semih #8973, fable #8993).
+/// message.
 pub const PLAN_IT: &str = "\n\nPlan it and add its tasks; the writer claims them.";
 
 /// What a member is told with its read: each message's wake ("[collab] #7
@@ -1065,10 +1070,10 @@ pub fn woken(items: &[(i64, String)], read: &str) -> String {
     let mut out = String::new();
     for (about, t) in items {
         match t.split_once(":\n").filter(|_| *about > 0) {
-            Some((head, rest)) => {
+            Some((head, _)) => {
                 out.push_str(head);
                 out.push('.');
-                if rest.strip_suffix(READ_FIRST).is_some_and(|r| r.ends_with(PLAN_IT)) {
+                if head.ends_with(FOR_PLAN) {
                     out.push_str(PLAN_IT);
                 }
             }

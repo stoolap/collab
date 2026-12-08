@@ -2098,12 +2098,18 @@ impl App {
         if p.author == human && got {
             self.reached.insert(p.id);
         }
-        let whom = if all || p.mentions.iter().any(|m| m == "all") { "everyone" } else { "you" };
+        let whom = if plan {
+            agents::FOR_PLAN
+        } else if all || p.mentions.iter().any(|m| m == "all") {
+            "everyone"
+        } else {
+            "you"
+        };
         let plan_it = if plan { agents::PLAN_IT } else { "" };
         for i in targets {
             // sized once: the text is built in one allocation
             use std::fmt::Write as _;
-            let mut text = String::with_capacity(48 + p.author.len() + p.body.len() + plan_it.len() + agents::READ_FIRST.len());
+            let mut text = String::with_capacity(64 + p.author.len() + p.body.len() + plan_it.len() + agents::READ_FIRST.len());
             let _ = writeln!(text, "[collab] #{} @{} wrote to {whom}:", p.id, p.author);
             text.push_str(&p.body);
             text.push_str(plan_it);
