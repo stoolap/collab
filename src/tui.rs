@@ -4743,10 +4743,10 @@ impl App {
         match words.next() {
             // the picker, on both screens; the terminal's on the one it runs on
             None => {
-                let on = self.agents[i].model.as_deref().unwrap_or("default");
-                let at = if self.tern { 0 } else { model_ids().position(|m| m == on).unwrap_or(0) };
-                self.panel = Some((Panel::Model(i), at as u16));
                 self.sign_read();
+                let on = self.agents[i].model.as_deref().unwrap_or("default");
+                let at = if self.tern { 0 } else { self.picker_at(on) };
+                self.panel = Some((Panel::Model(i), at));
             }
             Some(m) if known_model(m) => self.set_model(i, m),
             Some(m) if let Some(provider) = sign_in_choice(m).or_else(|| harness::login::Provider::for_model(m).filter(|p| matches!(p.ready(), Ok(false)))) => {
@@ -5344,10 +5344,18 @@ impl App {
         harness::login::Provider::ALL.into_iter().filter(move |_| !ready)
     }
 
-    /// The model pickers' rows: `model_rows`, then a sign-in that is
-    /// needed.
+    /// The model pickers' rows: `model_rows`, those of a provider with no
+    /// sign-in left out, then a sign-in that is needed (fable #10793).
     fn picker_models(&self) -> impl Iterator<Item = (String, String)> + use<> {
-        model_rows().chain(self.sign_in_rows().map(|p| (format!("login:{}", p.id()), p.button().to_owned())))
+        let ready = self.sign_stamp.2;
+        model_rows()
+            .filter(move |(m, _)| ready || harness::login::Provider::for_model(m).is_none())
+            .chain(self.sign_in_rows().map(|p| (format!("login:{}", p.id()), p.button().to_owned())))
+    }
+
+    /// Where model `m` is in the pickers' rows.
+    fn picker_at(&self, m: &str) -> u16 {
+        self.picker_models().position(|(x, _)| x == m).unwrap_or(0) as u16
     }
 
     /// Reads whether the person signed out of codex, here or outside, and
@@ -7353,7 +7361,7 @@ impl App {
         }
         let a = self.agents.iter().filter(|a| !a.removed).find(|a| Some(&a.name) == self.crew.as_ref()).or(self.agents.iter().find(|a| !a.removed));
         let on = a.and_then(|a| a.model.as_deref()).unwrap_or("default");
-        model_ids().position(|m| m == on).unwrap_or(0) as u16
+        self.picker_at(on)
     }
 
     /// Member `a` in full: what it does and for how long, its context,

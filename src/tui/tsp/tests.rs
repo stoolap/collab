@@ -606,11 +606,17 @@ fn a_sign_in_is_offered_only_when_none_lets_a_member_run() {
     let want = |button: bool| [[button; 6].as_slice(), &[!button; 4]].concat();
     assert_eq!(offered(&mut app), want(true), "none kept");
     sign_in_fake(home.path());
-    let sol = models::Model { slug: "gpt-6.2-sol".into(), display_name: "GPT-6.2 Sol".into(), window: None };
-    std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&[sol]).unwrap()).unwrap();
+    let keep = || {
+        let sol = models::Model { slug: "gpt-6.2-sol".into(), display_name: "GPT-6.2 Sol".into(), window: None };
+        std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&[sol]).unwrap()).unwrap();
+    };
+    keep();
     assert_eq!(offered(&mut app), want(false), "signed in");
     sign_out_fake(home.path(), true);
     assert_eq!(offered(&mut app), want(true), "signed out");
+    // a list left behind with no sign-in shows no row (astra #10798)
+    keep();
+    assert_eq!(offered(&mut app), want(true), "list left, signed out");
 }
 
 #[test]

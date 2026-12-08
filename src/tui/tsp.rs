@@ -765,8 +765,9 @@ impl App {
                 if i < self.agents.len() && super::known_model(&m) && self.agents[i].model.as_deref().unwrap_or("default") != m {
                     self.set_model(i, &m);
                 }
-                if let (Some((Panel::Members, at)), false) = (&mut self.panel, self.tern) {
-                    *at = super::model_ids().position(|x| x == m).unwrap_or(0) as u16;
+                if let (Some((Panel::Members, _)), false) = (&self.panel, self.tern) {
+                    let at = self.picker_at(&m);
+                    self.panel = self.panel.map(|(p, _)| (p, at));
                 }
             }
             Msg::SetEffort(i, e) => {
