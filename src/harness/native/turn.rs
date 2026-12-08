@@ -518,6 +518,11 @@ impl Member<'_> {
         let held = || store.side_refused(session, super::USAGE_LIMIT, turn).unwrap_or(false);
         let (start, mut tried) = (Instant::now(), Tried::default());
         let got = send(self.url, self.login, self.session, body, self.stop, &held, &mut tried, on);
+        // held before its first try: no request went, none is counted
+        // (astra #9973)
+        if tried.tries == 0 && tried.code.as_deref() == Some(super::USAGE_LIMIT) {
+            return got;
+        }
         let row = store::Request { name: self.name, session: self.session, turn: self.turn, seq: self.seq, kind, model: set.model, effort: set.effort };
         keep(self.store, &row, &got, &tried, start);
         self.seq += 1;
@@ -1986,6 +1991,9 @@ mod tests {
         assert_eq!((asked.lock().unwrap().len(), got.lock().unwrap().len()), (1, 1), "the call's output is not sent");
         let end = r.events.iter().find_map(|e| if let AgentEvent::TurnEnd { is_error: true, error, .. } = e { Some(error) } else { None });
         assert!(end.is_some_and(|e| e.contains(super::super::USAGE_LIMIT) && e.contains(super::super::MANAGE_USAGE)), "{end:?}");
+        // the old refusal, the main POST and the side one; the held request
+        // is not counted (astra #9973)
+        assert_eq!(store.requests_in("s1").unwrap()[0], 3);
     }
 
     /// A sign-in that cannot give a token.
