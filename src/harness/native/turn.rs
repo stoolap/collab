@@ -1582,6 +1582,24 @@ mod tests {
     }
 
     #[test]
+    fn each_request_tells_its_input_and_output_as_the_context() {
+        // task 966, fable #10018: the card's share is the last request's
+        // input and output, the next request's input, as codex-rs counts
+        // total_tokens; its input alone would say 37%, not 51%
+        let dir = tempfile::tempdir().unwrap();
+        let used = |input: u64, output: u64| serde_json::json!({"type": "response.completed", "response": {"usage": {"input_tokens": input, "output_tokens": output}}});
+        let call = serde_json::json!({"type": "function_call", "call_id": "c1", "name": "read", "arguments": "{}"});
+        let first = sse(&[serde_json::json!({"type": "response.output_item.done", "item": call}), used(90_000, 2_000)]);
+        let said = serde_json::json!({"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "ok"}]});
+        let second = sse(&[serde_json::json!({"type": "response.output_item.done", "item": said}), used(100_000, 40_000)]);
+        let (url, _) = server(vec![Some(first), Some(second)]);
+        let r = turn(&url, dir.path(), &db(), "auto", &AtomicBool::new(false), |_| {});
+        let told: Vec<u64> = r.events.iter().filter_map(|e| if let AgentEvent::Context(n, _) = e { Some(*n) } else { None }).collect();
+        assert_eq!(told, [92_000, 140_000]);
+        assert_eq!(told[1] * 100 / 272_000, 51);
+    }
+
+    #[test]
     fn a_text_answer_is_told_and_the_turn_ends() {
         let dir = tempfile::tempdir().unwrap();
         let (url, got) = server(vec![Some(answer("hello"))]);

@@ -1711,7 +1711,7 @@ impl App {
         // branch against the main checkout
         let mut facts = Vec::new();
         if a.window > 0 {
-            facts.push(format!("{} tokens", super::of_window(a.context, a.window)));
+            facts.push(super::context_words(a));
         }
         if a.cost() > 0.0 {
             facts.push(format!("${:.2}", a.cost()));
@@ -2493,7 +2493,7 @@ impl App {
         // row's badge and meter label, which tern cuts or does not draw
         let mut facts = Vec::new();
         if a.window > 0 {
-            facts.push(format!("{} tokens", super::of_window(a.context, a.window)));
+            facts.push(super::context_words(a));
         }
         facts.extend(super::requests(a));
         if let Some(&(ahead, behind)) = self.branches.get(&a.name) {

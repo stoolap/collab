@@ -983,7 +983,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool) -> 
             match hub.write(|s| stoolap::Result::Ok((s.turns(n, agents::CONTEXTS)?, s.turn_base(n)?))) {
                 Ok((turns, base)) => {
                     a.carry(&turns, base);
-                    native_card(&mut a, &turns, &hub, opts.model.as_deref());
+                    native_card(&mut a, &hub, opts.model.as_deref());
                 }
                 Err(e) => crate::log!("collab: @{n}'s turns: {e}"),
             }
@@ -1311,13 +1311,13 @@ fn requests(a: &Agent) -> Option<String> {
 }
 
 /// A native member's card as it was before a restart, until its first turn
-/// after it: its last context (`turns`, oldest first) of its model's window,
-/// and its session's requests (task 966). Others' come with their turns.
-fn native_card(a: &mut Agent, turns: &[(f64, u64)], hub: &Hub, default: Option<&str>) {
+/// after it: its session's context after its last answered request of the
+/// conversation, of its model's window, and its session's requests (task
+/// 966). Others' come with their turns.
+fn native_card(a: &mut Agent, hub: &Hub, default: Option<&str>) {
     let Some(session) = a.session.as_deref().filter(|_| a.harness == harness::Kind::Native) else { return };
     a.window = harness::native::member::window(a.model.as_deref().or(default).unwrap_or_default());
-    a.context = turns.last().map_or(0, |t| t.1);
-    a.tokens = hub.write(|s| s.requests_in(session)).unwrap_or_default();
+    (a.context, a.tokens) = hub.write(|s| stoolap::Result::Ok((s.context_in(session)?, s.requests_in(session)?))).unwrap_or_default();
 }
 
 /// A count of tokens, short: "950", "12K", "3.4M".
@@ -8961,6 +8961,16 @@ fn context_span(tokens: u64, window: u64) -> Option<(String, Style)> {
         _ => Color::Red,
     };
     Some((format!("{pct}%"), Style::default().fg(color)))
+}
+
+/// A member's context as its terminal card says it, "context 48% (97K of
+/// 200K tokens)"; its tokens alone while they are not known (task 966).
+fn context_words(a: &Agent) -> String {
+    let tokens = of_window(a.context, a.window);
+    match context_span(a.context, a.window) {
+        Some((share, _)) => format!("context {share} ({tokens} tokens)"),
+        None => format!("{tokens} tokens"),
+    }
 }
 
 /// A member's tokens of its window, "97K of 200K"; "? of 200K" from a

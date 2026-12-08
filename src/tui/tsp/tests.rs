@@ -2950,7 +2950,7 @@ fn the_members_are_tern_tray_over_the_composer() {
     let calls = app.entries.iter().filter(|e| e.agent == Some(0) && matches!(e.kind, Kind::Tool(_))).count();
     let peek = tray(&app).child_nodes().last().unwrap().to_json();
     let facts = peek["c"].as_array().unwrap().iter().find(|c| c["p"]["key"] == "facts").expect("its facts");
-    let text = format!("150K of 200K tokens · {calls} tool call{} · collab/alice 2 ahead", if calls == 1 { "" } else { "s" });
+    let text = format!("context 75% (150K of 200K tokens) · {calls} tool call{} · collab/alice 2 ahead", if calls == 1 { "" } else { "s" });
     // dim as a span: tern draws no text's tone there
     assert_eq!(facts["p"]["spans"], serde_json::json!([{ "t": text, "s": "dim" }]));
     // the calls scroll in tern's fixed height rather than clip
@@ -3634,7 +3634,7 @@ fn the_stream_is_drawn_as_messages_and_tool_cards() {
         assert!(p.contains(want), "{want} missing: {p}");
     }
     let row = alice.to_json().to_string();
-    assert!(row.contains(r#"{"t":"50K of 200K tokens · collab/alice even with the main checkout","s":"dim"}"#), "{row}");
+    assert!(row.contains(r#"{"t":"context 25% (50K of 200K tokens) · collab/alice even with the main checkout","s":"dim"}"#), "{row}");
     // its other task under it, dim too
     assert!(row.contains(r#"{"t":"task 3 ⊂ 1 (@alice) Docs: the poll","s":"dim"}"#), "{row}");
     // no role, no word; its role as tern's agent type (semih #9056)

@@ -355,6 +355,7 @@ pub struct Session {
     side_refused: Statement,
     requests_since: Statement,
     requests_in: Statement,
+    context_in: Statement,
     set_done_at: Statement,
     set_approved: Statement,
     approved: Statement,
@@ -560,6 +561,10 @@ impl Session {
                  AND at <= (SELECT at FROM messages WHERE id = $3)",
             )?,
             requests_in: db.prepare("SELECT COUNT(*), SUM(input), SUM(cached), SUM(output) FROM native_requests WHERE session = $1")?,
+            context_in: db.prepare(
+                "SELECT CASE WHEN kind = 'compact' THEN 1 ELSE 0 END, input, output, 0 FROM native_requests \
+                 WHERE session = $1 AND kind IN ('turn', 'compact') AND error IS NULL ORDER BY id DESC LIMIT 1",
+            )?,
             set_done_at: db.prepare("UPDATE tasks SET done_at = $1 WHERE id = $2")?,
             set_approved: db.prepare("INSERT INTO agents (name, approved) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET approved = $2")?,
             approved: db.prepare("SELECT name, approved FROM agents WHERE approved IS NOT NULL")?,
@@ -1039,6 +1044,14 @@ impl Session {
     /// The requests of `session`, as requests_since.
     pub fn requests_in(&self, session: &str) -> Result<[u64; 4]> {
         sums(self.requests_in.query((session,))?)
+    }
+
+    /// The context of `session` after its last answered request of the
+    /// main conversation, as the turn says it live: 0 after a compaction
+    /// or before any (a side question's is not the conversation's).
+    pub fn context_in(&self, session: &str) -> Result<u64> {
+        let [compact, input, output, _] = sums(self.context_in.query((session,))?)?;
+        Ok(if compact == 1 { 0 } else { input + output })
     }
 
     /// Why member `name` cannot be renamed now, if it cannot: a plan of its

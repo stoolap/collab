@@ -22,3 +22,10 @@ settle 1
 click 35 57
 settle 1
 shot peek
+# the terminal's Members (its "Ctrl+O members" in the top bar): the
+# member picked in full, its context's share and requests
+key Escape
+settle 1
+click 370 57
+settle 1
+shot members
