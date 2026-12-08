@@ -57,7 +57,8 @@ for scenario in "$@"; do
   if [ -f "$dir/$name.py" ]; then
     python3 -I "$dir/$name.py" "$tmp/port" &
     serve=$!
-    trap 'kill $serve 2>/dev/null; rm -rf "$tmp" "$repo"' EXIT
+    # the loop's end kills it first: set -e must not end the trap there (task 969)
+    trap 'kill $serve 2>/dev/null || :; rm -rf "$tmp" "$repo"' EXIT
     while [ ! -s "$tmp/port" ]; do sleep 0.1; done
     native="COLLAB_NATIVE_URL=http://127.0.0.1:$(cat "$tmp/port")/v1 COLLAB_NATIVE_TOKEN=fake "
   fi
