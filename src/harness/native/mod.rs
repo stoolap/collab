@@ -16,6 +16,7 @@
 //! called from here and its tools are collab's functions (plan #8608,
 //! task 867). The commands it runs are its only processes.
 
+pub mod permit;
 pub mod shell;
 
 use std::sync::atomic::AtomicBool;

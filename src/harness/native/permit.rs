@@ -1,0 +1,92 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Whether a native member's command or patch runs, asked before it
+//! starts: the group's rules as the hook gives them a Codex member, then
+//! its permission mode (plan #8608, part 3).
+
+use std::path::Path;
+
+use serde_json::{Value, json};
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Decision {
+    Allow,
+    /// It does not run, and the member reads why.
+    Deny(String),
+    /// The person is asked on its card first.
+    Ask,
+}
+
+/// What member `name`'s call runs to, in permission mode `mode`: `shell`
+/// with `{"command", "workdir"?}` or `apply_patch` with `{"patch"}`, in
+/// `cwd`; `data` holds the group's rules.
+/// - a rule refuses it: Deny, with the rule's reason;
+/// - plan (`plan`): a command that only reads runs, anything else is Deny;
+/// - ask (`default`): a command that only reads runs, anything else Asks;
+///   `acceptEdits` runs a patch and Asks for any other command;
+/// - else (auto, the members' mode): it runs, as a Codex member's does.
+pub fn decide(data: &Path, name: &str, cwd: &Path, mode: &str, tool: &str, input: &Value) -> Decision {
+    let refused = match tool {
+        "shell" => crate::rules::refusal(data, Some(name), "Bash", input, cwd, true, false),
+        "apply_patch" => crate::rules::refusal(data, Some(name), "apply_patch", &json!({"command": input["patch"]}), cwd, true, false),
+        _ => return Decision::Deny(format!("no tool {tool}")),
+    };
+    if let Some(why) = refused {
+        return Decision::Deny(format!("collab's rule: {why}"));
+    }
+    let reads = tool == "shell" && input["command"].as_str().is_some_and(crate::rules::reads_only);
+    match mode {
+        _ if reads => Decision::Allow,
+        "plan" => Decision::Deny("you are planning: only a command that reads runs until your plan is approved".into()),
+        "default" => Decision::Ask,
+        "acceptEdits" if tool == "shell" => Decision::Ask,
+        _ => Decision::Allow,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_call_runs_as_its_rules_and_its_mode_say() {
+        let data = tempfile::tempdir().unwrap();
+        std::fs::write(data.path().join(crate::rules::FILE), "Bash | npm publish | not from here\n").unwrap();
+        let cwd = data.path().join("worktrees/ann");
+        let d = |mode, tool, input| decide(data.path(), "ann", &cwd, mode, tool, &input);
+        let sh = |c: &str| json!({"command": c});
+        let patch = json!({"patch": "*** Begin Patch\n*** Add File: a.txt\n+hi\n*** End Patch\n"});
+
+        // the group's rule, and collab's own (sed -i), in any mode
+        assert_eq!(d("auto", "shell", sh("npm publish")), Decision::Deny("collab's rule: not from here".into()));
+        assert!(matches!(d("auto", "shell", sh("sed -i s/a/b/ f")), Decision::Deny(why) if why.contains("sed")));
+
+        assert_eq!(d("auto", "shell", sh("cargo build")), Decision::Allow);
+        assert_eq!(d("auto", "apply_patch", patch.clone()), Decision::Allow);
+
+        assert_eq!(d("plan", "shell", sh("grep -rn x src")), Decision::Allow);
+        assert!(matches!(d("plan", "shell", sh("touch x")), Decision::Deny(why) if why.contains("planning")));
+        assert!(matches!(d("plan", "apply_patch", patch.clone()), Decision::Deny(_)));
+
+        assert_eq!(d("default", "shell", sh("cat a")), Decision::Allow);
+        assert_eq!(d("default", "shell", sh("touch x")), Decision::Ask);
+        assert_eq!(d("default", "apply_patch", patch.clone()), Decision::Ask);
+
+        assert_eq!(d("acceptEdits", "apply_patch", patch), Decision::Allow);
+        assert_eq!(d("acceptEdits", "shell", sh("touch x")), Decision::Ask);
+
+        assert!(matches!(d("auto", "nope", json!({})), Decision::Deny(_)));
+    }
+}

@@ -94,6 +94,28 @@ fn program(word: &str) -> &str {
     name.strip_suffix(".exe").unwrap_or(name)
 }
 
+/// Whether a shell `command` only reads: each of its commands one `reads`
+/// lets into another's tree (cat, grep, git log, cargo test …), no output
+/// into a file but /dev/null. What a native member may run while it plans;
+/// any doubt (a substitution, a program not known here) is no.
+pub fn reads_only(command: &str) -> bool {
+    // sed -i and the like `reads` leaves to `runs`
+    if ["`", "$(", "<(", ">("].iter().any(|s| command.contains(s)) || runs(command, 0).is_some() {
+        return false;
+    }
+    let words = shell_words(command);
+    words.split(|w| matches!(w, Word::Op(op) if starts(op))).all(|cmd| {
+        let to_file = cmd.iter().enumerate().any(|(i, w)| {
+            matches!(w, Word::Op(op) if matches!(op.as_str(), ">" | ">>" | ">|" | "&>" | "&>>"))
+                && !matches!(cmd.get(i + 1), Some(Word::Text(t, _)) if t == "/dev/null")
+        });
+        let args = texts(cmd);
+        let start = command_at(&args);
+        // only assignments run nothing
+        !to_file && args.get(start).is_none_or(|first| program(first) == "cd" || reads(program(first), &args[start + 1..]))
+    })
+}
+
 /// Why a Bash `command` is refused for what it runs: a file changed in
 /// place (sed -i, perl -i, ruby -i, awk -i inplace), a change no Edit shows,
 /// or the shared stash popped. Read a word at a time, so `sed -Ei`,
@@ -733,12 +755,15 @@ fn reads(name: &str, rest: &[&str]) -> bool {
     let sub = || rest.iter().copied().find(|a| !a.starts_with(['-', '+']));
     match name {
         "cat" | "ls" | "grep" | "rg" | "egrep" | "fgrep" | "head" | "tail" | "wc" | "diff" | "cmp" | "file" | "stat" | "du" | "tree" | "realpath"
-        | "readlink" | "basename" | "dirname" | "pwd" | "echo" | "printf" | "test" | "[" | "true" | "sort" | "uniq" | "cut" | "jq" | "less" | "nl"
-        | "sha256sum" | "md5sum" | "xxd" | "od" | "strings" | "tac" | "column" | "bat" | "batcat" | "tr" => true,
+        | "readlink" | "basename" | "dirname" | "pwd" | "echo" | "printf" | "test" | "[" | "true" | "cut" | "jq" | "less" | "nl" | "sha256sum" | "md5sum"
+        | "xxd" | "od" | "strings" | "tac" | "column" | "bat" | "batcat" | "tr" => true,
         // fd lists, unless it runs a command on what it found
         // (-x or -X, alone or in a cluster such as -Hx)
         "fd" | "fdfind" => !rest.iter().any(|a| a.starts_with("--exec") || (!a.starts_with("--") && a.starts_with('-') && a.contains(['x', 'X']))),
         "sed" => sed_written(rest).is_empty(),
+        // sort -o FILE writes it; so does uniq's second file
+        "sort" => !rest.iter().any(|a| a.starts_with("-o") || a.starts_with("--output")),
+        "uniq" => rest.iter().filter(|a| !a.starts_with('-')).count() <= 1,
         // a program that prints: none that writes (>), pipes or runs
         "awk" | "gawk" | "mawk" => !rest.iter().any(|a| a.starts_with("-f") || a.starts_with("-i") || a.contains(['>', '|']) || a.contains("system")),
         // a script of one's own in /tmp, reading what it is given
@@ -768,7 +793,8 @@ fn git_reads(args: &[&str]) -> bool {
             }
             a if a.starts_with('-') => {}
             "log" | "show" | "diff" | "status" | "blame" | "rev-parse" | "rev-list" | "ls-files" | "ls-tree" | "cat-file" | "grep" | "shortlog"
-            | "describe" | "merge-base" => return true,
+            // diff --output=FILE and log --output write a file
+            | "describe" | "merge-base" => return !it.any(|a| a.starts_with("--output")),
             // a listing: a bare name makes a branch, unless --list (or a
             // filter) makes it a pattern
             "branch" => {
@@ -1070,9 +1096,29 @@ fn looped(data: &Path, name: &str, tool: &str, input: &serde_json::Value) -> Opt
 /// read: a rule never stops the work by failing.
 pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
     let e: serde_json::Value = serde_json::from_str(event).ok()?;
-    let original_tool = e["tool_name"].as_str()?;
-    let input = &e["tool_input"];
+    let tool = e["tool_name"].as_str()?;
     let cwd = Path::new(e["cwd"].as_str().unwrap_or(""));
+    // codex's events carry a turn_id, Claude Code's none; a Codex member's
+    // shell on Windows is PowerShell
+    let codex = e.get("turn_id").is_some();
+    let message = refusal(data, name, tool, &e["tool_input"], cwd, codex, codex && cfg!(windows))?;
+    Some(
+        serde_json::json!({"hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": format!("collab's rule: {message}"),
+        }})
+        .to_string(),
+    )
+}
+
+/// Why member `name`'s call of `original_tool` with `input` in `cwd` is
+/// refused, as `hook` says it; none: it goes on. `codex`: a Codex-like
+/// member, whose edit tool is apply_patch and whose commands have no
+/// terminal; `ps`: its shell is PowerShell. A native member asks this
+/// itself, before its call runs.
+pub fn refusal(data: &Path, name: Option<&str>, original_tool: &str, input: &serde_json::Value, cwd: &Path, codex: bool, ps: bool) -> Option<String> {
+    let tool_input = input;
     let effective = input["workdir"].as_str().map(|dir| resolve(cwd, dir));
     let cwd = effective.as_deref().unwrap_or(cwd);
     let shell_input;
@@ -1121,7 +1167,7 @@ pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
     let ps_input;
     let written = input;
     let input = match input["command"].as_str() {
-        Some(c) if cfg!(windows) && tool == "Bash" && e.get("turn_id").is_some() => {
+        Some(c) if ps && tool == "Bash" => {
             ps_input = serde_json::json!({"command": powershell(c)});
             &ps_input
         }
@@ -1134,8 +1180,8 @@ pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
         })
         .or_else(|| runs(input["command"].as_str().filter(|_| tool == "Bash")?, 0))
         // codex's events carry a turn_id; Claude Code's Bash types into nothing
-        .or_else(|| waits(input["command"].as_str().filter(|_| tool == "Bash" && e.get("turn_id").is_some())?))
-        .or_else(|| looped(data, name?, original_tool, &e["tool_input"]))
+        .or_else(|| waits(input["command"].as_str().filter(|_| tool == "Bash" && codex)?))
+        .or_else(|| looped(data, name?, original_tool, tool_input))
         .or_else(|| {
             let rules = std::fs::read_to_string(data.join(FILE)).unwrap_or_default();
             let check_patch = |patch: &str| {
@@ -1169,25 +1215,56 @@ pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
     // each harness is named only its own edit tool: codex's events carry a
     // turn_id, Claude Code's none (alice #7477); the group's own rules
     // name Edit or Write alone (task 780)
-    let message = match e.get("turn_id") {
-        Some(_) => message
+    Some(match codex {
+        true => message
             .replace("your Edit or Write tool (apply_patch on Codex)", "your apply_patch tool")
             .replace("your Edit or Write tool", "your apply_patch tool"),
-        None => message.replace(" (apply_patch on Codex)", ""),
-    };
-    Some(
-        serde_json::json!({"hookSpecificOutput": {
-            "hookEventName": "PreToolUse",
-            "permissionDecision": "deny",
-            "permissionDecisionReason": format!("collab's rule: {message}"),
-        }})
-        .to_string(),
-    )
+        false => message.replace(" (apply_patch on Codex)", ""),
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_command_that_only_reads_is_told_from_one_that_writes() {
+        for c in [
+            "cat src/main.rs",
+            "grep -rn 'fn main' src | head -20",
+            "cd src && ls -la; wc -l *.rs",
+            "sed -n '10,40p' src/lib.rs",
+            "git -C ../bob log --oneline -5 && git diff main -- src",
+            "find . -name '*.rs' 2>/dev/null | sort | uniq",
+            "rg foo >&2",
+            "cat <<EOF\nnot a command > x\nEOF",
+            "cargo test -q",
+        ] {
+            assert!(reads_only(c), "{c}");
+        }
+        for c in [
+            "echo hi > notes.txt",
+            "cat a >> b",
+            "sed -i 's/a/b/' f",
+            "sed -n '1w out' f",
+            "find . -name x -delete",
+            "find . -exec rm {} ;",
+            "git commit -m x",
+            "git -c core.x=1 checkout main",
+            "git diff --output=x",
+            "sort -o out in",
+            "uniq in out",
+            "cat $(rm -rf x)",
+            "cat `rm x`",
+            "cargo install ripgrep",
+            "ls; rm -rf target",
+            "cat x | tee y",
+            "sh -c 'cat x'",
+            "xargs rm < list",
+        ] {
+            assert!(!reads_only(c), "{c}");
+        }
+    }
 
     #[test]
     fn patch_targets_follow_edit_rules_across_shell_and_direct_calls() {
