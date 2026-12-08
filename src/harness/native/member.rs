@@ -954,7 +954,7 @@ mod tests {
         // it goes on with the instructions its prefix was sent with (950)
         assert_eq!(store.prompt_of("s2").unwrap().as_deref(), Some("you are @ann"));
         // a compaction since replaced the reply: a new empty session, and why
-        store.items_set("s1", &[raw(r#"{"type":"message","role":"user","content":"two"}"#), raw(r#"{"type":"compaction"}"#)], None).unwrap();
+        store.items_set("s1", &[raw(r#"{"type":"message","role":"user","content":"two"}"#), raw(r#"{"type":"compaction"}"#)], None, None).unwrap();
         let (session, items, gone) = fork(&store, "s1", &at, || "s3".into()).unwrap();
         assert_eq!((session.as_str(), items.len()), ("s3", 0));
         assert!(gone.is_some_and(|w| w.contains("compaction")));

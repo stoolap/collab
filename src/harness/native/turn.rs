@@ -132,7 +132,10 @@ pub fn keep(store: &Session, row: &store::Request, got: &Result<responses::Usage
     let none = responses::Usage::default();
     // a /stop in the wait after a refusal is why it ended, not the
     // refusal's code; the refusal's status stays
+    // a compaction's answer is unkept until its summary is the
+    // conversation (items_set): a restart before that keeps the context
     let error = match (got, tried.code.as_deref()) {
+        (Ok(_), _) if row.kind == "compact" => Some("unkept"),
         (Ok(_), _) => None,
         (Err(Error::Stopped), _) => Some("stopped"),
         (Err(_), Some(code)) => Some(code),
@@ -719,7 +722,7 @@ impl Member<'_> {
         let limit = compact_at(set.window);
         // an answer with no summary is asked once more (fable #9487)
         let mut again = true;
-        let summary = loop {
+        let (summary, seq) = loop {
             let (list, at) = match short.as_mut() {
                 Some((s, _)) => (s, 0),
                 None => (&mut *items, from),
@@ -744,6 +747,7 @@ impl Member<'_> {
             // the last message's text, as codex's last assistant message,
             // and whether the model called a tool in its place
             let (mut summary, mut called) = (None, false);
+            let seq = self.seq;
             let got = self.request("compact", set, &body, |e| {
                 if let Event::Item(raw) = e {
                     match text_of(raw, "assistant", "output_text") {
@@ -778,7 +782,7 @@ impl Member<'_> {
             }
             // an answer that calls a tool is no summary, its text too
             match summary.filter(|s| !called && !s.trim().is_empty()) {
-                Some(summary) => break summary,
+                Some(summary) => break (summary, seq),
                 None if again => again = false,
                 None => {
                     self.auto = false;
@@ -805,7 +809,7 @@ impl Member<'_> {
         if let Some(user) = next {
             new.push(user.to_owned());
         }
-        self.store.items_set(self.session, &new, fresh.as_deref()).map_err(|e| format!("collab cannot keep the compaction: {e}"))?;
+        self.store.items_set(self.session, &new, fresh.as_deref(), Some((self.turn, seq))).map_err(|e| format!("collab cannot keep the compaction: {e}"))?;
         *items = new;
         if let Some(f) = fresh {
             *self.instructions = f;
@@ -1265,14 +1269,21 @@ mod tests {
         };
         let set = Settings { model: "gpt-test", effort: None, mode: "auto", window: None };
         let specs = specs(&[]);
+        // the turn before had a context of 1500 tokens
+        let usage = responses::Usage { input: 1000, cached: 0, output: 500, reasoning: 0 };
+        let row = store::Request { name: "ann", session: "s1", turn: 6, seq: 0, kind: "turn", model: "gpt-test", effort: None };
+        store.request_add(&row, &store::Ended { usage: &usage, status: Some(200), error: None, tries: 1, ms: 1 }).unwrap();
         // the instructions cannot be kept: nor are the items, and the
-        // member goes on as it was
+        // member goes on as it was; its answered request stays unkept, as
+        // after a crash before items_set, and a restart reads the context
+        // the conversation still has (astra #10080)
         db.execute("DROP TABLE native_prompts", ()).unwrap();
         let mut items = old.clone();
         let failed = m.compact(&set, &specs, &mut items, false, &mut |_| {}).unwrap_err();
         assert!(failed.contains("collab cannot keep the compaction"), "{failed}");
         assert_eq!((texts(&items), kept(&store)), (texts(&old), texts(&old)));
         assert_eq!(m.instructions.as_str(), "You are @alice.");
+        assert_eq!(store.context_in("s1").unwrap(), 1500);
         // kept: the summary's request still sends the old ones, as its
         // prefix is the conversation's; the next request the new ones
         store::init_schema(&db).unwrap();
@@ -1281,6 +1292,11 @@ mod tests {
         assert_eq!(m.instructions.as_str(), "You are @ann.");
         assert_eq!(store.prompt_of("s1").unwrap().as_deref(), Some("You are @ann."));
         assert!(got.lock().unwrap().iter().all(|r| r["instructions"] == "You are @alice."));
+        // kept with its summary: the context is new, and only that
+        // request's row is marked kept, the failed one stays unkept
+        assert_eq!(store.context_in("s1").unwrap(), 0);
+        let errors: Vec<String> = requests(&store).iter().map(|r| r.split(" | ").nth(11).unwrap().to_owned()).collect();
+        assert_eq!(errors, ["NULL", "unkept", "NULL"]);
     }
 
     /// `req`'s headers name `session` as its session and thread, and none
@@ -1339,6 +1355,11 @@ mod tests {
         assert!(r.ran.is_empty() && !r.auto);
         assert_eq!(r.items.len(), 3, "the message, the call and its output");
         assert_eq!(kept(&store), texts(&r.items));
+        // both answers are counted, and a restart reads the context the
+        // conversation still has, not a compacted one (astra #10080)
+        let rows = requests(&store);
+        assert_eq!(rows.iter().filter(|r| r.contains("| compact |") && r.contains("| unkept |")).count(), 2, "{rows:?}");
+        assert_eq!(store.context_in("s1").unwrap(), COMPACT_AT);
         // auto off: a request refused as too long asks for no summary, and
         // the turn ends with why
         let store = db();

@@ -78,8 +78,10 @@ const SCHEMA: &[&str] = &[
     // a native member's request to the model's service, as it ended (task
     // 943): its turn (the turn's start, unix ms) and its place in it,
     // kind turn, compact or btw, the tokens, the last try's HTTP status
-    // (none: no answer), the error's code (none: it went well), the tries
-    // and how long they took; no body, text or credential
+    // (none: no answer), the error's code (none: it went well; unkept: a
+    // compaction's answer whose summary did not become the conversation,
+    // its status still 200), the tries and how long they took; no body,
+    // text or credential
     "CREATE TABLE IF NOT EXISTS native_requests (id INTEGER PRIMARY KEY AUTO_INCREMENT, at TIMESTAMP DEFAULT NOW(), name TEXT NOT NULL, \
      session TEXT NOT NULL, turn INTEGER NOT NULL, seq INTEGER NOT NULL, kind TEXT NOT NULL, model TEXT NOT NULL, effort TEXT, \
      input INTEGER NOT NULL, cached INTEGER NOT NULL, output INTEGER NOT NULL, reasoning INTEGER NOT NULL, status INTEGER, error TEXT, \
@@ -352,6 +354,7 @@ pub struct Session {
     prompt_add: Statement,
     prompt_drop: Statement,
     request_add: Statement,
+    request_kept: Statement,
     side_refused: Statement,
     requests_since: Statement,
     requests_in: Statement,
@@ -552,6 +555,9 @@ impl Session {
             request_add: db.prepare(
                 "INSERT INTO native_requests (name, session, turn, seq, kind, model, effort, input, cached, output, reasoning, status, error, tries, ms) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
+            )?,
+            request_kept: db.prepare(
+                "UPDATE native_requests SET error = NULL WHERE session = $1 AND turn = $2 AND seq = $3 AND kind = 'compact' AND error = 'unkept'",
             )?,
             side_refused: db.prepare("SELECT id FROM native_requests WHERE session = $1 AND kind = 'btw' AND error = $2 AND turn >= $3 LIMIT 1")?,
             // from the member's first claim of the task to its done, as its cost
@@ -955,13 +961,16 @@ impl Session {
     }
 
     /// Puts `items` in place of `session`'s conversation (a compaction),
-    /// and `instructions`, if any, in place of its own: all or none.
-    pub fn items_set(&self, session: &str, items: &[Box<RawValue>], instructions: Option<&str>) -> Result<()> {
+    /// and `instructions`, if any, in place of its own, and marks the
+    /// compaction's request `from` (its turn and seq), if any, kept: all or
+    /// none.
+    pub fn items_set(&self, session: &str, items: &[Box<RawValue>], instructions: Option<&str>, from: Option<(i64, i64)>) -> Result<()> {
         self.db.execute("BEGIN", ())?;
         let set = self
             .items_drop
             .execute((session,))
             .map(drop)
+            .and_then(|()| from.map_or(Ok(()), |(turn, seq)| self.request_kept.execute((session, turn, seq)).map(drop)))
             .and_then(|()| items.iter().try_for_each(|i| self.item_add.execute((session, i.get())).map(drop)))
             .and_then(|()| match instructions {
                 Some(text) => self.prompt_drop.execute((session,)).and_then(|_| self.prompt_add.execute((session, text))).map(drop),
@@ -1047,7 +1056,7 @@ impl Session {
     }
 
     /// The context of `session` after its last answered request of the
-    /// main conversation, as the turn says it live: 0 after a compaction
+    /// main conversation, as the turn says it live: 0 after a kept compaction
     /// or before any (a side question's is not the conversation's).
     pub fn context_in(&self, session: &str) -> Result<u64> {
         let [compact, input, output, _] = sums(self.context_in.query((session,))?)?;
@@ -1757,16 +1766,16 @@ mod tests {
         s.items_of("s3", &mut got).unwrap();
         assert_eq!(got.len(), 1, "a rolled back item was kept");
         // a compaction's list takes the place of the conversation, in its order
-        s.items_set("s2", &[raw(r#"{"n":"a"}"#), raw(r#"{"n":"b"}"#)], None).unwrap();
+        s.items_set("s2", &[raw(r#"{"n":"a"}"#), raw(r#"{"n":"b"}"#)], None, None).unwrap();
         let mut got = Vec::new();
         s.items_of("s2", &mut got).unwrap();
         assert_eq!(got.iter().map(|i| i.get()).collect::<Vec<_>>(), [r#"{"n":"a"}"#, r#"{"n":"b"}"#]);
         assert_eq!(s.prompt_of("s2").unwrap().as_deref(), Some("other"));
         // with new instructions, both or neither (950)
-        s.items_set("s2", &[raw(r#"{"n":"c"}"#)], Some("you are @bob")).unwrap();
+        s.items_set("s2", &[raw(r#"{"n":"c"}"#)], Some("you are @bob"), None).unwrap();
         assert_eq!(s.prompt_of("s2").unwrap().as_deref(), Some("you are @bob"));
         s.db.execute("DROP TABLE native_prompts", ()).unwrap();
-        assert!(s.items_set("s2", &[raw(r#"{"n":"d"}"#)], Some("you are @cy")).is_err());
+        assert!(s.items_set("s2", &[raw(r#"{"n":"d"}"#)], Some("you are @cy"), None).is_err());
         let mut got = Vec::new();
         s.items_of("s2", &mut got).unwrap();
         assert_eq!(got.iter().map(|i| i.get()).collect::<Vec<_>>(), [r#"{"n":"c"}"#], "the items went without their instructions");

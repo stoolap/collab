@@ -4844,7 +4844,11 @@ fn a_native_member_s_card_has_its_context_share_and_requests_and_keeps_them_past
         card(&after)
     };
     assert_eq!(restarted(&app).0, now.0);
-    // a compaction last: none of it is in the context any more
+    // a compaction answered whose summary was not kept: the context as it
+    // was (astra #10080); one kept last: none of it is in the context any more
+    app.hub.write(sent("compact", 174_000, 2_000, Some("unkept")));
+    app.hub.write(sent("compact", 174_000, 2_000, Some("unkept")));
+    assert_eq!(restarted(&app).0, now.0);
     app.hub.write(sent("compact", 174_000, 2_000, None));
     assert_eq!(app.hub.write(|s| s.context_in("s1")).unwrap(), 0);
     // one not native, or with no session, is left to its turns
