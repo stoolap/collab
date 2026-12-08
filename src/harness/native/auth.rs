@@ -21,7 +21,7 @@ use std::fmt;
 use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -39,6 +39,8 @@ const WINDOW: i64 = 5 * 60;
 const STALE: i64 = 8 * 24 * 60 * 60;
 /// The longest a refresh waits with nothing heard.
 const IDLE: Duration = Duration::from_secs(45);
+/// How often a wait for auth.lock looks at /stop.
+const LOCK_TICK: Duration = Duration::from_millis(100);
 /// The most of a refresh's answer read.
 const BODY_MAX: usize = 64 << 10;
 
@@ -190,19 +192,30 @@ impl Auth {
 
     /// Refreshes a ChatGPT login at `url` and keeps the new tokens in
     /// `home`'s auth.json; one another program refreshed while this waited
-    /// for the lock is taken as it is. An API key is left as it is.
+    /// for the lock is taken as it is, unless it is stale too. An API key is
+    /// left as it is.
     pub fn refresh(&mut self, home: &Path, url: &str, stop: &AtomicBool) -> Result<(), Error> {
         if self.refresh.is_none() {
             return Ok(());
         }
         let lock = File::options().read(true).write(true).create(true).truncate(false).open(home.join("auth.lock"))?;
-        // unlocked when `lock` is dropped, at any return
-        lock.lock()?;
+        // unlocked when `lock` is dropped, at any return; /stop is seen
+        // while another program holds it
+        loop {
+            match lock.try_lock() {
+                Ok(()) => break,
+                Err(std::fs::TryLockError::WouldBlock) if stop.load(Ordering::Relaxed) => return Err(Error::Http(http::Error::Stopped)),
+                Err(std::fs::TryLockError::WouldBlock) => std::thread::sleep(LOCK_TICK),
+                Err(std::fs::TryLockError::Error(e)) => return Err(e.into()),
+            }
+        }
         let mut v = read(home)?;
         let now = Auth::from_value(&v)?;
         if now.refresh != self.refresh || now.authorization != self.authorization {
             *self = now;
-            return Ok(());
+            if !self.stale() {
+                return Ok(());
+            }
         }
         let token = self.refresh.as_deref().unwrap_or_default();
         let body = serde_json::json!({"client_id": CLIENT_ID, "grant_type": "refresh_token", "refresh_token": token});
@@ -477,6 +490,40 @@ mod tests {
         // a request would fail: nothing listens there
         a.refresh(home.path(), "http://127.0.0.1:1/", &AtomicBool::new(false)).unwrap();
         assert_eq!((a.refresh.as_deref(), a.expires), (Some("rt-codex"), Some(2_000_000_000)));
+    }
+
+    #[test]
+    fn tokens_another_program_wrote_still_stale_are_refreshed() {
+        let home = home_with(&chatgpt(1_000_000));
+        let mut a = Auth::load(home.path()).unwrap();
+        let mut v = chatgpt(1_000_000);
+        v["tokens"]["refresh_token"] = "rt-codex".into();
+        std::fs::write(home.path().join("auth.json"), v.to_string()).unwrap();
+        let (url, server) = token_server(200, serde_json::json!({"access_token": jwt(serde_json::json!({"exp": 2_000_000_000})), "refresh_token": "rt-2"}));
+        a.refresh(home.path(), &url, &AtomicBool::new(false)).unwrap();
+        let sent: Value = serde_json::from_str(&server.join().unwrap()).unwrap();
+        assert_eq!(sent["refresh_token"], "rt-codex", "the token on file is spent, not the old one");
+        assert_eq!((a.refresh.as_deref(), a.expires), (Some("rt-2"), Some(2_000_000_000)));
+    }
+
+    #[test]
+    fn stop_ends_a_wait_for_the_lock() {
+        let home = home_with(&chatgpt(1_000_000));
+        let mut a = Auth::load(home.path()).unwrap();
+        // another program holds the lock
+        let held = File::options().read(true).write(true).create(true).truncate(false).open(home.path().join("auth.lock")).unwrap();
+        held.lock().unwrap();
+        let stop = AtomicBool::new(false);
+        let start = std::time::Instant::now();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(Duration::from_millis(300));
+                stop.store(true, Ordering::Relaxed);
+            });
+            let e = a.refresh(home.path(), "http://127.0.0.1:1/", &stop).unwrap_err();
+            assert!(matches!(e, Error::Http(http::Error::Stopped)), "{e}");
+        });
+        assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
     }
 
     #[test]
