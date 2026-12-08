@@ -1001,7 +1001,23 @@ impl Member<'_> {
         Ok(())
     }
 
+    /// [`Self::compact_run`], said to collab as it begins and as it ends,
+    /// whatever came of it: done, refused, cut by /stop (task 1019).
     fn compact_before(
+        &mut self,
+        set: &Settings,
+        items: &mut Vec<Box<RawValue>>,
+        auto: bool,
+        next: Option<&RawValue>,
+        emit: &mut dyn FnMut(AgentEvent),
+    ) -> Result<(), String> {
+        emit(AgentEvent::Compacting(true));
+        let done = self.compact_run(set, items, auto, next, emit);
+        emit(AgentEvent::Compacting(false));
+        done
+    }
+
+    fn compact_run(
         &mut self,
         set: &Settings,
         items: &mut Vec<Box<RawValue>>,
@@ -1613,6 +1629,17 @@ pub(super) mod tests {
         }
     }
 
+    /// A compaction's events in `events`, in order (task 1019).
+    fn compactions(events: &[AgentEvent]) -> Vec<&'static str> {
+        let said = |e: &AgentEvent| match e {
+            AgentEvent::Compacting(true) => Some("start"),
+            AgentEvent::Compacting(false) => Some("end"),
+            AgentEvent::Compacted { .. } => Some("compacted"),
+            _ => None,
+        };
+        events.iter().filter_map(said).collect()
+    }
+
     pub(in super::super) fn output(req: &Value, id: &str) -> String {
         let out = req["input"].as_array().unwrap().iter().find(|i| i["type"] == "function_call_output" && i["call_id"] == id);
         out.unwrap_or_else(|| panic!("no output for {id} in {req}"))["output"].as_str().unwrap().to_owned()
@@ -1795,6 +1822,8 @@ pub(super) mod tests {
         let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
         let (failed, why) = end(&r.events);
         assert!(failed && why.contains("called a tool") && why.contains("/compact"), "{why}");
+        // its end is said too: the member is not left compacting (task 1019)
+        assert_eq!(compactions(&r.events), ["start", "end"]);
         assert_eq!(got.lock().unwrap().len(), 3, "the turn's request, then the compaction's two");
         assert!(r.ran.is_empty() && !r.auto);
         assert_eq!(r.items.len(), 3, "the message, the call and its output");
@@ -1856,7 +1885,7 @@ pub(super) mod tests {
         });
         assert_eq!(end(&r.events), (false, ""));
         assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
-        assert!(!r.events.iter().any(|e| matches!(e, AgentEvent::Compacted { .. })));
+        assert_eq!(compactions(&r.events), ["start", "end"], "stopped, its end is said (task 1019)");
         assert_eq!(r.items.len(), 3, "the message, the call and its output");
         assert_eq!(kept(&store), texts(&r.items));
     }
@@ -1905,6 +1934,8 @@ pub(super) mod tests {
         let (url, got) = server(vec![Some(full.clone()), Some(full.clone()), Some(ok), Some(answer("ok"))]);
         let r = turn_on(before.clone(), true, &url, dir.path(), &store, "auto", &AtomicBool::new(false), &Live::default(), |_| {});
         assert_eq!(end(&r.events), (false, ""));
+        // one start and one end over the cut copies (task 1019)
+        assert_eq!(compactions(&r.events), ["start", "compacted", "end"]);
         let reqs = got.lock().unwrap();
         let types = |i: usize| -> Vec<String> { reqs[i]["input"].as_array().unwrap().iter().map(|x| x["type"].as_str().unwrap().to_owned()).collect() };
         // the first compaction sends all; the second starts at "mid", with
@@ -1921,6 +1952,7 @@ pub(super) mod tests {
         let (url, got) = server(vec![Some(full.clone()), Some(full)]);
         let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
         assert_eq!(end(&r.events), (true, "the compaction: the conversation is longer than the model's context window"));
+        assert_eq!(compactions(&r.events), ["start", "end"]);
         assert_eq!(got.lock().unwrap().len(), 2);
         assert_eq!(kept(&store), texts(&r.items));
     }

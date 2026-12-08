@@ -191,6 +191,9 @@ pub enum AgentEvent {
     Model(String),
     /// Claude Code refused to stop a background task (stop_task): why.
     StopRefused(String),
+    /// A compaction began (true) or ended (false), as a native member
+    /// says it: each start has its end, whatever came of it (task 1019).
+    Compacting(bool),
     /// Its context was compacted: on its own when full (or asked), and the
     /// tokens it held before and after (0 when not given).
     Compacted {
@@ -280,6 +283,9 @@ pub struct Agent {
     pub status: Status,
     /// The tool the current turn runs, for the status line.
     pub doing: Option<String>,
+    /// When what it does began, when that is not its turn: a compaction
+    /// (task 1019). Until it ends, no tool takes `doing`'s place.
+    pub doing_since: Option<Instant>,
     /// When the current turn began.
     pub since: Option<Instant>,
     /// The tokens its context holds, and the model's context size (0 until a
@@ -474,6 +480,7 @@ impl Agent {
             dir,
             status: Status::NotStarted,
             doing: None,
+            doing_since: None,
             since: None,
             context: 0,
             compacted_context: None,
@@ -619,6 +626,12 @@ impl Agent {
         self.compacted_context.is_none_or(|base| base > 0 && self.context.saturating_sub(base) >= 50_000)
     }
 
+    /// When what it shows it does began: a compaction's start, else its
+    /// turn's (task 1019).
+    pub fn doing_for(&self) -> Option<Instant> {
+        self.doing_since.or(self.since)
+    }
+
     /// Compacts its context, keeping what its work goes on from: now if it
     /// is idle, else once its turn ends. A member not running has nothing to
     /// compact, and one compacting now nothing more: a second would only
@@ -642,6 +655,8 @@ impl Agent {
                 self.status = Status::Working;
                 self.compacting = true;
                 self.since.get_or_insert_with(Instant::now);
+                // its turn is the compaction: said so, from any program (task 1019)
+                (self.doing, self.doing_since) = (Some(COMPACTING.into()), Some(Instant::now()));
                 Ok(())
             }
             Status::NotStarted | Status::Exited => Ok(()),
@@ -690,7 +705,7 @@ impl Agent {
         running(&mut self.proc)?.send(text, &turn)?;
         self.brief_due = false;
         self.status = Status::Working;
-        self.doing = None;
+        (self.doing, self.doing_since) = (None, None);
         self.since.get_or_insert_with(Instant::now);
         Ok(())
     }
@@ -868,7 +883,7 @@ impl Agent {
         if self.status != Status::Exited {
             self.status = Status::Idle;
         }
-        self.doing = None;
+        (self.doing, self.doing_since) = (None, None);
         // a call cut off with its turn gets no result
         self.calls.clear();
         self.stopped = false;
@@ -885,7 +900,7 @@ impl Agent {
         self.status = Status::Exited;
         self.joining = None;
         self.opening = false;
-        self.doing = None;
+        (self.doing, self.doing_since) = (None, None);
         self.calls.clear();
         self.since = None;
         self.jobs.clear();
@@ -1119,7 +1134,7 @@ impl Agent {
         self.removed = true;
         self.queue.clear();
         self.status = Status::Exited;
-        self.doing = None;
+        (self.doing, self.doing_since) = (None, None);
         self.since = None;
     }
 
@@ -1156,6 +1171,10 @@ pub fn keep_renamed(paths: &Paths, old: &str, new: &str) {
 pub fn kept_renamed(paths: &Paths, name: &str) -> Option<String> {
     std::fs::read_to_string(renamed_file(paths, name)).ok().map(|n| n.trim().to_owned()).filter(|n| !n.is_empty())
 }
+
+/// What a member does while its context is compacted: its card, and the
+/// others' `read` (task 1019).
+pub const COMPACTING: &str = "compacting";
 
 /// What a new member is told with its first message: the group was here
 /// before it, so it learns what the group knows before it decides (carol
@@ -2113,6 +2132,14 @@ mod tests {
         a.context_asked = true;
         a.on_exit();
         assert!(!a.compacting && !a.context_asked);
+        // a /compact of an idle member, of any program: it says it compacts
+        // until its turn ends (task 1019)
+        a.proc = Some(Box::new(Still));
+        a.status = Status::Idle;
+        a.compact().unwrap();
+        assert_eq!((a.doing.as_deref(), a.doing_since.is_some()), (Some(COMPACTING), true));
+        a.on_turn_end(0.0, 0);
+        assert_eq!((a.doing.as_deref(), a.doing_since), (None, None));
     }
 
     /// A process that does nothing: one running, for a test.

@@ -1762,7 +1762,7 @@ impl App {
                     .prop("grow", 1)
                     .prop("shrink", 1),
             );
-        if let Some(t) = a.since.filter(|_| status == "running") {
+        if let Some(t) = a.doing_for().filter(|_| status == "running" || a.doing_since.is_some()) {
             head = head.child(ui::node("elapsed").key("time").role("omp.tray.time").prop("age", t.elapsed().as_millis() as u64));
         }
         head = head.child(ui::button("Open").key("open").keys(["enter"]).on_click(Msg::Open(a.name.clone())));
@@ -2573,7 +2573,7 @@ impl App {
         if a.cost() > 0.0 {
             stats.insert("cost".into(), a.cost().into());
         }
-        if let Some(t) = a.since {
+        if let Some(t) = a.doing_for() {
             stats.insert("age".into(), (t.elapsed().as_millis() as u64).into());
         }
         let mut row =

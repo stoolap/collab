@@ -5297,6 +5297,43 @@ fn a_native_member_s_card_has_its_context_share_and_requests_and_keeps_them_past
     models::HOME.set(None);
 }
 
+/// Task 1019, fable #10732: a member compacting says so, on its card and in
+/// the others' `read`, timed from the compaction's start; no tool takes its
+/// place; at its end, or a turn's end (/stop, a failure), it does not stay.
+#[test]
+fn a_member_compacting_says_so_until_it_ends() {
+    let mut app = App::offline(&["ann"]);
+    app.hub.join("ann");
+    let online = |app: &App| {
+        app.publish();
+        let mut out = String::new();
+        app.hub.online(&mut out);
+        out
+    };
+    // before its turn's first request: idle, then compacting
+    app.agents[0].status = Status::Idle;
+    app.agent_event(0, AgentEvent::Compacting(true));
+    assert_eq!((activity(&app.agents[0]), online(&app)), ("compacting".into(), "ann (compacting · 0s)".into()));
+    app.agent_event(0, AgentEvent::Compacting(false));
+    assert_eq!(activity(&app.agents[0]), "idle");
+    // in a turn of 6 minutes: timed from its own start
+    app.agents[0].status = Status::Working;
+    app.agents[0].since = Some(Instant::now() - Duration::from_secs(360));
+    app.agent_event(0, AgentEvent::Compacting(true));
+    assert_eq!(online(&app), "ann (compacting · 0s)");
+    // a tool, or its answer, does not take its place
+    app.agent_event(0, AgentEvent::ToolUse { id: "1".into(), name: "Bash".into(), input: serde_json::json!({"command": "ls"}) });
+    app.agent_event(0, AgentEvent::ToolResult { id: "1".into(), is_error: false, text: "a".into() });
+    assert_eq!(activity(&app.agents[0]), "compacting");
+    // done: it thinks again, timed from its turn's start
+    app.agent_event(0, AgentEvent::Compacting(false));
+    assert_eq!((activity(&app.agents[0]), online(&app)), ("thinking".into(), "ann (thinking · 6m)".into()));
+    // a turn's end with no compaction end (/stop, a failure): not left compacting
+    app.agent_event(0, AgentEvent::Compacting(true));
+    app.agent_event(0, AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: String::new() });
+    assert_eq!((activity(&app.agents[0]), app.agents[0].doing_since), ("idle".into(), None));
+}
+
 /// Task 1012, fable #10612: a native member's Context rows are its kept
 /// prompt's parts by size, read once a session, and the service's input
 /// less them as its messages: images and reasoning in a long conversation

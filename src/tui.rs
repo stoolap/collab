@@ -3120,14 +3120,17 @@ impl App {
                 }
                 if agents::is_quiet_tool(&tool) {
                     // a call still running stays what it is doing
-                    if self.agents[i].calls.is_empty() {
+                    // nor does it take a compaction's place (task 1019)
+                    if self.agents[i].calls.is_empty() && self.agents[i].doing_since.is_none() {
                         self.agents[i].doing = Some(secrets::mask(&agents::summary(&tool, &input, &self.agents[i].dir)));
                     }
                     return;
                 }
                 self.agents[i].calls.insert(id.clone(), crate::rules::call_key(&tool, &input));
                 // no key in what it is doing
-                self.agents[i].doing = Some(secrets::mask(&agents::summary(&tool, &input, &self.agents[i].dir)));
+                if self.agents[i].doing_since.is_none() {
+                    self.agents[i].doing = Some(secrets::mask(&agents::summary(&tool, &input, &self.agents[i].dir)));
+                }
                 if tool == "TodoWrite" {
                     self.agents[i].plan = agents::plan(&input);
                 }
@@ -3178,7 +3181,7 @@ impl App {
                     self.repeated(i, key, &text);
                 }
                 // every call answered: it thinks again, not runs its last tool
-                if self.agents[i].calls.is_empty() {
+                if self.agents[i].calls.is_empty() && self.agents[i].doing_since.is_none() {
                     self.agents[i].doing = None;
                 }
                 // a shell sent to the background says where its output goes
@@ -3432,6 +3435,12 @@ impl App {
             }
             // silent in Claude Code's output otherwise: the person sees why
             // a member may have forgotten something
+            // what it does, from the compaction's start, until it ends: also
+            // before its turn's first request (task 1019)
+            AgentEvent::Compacting(on) => {
+                let a = &mut self.agents[i];
+                (a.doing, a.doing_since) = if on { (Some(agents::COMPACTING.into()), Some(Instant::now())) } else { (None, None) };
+            }
             AgentEvent::Compacted { auto, before, after } => {
                 // codex says no more of one than that it happened: asked,
                 // when collab asked this member for one
@@ -6386,7 +6395,7 @@ impl App {
     /// Tells the hub what each member is doing, for the others' `read`.
     fn publish(&self) {
         for a in self.agents.iter().filter(|a| !a.removed) {
-            self.hub.set_doing(&a.name, &activity(a), a.since);
+            self.hub.set_doing(&a.name, &activity(a), a.doing_for());
             self.hub.set_warm(&a.name, a.cache.map(|(t, ttl)| t + ttl));
         }
         let unread: Vec<i64> = self.unread.iter().map(|&i| self.entries[i].post).collect();
@@ -7336,7 +7345,7 @@ impl App {
             Span::styled(a.name.clone(), Style::default().add_modifier(Modifier::BOLD)),
             Span::styled(format!("  {}", activity(a)), Style::default().fg(Color::Gray)),
         ];
-        if let Some(t) = a.since {
+        if let Some(t) = a.doing_for() {
             head.push(Span::styled(format!("  for {}", elapsed(t.elapsed())), Style::default().fg(Color::Yellow)));
         }
         let mut lines = vec![Line::from(head)];
@@ -7407,8 +7416,8 @@ impl App {
             head.push(Span::styled(format!("{dot} "), Style::default().fg(color)));
             head.push(Span::styled(format!("@{}", a.name), Style::default().add_modifier(Modifier::BOLD)));
             head.push(Span::styled(format!("  {}", meta.join(" · ")), Style::default().fg(Color::Gray)));
-            let working = matches!(a.status, Status::Working | Status::Asking);
-            if let Some(t) = a.since.filter(|_| working) {
+            let working = matches!(a.status, Status::Working | Status::Asking) || a.doing_since.is_some();
+            if let Some(t) = a.doing_for().filter(|_| working) {
                 head.push(Span::styled(format!("  {}", elapsed(t.elapsed())), Style::default().fg(Color::Yellow)));
             }
             buttons.push(("Open", tsp::Msg::Open(a.name.clone())));
@@ -9425,6 +9434,8 @@ fn activity(a: &Agent) -> String {
     match a.status {
         Status::NotStarted | Status::Idle | Status::Exited if a.signed_out => "signed out".to_owned(),
         Status::NotStarted => "not started".to_owned(),
+        // a compaction before its turn's first request too (task 1019)
+        Status::Idle | Status::Working if a.doing_since.is_some() => a.doing.clone().unwrap_or_default(),
         Status::Idle => "idle".to_owned(),
         Status::Working => a.doing.clone().unwrap_or_else(|| "thinking".into()),
         Status::Asking => "asks you".to_owned(),
