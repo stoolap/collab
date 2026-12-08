@@ -4772,8 +4772,26 @@ impl App {
         let name = a.name.clone();
         let default = self.opts.model.as_deref();
         // another company's model is another program: a new conversation
-        let moves = harness::Kind::of(a.model.as_deref().or(default)) != harness::Kind::of(own.as_deref().or(default));
+        let to = harness::Kind::of(own.as_deref().or(default));
+        let moves = harness::Kind::of(a.model.as_deref().or(default)) != to;
+        // a codex thread goes on (task 964); back on codex, the native
+        // session read from it moves to a name of its own, so a next move
+        // to native reads the thread again with what codex added
+        let thread = moves && a.thread_moves(to);
+        if thread && to != harness::Kind::Native && !matches!(a.status, agents::Status::Working | agents::Status::Asking) {
+            let from = a.session.clone().unwrap_or_default();
+            let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+            if let Err(e) = self.hub.write(|s| s.native_move(&from, &format!("{from}~native-{nanos:x}"))) {
+                return self.error(format!("could not switch @{name}'s model: its native turns did not move: {e}"));
+            }
+        }
+        let a = &mut self.agents[i];
         match a.set_model(own, default) {
+            Ok(()) if thread && to == harness::Kind::Native => self.info(format!("@{name} now runs on {}; it goes on with its codex thread", shown(m))),
+            Ok(()) if thread => self.info(format!(
+                "@{name} now runs on {}; it goes on with its codex thread. Its native turns stay saved, but the codex thread does not have them",
+                shown(m)
+            )),
             Ok(()) if moves => {
                 // the kept session is the other program's: not its next start's
                 if let Err(e) = self.hub.write(|s| s.forget_session(&name)) {

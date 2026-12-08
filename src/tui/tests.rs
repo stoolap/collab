@@ -4946,6 +4946,60 @@ fn a_listed_native_model_moves_a_member_to_native_and_keeps_it_there() {
     models::HOME.set(None);
 }
 
+/// Task 964, fable #10688: a codex member moved to native goes on with its
+/// thread; moved back, it goes on with the thread on codex, and its native
+/// rows move to a name of their own, none removed. A native session begun
+/// here is no thread: a move starts a new conversation, as before.
+#[test]
+fn a_codex_thread_moves_to_native_and_back() {
+    use harness::native::models::{self, Model};
+    let home = tempfile::tempdir().unwrap();
+    let sol = Model { slug: "gpt-6.2-sol".into(), display_name: "GPT-6.2 Sol".into(), window: Some(500_000) };
+    harness::native::login::sign_in_fake(home.path());
+    std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&[sol]).unwrap()).unwrap();
+    models::HOME.set(Some(home.path().to_owned()));
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::offline(&["ann"]);
+    app.paths = Paths::new(dir.path().to_owned(), dir.path().join("sock"));
+    app.paths.make_data().unwrap();
+    app.submit("/model @ann openai/gpt-6.2-astra");
+    (app.agents[0].session, app.agents[0].origin) = (Some("t1".into()), Some("joined".into()));
+    app.hub.write(|s| s.save_session("ann", "t1", Some("joined"))).unwrap();
+    // working: refused, nothing moves
+    app.agents[0].status = Status::Working;
+    app.submit("/model @ann openai/gpt-6.2-astra");
+    app.submit("/model @ann native/gpt-6.2-sol");
+    assert_eq!(app.agents[0].harness, harness::Kind::Codex);
+    app.agents[0].status = Status::NotStarted;
+    app.submit("/model @ann native/gpt-6.2-sol");
+    let a = &app.agents[0];
+    assert_eq!((a.harness, a.session.as_deref(), a.origin.as_deref()), (harness::Kind::Native, Some("t1"), Some("joined")));
+    assert_eq!(app.hub.read(|s| s.saved_session("ann")).unwrap(), Some(("t1".into(), Some("joined".into()))));
+    assert_eq!(app.entries.last().unwrap().text, "@ann now runs on native/gpt-6.2-sol; it goes on with its codex thread");
+    // its native turns, as a start reads them from the thread and adds
+    let item = serde_json::value::RawValue::from_string(r#"{"type":"message","role":"user"}"#.into()).unwrap();
+    app.hub.write(|s| s.items_add("t1", &[item.clone(), item])).unwrap();
+    app.hub.write(|s| s.prompt_set("t1", "you are @ann", None)).unwrap();
+    app.submit("/model @ann openai/gpt-6.2-astra");
+    let a = &app.agents[0];
+    assert_eq!((a.harness, a.session.as_deref()), (harness::Kind::Codex, Some("t1")));
+    assert!(app.entries.last().unwrap().text.ends_with("Its native turns stay saved, but the codex thread does not have them"));
+    // none left under the thread's name; all under the new one
+    let mut left = Vec::new();
+    app.hub.read(|s| s.items_of("t1", &mut left)).unwrap();
+    assert!(left.is_empty() && app.hub.read(|s| s.prompt_of("t1")).unwrap().is_none());
+    let mut moved = String::new();
+    app.hub.read(|s| s.query("SELECT session, COUNT(*) FROM native_items GROUP BY session", 1000, &mut moved)).unwrap();
+    assert!(moved.contains("t1~native-") && moved.contains("| 2"), "{moved}");
+    // a native session begun here is no thread
+    app.submit("/model @ann native/gpt-6.2-sol");
+    app.agents[0].session = Some("native-1".into());
+    app.submit("/model @ann openai/gpt-6.2-astra");
+    assert_eq!(app.agents[0].session, None);
+    assert!(app.entries.last().unwrap().text.contains("it starts a new conversation there"));
+    models::HOME.set(None);
+}
+
 /// Task 1007, fable #10488: /logout asks first; signed out, here or
 /// outside, a native member stays, is "signed out", is no one's reviewer,
 /// and what comes for it waits: only the person's own message opens the

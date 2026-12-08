@@ -1476,6 +1476,23 @@ mod tests {
         std::fs::write(dir.join("rollout-2026-12-07T11-00-00-t3.jsonl"), r#"{"ordinal":0,"type":"session_meta","payload":{"id":"t3"}}"#).unwrap();
         let (_, _, gone) = resume(&store, home.path(), Some("t3"), || "new".into()).unwrap();
         assert_eq!(gone.as_deref(), Some("thread t3 holds no message"));
+        // back on codex, the native rows move to a name of their own: the
+        // next move reads the thread again, with what codex added (task 964)
+        store.native_move("t1", "t1~native-1").unwrap();
+        let mut moved = Vec::new();
+        store.items_of("t1~native-1", &mut moved).unwrap();
+        assert_eq!(moved.len(), 2);
+        // a call codex ended before its output is not read: only messages
+        // are, so no call is left open
+        let call = r#"{"ordinal":3,"type":"response_item","payload":{"type":"function_call","name":"shell","call_id":"c1","arguments":"{}"}}"#;
+        let later = r#"{"ordinal":4,"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"later"}]}}"#;
+        std::fs::write(&rollout, [&lines[..], &[call, later]].concat().join("\n")).unwrap();
+        let (session, items, _) = resume(&store, home.path(), Some("t1"), || "new".into()).unwrap();
+        assert_eq!((session.as_str(), items.len()), ("t1", 3));
+        assert!(items.iter().all(|i| !i.get().contains("c1")) && items[2].get().contains("later"));
+        let mut kept = Vec::new();
+        store.items_of("t1", &mut kept).unwrap();
+        assert_eq!(kept.len(), 3);
     }
 
     #[test]

@@ -1004,6 +1004,22 @@ impl Session {
         rows.error().map_or(Ok(()), Err)
     }
 
+    /// Moves native session `from`'s rows, in each table that keeps them,
+    /// to session `to`, all or none: a codex thread's own name is then free
+    /// for its next import (task 964). Nothing is removed.
+    pub fn native_move(&self, from: &str, to: &str) -> Result<()> {
+        const TABLES: [&str; 5] = ["native_items", "native_prompts", "native_requests", "native_web", "calls"];
+        self.db.execute("BEGIN", ())?;
+        let moved = TABLES.iter().try_for_each(|t| self.db.execute(&format!("UPDATE {t} SET session = $1 WHERE session = $2"), (to, from)).map(drop));
+        match moved {
+            Ok(()) => self.db.execute("COMMIT", ()).map(drop),
+            Err(e) => {
+                let _ = self.db.execute("ROLLBACK", ());
+                Err(e)
+            }
+        }
+    }
+
     /// Puts `items` in place of `session`'s conversation (a compaction),
     /// and `prefix`, its instructions and tools, if any, in place of its
     /// own, and marks the compaction's request `from` (its row's id), if
@@ -1886,6 +1902,67 @@ mod tests {
         open.clear();
         s.calls_started("shell", &mut open).unwrap();
         assert!(open.is_empty());
+    }
+
+    /// Task 964, fable #10688: a native session's rows move to another
+    /// name in each table, all or none, also when collab ends mid-way; the
+    /// member's requests count the same.
+    #[test]
+    fn a_native_session_moves_all_or_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let dsn = format!("file://{}", dir.path().join("db").display());
+        let open = || {
+            let db = Database::open(&dsn).unwrap();
+            init_schema(&db).unwrap();
+            Session::new(db).unwrap()
+        };
+        let count = |s: &Session, session: &str| -> Vec<i64> {
+            ["native_items", "native_prompts", "native_requests", "native_web", "calls"]
+                .iter()
+                .map(|t| s.db.query_one::<i64, _>(&format!("SELECT COUNT(*) FROM {t} WHERE session = $1"), (session,)).unwrap())
+                .collect()
+        };
+        let raw = |j: &str| RawValue::from_string(j.to_owned()).unwrap();
+        let usage = crate::harness::native::responses::Usage::default();
+        let spent = |s: &Session| s.db.query_one::<i64, _>("SELECT COUNT(*) FROM native_requests WHERE name = 'ann'", ()).unwrap();
+        {
+            let s = open();
+            s.items_add("t1", &[raw("{}"), raw("{}")]).unwrap();
+            s.prompt_set("t1", "you are @ann", None).unwrap();
+            let r = Request { name: "ann", session: "t1", turn: 1, seq: 0, kind: "turn", model: "m", effort: None };
+            s.request_add(&r, &Ended { usage: &usage, status: Some(200), error: None, tries: 1, ms: 1 }).unwrap();
+            s.db.execute("INSERT INTO native_web (sign_in, state, session) VALUES ('a', 'trying', 't1')", ()).unwrap();
+            s.call_started("t1", "c1", "shell").unwrap();
+            s.items_add("t2", &[raw("{}")]).unwrap();
+            assert_eq!(count(&s, "t1"), [2, 1, 1, 1, 1]);
+            // cut after one table: the next start finds none moved
+            s.db.execute("BEGIN", ()).unwrap();
+            s.db.execute("UPDATE native_items SET session = 'x' WHERE session = 't1'", ()).unwrap();
+        }
+        let s = open();
+        assert_eq!((count(&s, "t1"), count(&s, "x")), (vec![2, 1, 1, 1, 1], vec![0; 5]));
+        s.native_move("t1", "t1~native-1").unwrap();
+        assert_eq!((count(&s, "t1"), count(&s, "t1~native-1")), (vec![0; 5], vec![2, 1, 1, 1, 1]));
+        // another session's stay; the member's requests count the same
+        assert_eq!((count(&s, "t2")[0], spent(&s)), (1, 1));
+    }
+
+    /// The cost of moving a long native session (fable #10688): 10,000
+    /// items, 20 MB. `cargo test --release -- --ignored native_move_cost`.
+    #[test]
+    #[ignore]
+    fn native_move_cost() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&format!("file://{}", dir.path().join("db").display())).unwrap();
+        init_schema(&db).unwrap();
+        let s = Session::new(db).unwrap();
+        let item = RawValue::from_string(format!(r#"{{"text":"{}"}}"#, "x".repeat(2000))).unwrap();
+        let items = vec![item; 10_000];
+        s.items_add("t1", &items).unwrap();
+        s.items_add("other", &items[..1000]).unwrap();
+        let at = std::time::Instant::now();
+        s.native_move("t1", "t1~native-1").unwrap();
+        println!("native_move: 10000 items, 20 MB: {:?}", at.elapsed());
     }
 
     #[test]

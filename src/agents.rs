@@ -711,19 +711,25 @@ impl Agent {
         self.model = model;
         // a new model reads none of the old one's cache
         self.cache = None;
+        // a codex thread goes on between codex and native (task 964)
+        let thread = moves && self.thread_moves(to);
         if moves {
             if self.proc.is_some() {
                 self.kill();
                 // its next message starts the other program
                 self.status = Status::Exited;
             }
-            self.session = None;
+            if !thread {
+                self.session = None;
+            }
             // its tokens were the session's
             (self.tokens, self.tokens_to) = ([0; 4], None);
             self.compacted_context = None;
             // nor does it go back to the conversation it joined from: a
             // move back would fork that one again, from before the group
-            self.origin = None;
+            if !thread {
+                self.origin = None;
+            }
             self.rewind_at = None;
             self.harness = to;
             // the old conversation's points to rewind to went with it
@@ -739,6 +745,15 @@ impl Agent {
         }
         let model = self.model.as_deref().or(default);
         running(&mut self.proc)?.set_model(model)
+    }
+
+    /// Whether its session, a codex thread, goes on when it moves to `to`:
+    /// codex's own to native, which reads it once from its rollout, or a
+    /// native one read from a thread back to codex (task 964). A native
+    /// session begun here ("native-…") is no codex thread.
+    pub fn thread_moves(&self, to: Kind) -> bool {
+        let from = self.harness;
+        matches!((from, to), (Kind::Codex, Kind::Native) | (Kind::Native, Kind::Codex)) && self.session.as_deref().is_some_and(|s| !s.starts_with("native-"))
     }
 
     /// Starts it over on a new conversation (/clear): now if it is not in a
