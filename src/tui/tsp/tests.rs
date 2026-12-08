@@ -55,9 +55,19 @@ fn a_native_member_shows_the_chatgpt_plan_and_usage_link() {
     let card = super::cards::tray_card(&app.agents[0], None, "").to_json().to_string();
     assert!(card.contains("Using ChatGPT plan") && card.contains(crate::harness::native::MANAGE_USAGE), "{card}");
     app.panel = Some((Panel::Spend, 0));
-    let screen = app.view().regions().iter().flatten().map(|n| n.to_json().to_string()).collect::<String>();
-    assert!(screen.contains("Using ChatGPT plan") && screen.contains(crate::harness::native::MANAGE_USAGE), "{screen}");
-    assert!(screen.contains(r#""text":"Using ChatGPT plan · 16K in, 15K cached, 324 out in 1 request""#), "{screen}");
+    let view = |app: &App| app.spend().iter().map(|n| n.to_json().to_string()).collect::<String>();
+    let counts = "16K in, 15K cached, 324 out in 1 request";
+    let screen = view(&app);
+    assert!(screen.contains("ChatGPT plan") && screen.contains(crate::harness::native::MANAGE_USAGE), "{screen}");
+    assert!(!screen.contains(counts), "{screen}");
+    app.on_msg(Msg::SpendDetail(0));
+    assert!(view(&app).contains(counts));
+    app.on_msg(Msg::SpendDetail(0));
+    assert!(!view(&app).contains(counts));
+    app.on_msg(Msg::SpendDetail(0));
+    app.on_msg(Msg::ClosePanel);
+    app.on_msg(Msg::Spend);
+    assert!(!view(&app).contains(counts));
 }
 
 #[test]

@@ -383,6 +383,7 @@ pub(super) enum Msg {
     Keys,
     /// A click on the $ seg: what the group spent opens, or closes.
     Spend,
+    SpendDetail(usize),
     /// A post in the inbox: the stream shows it, the inbox closed.
     Goto(usize),
     /// A tool card or run opened (true) or closed: an old one carries its
@@ -564,11 +565,13 @@ impl App {
                 self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Keys)).then_some((Panel::Keys, 0));
             }
             Msg::Spend => {
+                self.spend_detail = None;
                 self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Spend)).then_some((Panel::Spend, 0));
                 if self.panel.is_some() {
                     self.read_codex_limits();
                 }
             }
+            Msg::SpendDetail(i) => self.toggle_spend_detail(i),
             Msg::Goto(i) => {
                 self.goto(i);
                 fx.reveal = Some(i);
@@ -2277,19 +2280,21 @@ impl App {
         if members.iter().any(|a| a.harness.features().prefix == "native/") {
             rows.push(ui::text(ui::span(crate::harness::native::MANAGE_USAGE_LABEL).href(crate::harness::native::MANAGE_USAGE)).key("manage-usage").into());
         }
-        let items = members
-            .iter()
-            .filter(|a| a.harness.features().prefix != "native/")
-            .map(|a| {
-                let context = if a.window > 0 { format!("{} tokens", super::of_window(a)) } else { String::new() };
-                ui::item(format!("@{}", a.name)).key(a.name.clone()).detail(context).value(super::spent(a)).into()
-            })
-            .collect::<Vec<Node<Msg>>>();
-        rows.push(ui::list().key("members").children(items).into());
-        for a in members.iter().filter(|a| a.harness.features().prefix == "native/") {
-            let name = if a.window > 0 { format!("@{} · {} tokens", a.name, super::of_window(a)) } else { format!("@{}", a.name) };
-            rows.push(ui::col().key(format!("native-{}", a.name)).child(ui::text(name).key("name")).child(ui::text(super::spent(a)).key("usage")).into());
+        let mut list = ui::list().key("members").on_select(|id| Msg::SpendDetail(id.rsplit('.').next().and_then(|n| n.parse().ok()).unwrap_or(usize::MAX)));
+        for (i, a) in self.spend_members() {
+            let shown = self.spend_detail == Some(i);
+            let label = format!("@{}", a.name);
+            let mut row = ui::item(label).key(i).detail(format!("· {}", super::spend_context(a))).value(super::spend_value(a));
+            // The chevron marks the rows whose counts can be opened.
+            if a.tokens[0] > 0 {
+                row = row.hint(vec![if shown { "▾" } else { "▸" }.into()]);
+            }
+            list = list.child(row);
+            if shown && let Some(text) = super::requests(a) {
+                list = list.child(ui::item(text).key("counts").disabled(true));
+            }
         }
+        rows.push(list.into());
         rows
     }
 

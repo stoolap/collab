@@ -537,6 +537,10 @@ struct App {
     detail: Option<(usize, u16)>,
     /// The panel open over the stream (Ctrl+T tasks, Ctrl+O members), and its scroll.
     panel: Option<(Panel, u16)>,
+    /// The member whose counters are open in Spend.
+    spend_detail: Option<usize>,
+    /// Terminal line at which the member list starts in Spend.
+    spend_list_top: std::cell::Cell<u16>,
     /// The member picked in tern's Members window, by name (none: the
     /// first): its model and effort are the window's to switch.
     crew: Option<String>,
@@ -1134,6 +1138,8 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         detail: None,
         panel: None,
         crew: None,
+        spend_detail: None,
+        spend_list_top: Default::default(),
         tape: false,
         tape_top: Default::default(),
         peek: None,
@@ -1457,6 +1463,22 @@ fn spent(a: &Agent) -> String {
     s
 }
 
+fn spend_value(a: &Agent) -> String {
+    match (a.harness, a.cost()) {
+        (harness::Kind::Native, cost) if cost >= 0.005 => format!("${cost:.2} + plan"),
+        (harness::Kind::Native, _) => "ChatGPT plan".into(),
+        (_, cost) => match a.harness.features().plan_price {
+            Some(plan) if cost >= 0.005 => format!("${cost:.2} + {plan}"),
+            Some(plan) => plan.into(),
+            None => format!("${cost:.2}"),
+        },
+    }
+}
+
+fn spend_context(a: &Agent) -> String {
+    if a.window == 0 { "context unknown".into() } else { format!("{} tokens", of_window(a)) }
+}
+
 /// A native member's session's tokens and requests, as its card and the
 /// Spend sheet say them; none before its first request (task 966).
 fn requests(a: &Agent) -> Option<String> {
@@ -1588,6 +1610,39 @@ fn set_title(t: &str) {
 }
 
 impl App {
+    fn spend_members(&self) -> Vec<(usize, &Agent)> {
+        let mut members: Vec<_> = self.agents.iter().enumerate().filter(|(_, a)| !a.removed).collect();
+        members.sort_unstable_by(|(_, a), (_, b)| {
+            a.harness
+                .features()
+                .plan_price
+                .is_some()
+                .cmp(&b.harness.features().plan_price.is_some())
+                .then_with(|| b.cost().total_cmp(&a.cost()))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        members
+    }
+
+    fn toggle_spend_detail(&mut self, i: usize) {
+        if matches!(self.panel, Some((Panel::Spend, _))) && self.agents.get(i).is_some_and(|a| !a.removed && a.tokens[0] > 0) {
+            self.spend_detail = (self.spend_detail != Some(i)).then_some(i);
+        }
+    }
+
+    fn next_spend_detail(&mut self, back: bool) {
+        let mut rows: Vec<_> = self.spend_members().into_iter().enumerate().filter_map(|(n, (i, a))| (a.tokens[0] > 0).then_some((n, i))).collect();
+        if back {
+            rows.reverse();
+        }
+        if !rows.is_empty() {
+            let at = rows.iter().position(|&(_, i)| Some(i) == self.spend_detail);
+            let (line, i) = rows[at.map_or(0, |n| (n + 1) % rows.len())];
+            self.spend_detail = Some(i);
+            self.panel = Some((Panel::Spend, self.spend_list_top.get().saturating_add(line as u16)));
+        }
+    }
+
     /// The tab shows the terminal's title, else the command line: the
     /// person's /rename name, else what a member's `title` named the
     /// session by its work, else Collab; in tern and
@@ -4163,6 +4218,18 @@ impl App {
             }
             return;
         }
+        if !self.tern
+            && let Some((Panel::Spend, _)) = self.panel
+        {
+            match k.code {
+                KeyCode::Enter if self.spend_detail.is_some() => {
+                    self.spend_detail = None;
+                    return;
+                }
+                KeyCode::Tab | KeyCode::BackTab => return self.next_spend_detail(k.code == KeyCode::BackTab),
+                _ => {}
+            }
+        }
         // a reply under a post in My messages takes the keys but Esc
         if let Some((open, scroll)) = self.panel
             && ((self.replying().is_none() && self.noting.is_none()) || k.code == KeyCode::Esc)
@@ -4535,6 +4602,7 @@ impl App {
             "/logout" => self.logout(rest),
             "/uses" => self.uses(),
             "/spend" => {
+                self.spend_detail = None;
                 self.panel = Some((Panel::Spend, 0));
                 self.read_codex_limits();
             }
@@ -6221,6 +6289,7 @@ impl App {
             let mut board = String::new();
             let _ = self.hub.board(&mut board);
             let mut lines = Vec::new();
+            let mut spend_hits = Vec::new();
             let title = match open {
                 Panel::Tasks => {
                     // tern's checklist: a task with parts a phase, its done
@@ -6410,16 +6479,36 @@ impl App {
                         }
                     }
                     lines.push(Line::raw(""));
-                    let name_w = members.iter().map(|a| a.name.len() + 1).max().unwrap_or(0);
-                    for a in &members {
-                        let context = if a.window > 0 { format!("  {} tokens", of_window(a)) } else { String::new() };
-                        lines.push(Line::from(vec![
-                            Span::styled(format!("{:<name_w$}", format!("@{}", a.name)), bold),
-                            Span::styled(context, dim),
-                            Span::raw(format!("  {}", spent(a))),
-                        ]));
+                    for (i, a) in self.spend_members() {
+                        let shown = self.spend_detail == Some(i);
+                        let mark = if shown {
+                            "▾ "
+                        } else if a.tokens[0] > 0 {
+                            "▸ "
+                        } else {
+                            "  "
+                        };
+                        let value = Span::raw(spend_value(a));
+                        let left = format!("{mark}@{} · {}", a.name, spend_context(a));
+                        let mut room = w.saturating_sub(value.width() + 1);
+                        let mut cut = left.len();
+                        for (n, ch) in left.char_indices() {
+                            let Some(rest) = room.checked_sub(ch.width().unwrap_or(0)) else {
+                                cut = n;
+                                break;
+                            };
+                            room = rest;
+                        }
+                        lines.push(Line::from(vec![Span::styled(left[..cut].to_owned(), bold), Span::raw(" ".repeat(room + 1)), value]));
+                        spend_hits.push((a.tokens[0] > 0).then_some(tsp::Msg::SpendDetail(i)));
+                        if shown && let Some(text) = requests(a) {
+                            for line in wrap(&text, w.saturating_sub(4).max(1)) {
+                                lines.push(Line::styled(format!("    {line}"), dim));
+                                spend_hits.push(None);
+                            }
+                        }
                     }
-                    " Spend · ↑↓ scroll · Esc closes "
+                    " Spend · ↑↓ scroll · Esc closes · Tab shows usage · Enter hides usage "
                 }
                 Panel::Members
                 | Panel::Member(_)
@@ -6451,6 +6540,7 @@ impl App {
                 (Panel::Inbox, Some(_)) => end.saturating_sub(scroll),
                 // the list keeps its picked row in sight: two lines a row
                 (Panel::Inbox, None) => (scroll * 2 + 2).saturating_sub(area.height.saturating_sub(2)),
+                (Panel::Spend, _) => scroll.min(end),
                 _ => scroll,
             };
             f.render_widget(Clear, area);
@@ -6459,6 +6549,15 @@ impl App {
             if open == Panel::Inbox && self.reading.is_none() {
                 let rows = self.inbox().into_iter().map(|(i, ..)| Some(tsp::Msg::Read(Some(i))));
                 self.hit_rows(area.inner(ratatui::layout::Margin { horizontal: 1, vertical: 1 }), top as usize, 2, rows);
+            }
+            if open == Panel::Spend {
+                let first = need.saturating_sub(2 + spend_hits.len() as u16);
+                self.spend_list_top.set(first);
+                let mut inner = area.inner(ratatui::layout::Margin { horizontal: 1, vertical: 1 });
+                let pad = first.saturating_sub(top).min(inner.height);
+                inner.y += pad;
+                inner.height -= pad;
+                self.hit_rows(inner, top.saturating_sub(first) as usize, 1, spend_hits);
             }
         }
         if self.tape {
@@ -9248,6 +9347,8 @@ impl App {
             detail: None,
             panel: None,
             crew: None,
+            spend_detail: None,
+            spend_list_top: Default::default(),
             tape: false,
             tape_top: Default::default(),
             peek: None,

@@ -1557,17 +1557,52 @@ fn spend_draws_the_costs_the_limits_and_who_worked_when() {
     let mut app = app();
     app.submit("/spend");
     assert!(matches!(app.panel, Some((Panel::Spend, 0))));
-    let text = screen("spend", 100, 48, false).unwrap();
+    let text = screen("spend", 80, 48, false).unwrap();
     for said in [
         "Spent $13.50   a merge $3.15 (mean of 4)",
         "5-hour limit  ████████████████░░░░ 80%",
         "@alice   ██",
-        "@bob     190k of 200k tokens  $2.20",
         "Manage usage: https://chatgpt.com/settings/usage",
-        "$4.90 + Using ChatGPT plan · 3.4M in, 2.9M cached, 41K out",
     ] {
         assert!(text.contains(said), "{said}\n{text}");
     }
+    let bob = text.lines().find(|row| row.contains("@bob · 190k of 200k tokens")).unwrap();
+    let alice = text.lines().find(|row| row.contains("@alice · 82k of 200k tokens")).unwrap();
+    assert!(bob.contains("$2.20") && alice.contains("$4.90 + plan"), "{text}");
+    let value_end = |row: &str| Span::raw(row.trim_end_matches('│').trim_end()).width();
+    assert_eq!(value_end(bob), value_end(alice));
+    assert!(!text.contains("3.4M in"));
+}
+
+#[test]
+fn spend_sorts_all_members_and_tab_opens_their_counts() {
+    let mut app = App::offline(&["astra", "sol", "opus", "claude", "luna", "fable"]);
+    for (i, a) in app.agents.iter_mut().enumerate() {
+        a.harness = if matches!(i, 0 | 1 | 4) { harness::Kind::Native } else { harness::Kind::Claude };
+    }
+    app.agents[0].carry(&[(90.29, 122_300)], None);
+    app.agents[3].carry(&[(70.35, 32_000)], None);
+    app.agents[5].carry(&[(42.00, 32_000)], None);
+    app.agents[4].last_compact = true;
+    app.agents[4].window = 500_000;
+    app.agents[0].tokens = [284, 23_700_000, 22_200_000, 26_000];
+    app.agents[3].tokens = [2, 100, 50, 20];
+    let names: Vec<_> = app.spend_members().iter().map(|(_, a)| a.name.as_str()).collect();
+    assert_eq!(names, ["claude", "fable", "opus", "astra", "luna", "sol"]);
+    assert_eq!(spend_context(&app.agents[2]), "context unknown");
+    assert_eq!(spend_context(&app.agents[4]), "compacted · 500k tokens");
+    assert_eq!(spend_value(&app.agents[0]), "$90.29 + plan");
+    assert_eq!(spend_value(&app.agents[4]), "ChatGPT plan");
+    app.panel = Some((Panel::Spend, 0));
+    app.key(KeyEvent::from(KeyCode::Tab));
+    assert_eq!(app.spend_detail, Some(3));
+    app.key(KeyEvent::from(KeyCode::Tab));
+    assert_eq!(app.spend_detail, Some(0));
+    app.key(KeyEvent::from(KeyCode::BackTab));
+    assert_eq!(app.spend_detail, Some(3));
+    app.key(KeyEvent::from(KeyCode::Enter));
+    assert_eq!(app.spend_detail, None);
+    assert!(matches!(app.panel, Some((Panel::Spend, _))));
 }
 
 #[test]
