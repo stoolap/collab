@@ -3287,12 +3287,12 @@ impl App {
         use ui::PickerItem;
         let a = &self.agents[i];
         let on = a.model.as_deref().unwrap_or("default");
-        let items: Vec<PickerItem> = super::model_ids()
-            .map(|m| {
+        let items: Vec<PickerItem> = super::model_rows()
+            .map(|(m, name)| {
                 let mut item = PickerItem::new(&m, self.listed(&m));
                 let mut detail = match m.as_str() {
                     "default" => self.opts.model.as_ref().map_or("Claude Code's own".to_owned(), |d| format!("collab's: {d}")),
-                    _ => super::model_name(&m).unwrap_or_default(),
+                    _ => name,
                 };
                 if m == on {
                     detail = if detail.is_empty() { "now".into() } else { format!("{detail} · now") };
@@ -3367,14 +3367,14 @@ impl App {
         };
         let model = a.model.as_deref().unwrap_or("default");
         let effort = a.effort.as_deref().unwrap_or("default");
-        let items: Vec<PickerItem> = super::model_ids()
-            .map(|m| {
+        let items: Vec<PickerItem> = super::model_rows()
+            .map(|(m, name)| {
                 let mut item = PickerItem::new(&m, self.listed(&m));
                 if m == "default" {
                     item.detail = Some(self.opts.model.as_ref().map_or("Claude Code's own".to_owned(), |d| format!("collab's: {d}")).into());
                     item.icon = Some("settings".into());
                 } else {
-                    item.detail = super::model_name(&m).map(Into::into);
+                    item.detail = (!name.is_empty()).then(|| name.into());
                     let provider = crate::harness::Kind::of(Some(&m)).features().icon;
                     item.mark = Some(serde_json::json!({ "text": m, "icon": provider }));
                 }

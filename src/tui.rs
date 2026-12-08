@@ -735,23 +735,22 @@ pub(crate) const NAME_FILE: &str = "name";
 pub(crate) const TITLE_FILE: &str = "title";
 
 /// Each program's suggested models in picker order, each followed by the
-/// ones its service lists, then the group's default.
-fn model_ids() -> impl Iterator<Item = String> {
+/// ones its service lists, then the group's default; beside each, the
+/// name its service gives it ("GPT-6.2 Sol"), else "".
+fn model_rows() -> impl Iterator<Item = (String, String)> {
     harness::Kind::ALL
         .into_iter()
         .flat_map(|k| {
             let f = k.features();
             let listed = f.listed.map(|l| l()).unwrap_or_default();
-            f.models.iter().map(|m| (*m).to_owned()).chain(listed.into_iter().map(move |(m, _)| format!("{}{m}", f.prefix)))
+            f.models.iter().map(|m| ((*m).to_owned(), String::new())).chain(listed.into_iter().map(move |(m, name)| (format!("{}{m}", f.prefix), name)))
         })
-        .chain(["default".to_owned()])
+        .chain([("default".to_owned(), String::new())])
 }
 
-/// The name a listed model's service gives it: "GPT-6.2 Sol".
-fn model_name(m: &str) -> Option<String> {
-    let f = harness::Kind::of(Some(m)).features();
-    let typed = f.typed(m);
-    f.listed?().into_iter().find(|(id, _)| id == typed).map(|(_, name)| name)
+/// `model_rows`' models alone.
+fn model_ids() -> impl Iterator<Item = String> {
+    model_rows().map(|(m, _)| m)
 }
 
 /// Why no native model is listed, when none is: the plan's list comes
@@ -6987,15 +6986,11 @@ impl App {
                 if n == picked { line.patch_style(Modifier::REVERSED | Modifier::BOLD) } else { line }
             })
             .collect();
-        let mut rows: Vec<Line> = model_ids()
+        let mut rows: Vec<Line> = model_rows()
             .enumerate()
-            .map(|(n, m)| {
+            .map(|(n, (m, name))| {
                 let mark = if m == model { Span::styled(" ✓ ", Style::default().fg(Color::Green)) } else { Span::raw("   ") };
-                let detail = if m == "default" {
-                    self.opts.model.as_ref().map_or("Claude Code's own".to_owned(), |d| format!("collab's: {d}"))
-                } else {
-                    model_name(&m).unwrap_or_default()
-                };
+                let detail = if m == "default" { self.opts.model.as_ref().map_or("Claude Code's own".to_owned(), |d| format!("collab's: {d}")) } else { name };
                 let line = Line::from(vec![mark, Span::raw(format!("{:<21}", shown(&m))), Span::styled(detail, dim)]);
                 if n == at { line.patch_style(Modifier::REVERSED) } else { line }
             })
@@ -7083,11 +7078,11 @@ impl App {
         let (title, sub, rows): (String, String, Vec<Line>) = match open {
             Panel::Model(_) => {
                 let on = a.model.as_deref().unwrap_or("default");
-                let rows = model_ids()
-                    .map(|m| {
+                let rows = model_rows()
+                    .map(|(m, name)| {
                         let mut detail = match m.as_str() {
                             "default" => self.opts.model.as_ref().map_or("Claude Code's own".to_owned(), |d| format!("collab's: {d}")),
-                            _ => model_name(&m).unwrap_or_default(),
+                            _ => name,
                         };
                         if m == on {
                             detail = if detail.is_empty() { "now".into() } else { format!("{detail} · now") };

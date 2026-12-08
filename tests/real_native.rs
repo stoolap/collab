@@ -169,46 +169,88 @@ mod live {
 
     /// The smallest model, as real_codex runs.
     const MODEL: &str = "native/gpt-6-luna";
-    /// The live requests one run may send, the models' GET and the
-    /// member's together; 0: no run is approved. Each run needs semih's OK
-    /// for a count (#9456, #9457). Task 939's run sent the GET and 5: the
-    /// brief has turn 1 call read and query before the shell.
+    /// The live requests one run may send, the models' GET at the
+    /// member's start and its turns' requests together; 0: no run is
+    /// approved. Each run needs semih's OK for a count (#9456, #9457).
+    /// Task 939's run sent the GET and 5: the brief has turn 1 call read
+    /// and query before the shell.
     const BUDGET: usize = 0;
 
-    /// The member's requests a run with `budget` may send: one less, for
-    /// the models' GET. Err when no run is approved.
+    /// The requests a run with `budget` may send. Err when no run is
+    /// approved.
     fn most(budget: usize) -> Result<usize, String> {
-        budget.checked_sub(1).ok_or_else(|| "no live run is approved: ask semih for a count, then set BUDGET".into())
+        (budget > 0).then_some(budget).ok_or_else(|| "no live run is approved: ask semih for a count, then set BUDGET".into())
     }
 
-    /// The local proxy: each request goes on to `service` as it came, and
-    /// its answer comes back as it came, kept whole in `answers` once it
-    /// ended. It counts and records only: the member reads its own login,
-    /// so the token is in no environment its shell calls inherit.
+    /// The fields of each model in the models' answer that the record
+    /// keeps: those a native turn reads (the whole answer is near 1 MB of
+    /// prompts).
+    const FIELDS: [&str; 16] = [
+        "slug",
+        "display_name",
+        "visibility",
+        "context_window",
+        "max_context_window",
+        "auto_compact_token_limit",
+        "default_reasoning_level",
+        "default_reasoning_summary",
+        "supports_reasoning_summaries",
+        "truncation_policy",
+        "shell_type",
+        "apply_patch_tool_type",
+        "prefer_websockets",
+        "use_responses_lite",
+        "supports_parallel_tool_calls",
+        "supported_in_api",
+    ];
+
+    /// The models' answer `text` as the record keeps it: each in models[]
+    /// with only `FIELDS`, redacted.
+    fn models_record(text: &str) -> String {
+        let all: Value = serde_json::from_str(text).unwrap_or_else(|_| Value::String(format!("not JSON, {} bytes", text.len())));
+        let mut list: Value = all["models"]
+            .as_array()
+            .map(|ms| Value::Array(ms.iter().map(|m| Value::Object(FIELDS.iter().map(|f| (f.to_string(), m[f].clone())).collect())).collect()))
+            .unwrap_or(all);
+        redact(&mut list);
+        serde_json::to_string_pretty(&list).unwrap()
+    }
+
+    /// The local proxy: each request goes on to `service` as it came, GET
+    /// as GET, POST as POST, and its answer comes back as it came. A
+    /// POST's answer is kept whole in `answers` once it ended; the models'
+    /// GET's is written to `models` as `models_record` has it. It counts
+    /// and records only: the member reads its own login, so the token is
+    /// in no environment its shell calls inherit.
     struct Proxy {
         url: String,
-        /// The requests sent on.
+        /// The POSTs sent on.
         asked: Arc<AtomicUsize>,
-        /// The most it sends on.
+        /// The GETs sent on.
+        listed: Arc<AtomicUsize>,
+        /// The most it sends on, GETs and POSTs together.
         most: usize,
         answers: Arc<Mutex<Vec<Vec<u8>>>>,
     }
 
     impl Proxy {
-        fn start(service: String, most: usize) -> Proxy {
+        fn start(service: String, most: usize, models: PathBuf) -> Proxy {
             let l = TcpListener::bind("127.0.0.1:0").unwrap();
             let url = format!("http://{}", l.local_addr().unwrap());
-            let asked = Arc::new(AtomicUsize::new(0));
+            let (asked, listed) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
             let answers = Arc::new(Mutex::new(Vec::new()));
-            let (sent, kept) = (asked.clone(), answers.clone());
+            let (posts, gets, kept) = (asked.clone(), listed.clone(), answers.clone());
             let halt = AtomicBool::new(false);
+            let mut sent = 0;
             std::thread::spawn(move || {
                 for s in l.incoming() {
                     let Ok(mut s) = s else { return };
                     let mut rd = BufReader::new(s.try_clone().unwrap());
                     let mut line = String::new();
                     rd.read_line(&mut line).unwrap();
-                    let path = line.split_ascii_whitespace().nth(1).unwrap().to_owned();
+                    let mut words = line.split_ascii_whitespace();
+                    let get = words.next() == Some("GET");
+                    let path = words.next().unwrap().to_owned();
                     let (mut headers, mut len) = (Vec::new(), 0);
                     loop {
                         line.clear();
@@ -223,6 +265,8 @@ mod live {
                             "content-length" => len = v.parse().unwrap(),
                             // post writes these itself
                             "host" | "content-type" | "connection" => {}
+                            // and get this one too
+                            "user-agent" if get => {}
                             _ => headers.push((k.to_owned(), v.to_owned())),
                         }
                     }
@@ -234,12 +278,35 @@ mod live {
                         let _ = s.write_all(b"HTTP/1.1 429 Too Many Requests\r\nconnection: close\r\n\r\nthe run stopped on a refusal");
                         continue;
                     }
-                    if sent.fetch_add(1, Ordering::SeqCst) >= most {
+                    if sent >= most {
                         let _ = s.write_all(b"HTTP/1.1 429 Too Many Requests\r\nconnection: close\r\n\r\nthe test's request limit");
                         continue;
                     }
+                    sent += 1;
                     let h: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
                     let stop = AtomicBool::new(false);
+                    // the models' GET, at the member's start: its answer
+                    // whole to the member, the record's part to `models`
+                    if get {
+                        gets.fetch_add(1, Ordering::SeqCst);
+                        let answer =
+                            http::get(&format!("{service}{path}"), &h, &stop, Duration::from_secs(30)).and_then(|mut res| Ok((res.status, res.text(1 << 23)?)));
+                        let (status, text) = match answer {
+                            Ok(a) => a,
+                            Err(e) => {
+                                let _ = s.write_all(format!("HTTP/1.1 502 Bad Gateway\r\nconnection: close\r\n\r\nproxy: {e}").as_bytes());
+                                continue;
+                            }
+                        };
+                        std::fs::write(&models, models_record(&text)).unwrap();
+                        println!("real_native: models HTTP {status}, {} bytes", text.len());
+                        if matches!(status, 401 | 403) {
+                            halt.store(true, Ordering::SeqCst);
+                        }
+                        let _ = write!(s, "HTTP/1.1 {status} -\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}", text.len());
+                        continue;
+                    }
+                    posts.fetch_add(1, Ordering::SeqCst);
                     let mut res = match http::post(&format!("{service}{path}"), &h, &body, &KEPT, &stop, Duration::from_secs(120)) {
                         Ok(res) => res,
                         Err(e) => {
@@ -266,7 +333,7 @@ mod live {
                     kept.lock().unwrap().push(answer);
                 }
             });
-            Proxy { url, asked, most, answers }
+            Proxy { url, asked, listed, most, answers }
         }
     }
 
@@ -320,7 +387,10 @@ mod live {
     }
 
     /// No live request: the proxy sends the member's token on as it came,
-    /// and what it keeps for the record holds no token.
+    /// the models' GET as one GET (task 941) and a turn's POST as a POST,
+    /// counts both against the run's most, and what it keeps for the
+    /// record holds no token: the models' fields to their file, the POST's
+    /// answer to `answers`.
     #[test]
     fn the_proxy_sends_the_token_on_and_keeps_none() {
         let up = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -336,21 +406,43 @@ mod live {
                     head.push_str(&line);
                     line.clear();
                 }
+                let get = head.starts_with("GET ");
                 seen.lock().unwrap().push(head);
-                let _ =
-                    s.write_all(b"HTTP/1.1 200 OK\r\nauthorization: Bearer secret\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\ndata: {}\n\n");
+                if get {
+                    let body = r#"{"models":[{"slug":"gpt-x","display_name":"X","visibility":"list","context_window":9,"base_instructions":"long prompt"}]}"#;
+                    let _ = write!(s, "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+                } else {
+                    let _ = s.write_all(
+                        b"HTTP/1.1 200 OK\r\nauthorization: Bearer secret\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\ndata: {}\n\n",
+                    );
+                }
             }
         });
-        let proxy = Proxy::start(service, 1);
+        let tmp = tempfile::tempdir().unwrap();
+        let models = tmp.path().join("native_models.json");
+        let proxy = Proxy::start(service, 2, models.clone());
         let stop = AtomicBool::new(false);
+        // the member's start: GET COLLAB_NATIVE_URL/models, as models.rs
+        let mut res = http::get(&format!("{}/models", proxy.url), &[("Authorization", "Bearer secret")], &stop, Duration::from_secs(5)).unwrap();
+        assert_eq!(res.status, 200);
+        assert!(res.text(1 << 20).unwrap().contains("long prompt"), "the member has the answer whole");
+        let record = std::fs::read_to_string(&models).unwrap();
+        assert!(record.contains(r#""slug": "gpt-x""#) && record.contains(r#""context_window": 9"#) && !record.contains("long prompt"), "{record}");
         // the member's URL: COLLAB_NATIVE_URL, then /responses
         let url = format!("{}/responses", proxy.url);
         let mut res = http::post(&url, &[("Authorization", "Bearer secret")], b"{}", &[], &stop, Duration::from_secs(5)).unwrap();
         assert_eq!(res.status, 200);
         let mut rest = Vec::new();
         while let Ok(true) = res.line(&mut rest) {}
+        // the run's most reached: the third is not sent on
+        let res = http::post(&url, &[("Authorization", "Bearer secret")], b"{}", &[], &stop, Duration::from_secs(5)).unwrap();
+        assert_eq!(res.status, 429);
         let heads = heads.lock().unwrap();
-        assert!(heads[0].starts_with("POST /v1/responses ") && heads[0].contains("Authorization: Bearer secret\r\n"), "{}", heads[0]);
+        assert_eq!(heads.len(), 2, "{heads:?}");
+        assert!(heads[0].starts_with("GET /v1/models ") && heads[0].contains("Authorization: Bearer secret\r\n"), "{}", heads[0]);
+        assert_eq!(heads[0].to_ascii_lowercase().matches("\r\nuser-agent: collab/").count(), 1, "{}", heads[0]);
+        assert!(heads[1].starts_with("POST /v1/responses ") && heads[1].contains("Authorization: Bearer secret\r\n"), "{}", heads[1]);
+        assert_eq!((proxy.listed.load(Ordering::SeqCst), proxy.asked.load(Ordering::SeqCst)), (1, 1));
         let end = Instant::now() + Duration::from_secs(5);
         while proxy.answers.lock().unwrap().is_empty() {
             assert!(Instant::now() < end, "no answer kept");
@@ -388,8 +480,8 @@ mod live {
                 let _ = s.write_all(format!("HTTP/1.1 401 Unauthorized\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).as_bytes());
             }
         });
-        let proxy = Proxy::start(service, 5);
         let tmp = tempfile::tempdir().unwrap();
+        let proxy = Proxy::start(service, 5, tmp.path().join("native_models.json"));
         let record = Record(&proxy, tmp.path().join("rec"));
         let stop = AtomicBool::new(false);
         let url = format!("{}/responses", proxy.url);
@@ -425,42 +517,11 @@ mod live {
         // approved, else the run stops before any request
         let most = most(budget).unwrap_or_else(|why| panic!("{why}"));
         // signed in, else the run stops before any request
-        let mut login = auth::signed_in().unwrap_or_else(|why| panic!("{why}"));
+        auth::signed_in().unwrap_or_else(|why| panic!("{why}"));
 
-        // the models the account lists (fable #9434), one GET: each in
-        // models[], redacted, with only the fields a native turn reads (the
-        // whole answer is near 1 MB of prompts)
-        let stop = AtomicBool::new(false);
-        let token = login.access(&stop).unwrap();
-        let mut res = http::get(&format!("{service}/models"), &[("Authorization", &format!("Bearer {token}"))], &stop, Duration::from_secs(30)).unwrap();
-        let text = res.text(1 << 21).unwrap();
-        const FIELDS: [&str; 14] = [
-            "slug",
-            "context_window",
-            "max_context_window",
-            "auto_compact_token_limit",
-            "default_reasoning_level",
-            "default_reasoning_summary",
-            "supports_reasoning_summaries",
-            "truncation_policy",
-            "shell_type",
-            "apply_patch_tool_type",
-            "prefer_websockets",
-            "use_responses_lite",
-            "supports_parallel_tool_calls",
-            "supported_in_api",
-        ];
-        let all: Value = serde_json::from_str(&text).unwrap_or_else(|_| Value::String(format!("not JSON, {} bytes", text.len())));
-        let mut list: Value = all["models"]
-            .as_array()
-            .map(|ms| Value::Array(ms.iter().map(|m| Value::Object(FIELDS.iter().map(|f| (f.to_string(), m[f].clone())).collect())).collect()))
-            .unwrap_or(all);
-        redact(&mut list);
-        std::fs::write(fixtures().with_file_name("native_models.json"), serde_json::to_string_pretty(&list).unwrap()).unwrap();
-        println!("real_native: models HTTP {}, {} bytes", res.status, text.len());
-        assert_eq!(res.status, 200, "the models: HTTP {}", res.status);
-
-        let proxy = Proxy::start(service.into(), most);
+        // the models the account lists (fable #9434) come with the
+        // member's start, one GET through the proxy, which records them
+        let proxy = Proxy::start(service.into(), most, fixtures().with_file_name("native_models.json"));
         let _record = Record(&proxy, fixtures());
 
         // the member sends its requests to the proxy, with its own login;
@@ -524,7 +585,8 @@ mod live {
             std::thread::sleep(Duration::from_millis(50));
         }
         let answers = proxy.answers.lock().unwrap().clone();
-        assert!((3..=most).contains(&answers.len()), "{} requests", answers.len());
+        assert_eq!(proxy.listed.load(Ordering::SeqCst), 1, "the models' GETs");
+        assert!((3..most).contains(&answers.len()), "{} requests", answers.len());
         // the first answer's reasoning comes back encrypted, and the second
         // request, which sends it back, is answered
         let reasoning = events(split(&answers[0]).1).iter().any(|e| {

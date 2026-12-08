@@ -32,6 +32,13 @@ pub trait Login: Send {
     /// The service refused `token` (HTTP 401): true when a new token is
     /// to be tried, once; false when the member stops.
     fn refused(&mut self, token: &str, stop: &AtomicBool) -> Result<bool, String>;
+    /// Runs `write`, what this sign-in keeps beside it, while the sign-in
+    /// is still the one this login read: Err when it ended or changed
+    /// meanwhile, and nothing written.
+    fn keep(&mut self, stop: &AtomicBool, write: &mut dyn FnMut() -> Result<(), String>) -> Result<(), String> {
+        let _ = stop;
+        write()
+    }
 }
 
 /// A token given whole, which no refresh changes.

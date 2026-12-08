@@ -85,12 +85,13 @@ pub fn refresh(url: &str, login: &mut dyn Login, stop: &AtomicBool) -> Result<Ar
     refresh_in(&home, url, login, stop)
 }
 
-/// `refresh`, the list kept in `home`.
-fn refresh_in(home: &Path, url: &str, login: &mut dyn Login, stop: &AtomicBool) -> Result<Arc<[Model]>, String> {
+/// `refresh`, the list kept in `home`: only while the sign-in it was read
+/// with stays (a sign-out meanwhile removes it, and it is not made again).
+pub(super) fn refresh_in(home: &Path, url: &str, login: &mut dyn Login, stop: &AtomicBool) -> Result<Arc<[Model]>, String> {
     let token = login.access(stop)?;
     let bearer = format!("Bearer {token}");
     let fail = |e: http::Error| format!("native: the models list: {e}");
-    let mut res = http::get(&format!("{url}/models"), &[("Authorization", &bearer), ("User-Agent", http::USER_AGENT)], stop, IDLE).map_err(fail)?;
+    let mut res = http::get(&format!("{url}/models"), &[("Authorization", &bearer)], stop, IDLE).map_err(fail)?;
     if res.status != 200 {
         return Err(format!("native: the models list failed (HTTP {})", res.status));
     }
@@ -103,7 +104,7 @@ fn refresh_in(home: &Path, url: &str, login: &mut dyn Login, stop: &AtomicBool) 
         tmp.persist(home.join(FILE)).map_err(|e| e.error)?;
         Ok(())
     };
-    write().map_err(|e| format!("{FILE}: {e}"))?;
+    login.keep(stop, &mut || write().map_err(|e| format!("{FILE}: {e}")))?;
     Ok(list)
 }
 
@@ -217,6 +218,7 @@ mod tests {
         let list = refresh_in(home.path(), &url, &mut super::super::auth::Token("fake-token".into()), &stop).unwrap();
         let head = head.recv().unwrap();
         assert!(head.starts_with("GET /v1/models HTTP/1.1\r\n") && head.contains("\r\nAuthorization: Bearer fake-token\r\n"), "{head}");
+        assert_eq!(head.to_ascii_lowercase().matches("\r\nuser-agent: collab/").count(), 1, "{head}");
         let slugs: Vec<&str> = list.iter().map(|m| m.slug.as_str()).collect();
         assert!(slugs.contains(&"gpt-6.2-sol") && !slugs.contains(&"gpt-6.2-astra"), "{slugs:?}");
         let kept = kept_at(&home.path().join(FILE));

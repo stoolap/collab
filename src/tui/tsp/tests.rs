@@ -234,6 +234,50 @@ fn tray_cost() {
     measure("status line", &|| drop(app.status_line(area)));
 }
 
+/// What the model pickers cost each frame with 20 native models kept
+/// (task 941): tern's /model and Members pickers, the terminal's Members
+/// window and /model sheet. PART picks one, for `perf stat -e
+/// instructions:u` with FRAMES=0 and FRAMES=n. Run alone:
+/// cargo test model_pickers_cost -- --ignored --nocapture
+#[test]
+#[ignore]
+fn model_pickers_cost() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let home = tempfile::tempdir().unwrap();
+    let models: Vec<_> = (0..20)
+        .map(|n| crate::harness::native::models::Model { slug: format!("gpt-6.{n}-sol"), display_name: format!("GPT-6.{n} Sol"), window: Some(500_000) })
+        .collect();
+    std::fs::write(home.path().join("codex-models.json"), serde_json::to_vec(&models).unwrap()).unwrap();
+    // run alone: no other test reads the environment meanwhile
+    unsafe { std::env::set_var("COLLAB_HOME", home.path()) };
+    let app = app();
+    let n: u64 = std::env::var("FRAMES").ok().and_then(|n| n.parse().ok()).unwrap_or(2000);
+    let part: Option<usize> = std::env::var("PART").ok().and_then(|p| p.parse().ok());
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 45)).unwrap();
+    let area = ratatui::layout::Rect::new(0, 0, 160, 45);
+    let measure = |at: usize, what: &str, f: &mut dyn FnMut()| {
+        if part.is_some_and(|p| p != at) {
+            return;
+        }
+        let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+        let start = Instant::now();
+        for _ in 0..n {
+            f();
+        }
+        let took = start.elapsed() / n.max(1) as u32;
+        let (allocs, bytes) = ((crate::ALLOCS.load(Relaxed) - allocs) / n.max(1), (crate::ALLOC_BYTES.load(Relaxed) - bytes) / n.max(1));
+        println!("{what}: {allocs} allocations, {bytes} bytes, {took:?} per frame");
+    };
+    measure(0, "tern /model", &mut || drop(app.model_picker(0)));
+    measure(1, "tern members", &mut || drop(app.members_picker()));
+    measure(2, "terminal members", &mut || {
+        term.draw(|f| app.draw_members(f, area, 0)).unwrap();
+    });
+    measure(3, "terminal /model", &mut || {
+        term.draw(|f| app.draw_pick(f, area, crate::tui::Panel::Model(0), 0)).unwrap();
+    });
+}
+
 #[test]
 fn what_members_think_comes_next_are_chips_over_the_composer() {
     use crate::agents::AgentEvent;

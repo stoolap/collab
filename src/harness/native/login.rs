@@ -189,9 +189,10 @@ impl Store {
     }
 
     /// The record written whole or not at all, readable by its owner only,
-    /// with this server's name. Signed out, the models listed go with it.
+    /// with this server's name. Signed out, or without the plan's scope,
+    /// the models listed go with it.
     fn write(&self, rec: &Record) -> Result<(), String> {
-        if rec.access_token.is_none() {
+        if rec.access_token.is_none() || !rec.scopes.iter().any(|s| s == DIRECT) {
             let _ = std::fs::remove_file(self.dir.join(super::models::FILE));
         }
         let rec = &Record { issuer: Some(self.issuer.clone()), ..rec.clone() };
@@ -467,7 +468,9 @@ pub fn sign_in(out: &mut dyn Write, browser: bool, stop: &AtomicBool) -> Result<
     });
     let said = sign_in_at(&store, &l, &rx, out, |url| browser && open(url), stop)?;
     writeln!(out, "{said}").map_err(|e| e.to_string())?;
-    // the models the plan lists, once: a failure keeps the sign-in
+    // the models the plan lists, once: a failure keeps the sign-in, and
+    // no list kept for the sign-in before, which may be another person's
+    let _ = std::fs::remove_file(store.dir.join(super::models::FILE));
     if store.read()?.is_some_and(|r| r.scopes.iter().any(|s| s == DIRECT)) {
         let listed = super::auth::login().and_then(|(url, mut login)| super::models::refresh(&url, &mut *login, stop));
         let said = match listed {
@@ -677,6 +680,17 @@ impl Login for Signed {
     fn refused(&mut self, token: &str, stop: &AtomicBool) -> Result<bool, String> {
         self.refresh(Some(token), stop)?;
         Ok(self.rec.access_token.as_deref().is_some_and(|t| t != token))
+    }
+
+    /// Under the lock sign-out takes: the same person, still signed in
+    /// with the plan's scope, else nothing is written.
+    fn keep(&mut self, stop: &AtomicBool, write: &mut dyn FnMut() -> Result<(), String>) -> Result<(), String> {
+        let _lock = self.store.lock(stop)?;
+        let same = self.store.read()?.is_some_and(|r| r.access_token.is_some() && r.subject == self.rec.subject && r.scopes.iter().any(|s| s == DIRECT));
+        if !same {
+            return Err("native: the sign-in ended or changed while the models were listed; they are not kept".into());
+        }
+        write()
     }
 }
 

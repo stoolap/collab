@@ -543,6 +543,9 @@ fn a_new_sign_in_without_the_plan_s_scope_keeps_none_of_the_old_one() {
     let f = Fake::start();
     let dir = tempfile::tempdir().unwrap();
     f.store(&dir).write(&signed(now() + 3600)).unwrap();
+    // the plan's models go with the scope (task 941)
+    let listed = dir.path().join(crate::harness::native::models::FILE);
+    std::fs::write(&listed, "[]").unwrap();
     let (url, paste, t) = browserless(&f, &dir);
     let q = params(url.split_once('?').unwrap().1);
     let (state, nonce) = (pair(&q, "state").unwrap(), pair(&q, "nonce").unwrap());
@@ -556,6 +559,7 @@ fn a_new_sign_in_without_the_plan_s_scope_keeps_none_of_the_old_one() {
     assert!(out.contains("login_hint") && !out.contains("id_token_hint"), "a signed-in account's address has no ID token: {out}");
     let on_disk = f.store(&dir).read().unwrap().unwrap();
     assert_eq!((on_disk.access_token.as_deref(), on_disk.scopes.len()), (Some("at-2"), 0));
+    assert!(!listed.exists());
     let err = Signed::at(f.store(&dir)).unwrap().access(&AtomicBool::new(false)).unwrap_err();
     assert!(err.contains("does not allow the plan's use"), "{err}");
 }
@@ -656,6 +660,59 @@ fn sign_out_revokes_then_forgets_the_tokens_and_keeps_the_client() {
     f.answer_revoke(400);
     assert!(sign_out_at(&f.store(&dir), &stop, Duration::ZERO).unwrap().contains("ChatGPT's settings"));
     assert!(f.store(&dir).read().unwrap().unwrap().refresh_token.is_none());
+}
+
+/// A models service that answers one GET once `go` says so.
+fn models_later() -> (String, mpsc::Sender<()>) {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/v1", l.local_addr().unwrap());
+    let (go, wait) = mpsc::channel();
+    std::thread::spawn(move || {
+        let (mut s, _) = l.accept().unwrap();
+        let mut r = BufReader::new(s.try_clone().unwrap());
+        let mut line = String::new();
+        while r.read_line(&mut line).unwrap() > 2 {
+            line.clear();
+        }
+        let _ = wait.recv();
+        let body = r#"{"models":[{"slug":"gpt-x","display_name":"X","visibility":"list"}]}"#;
+        let _ = write!(s, "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+    });
+    (url, go)
+}
+
+/// The plan's models (task 941) are kept only while the sign-in they were
+/// listed with stays: one signed out, or another person's, while the
+/// answer is on its way keeps none.
+#[test]
+fn a_models_list_outlived_by_its_sign_in_is_not_kept() {
+    use crate::harness::native::models::{FILE, refresh_in};
+    let f = Fake::start();
+    let stop = AtomicBool::new(false);
+    for end in ["signed out", "another person", "stays"] {
+        let (dir, mut s) = kept(&f, &signed(now() + 3600));
+        let (url, go) = models_later();
+        let home = dir.path().to_owned();
+        let t = std::thread::spawn(move || refresh_in(&home, &url, &mut s, &AtomicBool::new(false)));
+        match end {
+            "signed out" => {
+                f.answer_revoke(200);
+                assert_eq!(sign_out_at(&f.store(&dir), &stop, Duration::ZERO).unwrap(), "Signed out.");
+            }
+            "another person" => f.store(&dir).write(&Record { subject: Some("user-2".into()), ..signed(now() + 3600) }).unwrap(),
+            _ => {}
+        }
+        go.send(()).unwrap();
+        let got = t.join().unwrap();
+        let listed = dir.path().join(FILE);
+        if end == "stays" {
+            assert_eq!(got.unwrap().len(), 1);
+            assert!(listed.exists());
+        } else {
+            assert!(got.unwrap_err().contains("ended or changed"), "{end}");
+            assert!(!listed.exists(), "{end}");
+        }
+    }
 }
 
 #[test]
