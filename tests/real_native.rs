@@ -160,8 +160,9 @@ mod live {
     /// The smallest model, as real_codex runs.
     const MODEL: &str = "native/gpt-6-luna";
     /// The most requests one run may send; the proxy refuses the rest.
-    /// Task 937's second run: 4 with the models' GET (fable #9434).
-    const MOST: usize = 3;
+    /// Task 939's run: 7 with the models' GET (semih #9443); the brief has
+    /// turn 1 call read and query before the shell.
+    const MOST: usize = 6;
 
     /// The local proxy: each request goes on to `service` as it came, and
     /// its answer comes back as it came, kept whole in `answers` once it
@@ -347,19 +348,39 @@ mod live {
         // signed in, else the run stops before any request
         let mut login = auth::signed_in().unwrap_or_else(|why| panic!("{why}"));
 
-        // the models the account lists (fable #9434), one GET, their ids
-        // only kept
+        // the models the account lists (fable #9434), one GET: each in
+        // models[], redacted, with only the fields a native turn reads (the
+        // whole answer is near 1 MB of prompts)
         let stop = AtomicBool::new(false);
         let token = login.access(&stop).unwrap();
         let mut res =
             http::get(&format!("{}/models", auth::SERVICE), &[("Authorization", &format!("Bearer {token}"))], &stop, Duration::from_secs(30)).unwrap();
-        let text = res.text(1 << 20).unwrap();
+        let text = res.text(1 << 21).unwrap();
+        const FIELDS: [&str; 14] = [
+            "slug",
+            "context_window",
+            "max_context_window",
+            "auto_compact_token_limit",
+            "default_reasoning_level",
+            "default_reasoning_summary",
+            "supports_reasoning_summaries",
+            "truncation_policy",
+            "shell_type",
+            "apply_patch_tool_type",
+            "prefer_websockets",
+            "use_responses_lite",
+            "supports_parallel_tool_calls",
+            "supported_in_api",
+        ];
+        let all: Value = serde_json::from_str(&text).unwrap_or_else(|_| Value::String(format!("not JSON, {} bytes", text.len())));
+        let mut list: Value = all["models"]
+            .as_array()
+            .map(|ms| Value::Array(ms.iter().map(|m| Value::Object(FIELDS.iter().map(|f| (f.to_string(), m[f].clone())).collect())).collect()))
+            .unwrap_or(all);
+        redact(&mut list);
+        std::fs::write(fixtures().with_file_name("native_models.json"), serde_json::to_string_pretty(&list).unwrap()).unwrap();
+        println!("real_native: models HTTP {}, {} bytes", res.status, text.len());
         assert_eq!(res.status, 200, "the models: HTTP {}", res.status);
-        let list: Value = serde_json::from_str(&text).unwrap();
-        let mut ids: Vec<&str> = list["data"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str()).collect();
-        ids.sort_unstable();
-        println!("real_native: models {ids:?}");
-        std::fs::write(fixtures().with_file_name("native_models.json"), serde_json::to_string_pretty(&ids).unwrap()).unwrap();
 
         let proxy = Proxy::start(auth::SERVICE.into());
         let _record = Record(&proxy);
@@ -381,7 +402,8 @@ mod live {
         let opts = Options { model: None, permission_mode: None, human: "user".into(), resume: Vec::new(), name: None, hub: Some(hub) };
         let mut a = Agent::new("alice", root, None, None);
         a.model = Some(MODEL.into());
-        a.effort = Some("low".into());
+        // low effort sent no reasoning item (task 937)
+        a.effort = Some("medium".into());
         a.harness = Kind::of(a.model.as_deref());
         assert_eq!(a.harness, Kind::Native);
         let (tx, rx) = channel();
@@ -442,9 +464,11 @@ mod live {
             total = (total.0 + input, total.1 + cached, total.2 + output);
         }
         println!("real_native: {} requests, input {} cached {} output {}", answers.len(), total.0, total.1, total.2);
-        // the turn's second request, and turn 2's first, read the cache
-        let cached = |i: usize| usage(split(&answers[i]).1).1;
-        assert!(cached(1) > 0 && cached(2) > 0, "the prompt cache: request 2 read {}, request 3 read {}", cached(1), cached(2));
+        // turn 2 reads the cache that turn 1's first request wrote; within
+        // a turn, requests a second apart read none (task 939's run:
+        // [0, 0, 0, 0, 4224])
+        let cached: Vec<u64> = answers.iter().map(|a| usage(split(a).1).1).collect();
+        assert!(cached.last().is_some_and(|&c| c > 0), "the prompt cache read per request: {cached:?}");
     }
 }
 

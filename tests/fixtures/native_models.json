@@ -1,0 +1,249 @@
+[
+  {
+    "apply_patch_tool_type": "freeform",
+    "auto_compact_token_limit": null,
+    "context_window": 500000,
+    "default_reasoning_level": "low",
+    "default_reasoning_summary": "none",
+    "max_context_window": 872000,
+    "prefer_websockets": true,
+    "shell_type": "shell_command",
+    "slug": "gpt-6.2-sol",
+    "supported_in_api": true,
+    "supports_parallel_tool_calls": true,
+    "supports_reasoning_summaries": true,
+    "truncation_policy": {
+      "limit": 10000,
+      "mode": "tokens"
+    },
+    "use_responses_lite": true
+  },
+  {
+    "apply_patch_tool_type": "freeform",
+    "auto_compact_token_limit": null,
+    "context_window": 272000,
+    "default_reasoning_level": "low",
+    "default_reasoning_summary": "none",
+    "max_context_window": 872000,
+    "prefer_websockets": true,
+    "shell_type": "shell_command",
+    "slug": "gpt-6.2-astra",
+    "supported_in_api": true,
+    "supports_parallel_tool_calls": true,
+    "supports_reasoning_summaries": true,
+    "truncation_policy": {
+      "limit": 10000,
+      "mode": "tokens"
+    },
+    "use_responses_lite": true
+  },
+  {
+    "apply_patch_tool_type": "freeform",
+    "auto_compact_token_limit": null,
+    "context_window": 500000,
+    "default_reasoning_level": "low",
+    "default_reasoning_summary": "none",
+    "max_context_window": 872000,
+    "prefer_websockets": true,
+    "shell_type": "shell_command",
+    "slug": "gpt-6.1-terra",
+    "supported_in_api": true,
+    "supports_parallel_tool_calls": true,
+    "supports_reasoning_summaries": true,
+    "truncation_policy": {
+      "limit": 10000,
+      "mode": "tokens"
+    },
+    "use_responses_lite": true
+  },
+  {
+    "apply_patch_tool_type": "freeform",
+    "auto_compact_token_limit": null,
+    "context_window": 272000,
+    "default_reasoning_level": "medium",
+    "default_reasoning_summary": "none",
+    "max_context_window": 872000,
+    "prefer_websockets": true,
+    "shell_type": "shell_command",
+    "slug": "gpt-reserve",
+    "supported_in_api": true,
+    "supports_parallel_tool_calls": true,
+    "supports_reasoning_summaries": true,
+    "truncation_policy": {
+      "limit": 10000,
+      "mode": "tokens"
+    },
+    "use_responses_lite": true
+  },
+  {
+    "apply_patch_tool_type": "freeform",
+    "auto_compact_token_limit": null,
+    "context_window": 500000,
+    "default_reasoning_level": "low",
+    "default_reasoning_summary": "none",
+    "max_context_window": 872000,
+    "prefer_websockets": true,
+    "shell_type": "shell_command",
+    "slug": "gpt-6.1-sol",
+    "supported_in_api": true,
+    "supports_parallel_tool_calls": true,
+    "supports_reasoning_summaries": true,
+    "truncation_policy": {
+      "limit": 10000,
+      "mode": "tokens"
+    },
+    "use_responses_lite": true
+  },
+  {
+    "apply_patch_tool_type": "freeform",
+    "auto_compact_token_limit": null,
+    "context_window": 272000,
+    "default_reasoning_level": "medium",
+    "default_reasoning_summary": "none",
+    "max_context_window": 872000,
+    "prefer_websockets": true,
+    "shell_type": "shell_command",
+    "slug": "gpt-6-astra",
+    "supported_in_api": true,
+    "supports_parallel_tool_calls": true,
+    "supports_reasoning_summaries": true,
+    "truncation_policy": {
+      "limit": 10000,
+      "mode": "tokens"
+    },
+    "use_responses_lite": true
+  },
+  {
+    "apply_patch_tool_type": "freeform",
+    "auto_compact_token_limit": null,
+    "context_window": 272000,
+    "default_reasoning_level": "medium",
+    "default_reasoning_summary": "none",
+    "max_context_window": 872000,
+    "prefer_websockets": true,
+    "shell_type": "shell_command",
+    "slug": "gpt-6-sol",
+    "supported_in_api": true,
+    "supports_parallel_tool_calls": true,
+    "supports_reasoning_summaries": true,
+    "truncation_policy": {
+      "limit": 10000,
+      "mode": "tokens"
+    },
+    "use_responses_lite": true
+  },
+  {
+    "apply_patch_tool_type": "freeform",
+    "auto_compact_token_limit": null,
+    "context_window": 272000,
+    "default_reasoning_level": "medium",
+    "default_reasoning_summary": "none",
+    "max_context_window": 872000,
+    "prefer_websockets": true,
+    "shell_type": "shell_command",
+    "slug": "gpt-6-luna",
+    "supported_in_api": true,
+    "supports_parallel_tool_calls": true,
+    "supports_reasoning_summaries": true,
+    "truncation_policy": {
+      "limit": 10000,
+      "mode": "tokens"
+    },
+    "use_responses_lite": true
+  },
+  {
+    "apply_patch_tool_type": "freeform",
+    "auto_compact_token_limit": null,
+    "context_window": 272000,
+    "default_reasoning_level": "low",
+    "default_reasoning_summary": "none",
+    "max_context_window": 872000,
+    "prefer_websockets": true,
+    "shell_type": "shell_command",
+    "slug": "gpt-5.6-sol",
+    "supported_in_api": true,
+    "supports_parallel_tool_calls": true,
+    "supports_reasoning_summaries": true,
+    "truncation_policy": {
+      "limit": 10000,
+      "mode": "tokens"
+    },
+    "use_responses_lite": true
+  },
+  {
+    "apply_patch_tool_type": "freeform",
+    "auto_compact_token_limit": null,
+    "context_window": 272000,
+    "default_reasoning_level": "medium",
+    "default_reasoning_summary": "none",
+    "max_context_window": 872000,
+    "prefer_websockets": true,
+    "shell_type": "shell_command",
+    "slug": "gpt-5.6-terra",
+    "supported_in_api": true,
+    "supports_parallel_tool_calls": true,
+    "supports_reasoning_summaries": true,
+    "truncation_policy": {
+      "limit": 10000,
+      "mode": "tokens"
+    },
+    "use_responses_lite": true
+  },
+  {
+    "apply_patch_tool_type": "freeform",
+    "auto_compact_token_limit": null,
+    "context_window": 272000,
+    "default_reasoning_level": "medium",
+    "default_reasoning_summary": "none",
+    "max_context_window": 872000,
+    "prefer_websockets": true,
+    "shell_type": "shell_command",
+    "slug": "gpt-5.6-luna",
+    "supported_in_api": true,
+    "supports_parallel_tool_calls": true,
+    "supports_reasoning_summaries": true,
+    "truncation_policy": {
+      "limit": 10000,
+      "mode": "tokens"
+    },
+    "use_responses_lite": true
+  },
+  {
+    "apply_patch_tool_type": "freeform",
+    "auto_compact_token_limit": null,
+    "context_window": 272000,
+    "default_reasoning_level": "low",
+    "default_reasoning_summary": "none",
+    "max_context_window": 872000,
+    "prefer_websockets": true,
+    "shell_type": "shell_command",
+    "slug": "gpt-daybreak-blue-latest",
+    "supported_in_api": true,
+    "supports_parallel_tool_calls": true,
+    "supports_reasoning_summaries": true,
+    "truncation_policy": {
+      "limit": 10000,
+      "mode": "tokens"
+    },
+    "use_responses_lite": true
+  },
+  {
+    "apply_patch_tool_type": "freeform",
+    "auto_compact_token_limit": null,
+    "context_window": 272000,
+    "default_reasoning_level": "medium",
+    "default_reasoning_summary": "none",
+    "max_context_window": 872000,
+    "prefer_websockets": true,
+    "shell_type": "shell_command",
+    "slug": "codex-auto-review",
+    "supported_in_api": true,
+    "supports_parallel_tool_calls": true,
+    "supports_reasoning_summaries": true,
+    "truncation_policy": {
+      "limit": 10000,
+      "mode": "tokens"
+    },
+    "use_responses_lite": true
+  }
+]
