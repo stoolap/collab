@@ -81,6 +81,9 @@ jobs:
             { printf '## Highlights\n\n'; cat "$hl"; printf '\n## All changes\n\n'; cat notes.md; } > body.md
             mv body.md notes.md
           fi
-      - run: gh release create "$GITHUB_REF_NAME" collab-*.tar.gz collab-*.zip --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file notes.md
+      # the hashes `collab update` checks a download against: a download
+      # itself, which GitHub's API limit does not stop
+      - run: sha256sum collab-*.tar.gz collab-*.zip > SHA256SUMS
+      - run: gh release create "$GITHUB_REF_NAME" collab-*.tar.gz collab-*.zip SHA256SUMS --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes-file notes.md
         env:
           GH_TOKEN: ${{ github.token }}

@@ -93,8 +93,14 @@ pub fn install(v: Version) -> Result<(), String> {
     let (name, file) = archive();
     let url = format!("{REPO}/releases/download/v{}.{}.{}/{name}", v.0, v.1, v.2);
     let tgz = tmp.join(&name);
-    // the archive is installed only as GitHub hashed it: a broken download is not
-    let want = release(v, 10).and_then(|r| digest(&r, &name)).ok_or_else(|| format!("GitHub gives no sha256 for {name}"));
+    // the archive is installed only as its release hashed it: a broken
+    // download is not. SHA256SUMS is a download, which GitHub's API limit
+    // (60 an hour for a network) does not stop; a release without it has
+    // the API's digest
+    let want = sums(v)
+        .and_then(|s| summed(&s, &name))
+        .or_else(|| release(v, 10).and_then(|r| digest(&r, &name)))
+        .ok_or_else(|| format!("GitHub gives no sha256 for {name}"));
     // tar -m: the file's time is now, which the restart seg compares on macOS;
     // Windows' tar (bsdtar) reads the zip as it is
     let done = want
@@ -205,6 +211,22 @@ fn digest(release: &serde_json::Value, name: &str) -> Option<String> {
     asset["digest"].as_str()?.strip_prefix("sha256:").map(str::to_owned)
 }
 
+/// Release `v`'s SHA256SUMS, as release.yml wrote it; None offline or with
+/// no such file.
+fn sums(v: Version) -> Option<String> {
+    let url = format!("{REPO}/releases/download/v{}.{}.{}/SHA256SUMS", v.0, v.1, v.2);
+    let out = Command::new("curl").args(["-fsSL", "--max-time", "10", &url]).stdin(Stdio::null()).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// The sha256 of `name` in sha256sum's output: "HASH  NAME" lines.
+fn summed(sums: &str, name: &str) -> Option<String> {
+    sums.lines().find_map(|l| {
+        let (hash, file) = l.split_once(char::is_whitespace)?;
+        (file.trim_start().trim_start_matches('*') == name).then(|| hash.to_owned())
+    })
+}
+
 /// Whether the file's sha256 is `want`, in hex.
 fn matches(path: &std::path::Path, want: &str) -> Result<(), String> {
     use sha2::Digest;
@@ -280,6 +302,11 @@ mod tests {
         assert_eq!(digest(&release, "collab-x86_64-unknown-linux-gnu.tar.gz").as_deref(), Some("bb"));
         // no digest, no such asset or no assets: nothing to check against
         assert_eq!((digest(&release, "notes.txt"), digest(&release, "collab.tar.gz"), digest(&serde_json::json!({}), "x")), (None, None, None));
+        // SHA256SUMS as sha256sum writes it, text or binary mode
+        let sums = "aa  collab-x86_64-apple-darwin.tar.gz\nbb *collab-x86_64-unknown-linux-gnu.tar.gz\n";
+        assert_eq!(summed(sums, "collab-x86_64-unknown-linux-gnu.tar.gz").as_deref(), Some("bb"));
+        assert_eq!(summed(sums, "collab-x86_64-apple-darwin.tar.gz").as_deref(), Some("aa"));
+        assert_eq!((summed(sums, "collab.tar.gz"), summed("", "x")), (None, None));
         let file = std::env::temp_dir().join(format!("collab-update-test-{}", std::process::id()));
         std::fs::write(&file, "abc").unwrap();
         let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
