@@ -333,9 +333,9 @@ fn the_listener_answers_only_its_callback_and_shows_no_code() {
     assert!(get(addr, "/auth/callbackx?code=1").starts_with("HTTP/1.1 404"));
     let page = get(addr, "/auth/callback?code=SECRET-CODE&state=s1");
     assert!(page.starts_with("HTTP/1.1 200") && !page.contains("SECRET"), "{page}");
+    // one request only: the wait ends on the first callback; a freed port
+    // is not checked, as a parallel test may take it
     assert_eq!(t.join().unwrap().unwrap(), "code=SECRET-CODE&state=s1");
-    // one request only: the listener is gone
-    assert!(TcpStream::connect(addr).is_err());
 }
 
 #[test]
