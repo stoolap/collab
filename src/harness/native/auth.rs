@@ -274,35 +274,18 @@ pub fn base_url(home: &Path, auth: &Auth) -> Result<String, String> {
     }
 }
 
-/// config.toml's top-level `openai_base_url = "…"`, a trailing comment
-/// allowed; one in a table is not it. Its value is a basic string with no
-/// escape, https, or http to this machine alone.
-fn config_base_url(text: &str) -> Result<Option<String>, &'static str> {
-    let line =
-        text.lines().map(str::trim).take_while(|l| !l.starts_with('[')).find_map(|l| l.split_once('=').filter(|(key, _)| key.trim() == "openai_base_url"));
-    let Some((_, value)) = line else { return Ok(None) };
-    let unread = "collab reads only a value in double quotes, with no escape";
-    let (url, rest) = value.trim().strip_prefix('"').and_then(|v| v.split_once('"')).ok_or(unread)?;
-    let rest = rest.trim();
-    if url.contains('\\') || !(rest.is_empty() || rest.starts_with('#')) {
-        return Err(unread);
+/// config.toml's top-level `openai_base_url`, read as TOML; one in a
+/// table is not it. Its value is a string that the request's own parser
+/// (http::split) reads: https, or http to this machine alone.
+fn config_base_url(text: &str) -> Result<Option<String>, String> {
+    let table: toml::Table = text.parse().map_err(|e: toml::de::Error| format!("the file is not TOML: {}", e.message()))?;
+    let Some(value) = table.get("openai_base_url") else { return Ok(None) };
+    let url = value.as_str().ok_or("it is not a string")?.trim_end_matches('/');
+    let (tls, _, host, _, _) = http::split(url).map_err(|e| e.to_string())?;
+    if !tls && !matches!(host, "127.0.0.1" | "::1" | "localhost") {
+        return Err("plain http goes only to 127.0.0.1, ::1 or localhost: use https".into());
     }
-    let url = url.trim_end_matches('/');
-    // the host, with no port; none with a user name, which could hide it
-    let host = |rest: &str| {
-        let authority = rest.split('/').next().unwrap_or_default();
-        let host = match authority.strip_prefix('[') {
-            Some(v6) => v6.split(']').next(),
-            None => authority.split(':').next(),
-        };
-        host.filter(|h| !h.is_empty() && !authority.contains('@')).map(str::to_owned)
-    };
-    match (url.strip_prefix("https://").map(host), url.strip_prefix("http://").map(host)) {
-        (Some(Some(_)), _) => Ok(Some(url.to_owned())),
-        (_, Some(Some(h))) if matches!(h.as_str(), "127.0.0.1" | "::1" | "localhost") => Ok(Some(url.to_owned())),
-        (_, Some(_)) => Err("plain http goes only to 127.0.0.1, ::1 or localhost: use https"),
-        _ => Err("it is not an https URL with a host"),
-    }
+    Ok(Some(url.to_owned()))
 }
 
 fn read(home: &Path) -> Result<Value, Error> {
@@ -453,21 +436,31 @@ mod tests {
         // quoted, with a trailing comment; with a ChatGPT login too
         assert_eq!(at("model = \"m\"\nopenai_base_url = \"http://127.0.0.1:9/v1/\"  # local\n").unwrap(), "http://127.0.0.1:9/v1");
         assert_eq!(at("openai_base_url = \"http://[::1]:9/v1\"\n").unwrap(), "http://[::1]:9/v1");
+        assert_eq!(at("openai_base_url = \"http://[::1]/v1\"\n").unwrap(), "http://[::1]/v1");
         assert_eq!(at("openai_base_url = \"https://proxy.example/v1\"\n").unwrap(), "https://proxy.example/v1");
-        // in a table, or another key: the login's own
+        // TOML's other ways to write the same key and value
+        assert_eq!(at("\"openai_base_url\" = 'http://localhost:9/v1'\n").unwrap(), "http://localhost:9/v1");
+        assert_eq!(at("openai_base_url = \"http://127.0.0.1\\u003a9/v1\"\n").unwrap(), "http://127.0.0.1:9/v1");
+        // in a table, in another key's multi-line string, or another key:
+        // the login's own
         assert_eq!(at("[profiles.x]\nopenai_base_url = \"http://x/v1\"\n").unwrap(), own);
+        assert_eq!(at("note = \"\"\"\nopenai_base_url = \"http://10.0.0.1/v1\"\n\"\"\"\n").unwrap(), own);
         assert_eq!(at("openai_base_url_x = \"http://x/v1\"\n").unwrap(), own);
+        // after an array whose lines look like a table: still the top level
+        assert_eq!(at("x = [\n  [1],\n]\nopenai_base_url = \"http://[::1]:9/v1\"\n").unwrap(), "http://[::1]:9/v1");
         // one collab cannot read, or plain http to another machine, is an
         // error that names the key and the file
         for bad in [
             "openai_base_url = http://127.0.0.1/v1",
-            "openai_base_url = 'http://127.0.0.1/v1'",
-            "openai_base_url = \"http://127.0.0.1\\u002f\"",
             "openai_base_url = \"http://127.0.0.1/v1\" x",
+            "openai_base_url = 1",
             "openai_base_url = \"\"",
             "openai_base_url = \"http://10.0.0.1/v1\"",
             "openai_base_url = \"http://localhost:80@evil.example/v1\"",
             "openai_base_url = \"ftp://x/v1\"",
+            "openai_base_url = \"http://127.0.0.1:99999/v1\"",
+            "openai_base_url = \"http://[::1]:x/v1\"",
+            "openai_base_url = \"http://[::1/v1\"",
         ] {
             let e = at(bad).unwrap_err();
             assert!(e.starts_with("openai_base_url in ") && e.contains("config.toml"), "{bad}: {e}");

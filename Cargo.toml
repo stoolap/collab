@@ -25,6 +25,7 @@ unicode-width = { version = "0.2.3", default-features = false }
 # client on its own thread, over rustls on ring, Mozilla's roots built in
 rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = "1.0.12"
+toml = { version = "1", default-features = false, features = ["std", "parse", "serde"] }
 
 # the terminal's background asked on Unix only (src/tui.rs light_ground)
 [target.'cfg(unix)'.dependencies]

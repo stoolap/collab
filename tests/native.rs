@@ -281,17 +281,31 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     let took = stopped.expect("no text to stop").elapsed();
     assert!(took < Duration::from_secs(5), "the held stream ended {took:?} after /stop");
 
-    // /stop on a command that runs: the turn ends at once, not with it
-    fake.then(Reply::Sse(call("c1", "shell", serde_json::json!({"command": "sleep 30"}))));
+    // /stop on a command that runs: the turn ends at once, not with it.
+    // ToolUse comes before the command starts: the command's own mark
+    // shows it runs
+    let mark = root.join("started");
+    fake.then(Reply::Sse(call("c1", "shell", serde_json::json!({"command": "touch started; sleep 30"}))));
+    let n = fake.requests();
     a.tell(0, "Wait a while.".into(), &paths, &opts, 0, &tx).unwrap();
-    let mut stopped = None;
-    let (_, _) = turn(&mut a, &rx, |a, e| {
-        if stopped.is_none() && matches!(e, AgentEvent::ToolUse { .. }) {
+    let (mut stopped, mut result) = (None, None);
+    let (_, failed) = turn(&mut a, &rx, |a, e| match e {
+        AgentEvent::ToolUse { .. } if stopped.is_none() => {
+            let end = Instant::now() + Duration::from_secs(10);
+            while !mark.exists() {
+                assert!(Instant::now() < end, "the command did not start");
+                std::thread::sleep(Duration::from_millis(10));
+            }
             a.interrupt().unwrap();
             stopped = Some(Instant::now());
         }
+        AgentEvent::ToolResult { text, .. } => result = Some(text.clone()),
+        _ => {}
     });
     let took = stopped.expect("no command to stop").elapsed();
     assert!(took < Duration::from_secs(5), "the command's turn ended {took:?} after /stop");
+    assert!(result.as_deref().is_some_and(|t| t.contains("stopped: the person stopped the turn")), "{result:?}");
+    assert!(failed.is_none(), "a stopped turn is no error: {failed:?}");
+    assert_eq!(fake.requests(), n + 1, "the stopped turn asked the model again");
     a.kill();
 }

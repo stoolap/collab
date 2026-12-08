@@ -167,17 +167,38 @@ fn tls() -> Result<Arc<rustls::ClientConfig>, Error> {
 }
 
 /// `url`'s parts: whether it is https, host:port as the Host header has it,
-/// host, port and path.
-fn split(url: &str) -> Result<(bool, &str, &str, u16, &str), Error> {
+/// host, port and path. An IPv6 host is in brackets, and its host has
+/// none; one with a user name is refused, as it could hide the host.
+pub fn split(url: &str) -> Result<(bool, &str, &str, u16, &str), Error> {
     let (tls, rest) = match (url.strip_prefix("https://"), url.strip_prefix("http://")) {
         (Some(r), _) => (true, r),
         (_, Some(r)) => (false, r),
         _ => return Err(Error::Bad("not an http or https url")),
     };
     let (authority, path) = rest.find('/').map_or((rest, "/"), |i| rest.split_at(i));
-    let (host, port) = match authority.rsplit_once(':') {
-        Some((h, p)) => (h, p.parse().map_err(|_| Error::Bad("a url's port is not a number"))?),
-        None => (authority, if tls { 443 } else { 80 }),
+    if authority.contains('@') {
+        return Err(Error::Bad("a url with a user name"));
+    }
+    let (host, port) = match authority.strip_prefix('[') {
+        Some(v6) => v6
+            .split_once(']')
+            .map(|(h, p)| (h, p.strip_prefix(':')))
+            .filter(|(_, p)| p.is_some() || authority.ends_with(']'))
+            .ok_or(Error::Bad("a url's IPv6 host is not in brackets"))?,
+        None => match authority.split_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (authority, None),
+        },
+    };
+    let port = match port {
+        Some(p) => p.parse().map_err(|_| Error::Bad("a url's port is not a number"))?,
+        None => {
+            if tls {
+                443
+            } else {
+                80
+            }
+        }
     };
     if host.is_empty() {
         return Err(Error::Bad("a url with no host"));
@@ -389,5 +410,25 @@ impl Response<'_> {
             }
         }
         Ok(String::from_utf8_lossy(&out).into_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_url_splits_as_the_start_check_and_the_connection_read_it() {
+        let ok = |url| split(url).unwrap();
+        assert_eq!(ok("http://[::1]/v1"), (false, "[::1]", "::1", 80, "/v1"));
+        assert_eq!(ok("http://[::1]:9/v1"), (false, "[::1]:9", "::1", 9, "/v1"));
+        assert_eq!(ok("https://h.example"), (true, "h.example", "h.example", 443, "/"));
+        assert_eq!(ok("http://127.0.0.1:9/v1/responses"), (false, "127.0.0.1:9", "127.0.0.1", 9, "/v1/responses"));
+        // the host's address as the connection asks for it
+        let (_, _, host, port, _) = ok("http://[::1]:9/v1");
+        assert!((host, port).to_socket_addrs().unwrap().all(|a| a.ip().is_loopback() && a.port() == 9));
+        for bad in ["http://[::1]:x/v1", "http://h:99999/", "http://h:/", "http://[::1/v1", "http://[::1]x/", "http:///v1", "http://u@h/", "ftp://h/"] {
+            assert!(matches!(split(bad), Err(Error::Bad(_))), "{bad}");
+        }
     }
 }
