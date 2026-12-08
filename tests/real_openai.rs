@@ -36,6 +36,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
+use collab::harness::openai::auth::Route;
 use collab::harness::openai::responses::{self, Event};
 use serde_json::{Map, Value};
 
@@ -693,7 +694,7 @@ fn the_fake_service_sends_what_the_live_one_sent() {
             let _ = s.write_all(&answer);
         });
         let mut items = 0;
-        let got = responses::stream(&url, &[], b"{}", &AtomicBool::new(false), Duration::from_secs(10), |e| {
+        let got = responses::stream(Route::Plan, &url, &[], b"{}", &AtomicBool::new(false), Duration::from_secs(10), |e| {
             if let Event::Item(_) = e {
                 items += 1;
             }

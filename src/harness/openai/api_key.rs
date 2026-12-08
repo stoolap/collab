@@ -54,6 +54,10 @@ impl TryFrom<String> for ApiKey {
 }
 
 impl Login for ApiKey {
+    fn route(&self) -> super::auth::Route {
+        super::auth::Route::Api
+    }
+
     fn access(&mut self, stop: &AtomicBool) -> Result<String, Failure> {
         if stop.load(Ordering::Relaxed) {
             return Err("stopped".into());

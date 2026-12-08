@@ -23,6 +23,7 @@ use std::time::Duration;
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
+use super::auth::Route;
 use super::http::{self, Error};
 use crate::agents::Limit;
 
@@ -44,6 +45,71 @@ pub enum Event<'a> {
     /// The plan's usage limits, when the answer's head said them (task
     /// 980), after its status.
     Limits(Vec<Limit>),
+    /// API limits are separate from ChatGPT plan usage.
+    ApiLimits(ApiLimits),
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ApiLimits {
+    pub requests: ApiLimit,
+    pub tokens: ApiLimit,
+    pub project_tokens: ApiLimit,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ApiLimit {
+    pub limit: Option<u64>,
+    pub remaining: Option<u64>,
+    pub reset: Option<Duration>,
+}
+
+// OpenAI API guide, Rate limits in headers. Keep only these fields and
+// parse values before they can reach logs, storage, or the front ends.
+const API_KEEP: [&str; 9] = [
+    "x-ratelimit-limit-requests",
+    "x-ratelimit-remaining-requests",
+    "x-ratelimit-reset-requests",
+    "x-ratelimit-limit-tokens",
+    "x-ratelimit-remaining-tokens",
+    "x-ratelimit-reset-tokens",
+    "x-ratelimit-limit-project-tokens",
+    "x-ratelimit-remaining-project-tokens",
+    "x-ratelimit-reset-project-tokens",
+];
+
+fn api_limits(res: &http::Response) -> ApiLimits {
+    let read = |i: usize| ApiLimit {
+        limit: res.header(API_KEEP[i]).and_then(|v| v.parse().ok()),
+        remaining: res.header(API_KEEP[i + 1]).and_then(|v| v.parse().ok()),
+        reset: res.header(API_KEEP[i + 2]).and_then(reset_duration),
+    };
+    ApiLimits { requests: read(0), tokens: read(3), project_tokens: read(6) }
+}
+
+fn reset_duration(mut value: &str) -> Option<Duration> {
+    let mut total = Duration::ZERO;
+    if value.is_empty() {
+        return None;
+    }
+    while !value.is_empty() {
+        let end = value.find(|c: char| !c.is_ascii_digit() && c != '.')?;
+        let (n, unit) = value.split_at(end);
+        let (scale, rest) = if let Some(rest) = unit.strip_prefix("ms") {
+            (0.001, rest)
+        } else {
+            let scale = match unit.as_bytes().first()? {
+                b's' => 1.0,
+                b'm' => 60.0,
+                b'h' => 3600.0,
+                b'd' => 86400.0,
+                _ => return None,
+            };
+            (scale, &unit[1..])
+        };
+        total = total.checked_add(Duration::try_from_secs_f64(n.parse::<f64>().ok()? * scale).ok()?)?;
+        value = rest;
+    }
+    Some(total)
 }
 
 /// The header that names a request: a refused login's report gives it.
@@ -255,15 +321,25 @@ struct Incomplete {
 /// tells `on` each event until the response completes: then its usage.
 /// Ends with `Error::Stopped` once `stop` is set, `Error::Idle` after
 /// `idle` with nothing heard; an event no longer than `EVENT_MAX`.
-pub fn stream(url: &str, headers: &[(&str, &str)], body: &[u8], stop: &AtomicBool, idle: Duration, on: impl FnMut(Event<'_>)) -> Result<Usage, Error> {
-    stream_upto(url, headers, body, stop, idle, EVENT_MAX, on)
+pub fn stream(
+    route: Route,
+    url: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+    stop: &AtomicBool,
+    idle: Duration,
+    on: impl FnMut(Event<'_>),
+) -> Result<Usage, Error> {
+    stream_upto(route, url, headers, body, stop, idle, EVENT_MAX, on)
 }
 
 /// The most one event's data may be, its lines together: a whole output
 /// item, a long file the model wrote among them.
 const EVENT_MAX: usize = 16 << 20;
 
+#[allow(clippy::too_many_arguments)]
 fn stream_upto(
+    route: Route,
     url: &str,
     headers: &[(&str, &str)],
     body: &[u8],
@@ -272,9 +348,18 @@ fn stream_upto(
     event_max: usize,
     mut on: impl FnMut(Event<'_>),
 ) -> Result<Usage, Error> {
-    let mut res = http::post(url, headers, body, &KEEP, stop, idle)?;
+    let keep: &[_] = match route {
+        Route::Plan => &KEEP,
+        Route::Api => &API_KEEP,
+    };
+    let mut res = http::post(url, headers, body, keep, stop, idle)?;
     on(Event::Status(res.status));
-    if (200..300).contains(&res.status) {
+    if route == Route::Api {
+        let limits = api_limits(&res);
+        if limits != ApiLimits::default() {
+            on(Event::ApiLimits(limits));
+        }
+    } else if (200..300).contains(&res.status) {
         // none collects into no allocation
         let limits = limits(&res);
         if !limits.is_empty() {
@@ -282,11 +367,18 @@ fn stream_upto(
         }
     }
     if !(200..300).contains(&res.status) {
+        if route == Route::Api && res.status != 400 {
+            return Err(api_status(res.status));
+        }
         // the status is the answer; a body cut short still has it
         let text = match res.text(16 << 10) {
             Err(Error::Stopped) => return Err(Error::Stopped),
             r => r.unwrap_or_default(),
         };
+        if route == Route::Api {
+            let code = serde_json::from_str::<Refusal>(&text).ok().and_then(|r| r.error).map(|e| e.code);
+            return Err(api_error(code.as_deref()).unwrap_or_else(|| api_status(res.status)));
+        }
         if res.status == 400 && text.contains(FULL) {
             on(Event::Code(FULL));
             return Err(Error::Full);
@@ -303,7 +395,7 @@ fn stream_upto(
         let l = l.strip_suffix(b"\r").unwrap_or(l);
         if l.is_empty() {
             if !data.is_empty() {
-                if let Some(usage) = event(&data, &mut on)? {
+                if let Some(usage) = event(route, &data, &mut on)? {
                     return Ok(usage);
                 }
                 data.clear();
@@ -322,7 +414,7 @@ fn stream_upto(
 }
 
 /// One event's data told to `on`; the usage once the response completed.
-fn event(data: &[u8], on: &mut impl FnMut(Event<'_>)) -> Result<Option<Usage>, Error> {
+fn event(route: Route, data: &[u8], on: &mut impl FnMut(Event<'_>)) -> Result<Option<Usage>, Error> {
     let d: Data = serde_json::from_slice(data).map_err(|_| Error::Bad("an event that is not JSON as the Responses API sends it"))?;
     match &*d.kind {
         "response.output_text.delta" => on(Event::Text(d.delta.as_deref().unwrap_or_default())),
@@ -333,6 +425,10 @@ fn event(data: &[u8], on: &mut impl FnMut(Event<'_>)) -> Result<Option<Usage>, E
             }
         }
         "response.completed" => return Ok(Some(d.response.and_then(|r| r.usage).unwrap_or_default())),
+        "response.failed" | "response.incomplete" | "error" if route == Route::Api => {
+            let code = d.response.and_then(|r| r.error).map(|e| e.code);
+            return Err(api_error(code.as_deref()).unwrap_or_else(|| Error::Failed("The OpenAI API did not complete the response.".into())));
+        }
         "response.failed" => {
             let error = d.response.and_then(|r| r.error);
             if let Some(e) = error.as_ref().filter(|e| !e.code.is_empty()) {
@@ -352,6 +448,25 @@ fn event(data: &[u8], on: &mut impl FnMut(Event<'_>)) -> Result<Option<Usage>, E
         _ => {}
     }
     Ok(None)
+}
+
+fn api_status(status: u16) -> Error {
+    let message = match status {
+        401 => "OpenAI rejected the API key. Check the key or sign in with ChatGPT.",
+        403 => "The OpenAI API key does not have access to this request.",
+        429 => "The OpenAI API rate limit or quota blocked this request.",
+        _ => "The OpenAI API rejected the request.",
+    };
+    Error::Status(status, message.into())
+}
+
+fn api_error(code: Option<&str>) -> Option<Error> {
+    match code? {
+        FULL => Some(Error::Full),
+        // Assumption for the local fixture, not a confirmed service refusal.
+        "invalid_encrypted_content" => Some(Error::EncryptedReasoning),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -413,16 +528,32 @@ mod tests {
 
     fn collect(url: &str, stop: &AtomicBool, idle: Duration) -> (Result<Usage, Error>, Vec<String>) {
         let mut got = Vec::new();
-        let r = stream(url, &[("Authorization", "Bearer t")], br#"{"model":"m","stream":true}"#, stop, idle, |e| {
+        let r = stream(Route::Plan, url, &[("Authorization", "Bearer t")], br#"{"model":"m","stream":true}"#, stop, idle, |e| {
             got.push(match e {
                 Event::Text(t) => format!("text {t}"),
                 Event::Summary(t) => format!("summary {t}"),
                 Event::Item(i) => format!("item {}", i.get()),
                 Event::Limits(l) => format!("limits {l:?}"),
-                Event::Status(_) | Event::Code(_) => return,
+                Event::Status(_) | Event::Code(_) | Event::ApiLimits(_) => return,
             })
         });
         (r, got)
+    }
+
+    #[test]
+    fn api_errors_are_typed_without_forwarding_service_error_text() {
+        let refused = r#"{"error":{"code":"invalid_encrypted_content","message":"never show this"}}"#;
+        let url = serve(move |mut s, _| {
+            write!(s, "HTTP/1.1 400 No\r\ncontent-length: {}\r\n\r\n{refused}", refused.len()).unwrap();
+        });
+        let stop = AtomicBool::new(false);
+        let call = |url: &str| stream(Route::Api, url, &[], b"{}", &stop, Duration::from_secs(3), |e| assert!(matches!(e, Event::Status(_))));
+        assert!(matches!(call(&url), Err(Error::EncryptedReasoning)));
+
+        let url = serve(move |s, _| {
+            chunked(s, "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"secret-part\",\"message\":\"secret-part\"}}}\n\n", 128);
+        });
+        assert!(matches!(call(&url), Err(Error::Failed(message)) if message == "The OpenAI API did not complete the response."));
     }
 
     #[test]
@@ -593,7 +724,7 @@ mod tests {
         let url = serve(move |s, _| chunked(s, two, 4096));
         let stop = AtomicBool::new(false);
         let mut got = Vec::new();
-        let r = stream(&url, &[], b"{}", &stop, Duration::from_secs(10), |e| {
+        let r = stream(Route::Plan, &url, &[], b"{}", &stop, Duration::from_secs(10), |e| {
             if let Event::Text(t) = e {
                 got.push(t.to_owned());
                 stop.store(true, Ordering::Relaxed);
@@ -609,7 +740,7 @@ mod tests {
         let run = |max| {
             let url = serve(move |s, _| chunked(s, sse, 9));
             let mut got = Vec::new();
-            let r = stream_upto(&url, &[], b"{}", &AtomicBool::new(false), Duration::from_secs(10), max, |e| {
+            let r = stream_upto(Route::Plan, &url, &[], b"{}", &AtomicBool::new(false), Duration::from_secs(10), max, |e| {
                 if let Event::Text(t) = e {
                     got.push(t.to_owned());
                 }
@@ -685,7 +816,7 @@ mod tests {
             }
         });
         let stop = AtomicBool::new(false);
-        let call = || stream(&url, &[], b"{}", &stop, Duration::from_secs(10), |_| {}).unwrap();
+        let call = || stream(Route::Plan, &url, &[], b"{}", &stop, Duration::from_secs(10), |_| {}).unwrap();
         call();
         let (allocs, bytes, start) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed), Instant::now());
         for _ in 0..n {

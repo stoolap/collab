@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use serde_json::value::RawValue;
 
-use super::auth::Login;
+use super::auth::{Login, Route};
 use super::http::{self, Error};
 use super::permit::{self, Decision};
 use super::responses::{self, Event};
@@ -96,13 +96,17 @@ pub fn send(
     let waits: &[Duration] = if retry { &BUSY } else { &[] };
     let (mut renewed, mut busy) = (!retry, waits.iter());
     loop {
+        if stop.load(Ordering::Relaxed) {
+            return Err(Error::Stopped);
+        }
         // A sign-in can wait for the user. Check the plan's hold after
         // that wait, immediately before this POST.
         let token = login.access(stop).map_err(login_error)?;
         if stop.load(Ordering::Relaxed) {
             return Err(Error::Stopped);
         }
-        if held() {
+        let route = login.route();
+        if route == Route::Plan && held() {
             tried.code = Some(super::USAGE_LIMIT.to_owned());
             return Err(Error::Status(429, responses::meaning(super::USAGE_LIMIT, None).unwrap_or_default()));
         }
@@ -110,10 +114,12 @@ pub fn send(
         (tried.status, tried.code) = (None, None);
         let bearer = format!("Bearer {token}");
         let headers = [("Authorization", bearer.as_str()), ("User-Agent", http::USER_AGENT), ("session-id", session), ("thread-id", session)];
-        let got = responses::stream(url, &headers, body, stop, IDLE, |e| match e {
+        let headers = if route == Route::Plan { &headers[..] } else { &headers[..2] };
+        let got = responses::stream(route, url, headers, body, stop, IDLE, |e| match e {
             Event::Status(s) => tried.status = Some(s),
             Event::Code(c) => tried.code = Some(c.to_owned()),
             Event::Limits(l) => tried.limits = l,
+            Event::ApiLimits(l) => tried.api_limits = Some(l),
             e => on(e),
         });
         super::mark_low(url, tried.code.as_deref());
@@ -121,7 +127,7 @@ pub fn send(
             super::mark_used(url, login.sign_in(), &tried.limits);
         }
         match &got {
-            Err(Error::Status(401, _)) if !renewed => {
+            Err(Error::Status(401, _)) if !renewed && route == Route::Plan => {
                 renewed = true;
                 if login.refused(&token, stop).map_err(login_error)? {
                     continue;
@@ -154,6 +160,7 @@ pub struct Tried {
     /// The plan's usage its answer's head said; every kind of request
     /// tells it (task 980, astra #10149).
     pub limits: Vec<crate::agents::Limit>,
+    pub api_limits: Option<responses::ApiLimits>,
 }
 
 /// Keeps the request that `got` as a row of native_requests: its id; a row
@@ -177,6 +184,7 @@ pub fn keep(store: &Session, row: &store::Request, got: &Result<responses::Usage
             Error::Bad(_) => "bad",
             Error::Failed(_) => "failed",
             Error::Full => "full",
+            Error::EncryptedReasoning => "invalid_encrypted_content",
         }),
     };
     let ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
@@ -857,7 +865,7 @@ impl Member<'_> {
                     items.push(raw.to_owned());
                 }
                 // send takes them
-                Event::Status(_) | Event::Code(_) | Event::Limits(_) => {}
+                Event::Status(_) | Event::Code(_) | Event::Limits(_) | Event::ApiLimits(_) => {}
             });
             if !limits.is_empty() {
                 emit(AgentEvent::Limits(limits));
@@ -3009,6 +3017,54 @@ pub(super) mod tests {
         let set = Settings { model: "gpt-test", effort: None, mode: "auto", window: None };
         assert!(m.request("turn", &set, b"{}", |_| {}).0.is_ok());
         assert_eq!(requests(&store), ["ann | s1 | 0 | turn | gpt-test | NULL | 100 | 0 | 5 | 0 | 200 | NULL | 2"]);
+    }
+
+    #[test]
+    fn api_refusal_stops_without_a_plan_hold_or_a_credential_retry() {
+        let secret = "sk-test-never-print";
+        let echoed = "never-print";
+        let body = format!(r#"{{"error":{{"code":"{echoed}","message":"{secret}"}}}}"#);
+        let refusal = format!(
+            "HTTP/1.1 401 No\r\ncontent-length: {}\r\nx-request-id: {echoed}\r\nx-codex-primary-used-percent: 100\r\nx-ratelimit-remaining-requests: 0\r\nx-ratelimit-reset-requests: 1m2.5s\r\n\r\n{body}",
+            body.len()
+        );
+        let (url, seen) = server(vec![Some(refusal), Some(answer("unexpected retry"))]);
+        let mut login = super::super::api_key::ApiKey::parse(secret.into()).unwrap();
+        let mut tried = Tried::default();
+        let err = send(&url, &mut login, "s1", b"{}", &AtomicBool::new(false), &|| true, true, &mut tried, |_| {}).unwrap_err();
+        assert!(matches!(err, Error::Status(401, ref text) if text.contains("rejected the API key")));
+        assert!(!err.to_string().contains(echoed));
+        assert_eq!((seen.lock().unwrap().len(), tried.tries, tried.code), (1, 1, None));
+        assert!(tried.limits.is_empty());
+        let limits = tried.api_limits.unwrap();
+        assert_eq!(limits.requests.remaining, Some(0));
+        assert_eq!(limits.requests.reset, Some(Duration::from_millis(62_500)));
+    }
+
+    #[test]
+    fn stop_before_and_during_an_api_request() {
+        let (url, seen) = server(vec![None]);
+        let stop = AtomicBool::new(true);
+        let mut login = super::super::api_key::ApiKey::parse("sk-test".into()).unwrap();
+        let mut tried = Tried::default();
+        let mut run = |tried: &mut Tried| send(&url, &mut login, "s1", b"{}", &stop, &|| false, true, tried, |_| {});
+        assert!(matches!(run(&mut tried), Err(Error::Stopped)));
+        assert_eq!(tried.tries, 0);
+
+        stop.store(false, Ordering::Relaxed);
+        let start = Instant::now();
+        let result = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while seen.lock().unwrap().is_empty() && start.elapsed() < Duration::from_secs(3) {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                stop.store(true, Ordering::Relaxed);
+            });
+            run(&mut tried)
+        });
+        assert!(matches!(result, Err(Error::Stopped)), "{result:?}");
+        assert_eq!((seen.lock().unwrap().len(), tried.tries), (1, 1));
+        assert!(start.elapsed() < Duration::from_secs(3));
     }
 
     #[test]

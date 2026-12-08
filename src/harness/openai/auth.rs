@@ -70,6 +70,10 @@ impl From<Failure> for String {
 
 /// A login: the token each request carries.
 pub trait Login: Send {
+    fn route(&self) -> Route {
+        Route::Plan
+    }
+
     /// The access token for the next request.
     fn access(&mut self, stop: &AtomicBool) -> Result<String, Failure>;
     /// The service refused `token` (HTTP 401): true when a new token is
@@ -88,6 +92,13 @@ pub trait Login: Send {
     fn sign_in(&self) -> Option<String> {
         Some(String::new())
     }
+}
+
+/// The authentication and response policy for one request.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Route {
+    Plan,
+    Api,
 }
 
 /// A token given whole, which no refresh changes.
