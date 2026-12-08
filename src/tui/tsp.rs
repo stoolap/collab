@@ -1777,7 +1777,7 @@ impl App {
             .child(ui::text("collab").key("word").role("collab.word"))
             .child(ui::text(format!("v{}", env!("CARGO_PKG_VERSION"))).key("version").role("collab.version"))
             .child(ui::text(names.join("  ")).key("members").role("collab.members"))
-            .child(ui::text("a message wakes everyone, @name only that member · /help").key("tip").role("collab.tip"))
+            .child(ui::text(format!("{} · /help", self.wakes())).key("tip").role("collab.tip"))
             .into()
     }
 

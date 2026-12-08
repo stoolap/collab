@@ -869,6 +869,12 @@ fn kept_planning(paths: &Paths, hub: &Hub, n: &str) -> bool {
 
 /// Runs the screen until the user quits. Returns whether the user asked
 /// for /restart.
+/// The roles the person set, kept in the data, into the hub: a start does
+/// it, as a test of a restarted collab does.
+fn load_roles(paths: &Paths, hub: &Hub) {
+    hub.set_roles(paths.roles().into_iter().filter_map(|(n, r)| Some((n, Role::parse(&r)?))).collect());
+}
+
 pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bool> {
     paths.make_data()?;
     opts.name = std::fs::read_to_string(paths.data.join(NAME_FILE)).ok().map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
@@ -910,7 +916,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
     // under their new names
     let renamed = finish_rename(&paths, &hub)?;
     // the roles the person set, under the names after it
-    hub.set_roles(paths.roles().into_iter().filter_map(|(n, r)| Some((n, Role::parse(&r)?))).collect());
+    load_roles(&paths, &hub);
     let names: Vec<String> = names.into_iter().map(|n| renamed.as_ref().filter(|(old, _)| *old == n).map_or(n, |(_, new)| new.clone())).collect();
     let agents: Vec<Agent> = names
         .iter()
@@ -1069,9 +1075,10 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
     // after a restart the rule says it, not the intro again
     if !app.replay() {
         app.info(format!(
-            "collab for {}. Members: {}. They start on their first message: a message wakes everyone, @name only that member. /help lists the commands.",
+            "collab for {}. Members: {}. They start on their first message: {}. /help lists the commands.",
             app.paths.root.display(),
-            names.iter().map(|n| format!("@{n}")).collect::<Vec<_>>().join(", ")
+            names.iter().map(|n| format!("@{n}")).collect::<Vec<_>>().join(", "),
+            app.wakes()
         ));
     }
     // the first start on a newer release: its notes, once
@@ -2078,8 +2085,12 @@ impl App {
         // wake the members mentioned, other than the author; the user's
         // message that mentions no one is for everyone, and wakes the
         // advisors first when one runs: they plan it and add its tasks, the
-        // others read it in their next read (semih #8973, fable #8993)
-        let all = p.author == human && p.mentions.is_empty();
+        // others read it in their next read (semih #8973, fable #8993).
+        // The hub names such a message "all" for the waits (hub.rs post),
+        // as it names one that says @all: only the latter's body addresses
+        // someone (#9253); one with no @ is read no further
+        let to_all = |p: &Posted| p.mentions.iter().any(|m| m == "all") && (!p.body.contains('@') || !self.hub.addresses(&p.body));
+        let all = p.author == human && (p.mentions.is_empty() || to_all(&p));
         let mut targets: Vec<usize> = if all { (0..self.agents.len()).collect() } else { Vec::new() };
         targets.retain(|&i| !self.agents[i].removed);
         let advisors: Vec<usize> = targets
@@ -2091,7 +2102,7 @@ impl App {
         if plan {
             targets = advisors;
         }
-        for m in &p.mentions {
+        for m in p.mentions.iter().filter(|_| !all) {
             for (i, a) in self.agents.iter().enumerate() {
                 if !a.removed && a.name != p.author && (m == "all" || *m == a.name) && !targets.contains(&i) {
                     targets.push(i);
@@ -7517,6 +7528,16 @@ impl App {
         (shown <= include_str!("tui/logo.svg").matches("<circle").count()).then_some(shown)
     }
 
+    /// What a message to no one wakes, as on_post wakes it: the advisors
+    /// when the group has one, else everyone.
+    fn wakes(&self) -> &'static str {
+        if self.agents.iter().any(|a| !a.removed && self.hub.role(&a.name) == Some(Role::Advisor)) {
+            "a message wakes the advisor, who plans it; @name only that member"
+        } else {
+            "a message wakes everyone, @name only that member"
+        }
+    }
+
     /// The welcome as tern draws it, in the middle of the stream: Collab,
     /// the version, the members, a tip.
     fn welcome_lines(&self, height: usize) -> Vec<Line<'static>> {
@@ -7532,7 +7553,7 @@ impl App {
                 Line::styled(format!("v{}", env!("CARGO_PKG_VERSION")), Style::default().add_modifier(Modifier::DIM)),
                 Line::default(),
                 Line::styled(names.join("  "), Style::default().fg(Color::Cyan)),
-                Line::styled("a message wakes everyone, @name only that member · /help", Style::default().add_modifier(Modifier::DIM)),
+                Line::styled(format!("{} · /help", self.wakes()), Style::default().add_modifier(Modifier::DIM)),
             ],
         ]
         .concat();

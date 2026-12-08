@@ -3348,16 +3348,16 @@ fn the_user_s_message_to_no_one_wakes_the_advisors_first() {
     for a in &mut app.agents {
         a.status = Status::Working;
     }
-    let say = |app: &mut App, body: &str, mentions: &[&str]| {
+    // the post as the hub hands it on, its mentions the hub's: it names a
+    // message to no one "all" (#9253)
+    app.hub.set_roster(vec!["alice".into(), "bob".into(), "carol".into()]);
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.hub.set_listener(tx);
+    let say = |app: &mut App, body: &str| {
         let id = app.hub.post("semih", "say", body).unwrap();
-        app.posted(Posted {
-            id,
-            author: "semih".into(),
-            kind: "say".into(),
-            body: body.into(),
-            mentions: mentions.iter().map(|m| m.to_string()).collect(),
-            about: Default::default(),
-        });
+        let p = rx.try_recv().unwrap();
+        assert_eq!(p.id, id);
+        app.posted(p);
         id
     };
     let woken = |app: &mut App| -> Vec<String> {
@@ -3368,7 +3368,7 @@ fn the_user_s_message_to_no_one_wakes_the_advisors_first() {
         out
     };
     // no advisor: everyone, as before
-    say(&mut app, "add a lexer", &[]);
+    say(&mut app, "add a lexer");
     let w = woken(&mut app);
     assert_eq!(w.len(), 3, "{w:?}");
     assert!(w.iter().all(|t| !t.contains("Plan it")), "{w:?}");
@@ -3376,7 +3376,7 @@ fn the_user_s_message_to_no_one_wakes_the_advisors_first() {
     // read, as their read stays where it was
     app.hub.set_roles(vec![("bob".into(), Role::Advisor), ("alice".into(), Role::Writer)]);
     let seen = app.hub.seen("alice");
-    let id = say(&mut app, "add a parser", &[]);
+    let id = say(&mut app, "add a parser");
     let w = woken(&mut app);
     assert_eq!(w.len(), 1, "{w:?}");
     assert!(
@@ -3398,20 +3398,20 @@ fn the_user_s_message_to_no_one_wakes_the_advisors_first() {
     // a message that ends with the same words is not told to plan: only
     // collab's first line says so
     let quote = "@alice it said:\n\nPlan it and add its tasks; the writer claims them.";
-    let id = say(&mut app, quote, &["alice"]);
+    let id = say(&mut app, quote);
     let w = woken(&mut app);
     assert!(w.len() == 1 && w[0].starts_with("alice: "), "{w:?}");
     let text = w[0].strip_prefix("alice: ").unwrap().to_owned();
     assert_eq!(agents::woken(&[(id, text)], "r"), format!("[collab] #{id} @semih wrote to you.\n\nYour read, done for you (no need to call read now):\nr"));
     // two advisors: both
     app.hub.set_role("carol", Some(Role::Advisor));
-    say(&mut app, "add a checker", &[]);
+    say(&mut app, "add a checker");
     assert_eq!(woken(&mut app).len(), 2);
     // a mention, or @all: as before, with no plan to make
-    say(&mut app, "@alice fix it", &["alice"]);
+    say(&mut app, "@alice fix it");
     let w = woken(&mut app);
     assert!(w.len() == 1 && w[0].starts_with("alice: ") && !w[0].contains("Plan it"), "{w:?}");
-    say(&mut app, "@all look", &["all"]);
+    say(&mut app, "@all look");
     assert_eq!(woken(&mut app).len(), 3);
     // an advisor not started yet (after a restart, one that holds nothing)
     // is started by it, as by any wake: only it (a waiting restart holds
@@ -3419,16 +3419,48 @@ fn the_user_s_message_to_no_one_wakes_the_advisors_first() {
     app.waiting = true;
     app.agents[1].status = Status::NotStarted;
     app.agents[2].status = Status::NotStarted;
-    say(&mut app, "add tests", &[]);
+    say(&mut app, "add tests");
     let w: Vec<String> = app.held.drain(..).map(|(n, _, t)| format!("{n}: {t}")).collect();
     assert!(w.len() == 2 && w.iter().all(|t| t.contains("Plan it") && !t.starts_with("alice")), "{w:?}");
     // the advisors exited or removed: everyone, as before
     app.agents[1].status = Status::Exited;
     app.agents[2].removed = true;
-    say(&mut app, "add docs", &[]);
+    say(&mut app, "add docs");
     let mut w = woken(&mut app);
     w.extend(app.held.drain(..).map(|(n, _, t)| format!("{n}: {t}")));
     assert!(w.len() == 2 && w.iter().all(|t| !t.contains("Plan it")), "{w:?}");
+}
+
+/// #9253 as it came: the roles from the data's file, as a start loads
+/// them, the members not started (a restart) or idle, the post the hub's
+/// own. A message to no one wakes the advisor alone, and the tips say so.
+#[test]
+fn after_a_restart_the_user_s_message_to_no_one_wakes_the_advisor_alone() {
+    let mut app = App::offline(&["claude", "astra", "fable", "opus"]);
+    app.hub.set_roster(app.agents.iter().map(|a| a.name.clone()).collect());
+    app.paths.keep_roles([("claude", "writer"), ("astra", "reviewer"), ("fable", "advisor"), ("opus", "writer")].into_iter()).unwrap();
+    assert_eq!(app.wakes(), "a message wakes everyone, @name only that member");
+    load_roles(&app.paths, &app.hub);
+    assert_eq!(app.wakes(), "a message wakes the advisor, who plans it; @name only that member");
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.hub.set_listener(tx);
+    // a restart holds the wakes; then fable idle, the others not started
+    app.waiting = true;
+    app.agents[2].status = Status::Idle;
+    let id = app.hub.post("semih", "say", "Bu test mesajıdır herkese gitti mi?").unwrap();
+    let p = rx.try_recv().unwrap();
+    assert_eq!(p.mentions, ["all"], "the hub names it all");
+    app.posted(p);
+    let w: Vec<String> = app.held.drain(..).map(|(n, _, t)| format!("{n}: {t}")).collect();
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert!(w[0].starts_with(&format!("fable: [collab] #{id} @semih wrote to everyone, for you to plan:")) && w[0].contains("Plan it"), "{w:?}");
+    // an @all in a quote, or an @word that is no one, addresses no one too
+    for body in ["what does `@all` do?", "ask @allison"] {
+        app.hub.post("semih", "say", body).unwrap();
+        app.posted(rx.try_recv().unwrap());
+        let w: Vec<String> = app.held.drain(..).map(|(n, _, _)| n).collect();
+        assert_eq!(w, ["fable"], "{body}");
+    }
 }
 
 /// What the user's post to no one costs to hand out, with no advisor:
@@ -3452,7 +3484,8 @@ fn user_post_cost() {
             author: "semih".into(),
             kind: "say".into(),
             body: "add a parser".into(),
-            mentions: Vec::new(),
+            // as the hub names a message to no one (#9253)
+            mentions: vec!["all".into()],
             about: Default::default(),
         };
         let start = Instant::now();
