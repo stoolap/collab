@@ -15,6 +15,15 @@
 /* with every card in view, each one's bar under the cards stands under its card: it starts where the card does and is as
    wide, and only the last gives way to the counts and Tape (semih #7952); with more cards than fit, the bars stay tern's map */
 .sf-col.sf-tray:not(.more-l, .more-r) .sf-tray-lane { left: 20px; right: 0; }
+/* collab has no main conversation in the tray: tern's button for it keeps an empty 20px column at the left; without it
+   the cards and their bars start at the strip's edge (semih #9069) */
+.sf-col.sf-tray .sf-tray-main:not(.live, .sel) { display: none; }
+.sf-col.sf-tray .sf-tray-cards:has(> .sf-tray-main:not(.live, .sel)) > .sf-tray-strip { margin-left: 0; }
+.sf-col.sf-tray:not(.more-l, .more-r):has(.sf-tray-main:not(.live, .sel)) .sf-tray-lane { left: 0; }
+/* the counts and Tape on a line of their own: clear of the bars over them and of the composer under them (semih #9069) */
+.sf-col.sf-tray .sf-tray-cards { height: 90px; }
+.sf-col.sf-tray .sf-tray-lane { height: 26px; }
+.sf-col.sf-tray:not(.more-l, .more-r) :is(.sf-tray-counts, .sf-tray-tape) { margin-top: 4px; }
 /* the bars span the lane, as the cards do, on its top edge: the counts and Tape stand under the last, not beside it */
 .sf-col.sf-tray:not(.more-l, .more-r) .sf-tray-scrub { position: static; }
 .sf-col.sf-tray:not(.more-l, .more-r) .sf-tray-segs { top: -1px; }
