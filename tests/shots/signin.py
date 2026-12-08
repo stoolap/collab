@@ -1,7 +1,7 @@
 """Local fake provider and screenshot driver for the shared sign-in window.
 
 Run after `cargo build`: python3 tests/shots/signin.py target/debug/collab shots/973
-Requires Tern's headless screenshot command and OpenSSL. No live endpoints.
+Requires Tern, OpenSSL, Xvfb, and GTK 3. No live endpoints.
 """
 
 import base64
@@ -10,6 +10,7 @@ import http.server
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import subprocess
 import sys
@@ -17,7 +18,6 @@ import tempfile
 import threading
 import time
 import urllib.parse
-import urllib.request
 
 
 KEY = Path(__file__).resolve().parents[1] / "fixtures/fake-login-rsa.pk8"
@@ -51,12 +51,6 @@ class Fake(http.server.BaseHTTPRequestHandler):
             self.reply({"keys": [server.public_key]})
         elif path.path == "/v1/models":
             self.reply({"models": [{"slug": "gpt-test", "display_name": "Test model", "visibility": "list", "context_window": 10000}]})
-        elif path.path == "/finish" and server.attempt:
-            attempt, server.attempt = server.attempt, None
-            server.nonce = attempt["nonce"][0]
-            query = urllib.parse.urlencode({"state": attempt["state"][0], "code": path.query, "client_id": CLIENT})
-            with urllib.request.urlopen(f"{attempt['redirect_uri'][0]}?{query}", timeout=3):
-                self.reply(b"ok")
         else:
             self.reply(b"Not found", 404)
 
@@ -90,6 +84,159 @@ class Fake(http.server.BaseHTTPRequestHandler):
             self.reply(b"Not found", 404)
 
 
+def clipboard_owner():
+    # Keep the X11 selection alive until the test has requested every paste.
+    import ctypes as c
+
+    gtk = c.CDLL("libgtk-3.so.0")
+    gtk.gtk_init(None, None)
+    gtk.gdk_atom_intern_static_string.argtypes = [c.c_char_p]
+    gtk.gdk_atom_intern_static_string.restype = c.c_void_p
+    gtk.gtk_clipboard_get.argtypes = [c.c_void_p]
+    gtk.gtk_clipboard_get.restype = c.c_void_p
+    gtk.gtk_clipboard_set_text.argtypes = [c.c_void_p, c.c_char_p, c.c_int]
+    clipboard = gtk.gtk_clipboard_get(gtk.gdk_atom_intern_static_string(b"CLIPBOARD"))
+    gtk.gtk_clipboard_set_text(clipboard, sys.stdin.buffer.read(), -1)
+    print("ready", flush=True)
+    gtk.gtk_main()
+
+
+def clipboard_flow(root, out, command, server, terminal):
+    """Drive the native X11 clipboard and inspect the render before submission."""
+    endpoint = root / "tern.sock"
+    out.mkdir(parents=True, exist_ok=True)
+    env = {**os.environ, "HOME": str(root), **{f"XDG_{kind}_HOME": str(root / kind.lower()) for kind in ("CONFIG", "CACHE", "DATA", "STATE")},
+           "TERN_DAEMON_SOCKET": str(root / "daemon.sock"), "TERN_CONFIG_DIR": str(root / "tern-config"),
+           "TERN_AUTH_URL": server.url, "TERN_BUILD_URL": server.url}
+    with subprocess.Popen(["tern", "--control", str(endpoint)], env=env, cwd=out,
+                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as tern:
+        def ctl(*args):
+            words = [json.dumps(arg) if any(c.isspace() for c in arg) else arg for arg in args]
+            result = subprocess.run(["tern", "ctl", "--control", str(endpoint), *words],
+                                    capture_output=True, text=True, timeout=15)
+            assert result.returncode == 0, (args[0], result.stderr[:300])
+            return result.stdout
+
+        def until(get, predicate):
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                value = get()
+                if predicate(value):
+                    return value
+                time.sleep(0.05)
+            raise AssertionError("The sign-in screen did not reach the expected state")
+
+        def shown(text):
+            if terminal:
+                ctl("expect", text)
+            else:
+                try:
+                    until(lambda: ctl("tree"), lambda tree: text in tree)
+                except AssertionError:
+                    counts = re.findall(r"\d+ characters", ctl("tree"))
+                    raise AssertionError(f"Expected {text}; visible character counts: {counts}") from None
+
+        def key(name):
+            ctl("key", name)
+
+        def paste(text):
+            with subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--clipboard-owner"],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE) as owner:
+                try:
+                    owner.stdin.write(text.encode())
+                    owner.stdin.close()
+                    assert owner.stdout.readline() == b"ready\n", "Could not set the X11 clipboard"
+                    ctl("plugins", "run", "paste")
+                    shown(" characters")
+                finally:
+                    owner.terminate()
+
+        def capture(name, expected, secrets):
+            shown(expected)
+            ctl("shot", name)
+            if terminal:
+                for secret in secrets:
+                    ctl("expect-gone", secret)
+            else:
+                text = ctl("tree")
+                assert all(secret not in text for secret in secrets), "Sign-in text exposed a credential"
+
+        def attempt():
+            current = until(lambda: server.attempt, bool)
+            server.nonce = current["nonce"][0]
+            server.attempt = None
+            return current["redirect_uri"][0], current["state"][0]
+
+        try:
+            until(endpoint.exists, bool)
+            ctl("account", "signed-in", "fixture")
+            ctl("size", "1200", "700")
+            ctl("ready")
+            ctl("run", command)
+            shown("members")
+            ctl("account", "signed-out")
+            if not terminal:
+                ctl("click", "350", "614")
+            ctl("type", "@all say ready")
+            shown("@all say ready")
+            key("Return")
+            shown("Continue with ChatGPT")
+            key("Return")
+            shown("Copy sign-in link")
+            redirect, state = attempt()
+            secrets = (state, "SECRET-CODE", "SECRET-USER", "SECRET-FRAGMENT", "fake-access")
+            link = f"{server.url}/api/accounts/authorize?state={state}#SECRET-FRAGMENT"
+            wrong_port = 9 if ":9/" not in redirect else 10
+            wrong = f"http://127.0.0.1:{wrong_port}/auth/callback?code=SECRET-CODE&state={state}"
+            for name, text, reason in [("sign-in-link", link, "You pasted the sign-in link"),
+                                       ("wrong-port", wrong, "uses the wrong port"),
+                                       ("more-than-one-line", "SECRET-USER\nSECRET-FRAGMENT", "more than one line")]:
+                paste(text)
+                key("Return")
+                capture(name, reason, secrets)
+            if terminal:
+                assert not server.exchanges, "A rejected address reached the token endpoint"
+                return
+
+            def address(code):
+                return f"{redirect}?" + urllib.parse.urlencode({"state": state, "code": code, "client_id": CLIENT})
+
+            paste(address("refuse"))
+            key("Return")
+            shown("Continue with ChatGPT")
+            ctl("shot", "failure")
+            key("Return")
+            shown("Copy sign-in link")
+            redirect, state = attempt()
+            code = "SECRET-CODE-" + "c" * 2048
+            pasted = address(code)
+            assert len(pasted.encode()) >= 2048
+            # A stray character and a repeated paste must each leave exactly one address.
+            key("x")
+            shown("1 characters")
+            paste(pasted)
+            def counts_on_screen():
+                return re.findall(r"(\d+) characters", ctl("tree"))
+
+            counts = counts_on_screen()
+            # Some Tern builds add two characters around a pasted URL.
+            # Report the difference. The token exchange below checks every byte of the code.
+            assert len(counts) == 1 and int(counts[0]) in (len(pasted), len(pasted) + 2), (len(pasted), counts)
+            print(f"Tern clipboard: {len(pasted)} characters; field: {counts[0]} characters")
+            paste(pasted)
+            capture("masked-long-paste", f"{counts[0]} characters", (state, "SECRET-CODE", "fake-access"))
+            assert counts_on_screen() == counts, "The second paste changed the length"
+            key("Return")
+            shown("The waiting turn continued")
+            ctl("shot", "success")
+            assert server.exchanges == ["refuse", code], "The provider did not receive the complete pasted code"
+        except AssertionError:
+            ctl("shot", "failure-diagnostic")
+            raise
+        finally:
+            tern.terminate()
+
+
 def shot(binary, out, terminal):
     env = os.environ.copy()
     modulus = subprocess.check_output(["openssl", "rsa", "-inform", "DER", "-in", str(KEY), "-noout", "-modulus"]).strip().split(b"=", 1)[1]
@@ -110,57 +257,28 @@ def shot(binary, out, terminal):
             # Capture the authorization link as a browser would. Fail the
             # launch to reproduce the UI when there is no usable browser.
             opener = root / "xdg-open"
-            finishes = ""
-            if terminal:
-                # A split's close leaves the headless terminal pane blank,
-                # so there the browser finishes each attempt itself after
-                # 8 s: the first refused, the next accepted.
-                finishes = (f'n=$(cat "{root}/attempts" 2>/dev/null || echo 0); echo $((n + 1)) > "{root}/attempts"\n'
-                            f'[ "$n" = 0 ] && code=refuse || code=accept\n'
-                            f'(sleep 8; curl -fsS "{server.url}/finish?$code" >/dev/null) &\n')
-            opener.write_text(f'#!/bin/sh\ncurl -fsS "$1" >/dev/null\n{finishes}exit 1\n')
+            opener.write_text('#!/bin/sh\ncurl -fsS "$1" >/dev/null\nexit 1\n')
             opener.chmod(0o700)
             cmd = ["env", "-u", "COLLAB_NATIVE_TOKEN", f"PATH={root}:{env['PATH']}", f"HOME={root}",
                    f"COLLAB_HOME={root / 'collab'}", "DISPLAY=:fake", "COLLAB_NO_UPDATE=1",
                    f"COLLAB_AUTH_URL={server.url}", f"COLLAB_NATIVE_URL={server.url}/v1",
                    "COLLAB_TSP=0" if terminal else "COLLAB_TSP=1", str(binary), "up", "--members", "ann,bob", "--model", "native/gpt-test"]
             command = f"cd {shlex.quote(str(root))} && {shlex.join(cmd)}"
-            scenario = root / ("terminal.txt" if terminal else "tern.txt")
-            # A split running sleep gives the local workers wall time as
-            # well as time in Tern's scripted clock.
-            def pause():
-                return ["split down", 'run "sleep 1" done', "close", "wait 1000"]
-
-            def finish(code):
-                return ["split down", f'run "curl -fSs \'{server.url}/finish?{code}\'" done', "close", *pause()]
-
-            # 1006: the field shows the address to its "?" and its length;
-            # one of another attempt (its state), then one not for this
-            # port, each refused with its own reason. The sign-in listens
-            # on 1455 when it is free.
-            other = "http://127.0.0.1:1455/auth/callback?code=fake-code&state=another-attempt"
-            lines = ["ready", f"run {json.dumps(command)}", *pause(), 'type "@all say ready"', "key Return",
-                      *pause(), "shot open", "key Return", *pause(), "shot link", f"type {json.dumps(other)}", *pause(), "shot masked",
-                      "key Return", *pause(), "shot attempt", 'type "localhost:9/auth/callback?code=x"', "key Return", *pause(), "shot start",
-                      *finish("refuse"), "shot failure", "key Return", *pause(), *finish("accept"), "shot success"]
-            if terminal:
-                # the terminal waits, in real time, on what its pane shows
-                lines = ["ready", f"run {json.dumps(command)}", 'expect "members"', 'type "@all say ready"', "key Return",
-                         'expect "Continue with ChatGPT"', "shot open", "key Return", 'expect "Copy sign-in link"', "shot link",
-                         f"type {json.dumps(other)}", f'expect "{len(other)} characters"', "shot masked",
-                         "key Return", 'expect "does not match this attempt"', "shot attempt", 'type "localhost:9/auth/callback?code=x"', "key Return",
-                         'expect "uses the wrong port"', "shot start", 'expect "Continue with ChatGPT"', "shot failure",
-                         "key Return", 'expect "The waiting turn continued"', "shot success"]
-            scenario.write_text("\n".join(lines) + "\n")
-            subprocess.run(["tern", "shot", str(scenario), "--out", str(out), "--size", "1200x700", "--scale", "1", "--theme", "dark"], check=True)
-            assert server.exchanges == ["refuse", "accept"], (server.exchanges, server.paths)
-            assert sorted(server.sessions.values()) == [1, 1], server.sessions
+            clipboard_flow(root, out / ("terminal" if terminal else "tern"), command, server, terminal)
+            if not terminal:
+                assert sorted(server.sessions.values()) == [1, 1], server.sessions
         finally:
             server.shutdown()
             thread.join()
 
 
 if __name__ == "__main__":
-    binary, out = (Path(arg).resolve() for arg in sys.argv[1:])
-    for terminal in (True, False):
-        shot(binary, out, terminal)
+    if sys.argv[1:] == ["--clipboard-owner"]:
+        clipboard_owner()
+    elif sys.argv[1] == "--display":
+        binary, out = (Path(arg).resolve() for arg in sys.argv[2:])
+        for terminal in (False, True):
+            shot(binary, out, terminal)
+    else:
+        binary, out = (Path(arg).resolve() for arg in sys.argv[1:])
+        subprocess.run(["xvfb-run", "-a", sys.executable, str(Path(__file__).resolve()), "--display", str(binary), str(out)], check=True)
