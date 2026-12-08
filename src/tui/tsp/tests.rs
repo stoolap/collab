@@ -20,6 +20,23 @@ fn a_collab_permission_uses_the_same_plain_action_in_tern() {
     );
 }
 
+/// Task 1019, astra #10762: a compaction late in a long turn times the
+/// card from its own start, as the Online line does; its end gives the
+/// turn's age back.
+#[test]
+fn a_compacting_card_is_timed_from_the_compaction() {
+    let mut app = app();
+    app.tern = true;
+    let age = |app: &App| tray_card(&app.agents[0], None, "", None).to_json()["c"][0]["c"][2]["p"]["age"].as_u64().unwrap();
+    app.agents[0].status = Status::Working;
+    app.agents[0].since = Some(std::time::Instant::now() - std::time::Duration::from_secs(360));
+    assert!(age(&app) >= 360_000);
+    app.agent_event(0, crate::agents::AgentEvent::Compacting(true));
+    assert!(age(&app) < 60_000, "{}", age(&app));
+    app.agent_event(0, crate::agents::AgentEvent::Compacting(false));
+    assert!(age(&app) >= 360_000);
+}
+
 #[test]
 fn a_native_member_shows_the_chatgpt_plan_and_usage_link() {
     let mut app = app();

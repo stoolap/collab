@@ -256,7 +256,7 @@ pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str, room: Option
     if let Some(r) = role.map(Role::name).filter(|r| fits(r)) {
         head = head.child(ui::text(r).role("omp.tray.role"));
     }
-    if let Some(t) = a.since.filter(|_| status == "running") {
+    if let Some(t) = a.doing_for().filter(|_| status == "running") {
         head = head.child(ui::node("elapsed").key("time").role("omp.tray.time").prop("age", t.elapsed().as_millis() as u64));
     }
     // one line each, cut at the card's edge: a long command would run into the next
