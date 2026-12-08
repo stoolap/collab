@@ -275,6 +275,13 @@ impl About {
 /// A task's status, owner, title and the task it is part of.
 pub type TaskRow = (String, Option<String>, String, Option<i64>);
 
+/// A member's send-back of a task: who, at which commit, in which message.
+pub struct SentBack {
+    pub by: String,
+    pub sha: Option<String>,
+    pub msg: i64,
+}
+
 /// A task someone holds: claimed by its owner, or waiting for its review.
 pub struct Held {
     pub id: i64,
@@ -628,7 +635,11 @@ impl Session {
             use_add: db.prepare("INSERT INTO uses (name, n) VALUES ($1, 1) ON CONFLICT (name) DO UPDATE SET n = n + 1")?,
             uses_all: db.prepare("SELECT name, n FROM uses ORDER BY n DESC, name")?,
             last_done: db.prepare("SELECT id FROM tasks WHERE owner = $1 AND status = 'done' ORDER BY id DESC LIMIT 1")?,
-            last_review: db.prepare("SELECT actor, step FROM messages WHERE task = $1 AND kind = 'review' AND step IS NOT NULL ORDER BY id DESC LIMIT 1")?,
+            // a member's: collab's send-back of a failed check reviews no
+            // code (task 984)
+            last_review: db.prepare(
+                "SELECT actor, step, sha, id FROM messages WHERE task = $1 AND kind = 'review' AND step IS NOT NULL AND actor <> $2 ORDER BY id DESC LIMIT 1",
+            )?,
             // a plan from plan mode: its step says where it is, whom who reviews it
             plan_get: db.prepare("SELECT author, step, whom FROM messages WHERE id = $1 AND kind = 'plan' AND step IS NOT NULL")?,
             plan_set: db.prepare("UPDATE messages SET step = $2 WHERE id = $1 AND kind = 'plan' AND step IS NOT NULL")?,
@@ -1693,15 +1704,20 @@ impl Session {
         Ok(rows.current_row().get(0).and_then(Value::as_int64))
     }
 
-    /// Who sent task `id` back, when its last review did: that reviewer
-    /// read its change, so a fix shows it only what changed since.
-    pub fn sent_back_by(&self, id: i64) -> Result<Option<String>> {
-        let mut rows = self.last_review.query((id,))?;
+    /// Who sent task `id` back, when its last member's review did: that
+    /// reviewer read its change, so a fix shows it only what changed since.
+    /// With the commit it sent back and the review's message.
+    pub fn sent_back_by(&self, id: i64) -> Result<Option<SentBack>> {
+        let mut rows = self.last_review.query((id, crate::hub::SYSTEM))?;
         if !rows.advance() {
             return rows.error().map_or(Ok(None), Err);
         }
         let r = rows.current_row();
-        Ok(r.get(1).and_then(Value::as_str).filter(|s| *s == "review.back").and(r.get(0).and_then(Value::as_str)).map(str::to_owned))
+        if text(r, 1) != "review.back" {
+            return Ok(None);
+        }
+        let sha = r.get(2).and_then(Value::as_str).map(str::to_owned);
+        Ok(Some(SentBack { by: text(r, 0).to_owned(), sha, msg: int(r, 3) }))
     }
 
     /// Task `id`'s status, owner, title and the task it is part of, if it exists.

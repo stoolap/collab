@@ -1512,6 +1512,21 @@ mod tests {
     }
 
     #[test]
+    fn a_notice_wakes_only_whom_it_is_for() {
+        // a done names who sent the task back: its new reviewer alone is
+        // woken (task 984)
+        let db = stoolap::Database::open_in_memory().unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let hub = Hub::new(Session::new(db).unwrap()).unwrap();
+        for name in ["alice", "bob", "carol"] {
+            hub.join(name);
+        }
+        let body = "@alice finished task 1; @carol reviews it (it was sent back at abc1234 by @bob: read #5 for the findings)";
+        hub.notice_to("done", body, Some("carol"), About::of("alice", Some(1), Some("done.check"))).unwrap();
+        assert!(hub.lock().agents.iter().all(|s| (s.name == "carol") == (s.mentioned > 0)));
+    }
+
+    #[test]
     fn a_renamed_member_keeps_its_tasks_read_and_session_its_posts_stay_as_written() {
         let db = stoolap::Database::open_in_memory().unwrap();
         crate::store::init_schema(&db).unwrap();

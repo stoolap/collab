@@ -1501,7 +1501,7 @@ fn a_fix_after_a_send_back_shows_its_reviewer_only_what_changed() {
         assert!(Instant::now() < deadline, "bob never left");
         thread::sleep(Duration::from_millis(10));
     }
-    commit("again");
+    let third = commit("again");
     a.call("read", json!({}));
     let (t, err) = a.call("done", json!({"id": 1, "note": "again"}));
     assert!(!err && t.contains("@carol reviews it"), "{t}");
@@ -1509,9 +1509,54 @@ fn a_fix_after_a_send_back_shows_its_reviewer_only_what_changed() {
     assert!(
         t.contains("+parser line")
             && t.contains("+again line")
-            && t.contains("(again); @carol reviews it: look at the change, then call review with task 1 to approve it or send it back\n"),
+            && t.contains("(again); @carol reviews it: look at the change, then call review with task 1 to approve it or send it back"),
         "{t}"
     );
+    // told who sent it back, where its findings are and what changed since (task 984)
+    let left = format!("(it was sent back at {second} by @bob: read #");
+    let rest = format!(" for the findings; what changed since: git diff {second}..{third})");
+    assert!(t.contains(&left) && t.contains(&rest), "{t}");
+}
+
+#[test]
+fn a_fix_after_a_failed_check_goes_to_the_member_who_sent_it_back() {
+    // task 984: collab's send-back of a failed check reviews no code; 978
+    // went to a new reviewer, who read it all again
+    let g = group();
+    let (_git, commit) = no_commit_repo(&g);
+    std::fs::write(g.paths.data.join("check"), "test ! -e broken || test -e fix\n").unwrap();
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    let _c = Client::join(&g, "carol");
+    a.call("task", json!({"title": "parser"}));
+    a.call("claim", json!({"id": 1}));
+    let first = commit("parser");
+    a.call("done", json!({"id": 1, "note": "x"}));
+    let (t, _) = b.call("wait", json!({"timeout_seconds": 30}));
+    assert!(t.contains("✓ task 1's check passed at"), "{t}");
+    b.call("review", json!({"id": 1, "approve": false, "note": "a bug", "findings": ["parser:1 off by one"]}));
+    // its check fails twice
+    for file in ["broken", "broken2"] {
+        commit(file);
+        a.call("read", json!({}));
+        a.call("done", json!({"id": 1, "note": "a fix"}));
+        let (t, _) = a.call("wait", json!({"timeout_seconds": 30}));
+        assert!(t.contains("@collab sent back task 1 by @alice: its check failed at"), "{t}");
+    }
+    let fixed = commit("fix");
+    let (t, err) = a.call("done", json!({"id": 1, "note": "the check's fix"}));
+    assert!(!err && t.contains("@bob reviews it"), "{t}");
+    let (t, _) = b.call("wait", json!({"timeout_seconds": 30}));
+    assert!(t.contains(&format!("(it was sent back at {first}; what changed since: git diff {first}..{fixed})")), "{t}");
+    // another member sends it back after bob: the fix goes to the last one
+    let mut c = Client::join(&g, "dave");
+    c.call("review", json!({"id": 1, "approve": false, "note": "a leak", "findings": ["fix:1 leak"]}));
+    let last = commit("leak");
+    a.call("read", json!({}));
+    let (t, err) = a.call("done", json!({"id": 1, "note": "no leak"}));
+    assert!(!err && t.contains("@dave reviews it"), "{t}");
+    let (t, _) = c.call("wait", json!({"timeout_seconds": 30}));
+    assert!(t.contains(&format!("(it was sent back at {fixed}; what changed since: git diff {fixed}..{last})")), "{t}");
 }
 
 /// A repo with an empty base commit on main and the branch collab/alice;

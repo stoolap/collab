@@ -1234,39 +1234,51 @@ impl Conn {
                     && keep.is_none()
                     && changed.is_none()
                     && (prev.is_some() || was_none)
-                    && let Some(by) = self.hub.write(|s| s.sent_back_by(a.id)).map_err(db)?
-                    && by != SYSTEM
-                    && by != self.name
-                    && self.hub.members().contains(&by)
+                    && let Some(back) = self.hub.write(|s| s.sent_back_by(a.id)).map_err(db)?
+                    && back.by != self.name
                 {
+                    // a member no more in the group: another reviews the
+                    // whole change, told where the findings are (task 984)
+                    let here = self.hub.members().contains(&back.by);
+                    let by = if here { String::new() } else { format!(" by @{}: read #{} for the findings", back.by, back.msg) };
+                    // the commit it sent back, not a failed check's since
+                    let prev = back.sha.or(prev);
                     let commit = git(&self.root, &["rev-parse", "--verify", "--quiet", &branch]);
-                    match (&prev, commit) {
+                    let read = match (&prev, commit) {
                         // with no commit before or now, there is no change since to read
-                        _ if none => since = Some("sent back; it made no commit".into()),
-                        (None, _) => since = Some("sent back when it made no commit; it has a commit now".into()),
-                        (Some(_), None) => {}
+                        _ if none => {
+                            since = Some(format!("sent back{by}; it made no commit"));
+                            None
+                        }
+                        (None, _) => {
+                            since = Some(format!("sent back{by} when it made no commit; it has a commit now"));
+                            None
+                        }
+                        (Some(_), None) => None,
                         (Some(prev), Some(commit)) => {
                             let (p, c) = (&prev[..prev.len().min(7)], &commit[..commit.len().min(7)]);
                             // a rebase since: range-diff, as after an approval; the
                             // same commit, an answer to the findings: no code to read
-                            changed = Some(match git(&self.root, &["merge-base", "--is-ancestor", prev, &commit]) {
+                            Some(match git(&self.root, &["merge-base", "--is-ancestor", prev, &commit]) {
                                 _ if commit == *prev => {
-                                    since = Some(format!("sent back at {p}; its code has not changed since"));
+                                    since = Some(format!("sent back at {p}{by}; its code has not changed since"));
                                     vec!["diff".into(), format!("{prev}..{commit}")]
                                 }
                                 Some(_) => {
-                                    since = Some(format!("sent back at {p}; what changed since: git diff {p}..{c}"));
+                                    since = Some(format!("sent back at {p}{by}; what changed since: git diff {p}..{c}"));
                                     vec!["diff".into(), format!("{prev}..{commit}")]
                                 }
                                 None => {
                                     let base = main_at(&self.root);
-                                    since = Some(format!("sent back at {p}; what changed since: git range-diff {base}..{p} {base}..{c}"));
+                                    since = Some(format!("sent back at {p}{by}; what changed since: git range-diff {base}..{p} {base}..{c}"));
                                     vec!["range-diff".into(), format!("{base}..{prev}"), format!("{base}..{commit}")]
                                 }
-                            });
+                            })
                         }
+                    };
+                    if here {
+                        (changed, keep) = (read, Some(back.by));
                     }
-                    keep = Some(by);
                 }
                 b.scratch.clear();
                 let title = &mut b.scratch;
