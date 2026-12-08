@@ -41,47 +41,55 @@ const INTRO: &str = "Skills: a skill is a file of instructions for one type of w
 /// when there is no skill; a missing or unreadable directory or file
 /// adds nothing.
 pub fn list(home: Option<&Path>, dir: &Path, root: &Path) -> Option<String> {
-    let project = [dir, root].iter().map(|d| d.join(".claude/skills")).find(|p| p.is_dir());
+    // each directory, with a short name for the count of the skills left
+    // out: a long path must not take the room (astra #10471)
+    let user = home.map(|h| (h.join(".claude/skills"), "~/.claude/skills"));
+    let project = [(dir, ".claude/skills"), (root, "the main checkout's .claude/skills")]
+        .into_iter()
+        .map(|(d, name)| (d.join(".claude/skills"), name))
+        .find(|(p, _)| p.is_dir());
+    let bases: Vec<(PathBuf, &str)> = user.into_iter().chain(project).collect();
     let mut found = BTreeMap::new();
-    for base in home.map(|h| h.join(".claude/skills")).into_iter().chain(project) {
-        let Ok(entries) = std::fs::read_dir(&base) else { continue };
+    for (at, (base, _)) in bases.iter().enumerate() {
+        let Ok(entries) = std::fs::read_dir(base) else { continue };
         for entry in entries.flatten() {
             let file = entry.path().join("SKILL.md");
             if let Some((name, description)) = read(&file, &entry.file_name().to_string_lossy()) {
-                found.insert(name, (description, file, base.clone()));
+                found.insert(name, (description, file, at));
             }
         }
     }
     if found.is_empty() {
         return None;
     }
-    let lines: Vec<(String, &PathBuf)> = found
-        .iter()
-        .map(|(name, (description, file, base))| match description {
-            Some(d) => (format!("\n- {name}: {d} ({})", file.display()), base),
-            None => (format!("\n- {name} ({})", file.display()), base),
-        })
-        .collect();
+    let more = |left: &[usize], out: &mut String| {
+        for (n, (_, name)) in left.iter().zip(&bases).filter(|(n, _)| **n > 0) {
+            let _ = write!(out, "\n{n} more {} in {name}.", if *n == 1 { "skill is" } else { "skills are" });
+        }
+    };
+    let mut left = vec![0; bases.len()];
+    for (_, _, at) in found.values() {
+        left[*at] += 1;
+    }
     // the most skills, in name order, whose text with the count of the
-    // rest is within the limit (astra #10454)
-    let mut out = String::new();
-    for shown in (0..=lines.len()).rev() {
-        out.clear();
-        out.push_str(INTRO);
-        let mut more: BTreeMap<&PathBuf, usize> = BTreeMap::new();
-        for (i, (line, base)) in lines.iter().enumerate() {
-            match i < shown {
-                true => out.push_str(line),
-                false => *more.entry(base).or_default() += 1,
-            }
-        }
-        for (base, n) in more {
-            let _ = write!(out, "\n{n} more {} in {}.", if n == 1 { "skill is" } else { "skills are" }, base.display());
-        }
-        if out.len() <= LIST_MAX {
+    // rest is within the limit (astra #10454), in one pass
+    let (mut out, mut line, mut rest) = (String::from(INTRO), String::new(), String::new());
+    for (name, (description, file, at)) in &found {
+        line.clear();
+        let _ = match description {
+            Some(d) => write!(line, "\n- {name}: {d} ({})", file.display()),
+            None => write!(line, "\n- {name} ({})", file.display()),
+        };
+        left[*at] -= 1;
+        rest.clear();
+        more(&left, &mut rest);
+        if out.len() + line.len() + rest.len() > LIST_MAX {
+            left[*at] += 1;
             break;
         }
+        out.push_str(&line);
     }
+    more(&left, &mut out);
     Some(out)
 }
 
@@ -271,13 +279,32 @@ mod tests {
         let said = list(Some(home.path()), dir.path(), dir.path()).unwrap();
         let shown = said.matches("\n- ").count();
         assert!(shown > 0 && shown < 21, "{shown}");
-        let base = home.path().join(".claude/skills");
-        assert!(said.ends_with(&format!("\n{} more skills are in {}.", 21 - shown, base.display())), "{said}");
+        assert!(said.ends_with(&format!("\n{} more skills are in ~/.claude/skills.", 21 - shown)), "{said}");
         assert!(said.len() <= LIST_MAX, "{}", said.len());
         // one more line would not fit with the count
         let base = home.path().join(".claude/skills");
         let next = "\n- k00: ".len() + 479 + base.join("k00/SKILL.md").display().to_string().len() + 3;
         assert!(said.len() + next > LIST_MAX, "{}", said.len());
+    }
+
+    #[test]
+    fn long_directories_keep_the_text_within_the_limit() {
+        // astra #10471: a skill in each of two roots with 10 parts of 220
+        // characters; the count of those left out uses short names
+        let (home, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let deep = |at: &Path| (0..10).fold(at.to_path_buf(), |p, i| p.join(format!("{i}{}", "d".repeat(219))));
+        let (home, dir) = (deep(home.path()), deep(dir.path()));
+        skill(&home, "a", "---\nname: a\ndescription: The user's.\n---\n");
+        skill(&home, "b", "---\nname: b\ndescription: The user's too.\n---\n");
+        skill(&dir, "c", "---\nname: c\ndescription: The project's.\n---\n");
+        let said = list(Some(&home), &dir, &dir).unwrap();
+        assert!(said.len() <= LIST_MAX, "{}", said.len());
+        assert_eq!(said.matches("\n- ").count(), 1, "{said}");
+        assert!(said.ends_with("\n1 more skill is in ~/.claude/skills.\n1 more skill is in .claude/skills."), "{said}");
+        // the main checkout's, when the worktree has none
+        let other = tempfile::tempdir().unwrap();
+        let said = list(Some(&home), other.path(), &dir).unwrap();
+        assert!(said.len() <= LIST_MAX && said.ends_with("\n1 more skill is in the main checkout's .claude/skills."), "{said}");
     }
 
     #[test]
