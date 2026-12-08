@@ -1018,17 +1018,23 @@ impl Member<'_> {
         // and how many it cuts
         let mut short: Option<(Vec<Box<RawValue>>, usize)> = None;
         let limit = compact_at(set.window);
-        // unmeasured and estimated past the window (a thread imported, a
-        // session after a restart): the oldest user turns go before the
-        // first request, as its refusal would take them (task 963)
-        let room = set.window.unwrap_or(WINDOW);
-        if self.estimate > room {
+        let ask = item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": SUMMARIZE}]}));
+        // unmeasured (a thread imported, a session after a restart): the
+        // first request, with its ask, is estimated to fit the window; the
+        // oldest user turns go first, then the largest outputs of the one
+        // left, as a refusal would take them (task 963, astra #10714)
+        if self.estimate > 0 {
+            let room = set.window.unwrap_or(WINDOW);
+            let base = super::member::estimated_context(self.instructions, self.specs, &[]) + super::member::estimated_item(&ask);
             let sizes: Vec<u64> = items.iter().map(|i| super::member::estimated_item(i)).collect();
-            let mut over = super::member::estimated_context(self.instructions, self.specs, &[]) + sizes.iter().sum::<u64>();
+            let mut over = base + sizes.iter().sum::<u64>();
             while over > room {
                 let Some(next) = items.iter().skip(from + 1).position(|r| is_user(r)) else { break };
                 over -= sizes[from..from + 1 + next].iter().sum::<u64>();
                 from += 1 + next;
+            }
+            if over > room {
+                short = shortened(&items[from..], 1, room.saturating_sub(base));
             }
         }
         // an answer with no summary is asked once more (fable #9487)
@@ -1042,7 +1048,7 @@ impl Member<'_> {
                 Some((s, _)) => (s, 0),
                 None => (&mut *items, from),
             };
-            list.push(item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": SUMMARIZE}]})));
+            list.push(ask.clone());
             let req = Request {
                 model: set.model,
                 instructions: self.instructions,

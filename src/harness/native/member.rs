@@ -1579,9 +1579,7 @@ mod tests {
         n.send("go on", &NO_MODEL).unwrap();
         assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
         assert_eq!(kinds(&db), ["compact", "turn"]);
-        let sent = got.lock().unwrap()[0].clone();
-        let input: Vec<Box<RawValue>> = sent["input"].as_array().unwrap().iter().map(|i| RawValue::from_string(i.to_string()).unwrap()).collect();
-        let size = estimated_context(sent["instructions"].as_str().unwrap(), &RawValue::from_string(sent["tools"].to_string()).unwrap(), &input);
+        let (size, input) = first_request(&got);
         // 3 of the 6 turns, 64.6k tokens each, and the ask for a summary
         assert!(size <= WINDOW && input.len() == 4, "{size} tokens in {} items", input.len());
         drop(n);
@@ -1591,6 +1589,63 @@ mod tests {
         n.send("and now", &NO_MODEL).unwrap();
         assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
         assert_eq!(kinds(&db), ["compact", "turn", "turn"]);
+    }
+
+    /// The first request `got`: its tokens as [`estimated_context`] counts
+    /// them, and its items.
+    fn first_request(got: &std::sync::Mutex<Vec<serde_json::Value>>) -> (u64, Vec<serde_json::Value>) {
+        let sent = got.lock().unwrap()[0].clone();
+        let input: Vec<Box<RawValue>> = sent["input"].as_array().unwrap().iter().map(|i| RawValue::from_string(i.to_string()).unwrap()).collect();
+        let size = estimated_context(sent["instructions"].as_str().unwrap(), &RawValue::from_string(sent["tools"].to_string()).unwrap(), &input);
+        (size, sent["input"].as_array().unwrap().clone())
+    }
+
+    /// astra #10714: a conversation that fills the window to the token
+    /// leaves room for the ask for a summary in its first request.
+    #[test]
+    fn a_conversation_that_fills_the_window_is_cut_for_the_ask_too() {
+        use super::super::turn::WINDOW;
+        use super::super::turn::tests::{answer, server};
+        let db = stoolap::Database::open_in_memory().unwrap();
+        crate::store::init_schema(&db).unwrap();
+        kept_session(&db, WINDOW, 4);
+        let (url, got) = server(vec![Some(answer("sum")), Some(answer("ok"))]);
+        let (mut n, events, _dir, go) = member_at(&url, Some("native/gpt-test"), db.clone());
+        drop(go);
+        n.send("go on", &NO_MODEL).unwrap();
+        assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
+        assert_eq!(kinds(&db), ["compact", "turn"]);
+        let (size, input) = first_request(&got);
+        // 3 of the 4 turns, and the ask
+        assert!(size <= WINDOW && input.len() == 4, "{size} tokens in {} items", input.len());
+    }
+
+    /// astra #10714: one user turn whose tool output is past the window
+    /// alone: the output is cut before the first request, its call kept
+    /// with it.
+    #[test]
+    fn one_turn_past_the_window_has_its_output_cut_before_the_first_request() {
+        use super::super::turn::WINDOW;
+        use super::super::turn::tests::{answer, server};
+        let db = stoolap::Database::open_in_memory().unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let items = [
+            serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "read the log"}]}),
+            serde_json::json!({"type": "function_call", "call_id": "c1", "name": "shell", "arguments": "{\"command\":\"cat log\"}"}),
+            serde_json::json!({"type": "function_call_output", "call_id": "c1", "output": "a".repeat(WINDOW as usize * 6)}),
+        ];
+        Session::new(db.clone()).unwrap().items_add("s1", &items.iter().map(item).collect::<Vec<_>>()).unwrap();
+        let (url, got) = server(vec![Some(answer("sum")), Some(answer("ok"))]);
+        let (mut n, events, _dir, go) = member_at(&url, Some("native/gpt-test"), db.clone());
+        drop(go);
+        n.send("go on", &NO_MODEL).unwrap();
+        assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
+        assert_eq!(kinds(&db), ["compact", "turn"]);
+        let (size, input) = first_request(&got);
+        assert!(size <= WINDOW, "{size} tokens");
+        assert_eq!(input.len(), 4);
+        assert_eq!((&input[1]["call_id"], &input[2]["call_id"]), (&serde_json::json!("c1"), &serde_json::json!("c1")));
+        assert!(input[2]["output"].as_str().unwrap().len() < 100, "{}", input[2]["output"]);
     }
 
     /// Task 963: /stop while the compaction before the first request
