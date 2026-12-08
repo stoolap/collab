@@ -32,10 +32,12 @@ fn a_codex_member_s_limits_model_and_spend_are_its_own() {
     // a native member's tokens, as native_requests holds them
     a.tokens = [3_412_000, 2_900_000, 41_500];
     assert_eq!(spent(&a), "$1.50 + on Codex's plan · 3.4M in, 2.9M cached, 41K out");
-    // with no dollars, its tokens alone: the plan's word would cut them in tern
+    // with no dollars, native usage still identifies whose plan it consumes
     let mut b = Agent::new("dan", std::env::temp_dir(), None, None);
     (b.harness, b.tokens) = (harness::Kind::Native, [41_200, 38_900, 812]);
-    assert_eq!(spent(&b), "41K in, 38K cached, 812 out");
+    assert_eq!(spent(&b), "Using ChatGPT plan · 41K in, 38K cached, 812 out");
+    let details = app().member_facts(&b, "", 90).iter().map(|line| line.to_string()).collect::<Vec<_>>().join("\n");
+    assert!(details.contains("Using ChatGPT plan") && details.contains(harness::native::MANAGE_USAGE), "{details}");
     // /spend asks codex for its limits only with a Codex member in the group
     let mut app = app();
     let (tx, _rx) = mpsc::channel();
@@ -1438,7 +1440,7 @@ fn spend_draws_the_costs_the_limits_and_who_worked_when() {
         "5-hour limit  ████████████████░░░░ 80%",
         "@alice   ██",
         "@bob     190K of 200K tokens  $2.20",
-        "$4.90 + on Codex's plan · 3.4M in, 2.9M cached, 41K out",
+        "$4.90 + Using ChatGPT plan · 3.4M in, 2.9M cached, 41K out",
     ] {
         assert!(text.contains(said), "{said}\n{text}");
     }

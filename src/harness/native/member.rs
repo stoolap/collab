@@ -49,7 +49,7 @@ pub(crate) const FEATURES: Features = Features {
     // kept as native/<slug>: the prefix picks the program (task 944)
     bare_aliases: false,
     diff_by_command: true,
-    plan_price: Some("on Codex's plan"),
+    plan_price: Some("Using ChatGPT plan"),
     plan_mode_tool: true,
     context: false,
     rewind: true,

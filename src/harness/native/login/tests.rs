@@ -377,11 +377,27 @@ fn with_no_browser_a_pasted_address_alone_signs_in() {
     f.answer_token(200, g);
     paste.send(format!("{redirect}?code=C1&state={state}&client_id={CLIENT}")).unwrap();
     let (got, out) = t.join().unwrap();
-    assert_eq!(got.unwrap(), "Signed in as a@example.com: native members use your ChatGPT plan.");
-    for step in ["No browser can be opened here", &url, "does not open. This is expected.", "address bar, paste it here"] {
+    assert_eq!(
+        got.unwrap(),
+        format!(
+            "You're using your ChatGPT plan. Eligible requests in collab use your plan. ChatGPT manages this usage separately from collab. Manage usage: {}.\nSigned in as a@example.com.",
+            crate::harness::native::MANAGE_USAGE
+        )
+    );
+    for step in ["Continue with ChatGPT", "No browser can be opened here", &url, "does not open. This is expected.", "address bar, paste it here"] {
         assert!(out.contains(step), "{step}: {out}");
     }
     assert_eq!(f.store(&dir).read().unwrap().unwrap().access_token.as_deref(), Some("at-1"));
+
+    // Signing in again does not repeat the first-use information.
+    let (url, paste, t) = browserless(&f, &dir);
+    let q = params(url.split_once('?').unwrap().1);
+    let (state, nonce, redirect) = (pair(&q, "state").unwrap(), pair(&q, "nonce").unwrap(), pair(&q, "redirect_uri").unwrap());
+    let mut g = granted("at-2", "rt-2");
+    g["id_token"] = id_token(&f.url, nonce).into();
+    f.answer_token(200, g);
+    paste.send(format!("{redirect}?code=C2&state={state}&client_id={CLIENT}")).unwrap();
+    assert_eq!(t.join().unwrap().0.unwrap(), "Signed in as a@example.com: native members use your ChatGPT plan.");
 }
 
 #[test]
@@ -401,7 +417,7 @@ fn with_no_browser_a_pasted_address_of_another_attempt_is_refused() {
 #[test]
 fn with_a_browser_the_steps_are_still_there_for_another_machine() {
     let s = steps("https://x/authorize?a=1", 1455, true);
-    assert!(s.starts_with("A browser opened the sign-in page."), "{s}");
+    assert!(s.starts_with("Continue with ChatGPT. A browser opened the sign-in page."), "{s}");
     assert!(s.contains("paste it here") && !s.contains("ssh"), "one way is shown: {s}");
 }
 

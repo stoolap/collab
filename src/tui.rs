@@ -1274,9 +1274,7 @@ fn first_line(text: &str) -> String {
 fn spent(a: &Agent) -> String {
     let mut s = match a.harness.features().plan_price {
         Some(plan) if a.cost() >= 0.005 => format!("${:.2} + {plan}", a.cost()),
-        // a native member's plan has no dollars: its tokens say what it
-        // took, in the room tern's Spend sheet gives the line
-        Some(_) if a.tokens[0] > 0 => String::new(),
+        // A native member's tokens and plan both appear in the Spend sheet.
         Some(plan) => plan.to_owned(),
         None => format!("${:.2}", a.cost()),
     };
@@ -6800,6 +6798,9 @@ impl App {
             facts.push(context);
         }
         facts.push(vec![Span::styled(format!("spent {}", spent(a)), dim)]);
+        if a.harness.features().prefix == "native/" {
+            facts.push(vec![Span::styled(format!("{}: {}", harness::native::MANAGE_USAGE_LABEL, harness::native::MANAGE_USAGE), dim)]);
+        }
         if let Some(&(ahead, behind)) = self.branches.get(&a.name) {
             facts.push(vec![Span::styled(format!("collab/{}", a.name), dim), Span::styled(format!(" {}", ahead_behind(ahead, behind)), dim)]);
         }

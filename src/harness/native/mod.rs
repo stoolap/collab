@@ -33,6 +33,10 @@ pub mod rollout;
 pub mod shell;
 pub mod turn;
 
+/// OpenAI's ChatGPT plan usage page (SIWC UI guidelines).
+pub const MANAGE_USAGE: &str = "https://chatgpt.com/settings/usage";
+pub const MANAGE_USAGE_LABEL: &str = "Manage usage";
+
 use std::sync::atomic::AtomicBool;
 
 use serde_json::Value;

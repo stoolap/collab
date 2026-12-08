@@ -350,6 +350,16 @@ pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str, room: Option
         card = card.child(ui::row().key("plan").role("omp.tray.doing").child(line(plan.clone(), "plan", "omp.tray.call")));
     }
     let mut card = card.child(meta);
+    if a.harness.features().prefix == "native/" {
+        card = card.child(
+            ui::text(vec![
+                ui::span("Using ChatGPT plan · ").style(ui::Token::Dim),
+                ui::span(crate::harness::native::MANAGE_USAGE_LABEL).href(crate::harness::native::MANAGE_USAGE),
+            ])
+            .key("plan")
+            .role("omp.tray.doing"),
+        );
+    }
     if a.status == Status::Asking {
         card = card.prop("waiting", true);
     }

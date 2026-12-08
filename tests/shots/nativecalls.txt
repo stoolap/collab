@@ -6,3 +6,7 @@ type "@ann greet the world in a.txt"
 key Return
 settle 3
 shot stream
+type "/spend"
+key Return
+settle 1
+shot usage

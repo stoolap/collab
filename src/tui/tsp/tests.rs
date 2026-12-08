@@ -21,6 +21,19 @@ fn a_collab_permission_uses_the_same_plain_action_in_tern() {
 }
 
 #[test]
+fn a_native_member_shows_the_chatgpt_plan_and_usage_link() {
+    let mut app = app();
+    app.tern = true;
+    app.agents[0].harness = crate::harness::Kind::Native;
+    app.agents[0].model = Some("native/gpt-6-sol".into());
+    let card = super::cards::tray_card(&app.agents[0], None, "", None).to_json().to_string();
+    assert!(card.contains("Using ChatGPT plan") && card.contains(crate::harness::native::MANAGE_USAGE), "{card}");
+    app.panel = Some((Panel::Spend, 0));
+    let screen = app.view().regions().iter().flatten().map(|n| n.to_json().to_string()).collect::<String>();
+    assert!(screen.contains("Using ChatGPT plan") && screen.contains(crate::harness::native::MANAGE_USAGE), "{screen}");
+}
+
+#[test]
 fn a_multiline_collab_post_permission_shows_the_whole_message_in_tern() {
     let mut app = app();
     app.tern = true;

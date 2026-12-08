@@ -2150,6 +2150,9 @@ impl App {
         if let Some(map) = self.activity_map() {
             rows.push(map);
         }
+        if members.iter().any(|a| a.harness.features().prefix == "native/") {
+            rows.push(ui::text(ui::span(crate::harness::native::MANAGE_USAGE_LABEL).href(crate::harness::native::MANAGE_USAGE)).key("manage-usage").into());
+        }
         let items = members
             .iter()
             .map(|a| {

@@ -493,6 +493,7 @@ fn sign_in_at(
     open: impl FnOnce(&str) -> bool,
     stop: &AtomicBool,
 ) -> Result<String, String> {
+    let first_sign_in = store.read()?.is_none_or(|r| r.access_token.is_none());
     // a new host's ID is kept before its first attempt: it stays the same
     // whatever comes of it
     let rec = match store.read()? {
@@ -511,7 +512,15 @@ fn sign_in_at(
     let rec = finish(store, rec, &a, &query, stop)?;
     let who = rec.email.as_deref().unwrap_or("your ChatGPT account");
     Ok(if rec.scopes.iter().any(|s| s == DIRECT) {
-        format!("Signed in as {who}: native members use your ChatGPT plan.")
+        if first_sign_in {
+            format!(
+                "You're using your ChatGPT plan. Eligible requests in collab use your plan. ChatGPT manages this usage separately from collab. {}: {}.\nSigned in as {who}.",
+                super::MANAGE_USAGE_LABEL,
+                super::MANAGE_USAGE
+            )
+        } else {
+            format!("Signed in as {who}: native members use your ChatGPT plan.")
+        }
     } else {
         format!("Signed in as {who}, but the plan's use was not allowed: native members cannot run. Run `collab login codex` again and allow it.")
     })
@@ -522,9 +531,9 @@ fn sign_in_at(
 /// pasted: the one way shown (fable #9393).
 fn steps(url: &str, port: u16, opened: bool) -> String {
     let first = if opened {
-        "A browser opened the sign-in page. If none did, or the browser is on another machine, do these steps:"
+        "Continue with ChatGPT. A browser opened the sign-in page. If none did, or the browser is on another machine, do these steps:"
     } else {
-        "No browser can be opened here. Sign in from a browser on any machine:"
+        "No browser can be opened here. Continue with ChatGPT from a browser on any machine:"
     };
     format!(
         "{first}
