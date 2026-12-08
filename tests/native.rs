@@ -224,6 +224,11 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     unsafe { std::env::set_var("CODEX_HOME", &codex) };
     // collab's home holds no `collab login codex` sign-in
     unsafe { std::env::set_var("COLLAB_HOME", tmp.path().join("home")) };
+    // the user's own instructions are the test's, not the developer's
+    let user = tmp.path().join("user");
+    std::fs::create_dir_all(user.join(".claude")).unwrap();
+    std::fs::write(user.join(".claude/CLAUDE.md"), "Fake user rule.").unwrap();
+    unsafe { std::env::set_var("HOME", &user) };
     let not = collab::harness::native::auth::login().err();
     assert_eq!(not.as_deref(), Some(collab::harness::native::auth::NOT_SIGNED_IN));
     // a local url with no token (the pilot's proxy) takes the login too
@@ -280,6 +285,7 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     assert!(said.len() == 2 && said[0].contains("Standing decisions") && said[0].contains("no sed in the worktree"), "{said:?}");
     assert!(said[1].contains(r#"Reply with PONG.""#) && !said[1].contains("Standing decisions"), "{said:?}");
     assert!(!f["instructions"].get().contains("no sed in the worktree"));
+    assert!(f["instructions"].get().ends_with(r#"CLAUDE.md):\n\nFake user rule.""#), "{}", f["instructions"].get());
     assert_eq!(f["model"].get(), r#""gpt-test""#);
     assert_eq!(f["prompt_cache_key"].get(), format!("\"{session}\""));
     assert_eq!((f["store"].get(), f["stream"].get()), ("false", "true"));
