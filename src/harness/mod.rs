@@ -96,6 +96,15 @@ impl Kind {
     }
 }
 
+/// A codex wrapper's model as native runs it: "openai/X" is "native/X"
+/// (task 1030); any other is itself.
+pub fn native_of(model: &str) -> std::borrow::Cow<'_, str> {
+    match model.strip_prefix(codex::FEATURES.prefix) {
+        Some(name) => format!("{}{name}", native::member::FEATURES.prefix).into(),
+        None => model.into(),
+    }
+}
+
 /// A model a service lists: its name as typed after the prefix, and the
 /// name shown.
 pub type Listed = (String, String);
@@ -244,7 +253,10 @@ impl Kind {
     pub fn start(self, l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<Started> {
         match self {
             Kind::Claude => claude::start(l, ix, tx),
-            Kind::Codex => codex::start(l, ix, tx),
+            // the wrapper starts no more: its members run native (task 1030)
+            Kind::Codex => {
+                Err(io::Error::other(format!("@{} is on the codex wrapper, which collab no longer starts. Restart collab to move it to native.", l.name)))
+            }
             Kind::Native => native::member::start(l, ix, tx),
         }
     }

@@ -189,7 +189,7 @@ impl Provider {
     }
 
     pub fn for_model(model: &str) -> Option<Self> {
-        (super::Kind::of(Some(model)) == super::Kind::Native).then_some(Self::Codex)
+        (super::Kind::of(Some(&super::native_of(model))) == super::Kind::Native).then_some(Self::Codex)
     }
 
     /// A late paste must not send a sign-in return address to a member.

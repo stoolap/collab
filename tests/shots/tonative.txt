@@ -1,0 +1,12 @@
+# Task 1030: bob, kept on the codex wrapper's openai/gpt-6.2-sol, runs
+# native after a start, said once in the stream; the model picker offers
+# no wrapper model
+settle 1
+relaunch
+settle 2
+shot moved
+type "/model @bob"
+wait 2000
+key Return
+settle 1
+shot picker

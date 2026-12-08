@@ -40,7 +40,8 @@ fn spend_skips_a_missing_codex_after_the_retry_interval() {
 fn a_codex_member_s_limits_model_and_spend_are_its_own() {
     // Codex's windows are another account's, named apart from Claude's
     assert_eq!((limit_name("seven_day"), limit_name("codex_seven_day")), ("Claude 7-day".into(), "Codex 7-day".into()));
-    assert!(known_model("openai/gpt-6.2-astra") && known_model("opus") && !known_model("openai/") && !known_model("gpt-6"));
+    // the wrapper's openai/X is native's native/X: none with no plan's list (task 1030)
+    assert!(!known_model("openai/gpt-6.2-astra") && known_model("opus") && !known_model("openai/") && !known_model("gpt-6"));
     assert!(known_model("anthropic/opus") && !known_model("anthropic/unknown") && !known_model("anthropic/openai/custom"));
     let mut a = Agent::new("carol", std::env::temp_dir(), None, None);
     assert_eq!(spent(&a), "$0.00");
@@ -2702,15 +2703,15 @@ fn model_effort_and_rewind_with_no_choice_are_pickers() {
     };
     // the models, on the one it runs on; ↑ and Enter switch it
     app.submit("/model @alice");
-    assert!(app.panel == Some((Panel::Model(0), 7)));
+    assert!(app.panel == Some((Panel::Model(0), 4)));
     let s = draw(&mut app);
     assert!(s.contains("Model · @alice") && s.contains("✓ default") && s.contains("Claude Code's own · now") && s.contains("  anthropic/haiku"), "{s}");
-    // codex's too
-    assert!(s.contains("  openai/gpt-6.2-astra"), "{s}");
+    // not the codex wrapper's: its models run native (task 1030)
+    assert!(!s.contains("openai/"), "{s}");
     app.key(KeyEvent::from(KeyCode::Up));
     app.key(KeyEvent::from(KeyCode::Up));
     app.key(KeyEvent::from(KeyCode::Enter));
-    assert!(app.agents[0].model.as_deref() == Some("openai/gpt-6.2-sol") && app.panel.is_none());
+    assert!(app.agents[0].model.as_deref() == Some("haiku") && app.panel.is_none());
     // the levels with a bar of their depth, those codex says its model takes
     let all = ["low", "medium", "high", "xhigh", "max", "ultra"].map(String::from).to_vec();
     app.handle(Ev::CodexEfforts(Some(HashMap::from([("gpt-6.2-sol".to_owned(), all)]))));
@@ -2765,7 +2766,12 @@ fn model_effort_and_rewind_with_no_choice_are_pickers() {
 fn a_codex_member_is_offered_only_the_efforts_its_model_takes() {
     let mut app = App::offline(&["alice"]);
     let last = |app: &App| app.entries.last().unwrap().text.clone();
-    app.set_model(0, "openai/gpt-6.2-astra");
+    // on the wrapper, which /model offers no more (task 1030) till 1031 removes it
+    let on = |app: &mut App, m: &str| {
+        (app.agents[0].model, app.agents[0].harness) = (Some(m.into()), harness::Kind::Codex);
+        app.fit_efforts();
+    };
+    on(&mut app, "openai/gpt-6.2-astra");
     app.agents[0].effort = Some("max".into());
     // before codex says which: every level, and the kept one stays
     assert_eq!(app.efforts(0), EFFORTS);
@@ -2784,7 +2790,7 @@ fn a_codex_member_is_offered_only_the_efforts_its_model_takes() {
     assert_eq!(app.efforts(0), ["low", "medium", "high", "xhigh", "max", "default"]);
     assert_eq!(app.agents[0].effort.as_deref(), Some("max"));
     // luna takes no max: the next turn goes at the model's own, said once
-    app.set_model(0, "openai/gpt-6-luna");
+    on(&mut app, "openai/gpt-6-luna");
     assert_eq!(app.efforts(0), ["low", "medium", "default"]);
     assert_eq!(app.agents[0].effort, None);
     assert!(app.entries.iter().any(|e| e.text == "@alice's model takes no max effort: it thinks at the model's own"));
@@ -2798,7 +2804,7 @@ fn a_codex_member_is_offered_only_the_efforts_its_model_takes() {
     assert!(s.contains("  medium    ▮▮▮") && !s.contains("high"), "{s}");
     // a model codex does not list: default alone, said as such; a Claude member all
     app.agents[0].effort = Some("low".into());
-    app.set_model(0, "openai/gpt-new");
+    on(&mut app, "openai/gpt-new");
     assert_eq!((app.efforts(0), app.agents[0].effort.as_deref()), (vec!["default"], None));
     assert_eq!(last(&app), "codex does not list @alice's model: it thinks at the model's own, not low");
     app.set_model(0, "opus");
@@ -2813,7 +2819,7 @@ fn the_members_window_switches_a_members_model_and_effort() {
     }
     app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
     // on the model it runs on
-    assert!(app.panel == Some((Panel::Members, 7)));
+    assert!(app.panel == Some((Panel::Members, 4)));
     // as high as its lines, on a screen of its own: nothing of the
     // stream beside or under it, nor a click on it
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
@@ -2821,7 +2827,7 @@ fn the_members_window_switches_a_members_model_and_effort() {
     let s = buffer_text(term.backend().buffer(), false);
     let rows: Vec<&str> = s.lines().collect();
     let bottom = rows.iter().position(|l| l.contains("Esc closes")).unwrap();
-    assert!(bottom == 18 && s.contains("Continue with ChatGPT") && !s.contains("bob says"), "{s}");
+    assert!(bottom == 15 && s.contains("Continue with ChatGPT") && !s.contains("bob says"), "{s}");
     assert!(rows[bottom + 1..].iter().take(8).all(|l| l.trim().is_empty()), "{s}");
     assert!(
         app.hits
@@ -2834,11 +2840,8 @@ fn the_members_window_switches_a_members_model_and_effort() {
     assert_eq!(app.crew.as_deref(), Some("bob"));
     app.key(KeyEvent::from(KeyCode::Up));
     app.key(KeyEvent::from(KeyCode::Enter));
-    assert_eq!((app.agents[1].model.as_deref(), app.agents[0].model.as_deref()), (Some("openai/gpt-6-luna"), None));
-    // effort runs low .. max, default, as codex says luna takes: ← from
-    // default is max
-    let luna = ["low", "medium", "high", "xhigh", "max"].map(String::from).to_vec();
-    app.handle(Ev::CodexEfforts(Some(HashMap::from([("gpt-6-luna".to_owned(), luna)]))));
+    assert_eq!((app.agents[1].model.as_deref(), app.agents[0].model.as_deref()), (Some("fable"), None));
+    // effort runs low .. max, default: ← from default is max
     app.key(KeyEvent::from(KeyCode::Left));
     assert_eq!(app.agents[1].effort.as_deref(), Some("max"));
     // its bar full; a click on high's name sets high, its bar three fifths
@@ -2879,7 +2882,7 @@ fn the_members_window_switches_a_members_model_and_effort() {
     std::fs::remove_dir(dir.path().join(".collab/roles.new")).unwrap();
     // back on alice, on her own model
     app.key(KeyEvent::from(KeyCode::BackTab));
-    assert!(app.crew.as_deref() == Some("alice") && app.panel == Some((Panel::Members, 7)));
+    assert!(app.crew.as_deref() == Some("alice") && app.panel == Some((Panel::Members, 4)));
     // a click on bob in the rail picks him, on his model (Fable #11);
     // one on a model row switches him to it
     let at = |app: &mut App, term: &mut ratatui::Terminal<ratatui::backend::TestBackend>, text: &str| {
@@ -2891,7 +2894,7 @@ fn the_members_window_switches_a_members_model_and_effort() {
     };
     let bob = at(&mut app, &mut term, "@bob");
     app.click(bob);
-    assert!(app.crew.as_deref() == Some("bob") && app.panel == Some((Panel::Members, 6)), "{:?}", app.crew);
+    assert!(app.crew.as_deref() == Some("bob") && app.panel == Some((Panel::Members, 3)), "{:?}", app.crew);
     let opus = at(&mut app, &mut term, "opus ");
     app.click(opus);
     assert!(app.agents[1].model.as_deref() == Some("opus") && app.panel == Some((Panel::Members, model_ids().position(|m| m == "opus").unwrap() as u16)));
@@ -2901,7 +2904,7 @@ fn the_members_window_switches_a_members_model_and_effort() {
     // default, not the first row
     app.crew = Some("alice".into());
     app.on_msg(tsp::Msg::Members);
-    assert!(app.panel == Some((Panel::Members, 7)));
+    assert!(app.panel == Some((Panel::Members, 4)));
 }
 
 #[test]
@@ -4953,15 +4956,23 @@ fn a_member_spawned_on_a_model_is_kept_on_it() {
     let mut app = App::offline(&["alice"]);
     app.paths = Paths::new(dir.path().to_owned(), dir.path().join("sock"));
     app.paths.make_data().unwrap();
+    // the wrapper's openai/X runs native, as the plan lists X (task 1030)
+    use harness::native::models::{self, Model};
+    let home = tempfile::tempdir().unwrap();
+    let astra = Model { slug: "gpt-6.2-astra".into(), display_name: "GPT-6.2 Astra".into(), window: None };
+    // signed in first: a sign-in drops the list kept before it
+    harness::native::login::sign_in_fake(home.path());
+    std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&[astra]).unwrap()).unwrap();
+    models::HOME.set(Some(home.path().to_owned()));
     app.submit("/spawn carol openai/gpt-6.2-astra");
     app.submit("/spawn dan haiku");
     app.submit("/spawn erin");
     let kind = |app: &App, i: usize| harness::Kind::of(app.agents[i].model.as_deref());
-    assert_eq!(kind(&app, 1), harness::Kind::Codex);
+    assert_eq!(kind(&app, 1), harness::Kind::Native);
     assert_eq!(kind(&app, 2), harness::Kind::Claude);
     assert_eq!(app.agents[3].model, None);
     // the next start reads them from picks
-    assert_eq!(app.paths.picks("carol").0.as_deref(), Some("openai/gpt-6.2-astra"));
+    assert_eq!(app.paths.picks("carol").0.as_deref(), Some("native/gpt-6.2-astra"));
     assert_eq!(app.paths.picks("dan").0.as_deref(), Some("haiku"));
     // not a model: nobody joins
     for bad in ["/spawn fred gpt", "/spawn fred openai/", "/spawn fred default", "/spawn fred haiku x"] {
@@ -4973,7 +4984,8 @@ fn a_member_spawned_on_a_model_is_kept_on_it() {
     app.submit("/spawn carol haiku");
     assert!(app.agents[1].removed);
     app.submit("/spawn carol");
-    assert!(!app.agents[1].removed && kind(&app, 1) == harness::Kind::Codex);
+    assert!(!app.agents[1].removed && kind(&app, 1) == harness::Kind::Native);
+    models::HOME.set(None);
 }
 
 #[test]
@@ -5017,10 +5029,8 @@ fn a_listed_native_model_moves_a_member_to_native_and_keeps_it_there() {
 }
 
 /// Task 964, fable #10688: a codex member moved to native goes on with its
-/// thread; moved back, it goes on with the thread on codex, and on its next
-/// move to native its old native rows move to a name of their own first,
-/// none removed. A native session begun
-/// here is no thread: a move starts a new conversation, as before.
+/// thread; back on codex, on its next move to native its old native rows
+/// move to a name of their own first, none removed.
 #[test]
 fn a_codex_thread_moves_to_native_and_back() {
     use harness::native::models::{self, Model};
@@ -5033,12 +5043,16 @@ fn a_codex_thread_moves_to_native_and_back() {
     let mut app = App::offline(&["ann"]);
     app.paths = Paths::new(dir.path().to_owned(), dir.path().join("sock"));
     app.paths.make_data().unwrap();
-    app.submit("/model @ann openai/gpt-6.2-astra");
+    // on the wrapper, which /model offers no more (task 1030) till 1031 removes it
+    let codex = |app: &mut App| {
+        (app.agents[0].model, app.agents[0].harness) = (Some("openai/gpt-6.2-astra".into()), harness::Kind::Codex);
+        app.keep_picks();
+    };
+    codex(&mut app);
     (app.agents[0].session, app.agents[0].origin) = (Some("t1".into()), Some("joined".into()));
     app.hub.write(|s| s.save_session("ann", "t1", Some("joined"))).unwrap();
     // working: refused, nothing moves
     app.agents[0].status = Status::Working;
-    app.submit("/model @ann openai/gpt-6.2-astra");
     app.submit("/model @ann native/gpt-6.2-sol");
     assert_eq!(app.agents[0].harness, harness::Kind::Codex);
     app.agents[0].status = Status::NotStarted;
@@ -5051,10 +5065,7 @@ fn a_codex_thread_moves_to_native_and_back() {
     let item = serde_json::value::RawValue::from_string(r#"{"type":"message","role":"user"}"#.into()).unwrap();
     app.hub.write(|s| s.items_add("t1", &[item.clone(), item])).unwrap();
     app.hub.write(|s| s.prompt_set("t1", "you are @ann", None)).unwrap();
-    app.submit("/model @ann openai/gpt-6.2-astra");
-    let a = &app.agents[0];
-    assert_eq!((a.harness, a.session.as_deref()), (harness::Kind::Codex, Some("t1")));
-    assert!(app.entries.last().unwrap().text.ends_with("Its native turns stay saved, but the codex thread does not have them"));
+    codex(&mut app);
     // nothing moves yet: a cut here leaves a member on codex or on native,
     // each with its own conversation (astra #10730)
     let mut left = Vec::new();
@@ -5076,15 +5087,108 @@ fn a_codex_thread_moves_to_native_and_back() {
     assert!(picks.exists(), "the picks file is not named picks");
     std::fs::remove_file(&picks).unwrap();
     std::fs::create_dir(&picks).unwrap();
-    app.submit("/model @ann openai/gpt-6.2-astra");
+    app.submit("/model @ann default");
     assert!(app.entries.last().unwrap().text.starts_with("could not keep @ann's model for the next start"), "{}", app.entries.last().unwrap().text);
     std::fs::remove_dir(&picks).unwrap();
-    // a native session begun here is no thread
+    // the wrapper's name is native's: it stays native, its session too (task 1030)
     app.submit("/model @ann native/gpt-6.2-sol");
     app.agents[0].session = Some("native-1".into());
-    app.submit("/model @ann openai/gpt-6.2-astra");
-    assert_eq!(app.agents[0].session, None);
-    assert!(app.entries.last().unwrap().text.contains("it starts a new conversation there"));
+    app.submit("/model @ann openai/gpt-6.2-sol");
+    let a = &app.agents[0];
+    assert_eq!((a.harness, a.model.as_deref(), a.session.as_deref()), (harness::Kind::Native, Some("native/gpt-6.2-sol"), Some("native-1")));
+    models::HOME.set(None);
+}
+
+/// Task 1030, fable #11004: at a start, each member on the codex wrapper,
+/// its own model or the group's, runs native with its thread, signed out
+/// too; what waits for it stays. Once: a second start moves nothing, and
+/// a cut before its model is kept moves it again with no second archive.
+#[test]
+fn a_wrapper_member_moves_to_native_at_a_start_once() {
+    use harness::Kind::{Claude, Codex, Native};
+    let home = tempfile::tempdir().unwrap();
+    // signed out: no plan's list
+    harness::native::models::HOME.set(Some(home.path().to_owned()));
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::offline(&["ann", "bob", "carol"]);
+    app.paths = Paths::new(dir.path().to_owned(), dir.path().join("sock"));
+    app.paths.make_data().unwrap();
+    let wrapper = |app: &mut App| {
+        (app.agents[0].model, app.agents[0].harness, app.agents[0].session) = (Some("openai/gpt-6.2-astra".into()), Codex, Some("t1".into()));
+        (app.agents[1].model, app.agents[1].harness, app.agents[1].session) = (None, Codex, Some("t2".into()));
+        app.opts.model = Some("openai/gpt-6.2-sol".into());
+        app.keep_picks();
+    };
+    wrapper(&mut app);
+    (app.agents[2].model, app.agents[2].harness) = (Some("opus".into()), Claude);
+    app.agents[0].queue.push((7, "review task 3".into()));
+    // what it spent on the wrapper stays in its total
+    app.agents[0].carry(&[(1.5, 0)], Some(1.5));
+    // ann's native turns from before it went back to codex
+    let item = serde_json::value::RawValue::from_string(r#"{"type":"message","role":"user"}"#.into()).unwrap();
+    app.hub.write(|s| s.items_add("t1", &[item.clone(), item])).unwrap();
+    let archives = |app: &App| {
+        let mut out = String::new();
+        app.hub.read(|s| s.query("SELECT session, COUNT(*) FROM native_items WHERE session LIKE 't1~native-%' GROUP BY session", 1000, &mut out)).unwrap();
+        out.lines().filter(|l| l.contains("t1~native-")).map(str::to_owned).collect::<Vec<_>>()
+    };
+    let moved = |app: &App| {
+        let [ann, bob, carol] = &app.agents[..] else { unreachable!() };
+        assert_eq!((ann.harness, ann.model.as_deref(), ann.session.as_deref()), (Native, Some("native/gpt-6.2-astra"), Some("t1")));
+        assert_eq!((bob.harness, bob.model.as_deref(), bob.session.as_deref()), (Native, None, Some("t2")));
+        assert_eq!((carol.harness, carol.model.as_deref()), (Claude, Some("opus")));
+        assert_eq!(app.opts.model.as_deref(), Some("native/gpt-6.2-sol"));
+        assert_eq!(ann.queue, [(7, "review task 3".to_owned())]);
+        assert_eq!(ann.cost(), 1.5);
+        assert_eq!(app.paths.picks("ann").0.as_deref(), Some("native/gpt-6.2-astra"));
+        let mut left = Vec::new();
+        app.hub.read(|s| s.items_of("t1", &mut left)).unwrap();
+        assert!(left.is_empty());
+        let kept = archives(app);
+        assert!(kept.len() == 1 && kept[0].ends_with("| 2"), "{kept:?}");
+    };
+    app.move_to_native();
+    moved(&app);
+    let said: Vec<&str> = app.entries.iter().rev().take(2).map(|e| e.text.as_str()).collect();
+    assert_eq!(
+        said,
+        [
+            "@bob ran on openai/gpt-6.2-sol, the codex wrapper. It now runs on native/gpt-6.2-sol. It continues its codex thread.",
+            "@ann ran on openai/gpt-6.2-astra, the codex wrapper. It now runs on native/gpt-6.2-astra. It continues its codex thread."
+        ]
+    );
+    // cut before its model was kept: the next start finds the wrapper again
+    wrapper(&mut app);
+    app.move_to_native();
+    moved(&app);
+    // kept: the second start moves nothing and says nothing
+    let said = app.entries.len();
+    app.move_to_native();
+    moved(&app);
+    assert_eq!(app.entries.len(), said);
+    harness::native::models::HOME.set(None);
+}
+
+/// Task 1030: a native member on a model the plan does not list goes on
+/// the plan's first, said once; with no list, none moves.
+#[test]
+fn a_native_member_off_the_plans_list_goes_on_its_first() {
+    use harness::native::models::{self, Model};
+    let home = tempfile::tempdir().unwrap();
+    models::HOME.set(Some(home.path().to_owned()));
+    let mut app = App::offline(&["ann"]);
+    (app.agents[0].model, app.agents[0].harness) = (Some("native/gpt-6.2-astra".into()), harness::Kind::Native);
+    app.fit_native();
+    assert_eq!(app.agents[0].model.as_deref(), Some("native/gpt-6.2-astra"));
+    let sol = Model { slug: "gpt-6.2-sol".into(), display_name: "GPT-6.2 Sol".into(), window: None };
+    std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&[sol]).unwrap()).unwrap();
+    app.fit_native();
+    assert_eq!(app.agents[0].model.as_deref(), Some("native/gpt-6.2-sol"));
+    let line = "@ann was on native/gpt-6.2-astra. The plan has no gpt-6.2-astra. It now runs on native/gpt-6.2-sol.";
+    assert_eq!(app.entries.last().unwrap().text, line);
+    let said = app.entries.len();
+    app.fit_native();
+    assert_eq!(app.entries.len(), said);
     models::HOME.set(None);
 }
 
@@ -5097,7 +5201,9 @@ fn wrapper_migration_requires_a_usable_sign_in() {
     let mut app = App::offline(&["ann"]);
     app.paths = Paths::new(dir.path().to_owned(), dir.path().join("sock"));
     app.paths.make_data().unwrap();
-    app.submit("/model @ann openai/gpt-6.2-astra");
+    // on the wrapper, which /model offers no more (task 1030) till 1031 removes it
+    (app.agents[0].model, app.agents[0].harness) = (Some("openai/gpt-6.2-astra".into()), harness::Kind::Codex);
+    app.keep_picks();
     (app.agents[0].session, app.agents[0].origin) = (Some("t1".into()), Some("joined".into()));
     app.hub.write(|s| s.save_session("ann", "t1", Some("joined"))).unwrap();
     app.hub.write(|s| s.prompt_set("t1", "you are @ann", None)).unwrap();
@@ -5979,9 +6085,16 @@ fn a_member_not_running_moved_to_another_company_leaves_its_session() {
     app.agents[0].session = Some("claude-session".into());
     app.agents[0].origin = Some("before-the-group".into());
     app.hub.write(|s| s.save_session("alice", "claude-session", None)).unwrap();
+    // the wrapper's openai/X runs native (task 1030), signed in, as the plan lists X
+    use harness::native::models::{self, Model};
+    let home = tempfile::tempdir().unwrap();
+    let listed = ["gpt-6.2-astra", "gpt-6-luna"].map(|m| Model { slug: m.into(), display_name: m.into(), window: None });
+    harness::native::login::sign_in_fake(home.path());
+    std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&listed).unwrap()).unwrap();
+    models::HOME.set(Some(home.path().to_owned()));
     app.submit("/model @alice openai/gpt-6.2-astra");
     let a = &app.agents[0];
-    assert_eq!((a.session.as_deref(), a.harness), (None, harness::Kind::Codex));
+    assert_eq!((a.session.as_deref(), a.harness), (None, harness::Kind::Native));
     // nor the conversation it joined from: a move back would fork it again
     assert_eq!(a.origin, None);
     assert!(a.status == Status::NotStarted);
@@ -6001,4 +6114,5 @@ fn a_member_not_running_moved_to_another_company_leaves_its_session() {
     app.agent_event(0, AgentEvent::SessionGone("no rollout of thread t9".into()));
     assert!(app.entries.iter().any(|e| e.text == "@alice's session could not be continued (no rollout of thread t9); it starts a new one"));
     assert!(app.agents[0].read_due && app.agents[0].queue.iter().any(|(_, t)| t == agents::NEWCOMER));
+    models::HOME.set(None);
 }

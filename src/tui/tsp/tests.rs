@@ -2278,7 +2278,8 @@ fn model_switches_a_members_model_from_a_picker() {
     let s = app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string();
     assert!(s.contains("Model · @alice") && s.contains(r#""selected":"default""#) && s.contains("Claude Code's own · now"), "{s}");
     // each by its company's mark, as in the Members window
-    assert!(s.contains(r#"{"text":"openai/gpt-6.2-astra","icon":"provider:openai"}"#) && s.contains(r#"{"text":"opus","icon":"provider:anthropic"}"#), "{s}");
+    // and no codex wrapper's: its models run native (task 1030)
+    assert!(!s.contains("openai/") && s.contains(r#"{"text":"opus","icon":"provider:anthropic"}"#), "{s}");
     // each named company/model, Claude Code's alias its id and its
     // version the label (semih #7829)
     assert!(s.contains(r#""id":"opus","label":"anthropic/claude-opus-5-5""#), "{s}");
@@ -2296,10 +2297,6 @@ fn model_switches_a_members_model_from_a_picker() {
     assert!(label(&mut app, "claude-opus-custom").contains(r#""label":"anthropic/claude-opus-5-5""#));
     app.agents[0].harness = crate::harness::Kind::Claude;
     app.agents[0].init = None;
-    // a move to another company's model says what it is: a new conversation
-    app.submit("/model @alice openai/gpt-6-luna");
-    assert_eq!(last(&app), "@alice now runs on openai/gpt-6-luna; it starts a new conversation there");
-    app.submit("/model @alice default");
     // a switch: kept for its next process, said once
     app.submit("/model @alice haiku");
     assert_eq!((app.agents[0].model.as_deref(), last(&app).as_str()), (Some("haiku"), "@alice now runs on anthropic/haiku; its prompt cache starts cold"));
@@ -2308,7 +2305,7 @@ fn model_switches_a_members_model_from_a_picker() {
     assert_eq!(app.agents[0].model.as_deref(), Some("opus"));
     app.submit("/model @alice haiku");
     app.submit("/model @alice gpt");
-    assert!(last(&app).contains("not one of anthropic/opus, anthropic/sonnet, anthropic/haiku, anthropic/fable, openai/gpt-6.2-astra"));
+    assert!(last(&app).contains("not one of anthropic/opus, anthropic/sonnet, anthropic/haiku, anthropic/fable, default") && !last(&app).contains("openai/"));
     assert_eq!(app.agents[0].model.as_deref(), Some("haiku"));
     app.submit("/model @alice default");
     assert_eq!(app.agents[0].model, None);
@@ -2393,8 +2390,9 @@ fn effort_sets_how_hard_a_member_thinks_from_a_picker() {
     assert!(card.contains(r#""text":"claude-opus-5-5""#) && card.contains(r#""level":"max""#) && !card.contains("opus · max"), "{card}");
     app.submit("/effort @alice default");
     assert_eq!(app.agents[0].effort, None);
-    // a Codex member's: only the levels its model takes (Fable via semih #8035)
-    app.set_model(0, "openai/gpt-6-luna");
+    // a Codex member's: only the levels its model takes (Fable via semih
+    // #8035); on the wrapper, which /model offers no more (task 1030)
+    (app.agents[0].model, app.agents[0].harness) = (Some("openai/gpt-6-luna".into()), crate::harness::Kind::Codex);
     let luna = std::collections::HashMap::from([("gpt-6-luna".to_owned(), vec!["low".to_owned(), "medium".to_owned()])]);
     app.handle(super::super::Ev::CodexEfforts(Some(luna)));
     let picker = app.effort_picker(0).to_json().to_string();
@@ -4033,12 +4031,12 @@ fn the_stream_is_drawn_as_messages_and_tool_cards() {
     let view = app.view();
     let card = &view.regions()[2].unwrap().child_nodes()[0];
     assert_eq!((card.kind(), &card.props()["title"]), ("picker", &serde_json::json!("Members")));
-    // codex's models beside Claude's, each by its company's mark; a click
-    // on one switches the member to it
+    // Claude's models by its company's mark, none of the codex wrapper's
+    // (task 1030); a click on one switches the member to it
     let s = card.to_json().to_string();
-    assert!(s.contains(r#"{"text":"openai/gpt-6.2-astra","icon":"provider:openai"}"#) && s.contains(r#"{"text":"opus","icon":"provider:anthropic"}"#), "{s}");
-    app.on_msg(Msg::SetModel(0, "openai/gpt-6.2-astra".into()));
-    assert_eq!(app.agents[0].model.as_deref(), Some("openai/gpt-6.2-astra"));
+    assert!(!s.contains("openai/") && s.contains(r#"{"text":"opus","icon":"provider:anthropic"}"#), "{s}");
+    app.on_msg(Msg::SetModel(0, "haiku".into()));
+    assert_eq!(app.agents[0].model.as_deref(), Some("haiku"));
     app.on_msg(Msg::SetModel(0, "default".into()));
     // the picked member, the first, is a tern agent row in the preview: state, the task it holds, the tool it runs, its stats
     app.agents[0].status = crate::agents::Status::Working;

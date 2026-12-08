@@ -1542,6 +1542,25 @@ mod tests {
         assert_eq!(Kind::of(Some("anthropic/claude-opus-5-5")), Kind::Claude);
         assert_eq!(Kind::of(Some("opus")), Kind::Claude);
         assert_eq!(Kind::of(None), Kind::Claude);
+        // the wrapper's name, as native runs it (task 1030)
+        assert_eq!(crate::harness::native_of("openai/gpt-6.2-astra"), "native/gpt-6.2-astra");
+        assert_eq!(crate::harness::native_of("anthropic/openai/x"), "anthropic/openai/x");
+    }
+
+    /// Task 1030: a member left on the codex wrapper starts no codex
+    /// program: no process, not even its stderr file.
+    #[test]
+    fn the_codex_wrapper_starts_no_more() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path().to_owned(), dir.path().join("sock"));
+        paths.make_data().unwrap();
+        let mut a = Agent::new("ann", dir.path().to_owned(), None, None);
+        a.model = Some("openai/gpt-6.2-astra".into());
+        let opts = Options { model: None, permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None, hub: None };
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let Err(e) = Kind::Codex.start(&a.launch(&paths, &opts, "", None), 0, &tx) else { panic!("the wrapper started") };
+        assert!(e.to_string().contains("collab no longer starts"), "{e}");
+        assert!(!paths.data.join("ann.stderr").exists());
     }
 
     #[test]

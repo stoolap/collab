@@ -849,6 +849,8 @@ pub(crate) const TITLE_FILE: &str = "title";
 fn model_rows() -> impl Iterator<Item = (String, String)> {
     harness::Kind::ALL
         .into_iter()
+        // the codex wrapper is no choice: its models run native (task 1030)
+        .filter(|&k| k != harness::Kind::Codex)
         .flat_map(|k| {
             let f = k.features();
             let listed = f.listed.map(|l| l()).unwrap_or_default();
@@ -874,7 +876,8 @@ fn unlisted() -> Option<&'static str> {
 
 /// Whether /model and /spawn accept this choice.
 fn known_model(m: &str) -> bool {
-    m == "default" || harness::Kind::of(Some(m)).features().accepts(m)
+    let m = harness::native_of(m);
+    m == "default" || harness::Kind::of(Some(&m)).features().accepts(&m)
 }
 
 /// A model as the screen names it, company/model (semih #7321, #7431):
@@ -883,15 +886,22 @@ fn shown(m: &str) -> String {
     if m == "default" || m.contains('/') { m.to_owned() } else { format!("{}{m}", harness::Kind::of(Some(m)).features().prefix) }
 }
 
-/// A typed model as it is kept: anthropic/opus is Claude Code's opus.
-fn typed(m: &str) -> &str {
-    harness::Kind::of(Some(m)).features().typed(m)
+/// A typed model as it is kept: anthropic/opus is Claude Code's opus, and
+/// the codex wrapper's openai/X native's native/X (task 1030).
+fn typed(m: &str) -> String {
+    let m = harness::native_of(m);
+    harness::Kind::of(Some(&m)).features().typed(&m).to_owned()
 }
 
 /// The models by their shown names, for a usage line.
 fn models_shown(default: bool) -> String {
     let choices = model_ids().filter(|m| default || m != "default").map(|m| shown(&m));
-    let custom = harness::Kind::ALL.into_iter().map(|k| k.features()).filter(|f| !f.bare_aliases && f.listed.is_none()).map(|f| format!("{}…", f.prefix));
+    let custom = harness::Kind::ALL
+        .into_iter()
+        .filter(|&k| k != harness::Kind::Codex)
+        .map(|k| k.features())
+        .filter(|f| !f.bare_aliases && f.listed.is_none())
+        .map(|f| format!("{}…", f.prefix));
     choices.chain(custom).chain(unlisted().map(str::to_owned)).collect::<Vec<_>>().join(", ")
 }
 
@@ -1261,6 +1271,8 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
     }
     let _ = std::fs::write(&version, env!("CARGO_PKG_VERSION"));
     app.read_days();
+    // the codex wrapper's members run native, before any starts
+    app.move_to_native();
     app.read_codex_efforts();
     // a poll waits on the person's vote too
     app.hub.set_person(&app.opts.human);
@@ -4862,7 +4874,7 @@ impl App {
             None => {
                 let dir = agents::workdir(&self.paths, name);
                 let mut a = Agent::new(name, dir, None, None);
-                a.model = model.map(typed).map(str::to_owned);
+                a.model = model.map(typed);
                 a.harness = harness::Kind::of(a.model.as_deref().or(self.opts.model.as_deref()));
                 self.agents.push(a);
                 self.keep_picks();
@@ -4940,6 +4952,7 @@ impl App {
     /// Member `i` switches to `m`; "default" follows the group's model.
     pub(crate) fn set_model(&mut self, i: usize, m: &str) {
         let m = typed(m);
+        let m = m.as_str();
         let own = (m != "default").then_some(m);
         // The sign-in check must precede even the archival of older native turns.
         let provider = own.or(self.opts.model.as_deref()).and_then(harness::login::Provider::for_model);
@@ -4960,8 +4973,7 @@ impl App {
         let thread = moves && a.thread_moves(to);
         if thread && to == harness::Kind::Native && !matches!(a.status, agents::Status::Working | agents::Status::Asking) {
             let from = a.session.clone().unwrap_or_default();
-            let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-            if let Err(e) = self.hub.write(|s| s.native_move(&from, &format!("{from}~native-{nanos:x}"))) {
+            if let Err(e) = self.native_aside(&from) {
                 return self.error(format!("could not switch @{name}'s model: its old native turns could not be kept aside: {e}"));
             }
         }
@@ -4990,6 +5002,81 @@ impl App {
         self.fit_efforts();
         // off a signed-out provider it may work, and be picked, again
         self.sign_state();
+    }
+
+    /// Puts the native rows kept under codex thread `from` under a name of
+    /// their own: codex owns the thread, so they are older than it, and a
+    /// native start reads the thread again (task 964). With none, nothing.
+    fn native_aside(&self, from: &str) -> stoolap::Result<()> {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        self.hub.write(|s| s.native_move(from, &format!("{from}~native-{nanos:x}")))
+    }
+
+    /// Moves each member on the codex wrapper to native, with its thread,
+    /// before any starts (task 1030): signed in or not, as the wrapper
+    /// starts no more. Its tasks, role, spend and what waits for it stay;
+    /// its first native start reads the thread once (964). Kept at once,
+    /// so a second start finds none; a cut before that does it again,
+    /// with nothing left to put aside.
+    fn move_to_native(&mut self) {
+        let old = self.opts.model.clone();
+        let new = old.as_deref().map(|m| harness::native_of(m).into_owned());
+        let mut moved = false;
+        for i in 0..self.agents.len() {
+            let a = &self.agents[i];
+            let Some(from) = a.model.clone().or(old.clone()).filter(|m| harness::Kind::of(Some(m)) == harness::Kind::Codex) else { continue };
+            let (name, thread) = (a.name.clone(), a.thread_moves(harness::Kind::Native));
+            if thread && let Err(e) = self.native_aside(a.session.as_deref().unwrap_or_default()) {
+                self.error(format!("@{name} stays on {from}: its old native turns could not be kept aside: {e}"));
+                continue;
+            }
+            let a = &mut self.agents[i];
+            let own = a.model.as_deref().map(|m| harness::native_of(m).into_owned());
+            // from the wrapper's model, its own or the group's
+            a.model = Some(from.clone());
+            if let Err(e) = a.set_model(own.clone(), new.as_deref()) {
+                self.error(format!("could not move @{name} to native: {e}"));
+                continue;
+            }
+            let to = own.or(new.clone()).unwrap_or_default();
+            let goes_on = if thread { " It continues its codex thread." } else { "" };
+            self.info(format!("@{name} ran on {from}, the codex wrapper. It now runs on {to}.{goes_on}"));
+            moved = true;
+        }
+        self.opts.model = new;
+        if moved {
+            self.keep_picks();
+        }
+        self.fit_native();
+    }
+
+    /// A native member on a model the plan does not list goes on the
+    /// plan's first (task 1030). With no list (signed out, or not read
+    /// yet) none changes: the next sign-in looks again.
+    fn fit_native(&mut self) {
+        let list = harness::native::models::kept();
+        let Some(first) = list.first() else { return };
+        let mut changed = false;
+        for i in 0..self.agents.len() {
+            let a = &self.agents[i];
+            let Some(m) = a.model.clone().or(self.opts.model.clone()).filter(|m| !a.removed && harness::Kind::of(Some(m)) == harness::Kind::Native) else {
+                continue;
+            };
+            let slug = m.strip_prefix(harness::native::member::FEATURES.prefix).unwrap_or(&m);
+            if list.iter().any(|x| x.slug == slug) {
+                continue;
+            }
+            let to = format!("{}{}", harness::native::member::FEATURES.prefix, first.slug);
+            let (name, default) = (a.name.clone(), self.opts.model.clone());
+            match self.agents[i].set_model(Some(to.clone()), default.as_deref()) {
+                Ok(()) => self.info(format!("@{name} was on {m}. The plan has no {slug}. It now runs on {to}.")),
+                Err(e) => self.error(format!("could not move @{name} off {m}: {e}")),
+            }
+            changed = true;
+        }
+        if changed {
+            self.keep_picks();
+        }
     }
 
     /// Keeps the members' models and efforts for collab's next start.
@@ -5546,6 +5633,8 @@ impl App {
     /// again, what waited goes to them, once each (fable #10488).
     fn sign_state(&mut self) {
         self.sign_read();
+        // a sign-in brings the plan's list: a member on a model not in it moves
+        self.fit_native();
         let out = self.logging_out || self.sign_stamp.1;
         // a member moved to another model follows its new one (astra #10582)
         let want = |i: usize| out && !self.agents[i].removed && self.provider_of(i).is_some();
