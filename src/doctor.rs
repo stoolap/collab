@@ -276,10 +276,16 @@ mod tests {
 
     #[cfg(unix)]
     fn fake_claude(dir: &Path, body: &str) -> std::path::PathBuf {
-        use std::os::unix::fs::PermissionsExt;
         let exe = dir.join("claude");
-        std::fs::write(&exe, format!("#!/bin/sh\n[ \"$*\" = 'auth status' ] || exit 2\n{body}\n")).unwrap();
-        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
+        // written by a shell of its own: had this process the file open, a
+        // child another test forks meanwhile would hold it too, and running
+        // it would fail with "text file busy" (task 979)
+        let script = format!("#!/bin/sh\n[ \"$*\" = 'auth status' ] || exit 2\n{body}\n");
+        let new = dir.join("claude.new");
+        let ok = Command::new("/bin/sh").args(["-c", "printf '%s' \"$1\" > \"$2\" && chmod 700 \"$2\"", "sh", &script]).arg(&new).status().unwrap();
+        assert!(ok.success());
+        // renamed: a run never sees it half written
+        std::fs::rename(&new, &exe).unwrap();
         exe
     }
 
@@ -324,12 +330,14 @@ mod tests {
             std::fs::remove_file(&pid_file).unwrap();
         }
         std::thread::scope(|scope| {
-            let run = scope.spawn(|| probe(&exe, false, Duration::from_secs(2), &stop));
+            // only the stop ends it; a loaded machine may start the script late
+            let run = scope.spawn(|| probe(&exe, false, Duration::from_secs(30), &stop));
             let start = Instant::now();
             while !std::fs::read_to_string(&pid_file).is_ok_and(|s| !s.is_empty()) {
-                assert!(start.elapsed() < Duration::from_secs(1));
+                assert!(start.elapsed() < Duration::from_secs(10));
                 std::thread::sleep(Duration::from_millis(5));
             }
+            let start = Instant::now();
             stop.store(true, Ordering::Relaxed);
             assert_eq!(run.join().unwrap(), ClaudeStatus::Unknown);
             assert!(start.elapsed() < Duration::from_secs(1));
