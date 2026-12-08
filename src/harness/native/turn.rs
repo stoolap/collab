@@ -1173,6 +1173,7 @@ mod tests {
         // each request, the compaction's too, names the session as codex does
         for req in reqs.iter() {
             session_named(req, "s1");
+            the_route_takes(req);
         }
         // after it: the user's message, the kept decisions, then the
         // summary's text alone
@@ -1242,6 +1243,23 @@ mod tests {
         assert_eq!((head["session-id"].as_str(), head["thread-id"].as_str()), (Some(session), Some(session)), "{head:?}");
         assert!(!head.keys().any(|k| k.starts_with("x-codex-") || k == "originator" || k == "x-client-request-id"), "{head:?}");
         assert_eq!(req["prompt_cache_key"], session);
+    }
+
+    /// `req` keeps the official route's limits (SIWC preview-limitations):
+    /// only the fields it takes, store off and a stream, no system message,
+    /// and function tools in a namespace only.
+    fn the_route_takes(req: &Value) {
+        const TAKES: [&str; 11] =
+            ["model", "instructions", "input", "tools", "tool_choice", "parallel_tool_calls", "reasoning", "store", "stream", "include", "prompt_cache_key"];
+        // _head is the fake server's copy of the headers
+        let keys: Vec<&str> = req.as_object().unwrap().keys().map(String::as_str).filter(|k| *k != "_head").collect();
+        assert!(keys.iter().all(|k| TAKES.contains(k)), "{keys:?}");
+        assert_eq!((req["store"].as_bool(), req["stream"].as_bool()), (Some(false), Some(true)));
+        assert!(req["input"].as_array().unwrap().iter().all(|i| i["role"] != "system"), "{}", req["input"]);
+        for space in req["tools"].as_array().unwrap() {
+            assert_eq!(space["type"], "namespace");
+            assert!(space["tools"].as_array().unwrap().iter().all(|t| t["type"] == "function" || t["type"] == "custom"), "{space}");
+        }
     }
 
     /// A stream's events: `first`, the summary `text` as its message, then
@@ -1474,6 +1492,7 @@ mod tests {
         assert_eq!(req["tools"][0]["tools"].as_array().unwrap().len(), 2);
         assert_eq!(req["input"][0]["content"][0]["text"], "does it build?");
         session_named(req, "s1");
+        the_route_takes(req);
         assert!(kept(&store).is_empty());
         // its request is kept, as the member's
         assert_eq!(requests(&store), ["ann | s1 | 0 | btw | gpt-test | low | 100 | 0 | 5 | 0 | 200 | NULL | 1"]);

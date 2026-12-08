@@ -214,6 +214,8 @@ mod tests {
         let lines = [
             META.to_owned(),
             msg(1, "developer", "You are Codex"),
+            // the official route refuses a system message
+            msg(1, "system", "You are Codex"),
             msg(2, "user", "<environment_context> <cwd>/r</cwd>"),
             msg(3, "user", "hi"),
             r#"{"ordinal":4,"type":"response_item","payload":{"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"e"}}"#.to_owned(),
