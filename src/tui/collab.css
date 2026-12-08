@@ -176,6 +176,8 @@ box-shadow: 0 18px 48px light-dark(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.55)), 0 
 [data-role='collab.tip'] { animation-delay: 1.65s; }
 @media (prefers-reduced-motion: reduce) { [data-role='collab.welcome'], [data-role='collab.welcome'] * { animation: none !important; } }
 [data-role='collab.branch'] .pk-pv { flex: 0 0 52%; width: 52%; max-width: none; }
+/* Rewind has no search bar: its first row stood on the head's line (semih #9716) */
+[data-role='collab.rewind'] .pk-rows { margin-top: 8px; }
 /* every picker's close is an X at its top right, not the esc keycap: Esc still closes it (semih #4792) */
 .pk-esc > .kbd { display: none; }
 .pk-esc { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border-radius: 8px; color: var(--sf-c-muted, currentColor); cursor: pointer; }

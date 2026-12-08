@@ -410,8 +410,12 @@ pub(super) enum Msg {
     ContextAsk(String),
     /// A row of the /copy picker taken: its text goes to the clipboard.
     Copy(String),
-    /// A row picked in the /rewind picker, shown in its preview.
+    /// A row picked in the /rewind picker, shown in its preview; its
+    /// confirm strip's Keep sends it too, which closes the strip.
     RewindPick(String),
+    /// A row of the /rewind picker opened (a double click): the confirm
+    /// strip asks before it goes back.
+    RewindAsk(String),
     /// A row of the /rewind picker taken: the member goes back to before it.
     Rewind(String),
     /// A model of the /model picker taken: its member switches to it.
@@ -740,7 +744,14 @@ impl App {
                 self.pick_context(&name, ask);
             }
             Msg::ContextAsk(name) => self.pick_context(&name, true),
-            Msg::RewindPick(id) => self.rewind_pick = id,
+            Msg::RewindPick(id) => {
+                self.rewind_pick = id;
+                self.rewind_ask = false;
+            }
+            Msg::RewindAsk(id) => {
+                self.rewind_pick = id;
+                self.rewind_ask = true;
+            }
             Msg::Rewind(id) => {
                 if let (Some((Panel::Rewind(i), _)), Ok(k)) = (self.panel, id.parse::<usize>())
                     && k < self.agents[i].turns.len()
@@ -3492,8 +3503,23 @@ impl App {
             Some(k) => ui::code(a.turns[k].text.clone()).key("text").into(),
             None => ui::empty("no message to go back to").key("none").into(),
         };
-        ui::picker()
+        let mut picker = ui::picker();
+        // a click picks a row, opening one asks: going back cuts the
+        // conversation (semih #9716)
+        if let Some(k) = picked.filter(|_| self.rewind_ask) {
+            picker = picker
+                .confirm(ui::Confirm {
+                    text: format!("Take @{} back to before this message?", a.name),
+                    act: Some("rewind".into()),
+                    label: Some("Rewind".into()),
+                })
+                .on_action("rewind", Msg::Rewind(k.to_string()))
+                .on_action("cancel", Msg::RewindPick(k.to_string()));
+        }
+        picker
             .key("rewind")
+            // collab.css keeps its rows off the head
+            .role("collab.rewind")
             .size(ui::PickerSize::Lg)
             .preview(ui::PickerPreview::Side)
             .title(format!("Rewind @{}", a.name))
@@ -3503,7 +3529,7 @@ impl App {
             .items(items)
             .selected(picked.map(|k| k.to_string()).unwrap_or_default())
             .on_select(|id| Msg::RewindPick(id.to_owned()))
-            .on_activate(|id| Msg::Rewind(id.to_owned()))
+            .on_activate(|id| Msg::RewindAsk(id.to_owned()))
             .on_action("close", Msg::ClosePanel)
             .child(preview)
             .into()

@@ -131,6 +131,33 @@ fn copy_offers_a_message_and_the_blocks_links_and_shas_in_it() {
 }
 
 #[test]
+fn a_rewind_row_opened_asks_before_it_goes_back() {
+    let mut app = app();
+    app.tern = true;
+    for t in ["first ask", "second ask"] {
+        app.agents[0].turns.push(crate::agents::Turn { at: "12:00".into(), text: t.into(), seen: 0, uuid: String::new() });
+    }
+    app.submit("/rewind @alice");
+    let picker = |app: &App| app.rewind_picker(0).to_json();
+    assert!(picker(&app)["p"].get("confirm").is_none());
+    // a click picks a row; opening it asks, the conversation as it is
+    app.on_msg(Msg::RewindPick("0".into()));
+    assert!(picker(&app)["p"].get("confirm").is_none());
+    app.on_msg(Msg::RewindAsk("0".into()));
+    let p = picker(&app)["p"].clone();
+    assert_eq!((p["confirm"]["act"].as_str(), p["confirm"]["label"].as_str()), (Some("rewind"), Some("Rewind")));
+    assert_eq!((p["selected"].as_str(), p["role"].as_str()), (Some("0"), Some("collab.rewind")));
+    assert!(app.panel == Some((Panel::Rewind(0), 0)) && app.agents[0].turns.len() == 2);
+    // Keep closes the strip; the picker stays
+    app.on_msg(Msg::RewindPick("0".into()));
+    assert!(picker(&app)["p"].get("confirm").is_none() && app.panel.is_some());
+    // a new /rewind starts with no strip
+    app.on_msg(Msg::RewindAsk("1".into()));
+    app.submit("/rewind @alice");
+    assert!(picker(&app)["p"].get("confirm").is_none());
+}
+
+#[test]
 fn the_context_picker_says_a_member_in_a_turn_answers_after_it() {
     let mut app = app();
     app.tern = true;

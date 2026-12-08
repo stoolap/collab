@@ -20,3 +20,8 @@ type "/rewind @ann"
 key Return
 settle 1
 shot picker
+# a double click on the older one asks before it goes back (semih #9716)
+click 300 183
+click 300 183
+settle 1
+shot confirm

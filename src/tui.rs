@@ -573,6 +573,8 @@ struct App {
     days: Vec<(chrono::NaiveDate, f64)>,
     /// The /rewind picker's picked row: a turn's index.
     rewind_pick: String,
+    /// Tern's /rewind picker asks to confirm its picked row (semih #9716).
+    rewind_ask: bool,
     /// The Agent call whose subagent's steps the Steps sheet shows.
     steps: String,
     /// The pull requests members opened, newest first, for the Branch panel:
@@ -1046,6 +1048,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
         efforts_asked: false,
         days: Vec::new(),
         rewind_pick: String::new(),
+        rewind_ask: false,
         steps: String::new(),
         prs: Vec::new(),
         pr_seen: HashMap::new(),
@@ -4664,6 +4667,7 @@ impl App {
         match words.next().map(str::parse::<usize>) {
             None => {
                 self.rewind_pick.clear();
+                self.rewind_ask = false;
                 self.panel = Some((Panel::Rewind(i), 0));
             }
             Some(Ok(n)) if (1..=self.agents[i].turns.len()).contains(&n) => {
@@ -8517,6 +8521,7 @@ impl App {
             efforts_asked: false,
             days: Vec::new(),
             rewind_pick: String::new(),
+            rewind_ask: false,
             steps: String::new(),
             prs: Vec::new(),
             pr_seen: HashMap::new(),
