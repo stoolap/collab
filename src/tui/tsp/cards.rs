@@ -852,12 +852,7 @@ pub(super) fn session_row(n: &crate::agents::Init) -> Node<Msg> {
 }
 
 pub(super) fn context_rows(u: &crate::tui::Usage) -> Vec<Node<Msg>> {
-    // "14.6k", "1m": as Claude Code writes them
-    let k = |n: u64| match n {
-        0..1000 => n.to_string(),
-        1000..1_000_000 => format!("{:.1}k", n as f64 / 1e3).replace(".0k", "k"),
-        _ => format!("{:.1}m", n as f64 / 1e6).replace(".0m", "m"),
-    };
+    let k = crate::tui::k;
     // a category of 1% or more its own tone, the same in the bar and on its
     // row; the small ones one quiet tone, the buffer quiet and hatched; the
     // free space is the bar's track

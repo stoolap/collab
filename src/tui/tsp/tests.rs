@@ -193,11 +193,11 @@ fn the_context_picker_says_a_member_in_a_turn_answers_after_it() {
     (app.agents[0].context, app.agents[0].window) = (40_000, 1_000_000);
     app.submit("/context");
     let picker = app.context_picker().to_json().to_string();
-    assert!(picker.contains("40K of 1000K tokens; its table by category comes once @alice's turn ends") && picker.contains("\"asked\""), "{picker}");
+    assert!(picker.contains("40k of 1m tokens; its table by category comes once @alice's turn ends") && picker.contains("\"asked\""), "{picker}");
     // compacted, its size is unknown until its next reply counts it, not 0K
     app.agents[0].context = 0;
     let picker = app.context_picker().to_json().to_string();
-    assert!(picker.contains("? of 1000K tokens; its table") && !picker.contains("0K of"), "{picker}");
+    assert!(picker.contains("? of 1m tokens; its table") && !picker.contains("\"0 of"), "{picker}");
     app.agents[0].context = 40_000;
     // its close is an X, as every picker's (semih #4341, #4792)
     assert!(picker.contains(r#""role":"collab.context""#) && SHEET.contains("\n.pk-esc::before { content: '×';"), "{picker}");
@@ -218,6 +218,32 @@ fn the_context_picker_says_a_member_in_a_turn_answers_after_it() {
     app.usages.insert("alice".into(), u);
     let picker = app.context_picker().to_json().to_string();
     assert!(!picker.contains("its table by category") && picker.contains("40k of 1m") && picker.contains("20k · 2%"), "{picker}");
+}
+
+/// semih #10533 (task 1011): tern's Context list, its table and the
+/// member's card say one size, of the model it runs, in one form, where a
+/// turn's end says 1m for each.
+#[test]
+fn the_context_list_its_table_and_the_card_say_one_size() {
+    use crate::agents::AgentEvent;
+    for (model, window, said) in [("claude-fable-5-2", 1_000_000, "1m"), ("claude-opus-5-5", 400_000, "400k"), ("claude-sonnet-5-5", 200_000, "200k")] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = app();
+        app.tern = true;
+        app.paths = crate::paths::Paths::new(dir.path().into(), dir.path().join("unused.sock"));
+        app.agent_event(0, AgentEvent::Init(crate::agents::Init { model: model.into(), ..Default::default() }));
+        app.agents[0].context_asked = true;
+        app.agent_event(0, AgentEvent::Text(crate::tui::tests::context_table(model, said)));
+        app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 1_000_000, error: String::new() });
+        app.submit("/context");
+        let picker = app.context_picker().to_json().to_string();
+        let size = format!("129.5k of {said}");
+        assert!(picker.contains(&format!(r#""{size} tokens""#)) && picker.contains(&format!(r#""{size}""#)), "{model}: {picker}");
+        let card = tray_card(&app.agents[0], None, "", None).to_json();
+        let meter = card.to_string();
+        let value = 129_500.0 / window as f64;
+        assert!(meter.contains(&format!(r#""value":{value}"#)), "{model}: {meter}");
+    }
 }
 
 /// Task 992: a native member's Context is its last request's tokens, not
@@ -250,17 +276,17 @@ fn the_context_picker_shows_a_native_members_last_request() {
     app.agents[0].status = Status::Idle;
     let p = picker(&app);
     // the word, not "?", in the list and on its card; no empty bar (fable #10222)
-    assert!(p.contains("compacted · 272K tokens") && !p.contains("? of"), "{p}");
+    assert!(p.contains("compacted · 272k tokens") && !p.contains("? of"), "{p}");
     let card = tray_card(&app.agents[0], None, "", None).to_json().to_string();
     assert!(card.contains(r#""compacted""#) && !card.contains("\"meter\""), "{card}");
     // its next request counts it: the word goes
     app.agent_event(0, crate::agents::AgentEvent::Context(30_000, None));
     let card = tray_card(&app.agents[0], None, "", None).to_json().to_string();
     assert!(!card.contains(r#""compacted""#) && card.contains("\"meter\""), "{card}");
-    assert!(picker(&app).contains("30K of 272K tokens"));
+    assert!(picker(&app).contains("30k of 272k tokens"));
     // a session with no request at all keeps "?"
     (app.agents[0].context, app.agents[0].last_compact, app.agents[0].last) = (0, false, [0; 4]);
-    assert!(picker(&app).contains("? of 272K tokens"));
+    assert!(picker(&app).contains("? of 272k tokens"));
     app.agents[0].status = Status::NotStarted;
     assert!(picker(&app).contains("@alice has sent no request in this conversation"));
     app.agents[0].status = Status::Idle;
@@ -390,6 +416,51 @@ fn tray_cost() {
     }
     // the Work Tape's lanes, each frame it is open (task 1003)
     measure("tape lanes", &|| drop(app.tape_lanes()));
+}
+
+/// What the Context panel costs each frame (task 1011): three members, one
+/// with its /context table, tern's picker and tray, the terminal's frame
+/// with the panel open. Run alone, FRAMES=0 for the setup alone:
+/// cargo test context_panel_cost -- --ignored --nocapture
+#[test]
+#[ignore]
+fn context_panel_cost() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut app = app();
+    for name in ["bob", "carol"] {
+        app.agents.push(Agent::new(name, std::env::temp_dir(), None, None));
+    }
+    for (n, a) in app.agents.iter_mut().enumerate() {
+        (a.context, a.window, a.status) = (129_500 + n as u64 * 1_000, 400_000, Status::Idle);
+    }
+    let table = "## Context Usage\n\n**Model:** claude-opus-5-5  \n**Tokens:** 129.5k / 400k (32%)\n\n### Estimated usage by category\n\n\
+        | Category | Tokens | Percentage |\n|----------|--------|------------|\n| System prompt | 4.3k | 1.1% |\n| Skills | 4.3k | 1.1% |\n\
+        | Messages | 114.3k | 28.6% |\n| Free space | 237.5k | 59.4% |\n| Autocompact buffer | 33k | 8.3% |\n";
+    app.usages.insert("alice".into(), crate::tui::usage(table).unwrap());
+    (app.panel, app.context_pick) = (Some((Panel::Context, 0)), "alice".into());
+    let n: u64 = std::env::var("FRAMES").ok().and_then(|n| n.parse().ok()).unwrap_or(2000);
+    let measure = |what: &str, f: &mut dyn FnMut()| {
+        let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+        let start = Instant::now();
+        for _ in 0..n {
+            f();
+        }
+        let took = start.elapsed() / n.max(1) as u32;
+        let (allocs, bytes) = ((crate::ALLOCS.load(Relaxed) - allocs) / n.max(1), (crate::ALLOC_BYTES.load(Relaxed) - bytes) / n.max(1));
+        println!("{what}: {allocs} allocations, {bytes} bytes, {took:?} per frame");
+    };
+    match std::env::var("PART").as_deref() {
+        Ok("terminal") => {
+            let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(140, 30)).unwrap();
+            measure("terminal frame", &mut || {
+                term.draw(|f| app.draw(f)).unwrap();
+            });
+        }
+        _ => {
+            measure("tern Context picker", &mut || drop(app.context_picker()));
+            measure("tern tray", &mut || drop(app.tray("")));
+        }
+    }
 }
 
 /// What the model pickers cost each frame with 20 native models kept
@@ -635,7 +706,7 @@ fn the_spend_seg_opens_what_the_group_spent() {
     assert_eq!(tiles.len(), 1);
     assert_eq!((&tiles[0]["c"][1]["p"]["text"], &tiles[0]["p"]["role"]), (&serde_json::json!("$1.50"), &serde_json::json!("omp.usage.stat")));
     let members = o["c"][1].to_string();
-    assert!(members.contains("@alice") && members.contains("$1.50") && members.contains("130K of 1000K tokens"), "{members}");
+    assert!(members.contains("@alice") && members.contains("$1.50") && members.contains("130k of 1m tokens"), "{members}");
     // each merge's group cost and each task's cost: their means, and
     // the merges in task order as a line
     // a cost never counted, $0, is no task's cost
@@ -3133,7 +3204,7 @@ fn the_members_are_tern_tray_over_the_composer() {
     let calls = app.entries.iter().filter(|e| e.agent == Some(0) && matches!(e.kind, Kind::Tool(_))).count();
     let peek = tray(&app).child_nodes().last().unwrap().to_json();
     let facts = peek["c"].as_array().unwrap().iter().find(|c| c["p"]["key"] == "facts").expect("its facts");
-    let text = format!("context 75% (150K of 200K tokens) · {calls} tool call{} · collab/alice 2 ahead", if calls == 1 { "" } else { "s" });
+    let text = format!("context 75% (150k of 200k tokens) · {calls} tool call{} · collab/alice 2 ahead", if calls == 1 { "" } else { "s" });
     // dim as a span: tern draws no text's tone there
     assert_eq!(facts["p"]["spans"], serde_json::json!([{ "t": text, "s": "dim" }]));
     // the calls scroll in tern's fixed height rather than clip
@@ -3832,7 +3903,7 @@ fn the_stream_is_drawn_as_messages_and_tool_cards() {
         assert!(p.contains(want), "{want} missing: {p}");
     }
     let row = alice.to_json().to_string();
-    assert!(row.contains(r#"{"t":"context 25% (50K of 200K tokens) · collab/alice even with the main checkout","s":"dim"}"#), "{row}");
+    assert!(row.contains(r#"{"t":"context 25% (50k of 200k tokens) · collab/alice even with the main checkout","s":"dim"}"#), "{row}");
     // its other task under it, dim too
     assert!(row.contains(r#"{"t":"task 3 ⊂ 1 (@alice) Docs: the poll","s":"dim"}"#), "{row}");
     // no role, no word; its role as tern's agent type (semih #9056)

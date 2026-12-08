@@ -727,46 +727,79 @@ fn a_context_reply_goes_to_its_sheet_not_the_stream() {
     assert_eq!(shown(&app).last().map(String::as_str), Some("@alice's program does not say what fills its context, only how much: see its facts"));
 }
 
+#[test]
+fn tokens_are_written_as_claude_codes_context_writes_them() {
+    let said: Vec<String> = [0, 823, 1_000, 14_600, 129_549, 129_550, 400_000, 999_960, 1_000_000, 1_400_000].into_iter().map(super::k).collect();
+    assert_eq!(said, ["0", "823", "1k", "14.6k", "129.5k", "129.6k", "400k", "1000k", "1m", "1.4m"]);
+}
+
+/// A member's /context reply, of `model`, 129.5k used of `window` ("400k").
+pub(super) fn context_table(model: &str, window: &str) -> String {
+    format!(
+        "## Context Usage\n\n**Model:** {model}  \n**Tokens:** 129.5k / {window} (32%)\n\n### Estimated usage by category\n\n\
+        | Category | Tokens | Percentage |\n|----------|--------|------------|\n| Messages | 114.3k | 28.6% |\n| Free space | 237.5k | 59.4% |\n"
+    )
+}
+
 /// semih #10533: the list said a turn's end's size (the model's largest),
 /// the table its own /context's, and a table of the model before a
-/// /model stayed: both now say the size of the model it runs.
+/// /model stayed: the list, the card and the table now say one size, of
+/// the model it runs, in one form; the terminal's Context panel here,
+/// tern's in tsp's tests.
 #[test]
 fn a_members_context_size_is_its_own_context_tables_for_the_model_it_runs() {
-    let table = |model: &str| {
-        format!(
-            "## Context Usage\n\n**Model:** {model}  \n**Tokens:** 129.5k / 400k (32%)\n\n### Estimated usage by category\n\n\
-            | Category | Tokens | Percentage |\n|----------|--------|------------|\n| Messages | 114.3k | 28.6% |\n| Free space | 237.5k | 59.4% |\n"
-        )
-    };
     let init = |model: &str| AgentEvent::Init(crate::agents::Init { model: model.into(), ..Default::default() });
     let end = |app: &mut App, window| app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window, error: String::new() });
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(140, 24)).unwrap();
+    let mut draw = |app: &mut App| {
+        term.draw(|f| app.draw(f)).unwrap();
+        buffer_text(term.backend().buffer(), false)
+    };
     let dir = tempfile::tempdir().unwrap();
+    // a turn's end says 1m for each; its context 0 (unknown) takes the table's
+    for (model, window, said, context) in
+        [("claude-fable-5-2", 1_000_000, "1m", 0), ("claude-opus-5-5", 400_000, "400k", 129_500), ("claude-sonnet-5-5", 200_000, "200k", 129_500)]
+    {
+        let mut app = app();
+        app.paths = Paths::new(dir.path().into(), dir.path().join("unused.sock"));
+        app.agent_event(0, init(model));
+        end(&mut app, 1_000_000);
+        app.agents[0].context = context;
+        app.agents[0].context_asked = true;
+        app.agent_event(0, AgentEvent::Text(context_table(model, said)));
+        end(&mut app, 1_000_000);
+        let size = format!("129.5k of {said}");
+        assert_eq!((app.agents[0].window, super::of_window(&app.agents[0])), (window, size.clone()), "{model}");
+        assert!(super::context_words(&app.agents[0]).contains(&format!("({size} tokens)")), "{model}");
+        app.submit("/context");
+        let s = draw(&mut app);
+        assert!(s.contains(&format!("@alice  {size}")) && s.contains(&format!("{model}  {size} tokens")), "{model}: {s}");
+    }
     let mut app = app();
     app.paths = Paths::new(dir.path().into(), dir.path().join("unused.sock"));
     app.agent_event(0, init("claude-opus-5-5"));
-    end(&mut app, 1_000_000);
-    assert_eq!(app.agents[0].window, 1_000_000);
-    // its table says the size Claude Code compacts by: a turn's end keeps it
-    app.agents[0].context = 129_500;
     app.agents[0].context_asked = true;
-    app.agent_event(0, AgentEvent::Text(table("claude-opus-5-5")));
-    end(&mut app, 1_000_000);
-    assert_eq!((app.agents[0].window, super::of_window(&app.agents[0]).as_str()), (400_000, "129K of 400K"));
+    app.agent_event(0, AgentEvent::Text(context_table("claude-opus-5-5", "400k")));
     // a restart has it from the kept table once the model is known
     let kept = kept_usages(&app.paths, &["alice".into()]);
     assert_eq!(kept.len(), 1);
-    // /model: the table of the model before is not shown, nor kept, and a
-    // turn's end gives the size until a new table comes
+    // /model: the table of the model before is not shown, nor kept, and the
+    // size is unknown, not the model before's, until a turn's end gives it
     app.agent_event(0, AgentEvent::Model("claude-fable-5-2".into()));
     assert!(app.usages.is_empty() && kept_usages(&app.paths, &["alice".into()]).is_empty());
+    assert_eq!(app.agents[0].window, 0);
+    app.submit("/context");
+    let s = draw(&mut app);
+    assert!(!s.contains("400k") && !s.contains("claude-opus-5-5"), "{s}");
     end(&mut app, 1_000_000);
     assert_eq!(app.agents[0].window, 1_000_000);
     // after a restart: the kept table of its model gives the size, one of
-    // another model goes ("[1m]" is the same model)
+    // another model goes ("[1m]" is the same model, an init with no model
+    // is no other)
     for (model, window, has) in [("claude-opus-5-5[1m]", 400_000, true), ("", 400_000, true), ("claude-fable-5-2", 0, false)] {
         let mut app = super::tests::app();
         app.paths = Paths::new(dir.path().into(), dir.path().join("unused.sock"));
-        std::fs::write(context_file(&app.paths, "alice"), table("claude-opus-5-5")).unwrap();
+        std::fs::write(context_file(&app.paths, "alice"), context_table("claude-opus-5-5", "400k")).unwrap();
         app.usages = kept.clone();
         app.agent_event(0, init(model));
         assert_eq!((app.agents[0].window, app.usages.contains_key("alice")), (window, has), "{model}");
@@ -1509,7 +1542,7 @@ fn spend_draws_the_costs_the_limits_and_who_worked_when() {
         "Spent $13.50   a merge $3.15 (mean of 4)",
         "5-hour limit  ████████████████░░░░ 80%",
         "@alice   ██",
-        "@bob     190K of 200K tokens  $2.20",
+        "@bob     190k of 200k tokens  $2.20",
         "Manage usage: https://chatgpt.com/settings/usage",
         "$4.90 + Using ChatGPT plan · 3.4M in, 2.9M cached, 41K out",
     ] {
@@ -2941,11 +2974,11 @@ fn a_context_not_counted_since_its_compaction_is_unknown_not_0k() {
         buffer_text(term.backend().buffer(), false)
     };
     let s = draw(&mut app);
-    assert!(s.contains("@alice  ? of 200K") && s.contains("? of 200K tokens; its table") && !s.contains("0K of"), "{s}");
+    assert!(s.contains("@alice  ? of 200k") && s.contains("? of 200k tokens; its table") && !s.contains(" 0 of"), "{s}");
     // its next reply counts it
     app.agent_event(0, AgentEvent::Context(97_000, None));
     let s = draw(&mut app);
-    assert!(s.contains("@alice  97K of 200K") && s.contains("97K of 200K tokens; its table"), "{s}");
+    assert!(s.contains("@alice  97k of 200k") && s.contains("97k of 200k tokens; its table"), "{s}");
 }
 
 #[test]
@@ -4179,7 +4212,7 @@ fn the_status_line_has_each_member_short_and_the_panel_the_rest() {
     for want in [
         "Members · @alice runs on Claude Code's default at default effort",
         "alice  Bash cargo test --release --all-targets 2>&1 | tail  for 2m",
-        "context 41% (82K of 200K tokens) · spent $0.00",
+        "context 41% (82k of 200k tokens) · spent $0.00",
         &format!("✓ {:<21}Claude Code's own", "default"),
         "   anthropic/opus",
         "Effort  default · Claude Code's own",
@@ -4192,7 +4225,7 @@ fn the_status_line_has_each_member_short_and_the_panel_the_rest() {
     let Ok(mut term) = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30));
     let Ok(_) = term.draw(|f| app.draw(f));
     let shown = buffer_text(term.backend().buffer(), false);
-    for want in ["│   context 41% ", "│     (82K of 200K tokens) ", "│   spent $0.00 "] {
+    for want in ["│   context 41% ", "│     (82k of 200k tokens) ", "│   spent $0.00 "] {
         assert!(shown.contains(want), "{want:?} missing:\n{shown}");
     }
     app.key(KeyEvent::new(KeyCode::Char('t'), KeyModifiers::CONTROL));

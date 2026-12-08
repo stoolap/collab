@@ -2813,17 +2813,23 @@ impl App {
     }
 
     /// Member `i`'s kept /context table against the model it runs now: of
-    /// it, its context size is the member's; of another (a model changed
-    /// since), it is gone, and a turn's end gives the size until a new one
-    /// comes (semih #10533, task 1011).
+    /// it, its context size is the member's, and its tokens while none is
+    /// known (a compaction since); of another (a model changed since), it
+    /// is gone, and the size unknown until a turn's end gives it (semih
+    /// #10533, task 1011).
     fn its_model(&mut self, i: usize) {
         let a = &mut self.agents[i];
         match self.usages.get(&a.name) {
-            Some(u) if of_its_model(a, u) => (a.told_window, a.window) = (u.window, u.window),
+            Some(u) if of_its_model(a, u) => {
+                (a.told_window, a.window) = (u.window, u.window);
+                if a.context == 0 {
+                    a.context = u.used;
+                }
+            }
             Some(_) => {
                 self.usages.remove(&a.name);
                 let _ = std::fs::remove_file(context_file(&self.paths, &a.name));
-                a.told_window = 0;
+                (a.window, a.told_window) = (0, 0);
             }
             None => a.told_window = 0,
         }
@@ -3030,8 +3036,8 @@ impl App {
                 // after its turn does not open it minutes later; the
                 // terminal's /context @name says it in the stream too
                 if !self.tern && !matches!(self.panel, Some((Panel::Context, _))) {
-                    let rows = u.rows.iter().map(|(c, n, share)| format!("{c} {}K ({share}%)", n / 1000)).collect::<Vec<_>>().join(" · ");
-                    self.info(format!("@{name}'s context: {}K of {}K · {rows}", u.used / 1000, u.window / 1000));
+                    let rows = u.rows.iter().map(|(c, n, share)| format!("{c} {} ({share}%)", k(*n))).collect::<Vec<_>>().join(" · ");
+                    self.info(format!("@{name}'s context: {} of {} · {rows}", k(u.used), k(u.window)));
                 }
                 let file = context_file(&self.paths, &name);
                 if let Err(e) = std::fs::create_dir_all(file.parent().unwrap_or(&self.paths.data)).and_then(|()| std::fs::write(&file, &t)) {
@@ -3551,7 +3557,13 @@ impl App {
             // event may carry only some windows, so each is kept by its name
             // the Member sheet's head says it from now
             AgentEvent::Model(model) => {
-                if let Some(init) = &mut self.agents[i].init {
+                let a = &mut self.agents[i];
+                // another model's size is not this one's: unknown until a
+                // table or a turn's end says it
+                if a.init.as_ref().is_some_and(|i| i.model != model) {
+                    (a.window, a.told_window) = (0, 0);
+                }
+                if let Some(init) = &mut a.init {
                     init.model = model;
                 }
                 self.its_model(i);
@@ -7855,12 +7867,6 @@ impl App {
             lines.push(Line::raw(""));
         }
         if let Some(u) = saved.map(|u| live(u, a.context)) {
-            // "14.6k", as Claude Code writes them
-            let k = |n: u64| match n {
-                0..1000 => n.to_string(),
-                1000..1_000_000 => format!("{:.1}k", n as f64 / 1e3).replace(".0k", "k"),
-                _ => format!("{:.1}m", n as f64 / 1e6).replace(".0m", "m"),
-            };
             lines.push(Line::from(vec![
                 Span::styled(u.model.clone(), Style::default().add_modifier(Modifier::BOLD)),
                 Span::styled(format!("  {} of {} tokens", k(u.used), k(u.window)), dim),
@@ -9406,11 +9412,26 @@ fn compacted(a: &Agent) -> bool {
 /// compaction until its next reply counts them (0, Fable via semih #8035),
 /// "compacted · 200K" when the native member's last request was one.
 fn of_window(a: &Agent) -> String {
-    let window = a.window;
+    let window = k(a.window);
     match a.context {
-        0 if compacted(a) => format!("compacted · {}K", window / 1000),
-        0 => format!("? of {}K", window / 1000),
-        t => format!("{}K of {}K", t / 1000, window / 1000),
+        0 if compacted(a) => format!("compacted · {window}"),
+        0 => format!("? of {window}"),
+        t => format!("{} of {window}", k(t)),
+    }
+}
+
+/// Tokens as Claude Code's /context writes them, "823", "14.6k", "1m": the
+/// Context list, a card and a /context table say a size alike (task 1011).
+pub(crate) fn k(n: u64) -> String {
+    // in tenths of its unit, rounded: one string, no float
+    let (tenths, unit) = match n {
+        0..1000 => return n.to_string(),
+        1000..1_000_000 => ((n + 50) / 100, 'k'),
+        _ => ((n + 50_000) / 100_000, 'm'),
+    };
+    match tenths % 10 {
+        0 => format!("{}{unit}", tenths / 10),
+        d => format!("{}.{d}{unit}", tenths / 10),
     }
 }
 
