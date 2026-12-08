@@ -527,11 +527,11 @@ impl Agent {
                 if self.resuming {
                     self.first = Some(text.clone());
                 }
-                let suggest = self.asker(&[about]);
+                let suggest = self.asker(|id| id == about, 0);
                 self.send_user(&text, suggest)
             }
             Status::Idle => {
-                let suggest = self.asker(&[about]);
+                let suggest = self.asker(|id| id == about, 0);
                 self.send_user(&text, suggest)
             }
         }
@@ -543,16 +543,17 @@ impl Agent {
         self.proc = Some(proc);
     }
 
-    /// The person whose post among `ids` it is sent now, if any; those
-    /// posts leave `asked`.
-    fn asker(&mut self, ids: &[i64]) -> Option<String> {
+    /// The person whose post it sends now, if any: one `going` names
+    /// after `seen`. Every post `going` names leaves `asked`; one up to
+    /// `seen` the member read in its turn, and asks for no guess.
+    fn asker(&mut self, going: impl Fn(i64) -> bool, seen: i64) -> Option<String> {
         let mut who = None;
         self.asked.retain(|(id, human)| {
-            let sent = ids.contains(id);
-            if sent {
+            let gone = going(*id);
+            if gone && *id > seen {
                 who = Some(human.clone());
             }
-            !sent
+            !gone
         });
         who
     }
@@ -574,15 +575,12 @@ impl Agent {
             return self.ask_context();
         }
         let mut fresh = std::mem::take(&mut self.queue);
-        // 0: collab's own word, about no message, always goes; a post of
-        // the person's it read in that turn asks for no guess
-        let (sent, read_in_turn): (Vec<i64>, Vec<i64>) = fresh.iter().map(|(id, _)| *id).partition(|id| *id == 0 || *id > seen);
-        self.asker(&read_in_turn);
+        let suggest = self.asker(|id| fresh.iter().any(|(q, _)| *q == id), seen);
+        // 0: collab's own word, about no message, always goes
         fresh.retain(|(id, _)| *id == 0 || *id > seen);
         if fresh.is_empty() {
             return Ok(());
         }
-        let suggest = self.asker(&sent);
         let due = std::mem::take(&mut self.read_due);
         let text = match (due || fresh.iter().any(|(id, _)| *id > 0)).then(read).flatten() {
             Some(r) => woken(&fresh, &r),
@@ -2149,6 +2147,31 @@ mod tests {
         a.interrupt().unwrap();
         assert_eq!(hushes.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert!(!a.stopped);
+    }
+
+    /// What `flush` costs a call with collab's notices queued and no post
+    /// of the person's (nativereviewer #10125). FLUSHES=0 and FLUSHES=n
+    /// under `perf stat -e instructions:u` give a call's instructions.
+    /// Run alone:
+    /// cargo test --release flush_cost -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn flush_cost() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let mut a = Agent::new("ann", std::env::temp_dir(), None, None);
+        a.proc = Some(Box::new(Hushed(Default::default())));
+        let n: i64 = std::env::var("FLUSHES").ok().and_then(|n| n.parse().ok()).unwrap_or(100_000);
+        let (mut allocs, mut bytes, mut took) = (0, 0, Duration::ZERO);
+        for i in 0..n {
+            a.status = Status::Idle;
+            a.queue = vec![(0, "collab: the check passed".into()), (i * 3 + 1, "review".into()), (i * 3 + 2, "merge".into())];
+            let (c, b, t) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed), Instant::now());
+            a.flush(i * 3, || None).unwrap();
+            took += t.elapsed();
+            (allocs, bytes) = (allocs + crate::ALLOCS.load(Relaxed) - c, bytes + crate::ALLOC_BYTES.load(Relaxed) - b);
+        }
+        let n = n.max(1);
+        println!("flush: {} allocations, {} bytes, {:?} per call", allocs / n as u64, bytes / n as u64, took / n as u32);
     }
 
     #[test]
