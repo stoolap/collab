@@ -1805,6 +1805,7 @@ impl App {
             Ev::Retry(name, n) => {
                 if self.retries.get(&name) == Some(&n)
                     && let Some(i) = agents::find(&self.agents, &name)
+                    && !self.agents[i].limited
                     && let Some(ix) = self.entries.iter().rposition(|e| e.agent == Some(i))
                 {
                     self.retry(ix);
@@ -3120,6 +3121,9 @@ impl App {
                     // person chooses Retry, as OpenAI's errors page asks
                     self.agents[i].limited = error.contains(harness::native::USAGE_LIMIT);
                     if self.agents[i].limited {
+                        // a timer from a failure before is spent: only the
+                        // person's Retry ends the hold
+                        self.retries.remove(&name);
                         text = format!("{text}; collab sends @{name} nothing until you choose Retry");
                     } else if !self.agents[i].opening
                         && let Some(after) = retry_after(&error, tries)
@@ -4491,6 +4495,11 @@ impl App {
             let name = a.name.clone();
             return self.info(format!("@{name}'s side questions are forgotten: the next /btw starts afresh"));
         }
+        // a side question is a request too: none past the plan's usage limit
+        if self.agents[i].limited {
+            let name = self.agents[i].name.clone();
+            return self.info(format!("@{name} waits for Retry after the ChatGPT plan's usage limit: no side question goes until then"));
+        }
         let side = match self.agents[i].side_question(&self.paths, &self.opts, question) {
             Ok(Some(run)) => run,
             Ok(None) => return self.info(format!("@{name} has no conversation yet to ask aside")),
@@ -4620,6 +4629,19 @@ impl App {
         let (text, cost, cached) = match answer {
             Ok(harness::SideAnswer::Text { text, cost, cached }) => (text, cost, cached),
             Ok(harness::SideAnswer::Empty(why)) => return self.error(format!("@{name} gave no side answer ({why})")),
+            // the plan's usage limit holds the member as a turn's does: a
+            // failed line with Retry, and nothing sent until then
+            Err(e)
+                if let Some(i) = i
+                    && e.contains(harness::native::USAGE_LIMIT) =>
+            {
+                self.agents[i].limited = true;
+                self.retries.remove(name);
+                let text = format!("@{name}'s side answer failed: {e}; collab sends @{name} nothing until you choose Retry");
+                let ix = self.entry(name, Some(i), Kind::Info, text, e);
+                self.entries[ix].topic = "failed".into();
+                return;
+            }
             Err(e) => return self.error(format!("@{name}'s side answer failed: {e}")),
         };
         if let Some(i) = i {

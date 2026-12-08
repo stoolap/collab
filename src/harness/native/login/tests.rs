@@ -618,8 +618,15 @@ fn a_terminal_refresh_error_signs_out_and_a_passing_one_keeps_the_sign_in() {
 
 #[test]
 fn a_refresh_the_network_cuts_keeps_the_sign_in() {
-    // a port nobody listens on
-    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    // a server that closes each connection without an answer: the network
+    // cut, on a port no other test can take while it is held
+    let cut = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = cut.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for s in cut.incoming() {
+            drop(s);
+        }
+    });
     let dir = tempfile::tempdir().unwrap();
     let store = Store { dir: dir.path().to_owned(), issuer: format!("http://127.0.0.1:{port}") };
     store.write(&signed(now() + 60)).unwrap();

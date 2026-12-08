@@ -41,10 +41,6 @@ use std::sync::atomic::AtomicBool;
 
 use serde_json::Value;
 
-/// Where the person sees and manages the ChatGPT plan's usage, as
-/// OpenAI's errors page and UI guidelines name it.
-pub const MANAGE_USAGE: &str = "https://chatgpt.com/settings/usage";
-
 /// The code of the refusal that says the plan's usage limit is reached:
 /// collab sends no new request until the person chooses Retry (task 958).
 pub const USAGE_LIMIT: &str = "subscription_sharing_usage_limit_exceeded";

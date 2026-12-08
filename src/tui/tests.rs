@@ -3340,12 +3340,23 @@ fn the_chatgpt_plan_s_usage_limit_holds_the_member_until_retry() {
     let mut app = app();
     let (tx, _rx) = std::sync::mpsc::channel();
     app.tx = Some(tx);
+    // a passing failure first: its timer is set
+    app.agents[0].status = Status::Working;
+    app.agent_event(0, AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: "API Error: 529 Overloaded".into() });
+    assert_eq!(app.retries.get("alice"), Some(&1));
     app.agents[0].status = Status::Working;
     let error = "HTTP 429: the ChatGPT plan's usage is used up (subscription_sharing_usage_limit_exceeded). Manage usage: https://chatgpt.com/settings/usage";
     app.agent_event(0, AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: error.into() });
     // no timer and no reset time guessed: it waits for the person
     let ix = app.entries.iter().rposition(|e| e.topic == "failed").unwrap();
     assert!(app.agents[0].limited && !app.retries.contains_key("alice"));
+    // the timer of the failure before comes: it ends no hold (astra #9849)
+    app.handle(Ev::Retry("alice".into(), 1));
+    assert!(app.agents[0].limited && app.entries[ix].topic == "failed");
+    // nor does a side question go
+    app.agents[0].session = Some("s1".into());
+    app.submit("/btw @alice what now?");
+    assert!(app.entries.last().unwrap().text.contains("no side question goes until then"), "{}", app.entries.last().unwrap().text);
     assert!(app.entries[ix].text.contains("collab sends @alice nothing until you choose Retry") && !app.entries[ix].text.contains("retries at"));
     // a mention and a compaction wait; neither is sent
     app.tell(0, 5, "[collab] @bob wrote to you.".into());
@@ -3353,6 +3364,12 @@ fn the_chatgpt_plan_s_usage_limit_holds_the_member_until_retry() {
     assert_eq!(app.agents[0].queue.len(), 1);
     assert!(app.agents[0].status == Status::Idle);
     // Retry ends the hold
+    app.retry(ix);
+    assert!(!app.agents[0].limited);
+    // a side question the limit refuses holds the member too, with Retry
+    app.btw_answer("alice", "what now?".into(), Err(format!("HTTP 429: {error}")));
+    let ix = app.entries.iter().rposition(|e| e.topic == "failed").unwrap();
+    assert!(app.agents[0].limited && app.entries[ix].text.contains("nothing until you choose Retry"));
     app.retry(ix);
     assert!(!app.agents[0].limited);
     // a failure that passes holds nothing
