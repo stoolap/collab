@@ -76,6 +76,14 @@ fn split(answer: &[u8]) -> (&str, &[u8]) {
 const REDACT: [&str; 10] =
     ["id", "response_id", "item_id", "call_id", "encrypted_content", "prompt_cache_key", "safety_identifier", "user", "instructions", "tools"];
 
+/// The keys whose values are credentials, in any case: a record holds none.
+const CREDENTIALS: [&str; 4] = ["access_token", "refresh_token", "id_token", "authorization"];
+
+/// Whether key `k` is REDACT's, or a credential's in any case.
+fn redacts(k: &str) -> bool {
+    REDACT.contains(&k) || CREDENTIALS.iter().any(|c| c.eq_ignore_ascii_case(k))
+}
+
 /// Whether `s` is an id as the service makes them: a short lowercase
 /// prefix, `_`, then at least 16 letters and digits (msg_…, fc_…, resp_…).
 fn is_id(s: &str) -> bool {
@@ -84,14 +92,15 @@ fn is_id(s: &str) -> bool {
     })
 }
 
-/// `v` with the values of REDACT's keys, every id in a value, and every
-/// key that is an id redacted; an id key is `redacted-N`, N its place.
+/// `v` with the values of REDACT's and CREDENTIALS' keys, every id and
+/// bearer token in a value, and every key that is an id redacted; an id
+/// key is `redacted-N`, N its place.
 fn redact(v: &mut Value) {
     match v {
         Value::Object(m) => {
             let mut out = Map::new();
             for (n, (k, mut v)) in std::mem::take(m).into_iter().enumerate() {
-                if REDACT.contains(&k.as_str()) && !v.is_null() {
+                if redacts(&k) && !v.is_null() {
                     v = Value::String("redacted".into());
                 } else {
                     redact(&mut v);
@@ -101,7 +110,7 @@ fn redact(v: &mut Value) {
             *m = out;
         }
         Value::Array(a) => a.iter_mut().for_each(redact),
-        Value::String(s) if is_id(s) => *s = "redacted".into(),
+        Value::String(s) if is_id(s) || s.get(..7).is_some_and(|b| b.eq_ignore_ascii_case("bearer ")) => *s = "redacted".into(),
         _ => {}
     }
 }
@@ -473,6 +482,23 @@ fn the_record_holds_no_id() {
         }
     }
     assert!(bad.is_empty(), "{bad:#?}");
+}
+
+#[test]
+fn the_record_written_holds_no_credential_and_keeps_the_usage() {
+    let data = serde_json::json!({"type": "response.completed", "response": {
+        "auth": {"Access_Token": "fake-access", "REFRESH_TOKEN": "fake-refresh", "id_token": "fake-id"},
+        "echo": [{"Authorization": "Bearer fake-header"}, "bearer fake-loose"],
+        "usage": {"input_tokens": 120, "input_tokens_details": {"cached_tokens": 96}, "output_tokens": 7}}});
+    let answer = format!("HTTP/1.1 200 -\r\nx-request-id: req_1\r\n\r\ndata: {data}\n\n");
+    let out = redacted(answer.as_bytes());
+    let text = String::from_utf8(out.clone()).unwrap();
+    for secret in ["fake-access", "fake-refresh", "fake-id", "fake-header", "fake-loose", "req_1"] {
+        assert!(!text.contains(secret), "{secret} in {text}");
+    }
+    let done = &events(split(&out).1)[0];
+    let u = &done["response"]["usage"];
+    assert_eq!((&u["input_tokens"], &u["input_tokens_details"]["cached_tokens"], &u["output_tokens"]), (&120.into(), &96.into(), &7.into()));
 }
 
 #[test]
