@@ -19,7 +19,8 @@
 
 pub mod claude;
 pub mod login;
-pub mod native;
+pub mod openai;
+pub use openai as native;
 
 use std::io::{self, BufRead, BufReader};
 use std::path::Path;
