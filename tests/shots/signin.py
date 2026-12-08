@@ -189,6 +189,14 @@ def clipboard_flow(root, out, command, server, terminal, no_url_quotes):
             shown("Copy sign-in link")
             redirect, state = attempt()
             secrets = (state, "SECRET-CODE", "SECRET-USER", "SECRET-FRAGMENT", "fake-access")
+            # Open: the terminal's starts the failing opener and says so;
+            # Tern's opens the link itself, on its own machine (task 1024)
+            if terminal:
+                ctl("click", "150", "249")
+                capture("unopened", "did not open on this computer", secrets)
+                attempt()  # the opener fetched the link again
+            else:
+                ctl("shot", "open")
             link = f"{server.url}/api/accounts/authorize?state={state}#SECRET-FRAGMENT"
             wrong_port = 9 if ":9/" not in redirect else 10
             wrong = f"http://127.0.0.1:{wrong_port}/auth/callback?code=SECRET-CODE&state={state}"

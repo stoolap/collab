@@ -28,6 +28,8 @@ use crate::harness::login::{BadAddress, Need, PastedAddress, Provider, SignInEve
 
 const WAIT: Duration = Duration::from_secs(600);
 const MAX_ADDRESS: usize = 16 * 1024;
+/// The terminal's Open found no browser on collab's machine (SSH, no screen).
+const UNOPENED: &str = "The browser did not open on this computer. Copy the sign-in link and open it in your browser.";
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Action {
@@ -66,6 +68,10 @@ pub(super) struct Window {
     submitted: bool,
     invalid: Option<BadAddress>,
     failure: Option<String>,
+    /// The terminal's Open: whether the browser opened, when it is known.
+    opening: Option<mpsc::Receiver<bool>>,
+    /// The terminal's Open did not open a browser on this machine.
+    unopened: bool,
     revision: u64,
     /// Why it opened: a waiting member's reason, else the user's ask.
     pub(super) need: Need,
@@ -137,6 +143,8 @@ impl Window {
             submitted: false,
             invalid: None,
             failure: None,
+            opening: None,
+            unopened: false,
             revision: 0,
             need: Need::Asked,
         }
@@ -160,6 +168,11 @@ impl Window {
         if Instant::now() >= self.end {
             self.worker = None;
             return Some(Err("Sign-in timed out.".into()));
+        }
+        if let Some(opened) = self.opening.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.opening = None;
+            self.unopened = !opened;
+            self.revision += 1;
         }
         let worker = self.worker.as_ref()?;
         let result = loop {
@@ -248,7 +261,7 @@ impl Window {
             }
             Action::Open => {
                 if let (Some((url, _)), Some(worker)) = (&self.address, &self.worker) {
-                    open(self.provider, url.clone(), Arc::clone(&worker.stop));
+                    self.opening = Some(open(self.provider, url.clone(), Arc::clone(&worker.stop)));
                 }
             }
             Action::Copy => return self.address.as_ref().map(|(url, _)| url.as_str()),
@@ -354,7 +367,7 @@ impl Window {
         let mut body = ui::col().key("body").gap(ui::Gap::Sm);
         // the link is not shown: its state is this attempt's (astra, task
         // 1006); Open and Copy take it
-        if let Some((_, port)) = &self.address {
+        if let Some((url, port)) = &self.address {
             let [first, second, left] = self.steps(*port);
             body = body
                 .child(ui::text(first).key("first"))
@@ -362,7 +375,15 @@ impl Window {
                     ui::row()
                         .key("links")
                         .gap(ui::Gap::Sm)
-                        .child(ui::button("Open sign-in page").key("open").on_click(msg(Action::Open)))
+                        // Tern opens it on its own machine, which can be
+                        // another than collab's (semih #10877, task 1024)
+                        .child(
+                            ui::button("Open sign-in page")
+                                .key("open")
+                                .href(url.clone())
+                                .title("Open in your browser")
+                                .actions(ui::Actions::new().click("open")),
+                        )
                         .child(ui::button("Copy sign-in link").key("copy").on_click(msg(Action::Copy))),
                 )
                 .child(ui::text(second).key("second"));
@@ -440,6 +461,9 @@ impl Window {
             row(Line::raw(first), None);
             row(Line::styled(" Open sign-in page [Ctrl+O] ", link), Some(Action::Open));
             row(Line::styled(" Copy sign-in link [Ctrl+C] ", link), Some(Action::Copy));
+            if self.unopened {
+                row(Line::styled(UNOPENED, Style::default().fg(Color::Red)), None);
+            }
             row(Line::raw(""), None);
             row(Line::raw(second), None);
             // the field: a bar the width of the window, less its count
@@ -473,8 +497,12 @@ impl Window {
     }
 }
 
-fn open(provider: Provider, url: String, stop: Arc<AtomicBool>) {
-    let _ = thread::Builder::new().name("browser".into()).spawn(move || provider.open(&url, &stop));
+/// Opens `url` in a browser on collab's machine, off the UI thread; whether
+/// it opened comes on the receiver.
+fn open(provider: Provider, url: String, stop: Arc<AtomicBool>) -> mpsc::Receiver<bool> {
+    let (done, opened) = mpsc::channel();
+    let _ = thread::Builder::new().name("browser".into()).spawn(move || done.send(provider.open(&url, &stop)));
+    opened
 }
 
 #[cfg(test)]
@@ -518,7 +546,21 @@ mod tests {
         // Copy gives it (astra, task 1006)
         term.draw(|f| app.draw(f)).unwrap();
         let frame = crate::tui::buffer_text(term.backend().buffer(), false);
-        assert!(!frame.contains("LINKSTATE") && !tern(&app).contains("LINKSTATE"), "{frame}");
+        assert!(!frame.contains("LINKSTATE"), "{frame}");
+        // Tern gets it only as Open's link, which Tern opens on its own
+        // machine: no event comes to collab, no browser starts here (task 1024)
+        let tree = app.sign_in.as_ref().unwrap().window.tern(&[], |_| ()).to_json();
+        let button = &tree["c"][0]["c"][1]["c"][0]["p"];
+        assert_eq!((&button["key"], &button["href"], &button["actions"]), (&"open".into(), &link.into(), &serde_json::json!({"click": "open"})));
+        assert_eq!(tern(&app).matches("LINKSTATE").count(), 1);
+        // the terminal opens it here, and says so when no browser opened
+        let window = &mut app.sign_in.as_mut().unwrap().window;
+        let (done, opening) = mpsc::channel();
+        window.opening = Some(opening);
+        done.send(false).unwrap();
+        assert!(window.poll().is_none() && window.unopened);
+        term.draw(|f| app.draw(f)).unwrap();
+        assert!(crate::tui::buffer_text(term.backend().buffer(), false).contains("did not open on this computer"));
         assert!(!frame.contains("[Enter]"), "{frame}");
         assert_eq!(app.sign_in.as_mut().unwrap().window.act(Action::Copy), Some(link));
         let return_address = "http://127.0.0.1:1455/auth/callback?state=test&code=HIDDEN";
