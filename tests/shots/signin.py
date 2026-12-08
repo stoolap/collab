@@ -148,8 +148,8 @@ def shot(binary, out, terminal):
                 lines = ["ready", f"run {json.dumps(command)}", 'expect "members"', 'type "@all say ready"', "key Return",
                          'expect "Continue with ChatGPT"', "shot open", "key Return", 'expect "Copy sign-in link"', "shot link",
                          f"type {json.dumps(other)}", f'expect "{len(other)} characters"', "shot masked",
-                         "key Return", 'expect "another sign-in"', "shot attempt", 'type "localhost:9/auth/callback?code=x"', "key Return",
-                         'expect "not the return address"', "shot start", 'expect "Continue with ChatGPT"', "shot failure",
+                         "key Return", 'expect "does not match this attempt"', "shot attempt", 'type "localhost:9/auth/callback?code=x"', "key Return",
+                         'expect "uses the wrong port"', "shot start", 'expect "Continue with ChatGPT"', "shot failure",
                          "key Return", 'expect "The waiting turn continued"', "shot success"]
             scenario.write_text("\n".join(lines) + "\n")
             subprocess.run(["tern", "shot", str(scenario), "--out", str(out), "--size", "1200x700", "--scale", "1", "--theme", "dark"], check=True)

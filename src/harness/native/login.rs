@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::harness::login::{BadAddress, SignInEvent};
+use crate::harness::login::{AUTHORIZE, BadAddress, CALLBACK, PastedAddress, SignInEvent};
 
 use super::auth::{Failure, Login, NOT_SIGNED_IN, local};
 use super::http;
@@ -49,7 +49,6 @@ const DYNAMIC: &str = "dynamic_agent_client";
 /// The port a sign-in listens on first: a fixed one, so that
 /// `ssh -L 1455:127.0.0.1:1455` reaches it from another machine.
 const PORT: u16 = 1455;
-const CALLBACK: &str = "/auth/callback";
 /// How long a sign-in waits for the browser.
 const LISTEN: Duration = Duration::from_secs(10 * 60);
 /// An access token this close to its end is refreshed first.
@@ -282,7 +281,7 @@ fn begin(store: &Store, rec: &Record, port: u16) -> Result<Attempt, String> {
         }
         None => q.extend([("client_id", DYNAMIC), ("agent_name_hint", "collab")]),
     }
-    let url = format!("{}?{}", store.url("/api/accounts/authorize"), form(&q));
+    let url = format!("{}?{}", store.url(AUTHORIZE), form(&q));
     Ok(Attempt { url, redirect, verifier, state, nonce })
 }
 
@@ -430,6 +429,7 @@ fn wait(
     mut invalid: impl FnMut(BadAddress) -> Result<(), String>,
 ) -> Result<String, String> {
     l.set_nonblocking(true).map_err(|e| e.to_string())?;
+    let port = l.local_addr().map_err(|e| e.to_string())?.port();
     loop {
         if stop.load(Ordering::Relaxed) {
             return Err(http::Error::Stopped.to_string());
@@ -448,23 +448,48 @@ fn wait(
             Err(e) => return Err(e.to_string()),
         }
         if let Ok(line) = paste.try_recv() {
-            let line = crate::harness::login::return_address(&line);
-            let query = line.strip_prefix(&a.redirect).and_then(|q| q.strip_prefix('?')).map(|q| q.split('#').next().unwrap_or_default());
-            invalid(match query {
-                None => BadAddress::Start,
-                Some(q) if q.len() > 8 << 10 => BadAddress::Long,
-                Some(q) if !state_matches(q, &a.state) => BadAddress::Attempt,
-                Some(q) => return Ok(q.to_owned()),
-            })?;
+            match pasted_query(&line, port, &a.state) {
+                Ok(query) => return Ok(query.to_owned()),
+                Err(why) => invalid(why)?,
+            }
         }
         std::thread::sleep(TICK);
     }
 }
 
+fn pasted_query<'a>(line: &'a str, port: u16, state: &str) -> Result<&'a str, BadAddress> {
+    let address = PastedAddress::parse(line)?;
+    if address.is_sign_in_link() {
+        return Err(BadAddress::SignInLink(address.summary("")));
+    }
+    let Some(got) = address.callback_port() else { return Err(BadAddress::Other(address.summary(""))) };
+    if got != port {
+        return Err(BadAddress::Port(address.summary("")));
+    }
+    let query = address.query.ok_or_else(|| BadAddress::Other(address.summary("")))?;
+    if query.len() > 8 << 10 {
+        return Err(BadAddress::Long);
+    }
+    if !state_matches(query, state) {
+        return Err(BadAddress::Attempt);
+    }
+    Ok(query)
+}
+
 fn state_matches(query: &str, state: &str) -> bool {
-    let p = params(query);
-    let mut values = p.iter().filter(|(k, _)| k == "state");
-    values.next().is_some_and(|(_, value)| value == state) && values.next().is_none()
+    let mut has_state = false;
+    let mut has_code = false;
+    for part in query.split('&') {
+        let (key, value) = part.split_once('=').unwrap_or((part, ""));
+        match dec(key).as_deref() {
+            Some("state") if has_state || dec(value).as_deref() != Some(state) => return false,
+            Some("state") => has_state = true,
+            Some("code") if has_code => return false,
+            Some("code") => has_code = true,
+            _ => {}
+        }
+    }
+    has_state
 }
 
 /// Read only the first line. A slow browser cannot block cancellation or

@@ -608,6 +608,7 @@ impl App {
             }
             Msg::Send(text) => {
                 if crate::harness::login::Provider::is_return_address(&text) {
+                    self.error(crate::harness::login::CLOSED_ADDRESS.into());
                     return fx;
                 }
                 self.input.set(text);
@@ -617,6 +618,7 @@ impl App {
             // measured on text that has changed since is stale
             Msg::Edit(from, to, text, cursor, len) => {
                 if crate::harness::login::Provider::is_return_address(&text) {
+                    self.error(crate::harness::login::CLOSED_ADDRESS.into());
                     return fx;
                 }
                 if len == self.input.text().encode_utf16().count() {

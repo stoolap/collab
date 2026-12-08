@@ -365,7 +365,7 @@ fn an_address_pasted_from_another_machine_signs_in_too() {
     });
     assert_eq!(got.unwrap(), query);
     // each refusal says why (semih #10462)
-    assert_eq!(invalid, [BadAddress::Attempt, BadAddress::Start, BadAddress::Long]);
+    assert_eq!(invalid, [BadAddress::Attempt, BadAddress::Other("https://[hidden host]/[hidden path]".into()), BadAddress::Long]);
     // with no scheme, or localhost, as an address bar can show it: the
     // same address; the state is checked as before (semih #10462)
     let port = l.local_addr().unwrap().port();
@@ -393,6 +393,25 @@ fn an_address_pasted_from_another_machine_signs_in_too() {
     }
 }
 
+#[test]
+fn paste_refusals_do_not_return_credentials() {
+    let secret = "HIDDEN";
+    for (paste, why) in [
+        ("", BadAddress::Blank),
+        ("HIDDEN\nHIDDEN", BadAddress::Lines),
+        ("HIDDEN", BadAddress::Other("6 characters".into())),
+        ("https://auth.openai.com/api/accounts/authorize?state=HIDDEN#HIDDEN", BadAddress::SignInLink("https://auth.openai.com/api/accounts/authorize".into())),
+        ("http://127.0.0.1:9/auth/callback?code=HIDDEN", BadAddress::Port("http://127.0.0.1:9/auth/callback".into())),
+        ("https://HIDDEN@HIDDEN.test/HIDDEN?code=HIDDEN#HIDDEN", BadAddress::Other("https://[hidden host]/[hidden path]".into())),
+        ("http://127.0.0.1:1455/auth/callback?code=HIDDEN&state=correct&%73tate=HIDDEN", BadAddress::Attempt),
+        ("http://127.0.0.1:1455/auth/callback?code=HIDDEN&state=correct&%63ode=%zz", BadAddress::Attempt),
+    ] {
+        let got = pasted_query(paste, 1455, "correct").unwrap_err();
+        assert_eq!(got, why);
+        assert!(!got.says(1455).contains(secret));
+    }
+}
+
 /// A sign-in's end, and what it wrote.
 type Ended = std::thread::JoinHandle<(Result<String, String>, String)>;
 
@@ -415,7 +434,7 @@ fn browserless(f: &Fake, dir: &tempfile::TempDir) -> (String, mpsc::Sender<Strin
 fn with_no_browser_a_pasted_address_alone_signs_in() {
     let f = Fake::start();
     let dir = tempfile::tempdir().unwrap();
-    let attempt = |access, scope| {
+    let attempt = |access, scope, wrap: &dyn Fn(&str) -> String| {
         let (url, paste, t) = browserless(&f, &dir);
         let q = params(url.split_once('?').unwrap().1);
         let (state, nonce, redirect) = (pair(&q, "state").unwrap(), pair(&q, "nonce").unwrap(), pair(&q, "redirect_uri").unwrap());
@@ -423,7 +442,7 @@ fn with_no_browser_a_pasted_address_alone_signs_in() {
         g["scope"] = scope;
         g["id_token"] = id_token(&f.url, nonce).into();
         f.answer_token(200, g);
-        paste.send(format!("{redirect}?code=C1&state={state}&client_id={CLIENT}")).unwrap();
+        paste.send(wrap(&format!("{redirect}?code=C1&state={state}&client_id={CLIENT}"))).unwrap();
         let (got, out) = t.join().unwrap();
         for step in ["Continue with ChatGPT", "No browser can be opened here", &url, "does not open. This is expected.", "address bar, paste it here"] {
             assert!(out.contains(step), "{step}: {out}");
@@ -431,16 +450,26 @@ fn with_no_browser_a_pasted_address_alone_signs_in() {
         assert_eq!(f.store(&dir).read().unwrap().unwrap().access_token.as_deref(), Some(access));
         got.unwrap()
     };
-    let denied = attempt("at-1", json!("openid offline_access"));
+    let denied = attempt("at-1", json!("openid offline_access"), &str::to_owned);
     assert!(denied.contains("the plan's use was not allowed") && !denied.contains("You're using your ChatGPT plan"), "{denied}");
     assert_eq!(
-        attempt("at-2", json!(SCOPE)),
+        attempt("at-2", json!(SCOPE), &str::to_owned),
         format!(
             "You're using your ChatGPT plan. Eligible requests in collab use your plan. ChatGPT manages this usage separately from collab. Manage usage: {}.\nSigned in as a@example.com.",
             crate::harness::native::MANAGE_USAGE
         )
     );
-    assert_eq!(attempt("at-3", json!(SCOPE)), "Signed in as a@example.com: native members use your ChatGPT plan.");
+    let variants: [fn(&str) -> String; 6] = [
+        |s| s.replacen("http://", "https://", 1),
+        |s| s.replacen("/auth/callback?", "/auth/callback/?", 1),
+        |s| format!("\"{s}\""),
+        |s| format!("<{s}>"),
+        |s| format!("\r\n{s}\r\n"),
+        |s| format!("\x1b[200~{s}\x1b[201~"),
+    ];
+    for variant in variants {
+        assert_eq!(attempt("at-3", json!(SCOPE), &variant), "Signed in as a@example.com: native members use your ChatGPT plan.");
+    }
 }
 
 #[test]

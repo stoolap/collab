@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::harness::login::{BadAddress, Need, Provider, SignInEvent};
+use crate::harness::login::{BadAddress, Need, PastedAddress, Provider, SignInEvent};
 
 const WAIT: Duration = Duration::from_secs(600);
 const MAX_ADDRESS: usize = 16 * 1024;
@@ -196,8 +196,11 @@ impl Window {
     pub(super) fn paste(&mut self, address: String) {
         if self.address.is_some() && !self.submitted && !address.is_empty() {
             self.revision += 1;
-            // added to what is there, as a field's paste: one that comes
-            // in parts keeps them all (a refused address empties the field)
+            // A new address replaces a mistyped or already pasted one.
+            // A continuation from a split paste still appends.
+            if PastedAddress::callback_start(&address).is_some() {
+                self.input.clear();
+            }
             if self.input.len() + address.len() <= MAX_ADDRESS {
                 self.input.push_str(&address);
                 self.invalid = None;
@@ -249,7 +252,7 @@ impl Window {
                 }
             }
             Action::Copy => return self.address.as_ref().map(|(url, _)| url.as_str()),
-            Action::Submit if !self.input.trim().is_empty() && !self.submitted => {
+            Action::Submit if self.address.is_some() && !self.submitted => {
                 if let Some(worker) = &self.worker {
                     self.invalid = None;
                     self.submitted = worker.paste.send(std::mem::take(&mut self.input)).is_ok();
@@ -296,13 +299,8 @@ impl Window {
         if self.input.is_empty() {
             return None;
         }
-        let address = crate::harness::login::return_address(&self.input);
-        let start = address
-            .strip_prefix("http://127.0.0.1:")
-            .and_then(|rest| rest.split_once("/auth/callback?"))
-            .filter(|(port, _)| port.parse::<u16>().is_ok())
-            .map(|(port, _)| format!("http://127.0.0.1:{port}/auth/callback?"));
-        Some((format!("{}••••••••", start.unwrap_or_default()), format!("{} characters", self.input.chars().count())))
+        let preview = PastedAddress::callback_start(&self.input).map_or_else(|| "••••••••".into(), |a| a.summary("?••••••••"));
+        Some((preview, format!("{} characters", self.input.chars().count())))
     }
 
     /// Who waits for the sign-in and why, then what the button does: the
@@ -345,7 +343,7 @@ impl Window {
     /// The line under the field: why the last address was refused, or
     /// that it is checked.
     fn verdict(&self, port: u16) -> Option<(String, bool)> {
-        match self.invalid {
+        match &self.invalid {
             Some(why) => Some((why.says(port), true)),
             None => self.submitted.then(|| ("Checking the return address…".into(), false)),
         }
@@ -541,7 +539,7 @@ mod tests {
         assert_eq!(app.sign_in.as_ref().unwrap().window.invalid, Some(BadAddress::Attempt));
         term.draw(|f| app.draw(f)).unwrap();
         let frame = crate::tui::buffer_text(term.backend().buffer(), false);
-        assert!(frame.contains("from another sign-in attempt"), "{frame}");
+        assert!(frame.contains("does not match this attempt"), "{frame}");
         send.send(Event::End(Err("the sign-in's code was refused".into()))).unwrap();
         app.poll_sign_in();
         assert!(app.sign_in.as_ref().unwrap().window.failure.is_some());
@@ -554,9 +552,11 @@ mod tests {
             assert_eq!(rx.try_recv(), Ok(()));
             assert_eq!(rx.try_recv(), Err(mpsc::TryRecvError::Disconnected));
         }
-        app.handle(Ev::Paste(return_address.into()));
+        app.handle(Ev::Paste("<https://localhost:1455/auth/callback/?state=test&code=HIDDEN>".into()));
         assert_eq!(app.input.text(), "keep the draft");
+        assert!(app.sign_in.is_none());
         assert!(app.sent.is_empty() && app.pasted.is_empty());
+        assert!(app.entries.iter().any(|e| e.text == crate::harness::login::CLOSED_ADDRESS));
         assert!(!app.entries.iter().any(|e| e.text.contains("HIDDEN") || e.detail.contains("HIDDEN")));
     }
 
@@ -579,7 +579,7 @@ mod tests {
         window.end -= Duration::from_secs(60);
         assert_eq!(window.frame_key(), (pasted.0, Some(2)));
         let timer = window.frame_key();
-        send.send(Event::Invalid(BadAddress::Start)).unwrap();
+        send.send(Event::Invalid(BadAddress::Other("14 characters".into()))).unwrap();
         assert!(window.poll().is_none());
         assert_ne!(window.frame_key(), timer);
     }
@@ -608,6 +608,12 @@ mod tests {
             w.paste(part.into());
         }
         assert_eq!(w.input, "http://127.0.0.1:1455/auth/callback?code=c&state=s");
+        let address = "https://localhost:1455/auth/callback/?code=C2&state=S2";
+        w.input = "x".into();
+        w.paste(address.into());
+        assert_eq!(w.input, address);
+        w.paste(address.into());
+        assert_eq!(w.input, address);
     }
 
     #[test]

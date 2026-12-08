@@ -1916,7 +1916,7 @@ impl App {
                     group.window.paste(s);
                 }
             }
-            Ev::Paste(s) if harness::login::Provider::is_return_address(&s) => {}
+            Ev::Paste(s) if harness::login::Provider::is_return_address(&s) => self.error(harness::login::CLOSED_ADDRESS.into()),
             Ev::Paste(s) => {
                 // terminals paste line ends as \r, as insert_str mends them
                 let s = s.replace("\r\n", "\n").replace('\r', "\n");
@@ -4410,6 +4410,10 @@ impl App {
 
     fn submit(&mut self, text: &str) {
         if text.is_empty() {
+            return;
+        }
+        if harness::login::Provider::is_return_address(text) {
+            self.error(harness::login::CLOSED_ADDRESS.into());
             return;
         }
         self.recall = None;
