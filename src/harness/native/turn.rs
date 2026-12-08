@@ -286,22 +286,24 @@ fn is_user(raw: &RawValue) -> bool {
     serde_json::from_str::<Item>(raw.get()).is_ok_and(|it| it.kind == "message" && it.role.as_deref() == Some("user"))
 }
 
-/// The plan in `text`: what stands between a `<proposed_plan>` line and a
-/// `</proposed_plan>` line, or the text's end, as codex-rs's
+/// The plan in `text`: what stands between its last `<proposed_plan>` line
+/// and the `</proposed_plan>` line after it, or the text's end, as codex-rs's
 /// utils/stream-parser/src/proposed_plan.rs reads it; none if empty.
 fn proposed(text: &str) -> Option<&str> {
-    let mut start = None;
+    // the last block: each one opened puts the one before aside, as
+    // extract_proposed_plan_text there does
+    let (mut open, mut last) = (None, None);
     let mut at = 0;
     for line in text.split_inclusive('\n') {
         let tag = line.trim();
-        match start {
-            None if tag == "<proposed_plan>" => start = Some(at + line.len()),
-            Some(s) if tag == "</proposed_plan>" => return Some(text[s..at].trim()).filter(|p| !p.is_empty()),
+        match open {
+            None if tag == "<proposed_plan>" => open = Some(at + line.len()),
+            Some(s) if tag == "</proposed_plan>" => last = open.take().map(|_| &text[s..at]),
             _ => {}
         }
         at += line.len();
     }
-    start.map(|s| text[s..].trim()).filter(|p| !p.is_empty())
+    open.map(|s| &text[s..]).or(last).map(str::trim).filter(|p| !p.is_empty())
 }
 
 fn error(text: String) -> Output {
@@ -1145,6 +1147,11 @@ mod tests {
         let [(id, tool, input)] = &asks(&r)[..] else { panic!("one ask") };
         assert!(id.starts_with(PLAN_ASK) && tool == "ExitPlanMode", "{id} {tool}");
         assert_eq!(input["plan"], "# Add x\n1. the lexer");
+        // a draft and its fix in one message: one Ask, with the fix
+        let (url, _) = server(vec![Some(answer(&format!("{plan}No, better:\n<proposed_plan>\n# Add y\n</proposed_plan>\n")))]);
+        let r = turn(&url, dir.path(), &db(), "plan", &AtomicBool::new(false), |_| {});
+        let [(_, _, input)] = &asks(&r)[..] else { panic!("one ask") };
+        assert_eq!(input["plan"], "# Add y");
         // not in plan mode, or no block: no plan
         let (url, _) = server(vec![Some(answer(plan))]);
         assert!(asks(&turn(&url, dir.path(), &db(), "auto", &AtomicBool::new(false), |_| {})).is_empty());
@@ -1165,6 +1172,10 @@ mod tests {
         // a tag with text on its line is no tag; an empty block is no plan
         assert_eq!(proposed("see <proposed_plan>\nplan\n</proposed_plan>"), None);
         assert_eq!(proposed("<proposed_plan>\n\n</proposed_plan>"), None);
+        // of two blocks, the last: a draft then its fix is the fix
+        let two = "<proposed_plan>\ndraft\n</proposed_plan>\nBetter:\n<proposed_plan>\nfixed\n</proposed_plan>\n";
+        assert_eq!(proposed(two), Some("fixed"));
+        assert_eq!(proposed("<proposed_plan>\ndraft\n</proposed_plan>\n<proposed_plan>\nfixed"), Some("fixed"));
     }
 
     #[test]
