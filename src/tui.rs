@@ -792,7 +792,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/effort @name L", "set how hard a member thinks: low, medium, high, xhigh, max or default"),
     (
         "/role @name R",
-        "set a member's role: a writer writes code, a reviewer reviews it, an advisor plans and writes no code; none takes it away (Members window: r)",
+        "set a member's role. A writer gets open tasks first. A reviewer gets code reviews first. An advisor gets your messages to no one, designs and plans first, and writes no code. none takes the role away (Members window: r)",
     ),
     (
         "/btw @name Q",
