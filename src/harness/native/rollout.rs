@@ -14,9 +14,10 @@
 
 //! A codex thread's conversation, read from its rollout file, as the items
 //! a native member goes on with (task 889). Only what the native member
-//! can use is kept: user and assistant messages and the model's
-//! compactions. codex's own instructions, reasoning and tool calls are
-//! left out: the tools they name (exec, sleep …) are not the member's.
+//! can use is kept: user and assistant messages. codex's own
+//! instructions, reasoning and tool calls are left out: the tools they
+//! name (exec, sleep …) are not the member's. So are its encrypted
+//! items: they were made for codex's client (task 962).
 
 use std::borrow::Cow;
 use std::fs::{self, File};
@@ -64,8 +65,6 @@ struct Item<'a> {
     role: Option<Cow<'a, str>>,
     #[serde(default, borrow)]
     content: Option<&'a RawValue>,
-    #[serde(default, borrow)]
-    encrypted_content: Option<&'a RawValue>,
 }
 
 #[derive(Deserialize)]
@@ -85,7 +84,6 @@ struct Compacted<'a> {
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Out<'a> {
     Message { role: &'a str, content: &'a RawValue },
-    Compaction { encrypted_content: &'a RawValue },
 }
 
 /// The items of codex thread `thread`, from its rollout under
@@ -149,14 +147,15 @@ fn read(home: &Path, thread: &str, upto: Option<u64>, depth: usize, items: &mut 
 /// Adds `raw` to `items` when the member can use it.
 fn keep(raw: &RawValue, items: &mut Vec<Box<RawValue>>) -> Result<(), serde_json::Error> {
     let item: Item = serde_json::from_str(raw.get())?;
-    let out = match (&*item.kind, item.role.as_deref(), item.content, item.encrypted_content) {
-        ("message", Some(role @ ("user" | "assistant")), Some(content), _) => {
+    let out = match (&*item.kind, item.role.as_deref(), item.content) {
+        ("message", Some(role @ ("user" | "assistant")), Some(content)) => {
             if role == "user" && codex_s(content)? {
                 return Ok(());
             }
             Out::Message { role, content }
         }
-        ("compaction", _, _, Some(encrypted_content)) => Out::Compaction { encrypted_content },
+        // a compaction is encrypted for codex's client, which the
+        // official route may refuse: its replacement's messages stay
         _ => return Ok(()),
     };
     items.push(serde_json::value::to_raw_value(&out)?);
@@ -248,7 +247,6 @@ mod tests {
             texts(&items),
             [
                 r#"{"type":"message","role":"user","content":[{"type":"input_text","text":"kept"}]}"#,
-                r#"{"type":"compaction","encrypted_content":"ENC"}"#,
                 r#"{"type":"message","role":"user","content":[{"type":"input_text","text":"new"}]}"#,
             ]
         );

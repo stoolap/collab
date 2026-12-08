@@ -606,4 +606,32 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     assert!(output(n + 2, "pm1").contains("You are in plan mode already. Write the plan now."));
     assert!(marker.exists(), "the plan mode marker went");
     a.kill();
+
+    // a codex thread goes on from its rollout: its encrypted items, made
+    // for another client, are not sent; its messages are, in order (962)
+    let day = codex.join("sessions/2026/12/07");
+    std::fs::create_dir_all(&day).unwrap();
+    let lines = [
+        r#"{"ordinal":0,"type":"session_meta","payload":{"id":"t9"}}"#,
+        r#"{"ordinal":1,"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"old"}]}}"#,
+        r#"{"ordinal":2,"type":"compacted","payload":{"message":"","replacement_history":[{"type":"message","role":"user","content":[{"type":"input_text","text":"kept"}]},{"type":"compaction","id":"cmp_1","encrypted_content":"ENC"}]}}"#,
+        r#"{"ordinal":3,"type":"response_item","payload":{"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":"ENC"}}"#,
+        r#"{"ordinal":4,"type":"response_item","payload":{"type":"function_call","call_id":"x1","name":"exec","arguments":"{}"}}"#,
+        r#"{"ordinal":5,"type":"response_item","payload":{"type":"function_call_output","call_id":"x1","output":"done"}}"#,
+        r#"{"ordinal":6,"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"after"}]}}"#,
+    ];
+    std::fs::write(day.join("rollout-2026-12-07T10-00-00-t9.jsonl"), lines.join("\n")).unwrap();
+    let mut c = Agent::new("carol", root.clone(), None, Some("t9".into()));
+    c.model = Some("native/gpt-test".into());
+    c.harness = Kind::of(c.model.as_deref());
+    fake.then(Reply::Sse(answer("ON")));
+    let n = fake.requests();
+    let (_, failed) = tell(&mut c, "Go on.", &paths, &opts, &tx, &rx);
+    assert!(failed.is_none(), "imported: {failed:?}");
+    assert_eq!(c.session.as_deref(), Some("t9"));
+    let said = input(&fake.body(n));
+    assert!(said.iter().all(|i| !i.contains("encrypted_content") && !i.contains("x1") && !i.contains(r#""old""#)), "{said:?}");
+    let at = |s: &str| said.iter().position(|i| i.contains(s)).unwrap_or_else(|| panic!("no {s} in {said:?}"));
+    assert!(at(r#""kept""#) < at(r#""after""#) && at(r#""after""#) < at("Go on."), "{said:?}");
+    c.kill();
 }
