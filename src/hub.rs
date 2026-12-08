@@ -1688,12 +1688,12 @@ mod tests {
         let mut a = crate::agents::Agent::new("alice", std::env::temp_dir(), None, None);
         a.context = 40_000;
         a.on_turn_end(1.5, 0);
-        hub.write(|s| s.add_turn("alice", a.cost(), a.base(), a.context)).unwrap();
+        hub.write(|s| s.add_turn("alice", a.cost(), a.base(), a.context, [0; 4])).unwrap();
         // a turn with no context known yet adds no point to the line
         a.context = 0;
         a.on_turn_end(2.25, 0);
-        hub.write(|s| s.add_turn("alice", a.cost(), a.base(), a.context)).unwrap();
-        hub.write(|s| s.add_turn("bob", 9.0, 0.0, 5_000)).unwrap();
+        hub.write(|s| s.add_turn("alice", a.cost(), a.base(), a.context, [0; 4])).unwrap();
+        hub.write(|s| s.add_turn("bob", 9.0, 0.0, 5_000, [0; 4])).unwrap();
         drop(hub);
         let hub = Hub::new(Session::new(db.clone()).unwrap()).unwrap();
         let mut a = crate::agents::Agent::new("alice", std::env::temp_dir(), None, None);

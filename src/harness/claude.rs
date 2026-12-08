@@ -396,15 +396,28 @@ pub(crate) fn events(m: Value) -> Vec<AgentEvent> {
         }
         Some("control_cancel_request") => out.push(AgentEvent::AskWithdrawn { request_id: s(&m["request_id"]) }),
         Some("prompt_suggestion") if m["suggestion"].is_string() => out.push(AgentEvent::Suggestion(s(&m["suggestion"]))),
-        Some("result") => out.push(AgentEvent::TurnEnd {
-            is_error: m["is_error"] == true,
-            cost: m["total_cost_usd"].as_f64().unwrap_or(0.0),
-            window: m["modelUsage"].as_object().into_iter().flatten().filter_map(|(_, u)| u["contextWindow"].as_u64()).max().unwrap_or(0),
-            error: match m["is_error"] == true {
-                true => api_error(s(&m["result"]).lines().find(|l| !l.trim().is_empty()).unwrap_or_default().trim()),
-                false => String::new(),
-            },
-        }),
+        Some("result") => {
+            // this turn's requests and tokens: `usage` is the turn's own, as
+            // recorded results show, where `modelUsage` adds up the session's
+            // and the side calls'; `num_turns` counts its requests to the
+            // model, near enough (task 952)
+            let u = &m["usage"];
+            let n = |k: &str| u[k].as_u64().unwrap_or(0);
+            let (cached, wrote) = (n("cache_read_input_tokens"), n("cache_creation_input_tokens"));
+            let used = [m["num_turns"].as_u64().unwrap_or(0), n("input_tokens") + cached + wrote, cached, n("output_tokens")];
+            if used != [0; 4] {
+                out.push(AgentEvent::Used(used));
+            }
+            out.push(AgentEvent::TurnEnd {
+                is_error: m["is_error"] == true,
+                cost: m["total_cost_usd"].as_f64().unwrap_or(0.0),
+                window: m["modelUsage"].as_object().into_iter().flatten().filter_map(|(_, u)| u["contextWindow"].as_u64()).max().unwrap_or(0),
+                error: match m["is_error"] == true {
+                    true => api_error(s(&m["result"]).lines().find(|l| !l.trim().is_empty()).unwrap_or_default().trim()),
+                    false => String::new(),
+                },
+            });
+        }
         _ => {}
     }
     out

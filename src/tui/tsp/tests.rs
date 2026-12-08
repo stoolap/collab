@@ -1218,8 +1218,8 @@ fn the_spend_sheet_charts_the_days_once_a_turn_spent() {
     };
     end(&mut app, 1.0);
     // the days are read as a turn ends, not as the sheet is drawn
-    app.hub.write(|s| s.add_turn("bob", 2.0, 0.0, 0)).unwrap();
-    app.hub.write(|s| s.add_turn("bob", 2.5, 0.0, 0)).unwrap();
+    app.hub.write(|s| s.add_turn("bob", 2.0, 0.0, 0, [0; 4])).unwrap();
+    app.hub.write(|s| s.add_turn("bob", 2.5, 0.0, 0, [0; 4])).unwrap();
     assert!(!sheet(&app).contains("spent each day"));
     end(&mut app, 1.75);
     let s = sheet(&app);

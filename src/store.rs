@@ -117,6 +117,11 @@ pub fn init_schema(db: &Database) -> Result<()> {
         "ALTER TABLE tasks ADD COLUMN pr INTEGER",
         // when a scheduled task comes on the board, in unix seconds
         "ALTER TABLE tasks ADD COLUMN due INTEGER",
+        // what a turn's requests used, as AgentEvent::Used says (task 952)
+        "ALTER TABLE turns ADD COLUMN requests INTEGER",
+        "ALTER TABLE turns ADD COLUMN input INTEGER",
+        "ALTER TABLE turns ADD COLUMN cached INTEGER",
+        "ALTER TABLE turns ADD COLUMN output INTEGER",
     ] {
         match db.execute(sql, ()) {
             Ok(_) | Err(stoolap::Error::DuplicateColumn) => {}
@@ -359,6 +364,7 @@ pub struct Session {
     metric_all: Statement,
     turn_add: Statement,
     turns_of: Statement,
+    turns_since: Statement,
     turn_base_of: Statement,
     turns_spent: Statement,
     use_add: Statement,
@@ -560,7 +566,14 @@ impl Session {
             metric_add: db.prepare("INSERT INTO metrics (task, author, name, value, unit, sha, note) VALUES ($1, $2, $3, $4, $5, $6, $7)")?,
             metric_runs: db.prepare("SELECT value FROM metrics WHERE task = $1 AND name = $2 ORDER BY id")?,
             metric_all: db.prepare("SELECT task, name, value, unit FROM metrics ORDER BY task, name, id")?,
-            turn_add: db.prepare("INSERT INTO turns (name, cost, base, context) VALUES ($1, $2, $3, $4)")?,
+            turn_add: db.prepare(
+                "INSERT INTO turns (name, cost, base, context, requests, input, cached, output) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+            )?,
+            // a member's turns from its first claim of the task to now
+            turns_since: db.prepare(
+                "SELECT SUM(requests), SUM(input), SUM(cached), SUM(output) FROM turns WHERE name = $1 \
+                 AND at >= (SELECT MIN(at) FROM messages WHERE kind = 'claim' AND task = $2 AND actor = $1)",
+            )?,
             turns_of: db.prepare("SELECT cost, context FROM turns WHERE name = $1 ORDER BY id DESC LIMIT $2")?,
             turn_base_of: db.prepare("SELECT base FROM turns WHERE name = $1 ORDER BY id DESC LIMIT 1")?,
             // a turn's spend is its member's spend in all less its turn
@@ -1212,10 +1225,18 @@ impl Session {
     }
 
     /// Records member `name`'s turn as it ended: its spend in all, what of
-    /// it was in the sessions it left, its context.
-    pub fn add_turn(&self, name: &str, cost: f64, base: f64, context: u64) -> Result<()> {
-        self.turn_add.execute((name, cost, base, context as i64))?;
+    /// it was in the sessions it left, its context, and what its requests
+    /// used (AgentEvent::Used).
+    pub fn add_turn(&self, name: &str, cost: f64, base: f64, context: u64, used: [u64; 4]) -> Result<()> {
+        let [n, input, cached, output] = used.map(|v| i64::try_from(v).unwrap_or(i64::MAX));
+        self.turn_add.execute((name, cost, base, context as i64, n, input, cached, output))?;
         Ok(())
+    }
+
+    /// What member `name`'s turns used from its first claim of `task` to
+    /// now, as requests_since counts a native member's requests.
+    pub fn turns_since(&self, name: &str, task: i64) -> Result<[u64; 4]> {
+        sums(self.turns_since.query((name, task))?)
     }
 
     /// What member `name` had spent in the sessions it left, as its last
@@ -1773,6 +1794,12 @@ mod tests {
         // what was there is kept
         assert_eq!(read("SELECT cost FROM turns_uncorrected ORDER BY id"), [2.0, 20.0, 6.0, 20.5, 12.25, 12.75]);
         assert_eq!(read("SELECT value FROM metrics_uncorrected ORDER BY id"), [4.0, 1.5, 2.5, 6.75, 99.0]);
+        // the turns kept before their tokens were count none, a new one its
+        // own (task 952)
+        db.execute("INSERT INTO messages (id, author, kind, body, actor, task) VALUES (3, 'collab', 'claim', 'c', 'alice', 8)", ()).unwrap();
+        let s = Session::new(db.clone()).unwrap();
+        s.add_turn("alice", 13.0, 0.0, 0, [2, 300, 200, 30]).unwrap();
+        assert_eq!(s.turns_since("alice", 8).unwrap(), [2, 300, 200, 30]);
         // a database new to collab has nothing to correct
         let db = Database::open_in_memory().unwrap();
         init_schema(&db).unwrap();

@@ -155,6 +155,11 @@ pub enum AgentEvent {
     /// The tokens the member's context holds, after one of its replies, and
     /// how long the prompt cache it wrote lasts (none if it wrote none).
     Context(u64, Option<Duration>),
+    /// What its requests used, since the last of these: how many, and
+    /// their input (cache reads and writes in it), cached and output
+    /// tokens, as a native member's native_requests rows count them (task
+    /// 952). Its turn's end keeps the sum with the turn.
+    Used([u64; 4]),
     /// `window`: the model's context size in tokens, 0 if not given;
     /// `error`: what a failed turn ended on ("API Error: 529 …"), its first line.
     TurnEnd {
@@ -307,6 +312,9 @@ pub struct Agent {
     /// A native member's tokens in all its requests: input, cached and
     /// output, as native_requests holds them after its last turn (task 943).
     pub tokens: [u64; 3],
+    /// What the turn under way used so far, as `AgentEvent::Used` says:
+    /// requests, input, cached and output tokens.
+    pub used: [u64; 4],
     /// Dollars spent in the sessions it left.
     cost_before: f64,
     /// Dollars its session reported: a process that resumes or forks a
@@ -443,6 +451,7 @@ impl Agent {
             init: None,
             queue: Vec::new(),
             tokens: [0; 3],
+            used: [0; 4],
             cost_before: 0.0,
             cost_now: 0.0,
             base_unknown: false,
@@ -2186,6 +2195,11 @@ mod tests {
         let end = json!({"type": "result", "total_cost_usd": 0.5, "modelUsage": {
             "claude-haiku": {"contextWindow": 200_000}, "claude-opus": {"contextWindow": 1_000_000}}});
         assert!(matches!(events(end)[..], [AgentEvent::TurnEnd { window: 1_000_000, .. }]));
+        // the turn's own requests and tokens, from a recorded result's
+        // fields: input counts the cache reads and writes too
+        let used = json!({"type": "result", "num_turns": 3, "usage": {
+            "input_tokens": 2, "cache_read_input_tokens": 14_603, "cache_creation_input_tokens": 9_796, "output_tokens": 3}});
+        assert!(matches!(events(used)[..], [AgentEvent::Used([3, 24_401, 14_603, 3]), AgentEvent::TurnEnd { .. }]));
         let bare = json!({"type": "result"});
         assert!(matches!(events(bare)[..], [AgentEvent::TurnEnd { window: 0, .. }]));
         // a failed turn says what it ended on, its first line; a good one nothing

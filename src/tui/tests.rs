@@ -3446,6 +3446,41 @@ fn a_done_task_keeps_the_native_requests_since_its_claim_as_tokens() {
 }
 
 #[test]
+fn a_done_task_keeps_a_claude_or_codex_member_s_turns_since_its_claim_as_tokens() {
+    let mut app = App::offline(&["alice"]);
+    let about = About::of("alice", Some(7), None);
+    let pause = || std::thread::sleep(Duration::from_millis(5));
+    let end = |app: &mut App| app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
+    // a turn before the claim is not the task's
+    app.agent_event(0, AgentEvent::Used([1, 1000, 900, 10]));
+    end(&mut app);
+    pause();
+    // collab restarted after the claim: this run saw no claim notice
+    app.hub.write(|s| s.post(1, SYSTEM, "claim", "@alice claimed task 7: parser", &about)).unwrap();
+    app.agent_event(0, AgentEvent::Used([2, 300, 200, 30]));
+    end(&mut app);
+    // done in a turn: its last requests come with that turn's end
+    app.agents[0].status = Status::Working;
+    app.agent_event(0, AgentEvent::Used([1, 100, 80, 5]));
+    let done = "@alice finished task 7 (x)";
+    app.hub.write(|s| s.post(2, SYSTEM, "done", done, &about)).unwrap();
+    app.posted(Posted { id: 2, author: SYSTEM.into(), kind: "done".into(), body: done.into(), mentions: Vec::new(), about });
+    let kept = |app: &App| {
+        let mut kept = Vec::new();
+        app.hub.metrics(&mut kept).unwrap();
+        kept
+    };
+    assert!(kept(&app).is_empty());
+    app.agent_event(0, AgentEvent::Used([1, 50, 40, 2]));
+    end(&mut app);
+    let kept = kept(&app);
+    let of = |name: &str| kept.iter().find(|m| m.task == 7 && m.name == name).map(|m| m.last);
+    assert_eq!([of("requests"), of("tokens_input"), of("tokens_cached"), of("tokens_output")], [Some(4.0), Some(450.0), Some(320.0), Some(37.0)]);
+    // its cost from before the restart is not known: none is kept
+    assert_eq!(of("cost"), None);
+}
+
+#[test]
 fn a_member_s_design_wakes_only_the_advisor() {
     let mut app = App::offline(&["alice", "bob", "carol"]);
     for a in &mut app.agents {

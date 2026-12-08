@@ -404,6 +404,9 @@ pub struct Reader {
     window: u64,
     /// Its context at the last call, in tokens.
     context: u64,
+    /// The thread's tokens in all as the last count gave them: input,
+    /// cached, output.
+    total: Option<[u64; 3]>,
     init: Init,
     /// The patches under way, the member's and its sub-agents': by thread
     /// and item, the files each changes, which an approval asked for it
@@ -507,6 +510,18 @@ impl Reader {
                 if let Some(n) = u["last"]["inputTokens"].as_u64().filter(|&n| n > 0) {
                     self.context = n;
                     out.push(AgentEvent::Context(n, None));
+                }
+                // a request is a count whose total grew by its `last`: a
+                // count sent again (with new limits) adds nothing, and the
+                // first after a start or resume is its `last` (task 952)
+                let of = |t: &Value| ["inputTokens", "cachedInputTokens", "outputTokens"].map(|k| t[k].as_u64().unwrap_or(0));
+                let total = of(&u["total"]);
+                let last = match self.total.replace(total) {
+                    Some(was) => [0, 1, 2].map(|k| total[k].saturating_sub(was[k])),
+                    None => of(&u["last"]),
+                };
+                if last != [0; 3] {
+                    out.push(AgentEvent::Used([1, last[0], last[1], last[2]]));
                 }
             }
             // each update is of one bucket: only the plan's own ("codex", or
@@ -1282,6 +1297,24 @@ mod tests {
         r.events(json!({"method": "thread/started", "params": {"thread": {"id": "t1", "model": "gpt-6.2-astra"}}}));
         // its status now, with the model the thread gave
         assert_eq!(servers(r.events(status("failed"))), ("gpt-6.2-astra".to_owned(), vec![("collab".to_owned(), "failed".to_owned())]));
+    }
+
+    #[test]
+    fn each_request_s_tokens_are_counted_once() {
+        let used = |r: &mut Reader, total: [u64; 3], last: [u64; 3]| {
+            let t = |[i, c, o]: [u64; 3]| json!({"inputTokens": i, "cachedInputTokens": c, "outputTokens": o, "reasoningOutputTokens": 0});
+            let m = json!({"method": "thread/tokenUsage/updated", "params": {"tokenUsage": {"total": t(total), "last": t(last)}}});
+            r.events(m).into_iter().find_map(|e| if let AgentEvent::Used(u) = e { Some(u) } else { None })
+        };
+        // the recorded one: the first count after a start is its last
+        assert!(read().iter().any(|e| matches!(e, AgentEvent::Used([1, 17_136, 13_952, 53]))));
+        // a resumed thread's first count: its total holds the turns before
+        let mut r = Reader::default();
+        assert_eq!(used(&mut r, [9_000, 8_000, 90], [1_000, 800, 10]), Some([1, 1_000, 800, 10]));
+        // the next request adds what the total grew by
+        assert_eq!(used(&mut r, [10_500, 9_200, 120], [1_500, 1_200, 30]), Some([1, 1_500, 1_200, 30]));
+        // the same count sent again (new rate limits) is no request
+        assert_eq!(used(&mut r, [10_500, 9_200, 120], [1_500, 1_200, 30]), None);
     }
 
     #[test]

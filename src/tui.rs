@@ -631,8 +631,9 @@ struct App {
     /// then: the done notice gets how long it took and what it cost.
     claims: HashMap<i64, (Instant, f64)>,
     /// Dones whose cost waits on their owner's turn end: the owner, the
-    /// task, what it had spent at the claim, the done's card and its post.
-    unpriced: Vec<(String, i64, f64, usize, i64)>,
+    /// task, what it had spent at the claim (none: its claim was before
+    /// collab started), the done's card and its post.
+    unpriced: Vec<(String, i64, Option<f64>, usize, i64)>,
     /// What all the members had spent at the last merge: the next one
     /// keeps what the group spent since.
     spent_merged: f64,
@@ -2226,22 +2227,13 @@ impl App {
         // to this done are the task's cost, to weigh against another
         // harness; both are kept, so a restart between loses nothing
         // (task 943)
-        let _ = self.hub.write(|s| {
-            let [n, input, cached, output] = s.requests_since(who, id, p.id)?;
-            if n > 0 {
-                for (name, v) in [("requests", n), ("tokens_input", input), ("tokens_cached", cached), ("tokens_output", output)] {
-                    s.add_metric(id, SYSTEM, name, v as f64, None, None, None)?;
-                }
-            }
-            stoolap::Result::Ok(())
-        });
-        // what it cost: Claude Code counts a turn's spend only at its end,
-        // so a done in a turn is costed when that turn ends
-        if let Some(before) = before {
-            self.unpriced.push((who.to_owned(), id, before, ix, p.id));
-            if !self.agents.iter().any(|a| a.name == who && matches!(a.status, Status::Working | Status::Asking)) {
-                self.costed(who);
-            }
+        let _ = self.hub.write(|s| used(s, id, s.requests_since(who, id, p.id)?));
+        // what it cost and used: Claude Code and Codex count a turn's only
+        // at its end, so a done in a turn is costed when that turn ends; a
+        // claim before a restart leaves its cost unknown, not its tokens
+        self.unpriced.push((who.to_owned(), id, before, ix, p.id));
+        if !self.agents.iter().any(|a| a.name == who && matches!(a.status, Status::Working | Status::Asking)) {
+            self.costed(who);
         }
     }
 
@@ -2267,6 +2259,10 @@ impl App {
         let (mine, rest) = std::mem::take(&mut self.unpriced).into_iter().partition(|u| u.0 == who);
         self.unpriced = rest;
         for (_, id, before, ix, post) in mine {
+            // a Claude or Codex member's tokens, kept with its turns; a
+            // native one's have none there, but its requests (receipt)
+            let _ = self.hub.write(|s| used(s, id, s.turns_since(who, id)?));
+            let Some(before) = before else { continue };
             let cost = (spent - before).max(0.0);
             // a Codex member's plan has no dollars: a $0 would pull the
             // budget's median down for everyone; what one moved there
@@ -2985,6 +2981,12 @@ impl App {
             // a resume that failed ends its turn before it starts: the
             // process's exit starts a new session
             AgentEvent::TurnEnd { .. } if self.agents[i].resuming => {}
+            AgentEvent::Used(used) => {
+                let a = &mut self.agents[i];
+                for (sum, n) in a.used.iter_mut().zip(used) {
+                    *sum += n;
+                }
+            }
             AgentEvent::Context(tokens, ttl) => {
                 let a = &mut self.agents[i];
                 a.context = tokens;
@@ -3071,7 +3073,8 @@ impl App {
                 }
                 // kept, so a restart carries on from it
                 let (spent, base, context) = (self.agents[i].cost(), self.agents[i].base(), self.agents[i].context);
-                if let Err(e) = self.hub.write(|s| s.add_turn(&name, spent, base, context)) {
+                let used = std::mem::take(&mut self.agents[i].used);
+                if let Err(e) = self.hub.write(|s| s.add_turn(&name, spent, base, context, used)) {
                     crate::log!("collab: @{name}'s turn: {e}");
                 }
                 self.read_days();
@@ -8062,6 +8065,19 @@ fn own_build(root: &Path) -> Option<std::path::PathBuf> {
 /// starts with in a notice from before collab kept that.
 fn actor(p: &Posted) -> Option<&str> {
     p.about.actor.as_deref().or_else(|| p.body.strip_prefix('@')?.split_once(' ').map(|(who, _)| who))
+}
+
+/// Keeps what a task's requests used, one metric each, the same for every
+/// harness; none when it made no request (task 952).
+fn used(s: &crate::store::Session, task: i64, [n, input, cached, output]: [u64; 4]) -> stoolap::Result<()> {
+    if n == 0 {
+        return Ok(());
+    }
+    let input = (input, Some("cache reads and writes in it"));
+    for (name, (v, note)) in [("requests", (n, None)), ("tokens_input", input), ("tokens_cached", (cached, None)), ("tokens_output", (output, None))] {
+        s.add_metric(task, SYSTEM, name, v as f64, None, None, note)?;
+    }
+    Ok(())
 }
 
 /// `git diff --shortstat`'s "3 files changed, 184 insertions(+), 41
