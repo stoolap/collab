@@ -2749,6 +2749,37 @@ fn a_wrapper_s_context_share_shows_before_its_turn_ends() {
     assert!(text.contains("context 6%"), "{text}");
 }
 
+#[test]
+fn a_restarted_native_member_s_saved_share_renders_in_both_cards() {
+    use crate::harness::native::{models, responses::Usage};
+    use crate::store::{Ended, Request};
+    let home = tempfile::tempdir().unwrap();
+    let model = models::Model { slug: "gpt-6-sol".into(), display_name: "GPT-6 Sol".into(), window: Some(500_000) };
+    std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&[model]).unwrap()).unwrap();
+    models::HOME.set(Some(home.path().to_owned()));
+    let before = App::offline(&["test"]);
+    for (seq, input, share) in [(0, 70_000, "14%"), (1, 162_300, "32%")] {
+        let request = Request { name: "test", session: "s1", turn: 1, seq, kind: "turn", model: "gpt-6-sol", effort: None };
+        let ended = Ended { usage: &Usage { input, output: 700, ..Usage::default() }, status: Some(200), error: None, tries: 1, ms: 1 };
+        before.hub.write(|s| s.request_add(&request, &ended)).unwrap();
+        // Load the existing session into a fresh App, without a usage event.
+        let mut after = App::offline(&["test"]);
+        let a = &mut after.agents[0];
+        a.harness = crate::harness::Kind::Native;
+        a.model = Some("native/gpt-6-sol".into());
+        a.session = Some("s1".into());
+        super::super::native_card(a, &before.hub, None);
+        let card = tray_card(a, None, "", None).to_json().to_string();
+        assert!(card.contains(r#""k":"meter""#) && card.contains(&format!(r#""label":"{share}""#)), "{card}");
+        after.peek = Some("test".into());
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+        term.draw(|f| after.draw(f)).unwrap();
+        let text = super::super::buffer_text(term.backend().buffer(), false);
+        assert!(text.contains(&format!("context {share}")), "{text}");
+    }
+    models::HOME.set(None);
+}
+
 // Open the same three cards in Tern without any processes or account.
 // Run this ignored test binary in a Tern pane. Set NARROW=1 to constrain
 // each card, not the viewport; Tern scrolls its tray on a narrow viewport.
