@@ -367,8 +367,8 @@ pub struct Session {
     requests_in: Statement,
     context_in: Statement,
     set_done_at: Statement,
-    set_no_commit: Statement,
     no_commit: Statement,
+    passed_since_done: Statement,
     set_approved: Statement,
     approved: Statement,
     done_ats: Statement,
@@ -504,8 +504,11 @@ impl Session {
             // to review when there is a reviewer, else done; a done task
             // goes to review again when its branch changed after approval,
             // one in review when its owner adds a fix
+            // with no commit, no done commit either, in the same step as
+            // its review opens: an approval never reads one half (task 988)
             done: db.prepare(
-                "UPDATE tasks SET status = $4, note = $1, reviewer = $5 WHERE id = $2 AND owner = $3 AND (status = 'claimed' OR status = 'done' OR status = 'review')",
+                "UPDATE tasks SET status = $4, note = $1, reviewer = $5, no_commit = $6, done_at = CASE WHEN $6 THEN NULL ELSE done_at END \
+                 WHERE id = $2 AND owner = $3 AND (status = 'claimed' OR status = 'done' OR status = 'review')",
             )?,
             parts: db.prepare(
                 "SELECT id FROM tasks WHERE parent = $1 AND (status = 'open' OR status = 'claimed' OR status = 'review' OR status = 'scheduled') ORDER BY id",
@@ -579,12 +582,15 @@ impl Session {
                  WHERE session = $1 AND kind IN ('turn', 'compact') AND error IS NULL ORDER BY id DESC LIMIT 1",
             )?,
             set_done_at: db.prepare("UPDATE tasks SET done_at = $1, no_commit = false WHERE id = $2")?,
-            set_no_commit: db.prepare("UPDATE tasks SET done_at = NULL, no_commit = true WHERE id = $1")?,
             no_commit: db.prepare("SELECT no_commit FROM tasks WHERE id = $1")?,
             set_approved: db.prepare("INSERT INTO agents (name, approved) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET approved = $2")?,
             approved: db.prepare("SELECT name, approved FROM agents WHERE approved IS NOT NULL")?,
             done_ats: db.prepare("SELECT id, done_at FROM tasks WHERE done_at IS NOT NULL")?,
             passed: db.prepare("SELECT id FROM messages WHERE kind = 'check' AND body LIKE $1 LIMIT 1")?,
+            passed_since_done: db.prepare(
+                "SELECT id FROM messages WHERE kind = 'check' AND task = $1 AND step IN ('check.pass', 'check.alone') \
+                 AND id > (SELECT MAX(id) FROM messages WHERE kind = 'done' AND task = $1) LIMIT 1",
+            )?,
             metric_add: db.prepare("INSERT INTO metrics (task, author, name, value, unit, sha, note) VALUES ($1, $2, $3, $4, $5, $6, $7)")?,
             metric_runs: db.prepare("SELECT value FROM metrics WHERE task = $1 AND name = $2 ORDER BY id")?,
             metric_all: db.prepare("SELECT task, name, value, unit FROM metrics ORDER BY task, name, id")?,
@@ -1148,12 +1154,6 @@ impl Session {
         Ok(())
     }
 
-    /// Task `id` was done with no commit: it has no done commit.
-    pub fn set_no_commit(&self, id: i64) -> Result<()> {
-        self.set_no_commit.execute((id,))?;
-        Ok(())
-    }
-
     /// Whether task `id` was last done with no commit.
     pub fn no_commit(&self, id: i64) -> Result<bool> {
         let mut rows = self.no_commit.query((id,))?;
@@ -1188,6 +1188,15 @@ impl Session {
     }
 
     /// Whether task `id`'s check passed at the commit starting `short`.
+    /// Whether task `id`'s check passed since its last done: one done with
+    /// no commit checks main, which a pass of an earlier done may name too
+    /// (task 988).
+    pub fn passed_since_done(&self, id: i64) -> Result<bool> {
+        let mut rows = self.passed_since_done.query((id,))?;
+        let any = rows.advance();
+        rows.error().map_or(Ok(any), Err)
+    }
+
     pub fn passed(&self, id: i64, short: &str) -> Result<bool> {
         let mut rows = self.passed.query((format!("✓ task {id}'s check passed at {short}%"),))?;
         let any = rows.advance();
@@ -1466,8 +1475,14 @@ impl Session {
     /// Finishes a claimed task, or a done one again: it waits for
     /// `reviewer`'s review, or is done when there is no reviewer.
     pub fn done(&self, id: i64, owner: &str, note: Option<&str>, reviewer: Option<&str>, title: &mut String) -> Result<Option<Refusal>> {
+        self.done_as(id, owner, note, reviewer, false, title)
+    }
+
+    /// [`Self::done`], with `no_commit`: the task made no commit, so it
+    /// keeps no done commit (task 988).
+    pub fn done_as(&self, id: i64, owner: &str, note: Option<&str>, reviewer: Option<&str>, no_commit: bool, title: &mut String) -> Result<Option<Refusal>> {
         let status = if reviewer.is_some() { "review" } else { "done" };
-        let changed = self.done.execute((note, id, owner, status, reviewer))?;
+        let changed = self.done.execute((note, id, owner, status, reviewer, no_commit))?;
         self.describe(id, title, changed == 1)
     }
 

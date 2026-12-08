@@ -1623,6 +1623,55 @@ fn a_task_done_with_no_commit_goes_back_to_its_reviewer_with_no_diff() {
 }
 
 #[test]
+fn an_approval_as_a_no_commit_review_opens_merges_nothing() {
+    // nativereviewer #10221: the review opened, then no_commit was kept;
+    // an approval between them took the branch's head as the task's
+    let g = group();
+    let (git, commit) = no_commit_repo(&g);
+    let base = git(&["rev-parse", "main"]);
+    commit("other");
+    let mut a = Client::join(&g, "alice");
+    let _b = Client::join(&g, "bob");
+    a.call("task", json!({"title": "measure"}));
+    a.call("claim", json!({"id": 1}));
+    // the done's one step, and nothing after it yet
+    let mut t = String::new();
+    assert!(g.hub.write(|s| s.done_as(1, "alice", Some("x"), Some("bob"), true, &mut t)).unwrap().is_none());
+    let mut out = String::new();
+    assert!(server::review(&g.hub, &g.paths.root, &g.paths.data, "bob", 1, true, "ok", &[], &[], &[], &mut out).unwrap(), "{out}");
+    assert_eq!(g.hub.approved_at("alice"), None);
+    assert_eq!(git(&["rev-parse", "main"]), base);
+    let (t, _) = a.call("read", json!({}));
+    assert!(t.contains("it made no commit, so nothing of it merges"), "{t}");
+}
+
+#[test]
+fn a_no_commit_check_a_restart_cut_short_is_not_passed_by_an_earlier_one() {
+    // nativereviewer #10221: main's commit is the same for both dones
+    let g = group();
+    let _ = no_commit_repo(&g);
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    a.call("task", json!({"title": "measure", "accept": ["$ true"]}));
+    a.call("claim", json!({"id": 1}));
+    a.call("done", json!({"id": 1, "note": "x", "no_commit": true}));
+    let (t, _) = b.call("wait", json!({"timeout_seconds": 30}));
+    assert!(t.contains("✓ task 1's check passed at"), "{t}");
+    b.call("review", json!({"id": 1, "approve": false, "note": "no", "findings": ["$ false"]}));
+    a.call("read", json!({}));
+    // done again, its check cut short by a restart before it ran
+    let mut t = String::new();
+    assert!(g.hub.write(|s| s.done_as(1, "alice", Some("again"), Some("bob"), true, &mut t)).unwrap().is_none());
+    use collab::hub::About;
+    g.hub.notice_to("done", "@alice finished task 1 (again)", None, About::of("alice", Some(1), Some("done.check"))).unwrap();
+    let (root, data): (Arc<std::path::Path>, Arc<std::path::Path>) = (g.paths.root.clone().into(), g.paths.data.clone().into());
+    server::resume_checks(&g.hub, &root, &data);
+    // the new "$ false" runs: the task goes back, not to bob's approval
+    let (t, _) = a.call("wait", json!({"timeout_seconds": 30}));
+    assert!(t.contains("@collab sent back task 1 by @alice: its check failed at"), "{t}");
+}
+
+#[test]
 fn a_task_done_with_no_commit_runs_only_its_own_checks() {
     let g = group();
     let (_git, _commit) = no_commit_repo(&g);

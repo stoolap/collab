@@ -1287,7 +1287,7 @@ impl Conn {
                             } else if !carry && let Some(crew) = &crew {
                                 reviewer = pick_reviewer(s, crew, Role::Reviewer, &self.name, "")?.or(person);
                             }
-                            s.done(a.id, &self.name, note, reviewer.as_deref(), title)
+                            s.done_as(a.id, &self.name, note, reviewer.as_deref(), none, title)
                         }
                     })
                     .map_err(db)?;
@@ -1387,7 +1387,8 @@ impl Conn {
                                 run_check(self.hub.clone(), self.root.clone(), self.data.clone(), a.id, c, cmd, self.name.clone(), reviewer.clone(), carry);
                             }
                         } else if none {
-                            self.hub.set_no_commit(a.id).map_err(db)?;
+                            // done_as kept it with no done commit, as its review opened
+                            self.hub.forget_done_at(a.id);
                             // an earlier done's diff is not this one's
                             self.hub.forget_change(a.id);
                             if let (Some(c), Some(cmd)) = (check_at, check) {
@@ -2525,8 +2526,13 @@ pub fn resume_checks(hub: &Arc<Hub>, root: &Arc<Path>, data: &Arc<Path>) {
             }
             None => continue,
         };
-        let short = if h.no_commit { "" } else { &commit[..commit.len().min(7)] };
-        if hub.write(|s| s.passed(h.id, short)).unwrap_or(true) {
+        // its pass is one since its last done: main's commit may be an
+        // earlier done's too
+        let passed = match h.no_commit {
+            true => hub.write(|s| s.passed_since_done(h.id)),
+            false => hub.write(|s| s.passed(h.id, &commit[..commit.len().min(7)])),
+        };
+        if passed.unwrap_or(true) {
             continue;
         }
         let Some(cmd) = task_checks(hub, data, h.id, !h.no_commit) else { continue };
