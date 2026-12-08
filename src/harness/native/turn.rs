@@ -118,7 +118,8 @@ pub fn aside(
     input: &[Box<RawValue>],
     tools: &RawValue,
     session: &str,
-) -> Result<String, Error> {
+    limit: Duration,
+) -> Result<(String, responses::Usage), Error> {
     let req = Request {
         model,
         instructions,
@@ -134,12 +135,28 @@ pub fn aside(
     };
     let body = serde_json::to_vec(&req).map_err(|_| Error::Bad("the side question's request is not JSON"))?;
     let mut text = String::new();
-    responses::stream(url, headers, &body, &AtomicBool::new(false), IDLE, |e| {
-        if let Event::Text(d) = e {
-            text.push_str(d);
-        }
-    })?;
-    Ok(text)
+    // a timer sets stop after `limit`; the stream's end wakes it at once
+    let stop = &AtomicBool::new(false);
+    let (done, wait) = std::sync::mpsc::channel::<()>();
+    let got = std::thread::scope(|s| {
+        s.spawn(move || {
+            if wait.recv_timeout(limit) == Err(RecvTimeoutError::Timeout) {
+                stop.store(true, Ordering::Relaxed);
+            }
+        });
+        let got = responses::stream(url, headers, &body, stop, IDLE, |e| {
+            if let Event::Text(d) = e {
+                text.push_str(d);
+            }
+        });
+        drop(done);
+        got
+    });
+    match got {
+        Ok(usage) => Ok((text, usage)),
+        Err(Error::Stopped) => Err(Error::Bad("the side question got no answer in time")),
+        Err(e) => Err(e),
+    }
 }
 
 #[derive(Serialize)]
@@ -855,7 +872,7 @@ mod tests {
         let store = db();
         let (url, got) = server(vec![Some(answer("it builds"))]);
         let input = vec![item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "does it build?"}]}))];
-        let text = aside(&url, &[], "gpt-test", Some("low"), "Work.", &input, &specs(&[]), "s1").unwrap();
+        let (text, _) = aside(&url, &[], "gpt-test", Some("low"), "Work.", &input, &specs(&[]), "s1", Duration::from_secs(10)).unwrap();
         assert_eq!(text, "it builds");
         let req = &got.lock().unwrap()[0];
         // the member's tools and cache key, so the prompt cache serves it
@@ -863,6 +880,17 @@ mod tests {
         assert_eq!(req["tools"].as_array().unwrap().len(), 2);
         assert_eq!(req["input"][0]["content"][0]["text"], "does it build?");
         assert!(kept(&store).is_empty());
+    }
+
+    #[test]
+    fn a_side_question_with_no_answer_in_time_ends() {
+        // the server sends a first delta and then holds the stream
+        let (url, _got) = server(vec![None]);
+        let input = vec![item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "does it build?"}]}))];
+        let start = Instant::now();
+        let r = aside(&url, &[], "gpt-test", None, "Work.", &input, &specs(&[]), "s1", Duration::from_millis(300));
+        assert!(matches!(r, Err(Error::Bad(why)) if why.contains("in time")));
+        assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
     }
 
     #[test]

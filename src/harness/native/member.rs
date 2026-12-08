@@ -25,6 +25,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use serde_json::value::RawValue;
 
@@ -235,9 +236,10 @@ fn btw(l: &Launch, side: SideQuestion) -> io::Result<SideRun> {
         let url = format!("{}/responses", auth.base_url());
         let headers: Vec<(&str, &str)> = auth.headers().collect();
         let tools = super::turn::specs(&[]);
-        match super::turn::aside(&url, &headers, &model, effort.as_deref(), &instructions, &items, &tools, &session) {
-            Ok(text) if text.trim().is_empty() => Ok(SideAnswer::Empty("no answer".into())),
-            Ok(text) => Ok(SideAnswer::Text { text, cost: None, cached: 0 }),
+        // the codex wrapper's side question ends after 90 s too
+        match super::turn::aside(&url, &headers, &model, effort.as_deref(), &instructions, &items, &tools, &session, Duration::from_secs(90)) {
+            Ok((text, _)) if text.trim().is_empty() => Ok(SideAnswer::Empty("no answer".into())),
+            Ok((text, usage)) => Ok(SideAnswer::Text { text, cost: None, cached: usage.cached }),
             Err(e) => Err(io::Error::other(e.to_string())),
         }
     })))
