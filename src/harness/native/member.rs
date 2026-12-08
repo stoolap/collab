@@ -85,12 +85,12 @@ enum Cmd {
 struct Collab(Option<crate::server::Local>);
 
 impl Tools for Collab {
-    fn call(&mut self, call: &Call, _: &AtomicBool) -> Output {
+    fn call(&mut self, call: &Call, stop: &AtomicBool) -> Output {
         let Some(local) = &mut self.0 else {
             return Output { text: format!("{} refused: collab's tools are not here.", call.name), is_error: true };
         };
         let args = serde_json::value::to_raw_value(call.args).ok();
-        let (text, is_error) = local.call(call.name, args.as_deref(), call.id);
+        let (text, is_error) = local.call(call.name, args.as_deref(), call.id, stop);
         Output { text, is_error }
     }
 }

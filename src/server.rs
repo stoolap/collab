@@ -19,7 +19,7 @@ use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
-use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -335,10 +335,11 @@ impl Local {
 
     /// Runs tool `name` with `args` (JSON) as call `id`: its answer, and
     /// whether it is an error. It waits for nothing: `wait` is refused.
-    pub fn call(&mut self, name: &str, args: Option<&RawValue>, id: &str) -> (String, bool) {
+    /// `stop` set (the member's /stop) stops a fetch it waits on.
+    pub fn call(&mut self, name: &str, args: Option<&RawValue>, id: &str, stop: &AtomicBool) -> (String, bool) {
         let b = &mut self.b;
         b.text.clear();
-        let ok = match self.conn.tool(Call { name, arguments: args }, id, None, b) {
+        let ok = match self.conn.tool(Call { name, arguments: args }, id, None, Some(stop), b) {
             Ok(ok) => ok.unwrap_or(false),
             Err(e) => {
                 b.text.clear();
@@ -876,7 +877,7 @@ impl Conn {
             }
         };
         b.text.clear();
-        let ok = match self.tool(call, id_str, Some(jobs), b) {
+        let ok = match self.tool(call, id_str, Some(jobs), None, b) {
             Ok(Some(ok)) => ok,
             Ok(None) => return, // `wait` answers from its own thread
             Err(e) => {
@@ -894,7 +895,8 @@ impl Conn {
     /// Runs one tool, its answer in `b.text`. Ok(Some(false)) is a refusal
     /// the member should read; Err is a malformed call.
     /// `jobs` takes a wait; none for a `Local` member, which collab runs.
-    fn tool(&self, call: Call, id: &str, jobs: Option<&mpsc::Sender<WaitJob>>, b: &mut Bufs) -> Result<Option<bool>, String> {
+    /// `stop`, a `Local` member's /stop, stops a fetch that `done` waits on.
+    fn tool(&self, call: Call, id: &str, jobs: Option<&mpsc::Sender<WaitJob>>, stop: Option<&AtomicBool>, b: &mut Bufs) -> Result<Option<bool>, String> {
         let bad = |e: serde_json::Error| format!("bad arguments for {}: {e}", call.name);
         let db = |e: stoolap::Error| format!("database error: {e}");
         match call.name {
@@ -1039,7 +1041,7 @@ impl Conn {
                 let done = if a.claim && due.is_none() {
                     b.text.push_str("; ");
                     let id_arg = RawValue::from_string(format!("{{\"id\":{n}}}")).map_err(bad)?;
-                    self.tool(Call { name: "claim", arguments: Some(&id_arg) }, id, jobs, b)?
+                    self.tool(Call { name: "claim", arguments: Some(&id_arg) }, id, jobs, stop, b)?
                 } else {
                     Some(true)
                 };
@@ -1099,20 +1101,18 @@ impl Conn {
                 let branch = match pr {
                     Some(n) => {
                         let r = format!("refs/collab/pr/{n}");
-                        match git_within(&self.root, &["fetch", "--quiet", "origin", &format!("+pull/{n}/head:{r}")], FETCH_TIME) {
-                            Some(true) => {}
-                            Some(false) => {
-                                let _ = write!(b.text, "PR #{n}: git fetch origin pull/{n}/head failed");
-                                return Ok(Some(false));
-                            }
-                            None => {
-                                let _ = write!(
-                                    b.text,
-                                    "PR #{n}: git fetch origin pull/{n}/head took more than {} s and was stopped. Call done again.",
-                                    FETCH_TIME.as_secs()
-                                );
-                                return Ok(Some(false));
-                            }
+                        let fetch = format!("PR #{n}: git fetch origin pull/{n}/head");
+                        let ran = git_within(&self.root, &["fetch", "--quiet", "origin", &format!("+pull/{n}/head:{r}")], FETCH_TIME, stop);
+                        if ran != Ran::Ok {
+                            let _ = match ran {
+                                Ran::Late => write!(b.text, "{fetch} took more than {} s and was stopped. Call done again.", FETCH_TIME.as_secs()),
+                                Ran::Stopped => write!(b.text, "{fetch} was stopped by /stop. Call done again."),
+                                Ran::Left(g) => {
+                                    write!(b.text, "{fetch} was stopped, but its process group {g} did not end. Stop it before you call done again.")
+                                }
+                                Ran::Ok | Ran::Failed => write!(b.text, "{fetch} failed"),
+                            };
+                            return Ok(Some(false));
                         }
                         r
                     }
@@ -2800,28 +2800,56 @@ pub fn merge_on_ready(hub: Arc<Hub>, paths: Paths) -> io::Result<thread::JoinHan
 /// waits on it, and a native member's turn too.
 const FETCH_TIME: Duration = Duration::from_secs(60);
 
-/// Runs git in `dir` with `args` for at most `limit`: whether it
-/// succeeded, or None when it took longer and was stopped with what it
-/// started (a fetch's remote helper).
-fn git_within(dir: &Path, args: &[&str], limit: Duration) -> Option<bool> {
+/// The most git_within waits for a git it stopped to end.
+const END_TIME: Duration = Duration::from_secs(5);
+
+/// How git_within's git ended.
+#[derive(Debug, PartialEq)]
+enum Ran {
+    Ok,
+    Failed,
+    /// It took longer than its limit and was stopped.
+    Late,
+    /// `stop` was set (the member's /stop) and it was stopped.
+    Stopped,
+    /// It was stopped but its group, led by this pid, did not end.
+    Left(u32),
+}
+
+/// Runs git in `dir` with `args` for at most `limit`, or until `stop` is
+/// set; one stopped is stopped with what it started (a fetch's remote
+/// helper).
+fn git_within(dir: &Path, args: &[&str], limit: Duration, stop: Option<&AtomicBool>) -> Ran {
     let mut cmd = std::process::Command::new("git");
     cmd.arg("-C").arg(dir).args(args).env("GIT_TERMINAL_PROMPT", "0");
     cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-    let Ok(mut child) = crate::proc::spawn_group(&mut cmd) else { return Some(false) };
+    let Ok(mut child) = crate::proc::spawn_group(&mut cmd) else { return Ran::Failed };
     let end = std::time::Instant::now() + limit;
-    let ok = loop {
+    let ran = loop {
         match child.try_wait() {
-            Ok(Some(status)) => break Some(status.success()),
-            Ok(None) if std::time::Instant::now() < end => thread::sleep(Duration::from_millis(20)),
-            _ => {
-                let _ = crate::proc::kill_groups(&[child.id()], false);
-                let _ = child.wait();
-                break None;
+            Ok(Some(status)) => {
+                crate::proc::ended(child.id());
+                return if status.success() { Ran::Ok } else { Ran::Failed };
             }
+            Ok(None) if stop.is_some_and(|s| s.load(Ordering::Relaxed)) => break Ran::Stopped,
+            Ok(None) if std::time::Instant::now() < end => thread::sleep(Duration::from_millis(20)),
+            _ => break Ran::Late,
+        }
+    };
+    // the group; with no kill program, the leader alone
+    if crate::proc::kill_groups(&[child.id()], false).is_err() {
+        let _ = child.kill();
+    }
+    let end = std::time::Instant::now() + END_TIME;
+    let ran = loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break ran,
+            Ok(None) if std::time::Instant::now() < end => thread::sleep(Duration::from_millis(20)),
+            _ => break Ran::Left(child.id()),
         }
     };
     crate::proc::ended(child.id());
-    ok
+    ran
 }
 
 pub(crate) fn git(dir: &Path, args: &[&str]) -> Option<String> {
@@ -2837,12 +2865,47 @@ mod tests {
     #[test]
     fn a_git_call_past_its_limit_is_stopped() {
         let dir = tempfile::tempdir().unwrap();
-        assert_eq!(git_within(dir.path(), &["--version"], Duration::from_secs(10)), Some(true));
-        assert_eq!(git_within(dir.path(), &["no-such-command"], Duration::from_secs(10)), Some(false));
+        assert_eq!(git_within(dir.path(), &["--version"], Duration::from_secs(10), None), Ran::Ok);
+        assert_eq!(git_within(dir.path(), &["no-such-command"], Duration::from_secs(10), None), Ran::Failed);
         // a command that hangs, as a fetch on a network that never answers
         let start = std::time::Instant::now();
-        assert_eq!(git_within(dir.path(), &["-c", "alias.hang=!sleep 30", "hang"], Duration::from_millis(300)), None);
+        assert_eq!(git_within(dir.path(), &["-c", "alias.hang=!sleep 30", "hang"], Duration::from_millis(300), None), Ran::Late);
         assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn a_local_member_s_stop_ends_the_fetch_its_done_waits_on_and_the_task_stays() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        // an origin that never answers, as a network that hangs
+        for args in [&["init", "-q"][..], &["config", "protocol.ext.allow", "always"], &["remote", "add", "origin", "ext::sleep 30"]] {
+            assert!(git(root, args).is_some(), "{args:?}");
+        }
+        let paths = Paths::new(root.to_owned(), root.join("sock"));
+        paths.make_data().unwrap();
+        let db = Database::open(&paths.dsn).unwrap();
+        store::init_schema(&db).unwrap();
+        let hub = Arc::new(Hub::new(Session::new(db).unwrap()).unwrap());
+        let mut ann = Local::join(hub, &paths, "ann").unwrap();
+        let go = AtomicBool::new(false);
+        let task = RawValue::from_string(r#"{"title":"x","claim":true}"#.into()).unwrap();
+        let (text, err) = ann.call("task", Some(&task), "c1", &go);
+        assert!(!err, "{text}");
+        let stop = AtomicBool::new(false);
+        let done = RawValue::from_string(r#"{"id":1,"note":"n","pr":7}"#.into()).unwrap();
+        let start = std::time::Instant::now();
+        let (text, err) = thread::scope(|s| {
+            s.spawn(|| {
+                thread::sleep(Duration::from_millis(300));
+                stop.store(true, Ordering::Relaxed);
+            });
+            ann.call("done", Some(&done), "c2", &stop)
+        });
+        assert!(err && text == "PR #7: git fetch origin pull/7/head was stopped by /stop. Call done again.", "{text}");
+        assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+        let sql = RawValue::from_string(r#"{"sql":"SELECT status FROM tasks WHERE id = 1"}"#.into()).unwrap();
+        let (text, err) = ann.call("query", Some(&sql), "c3", &go);
+        assert!(!err && text.contains("claimed"), "{text}");
     }
 
     #[test]
@@ -2857,15 +2920,16 @@ mod tests {
         assert!(hub.online_slot("ann").is_some());
         assert!(Local::join(hub.clone(), &paths, "ann").is_err(), "one connection a member");
         hub.post("bob", "question", "@ann does it build?").unwrap();
-        let (text, err) = ann.call("read", None, "c1");
+        let stop = &AtomicBool::new(false);
+        let (text, err) = ann.call("read", None, "c1", stop);
         assert!(!err && text.contains("does it build?"), "{text}");
         let post = RawValue::from_string(r#"{"kind":"answer","body":"it builds"}"#.into()).unwrap();
-        let (text, err) = ann.call("post", Some(&post), "c2");
+        let (text, err) = ann.call("post", Some(&post), "c2", stop);
         assert!(!err, "{text}");
         hub.post("bob", "question", "@ann and the tests?").unwrap();
-        let (text, err) = ann.call("read", None, "c3");
+        let (text, err) = ann.call("read", None, "c3", stop);
         assert!(!err && text.contains("and the tests?") && !text.contains("it builds"), "{text}");
-        let (text, err) = ann.call("wait", None, "c4");
+        let (text, err) = ann.call("wait", None, "c4", stop);
         assert!(err && text == MANAGED_WAIT, "{text}");
         let seen = ann.conn.seen();
         drop(ann);
