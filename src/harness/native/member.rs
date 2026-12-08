@@ -144,9 +144,11 @@ struct Own {
     /// Where its requests go: the service, or a test's fake one.
     url: String,
     session: String,
-    /// The session's kept instructions, and this start's (turn::Member).
+    /// The session's kept instructions (turn::Member).
     instructions: String,
-    fresh: String,
+    /// What its fresh instructions are made of, besides its name and dir.
+    place: String,
+    root: PathBuf,
     model: Option<String>,
     effort: Option<String>,
     mode: String,
@@ -166,7 +168,8 @@ const PROJECT_DOC_MAX: usize = 32 * 1024;
 /// The project's AGENTS.md, which the codex CLI gives its model and a
 /// native member has from here: its worktree `dir`'s, else the main
 /// checkout `root`'s (a file kept out of git is only there). It is read
-/// once at the start, so the instructions stay the same for the session.
+/// for a new session and at a compaction: between them, the session's
+/// instructions stay the same bytes.
 fn project_doc(dir: &Path, root: &Path) -> Option<String> {
     [dir, root].iter().find_map(|d| doc_start(&d.join("AGENTS.md")))
 }
@@ -200,13 +203,13 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         (Some(s), Some(at)) => fork(&store, s, at, new)?,
         _ => resume(&store, &home, l.session, new)?,
     };
-    let fresh = instructions(l);
     let instructions = match store.prompt_of(&session).map_err(io::Error::other)? {
         Some(kept) => kept,
         // a new session, or one from before they were kept (950)
         None => {
+            let fresh = instructions(l.name, l.place, l.dir, &l.paths.root);
             store.prompt_set(&session, &fresh).map_err(io::Error::other)?;
-            fresh.clone()
+            fresh
         }
     };
     let own = Own {
@@ -216,7 +219,8 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         url: format!("{url}/responses"),
         session,
         instructions,
-        fresh,
+        place: l.place.to_owned(),
+        root: l.paths.root.clone(),
         model: l.model.map(str::to_owned),
         effort: l.effort.map(str::to_owned),
         mode: l.mode.to_owned(),
@@ -254,11 +258,12 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     Ok(Started { proc: Box::new(Native { cmds: Some(cmds), answers, stop, cut, sent: 0, thread: Some(thread) }), prompt: None, resuming: false })
 }
 
-/// What member `l`'s model is told before its conversation.
-fn instructions(l: &Launch) -> String {
-    let brief = crate::mcp::codex_brief(crate::mcp::BRIEF).replace("{name}", l.name).replace("{idle}", crate::mcp::IDLE_MANAGED);
-    let mut instructions = format!("{BASE}\n\n{}", super::super::codex::instructions(&brief, l.place, super::super::codex::users().as_deref()));
-    if let Some(doc) = project_doc(l.dir, &l.paths.root) {
+/// What member `name`'s model is told before its conversation, now: its
+/// place in the group and its worktree `dir`'s AGENTS.md (else `root`'s).
+fn instructions(name: &str, place: &str, dir: &Path, root: &Path) -> String {
+    let brief = crate::mcp::codex_brief(crate::mcp::BRIEF).replace("{name}", name).replace("{idle}", crate::mcp::IDLE_MANAGED);
+    let mut instructions = format!("{BASE}\n\n{}", super::super::codex::instructions(&brief, place, super::super::codex::users().as_deref()));
+    if let Some(doc) = project_doc(dir, root) {
         instructions.push_str("\n\nThe project's own instructions (its AGENTS.md):\n\n");
         instructions.push_str(&doc);
     }
@@ -281,7 +286,7 @@ fn btw(l: &Launch, side: SideQuestion) -> io::Result<SideRun> {
     items.push(item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": super::super::side_prompt(&side)}]})));
     // the session's own instructions, so the prompt cache serves its prefix;
     // nothing is kept here
-    let instructions = store.prompt_of(side.session).map_err(io::Error::other)?.unwrap_or_else(|| instructions(l));
+    let instructions = store.prompt_of(side.session).map_err(io::Error::other)?.unwrap_or_else(|| instructions(l.name, l.place, l.dir, &l.paths.root));
     let (session, effort, name) = (side.session.to_owned(), l.effort.map(str::to_owned), l.name.to_owned());
     let url = format!("{url}/responses");
     Ok(SideRun::Exchange(Box::new(move || {
@@ -445,8 +450,8 @@ fn turn(
         data: &own.data,
         store: &own.store,
         tools: &mut own.collab,
-        instructions: &own.instructions,
-        fresh: &own.fresh,
+        instructions: &mut own.instructions,
+        fresh: &|| instructions(&own.name, &own.place, &own.dir, &own.root),
         answers,
         stop,
         context: own.context,
@@ -487,13 +492,8 @@ fn turn(
             hold(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: 0.0, window: 0, error });
         }
     }
-    // a compaction moved the session to this start's instructions
-    let renewed = std::ptr::eq(m.instructions, own.fresh.as_str()) && own.instructions != own.fresh;
     own.context = m.context;
     own.auto = m.auto;
-    if renewed {
-        own.instructions.clone_from(&own.fresh);
-    }
     if let Some(id) = reply_id(items) {
         emit(AgentEvent::Reply(id));
     }
@@ -625,7 +625,8 @@ mod tests {
             url: "http://127.0.0.1:1/v1/responses".into(),
             session: "s1".into(),
             instructions: BASE.into(),
-            fresh: BASE.into(),
+            place: String::new(),
+            root: dir.path().into(),
             model: None,
             effort: None,
             mode: "auto".into(),
@@ -746,29 +747,15 @@ mod tests {
 
     #[test]
     fn the_instructions_hold_the_project_s_agents_md() {
-        // start and btw both send instructions(l), so /btw's prefix is the
-        // member's byte for byte and the prompt cache serves it
+        // the same file makes the same bytes, so a prefix made from them
+        // stays in the prompt cache
         let (dir, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let paths = crate::paths::Paths::new(root.path().to_owned(), root.path().join("sock"));
-        let l = Launch {
-            name: "ann",
-            dir: dir.path(),
-            paths: &paths,
-            model: None,
-            effort: None,
-            session: None,
-            origin: None,
-            rewind_at: None,
-            place: "",
-            mode: "auto",
-            group: None,
-            hub: None,
-        };
-        assert!(!instructions(&l).contains("AGENTS.md"));
+        let now = || instructions("ann", "", dir.path(), root.path());
+        assert!(!now().contains("AGENTS.md"));
         std::fs::write(dir.path().join("AGENTS.md"), "worktree rules").unwrap();
-        let said = instructions(&l);
+        let said = now();
         assert!(said.ends_with("The project's own instructions (its AGENTS.md):\n\nworktree rules"), "{said}");
-        assert_eq!(said, instructions(&l));
+        assert_eq!(said, now());
     }
 
     #[test]
@@ -848,7 +835,7 @@ mod tests {
         // it goes on with the instructions its prefix was sent with (950)
         assert_eq!(store.prompt_of("s2").unwrap().as_deref(), Some("you are @ann"));
         // a compaction since replaced the reply: a new empty session, and why
-        store.items_set("s1", &[raw(r#"{"type":"message","role":"user","content":"two"}"#), raw(r#"{"type":"compaction"}"#)]).unwrap();
+        store.items_set("s1", &[raw(r#"{"type":"message","role":"user","content":"two"}"#), raw(r#"{"type":"compaction"}"#)], None).unwrap();
         let (session, items, gone) = fork(&store, "s1", &at, || "s3".into()).unwrap();
         assert_eq!((session.as_str(), items.len()), ("s3", 0));
         assert!(gone.is_some_and(|w| w.contains("compaction")));

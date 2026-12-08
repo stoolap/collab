@@ -520,7 +520,9 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     // /compact: the first task of the session (/clear's above) stays word
     // for word, and the decisions the user keeps now come once, beside
     // the summary (945); the compaction's request goes with the session's
-    // instructions, the next with the new name's (950, fable #9661)
+    // instructions, the next with the new name's and the AGENTS.md as it
+    // is now, changed while the member runs (950, fable #9661)
+    std::fs::write(root.join("AGENTS.md"), "Run the check first.").unwrap();
     fake.then(Reply::Sse(answer("the work so far")));
     let n = fake.requests();
     a.compact().unwrap();
@@ -538,7 +540,8 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     assert!(after[standing].contains("no sed in the worktree") && after[standing].contains("commit with -F"), "{}", after[standing]);
     assert!(after[standing + 1].contains("the work so far"), "{after:?}");
     let renewed = fields(&fake.body(n))["instructions"].get().to_owned();
-    assert!(renewed.contains("You are @ann") && !fields(&renamed)["instructions"].get().contains("You are @ann"), "{renewed}");
+    assert!(renewed.contains("You are @ann") && renewed.contains("Run the check first."), "{renewed}");
+    assert!(!fields(&renamed)["instructions"].get().contains("You are @ann"));
     // and a restart after it keeps the new ones
     a.kill();
     a.on_exit();

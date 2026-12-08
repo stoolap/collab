@@ -200,11 +200,11 @@ pub struct Member<'a> {
     pub store: &'a Session,
     pub tools: &'a mut dyn Tools,
     /// The session's instructions, the same bytes for each request.
-    pub instructions: &'a str,
-    /// The instructions as they are now (its name, AGENTS.md): a
+    pub instructions: &'a mut String,
+    /// Makes the instructions as they are now (its name, AGENTS.md): a
     /// compaction, which sends a new prefix anyway, moves the session to
     /// them (fable #9661).
-    pub fresh: &'a str,
+    pub fresh: &'a dyn Fn() -> String,
     pub answers: &'a Receiver<Answered>,
     pub stop: &'a AtomicBool,
     /// The tokens its context held after the last answer.
@@ -755,17 +755,15 @@ impl Member<'_> {
             let at = new.len() - 1;
             new.insert(at, item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": standing}]})));
         }
-        self.store.items_set(self.session, &new).map_err(|e| format!("collab cannot keep the compaction: {e}"))?;
-        *items = new;
-        self.auto = true;
         // the next request's prefix is new anyway: it takes the
-        // instructions as they are now; one not kept stays as it was (950)
-        if self.instructions != self.fresh {
-            match self.store.prompt_set(self.session, self.fresh) {
-                Ok(()) => self.instructions = self.fresh,
-                Err(e) => crate::log!("collab: keeping @{}'s instructions: {e}", self.name),
-            }
+        // instructions as they are now, kept with the items or neither (950)
+        let fresh = Some((self.fresh)()).filter(|f| f != self.instructions);
+        self.store.items_set(self.session, &new, fresh.as_deref()).map_err(|e| format!("collab cannot keep the compaction: {e}"))?;
+        *items = new;
+        if let Some(f) = fresh {
+            *self.instructions = f;
         }
+        self.auto = true;
         emit(AgentEvent::Compacted { auto, before: std::mem::take(&mut self.context), after: 0 });
         Ok(())
     }
@@ -1018,8 +1016,8 @@ mod tests {
             data: data.path(),
             store,
             tools: &mut tools,
-            instructions: "Work.",
-            fresh: "Work.",
+            instructions: &mut "Work.".to_owned(),
+            fresh: &|| "Work.".to_owned(),
             answers: &rx,
             stop,
             context: 0,
@@ -1186,6 +1184,55 @@ mod tests {
         assert_eq!(reqs[2]["input"][2]["content"][0]["text"], format!("{SUMMARY}\nthe work so far"));
         assert_eq!(kept(&store), texts(&r.items));
         assert_eq!(r.items.len(), 4, "the user's message, the decisions, the summary and the answer");
+    }
+
+    #[test]
+    fn a_compaction_moves_to_the_instructions_as_they_are_now_kept_with_its_items_or_neither() {
+        let db = stoolap::Database::open_in_memory().unwrap();
+        store::init_schema(&db).unwrap();
+        let store = Session::new(db.clone()).unwrap();
+        let old = vec![item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hi"}]}))];
+        store.items_add("s1", &old).unwrap();
+        store.prompt_set("s1", "You are @alice.").unwrap();
+        let (url, got) = server(vec![Some(summed(&[], "sum")), Some(summed(&[], "sum"))]);
+        let mut login = super::super::auth::Token("t".into());
+        let mut instructions = "You are @alice.".to_owned();
+        let mut m = Member {
+            url: &url,
+            login: &mut login,
+            name: "ann",
+            session: "s1",
+            dir: Path::new("."),
+            data: Path::new("."),
+            store: &store,
+            tools: &mut NoTools(Vec::new()),
+            instructions: &mut instructions,
+            fresh: &|| "You are @ann.".to_owned(),
+            answers: &channel().1,
+            stop: &AtomicBool::new(false),
+            context: 0,
+            auto: true,
+            turn: 7,
+            seq: 0,
+        };
+        let set = Settings { model: "gpt-test", effort: None, mode: "auto", window: None };
+        let specs = specs(&[]);
+        // the instructions cannot be kept: nor are the items, and the
+        // member goes on as it was
+        db.execute("DROP TABLE native_prompts", ()).unwrap();
+        let mut items = old.clone();
+        let failed = m.compact(&set, &specs, &mut items, false, &mut |_| {}).unwrap_err();
+        assert!(failed.contains("collab cannot keep the compaction"), "{failed}");
+        assert_eq!((texts(&items), kept(&store)), (texts(&old), texts(&old)));
+        assert_eq!(m.instructions.as_str(), "You are @alice.");
+        // kept: the summary's request still sends the old ones, as its
+        // prefix is the conversation's; the next request the new ones
+        store::init_schema(&db).unwrap();
+        m.compact(&set, &specs, &mut items, false, &mut |_| {}).unwrap();
+        assert_eq!(kept(&store), texts(&items));
+        assert_eq!(m.instructions.as_str(), "You are @ann.");
+        assert_eq!(store.prompt_of("s1").unwrap().as_deref(), Some("You are @ann."));
+        assert!(got.lock().unwrap().iter().all(|r| r["instructions"] == "You are @alice."));
     }
 
     /// `req`'s headers name `session` as its session and thread, and none
@@ -1798,8 +1845,8 @@ mod tests {
             data: Path::new("."),
             store: &store,
             tools: &mut NoTools(Vec::new()),
-            instructions: "Work.",
-            fresh: "Work.",
+            instructions: &mut "Work.".to_owned(),
+            fresh: &|| "Work.".to_owned(),
             answers: &channel().1,
             stop: &AtomicBool::new(false),
             context: 0,
@@ -1841,8 +1888,8 @@ mod tests {
             data: Path::new("."),
             store: &store,
             tools: &mut NoTools(Vec::new()),
-            instructions: "Work.",
-            fresh: "Work.",
+            instructions: &mut "Work.".to_owned(),
+            fresh: &|| "Work.".to_owned(),
             answers: &channel().1,
             stop: &stop,
             context: 0,

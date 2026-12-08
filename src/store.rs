@@ -935,11 +935,18 @@ impl Session {
     }
 
     /// Puts `items` in place of `session`'s conversation (a compaction),
-    /// all or none.
-    pub fn items_set(&self, session: &str, items: &[Box<RawValue>]) -> Result<()> {
+    /// and `instructions`, if any, in place of its own: all or none.
+    pub fn items_set(&self, session: &str, items: &[Box<RawValue>], instructions: Option<&str>) -> Result<()> {
         self.db.execute("BEGIN", ())?;
-        let set =
-            self.items_drop.execute((session,)).map(drop).and_then(|()| items.iter().try_for_each(|i| self.item_add.execute((session, i.get())).map(drop)));
+        let set = self
+            .items_drop
+            .execute((session,))
+            .map(drop)
+            .and_then(|()| items.iter().try_for_each(|i| self.item_add.execute((session, i.get())).map(drop)))
+            .and_then(|()| match instructions {
+                Some(text) => self.prompt_drop.execute((session,)).and_then(|_| self.prompt_add.execute((session, text))).map(drop),
+                None => Ok(()),
+            });
         match set {
             Ok(()) => self.db.execute("COMMIT", ()).map(drop),
             Err(e) => {
@@ -1706,10 +1713,19 @@ mod tests {
         s.items_of("s3", &mut got).unwrap();
         assert_eq!(got.len(), 1, "a rolled back item was kept");
         // a compaction's list takes the place of the conversation, in its order
-        s.items_set("s2", &[raw(r#"{"n":"a"}"#), raw(r#"{"n":"b"}"#)]).unwrap();
+        s.items_set("s2", &[raw(r#"{"n":"a"}"#), raw(r#"{"n":"b"}"#)], None).unwrap();
         let mut got = Vec::new();
         s.items_of("s2", &mut got).unwrap();
         assert_eq!(got.iter().map(|i| i.get()).collect::<Vec<_>>(), [r#"{"n":"a"}"#, r#"{"n":"b"}"#]);
+        assert_eq!(s.prompt_of("s2").unwrap().as_deref(), Some("other"));
+        // with new instructions, both or neither (950)
+        s.items_set("s2", &[raw(r#"{"n":"c"}"#)], Some("you are @bob")).unwrap();
+        assert_eq!(s.prompt_of("s2").unwrap().as_deref(), Some("you are @bob"));
+        s.db.execute("DROP TABLE native_prompts", ()).unwrap();
+        assert!(s.items_set("s2", &[raw(r#"{"n":"d"}"#)], Some("you are @cy")).is_err());
+        let mut got = Vec::new();
+        s.items_of("s2", &mut got).unwrap();
+        assert_eq!(got.iter().map(|i| i.get()).collect::<Vec<_>>(), [r#"{"n":"c"}"#], "the items went without their instructions");
     }
 
     #[test]
