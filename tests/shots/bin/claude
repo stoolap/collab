@@ -13,8 +13,10 @@ case " $* " in
 esac
 # its collab server joins, as a real claude's does: collab holds the first
 # message until it has (JOIN_WAIT, 10 s of real time, longer than a scenario waits)
+# $COLLAB_MEMBER.scripted, if there: NAME.sh calls collab as this member
+# (mcp.sh), which a joined server would have refused, so it joins none
 mcp=$(printf '%s\n' "$@" | grep -m1 '"mcpServers"')
-if [ -n "$mcp" ]; then
+if [ -n "$mcp" ] && [ ! -f "$SHOTS_PLAYS/$COLLAB_MEMBER.scripted" ]; then
   exe=$(printf '%s' "$mcp" | sed 's/.*"command":"\([^"]*\)".*/\1/')
   args=$(printf '%s' "$mcp" | sed 's/.*"args":\[\([^]]*\)\].*/\1/' | tr -d '"' | tr ',' ' ')
   trap 'pkill -P $$' EXIT

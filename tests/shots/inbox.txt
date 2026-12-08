@@ -7,7 +7,7 @@ run "sleep 19" done
 close
 settle 3
 shot stream
-click 120 664
+click 463 647
 wait 3000
 move 600 300
 wait 800

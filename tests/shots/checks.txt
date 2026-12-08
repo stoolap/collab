@@ -1,7 +1,6 @@
 # a check collab runs: its row over the composer, with how long it runs,
-# until it passes or fails
-type "@ann go"
-key Return
+# until it passes or fails; ann is not started, as a started member holds
+# her name and checks.sh's calls as her would be refused
 settle 1
 # real time for ann's commit, task, claim and done
 split down
