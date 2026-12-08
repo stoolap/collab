@@ -356,6 +356,25 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     }
     assert!(fake.head(n).contains(&named), "the session's headers changed over the restart: {}", fake.head(n));
 
+    // /clear starts a fresh conversation, without any of the old items.
+    // The old process's exit event changes Idle to Exited before the next tell.
+    for _ in rx.try_iter() {}
+    assert!(a.clear());
+    loop {
+        if matches!(rx.recv_timeout(Duration::from_secs(5)).unwrap().1, AgentEvent::Exited) {
+            a.on_exit();
+            break;
+        }
+    }
+    let n = fake.requests();
+    let (text, failed) = tell(&mut a, "Start fresh.", &paths, &opts, &tx, &rx);
+    assert!(failed.is_none(), "cleared: {text:?} {failed:?}");
+    let fresh = a.session.clone().expect("no new session");
+    assert_ne!(fresh, session);
+    let items = input(&fake.body(n));
+    assert!(items.iter().all(|i| !i.contains("Which file was it?") && !i.contains("Reply with PONG.")), "old items after /clear: {items:?}");
+    assert_eq!(fields(&fake.body(n))["prompt_cache_key"].get(), format!("\"{fresh}\""));
+
     // the plan's refusals, as the errors page says to meet them
     let error = |code: &str, param: &str| serde_json::json!({"error": {"code": code, "message": "m", "param": param}});
     // usage not available now: sent again after a wait, and the turn goes on
