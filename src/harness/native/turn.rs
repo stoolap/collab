@@ -813,7 +813,11 @@ impl Member<'_> {
 
     /// The person asked on the card; why not if refused or stopped.
     fn ask(&self, p: &Pending, args: &Value, emit: &mut dyn FnMut(AgentEvent)) -> Option<String> {
-        let (tool, input) = shown(&p.name, args, self.dir);
+        // an approval runs the whole patch: its card shows all of it
+        let (tool, input) = match &*p.name {
+            "apply_patch" => patch::asked(args["patch"].as_str().unwrap_or_default(), self.dir),
+            _ => shown(&p.name, args, self.dir),
+        };
         emit(AgentEvent::Ask { request_id: p.id.clone(), tool, input, suggestions: Value::Null });
         loop {
             if self.stop.load(Ordering::Relaxed) {
@@ -1597,6 +1601,28 @@ mod tests {
         let names: Vec<&str> =
             reqs[3]["input"].as_array().unwrap().iter().filter(|i| i["type"] == "function_call").filter_map(|i| i["name"].as_str()).collect();
         assert_eq!(names, ["apply_patch", "apply_patch", "post"]);
+    }
+
+    #[test]
+    fn a_patch_asked_shows_each_file_it_changes() {
+        // astra's 948 review: an approval runs the whole patch, so its card
+        // names every file, a move's new path too, and holds the patch whole
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+        let patch = "*** Begin Patch\n*** Update File: a.txt\n*** Move to: c.txt\n@@\n-one\n+ONE\n*** Add File: b.txt\n+two\n*** End Patch";
+        let (url, _got) = server(vec![Some(calls("p1", "apply_patch", serde_json::json!({"patch": patch}))), Some(answer("ok"))]);
+        let r = turn(&url, dir.path(), &db(), "default", &AtomicBool::new(false), |_| {});
+        let asked: Vec<(&str, &Value)> =
+            r.events.iter().filter_map(|e| if let AgentEvent::Ask { tool, input, .. } = e { Some((&**tool, input)) } else { None }).collect();
+        let [(tool, input)] = asked[..] else { panic!("{asked:?}") };
+        assert_eq!((tool, &input["file_path"]), ("Edit", &Value::from(dir.path().join("a.txt").display().to_string())));
+        assert_eq!(input["changes"], serde_json::json!(["move a.txt to c.txt", "add b.txt"]));
+        assert_eq!(input["patch"], patch);
+        // the card's line, the one both screens show, names them all
+        let line = crate::agents::summary(tool, input, dir.path());
+        assert_eq!(line, "Edit move a.txt to c.txt, add b.txt");
+        // refused: nothing changed
+        assert!(!dir.path().join("b.txt").exists() && !dir.path().join("c.txt").exists());
     }
 
     #[test]

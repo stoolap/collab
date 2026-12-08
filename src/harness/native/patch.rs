@@ -128,6 +128,27 @@ pub fn shown(patch: &str, root: &Path) -> (String, serde_json::Value) {
     }
 }
 
+/// The patch as its permission card asks it: `shown`'s first file, then
+/// each file it changes by what it does ("move a.rs to b.rs"), and the
+/// patch whole, as an approval runs all of it.
+pub fn asked(patch: &str, root: &Path) -> (String, serde_json::Value) {
+    let (tool, mut input) = shown(patch, root);
+    let changes: Vec<String> = parse(patch)
+        .unwrap_or_default()
+        .iter()
+        .map(|h| match h {
+            Hunk::Add { path, .. } => format!("add {path}"),
+            Hunk::Delete { path } => format!("delete {path}"),
+            // not " → ": a card's line says its result after that
+            Hunk::Update { path, to: Some(to), .. } => format!("move {path} to {to}"),
+            Hunk::Update { path, to: None, .. } => format!("update {path}"),
+        })
+        .collect();
+    input["changes"] = changes.into();
+    input["patch"] = patch.into();
+    (tool, input)
+}
+
 /// `rel` in `root`, refused if it could leave it: absolute, `..`, or
 /// through a link that leads out.
 fn inside(root: &Path, rel: &str) -> Result<PathBuf, String> {

@@ -1303,6 +1303,10 @@ pub fn summary(name: &str, input: &Value, dir: &Path) -> String {
     };
     let what = match name {
         "Bash" => heredoc_arg(field("command")).unwrap_or_else(|| field("command").to_owned()),
+        // a native member's patch asked: each file it changes (task 948)
+        "Write" | "Edit" | "MultiEdit" if input["changes"].is_array() => {
+            input["changes"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
+        }
         "Read" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit" => path("file_path"),
         "Grep" | "Glob" => field("pattern").to_owned(),
         "WebFetch" => field("url").to_owned(),
