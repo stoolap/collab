@@ -3316,8 +3316,17 @@ fn the_user_s_message_to_no_one_wakes_the_advisors_first() {
     let id = say(&mut app, "add a parser", &[]);
     let w = woken(&mut app);
     assert_eq!(w.len(), 1, "{w:?}");
-    assert!(w[0].starts_with("bob: ") && w[0].contains("add a parser\n\nPlan it and add its tasks; the writer claims them. Call `read`"), "{w:?}");
+    assert!(w[0].starts_with("bob: ") && w[0].contains("add a parser\n\nPlan it and add its tasks; the writer claims them.\n\nCall `read`"), "{w:?}");
     assert!(app.hub.seen("alice") == seen && seen < id);
+    // delivered with its read, the wake is cut to its first line; what it
+    // tells the advisor to do stays, as the read does not have it
+    let text = w[0].strip_prefix("bob: ").unwrap().to_owned();
+    assert_eq!(
+        agents::woken(&[(id, text)], "the read"),
+        format!(
+            "[collab] #{id} @semih wrote to everyone.\n\nPlan it and add its tasks; the writer claims them.\n\nYour read, done for you (no need to call read now):\nthe read"
+        )
+    );
     // two advisors: both
     app.hub.set_role("carol", Some(Role::Advisor));
     say(&mut app, "add a checker", &[]);
@@ -3328,15 +3337,57 @@ fn the_user_s_message_to_no_one_wakes_the_advisors_first() {
     assert!(w.len() == 1 && w[0].starts_with("alice: ") && !w[0].contains("Plan it"), "{w:?}");
     say(&mut app, "@all look", &["all"]);
     assert_eq!(woken(&mut app).len(), 3);
-    // the advisors exited or removed: everyone, as before (a waiting
-    // restart holds the exited one's wake, which starts no process here)
+    // an advisor not started yet (after a restart, one that holds nothing)
+    // is started by it, as by any wake: only it (a waiting restart holds
+    // the wake, which starts no process here)
+    app.waiting = true;
+    app.agents[1].status = Status::NotStarted;
+    app.agents[2].status = Status::NotStarted;
+    say(&mut app, "add tests", &[]);
+    let w: Vec<String> = app.held.drain(..).map(|(n, _, t)| format!("{n}: {t}")).collect();
+    assert!(w.len() == 2 && w.iter().all(|t| t.contains("Plan it") && !t.starts_with("alice")), "{w:?}");
+    // the advisors exited or removed: everyone, as before
     app.agents[1].status = Status::Exited;
     app.agents[2].removed = true;
-    app.waiting = true;
     say(&mut app, "add docs", &[]);
     let mut w = woken(&mut app);
     w.extend(app.held.drain(..).map(|(n, _, t)| format!("{n}: {t}")));
     assert!(w.len() == 2 && w.iter().all(|t| !t.contains("Plan it")), "{w:?}");
+}
+
+/// What the user's post to no one costs to hand out, with no advisor:
+/// `cargo test -q --lib user_post_cost -- --ignored --nocapture`, run
+/// alone for the allocations.
+#[test]
+#[ignore]
+fn user_post_cost() {
+    let mut app = App::offline(&["alice", "bob", "carol"]);
+    for a in &mut app.agents {
+        a.status = Status::Working;
+    }
+    let n = 2000u32;
+    let mut took = Duration::ZERO;
+    let mut allocs = 0;
+    for i in 0..n {
+        let p = Posted {
+            id: i64::from(i) + 1,
+            author: "semih".into(),
+            kind: "say".into(),
+            body: "add a parser".into(),
+            mentions: Vec::new(),
+            about: Default::default(),
+        };
+        let start = Instant::now();
+        let before = crate::ALLOCS.load(std::sync::atomic::Ordering::Relaxed);
+        app.posted(p);
+        allocs += crate::ALLOCS.load(std::sync::atomic::Ordering::Relaxed) - before;
+        took += start.elapsed();
+        for a in &mut app.agents {
+            a.queue.clear();
+        }
+        app.entries.clear();
+    }
+    println!("{:?}, {} allocations per post", took / n, allocs as f64 / f64::from(n));
 }
 
 #[test]

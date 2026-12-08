@@ -1052,17 +1052,25 @@ collab posts it, a member reviews it, the user approves it, and your next turn a
 /// read cannot be had.
 pub const READ_FIRST: &str = "\n\nCall `read` first: it has everything new in the group and the task board.";
 
+/// What an advisor's wake for the user's message to no one adds, after the
+/// message (semih #8973, fable #8993).
+pub const PLAN_IT: &str = "\n\nPlan it and add its tasks; the writer claims them.";
+
 /// What a member is told with its read: each message's wake ("[collab] #7
 /// @ann wrote to you:\nbody\n\nCall `read` first…", `items` about message 7)
 /// is cut to its first line, as the read after it has the message whole;
-/// collab's own word (about 0) stays as it is. Saves the member a read.
+/// collab's own word (about 0) stays as it is; so does an advisor's
+/// PLAN_IT, which the read does not have. Saves the member a read.
 pub fn woken(items: &[(i64, String)], read: &str) -> String {
     let mut out = String::new();
     for (about, t) in items {
         match t.split_once(":\n").filter(|_| *about > 0) {
-            Some((head, _)) => {
+            Some((head, rest)) => {
                 out.push_str(head);
                 out.push('.');
+                if rest.strip_suffix(READ_FIRST).is_some_and(|r| r.ends_with(PLAN_IT)) {
+                    out.push_str(PLAN_IT);
+                }
             }
             None => out.push_str(t),
         }

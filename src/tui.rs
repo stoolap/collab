@@ -2098,15 +2098,16 @@ impl App {
         if p.author == human && got {
             self.reached.insert(p.id);
         }
+        let whom = if all || p.mentions.iter().any(|m| m == "all") { "everyone" } else { "you" };
+        let plan_it = if plan { agents::PLAN_IT } else { "" };
         for i in targets {
-            let text = format!(
-                "[collab] #{} @{} wrote to {}:\n{}\n\n{}Call `read` first: it has everything new in the group and the task board.",
-                p.id,
-                p.author,
-                if all || p.mentions.iter().any(|m| m == "all") { "everyone" } else { "you" },
-                p.body,
-                if plan { "Plan it and add its tasks; the writer claims them. " } else { "" }
-            );
+            // sized once: the text is built in one allocation
+            use std::fmt::Write as _;
+            let mut text = String::with_capacity(48 + p.author.len() + p.body.len() + plan_it.len() + agents::READ_FIRST.len());
+            let _ = writeln!(text, "[collab] #{} @{} wrote to {whom}:", p.id, p.author);
+            text.push_str(&p.body);
+            text.push_str(plan_it);
+            text.push_str(agents::READ_FIRST);
             self.tell(i, p.id, text);
         }
     }
