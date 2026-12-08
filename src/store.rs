@@ -352,6 +352,7 @@ pub struct Session {
     prompt_add: Statement,
     prompt_drop: Statement,
     request_add: Statement,
+    side_refused: Statement,
     requests_since: Statement,
     requests_in: Statement,
     set_done_at: Statement,
@@ -551,6 +552,7 @@ impl Session {
                 "INSERT INTO native_requests (name, session, turn, seq, kind, model, effort, input, cached, output, reasoning, status, error, tries, ms) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
             )?,
+            side_refused: db.prepare("SELECT id FROM native_requests WHERE session = $1 AND kind = 'btw' AND error = $2 AND turn >= $3 LIMIT 1")?,
             // from the member's first claim of the task to its done, as its cost
             requests_since: db.prepare(
                 "SELECT COUNT(*), SUM(input), SUM(cached), SUM(output) FROM native_requests WHERE name = $1 \
@@ -1024,6 +1026,14 @@ impl Session {
     /// notice `done`: how many, and their input, cached and output tokens.
     pub fn requests_since(&self, name: &str, task: i64, done: i64) -> Result<[u64; 4]> {
         sums(self.requests_since.query((name, task, done))?)
+    }
+
+    /// Whether a side question of `session` from `since` (unix ms) on was
+    /// refused with `code`: a turn that began before it sends no more.
+    pub fn side_refused(&self, session: &str, code: &str, since: i64) -> Result<bool> {
+        let mut rows = self.side_refused.query((session, code, since))?;
+        let any = rows.advance();
+        rows.error().map_or(Ok(any), Err)
     }
 
     /// The requests of `session`, as requests_since.

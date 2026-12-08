@@ -3368,10 +3368,21 @@ fn the_chatgpt_plan_s_usage_limit_holds_the_member_until_retry() {
     assert!(!app.agents[0].limited);
     // a side question the limit refuses holds the member too, with Retry
     app.btw_answer("alice", "what now?".into(), Err(format!("HTTP 429: {error}")));
-    let ix = app.entries.iter().rposition(|e| e.topic == "failed").unwrap();
-    assert!(app.agents[0].limited && app.entries[ix].text.contains("nothing until you choose Retry"));
+    let ix = app.entries.iter().rposition(|e| e.topic == "btw failed").unwrap();
+    assert!(app.agents[0].limited && app.entries[ix].detail.contains("nothing until you choose Retry"));
+    // a turn that ends meanwhile leaves the side question's Retry be
+    app.agents[0].status = Status::Working;
+    app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
+    assert!(app.agents[0].limited && app.entries[ix].topic == "btw failed");
+    // its Retry asks the question again aside: the member's conversation
+    // is told nothing (astra #9902)
+    let queued = app.agents[0].queue.len();
     app.retry(ix);
-    assert!(!app.agents[0].limited);
+    assert!(!app.agents[0].limited && app.entries[ix].topic == "btw retried");
+    assert_eq!(app.agents[0].queue.len(), queued);
+    assert!(app.agents[0].status == Status::Idle);
+    assert!(!app.entries.iter().any(|e| e.text.contains("Your last turn failed")));
+    assert_eq!(app.entries.last().unwrap().text, "asking @alice aside: what now?");
     // a failure that passes holds nothing
     app.agents[0].status = Status::Working;
     app.agent_event(0, AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: "API Error: 529 Overloaded".into() });

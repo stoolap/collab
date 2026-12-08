@@ -4288,9 +4288,11 @@ impl App {
             }
             // a member's turn that failed on its own: why, in red, and Retry,
             // which tells it to go on; once retried, the button is gone
-            Kind::Info if e.topic == "failed" || e.topic == "retried" => {
+            Kind::Info if matches!(e.topic.as_str(), "failed" | "retried" | "btw failed" | "btw retried") => {
+                // a side question's Retry asks it again aside
+                let said = if e.topic.starts_with("btw") { "side answer" } else { "turn" };
                 let mut head =
-                    vec![ui::span(format!("@{}'s turn failed", e.who)).style(ui::Token::Error), ui::span(format!(" · {}", e.detail)).style(ui::Token::Dim)];
+                    vec![ui::span(format!("@{}'s {said} failed", e.who)).style(ui::Token::Error), ui::span(format!(" · {}", e.detail)).style(ui::Token::Dim)];
                 // when collab tries again on its own
                 if let Some((_, at)) = e.text.split_once("; collab retries at ").filter(|_| e.topic == "failed") {
                     head.push(ui::span(format!(" · retries at {at}")).style(ui::Token::Accent));
@@ -4305,7 +4307,7 @@ impl App {
                     .child(ui::icon("x-circle").key("icon"))
                     .child(ui::text(head).key("head").prop("grow", 1));
                 row = match e.topic.as_str() {
-                    "failed" => row.child(ui::button("Retry").key("retry").on_click(Msg::Retry(i))),
+                    "failed" | "btw failed" => row.child(ui::button("Retry").key("retry").on_click(Msg::Retry(i))),
                     _ => row.child(ui::text(ui::span("retried").style(ui::Token::Dim)).key("retried")),
                 };
                 row.into()

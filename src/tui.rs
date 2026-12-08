@@ -2477,8 +2477,16 @@ impl App {
     /// Retry on a member's failed turn: it is told to go on where it
     /// stopped, once.
     fn retry(&mut self, ix: usize) {
-        let Some(e) = self.entries.get_mut(ix).filter(|e| e.topic == "failed") else { return };
+        let Some(e) = self.entries.get_mut(ix).filter(|e| e.topic == "failed" || e.topic == "btw failed") else { return };
         let Some(i) = e.agent.filter(|&i| !self.agents[i].removed) else { return };
+        // a side question's: it is asked again aside, and the member's
+        // conversation is told nothing (astra #9902)
+        if e.topic == "btw failed" {
+            e.topic = "btw retried".into();
+            let ask = format!("@{} {}", self.agents[i].name, e.text);
+            self.agents[i].limited = false;
+            return self.btw(&ask);
+        }
         e.topic = "retried".into();
         let text = format!("[collab] Your last turn failed ({}). Go on from where you stopped.", e.detail);
         // the person's Retry ends a usage limit's hold: what waited goes too
@@ -4637,9 +4645,9 @@ impl App {
             {
                 self.agents[i].limited = true;
                 self.retries.remove(name);
-                let text = format!("@{name}'s side answer failed: {e}; collab sends @{name} nothing until you choose Retry");
-                let ix = self.entry(name, Some(i), Kind::Info, text, e);
-                self.entries[ix].topic = "failed".into();
+                // its text is the question: Retry asks it again aside
+                let ix = self.entry(name, Some(i), Kind::Info, question, format!("{e}; collab sends @{name} nothing until you choose Retry"));
+                self.entries[ix].topic = "btw failed".into();
                 return;
             }
             Err(e) => return self.error(format!("@{name}'s side answer failed: {e}")),

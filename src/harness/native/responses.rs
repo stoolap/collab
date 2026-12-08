@@ -48,7 +48,7 @@ const REQUEST_ID: &str = "x-request-id";
 /// What a refusal with `code` means for the member, as the service's
 /// errors page says (developers.openai.com/siwc/token-sharing-open-source/
 /// errors-and-recovery); none for a code the page does not name.
-fn meaning(code: &str, param: Option<&str>) -> Option<String> {
+pub(super) fn meaning(code: &str, param: Option<&str>) -> Option<String> {
     Some(match code {
         // the code stays in the text: collab then sends nothing until the
         // person chooses Retry, and guesses no reset time (tui retry_after)

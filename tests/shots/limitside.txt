@@ -1,0 +1,12 @@
+# A side question the ChatGPT plan's usage limit refuses (task 958, astra
+# #9902), with MODEL=native/gpt-6.2-sol: limitside.py answers ann's turn,
+# then refuses the /btw with subscription_sharing_usage_limit_exceeded. The
+# side answer's failed line has Retry, which asks it again aside, and the
+# Manage usage address whole
+type "@ann run the tests"
+key Return
+settle 8
+type "/btw @ann what is left?"
+key Return
+settle 2
+shot failed

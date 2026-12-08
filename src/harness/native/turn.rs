@@ -503,6 +503,12 @@ impl Member<'_> {
     /// Sends `body`, a request of `kind` (turn or compact), as `send`, and
     /// keeps it in native_requests.
     fn request(&mut self, kind: &str, set: &Settings, body: &[u8], on: impl FnMut(Event<'_>)) -> Result<responses::Usage, Error> {
+        // a side question the plan's usage limit refused in this turn holds
+        // the turn too: no request goes until the person chooses Retry
+        // (astra #9902)
+        if self.store.side_refused(self.session, super::USAGE_LIMIT, self.turn).unwrap_or(false) {
+            return Err(Error::Status(429, responses::meaning(super::USAGE_LIMIT, None).unwrap_or_default()));
+        }
         let (start, mut tried) = (Instant::now(), Tried::default());
         let got = send(self.url, self.login, self.session, body, self.stop, &mut tried, on);
         let row = store::Request { name: self.name, session: self.session, turn: self.turn, seq: self.seq, kind, model: set.model, effort: set.effort };
@@ -1904,6 +1910,43 @@ mod tests {
         let r = send(&url, &mut super::super::auth::Token("t".into()), "s1", b"{}", &AtomicBool::new(false), &mut tried, |_| {});
         assert!(matches!(r, Err(Error::Status(503, _))));
         assert_eq!((got.lock().unwrap().len(), tried.tries), (BUSY.len() + 1, 4));
+    }
+
+    #[test]
+    fn a_side_question_the_usage_limit_refuses_holds_the_turn_s_next_request() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = stoolap::Database::open_in_memory().unwrap();
+        store::init_schema(&db).unwrap();
+        let store = Session::new(db.clone()).unwrap();
+        // a refusal from before the turn began holds nothing: Retry began it
+        let none = responses::Usage::default();
+        let old = store::Request { name: "ann", session: "s1", turn: 0, seq: 0, kind: "btw", model: "gpt-test", effort: None };
+        let ended = store::Ended { usage: &none, status: Some(429), error: Some(super::super::USAGE_LIMIT), tries: 1, ms: 1 };
+        store.request_add(&old, &ended).unwrap();
+        let body = r#"{"error":{"code":"subscription_sharing_usage_limit_exceeded","message":"m"}}"#;
+        let limit = format!("HTTP/1.1 429 No\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+        let (side, asked) = server(vec![Some(limit)]);
+        let post = calls("c1", "post", serde_json::json!({"kind": "answer", "body": "it builds"}));
+        let (url, got) = server(vec![Some(post), Some(answer("ok"))]);
+        // while the turn runs its call, a side question on its own thread
+        // and its own store is refused with the plan's usage limit
+        let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |e| {
+            if matches!(e, AgentEvent::ToolUse { .. }) {
+                let (side, db) = (side.clone(), db.clone());
+                std::thread::spawn(move || {
+                    let store = Session::new(db).unwrap();
+                    let tools = RawValue::from_string("[]".into()).unwrap();
+                    let mut login = super::super::auth::Token("t".into());
+                    aside(&side, &mut login, &store, "ann", "gpt-test", None, "Work.", &[], &tools, "s1", Duration::from_secs(5)).unwrap_err()
+                })
+                .join()
+                .unwrap();
+            }
+        });
+        assert_eq!(r.ran, ["post"]);
+        assert_eq!((asked.lock().unwrap().len(), got.lock().unwrap().len()), (1, 1), "the call's output is not sent");
+        let end = r.events.iter().find_map(|e| if let AgentEvent::TurnEnd { is_error: true, error, .. } = e { Some(error) } else { None });
+        assert!(end.is_some_and(|e| e.contains(super::super::USAGE_LIMIT) && e.contains(super::super::MANAGE_USAGE)), "{end:?}");
     }
 
     /// A sign-in that cannot give a token.

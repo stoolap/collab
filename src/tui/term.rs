@@ -345,10 +345,11 @@ impl App {
                 lines.push(Line::from(first));
                 lines.push(Line::from(vec![pad(), Span::styled(gauge(used, 24), Style::default().fg(color)), Span::raw(format!(" {:.0}%", used * 100.0))]));
             }
-            Kind::Info if e.topic == "failed" || e.topic == "retried" => {
+            Kind::Info if matches!(e.topic.as_str(), "failed" | "retried" | "btw failed" | "btw retried") => {
                 // why, in red, and Retry, which tells it to go on; once retried, said so
                 let mut first = head("✗", Style::default().fg(Color::Red));
-                let said = format!("@{}'s turn failed", e.who);
+                let side = e.topic.starts_with("btw");
+                let said = if side { format!("@{}'s side answer failed", e.who) } else { format!("@{}'s turn failed", e.who) };
                 let at = e.text.split_once("; collab retries at ").filter(|_| e.topic == "failed").map(|(_, at)| format!(" · retries at {at}"));
                 // why gives way, so Retry stays on the line
                 let room = body_w.saturating_sub(said.chars().count() + at.as_ref().map_or(0, |a| a.chars().count()) + 9 + 3);
@@ -358,7 +359,7 @@ impl App {
                     first.push(Span::styled(at, Style::default().fg(Color::Cyan)));
                 }
                 let mut line = Line::from(first);
-                if e.topic == "failed" {
+                if e.topic.ends_with("failed") {
                     let (span, b) = button(&line, "Retry", Msg::Retry(i), 0);
                     line.spans.push(Span::raw("  "));
                     line.spans.push(span);
@@ -367,6 +368,14 @@ impl App {
                     line.spans.push(Span::styled("  retried", dim));
                 }
                 lines.push(line);
+                // the plan's usage page, whole on its own line: the cut
+                // reason above hides it (astra #9902)
+                if e.detail.contains(crate::harness::native::MANAGE_USAGE) {
+                    let mut usage = vec![pad()];
+                    usage.push(Span::styled(format!("{}: ", crate::harness::native::MANAGE_USAGE_LABEL), dim));
+                    usage.push(Span::styled(crate::harness::native::MANAGE_USAGE, Style::default().fg(Color::Cyan)));
+                    lines.push(Line::from(usage));
+                }
             }
             // closing words that repeat the member's post: folded under
             // "after its post", its first two lines showing; a click opens it
