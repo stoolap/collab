@@ -851,6 +851,10 @@ impl Signed {
         Self::before_api_at(Store::here()?)
     }
 
+    pub(crate) fn allows_plan(&self) -> bool {
+        self.rec.scopes.iter().any(|scope| scope == DIRECT)
+    }
+
     fn before_api_at(store: Store) -> Result<Option<Self>, Failure> {
         match store.read()? {
             Some(rec) if rec.access_token.is_some() => Ok(Some(Self { store, rec })),

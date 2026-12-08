@@ -135,7 +135,7 @@ impl super::App {
         if let Some(group) = &mut self.sign_in {
             let had = !group.waiters.is_empty();
             group.waiters.retain(|(i, _)| *i != member);
-            if had && group.waiters.is_empty() {
+            if had && group.waiters.is_empty() && !group.window.using_api_key() {
                 self.sign_in = None;
             }
         }
@@ -191,7 +191,7 @@ impl Window {
     }
 
     pub(super) fn poll(&mut self) -> Option<Result<String, String>> {
-        if Instant::now() >= self.end {
+        if !self.api_key && Instant::now() >= self.end {
             self.worker = None;
             return Some(Err("Sign-in timed out.".into()));
         }
@@ -688,6 +688,24 @@ mod tests {
         app.key(KeyEvent::from(KeyCode::Esc));
         assert!(app.sign_in.is_none());
         assert_eq!(app.input.text(), "keep the draft");
+    }
+
+    #[test]
+    fn an_expired_plan_window_or_departing_waiter_does_not_expose_api_input() {
+        let (mut app, _) = waiting();
+        app.input.set("keep the draft".into());
+        let window = &mut app.sign_in.as_mut().unwrap().window;
+        window.opens_here = true;
+        window.act(Action::ApiKey);
+        window.expire();
+        app.poll_sign_in();
+        app.remove_sign_in_waiter(0);
+        app.remove_sign_in_waiter(1);
+        app.handle(Ev::Paste("sk-test-do-not-send".into()));
+        app.key(KeyEvent::new(KeyCode::Char('1'), KeyModifiers::NONE));
+        assert_eq!(app.sign_in.as_ref().unwrap().window.input, "sk-test-do-not-send1");
+        assert_eq!(app.input.text(), "keep the draft");
+        assert!(app.entries.iter().all(|entry| !entry.text.contains("sk-test-do-not-send")));
     }
 
     #[test]

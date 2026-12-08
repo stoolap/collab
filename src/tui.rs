@@ -1978,7 +1978,9 @@ impl App {
                 self.sign_state();
             }
             Ev::Built(Ok(())) => {
-                self.sign_in = None;
+                if !self.sign_in.as_ref().is_some_and(|group| group.window.using_api_key()) {
+                    self.sign_in = None;
+                }
                 self.building = false;
                 if self.asked.is_some() {
                     self.waiting = true;

@@ -160,7 +160,7 @@ def shot(binary, out, front):
             claude(False)
             home = run("signin", [*expect("Sign in to Claude Code"), "shot choices", *sign_in, *expect("No models are available"),
                                   "shot empty", "key r", *expect("HTTP 403"), "shot error", "key r", *expect("Test model 1"), "shot models",
-                                  "key Escape", *expect("ChatGPT plan: Ready")])
+                                  "key Escape", *expect("OpenAI: ChatGPT plan is ready")])
             pristine(home)
             assert server.exchanges == ["accept"], server.exchanges
             assert server.paths.count("/v1/models") == 3, server.paths
@@ -191,7 +191,7 @@ def shot(binary, out, front):
             before_slow = server.paths.count("/v1/models")
             server.models.append("slow")
             slow = run("slow", [*expect("Sign in to Claude Code"), *sign_in, *expect("Checking models"), "shot loading",
-                                "key Escape", *expect("ChatGPT plan: Ready"), "shot back"], "slow")
+                                "key Escape", *expect("OpenAI: ChatGPT plan is ready"), "shot back"], "slow")
             pristine(slow)
             assert (slow / "codex-login.json").is_file()
             assert not (slow / "codex-models.json").exists()

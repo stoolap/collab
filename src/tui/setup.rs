@@ -31,6 +31,7 @@ use super::signin;
 use super::tsp::Msg;
 use crate::doctor::{ClaudeStatus, probe_claude};
 use crate::harness::login::{Model, Provider};
+use crate::harness::openai::auth::{self, Credential};
 
 const TICK: Duration = Duration::from_millis(50);
 const TITLE: &str = "Set up collab";
@@ -59,32 +60,64 @@ pub(super) enum Start {
 
 enum Route {
     Claude(ClaudeStatus),
-    Provider(Provider, Option<bool>),
+    Provider(Provider, OpenAi),
+}
+
+enum OpenAi {
+    Plan,
+    Api(Option<Vec<String>>),
+    Missing,
+    Unavailable,
+}
+
+impl OpenAi {
+    fn here() -> Self {
+        match auth::credential() {
+            Ok(Credential::Plan(plan)) if plan.allows_plan() => Self::Plan,
+            Ok(Credential::Api { models, .. }) => Self::Api(models),
+            Err(error) if error.need() == crate::harness::login::Need::Missing => Self::Missing,
+            _ => Self::Unavailable,
+        }
+    }
+
+    fn ready(&self) -> bool {
+        matches!(self, Self::Plan | Self::Api(_))
+    }
+
+    fn start(&self, provider: Provider) -> Step {
+        match self {
+            Self::Plan => kept_models(provider, provider.models()),
+            Self::Api(ids) => api_models(provider, ids.as_deref()),
+            Self::Missing | Self::Unavailable => Step::SignIn(signin::Window::first_member(provider)),
+        }
+    }
 }
 
 impl Route {
     fn title(&self) -> &str {
         match self {
             Self::Claude(_) => "Claude Code",
-            Self::Provider(provider, _) => provider.title(),
+            Self::Provider(_, _) => "OpenAI",
         }
     }
 
     fn status(&self) -> Cow<'static, str> {
         match self {
-            Self::Claude(ClaudeStatus::Ready) | Self::Provider(_, Some(true)) => "Ready".into(),
+            Self::Claude(ClaudeStatus::Ready) => "Ready".into(),
             Self::Claude(ClaudeStatus::Missing) => "Not installed. See https://code.claude.com/docs/en/setup".into(),
             Self::Claude(ClaudeStatus::SignInRequired) => "Sign in to Claude Code, then recheck.".into(),
             Self::Claude(ClaudeStatus::Unknown) => "Could not verify status. Open Claude Code, then recheck.".into(),
-            Self::Provider(_, Some(false)) => "Sign-in required".into(),
-            Self::Provider(_, None) => "Could not verify status".into(),
+            Self::Provider(_, OpenAi::Plan) => "ChatGPT plan is ready".into(),
+            Self::Provider(_, OpenAi::Api(_)) => "API key is configured. OpenAI bills API use separately.".into(),
+            Self::Provider(_, OpenAi::Missing) => "Sign in with ChatGPT or use an API key".into(),
+            Self::Provider(_, OpenAi::Unavailable) => "The OpenAI credential cannot be used".into(),
         }
     }
 
     fn start(&self) -> Option<(&'static str, Action)> {
         match self {
             Self::Claude(ClaudeStatus::Ready) => Some(("Start with Claude Code", Action::Claude)),
-            Self::Provider(p, _) => Some((p.button(), Action::Provider(*p))),
+            Self::Provider(p, _) => Some(("Continue with OpenAI", Action::Provider(*p))),
             _ => None,
         }
     }
@@ -92,7 +125,7 @@ impl Route {
 
 fn direct(routes: &[Route]) -> bool {
     routes.iter().any(|route| matches!(route, Route::Claude(ClaudeStatus::Ready)))
-        && routes.iter().all(|route| matches!(route, Route::Claude(_) | Route::Provider(_, Some(false))))
+        && routes.iter().all(|route| matches!(route, Route::Claude(_) | Route::Provider(_, OpenAi::Missing)))
 }
 
 struct Probe {
@@ -107,7 +140,7 @@ impl Probe {
         let worker = thread::Builder::new().name("setup-probe".into()).spawn(move || {
             let mut routes = vec![Route::Claude(probe_claude(&check))];
             if !check.load(Ordering::Relaxed) {
-                routes.extend(Provider::ALL.into_iter().map(|p| Route::Provider(p, p.ready().ok())));
+                routes.push(Route::Provider(Provider::Codex, OpenAi::here()));
             }
             routes
         })?;
@@ -224,12 +257,12 @@ fn choose(mut show: impl FnMut(&[Route], bool, &Step) -> io::Result<()>, mut inp
             }
             if report.is_none()
                 && !result.iter().any(|r| matches!(r, Route::Claude(ClaudeStatus::Ready)))
-                && let Some(p) = result.iter().find_map(|r| match r {
-                    Route::Provider(p, Some(true)) => Some(*p),
+                && let Some((p, openai)) = result.iter().find_map(|r| match r {
+                    Route::Provider(p, openai) if openai.ready() => Some((*p, openai)),
                     _ => None,
                 })
             {
-                step = kept_models(p, p.models());
+                step = openai.start(p);
             }
             probe = None;
             report = Some(result);
@@ -238,16 +271,14 @@ fn choose(mut show: impl FnMut(&[Route], bool, &Step) -> io::Result<()>, mut inp
         let (changed, signed_in) = sign_in_frame.poll(&mut step);
         dirty |= changed;
         if let Some((p, api_key)) = signed_in {
-            if let Some(routes) = &mut report {
-                for route in routes {
-                    if let Route::Provider(provider, ready) = route
-                        && *provider == p
-                    {
-                        *ready = Some(true);
-                    }
-                }
+            let openai = OpenAi::here();
+            // Saving a key does not displace an existing ChatGPT login.
+            step = if api_key { openai.start(p) } else { load(p) };
+            if let Some(routes) = &mut report
+                && let Some(Route::Provider(_, previous)) = routes.iter_mut().find(|route| matches!(route, Route::Provider(provider, _) if *provider == p))
+            {
+                *previous = openai;
             }
-            step = if api_key { api_models(p) } else { load(p) };
         }
         if let Step::Loading(p, fetch) = &step {
             let result = match fetch.result.try_recv() {
@@ -275,8 +306,12 @@ fn choose(mut show: impl FnMut(&[Route], bool, &Step) -> io::Result<()>, mut inp
                 return Ok(Start::Claude);
             }
             (Action::Provider(provider), Step::Routes) if probe.is_none() => {
-                let ready = report.as_ref().is_some_and(|routes| routes.iter().any(|r| matches!(r, Route::Provider(p, Some(true)) if *p == provider)));
-                step = if ready { kept_models(provider, provider.models()) } else { Step::SignIn(signin::Window::first_member(provider)) };
+                if let Some(openai) = report.iter().flatten().find_map(|route| match route {
+                    Route::Provider(p, openai) if *p == provider => Some(openai),
+                    _ => None,
+                }) {
+                    step = openai.start(provider);
+                }
             }
             (Action::Recheck, Step::Routes) if probe.is_none() => {
                 probe = Some(Probe::start()?);
@@ -294,15 +329,8 @@ fn choose(mut show: impl FnMut(&[Route], bool, &Step) -> io::Result<()>, mut inp
     }
 }
 
-fn api_models(provider: Provider) -> Step {
-    use crate::harness::openai::{api_key, models};
-    let catalog = crate::paths::collab_home().map_err(|_| "Collab cannot find its credential files.".to_owned()).and_then(|home| api_key::Saved::read(&home));
-    let saved = match catalog {
-        Ok(saved) => saved,
-        Err(error) => return Step::Error(Retry::SignIn(provider), error),
-    };
-    let ids = if std::env::var_os(api_key::ENV).is_some() { None } else { saved.as_ref().and_then(|saved| saved.models.as_deref()) };
-    let available: Arc<[Model]> = models::api_models(ids)
+fn api_models(provider: Provider, ids: Option<&[String]>) -> Step {
+    let available: Arc<[Model]> = crate::harness::openai::models::api_models(ids)
         .into_iter()
         .enumerate()
         .map(|(index, model)| Model {
@@ -537,15 +565,57 @@ mod tests {
     #[test]
     fn only_local_claude_ready_starts_without_choices() {
         for (claude, provider, starts) in [
-            (ClaudeStatus::Ready, Some(false), true),
-            (ClaudeStatus::Ready, Some(true), false),
-            (ClaudeStatus::Ready, None, false),
-            (ClaudeStatus::SignInRequired, Some(true), false),
-            (ClaudeStatus::Missing, Some(false), false),
-            (ClaudeStatus::Unknown, Some(false), false),
-            (ClaudeStatus::Unknown, None, false),
+            (ClaudeStatus::Ready, OpenAi::Missing, true),
+            (ClaudeStatus::Ready, OpenAi::Plan, false),
+            (ClaudeStatus::Ready, OpenAi::Api(None), false),
+            (ClaudeStatus::Ready, OpenAi::Unavailable, false),
+            (ClaudeStatus::SignInRequired, OpenAi::Plan, false),
+            (ClaudeStatus::Missing, OpenAi::Missing, false),
+            (ClaudeStatus::Unknown, OpenAi::Missing, false),
+            (ClaudeStatus::Unknown, OpenAi::Unavailable, false),
         ] {
             assert_eq!(direct(&[Route::Claude(claude), Route::Provider(Provider::Codex, provider)]), starts);
         }
+    }
+
+    #[test]
+    fn setup_selects_the_catalog_of_the_local_credential() {
+        if let Ok(case) = std::env::var("COLLAB_TEST_SETUP_CREDENTIAL") {
+            let ready = OpenAi::here();
+            match case.as_str() {
+                "plan" => assert!(matches!(ready, OpenAi::Plan)),
+                "ended" => assert!(matches!(ready.start(Provider::Codex), Step::SignIn(_))),
+                "saved" | "environment" => {
+                    let routes = [Route::Claude(ClaudeStatus::Ready), Route::Provider(Provider::Codex, OpenAi::here())];
+                    assert!(!direct(&routes), "do not skip the available OpenAI option");
+                    let Step::Models(models, 0) = ready.start(Provider::Codex) else { panic!("expected API models without another sign-in") };
+                    assert_eq!(models[0].slug, if case == "saved" { "fake-listed-model" } else { "gpt-5.4-mini" });
+                }
+                _ => panic!("unknown fixture"),
+            }
+            return;
+        }
+        use crate::harness::openai::login::{sign_in_fake, sign_out_fake};
+        let home = tempfile::tempdir().unwrap();
+        std::fs::write(home.path().join("openai-api-key.json"), r#"{"key":"test-file-key","models":["fake-listed-model"]}"#).unwrap();
+        let run = |case, env_key| {
+            let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+            cmd.args(["--exact", "tui::setup::tests::setup_selects_the_catalog_of_the_local_credential"])
+                .env("COLLAB_TEST_SETUP_CREDENTIAL", case)
+                .env("COLLAB_HOME", home.path())
+                .env_remove("COLLAB_AUTH_URL")
+                .env_remove("OPENAI_API_KEY");
+            if env_key {
+                cmd.env("OPENAI_API_KEY", "test-env-key");
+            }
+            let result = cmd.output().unwrap();
+            assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stdout));
+        };
+        run("saved", false);
+        run("environment", true);
+        sign_in_fake(home.path());
+        run("plan", true);
+        sign_out_fake(home.path(), false);
+        run("ended", true);
     }
 }
