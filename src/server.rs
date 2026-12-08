@@ -173,7 +173,9 @@ struct Conn {
     /// A Codex member collab runs: it has `plan_mode`.
     codex: bool,
     slot: usize,
-    writer: Mutex<Stream>,
+    /// None for a member in collab's own process (`Local`): its answers
+    /// are returned, not written.
+    writer: Option<Mutex<Stream>>,
     /// The last message id this member has read; stored when it leaves.
     seen: AtomicI64,
     waits: AtomicU64,
@@ -243,7 +245,7 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
         managed,
         codex,
         slot,
-        writer: Mutex::new(stream),
+        writer: Some(Mutex::new(stream)),
         seen: AtomicI64::new(seen),
         waits: AtomicU64::new(0),
         pending: Mutex::new(None),
@@ -291,6 +293,71 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
     let _ = waiter.join();
     conn.leave(&mut b);
     result
+}
+
+/// A member collab runs in its own process (a native one): its
+/// connection with no socket. It joins as `serve` joins a managed member,
+/// a tool's answer is returned, and it leaves when dropped.
+pub struct Local {
+    conn: Conn,
+    b: Bufs,
+}
+
+impl Local {
+    /// Member `name` joins. Its read is a Codex member's: a change to
+    /// review comes as its git command, as compaction keeps no tool output.
+    pub fn join(hub: Arc<Hub>, paths: &Paths, name: &str) -> io::Result<Local> {
+        if !hub.may_join(name) {
+            return Err(other(format!("@{name} is not one of the members")));
+        }
+        let session = Session::new(Database::open(&paths.dsn).map_err(other)?).map_err(other)?;
+        let (_, seen) = session.join(name).map_err(other)?;
+        let Some(slot) = hub.join(name) else {
+            return Err(other(format!("@{name} is already connected")));
+        };
+        let seen = hub.start_seen(slot, seen);
+        let conn = Conn {
+            hub,
+            session,
+            root: paths.root.clone().into(),
+            data: paths.data.clone().into(),
+            name: name.to_owned(),
+            managed: true,
+            codex: true,
+            slot,
+            writer: None,
+            seen: AtomicI64::new(seen),
+            waits: AtomicU64::new(0),
+            pending: Mutex::new(None),
+        };
+        Ok(Local { conn, b: Bufs::new() })
+    }
+
+    /// Runs tool `name` with `args` (JSON) as call `id`: its answer, and
+    /// whether it is an error. It waits for nothing: `wait` is refused.
+    pub fn call(&mut self, name: &str, args: Option<&RawValue>, id: &str) -> (String, bool) {
+        let b = &mut self.b;
+        b.text.clear();
+        let ok = match self.conn.tool(Call { name, arguments: args }, id, None, b) {
+            Ok(ok) => ok.unwrap_or(false),
+            Err(e) => {
+                b.text.clear();
+                b.text.push_str(&e);
+                false
+            }
+        };
+        if self.conn.hub.restarting() {
+            b.text.insert_str(0, RESTART_WAITS);
+        }
+        (std::mem::take(&mut b.text), !ok)
+    }
+}
+
+impl Drop for Local {
+    fn drop(&mut self) {
+        self.conn.hub.leave(self.conn.slot);
+        self.conn.leave(&mut self.b);
+    }
 }
 
 /// The answer to `initialize`: the standing decisions, then, for a member
@@ -760,7 +827,8 @@ fn args<'a, T: Deserialize<'a>>(raw: Option<&'a RawValue>) -> Result<T, serde_js
 
 impl Conn {
     fn write(&self, buf: &[u8]) {
-        let mut w = self.writer.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(w) = &self.writer else { return };
+        let mut w = w.lock().unwrap_or_else(|e| e.into_inner());
         let _ = w.write_all(buf);
     }
 
@@ -808,7 +876,7 @@ impl Conn {
             }
         };
         b.text.clear();
-        let ok = match self.tool(call, id_str, jobs, b) {
+        let ok = match self.tool(call, id_str, Some(jobs), b) {
             Ok(Some(ok)) => ok,
             Ok(None) => return, // `wait` answers from its own thread
             Err(e) => {
@@ -825,7 +893,8 @@ impl Conn {
 
     /// Runs one tool, its answer in `b.text`. Ok(Some(false)) is a refusal
     /// the member should read; Err is a malformed call.
-    fn tool(&self, call: Call, id: &str, jobs: &mpsc::Sender<WaitJob>, b: &mut Bufs) -> Result<Option<bool>, String> {
+    /// `jobs` takes a wait; none for a `Local` member, which collab runs.
+    fn tool(&self, call: Call, id: &str, jobs: Option<&mpsc::Sender<WaitJob>>, b: &mut Bufs) -> Result<Option<bool>, String> {
         let bad = |e: serde_json::Error| format!("bad arguments for {}: {e}", call.name);
         let db = |e: stoolap::Error| format!("database error: {e}");
         match call.name {
@@ -893,10 +962,10 @@ impl Conn {
                 let a: WaitArgs = args(call.arguments).map_err(bad)?;
                 // collab runs this member: a wait would keep its turn going,
                 // and every wake queued behind it (Fable review, #4699)
-                if self.managed {
+                let Some(jobs) = jobs.filter(|_| !self.managed) else {
                     b.text.push_str(MANAGED_WAIT);
                     return Ok(Some(false));
-                }
+                };
                 let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
                 if pending.is_some() {
                     return Err("a wait is already pending".into());
@@ -2725,6 +2794,35 @@ pub(crate) fn git(dir: &Path, args: &[&str]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_local_member_joins_calls_tools_and_leaves_with_its_read_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
+        paths.make_data().unwrap();
+        let db = Database::open(&paths.dsn).unwrap();
+        store::init_schema(&db).unwrap();
+        let hub = Arc::new(Hub::new(Session::new(db).unwrap()).unwrap());
+        let mut ann = Local::join(hub.clone(), &paths, "ann").unwrap();
+        assert!(hub.online_slot("ann").is_some());
+        assert!(Local::join(hub.clone(), &paths, "ann").is_err(), "one connection a member");
+        hub.post("bob", "question", "@ann does it build?").unwrap();
+        let (text, err) = ann.call("read", None, "c1");
+        assert!(!err && text.contains("does it build?"), "{text}");
+        let post = RawValue::from_string(r#"{"kind":"answer","body":"it builds"}"#.into()).unwrap();
+        let (text, err) = ann.call("post", Some(&post), "c2");
+        assert!(!err, "{text}");
+        hub.post("bob", "question", "@ann and the tests?").unwrap();
+        let (text, err) = ann.call("read", None, "c3");
+        assert!(!err && text.contains("and the tests?") && !text.contains("it builds"), "{text}");
+        let (text, err) = ann.call("wait", None, "c4");
+        assert!(err && text == MANAGED_WAIT, "{text}");
+        let seen = ann.conn.seen();
+        drop(ann);
+        assert!(hub.online_slot("ann").is_none());
+        let (_, kept) = Session::new(Database::open(&paths.dsn).unwrap()).unwrap().join("ann").unwrap();
+        assert_eq!(kept, seen, "its read position is kept when it leaves");
+    }
 
     #[test]
     fn a_read_leaves_out_what_its_reader_did_and_a_review_s_title() {

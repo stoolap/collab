@@ -861,6 +861,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
     opts.name = std::fs::read_to_string(paths.data.join(NAME_FILE)).ok().map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
     crate::log::to_file(&paths.data.join("collab.log"))?;
     let (hub, _accept) = crate::server::start(&paths)?;
+    opts.hub = Some(hub.clone());
     let (tx, rx) = mpsc::channel::<Ev>();
 
     let (post_tx, post_rx) = mpsc::channel::<Posted>();
@@ -8174,7 +8175,7 @@ impl App {
         App {
             hub,
             paths: Paths::new(root.clone(), root.join("unused.sock")),
-            opts: Options { model: None, permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None },
+            opts: Options { model: None, permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None, hub: None },
             agents: names.iter().map(|n| Agent::new(n, root.clone(), None, None)).collect(),
             agent_tx: mpsc::channel().0,
             entries: Vec::new(),

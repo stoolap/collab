@@ -52,6 +52,8 @@ pub struct Launch<'a> {
     pub mode: &'a str,
     /// The group's name, for its session's title.
     pub group: Option<&'a str>,
+    /// The group's hub, for a member in collab's own process (native).
+    pub hub: Option<&'a std::sync::Arc<crate::hub::Hub>>,
 }
 
 /// A member's program, started.

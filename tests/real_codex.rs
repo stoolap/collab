@@ -108,7 +108,7 @@ fn smoke() {
     std::fs::create_dir(&root).unwrap();
     let paths = Paths::for_dir(&root).unwrap();
     let (hub, _) = server::start(&paths).unwrap();
-    let opts = Options { model: Some(MODEL.into()), permission_mode: Some("default".into()), human: "user".into(), resume: Vec::new(), name: None };
+    let opts = Options { model: Some(MODEL.into()), permission_mode: Some("default".into()), human: "user".into(), resume: Vec::new(), name: None, hub: None };
     let mut a = Agent::new("alice", root.clone(), None, None);
     a.effort = Some("low".into());
     let (tx, rx) = channel();

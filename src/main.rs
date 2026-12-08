@@ -325,7 +325,7 @@ fn bad(msg: String) -> std::io::Error {
 fn up(args: &[String]) -> std::io::Result<()> {
     let mut dir = ".";
     let mut members = None;
-    let mut opts = Options { model: None, permission_mode: None, human: String::new(), resume: Vec::new(), name: None };
+    let mut opts = Options { model: None, permission_mode: None, human: String::new(), resume: Vec::new(), name: None, hub: None };
     let mut it = args.iter();
     while let Some(a) = it.next() {
         match a.as_str() {

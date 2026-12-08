@@ -23,6 +23,7 @@ use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use std::time::{Duration, Instant};
 
@@ -30,6 +31,7 @@ use serde_json::{Value, json};
 
 pub use crate::harness::claude::btw_result;
 use crate::harness::{self, Answer, Harness, Kind};
+use crate::hub::Hub;
 use crate::paths::Paths;
 
 /// The permission rules the person allowed always, in the group's data
@@ -110,6 +112,8 @@ pub struct Options {
     pub resume: Vec<(String, String)>,
     /// The group's session name, given with /rename.
     pub name: Option<String>,
+    /// The group's hub, for a member in collab's own process (native).
+    pub hub: Option<Arc<Hub>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -786,6 +790,7 @@ impl Agent {
             place,
             mode: self.mode(opts),
             group: opts.name.as_deref(),
+            hub: opts.hub.as_ref(),
         }
     }
 
@@ -1406,7 +1411,7 @@ mod tests {
     fn a_joined_member_runs_in_the_root_and_changes_its_worktree_unasked() {
         let tmp = tempfile::tempdir().unwrap();
         let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
-        let opts = Options { model: None, permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None };
+        let opts = Options { model: None, permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None, hub: None };
         let a = Agent::new("ann", tmp.path().to_owned(), Some("o1".into()), None);
         let add_dir = |a: &Agent| {
             let cmd = a.claude(&paths, &opts, "--managed").unwrap();
@@ -1504,7 +1509,7 @@ mod tests {
     fn a_side_question_forks_the_members_session_with_no_tools() {
         let tmp = tempfile::tempdir().unwrap();
         let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
-        let opts = Options { model: Some("opus".into()), permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None };
+        let opts = Options { model: Some("opus".into()), permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None, hub: None };
         let mut a = Agent::new("ann", tmp.path().to_owned(), None, None);
         // no session yet: nothing to ask
         assert!(a.btw(&paths, &opts, "why?").unwrap().is_none());
@@ -1591,7 +1596,7 @@ mod tests {
         a.prompt_check(&paths);
         assert!(!a.prompt_stale);
         // another model or effort is the same prompt (alice, task 737)
-        let opts = |m: &str| Options { model: Some(m.into()), permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None };
+        let opts = |m: &str| Options { model: Some(m.into()), permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None, hub: None };
         let first = prompt_of(&a.claude(&paths, &opts("opus"), "--managed").unwrap());
         a.effort = Some("low".into());
         assert_eq!(prompt_of(&a.claude(&paths, &opts("sonnet"), "--managed").unwrap()), first);
@@ -1627,7 +1632,7 @@ mod tests {
     #[test]
     fn members_start_with_the_commands_they_did_before_the_split() {
         let paths = Paths::new(PathBuf::from("/w"), PathBuf::from("/w/sock"));
-        let opts = Options { model: Some("opus".into()), permission_mode: None, human: "semih".into(), resume: Vec::new(), name: Some("g".into()) };
+        let opts = Options { model: Some("opus".into()), permission_mode: None, human: "semih".into(), resume: Vec::new(), name: Some("g".into()), hub: None };
         let mut a = Agent::new("ann", PathBuf::from("/w"), None, None);
         a.effort = Some("high".into());
         let exe = crate::paths::exe().unwrap().to_string_lossy().into_owned();
@@ -1668,7 +1673,8 @@ mod tests {
     #[test]
     fn codex_thread_opens_as_before_the_split() {
         let paths = Paths::new(PathBuf::from("/w"), PathBuf::from("/w/sock"));
-        let opts = Options { model: Some("openai/gpt-6.2-astra".into()), permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None };
+        let opts =
+            Options { model: Some("openai/gpt-6.2-astra".into()), permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None, hub: None };
         // in the root, so its place asks no git
         let mut a = Agent::new("alice", PathBuf::from("/w"), None, None);
         let start = a.codex_open(&paths, &opts);
@@ -1689,7 +1695,8 @@ mod tests {
     #[test]
     fn a_codex_rewind_forks_its_thread_at_the_turn_before() {
         let paths = Paths::new(PathBuf::from("/w"), PathBuf::from("/w/sock"));
-        let opts = Options { model: Some("openai/gpt-6.2-astra".into()), permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None };
+        let opts =
+            Options { model: Some("openai/gpt-6.2-astra".into()), permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None, hub: None };
         let mut a = Agent::new("alice", PathBuf::from("/w"), None, None);
         a.session = Some("t1".into());
         let (_, resume) = a.codex_open(&paths, &opts);
@@ -1708,7 +1715,7 @@ mod tests {
     fn a_side_question_carries_the_members_last_three() {
         let tmp = tempfile::tempdir().unwrap();
         let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
-        let opts = Options { model: None, permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None };
+        let opts = Options { model: None, permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None, hub: None };
         let mut a = Agent::new("ann", tmp.path().to_owned(), None, None);
         a.session = Some("s1".into());
         for n in 1..=4 {
@@ -1749,7 +1756,7 @@ mod tests {
 
     #[test]
     fn a_member_whose_plan_waits_starts_in_plan_mode() {
-        let opts = Options { model: None, permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None };
+        let opts = Options { model: None, permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None, hub: None };
         let mut a = Agent::new("alice", PathBuf::from("/x"), None, None);
         assert_eq!(a.mode(&opts), "auto");
         a.planning = true;
@@ -1997,7 +2004,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::new(dir.path().to_owned(), dir.path().join("sock"));
         let a = Agent::new("carol", dir.path().to_owned(), None, None);
-        let none = Options { model: None, permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None };
+        let none = Options { model: None, permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None, hub: None };
         let args: Vec<String> = a.codex(&paths, &none).unwrap().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         assert_eq!(args[..3], ["app-server", "--listen", "stdio://"]);
         let hook = Value::from(codex::hook_command(&crate::paths::exe().unwrap(), &paths.data, "carol")).to_string();
@@ -2011,7 +2018,7 @@ mod tests {
         // A kept thread can answer a side question before the member restarts.
         let mut a = Agent::new("carol", dir.path().to_owned(), None, Some("t1".into()));
         a.model = Some("openai/gpt-6.2-astra".into());
-        let opts = Options { model: None, permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None };
+        let opts = Options { model: None, permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None, hub: None };
         assert!(a.side_question(&paths, &opts, "q").unwrap().is_some());
     }
 

@@ -656,6 +656,7 @@ mod tests {
             place: "",
             mode: "auto",
             group: None,
+            hub: None,
         };
         assert!(!instructions(&l).contains("AGENTS.md"));
         std::fs::write(dir.path().join("AGENTS.md"), "worktree rules").unwrap();
