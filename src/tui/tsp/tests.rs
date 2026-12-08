@@ -3283,13 +3283,17 @@ fn the_stream_is_drawn_as_messages_and_tool_cards() {
     // the picked one's models as rows, the one it runs on checked; its
     // effort over its row: its glyph and name, then the levels by name,
     // default then low .. max, its own lit (semih #6052)
-    let effort = |app: &App| app.view().regions()[2].unwrap().child_nodes()[0].child_nodes()[0].child_nodes()[0].to_json().to_string();
+    // the effort group, then the role group, apart (semih #9041)
+    let effort = |app: &App| app.view().regions()[2].unwrap().child_nodes()[0].child_nodes()[0].child_nodes()[0].child_nodes()[0].to_json().to_string();
+    let groups = app.view().regions()[2].unwrap().child_nodes()[0].child_nodes()[0].child_nodes()[0].to_json().to_string();
+    assert!(groups.starts_with(r#"{"k":"col","p":{"key":"effort-pick","gap":"lg"},"c":[{"k":"col","p":{"key":"effort-group"}"#), "{groups}");
+    assert!(groups.contains(r#"{"k":"col","p":{"key":"role-group"},"c":[{"k":"text","p":{"spans":[{"t":"Role · ""#), "{groups}");
     let s = effort(&app);
     assert!(s.contains("Effort · ") && s.contains("default, Claude Code's own") && !s.contains(r#""kind":"effort""#), "{s}");
     // the levels as small joined buttons (semih #6062), each with its
     // role for its color, the member's pressed (semih #6070)
     let levels = |app: &App| {
-        let pick = app.view().regions()[2].unwrap().child_nodes()[0].child_nodes()[0].child_nodes()[0].child_nodes()[1].clone();
+        let pick = app.view().regions()[2].unwrap().child_nodes()[0].child_nodes()[0].child_nodes()[0].child_nodes()[0].child_nodes()[1].clone();
         pick.child_nodes().iter().map(|b| b.to_json()).collect::<Vec<_>>()
     };
     let lit = |app: &App| levels(app).into_iter().filter(|b| b.to_string().contains(r#""on":true"#)).map(|b| b.to_string()).collect::<Vec<_>>();

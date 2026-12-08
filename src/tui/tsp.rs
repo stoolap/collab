@@ -3387,7 +3387,12 @@ impl App {
             });
         let role_head =
             ui::text(vec![ui::span("Role · ").style(ui::Token::Muted), ui::span(role.map_or("none", crate::hub::Role::name)).style(ui::Token::Strong)]);
-        let pick = ui::col().key("effort-pick").child(head).child(tabs).child(role_head).child(roles);
+        // two groups, apart as the member row is from them (semih #9041)
+        let pick = ui::col()
+            .key("effort-pick")
+            .gap(ui::Gap::Lg)
+            .child(ui::col().key("effort-group").child(head).child(tabs))
+            .child(ui::col().key("role-group").child(role_head).child(roles));
         let mut board = String::new();
         let _ = self.hub.board(&mut board);
         picker = picker
