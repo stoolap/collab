@@ -1,0 +1,43 @@
+# A member's card names the task it holds by its number alone, the model's
+# name whole beside it (task 1034, semih #11022). MODEL=native/gpt-6.2-sol
+# with MEMBERS=ann,sol,astra (three cards) or ann,sol,astra,dan,eve,fay
+# (narrow cards). All runners are fake; the dots open the tray.
+size 1600 700
+prefs search Chat width
+click 1157 298
+prefs close
+size 1760 700
+settle 1
+type "/model @ann anthropic/opus"
+key Return
+type "/model @astra openai/gpt-6.2-astra"
+key Return
+type "/model @sol native/gpt-6.2-sol"
+key Return
+settle 1
+type "@ann @sol @astra run the tests"
+key Return
+settle 2
+type "/effort @ann high"
+key Return
+type "/effort @astra high"
+key Return
+settle 2
+click 118 565
+settle 1
+type "/task Wrapper'ı kaldırma 1/2: Codex üyeleri yalnız native çalışsın, seçicide wrapper satırı yok"
+key Return
+type "/assign 1 @ann"
+key Return
+type "/task Tern üye kartı: görevli üyede yalnız görev numarası yazılsın"
+key Return
+type "/assign 2 @astra"
+key Return
+settle 2
+shot wide
+size 1000 700
+settle 1
+shot narrow
+size 900 700
+settle 1
+shot semih

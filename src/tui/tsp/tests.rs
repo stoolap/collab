@@ -548,6 +548,10 @@ fn context_panel_cost() {
         _ => {
             measure("tern Context picker", &mut || drop(app.context_picker()));
             measure("tern tray", &mut || drop(app.tray("")));
+            // two members on a task each: the card's task line (task 1034)
+            let held = "task 1030 (@alice) [part of 867] Wrapper'ı kaldırma 1/2 (874): Codex üyeleri yalnız native çalışsın\n\
+                task 1034 (@bob) Tern üye kartı: görevli üyede yalnız görev numarası yazılsın, başlık yazılmasın";
+            measure("tern tray, tasks held", &mut || drop(app.tray(held)));
         }
     }
 }
@@ -3392,15 +3396,22 @@ fn the_members_are_tern_tray_over_the_composer() {
     assert!(app.filter == Filter::All);
     app.open("alice");
     assert!(app.panel.is_none());
-    // the card names the task the member holds, not one it reviews, on one line
+    // the card names the task the member holds, not one it reviews, by
+    // its number alone, uncut; its title on hover (semih #11022)
     let board = "task 97 (@bob, in review by @alice) [part of 72] Tern: the toast\ntask 98 (@alice) [part of 72] Tern: the tape";
-    let card = serde_json::to_string(&tray_card(&app.agents[0], None, board).to_json()).unwrap();
-    assert!(card.contains(r#""text":"98 · Tern: the tape""#) && !card.contains("97"), "{card}");
-    assert!(card.contains(r#""wrap":"none""#), "{card}");
+    let node = tray_card(&app.agents[0], None, board).to_json();
+    let task = node["c"][2]["c"].as_array().and_then(|c| c.iter().find(|c| c["p"]["key"] == "model").cloned()).expect("the task");
+    assert_eq!(
+        (&task["p"]["text"], &task["p"]["title"], &task["p"]["shrink"]),
+        (&serde_json::json!("98"), &serde_json::json!("Tern: the tape"), &serde_json::json!(0))
+    );
+    assert!(task["p"].get("truncate").is_none(), "{task}");
+    let card = serde_json::to_string(&node).unwrap();
+    assert!(!card.contains("97") && card.contains(r#""wrap":"none""#), "{card}");
     // a task over its budget says what it cost, the card in warning tone
     app.agents[0].over = vec![(98, 4.5)];
     let card = serde_json::to_string(&tray_card(&app.agents[0], None, board).to_json()).unwrap();
-    assert!(card.contains(r#""text":"98 · $4.50 over budget · Tern: the tape""#) && card.contains(r#""tone":"warning""#), "{card}");
+    assert!(card.contains(r#""text":"98 · $4.50 over budget""#) && card.contains(r#""tone":"warning""#), "{card}");
     app.agents[0].over.clear();
     // the Tape: a lane per member, a span per call, open while it runs
     app.tape = true;

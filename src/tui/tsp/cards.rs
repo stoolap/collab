@@ -279,7 +279,10 @@ pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str) -> Node<Msg>
         if !over.is_empty() {
             tone = "warning";
         }
-        meta = meta.child(line(format!("{id}{over} · {}", part_of(title).1), "model", "omp.tray.model").prop("grow", 1).prop("shrink", 1));
+        // its number alone, never cut, its title on hover: a title cut to
+        // the card's room took the model's too (semih #11022)
+        let task = ui::text(format!("{id}{over}")).key("model").role("omp.tray.model").prop("wrap", "none").prop("shrink", 0);
+        meta = meta.child(task.title(part_of(title).1.to_owned()));
     }
     // the model it runs on, by its name with its version and without its
     // company, "claude-haiku-5-5" or "gpt-6.2-astra" (semih #7622, #7758);
