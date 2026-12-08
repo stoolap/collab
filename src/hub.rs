@@ -1255,7 +1255,7 @@ fn addressed(st: &State, n: &str) -> bool {
 /// `body` with what it quotes blanked: each `…`, "…" and “…” that closes, so
 /// an @name there (an example, a reply's quote, code) addresses no one. A
 /// quote that never closes hides nothing.
-fn unquoted(body: &str) -> String {
+pub(crate) fn unquoted(body: &str) -> String {
     let mut out = String::with_capacity(body.len());
     let mut rest = body;
     while let Some(open) = rest.find(['`', '"', '“']) {

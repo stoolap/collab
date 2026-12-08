@@ -2850,7 +2850,8 @@ impl App {
     pub(super) fn plan_for_person(&self, p: usize) -> bool {
         let e = &self.entries[p];
         let mut named = false;
-        crate::hub::for_each_mention(&e.text, |m| named |= m == self.opts.human);
+        // as the hub addresses: a name in a quote or code is an example
+        crate::hub::for_each_mention(&crate::hub::unquoted(&e.text), |m| named |= m == self.opts.human);
         self.waiting_plans.contains(&e.post) || named || self.answers_mine(&e.text)
     }
 

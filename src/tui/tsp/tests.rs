@@ -2034,10 +2034,14 @@ fn only_a_plan_for_the_person_has_approve_and_review() {
     // theirs, one from plan mode that waits for them (plan #9215)
     let (team, named, answer, waits) =
         (plan("fable", "@opus fix 921 first", 4), plan("fable", "@semih two kinds", 5), plan("fable", "re://3 two parts", 6), plan("bob", "1. the lexer", 7));
+    // the person's name as an example in code names no one (astra #9294)
+    let example = plan("fable", "@opus use `@semih` in the test", 8);
     app.waiting_plans.insert(7);
     let card = |app: &App, i| app.node(i, false, false).to_json().to_string();
     app.tern = true;
-    assert!(!card(&app, team).contains(r#""text":"Review""#), "{}", card(&app, team));
+    for i in [team, example] {
+        assert!(!card(&app, i).contains(r#""text":"Review""#), "{}", card(&app, i));
+    }
     for i in [named, answer, waits] {
         assert!(card(&app, i).contains(r#""text":"Review""#), "{}", card(&app, i));
     }
@@ -2046,7 +2050,7 @@ fn only_a_plan_for_the_person_has_approve_and_review() {
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
     let s = crate::tui::buffer_text(term.backend().buffer(), false);
-    assert!(s.contains("fix 921 first") && s.matches(" Review   its rows to note").count() == 3, "{s}");
+    assert!(s.contains("fix 921 first") && s.contains("in the test") && s.matches(" Review   its rows to note").count() == 3, "{s}");
 }
 
 #[test]
