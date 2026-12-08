@@ -521,6 +521,7 @@ fn context_panel_cost() {
     }
     for (n, a) in app.agents.iter_mut().enumerate() {
         (a.context, a.window, a.status) = (129_500 + n as u64 * 1_000, 400_000, Status::Idle);
+        a.model = Some(if n % 2 == 0 { "native/gpt-6.2-astra" } else { "claude-opus-5-5" }.into());
     }
     let table = "## Context Usage\n\n**Model:** claude-opus-5-5  \n**Tokens:** 129.5k / 400k (32%)\n\n### Estimated usage by category\n\n\
         | Category | Tokens | Percentage |\n|----------|--------|------------|\n| System prompt | 4.3k | 1.1% |\n| Skills | 4.3k | 1.1% |\n\
@@ -2333,32 +2334,22 @@ fn model_switches_a_members_model_from_a_picker() {
     // starts on it (semih #8140)
     let runs =
         |app: &App| tray_card(&app.agents[0], None, "").to_json()["c"][2]["c"].as_array().and_then(|c| c.iter().find(|c| c["p"]["key"] == "runs").cloned());
-    assert_eq!(runs(&app).unwrap()["p"]["text"], "claude-haiku-5-5");
-    // with no task before it, it starts the line and pushes the rest right
-    assert_eq!(runs(&app).unwrap()["p"]["grow"], 1);
-    let board = "task 7 (@alice) Fix the lexer";
-    let meta = tray_card(&app.agents[0], None, board).to_json()["c"][2]["c"].clone();
-    let held = meta.as_array().and_then(|c| c.iter().find(|c| c["p"]["key"] == "runs").cloned()).unwrap();
-    assert!(held["p"].get("grow").is_none(), "{held}");
-    // the card's own width clips the name, not an estimate based on how
-    // many members share the pane: collab.css cuts it at its start, as
-    // Tern's start cut keeps the shorter width (task 1028)
+    // The outer row clips the name at the card's own width. The text and
+    // tooltip both retain the full name so CSS can reveal the end.
     let tight = runs(&app).unwrap();
-    assert_eq!(tight["p"]["text"], "claude-haiku-5-5");
-    assert_eq!((&tight["p"]["role"], tight["p"].get("truncate")), (&serde_json::json!("omp.tray.runs"), None));
-    assert!(
-        include_str!("../collab.css")
-            .contains("[data-role='omp.tray.runs'] { flex-grow: 0 !important; min-width: 0; overflow: hidden; display: flex; justify-content: flex-end; }")
-    );
+    assert_eq!(tight["p"]["role"], "omp.tray.runs");
+    assert_eq!(tight["p"]["title"], "claude-haiku-5-5");
+    assert_eq!(tight["c"][0]["p"]["text"], "claude-haiku-5-5");
+    assert!(tight["c"][0]["p"].get("truncate").is_none());
     app.agents[0].cache = Some((std::time::Instant::now(), Duration::from_secs(3600)));
     app.submit("/model @alice sonnet");
-    assert_eq!(runs(&app).unwrap()["p"]["text"], "claude-sonnet-5-5");
+    assert_eq!(runs(&app).unwrap()["c"][0]["p"]["text"], "claude-sonnet-5-5");
     assert!(app.agents[0].cache.is_none());
     // a Codex model by its name alone, as Claude's (semih #7622)
     app.agents[0].init = None;
     app.agents[0].model = Some("openai/gpt-6.2-astra".into());
     app.agents[0].effort = Some("medium".into());
-    assert_eq!(runs(&app).unwrap()["p"]["text"], "gpt-6.2-astra");
+    assert_eq!(runs(&app).unwrap()["c"][0]["p"]["text"], "gpt-6.2-astra");
     // its effort glyph names its level on a hover (semih #7994)
     let meta = tray_card(&app.agents[0], None, "").to_json()["c"][2]["c"].clone();
     let glyph = meta.as_array().and_then(|c| c.iter().find(|c| c["p"]["key"] == "effort").cloned()).unwrap();
@@ -2366,10 +2357,10 @@ fn model_switches_a_members_model_from_a_picker() {
     // Keep the full native names available to Tern too.
     app.agents[0].harness = crate::harness::Kind::Native;
     app.agents[0].model = Some("native/gpt-6.2-sol".into());
-    assert_eq!(runs(&app).unwrap()["p"]["text"], "gpt-6.2-sol");
+    assert_eq!(runs(&app).unwrap()["c"][0]["p"]["text"], "gpt-6.2-sol");
     // only the company's prefix goes: a typed openai/team/custom keeps its path
     app.agents[0].model = Some("openai/team/custom".into());
-    assert_eq!(runs(&app).unwrap()["p"]["text"], "team/custom");
+    assert_eq!(runs(&app).unwrap()["c"][0]["p"]["text"], "team/custom");
 }
 
 #[test]
@@ -3048,6 +3039,36 @@ fn tray_model_names_shot() {
     std::thread::sleep(Duration::from_secs(8));
 }
 
+// Run the exact test in a Tern pane. No turns, account, or service.
+#[test]
+#[ignore]
+fn tray_model_motion_shot() {
+    let names = ["astra", "claude", "sol", "fable", "luna", "terra"];
+    let narrow = std::env::var_os("NARROW").is_some();
+    let mut app = App::offline(&names[..if narrow { 6 } else { 3 }]);
+    app.tern = true;
+    app.entry("semih", None, Kind::Mine, "Model names at rest and in motion.".into(), String::new());
+    let mut reply = String::new();
+    for (i, a) in app.agents.iter_mut().enumerate() {
+        a.model = Some(if i % 2 == 0 { "native/gpt-6.2-astra" } else { "claude-opus-5-5" }.into());
+        a.effort = Some("high".into());
+        a.status = Status::Working;
+        a.context = 118_000;
+        a.window = 272_000;
+        app.hub.add_task("Check the tray at both widths", "semih", None, &[], i64::MAX, &mut reply).unwrap();
+        app.hub.write(|s| s.claim(i as i64 + 1, &a.name, &mut reply)).unwrap();
+    }
+    let mut session = connect().expect("run in a Tern pane");
+    let sf = session.open(SurfaceOptions::inline().title("Model names").role("omp.session")).unwrap();
+    session.stylesheet(sf, "collab", Some(SHEET)).unwrap();
+    let widths = if narrow { 192 } else { 325 };
+    let sheet =
+        format!(".sf-tray-strip .sf-tray-card {{ flex: 0 0 {widths}px !important; }} .sf-col.sf-tray .sf-tray-cards {{ width: 1170px; margin-left: -225px; }}");
+    session.stylesheet(sf, "fixture", Some(&sheet)).unwrap();
+    session.render(sf, app.view()).unwrap();
+    std::thread::sleep(Duration::from_secs(90));
+}
+
 #[test]
 fn a_tray_card_passes_the_role_to_tern_at_any_pane_width() {
     use crate::hub::Role;
@@ -3360,19 +3381,23 @@ fn the_members_are_tern_tray_over_the_composer() {
     // the card names the task the member holds, not one it reviews, by
     // its number alone, uncut; its title on hover (semih #11022)
     let board = "task 97 (@bob, in review by @alice) [part of 72] Tern: the toast\ntask 98 (@alice) [part of 72] Tern: the tape";
+    app.agents[0].model = Some("native/gpt-6.2-astra".into());
     let node = tray_card(&app.agents[0], None, board).to_json();
     let task = node["c"][2]["c"].as_array().and_then(|c| c.iter().find(|c| c["p"]["key"] == "model").cloned()).expect("the task");
     assert_eq!(
         (&task["p"]["text"], &task["p"]["title"], &task["p"]["shrink"]),
-        (&serde_json::json!("98"), &serde_json::json!("Tern: the tape"), &serde_json::json!(0))
+        (&serde_json::json!("#98"), &serde_json::json!("Tern: the tape"), &serde_json::json!(0))
     );
     assert!(task["p"].get("truncate").is_none(), "{task}");
+    let model = node["c"][2]["c"].as_array().unwrap().iter().find(|c| c["p"]["key"] == "runs").expect("the model");
+    assert_eq!(model["p"]["title"], "gpt-6.2-astra");
+    assert_eq!(model["c"][0]["p"]["text"], "gpt-6.2-astra");
     let card = serde_json::to_string(&node).unwrap();
     assert!(!card.contains("97") && card.contains(r#""wrap":"none""#), "{card}");
     // a task over its budget says what it cost, the card in warning tone
     app.agents[0].over = vec![(98, 4.5)];
     let card = serde_json::to_string(&tray_card(&app.agents[0], None, board).to_json()).unwrap();
-    assert!(card.contains(r#""text":"98 · $4.50 over budget""#) && card.contains(r#""tone":"warning""#), "{card}");
+    assert!(card.contains(r##""text":"#98 · $4.50 over budget""##) && card.contains(r#""tone":"warning""#), "{card}");
     app.agents[0].over.clear();
     // the Tape: a lane per member, a span per call, open while it runs
     app.tape = true;

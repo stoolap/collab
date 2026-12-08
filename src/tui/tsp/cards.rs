@@ -281,7 +281,7 @@ pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str) -> Node<Msg>
         }
         // its number alone, never cut, its title on hover: a title cut to
         // the card's room took the model's too (semih #11022)
-        let task = ui::text(format!("{id}{over}")).key("model").role("omp.tray.model").prop("wrap", "none").prop("shrink", 0);
+        let task = ui::text(format!("#{id}{over}")).key("model").role("omp.tray.model").prop("wrap", "none").prop("shrink", 0);
         meta = meta.child(task.title(part_of(title).1.to_owned()));
     }
     // the model it runs on, by its name with its version and without its
@@ -293,13 +293,10 @@ pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str) -> Node<Msg>
     if let Some(runs) = model.map(|m| m.split_once('/').map_or(m, |(_, name)| name)) {
         // Tern knows the width of this card. The pane's column count does
         // not: the tray can scroll, and an absent meter takes no space.
-        // collab.css cuts it at its start, with no cut of Tern's: Tern writes
-        // the shorter text into its box, which then keeps that width when
-        // the card widens again (task 1028)
-        let runs = ui::text(runs.to_owned()).key("runs").role("omp.tray.runs").prop("wrap", "none").prop("shrink", 1);
-        // with no task before it, the model starts the line, under what the
-        // member does, and its glyph and context stand at the right (plan #8014)
-        meta = meta.child(if owned.is_none() { runs.prop("grow", 1) } else { runs });
+        // The outer row clips the text without shortening it. CSS can then
+        // reveal its end without asking Collab to draw another frame.
+        meta = meta
+            .child(ui::row().key("runs").role("omp.tray.runs").title(runs.to_owned()).prop("shrink", 1).child(ui::text(runs.to_owned()).prop("wrap", "none")));
     }
     if let Some(effort) = a.effort.as_deref() {
         // the glyph alone is no word: a hover names it (semih #7994)

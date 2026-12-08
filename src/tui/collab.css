@@ -43,12 +43,21 @@
    shrink, never the effort or percentage (task 1028). */
 .sf-tray-card[data-item='agent'] > [data-role='omp.tray.meta']:has(> .sf-meter) > .sf-text { flex-grow: 0 !important; }
 .sf-tray-card[data-item='agent'] > [data-role='omp.tray.meta'] > .sf-meter { flex: 1 1 0px !important; min-width: 64px; }
-/* the model's name is cut at its start, "-6.2-astra": the whole name stays
-   in the page, so its box takes it back when the card widens; the name
-   stands at its box's end, which clips its start (WebKit's ellipsis cuts a
-   right-to-left box's end too). Its box is as wide as the name; what follows
-   it stands at the right */
-.sf-tray-card [data-role='omp.tray.runs'] { flex-grow: 0 !important; min-width: 0; overflow: hidden; display: flex; justify-content: flex-end; }
+/* The box can only shrink from the span's full width. At the far end,
+   left adds the box's width and translate subtracts the span's: zero
+   displacement at full width, only the clipped width otherwise. */
+.sf-tray-card [data-role='omp.tray.runs'] { flex-grow: 0 !important; min-width: 0; overflow: hidden; display: flex; }
+.sf-tray-card [data-role='omp.tray.runs'] > .sf-text { flex: none; position: relative; animation: collab-model-name 12s ease-in-out infinite; }
+.sf-tray-card:nth-child(3n + 2) [data-role='omp.tray.runs'] > .sf-text { animation-delay: 3s; }
+.sf-tray-card:nth-child(3n) [data-role='omp.tray.runs'] > .sf-text { animation-delay: 6s; }
+:is(.sf-paused, .sf-covered) .sf-tray-card [data-role='omp.tray.runs'] > .sf-text { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+    .sf-tray-card [data-role='omp.tray.runs'] > .sf-text { animation: none; }
+}
+@keyframes collab-model-name {
+    0%, 50%, 87.5%, 100% { left: 0; transform: translateX(0); }
+    62.5%, 75% { left: 100%; transform: translateX(-100%); }
+}
 .sf-tray-card [data-role='omp.tray.runs'] + * { margin-left: auto; }
 .sf-col.sf-tray .sf-tray-tape { margin-right: 8px; }
 /* a member's role after its name, quiet as tern's dim token (semih #9056): a plain node, as a styled span costs a map per frame */
