@@ -1,0 +1,24 @@
+#!/usr/bin/python3 -I
+# A stand-in for the one `codex` collab still starts: /spend's reader of
+# the plan's limits (src/harness/native/limits.rs). It answers
+# account/rateLimits/read as codex 0.172 does, so no shot reaches an
+# installed codex or its sign-in. No member runs on it.
+import json
+import sys
+
+
+def say(m):
+    print(json.dumps(m), flush=True)
+
+
+for line in sys.stdin:
+    m = json.loads(line)
+    method, id = m.get("method"), m.get("id")
+    if id is None:
+        continue
+    if method == "account/rateLimits/read":
+        five = {"usedPercent": 23, "windowDurationMins": 300, "resetsAt": 1796895171}
+        week = {"usedPercent": 41, "windowDurationMins": 10080, "resetsAt": 1797395171}
+        say({"id": id, "result": {"rateLimits": {"primary": five, "secondary": week, "rateLimitReachedType": None}}})
+    else:
+        say({"id": id, "result": {}})
