@@ -997,9 +997,12 @@ impl App {
                 0 | 1 => String::new(),
                 n => format!("+{} more · ", n - 1),
             };
+            let mut ask = tool_card(&e.who, &e.text, "ask", 0, true);
+            if let Some(body) = e.detail.strip_prefix(&format!("{}\n\n", e.text)) {
+                ask = ask.child(ui::md(body.to_owned()).key("body"));
+            }
             dock.push(
-                tool_card(&e.who, &e.text, "ask", 0, true)
-                    .key("ask")
+                ask.key("ask")
                     .prop("note", format!("{more}Ctrl+Y allow · Ctrl+A always, every member · Ctrl+N deny"))
                     .on_action("allow", Msg::Answer(i, true, false))
                     .on_action("always", Msg::Answer(i, true, true))
@@ -4086,7 +4089,11 @@ impl App {
                     AskState::Denied => "error",
                     AskState::Withdrawn => "cancelled",
                 };
-                tool_card(&e.who, &e.text, status, 0, true).key(i)
+                let mut card = tool_card(&e.who, &e.text, status, 0, true).key(i);
+                if let Some(body) = e.detail.strip_prefix(&format!("{}\n\n", e.text)) {
+                    card = card.child(ui::md(body.to_owned()).key("body"));
+                }
+                card
             }
             Kind::Notice => match loud(e) {
                 Some(tone) => {

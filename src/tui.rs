@@ -2967,7 +2967,13 @@ impl App {
             }
             AgentEvent::Ask { request_id, tool, input, suggestions } => {
                 let s = secrets::mask(&agents::summary(&tool, &input, &self.agents[i].dir));
-                let detail = if tool.starts_with("mcp__collab__") { s.clone() } else { serde_json::to_string_pretty(&input).unwrap_or_default() };
+                let detail = if tool == "mcp__collab__post" && input["body"].as_str().is_some() {
+                    format!("{}\n\n{}", s, secrets::mask(input["body"].as_str().unwrap_or_default()))
+                } else if tool.starts_with("mcp__collab__") {
+                    s.clone()
+                } else {
+                    serde_json::to_string_pretty(&input).unwrap_or_default()
+                };
                 // what the person allowed always for another member, or before
                 // this member's session, is allowed again unasked
                 let rules = agents::allow_rules(&suggestions);
@@ -6278,7 +6284,8 @@ impl App {
         } else {
             " Ctrl+Y allows · Ctrl+A always · Ctrl+N denies · or a click"
         };
-        picker(head, &e.text, &ANSWERS.map(|a| a.0), at, keys.into(), width)
+        let text = if e.detail.starts_with(&format!("{}\n\n", e.text)) { &e.detail } else { &e.text };
+        picker(head, text, &ANSWERS.map(|a| a.0), at, keys.into(), width)
     }
 
     /// The poll card (ballot_lines), each option's rows a click voting it

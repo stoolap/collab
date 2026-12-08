@@ -1351,7 +1351,12 @@ fn collab_summary(name: &str, input: &Value) -> String {
         "drop" => format!("{} task {id}: {}", if input["reopen"] == true { "Return" } else { "Drop" }, one("note")),
         "claim" => format!("Claim task {id}"),
         "done" => format!("Finish task {id}: {}", one("note")),
-        "review" => format!("Review task {id}: {}", one("note")),
+        "review" => format!(
+            "{} {} {id}: {}",
+            if input["approve"] == true { "Approve" } else { "Send back" },
+            if input["plan"] == true { "plan" } else { "task" },
+            one("note")
+        ),
         "task" => format!("Add task: {}", one("title")),
         "post" => format!("Post {}: {}", one("kind"), one("body")),
         "query" => format!("Search group history: {}", one("sql")),
@@ -1359,10 +1364,12 @@ fn collab_summary(name: &str, input: &Value) -> String {
         "plan_mode" => "Enter plan mode".into(),
         "ready" => "Merge approved branch".into(),
         "restart" => format!("Restart collab: {}", one("reason")),
-        "metric" => format!("Record task {} metric: {}", input["task"], one("name")),
+        "metric" => format!("Record task {} metric {}: {} {}", input["task"], one("name"), input["value"], one("unit")),
         "title" => format!("Name session: {}", one("title")),
         "poll" => format!("Poll group: {}", one("question")),
-        "vote" => format!("Vote in poll {id}"),
+        "vote" => {
+            format!("Vote in poll {id} for {}: {}", input["option"].as_str().map(str::to_owned).unwrap_or_else(|| input["option"].to_string()), one("reason"))
+        }
         _ => "Use collab tool".into(),
     }
 }

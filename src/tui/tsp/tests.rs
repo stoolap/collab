@@ -21,6 +21,23 @@ fn a_collab_permission_uses_the_same_plain_action_in_tern() {
 }
 
 #[test]
+fn a_multiline_collab_post_permission_shows_the_whole_message_in_tern() {
+    let mut app = app();
+    app.tern = true;
+    app.agent_event(
+        0,
+        crate::agents::AgentEvent::Ask {
+            request_id: "p1".into(),
+            tool: "mcp__collab__post".into(),
+            input: serde_json::json!({"kind": "finding", "body": "First line\nSecond line with the reason"}),
+            suggestions: serde_json::Value::Null,
+        },
+    );
+    let screen = app.view().regions().iter().flatten().map(|n| n.to_json().to_string()).collect::<String>();
+    assert!(screen.contains("Second line with the reason") && !screen.contains("mcp__collab__"), "{screen}");
+}
+
+#[test]
 fn a_task_s_cost_is_said_to_the_cent() {
     let m = |unit: &str, values: &[f64]| crate::store::Measured {
         task: 1,

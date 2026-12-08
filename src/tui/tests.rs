@@ -1210,6 +1210,31 @@ fn a_collab_permission_and_status_name_the_action_without_json() {
 }
 
 #[test]
+fn collab_permissions_distinguish_opposite_verdicts_and_show_full_post() {
+    let dir = std::path::Path::new(".");
+    let call = |name, input| agents::summary(name, &input, dir);
+    let approve = serde_json::json!({"id": 9, "approve": true, "plan": false, "note": "looks good"});
+    let reject = serde_json::json!({"id": 9, "approve": false, "plan": true, "note": "looks good"});
+    assert_eq!(call("mcp__collab__review", approve), "Approve task 9: looks good");
+    assert_eq!(call("mcp__collab__review", reject), "Send back plan 9: looks good");
+    assert_eq!(call("mcp__collab__vote", serde_json::json!({"id": 3, "option": "No", "reason": "not safe"})), "Vote in poll 3 for No: not safe");
+    assert_eq!(
+        call("mcp__collab__metric", serde_json::json!({"task": 4, "name": "speed", "value": 12.5, "unit": "ms"})),
+        "Record task 4 metric speed: 12.5 ms"
+    );
+
+    let mut app = app();
+    let input = serde_json::json!({"kind": "finding", "body": "First line\nSecond line with the reason"});
+    app.agent_event(0, AgentEvent::Ask { request_id: "p1".into(), tool: "mcp__collab__post".into(), input: input.clone(), suggestions: Value::Null });
+    let ask = &app.entries[*app.asks.front().unwrap()];
+    assert_eq!(ask.text, "Post finding: First line");
+    assert_eq!(ask.detail, "Post finding: First line\n\nFirst line\nSecond line with the reason");
+    assert_eq!(ask.ask.as_ref().unwrap().input, input);
+    let prompt = app.ask_lines(80).iter().map(|(line, _)| line.to_string()).collect::<Vec<_>>().join("\n");
+    assert!(prompt.contains("Second line with the reason"), "{prompt}");
+}
+
+#[test]
 fn always_allowed_is_the_group_s_and_not_asked_again() {
     let mut app = App::offline(&["alice", "bob"]);
     let dir = tempfile::tempdir().unwrap();
