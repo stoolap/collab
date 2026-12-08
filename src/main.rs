@@ -181,7 +181,10 @@ With no browser here (or --no-browser), the command prints the steps: open
 the address in a browser on any machine, sign in, and paste here the address
 the browser ends on. Its page does not open there; this is expected.
 
-  --no-browser   open no browser here, only print the steps",
+  --no-browser   open no browser here, only print the steps
+
+With `ssh -L 1455:127.0.0.1:1455 HOST`, a browser on your machine reaches
+collab on HOST, and no paste is needed.",
     ),
     (
         "Tools",

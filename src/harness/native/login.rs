@@ -502,7 +502,7 @@ fn sign_in_at(
 
 /// What the person does, in order: with a browser here, only sign in; with
 /// none, the address goes to a browser elsewhere and its answer comes back
-/// pasted, or through a forwarded port.
+/// pasted: the one way shown (fable #9393).
 fn steps(url: &str, port: u16, opened: bool) -> String {
     let first = if opened {
         "A browser opened the sign-in page. If none did, or the browser is on another machine, do these steps:"
@@ -520,7 +520,6 @@ fn steps(url: &str, port: u16, opened: bool) -> String {
   3. The browser then goes to http://127.0.0.1:{port}/auth/callback?… On another machine than this one, that page does not open. This is expected.
   4. Copy the whole address from the browser's address bar, paste it here and press Enter.
 
-With `ssh -L {port}:127.0.0.1:{port} THIS_HOST`, the browser reaches collab directly, and no paste is needed.
 collab waits 10 minutes.
 "
     )

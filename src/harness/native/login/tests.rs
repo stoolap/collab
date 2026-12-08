@@ -403,7 +403,7 @@ fn with_no_browser_a_pasted_address_of_another_attempt_is_refused() {
 fn with_a_browser_the_steps_are_still_there_for_another_machine() {
     let s = steps("https://x/authorize?a=1", 1455, true);
     assert!(s.starts_with("A browser opened the sign-in page."), "{s}");
-    assert!(s.contains("ssh -L 1455:127.0.0.1:1455"), "{s}");
+    assert!(s.contains("paste it here") && !s.contains("ssh"), "one way is shown: {s}");
 }
 
 #[test]
