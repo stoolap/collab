@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A native member's turn (task 882): its request sent, the stream told as
+//! An OpenAI member's turn (task 882): its request sent, the stream told as
 //! `AgentEvent`s, each function call run and its output sent back, again
 //! until the model calls nothing. A command or patch is asked of `permit`
 //! first and kept in `calls`, so a call delivered again is not run again.
@@ -239,7 +239,7 @@ pub struct Answered {
     pub refused: Option<String>,
 }
 
-/// A native member as its turns run: where it calls and works, what keeps
+/// An OpenAI member as its turns run: where it calls and works, what keeps
 /// its calls, and how /stop and the person's answers reach it.
 pub struct Member<'a> {
     pub url: &'a str,
@@ -2165,7 +2165,7 @@ pub(super) mod tests {
         let (url, _) = server(vec![Some(first), Some(answer("ok"))]);
         let r = turn(&url, dir.path(), &db(), "auto", &AtomicBool::new(false), |_| {});
         let told: Vec<&Vec<crate::agents::Limit>> = r.events.iter().filter_map(|e| if let AgentEvent::Limits(l) = e { Some(l) } else { None }).collect();
-        let five = crate::agents::Limit { name: "native_five_hour".into(), used: 0.81, resets: 0, status: "allowed".into() };
+        let five = crate::agents::Limit { name: "openai_five_hour".into(), used: 0.81, resets: 0, status: "allowed".into() };
         assert_eq!(told, [&vec![five]], "the second answer has no usage headers");
     }
 
@@ -2176,7 +2176,7 @@ pub(super) mod tests {
         let head = |used: u32| {
             format!("HTTP/1.1 200 OK\r\nx-codex-secondary-used-percent: {used}\r\nx-codex-secondary-window-minutes: 10080\r\nconnection: close\r\n\r\n")
         };
-        let week = |used: f64| vec![crate::agents::Limit { name: "native_seven_day".into(), used, resets: 0, status: "allowed".into() }];
+        let week = |used: f64| vec![crate::agents::Limit { name: "openai_seven_day".into(), used, resets: 0, status: "allowed".into() }];
         let dir = tempfile::tempdir().unwrap();
         let full = serde_json::json!({"type": "response.completed", "response": {"usage": {"input_tokens": COMPACT_AT, "output_tokens": 5}}});
         let call =
@@ -2700,7 +2700,7 @@ pub(super) mod tests {
             let live = Live { planning: AtomicBool::new(true), ..Live::default() };
             let r = turn_on(Vec::new(), true, &url, dir.path(), &store, start, &AtomicBool::new(false), &live, |e| {
                 // the person approves as the first call's answer comes
-                // back, as Native::set_mode sets it
+                // back, as OpenAi::set_mode sets it
                 if matches!(e, AgentEvent::ToolResult { .. }) {
                     *live.mode.lock().unwrap() = Some("auto".into());
                     live.planning.store(false, Ordering::SeqCst);

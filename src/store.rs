@@ -57,7 +57,7 @@ const SCHEMA: &[&str] = &[
     // how often the person used each slash command and button, kept here
     // only, so what nobody uses can be cut
     "CREATE TABLE IF NOT EXISTS uses (id INTEGER PRIMARY KEY AUTO_INCREMENT, name TEXT NOT NULL UNIQUE, n INTEGER NOT NULL)",
-    // a native member's tool call by its session and the model's id for
+    // an OpenAI member's tool call by its session and the model's id for
     // it: 'started' before its effect, 'done' with its result after, so
     // the same call delivered again is answered, not run again (plan
     // #8608); a command's group (pgid, its leader's start) once it runs;
@@ -65,12 +65,15 @@ const SCHEMA: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS calls (id INTEGER PRIMARY KEY AUTO_INCREMENT, session TEXT NOT NULL, call TEXT NOT NULL, tool TEXT NOT NULL, \
      status TEXT NOT NULL, result TEXT, is_error BOOLEAN, pgid INTEGER, started INTEGER)",
     "CREATE UNIQUE INDEX IF NOT EXISTS calls_key ON calls (session, call)",
-    // a native member's conversation, an item a row in its order, as the
+    // The OpenAI members' tables keep their names from before task 1040,
+    // native_*: each group's data has them, and a new name needs a
+    // migration for no gain.
+    // an OpenAI member's conversation, an item a row in its order, as the
     // model's service gave it or collab sent it (task 872): resumed from
     // here, as the request's input
     "CREATE TABLE IF NOT EXISTS native_items (id INTEGER PRIMARY KEY AUTO_INCREMENT, session TEXT NOT NULL, item TEXT NOT NULL)",
     "CREATE INDEX IF NOT EXISTS native_items_session ON native_items (session)",
-    // a native session's instructions, kept as its first request sent
+    // an OpenAI session's instructions, kept as its first request sent
     // them: each request after sends the same bytes, over a /rename or a
     // restart, until a compaction moves it to new ones (task 950)
     "CREATE TABLE IF NOT EXISTS native_prompts (id INTEGER PRIMARY KEY AUTO_INCREMENT, session TEXT NOT NULL, instructions TEXT NOT NULL)",
@@ -81,7 +84,7 @@ const SCHEMA: &[&str] = &[
     // A new sign-in has a new key, so only it tries again
     "CREATE TABLE IF NOT EXISTS native_web (id INTEGER PRIMARY KEY AUTO_INCREMENT, sign_in TEXT NOT NULL, state TEXT NOT NULL, session TEXT, why TEXT)",
     "CREATE UNIQUE INDEX IF NOT EXISTS native_web_sign_in ON native_web (sign_in)",
-    // a native member's request to the model's service, as it ended (task
+    // an OpenAI member's request to the model's service, as it ended (task
     // 943): its turn (the turn's start, unix ms) and its place in it,
     // kind turn, compact or btw, the tokens, the last try's HTTP status
     // (none: no answer), the error's code (none: it went well; unkept: a
@@ -130,7 +133,7 @@ pub fn init_schema(db: &Database) -> Result<()> {
         "ALTER TABLE turns ADD COLUMN input INTEGER",
         "ALTER TABLE turns ADD COLUMN cached INTEGER",
         "ALTER TABLE turns ADD COLUMN output INTEGER",
-        // a native session's tools' JSON, kept with its instructions (task
+        // an OpenAI session's tools' JSON, kept with its instructions (task
         // 983); none: a session from before, sent the tools of then
         "ALTER TABLE native_prompts ADD COLUMN tools TEXT",
         // a task done with no commit: nothing of it merges (task 988)
@@ -418,7 +421,7 @@ pub struct Session {
     votes: Statement,
 }
 
-/// A native member's request to the model's service, as it ended (task 943).
+/// An OpenAI member's request to the model's service, as it ended (task 943).
 pub struct Request<'a> {
     pub name: &'a str,
     pub session: &'a str,
@@ -432,9 +435,9 @@ pub struct Request<'a> {
     pub effort: Option<&'a str>,
 }
 
-/// How a native member's request ended.
+/// How an OpenAI member's request ended.
 pub struct Ended<'a> {
-    pub usage: &'a crate::harness::native::responses::Usage,
+    pub usage: &'a crate::harness::openai::responses::Usage,
     /// The last try's HTTP status; none when no answer came.
     pub status: Option<u16>,
     /// The error's code, as the service named it, else collab's word
@@ -444,7 +447,7 @@ pub struct Ended<'a> {
     pub ms: u64,
 }
 
-/// A native member's tool call as kept: started, with its command's group
+/// An OpenAI member's tool call as kept: started, with its command's group
 /// (pgid, its leader's start) once known, or done with its result.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Call {
@@ -930,7 +933,7 @@ impl Session {
         Ok(())
     }
 
-    /// Native call `call` of `session` as it was kept, if it was.
+    /// OpenAI call `call` of `session` as it was kept, if it was.
     pub fn call_of(&self, session: &str, call: &str) -> Result<Option<Call>> {
         let mut rows = self.call_get.query((session, call))?;
         if !rows.advance() {
@@ -944,7 +947,7 @@ impl Session {
         }))
     }
 
-    /// Native call `call` of `session`, a `tool`'s, is about to take
+    /// OpenAI call `call` of `session`, a `tool`'s, is about to take
     /// effect: kept before it does. A call kept already is an error, and
     /// stays as it was: of two deliveries at once, one is kept.
     pub fn call_started(&self, session: &str, call: &str, tool: &str) -> Result<()> {
@@ -1004,10 +1007,10 @@ impl Session {
         rows.error().map_or(Ok(()), Err)
     }
 
-    /// Moves native session `from`'s rows, in each table that keeps them,
+    /// Moves OpenAI session `from`'s rows, in each table that keeps them,
     /// to session `to`, all or none: a codex thread's own name is then free
     /// for its next import (task 964). Nothing is removed.
-    pub fn native_move(&self, from: &str, to: &str) -> Result<()> {
+    pub fn openai_move(&self, from: &str, to: &str) -> Result<()> {
         const TABLES: [&str; 5] = ["native_items", "native_prompts", "native_requests", "native_web", "calls"];
         self.db.execute("BEGIN", ())?;
         let moved = TABLES.iter().try_for_each(|t| self.db.execute(&format!("UPDATE {t} SET session = $1 WHERE session = $2"), (to, from)).map(drop));
@@ -1122,7 +1125,7 @@ impl Session {
         }
     }
 
-    /// Keeps a native member's request as it ended, a row of
+    /// Keeps an OpenAI member's request as it ended, a row of
     /// native_requests: its id.
     pub fn request_add(&self, r: &Request, e: &Ended) -> Result<i64> {
         let n = |v: u64| Value::Integer(i64::try_from(v).unwrap_or(i64::MAX));
@@ -1427,7 +1430,7 @@ impl Session {
     }
 
     /// What member `name`'s turns used from its first claim of `task` to
-    /// now, as requests_since counts a native member's requests.
+    /// now, as requests_since counts an OpenAI member's requests.
     pub fn turns_since(&self, name: &str, task: i64) -> Result<[u64; 4]> {
         sums(self.turns_since.query((name, task))?)
     }
@@ -1878,7 +1881,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_native_call_is_kept_from_its_start_to_its_result() {
+    fn an_openai_call_is_kept_from_its_start_to_its_result() {
         let db = Database::open_in_memory().unwrap();
         init_schema(&db).unwrap();
         let s = Session::new(db).unwrap();
@@ -1910,11 +1913,11 @@ mod tests {
         assert!(open.is_empty());
     }
 
-    /// Task 964, fable #10688: a native session's rows move to another
+    /// Task 964, fable #10688: an OpenAI session's rows move to another
     /// name in each table, all or none, also when collab ends mid-way; the
     /// member's requests count the same.
     #[test]
-    fn a_native_session_moves_all_or_none() {
+    fn an_openai_session_moves_all_or_none() {
         let dir = tempfile::tempdir().unwrap();
         let dsn = format!("file://{}", dir.path().join("db").display());
         let open = || {
@@ -1929,7 +1932,7 @@ mod tests {
                 .collect()
         };
         let raw = |j: &str| RawValue::from_string(j.to_owned()).unwrap();
-        let usage = crate::harness::native::responses::Usage::default();
+        let usage = crate::harness::openai::responses::Usage::default();
         let spent = |s: &Session| s.db.query_one::<i64, _>("SELECT COUNT(*) FROM native_requests WHERE name = 'ann'", ()).unwrap();
         {
             let s = open();
@@ -1947,17 +1950,17 @@ mod tests {
         }
         let s = open();
         assert_eq!((count(&s, "t1"), count(&s, "x")), (vec![2, 1, 1, 1, 1], vec![0; 5]));
-        s.native_move("t1", "t1~native-1").unwrap();
-        assert_eq!((count(&s, "t1"), count(&s, "t1~native-1")), (vec![0; 5], vec![2, 1, 1, 1, 1]));
+        s.openai_move("t1", "t1~openai-1").unwrap();
+        assert_eq!((count(&s, "t1"), count(&s, "t1~openai-1")), (vec![0; 5], vec![2, 1, 1, 1, 1]));
         // another session's stay; the member's requests count the same
         assert_eq!((count(&s, "t2")[0], spent(&s)), (1, 1));
     }
 
-    /// The cost of moving a long native session (fable #10688): 10,000
-    /// items, 20 MB. `cargo test --release -- --ignored native_move_cost`.
+    /// The cost of moving a long OpenAI session (fable #10688): 10,000
+    /// items, 20 MB. `cargo test --release -- --ignored openai_move_cost`.
     #[test]
     #[ignore]
-    fn native_move_cost() {
+    fn openai_move_cost() {
         let dir = tempfile::tempdir().unwrap();
         let db = Database::open(&format!("file://{}", dir.path().join("db").display())).unwrap();
         init_schema(&db).unwrap();
@@ -1967,12 +1970,12 @@ mod tests {
         s.items_add("t1", &items).unwrap();
         s.items_add("other", &items[..1000]).unwrap();
         let at = std::time::Instant::now();
-        s.native_move("t1", "t1~native-1").unwrap();
-        println!("native_move: 10000 items, 20 MB: {:?}", at.elapsed());
+        s.openai_move("t1", "t1~openai-1").unwrap();
+        println!("openai_move: 10000 items, 20 MB: {:?}", at.elapsed());
     }
 
     #[test]
-    fn a_native_conversation_is_kept_in_order_and_resumed() {
+    fn an_openai_conversation_is_kept_in_order_and_resumed() {
         let db = Database::open_in_memory().unwrap();
         init_schema(&db).unwrap();
         let s = Session::new(db).unwrap();
@@ -2009,7 +2012,7 @@ mod tests {
         // a compaction's list takes the place of the conversation, in its order
         // with no row of its request (its insert failed), no unkept row is
         // marked kept
-        let usage = crate::harness::native::responses::Usage::default();
+        let usage = crate::harness::openai::responses::Usage::default();
         let r = Request { name: "ann", session: "s2", turn: 1, seq: 0, kind: "compact", model: "m", effort: None };
         s.request_add(&r, &Ended { usage: &usage, status: Some(200), error: Some("unkept"), tries: 1, ms: 1 }).unwrap();
         s.items_set("s2", &[raw(r#"{"n":"a"}"#), raw(r#"{"n":"b"}"#)], None, None).unwrap();

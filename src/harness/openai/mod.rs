@@ -132,7 +132,7 @@ pub struct Output {
     pub is_error: bool,
 }
 
-/// collab's tools as a native member calls them, in its own process: the
+/// collab's tools as an OpenAI member calls them, in its own process: the
 /// call blocks its loop until the answer is there (a `wait` until it is
 /// woken), or `stop` is set by /stop or its end, which it then answers.
 pub trait Tools: Send {

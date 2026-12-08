@@ -12,10 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The models a native member can run (task 941): the list the service
+//! The models an OpenAI member can run (task 941): the list the service
 //! gives the signed-in account (GET /models, codex-rs's `ModelsResponse`),
 //! kept in collab's home for the pickers. It is read only when
-//! `collab login codex` ends and when a native member starts, never on its
+//! `collab login codex` ends and when an OpenAI member starts, never on its
 //! own (fable #9487): no request goes to the account unasked.
 
 use std::path::{Path, PathBuf};
@@ -224,7 +224,7 @@ mod tests {
     /// the fields it did not keep: `display_name` from the slug, and
     /// `visibility` "list" but for astra, "hide".
     fn listing() -> String {
-        let record: Vec<serde_json::Value> = serde_json::from_str(include_str!("../../../tests/fixtures/native_models.json")).unwrap();
+        let record: Vec<serde_json::Value> = serde_json::from_str(include_str!("../../../tests/fixtures/openai_models.json")).unwrap();
         let models: Vec<_> = record
             .into_iter()
             .map(|mut m| {

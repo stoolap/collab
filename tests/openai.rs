@@ -12,10 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A native member end to end, as collab drives it (task 921): an Agent
-//! on `native/<model>`, the group's real hub, and a local fake Responses
+//! An OpenAI member end to end, as collab drives it (task 921): an Agent
+//! on `openai/<model>`, the group's real hub, and a local fake Responses
 //! server that answers from a script. The login is fake; no request
-//! leaves the machine. It is `real_codex`'s smoke for the native member.
+//! leaves the machine. It is `real_codex`'s smoke for the OpenAI member.
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -220,7 +220,7 @@ fn tell(
 }
 
 #[test]
-fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
+fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     let tmp = tempfile::tempdir().unwrap();
     let fake = Fake::start();
     // with no login, a member does not start, and says how to sign in
@@ -236,12 +236,12 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     std::fs::create_dir_all(user.join(".claude")).unwrap();
     std::fs::write(user.join(".claude/CLAUDE.md"), "Fake user rule.").unwrap();
     unsafe { std::env::set_var("HOME", &user) };
-    let not = collab::harness::native::auth::login().err();
-    assert_eq!(not.as_deref(), Some(collab::harness::native::auth::NOT_SIGNED_IN));
+    let not = collab::harness::openai::auth::login().err();
+    assert_eq!(not.as_deref(), Some(collab::harness::openai::auth::NOT_SIGNED_IN));
     // a local url with no token (the pilot's proxy) takes the login too
     unsafe { std::env::set_var("COLLAB_NATIVE_URL", &fake.url) };
-    let not = collab::harness::native::auth::login().err();
-    assert_eq!(not.as_deref(), Some(collab::harness::native::auth::NOT_SIGNED_IN));
+    let not = collab::harness::openai::auth::login().err();
+    assert_eq!(not.as_deref(), Some(collab::harness::openai::auth::NOT_SIGNED_IN));
     // a fake token whose requests go to the fake service
     unsafe { std::env::set_var("COLLAB_NATIVE_TOKEN", "fake-token") };
     let root = tmp.path().join("repo");
@@ -250,9 +250,9 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     let (hub, _) = server::start(&paths).unwrap();
     let opts = Options { model: None, permission_mode: None, human: "user".into(), resume: Vec::new(), name: None, hub: Some(hub.clone()) };
     let mut a = Agent::new("alice", root.clone(), None, None);
-    a.model = Some("native/gpt-test".into());
+    a.model = Some("openai/gpt-test".into());
     a.harness = Kind::of(a.model.as_deref());
-    assert_eq!(a.harness, Kind::Native);
+    assert_eq!(a.harness, Kind::OpenAi);
     let (tx, rx) = channel();
 
     // a decision the user keeps: in the new conversation's first message,
@@ -278,7 +278,7 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     // the models list, read once as it started and kept: the model's
     // window is the list's, a hidden model is not listed (task 941)
     assert_eq!(fake.lists(), 1);
-    let listed = collab::harness::native::models::listed();
+    let listed = collab::harness::openai::models::listed();
     assert_eq!(listed, [("gpt-test".to_owned(), "GPT Test".to_owned())]);
     assert_eq!(a.window, 123_456);
     let session = a.session.clone().expect("no session");
@@ -647,7 +647,7 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     ];
     std::fs::write(day.join("rollout-2026-12-07T10-00-00-t9.jsonl"), lines.join("\n")).unwrap();
     let mut c = Agent::new("carol", root.clone(), None, Some("t9".into()));
-    c.model = Some("native/gpt-test".into());
+    c.model = Some("openai/gpt-test".into());
     c.harness = Kind::of(c.model.as_deref());
     fake.then(Reply::Sse(answer("ON")));
     let n = fake.requests();
@@ -675,7 +675,7 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
 
 fn relogin(paths: &Paths, opts: &Options, fake: &Fake, home: &std::path::Path) {
     let mut a = Agent::new("recover", paths.root.clone(), None, None);
-    a.model = Some("native/gpt-test".into());
+    a.model = Some("openai/gpt-test".into());
     let (tx, rx) = channel::<(usize, AgentEvent)>();
     let store = collab::store::Session::new(stoolap::Database::open(&paths.dsn).unwrap()).unwrap();
     let record = home.join("codex-login.json");
@@ -733,7 +733,7 @@ fn relogin(paths: &Paths, opts: &Options, fake: &Fake, home: &std::path::Path) {
 
     let (tx, rx) = channel();
     let mut a = Agent::new("recover", paths.root.clone(), None, Some(session.clone()));
-    a.model = Some("native/gpt-test".into());
+    a.model = Some("openai/gpt-test".into());
     a.tell(0, "Keep this through shutdown.".into(), paths, opts, 0, &tx).unwrap();
     let reply = wait_login(&mut a, &rx);
     saved_once(&session, "Keep this through shutdown.");
@@ -744,7 +744,7 @@ fn relogin(paths: &Paths, opts: &Options, fake: &Fake, home: &std::path::Path) {
     // Restart uses the kept session, not a second copy or an automatic replay.
     let (tx, rx2) = channel::<(usize, AgentEvent)>();
     let mut a = Agent::new("recover", paths.root.clone(), None, Some(session.clone()));
-    a.model = Some("native/gpt-test".into());
+    a.model = Some("openai/gpt-test".into());
     a.tell(0, "Continue after restart.".into(), paths, opts, 0, &tx).unwrap();
     let reply = wait_login(&mut a, &rx2);
     saved_once(&session, "Keep this before login.");

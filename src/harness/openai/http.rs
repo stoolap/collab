@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A native member's HTTP (semih #8684): one POST a connection, over rustls
+//! An OpenAI member's HTTP (semih #8684): one POST a connection, over rustls
 //! on ring with Mozilla's roots, on the member's own thread with no
 //! runtime. A read waits at most `TICK`, so /stop or a stalled answer is
 //! seen at once; an answer is read a line at a time, through its chunks.

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Whether a native member's command or patch runs, asked before it
+//! Whether an OpenAI member's command or patch runs, asked before it
 //! starts: the group's rules as the hook gives them a Codex member, then
 //! its permission mode (plan #8608, part 3).
 

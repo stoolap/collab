@@ -112,7 +112,7 @@ pub struct Options {
     pub resume: Vec<(String, String)>,
     /// The group's session name, given with /rename.
     pub name: Option<String>,
-    /// The group's hub, for a member in collab's own process (native).
+    /// The group's hub, for a member in collab's own process (OpenAI).
     pub hub: Option<Arc<Hub>>,
 }
 
@@ -160,7 +160,7 @@ pub enum AgentEvent {
     Window(u64),
     /// What its requests used, since the last of these: how many, and
     /// their input (cache reads and writes in it), cached and output
-    /// tokens, as a native member's native_requests rows count them (task
+    /// tokens, as an OpenAI member's native_requests rows count them (task
     /// 952). Its turn's end keeps the sum with the turn.
     Used([u64; 4]),
     /// `window`: the model's context size in tokens, 0 if not given;
@@ -191,7 +191,7 @@ pub enum AgentEvent {
     Model(String),
     /// Claude Code refused to stop a background task (stop_task): why.
     StopRefused(String),
-    /// A compaction began (true) or ended (false), as a native member
+    /// A compaction began (true) or ended (false), as an OpenAI member
     /// says it: each start has its end, whatever came of it (task 1019).
     Compacting(bool),
     /// Its context was compacted: on its own when full (or asked), and the
@@ -321,19 +321,19 @@ pub struct Agent {
     pub repeat: Option<(String, String, u32)>,
     /// The tasks it holds that are over their budget, with what each cost.
     pub over: Vec<(i64, f64)>,
-    /// A native member's requests and their tokens in its session: how
+    /// An OpenAI member's requests and their tokens in its session: how
     /// many, input, cached and output, as native_requests holds them after
     /// its last request (tasks 943, 966).
     pub tokens: [u64; 4],
     /// The session `tokens` count and its last request's id: a request
     /// reads only the rows after it (task 1004).
     pub tokens_to: Option<(String, i64)>,
-    /// A native member's last answered request of its conversation: input,
+    /// An OpenAI member's last answered request of its conversation: input,
     /// cached, output and reasoning tokens (task 992).
     pub last: [u64; 4],
     /// Whether that request was a compaction (task 992).
     pub last_compact: bool,
-    /// A native session's kept prompt in estimated tokens: its system
+    /// An OpenAI session's kept prompt in estimated tokens: its system
     /// prompt, AGENTS.md, skills and tools (task 1012).
     pub prompt_tokens: Option<(String, [u64; 4])>,
     /// What the turn under way used so far, as `AgentEvent::Used` says:
@@ -713,7 +713,7 @@ impl Agent {
         self.model = model;
         // a new model reads none of the old one's cache
         self.cache = None;
-        // a codex thread goes on from the wrapper to native (task 964)
+        // a codex thread goes on from the wrapper to OpenAI (task 964)
         let thread = moves && self.thread_moves(to);
         if moves {
             if self.proc.is_some() {
@@ -749,10 +749,11 @@ impl Agent {
     }
 
     /// Whether its session, a codex thread, goes on when it moves to `to`:
-    /// the wrapper's to native, which reads it once from its rollout (task
-    /// 964). A native session begun here ("native-…") is no codex thread.
+    /// the wrapper's to OpenAI, which reads it once from its rollout (task
+    /// 964). An OpenAI session begun here ("native-…") is no codex thread.
     pub fn thread_moves(&self, to: Kind) -> bool {
-        (self.harness, to) == (Kind::Wrapper, Kind::Native) && self.session.as_deref().is_some_and(|s| !s.starts_with("native-"))
+        use crate::harness::openai::member::SESSION;
+        (self.harness, to) == (Kind::Wrapper, Kind::OpenAi) && self.session.as_deref().is_some_and(|s| !s.starts_with(SESSION))
     }
 
     /// Starts it over on a new conversation (/clear): now if it is not in a
@@ -1404,7 +1405,7 @@ pub fn summary(name: &str, input: &Value, dir: &Path) -> String {
     let what = match name {
         name if name.starts_with("mcp__collab__") => return collab_summary(&name[13..], input),
         "Bash" => heredoc_arg(field("command")).unwrap_or_else(|| field("command").to_owned()),
-        // a native member's patch asked: each file it changes (task 948)
+        // an OpenAI member's patch asked: each file it changes (task 948)
         "Write" | "Edit" | "MultiEdit" if input["changes"].is_array() => {
             input["changes"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
         }
@@ -1507,17 +1508,17 @@ mod tests {
 
     #[test]
     fn a_models_company_names_its_harness() {
-        assert_eq!(Kind::of(Some("openai/gpt-6.2-astra")), Kind::Native);
+        assert_eq!(Kind::of(Some("openai/gpt-6.2-astra")), Kind::OpenAi);
         // the old prefix, still typed (task 1039)
-        assert_eq!(Kind::of(Some("native/gpt-6.2-astra")), Kind::Native);
+        assert_eq!(Kind::of(Some("native/gpt-6.2-astra")), Kind::OpenAi);
         assert_eq!(Kind::of(Some("codex/gpt-6.2-astra")), Kind::Wrapper);
         assert_eq!(Kind::of(Some("anthropic/claude-opus-5-5")), Kind::Claude);
         assert_eq!(Kind::of(Some("opus")), Kind::Claude);
         assert_eq!(Kind::of(None), Kind::Claude);
-        // the wrapper's name and the old one, as native runs them (1030, 1039)
-        assert_eq!(crate::harness::native_of("codex/gpt-6.2-astra"), "openai/gpt-6.2-astra");
-        assert_eq!(crate::harness::native_of("native/gpt-6.2-astra"), "openai/gpt-6.2-astra");
-        assert_eq!(crate::harness::native_of("anthropic/openai/x"), "anthropic/openai/x");
+        // the wrapper's name and the old one, as collab runs them (1030, 1039)
+        assert_eq!(crate::harness::openai_of("codex/gpt-6.2-astra"), "openai/gpt-6.2-astra");
+        assert_eq!(crate::harness::openai_of("native/gpt-6.2-astra"), "openai/gpt-6.2-astra");
+        assert_eq!(crate::harness::openai_of("anthropic/openai/x"), "anthropic/openai/x");
         // the old picks file's: its openai/ was the wrapper's
         assert_eq!(crate::harness::of_old_picks("openai/gpt-6.2-astra"), "codex/gpt-6.2-astra");
         assert_eq!(crate::harness::of_old_picks("native/gpt-6.2-astra"), "openai/gpt-6.2-astra");

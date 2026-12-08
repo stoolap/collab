@@ -289,11 +289,11 @@ fn main() -> ExitCode {
         Some("update") if args.len() == 1 => update(),
         Some("login") if args[1..] == ["codex"] || args[1..] == ["codex", "--no-browser"] => {
             let stop = std::sync::atomic::AtomicBool::new(false);
-            collab::harness::native::login::sign_in(&mut std::io::stdout(), args.len() == 2, &stop).map_err(bad)
+            collab::harness::openai::login::sign_in(&mut std::io::stdout(), args.len() == 2, &stop).map_err(bad)
         }
         Some("logout") if args[1..] == ["codex"] => {
             let stop = std::sync::atomic::AtomicBool::new(false);
-            collab::harness::native::login::sign_out(&mut std::io::stdout(), &stop).map_err(bad)
+            collab::harness::openai::login::sign_out(&mut std::io::stdout(), &stop).map_err(bad)
         }
         Some("doctor") if args.len() <= 2 => doctor(args.get(1).map_or(".", String::as_str)),
         // a directory named like a command is still the command

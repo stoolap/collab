@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A native member's apply_patch (semih #8684): the `*** Begin Patch`
+//! An OpenAI member's apply_patch (semih #8684): the `*** Begin Patch`
 //! format Codex models write, parsed borrowing from the patch, matched as
 //! Codex does (exact, then trailing space, then all space, then fancy
 //! punctuation), and written only once every file of it applies: a patch

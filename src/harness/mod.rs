@@ -20,7 +20,6 @@
 pub mod claude;
 pub mod login;
 pub mod openai;
-pub use openai as native;
 
 use std::io::{self, BufRead, BufReader};
 use std::path::Path;
@@ -53,7 +52,7 @@ pub struct Launch<'a> {
     pub mode: &'a str,
     /// The group's name, for its session's title.
     pub group: Option<&'a str>,
-    /// The group's hub, for a member in collab's own process (native).
+    /// The group's hub, for a member in collab's own process (OpenAI).
     pub hub: Option<&'a std::sync::Arc<crate::hub::Hub>>,
 }
 
@@ -73,13 +72,13 @@ pub enum Kind {
     #[default]
     Claude,
     /// A pick kept from the codex wrapper: it starts not, and collab moves
-    /// it to native at its start (tasks 1030, 1031).
+    /// it to OpenAI at its start (tasks 1030, 1031).
     Wrapper,
     /// OpenAI's models run by collab itself, no program (task 867).
-    Native,
+    OpenAi,
 }
 
-/// The codex wrapper's picks, read only to move them to native. Its prefix
+/// The codex wrapper's picks, read only to move them to OpenAI. Its prefix
 /// is collab's own, never shown nor typed: the old picks file's "openai/X"
 /// is read as "codex/X" (task 1039).
 const WRAPPER: Features = Features {
@@ -100,13 +99,13 @@ const WRAPPER: Features = Features {
 };
 
 impl Kind {
-    pub const ALL: [Self; 3] = [Self::Claude, Self::Wrapper, Self::Native];
+    pub const ALL: [Self; 3] = [Self::Claude, Self::Wrapper, Self::OpenAi];
 
     pub fn features(self) -> &'static Features {
         match self {
             Self::Claude => &claude::FEATURES,
             Self::Wrapper => &WRAPPER,
-            Self::Native => &native::member::FEATURES,
+            Self::OpenAi => &openai::member::FEATURES,
         }
     }
 
@@ -115,22 +114,22 @@ impl Kind {
     /// other, "anthropic/…" or a bare "opus", Claude Code (semih #7321).
     pub fn of(model: Option<&str>) -> Kind {
         match model {
-            Some(m) if m.starts_with(OLD_NATIVE) => Kind::Native,
+            Some(m) if m.starts_with(OLD_NATIVE) => Kind::OpenAi,
             Some(m) => Self::ALL.into_iter().find(|k| m.starts_with(k.features().prefix)).unwrap_or_default(),
             None => Kind::Claude,
         }
     }
 }
 
-/// Native's prefix before task 1039: still typed and kept, read as
-/// "openai/".
+/// OpenAI's prefix before task 1039: still typed and kept in the old
+/// picks file, read as "openai/".
 pub(crate) const OLD_NATIVE: &str = "native/";
 
-/// A model as native runs it: the wrapper's "codex/X" (task 1030) and the
-/// old "native/X" are "openai/X"; any other is itself.
-pub fn native_of(model: &str) -> std::borrow::Cow<'_, str> {
+/// A model as collab runs it for OpenAI: the wrapper's "codex/X" (task
+/// 1030) and the old "native/X" are "openai/X"; any other is itself.
+pub fn openai_of(model: &str) -> std::borrow::Cow<'_, str> {
     match model.strip_prefix(WRAPPER.prefix).or_else(|| model.strip_prefix(OLD_NATIVE)) {
-        Some(name) => format!("{}{name}", native::member::FEATURES.prefix).into(),
+        Some(name) => format!("{}{name}", openai::member::FEATURES.prefix).into(),
         None => model.into(),
     }
 }
@@ -138,9 +137,9 @@ pub fn native_of(model: &str) -> std::borrow::Cow<'_, str> {
 /// A model as the picks file before task 1039 kept it: its "native/X" is
 /// "openai/X", and its "openai/X" the wrapper's, "codex/X".
 pub fn of_old_picks(model: &str) -> String {
-    match model.strip_prefix(native::member::FEATURES.prefix) {
+    match model.strip_prefix(openai::member::FEATURES.prefix) {
         Some(name) => format!("{}{name}", WRAPPER.prefix),
-        None => native_of(model).into_owned(),
+        None => openai_of(model).into_owned(),
     }
 }
 
@@ -260,7 +259,7 @@ pub(super) fn suggest_prompt(human: &str) -> String {
 
 #[derive(Debug)]
 pub enum SideAnswer {
-    /// `limits`: the plan's usage its answer said (a native member's)
+    /// `limits`: the plan's usage its answer said (an OpenAI member's)
     Text {
         text: String,
         cost: Option<f64>,
@@ -292,9 +291,9 @@ impl Kind {
     pub fn start(self, l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<Started> {
         match self {
             Kind::Claude => claude::start(l, ix, tx),
-            // the wrapper starts no more: its members run native (task 1030)
+            // the wrapper starts no more: its members run on OpenAI (task 1030)
             Kind::Wrapper => Err(io::Error::other(format!("@{} is on the codex wrapper, which collab no longer starts. Restart collab to move it.", l.name))),
-            Kind::Native => native::member::start(l, ix, tx),
+            Kind::OpenAi => openai::member::start(l, ix, tx),
         }
     }
 }

@@ -16,8 +16,8 @@
 
 use std::sync::{Arc, atomic::AtomicBool, mpsc::Receiver};
 
-use super::native;
-pub use native::models::Model;
+use super::openai;
+pub use openai::models::Model;
 
 /// Progress from the sign-in worker. No return address or tokens leave it.
 pub enum SignInEvent<'a> {
@@ -189,7 +189,7 @@ impl Provider {
     }
 
     pub fn for_model(model: &str) -> Option<Self> {
-        (super::Kind::of(Some(&super::native_of(model))) == super::Kind::Native).then_some(Self::Codex)
+        (super::Kind::of(Some(&super::openai_of(model))) == super::Kind::OpenAi).then_some(Self::Codex)
     }
 
     /// A late paste must not send a sign-in return address to a member.
@@ -206,7 +206,7 @@ impl Provider {
     /// Read local state only. This does not refresh the sign-in.
     pub fn ready(self) -> Result<bool, String> {
         match self {
-            Self::Codex => native::login::plan_allowed(),
+            Self::Codex => openai::login::plan_allowed(),
         }
     }
 
@@ -215,7 +215,7 @@ impl Provider {
     /// 1007, astra #11020). Reads local state.
     pub fn signed_out(self) -> bool {
         match self {
-            Self::Codex => native::login::signed_out().unwrap_or(false),
+            Self::Codex => openai::login::signed_out().unwrap_or(false),
         }
     }
 
@@ -223,7 +223,7 @@ impl Provider {
     /// the plan's scope, which `ready` does not count. Reads local state.
     pub fn has_token(self) -> Result<bool, String> {
         match self {
-            Self::Codex => native::login::has_token(),
+            Self::Codex => openai::login::has_token(),
         }
     }
 
@@ -231,7 +231,7 @@ impl Provider {
     /// keeps none. Reads local state.
     pub fn account(self) -> Option<String> {
         match self {
-            Self::Codex => native::login::account(),
+            Self::Codex => openai::login::account(),
         }
     }
 
@@ -239,7 +239,7 @@ impl Provider {
     /// reads it again only then. None when it keeps none.
     pub fn changed_at(self) -> Option<(std::time::SystemTime, u64)> {
         match self {
-            Self::Codex => native::login::changed_at(),
+            Self::Codex => openai::login::changed_at(),
         }
     }
 
@@ -247,13 +247,13 @@ impl Provider {
     /// the UI thread: it asks the provider to end the sign-in, until stop.
     pub fn sign_out(self, stop: &AtomicBool) -> Result<String, String> {
         match self {
-            Self::Codex => native::login::sign_out_here(stop).map(str::to_owned),
+            Self::Codex => openai::login::sign_out_here(stop).map(str::to_owned),
         }
     }
 
     pub fn models(self) -> Arc<[Model]> {
         match self {
-            Self::Codex => native::models::kept(),
+            Self::Codex => openai::models::kept(),
         }
     }
 
@@ -262,7 +262,7 @@ impl Provider {
     /// on it. None: the list does not say it.
     pub fn default_of(self, list: &[Model]) -> Option<&Model> {
         match self {
-            Self::Codex => native::models::default_of(list),
+            Self::Codex => openai::models::default_of(list),
         }
     }
 
@@ -271,8 +271,8 @@ impl Provider {
     pub fn refresh_models(self, stop: &AtomicBool) -> Result<Arc<[Model]>, String> {
         match self {
             Self::Codex => {
-                let (url, mut login) = native::auth::login()?;
-                native::models::refresh(&url, &mut *login, stop)
+                let (url, mut login) = openai::auth::login()?;
+                openai::models::refresh(&url, &mut *login, stop)
             }
         }
     }
@@ -281,14 +281,14 @@ impl Provider {
     /// when the user cancels. Open only the URL from `SignInEvent::Address`.
     pub fn sign_in(self, paste: &Receiver<String>, stop: &AtomicBool, fetch_models: bool, show: impl FnMut(SignInEvent<'_>)) -> Result<String, String> {
         match self {
-            Self::Codex => native::login::interactive(paste, stop, fetch_models, show),
+            Self::Codex => openai::login::interactive(paste, stop, fetch_models, show),
         }
     }
 
     /// Open the provider's sign-in address off the UI thread.
     pub fn open(self, url: &str, stop: &AtomicBool) -> bool {
         match self {
-            Self::Codex => native::login::open(url, stop),
+            Self::Codex => openai::login::open(url, stop),
         }
     }
 }

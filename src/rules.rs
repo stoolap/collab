@@ -96,7 +96,7 @@ fn program(word: &str) -> &str {
 
 /// Whether a shell `command` only reads: each of its commands one `reads`
 /// lets into another's tree (cat, grep, git log, cargo test …), no output
-/// into a file but /dev/null. What a native member may run while it plans;
+/// into a file but /dev/null. What an OpenAI member may run while it plans;
 /// any doubt (a substitution, a program not known here) is no.
 pub fn reads_only(command: &str) -> bool {
     // sed -i and the like `reads` leaves to `runs`
@@ -141,7 +141,7 @@ fn runs(command: &str, depth: u32) -> Option<String> {
     })
 }
 
-/// Why a native member's `command` is refused for what it leaves open: one
+/// Why an OpenAI member's `command` is refused for what it leaves open: one
 /// of its commands is a shell or an interpreter with no script and no
 /// input of its own (`sh`, `bash -i`, `python3`), or one kept open after
 /// its script (`python3 -i x.py`), there to be typed into, with nothing to
@@ -1112,7 +1112,7 @@ pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
 /// Why member `name`'s call of `original_tool` with `input` in `cwd` is
 /// refused, as `hook` says it; none: it goes on. `codex`: a Codex-like
 /// member, whose edit tool is apply_patch and whose commands have no
-/// terminal; `ps`: its shell is PowerShell. A native member asks this
+/// terminal; `ps`: its shell is PowerShell. An OpenAI member asks this
 /// itself, before its call runs.
 pub fn refusal(data: &Path, name: Option<&str>, original_tool: &str, input: &serde_json::Value, cwd: &Path, codex: bool, ps: bool) -> Option<String> {
     let tool_input = input;
@@ -1303,7 +1303,7 @@ mod tests {
     #[test]
     fn a_codex_member_leaves_no_shell_open_to_type_into() {
         let data = tempfile::tempdir().unwrap();
-        // a native member's call, as permit.rs asks; Claude Code's through the hook
+        // an OpenAI member's call, as permit.rs asks; Claude Code's through the hook
         let said = |c: &str, codex: bool| match codex {
             true => refusal(data.path(), Some("alice"), "Bash", &json!({"command": c}), Path::new("/w"), true, false),
             false => hook(data.path(), Some("alice"), &json!({"cwd": "/w", "tool_name": "Bash", "tool_input": {"command": c}}).to_string()),
@@ -1500,12 +1500,12 @@ mod tests {
         assert_eq!(out["hookSpecificOutput"]["permissionDecision"], "deny");
         assert!(out["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().starts_with("collab's rule: Never publish"));
         assert_eq!(hook(dir.path(), None, "not json"), None);
-        // the group's own rule names Edit or Write: a native member reads its
+        // the group's own rule names Edit or Write: an OpenAI member reads its
         // apply_patch, a Claude Code member as written (task 780)
         std::fs::write(dir.path().join(FILE), "Bash | sed -i | Change files with your Edit or Write tool, not sed.").unwrap();
         let input = json!({ "command": "sed -i s/a/b/ /tmp/x" });
-        let native = refusal(dir.path(), None, "Bash", &input, Path::new(""), true, false).unwrap();
-        assert!(native.contains("Change files with your apply_patch tool, not sed."), "{native}");
+        let openai = refusal(dir.path(), None, "Bash", &input, Path::new(""), true, false).unwrap();
+        assert!(openai.contains("Change files with your apply_patch tool, not sed."), "{openai}");
         let e = json!({ "tool_name": "Bash", "tool_input": input });
         let said = hook(dir.path(), None, &e.to_string()).unwrap();
         assert!(said.contains("Change files with your Edit or Write tool, not sed."), "{said}");
@@ -1976,8 +1976,8 @@ mod tests {
     }
 
     #[test]
-    fn a_native_member_s_calls_are_held_to_the_same_rules() {
-        // member carol in her worktree, as native's permit.rs asks
+    fn an_openai_member_s_calls_are_held_to_the_same_rules() {
+        // member carol in her worktree, as openai's permit.rs asks
         let data = Path::new("/tmp/cx/home/repo/c3a62d13");
         let cwd = data.join("worktrees/carol");
         let said = |tool: &str, command: &str| refusal(data, Some("carol"), tool, &serde_json::json!({"command": command}), &cwd, true, false);

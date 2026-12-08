@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A native member as collab drives it (task 883): no process, a thread
+//! An OpenAI member as collab drives it (task 883): no process, a thread
 //! of its own that runs each turn (`turn`), told what to do on a channel.
 //! /stop sets its stop flag, which the stream and a running command read;
 //! its end ends the thread, and a panic in a turn ends only this member.
@@ -66,13 +66,18 @@ fn slug(model: &str) -> &str {
     model.strip_prefix(FEATURES.prefix).or_else(|| model.strip_prefix(crate::harness::OLD_NATIVE)).unwrap_or(model)
 }
 
+/// How a session begun here is named. It keeps the old name: OpenAI gets
+/// it as the session id and the prompt cache key, and Stoolap keeps it,
+/// so a new name would start every session's cache cold.
+pub(crate) const SESSION: &str = "native-";
+
 /// Model `model`'s context window ("openai/gpt-6-sol"), as the kept list
 /// says: a member's card has it before its first turn after a restart.
 pub fn window(model: &str) -> u64 {
     super::models::window(slug(model)).unwrap_or(0)
 }
 
-/// How the native member works, before its brief: the model has no other
+/// How the OpenAI member works, before its brief: the model has no other
 /// instructions. Simplified Technical English (#8724).
 const BASE: &str = "You are a coding agent in a terminal. You work in a git worktree.\n\
 - Use the shell tool to read files, search, build and test.\n\
@@ -135,8 +140,8 @@ fn tools(images: bool, web: bool) -> Box<RawValue> {
     super::turn::specs(&collab, images, web)
 }
 
-/// A native member running: its thread, and what reaches it.
-pub struct Native {
+/// An OpenAI member running: its thread, and what reaches it.
+pub struct OpenAi {
     cmds: Option<Sender<Cmd>>,
     answers: Sender<Answered>,
     /// The running turn's stop, which the stream and a command read.
@@ -180,7 +185,7 @@ struct Own {
     model: Option<String>,
     effort: Option<String>,
     mode: String,
-    /// Native::live: over `mode` while it says so.
+    /// OpenAi::live: over `mode` while it says so.
     live: Arc<Live>,
     login: SignIn,
     store: Session,
@@ -302,7 +307,7 @@ impl Login for SignIn {
 const PROJECT_DOC_MAX: usize = 32 * 1024;
 
 /// The project's AGENTS.md, which the codex CLI gives its model and a
-/// native member has from here: its worktree `dir`'s, else the main
+/// OpenAI member has from here: its worktree `dir`'s, else the main
 /// checkout `root`'s (a file kept out of git is only there). It is read
 /// for a new session and at a compaction: between them, the session's
 /// instructions stay the same bytes.
@@ -338,7 +343,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     let db = stoolap::Database::open(&l.paths.dsn).map_err(io::Error::other)?;
     let store = Session::new(db).map_err(io::Error::other)?;
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let new = || format!("native-{nanos:x}-{:x}", std::process::id());
+    let new = || format!("{SESSION}{nanos:x}-{:x}", std::process::id());
     let (session, items, gone) = match (l.session, l.rewind_at) {
         (Some(s), Some(at)) => fork(&store, s, at, new)?,
         _ => resume(&store, &home, l.session, new)?,
@@ -358,7 +363,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     let (stop, hint) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
     let cut = Arc::new(AtomicU64::new(0));
     let (tx, flag, hint_, cut_) = (tx.clone(), stop.clone(), hint.clone(), cut.clone());
-    let thread_name = format!("native-{}", l.name);
+    let thread_name = format!("openai-{}", l.name);
     // the conversation it goes on with, unmeasured until its first answer:
     // a full one compacts before its first request, not after the service
     // refuses it (task 963)
@@ -412,7 +417,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         });
         let _ = tx.send((ix, AgentEvent::Exited));
     })?;
-    Ok(Started { proc: Box::new(Native { cmds: Some(cmds), answers, stop, hint, cut, live, sent: 0, thread: Some(thread) }), prompt: None, resuming: false })
+    Ok(Started { proc: Box::new(OpenAi { cmds: Some(cmds), answers, stop, hint, cut, live, sent: 0, thread: Some(thread) }), prompt: None, resuming: false })
 }
 
 /// What member `name`'s model is told before its conversation, now: its
@@ -425,7 +430,7 @@ fn instructions(name: &str, place: &str, dir: &Path, root: &Path, web: bool) -> 
 }
 
 /// What the user tells every Claude Code session, ~/.claude/CLAUDE.md:
-/// the model reads only AGENTS.md, so a native member has it from collab.
+/// the model reads only AGENTS.md, so an OpenAI member has it from collab.
 fn users() -> Option<String> {
     // a test's conversations do not open with the file of who runs it
     if cfg!(test) {
@@ -892,13 +897,13 @@ fn fork(store: &Session, from: &str, at: &str, new: impl FnOnce() -> String) -> 
     Ok((session, items, None))
 }
 
-impl Native {
+impl OpenAi {
     fn tell(&self, cmd: Cmd) -> io::Result<()> {
         self.cmds.as_ref().and_then(|c| c.send(cmd).ok()).ok_or_else(|| io::Error::other("the member has ended"))
     }
 }
 
-impl Harness for Native {
+impl Harness for OpenAi {
     fn send(&mut self, text: &str, turn: &Turn) -> io::Result<()> {
         self.sent += 1;
         // a guess still asked is of no use now
@@ -981,7 +986,7 @@ impl Harness for Native {
     }
 }
 
-impl Drop for Native {
+impl Drop for OpenAi {
     fn drop(&mut self) {
         self.kill();
     }
@@ -994,7 +999,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     #[test]
-    fn the_user_s_own_instructions_reach_a_native_member() {
+    fn the_user_s_own_instructions_reach_an_openai_member() {
         let with = with_users("brief", "place", Some("No Co-Author lines.\n"));
         assert!(with.starts_with("brief\n\nplace\n\n") && with.ends_with("CLAUDE.md):\n\nNo Co-Author lines."), "{with}");
         // none written, or an empty file: as it was
@@ -1002,18 +1007,18 @@ mod tests {
         assert_eq!(with_users("brief", "place", Some(" \n")), "brief\n\nplace");
     }
 
-    /// A native member's thread on a fake login that never calls out: its
+    /// An OpenAI member's thread on a fake login that never calls out: its
     /// events, and the member.
     /// The thread takes no command until `go` is sent or dropped, so a test
     /// can queue sends and /stop before it.
-    fn member() -> (Native, Receiver<(usize, AgentEvent)>, tempfile::TempDir, Sender<()>) {
+    fn member() -> (OpenAi, Receiver<(usize, AgentEvent)>, tempfile::TempDir, Sender<()>) {
         let db = stoolap::Database::open_in_memory().unwrap();
         crate::store::init_schema(&db).unwrap();
         member_at("http://127.0.0.1:1/v1/responses", None, db)
     }
 
     /// member() on the service at `url`, on `model`, kept in `db`.
-    fn member_at(url: &str, model: Option<&str>, db: stoolap::Database) -> (Native, Receiver<(usize, AgentEvent)>, tempfile::TempDir, Sender<()>) {
+    fn member_at(url: &str, model: Option<&str>, db: stoolap::Database) -> (OpenAi, Receiver<(usize, AgentEvent)>, tempfile::TempDir, Sender<()>) {
         member_on(url, model, db, Box::new(auth::Token("sk-test".into())))
     }
 
@@ -1023,7 +1028,7 @@ mod tests {
         model: Option<&str>,
         db: stoolap::Database,
         login: Box<dyn Login>,
-    ) -> (Native, Receiver<(usize, AgentEvent)>, tempfile::TempDir, Sender<()>) {
+    ) -> (OpenAi, Receiver<(usize, AgentEvent)>, tempfile::TempDir, Sender<()>) {
         let dir = tempfile::tempdir().unwrap();
         let (tx, events) = mpsc::channel();
         let store = Session::new(db).unwrap();
@@ -1070,7 +1075,7 @@ mod tests {
             });
             let _ = tx.send((0, AgentEvent::Exited));
         });
-        (Native { cmds: Some(cmds), answers, stop, hint, cut, live, sent: 0, thread: Some(thread) }, events, dir, go)
+        (OpenAi { cmds: Some(cmds), answers, stop, hint, cut, live, sent: 0, thread: Some(thread) }, events, dir, go)
     }
 
     const NO_MODEL: Turn = Turn { model: None, effort: None, planning: false, suggest: None };
@@ -1106,7 +1111,7 @@ mod tests {
     }
 
     #[test]
-    fn a_new_attachment_names_the_native_tool_only_if_the_session_has_it() {
+    fn a_new_attachment_names_the_image_tool_only_if_the_session_has_it() {
         use super::super::turn::tests::{answer, server};
         let old = "#1 semih [say] See [image: /tmp/my shot.png (open it with Read)]";
         let new = "#1 semih [say] See [image: /tmp/my shot.png (open it with view_image)]";
@@ -1118,7 +1123,7 @@ mod tests {
             store.prompt_set("s1", BASE, specs.as_deref().map(RawValue::get)).unwrap();
             store.items_add("s1", std::slice::from_ref(&old_user)).unwrap();
             let (url, got) = server(vec![Some(answer("ok")), Some(answer("continue")), Some(answer("ok"))]);
-            let (mut n, events, _dir, go) = member_at(&url, Some("native/gpt-test"), db.clone());
+            let (mut n, events, _dir, go) = member_at(&url, Some("openai/gpt-test"), db.clone());
             drop(go);
             n.send(old, &FROM_SEMIH).unwrap();
             let (end, next) = turn_and_next(&events, Duration::from_secs(5));
@@ -1128,7 +1133,7 @@ mod tests {
             let mut kept = Vec::new();
             store.items_of("s1", &mut kept).unwrap();
             assert_eq!(kept[0].get(), old_user.get());
-            let (mut n, events, _dir, go) = member_at(&url, Some("native/gpt-test"), db);
+            let (mut n, events, _dir, go) = member_at(&url, Some("openai/gpt-test"), db);
             drop(go);
             n.send("continue", &NO_MODEL).unwrap();
             let (end, _) = turn_and_next(&events, Duration::ZERO);
@@ -1153,7 +1158,7 @@ mod tests {
         let db = stoolap::Database::open_in_memory().unwrap();
         crate::store::init_schema(&db).unwrap();
         let (url, got) = server(vec![Some(answer("The tests pass.")), Some(answer("  run clippy too\nand more")), Some(answer("ok"))]);
-        let (mut n, events, _dir, go) = member_at(&url, Some("native/gpt-test"), db.clone());
+        let (mut n, events, _dir, go) = member_at(&url, Some("openai/gpt-test"), db.clone());
         drop(go);
         n.send("check the tests", &FROM_SEMIH).unwrap();
         let (ended, next) = turn_and_next(&events, Duration::from_secs(5));
@@ -1193,7 +1198,7 @@ mod tests {
         let (url, got) = server(vec![touch("a"), Some(answer("x")), touch("b"), Some(answer("x")), touch("c"), Some(answer("x"))]);
         let db = stoolap::Database::open_in_memory().unwrap();
         crate::store::init_schema(&db).unwrap();
-        let (mut n, events, dir, go) = member_at(&url, Some("native/gpt-test"), db);
+        let (mut n, events, dir, go) = member_at(&url, Some("openai/gpt-test"), db);
         let plan = Turn { planning: true, ..NO_MODEL };
         // its own mode plan, as for one started while its plan waits
         // (astra #10251)
@@ -1225,7 +1230,7 @@ mod tests {
         let (url, got) = server(vec![Some(calls("a", "shell", serde_json::json!({"command": "touch a"}))), Some(answer("x"))]);
         let db = stoolap::Database::open_in_memory().unwrap();
         crate::store::init_schema(&db).unwrap();
-        let (mut n, events, dir, go) = member_at(&url, Some("native/gpt-test"), db);
+        let (mut n, events, dir, go) = member_at(&url, Some("openai/gpt-test"), db);
         n.send("plan it", &Turn { planning: true, ..NO_MODEL }).unwrap();
         n.set_mode("auto").unwrap();
         go.send(()).unwrap();
@@ -1254,7 +1259,7 @@ mod tests {
         let refused = "HTTP/1.1 503 No\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}".to_owned();
         let answers = vec![Some(answer("a")), None, Some(answer("b")), None, Some(answer("c")), Some(answer(&long)), Some(answer("d")), Some(refused)];
         let (url, got) = server(answers);
-        let (mut n, events, _dir, go) = member_at(&url, Some("native/gpt-test"), db.clone());
+        let (mut n, events, _dir, go) = member_at(&url, Some("openai/gpt-test"), db.clone());
         drop(go);
         n.send("one", &FROM_SEMIH).unwrap();
         turn_and_next(&events, Duration::ZERO);
@@ -1342,7 +1347,7 @@ mod tests {
         let db = stoolap::Database::open_in_memory().unwrap();
         crate::store::init_schema(&db).unwrap();
         let (url, got) = server(vec![Some(answer("a")), Some(answer("b"))]);
-        let (mut n, events, _dir, go) = member_on(&url, Some("native/gpt-test"), db.clone(), Box::new(EndsAfterOne(0)));
+        let (mut n, events, _dir, go) = member_on(&url, Some("openai/gpt-test"), db.clone(), Box::new(EndsAfterOne(0)));
         drop(go);
         n.send("one", &FROM_SEMIH).unwrap();
         let (ended, next) = turn_and_next(&events, Duration::from_millis(500));
@@ -1366,7 +1371,7 @@ mod tests {
         let body = r#"{"error":{"code":"subscription_sharing_usage_unavailable","message":"m"}}"#;
         let low = format!("HTTP/1.1 503 No\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
         let (url, got) = server(vec![Some(answer("a")), Some(low), Some(answer("b"))]);
-        let (mut n, events, _dir, go) = member_at(&url, Some("native/gpt-test"), db);
+        let (mut n, events, _dir, go) = member_at(&url, Some("openai/gpt-test"), db);
         drop(go);
         n.send("one", &FROM_SEMIH).unwrap();
         turn_and_next(&events, Duration::from_millis(500));
@@ -1417,7 +1422,7 @@ mod tests {
             Some(answer("as b")),
         ]);
         let who = Arc::new(Mutex::new("a"));
-        let (mut n, events, _dir, go) = member_on(&url, Some("native/gpt-test"), db, Box::new(Named(who.clone())));
+        let (mut n, events, _dir, go) = member_on(&url, Some("openai/gpt-test"), db, Box::new(Named(who.clone())));
         drop(go);
         let mut turn = |text: &str, wait: Duration| {
             n.send(text, &FROM_SEMIH).unwrap();
@@ -1648,7 +1653,7 @@ mod tests {
             crate::store::init_schema(&db).unwrap();
             kept_session(&db, WINDOW * share / 100, 4);
             let (url, _) = server(vec![Some(answer(if want.len() == 2 { "sum" } else { "ok" })), Some(answer("ok"))]);
-            let (mut n, events, _dir, go) = member_at(&url, Some("native/gpt-test"), db.clone());
+            let (mut n, events, _dir, go) = member_at(&url, Some("openai/gpt-test"), db.clone());
             drop(go);
             n.send("go on", &NO_MODEL).unwrap();
             assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "), "{share}%");
@@ -1668,7 +1673,7 @@ mod tests {
         crate::store::init_schema(&db).unwrap();
         kept_session(&db, WINDOW * 3 / 2, 6);
         let (url, got) = server(vec![Some(answer("sum")), Some(answer("ok")), Some(answer("ok"))]);
-        let (mut n, events, _dir, go) = member_at(&url, Some("native/gpt-test"), db.clone());
+        let (mut n, events, _dir, go) = member_at(&url, Some("openai/gpt-test"), db.clone());
         drop(go);
         n.send("go on", &NO_MODEL).unwrap();
         assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
@@ -1678,7 +1683,7 @@ mod tests {
         assert!(size <= WINDOW && input.len() == 4, "{size} tokens in {} items", input.len());
         drop(n);
         // a restart on the compacted session: its summary is small
-        let (mut n, events, _dir, go) = member_at(&url, Some("native/gpt-test"), db.clone());
+        let (mut n, events, _dir, go) = member_at(&url, Some("openai/gpt-test"), db.clone());
         drop(go);
         n.send("and now", &NO_MODEL).unwrap();
         assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
@@ -1704,7 +1709,7 @@ mod tests {
         crate::store::init_schema(&db).unwrap();
         kept_session(&db, WINDOW, 4);
         let (url, got) = server(vec![Some(answer("sum")), Some(answer("ok"))]);
-        let (mut n, events, _dir, go) = member_at(&url, Some("native/gpt-test"), db.clone());
+        let (mut n, events, _dir, go) = member_at(&url, Some("openai/gpt-test"), db.clone());
         drop(go);
         n.send("go on", &NO_MODEL).unwrap();
         assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
@@ -1730,7 +1735,7 @@ mod tests {
         ];
         Session::new(db.clone()).unwrap().items_add("s1", &items.iter().map(item).collect::<Vec<_>>()).unwrap();
         let (url, got) = server(vec![Some(answer("sum")), Some(answer("ok"))]);
-        let (mut n, events, _dir, go) = member_at(&url, Some("native/gpt-test"), db.clone());
+        let (mut n, events, _dir, go) = member_at(&url, Some("openai/gpt-test"), db.clone());
         drop(go);
         n.send("go on", &NO_MODEL).unwrap();
         assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
@@ -1755,7 +1760,7 @@ mod tests {
         let mut before = Vec::new();
         Session::new(db.clone()).unwrap().items_of("s1", &mut before).unwrap();
         let (url, got) = server(vec![None, Some(answer("sum")), Some(answer("ok"))]);
-        let (mut n, events, _dir, go) = member_at(&url, Some("native/gpt-test"), db.clone());
+        let (mut n, events, _dir, go) = member_at(&url, Some("openai/gpt-test"), db.clone());
         drop(go);
         n.send("go on", &NO_MODEL).unwrap();
         // the compaction's request waits on the server
@@ -1773,7 +1778,7 @@ mod tests {
         Session::new(db.clone()).unwrap().items_of("s1", &mut after).unwrap();
         assert_eq!(after[..before.len()].iter().map(|i| i.get()).collect::<Vec<_>>(), before.iter().map(|i| i.get()).collect::<Vec<_>>());
         drop(n);
-        let (mut n, events, _dir, go) = member_at(&url, Some("native/gpt-test"), db.clone());
+        let (mut n, events, _dir, go) = member_at(&url, Some("openai/gpt-test"), db.clone());
         drop(go);
         n.send("go on", &NO_MODEL).unwrap();
         assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
@@ -1865,11 +1870,11 @@ mod tests {
         std::fs::write(dir.join("rollout-2026-12-07T11-00-00-t3.jsonl"), r#"{"ordinal":0,"type":"session_meta","payload":{"id":"t3"}}"#).unwrap();
         let (_, _, gone) = resume(&store, home.path(), Some("t3"), || "new".into()).unwrap();
         assert_eq!(gone.as_deref(), Some("thread t3 holds no message"));
-        // back on codex, the native rows move to a name of their own: the
+        // back on codex, the OpenAI rows move to a name of their own: the
         // next move reads the thread again, with what codex added (task 964)
-        store.native_move("t1", "t1~native-1").unwrap();
+        store.openai_move("t1", "t1~openai-1").unwrap();
         let mut moved = Vec::new();
-        store.items_of("t1~native-1", &mut moved).unwrap();
+        store.items_of("t1~openai-1", &mut moved).unwrap();
         assert_eq!(moved.len(), 2);
         // a call codex ended before its output is not read: only messages
         // are, so no call is left open
@@ -1884,12 +1889,12 @@ mod tests {
         assert_eq!(kept.len(), 3);
     }
 
-    /// Task 964, astra #10730: a codex thread moved to native goes to the
-    /// service once in its first request, the native answer is kept across
+    /// Task 964, astra #10730: a codex thread moved to OpenAI goes to the
+    /// service once in its first request, the OpenAI answer is kept across
     /// a restart, and moved aside, the thread is read again with what codex
-    /// added after it, without the native turns.
+    /// added after it, without the OpenAI turns.
     #[test]
-    fn a_thread_moved_to_native_is_sent_once_and_its_native_turns_kept() {
+    fn a_thread_moved_to_openai_is_sent_once_and_its_openai_turns_kept() {
         use super::super::turn::tests::{answer, server};
         let db = stoolap::Database::open_in_memory().unwrap();
         crate::store::init_schema(&db).unwrap();
@@ -1910,27 +1915,27 @@ mod tests {
         ];
         std::fs::write(&rollout, lines.join("\n")).unwrap();
         resume(&store, home.path(), Some("s1"), || "new".into()).unwrap();
-        let (url, got) = server(vec![Some(answer("native says")), Some(answer("ok"))]);
-        for ask in ["on native", "after a restart"] {
-            let (mut n, events, _dir, go) = member_at(&url, Some("native/gpt-test"), db.clone());
+        let (url, got) = server(vec![Some(answer("openai says")), Some(answer("ok"))]);
+        for ask in ["on openai", "after a restart"] {
+            let (mut n, events, _dir, go) = member_at(&url, Some("openai/gpt-test"), db.clone());
             drop(go);
             n.send(ask, &NO_MODEL).unwrap();
             let (end, _) = turn_and_next(&events, Duration::ZERO);
             assert_eq!(end.last().map(String::as_str), Some("end: false "));
         }
         let got = got.lock().unwrap();
-        assert_eq!(texts(&got[0]), ["on codex", "codex says", "on native"]);
-        assert_eq!(texts(&got[1]), ["on codex", "codex says", "on native", "native says", "after a restart"]);
-        // moved back and to native again: the thread with codex's turn after it
-        store.native_move("s1", "s1~native-1").unwrap();
+        assert_eq!(texts(&got[0]), ["on codex", "codex says", "on openai"]);
+        assert_eq!(texts(&got[1]), ["on codex", "codex says", "on openai", "openai says", "after a restart"]);
+        // moved back and to OpenAI again: the thread with codex's turn after it
+        store.openai_move("s1", "s1~openai-1").unwrap();
         let more = [lines[0].clone(), lines[1].clone(), lines[2].clone(), say(3, "user", "input_text", "back on codex")];
         std::fs::write(&rollout, more.join("\n")).unwrap();
         let (_, items, _) = resume(&store, home.path(), Some("s1"), || "new".into()).unwrap();
         let text = |i: &RawValue| serde_json::from_str::<Value>(i.get()).unwrap()["content"][0]["text"].as_str().unwrap().to_owned();
         assert_eq!(items.iter().map(|i| text(i)).collect::<Vec<_>>(), ["on codex", "codex says", "back on codex"]);
         let mut kept = Vec::new();
-        store.items_of("s1~native-1", &mut kept).unwrap();
-        assert_eq!(kept.len(), 6, "the native turns stay saved");
+        store.items_of("s1~openai-1", &mut kept).unwrap();
+        assert_eq!(kept.len(), 6, "the OpenAI turns stay saved");
     }
 
     /// Task 1039: a session begun on the old "native/X" goes on as

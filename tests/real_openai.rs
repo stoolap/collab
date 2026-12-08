@@ -12,11 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A native member on the live service (task 922, semih #9173): a small
+//! An OpenAI member on the live service (task 922, semih #9173): a small
 //! turn with one shell call, then a second turn for the prompt cache. It
 //! uses the Sign in with ChatGPT login (`collab login codex`) and the
 //! plan's quota on api.openai.com, so it runs only when asked:
-//! `cargo test --test real_native -- --ignored`. The record here is still
+//! `cargo test --test real_openai -- --ignored`. The record here is still
 //! the one from the ChatGPT backend (task 922); the next pilot run on
 //! api.openai.com records it again (task 933). The
 //! pilot's requests are counted over all its runs (#9176): each run needs
@@ -25,8 +25,8 @@
 //!
 //! The member's requests go through a local proxy, which sends them on to
 //! the service and keeps each answer raw. The answers, with their ids and
-//! encrypted parts taken out, are `tests/fixtures/native_live`; the tests
-//! that are not ignored check that the fake service in `native.rs` sends
+//! encrypted parts taken out, are `tests/fixtures/openai_live`; the tests
+//! that are not ignored check that the fake service in `openai.rs` sends
 //! the fields the live one sends, that the parser reads the record, and
 //! that the record holds no id.
 
@@ -36,7 +36,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-use collab::harness::native::responses::{self, Event};
+use collab::harness::openai::responses::{self, Event};
 use serde_json::{Map, Value};
 
 /// The plan's limit headers that the ChatGPT backend sent (task 922); a
@@ -57,7 +57,7 @@ const KEPT: [&str; 11] =
     [LIMITS[0], LIMITS[1], LIMITS[2], LIMITS[3], LIMITS[4], LIMITS[5], LIMITS[6], "openai-model", "x-reasoning-included", "x-codex-turn-state", "x-request-id"];
 
 fn fixtures() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/native_live")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/openai_live")
 }
 
 /// The data of each event in an SSE body, as JSON.
@@ -163,12 +163,12 @@ mod live {
 
     use collab::agents::{Agent, AgentEvent, Options};
     use collab::harness::Kind;
-    use collab::harness::native::{auth, http};
+    use collab::harness::openai::{auth, http};
     use collab::paths::Paths;
     use collab::server;
 
     /// The smallest model, as real_codex runs.
-    const MODEL: &str = "native/gpt-6-luna";
+    const MODEL: &str = "openai/gpt-6-luna";
     /// The live requests one run may send, the models' GET at the
     /// member's start and its turns' requests together; 0: no run is
     /// approved. Each run needs semih's OK for a count (#9456, #9457).
@@ -183,7 +183,7 @@ mod live {
     }
 
     /// The fields of each model in the models' answer that the record
-    /// keeps: those a native turn reads (the whole answer is near 1 MB of
+    /// keeps: those an OpenAI turn reads (the whole answer is near 1 MB of
     /// prompts).
     const FIELDS: [&str; 16] = [
         "slug",
@@ -305,7 +305,7 @@ mod live {
                             }
                         };
                         std::fs::write(&models, models_record(&text)).unwrap();
-                        println!("real_native: models HTTP {status}, {} bytes", text.len());
+                        println!("real_openai: models HTTP {status}, {} bytes", text.len());
                         if refusal(status, text.as_bytes()) {
                             halt.store(true, Ordering::SeqCst);
                         }
@@ -425,7 +425,7 @@ mod live {
             }
         });
         let tmp = tempfile::tempdir().unwrap();
-        let models = tmp.path().join("native_models.json");
+        let models = tmp.path().join("openai_models.json");
         let proxy = Proxy::start(service, 2, models.clone());
         let stop = AtomicBool::new(false);
         // the member's start: GET COLLAB_NATIVE_URL/models, as models.rs
@@ -460,8 +460,8 @@ mod live {
     }
 
     #[test]
-    #[ignore = "a live request on the ChatGPT login: cargo test --test real_native -- --ignored"]
-    fn a_native_member_takes_a_live_turn_with_a_shell_call() {
+    #[ignore = "a live request on the ChatGPT login: cargo test --test real_openai -- --ignored"]
+    fn an_openai_member_takes_a_live_turn_with_a_shell_call() {
         run(BUDGET, auth::SERVICE);
     }
 
@@ -487,7 +487,7 @@ mod live {
             }
         });
         let tmp = tempfile::tempdir().unwrap();
-        let proxy = Proxy::start(service, 5, tmp.path().join("native_models.json"));
+        let proxy = Proxy::start(service, 5, tmp.path().join("openai_models.json"));
         let record = Record(&proxy, tmp.path().join("rec"));
         let stop = AtomicBool::new(false);
         let url = format!("{}/responses", proxy.url);
@@ -528,7 +528,7 @@ mod live {
             }
         });
         let tmp = tempfile::tempdir().unwrap();
-        let proxy = Proxy::start(service, 5, tmp.path().join("native_models.json"));
+        let proxy = Proxy::start(service, 5, tmp.path().join("openai_models.json"));
         let stop = AtomicBool::new(false);
         let res = http::get(&format!("{}/models", proxy.url), &[("Authorization", "Bearer fake-header")], &stop, Duration::from_secs(5)).unwrap();
         assert_eq!(res.status, 400);
@@ -560,7 +560,7 @@ mod live {
 
         // the models the account lists (fable #9434) come with the
         // member's start, one GET through the proxy, which records them
-        let proxy = Proxy::start(service.into(), most, fixtures().with_file_name("native_models.json"));
+        let proxy = Proxy::start(service.into(), most, fixtures().with_file_name("openai_models.json"));
         let _record = Record(&proxy, fixtures());
 
         // the member sends its requests to the proxy, with its own login;
@@ -583,7 +583,7 @@ mod live {
         // low effort sent no reasoning item (task 937)
         a.effort = Some("medium".into());
         a.harness = Kind::of(a.model.as_deref());
-        assert_eq!(a.harness, Kind::Native);
+        assert_eq!(a.harness, Kind::OpenAi);
         let (tx, rx) = channel();
 
         // turn 1: one shell call, its output, the answer
@@ -633,16 +633,16 @@ mod live {
                 && e["item"]["type"] == "reasoning"
                 && e["item"]["encrypted_content"].as_str().is_some_and(|s| !s.is_empty())
         });
-        println!("real_native: encrypted reasoning in the first answer: {reasoning}");
+        println!("real_openai: encrypted reasoning in the first answer: {reasoning}");
         let mut total = (0, 0, 0);
         for (i, answer) in answers.iter().enumerate() {
             let (head, body) = split(answer);
             assert!(head.starts_with("HTTP/1.1 200"), "answer {i}: {head}");
             let (input, cached, output) = usage(body);
-            println!("real_native: request {} input {input} cached {cached} output {output}", i + 1);
+            println!("real_openai: request {} input {input} cached {cached} output {output}", i + 1);
             total = (total.0 + input, total.1 + cached, total.2 + output);
         }
-        println!("real_native: {} requests, input {} cached {} output {}", answers.len(), total.0, total.1, total.2);
+        println!("real_openai: {} requests, input {} cached {} output {}", answers.len(), total.0, total.1, total.2);
         // turn 2 reads the cache that turn 1's first request wrote; within
         // a turn, requests a second apart read none (task 939's run:
         // [0, 0, 0, 0, 4224])
@@ -659,7 +659,7 @@ fn record() -> Vec<Vec<u8>> {
     files.iter().map(|f| std::fs::read(f).unwrap()).collect()
 }
 
-/// The fake service in native.rs sends these events and fields; each is
+/// The fake service in openai.rs sends these events and fields; each is
 /// in the live record, so a test on the fake reads what the service sends.
 #[test]
 fn the_fake_service_sends_what_the_live_one_sent() {

@@ -13,7 +13,7 @@
 // limitations under the License.
 
 //! A codex thread's conversation, read from its rollout file, as the items
-//! a native member goes on with (task 889). Only what the native member
+//! an OpenAI member goes on with (task 889). Only what the OpenAI member
 //! can use is kept: user and assistant messages. codex's own
 //! instructions, reasoning and tool calls are left out: the tools they
 //! name (exec, sleep …) are not the member's. So are its encrypted

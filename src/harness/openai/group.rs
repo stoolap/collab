@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A native member's command collab died under: at collab's next start,
+//! An OpenAI member's command collab died under: at collab's next start,
 //! before any member resumes, each command kept as started is looked at
 //! (plan #8608, part 3). Only a group proven its own is killed: its leader
 //! alive, started when it was kept; else it is left and the member told.

@@ -456,7 +456,7 @@ fn with_no_browser_a_pasted_address_alone_signs_in() {
         attempt("at-2", json!(SCOPE), &str::to_owned),
         format!(
             "You're using your ChatGPT plan. Eligible requests in collab use your plan. ChatGPT manages this usage separately from collab. Manage ChatGPT usage: {}.\nSigned in as a@example.com.",
-            crate::harness::native::MANAGE_USAGE
+            crate::harness::openai::MANAGE_USAGE
         )
     );
     let variants: [fn(&str) -> String; 6] = [
@@ -721,7 +721,7 @@ fn a_new_sign_in_without_the_plan_s_scope_keeps_none_of_the_old_one() {
     let dir = tempfile::tempdir().unwrap();
     f.store(&dir).write(&signed(now() + 3600)).unwrap();
     // the plan's models go with the scope (task 941)
-    let listed = dir.path().join(crate::harness::native::models::FILE);
+    let listed = dir.path().join(crate::harness::openai::models::FILE);
     std::fs::write(&listed, "[]").unwrap();
     let (url, paste, t) = browserless(&f, &dir);
     let q = params(url.split_once('?').unwrap().1);
@@ -817,7 +817,7 @@ fn sign_out_revokes_then_forgets_the_tokens_and_keeps_the_client() {
     let store = f.store(&dir);
     let stop = AtomicBool::new(false);
     // the plan's models, listed at the sign-in, go with it (task 941)
-    let listed = dir.path().join(crate::harness::native::models::FILE);
+    let listed = dir.path().join(crate::harness::openai::models::FILE);
     std::fs::write(&listed, "[]").unwrap();
     f.answer_revoke(503);
     f.answer_revoke(200);
@@ -873,7 +873,7 @@ fn models_observed(status: u16) -> (String, mpsc::Sender<()>, mpsc::Receiver<()>
 
 #[test]
 fn cancel_during_the_models_get_is_not_a_successful_sign_in() {
-    use crate::harness::native::models::refresh_in;
+    use crate::harness::openai::models::refresh_in;
     let f = Fake::start();
     let (dir, mut signed) = kept(&f, &signed(now() + 3600));
     let store = f.store(&dir);
@@ -918,7 +918,7 @@ fn stop_kills_a_waiting_browser_launcher() {
 /// sign-in removes it.
 #[test]
 fn a_sign_in_keeps_the_list_of_the_same_person_only() {
-    use crate::harness::native::models::{FILE, refresh_in};
+    use crate::harness::openai::models::{FILE, refresh_in};
     let f = Fake::start();
     let (dir, mut s) = kept(&f, &signed(now() + 3600));
     let listed = dir.path().join(FILE);
@@ -937,7 +937,7 @@ fn a_sign_in_keeps_the_list_of_the_same_person_only() {
 /// answer is on its way keeps none.
 #[test]
 fn a_models_list_outlived_by_its_sign_in_is_not_kept() {
-    use crate::harness::native::models::{FILE, refresh_in};
+    use crate::harness::openai::models::{FILE, refresh_in};
     let f = Fake::start();
     let stop = AtomicBool::new(false);
     for end in ["signed out", "another person", "stays"] {

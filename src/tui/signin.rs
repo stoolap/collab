@@ -111,7 +111,7 @@ impl super::App {
                 self.info(note);
                 // the sign-in read the plan's list: the members moved off
                 // the wrapper fit it before what waited starts them
-                self.fit_native();
+                self.fit_openai();
                 // what waited for the sign-in goes now (task 1007)
                 self.sign_state();
             }

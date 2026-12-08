@@ -21,7 +21,7 @@ stoolap-jemalloc = "0.1"
 tempfile = "3.27.0"
 tern-sdk = "0.2.0"
 unicode-width = { version = "0.2.3", default-features = false }
-# a native Codex member's HTTPS (plan #8608, semih #8684): collab's own
+# an OpenAI member's HTTPS (plan #8608, semih #8684): collab's own
 # client on its own thread, over rustls on ring, Mozilla's roots built in
 rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = "1.0.12"
@@ -37,7 +37,7 @@ libc = "0.2.191"
 [target.'cfg(windows)'.dependencies]
 interprocess = "2.4.11"
 # a check's or a $ command's processes in one Job Object (src/proc.rs);
-# a file's identity by its handle (src/harness/native/image.rs)
+# a file's identity by its handle (src/harness/openai/image.rs)
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 # a real Claude Code, on haiku, as a member: `cargo test --test real -- --ignored`

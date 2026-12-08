@@ -13,7 +13,7 @@
 // limitations under the License.
 
 //! `collab login codex` (task 932, design #9366, fable #9367): Sign in
-//! with ChatGPT for a native member, as OpenAI's pages have it
+//! with ChatGPT for an OpenAI member, as OpenAI's pages have it
 //! (developers.openai.com/siwc/token-sharing-open-source: sign-in,
 //! token-reference, profiles-and-sessions, errors-and-recovery,
 //! self-hosted-vms). collab registers as its own client; the tokens stay

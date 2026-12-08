@@ -340,11 +340,11 @@ pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str) -> Node<Msg>
         card = card.child(ui::row().key("plan").role("omp.tray.doing").child(line(plan.clone(), "plan", "omp.tray.call")));
     }
     let mut card = card.child(meta);
-    if a.harness == crate::harness::Kind::Native {
+    if a.harness == crate::harness::Kind::OpenAi {
         card = card.child(
             ui::text(vec![
                 ui::span("Using ChatGPT plan · ").style(ui::Token::Dim),
-                ui::span(crate::harness::native::MANAGE_USAGE_LABEL).href(crate::harness::native::MANAGE_USAGE),
+                ui::span(crate::harness::openai::MANAGE_USAGE_LABEL).href(crate::harness::openai::MANAGE_USAGE),
             ])
             .key("chatgpt-plan")
             .role("omp.tray.doing"),

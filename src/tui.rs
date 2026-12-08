@@ -126,7 +126,7 @@ enum Ev {
     /// Code's json result, or why there is none.
     Btw(String, String, Result<harness::SideAnswer, String>),
     /// The plan's limits, read of the codex program for /spend
-    /// (`native::limits::read_limits`).
+    /// (`openai::limits::read_limits`).
     CodexLimits(Vec<agents::Limit>),
     CodexMissing,
     /// The person's `$ command` ended: its card's id in `tools`, whether it
@@ -353,7 +353,7 @@ pub struct Usage {
 }
 
 impl Usage {
-    /// The count and model share a line. A native request's cache counts do not.
+    /// The count and model share a line. An OpenAI request's cache counts do not.
     fn heading(&self) -> (String, &str, Option<String>) {
         let size = format!("{} of {}", k(self.used), k(self.window));
         let cache = self.request_cache.map(|(cached, new)| format!("last request · cached {} · new {}", count(cached), count(new)));
@@ -361,7 +361,7 @@ impl Usage {
     }
 }
 
-/// A native member's context as its last answered request filled it, in
+/// An OpenAI member's context as its last answered request filled it, in
 /// the /context table's form: none before its first, after a compaction
 /// (its request held the context before it) or with no window known. Its
 /// rows are as Claude Code's /context's: its kept prompt's parts, estimated
@@ -369,7 +369,7 @@ impl Usage {
 /// them, its answer, and the room left (task 1012).
 fn requested(a: &Agent) -> Option<Usage> {
     let [input, cached, output, reasoning] = a.last;
-    if a.harness != harness::Kind::Native || a.window == 0 || a.context == 0 || input == 0 || a.last_compact {
+    if a.harness != harness::Kind::OpenAi || a.window == 0 || a.context == 0 || input == 0 || a.last_compact {
         return None;
     }
     let share = |n: u64| (n as f64 * 1000.0 / a.window as f64).round() / 10.0;
@@ -382,7 +382,7 @@ fn requested(a: &Agent) -> Option<Usage> {
     }
     // past the compaction point the buffer holds part of the request: that
     // part is counted once, in its rows
-    let buffer = (a.window - harness::native::turn::compact_at(Some(a.window))).min(a.window.saturating_sub(input + output));
+    let buffer = (a.window - harness::openai::turn::compact_at(Some(a.window))).min(a.window.saturating_sub(input + output));
     let parts = ["System prompt ~", "AGENTS.md ~", "Skills ~", "Tools ~"].into_iter().zip(kept).filter(|p| p.1 > 0);
     let rows = parts.chain([
         ("Messages", input - kept.iter().sum::<u64>()),
@@ -401,7 +401,7 @@ fn requested(a: &Agent) -> Option<Usage> {
     })
 }
 
-/// Why a native member's Context shows no tokens: it compacted, or it sent
+/// Why an OpenAI member's Context shows no tokens: it compacted, or it sent
 /// no request in this conversation (task 992).
 fn unmeasured(a: &Agent) -> String {
     if a.last_compact {
@@ -744,13 +744,13 @@ struct App {
     /// The person's /pause: no member is sent anything new until /resume;
     /// what comes meanwhile waits in `held`, as at a waiting restart.
     paused: bool,
-    /// The person signed out of codex (`signed_out` of Provider): native
+    /// The person signed out of codex (`signed_out` of Provider): OpenAI
     /// members do nothing, and what comes for them waits in `held`, until
     /// they sign in again, here or outside (task 1007).
     signed_out: bool,
     /// The kept sign-in as last read (None: not read yet): when it changed
     /// and its size, whether the person signed out in it, and whether it
-    /// lets a native member run (`ready` of Provider).
+    /// lets an OpenAI member run (`ready` of Provider).
     sign_stamp: (Option<Option<(std::time::SystemTime, u64)>>, bool, bool),
     /// Whose the kept sign-in was as last read (`account` of Provider).
     sign_who: Option<String>,
@@ -759,12 +759,12 @@ struct App {
     logout_ask: Option<(harness::login::Provider, Instant)>,
     /// A sign-out under way stops when collab quits.
     logout_stop: Arc<AtomicBool>,
-    /// A sign-out is under way: the native members count as signed out
+    /// A sign-out is under way: the OpenAI members count as signed out
     /// already, so no turn starts before it ends.
     logging_out: bool,
     /// The members moved off the codex wrapper whose model the plan's
-    /// list is yet to check, as `Paths::native_fit` keeps them.
-    native_fit: Vec<String>,
+    /// list is yet to check, as `Paths::openai_fit` keeps them.
+    openai_fit: Vec<String>,
     /// How many times in a row each member's turn failed and was set to
     /// be retried by collab; gone once a turn ends otherwise.
     retries: HashMap<String, u32>,
@@ -843,7 +843,7 @@ pub(crate) const TITLE_FILE: &str = "title";
 fn model_rows() -> impl Iterator<Item = (String, String)> {
     harness::Kind::ALL
         .into_iter()
-        // the codex wrapper is no choice: its models run native (task 1030)
+        // the codex wrapper is no choice: its models run on OpenAI (task 1030)
         .filter(|&k| k != harness::Kind::Wrapper)
         .flat_map(|k| {
             let f = k.features();
@@ -862,15 +862,15 @@ fn sign_in_choice(id: &str) -> Option<harness::login::Provider> {
     harness::login::Provider::named(id.strip_prefix("login:")?)
 }
 
-/// Why no native model is listed, when none is: the plan's list comes
+/// Why no OpenAI model is listed, when none is: the plan's list comes
 /// with a sign-in.
 fn unlisted() -> Option<&'static str> {
-    harness::native::models::kept().is_empty().then_some("sign in to see the plan's models")
+    harness::openai::models::kept().is_empty().then_some("sign in to see the plan's models")
 }
 
 /// Whether /model and /spawn accept this choice.
 fn known_model(m: &str) -> bool {
-    let m = harness::native_of(m);
+    let m = harness::openai_of(m);
     m == "default" || harness::Kind::of(Some(&m)).features().accepts(&m)
 }
 
@@ -881,9 +881,9 @@ fn shown(m: &str) -> String {
 }
 
 /// A typed model as it is kept: anthropic/opus is Claude Code's opus, and
-/// the codex wrapper's openai/X native's native/X (task 1030).
+/// the old native/X and the wrapper's codex/X are openai/X (tasks 1030, 1039).
 fn typed(m: &str) -> String {
-    let m = harness::native_of(m);
+    let m = harness::openai_of(m);
     harness::Kind::of(Some(&m)).features().typed(&m).to_owned()
 }
 
@@ -1037,7 +1037,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
             return Ok(false);
         }
         setup::Start::Claude => None,
-        setup::Start::Native(model) => {
+        setup::Start::OpenAi(model) => {
             names.truncate(1);
             Some(model)
         }
@@ -1110,7 +1110,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
             match hub.write(|s| stoolap::Result::Ok((s.turns(n, agents::CONTEXTS)?, s.turn_base(n)?))) {
                 Ok((turns, base)) => {
                     a.carry(&turns, base);
-                    native_card(&mut a, &hub, opts.model.as_deref());
+                    openai_card(&mut a, &hub, opts.model.as_deref());
                 }
                 Err(e) => crate::log!("collab: @{n}'s turns: {e}"),
             }
@@ -1232,7 +1232,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         logout_ask: None,
         logout_stop: Arc::new(AtomicBool::new(false)),
         logging_out: false,
-        native_fit: Vec::new(),
+        openai_fit: Vec::new(),
         retries: HashMap::new(),
         phases: Default::default(),
         flow_lanes: Default::default(),
@@ -1267,8 +1267,8 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
     }
     let _ = std::fs::write(&version, env!("CARGO_PKG_VERSION"));
     app.read_days();
-    // the codex wrapper's members run native, before any starts
-    app.move_to_native();
+    // the codex wrapper's members run on OpenAI, before any starts
+    app.move_to_openai();
     // a poll waits on the person's vote too
     app.hub.set_person(&app.opts.human);
     app.sync_roster();
@@ -1282,7 +1282,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
     let asked = std::fs::read_to_string(&restarted).ok();
     let _ = std::fs::remove_file(&restarted);
     let waking: Vec<&str> = told.iter().map(|(n, ..)| n.as_str()).collect();
-    // signed out before this start: the native members wait (task 1007)
+    // signed out before this start: the OpenAI members wait (task 1007)
     app.sign_state();
     app.resume_held(asked.as_deref(), &waking);
     for (name, about, msg) in told {
@@ -1457,7 +1457,7 @@ fn first_line(text: &str) -> String {
 fn spent(a: &Agent) -> String {
     let mut s = match a.harness.features().plan_price {
         Some(plan) if a.cost() >= 0.005 => format!("${:.2} + {plan}", a.cost()),
-        // A native member's tokens and plan both appear in the Spend sheet.
+        // An OpenAI member's tokens and plan both appear in the Spend sheet.
         Some(plan) => plan.to_owned(),
         None => format!("${:.2}", a.cost()),
     };
@@ -1472,8 +1472,8 @@ fn spent(a: &Agent) -> String {
 
 fn spend_value(a: &Agent) -> String {
     match (a.harness, a.cost()) {
-        (harness::Kind::Native, cost) if cost >= 0.005 => format!("${cost:.2} + plan"),
-        (harness::Kind::Native, _) => "ChatGPT plan".into(),
+        (harness::Kind::OpenAi, cost) if cost >= 0.005 => format!("${cost:.2} + plan"),
+        (harness::Kind::OpenAi, _) => "ChatGPT plan".into(),
         (_, cost) => format!("${cost:.2}"),
     }
 }
@@ -1482,7 +1482,7 @@ fn spend_context(a: &Agent) -> String {
     if a.window == 0 { "context unknown".into() } else { format!("{} tokens", of_window(a)) }
 }
 
-/// A native member's session's tokens and requests, as its card and the
+/// An OpenAI member's session's tokens and requests, as its card and the
 /// Spend sheet say them; none before its first request (task 966).
 fn requests(a: &Agent) -> Option<String> {
     let [requests, input, cached, output] = a.tokens;
@@ -1491,34 +1491,34 @@ fn requests(a: &Agent) -> Option<String> {
     (requests > 0).then(|| format!("{} in, {} cached, {} out in {} {calls}", count(input), count(cached), count(output), count(requests)))
 }
 
-/// How a native member's usage limit's name starts (task 980).
-const NATIVE_LIMIT: &str = "native_";
+/// How an OpenAI member's usage limit's name starts (task 980).
+const OPENAI_LIMIT: &str = "openai_";
 
 /// How a limit the codex program read starts (semih #7493).
 const CODEX_LIMIT: &str = "codex_";
 
 /// The usage limits Spend shows: a window the codex program read only when
-/// no native answer said the same window, as both are the ChatGPT plan's
+/// no OpenAI answer said the same window, as both are the ChatGPT plan's
 /// (task 1039; astra: the other windows stay).
 fn shown_limits(limits: &[agents::Limit]) -> impl Iterator<Item = &agents::Limit> {
     limits.iter().filter(|l| {
         let Some(window) = l.name.strip_prefix(CODEX_LIMIT) else { return true };
-        !limits.iter().any(|n| n.name.strip_prefix(NATIVE_LIMIT) == Some(window))
+        !limits.iter().any(|n| n.name.strip_prefix(OPENAI_LIMIT) == Some(window))
     })
 }
 
-/// The ChatGPT plan's usage on a native member's card, "plan 5-hour 12% ·
+/// The ChatGPT plan's usage on an OpenAI member's card, "plan 5-hour 12% ·
 /// 7-day 40% · resets at 14:30" (the reset of the window used most), as
-/// a native answer's head said it (task 980); none until one says it. A
+/// a OpenAI answer's head said it (task 980); none until one says it. A
 /// Codex member's limits are not its: they can be another account's
 /// (astra #10149).
 fn plan_words(a: &Agent, limits: &[agents::Limit]) -> Option<String> {
-    if a.harness != harness::Kind::Native {
+    if a.harness != harness::Kind::OpenAi {
         return None;
     }
     let mut words = String::new();
     let mut most: Option<&agents::Limit> = None;
-    for l in limits.iter().filter(|l| l.name.starts_with(NATIVE_LIMIT)) {
+    for l in limits.iter().filter(|l| l.name.starts_with(OPENAI_LIMIT)) {
         words.push_str(&format!("{} {} {:.0}%", if words.is_empty() { "plan" } else { " ·" }, limit_window(&l.name).1, l.used * 100.0));
         most = most.filter(|m| m.used >= l.used).or(Some(l));
     }
@@ -1529,13 +1529,13 @@ fn plan_words(a: &Agent, limits: &[agents::Limit]) -> Option<String> {
     Some(words)
 }
 
-/// A native member's card as it was before a restart, until its first turn
+/// An OpenAI member's card as it was before a restart, until its first turn
 /// after it: its session's context after its last answered request of the
 /// conversation, of its model's window, and its session's requests (task
 /// 966). Others' come with their turns.
-fn native_card(a: &mut Agent, hub: &Hub, default: Option<&str>) {
-    let Some(session) = a.session.clone().filter(|_| a.harness == harness::Kind::Native) else { return };
-    a.window = harness::native::member::window(a.model.as_deref().or(default).unwrap_or_default());
+fn openai_card(a: &mut Agent, hub: &Hub, default: Option<&str>) {
+    let Some(session) = a.session.clone().filter(|_| a.harness == harness::Kind::OpenAi) else { return };
+    a.window = harness::openai::member::window(a.model.as_deref().or(default).unwrap_or_default());
     let after = counted_to(a, &session);
     let (new, last) = hub.write(|s| stoolap::Result::Ok((s.requests_in(&session, after)?, s.last_in(&session)?))).unwrap_or_default();
     add_requests(a, &session, new);
@@ -1552,7 +1552,7 @@ fn kept_prompt(a: &mut Agent, hub: &Hub, session: &str) {
     }
     // a session from before prompts were kept (950) has none: read once too
     if let Ok(kept) = hub.write(|s| s.prompt_of(session)) {
-        let parts = kept.map_or([0; 4], |(text, tools)| harness::native::member::prompt_tokens(&text, tools));
+        let parts = kept.map_or([0; 4], |(text, tools)| harness::openai::member::prompt_tokens(&text, tools));
         a.prompt_tokens = Some((session.to_owned(), parts));
     }
 }
@@ -1587,7 +1587,7 @@ fn count(n: u64) -> String {
 }
 
 /// A usage limit's window as said, by its company: "five_hour" is "Claude
-/// 5-hour"; the ChatGPT plan's, a native member's "native_five_hour"
+/// 5-hour"; the ChatGPT plan's, an OpenAI member's "openai_five_hour"
 /// (task 980) and the codex program's "codex_five_hour" (semih #7493),
 /// "OpenAI 5-hour" (task 1039).
 fn limit_name(name: &str) -> String {
@@ -1596,7 +1596,7 @@ fn limit_name(name: &str) -> String {
 }
 
 fn limit_window(name: &str) -> (&'static str, String) {
-    let (company, name) = match name.strip_prefix(CODEX_LIMIT).or_else(|| name.strip_prefix(NATIVE_LIMIT)) {
+    let (company, name) = match name.strip_prefix(CODEX_LIMIT).or_else(|| name.strip_prefix(OPENAI_LIMIT)) {
         Some(n) => ("OpenAI", n),
         None => ("Claude", name),
     };
@@ -1974,7 +1974,7 @@ impl App {
             Ev::SignChanged => {
                 // a sign-in outside may bring the plan's list, before what
                 // waited starts the members moved off the wrapper
-                self.fit_native();
+                self.fit_openai();
                 self.sign_state();
             }
             Ev::Built(Ok(())) => {
@@ -2588,7 +2588,7 @@ impl App {
             let a = &mut self.agents[i];
             add_requests(a, &session, new);
             (a.last_compact, a.last) = (compact, last);
-            if a.harness == harness::Kind::Native {
+            if a.harness == harness::Kind::OpenAi {
                 kept_prompt(a, &self.hub, &session);
             }
         }
@@ -2632,11 +2632,11 @@ impl App {
         let (mine, rest) = std::mem::take(&mut self.unpriced).into_iter().partition(|u| u.0 == who);
         self.unpriced = rest;
         for (_, id, before, ix, post) in mine {
-            // its tokens: a native member's requests to the done, and the
+            // its tokens: an OpenAI member's requests to the done, and the
             // turns of Claude Code and Codex, as one sum when it moved
             // between them in the task
-            if let Ok((native, turns)) = self.hub.read(|s| stoolap::Result::Ok((s.requests_since(who, id, post)?, s.turns_since(who, id)?))) {
-                let _ = used(&self.hub, id, [0, 1, 2, 3].map(|k| native[k] + turns[k]));
+            if let Ok((openai, turns)) = self.hub.read(|s| stoolap::Result::Ok((s.requests_since(who, id, post)?, s.turns_since(who, id)?))) {
+                let _ = used(&self.hub, id, [0, 1, 2, 3].map(|k| openai[k] + turns[k]));
             }
             let Some(before) = before else { continue };
             let cost = (spent - before).max(0.0);
@@ -3255,7 +3255,7 @@ impl App {
             }
             AgentEvent::ToolUse { id, name: tool, input } => {
                 // a Codex member's way into plan mode: its next turn is one
-                // once the call succeeds (a native member's too: its calls
+                // once the call succeeds (an OpenAI member's too: its calls
                 // come named as Claude Code's)
                 if tool == "mcp__collab__plan_mode" && self.agents[i].harness.features().plan_mode_tool && !self.agents[i].planning {
                     self.agents[i].plan_call = Some(id.clone());
@@ -3443,7 +3443,7 @@ impl App {
                 if let Some(ttl) = ttl.or(a.cache.map(|c| c.1)) {
                     a.cache = Some((Instant::now(), ttl));
                 }
-                // a native member's request is kept before its context
+                // an OpenAI member's request is kept before its context
                 // comes: its session's count goes on in the turn too
                 self.tokens(i);
             }
@@ -3537,7 +3537,7 @@ impl App {
                     let mut text = format!("@{name}'s turn failed: {error}");
                     // the ChatGPT plan's usage limit: no request until the
                     // person chooses Retry, as OpenAI's errors page asks
-                    self.agents[i].limited = error.contains(harness::native::USAGE_LIMIT);
+                    self.agents[i].limited = error.contains(harness::openai::USAGE_LIMIT);
                     if self.agents[i].limited {
                         // a timer from a failure before is spent: only the
                         // person's Retry ends the hold
@@ -3687,8 +3687,8 @@ impl App {
                     }
                     self.agents[i].session = Some(id);
                 }
-                // a native start reads the plan's list first
-                self.fit_native();
+                // a OpenAI start reads the plan's list first
+                self.fit_openai();
                 // a session begun (/clear) or gone on with (a restart)
                 self.tokens(i);
             }
@@ -4896,7 +4896,7 @@ impl App {
             Some(m) if known_model(m) => self.set_model(i, m),
             Some(m) if let Some(provider) = sign_in_choice(m) => self.open_sign_in(provider),
             Some(m) => {
-                // Signed-out catalogs have no native rows, but an explicit
+                // Signed-out catalogs have no OpenAI rows, but an explicit
                 // request still needs the sign-in refusal, not "unknown model".
                 if self.check_model_sign_in(i, harness::login::Provider::for_model(m)) {
                     self.info(format!("/model @{name} {m}: not one of {}", models_shown(true)));
@@ -4939,7 +4939,7 @@ impl App {
         let m = typed(m);
         let m = m.as_str();
         let own = (m != "default").then_some(m);
-        // The sign-in check must precede even the archival of older native turns.
+        // The sign-in check must precede even the archival of older OpenAI turns.
         let provider = own.or(self.opts.model.as_deref()).and_then(harness::login::Provider::for_model);
         if !self.check_model_sign_in(i, provider) {
             return;
@@ -4950,21 +4950,21 @@ impl App {
         // another company's model is another program: a new conversation
         let to = harness::Kind::of(own.or(default));
         let moves = harness::Kind::of(a.model.as_deref().or(default)) != to;
-        // a codex thread goes on (task 964). Codex owns it: native rows kept
+        // a codex thread goes on (task 964). Codex owns it: OpenAI rows kept
         // under its name, from a move back, are older than it, and move to a
-        // name of their own first, so the native start reads the thread
+        // name of their own first, so the OpenAI start reads the thread
         // again with what codex added. A cut after it changes nothing: the
         // member is still on codex (astra #10730)
         let thread = moves && a.thread_moves(to);
-        if thread && to == harness::Kind::Native && !matches!(a.status, agents::Status::Working | agents::Status::Asking) {
+        if thread && to == harness::Kind::OpenAi && !matches!(a.status, agents::Status::Working | agents::Status::Asking) {
             let from = a.session.clone().unwrap_or_default();
-            if let Err(e) = self.native_aside(&from) {
+            if let Err(e) = self.openai_aside(&from) {
                 return self.error(format!("could not switch @{name}'s model: its old turns run in collab could not be kept aside: {e}"));
             }
         }
         let a = &mut self.agents[i];
         match a.set_model(own.map(str::to_owned), default) {
-            Ok(()) if thread && to == harness::Kind::Native => self.info(format!("@{name} now runs on {}; it goes on with its codex thread", shown(m))),
+            Ok(()) if thread && to == harness::Kind::OpenAi => self.info(format!("@{name} now runs on {}; it goes on with its codex thread", shown(m))),
             Ok(()) if thread => self.info(format!(
                 "@{name} now runs on {}; it goes on with its codex thread. Its turns run in collab stay saved, but the codex thread does not have them",
                 shown(m)
@@ -4987,26 +4987,26 @@ impl App {
         self.sign_state();
     }
 
-    /// Puts the native rows kept under codex thread `from` under a name of
+    /// Puts the OpenAI rows kept under codex thread `from` under a name of
     /// their own: codex owns the thread, so they are older than it, and a
-    /// native start reads the thread again (task 964). With none, nothing.
-    fn native_aside(&self, from: &str) -> stoolap::Result<()> {
+    /// OpenAI start reads the thread again (task 964). With none, nothing.
+    fn openai_aside(&self, from: &str) -> stoolap::Result<()> {
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-        self.hub.write(|s| s.native_move(from, &format!("{from}~native-{nanos:x}")))
+        self.hub.write(|s| s.openai_move(from, &format!("{from}~openai-{nanos:x}")))
     }
 
-    /// Moves each member on the codex wrapper to native, with its thread,
+    /// Moves each member on the codex wrapper to OpenAI, with its thread,
     /// before any starts (task 1030): signed in or not, as the wrapper
     /// starts no more. Its tasks, role, spend and what waits for it stay;
-    /// its first native start reads the thread once (964). One on the
-    /// group's model (`--model`) with a codex thread gets the native one
+    /// its first OpenAI start reads the thread once (964). One on the
+    /// group's model (`--model`) with a codex thread gets the OpenAI one
     /// as its own: the next start's `--model` is the wrapper's again
     /// (astra #11020). None starts before the move is kept, so a second
     /// start finds none; a cut before that does it again, with nothing
     /// left to put aside.
-    fn move_to_native(&mut self) {
+    fn move_to_openai(&mut self) {
         let old = self.opts.model.clone();
-        let new = old.as_deref().map(|m| harness::native_of(m).into_owned());
+        let new = old.as_deref().map(|m| harness::openai_of(m).into_owned());
         self.opts.model = new.clone();
         // (member, its model before, the line that says the move)
         let mut moved: Vec<(usize, Option<String>, String)> = Vec::new();
@@ -5014,14 +5014,14 @@ impl App {
         for i in 0..self.agents.len() {
             let a = &self.agents[i];
             let Some(from) = a.model.clone().or(old.clone()).filter(|m| harness::Kind::of(Some(m)) == harness::Kind::Wrapper) else { continue };
-            let (name, thread) = (a.name.clone(), a.thread_moves(harness::Kind::Native));
+            let (name, thread) = (a.name.clone(), a.thread_moves(harness::Kind::OpenAi));
             // never on the wrapper: it follows the group's model as it is
             if a.model.is_none() && !thread {
                 self.agents[i].harness = harness::Kind::of(new.as_deref());
                 continue;
             }
-            if thread && let Err(e) = self.native_aside(a.session.as_deref().unwrap_or_default()) {
-                // on native it would go on with those turns, not its
+            if thread && let Err(e) = self.openai_aside(a.session.as_deref().unwrap_or_default()) {
+                // on OpenAI it would go on with those turns, not its
                 // thread: the wrapper's model, its own and kept, starts
                 // not; the next start puts them aside (astra #11066)
                 let a = &mut self.agents[i];
@@ -5033,7 +5033,7 @@ impl App {
             }
             let a = &mut self.agents[i];
             let before = a.model.clone();
-            let to = harness::native_of(&from).into_owned();
+            let to = harness::openai_of(&from).into_owned();
             // from the wrapper's model, its own or the group's
             a.model = Some(from.clone());
             if let Err(e) = a.set_model(Some(to.clone()), new.as_deref()) {
@@ -5043,19 +5043,19 @@ impl App {
             let goes_on = if thread { " It continues its codex thread." } else { "" };
             moved.push((i, before, format!("@{name} ran on the codex wrapper. It now runs on {to} in collab.{goes_on}")));
         }
-        self.native_fit = self.paths.native_fit();
+        self.openai_fit = self.paths.openai_fit();
         if moved.is_empty() {
             if stays {
                 self.keep_picks();
             }
-            return self.fit_native();
+            return self.fit_openai();
         }
         // the plan's list checks their models once, after a restart too:
         // kept before the move is (fable #11023)
-        let mut fit = self.native_fit.clone();
-        fit.extend(moved.iter().map(|(i, ..)| self.agents[*i].name.clone()).filter(|n| !self.native_fit.contains(n)));
-        if let Err(e) = self.paths.keep_native_fit(&fit).and_then(|()| self.kept_picks()) {
-            // not kept: on native now, the next start would put its new
+        let mut fit = self.openai_fit.clone();
+        fit.extend(moved.iter().map(|(i, ..)| self.agents[*i].name.clone()).filter(|n| !self.openai_fit.contains(n)));
+        if let Err(e) = self.paths.keep_openai_fit(&fit).and_then(|()| self.kept_picks()) {
+            // not kept: on OpenAI now, the next start would put its new
             // turns aside; it stays on the wrapper, which starts not
             let names: Vec<String> = moved.iter().map(|(i, ..)| format!("@{}", self.agents[*i].name)).collect();
             for (i, before, _) in moved {
@@ -5069,32 +5069,32 @@ impl App {
                 self.paths.data.display()
             ));
         }
-        self.native_fit = fit;
+        self.openai_fit = fit;
         for (_, _, said) in moved {
             self.info(said);
         }
-        self.fit_native();
+        self.fit_openai();
     }
 
     /// Each member moved off the codex wrapper whose model the plan's
     /// list is yet to check: one the plan has no more goes on the plan's
     /// default (task 1030, fable #11023). Once each, when a list comes: at
-    /// the start, a sign-in here or outside, a native member's start. With
+    /// the start, a sign-in here or outside, an OpenAI member's start. With
     /// no list, or one with no order, none changes and they wait on.
-    fn fit_native(&mut self) {
-        if self.native_fit.is_empty() {
+    fn fit_openai(&mut self) {
+        if self.openai_fit.is_empty() {
             return;
         }
         let provider = harness::login::Provider::Codex;
         let list = provider.models();
         let Some(default) = provider.default_of(&list) else { return };
-        let prefix = harness::native::member::FEATURES.prefix;
+        let prefix = harness::openai::member::FEATURES.prefix;
         let to = format!("{prefix}{}", default.slug);
         // checked: off the list once their models are kept (astra #11066)
         let mut fit = Vec::new();
-        for name in std::mem::take(&mut self.native_fit) {
+        for name in std::mem::take(&mut self.openai_fit) {
             let Some(i) = agents::find(&self.agents, &name).filter(|&i| !self.agents[i].removed) else { continue };
-            let Some(m) = self.agents[i].model.clone().or(self.opts.model.clone()).filter(|m| harness::Kind::of(Some(m)) == harness::Kind::Native) else {
+            let Some(m) = self.agents[i].model.clone().or(self.opts.model.clone()).filter(|m| harness::Kind::of(Some(m)) == harness::Kind::OpenAi) else {
                 continue;
             };
             let slug = m.strip_prefix(prefix).unwrap_or(&m);
@@ -5111,7 +5111,7 @@ impl App {
                 // at work: the next list looks again
                 Err(e) => {
                     self.error(format!("could not move @{name} off {m}: {e}"));
-                    self.native_fit.push(name);
+                    self.openai_fit.push(name);
                 }
             }
         }
@@ -5120,9 +5120,9 @@ impl App {
             && let Err(e) = self.kept_picks()
         {
             self.error(format!("could not keep the models of @{}: {e}. The next list or start checks them again.", fit.join(", @")));
-            self.native_fit.extend(fit);
+            self.openai_fit.extend(fit);
         }
-        if let Err(e) = self.paths.keep_native_fit(&self.native_fit) {
+        if let Err(e) = self.paths.keep_openai_fit(&self.openai_fit) {
             crate::log!("collab: keeping the members the plan's list is yet to check: {e}");
         }
     }
@@ -5233,7 +5233,7 @@ impl App {
         let Some(tx) = self.tx.clone() else { return };
         self.codex_read = Some(Instant::now());
         let _ =
-            thread::Builder::new().name("codex-limits".into()).spawn(move || match harness::native::limits::read_limits("codex", Duration::from_secs(20)) {
+            thread::Builder::new().name("codex-limits".into()).spawn(move || match harness::openai::limits::read_limits("codex", Duration::from_secs(20)) {
                 Ok(limits) => {
                     let _ = tx.send(Ev::CodexLimits(limits));
                 }
@@ -5265,7 +5265,7 @@ impl App {
             // failed line with Retry, and nothing sent until then
             Err(e)
                 if let Some(i) = i
-                    && e.contains(harness::native::USAGE_LIMIT) =>
+                    && e.contains(harness::openai::USAGE_LIMIT) =>
             {
                 self.agents[i].limited = true;
                 self.retries.remove(name);
@@ -5575,7 +5575,7 @@ impl App {
         }
     }
 
-    /// The provider whose sign-in member `i` runs on: a native member's.
+    /// The provider whose sign-in member `i` runs on: an OpenAI member's.
     fn provider_of(&self, i: usize) -> Option<harness::login::Provider> {
         let a = &self.agents[i];
         a.model.as_deref().or(self.opts.model.as_deref()).and_then(harness::login::Provider::for_model)
@@ -5592,7 +5592,7 @@ impl App {
             // the plan's usage was the one before's (astra #10848)
             let who = p.account();
             if who != self.sign_who {
-                self.limits.retain(|l| !l.name.starts_with(NATIVE_LIMIT));
+                self.limits.retain(|l| !l.name.starts_with(OPENAI_LIMIT));
                 self.sign_who = who;
             }
         }
@@ -5620,7 +5620,7 @@ impl App {
     }
 
     /// Reads whether the person signed out of codex, here or outside, and
-    /// moves the native members with it: signed out, none is picked to
+    /// moves the OpenAI members with it: signed out, none is picked to
     /// review or take a task, and their reviews go to others; signed in
     /// again, what waited goes to them, once each (fable #10488).
     fn sign_state(&mut self) {
@@ -5635,7 +5635,7 @@ impl App {
         // the plan's usage was the account's signed out of: the next one's
         // comes with its first answer; a Codex member's stays (astra #10840)
         if out && !self.signed_out {
-            self.limits.retain(|l| !l.name.starts_with(NATIVE_LIMIT));
+            self.limits.retain(|l| !l.name.starts_with(OPENAI_LIMIT));
         }
         self.signed_out = out;
         let (mut names, mut newly, mut working, mut freed) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
@@ -5678,7 +5678,7 @@ impl App {
     }
 
     /// /logout `rest`: the first asks, a second within LOGOUT_ASK signs
-    /// out. No member is removed: the native ones stop until the person
+    /// out. No member is removed: the OpenAI ones stop until the person
     /// signs in again (semih #10487).
     fn logout(&mut self, rest: &str) {
         let Some(provider) = harness::login::Provider::named(rest) else {
@@ -5702,11 +5702,11 @@ impl App {
                 return self.error(format!("/logout {}: {e}", provider.id()));
             }
         }
-        let natives: Vec<usize> = (0..self.agents.len()).filter(|&i| !self.agents[i].removed && self.provider_of(i) == Some(provider)).collect();
+        let members: Vec<usize> = (0..self.agents.len()).filter(|&i| !self.agents[i].removed && self.provider_of(i) == Some(provider)).collect();
         if !self.logout_ask.is_some_and(|(p, until)| p == provider && Instant::now() < until) {
             self.logout_ask = Some((provider, Instant::now() + LOGOUT_ASK));
-            let working = natives.iter().filter(|&&i| matches!(self.agents[i].status, Status::Working | Status::Asking)).count();
-            let n = natives.len();
+            let working = members.iter().filter(|&&i| matches!(self.agents[i].status, Status::Working | Status::Asking)).count();
+            let n = members.len();
             let mut said = format!("{n} OpenAI {} until you sign in again. Nothing is removed.", if n == 1 { "member stops" } else { "members stop" });
             match working {
                 0 => {}
@@ -6583,8 +6583,8 @@ impl App {
                             }
                         }
                     }
-                    if members.iter().any(|a| a.harness == harness::Kind::Native) {
-                        let link = format!("{}: {}", harness::native::MANAGE_USAGE_LABEL, harness::native::MANAGE_USAGE);
+                    if members.iter().any(|a| a.harness == harness::Kind::OpenAi) {
+                        let link = format!("{}: {}", harness::openai::MANAGE_USAGE_LABEL, harness::openai::MANAGE_USAGE);
                         if link.len() <= w {
                             lines.push(Line::raw(link));
                             spend_hits.push(None);
@@ -7695,8 +7695,8 @@ impl App {
             facts.push(vec![Span::styled("context compacted", dim)]);
         }
         facts.push(vec![Span::styled(format!("spent {}", spent(a)), dim)]);
-        if a.harness == harness::Kind::Native {
-            facts.push(vec![Span::styled(format!("{}: {}", harness::native::MANAGE_USAGE_LABEL, harness::native::MANAGE_USAGE), dim)]);
+        if a.harness == harness::Kind::OpenAi {
+            facts.push(vec![Span::styled(format!("{}: {}", harness::openai::MANAGE_USAGE_LABEL, harness::openai::MANAGE_USAGE), dim)]);
         }
         if let Some(&(ahead, behind)) = self.branches.get(&a.name) {
             facts.push(vec![Span::styled(format!("collab/{}", a.name), dim), Span::styled(format!(" {}", ahead_behind(ahead, behind)), dim)]);
@@ -8254,15 +8254,15 @@ impl App {
             .collect();
         f.render_widget(Paragraph::new(rows).block(Block::default().borders(Borders::RIGHT).border_style(dim)), left);
         let Some(a) = members.get(picked) else { return };
-        // a native member's: its last request's tokens (task 992)
+        // an OpenAI member's: its last request's tokens (task 992)
         let requested = requested(a);
         let saved = self.usages.get(&a.name).or(requested.as_ref());
         let mut lines = Vec::new();
         let wait = match a.status {
-            // a native member's context is its session's, kept across a restart
-            Status::NotStarted | Status::Exited if a.harness != harness::Kind::Native => Some(format!("@{} is not running: it has no context", a.name)),
+            // an OpenAI member's context is its session's, kept across a restart
+            Status::NotStarted | Status::Exited if a.harness != harness::Kind::OpenAi => Some(format!("@{} is not running: it has no context", a.name)),
             _ if saved.is_some() => None,
-            _ if a.harness == harness::Kind::Native => Some(unmeasured(a)),
+            _ if a.harness == harness::Kind::OpenAi => Some(unmeasured(a)),
             _ if a.window > 0 => Some(format!("{} tokens; its table by category comes once @{}'s turn ends", of_window(a), a.name)),
             _ => Some(format!("its table by category comes once @{}'s turn ends", a.name)),
         };
@@ -9518,7 +9518,7 @@ impl App {
             logout_ask: None,
             logout_stop: Arc::new(AtomicBool::new(false)),
             logging_out: false,
-            native_fit: Vec::new(),
+            openai_fit: Vec::new(),
             retries: HashMap::new(),
             phases: Default::default(),
             flow_lanes: Default::default(),
@@ -9659,8 +9659,8 @@ fn staged(scene: &str) -> io::Result<App> {
                 for (a, (cost, contexts)) in app.agents.iter_mut().zip([(6.4, vec![40, 90, 130, 30, 70]), (4.9, vec![60, 110, 20, 50]), (2.2, vec![30, 45])]) {
                     a.carry(&contexts.into_iter().map(|k| (cost, k * 1000)).collect::<Vec<_>>(), None);
                 }
-                // alice moved to a native model on the plan: its tokens (task 943)
-                app.agents[1].harness = crate::harness::Kind::Native;
+                // alice moved to a OpenAI model on the plan: its tokens (task 943)
+                app.agents[1].harness = crate::harness::Kind::OpenAi;
                 app.agents[1].tokens = [225, 3_412_000, 2_900_000, 41_500];
                 app.panel = Some((Panel::Spend, 0));
             }
@@ -9819,15 +9819,15 @@ fn context_words(a: &Agent) -> String {
     }
 }
 
-/// Whether a native member's context is unknown because it compacted: its
+/// Whether an OpenAI member's context is unknown because it compacted: its
 /// size comes with its next request (fable #10222).
 fn compacted(a: &Agent) -> bool {
-    a.harness == harness::Kind::Native && a.context == 0 && a.last_compact
+    a.harness == harness::Kind::OpenAi && a.context == 0 && a.last_compact
 }
 
 /// A member's tokens of its window, "97K of 200K"; "? of 200K" from a
 /// compaction until its next reply counts them (0, Fable via semih #8035),
-/// "compacted · 200K" when the native member's last request was one.
+/// "compacted · 200K" when the OpenAI member's last request was one.
 fn of_window(a: &Agent) -> String {
     let window = k(a.window);
     match a.context {

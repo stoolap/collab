@@ -89,7 +89,7 @@ const KEEP: [&str; 7] = [
 ];
 
 /// The plan's usage limits the head of `res` says, each window as the
-/// Codex member names it, "native_" for "codex_"; none when it says none.
+/// Codex member names it, "openai_" for "codex_"; none when it says none.
 /// A window is there when its used share is a number and it says more
 /// than 0 (rate_limits.rs).
 fn limits(res: &http::Response) -> Vec<Limit> {
@@ -110,13 +110,13 @@ fn limits(res: &http::Response) -> Vec<Limit> {
 }
 
 /// A rate limit's window by its length, as Claude Code's are named, with
-/// "native_" before it: another account's, kept apart from Claude's
+/// "openai_" before it: another account's, kept apart from Claude's
 /// (astra #10149).
 fn window_name(mins: u64) -> String {
     match mins {
-        300 => "native_five_hour".into(),
-        10080 => "native_seven_day".into(),
-        m => format!("native_{m}_minutes"),
+        300 => "openai_five_hour".into(),
+        10080 => "openai_seven_day".into(),
+        m => format!("openai_{m}_minutes"),
     }
 }
 
@@ -464,8 +464,8 @@ mod tests {
         let url = serve(move |mut s, _| write!(s, "HTTP/1.1 200 OK\r\n{usage}content-length: {}\r\n\r\n{SSE}", SSE.len()).unwrap());
         let (r, got) = collect(&url, &AtomicBool::new(false), Duration::from_secs(10));
         assert!(r.is_ok());
-        let five = Limit { name: "native_five_hour".into(), used: 0.125, resets: 1_796_750_000, status: "allowed".into() };
-        let week = Limit { name: "native_seven_day".into(), used: 1.0, resets: 0, status: "rejected".into() };
+        let five = Limit { name: "openai_five_hour".into(), used: 0.125, resets: 1_796_750_000, status: "allowed".into() };
+        let week = Limit { name: "openai_seven_day".into(), used: 1.0, resets: 0, status: "rejected".into() };
         assert_eq!(got[0], format!("limits {:?}", [five, week]));
         let zero = "x-codex-primary-used-percent: 0\r\nx-codex-secondary-used-percent: many\r\n";
         let url = serve(move |mut s, _| write!(s, "HTTP/1.1 200 OK\r\n{zero}content-length: {}\r\n\r\n{SSE}", SSE.len()).unwrap());
@@ -506,7 +506,7 @@ mod tests {
             "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"subscription_sharing_usage_limit_exceeded\",\"message\":\"m\"}}}\n\n";
         let url = serve(move |s, _| chunked(s, failed, 64));
         assert!(
-            matches!(collect(&url, &AtomicBool::new(false), Duration::from_secs(10)).0, Err(Error::Failed(why)) if why.contains(crate::harness::native::USAGE_LIMIT))
+            matches!(collect(&url, &AtomicBool::new(false), Duration::from_secs(10)).0, Err(Error::Failed(why)) if why.contains(crate::harness::openai::USAGE_LIMIT))
         );
     }
 

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A native member's login (task 933, semih #9295): a Sign in with ChatGPT
+//! An OpenAI member's login (task 933, semih #9295): a Sign in with ChatGPT
 //! token, which its requests carry to the Responses API at api.openai.com.
 //! `collab login codex` (task 932, login.rs) gives the token.
 
@@ -20,7 +20,7 @@ use std::sync::atomic::AtomicBool;
 
 use super::http;
 
-/// The service a native member's requests go to.
+/// The service an OpenAI member's requests go to.
 pub const SERVICE: &str = "https://api.openai.com/v1";
 /// Why a member has no login, and what to do.
 pub const NOT_SIGNED_IN: &str = "OpenAI: not signed in; run `collab login codex`";
@@ -107,21 +107,26 @@ pub fn signed_in() -> Result<Box<dyn Login>, Failure> {
     Ok(Box::new(super::login::Signed::load()?))
 }
 
+/// The environment variables for a fake service. They keep their names
+/// from before task 1040: the shot scripts and the pilot's proxy set them.
+const URL_VAR: &str = "COLLAB_NATIVE_URL";
+const TOKEN_VAR: &str = "COLLAB_NATIVE_TOKEN";
+
 /// Where a member's requests go, and the login they carry: SERVICE, or
-/// COLLAB_NATIVE_URL for a test's fake service or the pilot's proxy; the
-/// signed-in login, or COLLAB_NATIVE_TOKEN for a fake service. That url is
-/// on this machine only, so the token goes nowhere else.
+/// URL_VAR for a test's fake service or the pilot's proxy; the signed-in
+/// login, or TOKEN_VAR for a fake service. That url is on this machine
+/// only, so the token goes nowhere else.
 pub fn login() -> Result<(String, Box<dyn Login>), String> {
     let (url, login) = locate()?;
     Ok((url, login?))
 }
 
-/// The service and the result of loading the login, separately: a native
+/// The service and the result of loading the login, separately: an OpenAI
 /// member can start without a login, but never with an invalid service URL.
 pub(super) fn locate() -> Result<(String, Loaded), String> {
-    let Some(url) = std::env::var_os("COLLAB_NATIVE_URL") else { return Ok((SERVICE.to_owned(), signed_in())) };
-    let url = local("COLLAB_NATIVE_URL", url.to_str().ok_or("COLLAB_NATIVE_URL is not UTF-8")?)?;
-    let login = match std::env::var("COLLAB_NATIVE_TOKEN") {
+    let Some(url) = std::env::var_os(URL_VAR) else { return Ok((SERVICE.to_owned(), signed_in())) };
+    let url = local(URL_VAR, url.to_str().ok_or_else(|| format!("{URL_VAR} is not UTF-8"))?)?;
+    let login = match std::env::var(TOKEN_VAR) {
         Ok(token) => Ok(Box::new(Token(token)) as Box<dyn Login>),
         Err(_) => signed_in(),
     };
@@ -147,7 +152,7 @@ mod tests {
 
     #[test]
     fn the_test_url_is_on_this_machine_only() {
-        let local = |url| local("COLLAB_NATIVE_URL", url);
+        let local = |url| local(URL_VAR, url);
         assert_eq!(local("http://127.0.0.1:9/v1/").unwrap(), "http://127.0.0.1:9/v1");
         assert_eq!(local("http://[::1]:9/v1").unwrap(), "http://[::1]:9/v1");
         assert_eq!(local("https://localhost/v1").unwrap(), "https://localhost/v1");

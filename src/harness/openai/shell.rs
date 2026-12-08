@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! A native member's command: run in a group of its own (`proc`), its
+//! An OpenAI member's command: run in a group of its own (`proc`), its
 //! input closed, its output and errors together; the group ends with it,
 //! so nothing it left in the background outlives the call, and /stop or
 //! its time ends the group at once.

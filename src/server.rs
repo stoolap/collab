@@ -79,9 +79,9 @@ pub fn start(paths: &Paths) -> io::Result<(Arc<Hub>, thread::JoinHandle<()>)> {
     })?;
     store::init_schema(&db).map_err(other)?;
     let session = Session::new(db.clone()).map_err(other)?;
-    // the native members' commands collab died under, before any resumes
-    if let Err(e) = crate::harness::native::group::sweep(&session) {
-        crate::log!("collab: native commands left from before: {e}");
+    // the OpenAI members' commands collab died under, before any resumes
+    if let Err(e) = crate::harness::openai::group::sweep(&session) {
+        crate::log!("collab: OpenAI members' commands left from before: {e}");
     }
     let hub = Arc::new(Hub::new(session).map_err(other)?);
     let listener = bind(paths)?;
@@ -175,7 +175,7 @@ struct Conn {
     data: Arc<Path>,
     name: String,
     managed: bool,
-    /// A native member, in collab's own process: it has `plan_mode`.
+    /// An OpenAI member, in collab's own process: it has `plan_mode`.
     codex: bool,
     slot: usize,
     /// None for a member in collab's own process (`Local`): its answers
@@ -300,7 +300,7 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
     result
 }
 
-/// A member collab runs in its own process (a native one): its
+/// A member collab runs in its own process (an OpenAI one): its
 /// connection with no socket. It joins as `serve` joins a managed member,
 /// a tool's answer is returned, and it leaves when dropped.
 pub struct Local {
@@ -388,11 +388,11 @@ fn initialize(session: &Session, name: &str, managed: bool, id: Option<&RawValue
     mcp::end(&mut b.out);
 }
 
-/// How the standing decisions begin: a native compaction knows them by it.
+/// How the standing decisions begin: an OpenAI compaction knows them by it.
 pub(crate) const STANDING: &str = "Standing decisions the user keeps; they hold until the user says otherwise:\n";
 
 /// The standing decisions, as `initialize` gives them, for a member in
-/// collab's own process (native): it has no `initialize`.
+/// collab's own process (OpenAI): it has no `initialize`.
 pub(crate) fn standing_decisions(session: &Session) -> String {
     let mut out = String::new();
     standing(session, &mut out, mcp::INSTRUCTIONS_MAX);
@@ -3017,7 +3017,7 @@ pub fn merge_on_ready(hub: Arc<Hub>, paths: Paths) -> io::Result<thread::JoinHan
 
 /// Runs git in `dir`; its trimmed output when it succeeds.
 /// The most a fetch of a pull request's head may take: a member's call
-/// waits on it, and a native member's turn too.
+/// waits on it, and an OpenAI member's turn too.
 const FETCH_TIME: Duration = Duration::from_secs(60);
 
 /// The most git_within waits for a git it stopped to end.

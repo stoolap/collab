@@ -389,10 +389,10 @@ impl App {
                 }
                 // the plan's usage page, whole on its own line: the cut
                 // reason above hides it (astra #9902)
-                if e.detail.contains(crate::harness::native::MANAGE_USAGE) {
+                if e.detail.contains(crate::harness::openai::MANAGE_USAGE) {
                     let mut usage = vec![pad()];
-                    usage.push(Span::styled(format!("{}: ", crate::harness::native::MANAGE_USAGE_LABEL), dim));
-                    usage.push(Span::styled(crate::harness::native::MANAGE_USAGE, Style::default().fg(Color::Cyan)));
+                    usage.push(Span::styled(format!("{}: ", crate::harness::openai::MANAGE_USAGE_LABEL), dim));
+                    usage.push(Span::styled(crate::harness::openai::MANAGE_USAGE, Style::default().fg(Color::Cyan)));
                     lines.push(Line::from(usage));
                 }
             }

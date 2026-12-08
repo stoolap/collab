@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The skills a native member is told of (task 986, design #10146, fable
+//! The skills an OpenAI member is told of (task 986, design #10146, fable
 //! #10154): the user's `~/.claude/skills` and the project's
 //! `.claude/skills`, each a directory with a SKILL.md. Its instructions
 //! get each skill's name, description and file; the member reads the

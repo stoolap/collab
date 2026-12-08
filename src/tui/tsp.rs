@@ -2273,8 +2273,8 @@ impl App {
             }
         }
         rows.push(list.into());
-        if members.iter().any(|a| a.harness == crate::harness::Kind::Native) {
-            rows.push(ui::text(ui::span(crate::harness::native::MANAGE_USAGE_LABEL).href(crate::harness::native::MANAGE_USAGE)).key("manage-usage").into());
+        if members.iter().any(|a| a.harness == crate::harness::Kind::OpenAi) {
+            rows.push(ui::text(ui::span(crate::harness::openai::MANAGE_USAGE_LABEL).href(crate::harness::openai::MANAGE_USAGE)).key("manage-usage").into());
         }
         rows
     }
@@ -3365,17 +3365,17 @@ impl App {
         let picked = members.iter().find(|a| a.name == self.context_pick).or(members.first());
         let mut preview: Vec<Node<Msg>> = Vec::new();
         if let Some(a) = picked {
-            // a native member's: its last request's tokens (task 992)
+            // an OpenAI member's: its last request's tokens (task 992)
             let requested = super::requested(a);
             let saved = self.usages.get(&a.name).filter(|_| a.harness.features().context).or(requested.as_ref());
             let wait = match a.status {
-                // a native member's context is its session's, kept across a restart
-                Status::NotStarted | Status::Exited if a.harness != crate::harness::Kind::Native => {
+                // an OpenAI member's context is its session's, kept across a restart
+                Status::NotStarted | Status::Exited if a.harness != crate::harness::Kind::OpenAi => {
                     Some(format!("@{} is not running: it has no context", a.name))
                 }
                 // a saved table is shown meanwhile, brought to now
                 _ if saved.is_some() => None,
-                _ if a.harness == crate::harness::Kind::Native => Some(super::unmeasured(a)),
+                _ if a.harness == crate::harness::Kind::OpenAi => Some(super::unmeasured(a)),
                 _ if a.window > 0 => Some(format!("{} tokens; its table by category comes once @{}'s turn ends", super::of_window(a), a.name)),
                 _ => Some(format!("its table by category comes once @{}'s turn ends", a.name)),
             };

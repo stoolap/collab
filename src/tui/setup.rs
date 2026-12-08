@@ -54,7 +54,7 @@ pub(super) enum Action {
 pub(super) enum Start {
     Exit,
     Claude,
-    Native(String),
+    OpenAi(String),
 }
 
 enum Route {
@@ -287,7 +287,7 @@ fn choose(mut show: impl FnMut(&[Route], bool, &Step) -> io::Result<()>, mut inp
             }
             (Action::Pick(n), Step::Models(models, i)) if n < models.len() => *i = n,
             (Action::Confirm, Step::Models(models, i)) => {
-                return Ok(Start::Native(format!("{}{}", crate::harness::native::member::FEATURES.prefix, models[*i].slug)));
+                return Ok(Start::OpenAi(format!("{}{}", crate::harness::openai::member::FEATURES.prefix, models[*i].slug)));
             }
             _ => {}
         }
