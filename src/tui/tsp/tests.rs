@@ -350,6 +350,13 @@ fn view_cost() {
 fn tray_cost() {
     use std::sync::atomic::Ordering::Relaxed;
     let mut app = app();
+    // DB=file:///copy: a copy of a group's database, its metrics and turns
+    // read as collab reads them (task 994)
+    if let Ok(dsn) = std::env::var("DB") {
+        let db = stoolap::Database::open(&dsn).unwrap();
+        crate::store::init_schema(&db).unwrap();
+        app.hub = std::sync::Arc::new(crate::hub::Hub::new(crate::store::Session::new(db).unwrap()).unwrap());
+    }
     let native = std::env::var("NATIVE").as_deref() == Ok("1");
     if native {
         app.agents[0].harness = crate::harness::Kind::Native;
@@ -629,16 +636,10 @@ fn the_spend_seg_opens_what_the_group_spent() {
     assert!(members.contains("@alice") && members.contains("$1.50") && members.contains("130K of 1000K tokens"), "{members}");
     // each merge's group cost and each task's cost: their means, and
     // the merges in task order as a line
-    app.hub
-        .write(|s| {
-            s.add_metric(7, "collab", "group cost", 4.0, Some("$"), None, None)?;
-            s.add_metric(8, "collab", "group cost", 2.0, Some("$"), None, None)?;
-            s.add_metric(8, "collab", "cost", 1.0, Some("$"), None, None)?;
-            // a cost never counted, $0, is no task's cost
-            s.add_metric(9, "collab", "cost", 0.0, Some("$"), None, None)?;
-            s.add_metric(9, "collab", "group cost", 0.0, Some("$"), None, None).map(drop)
-        })
-        .unwrap();
+    // a cost never counted, $0, is no task's cost
+    for (task, name, v) in [(7, "group cost", 4.0), (8, "group cost", 2.0), (8, "cost", 1.0), (9, "cost", 0.0), (9, "group cost", 0.0)] {
+        app.hub.add_metric(task, "collab", name, v, Some("$"), None, None).unwrap();
+    }
     let o = sheet(&app);
     let tiles = o["c"][0]["c"].as_array().unwrap();
     let said: Vec<_> = tiles.iter().map(|t| (t["c"][0]["p"]["text"].clone(), t["c"][1]["p"]["text"].clone(), t["c"][2]["p"]["text"].clone())).collect();
@@ -2681,11 +2682,7 @@ fn a_compaction_is_a_rule_across_the_stream() {
     // no count given: none shown
     app.agent_event(0, crate::agents::AgentEvent::Compacted { auto: false, before: 0, after: 0 });
     assert_eq!(app.entries.last().unwrap().text, "@alice's context was compacted (asked)");
-    let metrics = |app: &App| {
-        let mut m = Vec::new();
-        app.hub.metrics(&mut m).unwrap();
-        m.iter().map(|m| (m.task, m.name.clone(), m.values.clone())).collect::<Vec<_>>()
-    };
+    let metrics = |app: &App| app.hub.measured(|m| m.iter().map(|m| (m.task, m.name.clone(), m.values.clone())).collect::<Vec<_>>()).unwrap();
     // one collab asked for: its numbers on the member's last finished task
     app.agent_event(0, crate::agents::AgentEvent::Compacted { auto: false, before: 180_000, after: 40_000 });
     assert_eq!(app.entries.last().unwrap().text, "@alice's context was compacted (asked; 180K → 40K tokens)");
@@ -3718,7 +3715,7 @@ fn the_stream_is_drawn_as_messages_and_tool_cards() {
     // a task's measurements in its note, first to last, once their
     // notice comes: no board line changed (poll 11)
     for (task, name, value, unit) in [(3, "q6", 12.5, Some("ms")), (3, "q6", 9.0, Some("ms")), (3, "q6", 7.25, Some("ms")), (6, "rows", 40.0, None)] {
-        app.hub.write(|s| s.add_metric(task, "alice", name, value, unit, None, None)).unwrap();
+        app.hub.add_metric(task, "alice", name, value, unit, None, None).unwrap();
     }
     app.posted(crate::hub::Posted {
         id: 90,
@@ -3741,7 +3738,7 @@ fn the_stream_is_drawn_as_messages_and_tool_cards() {
     assert!(chart.contains(r#"{"value":12.5},{"value":9.0},{"value":7.25}"#), "{chart}");
     // ones measured since, once their notice comes, are read again
     for v in [3.0, 2.0] {
-        app.hub.write(|s| s.add_metric(9, "alice", "size", v, Some("MB"), None, None)).unwrap();
+        app.hub.add_metric(9, "alice", "size", v, Some("MB"), None, None).unwrap();
     }
     app.posted(crate::hub::Posted {
         id: 91,

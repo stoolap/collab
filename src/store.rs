@@ -287,6 +287,7 @@ pub struct Held {
 }
 
 /// A task's measurements by one name (poll 11).
+#[derive(Clone)]
 pub struct Measured {
     pub task: i64,
     pub name: String,
@@ -296,6 +297,13 @@ pub struct Measured {
     pub n: i64,
     /// Every value, first to last, for a chart.
     pub values: Vec<f64>,
+}
+
+/// Task `task`'s measurements in `all`, which is in task order.
+pub fn measured_of(all: &[Measured], task: i64) -> &[Measured] {
+    let from = all.partition_point(|m| m.task < task);
+    let to = from + all[from..].partition_point(|m| m.task == task);
+    &all[from..to]
 }
 
 pub struct Session {

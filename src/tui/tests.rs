@@ -813,11 +813,11 @@ fn a_held_task_past_three_times_the_median_cost_tells_its_owner_once() {
     };
     // four finished tasks are too few to know a median
     for id in 1..=4 {
-        app.hub.write(|s| s.add_metric(id, SYSTEM, "cost", 1.0, Some("$"), None, None)).unwrap();
+        app.hub.add_metric(id, SYSTEM, "cost", 1.0, Some("$"), None, None).unwrap();
     }
     end(&mut app, 9.0);
     assert!(told(&app).is_empty());
-    app.hub.write(|s| s.add_metric(5, SYSTEM, "cost", 2.0, Some("$"), None, None)).unwrap();
+    app.hub.add_metric(5, SYSTEM, "cost", 2.0, Some("$"), None, None).unwrap();
     // $2.50 since the claim is under 3 × $1
     end(&mut app, 3.0);
     assert!(told(&app).is_empty() && app.agents[0].over.is_empty());
@@ -3566,8 +3566,7 @@ fn a_post_has_no_line_of_whom_it_reached_and_a_done_task_says_what_it_took() {
     assert_eq!(shortstat(" 1 file changed, 1 insertion(+)").as_deref(), Some("+1 −0"));
     assert_eq!(shortstat(""), None);
     // and the task keeps it, as its cost metric
-    let mut kept = Vec::new();
-    app.hub.metrics(&mut kept).unwrap();
+    let kept = app.hub.measured(<[_]>::to_vec).unwrap();
     assert!(kept.iter().any(|m| m.task == 7 && m.name == "cost" && m.last == 1.25 && m.unit == "$"), "{}", kept.len());
     // claimed and done in one turn: its cost comes when the turn ends,
     // as Claude Code counts the turn's spend only then
@@ -3578,8 +3577,7 @@ fn a_post_has_no_line_of_whom_it_reached_and_a_done_task_says_what_it_took() {
     assert!(app.entries[ix].text.ends_with("\n· 0s"), "{}", app.entries[ix].text);
     app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 2.0, window: 0, error: String::new() });
     assert!(app.entries[ix].text.ends_with("\n· 0s · $0.75"), "{}", app.entries[ix].text);
-    let mut kept = Vec::new();
-    app.hub.metrics(&mut kept).unwrap();
+    let kept = app.hub.measured(<[_]>::to_vec).unwrap();
     assert!(kept.iter().any(|m| m.task == 8 && m.name == "cost" && m.last == 0.75), "{}", kept.len());
     // the notice's member and task are its fields, where it has them
     let about = About::of("alice", Some(9), None);
@@ -3617,8 +3615,7 @@ fn a_done_task_keeps_the_native_requests_since_its_claim_as_tokens() {
     // one after the done, not the task's
     app.hub.write(row("s2"));
     app.posted(Posted { id: 2, author: SYSTEM.into(), kind: "done".into(), body: done.into(), mentions: Vec::new(), about: about.clone() });
-    let mut kept = Vec::new();
-    app.hub.metrics(&mut kept).unwrap();
+    let kept = app.hub.measured(<[_]>::to_vec).unwrap();
     let of = |name: &str| kept.iter().find(|m| m.task == 7 && m.name == name).map(|m| m.last);
     assert_eq!([of("requests"), of("tokens_input"), of("tokens_cached"), of("tokens_output")], [Some(2.0), Some(100.0), Some(80.0), Some(14.0)]);
     // a member's query gives the same per task, from the rows themselves
@@ -3675,11 +3672,7 @@ fn a_done_task_keeps_a_claude_or_codex_member_s_turns_since_its_claim_as_tokens(
     let done = "@alice finished task 7 (x)";
     app.hub.write(|s| s.post(2, SYSTEM, "done", done, &about)).unwrap();
     app.posted(Posted { id: 2, author: SYSTEM.into(), kind: "done".into(), body: done.into(), mentions: Vec::new(), about });
-    let kept = |app: &App| {
-        let mut kept = Vec::new();
-        app.hub.metrics(&mut kept).unwrap();
-        kept
-    };
+    let kept = |app: &App| app.hub.measured(<[_]>::to_vec).unwrap();
     assert!(kept(&app).is_empty());
     app.agent_event(0, AgentEvent::Used([1, 50, 40, 2]));
     end(&mut app);
@@ -3704,8 +3697,7 @@ fn a_task_counts_each_harness_s_requests_once_and_an_ended_process_its_own() {
         app.posted(Posted { id, author: SYSTEM.into(), kind: kind.into(), body, mentions: Vec::new(), about });
     };
     let of = |app: &App, task: i64| {
-        let mut kept = Vec::new();
-        app.hub.metrics(&mut kept).unwrap();
+        let kept = app.hub.measured(<[_]>::to_vec).unwrap();
         ["requests", "tokens_input", "tokens_cached", "tokens_output"].map(|n| kept.iter().find(|m| m.task == task && m.name == n).map(|m| m.last))
     };
     notice(&mut app, 1, "claim", 7);
@@ -3723,8 +3715,7 @@ fn a_task_counts_each_harness_s_requests_once_and_an_ended_process_its_own() {
     notice(&mut app, 2, "done", 7);
     // one measurement of each: 5 requests, not a 2 and a 3
     assert_eq!(of(&app, 7), [Some(5.0), Some(400.0), Some(280.0), Some(44.0)]);
-    let mut kept = Vec::new();
-    app.hub.metrics(&mut kept).unwrap();
+    let kept = app.hub.measured(<[_]>::to_vec).unwrap();
     assert_eq!(kept.iter().filter(|m| m.task == 7 && m.name == "requests").count(), 1);
     // its process ends in a turn: what that turn used stays with it
     app.agent_event(0, AgentEvent::Used([1, 900, 800, 9]));
@@ -4229,8 +4220,7 @@ fn a_branch_marked_ready_is_merged_at_once() {
     assert_eq!(git(&["rev-parse", "HEAD"]), marked);
     assert!(app.hub.ready().is_empty());
     // the merged task keeps the group's spend since the last merge
-    let mut kept = Vec::new();
-    app.hub.metrics(&mut kept).unwrap();
+    let kept = app.hub.measured(<[_]>::to_vec).unwrap();
     assert!(kept.iter().any(|m| m.task == 2 && m.name == "group cost" && m.last == 0.75), "{}", kept.len());
     // the merge notice says whose branch, which task and at what commit
     let mut rows = Vec::new();

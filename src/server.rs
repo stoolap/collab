@@ -1527,7 +1527,7 @@ impl Conn {
                     let _ = write!(b.text, "sha {s}: no such commit in the repository");
                     return Ok(Some(false));
                 }
-                let (first, n) = self.hub.write(|s| s.add_metric(a.task, &self.name, name, a.value, unit, head.as_deref(), note)).map_err(db)?;
+                let (first, n) = self.hub.add_metric(a.task, &self.name, name, a.value, unit, head.as_deref(), note).map_err(db)?;
                 let unit = unit.map_or(String::new(), |u| format!(" {u}"));
                 let mut said = format!("{name} {}{unit}", a.value);
                 if n > 1 {

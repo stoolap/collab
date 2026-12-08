@@ -658,22 +658,20 @@ impl App {
     /// chart first to last and "q6 12.5 → 7.25 ms (3)", as tern's card.
     pub(super) fn metric_lines(&self, e: &Entry, body_w: usize) -> Vec<Vec<Span<'static>>> {
         let Some(task) = done_task(e) else { return Vec::new() };
-        let mut cache = self.measured.borrow_mut();
-        let measured = cache.get_or_insert_with(|| {
-            let mut m = Vec::new();
-            let _ = self.hub.metrics(&mut m);
-            m
-        });
-        measured
-            .iter()
-            .filter(|m| m.task == task && m.values.len() > 1)
-            .map(|m| {
-                vec![
-                    Span::styled(spark(&m.values, 24.min(body_w / 3)), Style::default().fg(Color::Cyan)),
-                    Span::styled(format!("  {}", measure(m)), Style::default().fg(Color::Gray)),
-                ]
+        self.hub
+            .measured(|all| {
+                crate::store::measured_of(all, task)
+                    .iter()
+                    .filter(|m| m.values.len() > 1)
+                    .map(|m| {
+                        vec![
+                            Span::styled(spark(&m.values, 24.min(body_w / 3)), Style::default().fg(Color::Cyan)),
+                            Span::styled(format!("  {}", measure(m)), Style::default().fg(Color::Gray)),
+                        ]
+                    })
+                    .collect()
             })
-            .collect()
+            .unwrap_or_default()
     }
 }
 

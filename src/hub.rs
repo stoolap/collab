@@ -27,7 +27,7 @@ use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 pub use crate::store::About;
-use crate::store::{Poll, Session};
+use crate::store::{Measured, Poll, Session};
 
 pub struct Hub {
     state: Mutex<State>,
@@ -95,6 +95,10 @@ struct State {
     paused: bool,
     /// A restart waits for every member's turn to end: a wait ends at once.
     restarting: bool,
+    /// Each task's measurements by name, in task and name order: read
+    /// whole once, then kept by `add_metric`, the one way a metric is
+    /// written, so no frame or turn reads the table again (task 994).
+    measured: Option<Vec<Measured>>,
 }
 
 struct Slot {
@@ -213,6 +217,7 @@ impl Hub {
                 unread: Vec::new(),
                 paused: false,
                 restarting: false,
+                measured: None,
             }),
             wake: Condvar::new(),
             listener: Mutex::new(None),
@@ -519,9 +524,47 @@ impl Hub {
         self.lock().session.finished(n, out)
     }
 
-    /// Each task's measurements by name, for the Tasks panel.
-    pub fn metrics(&self, out: &mut Vec<crate::store::Measured>) -> stoolap::Result<()> {
-        self.lock().session.metrics(out)
+    /// Calls `f` with each task's measurements by name, in task and name
+    /// order: the table is read on the first call only.
+    pub fn measured<T>(&self, f: impl FnOnce(&[Measured]) -> T) -> stoolap::Result<T> {
+        let mut st = self.lock();
+        let State { session, measured, .. } = &mut *st;
+        if measured.is_none() {
+            let mut all = Vec::new();
+            session.metrics(&mut all)?;
+            *measured = Some(all);
+        }
+        Ok(f(measured.as_deref().unwrap_or_default()))
+    }
+
+    /// Records a measurement on task `task`, and keeps it with the others
+    /// read: returns the first value measured by that name on it and how
+    /// many there are, this one too.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_metric(
+        &self,
+        task: i64,
+        author: &str,
+        name: &str,
+        value: f64,
+        unit: Option<&str>,
+        sha: Option<&str>,
+        note: Option<&str>,
+    ) -> stoolap::Result<(f64, i64)> {
+        let mut st = self.lock();
+        let (first, n) = st.session.add_metric(task, author, name, value, unit, sha, note)?;
+        if let Some(all) = &mut st.measured {
+            let unit = unit.unwrap_or_default().to_owned();
+            match all.binary_search_by(|m| (m.task, m.name.as_str()).cmp(&(task, name))) {
+                Ok(i) => {
+                    let m = &mut all[i];
+                    (m.last, m.unit, m.n) = (value, unit, n);
+                    m.values.push(value);
+                }
+                Err(i) => all.insert(i, Measured { task, name: name.to_owned(), first, last: value, unit, n, values: vec![value] }),
+            }
+        }
+        Ok((first, n))
     }
 
     /// collab's last `limit` notices of tasks' ways to the main checkout,
@@ -1682,6 +1725,32 @@ mod tests {
         assert_eq!(hub.done_at(1).as_deref(), Some("c1"));
         assert_eq!(hub.approved_at("alice").as_deref(), Some("c2"));
         assert_eq!(hub.approved_at("bob"), None);
+    }
+
+    #[test]
+    fn the_measurements_kept_in_memory_are_the_table_s_before_and_after_a_restart() {
+        let db = stoolap::Database::open_in_memory().unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let hub = Hub::new(Session::new(db.clone()).unwrap()).unwrap();
+        let rows = |all: &[Measured]| all.iter().map(|m| (m.task, m.name.clone(), m.first, m.last, m.unit.clone(), m.n, m.values.clone())).collect::<Vec<_>>();
+        hub.add_metric(8, "alice", "q6", 12.5, Some("ms"), None, None).unwrap();
+        // read once, then kept: a new name, a new task before the others
+        // and a value after the first all land where the table has them
+        let before = hub.measured(rows).unwrap();
+        assert_eq!(before, vec![(8, "q6".into(), 12.5, 12.5, "ms".into(), 1, vec![12.5])]);
+        assert_eq!(hub.add_metric(8, "alice", "q6", 9.0, Some("ms"), None, None).unwrap(), (12.5, 2));
+        hub.add_metric(8, "alice", "cost", 1.5, Some("$"), None, None).unwrap();
+        hub.add_metric(3, "bob", "rows", 40.0, None, None, None).unwrap();
+        let kept = hub.measured(rows).unwrap();
+        let mut table = Vec::new();
+        hub.read(|s| s.metrics(&mut table)).unwrap();
+        assert_eq!(kept, rows(&table));
+        assert_eq!(kept.iter().map(|m| (m.0, m.1.as_str())).collect::<Vec<_>>(), [(3, "rows"), (8, "cost"), (8, "q6")]);
+        assert_eq!(kept[2].6, vec![12.5, 9.0]);
+        // a restart's first read has every one of them
+        drop(hub);
+        let hub = Hub::new(Session::new(db).unwrap()).unwrap();
+        assert_eq!(hub.measured(rows).unwrap(), kept);
     }
 
     #[test]

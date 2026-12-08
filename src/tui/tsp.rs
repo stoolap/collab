@@ -2139,13 +2139,15 @@ impl App {
 
     /// Each merge's group cost and each task's cost, in task order.
     pub(super) fn costs(&self) -> (Vec<f64>, Vec<f64>) {
-        let mut measured = Vec::new();
-        let _ = self.hub.metrics(&mut measured);
         // a metric's last value per task, in task order
         // none of $0: no turn costs nothing, so it is a cost never counted,
         // as before 359 every one was
-        let of = |name: &str| measured.iter().filter(|m| m.name == name && m.last > 0.0).map(|m| m.last).collect::<Vec<f64>>();
-        (of("group cost"), of("cost"))
+        self.hub
+            .measured(|all| {
+                let of = |name: &str| all.iter().filter(|m| m.name == name && m.last > 0.0).map(|m| m.last).collect::<Vec<f64>>();
+                (of("group cost"), of("cost"))
+            })
+            .unwrap_or_default()
     }
 
     /// The Spend sheet, as omp's /usage has it: the group's spend, the mean
@@ -2738,17 +2740,17 @@ impl App {
         }
         // a task's measurements in its line's note: "q6 12.5 → 7.25 ms (3)"
         // (poll 11)
-        let mut measured = Vec::new();
-        let _ = self.hub.metrics(&mut measured);
-        for item in phases.iter_mut().flat_map(|p| p["items"].as_array_mut().into_iter().flatten()) {
-            let id = number(&item["id"]);
-            let said: Vec<String> = measured.iter().filter(|m| Some(m.task) == id).map(measure).collect();
-            if said.is_empty() {
-                continue;
+        let _ = self.hub.measured(|all| {
+            for item in phases.iter_mut().flat_map(|p| p["items"].as_array_mut().into_iter().flatten()) {
+                let Some(id) = number(&item["id"]) else { continue };
+                let said: Vec<String> = crate::store::measured_of(all, id).iter().map(measure).collect();
+                if said.is_empty() {
+                    continue;
+                }
+                let note = item["note"].as_str().into_iter().map(str::to_owned).chain(said).collect::<Vec<_>>().join(" · ");
+                item["note"] = note.into();
             }
-            let note = item["note"].as_str().into_iter().map(str::to_owned).chain(said).collect::<Vec<_>>().join(" · ");
-            item["note"] = note.into();
-        }
+        });
         Some(phases.into())
     }
 
@@ -4089,20 +4091,22 @@ impl App {
     /// under it: what the change did, before the review.
     fn with_metrics(&self, e: &super::Entry, mut card: ui::Card<Msg>) -> ui::Card<Msg> {
         let Some(task) = done_task(e) else { return card };
-        let mut cache = self.measured.borrow_mut();
-        let measured = cache.get_or_insert_with(|| {
-            let mut m = Vec::new();
-            let _ = self.hub.metrics(&mut m);
-            m
+        let charts = self.hub.measured(|all| {
+            let measured = crate::store::measured_of(all, task).iter().filter(|m| m.values.len() > 1);
+            measured
+                .map(|m| {
+                    let points: Vec<_> = m.values.iter().map(|&value| ui::Point { value, ..ui::Point::default() }).collect();
+                    // small: a line in the card, not the card's bulk
+                    let mut chart = ui::chart(ui::ChartKind::Line).size(ui::Size::Sm).series(points).summary(measure(m)).last(true);
+                    if !m.unit.is_empty() {
+                        chart = chart.unit(m.unit.clone());
+                    }
+                    chart.key(format!("metric.{}", m.name))
+                })
+                .collect::<Vec<_>>()
         });
-        for m in measured.iter().filter(|m| m.task == task && m.values.len() > 1) {
-            let points: Vec<_> = m.values.iter().map(|&value| ui::Point { value, ..ui::Point::default() }).collect();
-            // small: a line in the card, not the card's bulk
-            let mut chart = ui::chart(ui::ChartKind::Line).size(ui::Size::Sm).series(points).summary(measure(m)).last(true);
-            if !m.unit.is_empty() {
-                chart = chart.unit(m.unit.clone());
-            }
-            card = card.child(chart.key(format!("metric.{}", m.name)));
+        for chart in charts.into_iter().flatten() {
+            card = card.child(chart);
         }
         card
     }

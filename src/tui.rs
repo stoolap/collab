@@ -716,9 +716,6 @@ struct App {
     /// tern's checklist of the board, kept with the board it was made from:
     /// it reads the parts done since, which only a new board changes.
     phases: std::cell::RefCell<(String, Option<serde_json::Value>)>,
-    /// The tasks' measurements for the done cards' charts, read once and
-    /// again after a new one.
-    measured: std::cell::RefCell<Option<Vec<crate::store::Measured>>>,
     /// The repository's pull requests and issues for `#`, read by gh in the
     /// background when `#` is typed.
     gh_refs: std::cell::RefCell<refs::Cache>,
@@ -1148,7 +1145,6 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool) -> 
         paused: false,
         retries: HashMap::new(),
         phases: Default::default(),
-        measured: Default::default(),
         gh_refs: Default::default(),
     };
     // a new group's rules, the corrections said most often; the person's
@@ -2141,7 +2137,6 @@ impl App {
         // a measurement changes no board line: the Tasks panel's lines again
         if p.kind == "metric" {
             self.phases.borrow_mut().0.clear();
-            self.measured.borrow_mut().take();
         }
         let human = self.opts.human.clone();
         let kind = if p.author == human {
@@ -2370,10 +2365,9 @@ impl App {
             // its tokens: a native member's requests to the done, and the
             // turns of Claude Code and Codex, as one sum when it moved
             // between them in the task
-            let _ = self.hub.write(|s| {
-                let (native, turns) = (s.requests_since(who, id, post)?, s.turns_since(who, id)?);
-                used(s, id, [0, 1, 2, 3].map(|k| native[k] + turns[k]))
-            });
+            if let Ok((native, turns)) = self.hub.read(|s| stoolap::Result::Ok((s.requests_since(who, id, post)?, s.turns_since(who, id)?))) {
+                let _ = used(&self.hub, id, [0, 1, 2, 3].map(|k| native[k] + turns[k]));
+            }
             let Some(before) = before else { continue };
             let cost = (spent - before).max(0.0);
             // a Codex member's plan has no dollars: a $0 would pull the
@@ -2383,7 +2377,7 @@ impl App {
                 continue;
             }
             // kept with the task too, to weigh a change to what members spend
-            let _ = self.hub.write(|s| s.add_metric(id, SYSTEM, "cost", cost, Some("$"), None, None).map(drop));
+            let _ = self.hub.add_metric(id, SYSTEM, "cost", cost, Some("$"), None, None);
             // its card, unless dropped from the stream since
             if let Some(e) = self.entries.get_mut(ix).filter(|e| e.post == post) {
                 let _ = write!(e.text, " · ${cost:.2}");
@@ -2396,14 +2390,12 @@ impl App {
     /// finished tasks (once BUDGET_KNOWN of them have one) has its owner
     /// told, once, to wrap it up.
     fn over_budget(&mut self, i: usize) {
-        let mut measured = Vec::new();
-        let _ = self.hub.metrics(&mut measured);
-        let mut costs: Vec<f64> = measured.iter().filter(|m| m.name == "cost").map(|m| m.last).collect();
+        let mut costs: Vec<f64> = self.hub.measured(|all| all.iter().filter(|m| m.name == "cost").map(|m| m.last).collect()).unwrap_or_default();
         if costs.len() < BUDGET_KNOWN {
             return;
         }
-        costs.sort_by(f64::total_cmp);
-        let line = BUDGET * costs[costs.len() / 2];
+        let half = costs.len() / 2;
+        let line = BUDGET * *costs.select_nth_unstable_by(half, f64::total_cmp).1;
         let mut board = String::new();
         let _ = self.hub.board(&mut board);
         let (name, spent) = (self.agents[i].name.clone(), self.agents[i].cost());
@@ -3302,12 +3294,13 @@ impl App {
                 }
                 // one collab asked for, after a merge or /compact: its numbers
                 // stay with the member's last finished task, to weigh it later
-                if !auto && before > 0 && after > 0 {
-                    let _ = self.hub.write(|s| {
-                        let Some(task) = s.last_done(&name)? else { return Ok(()) };
-                        s.add_metric(task, SYSTEM, "context before", before as f64, Some("tokens"), None, Some("compacted"))?;
-                        s.add_metric(task, SYSTEM, "context after", after as f64, Some("tokens"), None, Some("compacted")).map(|_| ())
-                    });
+                if !auto
+                    && before > 0
+                    && after > 0
+                    && let Ok(Some(task)) = self.hub.read(|s| s.last_done(&name))
+                {
+                    let _ = self.hub.add_metric(task, SYSTEM, "context before", before as f64, Some("tokens"), None, Some("compacted"));
+                    let _ = self.hub.add_metric(task, SYSTEM, "context after", after as f64, Some("tokens"), None, Some("compacted"));
                 }
             }
             // the shells it runs in the background now: one already known
@@ -5384,7 +5377,7 @@ impl App {
                 let spent: f64 = self.agents.iter().map(Agent::cost).sum();
                 let group = (spent - std::mem::replace(&mut self.spent_merged, spent)).max(0.0);
                 if let Some(task) = task {
-                    let _ = self.hub.write(|s| s.add_metric(task, SYSTEM, "group cost", group, Some("$"), None, None));
+                    let _ = self.hub.add_metric(task, SYSTEM, "group cost", group, Some("$"), None, None);
                 }
                 if left {
                     self.info(format!("collab/{who} has commits after the one marked ready; they were not merged"));
@@ -8359,13 +8352,13 @@ fn actor(p: &Posted) -> Option<&str> {
 
 /// Keeps what a task's requests used, one metric each, the same for every
 /// harness; none when it made no request (task 952).
-fn used(s: &crate::store::Session, task: i64, [n, input, cached, output]: [u64; 4]) -> stoolap::Result<()> {
+fn used(hub: &Hub, task: i64, [n, input, cached, output]: [u64; 4]) -> stoolap::Result<()> {
     if n == 0 {
         return Ok(());
     }
     let input = (input, Some("cache reads and writes in it"));
     for (name, (v, note)) in [("requests", (n, None)), ("tokens_input", input), ("tokens_cached", (cached, None)), ("tokens_output", (output, None))] {
-        s.add_metric(task, SYSTEM, name, v as f64, None, None, note)?;
+        hub.add_metric(task, SYSTEM, name, v as f64, None, None, note)?;
     }
     Ok(())
 }
@@ -8826,7 +8819,6 @@ impl App {
             paused: false,
             retries: HashMap::new(),
             phases: Default::default(),
-            measured: Default::default(),
             gh_refs: Default::default(),
         }
     }
@@ -8954,8 +8946,8 @@ fn staged(scene: &str) -> io::Result<App> {
             if scene == "spend" {
                 for (n, (merge, task)) in [(4.1, 1.2), (3.2, 0.9), (2.5, 1.1), (2.8, 0.7)].into_iter().enumerate() {
                     let id = n as i64 + 10;
-                    app.hub.write(|s| s.add_metric(id, SYSTEM, "group cost", merge, Some("$"), None, None).map(drop)).map_err(io::Error::other)?;
-                    app.hub.write(|s| s.add_metric(id, SYSTEM, "cost", task, Some("$"), None, None).map(drop)).map_err(io::Error::other)?;
+                    app.hub.add_metric(id, SYSTEM, "group cost", merge, Some("$"), None, None).map_err(io::Error::other)?;
+                    app.hub.add_metric(id, SYSTEM, "cost", task, Some("$"), None, None).map_err(io::Error::other)?;
                 }
                 app.limits = vec![agents::Limit { name: "five_hour".into(), used: 0.8, resets: chrono::Utc::now().timestamp() + 3600, status: String::new() }];
                 let today = chrono::Local::now().date_naive();
