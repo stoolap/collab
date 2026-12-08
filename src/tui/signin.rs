@@ -29,6 +29,14 @@ use crate::harness::login::{BadAddress, Need, PastedAddress, Provider, SignInEve
 const WAIT: Duration = Duration::from_secs(600);
 const MAX_ADDRESS: usize = 16 * 1024;
 /// The terminal's Open found no browser on collab's machine (SSH, no screen).
+/// collab draws on Tern's screen: Tern, which can run on another machine,
+/// opens the sign-in page, not collab (task 1024). Set as the screen starts.
+static IN_TERN: AtomicBool = AtomicBool::new(false);
+
+pub(super) fn in_tern(tern: bool) {
+    IN_TERN.store(tern, Ordering::Relaxed);
+}
+
 const UNOPENED: &str = "The browser did not open on this computer. Copy the sign-in link and open it in your browser.";
 
 #[derive(Clone, Copy, Debug)]
@@ -72,6 +80,9 @@ pub(super) struct Window {
     opening: Option<mpsc::Receiver<bool>>,
     /// The terminal's Open did not open a browser on this machine.
     unopened: bool,
+    /// The sign-in page opens on collab's machine as it is known: in the
+    /// terminal; Tern's Open opens it on Tern's machine (astra, task 1024).
+    opens_here: bool,
     revision: u64,
     /// Why it opened: a waiting member's reason, else the user's ask.
     pub(super) need: Need,
@@ -145,6 +156,7 @@ impl Window {
             failure: None,
             opening: None,
             unopened: false,
+            opens_here: !IN_TERN.load(Ordering::Relaxed),
             revision: 0,
             need: Need::Asked,
         }
@@ -284,13 +296,16 @@ impl Window {
         let stopped = Arc::clone(&stop);
         let provider = self.provider;
         let fetch_models = !self.first_member;
+        let opens_here = self.opens_here;
         thread::Builder::new()
             .name("sign-in".into())
             .spawn(move || {
                 let result = provider.sign_in(&input, &stopped, fetch_models, |event| match event {
                     SignInEvent::Address { url, port } => {
                         let _ = output.send(Event::Address(url.to_owned(), port));
-                        open(provider, url.to_owned(), Arc::clone(&stopped));
+                        if opens_here {
+                            open(provider, url.to_owned(), Arc::clone(&stopped));
+                        }
                     }
                     SignInEvent::InvalidAddress(why) => {
                         let _ = output.send(Event::Invalid(why));
@@ -321,7 +336,7 @@ impl Window {
     /// names.
     fn before(&self, waiting: &[&str]) -> [String; 2] {
         let name = self.provider.name();
-        let page = format!("Your browser opens the {name} sign-in page.");
+        let page = if self.opens_here { format!("Your browser opens the {name} sign-in page.") } else { format!("Then open the {name} sign-in page.") };
         if self.first_member {
             return ["Sign in to start your first member.".into(), page];
         }
@@ -336,7 +351,8 @@ impl Window {
             [some @ .., last] => format!("@{} and @{last} are waiting", some.join(", @")),
         };
         let messages = if waiting.len() == 1 { "message" } else { "messages" };
-        [format!("{who}: the {name} sign-in {lack}."), format!("Your browser opens. After you sign in, collab continues the waiting {messages}.")]
+        let opens = if self.opens_here { "Your browser opens. " } else { "" };
+        [format!("{who}: the {name} sign-in {lack}."), format!("{opens}After you sign in, collab continues the waiting {messages}.")]
     }
 
     fn minutes_left(&self) -> u64 {
@@ -347,7 +363,12 @@ impl Window {
     fn steps(&self, port: u16) -> [String; 3] {
         let left = self.minutes_left();
         [
-            "1. Sign in in the browser. If the browser did not open, open the sign-in page or copy its link.".into(),
+            if self.opens_here {
+                "1. Sign in in the browser. If the browser did not open, open the sign-in page or copy its link."
+            } else {
+                "1. Open the sign-in page or copy its link, then sign in in the browser."
+            }
+            .into(),
             format!("2. The browser then goes to 127.0.0.1:{port}. If it cannot connect, copy the address from the address bar and paste it here."),
             format!("This sign-in attempt ends in {left} min."),
         ]
@@ -698,6 +719,12 @@ mod tests {
             first.starts_with("1. Sign in in the browser.") && second.contains("127.0.0.1:1455") && left == "This sign-in attempt ends in 10 min.",
             "{left}"
         );
+        // in Tern the browser does not open by itself: the person opens it
+        // (task 1024)
+        w.opens_here = false;
+        assert_eq!(w.before(&["ann"])[1], "After you sign in, collab continues the waiting message.");
+        assert_eq!(w.steps(1455)[0], "1. Open the sign-in page or copy its link, then sign in in the browser.");
+        assert_eq!(Window::first_member(Provider::Codex).before(&[])[1], "Your browser opens the ChatGPT sign-in page.");
     }
 
     /// astra, task 1006: the window says why it opened, from where it

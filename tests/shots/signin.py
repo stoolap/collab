@@ -111,7 +111,9 @@ def clipboard_flow(root, out, command, server, terminal, no_url_quotes):
         (config / "settings.json").write_text(json.dumps({"paste": {"quote_urls_at_prompt": False}}))
     env = {**os.environ, "HOME": str(root), **{f"XDG_{kind}_HOME": str(root / kind.lower()) for kind in ("CONFIG", "CACHE", "DATA", "STATE")},
            "TERN_DAEMON_SOCKET": str(root / "daemon.sock"), "TERN_CONFIG_DIR": str(config),
-           "TERN_AUTH_URL": server.url, "TERN_BUILD_URL": server.url}
+           "TERN_AUTH_URL": server.url, "TERN_BUILD_URL": server.url,
+           # Tern's own opener, apart from collab's: which side opened the link (task 1024)
+           "PATH": f"{root / 'tern-bin'}:{os.environ['PATH']}"}
     with subprocess.Popen(["tern", "--control", str(endpoint)], env=env, cwd=out,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as tern:
         def ctl(*args):
@@ -165,6 +167,17 @@ def clipboard_flow(root, out, command, server, terminal, no_url_quotes):
                 text = ctl("tree")
                 assert all(secret not in text for secret in secrets), "Sign-in text exposed a credential"
 
+        def opened():
+            marks = root / "opened"
+            return marks.read_text().split() if marks.exists() else []
+
+        def browser():
+            """Tern opened the link in its browser pane: shoot it, then close it."""
+            time.sleep(1)
+            ctl("shot", "opened-in-tern")
+            ctl("click", "1175", "57")
+            shown("Copy sign-in link")
+
         def attempt():
             current = until(lambda: server.attempt, bool)
             server.nonce = current["nonce"][0]
@@ -187,16 +200,24 @@ def clipboard_flow(root, out, command, server, terminal, no_url_quotes):
             shown("Continue with ChatGPT")
             key("Return")
             shown("Copy sign-in link")
+            # Open: the terminal opens the link on collab's machine as it is
+            # known, and its Open says when that fails; in Tern only Tern
+            # opens it, on its own machine, when Open is clicked (task 1024)
+            if not terminal:
+                ctl("shot", "open")
+                time.sleep(1)
+                assert server.attempt is None and not opened(), "collab opened the link in Tern"
+                ctl("click", "443", "348")
             redirect, state = attempt()
+            if not terminal:
+                browser()
             secrets = (state, "SECRET-CODE", "SECRET-USER", "SECRET-FRAGMENT", "fake-access")
-            # Open: the terminal's starts the failing opener and says so;
-            # Tern's opens the link itself, on its own machine (task 1024)
+            # Tern opens it its own way, not always through xdg-open
+            assert opened() == (["collab"] if terminal else []) or opened() == ["tern"], opened()
             if terminal:
                 ctl("click", "150", "249")
                 capture("unopened", "did not open on this computer", secrets)
                 attempt()  # the opener fetched the link again
-            else:
-                ctl("shot", "open")
             link = f"{server.url}/api/accounts/authorize?state={state}#SECRET-FRAGMENT"
             wrong_port = 9 if ":9/" not in redirect else 10
             wrong = f"http://127.0.0.1:{wrong_port}/auth/callback?code=SECRET-CODE&state={state}"
@@ -217,7 +238,11 @@ def clipboard_flow(root, out, command, server, terminal, no_url_quotes):
             ctl("shot", "failure")
             key("Return")
             shown("Copy sign-in link")
+            if not terminal:
+                ctl("click", "443", "348")
             redirect, state = attempt()
+            if not terminal:
+                browser()
             code = "SECRET-CODE-" + "c" * 2048
             pasted = address(code)
             assert len(pasted.encode()) >= 2048
@@ -260,9 +285,11 @@ def shot(binary, out, terminal, no_url_quotes=False):
                             "commit", "--allow-empty", "-qm", "Initial commit"], check=True)
             # Capture the authorization link as a browser would. Fail the
             # launch to reproduce the UI when there is no usable browser.
-            opener = root / "xdg-open"
-            opener.write_text('#!/bin/sh\ncurl -fsS "$1" >/dev/null\nexit 1\n')
-            opener.chmod(0o700)
+            # Each opener marks who ran it: collab's, and Tern's (task 1024).
+            (root / "tern-bin").mkdir()
+            for opener, side in ((root / "xdg-open", "collab"), (root / "tern-bin" / "xdg-open", "tern")):
+                opener.write_text(f'#!/bin/sh\necho {side} >> "{root}/opened"\ncurl -fsS "$1" >/dev/null\nexit 1\n')
+                opener.chmod(0o700)
             cmd = ["env", "-u", "COLLAB_NATIVE_TOKEN", f"PATH={root}:{env['PATH']}", f"HOME={root}",
                    f"COLLAB_HOME={root / 'collab'}", "DISPLAY=:fake", "COLLAB_NO_UPDATE=1",
                    f"COLLAB_AUTH_URL={server.url}", f"COLLAB_NATIVE_URL={server.url}/v1",

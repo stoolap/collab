@@ -998,6 +998,7 @@ fn load_roles(paths: &Paths, hub: &Hub) {
 
 pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool) -> io::Result<bool> {
     let mut tsp = tsp::connect();
+    signin::in_tern(tsp.is_some());
     let start = if setup { setup::run(tsp.as_mut())? } else { setup::Start::Claude };
     let first_model = match start {
         setup::Start::Exit => {
