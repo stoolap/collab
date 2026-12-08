@@ -243,6 +243,11 @@ pub struct Member<'a> {
     pub no_images: &'a mut Option<String>,
     pub answers: &'a Receiver<Answered>,
     pub stop: &'a AtomicBool,
+    /// Whether it plans: plan mode over the settings' mode. collab sets it
+    /// as it sends a turn and clears it as the person approves the plan;
+    /// each call reads it, so an approval during a turn holds at once
+    /// (task 993).
+    pub planning: &'a AtomicBool,
     /// The tokens its context held after the last answer.
     pub context: u64,
     /// A full context compacts itself before the next request. Off after
@@ -586,6 +591,11 @@ fn shown(name: &str, args: &Value, dir: &Path) -> (String, Value) {
 }
 
 impl Member<'_> {
+    /// Its permission mode now: plan while it plans, else the turn's.
+    fn mode<'s>(&self, set: &Settings<'s>) -> &'s str {
+        if self.planning.load(Ordering::SeqCst) { "plan" } else { set.mode }
+    }
+
     /// Sends `body`, a request of `kind` (turn or compact), as `send`, and
     /// keeps it in native_requests: its row's id, none when not kept.
     fn request(&mut self, kind: &str, set: &Settings, body: &[u8], on: impl FnMut(Event<'_>)) -> (Result<responses::Usage, Error>, Option<i64>) {
@@ -627,14 +637,15 @@ impl Member<'_> {
         let mut kept = items.len();
         let mut pending: Vec<Pending> = Vec::new();
         let (mut said, mut thought) = (String::new(), String::new());
-        // in plan mode, the last message: its plan block goes to the group
-        let planning = set.mode == "plan";
         let mut last = String::new();
         let mut resent = false;
         // the items before a resend without the new images, and why
         let mut tried: Option<(Vec<Box<RawValue>>, String)> = None;
         loop {
             last.clear();
+            // in plan mode, the last message: its plan block goes to the
+            // group; a plan approved during the turn ends it (task 993)
+            let planning = self.mode(set) == "plan";
             let req = Request {
                 model: set.model,
                 instructions: self.instructions,
@@ -756,7 +767,7 @@ impl Member<'_> {
                 let (out, image) = if failed.is_some() || self.stop.load(Ordering::Relaxed) {
                     (error(format!("{} not run: the turn stopped before the call.", p.name)), None)
                 } else {
-                    self.run(&p, set.mode, emit)
+                    self.run(&p, self.mode(set), emit)
                 };
                 // an image goes as codex's view_image gives it: the output's content
                 let output = match image {
@@ -769,6 +780,7 @@ impl Member<'_> {
             // for, so the turn ends while the plan waits for its approval
             if failed.is_none()
                 && !called
+                && self.mode(set) == "plan"
                 && let Some(plan) = proposed(&last)
             {
                 let request_id = format!("{PLAN_ASK}{}", items.len());
@@ -1145,7 +1157,7 @@ pub(super) mod tests {
         ])
     }
 
-    fn calls(id: &str, name: &str, args: Value) -> String {
+    pub(in super::super) fn calls(id: &str, name: &str, args: Value) -> String {
         let call = serde_json::json!({"type": "function_call", "call_id": id, "name": name, "arguments": args.to_string()});
         sse(&[serde_json::json!({"type": "response.output_item.done", "item": call}), done(50)])
     }
@@ -1171,11 +1183,12 @@ pub(super) mod tests {
     /// One turn of member "ann" in `dir`, mode `mode`, against `url`; an
     /// Ask is answered with `refuse`.
     fn turn(url: &str, dir: &Path, store: &Session, mode: &str, stop: &AtomicBool, on: impl FnMut(&AgentEvent)) -> Run {
-        turn_on(Vec::new(), true, url, dir, store, mode, stop, on)
+        turn_on(Vec::new(), true, url, dir, store, mode, stop, &AtomicBool::new(false), on)
     }
 
     /// turn() on a conversation that holds `items` already, by a member
-    /// whose full context compacts itself if `auto`.
+    /// whose full context compacts itself if `auto`, planning while
+    /// `planning` holds.
     #[allow(clippy::too_many_arguments)]
     fn turn_on(
         mut items: Vec<Box<RawValue>>,
@@ -1185,6 +1198,7 @@ pub(super) mod tests {
         store: &Session,
         mode: &str,
         stop: &AtomicBool,
+        planning: &AtomicBool,
         mut on: impl FnMut(&AgentEvent),
     ) -> Run {
         let (tx, rx): (Sender<Answered>, _) = channel();
@@ -1209,6 +1223,7 @@ pub(super) mod tests {
             no_images: &mut None,
             answers: &rx,
             stop,
+            planning,
             context: 0,
             auto,
             turn: 1,
@@ -1325,7 +1340,7 @@ pub(super) mod tests {
         }
     }
 
-    fn output(req: &Value, id: &str) -> String {
+    pub(in super::super) fn output(req: &Value, id: &str) -> String {
         let out = req["input"].as_array().unwrap().iter().find(|i| i["type"] == "function_call_output" && i["call_id"] == id);
         out.unwrap_or_else(|| panic!("no output for {id} in {req}"))["output"].as_str().unwrap().to_owned()
     }
@@ -1403,6 +1418,7 @@ pub(super) mod tests {
             no_images: &mut None,
             answers: &channel().1,
             stop: &AtomicBool::new(false),
+            planning: &AtomicBool::new(false),
             context: 0,
             auto: true,
             turn: 7,
@@ -1513,7 +1529,7 @@ pub(super) mod tests {
         let store = db();
         let refused = sse(&[serde_json::json!({"type": "response.failed", "response": {"error": {"code": "context_length_exceeded", "message": "too long"}}})]);
         let (url, got) = server(vec![Some(refused), Some(summed(&[], "sum"))]);
-        let r = turn_on(Vec::new(), false, &url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
+        let r = turn_on(Vec::new(), false, &url, dir.path(), &store, "auto", &AtomicBool::new(false), &AtomicBool::new(false), |_| {});
         assert_eq!(end(&r.events), (true, "the conversation is longer than the model's context window"));
         assert_eq!(got.lock().unwrap().len(), 1, "no compaction's request");
         assert!(!r.auto);
@@ -1607,7 +1623,7 @@ pub(super) mod tests {
         let ok = summed(&[], "sum");
         let store = db();
         let (url, got) = server(vec![Some(full.clone()), Some(full.clone()), Some(ok), Some(answer("ok"))]);
-        let r = turn_on(before.clone(), true, &url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
+        let r = turn_on(before.clone(), true, &url, dir.path(), &store, "auto", &AtomicBool::new(false), &AtomicBool::new(false), |_| {});
         assert_eq!(end(&r.events), (false, ""));
         let reqs = got.lock().unwrap();
         let types = |i: usize| -> Vec<String> { reqs[i]["input"].as_array().unwrap().iter().map(|x| x["type"].as_str().unwrap().to_owned()).collect() };
@@ -1860,7 +1876,7 @@ pub(super) mod tests {
         store.items_of("s1", &mut items).unwrap();
         let kept = items.iter().find(|i| i.get().contains("input_image")).unwrap().get().to_owned();
         let (url, got) = server(vec![Some(answer("ok"))]);
-        let r = turn_on(items, true, &url, &dir, &store, "auto", &AtomicBool::new(false), |_| {});
+        let r = turn_on(items, true, &url, &dir, &store, "auto", &AtomicBool::new(false), &AtomicBool::new(false), |_| {});
         assert_eq!(end(&r.events), (false, ""));
         assert!(r.items.iter().any(|i| i.get() == kept));
         assert_eq!(out(&got.lock().unwrap()[0]), sent);
@@ -2001,6 +2017,33 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_plan_approved_during_the_turn_lets_its_next_call_write() {
+        // task 993: the approval came while the turn ran; its mode was the
+        // turn's start's, so every later write was refused
+        let dir = tempfile::tempdir().unwrap();
+        let store = db();
+        let (url, got) = server(vec![
+            Some(calls("c1", "shell", serde_json::json!({"command": "touch before"}))),
+            Some(calls("c2", "shell", serde_json::json!({"command": "touch after"}))),
+            Some(answer("Done.\n<proposed_plan>\n# old\n</proposed_plan>\n")),
+        ]);
+        let planning = AtomicBool::new(true);
+        let r = turn_on(Vec::new(), true, &url, dir.path(), &store, "auto", &AtomicBool::new(false), &planning, |e| {
+            // the person approves as the first call's answer comes back
+            if matches!(e, AgentEvent::ToolResult { .. }) {
+                planning.store(false, Ordering::SeqCst);
+            }
+        });
+        let got = got.lock().unwrap();
+        assert!(output(&got[1], "c1").contains("you are planning"), "{}", output(&got[1], "c1"));
+        assert!(!dir.path().join("before").exists());
+        assert_eq!(output(&got[2], "c2"), "exit code: 0\n");
+        assert!(dir.path().join("after").exists());
+        // out of plan mode, a plan block is no plan to post
+        assert!(!r.events.iter().any(|e| matches!(e, AgentEvent::Ask { .. })));
+    }
+
+    #[test]
     fn a_refused_call_never_runs() {
         let dir = tempfile::tempdir().unwrap();
         let store = db();
@@ -2049,7 +2092,7 @@ pub(super) mod tests {
         // turn's last message is read
         let before = vec![item(&serde_json::json!({"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": plan}]}))];
         let (url, _) = server(vec![Some(answer("still waiting"))]);
-        assert!(asks(&turn_on(before, true, &url, dir.path(), &db(), "plan", &AtomicBool::new(false), |_| {})).is_empty());
+        assert!(asks(&turn_on(before, true, &url, dir.path(), &db(), "plan", &AtomicBool::new(false), &AtomicBool::new(false), |_| {})).is_empty());
     }
 
     #[test]
@@ -2282,6 +2325,7 @@ pub(super) mod tests {
             no_images: &mut None,
             answers: &channel().1,
             stop: &AtomicBool::new(false),
+            planning: &AtomicBool::new(false),
             context: 0,
             auto: true,
             turn: 7,
@@ -2480,6 +2524,7 @@ pub(super) mod tests {
             no_images: &mut None,
             answers: &channel().1,
             stop: &stop,
+            planning: &AtomicBool::new(false),
             context: 0,
             auto: true,
             turn: 7,

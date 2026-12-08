@@ -88,7 +88,6 @@ enum Cmd {
         text: String,
         model: Option<String>,
         effort: Option<String>,
-        planning: bool,
         /// The person whose next message it guesses after the turn.
         suggest: Option<String>,
     },
@@ -147,6 +146,10 @@ pub struct Native {
     /// The last send /stop cut; `ENDED` once the member ends. A send still
     /// in the channel then never runs.
     cut: Arc<AtomicU64>,
+    /// Whether it plans, as collab said last: a send's, or the mode set
+    /// since. Its turn reads it at each call, so a plan approved during
+    /// the turn lets the next call write (task 993).
+    planning: Arc<AtomicBool>,
     sent: u64,
     thread: Option<JoinHandle<()>>,
 }
@@ -174,6 +177,8 @@ struct Own {
     model: Option<String>,
     effort: Option<String>,
     mode: String,
+    /// Native::planning: plan mode over `mode` while it holds.
+    planning: Arc<AtomicBool>,
     login: SignIn,
     store: Session,
     /// The tokens its context held after the last answer; 0 at its start.
@@ -358,6 +363,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         model: l.model.map(str::to_owned),
         effort: l.effort.map(str::to_owned),
         mode: l.mode.to_owned(),
+        planning: Arc::new(AtomicBool::new(false)),
         login: SignIn { ix, events: tx.clone(), reply: Reply::NotAsked, starting: true, login },
         store,
         context: 0,
@@ -365,6 +371,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         // it joins the group here: one already connected is the start's error
         collab: Collab(l.hub.map(|h| crate::server::Local::join(h.clone(), l.paths, l.name)).transpose()?),
     };
+    let planning = own.planning.clone();
     let thread = std::thread::Builder::new().name(thread_name).spawn(move || {
         // the models the plan lists, once as it starts (fable #9487): a
         // failure keeps the list before; a login's or the service's shows
@@ -387,7 +394,11 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         });
         let _ = tx.send((ix, AgentEvent::Exited));
     })?;
-    Ok(Started { proc: Box::new(Native { cmds: Some(cmds), answers, stop, hint, cut, sent: 0, thread: Some(thread) }), prompt: None, resuming: false })
+    Ok(Started {
+        proc: Box::new(Native { cmds: Some(cmds), answers, stop, hint, cut, planning, sent: 0, thread: Some(thread) }),
+        prompt: None,
+        resuming: false,
+    })
 }
 
 /// What member `name`'s model is told before its conversation, now: its
@@ -533,8 +544,8 @@ fn run(
             return;
         }
         // a send's text, or none for /compact
-        let (text, model, effort, planning, suggest) = match cmd {
-            Cmd::Send { seq, text, model, effort, planning, suggest } => {
+        let (text, model, effort, suggest) = match cmd {
+            Cmd::Send { seq, text, model, effort, suggest } => {
                 // a /stop of the turn before is spent; one that comes after
                 // this sees `cut` here, or sets `stop` after it
                 stop.store(false, Ordering::SeqCst);
@@ -543,11 +554,11 @@ fn run(
                     emit(AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
                     continue;
                 }
-                (Some(text), model, effort, planning, suggest)
+                (Some(text), model, effort, suggest)
             }
             Cmd::Compact => {
                 stop.store(false, Ordering::SeqCst);
-                (None, None, None, false, None)
+                (None, None, None, None)
             }
             Cmd::Model(m) => {
                 own.model = m;
@@ -564,8 +575,9 @@ fn run(
         };
         let model = model.or_else(|| own.model.clone());
         let effort = effort.or_else(|| own.effort.clone());
-        // the turn borrows `own` whole: the mode is its own
-        let mode = if planning { "plan".to_owned() } else { own.mode.clone() };
+        // the turn borrows `own` whole: the mode is its own; plan mode over
+        // it is `own.planning`, which each call reads (task 993)
+        let mode = own.mode.clone();
         let Some(model) = model.as_deref().map(slug) else {
             emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: "no model: pick native/<model>".into() });
             continue;
@@ -612,6 +624,7 @@ fn turn(
         no_images: &mut own.no_images,
         answers,
         stop,
+        planning: &own.planning,
         context: own.context,
         auto: own.auto,
         turn: super::turn::now_ms(),
@@ -748,12 +761,14 @@ impl Harness for Native {
         self.sent += 1;
         // a guess still asked is of no use now
         self.hint.store(true, Ordering::SeqCst);
+        // set here, in collab's order of sends and modes: a send still in
+        // the channel takes no approval back (task 993)
+        self.planning.store(turn.planning, Ordering::SeqCst);
         self.tell(Cmd::Send {
             seq: self.sent,
             text: text.to_owned(),
             model: turn.model.map(str::to_owned),
             effort: turn.effort.map(str::to_owned),
-            planning: turn.planning,
             suggest: turn.suggest.map(str::to_owned),
         })
     }
@@ -785,6 +800,8 @@ impl Harness for Native {
     }
 
     fn set_mode(&mut self, mode: &str) -> io::Result<()> {
+        // a plan approved: the running turn's next call reads it at once
+        self.planning.store(mode == "plan", Ordering::SeqCst);
         self.tell(Cmd::Mode(mode.to_owned()))
     }
 
@@ -854,7 +871,8 @@ mod tests {
         let own = Own {
             name: "ann".into(),
             dir: dir.path().into(),
-            data: dir.path().into(),
+            // apart from its dir, where a write runs
+            data: dir.path().join("data"),
             url: url.into(),
             session: "s1".into(),
             instructions: BASE.into(),
@@ -865,12 +883,14 @@ mod tests {
             model: model.map(str::to_owned),
             effort: None,
             mode: "auto".into(),
+            planning: Arc::new(AtomicBool::new(false)),
             login: SignIn { ix: 0, events: tx.clone(), reply: Reply::NotAsked, starting: false, login: Ok(login) },
             store: Session::new(db).unwrap(),
             context: 0,
             auto: true,
             collab: Collab(None),
         };
+        let planning = own.planning.clone();
         let (cmds, rx) = mpsc::channel();
         let (answers, answered) = mpsc::channel();
         let (stop, hint) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
@@ -884,7 +904,7 @@ mod tests {
             });
             let _ = tx.send((0, AgentEvent::Exited));
         });
-        (Native { cmds: Some(cmds), answers, stop, hint, cut, sent: 0, thread: Some(thread) }, events, dir, go)
+        (Native { cmds: Some(cmds), answers, stop, hint, cut, planning, sent: 0, thread: Some(thread) }, events, dir, go)
     }
 
     const NO_MODEL: Turn = Turn { model: None, effort: None, planning: false, suggest: None };
@@ -958,6 +978,53 @@ mod tests {
         Session::new(db).unwrap().query("SELECT kind FROM native_requests ORDER BY id", 4096, &mut out).unwrap();
         let kinds: Vec<&str> = out.lines().skip(1).filter(|l| !l.starts_with('(')).map(str::trim).collect();
         assert_eq!(kinds, ["turn", "suggest", "turn"]);
+    }
+
+    /// Task 993: plan mode holds while collab says so, and ends as the
+    /// person approves, also for a send already in the channel.
+    #[test]
+    fn a_plan_sent_back_still_refuses_a_write_and_an_approved_one_does_not() {
+        use super::super::turn::tests::{answer, calls, output, server};
+        let touch = |f: &str| Some(calls(f, "shell", serde_json::json!({"command": format!("touch {f}")})));
+        let (url, got) = server(vec![touch("a"), Some(answer("x")), touch("b"), Some(answer("x")), touch("c"), Some(answer("x"))]);
+        let db = stoolap::Database::open_in_memory().unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let (mut n, events, dir, go) = member_at(&url, Some("native/gpt-test"), db);
+        let plan = Turn { planning: true, ..NO_MODEL };
+        drop(go);
+        n.send("plan it", &plan).unwrap();
+        turn_and_next(&events, Duration::ZERO);
+        // sent back: it plans still
+        n.send("sent back", &plan).unwrap();
+        turn_and_next(&events, Duration::ZERO);
+        // approved: collab leaves plan mode first, then sends the verdict
+        n.set_mode("auto").unwrap();
+        n.send("approved", &NO_MODEL).unwrap();
+        turn_and_next(&events, Duration::ZERO);
+        let got = got.lock().unwrap();
+        for (req, f) in [(1, "a"), (3, "b")] {
+            assert!(output(&got[req], f).contains("you are planning"), "{f}: {}", output(&got[req], f));
+            assert!(!dir.path().join(f).exists(), "{f}");
+        }
+        assert_eq!(output(&got[5], "c"), "exit code: 0\n");
+        assert!(dir.path().join("c").exists());
+    }
+
+    /// A send that plans, still in the channel as the plan is approved:
+    /// its turn writes.
+    #[test]
+    fn a_plan_approved_before_its_send_runs_lets_that_turn_write() {
+        use super::super::turn::tests::{answer, calls, output, server};
+        let (url, got) = server(vec![Some(calls("a", "shell", serde_json::json!({"command": "touch a"}))), Some(answer("x"))]);
+        let db = stoolap::Database::open_in_memory().unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let (mut n, events, dir, go) = member_at(&url, Some("native/gpt-test"), db);
+        n.send("plan it", &Turn { planning: true, ..NO_MODEL }).unwrap();
+        n.set_mode("auto").unwrap();
+        go.send(()).unwrap();
+        turn_and_next(&events, Duration::ZERO);
+        assert_eq!(output(&got.lock().unwrap()[1], "a"), "exit code: 0\n");
+        assert!(dir.path().join("a").exists());
     }
 
     /// Waits until the server got `n` requests.
