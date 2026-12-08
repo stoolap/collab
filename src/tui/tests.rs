@@ -1007,9 +1007,9 @@ fn a_codex_member_s_plan_mode_call_makes_its_next_turn_a_plan_mode_one() {
     app.agent_event(0, call("c3"));
     app.agent_event(0, result("c3", false));
     assert_eq!(app.agents[0].queue.len(), 1);
-    // a native member calls it by its bare name
+    // a native member's call comes by the same name
     app.agents[1].harness = harness::Kind::Native;
-    app.agent_event(1, AgentEvent::ToolUse { id: "c4".into(), name: "plan_mode".into(), input: serde_json::json!({}) });
+    app.agent_event(1, AgentEvent::ToolUse { id: "c4".into(), name: "mcp__collab__plan_mode".into(), input: serde_json::json!({}) });
     app.agent_event(1, result("c4", false));
     assert!(app.agents[1].planning);
     assert_eq!(app.agents[1].queue, vec![(0, agents::PLAN_TURN.to_owned())]);

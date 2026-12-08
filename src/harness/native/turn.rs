@@ -480,6 +480,18 @@ fn error(text: String) -> Output {
     Output { text, is_error: true }
 }
 
+/// Call `name` with `args` as the screens show it, as Claude Code names
+/// its own (task 948): shell is Bash, apply_patch an Edit of its first
+/// file, any other collab's tool mcp__collab__<name>. The request and the
+/// kept items keep the model's own.
+fn shown(name: &str, args: &Value, dir: &Path) -> (String, Value) {
+    match name {
+        "shell" => crate::harness::bash(args["command"].as_str().unwrap_or_default()),
+        "apply_patch" => patch::shown(args["patch"].as_str().unwrap_or_default(), dir),
+        _ => crate::harness::mcp("collab", name, args.clone()),
+    }
+}
+
 impl Member<'_> {
     /// Sends `body`, a request of `kind` (turn or compact), as `send`, and
     /// keeps it in native_requests.
@@ -755,7 +767,8 @@ impl Member<'_> {
             Ok(v) => v,
             Err(e) => return error(format!("{} refused: the arguments are not JSON: {e}", p.name)),
         };
-        emit(AgentEvent::ToolUse { id: p.id.clone(), name: p.name.clone(), input: args.clone() });
+        let (name, input) = shown(&p.name, &args, self.dir);
+        emit(AgentEvent::ToolUse { id: p.id.clone(), name, input });
         let out = self.call(p, &args, mode, emit);
         emit(AgentEvent::ToolResult { id: p.id.clone(), is_error: out.is_error, text: out.text.clone() });
         out
@@ -800,7 +813,8 @@ impl Member<'_> {
 
     /// The person asked on the card; why not if refused or stopped.
     fn ask(&self, p: &Pending, args: &Value, emit: &mut dyn FnMut(AgentEvent)) -> Option<String> {
-        emit(AgentEvent::Ask { request_id: p.id.clone(), tool: p.name.clone(), input: args.clone(), suggestions: Value::Null });
+        let (tool, input) = shown(&p.name, args, self.dir);
+        emit(AgentEvent::Ask { request_id: p.id.clone(), tool, input, suggestions: Value::Null });
         loop {
             if self.stop.load(Ordering::Relaxed) {
                 emit(AgentEvent::AskWithdrawn { request_id: p.id.clone() });
@@ -1447,13 +1461,16 @@ mod tests {
         let (url, got) = server(vec![Some(calls("c1", "shell", serde_json::json!({"command": "echo hi"}))), Some(answer("done"))]);
         let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
         assert_eq!(end(&r.events), (false, ""));
-        assert!(r.events.iter().any(|e| matches!(e, AgentEvent::ToolUse { id, name, .. } if id == "c1" && name == "shell")));
+        // shown as Claude Code's Bash, sent back to the model as its shell
+        assert!(r.events.iter().any(
+            |e| matches!(e, AgentEvent::ToolUse { id, name, input } if id == "c1" && name == "Bash" && *input == serde_json::json!({"command": "echo hi"}))
+        ));
         assert!(r.events.iter().any(|e| matches!(e, AgentEvent::ToolResult { id, is_error: false, text } if id == "c1" && text == "exit code: 0\nhi\n")));
         assert!(matches!(store.call_of("s1", "c1").unwrap(), Some(store::Call::Done { text, is_error: false }) if text == "exit code: 0\nhi\n"));
         let reqs = got.lock().unwrap();
         assert_eq!(reqs.len(), 2);
         assert_eq!(output(&reqs[1], "c1"), "exit code: 0\nhi\n");
-        assert!(reqs[1]["input"].as_array().unwrap().iter().any(|i| i["type"] == "function_call" && i["call_id"] == "c1"));
+        assert!(reqs[1]["input"].as_array().unwrap().iter().any(|i| i["type"] == "function_call" && i["call_id"] == "c1" && i["name"] == "shell"));
         // message, call, its output, answer: all kept, in order
         assert_eq!(r.items.len(), 4);
         assert_eq!(kept(&store), texts(&r.items));
@@ -1547,6 +1564,39 @@ mod tests {
         assert_eq!(std::fs::read_to_string(dir.path().join("a.txt")).unwrap(), "one\n");
         assert!(output(&got.lock().unwrap()[1], "p1").contains("A a.txt"));
         assert!(matches!(store.call_of("s1", "p1").unwrap(), Some(store::Call::Done { is_error: false, .. })));
+    }
+
+    #[test]
+    fn calls_are_shown_as_claude_code_names_them() {
+        // task 948: the screens read Edit, Write and mcp__collab__*, not
+        // the model's JSON; the request keeps the model's names
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), "one\ntwo\nthree\nfour\n").unwrap();
+        let update = "*** Begin Patch\n*** Update File: a.txt\n@@\n one\n-two\n+TWO\n three\n@@\n-four\n+FOUR\n*** End Patch";
+        let add = "*** Begin Patch\n*** Add File: b.txt\n+new\n+file\n*** End Patch";
+        let (url, got) = server(vec![
+            Some(calls("p1", "apply_patch", serde_json::json!({"patch": update}))),
+            Some(calls("p2", "apply_patch", serde_json::json!({"patch": add}))),
+            Some(calls("c1", "post", serde_json::json!({"kind": "answer", "body": "it builds"}))),
+            Some(answer("ok")),
+        ]);
+        let r = turn(&url, dir.path(), &db(), "auto", &AtomicBool::new(false), |_| {});
+        let used: Vec<(&str, &Value)> =
+            r.events.iter().filter_map(|e| if let AgentEvent::ToolUse { name, input, .. } = e { Some((&**name, input)) } else { None }).collect();
+        let at = |f: &str| dir.path().join(f).display().to_string();
+        let edits = serde_json::json!([{"old_string": "one\ntwo\nthree", "new_string": "one\nTWO\nthree"}, {"old_string": "four", "new_string": "FOUR"}]);
+        assert_eq!(
+            used,
+            [
+                ("MultiEdit", &serde_json::json!({"file_path": at("a.txt"), "edits": edits})),
+                ("Write", &serde_json::json!({"file_path": at("b.txt"), "content": "new\nfile"})),
+                ("mcp__collab__post", &serde_json::json!({"kind": "answer", "body": "it builds"})),
+            ]
+        );
+        let reqs = got.lock().unwrap();
+        let names: Vec<&str> =
+            reqs[3]["input"].as_array().unwrap().iter().filter(|i| i["type"] == "function_call").filter_map(|i| i["name"].as_str()).collect();
+        assert_eq!(names, ["apply_patch", "apply_patch", "post"]);
     }
 
     #[test]

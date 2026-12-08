@@ -765,15 +765,9 @@ impl Rpc {
 /// of its first file, an MCP tool mcp__server__tool.
 fn call(item: &Value) -> Option<(String, Value)> {
     match item["type"].as_str()? {
-        "commandExecution" => Some(("Bash".into(), json!({ "command": shell_command(item).unwrap_or_else(|| item["command"].as_str().unwrap_or_default()) }))),
-        "fileChange" => {
-            let path = item["changes"][0]["path"].as_str().unwrap_or_default();
-            Some(("Edit".into(), json!({ "file_path": path })))
-        }
-        "mcpToolCall" => {
-            let name = format!("mcp__{}__{}", item["server"].as_str().unwrap_or_default(), item["tool"].as_str().unwrap_or_default());
-            Some((name, item["arguments"].clone()))
-        }
+        "commandExecution" => Some(super::bash(shell_command(item).unwrap_or_else(|| item["command"].as_str().unwrap_or_default()))),
+        "fileChange" => Some(super::edit(item["changes"][0]["path"].as_str().unwrap_or_default(), &[])),
+        "mcpToolCall" => Some(super::mcp(item["server"].as_str().unwrap_or_default(), item["tool"].as_str().unwrap_or_default(), item["arguments"].clone())),
         _ => None,
     }
 }

@@ -2819,9 +2819,9 @@ impl App {
             }
             AgentEvent::ToolUse { id, name: tool, input } => {
                 // a Codex member's way into plan mode: its next turn is one
-                // once the call succeeds (a native member calls collab's
-                // tools by their bare name)
-                if (tool == "mcp__collab__plan_mode" || tool == "plan_mode") && self.agents[i].harness.features().plan_mode_tool && !self.agents[i].planning {
+                // once the call succeeds (a native member's too: its calls
+                // come named as Claude Code's)
+                if tool == "mcp__collab__plan_mode" && self.agents[i].harness.features().plan_mode_tool && !self.agents[i].planning {
                     self.agents[i].plan_call = Some(id.clone());
                 }
                 if agents::is_quiet_tool(&tool) {

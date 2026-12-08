@@ -1,0 +1,8 @@
+# A native member's calls (task 948), with MODEL=native/gpt-6.2-sol: ann's
+# turn goes to nativecalls.py's fake service; its shell call shows as Bash,
+# its patch as an Edit with the diff, its collab post as the group's post,
+# and no line of the stream is the model's JSON
+type "@ann greet the world in a.txt"
+key Return
+settle 3
+shot stream

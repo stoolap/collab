@@ -112,6 +112,22 @@ fn parse(patch: &str) -> Result<Vec<Hunk<'_>>, String> {
     Ok(hunks)
 }
 
+/// The patch's first file as the screens show a change (task 948): an
+/// update as Claude Code's Edit, each run one edit; a new file as Write;
+/// a removed one, or a patch not read, as an Edit of the file alone.
+pub fn shown(patch: &str, root: &Path) -> (String, serde_json::Value) {
+    let at = |p: &str| root.join(p).display().to_string();
+    match parse(patch).ok().and_then(|h| h.into_iter().next()) {
+        Some(Hunk::Add { path, lines }) => super::super::write(&at(path), &lines.join("\n")),
+        Some(Hunk::Update { path, chunks, .. }) => {
+            let edits: Vec<(String, String)> = chunks.iter().map(|c| (c.old.join("\n"), c.new.join("\n"))).collect();
+            super::super::edit(&at(path), &edits)
+        }
+        Some(Hunk::Delete { path }) => super::super::edit(&at(path), &[]),
+        None => super::super::edit("", &[]),
+    }
+}
+
 /// `rel` in `root`, refused if it could leave it: absolute, `..`, or
 /// through a link that leads out.
 fn inside(root: &Path, rel: &str) -> Result<PathBuf, String> {

@@ -99,6 +99,35 @@ impl Kind {
 /// name shown.
 pub type Listed = (String, String);
 
+/// A call as Claude Code names it, so its card reads the same whichever
+/// program made it: a shell command is Bash.
+pub(crate) fn bash(command: &str) -> (String, Value) {
+    ("Bash".into(), serde_json::json!({ "command": command }))
+}
+
+/// A file's change as Claude Code's Edit: each (old, new) text one edit,
+/// two or more a MultiEdit; none, the file alone.
+pub(crate) fn edit(path: &str, edits: &[(String, String)]) -> (String, Value) {
+    match edits {
+        [] => ("Edit".into(), serde_json::json!({ "file_path": path })),
+        [(old, new)] => ("Edit".into(), serde_json::json!({ "file_path": path, "old_string": old, "new_string": new })),
+        _ => {
+            let edits: Vec<Value> = edits.iter().map(|(old, new)| serde_json::json!({ "old_string": old, "new_string": new })).collect();
+            ("MultiEdit".into(), serde_json::json!({ "file_path": path, "edits": edits }))
+        }
+    }
+}
+
+/// A new file as Claude Code's Write.
+pub(crate) fn write(path: &str, content: &str) -> (String, Value) {
+    ("Write".into(), serde_json::json!({ "file_path": path, "content": content }))
+}
+
+/// An MCP server's tool as Claude Code names it: mcp__server__tool.
+pub(crate) fn mcp(server: &str, tool: &str, args: Value) -> (String, Value) {
+    (format!("mcp__{server}__{tool}"), args)
+}
+
 /// Model names and operations supplied by a member's program.
 pub struct Features {
     pub prefix: &'static str,
