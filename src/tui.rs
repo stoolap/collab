@@ -5672,11 +5672,15 @@ impl App {
         tail.push(Span::styled(" · ", dim));
         tail.push(Span::styled("Ctrl+O", Style::default().add_modifier(Modifier::BOLD)));
         tail.push(Span::styled(" members", dim));
-        // too wide for the terminal: a member's context goes first, then
-        // the members' part ends in "…", so the spend and the key stay whole
-        let (mut spans, mut hits) = self.status_members(&shown, true, peek);
-        if area.width > 0 && width(&spans) + width(&tail) > area.width {
-            (spans, hits) = self.status_members(&shown, false, peek);
+        // too wide for the terminal: a member's role goes first, then its
+        // context, then the members' part ends in "…", so the spend and the
+        // key stay whole
+        let (mut spans, mut hits) = self.status_members(&shown, true, true, peek);
+        for (role, context) in [(false, true), (false, false)] {
+            if area.width == 0 || width(&spans) + width(&tail) <= area.width {
+                break;
+            }
+            (spans, hits) = self.status_members(&shown, role, context, peek);
         }
         let room = area.width.saturating_sub(width(&tail));
         if area.width > 0 && width(&spans) > room {
@@ -5719,9 +5723,11 @@ impl App {
     /// The status line's members and background work, without or with
     /// each member's context, and where each is to click: its start and
     /// end cells.
-    fn status_members(&self, shown: &[&Agent], context: bool, peek: impl Fn(String) -> tsp::Msg) -> (Vec<Span<'_>>, Vec<(u16, u16, tsp::Msg)>) {
+    fn status_members(&self, shown: &[&Agent], role: bool, context: bool, peek: impl Fn(String) -> tsp::Msg) -> (Vec<Span<'_>>, Vec<(u16, u16, tsp::Msg)>) {
         let dim = Style::default().fg(Color::DarkGray);
-        let mut spans: Vec<Span> = Vec::new();
+        // up to 7 spans a member and the status line's 4 after them: sized
+        // once, not grown each frame
+        let mut spans: Vec<Span> = Vec::with_capacity(shown.len() * 7 + 4);
         let mut hits = Vec::new();
         let width = |spans: &[Span]| spans.iter().map(|s| s.width() as u16).sum::<u16>();
         let mut hit = |start: u16, spans: &[Span], m: tsp::Msg| hits.push((start, width(spans), m));
@@ -5730,6 +5736,11 @@ impl App {
             let (dot, color) = dot(a);
             spans.push(Span::styled(format!("{dot} "), Style::default().fg(color)));
             spans.push(Span::styled(a.name.clone(), Style::default().add_modifier(Modifier::BOLD)));
+            // its role, dim after its name (semih #9056)
+            if let Some(r) = self.hub.role(&a.name).filter(|_| role) {
+                spans.push(Span::styled(" ", dim));
+                spans.push(Span::styled(r.name(), dim));
+            }
             // what a member does and since when the dock's spinner row says
             // (poll 21); one stopped or not started it has not, so it stays
             if matches!(a.status, Status::Exited | Status::NotStarted) {
@@ -6878,7 +6889,11 @@ impl App {
             .enumerate()
             .map(|(n, (_, a))| {
                 let (dot, color) = dot(a);
-                let line = Line::from(vec![Span::styled(format!("{dot} "), Style::default().fg(color)), Span::raw(format!("@{}", a.name))]);
+                let mut line = Line::from(vec![Span::styled(format!("{dot} "), Style::default().fg(color)), Span::raw(format!("@{}", a.name))]);
+                // its role, dim after its name (semih #9056)
+                if let Some(r) = self.hub.role(&a.name) {
+                    line.push_span(Span::styled(format!(" {}", r.name()), dim));
+                }
                 if n == picked { line.patch_style(Modifier::REVERSED | Modifier::BOLD) } else { line }
             })
             .collect();
@@ -6929,7 +6944,7 @@ impl App {
         rows.push(Line::from(role_spans));
         // each column as wide as its lines, the facts the rest; the panel
         // as high as its longest column
-        let rail_w = members.iter().map(|(_, a)| a.name.chars().count() as u16 + 5).max().unwrap_or(8);
+        let rail_w = names.iter().map(|l| l.width() as u16 + 2).max().unwrap_or(8);
         let models_w = rows.iter().map(|l| l.width() as u16 + 1).max().unwrap_or(10);
         let mut board = String::new();
         let _ = self.hub.board(&mut board);

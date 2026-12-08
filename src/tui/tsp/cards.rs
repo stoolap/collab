@@ -17,6 +17,7 @@
 //! card and an edit's hunks.
 
 use super::*;
+use crate::hub::Role;
 use crate::tui::gitdiff::FileDiff;
 use crate::tui::matches::Matches;
 use crate::tui::{COMMANDS, Entry, ci, context_span, diags};
@@ -229,14 +230,22 @@ pub(super) fn tray_status(a: &Agent) -> (&'static str, &'static str) {
 /// A member's card in the tray: its state as tern's shape, its name, the
 /// turn's time, what it does now, the task it holds and its context; Stop
 /// turn in its menu while it works. `room`: the card's columns, when known.
-pub(super) fn tray_card(a: &Agent, board: &str, room: Option<usize>) -> Node<Msg> {
+pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str, room: Option<usize>) -> Node<Msg> {
     let (status, tone) = tray_status(a);
     let me = format!("@{}", a.name);
+    // its role, dim after its name (semih #9056); a card too narrow for it
+    // drops it first: its edges and dot (6), "@", a space and the turn's
+    // time (~9) stay
+    let fits = |r: &str| room.is_none_or(|w| a.name.chars().count() + r.len() + 16 <= w);
+    let name = match role.map(Role::name).filter(|r| fits(r)) {
+        Some(r) => ui::text(vec![ui::span(me.clone()), ui::span(format!(" {r}")).style(ui::Token::Dim)]),
+        None => ui::text(me.clone()),
+    };
     let mut head = ui::row()
         .key("head")
         .role("omp.tray.head")
         .child(ui::text("").key("dot").role("omp.tray.dot").prop("status", status))
-        .child(ui::text(me.clone()).key("name").role("omp.tray.name"));
+        .child(name.key("name").role("omp.tray.name"));
     if let Some(t) = a.since.filter(|_| status == "running") {
         head = head.child(ui::node("elapsed").key("time").role("omp.tray.time").prop("age", t.elapsed().as_millis() as u64));
     }

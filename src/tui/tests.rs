@@ -2453,6 +2453,10 @@ fn the_members_window_switches_a_members_model_and_effort() {
     let advisor = app.hits.borrow().iter().find(|(_, m)| matches!(m, tsp::Msg::SetRole(1, Some(Role::Advisor)))).map(|(r, _)| *r).unwrap();
     app.click(Position { x: advisor.x, y: advisor.y });
     assert_eq!(app.hub.role("bob"), Some(Role::Advisor));
+    // the rail says it, dim after the name (semih #9056)
+    term.draw(|f| app.draw(f)).unwrap();
+    let s = buffer_text(term.backend().buffer(), false);
+    assert!(s.contains("@bob advisor │"), "{s}");
     assert_eq!(app.paths.roles(), [("bob".into(), "advisor".into())]);
     app.key(KeyEvent::from(KeyCode::Char('r')));
     assert_eq!(app.hub.role("bob"), None);
@@ -3530,6 +3534,15 @@ fn the_status_line_has_each_member_short_and_the_panel_the_rest() {
     let peeks: Vec<String> =
         app.hits.borrow().iter().filter(|(_, m)| matches!(m, tsp::Msg::Peek(_))).map(|(r, m)| format!("{}+{} {m:?}", r.x, r.width)).collect();
     assert!(peeks.len() == 2 && peeks[1].starts_with("10+4 ") && peeks[1].contains("bob"), "{peeks:?}");
+    // a member's role, dim after its name (semih #9056); too narrow: the
+    // role goes first, then the context
+    app.hub.set_roles(vec![("bob".into(), Role::Reviewer)]);
+    assert_eq!(narrow(0), "⠋ alice   ⠋ bob reviewer context 75%   ⠋ carol   $0.00 · Ctrl+O members".replace('⠋', &text[..3]));
+    let role = app.status_line(Rect::default()).spans.into_iter().find(|s| s.content == "reviewer").map(|s| s.style.fg);
+    assert_eq!(role, Some(Some(Color::DarkGray)));
+    assert_eq!(narrow(68), "⠋ alice   ⠋ bob context 75%   ⠋ carol   $0.00 · Ctrl+O members".replace('⠋', &text[..3]));
+    assert_eq!(narrow(55), "⠋ alice   ⠋ bob   ⠋ carol   $0.00 · Ctrl+O members".replace('⠋', &text[..3]));
+    app.hub.set_roles(Vec::new());
     // one stopped says so: no other row does
     app.agents[2].status = Status::Exited;
     let text: String = app.status_line(Rect::default()).spans.iter().map(|s| s.content.as_ref()).collect();

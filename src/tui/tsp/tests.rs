@@ -202,6 +202,38 @@ fn view_cost() {
     println!("view {:?}, tree {:?}, diff {:?}", parts[0] / n, parts[1] / n, parts[2] / n);
 }
 
+/// What the member cards cost each frame, three members with roles: tern's
+/// tray and the terminal's status line. Run alone:
+/// cargo test tray_cost -- --ignored --nocapture
+#[test]
+#[ignore]
+fn tray_cost() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let mut app = app();
+    for name in ["bob", "carol"] {
+        app.agents.push(Agent::new(name, std::env::temp_dir(), None, None));
+    }
+    // ROLES=0: none has a role
+    let roles = [crate::hub::Role::Writer, crate::hub::Role::Reviewer, crate::hub::Role::Advisor];
+    if std::env::var("ROLES").as_deref() != Ok("0") {
+        app.hub.set_roles(app.agents.iter().zip(roles).map(|(a, r)| (a.name.clone(), r)).collect());
+    }
+    let n: u64 = std::env::var("FRAMES").ok().and_then(|n| n.parse().ok()).unwrap_or(2000);
+    let area = ratatui::layout::Rect::new(0, 0, 200, 1);
+    let measure = |what: &str, f: &dyn Fn()| {
+        let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+        let start = Instant::now();
+        for _ in 0..n {
+            f();
+        }
+        let took = start.elapsed() / n as u32;
+        let (allocs, bytes) = ((crate::ALLOCS.load(Relaxed) - allocs) / n, (crate::ALLOC_BYTES.load(Relaxed) - bytes) / n);
+        println!("{what}: {allocs} allocations, {bytes} bytes, {took:?} per frame");
+    };
+    measure("tray", &|| drop(app.tray("")));
+    measure("status line", &|| drop(app.status_line(area)));
+}
+
 #[test]
 fn what_members_think_comes_next_are_chips_over_the_composer() {
     use crate::agents::AgentEvent;
@@ -254,10 +286,10 @@ fn a_todo_list_shows_as_a_checklist() {
     // the member's tray card says where it is in it
     assert_eq!(app.agents[0].plan.as_deref(), Some("0/1 · Committing"));
     app.agents[0].status = Status::Working;
-    assert!(super::cards::tray_card(&app.agents[0], "", None).to_json().to_string().contains("0/1 · Committing"));
+    assert!(super::cards::tray_card(&app.agents[0], None, "", None).to_json().to_string().contains("0/1 · Committing"));
     // idle, its plan left open says nothing: it is not at work on it
     app.agents[0].status = Status::Idle;
-    assert!(!super::cards::tray_card(&app.agents[0], "", None).to_json().to_string().contains("Committing"));
+    assert!(!super::cards::tray_card(&app.agents[0], None, "", None).to_json().to_string().contains("Committing"));
     // another member's plan leaves this one's be
     let theirs = serde_json::json!({ "todos": [{ "content": "Review", "activeForm": "Reviewing", "status": "in_progress" }] });
     app.spawn("bob");
@@ -1798,14 +1830,14 @@ fn model_switches_a_members_model_from_a_picker() {
     // #7758), and a switch makes it cold: the alias's version until it
     // starts on it (semih #8140)
     let runs_in = |app: &App, room| {
-        tray_card(&app.agents[0], "", room).to_json()["c"][2]["c"].as_array().and_then(|c| c.iter().find(|c| c["p"]["key"] == "runs").cloned())
+        tray_card(&app.agents[0], None, "", room).to_json()["c"][2]["c"].as_array().and_then(|c| c.iter().find(|c| c["p"]["key"] == "runs").cloned())
     };
     let runs = |app: &App| runs_in(app, None);
     assert_eq!(runs(&app).unwrap()["p"]["text"], "claude-haiku-5-5");
     // with no task before it, it starts the line and pushes the rest right
     assert_eq!(runs(&app).unwrap()["p"]["grow"], 1);
     let board = "task 7 (@alice) Fix the lexer";
-    let meta = tray_card(&app.agents[0], board, None).to_json()["c"][2]["c"].clone();
+    let meta = tray_card(&app.agents[0], None, board, None).to_json()["c"][2]["c"].clone();
     let held = meta.as_array().and_then(|c| c.iter().find(|c| c["p"]["key"] == "runs").cloned()).unwrap();
     assert!(held["p"].get("grow").is_none(), "{held}");
     // a card too narrow for it says its family (semih #7770)
@@ -1821,7 +1853,7 @@ fn model_switches_a_members_model_from_a_picker() {
     app.agents[0].effort = Some("medium".into());
     assert_eq!(runs(&app).unwrap()["p"]["text"], "gpt-6.2-astra");
     // its effort glyph names its level on a hover (semih #7994)
-    let meta = tray_card(&app.agents[0], "", None).to_json()["c"][2]["c"].clone();
+    let meta = tray_card(&app.agents[0], None, "", None).to_json()["c"][2]["c"].clone();
     let glyph = meta.as_array().and_then(|c| c.iter().find(|c| c["p"]["key"] == "effort").cloned()).unwrap();
     assert_eq!(glyph["p"]["title"], "medium effort");
     // a narrow card shortens it too, to its last word (semih #7816)
@@ -1851,7 +1883,7 @@ fn effort_sets_how_hard_a_member_thinks_from_a_picker() {
     // its tray card shows it beside the model as tern's glyph, not its
     // name (semih #7791)
     app.agents[0].model = Some("opus".into());
-    let card = tray_card(&app.agents[0], "", None).to_json().to_string();
+    let card = tray_card(&app.agents[0], None, "", None).to_json().to_string();
     // an alias by its version before the member said it (semih #8140)
     assert!(card.contains(r#""text":"claude-opus-5-5""#) && card.contains(r#""level":"max""#) && !card.contains("opus · max"), "{card}");
     app.submit("/effort @alice default");
@@ -2315,7 +2347,7 @@ fn a_compaction_is_a_rule_across_the_stream() {
 fn a_tray_card_shows_its_context_as_a_meter_of_its_window() {
     let mut app = app();
     let stats = |app: &App| {
-        let card = tray_card(&app.agents[0], "", None).to_json();
+        let card = tray_card(&app.agents[0], None, "", None).to_json();
         card["c"][2]["c"].as_array().and_then(|c| c.iter().find(|c| c["p"]["role"] == "omp.tray.stats").cloned())
     };
     assert!(stats(&app).is_none());
@@ -2329,10 +2361,25 @@ fn a_tray_card_shows_its_context_as_a_meter_of_its_window() {
 }
 
 #[test]
+fn a_tray_card_names_its_member_s_role_dim_and_drops_it_first() {
+    use crate::hub::Role;
+    let app = app();
+    let name = |role, room| tray_card(&app.agents[0], role, "", room).to_json()["c"][0]["c"][1]["p"].clone();
+    // no role: the card's name as before
+    assert_eq!(name(None, None)["text"], "@alice");
+    // its role, dim after its name (semih #9056)
+    let writer = serde_json::json!([{ "t": "@alice" }, { "t": " writer", "s": "dim" }]);
+    assert_eq!(name(Some(Role::Writer), None)["spans"], writer);
+    // a card too narrow drops it; "alice" and "writer" need 27 columns
+    assert_eq!(name(Some(Role::Writer), Some(27))["spans"], writer);
+    assert_eq!(name(Some(Role::Writer), Some(26))["text"], "@alice");
+}
+
+#[test]
 fn an_idle_tray_card_says_how_long_its_prompt_cache_stays_warm() {
     use crate::agents::{AgentEvent, Status};
     let mut app = app();
-    let card = |app: &App| tray_card(&app.agents[0], "", None).to_json().to_string();
+    let card = |app: &App| tray_card(&app.agents[0], None, "", None).to_json().to_string();
     let hour = Duration::from_secs(3600);
     // a reply that wrote a 1h cache, then one that only read it
     app.agent_event(0, AgentEvent::Context(150_000, Some(hour)));
@@ -2620,12 +2667,12 @@ fn the_members_are_tern_tray_over_the_composer() {
     assert!(app.panel.is_none());
     // the card names the task the member holds, not one it reviews, on one line
     let board = "task 97 (@bob, in review by @alice) [part of 72] Tern: the toast\ntask 98 (@alice) [part of 72] Tern: the tape";
-    let card = serde_json::to_string(&tray_card(&app.agents[0], board, None).to_json()).unwrap();
+    let card = serde_json::to_string(&tray_card(&app.agents[0], None, board, None).to_json()).unwrap();
     assert!(card.contains(r#""text":"98 · Tern: the tape""#) && !card.contains("97"), "{card}");
     assert!(card.contains(r#""wrap":"none""#), "{card}");
     // a task over its budget says what it cost, the card in warning tone
     app.agents[0].over = vec![(98, 4.5)];
-    let card = serde_json::to_string(&tray_card(&app.agents[0], board, None).to_json()).unwrap();
+    let card = serde_json::to_string(&tray_card(&app.agents[0], None, board, None).to_json()).unwrap();
     assert!(card.contains(r#""text":"98 · $4.50 over budget · Tern: the tape""#) && card.contains(r#""tone":"warning""#), "{card}");
     app.agents[0].over.clear();
     // the Tape: a lane per member, a span per call, open while it runs
@@ -3279,6 +3326,13 @@ fn the_stream_is_drawn_as_messages_and_tool_cards() {
     assert!(row.contains(r#"{"t":"50K of 200K tokens · collab/alice even with the main checkout","s":"dim"}"#), "{row}");
     // its other task under it, dim too
     assert!(row.contains(r#"{"t":"task 3 ⊂ 1 (@alice) Docs: the poll","s":"dim"}"#), "{row}");
+    // no role, no word; its role as tern's agent type (semih #9056)
+    assert!(!p.contains(r#""agent":"#), "{p}");
+    app.hub.set_roles(vec![("alice".into(), crate::hub::Role::Writer)]);
+    let view = app.view();
+    let alice = &view.regions()[2].unwrap().child_nodes()[0].child_nodes()[0].child_nodes()[1];
+    assert_eq!(alice.props()["agent"], "writer");
+    app.hub.set_roles(Vec::new());
     // as omp's model selector (semih #4779): the members in the rail,
     // the picked one's models as rows, the one it runs on checked; its
     // effort over its row: its glyph and name, then the levels by name,

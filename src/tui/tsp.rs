@@ -1558,7 +1558,7 @@ impl App {
             .role("omp.tray")
             .hidden(members.is_empty())
             .prop("quiet", quiet)
-            .children(members.into_iter().map(|a| tray_card(a, board, room)))
+            .children(members.into_iter().map(|a| tray_card(a, self.hub.role(&a.name), board, room)))
             .children(jobs.into_iter().map(|(a, j)| job_card(a, j, run(a, j))))
             .children(self.subs().map(|(id, e)| sub_card(&self.agents[e.agent.unwrap_or_default()], id, e)));
         if let Some(peek) = peek {
@@ -2415,6 +2415,10 @@ impl App {
         }
         let mut row =
             ui::node("agent").key(a.name.clone()).prop("name", me).prop("status", status).prop("task", task).prop("badges", badges).prop("stats", stats);
+        // its role as tern's agent type, dim after its name (semih #9056)
+        if let Some(r) = self.hub.role(&a.name) {
+            row = row.prop("agent", r.name());
+        }
         // what it runs now: "Bash cargo test" is the tool and its intent
         if a.status == Status::Working
             && let Some(doing) = &a.doing
