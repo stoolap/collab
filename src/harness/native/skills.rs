@@ -28,7 +28,8 @@ const HEAD_MAX: u64 = 4096;
 /// The most of a description told, in bytes: codex's is 1024 characters
 /// (ext/skills render.rs); a member's window is smaller.
 const DESCRIPTION_MAX: usize = 512;
-/// The most of the list told, in bytes; the rest is a count per directory.
+/// The most of the text told, in bytes, its intro and the count of the
+/// skills left out (per directory) with it.
 const LIST_MAX: usize = 4096;
 
 const INTRO: &str = "Skills: a skill is a file of instructions for one type of work. When your work is that type, read the skill's file with the shell before you start. Then obey it. The rules of collab and of AGENTS.md apply first. If the skill names a tool that you do not have, do the same work with the shell.";
@@ -54,24 +55,32 @@ pub fn list(home: Option<&Path>, dir: &Path, root: &Path) -> Option<String> {
     if found.is_empty() {
         return None;
     }
-    let mut out = String::from(INTRO);
-    let (start, mut line) = (out.len(), String::new());
-    let mut more: BTreeMap<&PathBuf, usize> = BTreeMap::new();
-    for (name, (description, file, base)) in &found {
-        line.clear();
-        let _ = match description {
-            Some(d) => write!(line, "\n- {name}: {d} ({})", file.display()),
-            None => write!(line, "\n- {name} ({})", file.display()),
-        };
-        // once one is cut, the rest are too: the list stays in name order
-        if more.is_empty() && out.len() - start + line.len() <= LIST_MAX {
-            out.push_str(&line);
-        } else {
-            *more.entry(base).or_default() += 1;
+    let lines: Vec<(String, &PathBuf)> = found
+        .iter()
+        .map(|(name, (description, file, base))| match description {
+            Some(d) => (format!("\n- {name}: {d} ({})", file.display()), base),
+            None => (format!("\n- {name} ({})", file.display()), base),
+        })
+        .collect();
+    // the most skills, in name order, whose text with the count of the
+    // rest is within the limit (astra #10454)
+    let mut out = String::new();
+    for shown in (0..=lines.len()).rev() {
+        out.clear();
+        out.push_str(INTRO);
+        let mut more: BTreeMap<&PathBuf, usize> = BTreeMap::new();
+        for (i, (line, base)) in lines.iter().enumerate() {
+            match i < shown {
+                true => out.push_str(line),
+                false => *more.entry(base).or_default() += 1,
+            }
         }
-    }
-    for (base, n) in more {
-        let _ = write!(out, "\n{n} more {} in {}.", if n == 1 { "skill is" } else { "skills are" }, base.display());
+        for (base, n) in more {
+            let _ = write!(out, "\n{n} more {} in {}.", if n == 1 { "skill is" } else { "skills are" }, base.display());
+        }
+        if out.len() <= LIST_MAX {
+            break;
+        }
     }
     Some(out)
 }
@@ -83,8 +92,18 @@ pub fn list(home: Option<&Path>, dir: &Path, root: &Path) -> Option<String> {
 /// A description it cannot read is None: the skill shows with no
 /// description.
 fn read(file: &Path, dir_name: &str) -> Option<(String, Option<String>)> {
+    // opened without a wait, as image::view: a FIFO with no writer would
+    // block the open (astra #10454); its handle then shows it is no file
+    let mut open = std::fs::OpenOptions::new();
+    open.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut open, libc::O_NONBLOCK);
+    let handle = open.open(file).ok()?;
+    if !handle.metadata().ok()?.is_file() {
+        return None;
+    }
     let mut bytes = Vec::new();
-    std::fs::File::open(file).ok()?.take(HEAD_MAX).read_to_end(&mut bytes).ok()?;
+    handle.take(HEAD_MAX).read_to_end(&mut bytes).ok()?;
     let valid = std::str::from_utf8(&bytes).map_or_else(|e| e.valid_up_to(), str::len);
     let text = std::str::from_utf8(&bytes[..valid]).ok()?;
     let mut lines = text.strip_prefix('\u{feff}').unwrap_or(text).lines();
@@ -117,7 +136,7 @@ fn read(file: &Path, dir_name: &str) -> Option<(String, Option<String>)> {
         match *key {
             "name" => name = scalar(value, under),
             "description" => description = scalar(value, under),
-            "disable-model-invocation" if *value == "true" => return None,
+            "disable-model-invocation" if plain(value).eq_ignore_ascii_case("true") => return None,
             _ => {}
         }
     }
@@ -135,17 +154,36 @@ fn scalar(first: &str, under: &[&str]) -> Option<String> {
     let text = match first.chars().next() {
         Some('>' | '|') => lines(None),
         Some(q @ ('"' | '\'')) => {
+            // the last quote closes it; only a comment may follow
             let all = lines(Some(first));
-            let inner = all[1..].strip_suffix(q)?;
+            let close = all.rfind(q).filter(|&at| at > 0)?;
+            if !plain(&all[close + 1..]).is_empty() {
+                return None;
+            }
+            let inner = &all[1..close];
             match q {
                 '\'' => inner.replace("''", "'"),
                 _ => inner.replace("\\\"", "\"").replace("\\\\", "\\"),
             }
         }
-        _ => lines(Some(first)),
+        _ => under.iter().fold(plain(first).to_owned(), |mut all, l| {
+            let l = plain(l);
+            if !l.is_empty() {
+                all.push(' ');
+                all.push_str(l);
+            }
+            all
+        }),
     };
     let text = text.trim();
     (!text.is_empty()).then(|| text.to_owned())
+}
+
+/// A plain YAML value's line without its comment: a `#` that starts it
+/// or follows a space or tab.
+fn plain(line: &str) -> &str {
+    let at = line.char_indices().find(|&(i, c)| c == '#' && (i == 0 || line[..i].ends_with([' ', '\t']))).map_or(line.len(), |(i, _)| i);
+    line[..at].trim()
 }
 
 /// `d` to DESCRIPTION_MAX bytes, cut at a character's start and ended
@@ -235,7 +273,43 @@ mod tests {
         assert!(shown > 0 && shown < 21, "{shown}");
         let base = home.path().join(".claude/skills");
         assert!(said.ends_with(&format!("\n{} more skills are in {}.", 21 - shown, base.display())), "{said}");
-        assert!(said.len() - INTRO.len() <= LIST_MAX + 200);
+        assert!(said.len() <= LIST_MAX, "{}", said.len());
+        // one more line would not fit with the count
+        let base = home.path().join(".claude/skills");
+        let next = "\n- k00: ".len() + 479 + base.join("k00/SKILL.md").display().to_string().len() + 3;
+        assert!(said.len() + next > LIST_MAX, "{}", said.len());
+    }
+
+    #[test]
+    fn a_comment_is_no_part_of_a_value() {
+        let home = tempfile::tempdir().unwrap();
+        let read_as = |text: &str| read(&skill(home.path(), "s", text), "s");
+        assert_eq!(read_as("---\nname: s\ndescription: x\ndisable-model-invocation: true # manual only\n---\n"), None);
+        assert_eq!(read_as("---\nname: s\ndescription: x\ndisable-model-invocation: True\n---\n"), None);
+        assert_eq!(
+            read_as("---\nname: s # the name\ndescription: Use it. # why\n  Then stop. # end\n---\n"),
+            Some(("s".into(), Some("Use it. Then stop.".into())))
+        );
+        assert_eq!(read_as("---\nname: s\ndescription: \"Keep # this\" # not this\n---\n"), Some(("s".into(), Some("Keep # this".into()))));
+        assert_eq!(read_as("---\nname: s\ndescription: C#, not a comment\n---\n"), Some(("s".into(), Some("C#, not a comment".into()))));
+    }
+
+    /// A FIFO with no writer neither blocks the read nor is a skill.
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_is_passed_at_once() {
+        let home = tempfile::tempdir().unwrap();
+        let at = home.path().join(".claude/skills/f");
+        std::fs::create_dir_all(&at).unwrap();
+        let fifo = std::ffi::CString::new(at.join("SKILL.md").to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let home_ = home.path().to_owned();
+        std::thread::spawn(move || {
+            let _ = tx.send(list(Some(&home_), &home_, &home_));
+        });
+        let said = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("list blocked on the FIFO");
+        assert_eq!(said, None);
     }
 
     #[test]
