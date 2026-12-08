@@ -2505,9 +2505,12 @@ fn model_effort_and_rewind_with_no_choice_are_pickers() {
     assert!(draw(&mut app).contains("It forgets this one message."));
     // a message in between: the next Enter asks again, about the same one
     app.agents[0].turns.push(agents::Turn { at: "12:01".into(), text: "third ask".into(), seen: 0, uuid: "u-3".into() });
+    // the preview stays on the one asked about, not the new one (astra #9792)
+    assert!(draw(&mut app).contains("in two lines"));
     app.key(KeyEvent::from(KeyCode::Enter));
     assert_eq!(app.agents[0].turns.len(), 3);
-    assert!(draw(&mut app).contains("It forgets 2 messages: this one and the 1 after it."));
+    let s = draw(&mut app);
+    assert!(s.contains("It forgets 2 messages: this one and the 1 after it.") && s.contains("in two lines"), "{s}");
     // the second Enter goes back to before the picked one
     app.key(KeyEvent::from(KeyCode::Enter));
     assert!(app.panel.is_none());

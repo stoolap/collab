@@ -3655,7 +3655,11 @@ impl App {
                 Panel::Effort(_) => self.efforts(i).len(),
                 _ => turns,
             };
-            let at = (at as usize).min(rows.saturating_sub(1));
+            let at = match (open, self.rewind_ask) {
+                // the row of the message asked about, whatever came in since
+                (Panel::Rewind(_), Some((k, _))) => turns.saturating_sub(1 + k),
+                _ => (at as usize).min(rows.saturating_sub(1)),
+            };
             match k.code {
                 KeyCode::Up | KeyCode::Down if rows > 0 => {
                     let to = if k.code == KeyCode::Up { at.saturating_sub(1) } else { (at + 1).min(rows - 1) };
@@ -3677,7 +3681,10 @@ impl App {
                     self.on_msg(m);
                 }
                 // Esc on the question keeps the conversation and the picker
-                KeyCode::Esc | KeyCode::Char('q') if matches!(open, Panel::Rewind(_)) && self.rewind_ask.is_some() => self.rewind_ask = None,
+                KeyCode::Esc | KeyCode::Char('q') if matches!(open, Panel::Rewind(_)) && self.rewind_ask.is_some() => {
+                    self.rewind_ask = None;
+                    self.panel = Some((open, at as u16));
+                }
                 KeyCode::Esc | KeyCode::Char('q') => self.panel = None,
                 _ => {}
             }
@@ -7169,6 +7176,11 @@ impl App {
         let dim = Style::default().fg(Color::DarkGray);
         let (Panel::Model(i) | Panel::Effort(i) | Panel::Rewind(i)) = open else { return };
         let a = &self.agents[i];
+        // asking, the row of the message asked about: a message since moves it
+        let at = match (open, self.rewind_ask) {
+            (Panel::Rewind(_), Some((k, _))) => a.turns.len().saturating_sub(1 + k),
+            _ => at,
+        };
         let mark = |on: bool| if on { Span::styled("✓ ", Style::default().fg(Color::Green)) } else { Span::raw("  ") };
         let (title, sub, rows): (String, String, Vec<Line>) = match open {
             Panel::Model(_) => {
