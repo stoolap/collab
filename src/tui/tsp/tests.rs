@@ -1726,7 +1726,7 @@ fn a_subagents_steps_are_in_its_sheet_not_the_stream() {
 }
 
 #[test]
-fn a_member_s_steps_in_a_row_fold_to_one_head_of_their_own() {
+fn tool_cards_keep_their_fold_state_when_a_step_ends_or_starts() {
     use crate::agents::AgentEvent;
     let mut app = App::offline(&["alice", "bob"]);
     let edit = |app: &mut App, who: usize, id: &str| {
@@ -1736,45 +1736,66 @@ fn a_member_s_steps_in_a_row_fold_to_one_head_of_their_own() {
     };
     edit(&mut app, 0, "1");
     edit(&mut app, 0, "2");
-    // another member's step heads its own: one call is its card
     edit(&mut app, 1, "3");
     edit(&mut app, 0, "4");
     app.agent_event(0, AgentEvent::ToolUse { id: "5".into(), name: "Bash".into(), input: serde_json::json!({ "command": "sleep 9" }) });
-    let view = app.view();
-    let nodes: Vec<_> = view.regions()[0].unwrap().child_nodes().iter().filter(|n| matches!(n.kind(), "tool" | "trace" | "section")).collect();
-    assert_eq!(nodes.iter().map(|n| n.kind()).collect::<Vec<_>>(), ["section", "tool", "section"]);
-    // a run that ended is closed to its head: who, how many, what it changed
-    let done = nodes[0].to_json().to_string();
-    assert_eq!(nodes[0].props()["collapsed"], true);
-    assert!(done.contains("@alice · 2 steps") && done.contains(" +4") && done.contains(" −2"), "{done}");
-    // its cards are built only once it is opened
-    let cards = |app: &App, k: usize| {
+    let cards = |app: &App| {
         let view = app.view();
-        let nodes: Vec<_> = view.regions()[0].unwrap().child_nodes().iter().filter(|n| n.kind() == "section").cloned().collect();
-        (nodes[k].props()["collapsed"].clone(), nodes[k].child_nodes().iter().filter(|n| n.kind() == "tool").count())
+        let nodes = view.regions()[0].unwrap().child_nodes();
+        assert!(nodes.iter().all(|n| n.kind() != "section"));
+        nodes.iter().filter(|n| n.kind() == "tool").map(|n| n.props().clone()).collect::<Vec<_>>()
     };
-    assert_eq!(cards(&app, 0), (serde_json::json!(true), 0));
-    assert_eq!(nodes[1].props()["meta"][0], "@bob");
-    // one that still works is open
-    assert_eq!(nodes[2].props()["collapsed"], false);
-    assert!(nodes[2].to_json().to_string().contains("@alice · 2 steps"));
-    assert_eq!(cards(&app, 1), (serde_json::json!(false), 2));
-    // opened, the closed one has its cards; a card of it opened and closed
-    // leaves it open; closed again, it builds none of them
-    let at = |app: &App, path: &str| app.entries.iter().position(|e| e.text.contains(path)).unwrap();
-    let (first, second) = (at(&app, "/x/1.rs"), at(&app, "/x/2.rs"));
-    app.on_msg(Msg::Fold(first, true));
-    assert_eq!(cards(&app, 0), (serde_json::json!(false), 2));
-    app.on_msg(Msg::Unfold(second, true));
-    app.on_msg(Msg::Unfold(second, false));
-    assert_eq!(cards(&app, 0), (serde_json::json!(false), 2));
-    app.on_msg(Msg::Fold(first, false));
-    assert_eq!(cards(&app, 0), (serde_json::json!(true), 0));
-    // the running one closes on a click, and stays closed as it goes on
-    app.on_msg(Msg::Fold(at(&app, "/x/4.rs"), false));
-    assert_eq!(cards(&app, 1), (serde_json::json!(true), 0));
-    app.agent_event(0, AgentEvent::ToolUse { id: "6".into(), name: "Bash".into(), input: serde_json::json!({ "command": "sleep 8" }) });
-    assert_eq!(cards(&app, 1), (serde_json::json!(true), 0));
+    let running = cards(&app);
+    assert_eq!(running.len(), 5);
+    assert_eq!(running[2]["meta"][0], "@bob");
+    assert_eq!(running[4]["collapsed"], true);
+    let same_folds = |after: &[serde_json::Map<String, serde_json::Value>]| {
+        assert!(after.len() >= running.len());
+        for (old, new) in running.iter().zip(after) {
+            assert_eq!(old["key"], new["key"]);
+            assert_eq!(old.get("collapsed"), new.get("collapsed"));
+        }
+    };
+    app.agent_event(0, AgentEvent::ToolResult { id: "5".into(), is_error: false, text: "ok".into() });
+    let done = cards(&app);
+    assert_eq!(done.len(), 5);
+    same_folds(&done);
+    app.agent_event(
+        0,
+        AgentEvent::ToolUse { id: "6".into(), name: "Edit".into(), input: serde_json::json!({ "file_path": "/x/6.rs", "old_string": "a", "new_string": "b" }) },
+    );
+    let next = cards(&app);
+    assert_eq!(next.len(), 6);
+    same_folds(&next);
+}
+
+// Run the exact test in a Tern pane with Fold work enabled. No member starts.
+#[test]
+#[ignore]
+fn tool_cards_shot() {
+    use crate::agents::AgentEvent;
+    let mut app = App::offline(&["alice", "bob"]);
+    app.tern = true;
+    app.entry("semih", None, Kind::Mine, "Check both files.".into(), String::new());
+    for i in 0..4 {
+        let name = format!("change{i}");
+        let input = serde_json::json!({ "file_path": format!("src/check{i}.rs"), "old_string": "let limit = 3;", "new_string": "let limit = 4;" });
+        app.agent_event(i / 2, AgentEvent::ToolUse { id: name.clone(), name: "Edit".into(), input });
+        app.agent_event(i / 2, AgentEvent::ToolResult { id: name, is_error: false, text: "ok".into() });
+    }
+    app.agent_event(0, AgentEvent::Text("The first two files are ready.".into()));
+    app.agents[1].status = Status::Working;
+    app.agent_event(1, AgentEvent::ToolUse { id: "check".into(), name: "Bash".into(), input: serde_json::json!({ "command": "cargo test --lib" }) });
+    let mut session = connect().expect("run in a Tern pane");
+    let sf = session.open(SurfaceOptions::inline().title("Tool cards").role("omp.session")).unwrap();
+    session.stylesheet(sf, "collab", Some(SHEET)).unwrap();
+    session.render(sf, app.view()).unwrap();
+    std::thread::sleep(Duration::from_secs(8));
+    app.agent_event(1, AgentEvent::ToolResult { id: "check".into(), is_error: false, text: "test result: ok".into() });
+    app.agents[1].status = Status::Idle;
+    app.agent_event(1, AgentEvent::Text("The checks passed.".into()));
+    session.render(sf, app.view()).unwrap();
+    std::thread::sleep(Duration::from_secs(8));
 }
 
 #[test]
@@ -1783,10 +1804,7 @@ fn a_background_subagent_runs_on_its_call_until_its_report() {
     let mut app = app();
     let card = |app: &App| {
         let view = app.view();
-        // in its member's run of steps, with the calls after it
-        let nodes = view.regions()[0].unwrap().child_nodes();
-        let all = nodes.iter().flat_map(|n| if n.kind() == "section" { n.child_nodes() } else { std::slice::from_ref(n) });
-        all.into_iter().find(|n| n.kind() == "tool" && n.props()["title"] == "Agent").expect("the Agent card").props().clone()
+        view.regions()[0].unwrap().child_nodes().iter().find(|n| n.kind() == "tool" && n.props()["title"] == "Agent").expect("the Agent card").props().clone()
     };
     let input = serde_json::json!({ "description": "Read a file", "subagent_type": "general-purpose", "prompt": "Read a.txt", "run_in_background": true });
     app.agent_event(0, AgentEvent::ToolUse { id: "t1".into(), name: "Agent".into(), input });

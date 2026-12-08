@@ -725,9 +725,6 @@ struct App {
     /// The tool calls the person opened in tern: past the last few, a call
     /// carries its output only once opened.
     opened: Vec<usize>,
-    /// A member's run of steps the person opened (true) or closed in tern,
-    /// by its first entry: without, a run is open while a step works.
-    folds: Vec<(usize, bool)>,
     /// No bell: the screen is drawn for a test or `collab screen`.
     quiet: bool,
     /// tern draws the screen, not the terminal.
@@ -1222,7 +1219,6 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         reading_git: false,
         unread: Vec::new(),
         opened: Vec::new(),
-        folds: Vec::new(),
         quiet: false,
         tern: false,
         asked: None,
@@ -1829,10 +1825,6 @@ impl App {
                 *i < MAX_ENTRIES
             });
             self.opened.retain_mut(|i| {
-                *i = i.wrapping_sub(cut);
-                *i < MAX_ENTRIES
-            });
-            self.folds.retain_mut(|(i, _)| {
                 *i = i.wrapping_sub(cut);
                 *i < MAX_ENTRIES
             });
@@ -9513,7 +9505,6 @@ impl App {
             reading_git: false,
             unread: Vec::new(),
             opened: Vec::new(),
-            folds: Vec::new(),
             quiet: true,
             tern: false,
             asked: None,
