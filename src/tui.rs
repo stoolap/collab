@@ -2093,11 +2093,7 @@ impl App {
         let all = p.author == human && (p.mentions.is_empty() || to_all(&p));
         let mut targets: Vec<usize> = if all { (0..self.agents.len()).collect() } else { Vec::new() };
         targets.retain(|&i| !self.agents[i].removed);
-        let advisors: Vec<usize> = targets
-            .iter()
-            .copied()
-            .filter(|&i| self.agents[i].status != Status::Exited && self.hub.role(&self.agents[i].name) == Some(Role::Advisor))
-            .collect();
+        let advisors: Vec<usize> = targets.iter().copied().filter(|&i| self.plans(&self.agents[i])).collect();
         let plan = !advisors.is_empty();
         if plan {
             targets = advisors;
@@ -7528,10 +7524,16 @@ impl App {
         (shown <= include_str!("tui/logo.svg").matches("<circle").count()).then_some(shown)
     }
 
+    /// Whether `a` takes the user's message to no one, to plan it: an
+    /// advisor in the group whose process has not ended.
+    fn plans(&self, a: &Agent) -> bool {
+        !a.removed && a.status != Status::Exited && self.hub.role(&a.name) == Some(Role::Advisor)
+    }
+
     /// What a message to no one wakes, as on_post wakes it: the advisors
-    /// when the group has one, else everyone.
+    /// when the group has one that runs, else everyone.
     fn wakes(&self) -> &'static str {
-        if self.agents.iter().any(|a| !a.removed && self.hub.role(&a.name) == Some(Role::Advisor)) {
+        if self.agents.iter().any(|a| self.plans(a)) {
             "a message wakes the advisor, who plans it; @name only that member"
         } else {
             "a message wakes everyone, @name only that member"

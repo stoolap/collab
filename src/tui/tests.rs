@@ -3429,6 +3429,10 @@ fn the_user_s_message_to_no_one_wakes_the_advisors_first() {
     let mut w = woken(&mut app);
     w.extend(app.held.drain(..).map(|(n, _, t)| format!("{n}: {t}")));
     assert!(w.len() == 2 && w.iter().all(|t| !t.contains("Plan it")), "{w:?}");
+    // and the tips say so: the advisor that runs is the one they name
+    assert_eq!(app.wakes(), "a message wakes everyone, @name only that member");
+    app.agents[1].status = Status::Idle;
+    assert_eq!(app.wakes(), "a message wakes the advisor, who plans it; @name only that member");
 }
 
 /// #9253 as it came: the roles from the data's file, as a start loads
