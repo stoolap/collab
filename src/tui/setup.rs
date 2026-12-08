@@ -180,14 +180,14 @@ impl Retry {
 struct SignInFrame(Option<(u64, Option<u64>)>);
 
 impl SignInFrame {
-    fn poll(&mut self, step: &mut Step) -> (bool, Option<Provider>) {
+    fn poll(&mut self, step: &mut Step) -> (bool, Option<(Provider, bool)>) {
         let Step::SignIn(window) = step else {
             self.0 = None;
             return (false, None);
         };
         let provider = window.provider;
         match window.poll() {
-            Some(Ok(_)) => (true, Some(provider)),
+            Some(Ok(_)) => (true, Some((provider, window.using_api_key()))),
             Some(Err(error)) => {
                 *step = Step::Error(Retry::SignIn(provider), error);
                 (true, None)
@@ -237,7 +237,7 @@ fn choose(mut show: impl FnMut(&[Route], bool, &Step) -> io::Result<()>, mut inp
         }
         let (changed, signed_in) = sign_in_frame.poll(&mut step);
         dirty |= changed;
-        if let Some(p) = signed_in {
+        if let Some((p, api_key)) = signed_in {
             if let Some(routes) = &mut report {
                 for route in routes {
                     if let Route::Provider(provider, ready) = route
@@ -247,7 +247,7 @@ fn choose(mut show: impl FnMut(&[Route], bool, &Step) -> io::Result<()>, mut inp
                     }
                 }
             }
-            step = load(p);
+            step = if api_key { api_models(p) } else { load(p) };
         }
         if let Step::Loading(p, fetch) = &step {
             let result = match fetch.result.try_recv() {
@@ -292,6 +292,27 @@ fn choose(mut show: impl FnMut(&[Route], bool, &Step) -> io::Result<()>, mut inp
             _ => {}
         }
     }
+}
+
+fn api_models(provider: Provider) -> Step {
+    use crate::harness::openai::{api_key, models};
+    let catalog = crate::paths::collab_home().map_err(|_| "Collab cannot find its credential files.".to_owned()).and_then(|home| api_key::Saved::read(&home));
+    let saved = match catalog {
+        Ok(saved) => saved,
+        Err(error) => return Step::Error(Retry::SignIn(provider), error),
+    };
+    let ids = if std::env::var_os(api_key::ENV).is_some() { None } else { saved.as_ref().and_then(|saved| saved.models.as_deref()) };
+    let available: Arc<[Model]> = models::api_models(ids)
+        .into_iter()
+        .enumerate()
+        .map(|(index, model)| Model {
+            slug: model.slug.to_owned(),
+            display_name: if model.window.is_none() { format!("{} (unknown context window)", model.slug) } else { model.slug.to_owned() },
+            window: model.window,
+            priority: i32::try_from(index).ok(),
+        })
+        .collect();
+    if available.is_empty() { Step::Error(Retry::SignIn(provider), "The API key listed no OpenAI models.".into()) } else { Step::Models(available, 0) }
 }
 
 fn load(p: Provider) -> Step {

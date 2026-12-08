@@ -160,7 +160,7 @@ impl Provider {
     pub const ALL: [Self; 1] = [Self::Codex];
 
     pub fn named(id: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|p| p.id() == id)
+        if id == "openai" { Some(Self::Codex) } else { Self::ALL.into_iter().find(|p| p.id() == id) }
     }
 
     pub const fn id(self) -> &'static str {
@@ -199,7 +199,7 @@ impl Provider {
 
     pub fn in_error(error: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|p| match p {
-            Self::Codex => error.contains("`collab login codex`"),
+            Self::Codex => error.contains("`collab login codex`") || error.contains("`collab login openai`"),
         })
     }
 

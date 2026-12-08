@@ -57,6 +57,7 @@ pub fn run(dir: &Path) -> std::io::Result<bool> {
     let v = output(&exe, &["--version"], None).map(|(ok, v)| if off_path { (ok, format!("{} at {}", first(&v), exe.display())) } else { (ok, v) });
     let mut lines = claude(v, output(&exe, &["auth", "status"], None), key);
     lines.push(chatgpt(crate::harness::login::Provider::Codex.ready()));
+    lines.push(openai_key(crate::harness::openai::api_key::configured()));
     lines.extend(git(output("git", &["--version"], None), output("git", &["rev-parse", "--verify", "HEAD"], Some(root)).is_some_and(|o| o.0), root));
     lines.extend(gh(output("gh", &["--version"], None), output("gh", &["auth", "status"], None).is_some_and(|o| o.0)));
     lines.push(version(update::latest(), update::automatic()));
@@ -185,8 +186,16 @@ fn claude(version: Option<(bool, String)>, auth: Option<(bool, String)>, key: bo
 fn chatgpt(ready: Result<bool, String>) -> Line {
     match ready {
         Ok(true) => line(Mark::Ok, "ChatGPT: signed in", ""),
-        Ok(false) => line(Mark::Warn, "ChatGPT: not signed in: an OpenAI member cannot start", "collab login codex"),
-        Err(e) => line(Mark::Warn, format!("ChatGPT: could not read the sign-in: {e}"), "collab login codex"),
+        Ok(false) => line(Mark::Warn, "ChatGPT: not signed in", "collab login openai"),
+        Err(e) => line(Mark::Warn, format!("ChatGPT: could not read the sign-in: {e}"), "collab login openai"),
+    }
+}
+
+fn openai_key(configured: Result<bool, String>) -> Line {
+    match configured {
+        Ok(true) => line(Mark::Ok, "OpenAI API key: configured (not checked)", ""),
+        Ok(false) => line(Mark::Warn, "OpenAI API key: not configured", "collab login openai --api-key or set OPENAI_API_KEY"),
+        Err(error) => line(Mark::Warn, format!("OpenAI API key: {error}"), "collab login openai --api-key"),
     }
 }
 
@@ -350,7 +359,7 @@ mod tests {
         assert!(none.len() == 1 && none[0].mark == Mark::Bad && none[0].fix.contains("npm install"));
         // ChatGPT: signed in; not signed in; not readable
         assert_eq!(shown(&chatgpt(Ok(true))), "✓ ChatGPT: signed in");
-        assert_eq!(shown(&chatgpt(Ok(false))), "! ChatGPT: not signed in: an OpenAI member cannot start → collab login codex");
+        assert_eq!(shown(&chatgpt(Ok(false))), "! ChatGPT: not signed in → collab login openai");
         assert_eq!(chatgpt(Err("denied".into())).mark, Mark::Warn);
         // git: a repository, or not; gh: signed in or not, or not there
         assert_eq!(git(ok("git version 2.53.0"), true, Path::new("/r"))[1].mark, Mark::Ok);

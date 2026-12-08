@@ -38,10 +38,15 @@ pub(super) fn in_tern(tern: bool) {
 }
 
 const UNOPENED: &str = "The browser did not open on this computer. Copy the sign-in link and open it in your browser.";
+const API_PROMPT: &str = "Enter an OpenAI API key. The OpenAI API bills usage separately.";
+const API_INPUT: &str = "Enter or paste an API key";
+const API_MASK: &str = "••••••••";
+const API_RECORDING: &str = "This session records input. Open a session without TSP recording to enter an API key.";
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Action {
     Begin,
+    ApiKey,
     Open,
     Copy,
     Submit,
@@ -73,6 +78,7 @@ pub(super) struct Window {
     worker: Option<Worker>,
     address: Option<(String, u16)>,
     input: String,
+    api_key: bool,
     submitted: bool,
     invalid: Option<BadAddress>,
     failure: Option<String>,
@@ -154,6 +160,7 @@ impl Window {
             worker: None,
             address: None,
             input: String::new(),
+            api_key: false,
             submitted: false,
             invalid: None,
             failure: None,
@@ -167,6 +174,10 @@ impl Window {
 
     pub(super) fn first_member(provider: Provider) -> Self {
         Self { first_member: true, ..Self::new(provider) }
+    }
+
+    pub(super) fn using_api_key(&self) -> bool {
+        self.api_key
     }
 
     /// Changes only when input, worker progress, or the displayed timer changes.
@@ -222,6 +233,17 @@ impl Window {
     }
 
     pub(super) fn paste(&mut self, address: String) {
+        if self.api_key && !self.submitted && !address.is_empty() {
+            self.failure = if address.len() <= MAX_ADDRESS {
+                self.input = address;
+                None
+            } else {
+                self.input.clear();
+                Some("The OpenAI API key is too long.".into())
+            };
+            self.revision += 1;
+            return;
+        }
         if self.address.is_some() && !self.submitted && !address.is_empty() {
             self.revision += 1;
             // A new address replaces a mistyped or already pasted one.
@@ -242,9 +264,10 @@ impl Window {
     pub(super) fn key(&mut self, key: KeyEvent) -> Option<Action> {
         match key.code {
             KeyCode::Esc => Some(Action::Cancel),
+            KeyCode::Char('k') if !self.api_key && self.worker.is_none() && key.modifiers == KeyModifiers::CONTROL => Some(Action::ApiKey),
             KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => Some(Action::Copy),
             KeyCode::Char('o') if key.modifiers.contains(KeyModifiers::CONTROL) => Some(Action::Open),
-            KeyCode::Enter if self.worker.is_none() => Some(Action::Begin),
+            KeyCode::Enter if self.worker.is_none() && !self.api_key => Some(Action::Begin),
             KeyCode::Enter => Some(Action::Submit),
             KeyCode::Backspace => {
                 if self.input.pop().is_some() {
@@ -253,7 +276,7 @@ impl Window {
                 None
             }
             KeyCode::Char(c)
-                if self.address.is_some()
+                if (self.address.is_some() || self.api_key)
                     && !self.submitted
                     && self.input.len() < MAX_ADDRESS
                     && !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT) =>
@@ -270,7 +293,17 @@ impl Window {
     /// Copy returns only the authorization link, never the return address.
     pub(super) fn act(&mut self, action: Action) -> Option<&str> {
         match action {
-            Action::Begin if self.worker.is_none() => {
+            Action::ApiKey if self.worker.is_none() && !self.api_key => {
+                self.failure = None;
+                if !self.opens_here && std::env::var_os("TERN_TSP_RECORD").is_some() {
+                    self.failure = Some(API_RECORDING.into());
+                } else {
+                    self.api_key = true;
+                    self.input.clear();
+                }
+                self.revision += 1;
+            }
+            Action::Begin if self.worker.is_none() && !self.api_key => {
                 self.failure = self.begin().err();
                 self.revision += 1;
             }
@@ -280,6 +313,10 @@ impl Window {
                 }
             }
             Action::Copy => return self.address.as_ref().map(|(url, _)| url.as_str()),
+            Action::Submit if self.api_key && !self.submitted && !self.input.is_empty() => {
+                self.failure = self.check_key().err();
+                self.revision += 1;
+            }
             Action::Submit if self.address.is_some() && !self.submitted => {
                 if let Some(worker) = &self.worker {
                     self.invalid = None;
@@ -318,6 +355,22 @@ impl Window {
             })
             .map_err(|e| format!("Could not start sign-in: {e}"))?;
         self.worker = Some(Worker { paste, events, stop });
+        Ok(())
+    }
+
+    fn check_key(&mut self) -> Result<(), String> {
+        let input = std::mem::take(&mut self.input);
+        let (output, events) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopped = Arc::clone(&stop);
+        thread::Builder::new()
+            .name("openai-key-check".into())
+            .spawn(move || {
+                let _ = output.send(Event::End(crate::harness::openai::api_key::save_here(input, &stopped)));
+            })
+            .map_err(|_| "Collab could not start the API key check.")?;
+        self.worker = Some(Worker { paste: mpsc::channel().0, events, stop });
+        self.submitted = true;
         Ok(())
     }
 
@@ -391,7 +444,22 @@ impl Window {
         let mut body = ui::col().key("body").gap(ui::Gap::Sm);
         // the link is not shown: its state is this attempt's (astra, task
         // 1006); Open and Copy take it
-        if let Some((url, port)) = &self.address {
+        if self.api_key {
+            let mut field = ui::input().key("field").readonly(true).mono(true).placeholder(API_INPUT);
+            if !self.input.is_empty() || self.submitted {
+                field = field.text(API_MASK);
+            }
+            body = body
+                .child(ui::text(API_PROMPT).key("why"))
+                .child(field)
+                .child(ui::button("Save API key").key("submit").disabled(self.input.is_empty() || self.submitted).on_click(msg(Action::Submit)));
+            if self.submitted {
+                body = body.child(ui::text("Checking the API key…").key("verdict"));
+            }
+            if let Some(failure) = &self.failure {
+                body = body.child(ui::text(ui::span(failure.clone()).style(ui::Token::Error)).key("failure"));
+            }
+        } else if let Some((url, port)) = &self.address {
             let [first, second, left] = self.steps(*port);
             body = body
                 .child(ui::text(first).key("first"))
@@ -433,11 +501,13 @@ impl Window {
             if let Some(failure) = &self.failure {
                 body = body.child(ui::text(ui::span(failure.clone()).style(ui::Token::Error)).key("failure"));
             }
-            body = body.child(ui::button(self.provider.button()).key("begin").variant(ui::ButtonVariant::Primary).on_click(msg(Action::Begin)));
+            body = body
+                .child(ui::button("Sign in with ChatGPT").key("begin").variant(ui::ButtonVariant::Primary).on_click(msg(Action::Begin)))
+                .child(ui::button("Use an API key").key("api-key").on_click(msg(Action::ApiKey)));
         }
         ui::overlay()
             .key("sign-in")
-            .head(format!("Sign in · {}", self.provider.title()))
+            .head("Sign in · OpenAI")
             .size(ui::OverlaySize::Md)
             .modal(true)
             .on_action("close", msg(Action::Cancel))
@@ -454,12 +524,12 @@ impl Window {
             widgets::{Block, Borders, Clear, Paragraph, Wrap},
         };
         let available = frame.area().inner(Margin { horizontal: 2, vertical: 1 });
-        let height = available.height.min(if self.address.is_some() { 22 } else { 10 });
+        let height = available.height.min(if self.address.is_some() { 22 } else { 12 });
         let area = Rect { y: available.y + (available.height - height) / 2, height, ..available };
         if area.width < 4 || area.height < 4 {
             return;
         }
-        let block = Block::default().borders(Borders::ALL).title(format!(" Sign in · {} ", self.provider.title()));
+        let block = Block::default().borders(Borders::ALL).title(" Sign in · OpenAI ");
         let inner = block.inner(area);
         frame.render_widget(Clear, area);
         frame.render_widget(block, area);
@@ -480,7 +550,18 @@ impl Window {
         let link = Style::default().fg(Color::Cyan);
         row(Line::styled(" Cancel [Esc] ", link), Some(Action::Cancel));
         row(Line::raw(""), None);
-        if let Some((_, port)) = &self.address {
+        if self.api_key {
+            row(Line::raw(API_PROMPT), None);
+            row(Line::styled(if self.input.is_empty() && !self.submitted { API_INPUT } else { API_MASK }, Style::default().bg(Color::DarkGray)), None);
+            if self.submitted {
+                row(Line::raw("Checking the API key…"), None);
+            } else if !self.input.is_empty() {
+                row(Line::styled(" Save API key [Enter] ", link), Some(Action::Submit));
+            }
+            if let Some(failure) = &self.failure {
+                row(Line::styled(failure, Style::default().fg(Color::Red)), None);
+            }
+        } else if let Some((_, port)) = &self.address {
             let [first, second, left] = self.steps(*port);
             row(Line::raw(first), None);
             row(Line::styled(" Open sign-in page [Ctrl+O] ", link), Some(Action::Open));
@@ -513,7 +594,8 @@ impl Window {
                 row(Line::raw(line), None);
             }
             row(Line::raw(""), None);
-            row(Line::styled(format!(" {} [Enter] ", self.provider.button()), link), Some(Action::Begin));
+            row(Line::styled(" Sign in with ChatGPT [Enter] ", link), Some(Action::Begin));
+            row(Line::styled(" Use an API key [Ctrl+K] ", link), Some(Action::ApiKey));
             if let Some(failure) = &self.failure {
                 row(Line::styled(failure, Style::default().fg(Color::Red)), None);
             }
@@ -537,6 +619,26 @@ mod tests {
         tui::{App, Ev, tsp::Msg},
     };
 
+    #[test]
+    #[ignore = "local sign-in frame measurement"]
+    fn sign_in_choice_cost() {
+        let window = Window::new(Provider::Codex);
+        let draw = || std::hint::black_box(window.tern(&["ann", "bob"], |_| ()));
+        drop(draw());
+        let n: u64 = std::env::var("N").ok().and_then(|n| n.parse().ok()).unwrap_or(12_000);
+        let (allocs, bytes) = (crate::ALLOCS.load(Ordering::Relaxed), crate::ALLOC_BYTES.load(Ordering::Relaxed));
+        let start = Instant::now();
+        for _ in 0..n {
+            drop(draw());
+        }
+        println!(
+            "{:.1} allocs, {:.1} B, {:.1} ns per frame",
+            (crate::ALLOCS.load(Ordering::Relaxed) - allocs) as f64 / n.max(1) as f64,
+            (crate::ALLOC_BYTES.load(Ordering::Relaxed) - bytes) as f64 / n.max(1) as f64,
+            start.elapsed().as_nanos() as f64 / n.max(1) as f64,
+        );
+    }
+
     fn waiting() -> (App, [mpsc::Receiver<()>; 2]) {
         let mut app = App::offline(&["ann", "bob"]);
         let replies = std::array::from_fn(|i| {
@@ -554,6 +656,38 @@ mod tests {
         let (send, events) = mpsc::channel();
         app.sign_in.as_mut().unwrap().window.worker = Some(Worker { stop: Arc::clone(&stop), paste, events });
         (stop, send, returned)
+    }
+
+    #[test]
+    fn the_api_key_stays_in_the_sign_in_window_and_a_refusal_keeps_it_open() {
+        let mut app = App::offline(&["ann"]);
+        app.input.set("keep the draft".into());
+        app.open_sign_in(Provider::Codex);
+        let tern = |app: &App| serde_json::to_string(&app.sign_in.as_ref().unwrap().window.tern(&[], |_| ()).to_json()).unwrap();
+        let view = tern(&app);
+        assert!(view.contains("Sign in with ChatGPT") && view.contains("Use an API key"));
+        let window = &mut app.sign_in.as_mut().unwrap().window;
+        window.opens_here = true;
+        app.key(KeyEvent::new(KeyCode::Char('k'), KeyModifiers::CONTROL));
+        let secret = "sk-test-1045-hidden";
+        app.handle(Ev::Paste(secret.into()));
+        let view = tern(&app);
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        term.draw(|f| app.draw(f)).unwrap();
+        let frame = crate::tui::buffer_text(term.backend().buffer(), false);
+        assert!(view.contains(API_MASK) && frame.contains(API_MASK));
+        assert!(!view.contains(secret) && !frame.contains(secret));
+        assert_eq!(app.sign_in.as_ref().unwrap().window.input, secret);
+        assert!(app.entries.iter().all(|e| !e.text.contains(secret)));
+        let (_, send, _) = attach(&mut app);
+        send.send(Event::End(Err("OpenAI did not accept the API key (HTTP 401).".into()))).unwrap();
+        app.poll_sign_in();
+        let view = tern(&app);
+        assert!(view.contains("HTTP 401") && !view.contains(secret));
+        assert!(app.sign_in.as_ref().unwrap().window.input.is_empty());
+        app.key(KeyEvent::from(KeyCode::Esc));
+        assert!(app.sign_in.is_none());
+        assert_eq!(app.input.text(), "keep the draft");
     }
 
     #[test]

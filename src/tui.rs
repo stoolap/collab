@@ -936,8 +936,8 @@ const COMMANDS: &[(&str, &str)] = &[
         "ask a member aside, even mid-turn: a fork of its conversation answers without tools; neither it nor the group sees it; the next carries its last 3 (/btw @name alone forgets them)",
     ),
     ("/spawn name", "add a member while the group runs; a model after the name: on it"),
-    ("/login provider", "sign in to a model provider without leaving collab"),
-    ("/logout provider", "sign out of a model provider; its members stay, do nothing and keep what comes for them until you sign in again"),
+    ("/login openai", "sign in with ChatGPT or save an OpenAI API key"),
+    ("/logout openai", "choose to sign out of ChatGPT or remove the saved OpenAI API key"),
     ("/kill @name", "stop a member and take it out; its claimed tasks reopen"),
     ("/rename …", "rename a member: /rename @ann bea; name the session: /rename <title>; /rename - takes its name away"),
     ("/restart", "build collab if it is this project's, then stop every member and start again; members go on with their conversations"),
@@ -4595,7 +4595,7 @@ impl App {
             }
             "/login" => match harness::login::Provider::named(rest) {
                 Some(provider) => self.open_sign_in(provider),
-                None => self.info(format!("/login provider: {}", harness::login::Provider::ALL.map(|p| p.id()).join(", "))),
+                None => self.info("Use /login openai to sign in with ChatGPT or save an API key.".into()),
             },
             "/logout" => self.logout(rest),
             "/uses" => self.uses(),
@@ -5682,8 +5682,22 @@ impl App {
     /// out. No member is removed: the OpenAI ones stop until the person
     /// signs in again (semih #10487).
     fn logout(&mut self, rest: &str) {
-        let Some(provider) = harness::login::Provider::named(rest) else {
-            return self.info(format!("/logout provider: {}", harness::login::Provider::ALL.map(|p| p.id()).join(", ")));
+        match rest {
+            "openai --api-key" => {
+                self.logout_ask = None;
+                return match harness::openai::api_key::remove_here() {
+                    Ok(note) => self.info(note),
+                    Err(error) => self.error(error),
+                };
+            }
+            "openai" => {
+                self.logout_ask = None;
+                return self.info("Use /logout openai --chatgpt to sign out of ChatGPT. Use /logout openai --api-key to remove the saved API key.".into());
+            }
+            _ => {}
+        }
+        let Some(provider) = harness::login::Provider::named(if rest == "openai --chatgpt" { "openai" } else { rest }) else {
+            return self.info("Use /logout openai to choose which credential to remove.".into());
         };
         // one at a time: a second would take the stop /stop @all gives the
         // first (astra #10613)
@@ -5714,7 +5728,7 @@ impl App {
                 1 => said.push_str(" 1 of them works now: its turn stops."),
                 w => said.push_str(&format!(" {w} of them work now: their turns stop.")),
             }
-            return self.info(format!("{said} Type /logout {} again in {} s to confirm.", provider.id(), LOGOUT_ASK.as_secs()));
+            return self.info(format!("{said} Type /logout {rest} again in {} s to confirm.", LOGOUT_ASK.as_secs()));
         }
         self.logout_ask = None;
         let Some(tx) = self.tx.clone() else { return };

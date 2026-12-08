@@ -245,14 +245,23 @@ chat, the same panels as tern's windows.
 
 ## OpenAI members
 
-OpenAI members use collab's own harness and your ChatGPT plan. In
-collab, enter `/login codex` to open **Sign in · ChatGPT**. From a shell,
-use `collab login codex`, or `collab login codex --no-browser` on a host
+OpenAI members use collab's own harness. In collab, enter `/login openai`
+and choose **Sign in with ChatGPT** or **Use an API key**. From a shell,
+use `collab login openai`, or `collab login openai --no-browser` on a host
 without a browser. With `--no-browser`, open the printed sign-in link in
 a browser on any machine and allow collab. If the browser cannot reach
 the loopback return page, copy the full address from its address bar and
 paste it at the prompt. Paste it only into the sign-in prompt, not into
 the group chat.
+
+For the API, use `collab login openai --api-key` or set `OPENAI_API_KEY`.
+The command and the sign-in window hide the input and check the key before
+saving it. The environment variable is not copied to disk. If set, it
+takes precedence over the saved key. The saved key is in
+`~/.collab/openai-api-key.json`, or under `COLLAB_HOME`. On Unix the file
+has mode 0600. Commands that run as your user can still read your files
+or inherit an environment key. Do not enter a key while Tern records the
+window: Tern's optional recording includes passwords and other input.
 
 Choose an `openai/` model from the picker (`/model @alice`) or use a model
 slug listed for your account, for example:
@@ -270,11 +279,16 @@ in, the sign-in window names the waiting member and tells you whether the
 sign-in is missing or can no longer be used. After sign-in, collab
 continues the waiting message.
 
-Use `collab logout codex` to sign out from a shell. It removes local
+Use `collab logout openai --chatgpt` to sign out from a shell. It removes local
 tokens and tries to revoke the sign-in at OpenAI. The local credential
 file is `~/.collab/codex-login.json`; `~/.collab/codex-models.json` is the
 model list cache. Both are relative to `COLLAB_HOME` when set. Do not share
 the credential file.
+
+Use `collab logout openai --api-key` to remove the saved API key. It
+does not unset `OPENAI_API_KEY`. The same options work with `/logout` in
+collab. `collab login codex` and `collab logout codex` remain aliases for
+the ChatGPT commands.
 
 ### OpenAI token usage by task
 

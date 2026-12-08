@@ -20,6 +20,60 @@ use collab::hub::valid_name;
 use collab::paths::Paths;
 use collab::{server, shim, tui};
 
+fn login_api_key() -> std::io::Result<()> {
+    use crossterm::{event, terminal};
+    use std::io::{self, IsTerminal, Write};
+
+    if !io::stdin().is_terminal() || !io::stderr().is_terminal() {
+        return Err(bad("Enter the API key in an interactive terminal.".into()));
+    }
+    struct Restore;
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let _ = crossterm::execute!(std::io::stderr(), event::DisableBracketedPaste);
+            let _ = crossterm::terminal::disable_raw_mode();
+        }
+    }
+
+    let key = {
+        terminal::enable_raw_mode()?;
+        let _restore = Restore;
+        let mut out = io::stderr();
+        crossterm::execute!(out, event::EnableBracketedPaste)?;
+        write!(out, "OpenAI API key (input is hidden): ")?;
+        out.flush()?;
+        let mut key = String::new();
+        loop {
+            match event::read()? {
+                event::Event::Key(k) if k.kind != event::KeyEventKind::Release => match k.code {
+                    event::KeyCode::Enter => break Some(key),
+                    event::KeyCode::Esc => break None,
+                    event::KeyCode::Char('c' | 'd') if k.modifiers.contains(event::KeyModifiers::CONTROL) => break None,
+                    event::KeyCode::Backspace => {
+                        key.pop();
+                    }
+                    event::KeyCode::Char(c) if !k.modifiers.intersects(event::KeyModifiers::CONTROL | event::KeyModifiers::ALT) => {
+                        key.push(c);
+                    }
+                    _ => {}
+                },
+                event::Event::Paste(paste) => key.push_str(&paste),
+                _ => {}
+            }
+            if key.len() > 16 * 1024 {
+                return Err(bad("The OpenAI API key is too long.".into()));
+            }
+        }
+    };
+    eprintln!();
+    if let Some(key) = key {
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let note = collab::harness::openai::api_key::save_here(key, &stop).map_err(bad)?;
+        println!("{note}");
+    }
+    Ok(())
+}
+
 #[global_allocator]
 static GLOBAL: stoolap_jemalloc::Jemalloc = stoolap_jemalloc::Jemalloc::new();
 
@@ -169,11 +223,11 @@ example:
     (
         "Tools",
         "login",
-        "sign in with ChatGPT for OpenAI members",
+        "sign in with ChatGPT or save an OpenAI API key",
         "\
-usage: collab login codex [--no-browser]
+usage: collab login openai [--no-browser | --api-key]
 
-Signs in with ChatGPT in a browser, so that collab's own Codex members use
+Signs in with ChatGPT in a browser, so that OpenAI members use
 your ChatGPT plan. collab registers as its own app the first time; the tokens
 stay in collab's home (~/.collab/codex-login.json), yours alone, and collab
 refreshes them.
@@ -183,6 +237,10 @@ the address in a browser on any machine, sign in, and paste here the address
 the browser ends on. Its page does not open there; this is expected.
 
   --no-browser   open no browser here, only print the steps
+  --api-key      enter an API key without echo. API use is billed separately.
+
+For API use, you can also set OPENAI_API_KEY instead of saving a key.
+`collab login codex` remains an alias for ChatGPT sign-in.
 
 With `ssh -L 1455:127.0.0.1:1455 HOST`, a browser on your machine reaches
 collab on HOST, and no paste is needed.",
@@ -190,11 +248,13 @@ collab on HOST, and no paste is needed.",
     (
         "Tools",
         "logout",
-        "sign out of ChatGPT for OpenAI members",
+        "sign out of ChatGPT or remove the saved OpenAI API key",
         "\
-usage: collab logout codex
+usage: collab logout openai --chatgpt | --api-key
 
-Revokes the ChatGPT sign-in at OpenAI and removes its tokens here.",
+--chatgpt revokes the ChatGPT sign-in and removes its tokens here.
+--api-key removes the saved key. It does not unset OPENAI_API_KEY.
+`collab logout codex` remains an alias for ChatGPT sign-out.",
     ),
     ("Tools", "version", "print collab's version (also --version, -V)", "usage: collab version\n\nPrints collab's version."),
     (
@@ -287,11 +347,16 @@ fn main() -> ExitCode {
         }),
         Some("hook") if (2..=3).contains(&args.len()) => hook(&args[1], args.get(2).map(String::as_str)),
         Some("update") if args.len() == 1 => update(),
-        Some("login") if args[1..] == ["codex"] || args[1..] == ["codex", "--no-browser"] => {
+        Some("login") if args[1..] == ["openai", "--api-key"] => login_api_key(),
+        Some("login") if matches!(args.get(1).map(String::as_str), Some("codex" | "openai"))
+            && (args.len() == 2 || args[2..] == ["--no-browser"]) => {
             let stop = std::sync::atomic::AtomicBool::new(false);
             collab::harness::openai::login::sign_in(&mut std::io::stdout(), args.len() == 2, &stop).map_err(bad)
         }
-        Some("logout") if args[1..] == ["codex"] => {
+        Some("logout") if args[1..] == ["openai", "--api-key"] => {
+            collab::harness::openai::api_key::remove_here().map(|note| println!("{note}")).map_err(bad)
+        }
+        Some("logout") if args[1..] == ["codex"] || args[1..] == ["openai", "--chatgpt"] => {
             let stop = std::sync::atomic::AtomicBool::new(false);
             collab::harness::openai::login::sign_out(&mut std::io::stdout(), &stop).map_err(bad)
         }

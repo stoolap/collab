@@ -197,7 +197,19 @@ def clipboard_flow(root, out, command, server, terminal, no_url_quotes):
             ctl("type", "@all say ready")
             shown("@all say ready")
             key("Return")
-            shown("Continue with ChatGPT")
+            shown("Sign in with ChatGPT")
+            if os.environ.get("COLLAB_API_KEY_SHOTS"):
+                capture("openai-choices", "Use an API key", ())
+                if terminal:
+                    ctl("click", "130", "377")
+                else:
+                    ctl("click", "431", "433")
+                shown("Save API key" if not terminal else "Enter or paste an API key")
+                fake = "sk-test-1045-never-show"
+                paste(fake, "••••••••")
+                capture("openai-key-masked", "••••••••", (fake,))
+                assert not server.exchanges, "The shot must not submit a key"
+                return
             key("Return")
             shown("Copy sign-in link")
             # Open: the terminal opens the link on collab's machine as it is
@@ -234,7 +246,7 @@ def clipboard_flow(root, out, command, server, terminal, no_url_quotes):
 
             paste(address("refuse"))
             key("Return")
-            shown("Continue with ChatGPT")
+            shown("Sign in with ChatGPT")
             ctl("shot", "failure")
             key("Return")
             shown("Copy sign-in link")
@@ -297,7 +309,8 @@ def shot(binary, out, terminal, no_url_quotes=False):
             command = f"cd {shlex.quote(str(root))} && {shlex.join(cmd)}"
             profile = "terminal" if terminal else "tern-no-url-quotes" if no_url_quotes else "tern"
             clipboard_flow(root, out / profile, command, server, terminal, no_url_quotes)
-            assert sorted(server.sessions.values()) == [1, 1], server.sessions
+            if not os.environ.get("COLLAB_API_KEY_SHOTS"):
+                assert sorted(server.sessions.values()) == [1, 1], server.sessions
         finally:
             server.shutdown()
             thread.join()

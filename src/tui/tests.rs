@@ -5349,7 +5349,7 @@ fn a_sign_out_stops_the_openai_members_and_keeps_what_comes_for_them() {
     assert_eq!(reviews(&app, "ann"), [1]);
     let last = |app: &App| app.entries.last().unwrap().text.clone();
     app.submit("/logout");
-    assert_eq!(last(&app), "/logout provider: codex");
+    assert_eq!(last(&app), "Use /logout openai to choose which credential to remove.");
     let asked =
         "1 OpenAI member stops until you sign in again. Nothing is removed. 1 of them works now: its turn stops. Type /logout codex again in 60 s to confirm.";
     app.submit("/logout codex");

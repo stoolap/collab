@@ -111,6 +111,36 @@ pub enum Checked {
     ListDenied,
 }
 
+/// Shared by the command and both sign-in front ends. No error includes input.
+pub fn save_here(input: String, stop: &AtomicBool) -> Result<String, String> {
+    let key = ApiKey::parse(input)?;
+    let home = crate::paths::collab_home().map_err(|_| "Collab cannot find its credential files.")?;
+    let checked = check_and_save(&home, key, stop)?;
+    Ok(match checked {
+        Checked::Listed => "OpenAI API key saved.",
+        Checked::ListDenied => "OpenAI API key saved. The key cannot list models.",
+    }
+    .into())
+}
+
+pub fn remove_here() -> Result<String, String> {
+    let home = crate::paths::collab_home().map_err(|_| "Collab cannot find its credential files.")?;
+    let mut note = if Saved::remove(&home)? { "Saved OpenAI API key removed." } else { "There is no saved OpenAI API key." }.to_owned();
+    if std::env::var_os(ENV).is_some() {
+        note.push_str(" OPENAI_API_KEY is still set in the environment.");
+    }
+    Ok(note)
+}
+
+pub fn configured() -> Result<bool, String> {
+    if let Some(value) = std::env::var_os(ENV) {
+        let value = value.into_string().map_err(|_| "OPENAI_API_KEY is not valid text.")?;
+        return ApiKey::parse(value).map(|_| true).map_err(str::to_owned);
+    }
+    let home = crate::paths::collab_home().map_err(|_| "Collab cannot find its credential files.")?;
+    Ok(Saved::read(&home)?.is_some())
+}
+
 /// Test the key once before replacing the saved credential. Send a real
 /// key only to the official endpoint, never to the plan's local proxy.
 pub fn check_and_save(home: &Path, key: ApiKey, stop: &AtomicBool) -> Result<Checked, String> {
