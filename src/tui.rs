@@ -2091,11 +2091,19 @@ impl App {
         // someone (#9253); one with no @ is read no further
         let to_all = |p: &Posted| p.mentions.iter().any(|m| m == "all") && (!p.body.contains('@') || !self.hub.addresses(&p.body));
         let all = p.author == human && (p.mentions.is_empty() || to_all(&p));
-        let mut targets: Vec<usize> = if all { (0..self.agents.len()).collect() } else { Vec::new() };
+        // a member's design that mentions no one is for the advisors
+        // alone: it wakes no one when none runs, nor when its author is
+        // one, whose design is for the others to read (plan #9215)
+        let design = p.kind == "design" && p.author != human && p.mentions.is_empty();
+        let mut targets: Vec<usize> = if all || design { (0..self.agents.len()).collect() } else { Vec::new() };
         targets.retain(|&i| !self.agents[i].removed);
-        let advisors: Vec<usize> = targets.iter().copied().filter(|&i| self.plans(&self.agents[i])).collect();
-        let plan = !advisors.is_empty();
-        if plan {
+        let advisors: Vec<usize> = if design && self.hub.role(&p.author) == Some(Role::Advisor) {
+            Vec::new()
+        } else {
+            targets.iter().copied().filter(|&i| self.plans(&self.agents[i])).collect()
+        };
+        let plan = all && !advisors.is_empty();
+        if plan || design {
             targets = advisors;
         }
         for m in p.mentions.iter().filter(|_| !all) {

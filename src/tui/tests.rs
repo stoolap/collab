@@ -3343,6 +3343,49 @@ fn a_post_has_no_line_of_whom_it_reached_and_a_done_task_says_what_it_took() {
 }
 
 #[test]
+fn a_member_s_design_wakes_only_the_advisor() {
+    let mut app = App::offline(&["alice", "bob", "carol"]);
+    for a in &mut app.agents {
+        a.status = Status::Working;
+    }
+    let design = |app: &mut App, author: &str, body: &str, mentions: &[&str]| {
+        let id = app.hub.post(author, "design", body).unwrap();
+        app.posted(Posted {
+            id,
+            author: author.into(),
+            kind: "design".into(),
+            body: body.into(),
+            mentions: mentions.iter().map(|m| m.to_string()).collect(),
+            about: Default::default(),
+        });
+        let mut out = Vec::new();
+        for a in &mut app.agents {
+            out.extend(a.queue.drain(..).map(|(_, t)| format!("{}: {t}", a.name)));
+        }
+        out
+    };
+    // no advisor: no one
+    assert_eq!(design(&mut app, "alice", "the wire format", &[]), Vec::<String>::new());
+    // an advisor: only it, with no plan to make (plan #9215)
+    app.hub.set_role("bob", Some(Role::Advisor));
+    let w = design(&mut app, "alice", "the wire format", &[]);
+    assert!(w.len() == 1 && w[0].starts_with("bob: ") && w[0].contains("wrote to you") && !w[0].contains("Plan it"), "{w:?}");
+    // the advisor's own: no one
+    assert_eq!(design(&mut app, "bob", "the store", &[]), Vec::<String>::new());
+    // a mention: as any post
+    let w = design(&mut app, "alice", "@carol the prompt", &["carol"]);
+    assert!(w.len() == 1 && w[0].starts_with("carol: "), "{w:?}");
+    // two advisors: one's own design wakes not the other (astra #9311),
+    // and its @name still does
+    app.hub.set_role("alice", Some(Role::Advisor));
+    assert_eq!(design(&mut app, "alice", "the store", &[]), Vec::<String>::new());
+    let w = design(&mut app, "alice", "@bob the store", &["bob"]);
+    assert!(w.len() == 1 && w[0].starts_with("bob: "), "{w:?}");
+    // no plan mode for its author
+    assert!(!app.agents[0].planning && !app.hub.write(|s| s.planning("alice")).unwrap());
+}
+
+#[test]
 fn the_user_s_message_to_no_one_wakes_the_advisors_first() {
     let mut app = App::offline(&["alice", "bob", "carol"]);
     // at work, so each wake waits in its queue
