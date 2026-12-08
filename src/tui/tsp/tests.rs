@@ -1452,9 +1452,22 @@ fn a_member_s_steps_in_a_row_fold_to_one_head_of_their_own() {
     assert_eq!(nodes[2].props()["collapsed"], false);
     assert!(nodes[2].to_json().to_string().contains("@alice · 2 steps"));
     assert_eq!(cards(&app, 1), (serde_json::json!(false), 2));
-    // opened, the closed one has its cards; closed again, tern hides them
-    app.on_msg(Msg::Unfold(0, true));
+    // opened, the closed one has its cards; a card of it opened and closed
+    // leaves it open; closed again, it builds none of them
+    let at = |app: &App, path: &str| app.entries.iter().position(|e| e.text.contains(path)).unwrap();
+    let (first, second) = (at(&app, "/x/1.rs"), at(&app, "/x/2.rs"));
+    app.on_msg(Msg::Fold(first, true));
     assert_eq!(cards(&app, 0), (serde_json::json!(false), 2));
+    app.on_msg(Msg::Unfold(second, true));
+    app.on_msg(Msg::Unfold(second, false));
+    assert_eq!(cards(&app, 0), (serde_json::json!(false), 2));
+    app.on_msg(Msg::Fold(first, false));
+    assert_eq!(cards(&app, 0), (serde_json::json!(true), 0));
+    // the running one closes on a click, and stays closed as it goes on
+    app.on_msg(Msg::Fold(at(&app, "/x/4.rs"), false));
+    assert_eq!(cards(&app, 1), (serde_json::json!(true), 0));
+    app.agent_event(0, AgentEvent::ToolUse { id: "6".into(), name: "Bash".into(), input: serde_json::json!({ "command": "sleep 8" }) });
+    assert_eq!(cards(&app, 1), (serde_json::json!(true), 0));
 }
 
 #[test]

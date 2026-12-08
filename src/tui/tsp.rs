@@ -369,6 +369,8 @@ pub(super) enum Msg {
     /// A tool card or run opened (true) or closed: an old one carries its
     /// output from its first opening.
     Unfold(usize, bool),
+    /// A member's run of steps, by its first entry, opened (true) or closed.
+    Fold(usize, bool),
     /// A row of My messages: its post whole in the sheet; none, the list.
     Read(Option<usize>),
     /// An option of a poll card: the poll, the option's number.
@@ -538,6 +540,10 @@ impl App {
                     self.opened.retain(|&o| o != i);
                 }
             }
+            Msg::Fold(i, open) => match self.folds.iter_mut().find(|f| f.0 == i) {
+                Some(f) => f.1 = open,
+                None => self.folds.push((i, open)),
+            },
             Msg::Later(id) => {
                 self.put_off.insert(id);
             }
@@ -3960,7 +3966,7 @@ impl App {
     /// section whose head folds them to one line, and opens to their cards.
     /// tern's own fold of a run (Fold work) kept a closed run of up to six
     /// calls whole and put members' calls in one run (task 968). A run
-    /// that still works stays open.
+    /// that still works is open until the person closes it.
     fn steps(&self, run: &[usize], latest: Option<usize>) -> Node<Msg> {
         let first = run[0];
         if run.len() == 1 {
@@ -3969,7 +3975,10 @@ impl App {
         let e = &self.entries[first];
         // a closed run's cards are not built: tern shows none of them, and
         // opening it asks for them
-        let open = self.opened.contains(&first) || run.iter().any(|&i| self.entries[i].kind == Kind::Tool(ToolState::Running));
+        let open = match self.folds.iter().find(|f| f.0 == first) {
+            Some(f) => f.1,
+            None => run.iter().any(|&i| self.entries[i].kind == Kind::Tool(ToolState::Running)),
+        };
         // what its edits change, as the head of tern's fold said it
         let (mut add, mut del) = (0, 0);
         for (mark, _) in run.iter().flat_map(|&i| &self.entries[i].diff) {
@@ -3986,7 +3995,7 @@ impl App {
         if del > 0 {
             head.push(Span::new(format!(" −{del}")).style(ui::Token::Error));
         }
-        let mut s = ui::section().key(format!("steps{first}")).collapsible(true).collapsed(!open).head(head).on_toggle(move |c| Msg::Unfold(first, !c));
+        let mut s = ui::section().key(format!("steps{first}")).collapsible(true).collapsed(!open).head(head).on_toggle(move |c| Msg::Fold(first, !c));
         if open {
             s = s.children(run.iter().map(|&i| self.node(i, false, Some(i) == latest)));
         }
