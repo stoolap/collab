@@ -41,7 +41,22 @@ pub fn view(
     if path.is_empty() {
         return Err("the call has no path.".into());
     }
-    let at = dir.join(path).canonicalize().map_err(|e| format!("{path} cannot be read: {e}."))?;
+    // opened without a wait: a FIFO with no writer would block the open
+    // (astra #10170); its handle then shows it is no file
+    let mut open = std::fs::OpenOptions::new();
+    open.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut open, libc::O_NONBLOCK);
+    let cannot = |e: std::io::Error| format!("{path} cannot be read: {e}.");
+    // opened before its permission is asked: the file read is the file
+    // asked for, even if the path leads elsewhere once the card is
+    // answered (astra, task 1010); the real path must name that file
+    let mut file = open.open(dir.join(path)).map_err(cannot)?;
+    let meta = file.metadata().map_err(cannot)?;
+    let at = dir.join(path).canonicalize().map_err(cannot)?;
+    if !same(&meta, &std::fs::metadata(&at).map_err(cannot)?) {
+        return Err(format!("{path} changed while it was opened."));
+    }
     let inside = ["worktrees", "shots"].iter().any(|d| data.join(d).canonicalize().is_ok_and(|root| at.starts_with(root)));
     if !inside {
         outside(&at)?;
@@ -49,14 +64,6 @@ pub fn view(
     if stopped() {
         return Err("the person stopped the turn.".into());
     }
-    // opened without a wait: a FIFO with no writer would block the open
-    // (astra #10170); its handle then shows it is no file
-    let mut open = std::fs::OpenOptions::new();
-    open.read(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut open, libc::O_NONBLOCK);
-    let mut file = open.open(&at).map_err(|e| format!("{path} cannot be read: {e}."))?;
-    let meta = file.metadata().map_err(|e| format!("{path} cannot be read: {e}."))?;
     if !meta.is_file() {
         return Err(format!("{path} is not a file."));
     }
@@ -90,6 +97,18 @@ pub fn view(
     url.push_str(";base64,");
     crate::tui::base64(&bytes, &mut url);
     Ok((format!("{path}: {}, {} bytes", kind.to_uppercase(), bytes.len()), url))
+}
+
+/// Whether two looks at a file see the same file: its device and inode.
+#[cfg(unix)]
+fn same(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    (a.dev(), a.ino()) == (b.dev(), b.ino())
+}
+
+#[cfg(not(unix))]
+fn same(_: &std::fs::Metadata, _: &std::fs::Metadata) -> bool {
+    true
 }
 
 #[cfg(test)]
@@ -185,6 +204,38 @@ mod tests {
         }
         let real = o.canonicalize().unwrap();
         assert_eq!(asked, [real.clone(), real.clone(), real]);
+    }
+
+    /// A file replaced, or a link turned to another file, while its card
+    /// waits: the file asked for is the one read, never the new one.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_changed_while_asked_is_not_the_one_read() {
+        let (data, dir) = data();
+        let outside = tempfile::tempdir().unwrap();
+        let o = outside.path().join("o.png");
+        std::fs::write(&o, PNG).unwrap();
+        let other = outside.path().join("other.jpg");
+        std::fs::write(&other, b"\xff\xd8\xff\xe0jpeg").unwrap();
+        std::os::unix::fs::symlink(&o, dir.join("link.png")).unwrap();
+        // the file at the path is replaced
+        let mut swap = |_: &Path| {
+            let new = outside.path().join("new.png");
+            std::fs::copy(&other, &new).unwrap();
+            std::fs::rename(&new, &o).unwrap();
+            Ok(())
+        };
+        let (said, url) = view(o.to_str().unwrap(), &dir, data.path(), 100, &on, &mut swap).unwrap();
+        assert_eq!((said.ends_with(": PNG, 12 bytes"), url.as_str()), (true, "data:image/png;base64,iVBORw0KGgpyZXN0"));
+        // the link is turned to another file
+        std::fs::write(&o, PNG).unwrap();
+        let mut turn = |_: &Path| {
+            std::fs::remove_file(dir.join("link.png")).unwrap();
+            std::os::unix::fs::symlink(&other, dir.join("link.png")).unwrap();
+            Ok(())
+        };
+        let (said, url) = view("link.png", &dir, data.path(), 100, &on, &mut turn).unwrap();
+        assert_eq!((said.as_str(), url.as_str()), ("link.png: PNG, 12 bytes", "data:image/png;base64,iVBORw0KGgpyZXN0"));
     }
 
     /// /stop before the read and while it reads (each chunk looks).
