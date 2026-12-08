@@ -569,6 +569,11 @@ impl Hub {
         Ok((first, n))
     }
 
+    /// The id the next message gets: it moves with each one written.
+    pub fn next_msg(&self) -> i64 {
+        self.lock().next_msg
+    }
+
     /// collab's last `limit` notices of tasks' ways to the main checkout,
     /// for the Tape's task lanes.
     pub fn flow(&self, limit: i64, out: &mut Vec<(String, String, i64, About)>) -> stoolap::Result<()> {

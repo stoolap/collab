@@ -716,6 +716,9 @@ struct App {
     /// tern's checklist of the board, kept with the board it was made from:
     /// it reads the parts done since, which only a new board changes.
     phases: std::cell::RefCell<(String, Option<serde_json::Value>)>,
+    /// The Tape's task lanes, kept with the id the next message was to get
+    /// when they were read: only a new message changes them.
+    flow_lanes: std::cell::RefCell<(i64, Vec<tsp::TaskLane>)>,
     /// The repository's pull requests and issues for `#`, read by gh in the
     /// background when `#` is typed.
     gh_refs: std::cell::RefCell<refs::Cache>,
@@ -1145,6 +1148,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool) -> 
         paused: false,
         retries: HashMap::new(),
         phases: Default::default(),
+        flow_lanes: Default::default(),
         gh_refs: Default::default(),
     };
     // a new group's rules, the corrections said most often; the person's
@@ -8819,6 +8823,7 @@ impl App {
             paused: false,
             retries: HashMap::new(),
             phases: Default::default(),
+            flow_lanes: Default::default(),
             gh_refs: Default::default(),
         }
     }

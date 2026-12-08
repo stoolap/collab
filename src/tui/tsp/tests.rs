@@ -388,6 +388,8 @@ fn tray_cost() {
     if native {
         measure("tern Spend", &|| drop(app.spend()));
     }
+    // the Work Tape's lanes, each frame it is open (task 1003)
+    measure("tape lanes", &|| drop(app.tape_lanes()));
 }
 
 /// What the model pickers cost each frame with 20 native models kept
@@ -3182,6 +3184,21 @@ fn the_members_are_tern_tray_over_the_composer() {
     app.settle(ix, AskState::Denied);
     let span = tape(&app)["c"][0]["c"][1]["p"].clone();
     assert!(span["state"] == "err" && span["t1"].as_u64() >= span["t0"].as_u64(), "{span}");
+}
+
+#[test]
+fn the_tape_s_task_lanes_are_read_again_only_after_a_new_message() {
+    let app = app();
+    let tasks = |app: &App| app.tape_lanes().2.into_iter().filter(|l| !l.member).map(|l| l.key).collect::<Vec<_>>();
+    app.hub.post(crate::hub::SYSTEM, "claim", "@ann claimed task 7: Lexer").unwrap();
+    assert_eq!(tasks(&app), ["task 7"]);
+    let kept = app.flow_lanes.borrow().0;
+    assert_eq!(tasks(&app), ["task 7"]);
+    assert_eq!(app.flow_lanes.borrow().0, kept);
+    // the next notice is on the next frame
+    app.hub.post(crate::hub::SYSTEM, "claim", "@bob claimed task 8: Parser").unwrap();
+    assert_eq!(tasks(&app), ["task 7", "task 8"]);
+    assert!(app.flow_lanes.borrow().0 > kept);
 }
 
 #[test]

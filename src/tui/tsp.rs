@@ -133,7 +133,7 @@ type Slots = Vec<(String, Vec<u32>)>;
 /// A task's way to the main checkout on the Tape: its owner, its stages
 /// (label, start, end once over, failed), and how it ended.
 #[derive(Debug, Default, PartialEq)]
-struct TaskLane {
+pub(super) struct TaskLane {
     id: i64,
     owner: String,
     stages: Vec<(String, i64, Option<i64>, bool)>,
@@ -2103,11 +2103,18 @@ impl App {
         // a lane per task the group moved since the stream began: where its
         // time went, at work, in its check, in review, waiting for its merge
         let began = self.entries.first().map_or(now, |e| ms(e.since)) as i64;
-        let mut flow = Vec::new();
-        let _ = self.hub.flow(TAPE_FLOW, &mut flow);
-        let mut tasks = task_lanes(&flow);
-        tasks.retain(|l| l.stages.iter().any(|s| s.2.is_none_or(|t1| t1 >= began)));
-        tasks.sort_by_key(|l| l.id);
+        // read again only when a message was written since (task 1003)
+        let mut kept = self.flow_lanes.borrow_mut();
+        let next = self.hub.next_msg();
+        if kept.0 != next {
+            let mut flow = Vec::new();
+            if self.hub.flow(TAPE_FLOW, &mut flow).is_ok() {
+                kept.1 = task_lanes(&flow);
+                kept.1.sort_by_key(|l| l.id);
+                kept.0 = next;
+            }
+        }
+        let tasks: Vec<&TaskLane> = kept.1.iter().filter(|l| l.stages.iter().any(|s| s.2.is_none_or(|t1| t1 >= began))).collect();
         for l in &tasks[tasks.len().saturating_sub(TAPE_TASKS)..] {
             let mut spans: Vec<TapeSpan> = Vec::new();
             // what began before the stream is drawn from its start, so an old
