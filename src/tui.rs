@@ -4752,10 +4752,14 @@ impl App {
                 self.panel = Some((Panel::Model(i), at));
             }
             Some(m) if known_model(m) => self.set_model(i, m),
-            Some(m) if let Some(provider) = sign_in_choice(m).or_else(|| harness::login::Provider::for_model(m).filter(|p| matches!(p.ready(), Ok(false)))) => {
-                self.open_sign_in(provider);
+            Some(m) if let Some(provider) = sign_in_choice(m) => self.open_sign_in(provider),
+            Some(m) => {
+                // Signed-out catalogs have no native rows, but an explicit
+                // request still needs the sign-in refusal, not "unknown model".
+                if self.check_model_sign_in(i, harness::login::Provider::for_model(m)) {
+                    self.info(format!("/model @{name} {m}: not one of {}", models_shown(true)));
+                }
             }
-            Some(m) => self.info(format!("/model @{name} {m}: not one of {}", models_shown(true))),
         }
     }
 
@@ -4771,21 +4775,37 @@ impl App {
         if m.contains('/') || m.contains(' ') { m } else { format!("{}{m}", a.harness.features().prefix) }
     }
 
+    /// Check local sign-in state before changing a model or moving its thread.
+    fn check_model_sign_in(&mut self, i: usize, provider: Option<harness::login::Provider>) -> bool {
+        let Some(provider) = provider else { return true };
+        let ready = provider.ready();
+        let a = &self.agents[i];
+        if a.harness == harness::Kind::Codex && !matches!(ready, Ok(true)) {
+            let reason = if ready.is_err() { "Cannot read the ChatGPT sign-in." } else { "No usable ChatGPT sign-in." };
+            self.error(format!("@{} stays on the Codex wrapper. {reason} Run `collab login codex`.", a.name));
+            return false;
+        }
+        if matches!(ready, Ok(false)) {
+            self.open_sign_in(provider);
+            return false;
+        }
+        true
+    }
+
     /// Member `i` switches to `m`; "default" follows the group's model.
     pub(crate) fn set_model(&mut self, i: usize, m: &str) {
         let m = typed(m);
-        let own = (m != "default").then(|| m.to_owned());
-        if let Some(provider) = own.as_deref().or(self.opts.model.as_deref()).and_then(harness::login::Provider::for_model)
-            && matches!(provider.ready(), Ok(false))
-        {
-            self.open_sign_in(provider);
+        let own = (m != "default").then_some(m);
+        // The sign-in check must precede even the archival of older native turns.
+        let provider = own.or(self.opts.model.as_deref()).and_then(harness::login::Provider::for_model);
+        if !self.check_model_sign_in(i, provider) {
             return;
         }
         let a = &mut self.agents[i];
         let name = a.name.clone();
         let default = self.opts.model.as_deref();
         // another company's model is another program: a new conversation
-        let to = harness::Kind::of(own.as_deref().or(default));
+        let to = harness::Kind::of(own.or(default));
         let moves = harness::Kind::of(a.model.as_deref().or(default)) != to;
         // a codex thread goes on (task 964). Codex owns it: native rows kept
         // under its name, from a move back, are older than it, and move to a
@@ -4801,7 +4821,7 @@ impl App {
             }
         }
         let a = &mut self.agents[i];
-        match a.set_model(own, default) {
+        match a.set_model(own.map(str::to_owned), default) {
             Ok(()) if thread && to == harness::Kind::Native => self.info(format!("@{name} now runs on {}; it goes on with its codex thread", shown(m))),
             Ok(()) if thread => self.info(format!(
                 "@{name} now runs on {}; it goes on with its codex thread. Its native turns stay saved, but the codex thread does not have them",

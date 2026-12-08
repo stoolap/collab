@@ -5038,6 +5038,49 @@ fn a_codex_thread_moves_to_native_and_back() {
     models::HOME.set(None);
 }
 
+#[test]
+fn wrapper_migration_requires_a_usable_sign_in() {
+    use harness::native::models::{self, Model};
+    let home = tempfile::tempdir().unwrap();
+    models::HOME.set(Some(home.path().to_owned()));
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::offline(&["ann"]);
+    app.paths = Paths::new(dir.path().to_owned(), dir.path().join("sock"));
+    app.paths.make_data().unwrap();
+    app.submit("/model @ann openai/gpt-6.2-astra");
+    (app.agents[0].session, app.agents[0].origin) = (Some("t1".into()), Some("joined".into()));
+    app.hub.write(|s| s.save_session("ann", "t1", Some("joined"))).unwrap();
+    app.hub.write(|s| s.prompt_set("t1", "you are @ann", None)).unwrap();
+    let switch = "/model @ann native/gpt-6.2-sol";
+    let refused = |app: &App, reason: &str| {
+        let a = &app.agents[0];
+        assert_eq!(a.harness, harness::Kind::Codex);
+        assert_eq!((a.session.as_deref(), a.origin.as_deref()), (Some("t1"), Some("joined")));
+        assert_eq!(app.hub.read(|s| s.saved_session("ann")).unwrap(), Some(("t1".into(), Some("joined".into()))));
+        assert!(app.hub.read(|s| s.prompt_of("t1")).unwrap().is_some());
+        assert_eq!(app.paths.picks("ann").0.as_deref(), Some("openai/gpt-6.2-astra"));
+        assert!(app.sign_in.is_none());
+        assert_eq!(app.entries.last().unwrap().text, format!("@ann stays on the Codex wrapper. {reason} Run `collab login codex`."));
+    };
+    app.submit(switch); // typed command, without a catalog
+    refused(&app, "No usable ChatGPT sign-in.");
+    harness::native::login::sign_out_fake(home.path(), false); // permanently refused refresh
+    app.submit(switch);
+    refused(&app, "No usable ChatGPT sign-in.");
+    std::fs::write(home.path().join("codex-login.json"), b"malformed").unwrap();
+    app.set_model(0, "native/gpt-6.2-sol"); // stale picker selection
+    refused(&app, "Cannot read the ChatGPT sign-in.");
+
+    harness::native::login::sign_in_fake(home.path());
+    let sol = Model { slug: "gpt-6.2-sol".into(), display_name: "GPT-6.2 Sol".into(), window: Some(500_000) };
+    std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&[sol]).unwrap()).unwrap();
+    app.submit(switch);
+    assert_eq!(app.agents[0].harness, harness::Kind::Native);
+    assert_eq!(app.agents[0].session.as_deref(), Some("t1"));
+    assert!(app.hub.read(|s| s.prompt_of("t1")).unwrap().is_none());
+    models::HOME.set(None);
+}
+
 /// Task 1007, fable #10488: /logout asks first; signed out, here or
 /// outside, a native member stays, is "signed out", is no one's reviewer,
 /// and what comes for it waits: only the person's own message opens the
