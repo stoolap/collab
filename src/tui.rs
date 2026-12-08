@@ -2223,14 +2223,10 @@ impl App {
         if let Some(line) = line.strip_prefix(' ') {
             let _ = write!(self.entries[ix].text, "\n{line}");
         }
-        // a native member's plan has no dollars: its tokens from its claim
-        // to this done are the task's cost, to weigh against another
-        // harness; both are kept, so a restart between loses nothing
-        // (task 943)
-        let _ = self.hub.write(|s| used(s, id, s.requests_since(who, id, p.id)?));
         // what it cost and used: Claude Code and Codex count a turn's only
         // at its end, so a done in a turn is costed when that turn ends; a
-        // claim before a restart leaves its cost unknown, not its tokens
+        // claim before a restart leaves its cost unknown, not its tokens,
+        // which are kept from the claim (tasks 943, 952)
         self.unpriced.push((who.to_owned(), id, before, ix, p.id));
         if !self.agents.iter().any(|a| a.name == who && matches!(a.status, Status::Working | Status::Asking)) {
             self.costed(who);
@@ -2252,6 +2248,17 @@ impl App {
 
     /// Member `who`'s turn ended (or it had none): each done of its that
     /// waits on its spend gets it, on the receipt and as the task's cost.
+    /// Keeps member `i`'s turn as it ended, so a restart carries on from
+    /// it: its spend, its context and what its requests used.
+    fn keep_turn(&mut self, i: usize) {
+        let a = &mut self.agents[i];
+        let (spent, base, context, used) = (a.cost(), a.base(), a.context, std::mem::take(&mut a.used));
+        let name = &a.name;
+        if let Err(e) = self.hub.write(|s| s.add_turn(name, spent, base, context, used)) {
+            crate::log!("collab: @{name}'s turn: {e}");
+        }
+    }
+
     fn costed(&mut self, who: &str) {
         use std::fmt::Write as _;
         let Some(a) = self.agents.iter().find(|a| a.name == who) else { return };
@@ -2259,9 +2266,13 @@ impl App {
         let (mine, rest) = std::mem::take(&mut self.unpriced).into_iter().partition(|u| u.0 == who);
         self.unpriced = rest;
         for (_, id, before, ix, post) in mine {
-            // a Claude or Codex member's tokens, kept with its turns; a
-            // native one's have none there, but its requests (receipt)
-            let _ = self.hub.write(|s| used(s, id, s.turns_since(who, id)?));
+            // its tokens: a native member's requests to the done, and the
+            // turns of Claude Code and Codex, as one sum when it moved
+            // between them in the task
+            let _ = self.hub.write(|s| {
+                let (native, turns) = (s.requests_since(who, id, post)?, s.turns_since(who, id)?);
+                used(s, id, [0, 1, 2, 3].map(|k| native[k] + turns[k]))
+            });
             let Some(before) = before else { continue };
             let cost = (spent - before).max(0.0);
             // a Codex member's plan has no dollars: a $0 would pull the
@@ -3071,12 +3082,7 @@ impl App {
                 {
                     self.error(format!("could not reach @{name}: {e}"));
                 }
-                // kept, so a restart carries on from it
-                let (spent, base, context) = (self.agents[i].cost(), self.agents[i].base(), self.agents[i].context);
-                let used = std::mem::take(&mut self.agents[i].used);
-                if let Err(e) = self.hub.write(|s| s.add_turn(&name, spent, base, context, used)) {
-                    crate::log!("collab: @{name}'s turn: {e}");
-                }
+                self.keep_turn(i);
                 self.read_days();
                 self.costed(&name);
                 self.over_budget(i);
@@ -3345,6 +3351,11 @@ impl App {
                 self.turns[i] = (false, None);
                 self.runs[i] = None;
                 self.live[i] = None;
+                // a turn its process ended in keeps what its requests used,
+                // not the next turn
+                if self.agents[i].used != [0; 4] {
+                    self.keep_turn(i);
+                }
                 self.agents[i].on_exit();
                 // told mid-turn and that turn never ended: no point to go back to
                 self.agents[i].turns.retain(|t| !t.uuid.is_empty());

@@ -3481,6 +3481,56 @@ fn a_done_task_keeps_a_claude_or_codex_member_s_turns_since_its_claim_as_tokens(
 }
 
 #[test]
+fn a_task_counts_each_harness_s_requests_once_and_an_ended_process_its_own() {
+    use crate::harness::native::responses::Usage;
+    use crate::store::{Ended, Request};
+    let mut app = App::offline(&["alice"]);
+    let pause = || std::thread::sleep(Duration::from_millis(5));
+    let end = |app: &mut App| app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
+    let notice = |app: &mut App, id: i64, kind: &str, task: i64| {
+        let about = About::of("alice", Some(task), None);
+        let body = format!("@alice {kind} task {task}");
+        app.hub.write(|s| s.post(id, SYSTEM, kind, &body, &about)).unwrap();
+        app.posted(Posted { id, author: SYSTEM.into(), kind: kind.into(), body, mentions: Vec::new(), about });
+    };
+    let of = |app: &App, task: i64| {
+        let mut kept = Vec::new();
+        app.hub.metrics(&mut kept).unwrap();
+        ["requests", "tokens_input", "tokens_cached", "tokens_output"].map(|n| kept.iter().find(|m| m.task == task && m.name == n).map(|m| m.last))
+    };
+    notice(&mut app, 1, "claim", 7);
+    pause();
+    // native first: two requests
+    let usage = Usage { input: 50, cached: 40, output: 7, reasoning: 0 };
+    for _ in 0..2 {
+        let r = Request { name: "alice", session: "s", turn: 1, seq: 0, kind: "turn", model: "m", effort: None };
+        app.hub.write(|s| s.request_add(&r, &Ended { usage: &usage, status: Some(200), error: None, tries: 1, ms: 9 })).unwrap();
+    }
+    // then Codex: three requests in one turn
+    app.agent_event(0, AgentEvent::Used([3, 300, 200, 30]));
+    end(&mut app);
+    pause();
+    notice(&mut app, 2, "done", 7);
+    // one measurement of each: 5 requests, not a 2 and a 3
+    assert_eq!(of(&app, 7), [Some(5.0), Some(400.0), Some(280.0), Some(44.0)]);
+    let mut kept = Vec::new();
+    app.hub.metrics(&mut kept).unwrap();
+    assert_eq!(kept.iter().filter(|m| m.task == 7 && m.name == "requests").count(), 1);
+    // its process ends in a turn: what that turn used stays with it
+    app.agent_event(0, AgentEvent::Used([1, 900, 800, 9]));
+    app.agent_event(0, AgentEvent::Exited);
+    assert_eq!(app.agents[0].used, [0; 4]);
+    pause();
+    notice(&mut app, 3, "claim", 8);
+    pause();
+    app.agent_event(0, AgentEvent::Used([1, 10, 5, 1]));
+    end(&mut app);
+    pause();
+    notice(&mut app, 4, "done", 8);
+    assert_eq!(of(&app, 8), [Some(1.0), Some(10.0), Some(5.0), Some(1.0)]);
+}
+
+#[test]
 fn a_member_s_design_wakes_only_the_advisor() {
     let mut app = App::offline(&["alice", "bob", "carol"]);
     for a in &mut app.agents {
