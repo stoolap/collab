@@ -5,6 +5,26 @@ pub(super) fn app() -> App {
 }
 
 #[test]
+fn offline_apps_keep_picks_in_separate_temporary_roots() {
+    let first = app();
+    let second = app();
+    assert_ne!(first.paths.root, second.paths.root);
+    let first_root = first.paths.root.clone();
+    let second_root = second.paths.root.clone();
+
+    first.paths.keep_picks(std::iter::once(("alice", Some("opus"), None))).unwrap();
+    assert_eq!(second.paths.picks("alice"), (None, None));
+    second.paths.keep_picks(std::iter::once(("alice", Some("sonnet"), None))).unwrap();
+    assert_eq!(first.paths.picks("alice").0.as_deref(), Some("opus"));
+
+    drop(first);
+    assert!(!first_root.exists());
+    assert_eq!(second.paths.picks("alice").0.as_deref(), Some("sonnet"));
+    drop(second);
+    assert!(!second_root.exists());
+}
+
+#[test]
 fn spend_skips_a_missing_codex_after_the_retry_interval() {
     let mut app = app();
     let (tx, _rx) = mpsc::channel();

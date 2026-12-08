@@ -763,6 +763,8 @@ struct App {
     /// The repository's pull requests and issues for `#`, read by gh in the
     /// background when `#` is typed.
     gh_refs: std::cell::RefCell<refs::Cache>,
+    /// Keeps an offline screen's private root alive until the screen closes.
+    _offline_root: Option<tempfile::TempDir>,
 }
 
 const MAX_ENTRIES: usize = 20_000;
@@ -1204,6 +1206,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         phases: Default::default(),
         flow_lanes: Default::default(),
         gh_refs: Default::default(),
+        _offline_root: None,
     };
     // a new group's rules, the corrections said most often; the person's
     // own edits stay
@@ -9092,16 +9095,24 @@ fn head_lines(text: &str, n: usize) -> &str {
 }
 
 impl App {
+    #[cfg(test)]
+    fn offline(names: &[&str]) -> App {
+        Self::try_offline(names).expect("an offline screen")
+    }
+
     /// A screen with no members running and the group in memory: for tests
     /// and `collab screen`.
-    fn offline(names: &[&str]) -> App {
+    fn try_offline(names: &[&str]) -> io::Result<App> {
+        let dir = tempfile::tempdir()?;
+        let root = dir.path().to_owned();
+        let paths = Paths::new(root.clone(), root.join("unused.sock"));
+        paths.make_data()?;
         let db = stoolap::Database::open_in_memory().expect("an in-memory database");
         crate::store::init_schema(&db).expect("the schema");
         let hub = Arc::new(Hub::new(crate::store::Session::new(db).expect("a session")).expect("a hub"));
-        let root = std::env::temp_dir();
-        App {
+        Ok(App {
             hub,
-            paths: Paths::new(root.clone(), root.join("unused.sock")),
+            paths,
             opts: Options { model: None, permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None, hub: None },
             agents: names.iter().map(|n| Agent::new(n, root.clone(), None, None)).collect(),
             agent_tx: mpsc::channel().0,
@@ -9209,7 +9220,8 @@ impl App {
             phases: Default::default(),
             flow_lanes: Default::default(),
             gh_refs: Default::default(),
-        }
+            _offline_root: Some(dir),
+        })
     }
 }
 
@@ -9255,7 +9267,7 @@ pub fn try_screen(scene: &str) -> io::Result<()> {
 
 /// The group `screen` draws in `scene`, its times all one.
 fn staged(scene: &str) -> io::Result<App> {
-    let mut app = App::offline(&["claude", "alice", "bob"]);
+    let mut app = App::try_offline(&["claude", "alice", "bob"])?;
     let ago = |s| Some(std::time::Instant::now() - Duration::from_secs(s));
     let post = |id: i64, author: &str, kind: &str, body: &str| {
         let mut mentions = Vec::new();
