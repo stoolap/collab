@@ -59,9 +59,10 @@ const SCHEMA: &[&str] = &[
     // a native member's tool call by its session and the model's id for
     // it: 'started' before its effect, 'done' with its result after, so
     // the same call delivered again is answered, not run again (plan
-    // #8608); a command's group (pgid, its leader's start) once it runs
+    // #8608); a command's group (pgid, its leader's start) once it runs;
+    // is_error: what the tool answered was an error (done is not success)
     "CREATE TABLE IF NOT EXISTS calls (id INTEGER PRIMARY KEY AUTO_INCREMENT, session TEXT NOT NULL, call TEXT NOT NULL, tool TEXT NOT NULL, \
-     status TEXT NOT NULL, result TEXT, pgid INTEGER, started INTEGER)",
+     status TEXT NOT NULL, result TEXT, is_error BOOLEAN, pgid INTEGER, started INTEGER)",
     "CREATE UNIQUE INDEX IF NOT EXISTS calls_key ON calls (session, call)",
 ];
 
@@ -350,7 +351,7 @@ pub struct Session {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Call {
     Started(Option<(i64, i64)>),
-    Done(String),
+    Done { text: String, is_error: bool },
 }
 
 /// A call kept as started and never done: its session, its id and its
@@ -472,10 +473,10 @@ impl Session {
                  ON CONFLICT (name) DO UPDATE SET session = $2, origin = $3",
             )?,
             session_drop: db.prepare("DELETE FROM sessions WHERE name = $1")?,
-            call_get: db.prepare("SELECT status, result, pgid, started FROM calls WHERE session = $1 AND call = $2")?,
+            call_get: db.prepare("SELECT status, result, pgid, started, is_error FROM calls WHERE session = $1 AND call = $2")?,
             call_start: db.prepare("INSERT INTO calls (session, call, tool, status) VALUES ($1, $2, $3, 'started')")?,
             call_group: db.prepare("UPDATE calls SET pgid = $3, started = $4 WHERE session = $1 AND call = $2")?,
-            call_finish: db.prepare("UPDATE calls SET status = 'done', result = $3 WHERE session = $1 AND call = $2")?,
+            call_finish: db.prepare("UPDATE calls SET status = 'done', result = $3, is_error = $4 WHERE session = $1 AND call = $2")?,
             calls_open: db.prepare("SELECT session, call, pgid, started FROM calls WHERE status = 'started' AND tool = $1")?,
             set_done_at: db.prepare("UPDATE tasks SET done_at = $1 WHERE id = $2")?,
             set_approved: db.prepare("INSERT INTO agents (name, approved) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET approved = $2")?,
@@ -794,13 +795,14 @@ impl Session {
         let r = rows.current_row();
         let group = r.get(2).and_then(Value::as_int64).map(|pgid| (pgid, int(r, 3)));
         Ok(Some(match text(r, 0) {
-            "done" => Call::Done(text(r, 1).to_owned()),
+            "done" => Call::Done { text: text(r, 1).to_owned(), is_error: r.get(4).and_then(Value::as_boolean).unwrap_or(false) },
             _ => Call::Started(group),
         }))
     }
 
     /// Native call `call` of `session`, a `tool`'s, is about to take
-    /// effect: kept before it does.
+    /// effect: kept before it does. A call kept already is an error, and
+    /// stays as it was: of two deliveries at once, one is kept.
     pub fn call_started(&self, session: &str, call: &str, tool: &str) -> Result<()> {
         self.call_start.execute((session, call, tool))?;
         Ok(())
@@ -812,8 +814,8 @@ impl Session {
         Ok(())
     }
 
-    pub fn call_done(&self, session: &str, call: &str, result: &str) -> Result<()> {
-        self.call_finish.execute((session, call, result))?;
+    pub fn call_done(&self, session: &str, call: &str, result: &str, is_error: bool) -> Result<()> {
+        self.call_finish.execute((session, call, result, is_error))?;
         Ok(())
     }
 
@@ -1461,8 +1463,12 @@ mod tests {
         let mut open = Vec::new();
         s.calls_started("shell", &mut open).unwrap();
         assert_eq!(open, [("s1".to_owned(), "c1".to_owned(), Some((4242, 17)))]);
-        s.call_done("s1", "c1", "exit 0\nhi").unwrap();
-        assert_eq!(s.call_of("s1", "c1").unwrap(), Some(Call::Done("exit 0\nhi".into())));
+        // a second start of a kept call leaves it as it was
+        assert_eq!(s.call_of("s1", "c1").unwrap(), Some(Call::Started(Some((4242, 17)))));
+        s.call_done("s1", "c1", "exit 0\nhi", false).unwrap();
+        assert_eq!(s.call_of("s1", "c1").unwrap(), Some(Call::Done { text: "exit 0\nhi".into(), is_error: false }));
+        s.call_done("s2", "c1", "refused", true).unwrap();
+        assert_eq!(s.call_of("s2", "c1").unwrap(), Some(Call::Done { text: "refused".into(), is_error: true }));
         open.clear();
         s.calls_started("shell", &mut open).unwrap();
         assert!(open.is_empty());

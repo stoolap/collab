@@ -106,7 +106,8 @@ pub fn sweep(s: &Session) -> stoolap::Result<usize> {
             #[cfg(windows)]
             Some(_) => Swept::Gone,
         };
-        s.call_done(session, call, &swept.note())?;
+        // not the command's own answer: the model reads it as an error
+        s.call_done(session, call, &swept.note(), true)?;
     }
     Ok(open.len())
 }
@@ -194,11 +195,11 @@ mod tests {
         // died before its group was kept
         s.call_started("s", "ungrouped", "shell").unwrap();
         s.call_started("s", "done", "shell").unwrap();
-        s.call_done("s", "done", "exit 0").unwrap();
+        s.call_done("s", "done", "exit 0", false).unwrap();
         assert_eq!(sweep(&s).unwrap(), 2);
         assert!(!alive(-leader) && !alive(child));
         let note = |call| match s.call_of("s", call).unwrap() {
-            Some(crate::store::Call::Done(n)) => n,
+            Some(crate::store::Call::Done { text, .. }) => text,
             other => panic!("{other:?}"),
         };
         assert_eq!(note("running"), Swept::Stopped.note());
