@@ -65,9 +65,10 @@ for scenario in "$@"; do
   # COLLAB_TSP=0 keeps collab off tern's own screen, in its terminal
   ui=
   [ "$UI" = terminal ] && ui="COLLAB_TSP=0 "
+  up="PATH='$SHOTS/bin':\$PATH ${plays}$native$ui$home '$COLLAB' up --members $members${MODEL:+ --model $MODEL}"
   {
     echo ready
-    echo "run \"cd '$repo' && ${setup}PATH='$SHOTS/bin':\$PATH ${plays}$native$ui$home '$COLLAB' up --members $members${MODEL:+ --model $MODEL}\""
+    echo "run \"cd '$repo' && $setup$up\""
     echo "move 100 100"
     while IFS= read -r line; do
       case $line in
@@ -76,6 +77,9 @@ for scenario in "$@"; do
             printf '%s\n' 'type "a"' 'wait 3000' 'key BackSpace' 'wait 3000'
           done
           ;;
+        # relaunch: /quit, then collab up again on the same home and repo,
+        # as a restart does (a headless /restart keeps the old frame)
+        relaunch) printf '%s\n' 'type "/quit"' 'key Return' 'finished' "run \"cd '$repo' && $up\"" ;;
         *) printf '%s\n' "$line" ;;
       esac
     done < "$dir/$name.txt"
