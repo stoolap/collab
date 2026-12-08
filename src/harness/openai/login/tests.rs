@@ -26,6 +26,21 @@ use serde_json::json;
 const KEY: &[u8] = include_bytes!("../../../../tests/fixtures/fake-login-rsa.pk8");
 const CLIENT: &str = "oaiapp_test1";
 
+#[test]
+fn reloading_an_ended_plan_does_not_allow_the_api_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = || Store { dir: dir.path().to_owned(), issuer: ISSUER.to_owned() };
+    assert!(Signed::before_api_at(store()).unwrap().is_none());
+    store().write(&Record { access_token: Some("fake-plan".into()), ..Record::default() }).unwrap();
+    assert!(Signed::before_api_at(store()).unwrap().is_some());
+    sign_out_fake(dir.path(), false);
+    assert!(matches!(Signed::before_api_at(store()), Err(Failure::SignIn(_))));
+    sign_out_fake(dir.path(), true);
+    assert!(Signed::before_api_at(store()).unwrap().is_none());
+    std::fs::write(dir.path().join(FILE), "invalid").unwrap();
+    assert!(Signed::before_api_at(store()).is_err());
+}
+
 fn key() -> RsaKeyPair {
     RsaKeyPair::from_pkcs8(KEY).unwrap()
 }

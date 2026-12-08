@@ -51,6 +51,33 @@ pub struct Model {
     pub priority: Option<i32>,
 }
 
+/// A model on the billed API. The API's listing does not include these
+/// attributes; an unlisted model ID must not inherit another model's window.
+#[derive(Debug, PartialEq, Eq)]
+pub struct ApiModel<'a> {
+    pub slug: &'a str,
+    pub window: Option<u64>,
+    pub effort: Option<&'static str>,
+}
+
+// See developers.openai.com/api/docs/models/{gpt-5-mini,gpt-5,gpt-5-nano}
+// for the context windows. The order and medium effort are Collab defaults.
+// Do not use metadata from the ChatGPT catalog for the billed API.
+const API_MODELS: [(&str, u64); 3] = [("gpt-5-mini", 400_000), ("gpt-5", 400_000), ("gpt-5-nano", 400_000)];
+
+/// Give known models priority without dropping IDs that have no metadata.
+/// With no API listing (for example after a 403), show the local defaults.
+pub fn api_models(ids: Option<&[String]>) -> Vec<ApiModel<'_>> {
+    let known = API_MODELS.iter().filter(|(slug, _)| ids.is_none_or(|ids| ids.iter().any(|id| id == slug))).map(|&(slug, window)| ApiModel {
+        slug,
+        window: Some(window),
+        effort: Some("medium"),
+    });
+    let unknown =
+        ids.unwrap_or_default().iter().filter(|id| !API_MODELS.iter().any(|(slug, _)| id == slug)).map(|slug| ApiModel { slug, window: None, effort: None });
+    known.chain(unknown).collect()
+}
+
 /// A model as the service lists it: the fields read, the rest ignored.
 #[derive(Deserialize)]
 struct Listed {
@@ -189,6 +216,17 @@ pub fn window(slug: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn api_model_list_uses_known_metadata_without_hiding_unknown_ids() {
+        let ids = ["another-model".to_owned(), "gpt-5-nano".to_owned(), "gpt-5-mini".to_owned()];
+        let list = api_models(Some(&ids));
+        assert_eq!(list.iter().map(|m| m.slug).collect::<Vec<_>>(), ["gpt-5-mini", "gpt-5-nano", "another-model"]);
+        assert_eq!((list[0].window, list[0].effort), (Some(400_000), Some("medium")));
+        assert_eq!((list[2].window, list[2].effort), (None, None));
+        assert_eq!(api_models(None).len(), API_MODELS.len());
+        assert!(api_models(Some(&[])).is_empty());
+    }
 
     #[test]
     fn only_listed_models_are_shown_with_their_window() {

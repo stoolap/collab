@@ -207,21 +207,7 @@ impl Store {
             let _ = std::fs::remove_file(self.dir.join(super::models::FILE));
         }
         let rec = &Record { issuer: Some(self.issuer.clone()), ..rec.clone() };
-        let write = || -> io::Result<()> {
-            make_dir(&self.dir)?;
-            let mut tmp = tempfile::NamedTempFile::new_in(&self.dir)?;
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::PermissionsExt;
-                tmp.as_file().set_permissions(std::fs::Permissions::from_mode(0o600))?;
-            }
-            serde_json::to_writer_pretty(&mut tmp, rec).map_err(io::Error::from)?;
-            tmp.flush()?;
-            tmp.as_file().sync_all()?;
-            tmp.persist(self.dir.join(FILE)).map_err(|e| e.error)?;
-            Ok(())
-        };
-        write().map_err(|e| format!("{FILE}: {e}"))
+        write_secret(&self.dir, FILE, rec).map_err(|e| format!("{FILE}: {e}"))
     }
 
     /// The refresh lock, held until the file is dropped; another process
@@ -242,6 +228,22 @@ impl Store {
             }
         }
     }
+}
+
+/// Replaces a credential file without changing the old file on failure.
+pub(super) fn write_secret(dir: &std::path::Path, file: &str, value: &impl Serialize) -> io::Result<()> {
+    make_dir(dir)?;
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        tmp.as_file().set_permissions(std::fs::Permissions::from_mode(0o600))?;
+    }
+    serde_json::to_writer_pretty(&mut tmp, value).map_err(io::Error::from)?;
+    tmp.flush()?;
+    tmp.as_file().sync_all()?;
+    tmp.persist(dir.join(file)).map_err(|e| e.error)?;
+    Ok(())
 }
 
 /// collab's home, made its owner's alone when it is new.
@@ -841,6 +843,22 @@ impl Signed {
     /// The sign-in `collab login codex` kept.
     pub fn load() -> Result<Signed, Failure> {
         Signed::at(Store::here()?)
+    }
+
+    /// None only when there was no plan sign-in or the person signed out.
+    /// A plan that ended on its own still blocks a switch to billed use.
+    pub(super) fn before_api() -> Result<Option<Self>, Failure> {
+        Self::before_api_at(Store::here()?)
+    }
+
+    fn before_api_at(store: Store) -> Result<Option<Self>, Failure> {
+        match store.read()? {
+            Some(rec) if rec.access_token.is_some() => Ok(Some(Self { store, rec })),
+            Some(rec) if rec.signed_out_at.is_none() => {
+                Err(Failure::SignIn("OpenAI: the ChatGPT sign-in ended. Sign in again or sign out to use an API key.".to_owned()))
+            }
+            _ => Ok(None),
+        }
     }
 
     fn at(store: Store) -> Result<Signed, Failure> {

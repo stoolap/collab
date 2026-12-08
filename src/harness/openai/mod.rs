@@ -20,6 +20,7 @@
 // (fable #8983, task 912)
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
+pub mod api_key;
 pub mod auth;
 pub mod group;
 pub mod http;

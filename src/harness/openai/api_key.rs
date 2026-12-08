@@ -1,0 +1,215 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! The OpenAI API key and its model list. Neither changes the plan login.
+
+use std::io;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+
+use super::auth::{Failure, Login, SERVICE};
+use super::{http, login};
+
+const FILE: &str = "openai-api-key.json";
+const MAX_MODELS: usize = 8 << 20;
+const IDLE: Duration = Duration::from_secs(30);
+pub const ENV: &str = "OPENAI_API_KEY";
+
+/// A secret. Do not include it in errors or debug output.
+#[derive(Deserialize, Serialize)]
+#[serde(try_from = "String")]
+pub struct ApiKey(String);
+
+impl ApiKey {
+    pub fn parse(key: String) -> Result<Self, &'static str> {
+        let value = key.trim();
+        // A bearer value must fit on one header line.
+        if value.is_empty() || !value.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err("Enter a valid OpenAI API key.");
+        }
+        Ok(Self(if value.len() == key.len() { key } else { value.to_owned() }))
+    }
+}
+
+impl TryFrom<String> for ApiKey {
+    type Error = &'static str;
+
+    fn try_from(value: String) -> Result<Self, Self::Error> {
+        Self::parse(value)
+    }
+}
+
+impl Login for ApiKey {
+    fn access(&mut self, stop: &AtomicBool) -> Result<String, Failure> {
+        if stop.load(Ordering::Relaxed) {
+            return Err("stopped".into());
+        }
+        Ok(self.0.clone())
+    }
+
+    fn refused(&mut self, _: &str, _: &AtomicBool) -> Result<bool, Failure> {
+        Ok(false)
+    }
+
+    fn sign_in(&self) -> Option<String> {
+        None
+    }
+}
+
+/// Save the catalog with the key so neither can belong to a previous key.
+#[derive(Deserialize, Serialize)]
+pub struct Saved {
+    pub key: ApiKey,
+    /// None when the key does not have permission to list models.
+    pub models: Option<Vec<String>>,
+}
+
+impl Saved {
+    pub fn read(home: &Path) -> Result<Option<Self>, String> {
+        match std::fs::read(home.join(FILE)) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(|_| "Collab cannot read the saved OpenAI API key.".to_owned()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(_) => Err("Collab cannot read the saved OpenAI API key.".to_owned()),
+        }
+    }
+
+    /// Remove the saved key and its catalog. The process environment is unchanged.
+    pub fn remove(home: &Path) -> Result<bool, String> {
+        match std::fs::remove_file(home.join(FILE)) {
+            Ok(()) => Ok(true),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(_) => Err("Collab cannot remove the saved OpenAI API key.".to_owned()),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Checked {
+    Listed,
+    ListDenied,
+}
+
+/// Test the key once before replacing the saved credential. Send a real
+/// key only to the official endpoint, never to the plan's local proxy.
+pub fn check_and_save(home: &Path, key: ApiKey, stop: &AtomicBool) -> Result<Checked, String> {
+    check_and_save_at(home, key, SERVICE, stop)
+}
+
+fn check_and_save_at(home: &Path, mut key: ApiKey, url: &str, stop: &AtomicBool) -> Result<Checked, String> {
+    // developers.openai.com/api/reference/python/resources/models/methods/list
+    #[derive(Deserialize)]
+    struct Listed {
+        data: Vec<Id>,
+    }
+    #[derive(Deserialize)]
+    struct Id {
+        id: String,
+    }
+
+    let bearer = format!("Bearer {}", key.access(stop)?);
+    let check = |_: http::Error| "Collab cannot check the OpenAI API key.";
+    let mut response = http::get(&format!("{url}/models"), &[("Authorization", &bearer)], stop, IDLE).map_err(check)?;
+    let models = match response.status {
+        200 => {
+            let text = response.text(MAX_MODELS).map_err(check)?;
+            let list: Listed = serde_json::from_str(&text).map_err(|_| "OpenAI sent an invalid model list.")?;
+            let mut ids: Vec<_> = list.data.into_iter().map(|model| model.id).collect();
+            // Do not persist or show a service response that echoes the key.
+            if ids.iter().any(|id| id.contains(&key.0)) {
+                return Err("OpenAI sent an invalid model list.".to_owned());
+            }
+            ids.sort_unstable();
+            ids.dedup();
+            Some(ids)
+        }
+        // A key can allow Responses and deny access to the model list.
+        403 => None,
+        401 => return Err("OpenAI did not accept the API key (HTTP 401).".to_owned()),
+        status => return Err(format!("Collab cannot check the OpenAI API key (HTTP {status}).")),
+    };
+    if stop.load(Ordering::Relaxed) {
+        return Err("stopped".to_owned());
+    }
+    let checked = if models.is_some() { Checked::Listed } else { Checked::ListDenied };
+    login::write_secret(home, FILE, &Saved { key, models }).map_err(|_| "Collab cannot save the OpenAI API key.")?;
+    Ok(checked)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    #[test]
+    fn allow_restricted_keys_without_echoing_refusals_or_replacing_a_key_on_failure() {
+        let home = tempfile::tempdir().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            for (key, status, body) in [
+                ("fake-first", 200, r#"{"data":[{"id":"model"}]}"#),
+                ("fake-refused-private", 401, r#"{"error":"fake-refused"}"#),
+                ("fake-limited-private", 403, r#"{"error":"fake-limited"}"#),
+            ] {
+                let (mut socket, _) = listener.accept().unwrap();
+                let headers: Vec<_> = BufReader::new(&mut socket).lines().map(Result::unwrap).take_while(|line| !line.is_empty()).collect();
+                assert_eq!(headers[0], "GET /v1/models HTTP/1.1");
+                assert!(headers.iter().any(|h| h == &format!("Authorization: Bearer {key}")));
+                write!(socket, "HTTP/1.1 {status} Test\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+            }
+        });
+        let stop = AtomicBool::new(false);
+        let save = |key: &str| check_and_save_at(home.path(), ApiKey::parse(key.into()).unwrap(), &url, &stop);
+        assert_eq!(save("fake-first"), Ok(Checked::Listed));
+        assert_eq!(Saved::read(home.path()).unwrap().unwrap().models.unwrap(), ["model"]);
+        assert_eq!(save("fake-refused-private"), Err("OpenAI did not accept the API key (HTTP 401).".into()));
+        assert_eq!(Saved::read(home.path()).unwrap().unwrap().key.0, "fake-first");
+        assert_eq!(save("fake-limited-private"), Ok(Checked::ListDenied));
+        assert!(Saved::read(home.path()).unwrap().unwrap().models.is_none());
+        server.join().unwrap();
+        assert!(save("fake-no-server").is_err());
+        assert_eq!(Saved::read(home.path()).unwrap().unwrap().key.0, "fake-limited-private");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let file = std::fs::metadata(home.path().join(FILE)).unwrap();
+            assert_eq!(file.permissions().mode() & 0o777, 0o600);
+            let seen = super::super::shell::run(
+                "if [ \"${OPENAI_API_KEY+x}\" = x ]; then printf set; else printf unset; fi",
+                home.path(),
+                Duration::from_secs(2),
+                &stop,
+                |_| Ok(()),
+            )
+            .unwrap();
+            assert_eq!(seen.output.trim(), if std::env::var_os(ENV).is_some() { "set" } else { "unset" });
+        }
+        assert!(Saved::remove(home.path()).unwrap());
+        assert!(Saved::read(home.path()).unwrap().is_none());
+    }
+
+    #[test]
+    fn an_api_key_cannot_add_a_header_or_refresh_on_refusal() {
+        assert!(ApiKey::parse("fake\r\nHeader: fake".to_owned()).is_err());
+        assert!(serde_json::from_str::<ApiKey>(r#""fake\r\nHeader: fake""#).is_err());
+        let mut key = ApiKey::parse(" fake-key\n".to_owned()).unwrap();
+        let stop = AtomicBool::new(false);
+        assert_eq!(key.access(&stop).unwrap(), "fake-key");
+        assert!(!key.refused("fake-key", &stop).unwrap());
+    }
+}

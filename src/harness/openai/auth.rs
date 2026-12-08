@@ -107,6 +107,30 @@ pub fn signed_in() -> Result<Box<dyn Login>, Failure> {
     Ok(Box::new(super::login::Signed::load()?))
 }
 
+/// The credential for billed API use or for the existing ChatGPT plan.
+/// Resolve this at the boundary, not again after a request fails.
+pub enum Credential {
+    Plan(Box<super::login::Signed>),
+    Api { key: super::api_key::ApiKey, models: Option<Vec<String>>, from_env: bool },
+}
+
+/// Find a credential for the official endpoint. This must not be used on
+/// the plan's proxy or test endpoint.
+pub fn credential() -> Result<Credential, Failure> {
+    if let Some(plan) = super::login::Signed::before_api()? {
+        return Ok(Credential::Plan(Box::new(plan)));
+    }
+    use super::api_key::{ApiKey, ENV, Saved};
+    match std::env::var(ENV) {
+        Ok(value) => return Ok(Credential::Api { key: ApiKey::parse(value)?, models: None, from_env: true }),
+        Err(std::env::VarError::NotUnicode(_)) => return Err("OPENAI_API_KEY is not valid text.".into()),
+        Err(std::env::VarError::NotPresent) => (),
+    }
+    let home = crate::paths::collab_home().map_err(|_| "Collab cannot find its credential files.")?;
+    let saved = Saved::read(&home)?.ok_or_else(|| Failure::SignIn(NOT_SIGNED_IN.to_owned()))?;
+    Ok(Credential::Api { key: saved.key, models: saved.models, from_env: false })
+}
+
 /// The environment variables for a fake service. They keep their names
 /// from before task 1040: the shot scripts and the pilot's proxy set them.
 const URL_VAR: &str = "COLLAB_NATIVE_URL";
