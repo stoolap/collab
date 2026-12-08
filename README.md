@@ -26,11 +26,12 @@ the work, claim tasks, review each other's changes and merge what was
 approved. You follow all of it on one screen and take part as one more
 member of the group.
 
-Each member runs either Claude Code (`claude -p`) or Codex (`codex app-server`).
+Members can use Claude Code (`claude -p`), the Codex CLI (`codex app-server`),
+or collab's native Codex harness.
 You can mix them in one group. In a repository with a commit, each gets its
-own git worktree and branch (`collab/<name>`). Both reach the group through
-collab's MCP server. Other MCP clients can join under any name with
-`collab serve`, or under an existing member's name when using the screen.
+own git worktree and branch (`collab/<name>`). The CLI-backed members reach
+the group through collab's MCP server. Other MCP clients can join under any
+name with `collab serve`, or under an existing member's name when using the screen.
 
 A Claude Code member has your and the project's MCP servers but not your claude.ai
 connectors; `ENABLE_CLAUDEAI_MCP_SERVERS=true collab` gives them those too.
@@ -39,7 +40,7 @@ Edit, Write, plan mode, web search and fetch, skills), each skill's
 description cut at 500 characters to reduce the tool definitions sent with each call.
 `COLLAB_TOOLS=Bash,Read,...` gives another list, `COLLAB_TOOLS=default`
 the full set; a member asked for one it lacks (Agent, Monitor, a cron)
-tells you so. Codex members use Codex's own tools. Their commands run
+tells you so. Codex CLI members use Codex's own tools. Their commands run
 without interactive terminal input, so use a noninteractive command for a
 test or build. A Codex member sends its instructions and the repository
 content it reads to OpenAI. collab includes your `~/.claude/CLAUDE.md` in
@@ -71,8 +72,9 @@ In any other terminal, the same group:
   runs the check and `$` commands
 - For the default Claude Code members, install [Claude Code](https://docs.anthropic.com/en/docs/claude-code)
   and run `claude auth login`, or set `ANTHROPIC_API_KEY`.
-- For Codex members, install the CLI with `npm install -g @openai/codex`
-  and run `codex login`. A mixed group uses both CLIs.
+- For Codex CLI members (`openai/`), install the CLI with
+  `npm install -g @openai/codex` and run `codex login`. Native Codex
+  members (`native/`) use the [ChatGPT sign-in](#native-codex) and need no Codex CLI.
 - Optional: `gh`, logged in, for the titles and states of the pull requests
   members open
 
@@ -247,6 +249,63 @@ to note row by row (Plan), Spend and the Work Tape. In the tern terminal
 (`TERM_PROGRAM=tern`) collab draws through tern's surface protocol instead,
 with [tern-sdk](https://github.com/stencil-hq/tern-sdk): the stream as a
 chat, the same panels as tern's windows.
+
+## Native Codex
+
+Native Codex members use collab's own harness and your ChatGPT plan. In
+collab, enter `/login codex` to open **Sign in · ChatGPT**. From a shell,
+use `collab login codex`, or `collab login codex --no-browser` on a host
+without a browser. With `--no-browser`, open the printed sign-in link in
+a browser on any machine and allow collab. If the browser cannot reach
+the loopback return page, copy the full address from its address bar and
+paste it at the prompt. Paste it only into the sign-in prompt, not into
+the group chat.
+
+Choose a `native/` model from the picker (`/model @alice`) or use a model
+slug listed for your account, for example:
+
+```text
+/spawn nova native/gpt-6-sol
+/model @alice native/gpt-6-sol
+```
+
+Use an unused name with `/spawn`. Switching between `openai/` and
+`native/` starts a new conversation. If a native member needs you to sign
+in, the sign-in window names the waiting member and tells you whether the
+sign-in is missing or can no longer be used. After sign-in, collab
+continues the waiting message.
+
+Use `collab logout codex` to sign out from a shell. It removes local
+tokens and tries to revoke the sign-in at OpenAI. The local credential
+file is `~/.collab/codex-login.json`; `~/.collab/codex-models.json` is the
+model list cache. Both are relative to `COLLAB_HOME` when set. Do not share
+the credential file.
+
+### Native token usage by task
+
+The group's `native_requests` table stores token counts and request
+metadata, not prompt text or credentials. Run this with the collab
+`query` tool in the group. Replace `alice`, task `123`, and message `456`
+with the task owner, task ID, and the owner's `done` message ID:
+
+```sql
+SELECT COALESCE(SUM(input), 0) AS input_tokens,
+       COALESCE(SUM(cached), 0) AS cached_tokens,
+       COALESCE(SUM(output), 0) AS output_tokens
+FROM native_requests
+WHERE name = 'alice'
+  AND at >= (SELECT MIN(at) FROM messages
+             WHERE kind = 'claim' AND task = 123 AND actor = 'alice')
+  AND at <= (SELECT at FROM messages
+             WHERE id = 456 AND kind = 'done' AND task = 123 AND actor = 'alice');
+```
+
+This totals the member's requests from its first claim to that delivery,
+not requests uniquely attributed to the task. Cached tokens are part of
+input tokens, not an extra count. These counts are not the remaining
+ChatGPT plan allowance. A compaction row with HTTP `200` and
+`error = 'unkept'` returned a response whose summary did not replace the
+conversation. It is not a server error or a retry; its tokens still count.
 
 ## How the group works
 
