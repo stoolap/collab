@@ -5329,6 +5329,34 @@ fn a_native_answer_s_plan_usage_is_on_the_card_and_in_spend() {
     assert_eq!(plan_words(&app.agents[0], &app.limits), None);
 }
 
+/// Another account's sign-in kept outside, with no sign-out seen between,
+/// takes the plan's usage off the native card and Spend; the same
+/// account's refresh keeps it (astra #10848).
+#[test]
+fn another_account_s_sign_in_takes_the_plan_usage_a_refresh_keeps_it() {
+    use harness::native::login::sign_in_fake_as;
+    let home = tempfile::tempdir().unwrap();
+    harness::native::models::HOME.set(Some(home.path().to_owned()));
+    sign_in_fake_as(home.path(), "acct-a");
+    let mut app = App::offline(&["ann"]);
+    app.agents[0].harness = harness::Kind::Native;
+    app.sign_read();
+    let at = chrono::Utc::now().timestamp() + 3600;
+    let wrapper = agents::Limit { name: "codex_five_hour".into(), used: 0.7, resets: at, status: "allowed".into() };
+    let week = agents::Limit { name: "native_seven_day".into(), used: 0.85, resets: at, status: "allowed".into() };
+    app.agent_event(0, AgentEvent::Limits(vec![wrapper, week]));
+    // the kept sign-in written again, the same account's: a refresh
+    app.sign_stamp.0 = None;
+    app.sign_state();
+    assert!(plan_words(&app.agents[0], &app.limits).is_some_and(|w| w.contains("7-day 85%")));
+    // B's sign-in in place of A's: no sign-out, A's usage goes
+    sign_in_fake_as(home.path(), "acct-bb");
+    app.sign_state();
+    assert!(!app.signed_out);
+    assert_eq!(plan_words(&app.agents[0], &app.limits), None);
+    assert_eq!(app.limits.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["codex_five_hour"]);
+}
+
 #[test]
 fn a_native_member_s_card_has_its_context_share_and_requests_and_keeps_them_past_a_restart() {
     // task 966: the window came only with a turn's end, the count not at all

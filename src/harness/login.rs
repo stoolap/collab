@@ -226,6 +226,14 @@ impl Provider {
         }
     }
 
+    /// Whose its kept sign-in is, the same across a refresh; None when it
+    /// keeps none. Reads local state.
+    pub fn account(self) -> Option<String> {
+        match self {
+            Self::Codex => native::login::account(),
+        }
+    }
+
     /// When its kept sign-in last changed, and its size: `signed_out`
     /// reads it again only then. None when it keeps none.
     pub fn changed_at(self) -> Option<(std::time::SystemTime, u64)> {

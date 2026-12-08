@@ -743,6 +743,8 @@ struct App {
     /// whether the person signed out in it, and whether it lets a native
     /// member run (`ready` of Provider).
     sign_stamp: (Option<(std::time::SystemTime, u64)>, bool, bool),
+    /// Whose the kept sign-in was as last read (`account` of Provider).
+    sign_who: Option<String>,
     /// /logout asked to confirm: for which provider, until when a second
     /// /logout of it signs out.
     logout_ask: Option<(harness::login::Provider, Instant)>,
@@ -1199,6 +1201,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         paused: false,
         signed_out: false,
         sign_stamp: (None, false, false),
+        sign_who: None,
         logout_ask: None,
         logout_stop: Arc::new(AtomicBool::new(false)),
         logging_out: false,
@@ -5394,6 +5397,13 @@ impl App {
         let stamp = p.changed_at();
         if stamp != self.sign_stamp.0 {
             self.sign_stamp = (stamp, p.signed_out(), matches!(p.ready(), Ok(true)));
+            // another account's sign-in, with no sign-out seen between:
+            // the plan's usage was the one before's (astra #10848)
+            let who = p.account();
+            if who != self.sign_who {
+                self.limits.retain(|l| !l.name.starts_with(NATIVE_LIMIT));
+                self.sign_who = who;
+            }
         }
     }
 
@@ -9276,6 +9286,7 @@ impl App {
             paused: false,
             signed_out: false,
             sign_stamp: (None, false, false),
+            sign_who: None,
             logout_ask: None,
             logout_stop: Arc::new(AtomicBool::new(false)),
             logging_out: false,

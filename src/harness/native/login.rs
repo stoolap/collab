@@ -579,6 +579,12 @@ pub(in crate::harness) fn signed_out() -> Result<bool, String> {
     Ok(kept()?.read()?.is_some_and(|r| r.access_token.is_none() && r.signed_out_at.is_some()))
 }
 
+/// Whose the kept sign-in is: its subject, which a refresh keeps. None
+/// when there is none.
+pub(in crate::harness) fn account() -> Option<String> {
+    kept().ok()?.read().ok()??.subject
+}
+
 /// When the kept sign-in last changed, and its size: a sign-in and a
 /// sign-out written in the same tick of the clock differ in size. None
 /// when there is none.
@@ -603,7 +609,19 @@ pub(crate) fn sign_out_fake(dir: &std::path::Path, on_purpose: bool) {
 /// A fake sign-in with the plan's scope, kept in a test's collab `dir`.
 #[cfg(test)]
 pub(crate) fn sign_in_fake(dir: &std::path::Path) {
-    let rec = Record { host_id: "fake".into(), access_token: Some("fake-token".into()), scopes: vec![DIRECT.into()], ..Record::default() };
+    sign_in_fake_as(dir, "fake-subject");
+}
+
+/// `sign_in_fake` with the account `subject`.
+#[cfg(test)]
+pub(crate) fn sign_in_fake_as(dir: &std::path::Path, subject: &str) {
+    let rec = Record {
+        host_id: "fake".into(),
+        subject: Some(subject.into()),
+        access_token: Some("fake-token".into()),
+        scopes: vec![DIRECT.into()],
+        ..Record::default()
+    };
     Store { dir: dir.to_owned(), issuer: ISSUER.to_owned() }.write(&rec).unwrap();
 }
 
