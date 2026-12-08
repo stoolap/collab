@@ -29,6 +29,8 @@ if [ -n "$SHOTS_PLAYS" ] && [ -f "$play" ]; then
     printf '%s\n' "$line"
     sleep "${SHOTS_DELAY:-0.3}"
   done < "$play"
+  # $COLLAB_MEMBER.crash, if there: the process ends on its own after its play
+  [ -f "$SHOTS_PLAYS/$COLLAB_MEMBER.crash" ] && exit 1
 else
   printf '%s\n' '{"type":"system","subtype":"init","session_id":"shot"}' '{"type":"result","is_error":false,"total_cost_usd":0}'
 fi

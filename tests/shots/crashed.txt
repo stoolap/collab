@@ -1,0 +1,15 @@
+# ann's process ends on its own: its card is in the error tone and says
+# crashed, beside bob at work (923)
+settle 3
+type "@ann run the tests"
+key Return
+settle 1
+type "@bob hello"
+key Return
+settle 1
+# real time for the plays: settle's waits are app time
+split down
+run "sleep 5" done
+close
+settle 2
+shot crashed
