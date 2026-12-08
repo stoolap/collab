@@ -966,7 +966,15 @@ impl App {
                 prev = Some(i);
                 continue;
             }
-            let continued = said(i) && prev.is_some_and(|p| said(p) && self.entries[p].who == self.entries[i].who);
+            // a post of another kind than the one before it heads its own,
+            // so its kind shows: a design after a plan (plan #9215)
+            let kind = |j: usize| {
+                let e = &self.entries[j];
+                matches!(e.kind, Kind::Post { .. }).then(|| e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).map(|k| k.0)).flatten()
+            };
+            let continued = said(i)
+                && prev
+                    .is_some_and(|p| said(p) && self.entries[p].who == self.entries[i].who && (kind(p).is_none() || kind(i).is_none() || kind(p) == kind(i)));
             prev = Some(i);
             main.push(self.node(i, continued, Some(i) == latest));
         }

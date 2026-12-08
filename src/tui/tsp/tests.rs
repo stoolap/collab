@@ -2021,6 +2021,20 @@ fn a_plan_waiting_for_the_person_is_approved_from_its_notice_in_my_messages() {
 }
 
 #[test]
+fn a_post_of_another_kind_heads_its_own_message() {
+    let mut app = app();
+    app.tern = true;
+    for (post, text) in [(4, "[plan] the parts"), (5, "[plan] one more"), (6, "[design] the wire format")] {
+        let i = app.entry("ann", None, Kind::Post { to_me: false }, text.into(), text.into());
+        app.entries[i].post = post;
+    }
+    let view = app.view();
+    let said: Vec<_> = view.regions()[0].unwrap().child_nodes().iter().filter(|n| n.kind() == "message").map(|n| n.props()["continued"].clone()).collect();
+    // a plan after a plan continues it; the design after them shows its kind
+    assert_eq!(said, [false, true, false]);
+}
+
+#[test]
 fn only_a_plan_for_the_person_has_approve_and_review() {
     let mut app = app();
     let mine = app.entry("semih", None, Kind::Mine, "split the parser?".into(), "split the parser?".into());
