@@ -46,7 +46,8 @@ pub(crate) const FEATURES: Features = Features {
     models: &[],
     listed: Some(super::models::listed),
     versions: &[],
-    bare_aliases: true,
+    // kept as native/<slug>: the prefix picks the program (task 944)
+    bare_aliases: false,
     diff_by_command: true,
     plan_price: Some("on Codex's plan"),
     plan_mode_tool: true,
@@ -56,6 +57,12 @@ pub(crate) const FEATURES: Features = Features {
     suggestions: false,
     side_chat: Some(&crate::harness::SideChat { prepare: btw }),
 };
+
+/// The name a request's `model` field carries: a kept model without its
+/// "native/".
+fn slug(model: &str) -> &str {
+    model.strip_prefix(FEATURES.prefix).unwrap_or(model)
+}
 
 /// How the native member works, before its brief: the model has no other
 /// instructions. Simplified Technical English (#8724).
@@ -251,7 +258,7 @@ fn instructions(l: &Launch) -> String {
 /// conversation, with no tool and nothing kept or called. While a turn
 /// runs, the copy ends at its last reply, as no call in it is open there.
 fn btw(l: &Launch, side: SideQuestion) -> io::Result<SideRun> {
-    let model = l.model.map(|m| FEATURES.typed(m).to_owned()).ok_or_else(|| io::Error::other("no model: pick native/<model>"))?;
+    let model = l.model.map(|m| slug(m).to_owned()).ok_or_else(|| io::Error::other("no model: pick native/<model>"))?;
     let (url, mut login) = auth::login().map_err(io::Error::other)?;
     let store = Session::new(stoolap::Database::open(&l.paths.dsn).map_err(io::Error::other)?).map_err(io::Error::other)?;
     let mut items = Vec::new();
@@ -389,7 +396,7 @@ fn run(
         let effort = effort.or_else(|| own.effort.clone());
         // the turn borrows `own` whole: the mode is its own
         let mode = if planning { "plan".to_owned() } else { own.mode.clone() };
-        let Some(model) = model.as_deref().map(|m| FEATURES.typed(m)) else {
+        let Some(model) = model.as_deref().map(slug) else {
             emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: "no model: pick native/<model>".into() });
             continue;
         };

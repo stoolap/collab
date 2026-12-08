@@ -181,12 +181,14 @@ impl Features {
         if self.bare_aliases { model.strip_prefix(self.prefix).unwrap_or(model) } else { model }
     }
 
+    /// Whether `model` is one of its own: a suggested or listed one, else,
+    /// with neither kept bare nor listed, any name after its prefix.
     pub fn accepts(&self, model: &str) -> bool {
-        if self.bare_aliases {
-            let typed = self.typed(model);
-            self.models.contains(&typed) || self.listed.is_some_and(|l| l().iter().any(|(m, _)| m == typed))
-        } else {
-            model.strip_prefix(self.prefix).is_some_and(|name| !name.is_empty())
+        let Some(name) = (if self.bare_aliases { Some(self.typed(model)) } else { model.strip_prefix(self.prefix) }) else { return false };
+        match self.listed {
+            Some(l) => self.models.contains(&name) || l().iter().any(|(m, _)| m == name),
+            None if self.bare_aliases => self.models.contains(&name),
+            None => !name.is_empty(),
         }
     }
 }

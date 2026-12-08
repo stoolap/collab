@@ -4420,6 +4420,44 @@ fn a_member_spawned_on_a_model_is_kept_on_it() {
 }
 
 #[test]
+fn a_listed_native_model_moves_a_member_to_native_and_keeps_it_there() {
+    // task 944: native/<slug> was kept as <slug>, which is Claude's
+    use harness::native::models::{self, Model};
+    let home = tempfile::tempdir().unwrap();
+    let sol = Model { slug: "gpt-6.2-sol".into(), display_name: "GPT-6.2 Sol".into(), window: Some(500_000) };
+    std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&[sol]).unwrap()).unwrap();
+    models::HOME.set(Some(home.path().to_owned()));
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::offline(&["ann"]);
+    app.paths = Paths::new(dir.path().to_owned(), dir.path().join("sock"));
+    app.paths.make_data().unwrap();
+    let native = |app: &App, i: usize| (app.agents[i].harness, app.agents[i].model.clone());
+    let on_sol = (harness::Kind::Native, Some("native/gpt-6.2-sol".to_owned()));
+    // /model, as the Members window and tern's picker do
+    app.submit("/model @ann native/gpt-6.2-sol");
+    assert_eq!(native(&app, 0), on_sol);
+    assert!(app.entries.last().unwrap().text.contains("now runs on native/gpt-6.2-sol"), "{}", app.entries.last().unwrap().text);
+    // a new member on it, as Pilot B spawns one
+    app.submit("/spawn bob native/gpt-6.2-sol");
+    assert_eq!(native(&app, 1), on_sol);
+    // the next start finds both on it: its program by the kept model
+    for n in ["ann", "bob"] {
+        let kept = app.paths.picks(n).0;
+        assert_eq!((harness::Kind::of(kept.as_deref()), kept), on_sol, "{n}");
+    }
+    // a slug the plan does not list, or no slug, is no model
+    app.submit("/spawn carol native/gpt-unlisted");
+    app.submit("/spawn carol native/");
+    app.submit("/model @ann native/gpt-unlisted");
+    assert_eq!((app.agents.len(), native(&app, 0)), (2, on_sol));
+    // the usage line names the listed one, not any native/…
+    app.submit("/spawn");
+    let usage = &app.entries.last().unwrap().text;
+    assert!(usage.contains("native/gpt-6.2-sol") && !usage.contains("native/…"), "{usage}");
+    models::HOME.set(None);
+}
+
+#[test]
 fn clear_starts_the_members_on_new_conversations() {
     let mut app = App::offline(&["alice", "bob"]);
     for (i, name) in ["alice", "bob"].into_iter().enumerate() {

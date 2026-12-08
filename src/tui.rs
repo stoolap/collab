@@ -778,7 +778,7 @@ fn typed(m: &str) -> &str {
 /// The models by their shown names, for a usage line.
 fn models_shown(default: bool) -> String {
     let choices = model_ids().filter(|m| default || m != "default").map(|m| shown(&m));
-    let custom = harness::Kind::ALL.into_iter().map(|k| k.features()).filter(|f| !f.bare_aliases).map(|f| format!("{}…", f.prefix));
+    let custom = harness::Kind::ALL.into_iter().map(|k| k.features()).filter(|f| !f.bare_aliases && f.listed.is_none()).map(|f| format!("{}…", f.prefix));
     choices.chain(custom).chain(unlisted().map(str::to_owned)).collect::<Vec<_>>().join(", ")
 }
 

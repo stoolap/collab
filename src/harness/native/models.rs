@@ -29,7 +29,7 @@ use super::auth::Login;
 use super::http;
 
 /// The kept list, in collab's home: a cache, removed at sign-out.
-pub(super) const FILE: &str = "codex-models.json";
+pub(crate) const FILE: &str = "codex-models.json";
 /// The most of the service's answer read: it is near 1 MB of prompts.
 const MAX: usize = 8 << 20;
 /// How long the service may stay silent.
@@ -108,9 +108,19 @@ pub(super) fn refresh_in(home: &Path, url: &str, login: &mut dyn Login, stop: &A
     Ok(list)
 }
 
+#[cfg(test)]
+thread_local! {
+    /// A test's own collab home for `kept`: the tests share one environment.
+    pub(crate) static HOME: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
 /// The kept list, read again only when its file changed; empty with no
 /// file: never listed, or signed out.
 pub fn kept() -> Arc<[Model]> {
+    #[cfg(test)]
+    if let Some(home) = HOME.with_borrow(Clone::clone) {
+        return kept_at(&home.join(FILE));
+    }
     crate::paths::collab_home().map_or_else(|_| Arc::from([]), |h| kept_at(&h.join(FILE)))
 }
 
