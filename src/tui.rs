@@ -2070,10 +2070,21 @@ impl App {
             return;
         }
         // wake the members mentioned, other than the author; the user's
-        // message that mentions no one is for everyone
+        // message that mentions no one is for everyone, and wakes the
+        // advisors first when one runs: they plan it and add its tasks, the
+        // others read it in their next read (semih #8973, fable #8993)
         let all = p.author == human && p.mentions.is_empty();
         let mut targets: Vec<usize> = if all { (0..self.agents.len()).collect() } else { Vec::new() };
         targets.retain(|&i| !self.agents[i].removed);
+        let advisors: Vec<usize> = targets
+            .iter()
+            .copied()
+            .filter(|&i| self.agents[i].status != Status::Exited && self.hub.role(&self.agents[i].name) == Some(Role::Advisor))
+            .collect();
+        let plan = !advisors.is_empty();
+        if plan {
+            targets = advisors;
+        }
         for m in &p.mentions {
             for (i, a) in self.agents.iter().enumerate() {
                 if !a.removed && a.name != p.author && (m == "all" || *m == a.name) && !targets.contains(&i) {
@@ -2089,11 +2100,12 @@ impl App {
         }
         for i in targets {
             let text = format!(
-                "[collab] #{} @{} wrote to {}:\n{}\n\nCall `read` first: it has everything new in the group and the task board.",
+                "[collab] #{} @{} wrote to {}:\n{}\n\n{}Call `read` first: it has everything new in the group and the task board.",
                 p.id,
                 p.author,
                 if all || p.mentions.iter().any(|m| m == "all") { "everyone" } else { "you" },
-                p.body
+                p.body,
+                if plan { "Plan it and add its tasks; the writer claims them. " } else { "" }
             );
             self.tell(i, p.id, text);
         }

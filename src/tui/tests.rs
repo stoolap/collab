@@ -3279,6 +3279,67 @@ fn a_post_has_no_line_of_whom_it_reached_and_a_done_task_says_what_it_took() {
 }
 
 #[test]
+fn the_user_s_message_to_no_one_wakes_the_advisors_first() {
+    let mut app = App::offline(&["alice", "bob", "carol"]);
+    // at work, so each wake waits in its queue
+    for a in &mut app.agents {
+        a.status = Status::Working;
+    }
+    let say = |app: &mut App, body: &str, mentions: &[&str]| {
+        let id = app.hub.post("semih", "say", body).unwrap();
+        app.posted(Posted {
+            id,
+            author: "semih".into(),
+            kind: "say".into(),
+            body: body.into(),
+            mentions: mentions.iter().map(|m| m.to_string()).collect(),
+            about: Default::default(),
+        });
+        id
+    };
+    let woken = |app: &mut App| -> Vec<String> {
+        let mut out = Vec::new();
+        for a in &mut app.agents {
+            out.extend(a.queue.drain(..).map(|(_, t)| format!("{}: {t}", a.name)));
+        }
+        out
+    };
+    // no advisor: everyone, as before
+    say(&mut app, "add a lexer", &[]);
+    let w = woken(&mut app);
+    assert_eq!(w.len(), 3, "{w:?}");
+    assert!(w.iter().all(|t| !t.contains("Plan it")), "{w:?}");
+    // an advisor: only it, told to plan; the others read it in their next
+    // read, as their read stays where it was
+    app.hub.set_roles(vec![("bob".into(), Role::Advisor), ("alice".into(), Role::Writer)]);
+    let seen = app.hub.seen("alice");
+    let id = say(&mut app, "add a parser", &[]);
+    let w = woken(&mut app);
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert!(w[0].starts_with("bob: ") && w[0].contains("add a parser\n\nPlan it and add its tasks; the writer claims them. Call `read`"), "{w:?}");
+    assert!(app.hub.seen("alice") == seen && seen < id);
+    // two advisors: both
+    app.hub.set_role("carol", Some(Role::Advisor));
+    say(&mut app, "add a checker", &[]);
+    assert_eq!(woken(&mut app).len(), 2);
+    // a mention, or @all: as before, with no plan to make
+    say(&mut app, "@alice fix it", &["alice"]);
+    let w = woken(&mut app);
+    assert!(w.len() == 1 && w[0].starts_with("alice: ") && !w[0].contains("Plan it"), "{w:?}");
+    say(&mut app, "@all look", &["all"]);
+    assert_eq!(woken(&mut app).len(), 3);
+    // the advisors exited or removed: everyone, as before (a waiting
+    // restart holds the exited one's wake, which starts no process here)
+    app.agents[1].status = Status::Exited;
+    app.agents[2].removed = true;
+    app.waiting = true;
+    say(&mut app, "add docs", &[]);
+    let mut w = woken(&mut app);
+    w.extend(app.held.drain(..).map(|(n, _, t)| format!("{n}: {t}")));
+    assert!(w.len() == 2 && w.iter().all(|t| !t.contains("Plan it")), "{w:?}");
+}
+
+#[test]
 fn a_branch_is_counted_ahead_and_behind() {
     let dir = tempfile::tempdir().unwrap();
     let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(dir.path()).args(args).output().unwrap().status.success(), "{args:?}");
