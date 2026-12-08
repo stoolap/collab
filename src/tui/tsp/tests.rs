@@ -2673,6 +2673,42 @@ fn a_tray_card_shows_its_context_as_a_meter_of_its_window() {
     assert_eq!(m["p"]["thresholds"], serde_json::json!({ "warn": 0.7, "bad": 0.9 }));
 }
 
+// Open the same three cards in Tern without any processes or account.
+// Run this ignored test binary in a Tern pane. Set NARROW=1 to constrain
+// each card, not the viewport; Tern scrolls its tray on a narrow viewport.
+#[test]
+#[ignore]
+fn tray_model_names_shot() {
+    let mut app = App::offline(&["astra", "claude", "native"]);
+    app.tern = true;
+    // A pane with few reported columns can still have wide tray cards.
+    app.cols = 72;
+    for (a, (model, context, window)) in
+        app.agents.iter_mut().zip([("openai/gpt-6.2-astra", 109_000, 258_000), ("haiku", 90_000, 200_000), ("native/gpt-6.2-sol", 167_000, 500_000)])
+    {
+        a.harness = crate::harness::Kind::of(Some(model));
+        a.model = Some(model.into());
+        a.effort = Some("high".into());
+        a.status = crate::agents::Status::Working;
+        a.context = context;
+        a.window = window;
+    }
+    app.agent_event(0, crate::agents::AgentEvent::Text("These cards use fixed sample values.".into()));
+    let mut s = connect().expect("run in a Tern pane");
+    let sf = s.open(SurfaceOptions::inline().title("Member cards").role("omp.session")).unwrap();
+    s.stylesheet(sf, "collab", Some(SHEET)).unwrap();
+    if std::env::var_os("NARROW").is_some() {
+        s.stylesheet(
+            sf,
+            "narrow",
+            Some(".sf-tray-strip .sf-tray-card { width: 182px !important; min-width: 182px !important; max-width: 182px !important; flex: 0 0 182px !important; }"),
+        )
+        .unwrap();
+    }
+    s.render(sf, app.view()).unwrap();
+    std::thread::sleep(Duration::from_secs(8));
+}
+
 #[test]
 fn a_tray_card_names_its_member_s_role_dim_and_drops_it_first() {
     use crate::hub::Role;
