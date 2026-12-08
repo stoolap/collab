@@ -388,6 +388,9 @@ fn initialize(session: &Session, name: &str, managed: bool, id: Option<&RawValue
     mcp::end(&mut b.out);
 }
 
+/// How the standing decisions begin: a native compaction knows them by it.
+pub(crate) const STANDING: &str = "Standing decisions the user keeps; they hold until the user says otherwise:\n";
+
 /// The standing decisions, as `initialize` gives them, for a member in
 /// collab's own process (native): it has no `initialize`.
 pub(crate) fn standing_decisions(session: &Session) -> String {
@@ -402,7 +405,6 @@ pub(crate) fn standing_decisions(session: &Session) -> String {
 /// brief after them is not cut: past it each is cut to its first line, and
 /// those that still do not fit are counted, not written.
 fn standing(session: &Session, out: &mut String, room: usize) {
-    const HEAD: &str = "Standing decisions the user keeps; they hold until the user says otherwise:\n";
     let mut kept = Vec::new();
     if let Err(e) = session.kept(&mut kept) {
         crate::log!("collab: reading the kept decisions: {e}");
@@ -411,7 +413,7 @@ fn standing(session: &Session, out: &mut String, room: usize) {
         return;
     }
     let start = out.len();
-    out.push_str(HEAD);
+    out.push_str(STANDING);
     for m in &kept {
         line(out, m, usize::MAX);
     }
@@ -422,7 +424,7 @@ fn standing(session: &Session, out: &mut String, room: usize) {
     // the last line's room: "+N more kept: …" and the blank line
     const MORE: usize = 100;
     out.truncate(start);
-    out.push_str(HEAD);
+    out.push_str(STANDING);
     out.push_str("(A line ending in … is cut: `read` before=its id+1 shows it whole.)\n");
     for (i, m) in kept.iter().enumerate() {
         let at = out.len();

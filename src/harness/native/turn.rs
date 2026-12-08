@@ -392,7 +392,9 @@ fn retained(items: &[Box<RawValue>], summary: Box<RawValue>) -> Vec<Box<RawValue
     let mut kept: Vec<&RawValue> = Vec::new();
     for raw in items.iter().rev() {
         let size = raw.get().len();
-        if size <= left && is_user(raw) && !text_of(raw, "user", "input_text").is_some_and(|t| t.starts_with(SUMMARY)) {
+        // nor the kept decisions: the compaction adds them as they are now
+        let earlier = |t: String| t.starts_with(SUMMARY) || t.starts_with(crate::server::STANDING);
+        if size <= left && is_user(raw) && !text_of(raw, "user", "input_text").is_some_and(earlier) {
             left -= size;
             kept.push(raw);
         }
@@ -740,7 +742,14 @@ impl Member<'_> {
         };
         let summary =
             item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": format!("{SUMMARY}\n{summary}")}]}));
-        let new = retained(&items[from..], summary);
+        let mut new = retained(&items[from..], summary);
+        // the decisions the user keeps, as they are now, beside the
+        // summary: the first message that carried them may be gone (945)
+        let standing = crate::server::standing_decisions(self.store);
+        if !standing.is_empty() {
+            let at = new.len() - 1;
+            new.insert(at, item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": standing}]})));
+        }
         self.store.items_set(self.session, &new).map_err(|e| format!("collab cannot keep the compaction: {e}"))?;
         *items = new;
         self.auto = true;
@@ -1134,6 +1143,9 @@ mod tests {
             Some(summed(&[serde_json::json!({"type": "response.output_item.done", "item": thought})], "the work so far")),
             Some(answer("ok")),
         ]);
+        // a decision the user keeps comes back beside the summary (945)
+        store.post(90_001, "semih", "say", "no sed", &store::About::default()).unwrap();
+        store.toggle_kept(90_001).unwrap();
         let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
         assert_eq!(end(&r.events), (false, ""));
         assert!(r.events.iter().any(|e| matches!(e, AgentEvent::Compacted { auto: true, before, after: 0 } if *before == COMPACT_AT + 5)));
@@ -1150,14 +1162,16 @@ mod tests {
         for req in reqs.iter() {
             session_named(req, "s1");
         }
-        // after it: the user's message, then the summary's text alone
+        // after it: the user's message, the kept decisions, then the
+        // summary's text alone
         let after: Vec<&str> = reqs[2]["input"].as_array().unwrap().iter().map(|i| i["type"].as_str().unwrap()).collect();
-        assert_eq!(after, ["message", "message"]);
+        assert_eq!(after, ["message", "message", "message"]);
         assert_eq!(reqs[2]["input"][0]["content"][0]["text"], "hi");
-        assert_eq!(reqs[2]["input"][1]["role"], "user");
-        assert_eq!(reqs[2]["input"][1]["content"][0]["text"], format!("{SUMMARY}\nthe work so far"));
+        assert_eq!(reqs[2]["input"][1]["content"][0]["text"], format!("{}#90001 semih [say] no sed\n\n", crate::server::STANDING));
+        assert_eq!(reqs[2]["input"][2]["role"], "user");
+        assert_eq!(reqs[2]["input"][2]["content"][0]["text"], format!("{SUMMARY}\nthe work so far"));
         assert_eq!(kept(&store), texts(&r.items));
-        assert_eq!(r.items.len(), 3, "the user's message, the summary and the answer");
+        assert_eq!(r.items.len(), 4, "the user's message, the decisions, the summary and the answer");
     }
 
     /// `req`'s headers name `session` as its session and thread, and none
@@ -1428,6 +1442,8 @@ mod tests {
             user("first"),
             // an earlier summary: the new one holds what it said
             user(&format!("{SUMMARY}\nold")),
+            // the kept decisions: the compaction adds them anew
+            user(&format!("{}#1 semih [say] old rule\n", crate::server::STANDING)),
             raw(r#"{"type":"message","role":"assistant","content":[]}"#.into()),
             user(&big),
             raw(r#"{"type":"function_call_output","call_id":"c","output":"o"}"#.into()),
