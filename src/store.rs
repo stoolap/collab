@@ -26,6 +26,7 @@
 use std::collections::HashMap;
 use std::fmt::Write;
 
+use serde_json::value::RawValue;
 use stoolap::{Database, Result, Row, Rows, Statement, Value};
 
 /// How long a member's own query may run, in ms.
@@ -64,6 +65,11 @@ const SCHEMA: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS calls (id INTEGER PRIMARY KEY AUTO_INCREMENT, session TEXT NOT NULL, call TEXT NOT NULL, tool TEXT NOT NULL, \
      status TEXT NOT NULL, result TEXT, is_error BOOLEAN, pgid INTEGER, started INTEGER)",
     "CREATE UNIQUE INDEX IF NOT EXISTS calls_key ON calls (session, call)",
+    // a native member's conversation, an item a row in its order, as the
+    // model's service gave it or collab sent it (task 872): resumed from
+    // here, as the request's input
+    "CREATE TABLE IF NOT EXISTS native_items (id INTEGER PRIMARY KEY AUTO_INCREMENT, session TEXT NOT NULL, item TEXT NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS native_items_session ON native_items (session)",
 ];
 
 /// Creates the tables and indexes if they are missing.
@@ -318,6 +324,9 @@ pub struct Session {
     call_group: Statement,
     call_finish: Statement,
     calls_open: Statement,
+    item_add: Statement,
+    items_get: Statement,
+    items_drop: Statement,
     set_done_at: Statement,
     set_approved: Statement,
     approved: Statement,
@@ -478,6 +487,9 @@ impl Session {
             call_group: db.prepare("UPDATE calls SET pgid = $3, started = $4 WHERE session = $1 AND call = $2")?,
             call_finish: db.prepare("UPDATE calls SET status = 'done', result = $3, is_error = $4 WHERE session = $1 AND call = $2 AND status = 'started'")?,
             calls_open: db.prepare("SELECT session, call, pgid, started FROM calls WHERE status = 'started' AND tool = $1")?,
+            item_add: db.prepare("INSERT INTO native_items (session, item) VALUES ($1, $2)")?,
+            items_get: db.prepare("SELECT item FROM native_items WHERE session = $1 ORDER BY id")?,
+            items_drop: db.prepare("DELETE FROM native_items WHERE session = $1")?,
             set_done_at: db.prepare("UPDATE tasks SET done_at = $1 WHERE id = $2")?,
             set_approved: db.prepare("INSERT INTO agents (name, approved) VALUES ($1, $2) ON CONFLICT (name) DO UPDATE SET approved = $2")?,
             approved: db.prepare("SELECT name, approved FROM agents WHERE approved IS NOT NULL")?,
@@ -830,6 +842,40 @@ impl Session {
             out.push((text(r, 0).to_owned(), text(r, 1).to_owned(), group));
         }
         rows.error().map_or(Ok(()), Err)
+    }
+
+    /// Adds `items` to `session`'s conversation, all or none.
+    pub fn items_add(&self, session: &str, items: &[Box<RawValue>]) -> Result<()> {
+        if items.is_empty() {
+            return Ok(());
+        }
+        self.db.execute("BEGIN", ())?;
+        let added = items.iter().try_for_each(|i| self.item_add.execute((session, i.get())).map(drop));
+        match added {
+            Ok(()) => self.db.execute("COMMIT", ()).map(drop),
+            Err(e) => {
+                let _ = self.db.execute("ROLLBACK", ());
+                Err(e)
+            }
+        }
+    }
+
+    /// `session`'s conversation, in its order, added to `out`; an item
+    /// kept that is not JSON is an error, not skipped.
+    pub fn items_of(&self, session: &str, out: &mut Vec<Box<RawValue>>) -> Result<()> {
+        let mut rows = self.items_get.query((session,))?;
+        while rows.advance() {
+            let item = RawValue::from_string(text(rows.current_row(), 0).to_owned())
+                .map_err(|e| stoolap::Error::internal(format!("a kept item of {session} is not JSON: {e}")))?;
+            out.push(item);
+        }
+        rows.error().map_or(Ok(()), Err)
+    }
+
+    /// Forgets `session`'s conversation (/clear, or its end).
+    pub fn items_drop(&self, session: &str) -> Result<()> {
+        self.items_drop.execute((session,))?;
+        Ok(())
     }
 
     /// Why member `name` cannot be renamed now, if it cannot: a plan of its
@@ -1478,6 +1524,34 @@ mod tests {
         open.clear();
         s.calls_started("shell", &mut open).unwrap();
         assert!(open.is_empty());
+    }
+
+    #[test]
+    fn a_native_conversation_is_kept_in_order_and_resumed() {
+        let db = Database::open_in_memory().unwrap();
+        init_schema(&db).unwrap();
+        let s = Session::new(db).unwrap();
+        let raw = |j: &str| RawValue::from_string(j.to_owned()).unwrap();
+        s.items_add("s1", &[raw(r#"{"type":"message","n":1}"#), raw(r#"{"type":"function_call","n":2}"#)]).unwrap();
+        s.items_add("s2", &[raw(r#"{"n":"other"}"#)]).unwrap();
+        s.items_add("s1", &[raw(r#"{"type":"function_call_output","n":3}"#)]).unwrap();
+        s.items_add("s1", &[]).unwrap();
+        let mut got = Vec::new();
+        s.items_of("s1", &mut got).unwrap();
+        let got: Vec<&str> = got.iter().map(|i| i.get()).collect();
+        assert_eq!(got, [r#"{"type":"message","n":1}"#, r#"{"type":"function_call","n":2}"#, r#"{"type":"function_call_output","n":3}"#]);
+        s.items_drop("s1").unwrap();
+        let mut got = Vec::new();
+        s.items_of("s1", &mut got).unwrap();
+        assert!(got.is_empty());
+        s.items_of("s2", &mut got).unwrap();
+        assert_eq!(got.len(), 1, "another session's items stay");
+        // items_add's BEGIN holds the prepared insert: a rollback undoes it
+        s.db.execute("BEGIN", ()).unwrap();
+        s.item_add.execute(("s3", "{}")).unwrap();
+        s.db.execute("ROLLBACK", ()).unwrap();
+        s.items_of("s3", &mut got).unwrap();
+        assert_eq!(got.len(), 1, "a rolled back item was kept");
     }
 
     #[test]
