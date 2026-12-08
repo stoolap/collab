@@ -77,7 +77,7 @@ impl Route {
 
 fn direct(routes: &[Route]) -> bool {
     routes.iter().any(|route| matches!(route, Route::Claude(ClaudeStatus::Ready)))
-        && !routes.iter().any(|route| matches!(route, Route::Provider(_, Some(true))))
+        && routes.iter().all(|route| matches!(route, Route::Claude(_) | Route::Provider(_, Some(false))))
 }
 
 struct Probe {
@@ -251,6 +251,7 @@ mod tests {
         for (claude, provider, starts) in [
             (ClaudeStatus::Ready, Some(false), true),
             (ClaudeStatus::Ready, Some(true), false),
+            (ClaudeStatus::Ready, None, false),
             (ClaudeStatus::SignInRequired, Some(true), false),
             (ClaudeStatus::Missing, Some(false), false),
             (ClaudeStatus::Unknown, Some(false), false),
