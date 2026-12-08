@@ -2165,7 +2165,7 @@ pub(super) mod tests {
         let (url, _) = server(vec![Some(first), Some(answer("ok"))]);
         let r = turn(&url, dir.path(), &db(), "auto", &AtomicBool::new(false), |_| {});
         let told: Vec<&Vec<crate::agents::Limit>> = r.events.iter().filter_map(|e| if let AgentEvent::Limits(l) = e { Some(l) } else { None }).collect();
-        let five = crate::agents::Limit { name: "openai_five_hour".into(), used: 0.81, resets: 0, status: "allowed".into() };
+        let five = crate::agents::Limit { name: "native_five_hour".into(), used: 0.81, resets: 0, status: "allowed".into() };
         assert_eq!(told, [&vec![five]], "the second answer has no usage headers");
     }
 
@@ -2176,7 +2176,7 @@ pub(super) mod tests {
         let head = |used: u32| {
             format!("HTTP/1.1 200 OK\r\nx-codex-secondary-used-percent: {used}\r\nx-codex-secondary-window-minutes: 10080\r\nconnection: close\r\n\r\n")
         };
-        let week = |used: f64| vec![crate::agents::Limit { name: "openai_seven_day".into(), used, resets: 0, status: "allowed".into() }];
+        let week = |used: f64| vec![crate::agents::Limit { name: "native_seven_day".into(), used, resets: 0, status: "allowed".into() }];
         let dir = tempfile::tempdir().unwrap();
         let full = serde_json::json!({"type": "response.completed", "response": {"usage": {"input_tokens": COMPACT_AT, "output_tokens": 5}}});
         let call =

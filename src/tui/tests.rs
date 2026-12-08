@@ -61,12 +61,12 @@ fn spend_asks_the_codex_program_only_for_a_plan_member() {
     assert_eq!(limit_name(&app.limits[0].name), "OpenAI 7-day");
     // Spend shows it alone; with a OpenAI answer's, that one only (task 1039)
     assert_eq!(shown_limits(&app.limits).count(), 1);
-    let openai = agents::Limit { name: "openai_seven_day".into(), used: 0.5, resets: 0, status: "allowed".into() };
+    let openai = agents::Limit { name: "native_seven_day".into(), used: 0.5, resets: 0, status: "allowed".into() };
     app.limits.push(openai);
-    assert_eq!(shown_limits(&app.limits).map(|l| l.name.as_str()).collect::<Vec<_>>(), ["openai_seven_day"]);
+    assert_eq!(shown_limits(&app.limits).map(|l| l.name.as_str()).collect::<Vec<_>>(), ["native_seven_day"]);
     // an OpenAI 5-hour hides only the codex 5-hour: the 7-day stays (astra)
     let limit = |name: &str| agents::Limit { name: name.into(), used: 0.1, resets: 0, status: "allowed".into() };
-    app.limits = vec![limit("openai_five_hour"), limit("codex_five_hour"), limit("codex_seven_day")];
+    app.limits = vec![limit("native_five_hour"), limit("codex_five_hour"), limit("codex_seven_day")];
     let shown: Vec<_> = shown_limits(&app.limits).map(|l| limit_name(&l.name)).collect();
     assert_eq!(shown, ["OpenAI 5-hour", "OpenAI 7-day"]);
 }
@@ -74,7 +74,7 @@ fn spend_asks_the_codex_program_only_for_a_plan_member() {
 #[test]
 fn a_codex_member_s_limits_model_and_spend_are_its_own() {
     // OpenAI's windows are another account's, named apart from Claude's
-    assert_eq!((limit_name("seven_day"), limit_name("openai_seven_day")), ("Claude 7-day".into(), "OpenAI 7-day".into()));
+    assert_eq!((limit_name("seven_day"), limit_name("native_seven_day")), ("Claude 7-day".into(), "OpenAI 7-day".into()));
     // openai/X is collab's: none with no plan's list (tasks 1030, 1039)
     assert!(!known_model("openai/gpt-6.2-astra") && known_model("opus") && !known_model("openai/") && !known_model("gpt-6"));
     assert!(known_model("anthropic/opus") && !known_model("anthropic/unknown") && !known_model("anthropic/openai/custom"));
@@ -4998,7 +4998,7 @@ fn a_codex_thread_moves_to_openai_and_back() {
     assert!(left.is_empty() && app.hub.read(|s| s.prompt_of("t1")).unwrap().is_none());
     let mut moved = String::new();
     app.hub.read(|s| s.query("SELECT session, COUNT(*) FROM native_items GROUP BY session", 1000, &mut moved)).unwrap();
-    assert!(moved.contains("t1~openai-") && moved.contains("| 2"), "{moved}");
+    assert!(moved.contains("t1~native-") && moved.contains("| 2"), "{moved}");
     assert_eq!(app.paths.picks("ann").0.as_deref(), Some("openai/gpt-6.2-sol"));
     // a model it cannot keep for the next start is said, not hidden
     let picks = app.paths.data.join("models");
@@ -5060,9 +5060,9 @@ fn a_wrapper_member_moves_to_openai_at_a_start_once() {
     hub.write(|s| s.items_add("t1", &[item.clone(), item.clone()])).unwrap();
     let archives = |thread: &str| {
         let mut out = String::new();
-        hub.read(|s| s.query(&format!("SELECT session, COUNT(*) FROM native_items WHERE session LIKE '{thread}~openai-%' GROUP BY session"), 1000, &mut out))
+        hub.read(|s| s.query(&format!("SELECT session, COUNT(*) FROM native_items WHERE session LIKE '{thread}~native-%' GROUP BY session"), 1000, &mut out))
             .unwrap();
-        out.lines().filter(|l| l.contains("~openai-")).map(str::to_owned).collect::<Vec<_>>()
+        out.lines().filter(|l| l.contains("~native-")).map(str::to_owned).collect::<Vec<_>>()
     };
     let items = |thread: &str| {
         let mut out = Vec::new();
@@ -5604,20 +5604,20 @@ fn an_openai_answer_s_plan_usage_is_on_the_card_and_in_spend() {
     let claude = agents::Limit { name: "five_hour".into(), used: 0.7, resets: at, status: "allowed".into() };
     app.agent_event(1, AgentEvent::Limits(vec![claude.clone()]));
     assert_eq!(plan_words(&app.agents[0], &app.limits), None);
-    let five = agents::Limit { name: "openai_five_hour".into(), used: 0.125, resets: at - 1800, status: "allowed".into() };
-    let week = agents::Limit { name: "openai_seven_day".into(), used: 0.4, resets: at, status: "allowed".into() };
+    let five = agents::Limit { name: "native_five_hour".into(), used: 0.125, resets: at - 1800, status: "allowed".into() };
+    let week = agents::Limit { name: "native_seven_day".into(), used: 0.4, resets: at, status: "allowed".into() };
     app.agent_event(0, AgentEvent::Limits(vec![five.clone(), week.clone()]));
     assert_eq!(app.limits, [claude, five, week]);
     let words = format!("plan 5-hour 12% · 7-day 40% · resets {}", resets_at(at));
     assert_eq!(plan_words(&app.agents[0], &app.limits), Some(words));
     assert_eq!(plan_words(&app.agents[1], &app.limits), None);
-    assert_eq!((limit_name("five_hour"), limit_name("openai_five_hour")), ("Claude 5-hour".into(), "OpenAI 5-hour".into()));
+    assert_eq!((limit_name("five_hour"), limit_name("native_five_hour")), ("Claude 5-hour".into(), "OpenAI 5-hour".into()));
     // an OpenAI side answer's usage is taken too
-    let side = agents::Limit { name: "openai_seven_day".into(), used: 0.81, resets: at, status: "allowed".into() };
+    let side = agents::Limit { name: "native_seven_day".into(), used: 0.81, resets: at, status: "allowed".into() };
     app.btw_answer("ann", "q".into(), Ok(harness::SideAnswer::Text { text: "a".into(), cost: None, cached: 0, limits: vec![side] }));
     assert!(plan_words(&app.agents[0], &app.limits).is_some_and(|w| w.contains("7-day 81%")));
     // an empty one too, and it says there was no answer (astra #10840)
-    let side = agents::Limit { name: "openai_seven_day".into(), used: 0.85, resets: at, status: "allowed".into() };
+    let side = agents::Limit { name: "native_seven_day".into(), used: 0.85, resets: at, status: "allowed".into() };
     app.btw_answer("ann", "q".into(), Ok(harness::SideAnswer::Text { text: " ".into(), cost: None, cached: 0, limits: vec![side] }));
     assert!(plan_words(&app.agents[0], &app.limits).is_some_and(|w| w.contains("7-day 85%")));
     assert!(app.entries.last().unwrap().text.contains("@ann gave no side answer"));
@@ -5648,7 +5648,7 @@ fn another_account_s_sign_in_takes_the_plan_usage_a_refresh_keeps_it() {
     app.sign_read();
     let at = chrono::Utc::now().timestamp() + 3600;
     let wrapper = agents::Limit { name: "codex_five_hour".into(), used: 0.7, resets: at, status: "allowed".into() };
-    let week = agents::Limit { name: "openai_seven_day".into(), used: 0.85, resets: at, status: "allowed".into() };
+    let week = agents::Limit { name: "native_seven_day".into(), used: 0.85, resets: at, status: "allowed".into() };
     app.agent_event(0, AgentEvent::Limits(vec![wrapper, week]));
     // the kept sign-in written again, the same account's: a refresh
     app.sign_stamp.0 = None;

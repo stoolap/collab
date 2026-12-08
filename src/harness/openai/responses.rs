@@ -89,7 +89,7 @@ const KEEP: [&str; 7] = [
 ];
 
 /// The plan's usage limits the head of `res` says, each window as the
-/// Codex member names it, "openai_" for "codex_"; none when it says none.
+/// Codex member names it, `LIMIT` for "codex_"; none when it says none.
 /// A window is there when its used share is a number and it says more
 /// than 0 (rate_limits.rs).
 fn limits(res: &http::Response) -> Vec<Limit> {
@@ -109,14 +109,18 @@ fn limits(res: &http::Response) -> Vec<Limit> {
         .collect()
 }
 
+/// How an OpenAI member's usage limit's name starts (task 980). It keeps
+/// the old "native_": the name a limit had before task 1040.
+pub(crate) const LIMIT: &str = "native_";
+
 /// A rate limit's window by its length, as Claude Code's are named, with
-/// "openai_" before it: another account's, kept apart from Claude's
+/// `LIMIT` before it: another account's, kept apart from Claude's
 /// (astra #10149).
 fn window_name(mins: u64) -> String {
     match mins {
-        300 => "openai_five_hour".into(),
-        10080 => "openai_seven_day".into(),
-        m => format!("openai_{m}_minutes"),
+        300 => format!("{LIMIT}five_hour"),
+        10080 => format!("{LIMIT}seven_day"),
+        m => format!("{LIMIT}{m}_minutes"),
     }
 }
 
@@ -464,8 +468,8 @@ mod tests {
         let url = serve(move |mut s, _| write!(s, "HTTP/1.1 200 OK\r\n{usage}content-length: {}\r\n\r\n{SSE}", SSE.len()).unwrap());
         let (r, got) = collect(&url, &AtomicBool::new(false), Duration::from_secs(10));
         assert!(r.is_ok());
-        let five = Limit { name: "openai_five_hour".into(), used: 0.125, resets: 1_796_750_000, status: "allowed".into() };
-        let week = Limit { name: "openai_seven_day".into(), used: 1.0, resets: 0, status: "rejected".into() };
+        let five = Limit { name: "native_five_hour".into(), used: 0.125, resets: 1_796_750_000, status: "allowed".into() };
+        let week = Limit { name: "native_seven_day".into(), used: 1.0, resets: 0, status: "rejected".into() };
         assert_eq!(got[0], format!("limits {:?}", [five, week]));
         let zero = "x-codex-primary-used-percent: 0\r\nx-codex-secondary-used-percent: many\r\n";
         let url = serve(move |mut s, _| write!(s, "HTTP/1.1 200 OK\r\n{zero}content-length: {}\r\n\r\n{SSE}", SSE.len()).unwrap());

@@ -1950,8 +1950,8 @@ mod tests {
         }
         let s = open();
         assert_eq!((count(&s, "t1"), count(&s, "x")), (vec![2, 1, 1, 1, 1], vec![0; 5]));
-        s.openai_move("t1", "t1~openai-1").unwrap();
-        assert_eq!((count(&s, "t1"), count(&s, "t1~openai-1")), (vec![0; 5], vec![2, 1, 1, 1, 1]));
+        s.openai_move("t1", "t1~native-1").unwrap();
+        assert_eq!((count(&s, "t1"), count(&s, "t1~native-1")), (vec![0; 5], vec![2, 1, 1, 1, 1]));
         // another session's stay; the member's requests count the same
         assert_eq!((count(&s, "t2")[0], spent(&s)), (1, 1));
     }
@@ -1970,7 +1970,7 @@ mod tests {
         s.items_add("t1", &items).unwrap();
         s.items_add("other", &items[..1000]).unwrap();
         let at = std::time::Instant::now();
-        s.openai_move("t1", "t1~openai-1").unwrap();
+        s.openai_move("t1", "t1~native-1").unwrap();
         println!("openai_move: 10000 items, 20 MB: {:?}", at.elapsed());
     }
 

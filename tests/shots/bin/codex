@@ -1,6 +1,6 @@
 #!/usr/bin/python3 -I
 # A stand-in for the one `codex` collab still starts: /spend's reader of
-# the plan's limits (src/harness/native/limits.rs). It answers
+# the plan's limits (src/harness/openai/limits.rs). It answers
 # account/rateLimits/read as codex 0.172 does, so no shot reaches an
 # installed codex or its sign-in. No member runs on it.
 import json

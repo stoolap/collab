@@ -1492,7 +1492,7 @@ fn requests(a: &Agent) -> Option<String> {
 }
 
 /// How an OpenAI member's usage limit's name starts (task 980).
-const OPENAI_LIMIT: &str = "openai_";
+const OPENAI_LIMIT: &str = crate::harness::openai::responses::LIMIT;
 
 /// How a limit the codex program read starts (semih #7493).
 const CODEX_LIMIT: &str = "codex_";
@@ -1587,7 +1587,7 @@ fn count(n: u64) -> String {
 }
 
 /// A usage limit's window as said, by its company: "five_hour" is "Claude
-/// 5-hour"; the ChatGPT plan's, an OpenAI member's "openai_five_hour"
+/// 5-hour"; the ChatGPT plan's, an OpenAI member's "native_five_hour"
 /// (task 980) and the codex program's "codex_five_hour" (semih #7493),
 /// "OpenAI 5-hour" (task 1039).
 fn limit_name(name: &str) -> String {
@@ -4992,7 +4992,7 @@ impl App {
     /// OpenAI start reads the thread again (task 964). With none, nothing.
     fn openai_aside(&self, from: &str) -> stoolap::Result<()> {
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-        self.hub.write(|s| s.openai_move(from, &format!("{from}~openai-{nanos:x}")))
+        self.hub.write(|s| s.openai_move(from, &format!("{from}~native-{nanos:x}")))
     }
 
     /// Moves each member on the codex wrapper to OpenAI, with its thread,

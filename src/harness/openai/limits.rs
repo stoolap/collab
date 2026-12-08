@@ -50,7 +50,7 @@ fn limits(r: &Value) -> Vec<Limit> {
 
 /// A window by its length, as Claude Code's are named, with "codex_"
 /// before it: the codex program's account, kept apart from Claude's and
-/// from an OpenAI member's ("openai_", astra #10149).
+/// from an OpenAI member's ("native_", astra #10149).
 fn window_name(mins: u64) -> String {
     match mins {
         300 => "codex_five_hour".into(),

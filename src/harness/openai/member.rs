@@ -1872,9 +1872,9 @@ mod tests {
         assert_eq!(gone.as_deref(), Some("thread t3 holds no message"));
         // back on codex, the OpenAI rows move to a name of their own: the
         // next move reads the thread again, with what codex added (task 964)
-        store.openai_move("t1", "t1~openai-1").unwrap();
+        store.openai_move("t1", "t1~native-1").unwrap();
         let mut moved = Vec::new();
-        store.items_of("t1~openai-1", &mut moved).unwrap();
+        store.items_of("t1~native-1", &mut moved).unwrap();
         assert_eq!(moved.len(), 2);
         // a call codex ended before its output is not read: only messages
         // are, so no call is left open
@@ -1927,14 +1927,14 @@ mod tests {
         assert_eq!(texts(&got[0]), ["on codex", "codex says", "on openai"]);
         assert_eq!(texts(&got[1]), ["on codex", "codex says", "on openai", "openai says", "after a restart"]);
         // moved back and to OpenAI again: the thread with codex's turn after it
-        store.openai_move("s1", "s1~openai-1").unwrap();
+        store.openai_move("s1", "s1~native-1").unwrap();
         let more = [lines[0].clone(), lines[1].clone(), lines[2].clone(), say(3, "user", "input_text", "back on codex")];
         std::fs::write(&rollout, more.join("\n")).unwrap();
         let (_, items, _) = resume(&store, home.path(), Some("s1"), || "new".into()).unwrap();
         let text = |i: &RawValue| serde_json::from_str::<Value>(i.get()).unwrap()["content"][0]["text"].as_str().unwrap().to_owned();
         assert_eq!(items.iter().map(|i| text(i)).collect::<Vec<_>>(), ["on codex", "codex says", "back on codex"]);
         let mut kept = Vec::new();
-        store.items_of("s1~openai-1", &mut kept).unwrap();
+        store.items_of("s1~native-1", &mut kept).unwrap();
         assert_eq!(kept.len(), 6, "the OpenAI turns stay saved");
     }
 
