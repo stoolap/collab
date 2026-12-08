@@ -75,6 +75,12 @@ const SCHEMA: &[&str] = &[
     // restart, until a compaction moves it to new ones (task 950)
     "CREATE TABLE IF NOT EXISTS native_prompts (id INTEGER PRIMARY KEY AUTO_INCREMENT, session TEXT NOT NULL, instructions TEXT NOT NULL)",
     "CREATE UNIQUE INDEX IF NOT EXISTS native_prompts_session ON native_prompts (session)",
+    // what the service said of the web_search tool for a sign-in (task
+    // 985, fable #10448): trying in `session`, the one session offered it
+    // until an answer; ok; or refused, with why. No row: not tried yet.
+    // A new sign-in has a new key, so only it tries again
+    "CREATE TABLE IF NOT EXISTS native_web (id INTEGER PRIMARY KEY AUTO_INCREMENT, sign_in TEXT NOT NULL, state TEXT NOT NULL, session TEXT, why TEXT)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS native_web_sign_in ON native_web (sign_in)",
     // a native member's request to the model's service, as it ended (task
     // 943): its turn (the turn's start, unix ms) and its place in it,
     // kind turn, compact or btw, the tokens, the last try's HTTP status
@@ -1040,6 +1046,44 @@ impl Session {
         }
         let r = rows.current_row();
         Ok(Some((text(r, 0).to_owned(), r.get(1).and_then(Value::as_str).map(str::to_owned))))
+    }
+
+    /// Whether a new prefix of `session` gets the web_search tool under
+    /// `sign_in` (task 985): yes once the service took it; yes for the
+    /// first session to ask, which then tries it alone; no after a refusal.
+    pub fn web_offer(&self, sign_in: &str, session: &str) -> Result<bool> {
+        let add = self.db.execute("INSERT INTO native_web (sign_in, state, session) VALUES ($1, 'trying', $2)", (sign_in, session));
+        match add {
+            Ok(_) => return Ok(true),
+            Err(stoolap::Error::UniqueConstraint { .. }) => {}
+            Err(e) => return Err(e),
+        }
+        let mut rows = self.db.query("SELECT state, session FROM native_web WHERE sign_in = $1", (sign_in,))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(false), Err);
+        }
+        let r = rows.current_row();
+        Ok(match text(r, 0) {
+            "ok" => true,
+            "trying" => r.get(1).and_then(Value::as_str) == Some(session),
+            _ => false,
+        })
+    }
+
+    /// The service took the web_search tool under `sign_in`: every new
+    /// session gets it from now on.
+    pub fn web_took(&self, sign_in: &str) -> Result<()> {
+        self.db.execute("UPDATE native_web SET state = 'ok' WHERE sign_in = $1 AND state = 'trying'", (sign_in,)).map(drop)
+    }
+
+    /// The service refused the web_search tool under `sign_in` for `why`:
+    /// no session gets it again until a new sign-in.
+    pub fn web_refused(&self, sign_in: &str, why: &str) -> Result<()> {
+        let n = self.db.execute("UPDATE native_web SET state = 'refused', why = $2 WHERE sign_in = $1", (sign_in, why))?;
+        if n == 0 {
+            self.db.execute("INSERT INTO native_web (sign_in, state, why) VALUES ($1, 'refused', $2)", (sign_in, why))?;
+        }
+        Ok(())
     }
 
     /// Keeps `text` as `session`'s instructions and `tools` as its tools

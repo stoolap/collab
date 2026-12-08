@@ -296,9 +296,12 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     assert_eq!(f["model"].get(), r#""gpt-test""#);
     assert_eq!(f["prompt_cache_key"].get(), format!("\"{session}\""));
     assert_eq!((f["store"].get(), f["stream"].get()), ("false", "true"));
-    // the function tools in one namespace, as preview-limitations asks
+    // the function tools in one namespace, as preview-limitations asks; the
+    // first session of the sign-in tries the service's web search (985)
     let tools: Value = serde_json::from_str(f["tools"].get()).unwrap();
-    assert_eq!((tools.as_array().unwrap().len(), &tools[0]["type"], &tools[0]["name"]), (1, &Value::from("namespace"), &Value::from("functions")));
+    assert_eq!((tools.as_array().unwrap().len(), &tools[0]["type"], &tools[0]["name"]), (2, &Value::from("namespace"), &Value::from("functions")));
+    assert_eq!(tools[1]["type"], "web_search");
+    assert!(f["instructions"].get().contains("Use the web_search tool"));
     let inner = tools[0]["tools"].as_array().unwrap();
     assert!(inner.iter().all(|t| t["type"] == "function"), "{tools}");
     let named: Vec<&str> = inner.iter().filter_map(|t| t["name"].as_str()).collect();

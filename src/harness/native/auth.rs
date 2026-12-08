@@ -74,6 +74,12 @@ pub trait Login: Send {
         let _ = stop;
         write()
     }
+    /// What names this sign-in, the same over its refreshes: what the
+    /// service said of a tool is kept under it (task 985). None when
+    /// signed out.
+    fn sign_in(&self) -> Option<String> {
+        Some(String::new())
+    }
 }
 
 /// A token given whole, which no refresh changes.

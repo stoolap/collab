@@ -45,6 +45,14 @@ const OWN_TOOLS: &str = r#"{"type":"function","name":"shell","description":"Run 
 /// (core/src/tools/handlers/view_image.rs): sessions from task 983 on.
 const VIEW_IMAGE: &str = r#"{"type":"function","name":"view_image","description":"Show a PNG or JPEG file to you as an image. Use view_image to look at a screenshot.","strict":false,"parameters":{"type":"object","properties":{"path":{"type":"string","description":"The path of the file, relative to your worktree or absolute."}},"required":["path"],"additionalProperties":false}}"#;
 
+/// The service's web search, as codex sends it with full access ("live":
+/// core/src/tools/hosted_spec.rs). The service runs it, so it is no
+/// function and goes after the namespace (codex-rs tools/src/tool_spec.rs).
+const WEB_SEARCH: &str = r#"{"type":"web_search","external_web_access":true}"#;
+
+/// Where WEB_SEARCH is in the tools array: a refusal names it so.
+pub(super) const WEB_AT: &str = "tools[1]";
+
 /// The most bytes an image file may have: its item goes again in each
 /// request until a compaction (fable #10129).
 const IMAGE_MAX: u64 = 2 << 20;
@@ -237,7 +245,11 @@ pub struct Member<'a> {
     /// Makes the instructions and tools as they are now (its name,
     /// AGENTS.md, a new tool): a compaction, which sends a new prefix
     /// anyway, moves the session to them (fable #9661).
-    pub fresh: &'a dyn Fn() -> (String, Box<RawValue>),
+    /// With the web search if the bool says so (task 985).
+    pub fresh: &'a dyn Fn(bool) -> (String, Box<RawValue>),
+    /// This run knows the service took the web search: no need to say so
+    /// to the store again (task 985).
+    pub web_ok: &'a mut bool,
     /// The service refused an image in this session: view_image refuses
     /// with this reason after it (fable #10129).
     pub no_images: &'a mut Option<String>,
@@ -285,9 +297,10 @@ const NAMESPACE: &str = r#"[{"type":"namespace","name":"functions","description"
 
 /// The JSON array of the tools: one `functions` namespace holding shell,
 /// apply_patch, view_image if `images` (a session from before task 983
-/// goes on without it), then `collab`'s function specs.
-pub fn specs(collab: &[Value], images: bool) -> Box<RawValue> {
-    let mut s = String::with_capacity(NAMESPACE.len() + OWN_TOOLS.len() + VIEW_IMAGE.len() + 4 + collab.len() * 512);
+/// goes on without it), then `collab`'s function specs; then WEB_SEARCH
+/// if `web`.
+pub fn specs(collab: &[Value], images: bool, web: bool) -> Box<RawValue> {
+    let mut s = String::with_capacity(NAMESPACE.len() + OWN_TOOLS.len() + VIEW_IMAGE.len() + WEB_SEARCH.len() + 5 + collab.len() * 512);
     s.push_str(NAMESPACE);
     s.push_str(OWN_TOOLS);
     if images {
@@ -299,11 +312,56 @@ pub fn specs(collab: &[Value], images: bool) -> Box<RawValue> {
         // a Value always writes as JSON
         s.push_str(&t.to_string());
     }
-    s.push_str("]}]");
-    // OWN_TOOLS and VIEW_IMAGE are JSON (a test checks it) and each Value
+    s.push_str("]}");
+    if web {
+        s.push(',');
+        s.push_str(WEB_SEARCH);
+    }
+    s.push(']');
+    // OWN_TOOLS, VIEW_IMAGE and WEB_SEARCH are JSON (a test checks it) and each Value
     // writes as JSON
     #[allow(clippy::expect_used)]
     RawValue::from_string(s).expect("the tools are JSON")
+}
+
+/// Whether a new prefix of `session` gets the web search under the
+/// sign-in `sign_in` (task 985, fable #10448): never when signed out, nor
+/// when the store cannot say (store::Session::web_offer).
+pub fn web_offer(store: &Session, sign_in: Option<&str>, session: &str) -> bool {
+    sign_in.is_some_and(|s| store.web_offer(s, session).unwrap_or(false))
+}
+
+/// Whether `specs` hold the web search: it is their last.
+fn has_web(specs: &RawValue) -> bool {
+    specs.get().strip_suffix(']').is_some_and(|s| s.ends_with(WEB_SEARCH))
+}
+
+/// What the screen shows of the service's web search `raw`, a
+/// web_search_call item, as Claude's tools say it: a search's query, a
+/// page's address; a search with no more for an action it does not know.
+fn web_call(raw: &RawValue) -> (String, Value) {
+    #[derive(Deserialize, Default)]
+    struct Action {
+        #[serde(rename = "type", default)]
+        kind: String,
+        #[serde(default)]
+        query: Option<String>,
+        #[serde(default)]
+        url: Option<String>,
+        #[serde(default)]
+        pattern: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct Call {
+        #[serde(default)]
+        action: Option<Action>,
+    }
+    let a = serde_json::from_str::<Call>(raw.get()).ok().and_then(|c| c.action).unwrap_or_default();
+    match (a.kind.as_str(), a.url) {
+        ("open_page", Some(url)) => ("WebFetch".into(), serde_json::json!({ "url": url })),
+        ("find_in_page", Some(url)) => ("WebFetch".into(), serde_json::json!({ "url": url, "prompt": a.pattern })),
+        _ => ("WebSearch".into(), a.query.map_or_else(|| serde_json::json!({}), |q| serde_json::json!({ "query": q }))),
+    }
 }
 
 /// A side question (/btw): one request on `input`, a copy of the
@@ -697,6 +755,14 @@ impl Member<'_> {
                             name: it.name.map(Cow::into_owned).unwrap_or_default(),
                             args: it.arguments.map(Cow::into_owned).unwrap_or_default(),
                         }),
+                        // the service ran it: a line on the screen, no call
+                        // of collab's to run
+                        "web_search_call" => {
+                            let (name, input) = web_call(raw);
+                            let id = format!("ws{}", items.len());
+                            emit(AgentEvent::ToolUse { id: id.clone(), name, input });
+                            emit(AgentEvent::ToolResult { id, is_error: false, text: String::new() });
+                        }
                         _ => {}
                     }
                     items.push(raw.to_owned());
@@ -705,6 +771,31 @@ impl Member<'_> {
                 Event::Status(_) | Event::Code(_) => {}
             });
             drop(body);
+            // the service refused the web search: no session of this
+            // sign-in gets it again, and nothing is sent again (fable
+            // #10448); this session's next turn goes on without it
+            if let Err(Error::Status(400, why)) = &got
+                && has_web(self.specs)
+                && responses::for_web(why)
+            {
+                let why = format!("HTTP 400: {why}");
+                if let Some((before, _)) = tried.take() {
+                    let round = items.split_off(before.len());
+                    *items = before;
+                    items.extend(round);
+                }
+                if let Some(s) = self.login.sign_in()
+                    && let Err(e) = self.store.web_refused(&s, &why)
+                {
+                    return self.end(format!("web_search refused: {why}. collab cannot keep the refusal: {e}"), &items[kept..], emit);
+                }
+                let (i, t) = (self.fresh)(false);
+                if let Err(e) = self.store.prompt_set(self.session, &i, Some(t.get())) {
+                    return self.end(format!("web_search refused: {why}. collab cannot keep the tools: {e}"), &items[kept..], emit);
+                }
+                (*self.instructions, *self.specs) = (i, t);
+                return self.end(format!("web_search refused: {why}. This session goes on without it."), &items[kept..], emit);
+            }
             // the request sent once more without the new images: through,
             // it was they; it is kept so, and view_image refuses for the
             // rest of the run. Else the 400 was not theirs: the items are
@@ -752,6 +843,14 @@ impl Member<'_> {
                 Ok(usage) => {
                     self.context = usage.input + usage.output;
                     emit(AgentEvent::Context(self.context, None));
+                    // the service took the web search: each new session of
+                    // this sign-in gets it now, once this run says so
+                    if !*self.web_ok
+                        && has_web(self.specs)
+                        && let Some(s) = self.login.sign_in()
+                    {
+                        *self.web_ok = self.store.web_took(&s).is_ok();
+                    }
                     None
                 }
                 Err(Error::Stopped) => Some(String::new()),
@@ -949,7 +1048,8 @@ impl Member<'_> {
         // the next request's prefix is new anyway: it takes the
         // instructions and tools as they are now, kept with the items or
         // neither (950, 983)
-        let fresh = Some((self.fresh)()).filter(|(i, t)| i != self.instructions || t.get() != self.specs.get());
+        let web = web_offer(self.store, self.login.sign_in().as_deref(), self.session);
+        let fresh = Some((self.fresh)(web)).filter(|(i, t)| i != self.instructions || t.get() != self.specs.get());
         if let Some(user) = next {
             new.push(user.to_owned());
         }
@@ -1232,8 +1332,9 @@ pub(super) mod tests {
             store,
             tools: &mut tools,
             instructions: &mut "Work.".to_owned(),
-            specs: &mut specs(&[], true),
-            fresh: &|| ("Work.".to_owned(), specs(&[], true)),
+            specs: &mut specs(&[], true, false),
+            fresh: &|_| ("Work.".to_owned(), specs(&[], true, false)),
+            web_ok: &mut false,
             no_images: &mut None,
             answers: &rx,
             stop,
@@ -1416,7 +1517,7 @@ pub(super) mod tests {
         let (url, got) = server(vec![Some(summed(&[], "sum")), Some(summed(&[], "sum"))]);
         let mut login = super::super::auth::Token("t".into());
         let mut instructions = "You are @alice.".to_owned();
-        let mut tools = specs(&[], false);
+        let mut tools = specs(&[], false, false);
         let mut m = Member {
             url: &url,
             login: &mut login,
@@ -1428,7 +1529,8 @@ pub(super) mod tests {
             tools: &mut NoTools(Vec::new()),
             instructions: &mut instructions,
             specs: &mut tools,
-            fresh: &|| ("You are @ann.".to_owned(), specs(&[], true)),
+            fresh: &|_| ("You are @ann.".to_owned(), specs(&[], true, false)),
+            web_ok: &mut false,
             no_images: &mut None,
             answers: &channel().1,
             stop: &AtomicBool::new(false),
@@ -1456,17 +1558,17 @@ pub(super) mod tests {
         let failed = m.compact(&set, &mut items, false, &mut |_| {}).unwrap_err();
         assert!(failed.contains("collab cannot keep the compaction"), "{failed}");
         assert_eq!((texts(&items), kept(&store)), (texts(&old), texts(&old)));
-        assert_eq!((m.instructions.as_str(), m.specs.get()), ("You are @alice.", specs(&[], false).get()));
+        assert_eq!((m.instructions.as_str(), m.specs.get()), ("You are @alice.", specs(&[], false, false).get()));
         assert_eq!(store.context_in("s1").unwrap(), 1500);
         // kept: the summary's request still sends the old ones, as its
         // prefix is the conversation's; the next request the new ones
         store::init_schema(&db).unwrap();
         m.compact(&set, &mut items, false, &mut |_| {}).unwrap();
         assert_eq!(kept(&store), texts(&items));
-        assert_eq!((m.instructions.as_str(), m.specs.get()), ("You are @ann.", specs(&[], true).get()));
-        let new = Some(("You are @ann.".to_owned(), Some(specs(&[], true).get().to_owned())));
+        assert_eq!((m.instructions.as_str(), m.specs.get()), ("You are @ann.", specs(&[], true, false).get()));
+        let new = Some(("You are @ann.".to_owned(), Some(specs(&[], true, false).get().to_owned())));
         assert_eq!(store.prompt_of("s1").unwrap(), new);
-        let old_tools: Value = serde_json::from_str(specs(&[], false).get()).unwrap();
+        let old_tools: Value = serde_json::from_str(specs(&[], false, false).get()).unwrap();
         assert!(got.lock().unwrap().iter().all(|r| r["instructions"] == "You are @alice." && r["tools"] == old_tools));
         // kept with its summary: the context is new, and only that
         // request's row is marked kept, the failed one stays unkept
@@ -1497,7 +1599,12 @@ pub(super) mod tests {
         assert!(keys.iter().all(|k| TAKES.contains(k)), "{keys:?}");
         assert_eq!((req["store"].as_bool(), req["stream"].as_bool()), (Some(false), Some(true)));
         assert!(req["input"].as_array().unwrap().iter().all(|i| i["role"] != "system"), "{}", req["input"]);
+        // the functions in one namespace; the service's web search, a tool
+        // it runs, after it (task 985)
         for space in req["tools"].as_array().unwrap() {
+            if space["type"] == "web_search" {
+                continue;
+            }
             assert_eq!(space["type"], "namespace");
             assert!(space["tools"].as_array().unwrap().iter().all(|t| t["type"] == "function" || t["type"] == "custom"), "{space}");
         }
@@ -1732,13 +1839,15 @@ pub(super) mod tests {
         let login = &mut super::super::auth::Token("t".into());
         let stop = AtomicBool::new(false);
         let (text, _) =
-            aside(&url, login, &store, "ann", "btw", "gpt-test", Some("low"), "Work.", &input, &specs(&[], true), "s1", &stop, Duration::from_secs(10))
+            aside(&url, login, &store, "ann", "btw", "gpt-test", Some("low"), "Work.", &input, &specs(&[], true, true), "s1", &stop, Duration::from_secs(10))
                 .unwrap();
         assert_eq!(text, "it builds");
         let req = &got.lock().unwrap()[0];
-        // the member's tools and cache key, so the prompt cache serves it
+        // the member's tools and cache key, so the prompt cache serves it;
+        // no tool may be used, the service's web search neither (fable #10448)
         assert_eq!((req["tool_choice"].as_str(), req["prompt_cache_key"].as_str()), (Some("none"), Some("s1")));
         assert_eq!(req["tools"][0]["tools"].as_array().unwrap().len(), 3);
+        assert_eq!(req["tools"][1]["type"], "web_search");
         assert_eq!(req["input"][0]["content"][0]["text"], "does it build?");
         session_named(req, "s1");
         the_route_takes(req);
@@ -1766,11 +1875,12 @@ pub(super) mod tests {
         let refused = "HTTP/1.1 401 No\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_owned();
         let (url, got) = server(vec![Some(refused.clone()), Some(refused), Some(answer("x"))]);
         let stop = AtomicBool::new(false);
-        let r = aside(&url, &mut Renews, &store, "ann", "suggest", "gpt-test", None, "Work.", &[], &specs(&[], true), "s1", &stop, Duration::from_secs(5));
+        let r =
+            aside(&url, &mut Renews, &store, "ann", "suggest", "gpt-test", None, "Work.", &[], &specs(&[], true, false), "s1", &stop, Duration::from_secs(5));
         assert!(matches!(r, Err(Error::Status(401, _))));
         assert_eq!(got.lock().unwrap().len(), 1);
         // a side question renews it and asks again
-        let r = aside(&url, &mut Renews, &store, "ann", "btw", "gpt-test", None, "Work.", &[], &specs(&[], true), "s1", &stop, Duration::from_secs(5));
+        let r = aside(&url, &mut Renews, &store, "ann", "btw", "gpt-test", None, "Work.", &[], &specs(&[], true, false), "s1", &stop, Duration::from_secs(5));
         assert_eq!(r.unwrap().0, "x");
         assert_eq!(got.lock().unwrap().len(), 3);
     }
@@ -1784,7 +1894,7 @@ pub(super) mod tests {
         let store = db();
         let login = &mut super::super::auth::Token("t".into());
         let stop = AtomicBool::new(false);
-        let r = aside(&url, login, &store, "ann", "btw", "gpt-test", None, "Work.", &input, &specs(&[], true), "s1", &stop, Duration::from_millis(300));
+        let r = aside(&url, login, &store, "ann", "btw", "gpt-test", None, "Work.", &input, &specs(&[], true, false), "s1", &stop, Duration::from_millis(300));
         assert!(matches!(r, Err(Error::Bad(why)) if why.contains("in time")));
         assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
         // the answer began: its status is kept, and the stop that cut it
@@ -1972,6 +2082,137 @@ pub(super) mod tests {
         assert!(got[1].to_string().contains("input_image") && !got[2].to_string().contains("input_image"));
         assert!(kept(&store).iter().any(|i| i.contains("input_image")), "the store keeps the image");
         assert!(texts(&r.items).iter().any(|i| i.contains("input_image")), "the conversation keeps the image");
+    }
+
+    /// One turn of member "ann" in session "s1" with the web search, as
+    /// session_s1's offer gave it, on the items the store keeps: its
+    /// events, then its instructions and tools after it.
+    fn web_turn(url: &str, store: &Session) -> (Vec<AgentEvent>, String, String) {
+        let mut items = Vec::new();
+        store.items_of("s1", &mut items).unwrap();
+        let (dir, (_tx, rx)) = (tempfile::tempdir().unwrap(), channel::<Answered>());
+        let (mut instructions, mut tools) = ("Work. Web.".to_owned(), specs(&[], true, true));
+        let mut m = Member {
+            url,
+            login: &mut super::super::auth::Token("t".into()),
+            name: "ann",
+            session: "s1",
+            dir: dir.path(),
+            data: dir.path(),
+            store,
+            tools: &mut NoTools(Vec::new()),
+            instructions: &mut instructions,
+            specs: &mut tools,
+            fresh: &|web| (if web { "Work. Web." } else { "Work." }.to_owned(), specs(&[], true, web)),
+            web_ok: &mut false,
+            no_images: &mut None,
+            answers: &rx,
+            stop: &AtomicBool::new(false),
+            live: &Live::default(),
+            context: 0,
+            auto: true,
+            turn: 1,
+            seq: 0,
+        };
+        let mut events = Vec::new();
+        m.turn("find it", &Settings { model: "gpt-test", effort: None, mode: "auto", window: None }, &mut items, &mut |e| events.push(e));
+        (events, instructions, tools.get().to_owned())
+    }
+
+    /// task 985: the service's web search is a line on the screen, its
+    /// items go back as they came, and the sign-in's state turns ok, so
+    /// every new session gets it.
+    #[test]
+    fn a_web_search_is_a_line_on_the_screen_and_goes_back_as_it_came() {
+        let store = db();
+        assert!(web_offer(&store, Some(""), "s1"), "the first session tries it");
+        assert!(!web_offer(&store, Some(""), "s2"), "alone");
+        assert!(!web_offer(&store, None, "s3"), "signed out: none");
+        let search =
+            serde_json::json!({"id": "ws_1", "type": "web_search_call", "status": "completed", "action": {"type": "search", "query": "stoolap 0.5.2"}});
+        let open =
+            serde_json::json!({"id": "ws_2", "type": "web_search_call", "status": "completed", "action": {"type": "open_page", "url": "https://stoolap.io/"}});
+        let find = serde_json::json!({"id": "ws_3", "type": "web_search_call", "status": "completed", "action": {"type": "find_in_page", "url": "https://stoolap.io/", "pattern": "index"}});
+        let other =
+            serde_json::json!({"id": "ws_4", "type": "web_search_call", "status": "completed", "action": {"type": "new_kind"}, "encrypted_content": "ENC"});
+        let said = serde_json::json!({"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "found"}]});
+        let items: Vec<Value> =
+            [&search, &open, &find, &other, &said].iter().map(|i| serde_json::json!({"type": "response.output_item.done", "item": i})).collect();
+        let mut stream = items;
+        stream.push(done(100));
+        let (url, got) = server(vec![Some(sse(&stream)), Some(answer("ok"))]);
+        let (events, ..) = web_turn(&url, &store);
+        assert_eq!(end(&events), (false, ""));
+        let shown: Vec<(&str, Value)> =
+            events.iter().filter_map(|e| if let AgentEvent::ToolUse { name, input, .. } = e { Some((&**name, input.clone())) } else { None }).collect();
+        assert_eq!(
+            shown,
+            [
+                ("WebSearch", serde_json::json!({"query": "stoolap 0.5.2"})),
+                ("WebFetch", serde_json::json!({"url": "https://stoolap.io/"})),
+                ("WebFetch", serde_json::json!({"url": "https://stoolap.io/", "prompt": "index"})),
+                ("WebSearch", serde_json::json!({})),
+            ]
+        );
+        assert!(events.iter().all(|e| !matches!(e, AgentEvent::Text(t) | AgentEvent::Delta(t) if t.contains("web_search_call"))), "no raw JSON");
+        // kept as the service gave them, and sent back so
+        let kept = kept(&store);
+        for i in [&search, &open, &find, &other] {
+            assert!(kept.contains(&i.to_string()), "{i}");
+        }
+        assert_eq!(got.lock().unwrap()[0]["tools"][1], serde_json::json!({"type": "web_search", "external_web_access": true}));
+        // taken: every new session of the sign-in gets it, a new one tries alone
+        assert!(web_offer(&store, Some(""), "s2"));
+        assert!(web_offer(&store, Some("2026-12-09T10:00:00Z"), "s4"));
+        assert!(!web_offer(&store, Some("2026-12-09T10:00:00Z"), "s5"));
+        let (url, got) = server(vec![Some(answer("again"))]);
+        web_turn(&url, &store);
+        let input = got.lock().unwrap()[0]["input"].clone();
+        for i in [&search, &open, &find, &other] {
+            assert!(input.as_array().unwrap().contains(i), "{i}");
+        }
+    }
+
+    /// fable #10448: a refused web search ends the turn with why and sends
+    /// nothing again; the session goes on without it, and no new session of
+    /// the sign-in gets it until a new sign-in.
+    #[test]
+    fn a_refused_web_search_leaves_the_session_and_every_new_one() {
+        let store = db();
+        assert!(web_offer(&store, Some(""), "s1"));
+        let body = r#"{"error":{"code":"subscription_sharing_unsupported_capability","param":"tools[1]"}}"#;
+        let refused =
+            format!("HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+        let (url, got) = server(vec![Some(refused), Some(answer("ok"))]);
+        let (events, instructions, tools) = web_turn(&url, &store);
+        let (is_error, why) = end(&events);
+        assert!(is_error && why.starts_with("web_search refused: HTTP 400: the ChatGPT plan does not support tools[1]"), "{why}");
+        assert!(why.ends_with("This session goes on without it."), "{why}");
+        assert_eq!(got.lock().unwrap().len(), 1, "no resend");
+        assert_eq!((instructions.as_str(), tools.as_str()), ("Work.", specs(&[], true, false).get()));
+        assert_eq!(store.prompt_of("s1").unwrap(), Some(("Work.".to_owned(), Some(specs(&[], true, false).get().to_owned()))));
+        for s in ["s1", "s2"] {
+            assert!(!web_offer(&store, Some(""), s), "{s}");
+        }
+        assert!(web_offer(&store, Some("2026-12-09T10:00:00Z"), "s3"), "a new sign-in tries again");
+        // another tool's refusal is not the web search's
+        assert!(!responses::for_web("the ChatGPT plan does not support tools[12]: collab does not send this request again"));
+        assert!(!responses::for_web("the ChatGPT plan does not support input[0].encrypted_content: collab does not send this request again"));
+        assert!(responses::for_web("Tool 'web_search' is not supported with this model."));
+    }
+
+    /// fable #10448: a web search the stream did not finish is not kept.
+    #[test]
+    fn a_web_search_the_stream_cut_is_not_kept() {
+        let store = db();
+        web_offer(&store, Some(""), "s1");
+        let call = serde_json::json!({"id": "ws_1", "type": "web_search_call", "status": "in_progress", "action": {"type": "search", "query": "q"}});
+        let cut = sse(&[serde_json::json!({"type": "response.output_item.added", "item": call})]);
+        let (url, _got) = server(vec![Some(cut), Some(answer("ok"))]);
+        let (events, ..) = web_turn(&url, &store);
+        assert!(end(&events).0);
+        assert!(kept(&store).iter().all(|i| !i.contains("web_search_call")), "{:?}", kept(&store));
+        assert!(!events.iter().any(|e| matches!(e, AgentEvent::ToolUse { .. })));
     }
 
     /// astra #10170: a compaction's request refused for a new image goes
@@ -2340,8 +2581,9 @@ pub(super) mod tests {
             store: &store,
             tools: &mut NoTools(Vec::new()),
             instructions: &mut "Work.".to_owned(),
-            specs: &mut specs(&[], true),
-            fresh: &|| ("Work.".to_owned(), specs(&[], true)),
+            specs: &mut specs(&[], true, false),
+            fresh: &|_| ("Work.".to_owned(), specs(&[], true, false)),
+            web_ok: &mut false,
             no_images: &mut None,
             answers: &channel().1,
             stop: &AtomicBool::new(false),
@@ -2539,8 +2781,9 @@ pub(super) mod tests {
             store: &store,
             tools: &mut NoTools(Vec::new()),
             instructions: &mut "Work.".to_owned(),
-            specs: &mut specs(&[], true),
-            fresh: &|| ("Work.".to_owned(), specs(&[], true)),
+            specs: &mut specs(&[], true, false),
+            fresh: &|_| ("Work.".to_owned(), specs(&[], true, false)),
+            web_ok: &mut false,
             no_images: &mut None,
             answers: &channel().1,
             stop: &stop,

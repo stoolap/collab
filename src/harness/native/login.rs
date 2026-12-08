@@ -97,6 +97,10 @@ struct Record {
     earliest_refresh_at: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     saved_at: Option<String>,
+    /// When this sign-in was made; a refresh keeps it. What the service
+    /// said of a tool is kept by it (task 985).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signed_in_at: Option<String>,
 }
 
 /// Who it is, with no token: a debug print shows no secret.
@@ -322,6 +326,7 @@ fn finish(store: &Store, mut rec: Record, a: &Attempt, query: &str, stop: &Atomi
     rec.email = who.email;
     rec.sign_out();
     rec.take(g, chrono::Utc::now().timestamp());
+    rec.signed_in_at.clone_from(&rec.saved_at);
     let _lock = store.lock(stop)?;
     if stop.load(Ordering::Relaxed) {
         return Err(http::Error::Stopped.to_string());
@@ -824,6 +829,12 @@ impl Login for Signed {
             return Err("native: the sign-in ended or changed while the models were listed; they are not kept".into());
         }
         write()
+    }
+
+    /// The time the sign-in was made: a new `collab login codex` is a new
+    /// one. A sign-in made before task 985 has none, and is "".
+    fn sign_in(&self) -> Option<String> {
+        Some(self.rec.signed_in_at.clone().unwrap_or_default())
     }
 }
 

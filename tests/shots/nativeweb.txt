@@ -1,0 +1,12 @@
+# A native member's web search (task 985), with MODEL=native/gpt-6.2-sol:
+# ann's turn goes to nativeweb.py's fake service, whose answer holds the
+# service's web_search_call items; the search shows as WebSearch with its
+# query, the page as WebFetch with its address, and no line is their JSON
+type "@ann which stoolap is the latest?"
+key Return
+settle 3
+shot stream
+# its two steps opened: the search's query and the page's address
+click 440 231
+settle 1
+shot steps

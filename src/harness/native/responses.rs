@@ -61,6 +61,16 @@ pub(super) fn for_images(why: &str) -> bool {
     }
 }
 
+/// Whether a 400 that says `why` (its meaning) is for the web search
+/// tool: the plan's refusal names its place in the tools, or the text
+/// names it (task 985).
+pub(super) fn for_web(why: &str) -> bool {
+    match why.strip_prefix(UNSUPPORTED) {
+        Some(part) => part.starts_with(super::turn::WEB_AT),
+        None => why.contains("web_search"),
+    }
+}
+
 /// What a refusal with `code` means for the member, as the service's
 /// errors page says (developers.openai.com/siwc/token-sharing-open-source/
 /// errors-and-recovery); none for a code the page does not name.
