@@ -283,6 +283,14 @@ chat, the same panels as tern's windows.
 cargo fmt --check && cargo test -q && cargo clippy --all-targets -- -D warnings
 ```
 
+The `examples/` programs measure runtime cost; they do not run as part of
+collab. `cargo run --release --example bench` measures allocations, allocated
+bytes and round-trip time per request through a local collab socket.
+`cargo build --release --example sql && taskset -c 2 target/release/examples/sql`
+compares Stoolap SQL statements by allocations, CPU instructions and time per
+call. The SQL program needs Linux `perf_event_open` access and a CPU selected
+by `taskset`.
+
 `collab screen [group|commands|tasks|members|messages|message|spend|tape|markdown|welcome|help]` draws the screen with
 made-up data, with no member and no model running. `tests/shots/run.sh`
 takes screenshots of the tern screen from scripted scenarios; it needs the
