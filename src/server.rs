@@ -43,6 +43,9 @@ const READ_BYTES: usize = 16 * 1024;
 const READ_LIMIT: i64 = 200;
 /// The most latest messages a catch-up shows whole.
 const CATCH_UP_LATEST: usize = 30;
+/// The most a catch-up's earlier lines take, ~8k tokens (task 945): past
+/// it the oldest are left to `read` before=N and `query`.
+const CATCH_UP_BYTES: usize = 32 * 1024;
 /// Where a catch-up cuts an earlier message, in chars.
 const CATCH_UP_LINE: usize = 200;
 /// The longest a member's post to others comes whole in a read; a longer
@@ -381,6 +384,14 @@ fn initialize(session: &Session, name: &str, managed: bool, id: Option<&RawValue
     mcp::string(&mut b.out, &b.text);
     b.out.push(b'}');
     mcp::end(&mut b.out);
+}
+
+/// The standing decisions, as `initialize` gives them, for a member in
+/// collab's own process (native): it has no `initialize`.
+pub(crate) fn standing_decisions(session: &Session) -> String {
+    let mut out = String::new();
+    standing(session, &mut out, mcp::INSTRUCTIONS_MAX);
+    out
 }
 
 /// Appends the messages the person keeps as standing decisions, ahead of
@@ -1874,14 +1885,33 @@ fn catch_up(name: &str, members: &[String], msgs: &[Msg], out: &mut String) {
         first.id,
         older[older.len() - 1].id,
     );
-    for m in older {
+    // newest first, while they fit in the budget with the cut's own line
+    const CUT_ROOM: usize = 160;
+    let (mut lines, mut used, mut cut) = (Vec::new(), 0, None);
+    for (i, m) in older.iter().enumerate().rev() {
         let mut mine = false;
         hub::for_each_mention(&m.body, |n| mine |= n == name || n == "all");
-        if mine || m.kind == "say" {
-            line(out, m, usize::MAX);
+        let max = if mine || m.kind == "say" {
+            usize::MAX
         } else if matches!(&*m.kind, "plan" | "decision") {
-            line(out, m, CATCH_UP_LINE);
+            CATCH_UP_LINE
+        } else {
+            continue;
+        };
+        let mut l = String::new();
+        line(&mut l, m, max);
+        if used + l.len() + CUT_ROOM > CATCH_UP_BYTES {
+            cut = Some(older[i].id);
+            break;
         }
+        used += l.len();
+        lines.push(l);
+    }
+    if let Some(last) = cut {
+        let _ = writeln!(out, "Lines of #{} to #{} do not fit here: `read` with before={} or `query` shows them.", first.id, last, last + 1);
+    }
+    for l in lines.iter().rev() {
+        out.push_str(l);
     }
     let _ = writeln!(out, "\nThe latest, from #{}:", newest.id);
     for m in latest {

@@ -269,6 +269,34 @@ fn a_long_gap_is_read_as_a_catch_up() {
 }
 
 #[test]
+fn a_new_members_first_catch_up_keeps_to_its_budget() {
+    // task 945: a member new to a long history got every one of the user's
+    // and every @all message whole, 268 KB for 7462 messages
+    let g = group();
+    let long = "x".repeat(300);
+    let mut said = Vec::new();
+    for i in 0..7200 {
+        match i % 8 {
+            0 => said.push(g.hub.post("semih", "say", &format!("ask {i} {long}")).unwrap()),
+            1 => drop(g.hub.post("bob", "finding", &format!("@all heads up {i} {long}")).unwrap()),
+            2 => drop(g.hub.post("bob", "decision", &format!("decided {i}\n{long}")).unwrap()),
+            _ => drop(g.hub.post("bob", "finding", &format!("{i} {long}")).unwrap()),
+        }
+    }
+    let mut a = Client::join(&g, "alice");
+    let (t, _) = a.call("read", json!({}));
+    assert!(t.len() < 48 * 1024, "{}", t.len());
+    // the newest of the earlier lines are there; the oldest are left to
+    // `read` before=N, and the line that says so names where they end
+    let cut = t.lines().find(|l| l.starts_with("Lines of #1 to #")).unwrap_or_else(|| panic!("{t}"));
+    let end: i64 = cut["Lines of #1 to #".len()..].split(' ').next().unwrap().parse().unwrap();
+    assert!(cut.ends_with(&format!("`read` with before={} or `query` shows them.", end + 1)), "{cut}");
+    assert!(!t.contains(&format!("#{} semih [say] ask 0 ", said[0])), "{t}");
+    let kept = said.iter().filter(|id| t.contains(&format!("#{id} semih [say] "))).min().unwrap();
+    assert!(*kept > end, "{kept} {end}");
+}
+
+#[test]
 fn a_member_searches_the_history_with_sql() {
     let g = group();
     let mut a = Client::join(&g, "alice");

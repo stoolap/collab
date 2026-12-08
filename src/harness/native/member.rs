@@ -198,7 +198,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         (Some(s), Some(at)) => fork(&store, s, at, new)?,
         _ => resume(&store, &home, l.session, new)?,
     };
-    let instructions = instructions(l);
+    let instructions = instructions(l, &store);
     let own = Own {
         name: l.name.to_owned(),
         dir: l.dir.to_path_buf(),
@@ -243,10 +243,13 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     Ok(Started { proc: Box::new(Native { cmds: Some(cmds), answers, stop, cut, sent: 0, thread: Some(thread) }), prompt: None, resuming: false })
 }
 
-/// What member `l`'s model is told before its conversation.
-fn instructions(l: &Launch) -> String {
+/// What member `l`'s model is told before its conversation: the standing
+/// decisions in `store` ahead of the brief, as `initialize` gives a
+/// wrapped member them (task 945).
+fn instructions(l: &Launch, store: &Session) -> String {
     let brief = crate::mcp::codex_brief(crate::mcp::BRIEF).replace("{name}", l.name).replace("{idle}", crate::mcp::IDLE_MANAGED);
-    let mut instructions = format!("{BASE}\n\n{}", super::super::codex::instructions(&brief, l.place, super::super::codex::users().as_deref()));
+    let standing = crate::server::standing_decisions(store);
+    let mut instructions = format!("{BASE}\n\n{standing}{}", super::super::codex::instructions(&brief, l.place, super::super::codex::users().as_deref()));
     if let Some(doc) = project_doc(l.dir, &l.paths.root) {
         instructions.push_str("\n\nThe project's own instructions (its AGENTS.md):\n\n");
         instructions.push_str(&doc);
@@ -268,7 +271,7 @@ fn btw(l: &Launch, side: SideQuestion) -> io::Result<SideRun> {
         items.truncate(n);
     }
     items.push(item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": super::super::side_prompt(&side)}]})));
-    let (instructions, session, effort, name) = (instructions(l), side.session.to_owned(), l.effort.map(str::to_owned), l.name.to_owned());
+    let (instructions, session, effort, name) = (instructions(l, &store), side.session.to_owned(), l.effort.map(str::to_owned), l.name.to_owned());
     let url = format!("{url}/responses");
     Ok(SideRun::Exchange(Box::new(move || {
         let tools = tools();
@@ -721,11 +724,22 @@ mod tests {
             group: None,
             hub: None,
         };
-        assert!(!instructions(&l).contains("AGENTS.md"));
+        let db = stoolap::Database::open_in_memory().unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let store = Session::new(db).unwrap();
+        assert!(!instructions(&l, &store).contains("AGENTS.md"));
         std::fs::write(dir.path().join("AGENTS.md"), "worktree rules").unwrap();
-        let said = instructions(&l);
+        let said = instructions(&l, &store);
         assert!(said.ends_with("The project's own instructions (its AGENTS.md):\n\nworktree rules"), "{said}");
-        assert_eq!(said, instructions(&l));
+        assert_eq!(said, instructions(&l, &store));
+        // the decisions the user keeps come ahead of the brief, as a
+        // wrapped member's `initialize` gives them (task 945)
+        assert!(!said.contains("Standing decisions"));
+        store.post(1, "semih", "say", "no sed in the worktree", &crate::store::About::default()).unwrap();
+        store.toggle_kept(1).unwrap();
+        let said = instructions(&l, &store);
+        let (kept, brief) = (said.find("#1 semih [say] no sed in the worktree").unwrap(), said.find("You are @ann").unwrap());
+        assert!(said.find("Standing decisions").unwrap() < kept && kept < brief, "{said}");
     }
 
     #[test]
