@@ -2831,7 +2831,8 @@ fn git_killed_by(dir: &Path, args: &[&str], limit: Duration, stop: Option<&Atomi
     let mut cmd = std::process::Command::new("git");
     cmd.arg("-C").arg(dir).args(args).env("GIT_TERMINAL_PROMPT", "0");
     cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-    let Ok(mut child) = crate::proc::spawn_group(&mut cmd) else { return Ran::Failed };
+    // tied: on Windows closing its job ends what is left of it
+    let Ok(mut child) = crate::proc::spawn_tied(&mut cmd) else { return Ran::Failed };
     let end = std::time::Instant::now() + limit;
     let ran = loop {
         match child.try_wait() {
@@ -2865,11 +2866,9 @@ fn git_killed_by(dir: &Path, args: &[&str], limit: Duration, stop: Option<&Atomi
         }
         thread::sleep(Duration::from_millis(20));
     };
-    // one left keeps its job on Windows, so its group can still be asked
-    // and ended
-    if !matches!(ran, Ran::Left(_)) {
-        crate::proc::ended(pid);
-    }
+    // its job's record freed on every return, so a pid used again names no
+    // old job; a job closed ends what is left of it
+    crate::proc::ended(pid);
     ran
 }
 
@@ -2904,15 +2903,21 @@ mod tests {
         let start = std::time::Instant::now();
         let ran = git_killed_by(dir.path(), &["-c", "alias.hang=!sleep 30 & sleep 30", "hang"], Duration::from_millis(300), None, fail);
         let Ran::Left(pgid) = ran else { panic!("{ran:?}") };
-        assert!(crate::proc::group_left(pgid), "its group still runs");
         assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
-        crate::proc::kill_group(pgid).unwrap();
-        let end = std::time::Instant::now() + Duration::from_secs(5);
-        while crate::proc::group_left(pgid) && std::time::Instant::now() < end {
-            thread::sleep(Duration::from_millis(20));
+        // on Unix the group still runs, until a group kill ends it; on
+        // Windows git_within closed its tied job, which ended it
+        #[cfg(unix)]
+        {
+            assert!(crate::proc::group_left(pgid), "its group still runs");
+            crate::proc::kill_group(pgid).unwrap();
+            let end = std::time::Instant::now() + Duration::from_secs(5);
+            while crate::proc::group_left(pgid) && std::time::Instant::now() < end {
+                thread::sleep(Duration::from_millis(20));
+            }
+            assert!(!crate::proc::group_left(pgid), "a group kill ends it");
         }
-        assert!(!crate::proc::group_left(pgid), "a group kill ends it");
-        crate::proc::ended(pgid);
+        #[cfg(windows)]
+        let _ = pgid;
     }
 
     #[test]
