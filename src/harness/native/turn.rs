@@ -199,7 +199,12 @@ pub struct Member<'a> {
     pub data: &'a Path,
     pub store: &'a Session,
     pub tools: &'a mut dyn Tools,
+    /// The session's instructions, the same bytes for each request.
     pub instructions: &'a str,
+    /// The instructions as they are now (its name, AGENTS.md): a
+    /// compaction, which sends a new prefix anyway, moves the session to
+    /// them (fable #9661).
+    pub fresh: &'a str,
     pub answers: &'a Receiver<Answered>,
     pub stop: &'a AtomicBool,
     /// The tokens its context held after the last answer.
@@ -753,6 +758,14 @@ impl Member<'_> {
         self.store.items_set(self.session, &new).map_err(|e| format!("collab cannot keep the compaction: {e}"))?;
         *items = new;
         self.auto = true;
+        // the next request's prefix is new anyway: it takes the
+        // instructions as they are now; one not kept stays as it was (950)
+        if self.instructions != self.fresh {
+            match self.store.prompt_set(self.session, self.fresh) {
+                Ok(()) => self.instructions = self.fresh,
+                Err(e) => crate::log!("collab: keeping @{}'s instructions: {e}", self.name),
+            }
+        }
         emit(AgentEvent::Compacted { auto, before: std::mem::take(&mut self.context), after: 0 });
         Ok(())
     }
@@ -1006,6 +1019,7 @@ mod tests {
             store,
             tools: &mut tools,
             instructions: "Work.",
+            fresh: "Work.",
             answers: &rx,
             stop,
             context: 0,
@@ -1785,6 +1799,7 @@ mod tests {
             store: &store,
             tools: &mut NoTools(Vec::new()),
             instructions: "Work.",
+            fresh: "Work.",
             answers: &channel().1,
             stop: &AtomicBool::new(false),
             context: 0,
@@ -1827,6 +1842,7 @@ mod tests {
             store: &store,
             tools: &mut NoTools(Vec::new()),
             instructions: "Work.",
+            fresh: "Work.",
             answers: &channel().1,
             stop: &stop,
             context: 0,

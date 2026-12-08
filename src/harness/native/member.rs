@@ -144,7 +144,9 @@ struct Own {
     /// Where its requests go: the service, or a test's fake one.
     url: String,
     session: String,
+    /// The session's kept instructions, and this start's (turn::Member).
     instructions: String,
+    fresh: String,
     model: Option<String>,
     effort: Option<String>,
     mode: String,
@@ -198,7 +200,15 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         (Some(s), Some(at)) => fork(&store, s, at, new)?,
         _ => resume(&store, &home, l.session, new)?,
     };
-    let instructions = instructions(l);
+    let fresh = instructions(l);
+    let instructions = match store.prompt_of(&session).map_err(io::Error::other)? {
+        Some(kept) => kept,
+        // a new session, or one from before they were kept (950)
+        None => {
+            store.prompt_set(&session, &fresh).map_err(io::Error::other)?;
+            fresh.clone()
+        }
+    };
     let own = Own {
         name: l.name.to_owned(),
         dir: l.dir.to_path_buf(),
@@ -206,6 +216,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         url: format!("{url}/responses"),
         session,
         instructions,
+        fresh,
         model: l.model.map(str::to_owned),
         effort: l.effort.map(str::to_owned),
         mode: l.mode.to_owned(),
@@ -268,7 +279,10 @@ fn btw(l: &Launch, side: SideQuestion) -> io::Result<SideRun> {
         items.truncate(n);
     }
     items.push(item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": super::super::side_prompt(&side)}]})));
-    let (instructions, session, effort, name) = (instructions(l), side.session.to_owned(), l.effort.map(str::to_owned), l.name.to_owned());
+    // the session's own instructions, so the prompt cache serves its prefix;
+    // nothing is kept here
+    let instructions = store.prompt_of(side.session).map_err(io::Error::other)?.unwrap_or_else(|| instructions(l));
+    let (session, effort, name) = (side.session.to_owned(), l.effort.map(str::to_owned), l.name.to_owned());
     let url = format!("{url}/responses");
     Ok(SideRun::Exchange(Box::new(move || {
         let tools = tools();
@@ -432,6 +446,7 @@ fn turn(
         store: &own.store,
         tools: &mut own.collab,
         instructions: &own.instructions,
+        fresh: &own.fresh,
         answers,
         stop,
         context: own.context,
@@ -472,8 +487,13 @@ fn turn(
             hold(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: 0.0, window: 0, error });
         }
     }
+    // a compaction moved the session to this start's instructions
+    let renewed = std::ptr::eq(m.instructions, own.fresh.as_str()) && own.instructions != own.fresh;
     own.context = m.context;
     own.auto = m.auto;
+    if renewed {
+        own.instructions.clone_from(&own.fresh);
+    }
     if let Some(id) = reply_id(items) {
         emit(AgentEvent::Reply(id));
     }
@@ -504,6 +524,10 @@ fn fork(store: &Session, from: &str, at: &str, new: impl FnOnce() -> String) -> 
     };
     items.truncate(n);
     store.items_add(&session, &items).map_err(io::Error::other)?;
+    // its copy goes on with `from`'s instructions, as its prefix holds them
+    if let Some(kept) = store.prompt_of(from).map_err(io::Error::other)? {
+        store.prompt_set(&session, &kept).map_err(io::Error::other)?;
+    }
     Ok((session, items, None))
 }
 
@@ -601,6 +625,7 @@ mod tests {
             url: "http://127.0.0.1:1/v1/responses".into(),
             session: "s1".into(),
             instructions: BASE.into(),
+            fresh: BASE.into(),
             model: None,
             effort: None,
             mode: "auto".into(),
@@ -809,6 +834,7 @@ mod tests {
         ];
         let texts = |items: &[Box<RawValue>]| items.iter().map(|i| i.get().to_owned()).collect::<Vec<_>>();
         store.items_add("s1", &all).unwrap();
+        store.prompt_set("s1", "you are @ann").unwrap();
         // the reply id after "first", as its turn's end told it
         let at = reply_id(&all[..2]).unwrap();
         assert_ne!(Some(&at), reply_id(&all).as_ref());
@@ -819,6 +845,8 @@ mod tests {
         store.items_of("s2", &mut kept).unwrap();
         store.items_of("s1", &mut old).unwrap();
         assert_eq!((texts(&kept), texts(&old)), (texts(&all[..2]), texts(&all)), "the fork is kept, the old one stays whole");
+        // it goes on with the instructions its prefix was sent with (950)
+        assert_eq!(store.prompt_of("s2").unwrap().as_deref(), Some("you are @ann"));
         // a compaction since replaced the reply: a new empty session, and why
         store.items_set("s1", &[raw(r#"{"type":"message","role":"user","content":"two"}"#), raw(r#"{"type":"compaction"}"#)]).unwrap();
         let (session, items, gone) = fork(&store, "s1", &at, || "s3".into()).unwrap();

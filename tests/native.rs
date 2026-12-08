@@ -486,13 +486,47 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     assert!(failed.is_none(), "a stopped turn is no error: {failed:?}");
     assert_eq!(fake.requests(), n + 1, "the stopped turn asked the model again");
 
+    // /rename @alice ann, as the screen does it (task 950): the same
+    // session goes on under the new name, with the same instructions and
+    // items all sent again; the message after them says the rename
+    let before = fake.body(fake.requests() - 1);
+    // kept as the screen keeps a member's session (tui.rs, AgentEvent::Session)
+    hub.write(|s| s.save_session("alice", &fresh, None)).unwrap();
+    a.kill();
+    a.on_exit();
+    a.status = Status::NotStarted;
+    hub.rename_member("alice", "ann").unwrap();
+    a.name = "ann".into();
+    a.renamed_from = Some("alice".into());
+    let saved = hub.read(|s| s.saved_session("ann")).unwrap().map(|(s, _)| s);
+    assert_eq!(saved.as_deref(), Some(fresh.as_str()), "the session did not go with the name");
+    let n = fake.requests();
+    let (text, failed) = tell(&mut a, "Who are you now?", &paths, &opts, &tx, &rx);
+    assert!(failed.is_none(), "renamed: {text:?} {failed:?}");
+    assert_eq!(a.session.as_deref(), Some(fresh.as_str()), "the rename began another session");
+    let renamed = fake.body(n);
+    let (old, new) = (input(&before), input(&renamed));
+    assert!(new.len() > old.len() && new[..old.len()] == old[..], "the renamed request does not start as the last one:\n{old:?}\n{new:?}");
+    assert!(new[old.len()..].iter().any(|i| i.contains("you were @alice, from now on you are @ann")), "{:?}", &new[old.len()..]);
+    for field in ["instructions", "tools", "prompt_cache_key"] {
+        assert_eq!(fields(&before)[field].get(), fields(&renamed)[field].get(), "{field} changed over the rename");
+    }
+    let header = format!("\r\nsession-id: {fresh}\r\nthread-id: {fresh}\r\n");
+    assert!(fake.head(n).contains(&header), "the session's headers changed over the rename: {}", fake.head(n));
+    let mut online = String::new();
+    hub.online(&mut online);
+    assert!(online.contains("ann") && !online.contains("alice"), "{online:?}");
+
     // /compact: the first task of the session (/clear's above) stays word
     // for word, and the decisions the user keeps now come once, beside
-    // the summary (945)
+    // the summary (945); the compaction's request goes with the session's
+    // instructions, the next with the new name's (950, fable #9661)
     fake.then(Reply::Sse(answer("the work so far")));
+    let n = fake.requests();
     a.compact().unwrap();
     let (_, failed) = turn(&mut a, &rx, |_, _| {});
     assert!(failed.is_none(), "compact: {failed:?}");
+    assert_eq!(fields(&fake.body(n))["instructions"].get(), fields(&renamed)["instructions"].get());
     let n = fake.requests();
     let (_, failed) = tell(&mut a, "Go on.", &paths, &opts, &tx, &rx);
     assert!(failed.is_none(), "after compact: {failed:?}");
@@ -503,8 +537,17 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     let standing = after.iter().position(|i| i.contains("Standing decisions")).unwrap();
     assert!(after[standing].contains("no sed in the worktree") && after[standing].contains("commit with -F"), "{}", after[standing]);
     assert!(after[standing + 1].contains("the work so far"), "{after:?}");
+    let renewed = fields(&fake.body(n))["instructions"].get().to_owned();
+    assert!(renewed.contains("You are @ann") && !fields(&renamed)["instructions"].get().contains("You are @ann"), "{renewed}");
+    // and a restart after it keeps the new ones
+    a.kill();
+    a.on_exit();
+    let n = fake.requests();
+    let (_, failed) = tell(&mut a, "Still there?", &paths, &opts, &tx, &rx);
+    assert!(failed.is_none(), "after restart: {failed:?}");
+    assert_eq!(fields(&fake.body(n))["instructions"].get(), renewed);
 
-    // a plan sent back: alice is in plan mode still, and calls plan_mode
+    // a plan sent back: ann is in plan mode still, and calls plan_mode
     // again. collab says so, and she writes the plan in the same turn: no
     // next turn is to come, so none is waited for (task 954)
     let mut bob = server::Local::join(hub.clone(), &paths, "bob").unwrap();
@@ -512,7 +555,7 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     let output = |n: usize, id: &str| {
         input(&fake.body(n)).into_iter().find(|i| i.contains(&format!(r#""call_id":"{id}""#)) && i.contains("function_call_output")).unwrap()
     };
-    // a turn of alice's: the plan she asks with, if any
+    // a turn of ann's: the plan she asks with, if any
     let planned = |a: &mut Agent, text: &str| {
         let mut plans = Vec::new();
         a.tell(0, text.into(), &paths, &opts, 0, &tx).unwrap();
@@ -528,7 +571,7 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     };
     // her plan_mode keeps the marker, and her next turn is in plan mode,
     // as the TUI starts it
-    let marker = collab::paths::planning_file(&paths.data, "alice");
+    let marker = collab::paths::planning_file(&paths.data, "ann");
     fake.then(Reply::Sse(call("pm0", "plan_mode", serde_json::json!({}))));
     fake.then(Reply::Sse(answer("Ending the turn.")));
     let n = fake.requests();
@@ -539,7 +582,7 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     fake.then(Reply::Sse(answer("<proposed_plan>\n# Split the parser\n</proposed_plan>\n")));
     let plan = planned(&mut a, collab::agents::PLAN_TURN).expect("no plan");
     // collab posts it as the TUI does, and bob sends it back
-    let posted = server::plan(&hub, "alice", &plan).unwrap();
+    let posted = server::plan(&hub, "ann", &plan).unwrap();
     assert!(posted.contains("@bob reviews it"), "{posted}");
     let id = posted["collab posted your plan as #".len()..].split(':').next().unwrap();
     bob.call("read", None, "b1", &stop);

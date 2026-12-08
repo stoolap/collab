@@ -70,6 +70,11 @@ const SCHEMA: &[&str] = &[
     // here, as the request's input
     "CREATE TABLE IF NOT EXISTS native_items (id INTEGER PRIMARY KEY AUTO_INCREMENT, session TEXT NOT NULL, item TEXT NOT NULL)",
     "CREATE INDEX IF NOT EXISTS native_items_session ON native_items (session)",
+    // a native session's instructions, kept as its first request sent
+    // them: each request after sends the same bytes, over a /rename or a
+    // restart, until a compaction moves it to new ones (task 950)
+    "CREATE TABLE IF NOT EXISTS native_prompts (id INTEGER PRIMARY KEY AUTO_INCREMENT, session TEXT NOT NULL, instructions TEXT NOT NULL)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS native_prompts_session ON native_prompts (session)",
     // a native member's request to the model's service, as it ended (task
     // 943): its turn (the turn's start, unix ms) and its place in it,
     // kind turn, compact or btw, the tokens, the last try's HTTP status
@@ -338,6 +343,9 @@ pub struct Session {
     item_add: Statement,
     items_get: Statement,
     items_drop: Statement,
+    prompt_get: Statement,
+    prompt_add: Statement,
+    prompt_drop: Statement,
     request_add: Statement,
     requests_since: Statement,
     requests_in: Statement,
@@ -530,6 +538,9 @@ impl Session {
             item_add: db.prepare("INSERT INTO native_items (session, item) VALUES ($1, $2)")?,
             items_get: db.prepare("SELECT item FROM native_items WHERE session = $1 ORDER BY id")?,
             items_drop: db.prepare("DELETE FROM native_items WHERE session = $1")?,
+            prompt_get: db.prepare("SELECT instructions FROM native_prompts WHERE session = $1")?,
+            prompt_add: db.prepare("INSERT INTO native_prompts (session, instructions) VALUES ($1, $2)")?,
+            prompt_drop: db.prepare("DELETE FROM native_prompts WHERE session = $1")?,
             request_add: db.prepare(
                 "INSERT INTO native_requests (name, session, turn, seq, kind, model, effort, input, cached, output, reasoning, status, error, tries, ms) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
@@ -938,10 +949,30 @@ impl Session {
         }
     }
 
-    /// Forgets `session`'s conversation (/clear, or its end).
+    /// Forgets `session`'s conversation (/clear, or its end), its
+    /// instructions too.
     pub fn items_drop(&self, session: &str) -> Result<()> {
         self.items_drop.execute((session,))?;
+        self.prompt_drop.execute((session,))?;
         Ok(())
+    }
+
+    /// The instructions `session` keeps sending; none before its first.
+    pub fn prompt_of(&self, session: &str) -> Result<Option<String>> {
+        self.prompt_get.query_opt::<String, _>((session,))
+    }
+
+    /// Keeps `text` as `session`'s instructions, in place of any before.
+    pub fn prompt_set(&self, session: &str, text: &str) -> Result<()> {
+        self.db.execute("BEGIN", ())?;
+        let set = self.prompt_drop.execute((session,)).and_then(|_| self.prompt_add.execute((session, text)));
+        match set {
+            Ok(_) => self.db.execute("COMMIT", ()).map(drop),
+            Err(e) => {
+                let _ = self.db.execute("ROLLBACK", ());
+                Err(e)
+            }
+        }
     }
 
     /// Keeps a native member's request as it ended, a row of native_requests.
@@ -1654,10 +1685,18 @@ mod tests {
         s.items_of("s1", &mut got).unwrap();
         let got: Vec<&str> = got.iter().map(|i| i.get()).collect();
         assert_eq!(got, [r#"{"type":"message","n":1}"#, r#"{"type":"function_call","n":2}"#, r#"{"type":"function_call_output","n":3}"#]);
+        // its instructions: none at first, then one in place of the last,
+        // each session its own (task 950)
+        assert_eq!(s.prompt_of("s1").unwrap(), None);
+        s.prompt_set("s1", "you are @alice").unwrap();
+        s.prompt_set("s2", "other").unwrap();
+        s.prompt_set("s1", "you are @ann").unwrap();
+        assert_eq!(s.prompt_of("s1").unwrap().as_deref(), Some("you are @ann"));
         s.items_drop("s1").unwrap();
         let mut got = Vec::new();
         s.items_of("s1", &mut got).unwrap();
         assert!(got.is_empty());
+        assert_eq!((s.prompt_of("s1").unwrap(), s.prompt_of("s2").unwrap().as_deref()), (None, Some("other")));
         s.items_of("s2", &mut got).unwrap();
         assert_eq!(got.len(), 1, "another session's items stay");
         // items_add's BEGIN holds the prepared insert: a rollback undoes it
