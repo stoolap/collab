@@ -233,19 +233,21 @@ pub(super) fn tray_status(a: &Agent) -> (&'static str, &'static str) {
 pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str, room: Option<usize>) -> Node<Msg> {
     let (status, tone) = tray_status(a);
     let me = format!("@{}", a.name);
+    // the task it holds: its own, not one it reviews ("@bob, in review by @alice")
+    let owned = board.lines().filter_map(board_item).find(|(_, state, _)| state.split([' ', ',']).next() == Some(me.as_str()));
     // its role, dim after its name (semih #9056); a card too narrow for it
     // drops it first: its edges and dot (6), "@", a space and the turn's
     // time (~9) stay
     let fits = |r: &str| room.is_none_or(|w| a.name.chars().count() + r.len() + 16 <= w);
-    let name = match role.map(Role::name).filter(|r| fits(r)) {
-        Some(r) => ui::text(vec![ui::span(me.clone()), ui::span(format!(" {r}")).style(ui::Token::Dim)]),
-        None => ui::text(me.clone()),
-    };
     let mut head = ui::row()
         .key("head")
         .role("omp.tray.head")
         .child(ui::text("").key("dot").role("omp.tray.dot").prop("status", status))
-        .child(name.key("name").role("omp.tray.name"));
+        .child(ui::text(me).key("name").role("omp.tray.name"));
+    // plain text, dim by collab.css: styled spans cost a map each per frame
+    if let Some(r) = role.map(Role::name).filter(|r| fits(r)) {
+        head = head.child(ui::text(r).role("omp.tray.role"));
+    }
     if let Some(t) = a.since.filter(|_| status == "running") {
         head = head.child(ui::node("elapsed").key("time").role("omp.tray.time").prop("age", t.elapsed().as_millis() as u64));
     }
@@ -253,17 +255,17 @@ pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str, room: Option
     let line = |t: String, key: &str, role: &str| ui::text(t).key(key.to_owned()).role(role.to_owned()).prop("wrap", "none").prop("truncate", "end");
     // a member in a loop says so first, its card in warning tone
     let (call, tone) = if a.looping() { (format!("loop · {}", activity(a)), "warning") } else { (activity(a), tone) };
-    let mut call = vec![ui::span(call.replace('\n', " "))];
+    let call = if call.contains('\n') { call.replace('\n', " ") } else { call };
     // an idle member's prompt cache (omp's status line): how long it stays
-    // warm, then what its next wake costs to write again
-    if let Some((text, cold)) = cache_state(a) {
-        call.push(ui::span(format!(" · {text}")).style(if cold { ui::Token::Warning } else { ui::Token::Dim }));
-    }
-    let call = ui::text(call).key("call").role("omp.tray.call").prop("wrap", "none").prop("truncate", "end");
+    // warm, then what its next wake costs to write again; plain text
+    // without it, as spans cost a map each per frame
+    let call = match cache_state(a) {
+        Some((text, cold)) => ui::text(vec![ui::span(call), ui::span(format!(" · {text}")).style(if cold { ui::Token::Warning } else { ui::Token::Dim })]),
+        None => ui::text(call),
+    };
+    let call = call.key("call").role("omp.tray.call").prop("wrap", "none").prop("truncate", "end");
     let doing = ui::row().key("doing").role("omp.tray.doing").child(call);
     let mut meta = ui::row().key("meta").role("omp.tray.meta");
-    // the task it holds: its own, not one it reviews ("@bob, in review by @alice")
-    let owned = board.lines().filter_map(board_item).find(|(_, state, _)| state.split([' ', ',']).next() == Some(me.as_str()));
     let mut tone = tone;
     if let Some((id, _, title)) = owned {
         // a task over its budget says what it cost so far
@@ -323,7 +325,7 @@ pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str, room: Option
         .key(a.name.clone())
         .role("omp.tray.card")
         .prop("item", "agent")
-        .prop("ref", a.name.clone())
+        .prop("ref", &a.name)
         .prop("status", status)
         .prop("tone", tone)
         .child(head)

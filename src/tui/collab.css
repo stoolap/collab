@@ -27,6 +27,10 @@
 /* the time in a card's head ends clear of the ^ in its corner, and the context under it ends with it */
 .sf-tray-card:not([data-look='false']) > .sf-row:is([data-role='omp.tray.head'], [data-role='omp.tray.meta']) { padding-right: 8px; }
 .sf-col.sf-tray:not(.more-l, .more-r) .sf-tray-tape { margin-right: 8px; }
+/* a member's role after its name, quiet as tern's dim token (semih #9056): a plain node, as a styled span costs a map per frame */
+.sf-tray-card [data-role='omp.tray.role'] { color: var(--sf-c-dim); white-space: nowrap; }
+/* tern's own state word ("queued") goes after the name: the role stays beside the name, the word at the right */
+.sf-tray-card > .sf-row:has(> [data-role='omp.tray.role']) > .sf-tray-word { order: 1; }
 .sf-row[data-role='omp.hud.activity'] > [data-role='omp.hud.todo'] { margin-right: 0; }
 /* a turn's receipt ("finished · 1s · 1 tool call") is words, in the stream's font, not code's (plan #8014) */
 .sf-col[data-role='omp.fleet.receipt'] > [data-role='omp.fleet.receipt.head'] > [data-role='omp.fleet.receipt.meta'] { font-family: inherit; }

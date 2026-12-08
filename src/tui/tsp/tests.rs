@@ -2364,15 +2364,20 @@ fn a_tray_card_shows_its_context_as_a_meter_of_its_window() {
 fn a_tray_card_names_its_member_s_role_dim_and_drops_it_first() {
     use crate::hub::Role;
     let app = app();
-    let name = |role, room| tray_card(&app.agents[0], role, "", room).to_json()["c"][0]["c"][1]["p"].clone();
+    // the head's name and what follows it
+    let head = |role, room| {
+        let card = tray_card(&app.agents[0], role, "", room).to_json();
+        card["c"][0]["c"].as_array().unwrap()[1..].iter().map(|n| (n["p"]["role"].clone(), n["p"]["text"].clone())).collect::<Vec<_>>()
+    };
+    let name = (serde_json::json!("omp.tray.name"), serde_json::json!("@alice"));
     // no role: the card's name as before
-    assert_eq!(name(None, None)["text"], "@alice");
-    // its role, dim after its name (semih #9056)
-    let writer = serde_json::json!([{ "t": "@alice" }, { "t": " writer", "s": "dim" }]);
-    assert_eq!(name(Some(Role::Writer), None)["spans"], writer);
+    assert_eq!(head(None, None), std::slice::from_ref(&name));
+    // its role after its name, plain text collab.css dims (semih #9056)
+    let writer = vec![name.clone(), (serde_json::json!("omp.tray.role"), serde_json::json!("writer"))];
+    assert_eq!(head(Some(Role::Writer), None), writer);
     // a card too narrow drops it; "alice" and "writer" need 27 columns
-    assert_eq!(name(Some(Role::Writer), Some(27))["spans"], writer);
-    assert_eq!(name(Some(Role::Writer), Some(26))["text"], "@alice");
+    assert_eq!(head(Some(Role::Writer), Some(27)), writer);
+    assert_eq!(head(Some(Role::Writer), Some(26)), [name]);
 }
 
 #[test]
