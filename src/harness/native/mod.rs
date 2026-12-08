@@ -23,6 +23,7 @@ pub mod member;
 pub mod patch;
 pub mod permit;
 pub mod responses;
+pub mod rollout;
 pub mod shell;
 pub mod turn;
 
