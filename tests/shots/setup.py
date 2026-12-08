@@ -1,0 +1,213 @@
+"""Test and capture first-run setup in both front ends, with no live account.
+
+Run after `cargo build`: python3 tests/shots/setup.py target/debug/collab /tmp/setup-shots
+Requires Tern's headless screenshot command, curl, and OpenSSL.
+"""
+
+import collections
+import http.server
+import json
+import os
+from pathlib import Path
+import pty
+import select
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import termios
+import threading
+import time
+
+from signin import Fake, KEY, b64
+
+
+class Setup(Fake):
+    def do_GET(self):
+        if self.path.split("?", 1)[0] != "/v1/models":
+            return super().do_GET()
+        self.server.paths.append("/v1/models")
+        mode = self.server.models.popleft() if self.server.models else "ok"
+        assert self.headers["Authorization"] == "Bearer fake-access"
+        if mode == "slow":
+            # Keep the request open until the setup process has exited.
+            self.server.release.wait(timeout=30)
+        elif mode == "error":
+            self.reply({"error": {"code": "subscription_sharing_user_not_eligible"}}, 403)
+        else:
+            self.reply({"models": [] if mode == "empty" else [
+                {"slug": f"gpt-{n}", "display_name": f"Test model {n}", "visibility": "list", "context_window": 10000}
+                for n in (1, 2)
+            ]})
+
+    def do_POST(self):
+        self.server.paths.append(self.path)
+        if self.path != "/v1/responses":
+            return super().do_POST()
+        assert self.headers["Authorization"] == "Bearer fake-access"
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if "say ready" in json.dumps(request["input"][-1]):
+            self.server.turns.append(request["model"])
+        text = "The first member is ready."
+        events = [{"type": "response.output_text.delta", "delta": text},
+                  {"type": "response.output_item.done", "item": {"type": "message", "role": "assistant",
+                   "content": [{"type": "output_text", "text": text}]}},
+                  {"type": "response.completed", "response": {"usage": {"input_tokens": 10, "output_tokens": 5}}}]
+        self.reply("".join(f"data: {json.dumps(event)}\n\n" for event in events).encode())
+
+
+def shot(binary, out, front):
+    terminal = front == "terminal"
+
+    def pause():
+        # The Tern clock advances without waiting for real workers. A
+        # split gives them wall time; do not use it with a full-screen TUI.
+        return ["wait 1000"] if terminal else ["split down", 'run "sleep 1" done', "close", "wait 500"]
+
+    modulus = subprocess.check_output(["openssl", "rsa", "-inform", "DER", "-in", str(KEY), "-noout", "-modulus"]).strip().split(b"=", 1)[1]
+    with tempfile.TemporaryDirectory(prefix="collab-setup-") as temp, http.server.ThreadingHTTPServer(("127.0.0.1", 0), Setup) as server:
+        root = Path(temp)
+        server.url = f"http://127.0.0.1:{server.server_port}"
+        server.public_key = {"kid": "test", "kty": "RSA", "n": b64(bytes.fromhex(modulus.decode())), "e": "AQAB"}
+        server.attempt = None
+        server.paths = []
+        server.exchanges = []
+        server.turns = []
+        server.release = threading.Event()
+        server.models = collections.deque(["empty", "error", "ok"])
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+        subprocess.run(["git", "-C", str(root), "-c", "user.name=Shot", "-c", "user.email=shot@example.invalid",
+                        "commit", "--allow-empty", "-qm", "Initial commit"], check=True)
+        exe = root / "bin"
+        exe.mkdir()
+        opener = exe / "xdg-open"
+        opener.write_text(f'#!/bin/sh\ncurl -fsS "$1" >/dev/null && curl -fsS "{server.url}/finish?accept" >/dev/null\n')
+        opener.chmod(0o700)
+        # A private PATH makes the missing-Claude case independent of the host.
+        for tool in ("git", "curl"):
+            (exe / tool).symlink_to(shutil.which(tool))
+
+        def claude(logged_in):
+            stub = exe / "claude"
+            stub.write_text('#!/bin/sh\nprintf \'%s\\n\' \'{"loggedIn":' + str(logged_in).lower() + "}'\n")
+            stub.chmod(0o700)
+
+        def launch(group, args):
+            home = root / group
+            cmd = ["env", "-u", "COLLAB_NATIVE_TOKEN", f"PATH={exe}", f"HOME={root}", f"COLLAB_HOME={home}",
+                   "DISPLAY=:fake", "USER=person", "COLLAB_NO_UPDATE=1", f"COLLAB_AUTH_URL={server.url}",
+                   f"COLLAB_NATIVE_URL={server.url}/v1", f"COLLAB_TSP={int(front == 'tern')}", str(binary), *args]
+            return home, cmd
+
+        def run(case, actions, group="collab", args=()):
+            home, cmd = launch(group, args)
+            command = f"cd {shlex.quote(str(root))} && {shlex.join(cmd)}"
+            scenario = root / f"{case}.txt"
+            scenario.write_text("\n".join(["ready", f"run {json.dumps(command)}", *pause(), *actions]) + "\n")
+            subprocess.run(["tern", "shot", str(scenario), "--out", str(out / front / case),
+                            "--size", "1200x700", "--scale", "1", "--theme", "dark"], check=True, timeout=60)
+            return home
+
+        def terminal_turn(existing=False):
+            # Tern's headless terminal holds Return after this full-screen
+            # transition. Drive the first message through a real PTY.
+            _, cmd = launch("collab", ())
+            master, slave = pty.openpty()
+            termios.tcsetwinsize(slave, (40, 120))
+            proc = subprocess.Popen(cmd, cwd=root, env={**os.environ, "TERM": "xterm"}, stdin=slave, stdout=slave, stderr=slave)
+            os.close(slave)
+
+            def wait_for(text):
+                end, got = time.monotonic() + 8, b""
+                while text not in got and time.monotonic() < end:
+                    if select.select([master], [], [], max(0, end - time.monotonic()))[0]:
+                        got += os.read(master, 65536)
+                assert text in got, (text, server.paths, server.turns, got[:1024])
+
+            try:
+                if not existing:
+                    wait_for(b"Test")
+                    os.write(master, b"\x1b[B\r")
+                wait_for(b"members")
+                # Out of the model chooser: the previous stage made no turn.
+                assert len(server.turns) == int(existing), server.turns
+                os.write(master, b"@all say ready\r")
+                wait_for(b"ready.")
+            finally:
+                proc.terminate()
+                proc.wait(timeout=5)
+                os.close(master)
+
+        def pristine(home):
+            assert not list(home.rglob("members")), home
+            assert not list(home.rglob("picks")), home
+            assert not list(home.rglob("db")), home
+            assert not list(home.rglob("native-web.json")), home
+
+        def expect(text):
+            return [f"expect {json.dumps(text, ensure_ascii=False)}"] if terminal else pause()
+
+        send = "key Return"
+        sign_in = ["key Return", *expect("Sign in ·"), "shot signin", "key Return", *pause()]
+        try:
+            home = run("cancel", [*expect("Not installed"), "shot choices", "key Return", *expect("Sign in ·"), "key Escape",
+                                  *expect("Not installed"), "shot back"])
+            pristine(home)
+            assert not server.paths, server.paths
+            claude(False)
+            home = run("signin", [*expect("Sign in to Claude Code"), "shot choices", *sign_in, *expect("No models are available"),
+                                  "shot empty", "key r", *expect("HTTP 403"), "shot error", "key r", *expect("Test model 1"), "shot models",
+                                  "key Escape", *expect("ChatGPT plan: Ready")])
+            pristine(home)
+            assert server.exchanges == ["accept"], server.exchanges
+            assert server.paths.count("/v1/models") == 3, server.paths
+            assert not server.turns, server.turns
+            assert (home / "codex-login.json").is_file()
+            assert (home / "codex-models.json").is_file()
+
+            claude(True)
+            run("both", ["shot choices", "key Escape", *pause()])
+            pristine(home)
+            claude(False)
+            if terminal:
+                run("resume", [*expect("Test model 1"), "shot models"])
+                terminal_turn()
+            else:
+                run("resume", ["shot models", "key Down", "key Return", *pause(), "shot first", 'type "@all say ready"', send,
+                               *pause(), "shot turn"])
+            roster = [p.read_text() for p in home.rglob("members")]
+            assert roster == ["alice"], (roster, list(home.rglob("*")))
+            assert [p.read_text() for p in home.rglob("picks")] == ["alice native/gpt-2 -\n"]
+            assert server.turns == ["gpt-2"], (server.turns, [p.read_text() for p in home.rglob("collab.log")])
+            if terminal:
+                terminal_turn(existing=True)
+            else:
+                run("existing", ["shot existing", 'type "@all say ready"', send, *pause()])
+            assert server.turns == ["gpt-2", "gpt-2"], server.turns
+
+            before_slow = server.paths.count("/v1/models")
+            server.models.append("slow")
+            slow = run("slow", [*expect("Sign in to Claude Code"), *sign_in, *expect("Checking models"), "shot loading",
+                                "key Escape", *expect("ChatGPT plan: Ready"), "shot back"], "slow")
+            pristine(slow)
+            assert (slow / "codex-login.json").is_file()
+            assert not (slow / "codex-models.json").exists()
+            assert not server.models and server.paths.count("/v1/models") == before_slow + 1, server.paths
+            claude(True)
+            only = run("claude", ["shot first"], "claude")
+            assert [p.read_text() for p in only.rglob("members")] == ["alice,bob,carol"]
+            explicit = run("explicit", ["shot first"], "explicit", ("up", "--members", "ann"))
+            assert [p.read_text() for p in explicit.rglob("members")] == ["ann"]
+        finally:
+            server.release.set()
+            server.shutdown()
+            worker.join()
+
+
+if __name__ == "__main__":
+    binary, out = (Path(arg).resolve() for arg in sys.argv[1:])
+    for front in ("terminal", "tern"):
+        shot(binary, out, front)

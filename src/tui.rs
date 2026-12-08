@@ -973,15 +973,26 @@ fn load_roles(paths: &Paths, hub: &Hub) {
     hub.set_roles(paths.roles().into_iter().filter_map(|(n, r)| Some((n, Role::parse(&r)?))).collect());
 }
 
-pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool) -> io::Result<bool> {
+pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool) -> io::Result<bool> {
     let mut tsp = tsp::connect();
-    if setup && !setup::run(tsp.as_mut())? {
-        if let Some(session) = tsp {
-            session.close().map_err(io::Error::other)?;
+    let start = if setup { setup::run(tsp.as_mut())? } else { setup::Start::Claude };
+    let first_model = match start {
+        setup::Start::Exit => {
+            if let Some(session) = tsp {
+                session.close().map_err(io::Error::other)?;
+            }
+            return Ok(false);
         }
-        return Ok(false);
-    }
+        setup::Start::Claude => None,
+        setup::Start::Native(model) => {
+            names.truncate(1);
+            Some(model)
+        }
+    };
     paths.make_data()?;
+    if let Some(model) = first_model.as_deref() {
+        paths.keep_picks(names.iter().map(|name| (name.as_str(), Some(model), None)))?;
+    }
     opts.name = std::fs::read_to_string(paths.data.join(NAME_FILE)).ok().map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
     crate::log::to_file(&paths.data.join("collab.log"))?;
     let (hub, _accept) = crate::server::start(&paths)?;

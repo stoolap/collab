@@ -58,6 +58,7 @@ impl Drop for Worker {
 
 pub(super) struct Window {
     pub(super) provider: Provider,
+    first_member: bool,
     end: Instant,
     worker: Option<Worker>,
     address: Option<(String, u16)>,
@@ -127,6 +128,7 @@ impl Window {
     pub(super) fn new(provider: Provider) -> Self {
         Self {
             provider,
+            first_member: false,
             end: Instant::now() + WAIT,
             worker: None,
             address: None,
@@ -136,6 +138,10 @@ impl Window {
             failure: None,
             need: Need::Asked,
         }
+    }
+
+    pub(super) fn first_member(provider: Provider) -> Self {
+        Self { first_member: true, ..Self::new(provider) }
     }
 
     pub(super) fn poll(&mut self) -> Option<Result<String, String>> {
@@ -238,10 +244,11 @@ impl Window {
         let stop = Arc::new(AtomicBool::new(false));
         let stopped = Arc::clone(&stop);
         let provider = self.provider;
+        let fetch_models = !self.first_member;
         thread::Builder::new()
             .name("sign-in".into())
             .spawn(move || {
-                let result = provider.sign_in(&input, &stopped, |event| match event {
+                let result = provider.sign_in(&input, &stopped, fetch_models, |event| match event {
                     SignInEvent::Address { url, port } => {
                         let _ = output.send(Event::Address(url.to_owned(), port));
                         open(provider, url.to_owned(), Arc::clone(&stopped));
@@ -281,6 +288,9 @@ impl Window {
     fn before(&self, waiting: &[&str]) -> [String; 2] {
         let name = self.provider.name();
         let page = format!("Your browser opens the {name} sign-in page.");
+        if self.first_member {
+            return ["Sign in to start your first member.".into(), page];
+        }
         let lack = match self.need {
             Need::Asked if waiting.is_empty() => return [format!("Sign in to {name}."), page],
             Need::Asked | Need::Missing => "is missing",

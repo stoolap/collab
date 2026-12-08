@@ -41,6 +41,14 @@ pub(super) use text::{closing, done_task, measure, presence, shot_of};
 pub(super) use text::{commit_parts, patch_rows, plan_rows, pr_title, short_age};
 pub(super) use text::{subject, task_named};
 
+pub(super) fn key_event(k: &tern_sdk::Key) -> Option<crossterm::event::KeyEvent> {
+    text::key_event(k)
+}
+
+pub(super) fn osc52(text: &str) -> String {
+    self::text::osc52(text)
+}
+
 /// How many of the last entries the transcript holds.
 const SHOWN: usize = 300;
 /// How many of a member's entries its sheet holds.

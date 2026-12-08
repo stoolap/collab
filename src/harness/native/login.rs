@@ -613,7 +613,12 @@ fn list_models_with(
 
 /// Run the same sign-in as the CLI, without touching the user's terminal.
 /// Call on a worker thread. The caller can open `Address` in a browser.
-pub(in crate::harness) fn interactive(paste: &mpsc::Receiver<String>, stop: &AtomicBool, mut show: impl FnMut(SignInEvent<'_>)) -> Result<String, String> {
+pub(in crate::harness) fn interactive(
+    paste: &mpsc::Receiver<String>,
+    stop: &AtomicBool,
+    fetch_models: bool,
+    mut show: impl FnMut(SignInEvent<'_>),
+) -> Result<String, String> {
     let store = Store::here()?;
     let (said, allowed) = sign_in_with(&store, &listener(PORT)?, paste, stop, |event| {
         show(event);
@@ -625,7 +630,9 @@ pub(in crate::harness) fn interactive(paste: &mpsc::Receiver<String>, stop: &Ato
     if !allowed {
         return Err("Sign in again and allow Collab to use your ChatGPT plan.".into());
     }
-    let _ = list_models(&store, stop)?;
+    if fetch_models {
+        let _ = list_models(&store, stop)?;
+    }
     Ok(said)
 }
 

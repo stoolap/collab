@@ -93,7 +93,21 @@ pub(super) fn refresh_in(home: &Path, url: &str, login: &mut dyn Login, stop: &A
     let fail = |e: http::Error| format!("native: the models list: {e}");
     let mut res = http::get(&format!("{url}/models"), &[("Authorization", &bearer)], stop, IDLE).map_err(fail)?;
     if res.status != 200 {
-        return Err(format!("native: the models list failed (HTTP {})", res.status));
+        let status = res.status;
+        let why = res.text(8 * 1024).ok().and_then(|body| {
+            let value: serde_json::Value = serde_json::from_str(&body).ok()?;
+            // Only show known reasons, not the server's free-form text.
+            super::responses::meaning(value.get("error")?.get("code")?.as_str()?, None)
+        });
+        let reason = why.as_deref().or(match status {
+            401 => Some("The service refused the ChatGPT sign-in."),
+            403 => Some("The service denied access to the ChatGPT model list."),
+            _ => None,
+        });
+        return Err(match reason {
+            Some(reason) => format!("Could not check models (HTTP {status}): {reason}"),
+            None => format!("Could not check models (HTTP {status})."),
+        });
     }
     let list: Arc<[Model]> = parse(&res.text(MAX).map_err(fail)?)?.into();
     // written whole or not at all

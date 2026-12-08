@@ -167,11 +167,22 @@ impl Provider {
         }
     }
 
+    /// Read and keep the models for the current sign-in. The caller owns
+    /// cancellation and starts this only after an explicit user action.
+    pub fn refresh_models(self, stop: &AtomicBool) -> Result<Arc<[Model]>, String> {
+        match self {
+            Self::Codex => {
+                let (url, mut login) = native::auth::login()?;
+                native::models::refresh(&url, &mut *login, stop)
+            }
+        }
+    }
+
     /// Run off the UI thread. The UI owns the paste channel and sets stop
     /// when the user cancels. Open only the URL from `SignInEvent::Address`.
-    pub fn sign_in(self, paste: &Receiver<String>, stop: &AtomicBool, show: impl FnMut(SignInEvent<'_>)) -> Result<String, String> {
+    pub fn sign_in(self, paste: &Receiver<String>, stop: &AtomicBool, fetch_models: bool, show: impl FnMut(SignInEvent<'_>)) -> Result<String, String> {
         match self {
-            Self::Codex => native::login::interactive(paste, stop, show),
+            Self::Codex => native::login::interactive(paste, stop, fetch_models, show),
         }
     }
 
