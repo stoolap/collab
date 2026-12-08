@@ -355,6 +355,9 @@ pub struct Agent {
     pub joining: Option<Instant>,
     /// The current Codex process has not confirmed its thread yet.
     pub opening: bool,
+    /// The ChatGPT plan's usage limit stopped its last turn: what comes
+    /// waits in `queue` until the person chooses Retry (task 958).
+    pub limited: bool,
     /// Whether its next message, collab's own word, carries its read too
     /// (a restart's wake), or else asks for one.
     pub read_due: bool,
@@ -416,6 +419,7 @@ impl Agent {
             first: None,
             joining: None,
             opening: false,
+            limited: false,
             read_due: false,
             brief_due: false,
             compact_due: false,
@@ -496,7 +500,7 @@ impl Agent {
                 self.queue.push((about, text));
                 Ok(())
             }
-            Status::Idle if self.joining.is_some() || self.opening => {
+            Status::Idle if self.joining.is_some() || self.opening || self.limited => {
                 self.queue.push((about, text));
                 Ok(())
             }
@@ -505,7 +509,7 @@ impl Agent {
                 if about > 0 || self.read_due {
                     self.joining = Some(Instant::now());
                 }
-                if self.joining.is_some() || self.opening {
+                if self.joining.is_some() || self.opening || self.limited {
                     self.queue.push((about, text));
                     return Ok(());
                 }
@@ -524,7 +528,7 @@ impl Agent {
     /// A message's wake goes with the member's read (`read`, None when it
     /// cannot be had), as `woken` makes it.
     pub fn flush(&mut self, seen: i64, read: impl FnOnce() -> Option<String>) -> io::Result<()> {
-        if self.status != Status::Idle || self.joining.is_some() || self.opening {
+        if self.status != Status::Idle || self.joining.is_some() || self.opening || self.limited {
             return Ok(());
         }
         // the compaction first; what was queued goes after its turn
@@ -563,7 +567,12 @@ impl Agent {
             return Ok(());
         }
         match self.status {
+            // a compaction is a request too: past the usage limit it waits
             Status::Working | Status::Asking => {
+                self.compact_due = true;
+                Ok(())
+            }
+            Status::Idle if self.limited => {
                 self.compact_due = true;
                 Ok(())
             }

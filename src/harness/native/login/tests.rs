@@ -595,7 +595,10 @@ fn a_terminal_refresh_error_signs_out_and_a_passing_one_keeps_the_sign_in() {
     for (status, code, ends) in [
         (400, "refresh_token_reused", true),
         (400, "invalid_grant", true),
+        (400, "invalid_refresh_token", true),
+        (401, "token_expired", true),
         (401, "refresh_token_expired", true),
+        (401, "refresh_token_invalidated", true),
         (401, "invalid_client", false),
         (503, "temporarily_unavailable", false),
     ] {
@@ -611,6 +614,19 @@ fn a_terminal_refresh_error_signs_out_and_a_passing_one_keeps_the_sign_in() {
             assert_eq!(Signed::at(f.store(&dir)).err().as_deref(), Some(NOT_SIGNED_IN));
         }
     }
+}
+
+#[test]
+fn a_refresh_the_network_cuts_keeps_the_sign_in() {
+    // a port nobody listens on
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store { dir: dir.path().to_owned(), issuer: format!("http://127.0.0.1:{port}") };
+    store.write(&signed(now() + 60)).unwrap();
+    let mut s = Signed::at(Store { dir: dir.path().to_owned(), issuer: store.issuer.clone() }).unwrap();
+    let err = s.access(&AtomicBool::new(false)).unwrap_err();
+    assert!(err.contains("the sign-in is kept"), "{err}");
+    assert!(store.read().unwrap().unwrap().refresh_token.is_some());
 }
 
 #[test]

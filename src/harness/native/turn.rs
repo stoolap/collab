@@ -1878,6 +1878,34 @@ mod tests {
         assert_eq!(requests(&store), ["ann | s1 | 0 | turn | gpt-test | NULL | 100 | 0 | 5 | 0 | 200 | NULL | 2"]);
     }
 
+    #[test]
+    fn a_refusal_is_sent_again_only_as_the_errors_page_allows() {
+        let refusal = |status: u16, code: &str| {
+            let body = format!(r#"{{"error":{{"code":"{code}","message":"m"}}}}"#);
+            Some(format!("HTTP/1.1 {status} No\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()))
+        };
+        // refused for good: one POST each, its code kept
+        for (status, code) in [
+            (429, "subscription_sharing_usage_limit_exceeded"),
+            (403, "subscription_sharing_user_not_eligible"),
+            (403, "chatpass_v2_scope_not_authorized"),
+            (400, "subscription_sharing_unsupported_capability"),
+        ] {
+            let (url, got) = server(vec![refusal(status, code), Some(answer("ok"))]);
+            let mut tried = Tried::default();
+            let r = send(&url, &mut super::super::auth::Token("t".into()), "s1", b"{}", &AtomicBool::new(false), &mut tried, |_| {});
+            assert!(matches!(r, Err(Error::Status(s, _)) if s == status), "{code}");
+            assert_eq!((got.lock().unwrap().len(), tried.tries, tried.code.as_deref()), (1, 1, Some(code)));
+        }
+        // not available now: BUSY's waits, then it ends, the credential kept
+        let busy = refusal(503, "subscription_sharing_user_unavailable");
+        let (url, got) = server(vec![busy.clone(), busy.clone(), busy.clone(), busy.clone(), busy, Some(answer("ok"))]);
+        let mut tried = Tried::default();
+        let r = send(&url, &mut super::super::auth::Token("t".into()), "s1", b"{}", &AtomicBool::new(false), &mut tried, |_| {});
+        assert!(matches!(r, Err(Error::Status(503, _))));
+        assert_eq!((got.lock().unwrap().len(), tried.tries), (BUSY.len() + 1, 4));
+    }
+
     /// A sign-in that cannot give a token.
     struct NoSignIn;
 

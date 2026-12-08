@@ -415,7 +415,12 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     assert_eq!(fake.body(n), fake.body(n + 1), "the request sent again is not the same");
     // the others end the turn with the reason, and are not sent again
     for (status, code, param, said) in [
-        (429, "subscription_sharing_usage_limit_exceeded", "", "usage limit reached"),
+        (
+            429,
+            "subscription_sharing_usage_limit_exceeded",
+            "",
+            "used up (subscription_sharing_usage_limit_exceeded). Manage usage: https://chatgpt.com/settings/usage",
+        ),
         (400, "subscription_sharing_unsupported_capability", "tools", "does not support tools"),
         (401, "subscription_sharing_invalid_user", "", "refused the login (request id req-1)"),
         (403, "subscription_sharing_user_not_eligible", "", "cannot use its plan"),

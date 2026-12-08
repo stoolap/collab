@@ -2480,6 +2480,8 @@ impl App {
         let Some(i) = e.agent.filter(|&i| !self.agents[i].removed) else { return };
         e.topic = "retried".into();
         let text = format!("[collab] Your last turn failed ({}). Go on from where you stopped.", e.detail);
+        // the person's Retry ends a usage limit's hold: what waited goes too
+        self.agents[i].limited = false;
         self.tell(i, 0, text);
     }
 
@@ -2562,7 +2564,7 @@ impl App {
             a.turns.push(turn);
         }
         // an idle member's wake goes now, with its read
-        let now = a.status == Status::Idle && a.joining.is_none() && !a.opening;
+        let now = a.status == Status::Idle && a.joining.is_none() && !a.opening && !a.limited;
         let text = match ((about > 0 || a.read_due) && now).then(|| server::read_for(&self.hub, &a.name, a.harness.features().diff_by_command)).flatten() {
             Some(read) => agents::woken(&[(about, text)], &read),
             None if now && std::mem::take(&mut a.read_due) => text + agents::READ_FIRST,
@@ -3114,7 +3116,12 @@ impl App {
                     // later when the error is one that passes
                     let tries = self.retries.get(&name).copied().unwrap_or(0);
                     let mut text = format!("@{name}'s turn failed: {error}");
-                    if !self.agents[i].opening
+                    // the ChatGPT plan's usage limit: no request until the
+                    // person chooses Retry, as OpenAI's errors page asks
+                    self.agents[i].limited = error.contains(harness::native::USAGE_LIMIT);
+                    if self.agents[i].limited {
+                        text = format!("{text}; collab sends @{name} nothing until you choose Retry");
+                    } else if !self.agents[i].opening
                         && let Some(after) = retry_after(&error, tries)
                         && let Some(tx) = self.tx.clone()
                     {

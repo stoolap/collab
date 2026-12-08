@@ -50,8 +50,9 @@ const REQUEST_ID: &str = "x-request-id";
 /// errors-and-recovery); none for a code the page does not name.
 fn meaning(code: &str, param: Option<&str>) -> Option<String> {
     Some(match code {
-        // "limit reached": collab waits, then tries again (tui retry_after)
-        "subscription_sharing_usage_limit_exceeded" => "the ChatGPT plan's usage limit reached: see the usage settings in ChatGPT".into(),
+        // the code stays in the text: collab then sends nothing until the
+        // person chooses Retry, and guesses no reset time (tui retry_after)
+        super::USAGE_LIMIT => format!("the ChatGPT plan's usage is used up ({code}). Manage usage: {}", super::MANAGE_USAGE),
         "subscription_sharing_usage_unavailable" | "subscription_sharing_user_unavailable" => format!("ChatGPT plan usage is not available now ({code})"),
         "subscription_sharing_user_not_eligible" => "this ChatGPT account cannot use its plan in collab".into(),
         "subscription_sharing_unsupported_capability" => {
@@ -374,8 +375,14 @@ mod tests {
     fn a_refusal_says_what_the_errors_page_says_of_its_code() {
         let error = |code: &str, param: &str| serde_json::json!({"error": {"code": code, "message": "m", "param": param}}).to_string();
         for (status, body, said) in [
-            (429, error("subscription_sharing_usage_limit_exceeded", ""), "usage limit reached"),
+            (
+                429,
+                error("subscription_sharing_usage_limit_exceeded", ""),
+                "used up (subscription_sharing_usage_limit_exceeded). Manage usage: https://chatgpt.com/settings/usage",
+            ),
             (503, error("subscription_sharing_usage_unavailable", ""), "not available now"),
+            (503, error("subscription_sharing_user_unavailable", ""), "not available now (subscription_sharing_user_unavailable)"),
+            (403, error("chatpass_v2_invalid_authorization_context", ""), "grant does not allow this request (chatpass_v2_invalid_authorization_context)"),
             (400, error("subscription_sharing_unsupported_capability", "tools[2]"), "does not support tools[2]"),
             (403, error("subscription_sharing_route_not_supported", ""), "route"),
             (403, error("subscription_sharing_user_not_eligible", ""), "cannot use its plan"),
@@ -394,7 +401,9 @@ mod tests {
         let failed =
             "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"subscription_sharing_usage_limit_exceeded\",\"message\":\"m\"}}}\n\n";
         let url = serve(move |s, _| chunked(s, failed, 64));
-        assert!(matches!(collect(&url, &AtomicBool::new(false), Duration::from_secs(10)).0, Err(Error::Failed(why)) if why.contains("usage limit reached")));
+        assert!(
+            matches!(collect(&url, &AtomicBool::new(false), Duration::from_secs(10)).0, Err(Error::Failed(why)) if why.contains(crate::harness::native::USAGE_LIMIT))
+        );
     }
 
     #[test]

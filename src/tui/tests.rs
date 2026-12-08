@@ -3336,6 +3336,32 @@ fn which_failures_collab_retries_and_when() {
 }
 
 #[test]
+fn the_chatgpt_plan_s_usage_limit_holds_the_member_until_retry() {
+    let mut app = app();
+    let (tx, _rx) = std::sync::mpsc::channel();
+    app.tx = Some(tx);
+    app.agents[0].status = Status::Working;
+    let error = "HTTP 429: the ChatGPT plan's usage is used up (subscription_sharing_usage_limit_exceeded). Manage usage: https://chatgpt.com/settings/usage";
+    app.agent_event(0, AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: error.into() });
+    // no timer and no reset time guessed: it waits for the person
+    let ix = app.entries.iter().rposition(|e| e.topic == "failed").unwrap();
+    assert!(app.agents[0].limited && !app.retries.contains_key("alice"));
+    assert!(app.entries[ix].text.contains("collab sends @alice nothing until you choose Retry") && !app.entries[ix].text.contains("retries at"));
+    // a mention and a compaction wait; neither is sent
+    app.tell(0, 5, "[collab] @bob wrote to you.".into());
+    app.agents[0].compact().unwrap();
+    assert_eq!(app.agents[0].queue.len(), 1);
+    assert!(app.agents[0].status == Status::Idle);
+    // Retry ends the hold
+    app.retry(ix);
+    assert!(!app.agents[0].limited);
+    // a failure that passes holds nothing
+    app.agents[0].status = Status::Working;
+    app.agent_event(0, AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: "API Error: 529 Overloaded".into() });
+    assert!(!app.agents[0].limited && app.retries.contains_key("alice"));
+}
+
+#[test]
 fn a_restart_keeps_a_subagents_type() {
     use crate::agents::AgentEvent;
     let dir = tempfile::tempdir().unwrap();
