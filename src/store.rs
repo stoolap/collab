@@ -550,7 +550,7 @@ impl Session {
             held: db.prepare("SELECT id, status, owner, reviewer, title, no_commit FROM tasks WHERE status = 'claimed' OR status = 'review' ORDER BY id")?,
             // approved: done; returned: back to its owner
             review: db.prepare("UPDATE tasks SET status = $1, note = $2 WHERE id = $3 AND status = 'review'")?,
-            reviews_of: db.prepare("SELECT id, owner FROM tasks WHERE reviewer = $1 AND status = 'review' ORDER BY id")?,
+            reviews_of: db.prepare("SELECT id, owner, done_at FROM tasks WHERE reviewer = $1 AND status = 'review' ORDER BY id")?,
             set_reviewer: db.prepare("UPDATE tasks SET reviewer = $1 WHERE id = $2 AND status = 'review'")?,
             // its owner drops a claimed task, its author an open one; a
             // scheduled one, its author or the member it is held for
@@ -635,10 +635,10 @@ impl Session {
             use_add: db.prepare("INSERT INTO uses (name, n) VALUES ($1, 1) ON CONFLICT (name) DO UPDATE SET n = n + 1")?,
             uses_all: db.prepare("SELECT name, n FROM uses ORDER BY n DESC, name")?,
             last_done: db.prepare("SELECT id FROM tasks WHERE owner = $1 AND status = 'done' ORDER BY id DESC LIMIT 1")?,
-            // a member's: collab's send-back of a failed check reviews no
-            // code (task 984)
+            // a member's verdict: collab's send-back of a failed check reviews
+            // no code, and a review handed over is no verdict (task 984)
             last_review: db.prepare(
-                "SELECT actor, step, sha, id FROM messages WHERE task = $1 AND kind = 'review' AND step IS NOT NULL AND actor <> $2 ORDER BY id DESC LIMIT 1",
+                "SELECT actor, step, sha, id FROM messages WHERE task = $1 AND kind = 'review' AND step IN ('review.approve', 'review.back') AND actor <> $2 ORDER BY id DESC LIMIT 1",
             )?,
             // a plan from plan mode: its step says where it is, whom who reviews it
             plan_get: db.prepare("SELECT author, step, whom FROM messages WHERE id = $1 AND kind = 'plan' AND step IS NOT NULL")?,
@@ -1657,12 +1657,12 @@ impl Session {
         self.describe(id, title, changed == 1)
     }
 
-    /// The tasks `reviewer` is to review: id and owner.
-    pub fn reviews_of(&self, reviewer: &str, out: &mut Vec<(i64, String)>) -> Result<()> {
+    /// The tasks `reviewer` is to review: id, owner and the commit done, if any.
+    pub fn reviews_of(&self, reviewer: &str, out: &mut Vec<(i64, String, Option<String>)>) -> Result<()> {
         let mut rows = self.reviews_of.query((reviewer,))?;
         while rows.advance() {
             let r = rows.current_row();
-            out.push((int(r, 0), text(r, 1).to_owned()));
+            out.push((int(r, 0), text(r, 1).to_owned(), r.get(2).and_then(Value::as_str).map(str::to_owned)));
         }
         rows.error().map_or(Ok(()), Err)
     }

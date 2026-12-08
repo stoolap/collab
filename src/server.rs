@@ -2213,18 +2213,31 @@ pub fn hand_over_reviews(hub: &Hub, gone: &str) -> stoolap::Result<Vec<i64>> {
     hub.write(|s| -> stoolap::Result<()> {
         let mut tasks = Vec::new();
         s.reviews_of(gone, &mut tasks)?;
-        for (id, owner) in tasks {
+        for (id, owner, done) in tasks {
             let to = pick_reviewer(s, &crew, Role::Reviewer, &owner, gone)?.or_else(|| person.clone());
             s.set_reviewer(id, to.as_deref())?;
-            moved.push((id, owner, to));
+            // a fix after a send-back: the new reviewer is told where the
+            // findings are and what changed since (task 984)
+            let since = match s.sent_back_by(id)? {
+                Some(back) if Some(&back.by) != to.as_ref() => match (back.sha, done) {
+                    (Some(p), Some(c)) => {
+                        let (p, c) = (&p[..p.len().min(7)], &c[..c.len().min(7)]);
+                        format!(" (it was sent back at {p} by @{}: read #{} for the findings; what changed since: git diff {p}..{c})", back.by, back.msg)
+                    }
+                    _ => format!(" (it was sent back by @{}: read #{} for the findings)", back.by, back.msg),
+                },
+                _ => String::new(),
+            };
+            moved.push((id, owner, to, since));
         }
         Ok(())
     })?;
-    let ids = moved.iter().map(|(id, _, _)| *id).collect();
-    for (id, owner, to) in moved {
+    let ids = moved.iter().map(|(id, ..)| *id).collect();
+    for (id, owner, to, since) in moved {
         let body = match &to {
-            Some(r) => format!("@{gone} cannot review task {id} by @{owner}; {}", reviews(hub, r, id)),
-            None => format!("@{gone} cannot review task {id} by @{owner}; no one else is here: any member may review it"),
+            // at the end, as on a done: read takes " by @owner (…)" for a title
+            Some(r) => format!("@{gone} cannot review task {id} by @{owner}; {}{since}", reviews(hub, r, id)),
+            None => format!("@{gone} cannot review task {id} by @{owner}; no one else is here: any member may review it{since}"),
         };
         hub.notice_to("review", &body, to.as_deref(), About { whom: to.clone(), ..About::of(gone, Some(id), Some("review.hand")) })?;
     }

@@ -1519,6 +1519,62 @@ fn a_fix_after_a_send_back_shows_its_reviewer_only_what_changed() {
 }
 
 #[test]
+fn a_review_handed_over_after_a_send_back_says_where_the_findings_are() {
+    // task 984: bob sends it back, alice fixes it, bob leaves before he
+    // reviews the fix; carol is told what bob found and what changed since
+    let g = group();
+    let root = g.paths.root.clone();
+    let git = |args: &[&str]| {
+        let o = std::process::Command::new("git").arg("-C").arg(&root).args(args).output().unwrap();
+        assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+        String::from_utf8_lossy(&o.stdout).trim().to_owned()
+    };
+    let commit = |file: &str| {
+        git(&["checkout", "-q", "collab/alice"]);
+        std::fs::write(root.join(file), format!("{file} line\n")).unwrap();
+        git(&["add", file]);
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", file]);
+        git(&["checkout", "-q", "main"]);
+        git(&["rev-parse", "--short=7", "collab/alice"])
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"]);
+    git(&["branch", "collab/alice"]);
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    a.call("task", json!({"title": "parser"}));
+    a.call("claim", json!({"id": 1}));
+    let first = commit("parser");
+    assert!(a.call("done", json!({"id": 1, "note": "x"})).0.contains("@bob reviews it"));
+    b.call("read", json!({}));
+    b.call("review", json!({"id": 1, "approve": false, "note": "a bug", "findings": ["parser:1 off by one"]}));
+    let mut c = Client::join(&g, "carol");
+    {
+        let second = commit("fix");
+        a.call("read", json!({}));
+        assert!(a.call("done", json!({"id": 1, "note": "the fix"})).0.contains("@bob reviews it"));
+        drop(b);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut t = String::new();
+        loop {
+            t.push_str(&c.call("read", json!({})).0);
+            let left = format!(
+                "@bob cannot review task 1 by @alice; @carol reviews it: look at the change, then call review with task 1 to approve it or send it back (it was sent back at {first} by @bob: read #"
+            );
+            let rest = format!(" for the findings; what changed since: git diff {first}..{second})");
+            if t.contains(&left) && t.contains(&rest) {
+                break;
+            }
+            assert!(Instant::now() < deadline, "no hand over: {t}");
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+    // the hand over is no verdict: bob's send-back is still the last one
+    let back = g.hub.write(|s| s.sent_back_by(1)).unwrap().expect("sent back");
+    assert_eq!(back.by, "bob");
+}
+
+#[test]
 fn a_fix_after_a_failed_check_goes_to_the_member_who_sent_it_back() {
     // task 984: collab's send-back of a failed check reviews no code; 978
     // went to a new reviewer, who read it all again
