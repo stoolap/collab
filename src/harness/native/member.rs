@@ -122,6 +122,20 @@ struct Own {
     context: u64,
 }
 
+/// The most of a project's AGENTS.md a member is told, in bytes: codex's
+/// limit. Each request sends it.
+const PROJECT_DOC_MAX: usize = 32 * 1024;
+
+/// The project's AGENTS.md, which the codex CLI gives its model and a
+/// native member has from here: its worktree `dir`'s, else the main
+/// checkout `root`'s (a file kept out of git is only there). It is read
+/// once at the start, so the instructions stay the same for the session.
+fn project_doc(dir: &Path, root: &Path) -> Option<String> {
+    let text = [dir, root].iter().find_map(|d| std::fs::read_to_string(d.join("AGENTS.md")).ok().filter(|t| !t.trim().is_empty()))?;
+    let text = text.trim();
+    Some(text[..text.floor_char_boundary(PROJECT_DOC_MAX)].to_owned())
+}
+
 /// Starts member `l` on a thread of its own; its events come on `tx` as
 /// `ix`'s. It goes on with the conversation kept for its session, or a
 /// codex thread's from its rollout; else it begins a new one.
@@ -137,7 +151,11 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         _ => resume(&store, &home, l.session, new)?,
     };
     let brief = crate::mcp::codex_brief(crate::mcp::BRIEF).replace("{name}", l.name).replace("{idle}", crate::mcp::IDLE_MANAGED);
-    let instructions = format!("{BASE}\n\n{}", super::super::codex::instructions(&brief, l.place, super::super::codex::users().as_deref()));
+    let mut instructions = format!("{BASE}\n\n{}", super::super::codex::instructions(&brief, l.place, super::super::codex::users().as_deref()));
+    if let Some(doc) = project_doc(l.dir, &l.paths.root) {
+        instructions.push_str("\n\nThe project's own instructions (its AGENTS.md):\n\n");
+        instructions.push_str(&doc);
+    }
     let own = Own {
         name: l.name.to_owned(),
         dir: l.dir.to_path_buf(),
@@ -539,6 +557,23 @@ mod tests {
         n.compact().unwrap();
         let (_, e) = events.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(matches!(e, AgentEvent::TurnEnd { is_error: true, .. }));
+    }
+
+    #[test]
+    fn the_project_s_agents_md_is_the_worktree_s_else_the_main_checkout_s() {
+        let (dir, root) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        assert_eq!(project_doc(dir.path(), root.path()), None, "no file adds nothing");
+        std::fs::write(root.path().join("AGENTS.md"), "\nmain rules\n").unwrap();
+        assert_eq!(project_doc(dir.path(), root.path()).as_deref(), Some("main rules"));
+        // an empty file in the worktree is none: the main checkout's holds
+        std::fs::write(dir.path().join("AGENTS.md"), " \n").unwrap();
+        assert_eq!(project_doc(dir.path(), root.path()).as_deref(), Some("main rules"));
+        std::fs::write(dir.path().join("AGENTS.md"), "worktree rules").unwrap();
+        assert_eq!(project_doc(dir.path(), root.path()).as_deref(), Some("worktree rules"));
+        // a long file is cut at codex's limit, on a character's edge
+        std::fs::write(dir.path().join("AGENTS.md"), "é".repeat(PROJECT_DOC_MAX)).unwrap();
+        let cut = project_doc(dir.path(), root.path()).unwrap();
+        assert_eq!(cut.len(), PROJECT_DOC_MAX);
     }
 
     #[test]
