@@ -662,8 +662,8 @@ fn sign_out_revokes_then_forgets_the_tokens_and_keeps_the_client() {
     assert!(f.store(&dir).read().unwrap().unwrap().refresh_token.is_none());
 }
 
-/// A models service that answers one GET once `go` says so.
-fn models_later() -> (String, mpsc::Sender<()>) {
+/// A models service that answers one GET with `status` once `go` says so.
+fn models_later(status: u16) -> (String, mpsc::Sender<()>) {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}/v1", l.local_addr().unwrap());
     let (go, wait) = mpsc::channel();
@@ -676,9 +676,28 @@ fn models_later() -> (String, mpsc::Sender<()>) {
         }
         let _ = wait.recv();
         let body = r#"{"models":[{"slug":"gpt-x","display_name":"X","visibility":"list"}]}"#;
-        let _ = write!(s, "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+        let _ = write!(s, "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
     });
     (url, go)
+}
+
+/// A new sign-in of the same person keeps the list kept before until one
+/// is listed again, a failed listing too (fable #9487); another person's
+/// sign-in removes it.
+#[test]
+fn a_sign_in_keeps_the_list_of_the_same_person_only() {
+    use crate::harness::native::models::{FILE, refresh_in};
+    let f = Fake::start();
+    let (dir, mut s) = kept(&f, &signed(now() + 3600));
+    let listed = dir.path().join(FILE);
+    std::fs::write(&listed, "[]").unwrap();
+    f.store(&dir).write(&Record { access_token: Some("at-2".into()), refresh_token: Some("rt-2".into()), ..signed(now() + 3600) }).unwrap();
+    let (url, go) = models_later(503);
+    go.send(()).unwrap();
+    assert!(refresh_in(dir.path(), &url, &mut s, &AtomicBool::new(false)).unwrap_err().contains("HTTP 503"));
+    assert_eq!(std::fs::read_to_string(&listed).unwrap(), "[]");
+    f.store(&dir).write(&Record { subject: Some("user-2".into()), ..signed(now() + 3600) }).unwrap();
+    assert!(!listed.exists());
 }
 
 /// The plan's models (task 941) are kept only while the sign-in they were
@@ -691,7 +710,7 @@ fn a_models_list_outlived_by_its_sign_in_is_not_kept() {
     let stop = AtomicBool::new(false);
     for end in ["signed out", "another person", "stays"] {
         let (dir, mut s) = kept(&f, &signed(now() + 3600));
-        let (url, go) = models_later();
+        let (url, go) = models_later(200);
         let home = dir.path().to_owned();
         let t = std::thread::spawn(move || refresh_in(&home, &url, &mut s, &AtomicBool::new(false)));
         match end {

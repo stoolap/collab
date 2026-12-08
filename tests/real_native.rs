@@ -216,6 +216,12 @@ mod live {
         serde_json::to_string_pretty(&list).unwrap()
     }
 
+    /// An answer after which the run stops, GET's or POST's: a 401, a 403
+    /// or a subscription_sharing_* error (task 937).
+    fn refusal(status: u16, answer: &[u8]) -> bool {
+        matches!(status, 401 | 403) || answer.windows(21).any(|w| w == b"subscription_sharing_")
+    }
+
     /// The local proxy: each request goes on to `service` as it came, GET
     /// as GET, POST as POST, and its answer comes back as it came. A
     /// POST's answer is kept whole in `answers` once it ended; the models'
@@ -300,7 +306,7 @@ mod live {
                         };
                         std::fs::write(&models, models_record(&text)).unwrap();
                         println!("real_native: models HTTP {status}, {} bytes", text.len());
-                        if matches!(status, 401 | 403) {
+                        if refusal(status, text.as_bytes()) {
                             halt.store(true, Ordering::SeqCst);
                         }
                         let _ = write!(s, "HTTP/1.1 {status} -\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}", text.len());
@@ -327,7 +333,7 @@ mod live {
                         let _ = s.write_all(&answer[at..]);
                         at = answer.len();
                     }
-                    if matches!(res.status, 401 | 403) || answer.windows(21).any(|w| w == b"subscription_sharing_") {
+                    if refusal(res.status, &answer) {
                         halt.store(true, Ordering::SeqCst);
                     }
                     kept.lock().unwrap().push(answer);
@@ -497,6 +503,39 @@ mod live {
         assert_eq!(files.len(), 1, "{files:?}");
         let text = std::fs::read_to_string(&files[0]).unwrap();
         assert!(text.starts_with("HTTP/1.1 401") && !text.contains("fake-"), "{text}");
+    }
+
+    /// No live request: a models' GET refused with a 400
+    /// subscription_sharing_* ends the run as a POST's refusal does: the
+    /// member's next POST does not go on.
+    #[test]
+    fn a_refused_models_list_ends_the_run() {
+        let up = TcpListener::bind("127.0.0.1:0").unwrap();
+        let service = format!("http://{}/v1", up.local_addr().unwrap());
+        let came = Arc::new(AtomicUsize::new(0));
+        let seen = came.clone();
+        std::thread::spawn(move || {
+            for s in up.incoming() {
+                let Ok(mut s) = s else { return };
+                seen.fetch_add(1, Ordering::SeqCst);
+                let mut rd = BufReader::new(s.try_clone().unwrap());
+                let mut line = String::new();
+                while rd.read_line(&mut line).unwrap() > 2 {
+                    line.clear();
+                }
+                let body = r#"{"error":{"code":"subscription_sharing_unsupported_capability"}}"#;
+                let _ = write!(s, "HTTP/1.1 400 Bad Request\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        let tmp = tempfile::tempdir().unwrap();
+        let proxy = Proxy::start(service, 5, tmp.path().join("native_models.json"));
+        let stop = AtomicBool::new(false);
+        let res = http::get(&format!("{}/models", proxy.url), &[("Authorization", "Bearer fake-header")], &stop, Duration::from_secs(5)).unwrap();
+        assert_eq!(res.status, 400);
+        let res =
+            http::post(&format!("{}/responses", proxy.url), &[("Authorization", "Bearer fake-header")], b"{}", &[], &stop, Duration::from_secs(5)).unwrap();
+        assert_eq!(res.status, 429);
+        assert_eq!(came.load(Ordering::SeqCst), 1, "a request went on after the refused GET");
     }
 
     /// No live request: with no run approved, the run stops before the

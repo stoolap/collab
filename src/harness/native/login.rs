@@ -189,10 +189,11 @@ impl Store {
     }
 
     /// The record written whole or not at all, readable by its owner only,
-    /// with this server's name. Signed out, or without the plan's scope,
-    /// the models listed go with it.
+    /// with this server's name. Signed out, without the plan's scope, or
+    /// another person's, the models listed for the record before go.
     fn write(&self, rec: &Record) -> Result<(), String> {
-        if rec.access_token.is_none() || !rec.scopes.iter().any(|s| s == DIRECT) {
+        let before = self.read().ok().flatten().and_then(|r| r.subject);
+        if rec.access_token.is_none() || !rec.scopes.iter().any(|s| s == DIRECT) || before != rec.subject {
             let _ = std::fs::remove_file(self.dir.join(super::models::FILE));
         }
         let rec = &Record { issuer: Some(self.issuer.clone()), ..rec.clone() };
@@ -469,8 +470,7 @@ pub fn sign_in(out: &mut dyn Write, browser: bool, stop: &AtomicBool) -> Result<
     let said = sign_in_at(&store, &l, &rx, out, |url| browser && open(url), stop)?;
     writeln!(out, "{said}").map_err(|e| e.to_string())?;
     // the models the plan lists, once: a failure keeps the sign-in, and
-    // no list kept for the sign-in before, which may be another person's
-    let _ = std::fs::remove_file(store.dir.join(super::models::FILE));
+    // the list kept before when it is the same person's (fable #9487)
     if store.read()?.is_some_and(|r| r.scopes.iter().any(|s| s == DIRECT)) {
         let listed = super::auth::login().and_then(|(url, mut login)| super::models::refresh(&url, &mut *login, stop));
         let said = match listed {
