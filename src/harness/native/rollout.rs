@@ -77,6 +77,8 @@ struct Part<'a> {
 struct Compacted<'a> {
     #[serde(borrow)]
     replacement_history: Option<Vec<&'a RawValue>>,
+    #[serde(default, borrow)]
+    message: Option<Cow<'a, str>>,
 }
 
 /// An item as the member sends it: no ids, no codex metadata.
@@ -130,12 +132,22 @@ fn read(home: &Path, thread: &str, upto: Option<u64>, depth: usize, items: &mut 
             "response_item" => keep(line.payload, items).map_err(bad)?,
             "compacted" => {
                 let c: Compacted = serde_json::from_str(line.payload.get()).map_err(bad)?;
-                let Some(history) = c.replacement_history else {
+                if let Some(history) = c.replacement_history {
+                    items.clear();
+                    for item in history {
+                        keep(item, items).map_err(bad)?;
+                    }
+                } else if let Some(summary) = c.message.filter(|m| !m.is_empty()) {
+                    // an older codex kept only the summary's text: its
+                    // user messages stay, the summary after them, as
+                    // codex rebuilds it (rollout_reconstruction.rs)
+                    items.retain(|i| i.get().starts_with(r#"{"type":"message","role":"user""#));
+                    let text = format!("{}\n{summary}", super::turn::SUMMARY);
+                    let content = serde_json::json!([{ "type": "input_text", "text": text }]);
+                    let content = serde_json::value::to_raw_value(&content).map_err(bad)?;
+                    items.push(serde_json::value::to_raw_value(&Out::Message { role: "user", content: &content }).map_err(bad)?);
+                } else {
                     return Err(format!("{}:{n}: a compaction with no replacement_history", path.display()));
-                };
-                items.clear();
-                for item in history {
-                    keep(item, items).map_err(bad)?;
                 }
             }
             _ => {}
@@ -253,6 +265,23 @@ mod tests {
     }
 
     #[test]
+    fn an_older_compaction_keeps_the_user_s_messages_and_its_summary() {
+        let home = tempfile::tempdir().unwrap();
+        let legacy = r#"{"ordinal":3,"type":"compacted","payload":{"message":"the work so far"}}"#;
+        let lines = [META.to_owned(), msg(1, "user", "ask"), msg(2, "assistant", "answer"), legacy.to_owned(), msg(4, "user", "new")];
+        write(home.path(), "2026/12/07", "t1", &lines.iter().map(String::as_str).collect::<Vec<_>>());
+        let summary = format!("{}\\nthe work so far", super::super::turn::SUMMARY);
+        assert_eq!(
+            texts(&import(home.path(), "t1").unwrap()),
+            [
+                r#"{"type":"message","role":"user","content":[{"type":"input_text","text":"ask"}]}"#.to_owned(),
+                format!(r#"{{"type":"message","role":"user","content":[{{"type":"input_text","text":"{summary}"}}]}}"#),
+                r#"{"type":"message","role":"user","content":[{"type":"input_text","text":"new"}]}"#.to_owned(),
+            ]
+        );
+    }
+
+    #[test]
     fn a_fork_takes_its_parent_s_lines_before_the_fork_first() {
         let home = tempfile::tempdir().unwrap();
         let parent = [META.to_owned(), msg(1, "user", "a"), msg(2, "assistant", "b"), msg(3, "user", "after the fork")];
@@ -273,7 +302,7 @@ mod tests {
         assert_eq!(import(home.path(), "t9").unwrap_err(), "no rollout of thread t9");
         write(home.path(), "2026/12/07", "t1", &[META, "{not json"]);
         assert!(import(home.path(), "t1").unwrap_err().contains(":2: "));
-        let cut = r#"{"ordinal":1,"type":"compacted","payload":{"message":"summary"}}"#;
+        let cut = r#"{"ordinal":1,"type":"compacted","payload":{"message":""}}"#;
         write(home.path(), "2026/12/07", "t2", &[META, cut]);
         assert!(import(home.path(), "t2").unwrap_err().ends_with("a compaction with no replacement_history"));
         // a thread that is its own parent ends, and says so

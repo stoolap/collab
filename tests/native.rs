@@ -619,6 +619,10 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
         r#"{"ordinal":4,"type":"response_item","payload":{"type":"function_call","call_id":"x1","name":"exec","arguments":"{}"}}"#,
         r#"{"ordinal":5,"type":"response_item","payload":{"type":"function_call_output","call_id":"x1","output":"done"}}"#,
         r#"{"ordinal":6,"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"after"}]}}"#,
+        // an older codex's compaction: its summary's text alone; the user's
+        // messages stay before it, the assistant's go
+        r#"{"ordinal":7,"type":"compacted","payload":{"message":"the work so far"}}"#,
+        r#"{"ordinal":8,"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"later"}]}}"#,
     ];
     std::fs::write(day.join("rollout-2026-12-07T10-00-00-t9.jsonl"), lines.join("\n")).unwrap();
     let mut c = Agent::new("carol", root.clone(), None, Some("t9".into()));
@@ -630,8 +634,12 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     assert!(failed.is_none(), "imported: {failed:?}");
     assert_eq!(c.session.as_deref(), Some("t9"));
     let said = input(&fake.body(n));
-    assert!(said.iter().all(|i| !i.contains("encrypted_content") && !i.contains("x1") && !i.contains(r#""old""#)), "{said:?}");
+    let gone = ["encrypted_content", "x1", r#""old""#, r#""after""#];
+    assert!(said.iter().all(|i| gone.iter().all(|g| !i.contains(g))), "{said:?}");
     let at = |s: &str| said.iter().position(|i| i.contains(s)).unwrap_or_else(|| panic!("no {s} in {said:?}"));
-    assert!(at(r#""kept""#) < at(r#""after""#) && at(r#""after""#) < at("Go on."), "{said:?}");
+    assert_eq!(said.iter().filter(|i| i.contains("the work so far")).count(), 1, "{said:?}");
+    let summary = at("the work so far");
+    assert!(said[summary].contains("This is a summary of the earlier conversation"), "{}", said[summary]);
+    assert!(at(r#""kept""#) < summary && summary < at(r#""later""#) && at(r#""later""#) < at("Go on."), "{said:?}");
     c.kill();
 }

@@ -177,7 +177,7 @@ const SUMMARIZE: &str = "Write a summary of this conversation for the model that
 
 /// What starts the user message that holds a compaction's summary: codex's
 /// SUMMARY_PREFIX, in STE.
-const SUMMARY: &str = "This is a summary of the earlier conversation. Another model wrote it. The earlier messages were removed.";
+pub(super) const SUMMARY: &str = "This is a summary of the earlier conversation. Another model wrote it. The earlier messages were removed.";
 
 /// The person's answer to an `Ask`: its request id (the call's), and why
 /// not if refused.
