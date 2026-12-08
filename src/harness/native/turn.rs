@@ -34,6 +34,7 @@ use super::permit::{self, Decision};
 use super::responses::{self, Event};
 use super::{Call, Output, Tools, group, patch, shell};
 use crate::agents::AgentEvent;
+use crate::harness::codex::PLAN_ASK;
 use crate::store::{self, Session};
 
 /// The tools the model calls that are not collab's: a command and a patch.
@@ -285,6 +286,24 @@ fn is_user(raw: &RawValue) -> bool {
     serde_json::from_str::<Item>(raw.get()).is_ok_and(|it| it.kind == "message" && it.role.as_deref() == Some("user"))
 }
 
+/// The plan in `text`: what stands between a `<proposed_plan>` line and a
+/// `</proposed_plan>` line, or the text's end, as codex-rs's
+/// utils/stream-parser/src/proposed_plan.rs reads it; none if empty.
+fn proposed(text: &str) -> Option<&str> {
+    let mut start = None;
+    let mut at = 0;
+    for line in text.split_inclusive('\n') {
+        let tag = line.trim();
+        match start {
+            None if tag == "<proposed_plan>" => start = Some(at + line.len()),
+            Some(s) if tag == "</proposed_plan>" => return Some(text[s..at].trim()).filter(|p| !p.is_empty()),
+            _ => {}
+        }
+        at += line.len();
+    }
+    start.map(|s| text[s..].trim()).filter(|p| !p.is_empty())
+}
+
 fn error(text: String) -> Output {
     Output { text, is_error: true }
 }
@@ -303,8 +322,12 @@ impl Member<'_> {
         items.push(item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]})));
         let mut pending: Vec<Pending> = Vec::new();
         let (mut said, mut thought) = (String::new(), String::new());
+        // in plan mode, the last message: its plan block goes to the group
+        let planning = set.mode == "plan";
+        let mut last = String::new();
         let mut resent = false;
         loop {
+            last.clear();
             let req = Request {
                 model: set.model,
                 instructions: self.instructions,
@@ -332,7 +355,12 @@ impl Member<'_> {
                 Event::Item(raw) => {
                     let Ok(it) = serde_json::from_str::<Item>(raw.get()) else { return };
                     match &*it.kind {
-                        "message" if !said.is_empty() => emit(AgentEvent::Text(std::mem::take(&mut said))),
+                        "message" if !said.is_empty() => {
+                            if planning {
+                                last.clone_from(&said);
+                            }
+                            emit(AgentEvent::Text(std::mem::take(&mut said)));
+                        }
                         "reasoning" if !thought.is_empty() => emit(AgentEvent::Thinking(std::mem::take(&mut thought))),
                         "function_call" => pending.push(Pending {
                             id: it.call_id.map(Cow::into_owned).unwrap_or_default(),
@@ -393,6 +421,15 @@ impl Member<'_> {
                     self.run(&p, set.mode, emit)
                 };
                 items.push(item(&serde_json::json!({"type": "function_call_output", "call_id": p.id, "output": out.text})));
+            }
+            // the plan, as Codex's plan mode gives it: an Ask nothing waits
+            // for, so the turn ends while the plan waits for its approval
+            if failed.is_none()
+                && !called
+                && let Some(plan) = proposed(&last)
+            {
+                let request_id = format!("{PLAN_ASK}{}", items.len());
+                emit(AgentEvent::Ask { request_id, tool: "ExitPlanMode".into(), input: serde_json::json!({ "plan": plan }), suggestions: Value::Null });
             }
             if let Some(error) = failed.or_else(|| (!called || self.stop.load(Ordering::Relaxed)).then(String::new)) {
                 return self.end(error, &items[kept..], emit);
@@ -1087,6 +1124,47 @@ mod tests {
             assert!(store.call_of("s1", "c1").unwrap().is_none(), "{mode}: a refused call was kept");
             assert!(!dir.path().join("ran").exists(), "{mode}: the command ran");
         }
+    }
+
+    #[test]
+    fn a_plan_block_in_plan_mode_is_asked_and_the_turn_ends_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let plan = "Here it is.\n<proposed_plan>\n# Add x\n1. the lexer\n</proposed_plan>\n";
+        let asks = |r: &Run| -> Vec<(String, String, Value)> {
+            r.events
+                .iter()
+                .filter_map(|e| {
+                    if let AgentEvent::Ask { request_id, tool, input, .. } = e { Some((request_id.clone(), tool.clone(), input.clone())) } else { None }
+                })
+                .collect()
+        };
+        // the Ask is the turn's last word before its end: nothing waits for it
+        let (url, _) = server(vec![Some(answer(plan))]);
+        let r = turn(&url, dir.path(), &db(), "plan", &AtomicBool::new(false), |_| {});
+        assert!(matches!(&r.events[r.events.len() - 2..], [AgentEvent::Ask { .. }, AgentEvent::TurnEnd { is_error: false, .. }]));
+        let [(id, tool, input)] = &asks(&r)[..] else { panic!("one ask") };
+        assert!(id.starts_with(PLAN_ASK) && tool == "ExitPlanMode", "{id} {tool}");
+        assert_eq!(input["plan"], "# Add x\n1. the lexer");
+        // not in plan mode, or no block: no plan
+        let (url, _) = server(vec![Some(answer(plan))]);
+        assert!(asks(&turn(&url, dir.path(), &db(), "auto", &AtomicBool::new(false), |_| {})).is_empty());
+        let (url, _) = server(vec![Some(answer("ok, waiting"))]);
+        assert!(asks(&turn(&url, dir.path(), &db(), "plan", &AtomicBool::new(false), |_| {})).is_empty());
+        // a block kept from before a restart is not asked again: only this
+        // turn's last message is read
+        let before = vec![item(&serde_json::json!({"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": plan}]}))];
+        let (url, _) = server(vec![Some(answer("still waiting"))]);
+        assert!(asks(&turn_on(before, &url, dir.path(), &db(), "plan", &AtomicBool::new(false), |_| {})).is_empty());
+    }
+
+    #[test]
+    fn a_plan_block_stands_between_its_tag_lines() {
+        assert_eq!(proposed("a\n  <proposed_plan>\nplan\n</proposed_plan>  \nb"), Some("plan"));
+        // one left open runs to the end, as codex-rs's parser closes it
+        assert_eq!(proposed("<proposed_plan>\nplan\nmore"), Some("plan\nmore"));
+        // a tag with text on its line is no tag; an empty block is no plan
+        assert_eq!(proposed("see <proposed_plan>\nplan\n</proposed_plan>"), None);
+        assert_eq!(proposed("<proposed_plan>\n\n</proposed_plan>"), None);
     }
 
     #[test]

@@ -989,6 +989,11 @@ fn a_codex_member_s_plan_mode_call_makes_its_next_turn_a_plan_mode_one() {
     // a second call queues no second turn
     app.agent_event(0, call("c2"));
     assert_eq!(app.agents[0].queue.len(), 1);
+    // a native member calls it by its bare name
+    app.agents[1].harness = harness::Kind::Native;
+    app.agent_event(1, AgentEvent::ToolUse { id: "c3".into(), name: "plan_mode".into(), input: serde_json::json!({}) });
+    assert!(app.agents[1].planning);
+    assert_eq!(app.agents[1].queue, vec![(0, agents::PLAN_TURN.to_owned())]);
 }
 
 #[test]

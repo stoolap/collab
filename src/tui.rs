@@ -2718,7 +2718,8 @@ impl App {
             }
             AgentEvent::ToolUse { id, name: tool, input } => {
                 // a Codex member's way into plan mode: its next turn is one
-                if tool == "mcp__collab__plan_mode" && self.agents[i].harness.features().plan_mode_tool && !self.agents[i].planning {
+                // (a native member calls collab's tools by their bare name)
+                if (tool == "mcp__collab__plan_mode" || tool == "plan_mode") && self.agents[i].harness.features().plan_mode_tool && !self.agents[i].planning {
                     self.agents[i].planning = true;
                     self.agents[i].queue.push((0, agents::PLAN_TURN.into()));
                 }

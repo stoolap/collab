@@ -49,7 +49,7 @@ pub(crate) const FEATURES: Features = Features {
     bare_aliases: true,
     diff_by_command: true,
     plan_price: Some("on Codex's plan"),
-    plan_mode_tool: false,
+    plan_mode_tool: true,
     context: false,
     rewind: true,
     jobs: false,
@@ -63,7 +63,8 @@ const BASE: &str = "You are a coding agent in a terminal. You work in a git work
 - Use the shell tool to read files, search, build and test.\n\
 - Use the apply_patch tool for each file edit. Do not edit files with the shell.\n\
 - Make only the changes that the task needs.\n\
-- Before you say that a change is done, run the tests that check the change.";
+- Before you say that a change is done, run the tests that check the change.\n\
+- In plan mode, end the turn with the plan between a <proposed_plan> line and a </proposed_plan> line.";
 
 /// What the thread is told.
 enum Cmd {
@@ -96,8 +97,8 @@ impl Tools for Collab {
 }
 
 /// The tools the model is given: its own, then collab's in `mcp::TOOLS`'s
-/// order, but `wait` (collab runs the member) and `plan_mode`. Made the same
-/// for a turn and a side question, so the prompt cache serves both.
+/// order, but `wait` (collab runs the member). Made the same for a turn, a
+/// turn in plan mode and a side question, so the prompt cache serves all.
 fn tools() -> Box<RawValue> {
     let list: Value = serde_json::from_str(crate::mcp::TOOLS).unwrap_or_default();
     let collab: Vec<Value> = list["tools"]
@@ -105,7 +106,7 @@ fn tools() -> Box<RawValue> {
         .map(Vec::as_slice)
         .unwrap_or_default()
         .iter()
-        .filter(|t| t["name"] != "wait" && t["name"] != "plan_mode")
+        .filter(|t| t["name"] != "wait")
         .map(|t| serde_json::json!({"type": "function", "name": t["name"], "description": t["description"], "strict": false, "parameters": t["inputSchema"]}))
         .collect();
     super::turn::specs(&collab)
@@ -520,6 +521,10 @@ impl Harness for Native {
     }
 
     fn answer(&mut self, request_id: &str, answer: Answer) -> io::Result<()> {
+        // a plan's Ask is no request: its turn has ended
+        if request_id.starts_with(crate::harness::codex::PLAN_ASK) {
+            return Ok(());
+        }
         let refused = match answer {
             Answer::Allow { .. } => None,
             Answer::Deny(why) => Some(why.to_owned()),
@@ -666,14 +671,14 @@ mod tests {
     }
 
     #[test]
-    fn the_tools_are_the_own_then_collab_s_in_order_without_wait_and_plan_mode() {
+    fn the_tools_are_the_own_then_collab_s_in_order_without_wait() {
         let list: Vec<Value> = serde_json::from_str(tools().get()).unwrap();
         let names: Vec<&str> = list.iter().map(|t| t["name"].as_str().unwrap()).collect();
         let mcp: Value = serde_json::from_str(crate::mcp::TOOLS).unwrap();
-        let collab: Vec<&str> =
-            mcp["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).filter(|n| *n != "wait" && *n != "plan_mode").collect();
+        let collab: Vec<&str> = mcp["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).filter(|n| *n != "wait").collect();
         assert_eq!(names[..2], ["shell", "apply_patch"]);
         assert_eq!(names[2..], collab[..]);
+        assert!(names.contains(&"plan_mode"));
         // one name, one tool: collab's do not take the own tools' names
         let mut unique = names.clone();
         unique.sort_unstable();
