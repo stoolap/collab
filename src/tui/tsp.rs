@@ -426,6 +426,9 @@ pub(super) enum Msg {
     SetModel(usize, String),
     /// An effort chip picked in the Members window, for the member at the index.
     SetEffort(usize, String),
+    /// A role chip picked in the Members window, for the member at the
+    /// index; none takes its role away.
+    SetRole(usize, Option<crate::hub::Role>),
     /// Review on a plan post (its entry): the Plan panel opens on it.
     Plan(usize),
     /// Approve on a plan post (its entry): approved as it is, unopened.
@@ -700,6 +703,11 @@ impl App {
             Msg::SetEffort(i, e) => {
                 if i < self.agents.len() && self.efforts(i).contains(&e.as_str()) && self.agents[i].effort.as_deref().unwrap_or("default") != e {
                     self.set_effort(i, &e);
+                }
+            }
+            Msg::SetRole(i, role) => {
+                if i < self.agents.len() && self.hub.role(&self.agents[i].name) != role {
+                    self.set_role(i, role);
                 }
             }
             Msg::Plan(i) => self.open_plan(i),
@@ -3370,7 +3378,16 @@ impl App {
                 b.child(button.on(e == effort).on_click(Msg::SetEffort(i, e.to_owned())))
             },
         );
-        let pick = ui::col().key("effort-pick").child(head).child(tabs);
+        // its role as its effort, none first: collab picks as before
+        let role = self.hub.role(&a.name);
+        let roles =
+            super::ROLES.into_iter().fold(ui::buttons().key("role").variant(ui::ButtonsVariant::Joined).size(ui::ButtonSize::Sm).label("Role"), |b, r| {
+                let label = r.map_or("none", crate::hub::Role::name);
+                b.child(ui::button(label).key(label).variant(ui::ButtonVariant::Quiet).size(ui::ButtonSize::Sm).on(r == role).on_click(Msg::SetRole(i, r)))
+            });
+        let role_head =
+            ui::text(vec![ui::span("Role · ").style(ui::Token::Muted), ui::span(role.map_or("none", crate::hub::Role::name)).style(ui::Token::Strong)]);
+        let pick = ui::col().key("effort-pick").child(head).child(tabs).child(role_head).child(roles);
         let mut board = String::new();
         let _ = self.hub.board(&mut board);
         picker = picker

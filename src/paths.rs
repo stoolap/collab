@@ -108,6 +108,19 @@ impl Paths {
         whole(&self.data.join(PICKS), &text)
     }
 
+    /// The members' roles the person set, kept across restarts: (name,
+    /// role) for each line "name role". None kept is none.
+    pub fn roles(&self) -> Vec<(String, String)> {
+        let text = std::fs::read_to_string(self.data.join(ROLES)).unwrap_or_default();
+        text.lines().filter_map(|l| l.split_once(' ')).map(|(n, r)| (n.to_owned(), r.trim().to_owned())).collect()
+    }
+
+    /// Keeps the members' roles, a line each.
+    pub fn keep_roles<'a>(&self, roles: impl Iterator<Item = (&'a str, &'a str)>) -> io::Result<()> {
+        let text: String = roles.map(|(name, role)| format!("{name} {role}\n")).collect();
+        whole(&self.data.join(ROLES), &text)
+    }
+
     /// Notes that member `old` is being renamed `new`, before anything
     /// moves: a start that finds it finishes the rename (Alice #8249).
     pub fn begin_rename(&self, old: &str, new: &str) -> io::Result<()> {
@@ -135,7 +148,7 @@ impl Paths {
         let _ = std::fs::remove_file(self.data.join(RENAME));
     }
 
-    /// Calls `old` `new` in the kept members and picks.
+    /// Calls `old` `new` in the kept members, picks and roles.
     pub fn rename_kept(&self, old: &str, new: &str) -> io::Result<()> {
         // none kept is nothing to rename; one unread is an error
         let read = |file: &str| match std::fs::read_to_string(self.data.join(file)) {
@@ -147,17 +160,18 @@ impl Paths {
             let names: Vec<String> = names.trim().split(',').map(|n| if n == old { new.to_owned() } else { n.to_owned() }).collect();
             self.keep_members(&names)?;
         }
-        let Some(text) = read(PICKS)? else {
-            return Ok(());
-        };
-        let lines: Vec<String> = text
-            .lines()
-            .map(|l| match l.split_once(' ') {
-                Some((n, rest)) if n == old => format!("{new} {rest}\n"),
-                _ => format!("{l}\n"),
-            })
-            .collect();
-        whole(&self.data.join(PICKS), &lines.concat())
+        for file in [PICKS, ROLES] {
+            let Some(text) = read(file)? else { continue };
+            let lines: Vec<String> = text
+                .lines()
+                .map(|l| match l.split_once(' ') {
+                    Some((n, rest)) if n == old => format!("{new} {rest}\n"),
+                    _ => format!("{l}\n"),
+                })
+                .collect();
+            whole(&self.data.join(file), &lines.concat())?;
+        }
+        Ok(())
     }
 }
 
@@ -177,6 +191,9 @@ const MEMBERS: &str = "members";
 
 /// The file in a project's data that holds the members' models and efforts.
 const PICKS: &str = "picks";
+
+/// The file in a project's data that holds the members' roles.
+const ROLES: &str = "roles";
 
 /// The project's place in collab's home: `~/.collab/<name>/<id>`.
 fn home_data(root: &Path) -> io::Result<PathBuf> {

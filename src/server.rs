@@ -29,7 +29,7 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 use stoolap::Database;
 
-use crate::hub::{self, About, Hub, SYSTEM, Woke};
+use crate::hub::{self, About, Hub, Role, SYSTEM, Woke};
 use crate::ipc::{self, Listener, Stream};
 use crate::mcp;
 use crate::paths::Paths;
@@ -1216,7 +1216,7 @@ impl Conn {
                 let title = &mut b.scratch;
                 let mut reviewer = None;
                 // taken before the writer lock, which members() takes too
-                let (members, warm) = if claim { (Vec::new(), Vec::new()) } else { (self.hub.members(), self.hub.warm()) };
+                let crew = (!claim).then(|| Crew::of(&self.hub));
                 // no member to review it: the person does, if collab runs
                 // the group for one; a check's pass alone approves nothing
                 // then (feedback #6639)
@@ -1228,8 +1228,8 @@ impl Conn {
                         false => {
                             if keep.is_some() {
                                 reviewer.clone_from(&keep);
-                            } else if !carry {
-                                reviewer = pick_reviewer(s, members, &warm, &self.name, "")?.or(person);
+                            } else if !carry && let Some(crew) = &crew {
+                                reviewer = pick_reviewer(s, crew, Role::Reviewer, &self.name, "")?.or(person);
                             }
                             s.done(a.id, &self.name, note, reviewer.as_deref(), title)
                         }
@@ -1995,12 +1995,43 @@ pub fn give_back(hub: &Hub, gone: &str, left: &str) {
     }
 }
 
-/// The member that reviews a task `owner` finished: the member (started or
-/// not), other than the owner and `not`, with the least in hand (tasks it
-/// works on or reviews); among equals one in `warm`, whose prompt cache
-/// it need not write again, then by name. None when there is no one.
-fn pick_reviewer(s: &Session, mut names: Vec<String>, warm: &[String], owner: &str, not: &str) -> stoolap::Result<Option<String>> {
+/// The members a reviewer is picked from, taken before the writer lock,
+/// which `Hub::members` takes too.
+struct Crew {
+    names: Vec<String>,
+    warm: Vec<String>,
+    roles: Vec<(String, Role)>,
+}
+
+impl Crew {
+    fn of(hub: &Hub) -> Crew {
+        Crew { names: hub.members(), warm: hub.warm(), roles: hub.roles() }
+    }
+}
+
+/// The member that does a `job` for `owner` (reviews its task, a plan, or
+/// takes what it gave back): a member (started or not), other than the
+/// owner and `not`. Those with the job's role first; with none of them,
+/// those with no role kept from it: a writer and an advisor review code
+/// only when no one else can, an advisor takes a task only then. Among
+/// them the one with the least in hand (tasks it works on or reviews);
+/// among equals one in `warm`, whose prompt cache it need not write again,
+/// then by name. None when there is no one.
+fn pick_reviewer(s: &Session, crew: &Crew, job: Role, owner: &str, not: &str) -> stoolap::Result<Option<String>> {
+    let mut names = crew.names.clone();
     names.retain(|n| n != owner && n != not);
+    let kept: &[Role] = match job {
+        Role::Reviewer => &[Role::Writer, Role::Advisor],
+        Role::Writer => &[Role::Advisor],
+        Role::Advisor => &[],
+    };
+    let role = |n: &String| hub::role_of(&crew.roles, n);
+    if names.iter().any(|n| role(n) == Some(job)) {
+        names.retain(|n| role(n) == Some(job));
+    } else if names.iter().any(|n| role(n).is_none_or(|r| !kept.contains(&r))) {
+        names.retain(|n| role(n).is_none_or(|r| !kept.contains(&r)));
+    }
+    let warm = &crew.warm;
     if names.len() < 2 {
         return Ok(names.pop());
     }
@@ -2023,12 +2054,12 @@ fn reviews(hub: &Hub, reviewer: &str, id: i64) -> String {
     }
 }
 
-/// The member woken to take what `gone` gave back to the board: the one
-/// with the least in hand, as `pick_reviewer` chooses. Its line goes on
-/// `body`; None when no one else is here.
+/// The member woken to take what `gone` gave back to the board: a writer
+/// first, as `pick_reviewer` chooses. Its line goes on `body`; None when
+/// no one else is here.
 fn taker(hub: &Hub, gone: &str, body: &mut String) -> Option<String> {
-    let (members, warm) = (hub.members(), hub.warm());
-    let to = hub.write(|s| pick_reviewer(s, members, &warm, gone, "")).ok().flatten()?;
+    let crew = Crew::of(hub);
+    let to = hub.write(|s| pick_reviewer(s, &crew, Role::Writer, gone, "")).ok().flatten()?;
     let _ = write!(body, "\n@{to}: it is back on the board; claim it if you can take it.");
     Some(to)
 }
@@ -2036,13 +2067,13 @@ fn taker(hub: &Hub, gone: &str, body: &mut String) -> Option<String> {
 /// Gives the reviews `gone` was to do to other members, and wakes them: it
 /// left the group, or is not a member any more. Returns the tasks moved.
 pub fn hand_over_reviews(hub: &Hub, gone: &str) -> stoolap::Result<Vec<i64>> {
-    let (members, warm, person) = (hub.members(), hub.warm(), hub.person());
+    let (crew, person) = (Crew::of(hub), hub.person());
     let mut moved = Vec::new();
     hub.write(|s| -> stoolap::Result<()> {
         let mut tasks = Vec::new();
         s.reviews_of(gone, &mut tasks)?;
         for (id, owner) in tasks {
-            let to = pick_reviewer(s, members.clone(), &warm, &owner, gone)?.or_else(|| person.clone());
+            let to = pick_reviewer(s, &crew, Role::Reviewer, &owner, gone)?.or_else(|| person.clone());
             s.set_reviewer(id, to.as_deref())?;
             moved.push((id, owner, to));
         }
@@ -2249,12 +2280,13 @@ fn parts_finished(hub: &Hub, root: &Path, part: i64) -> stoolap::Result<()> {
 }
 
 /// `author`'s plan from plan mode (its ExitPlanMode): a plan post from it,
-/// reviewed first by the member picked as for a task, then approved by the
+/// reviewed first by a member picked as for a task, an advisor first, then
+/// approved by the
 /// user; the answer its ExitPlanMode is refused with, so it stays in plan
 /// mode until then.
 pub fn plan(hub: &Hub, author: &str, plan: &str) -> stoolap::Result<String> {
-    let (members, warm) = (hub.members(), hub.warm());
-    let reviewer = hub.write(|s| pick_reviewer(s, members, &warm, author, ""))?;
+    let crew = Crew::of(hub);
+    let reviewer = hub.write(|s| pick_reviewer(s, &crew, Role::Advisor, author, ""))?;
     let step = if reviewer.is_some() { "plan.review" } else { "plan.user" };
     let about = About { step: Some(step.into()), whom: reviewer.clone(), ..About::default() };
     let id = hub.post_about(author, "plan", plan, &about)?;
@@ -2918,6 +2950,37 @@ mod tests {
         }
         #[cfg(windows)]
         let _ = pgid;
+    }
+
+    #[test]
+    fn a_job_goes_to_its_role_first_and_the_others_without_one() {
+        let db = Database::open("memory://").unwrap();
+        store::init_schema(&db).unwrap();
+        let s = Session::new(db).unwrap();
+        let names = ["ann", "bob", "cy", "dee"].map(String::from).to_vec();
+        let mut crew = Crew { names, warm: Vec::new(), roles: Vec::new() };
+        let pick = |crew: &Crew, job, owner| pick_reviewer(&s, crew, job, owner, "").unwrap().unwrap_or_default();
+        // no roles: as before, the least in hand, then by name
+        assert_eq!(pick(&crew, Role::Reviewer, "ann"), "bob");
+        assert_eq!(pick(&crew, Role::Advisor, "ann"), "bob");
+        crew.roles = vec![("bob".into(), Role::Writer), ("cy".into(), Role::Reviewer), ("dee".into(), Role::Advisor)];
+        assert_eq!(pick(&crew, Role::Reviewer, "ann"), "cy");
+        assert_eq!(pick(&crew, Role::Advisor, "ann"), "dee");
+        assert_eq!(pick(&crew, Role::Writer, "ann"), "bob");
+        // its own task: a member with no role reviews it, not a writer
+        // nor an advisor; an advisor takes a task last
+        assert_eq!(pick(&crew, Role::Reviewer, "cy"), "ann");
+        assert_eq!(pick(&crew, Role::Writer, "bob"), "ann");
+        // only those kept from it left: one of them, not no one
+        crew.roles.push(("ann".into(), Role::Writer));
+        assert_eq!(pick(&crew, Role::Reviewer, "cy"), "ann");
+        crew.roles.retain(|(n, _)| n != "ann");
+        // the role's member gone from the group: as if it had none
+        // (fable #8962)
+        crew.names.retain(|n| n != "cy");
+        assert_eq!(pick(&crew, Role::Reviewer, "bob"), "ann");
+        crew.names.retain(|n| n != "dee");
+        assert_eq!(pick(&crew, Role::Advisor, "ann"), "bob");
     }
 
     #[test]

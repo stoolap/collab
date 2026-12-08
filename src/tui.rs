@@ -35,7 +35,7 @@ use unicode_width::UnicodeWidthChar;
 
 use crate::agents::{self, Agent, AgentEvent, Options, Status};
 use crate::harness;
-use crate::hub::{self, About, Hub, Posted, SYSTEM, cut, elapsed, for_each_mention, valid_name};
+use crate::hub::{self, About, Hub, Posted, Role, SYSTEM, cut, elapsed, for_each_mention, valid_name};
 use crate::paths::Paths;
 use crate::prompt::Prompt;
 use crate::store::Refusal;
@@ -766,6 +766,9 @@ fn models_shown(default: bool) -> String {
 /// Claude Code's own.
 const EFFORTS: [&str; 6] = ["low", "medium", "high", "xhigh", "max", "default"];
 
+/// The roles a member can be given in the Members window, none first.
+const ROLES: [Option<Role>; 4] = [None, Some(Role::Writer), Some(Role::Reviewer), Some(Role::Advisor)];
+
 const COMMANDS: &[(&str, &str)] = &[
     (
         "/task title",
@@ -896,6 +899,8 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
     // a /rename collab stopped in, finished: the members read before it
     // under their new names
     let renamed = finish_rename(&paths, &hub)?;
+    // the roles the person set, under the names after it
+    hub.set_roles(paths.roles().into_iter().filter_map(|(n, r)| Some((n, Role::parse(&r)?))).collect());
     let names: Vec<String> = names.into_iter().map(|n| renamed.as_ref().filter(|(old, _)| *old == n).map_or(n, |(_, new)| new.clone())).collect();
     let agents: Vec<Agent> = names
         .iter()
@@ -3444,6 +3449,10 @@ impl App {
                     let to = if k.code == KeyCode::Left { effort.saturating_sub(1) } else { (effort + 1).min(efforts.len() - 1) };
                     self.on_msg(tsp::Msg::SetEffort(i, efforts[to].to_owned()));
                 }
+                KeyCode::Char('r') if !ctrl => {
+                    let on = ROLES.iter().position(|&r| r == self.hub.role(&self.agents[i].name)).unwrap_or(0);
+                    self.on_msg(tsp::Msg::SetRole(i, ROLES[(on + 1) % ROLES.len()]));
+                }
                 KeyCode::Char('t') if ctrl => self.panel = Some((Panel::Tasks, 0)),
                 KeyCode::Esc | KeyCode::Char('q') => self.panel = None,
                 KeyCode::Char('o') if ctrl => self.panel = None,
@@ -4446,6 +4455,18 @@ impl App {
             Err(err) => self.error(format!("could not switch @{name}'s effort: {err}")),
         }
         self.keep_picks();
+    }
+
+    /// Sets member `i`'s role (none: takes it away), kept for collab's
+    /// next start: collab picks whom it asks by it.
+    pub(crate) fn set_role(&mut self, i: usize, role: Option<Role>) {
+        let name = self.agents[i].name.clone();
+        self.hub.set_role(&name, role);
+        let roles = self.hub.roles();
+        match self.paths.keep_roles(roles.iter().map(|(n, r)| (n.as_str(), r.name()))) {
+            Ok(()) => self.info(format!("@{name} {}", role.map_or("has no role now".to_owned(), |r| format!("is a {} now", r.name())))),
+            Err(e) => self.error(format!("could not keep @{name}'s role: {e}")),
+        }
     }
 
     fn rewind(&mut self, rest: &str) {
@@ -6820,7 +6841,7 @@ impl App {
         let block = Block::default()
             .borders(Borders::ALL)
             .title(hint(&format!(" Members · @{} runs on {} at {effort} effort ", a.name, self.model_of(i)), area.width))
-            .title_bottom(Line::styled(hint(" Tab member · ↑↓ model · Enter switches it · ←→ effort · Esc closes ", area.width), dim));
+            .title_bottom(Line::styled(hint(" Tab member · ↑↓ model · Enter switches it · ←→ effort · r role · Esc closes ", area.width), dim));
         let names: Vec<Line> = members
             .iter()
             .enumerate()
@@ -6861,6 +6882,20 @@ impl App {
             names_row.push(Span::styled(format!("{e:<STEP$}"), if e == effort { cyan } else { dim }));
         }
         rows.push(Line::from(names_row));
+        // its role, picked as its effort; none: collab picks as before
+        let role = self.hub.role(&a.name);
+        rows.push(Line::raw(""));
+        let role_row = rows.len() as u16;
+        let mut role_spans = vec![Span::styled(" Role    ", dim)];
+        let mut role_hits = Vec::new();
+        let mut x = 9;
+        for r in ROLES {
+            let label = r.map_or("none", Role::name);
+            role_hits.push((x, label.len() as u16, r));
+            role_spans.push(Span::styled(format!("{label}  "), if r == role { cyan } else { dim }));
+            x += label.len() as u16 + 2;
+        }
+        rows.push(Line::from(role_spans));
         // each column as wide as its lines, the facts the rest; the panel
         // as high as its longest column
         let rail_w = members.iter().map(|(_, a)| a.name.chars().count() as u16 + 5).max().unwrap_or(8);
@@ -6886,6 +6921,12 @@ impl App {
                 let x = 1 + (n * STEP) as u16;
                 let rect = Rect { x: models.x + x, y: models.y + bar_row, width: (STEP as u16).min(models.width.saturating_sub(x)), height: 2 };
                 self.hit(rect, tsp::Msg::SetEffort(i, e.to_owned()));
+            }
+        }
+        if role_row < models.height {
+            for (x, w, r) in role_hits {
+                let rect = Rect { x: models.x + x, y: models.y + role_row, width: w.min(models.width.saturating_sub(x)), height: 1 };
+                self.hit(rect, tsp::Msg::SetRole(i, r));
             }
         }
         f.render_widget(facts, facts_area.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }));

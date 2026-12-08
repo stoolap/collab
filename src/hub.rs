@@ -82,6 +82,8 @@ struct State {
     /// The members collab runs, started or not; none when members join on
     /// their own (`collab serve`).
     roster: Option<Vec<String>>,
+    /// The members' roles the person set; one with none has none.
+    roles: Vec<(String, Role)>,
     /// The person collab runs the members for: a poll waits on their vote
     /// too; none under `collab serve`.
     person: Option<String>,
@@ -206,6 +208,7 @@ impl Hub {
                 checking: Vec::new(),
                 changes: Vec::new(),
                 roster: None,
+                roles: Vec::new(),
                 person: None,
                 unread: Vec::new(),
                 paused: false,
@@ -1061,9 +1064,32 @@ impl Hub {
         voters(&self.lock())
     }
 
-    /// Writes the online agents, comma separated, to `out`, each with what
-    /// it is doing if collab runs it: "bob (Bash cargo test · 2m)". What it
-    /// does is cut to 40 characters: every member reads this line in every read.
+    /// Sets the members' roles, as kept in the data directory.
+    pub fn set_roles(&self, roles: Vec<(String, Role)>) {
+        self.lock().roles = roles;
+    }
+
+    /// Sets member `name`'s role; none takes it away.
+    pub fn set_role(&self, name: &str, role: Option<Role>) {
+        let mut st = self.lock();
+        st.roles.retain(|(n, _)| n != name);
+        st.roles.extend(role.map(|r| (name.to_owned(), r)));
+    }
+
+    /// The members' roles.
+    pub fn roles(&self) -> Vec<(String, Role)> {
+        self.lock().roles.clone()
+    }
+
+    /// Member `name`'s role, if it has one.
+    pub fn role(&self, name: &str) -> Option<Role> {
+        role_of(&self.lock().roles, name)
+    }
+
+    /// Writes the online agents, comma separated, to `out`, each with its
+    /// role and what it is doing if collab runs it: "bob (writer · Bash
+    /// cargo test · 2m)". What it does is cut to 40 characters: every
+    /// member reads this line in every read.
     pub fn online(&self, out: &mut String) {
         let st = self.lock();
         for (i, s) in st.agents.iter().filter(|s| s.online).enumerate() {
@@ -1075,13 +1101,48 @@ impl Hub {
                 Some((i, _)) => format!("{}…", &s.doing[..i]),
                 None => s.doing.clone(),
             };
-            match (doing.is_empty(), s.since) {
-                (true, _) => {}
-                (false, Some(t)) => out.push_str(&format!(" ({doing} · {})", elapsed(t.elapsed()))),
-                (false, None) => out.push_str(&format!(" ({doing})")),
+            let role = role_of(&st.roles, &s.name).map(Role::name);
+            let since = s.since.filter(|_| !doing.is_empty()).map(|t| elapsed(t.elapsed()));
+            let parts: Vec<&str> = role.into_iter().chain((!doing.is_empty()).then_some(doing.as_str())).chain(since.as_deref()).collect();
+            if !parts.is_empty() {
+                let _ = write!(out, " ({})", parts.join(" · "));
             }
         }
     }
+}
+
+/// A member's role, which the person sets: it changes what collab asks of
+/// it. A member with none writes code and reviews it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Role {
+    /// Woken first for an open task; reviews code only when no one else can.
+    Writer,
+    /// Reviews code first.
+    Reviewer,
+    /// Reviews plans first; reviews code and takes open tasks only when no
+    /// one else can.
+    Advisor,
+}
+
+impl Role {
+    pub const ALL: [Role; 3] = [Role::Writer, Role::Reviewer, Role::Advisor];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Role::Writer => "writer",
+            Role::Reviewer => "reviewer",
+            Role::Advisor => "advisor",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Role> {
+        Role::ALL.into_iter().find(|r| r.name() == s)
+    }
+}
+
+/// `name`'s role in `roles`.
+pub fn role_of(roles: &[(String, Role)], name: &str) -> Option<Role> {
+    roles.iter().find(|(n, _)| n == name).map(|&(_, r)| r)
 }
 
 /// Unix seconds `at` as local "YYYY-MM-DD HH:MM".
@@ -1496,6 +1557,15 @@ mod tests {
         out.clear();
         hub.online(&mut out);
         assert!(out.starts_with(&format!("alice (Bash {}…), bob", "ü".repeat(35))), "{out}");
+        // a member reads its role there
+        hub.set_doing("alice", "Bash cargo test", Some(Instant::now() - Duration::from_secs(125)));
+        hub.set_role("alice", Some(Role::Writer));
+        hub.set_role("bob", Some(Role::Reviewer));
+        hub.set_role("carol", Some(Role::Advisor));
+        hub.set_role("bob", None);
+        out.clear();
+        hub.online(&mut out);
+        assert_eq!(out, "alice (writer · Bash cargo test · 2m), bob (idle), carol (advisor)");
     }
 
     #[test]

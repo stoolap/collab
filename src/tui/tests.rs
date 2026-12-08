@@ -2411,9 +2411,14 @@ fn the_members_window_switches_a_members_model_and_effort() {
     let s = buffer_text(term.backend().buffer(), false);
     let rows: Vec<&str> = s.lines().collect();
     let bottom = rows.iter().position(|l| l.contains("Esc closes")).unwrap();
-    assert!(bottom == 15 && !s.contains("bob says"), "{s}");
-    assert!(rows[bottom + 1..].iter().take(10).all(|l| l.trim().is_empty()), "{s}");
-    assert!(app.hits.borrow().iter().all(|(r, m)| r.y < 2 || r.y > 20 || matches!(m, tsp::Msg::SetEffort(..) | tsp::Msg::Crew(_) | tsp::Msg::SetModel(..))));
+    assert!(bottom == 17 && !s.contains("bob says"), "{s}");
+    assert!(rows[bottom + 1..].iter().take(8).all(|l| l.trim().is_empty()), "{s}");
+    assert!(
+        app.hits
+            .borrow()
+            .iter()
+            .all(|(r, m)| r.y < 2 || r.y > 20 || matches!(m, tsp::Msg::SetEffort(..) | tsp::Msg::SetRole(..) | tsp::Msg::Crew(_) | tsp::Msg::SetModel(..)))
+    );
     // Tab the next member; ↑ and Enter switch its model, → its effort
     app.key(KeyEvent::from(KeyCode::Tab));
     assert_eq!(app.crew.as_deref(), Some("bob"));
@@ -2436,6 +2441,22 @@ fn the_members_window_switches_a_members_model_and_effort() {
     term.draw(|f| app.draw(f)).unwrap();
     let s = buffer_text(term.backend().buffer(), false);
     assert!(s.contains(&format!("│ {}{} ", "━".repeat(24), "─".repeat(16))), "{s}");
+    // r gives it the next role, a click on one that role; kept for the
+    // next start, and none by default (semih #8963)
+    let dir = tempfile::tempdir().unwrap();
+    app.paths = Paths::new(dir.path().to_owned(), dir.path().join("sock"));
+    app.paths.make_data().unwrap();
+    assert_eq!(app.hub.role("bob"), None);
+    assert!(s.contains("Role    none  writer  reviewer  advisor"), "{s}");
+    app.key(KeyEvent::from(KeyCode::Char('r')));
+    assert_eq!(app.hub.role("bob"), Some(Role::Writer));
+    let advisor = app.hits.borrow().iter().find(|(_, m)| matches!(m, tsp::Msg::SetRole(1, Some(Role::Advisor)))).map(|(r, _)| *r).unwrap();
+    app.click(Position { x: advisor.x, y: advisor.y });
+    assert_eq!(app.hub.role("bob"), Some(Role::Advisor));
+    assert_eq!(app.paths.roles(), [("bob".into(), "advisor".into())]);
+    app.key(KeyEvent::from(KeyCode::Char('r')));
+    assert_eq!(app.hub.role("bob"), None);
+    assert!(app.paths.roles().is_empty());
     // back on alice, on her own model
     app.key(KeyEvent::from(KeyCode::BackTab));
     assert!(app.crew.as_deref() == Some("alice") && app.panel == Some((Panel::Members, 7)));
@@ -4223,6 +4244,7 @@ fn a_rename_collab_stopped_in_is_finished_at_the_next_start() {
     std::fs::write(paths.data.join("env/alice"), "X=1\n").unwrap();
     paths.keep_members(&["alice".into(), "bob".into()]).unwrap();
     paths.keep_picks([("alice", Some("opus"), Some("high")), ("bob", None, Some("low"))].into_iter()).unwrap();
+    paths.keep_roles([("alice", "reviewer"), ("bob", "advisor")].into_iter()).unwrap();
     app.hub.write(|s| s.save_session("alice", "s-1", None)).unwrap();
     let id = app.hub.add_task("parse", "semih", None, &[], i64::MAX, &mut String::new()).unwrap().unwrap();
     app.hub.write(|s| s.claim(id, "alice", &mut String::new())).unwrap();
@@ -4279,6 +4301,8 @@ fn a_rename_collab_stopped_in_is_finished_at_the_next_start() {
     assert_eq!(paths.last_members().as_deref(), Some("ann,bob"));
     assert_eq!(paths.picks("ann"), (Some("opus".into()), Some("high".into())));
     assert_eq!(paths.picks("bob"), (None, Some("low".into())));
+    // its role goes with its name (fable #8962)
+    assert_eq!(paths.roles(), [("ann".into(), "reviewer".into()), ("bob".into(), "advisor".into())]);
     // done once: the next start finds nothing to finish
     assert_eq!(paths.pending_rename().unwrap(), None);
     // stopped after all but the members and picks: those alone are left
