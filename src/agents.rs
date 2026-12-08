@@ -179,6 +179,8 @@ pub enum AgentEvent {
     /// a new one (a Codex thread; Claude Code ends over it instead): why,
     /// when known.
     SessionGone(String),
+    /// A credential transition needs a summary before it can continue.
+    CredentialTransition(String),
     /// What the process said of itself as it started.
     Init(Init),
     /// The uuid of a message of its own, the last of which a rewind goes

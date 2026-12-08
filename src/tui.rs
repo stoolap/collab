@@ -3721,6 +3721,7 @@ impl App {
                 let why = if why.is_empty() { why } else { format!(" ({why})") };
                 self.info(format!("@{name}'s session could not be continued{why}; it starts a new one"));
             }
+            AgentEvent::CredentialTransition(note) => self.info(format!("@{name}: {note}")),
             AgentEvent::Reply(u) => self.agents[i].last_reply = u,
             // one account's limits, so one word for the group: a window
             // that leaves "allowed" is said as it does, not again each call

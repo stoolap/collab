@@ -66,7 +66,7 @@ impl fmt::Display for Error {
             Error::Bad(what) => f.write_str(what),
             Error::Failed(msg) => f.write_str(msg),
             Error::Full => f.write_str("the conversation is longer than the model's context window"),
-            Error::EncryptedReasoning => f.write_str("the OpenAI API rejected encrypted reasoning in this conversation"),
+            Error::EncryptedReasoning => f.write_str("OpenAI rejected encrypted reasoning in this conversation"),
         }
     }
 }

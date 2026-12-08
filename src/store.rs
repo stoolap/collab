@@ -138,6 +138,9 @@ pub fn init_schema(db: &Database) -> Result<()> {
         "ALTER TABLE native_prompts ADD COLUMN tools TEXT",
         // a task done with no commit: nothing of it merges (task 988)
         "ALTER TABLE tasks ADD COLUMN no_commit BOOLEAN",
+        // NULL identifies an older request made with a ChatGPT plan.
+        "ALTER TABLE native_requests ADD COLUMN api BOOLEAN",
+        "ALTER TABLE native_prompts ADD COLUMN api BOOLEAN",
     ] {
         match db.execute(sql, ()) {
             Ok(_) | Err(stoolap::Error::DuplicateColumn) => {}
@@ -383,8 +386,12 @@ pub struct Session {
     items_drop: Statement,
     prompt_get: Statement,
     prompt_add: Statement,
+    prompt_update: Statement,
+    prompt_route: Statement,
     prompt_drop: Statement,
     request_add: Statement,
+    request_route: Statement,
+    request_move_summary: Statement,
     request_kept: Statement,
     side_refused: Statement,
     requests_since: Statement,
@@ -587,10 +594,21 @@ impl Session {
             items_drop: db.prepare("DELETE FROM native_items WHERE session = $1")?,
             prompt_get: db.prepare("SELECT instructions, tools FROM native_prompts WHERE session = $1")?,
             prompt_add: db.prepare("INSERT INTO native_prompts (session, instructions, tools) VALUES ($1, $2, $3)")?,
+            prompt_update: db.prepare(
+                "INSERT INTO native_prompts (session, instructions, tools) VALUES ($1, $2, $3) \
+                 ON CONFLICT (session) DO UPDATE SET instructions = $2, tools = $3",
+            )?,
+            prompt_route: db.prepare("UPDATE native_prompts SET api = $2 WHERE session = $1")?,
             prompt_drop: db.prepare("DELETE FROM native_prompts WHERE session = $1")?,
             request_add: db.prepare(
-                "INSERT INTO native_requests (name, session, turn, seq, kind, model, effort, input, cached, output, reasoning, status, error, tries, ms) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id",
+                "INSERT INTO native_requests (name, session, turn, seq, kind, model, effort, input, cached, output, reasoning, status, error, tries, ms, api) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING id",
+            )?,
+            request_route: db.prepare(
+                "SELECT api FROM native_prompts WHERE session = $1",
+            )?,
+            request_move_summary: db.prepare(
+                "UPDATE native_requests SET session = $2, error = NULL WHERE id = $1 AND session = $3 AND kind = 'transition' AND error = 'unkept'",
             )?,
             request_kept: db.prepare("UPDATE native_requests SET error = NULL WHERE id = $1 AND kind = 'compact' AND error = 'unkept'")?,
             side_refused: db.prepare("SELECT id FROM native_requests WHERE session = $1 AND kind = 'btw' AND error = $2 AND turn >= $3 LIMIT 1")?,
@@ -1034,6 +1052,17 @@ impl Session {
     /// own, and marks the compaction's request `from` (its row's id), if
     /// any, kept: all or none.
     pub fn items_set(&self, session: &str, items: &[Box<RawValue>], prefix: Option<(&str, &str)>, from: Option<i64>) -> Result<()> {
+        self.items_set_on(session, items, prefix, from, None)
+    }
+
+    pub(crate) fn items_set_on(
+        &self,
+        session: &str,
+        items: &[Box<RawValue>],
+        prefix: Option<(&str, &str)>,
+        from: Option<i64>,
+        route: Option<crate::harness::openai::auth::Route>,
+    ) -> Result<()> {
         self.db.execute("BEGIN", ())?;
         let set = self
             .items_drop
@@ -1042,9 +1071,10 @@ impl Session {
             .and_then(|()| from.map_or(Ok(()), |id| self.request_kept.execute((id,)).map(drop)))
             .and_then(|()| items.iter().try_for_each(|i| self.item_add.execute((session, i.get())).map(drop)))
             .and_then(|()| match prefix {
-                Some((text, tools)) => self.prompt_drop.execute((session,)).and_then(|_| self.prompt_add.execute((session, text, tools))).map(drop),
+                Some((text, tools)) => self.prompt_update.execute((session, text, tools)).map(drop),
                 None => Ok(()),
-            });
+            })
+            .and_then(|()| route.map_or(Ok(()), |route| self.set_prompt_route(session, route)));
         match set {
             Ok(()) => self.db.execute("COMMIT", ()).map(drop),
             Err(e) => {
@@ -1052,6 +1082,48 @@ impl Session {
                 Err(e)
             }
         }
+    }
+
+    /// Installs the summary of a credential transition without editing the
+    /// previous conversation or its tools. A rewind can still use that session.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn rotate_openai_session(
+        &self,
+        name: &str,
+        old: &str,
+        new: &str,
+        items: &[Box<RawValue>],
+        prefix: (&str, &str),
+        row: i64,
+        route: crate::harness::openai::auth::Route,
+        stop: &std::sync::atomic::AtomicBool,
+    ) -> Result<()> {
+        self.db.execute("BEGIN", ())?;
+        let write = (|| {
+            let Some((current, origin)) = self.saved_session(name)? else {
+                return Err(stoolap::Error::internal("the member has no saved session"));
+            };
+            if current != old || new == old {
+                return Err(stoolap::Error::internal("the member's session changed"));
+            }
+            if self.request_move_summary.execute((row, new, old))? != 1 {
+                return Err(stoolap::Error::internal("the summary's request was not saved"));
+            }
+            self.prompt_add.execute((new, prefix.0, prefix.1))?;
+            self.set_prompt_route(new, route)?;
+            for item in items {
+                self.item_add.execute((new, item.get()))?;
+            }
+            self.save_session(name, new, origin.as_deref())?;
+            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(stoolap::Error::internal("stopped"));
+            }
+            self.db.execute("COMMIT", ()).map(drop)
+        })();
+        if write.is_err() {
+            let _ = self.db.execute("ROLLBACK", ());
+        }
+        write
     }
 
     /// Forgets `session`'s conversation (/clear, or its end), its
@@ -1114,20 +1186,23 @@ impl Session {
     /// Keeps `text` as `session`'s instructions and `tools` as its tools
     /// (none: the tools of before task 983), in place of any before.
     pub fn prompt_set(&self, session: &str, text: &str, tools: Option<&str>) -> Result<()> {
-        self.db.execute("BEGIN", ())?;
-        let set = self.prompt_drop.execute((session,)).and_then(|_| self.prompt_add.execute((session, text, tools)));
-        match set {
-            Ok(_) => self.db.execute("COMMIT", ()).map(drop),
-            Err(e) => {
-                let _ = self.db.execute("ROLLBACK", ());
-                Err(e)
-            }
+        self.prompt_update.execute((session, text, tools)).map(drop)
+    }
+
+    pub(crate) fn set_prompt_route(&self, session: &str, route: crate::harness::openai::auth::Route) -> Result<()> {
+        if self.prompt_route.execute((session, route == crate::harness::openai::auth::Route::Api))? != 1 {
+            return Err(stoolap::Error::internal("the session's prompt was not saved"));
         }
+        Ok(())
     }
 
     /// Keeps an OpenAI member's request as it ended, a row of
     /// native_requests: its id.
     pub fn request_add(&self, r: &Request, e: &Ended) -> Result<i64> {
+        self.request_add_on(r, e, crate::harness::openai::auth::Route::Plan)
+    }
+
+    pub fn request_add_on(&self, r: &Request, e: &Ended, route: crate::harness::openai::auth::Route) -> Result<i64> {
         let n = |v: u64| Value::Integer(i64::try_from(v).unwrap_or(i64::MAX));
         let text = |s: Option<&str>| s.map_or_else(Value::null_unknown, Value::text);
         let row = [
@@ -1146,12 +1221,39 @@ impl Session {
             text(e.error),
             Value::Integer(e.tries.into()),
             n(e.ms),
+            Value::Boolean(route == crate::harness::openai::auth::Route::Api),
         ];
         let mut rows = self.request_add.query(row)?;
         if rows.advance() {
             return Ok(int(rows.current_row(), 0));
         }
         Err(rows.error().unwrap_or_else(|| stoolap::Error::internal("the request's row has no id")))
+    }
+
+    pub(crate) fn request_add_with_route(&self, r: &Request, e: &Ended, route: crate::harness::openai::auth::Route) -> Result<i64> {
+        self.db.execute("BEGIN", ())?;
+        let write = (|| {
+            let id = self.request_add_on(r, e, route)?;
+            self.set_prompt_route(r.session, route)?;
+            self.db.execute("COMMIT", ())?;
+            Ok(id)
+        })();
+        if write.is_err() {
+            let _ = self.db.execute("ROLLBACK", ());
+        }
+        write
+    }
+
+    /// The latest successful main-conversation request, not a side question,
+    /// refusal, or compaction whose summary was never installed.
+    pub fn request_route(&self, session: &str) -> Result<Option<crate::harness::openai::auth::Route>> {
+        use crate::harness::openai::auth::Route;
+        let mut rows = self.request_route.query((session,))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(None), Err);
+        }
+        let api = rows.current_row().get(0).and_then(Value::as_boolean).unwrap_or(false);
+        Ok(Some(if api { Route::Api } else { Route::Plan }))
     }
 
     /// Member `name`'s requests from its first claim of `task` to its done
@@ -2033,6 +2135,39 @@ mod tests {
 
     /// A session's instructions kept before its tools were (task 983)
     /// come with none: it goes on with the tools of then.
+    #[test]
+    fn cancelling_a_credential_rotation_leaves_the_old_requests_and_session() {
+        use crate::harness::openai::auth::Route;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let db = Database::open_in_memory().unwrap();
+        init_schema(&db).unwrap();
+        let s = Session::new(db.clone()).unwrap();
+        s.save_session("ann", "old", Some("origin")).unwrap();
+        s.prompt_set("old", "Work.", Some("[]")).unwrap();
+        s.items_add("old", &[serde_json::value::to_raw_value("old item").unwrap()]).unwrap();
+        let usage = crate::harness::openai::responses::Usage::default();
+        let row = Request { name: "ann", session: "old", turn: 1, seq: 0, kind: "transition", model: "m", effort: None };
+        let ended = Ended { usage: &usage, status: Some(200), error: Some("unkept"), tries: 1, ms: 1 };
+        let id = s.request_add_on(&row, &ended, Route::Api).unwrap();
+        let summary = [serde_json::value::to_raw_value("summary").unwrap()];
+        // Stop after the writes were staged and before they can commit.
+        let stop = AtomicBool::new(true);
+        assert!(s.rotate_openai_session("ann", "old", "new", &summary, ("Work.", "[]"), id, Route::Api, &stop).is_err());
+        drop(s);
+        let s = Session::new(db.clone()).unwrap();
+        assert_eq!(s.saved_session("ann").unwrap().unwrap().0, "old");
+        assert!(s.prompt_of("new").unwrap().is_none());
+        assert_eq!(db.query_one::<String, _>("SELECT error FROM native_requests WHERE id = $1", (id,)).unwrap(), "unkept");
+        stop.store(false, Ordering::Relaxed);
+        s.rotate_openai_session("ann", "old", "new", &summary, ("Work.", "[]"), id, Route::Api, &stop).unwrap();
+        let mut old = Vec::new();
+        s.items_of("old", &mut old).unwrap();
+        assert_eq!(old[0].get(), r#""old item""#);
+        assert_eq!(s.saved_session("ann").unwrap().unwrap().0, "new");
+        assert_eq!(s.request_route("new").unwrap(), Some(Route::Api));
+        assert!(db.query_one::<bool, _>("SELECT api FROM native_requests WHERE id = $1 AND session = 'new' AND error IS NULL", (id,)).unwrap());
+    }
+
     #[test]
     fn instructions_kept_before_the_tools_column_have_no_tools() {
         let db = Database::open_in_memory().unwrap();

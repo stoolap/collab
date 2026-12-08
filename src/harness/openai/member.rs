@@ -71,6 +71,11 @@ fn slug(model: &str) -> &str {
 /// so a new name would start every session's cache cold.
 pub(crate) const SESSION: &str = "native-";
 
+pub(super) fn new_session() -> String {
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    format!("{SESSION}{nanos:x}-{:x}", std::process::id())
+}
+
 /// Model `model`'s context window ("openai/gpt-6-sol"), as the kept list
 /// says: a member's card has it before its first turn after a restart.
 pub fn window(model: &str) -> u64 {
@@ -172,6 +177,7 @@ struct Own {
     /// Where its requests go: the service, or a test's fake one.
     url: String,
     session: String,
+    history_route: auth::Route,
     /// The session's kept instructions and tools (turn::Member).
     instructions: String,
     specs: Box<RawValue>,
@@ -265,6 +271,10 @@ impl SignIn {
 }
 
 impl Login for SignIn {
+    fn route(&self) -> auth::Route {
+        self.login.as_ref().map_or(auth::Route::Plan, |login| login.route())
+    }
+
     fn access(&mut self, stop: &AtomicBool) -> Result<String, Failure> {
         let got = match &mut self.login {
             Ok(login) => login.access(stop),
@@ -342,11 +352,9 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     let home = rollout::home().ok_or_else(|| io::Error::other("no home directory for codex's threads"))?;
     let db = stoolap::Database::open(&l.paths.dsn).map_err(io::Error::other)?;
     let store = Session::new(db).map_err(io::Error::other)?;
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let new = || format!("{SESSION}{nanos:x}-{:x}", std::process::id());
     let (session, items, gone) = match (l.session, l.rewind_at) {
-        (Some(s), Some(at)) => fork(&store, s, at, new)?,
-        _ => resume(&store, &home, l.session, new)?,
+        (Some(s), Some(at)) => fork(&store, s, at, new_session)?,
+        _ => resume(&store, &home, l.session, new_session)?,
     };
     let (instructions, specs) = match store.prompt_of(&session).map_err(io::Error::other)? {
         Some((kept, tools)) => (kept, kept_tools(tools)),
@@ -373,6 +381,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         dir: l.dir.to_path_buf(),
         data: l.paths.data.clone(),
         url: format!("{url}/responses"),
+        history_route: store.request_route(&session).map_err(io::Error::other)?.unwrap_or_default(),
         session,
         instructions,
         specs,
@@ -755,7 +764,8 @@ fn turn(
         url: &own.url,
         login: &mut own.login,
         name: &own.name,
-        session: &own.session,
+        session: std::borrow::Cow::Borrowed(&own.session),
+        history_route: own.history_route,
         dir: &own.dir,
         data: &own.data,
         store: &own.store,
@@ -813,6 +823,10 @@ fn turn(
     }
     (own.context, own.estimate) = (m.context, m.estimate);
     own.auto = m.auto;
+    own.history_route = m.history_route;
+    if let std::borrow::Cow::Owned(session) = m.session {
+        own.session = session;
+    }
     if let Some(id) = reply_id(items) {
         emit(AgentEvent::Reply(id));
     }
@@ -893,6 +907,9 @@ fn fork(store: &Session, from: &str, at: &str, new: impl FnOnce() -> String) -> 
     // its copy goes on with `from`'s instructions, as its prefix holds them
     if let Some((kept, tools)) = store.prompt_of(from).map_err(io::Error::other)? {
         store.prompt_set(&session, &kept, tools.as_deref()).map_err(io::Error::other)?;
+        if store.request_route(from).map_err(io::Error::other)? == Some(auth::Route::Api) {
+            store.set_prompt_route(&session, auth::Route::Api).map_err(io::Error::other)?;
+        }
     }
     Ok((session, items, None))
 }
@@ -1044,6 +1061,7 @@ mod tests {
             data: dir.path().join("data"),
             url: url.into(),
             session: "s1".into(),
+            history_route: store.request_route("s1").unwrap().unwrap_or_default(),
             instructions,
             specs,
             no_images: None,
@@ -1976,6 +1994,7 @@ mod tests {
         let texts = |items: &[Box<RawValue>]| items.iter().map(|i| i.get().to_owned()).collect::<Vec<_>>();
         store.items_add("s1", &all).unwrap();
         store.prompt_set("s1", "you are @ann", Some("[1]")).unwrap();
+        store.set_prompt_route("s1", auth::Route::Api).unwrap();
         // the reply id after "first", as its turn's end told it
         let at = reply_id(&all[..2]).unwrap();
         assert_ne!(Some(&at), reply_id(&all).as_ref());
@@ -1988,6 +2007,9 @@ mod tests {
         assert_eq!((texts(&kept), texts(&old)), (texts(&all[..2]), texts(&all)), "the fork is kept, the old one stays whole");
         // it goes on with the instructions and tools its prefix was sent with (950, 983)
         assert_eq!(store.prompt_of("s2").unwrap(), Some(("you are @ann".to_owned(), Some("[1]".to_owned()))));
+        assert_eq!(store.request_route("s2").unwrap(), Some(auth::Route::Api));
+        let (copy, _, _) = fork(&store, "s2", &at, || "copy-of-copy".into()).unwrap();
+        assert_eq!(store.request_route(&copy).unwrap(), Some(auth::Route::Api));
         // a compaction since replaced the reply: a new empty session, and why
         store.items_set("s1", &[raw(r#"{"type":"message","role":"user","content":"two"}"#), raw(r#"{"type":"compaction"}"#)], None, None).unwrap();
         let (session, items, gone) = fork(&store, "s1", &at, || "s3".into()).unwrap();

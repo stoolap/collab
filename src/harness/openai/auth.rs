@@ -95,8 +95,9 @@ pub trait Login: Send {
 }
 
 /// The authentication and response policy for one request.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Route {
+    #[default]
     Plan,
     Api,
 }

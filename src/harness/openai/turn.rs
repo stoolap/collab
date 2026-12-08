@@ -111,6 +111,7 @@ pub fn send(
             return Err(Error::Status(429, responses::meaning(super::USAGE_LIMIT, None).unwrap_or_default()));
         }
         tried.tries += 1;
+        tried.route = route;
         (tried.status, tried.code) = (None, None);
         let bearer = format!("Bearer {token}");
         let headers = [("Authorization", bearer.as_str()), ("User-Agent", http::USER_AGENT), ("session-id", session), ("thread-id", session)];
@@ -153,6 +154,7 @@ fn login_error(failure: super::auth::Failure) -> Error {
 #[derive(Default)]
 pub struct Tried {
     pub tries: u32,
+    pub route: Route,
     /// The last try's HTTP status; none when no answer came.
     pub status: Option<u16>,
     /// The code of the last try's error, as the service named it.
@@ -166,13 +168,17 @@ pub struct Tried {
 /// Keeps the request that `got` as a row of native_requests: its id; a row
 /// that cannot be kept is lost, and the turn goes on.
 pub fn keep(store: &Session, row: &store::Request, got: &Result<responses::Usage, Error>, tried: &Tried, start: Instant) -> Option<i64> {
+    keep_on(store, row, got, tried, start, false)
+}
+
+fn keep_on(store: &Session, row: &store::Request, got: &Result<responses::Usage, Error>, tried: &Tried, start: Instant, change_route: bool) -> Option<i64> {
     let none = responses::Usage::default();
     // a /stop in the wait after a refusal is why it ended, not the
     // refusal's code; the refusal's status stays
     // a compaction's answer is unkept until its summary is the
     // conversation (items_set): a restart before that keeps the context
     let error = match (got, tried.code.as_deref()) {
-        (Ok(_), _) if row.kind == "compact" => Some("unkept"),
+        (Ok(_), _) if matches!(row.kind, "compact" | "transition") => Some("unkept"),
         (Ok(_), _) => None,
         (Err(Error::Stopped), _) => Some("stopped"),
         (Err(_), Some(code)) => Some(code),
@@ -188,7 +194,8 @@ pub fn keep(store: &Session, row: &store::Request, got: &Result<responses::Usage
         }),
     };
     let ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
-    store.request_add(row, &store::Ended { usage: got.as_ref().unwrap_or(&none), status: tried.status, error, tries: tried.tries, ms }).ok()
+    let end = store::Ended { usage: got.as_ref().unwrap_or(&none), status: tried.status, error, tries: tried.tries, ms };
+    if change_route { store.request_add_with_route(row, &end, tried.route) } else { store.request_add_on(row, &end, tried.route) }.ok()
 }
 
 /// Now, in unix ms: a turn's key in native_requests.
@@ -254,7 +261,8 @@ pub struct Member<'a> {
     pub login: &'a mut dyn Login,
     pub name: &'a str,
     /// Its session: the calls' key and the prompt cache's.
-    pub session: &'a str,
+    pub session: Cow<'a, str>,
+    pub history_route: Route,
     pub dir: &'a Path,
     /// collab's data: the group's rules.
     pub data: &'a Path,
@@ -471,6 +479,15 @@ pub fn aside(
     stop: &AtomicBool,
     limit: Duration,
 ) -> Result<(String, responses::Usage, Vec<crate::agents::Limit>), Error> {
+    if kind == "btw"
+        && input.iter().any(|i| encrypted_reasoning(i))
+        && store
+            .request_route(session)
+            .map_err(|_| Error::Bad("Collab cannot read the conversation's credential type."))?
+            .is_some_and(|route| route != login.route())
+    {
+        return Err(Error::Bad("The OpenAI credential changed. Send a message to the member before you ask a side question."));
+    }
     let req = Request {
         model,
         instructions,
@@ -551,6 +568,16 @@ struct Item<'a> {
     name: Option<Cow<'a, str>>,
     #[serde(borrow, default)]
     arguments: Option<Cow<'a, str>>,
+}
+
+fn encrypted_reasoning(item: &RawValue) -> bool {
+    #[derive(Deserialize)]
+    struct Reasoning<'a> {
+        #[serde(rename = "type", borrow)]
+        kind: Cow<'a, str>,
+        encrypted_content: Option<&'a RawValue>,
+    }
+    serde_json::from_str::<Reasoning>(item.get()).is_ok_and(|r| r.kind == "reasoning" && r.encrypted_content.is_some())
 }
 
 /// A function call the model made: its id, name and arguments.
@@ -765,16 +792,20 @@ impl Member<'_> {
         // a side question the plan's usage limit refused in this turn holds
         // the turn too: no try goes until the person chooses Retry, a 503's
         // next one neither (astra #9902, #9956)
-        let (store, session, turn) = (self.store, self.session, self.turn);
+        let (store, session, turn) = (self.store, self.session.as_ref(), self.turn);
         let held = || store.side_refused(session, super::USAGE_LIMIT, turn).unwrap_or(false);
         let (start, mut tried) = (Instant::now(), Tried::default());
-        let got = send(self.url, self.login, self.session, body, self.stop, &held, true, &mut tried, on);
+        let got = send(self.url, self.login, session, body, self.stop, &held, kind != "transition", &mut tried, on);
         // A hold or a failed sign-in before the first try sent no request.
         if tried.tries == 0 {
             return (got, None, tried.limits);
         }
-        let row = store::Request { name: self.name, session: self.session, turn: self.turn, seq: self.seq, kind, model: set.model, effort: set.effort };
-        let id = keep(self.store, &row, &got, &tried, start);
+        let row = store::Request { name: self.name, session, turn: self.turn, seq: self.seq, kind, model: set.model, effort: set.effort };
+        let changed = kind == "turn" && got.is_ok() && self.history_route != tried.route;
+        let id = keep_on(self.store, &row, &got, &tried, start, changed);
+        if changed && id.is_some() {
+            self.history_route = tried.route;
+        }
         self.seq += 1;
         (got, id, tried.limits)
     }
@@ -786,14 +817,14 @@ impl Member<'_> {
         let user = item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}));
         // Authentication can stop before the first request. Keep the user
         // item before that wait, including when a compaction comes first.
-        if let Err(e) = self.store.items_add(self.session, std::slice::from_ref(&user)) {
+        if let Err(e) = self.store.items_add(&self.session, std::slice::from_ref(&user)) {
             return emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: format!("collab cannot keep the conversation: {e}") });
         }
         if let Err(e) = self.web_check() {
             items.push(user);
             return emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: e });
         }
-        if self.auto && self.context.max(self.estimate) >= compact_at(set.window) {
+        if self.auto && self.history_route == self.login.route() && self.context.max(self.estimate) >= compact_at(set.window) {
             if let Err(error) = self.compact_before(set, items, true, Some(&user), emit) {
                 items.push(user);
                 return emit(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: 0.0, window: 0, error });
@@ -807,6 +838,7 @@ impl Member<'_> {
         let (mut said, mut thought) = (String::new(), String::new());
         let mut last = String::new();
         let mut resent = false;
+        let mut transitioned = false;
         // the items before a resend without the new images, and why
         let mut tried: Option<(Vec<Box<RawValue>>, String)> = None;
         loop {
@@ -825,7 +857,7 @@ impl Member<'_> {
                 store: false,
                 stream: true,
                 include: ["reasoning.encrypted_content"],
-                prompt_cache_key: self.session,
+                prompt_cache_key: &self.session,
             };
             let body = match serde_json::to_vec(&req) {
                 Ok(b) => b,
@@ -871,6 +903,21 @@ impl Member<'_> {
                 emit(AgentEvent::Limits(limits));
             }
             drop(body);
+            if matches!(got, Err(Error::EncryptedReasoning))
+                && !transitioned
+                && items.len() == kept
+                && self.history_route != self.login.route()
+                && items.iter().any(|i| encrypted_reasoning(i))
+            {
+                transitioned = true;
+                match self.transition(set, items, emit) {
+                    Ok(()) => {
+                        kept = items.len();
+                        continue;
+                    }
+                    Err(error) => return self.end(error, &items[kept..], emit),
+                }
+            }
             // the service refused the web search: no session of this
             // sign-in gets it again, and nothing is sent again (fable
             // #10448); this session's next turn goes on without it
@@ -894,7 +941,7 @@ impl Member<'_> {
             if let Some((before, why)) = tried.take() {
                 if got.is_ok() {
                     *self.no_images = Some(format!("the model's service refused an image in this session ({why})"));
-                    if let Err(e) = self.store.items_set(self.session, &items[..kept], None, None) {
+                    if let Err(e) = self.store.items_set(&self.session, &items[..kept], None, None) {
                         return self.end(format!("collab cannot keep the conversation: {e}"), &[], emit);
                     }
                 } else {
@@ -949,7 +996,7 @@ impl Member<'_> {
             };
             // the round is kept before its calls run: collab may end while
             // one runs, and a resume answers it from calls (member.rs)
-            let failed = match self.store.items_add(self.session, &items[kept..]) {
+            let failed = match self.store.items_add(&self.session, &items[kept..]) {
                 Ok(()) => {
                     kept = items.len();
                     failed
@@ -993,7 +1040,7 @@ impl Member<'_> {
             if let Some(error) = failed.or_else(|| (!called || self.stop.load(Ordering::Relaxed)).then(String::new)) {
                 return self.end(error, &items[kept..], emit);
             }
-            if let Err(e) = self.store.items_add(self.session, &items[kept..]) {
+            if let Err(e) = self.store.items_add(&self.session, &items[kept..]) {
                 return emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: format!("collab cannot keep the conversation: {e}") });
             }
             if self.auto
@@ -1016,6 +1063,65 @@ impl Member<'_> {
         self.compact_before(set, items, auto, None, emit)
     }
 
+    /// Recover only after the new credential rejects the old encrypted
+    /// reasoning. Nothing in the original conversation is rewritten.
+    fn transition(&mut self, set: &Settings, items: &mut Vec<Box<RawValue>>, emit: &mut dyn FnMut(AgentEvent)) -> Result<(), String> {
+        let mut input: Vec<_> = items.iter().filter(|i| !encrypted_reasoning(i)).cloned().collect();
+        input.push(item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": SUMMARIZE}]})));
+        let req = Request {
+            model: set.model,
+            instructions: self.instructions,
+            input: &input,
+            tools: self.specs,
+            tool_choice: "none",
+            parallel_tool_calls: false,
+            reasoning: Reasoning { effort: set.effort, summary: "auto" },
+            store: false,
+            stream: true,
+            include: ["reasoning.encrypted_content"],
+            prompt_cache_key: &self.session,
+        };
+        let body = serde_json::to_vec(&req).map_err(|e| e.to_string())?;
+        let note = if self.login.route() == Route::Api {
+            "The OpenAI credential changed. Collab will use the billed API to summarize this conversation and start a new session."
+        } else {
+            "The OpenAI credential changed. Collab will use the ChatGPT plan to summarize this conversation and start a new session."
+        };
+        emit(AgentEvent::CredentialTransition(note.into()));
+        let mut summary = None;
+        let (got, row, _) = self.request("transition", set, &body, |event| {
+            if let Event::Item(raw) = event
+                && let Some(text) = text_of(raw, "assistant", "output_text")
+            {
+                summary = Some(text);
+            }
+        });
+        if matches!(got, Err(Error::Stopped)) || self.stop.load(Ordering::Relaxed) {
+            return Err(String::new());
+        }
+        got.map_err(|e| format!("OpenAI could not summarize this conversation: {e}"))?;
+        let (Some(row), Some(summary)) = (row, summary.filter(|s| !s.trim().is_empty())) else {
+            return Err("Collab could not keep the conversation summary. The previous session is unchanged.".into());
+        };
+        let summary =
+            item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": format!("{SUMMARY}\n{summary}")}]}));
+        let new = retained(items, summary);
+        let session = super::member::new_session();
+        let route = self.login.route();
+        if let Err(e) =
+            self.store.rotate_openai_session(self.name, &self.session, &session, &new, (self.instructions.as_str(), self.specs.get()), row, route, self.stop)
+        {
+            return Err(if self.stop.load(Ordering::Relaxed) { String::new() } else { format!("Collab could not keep the conversation summary: {e}") });
+        }
+        self.session = Cow::Owned(session);
+        self.history_route = route;
+        *items = new;
+        self.estimate = 0;
+        emit(AgentEvent::Session(self.session.to_string()));
+        emit(AgentEvent::Compacted { auto: true, before: std::mem::take(&mut self.context), after: 0 });
+        Ok(())
+    }
+
     /// Takes the web search out of a kept prefix the sign-in may not send
     /// now: a copy (/rewind) of the session that tries it, or a refusal
     /// in another session, also one that came while this one runs (astra
@@ -1023,7 +1129,7 @@ impl Member<'_> {
     fn web_check(&mut self) -> Result<(), String> {
         if has_web(self.specs)
             && let Some(s) = self.login.sign_in()
-            && !web_offer(self.store, Some(&s), self.session)
+            && !web_offer(self.store, Some(&s), &self.session)
         {
             self.web_drop()?;
         }
@@ -1105,7 +1211,7 @@ impl Member<'_> {
                 store: false,
                 stream: true,
                 include: ["reasoning.encrypted_content"],
-                prompt_cache_key: self.session,
+                prompt_cache_key: &self.session,
             };
             let body = serde_json::to_vec(&req);
             list.pop();
@@ -1197,13 +1303,18 @@ impl Member<'_> {
         // the next request's prefix is new anyway: it takes the
         // instructions and tools as they are now, kept with the items or
         // neither (950, 983)
-        let web = web_offer(self.store, self.login.sign_in().as_deref(), self.session);
+        let web = web_offer(self.store, self.login.sign_in().as_deref(), &self.session);
         let fresh = Some((self.fresh)(web)).filter(|(i, t)| i != self.instructions || t.get() != self.specs.get());
         if let Some(user) = next {
             new.push(user.to_owned());
         }
         let prefix = fresh.as_ref().map(|(i, t)| (i.as_str(), t.get()));
-        self.store.items_set(self.session, &new, prefix, row).map_err(|e| format!("collab cannot keep the compaction: {e}"))?;
+        let route = self.login.route();
+        let changed = row.is_some() && route != self.history_route;
+        self.store.items_set_on(&self.session, &new, prefix, row, changed.then_some(route)).map_err(|e| format!("collab cannot keep the compaction: {e}"))?;
+        if changed {
+            self.history_route = route;
+        }
         *items = new;
         if let Some((i, t)) = fresh {
             *self.instructions = i;
@@ -1234,7 +1345,7 @@ impl Member<'_> {
     /// keeps it so.
     fn web_drop(&mut self) -> Result<(), String> {
         let (i, t) = unweb(self.instructions, self.specs);
-        self.store.prompt_set(self.session, &i, Some(t.get())).map_err(|e| format!("collab cannot keep the tools without web_search: {e}"))?;
+        self.store.prompt_set(&self.session, &i, Some(t.get())).map_err(|e| format!("collab cannot keep the tools without web_search: {e}"))?;
         (*self.instructions, *self.specs) = (i, t);
         Ok(())
     }
@@ -1242,7 +1353,7 @@ impl Member<'_> {
     /// Ends the turn with `error` (none: it went well or was stopped), the
     /// items it has not kept yet written first.
     fn end(&self, mut error: String, new: &[Box<RawValue>], emit: &mut dyn FnMut(AgentEvent)) {
-        if let Err(e) = self.store.items_add(self.session, new) {
+        if let Err(e) = self.store.items_add(&self.session, new) {
             if !error.is_empty() {
                 error.push('\n');
             }
@@ -1292,7 +1403,7 @@ impl Member<'_> {
     }
 
     fn call(&mut self, p: &Pending, args: &Value, mode: &str, emit: &mut dyn FnMut(AgentEvent)) -> Output {
-        match self.store.call_of(self.session, &p.id) {
+        match self.store.call_of(&self.session, &p.id) {
             Ok(Some(store::Call::Done { text, is_error })) => return Output { text, is_error },
             Ok(Some(store::Call::Started(_))) => return error(unknown(&p.name)),
             Ok(None) => {}
@@ -1301,7 +1412,7 @@ impl Member<'_> {
         let collab = p.name != "shell" && p.name != "apply_patch";
         // they change nothing: run again, not kept
         if collab && UNKEPT.contains(&&*p.name) {
-            return self.tools.call(&Call { session: self.session, id: &p.id, name: &p.name, args }, self.stop);
+            return self.tools.call(&Call { session: &self.session, id: &p.id, name: &p.name, args }, self.stop);
         }
         if !collab {
             match permit::decide(self.data, self.name, self.dir, mode, &p.name, args) {
@@ -1314,15 +1425,15 @@ impl Member<'_> {
                 }
             }
         }
-        if let Err(e) = self.store.call_started(self.session, &p.id, &p.name) {
+        if let Err(e) = self.store.call_started(&self.session, &p.id, &p.name) {
             return error(format!("{} not run: collab cannot keep the call: {e}", p.name));
         }
         let out = match &*p.name {
             "shell" => self.shell(p, args),
             "apply_patch" => self.patch(args),
-            _ => self.tools.call(&Call { session: self.session, id: &p.id, name: &p.name, args }, self.stop),
+            _ => self.tools.call(&Call { session: &self.session, id: &p.id, name: &p.name, args }, self.stop),
         };
-        if let Err(e) = self.store.call_done(self.session, &p.id, &out.text, out.is_error) {
+        if let Err(e) = self.store.call_done(&self.session, &p.id, &out.text, out.is_error) {
             return error(format!("{}\n[collab cannot keep the result: {e}]", out.text));
         }
         out
@@ -1356,7 +1467,7 @@ impl Member<'_> {
         let ran = shell::run(cmd, self.dir, Duration::from_millis(ms), self.stop, |pid| {
             // a start this system cannot say is kept as 0: never proven, never killed
             let started = group::started_at(pid).unwrap_or(0);
-            self.store.call_group(self.session, &p.id, i64::from(pid), started).map_err(|e| std::io::Error::other(e.to_string()))
+            self.store.call_group(&self.session, &p.id, i64::from(pid), started).map_err(|e| std::io::Error::other(e.to_string()))
         });
         match ran {
             Ok(r) => {
@@ -1510,6 +1621,23 @@ pub(super) mod tests {
     /// `live` says so.
     #[allow(clippy::too_many_arguments)]
     fn turn_on(
+        items: Vec<Box<RawValue>>,
+        auto: bool,
+        url: &str,
+        dir: &Path,
+        store: &Session,
+        mode: &str,
+        stop: &AtomicBool,
+        live: &Live,
+        on: impl FnMut(&AgentEvent),
+    ) -> Run {
+        let mut login = super::super::auth::Token("t".into());
+        turn_with_login("s1", items, auto, url, dir, store, mode, stop, live, &mut login, on)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn turn_with_login(
+        session: &str,
         mut items: Vec<Box<RawValue>>,
         auto: bool,
         url: &str,
@@ -1518,6 +1646,7 @@ pub(super) mod tests {
         mode: &str,
         stop: &AtomicBool,
         live: &Live,
+        login: &mut dyn Login,
         mut on: impl FnMut(&AgentEvent),
     ) -> Run {
         let (tx, rx): (Sender<Answered>, _) = channel();
@@ -1526,12 +1655,12 @@ pub(super) mod tests {
         // is in (<data>/worktrees/<name>), else one apart from it
         let apart = tempfile::tempdir().unwrap();
         let data = dir.parent().filter(|p| p.ends_with("worktrees")).and_then(Path::parent).unwrap_or(apart.path());
-        let mut login = super::super::auth::Token("t".into());
         let mut m = Member {
             url,
-            login: &mut login,
+            login,
             name: "ann",
-            session: "s1",
+            session: session.into(),
+            history_route: store.request_route(session).unwrap().unwrap_or_default(),
             dir,
             data,
             store,
@@ -1560,6 +1689,80 @@ pub(super) mod tests {
         });
         let auto = m.auto;
         Run { events, items, ran: tools.0, auto }
+    }
+
+    #[test]
+    fn a_credential_transition_keeps_the_old_session_and_rotates_after_the_summary() {
+        for prior in [Route::Plan, Route::Api] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = db();
+            store.save_session("ann", "s1", Some("origin")).unwrap();
+            let row = store::Request { name: "ann", session: "s1", turn: 0, seq: 0, kind: "turn", model: "gpt-test", effort: None };
+            let usage = responses::Usage::default();
+            store.prompt_set("s1", "Work.", Some("[]")).unwrap();
+            store.request_add_with_route(&row, &store::Ended { usage: &usage, status: Some(200), tries: 1, error: None, ms: 1 }, prior).unwrap();
+            let mut login: Box<dyn Login> = if prior == Route::Plan {
+                Box::new(super::super::api_key::ApiKey::parse("sk-test".into()).unwrap())
+            } else {
+                Box::new(super::super::auth::Token("t".into()))
+            };
+            let items = vec![
+                item(&serde_json::json!({"type":"reasoning","encrypted_content":"sealed"})),
+                item(&serde_json::json!({"type":"function_call","call_id":"c1","name":"post","arguments":"{}"})),
+                item(&serde_json::json!({"type":"function_call_output","call_id":"c1","output":"stored result"})),
+            ];
+            store.items_add("s1", &items).unwrap();
+            // The format of this refusal and acceptance of the projected
+            // tool pair are assumptions to check in an approved live trial.
+            let body = r#"{"error":{"code":"invalid_encrypted_content"}}"#;
+            let refusal = format!("HTTP/1.1 400 No\r\ncontent-length: {}\r\n\r\n{body}", body.len());
+            let (url, got) = server(vec![Some(refusal), Some(answer("summary")), Some(answer("continue"))]);
+            let stop = AtomicBool::new(false);
+            let mode = "auto";
+            let specs = specs(&[], true, false);
+            let side = aside(&url, &mut *login, &store, "ann", "btw", "gpt-test", None, "Work.", &items, &specs, "s1", &stop, Duration::from_secs(1));
+            assert!(matches!(side, Err(Error::Bad(why)) if why.contains("credential changed")));
+            assert!(got.lock().unwrap().is_empty());
+            let run = turn_with_login("s1", items, true, &url, dir.path(), &store, mode, &stop, &Live::default(), &mut *login, |_| {});
+            assert_eq!(end(&run.events), (false, ""));
+            assert!(run.ran.is_empty());
+            let (session, origin) = store.saved_session("ann").unwrap().unwrap();
+            assert_ne!(session, "s1");
+            assert_eq!(origin.as_deref(), Some("origin"));
+            assert_eq!(store.request_route("s1").unwrap(), Some(prior));
+            assert_eq!(store.request_route(&session).unwrap(), Some(login.route()));
+            let got = got.lock().unwrap();
+            assert_eq!(got.len(), 3);
+            assert_eq!(got[0]["input"][0]["encrypted_content"], "sealed");
+            assert_eq!(got[1]["input"][0]["call_id"], "c1");
+            assert_eq!(output(&got[1], "c1"), "stored result");
+            assert_eq!(got[1]["prompt_cache_key"], "s1");
+            assert_eq!(got[2]["prompt_cache_key"], session);
+            let mut old = Vec::new();
+            store.items_of("s1", &mut old).unwrap();
+            assert!(encrypted_reasoning(&old[0]));
+        }
+    }
+
+    #[test]
+    fn a_context_length_refusal_is_not_a_credential_transition() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = db();
+        store.save_session("ann", "s1", None).unwrap();
+        store.prompt_set("s1", "Work.", Some("[]")).unwrap();
+        let items = vec![item(&serde_json::json!({"type":"reasoning","encrypted_content":"sealed"}))];
+        store.items_add("s1", &items).unwrap();
+        let body = r#"{"error":{"code":"context_length_exceeded"}}"#;
+        let refusal = format!("HTTP/1.1 400 No\r\ncontent-length: {}\r\n\r\n{body}", body.len());
+        let (url, got) = server(vec![Some(refusal), Some(answer("a shorter history")), Some(answer("continue"))]);
+        let stop = AtomicBool::new(false);
+        let mut login = super::super::api_key::ApiKey::parse("sk-test".into()).unwrap();
+        let run = turn_with_login("s1", items, true, &url, dir.path(), &store, "auto", &stop, &Live::default(), &mut login, |_| {});
+        assert_eq!(end(&run.events), (false, ""));
+        assert!(!run.events.iter().any(|e| matches!(e, AgentEvent::CredentialTransition(_))));
+        assert_eq!(store.saved_session("ann").unwrap().unwrap().0, "s1");
+        assert!(got.lock().unwrap().iter().all(|r| r["prompt_cache_key"] == "s1"));
+        assert_eq!(store.request_route("s1").unwrap(), Some(Route::Api));
     }
 
     #[test]
@@ -1739,7 +1942,8 @@ pub(super) mod tests {
             url: &url,
             login: &mut login,
             name: "ann",
-            session: "s1",
+            session: "s1".into(),
+            history_route: Route::Plan,
             dir: Path::new("."),
             data: Path::new("."),
             store: &store,
@@ -2406,7 +2610,8 @@ pub(super) mod tests {
             url,
             login: &mut super::super::auth::Token("t".into()),
             name: "ann",
-            session,
+            session: session.into(),
+            history_route: Route::Plan,
             dir: dir.path(),
             data: dir.path(),
             store,
@@ -2569,7 +2774,8 @@ pub(super) mod tests {
             login: &mut login,
             name: "ann",
             // s2, a copy of s1 while s1 tries it: its /compact goes first
-            session: "s2",
+            session: "s2".into(),
+            history_route: Route::Plan,
             dir: dir.path(),
             data: dir.path(),
             store: &store,
@@ -2593,7 +2799,7 @@ pub(super) mod tests {
         m.compact(&set, &mut items, false, &mut |_| {}).unwrap();
         assert_eq!(store.prompt_of("s2").unwrap(), Some(("Now.".to_owned(), Some(specs(&[], true, false).get().to_owned()))));
         // s1, open: it takes it, then another session's refusal comes
-        (m.session, *m.instructions, *m.specs) = ("s1", web.0.clone(), web.1.clone());
+        (m.session, *m.instructions, *m.specs) = ("s1".into(), web.0.clone(), web.1.clone());
         let mut items = Vec::new();
         m.turn("one", &set, &mut items, &mut |_| {});
         assert!(*m.web_ok, "taken");
@@ -2995,7 +3201,8 @@ pub(super) mod tests {
             url: &url,
             login: &mut login,
             name: "ann",
-            session: "s1",
+            session: "s1".into(),
+            history_route: Route::Plan,
             dir: Path::new("."),
             data: Path::new("."),
             store: &store,
@@ -3244,7 +3451,8 @@ pub(super) mod tests {
             url: &url,
             login: &mut login,
             name: "ann",
-            session: "s1",
+            session: "s1".into(),
+            history_route: Route::Plan,
             dir: Path::new("."),
             data: Path::new("."),
             store: &store,

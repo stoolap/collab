@@ -375,6 +375,9 @@ fn stream_upto(
             Err(Error::Stopped) => return Err(Error::Stopped),
             r => r.unwrap_or_default(),
         };
+        if res.status == 400 && serde_json::from_str::<Refusal>(&text).ok().and_then(|r| r.error).is_some_and(|e| e.code == ENCRYPTED) {
+            return Err(Error::EncryptedReasoning);
+        }
         if route == Route::Api {
             let code = serde_json::from_str::<Refusal>(&text).ok().and_then(|r| r.error).map(|e| e.code);
             return Err(api_error(code.as_deref()).unwrap_or_else(|| api_status(res.status)));
@@ -463,11 +466,12 @@ fn api_status(status: u16) -> Error {
 fn api_error(code: Option<&str>) -> Option<Error> {
     match code? {
         FULL => Some(Error::Full),
-        // Assumption for the local fixture, not a confirmed service refusal.
-        "invalid_encrypted_content" => Some(Error::EncryptedReasoning),
         _ => None,
     }
 }
+
+// Assumption for the local fixture, not a confirmed service refusal.
+const ENCRYPTED: &str = "invalid_encrypted_content";
 
 #[cfg(test)]
 mod tests {
