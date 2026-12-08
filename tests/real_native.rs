@@ -110,7 +110,7 @@ fn redact(v: &mut Value) {
             *m = out;
         }
         Value::Array(a) => a.iter_mut().for_each(redact),
-        Value::String(s) if is_id(s) || s.get(..7).is_some_and(|b| b.eq_ignore_ascii_case("bearer ")) => *s = "redacted".into(),
+        Value::String(s) if is_id(s) || s.to_ascii_lowercase().contains("bearer ") => *s = "redacted".into(),
         _ => {}
     }
 }
@@ -126,6 +126,12 @@ fn redacted(answer: &[u8]) -> Vec<u8> {
             _ => out.extend_from_slice(l.as_bytes()),
         }
     }
+    // a refusal's body is JSON, not events: redacted whole
+    if let Ok(mut v) = serde_json::from_slice::<Value>(body) {
+        redact(&mut v);
+        out.extend_from_slice(v.to_string().as_bytes());
+        return out;
+    }
     for l in body.split_inclusive(|b| *b == b'\n') {
         let data = l.strip_prefix(b"data: ").map(|d| d.strip_suffix(b"\n").unwrap_or(d));
         match data.and_then(|d| serde_json::from_slice::<Value>(d).ok()) {
@@ -135,7 +141,11 @@ fn redacted(answer: &[u8]) -> Vec<u8> {
                 out.extend_from_slice(v.to_string().as_bytes());
                 out.push(b'\n');
             }
-            None => out.extend_from_slice(l),
+            // an event's name and the blank line after an event
+            None if l.trim_ascii().is_empty() || l.starts_with(b"event: ") => out.extend_from_slice(l),
+            // any other line, as data that is not JSON, can hold what the
+            // record must not: it is left out
+            None => {}
         }
     }
     out
@@ -159,13 +169,17 @@ mod live {
 
     /// The smallest model, as real_codex runs.
     const MODEL: &str = "native/gpt-6-luna";
-    /// The most requests one run may send; the proxy refuses the rest. The
-    /// models' GET is one more. Task 939's run sent the GET and 5: the
+    /// The live requests one run may send, the models' GET and the
+    /// member's together; 0: no run is approved. Each run needs semih's OK
+    /// for a count (#9456, #9457). Task 939's run sent the GET and 5: the
     /// brief has turn 1 call read and query before the shell.
-    const MOST: usize = 6;
-    /// Whether semih approved a live run. Each run needs his OK for a
-    /// count (#9456, #9457); task 939's is used, so this is false.
-    const APPROVED: bool = false;
+    const BUDGET: usize = 0;
+
+    /// The member's requests a run with `budget` may send: one less, for
+    /// the models' GET. Err when no run is approved.
+    fn most(budget: usize) -> Result<usize, String> {
+        budget.checked_sub(1).ok_or_else(|| "no live run is approved: ask semih for a count, then set BUDGET".into())
+    }
 
     /// The local proxy: each request goes on to `service` as it came, and
     /// its answer comes back as it came, kept whole in `answers` once it
@@ -175,11 +189,13 @@ mod live {
         url: String,
         /// The requests sent on.
         asked: Arc<AtomicUsize>,
+        /// The most it sends on.
+        most: usize,
         answers: Arc<Mutex<Vec<Vec<u8>>>>,
     }
 
     impl Proxy {
-        fn start(service: String) -> Proxy {
+        fn start(service: String, most: usize) -> Proxy {
             let l = TcpListener::bind("127.0.0.1:0").unwrap();
             let url = format!("http://{}", l.local_addr().unwrap());
             let asked = Arc::new(AtomicUsize::new(0));
@@ -218,7 +234,7 @@ mod live {
                         let _ = s.write_all(b"HTTP/1.1 429 Too Many Requests\r\nconnection: close\r\n\r\nthe run stopped on a refusal");
                         continue;
                     }
-                    if sent.fetch_add(1, Ordering::SeqCst) >= MOST {
+                    if sent.fetch_add(1, Ordering::SeqCst) >= most {
                         let _ = s.write_all(b"HTTP/1.1 429 Too Many Requests\r\nconnection: close\r\n\r\nthe test's request limit");
                         continue;
                     }
@@ -250,26 +266,26 @@ mod live {
                     kept.lock().unwrap().push(answer);
                 }
             });
-            Proxy { url, asked, answers }
+            Proxy { url, asked, most, answers }
         }
     }
 
-    /// The proxy's answers, redacted, written as the record when the run
-    /// ends, a failed run too: a failure is fixed against the record, not
-    /// by a second run (task 937).
-    struct Record<'a>(&'a Proxy);
+    /// The proxy's answers, redacted, written in the directory as the
+    /// record when the run ends, a failed run too: a failure is fixed
+    /// against the record, not by a second run (task 937).
+    struct Record<'a>(&'a Proxy, PathBuf);
 
     impl Drop for Record<'_> {
         fn drop(&mut self) {
             // the member reads an answer's end before the service closes
             // it: the proxy keeps it a little after the turn ends
             let end = Instant::now() + Duration::from_secs(30);
-            while self.0.answers.lock().unwrap().len() < self.0.asked.load(Ordering::SeqCst).min(MOST) && Instant::now() < end {
+            while self.0.answers.lock().unwrap().len() < self.0.asked.load(Ordering::SeqCst).min(self.0.most) && Instant::now() < end {
                 std::thread::sleep(Duration::from_millis(50));
             }
-            let dir = fixtures();
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
+            let dir = &self.1;
+            let _ = std::fs::remove_dir_all(dir);
+            std::fs::create_dir_all(dir).unwrap();
             for (i, answer) in self.0.answers.lock().unwrap().iter().enumerate() {
                 std::fs::write(dir.join(format!("{}.sse", i + 1)), redacted(answer)).unwrap();
             }
@@ -325,7 +341,7 @@ mod live {
                     s.write_all(b"HTTP/1.1 200 OK\r\nauthorization: Bearer secret\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\ndata: {}\n\n");
             }
         });
-        let proxy = Proxy::start(service);
+        let proxy = Proxy::start(service, 1);
         let stop = AtomicBool::new(false);
         // the member's URL: COLLAB_NATIVE_URL, then /responses
         let url = format!("{}/responses", proxy.url);
@@ -348,10 +364,66 @@ mod live {
     #[test]
     #[ignore = "a live request on the ChatGPT login: cargo test --test real_native -- --ignored"]
     fn a_native_member_takes_a_live_turn_with_a_shell_call() {
-        // approved, else the run stops before any request
-        if !APPROVED {
-            panic!("no live run is approved: ask semih for a count, then set APPROVED and MOST");
+        run(BUDGET, auth::SERVICE);
+    }
+
+    /// No live request: a 401 with fake credentials in its body goes to
+    /// the record redacted, and the proxy sends nothing on after it.
+    #[test]
+    fn a_refusal_is_recorded_redacted_and_ends_the_run() {
+        let up = TcpListener::bind("127.0.0.1:0").unwrap();
+        let service = format!("http://{}/v1", up.local_addr().unwrap());
+        let came = Arc::new(AtomicUsize::new(0));
+        let seen = came.clone();
+        std::thread::spawn(move || {
+            for s in up.incoming() {
+                let Ok(mut s) = s else { return };
+                seen.fetch_add(1, Ordering::SeqCst);
+                let mut rd = BufReader::new(s.try_clone().unwrap());
+                let mut line = String::new();
+                while rd.read_line(&mut line).unwrap() > 2 {
+                    line.clear();
+                }
+                let body = r#"{"error":{"message":"Bearer fake-header is invalid","refresh_token":"fake-refresh"}}"#;
+                let _ = s.write_all(format!("HTTP/1.1 401 Unauthorized\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).as_bytes());
+            }
+        });
+        let proxy = Proxy::start(service, 5);
+        let tmp = tempfile::tempdir().unwrap();
+        let record = Record(&proxy, tmp.path().join("rec"));
+        let stop = AtomicBool::new(false);
+        let url = format!("{}/responses", proxy.url);
+        for want in [401, 429] {
+            let mut res = http::post(&url, &[("Authorization", "Bearer fake-header")], b"{}", &[], &stop, Duration::from_secs(5)).unwrap();
+            assert_eq!(res.status, want);
+            let mut rest = Vec::new();
+            while let Ok(true) = res.line(&mut rest) {}
         }
+        drop(record);
+        assert_eq!(came.load(Ordering::SeqCst), 1, "a request went on after the 401");
+        let files: Vec<_> = std::fs::read_dir(tmp.path().join("rec")).unwrap().map(|e| e.unwrap().path()).collect();
+        assert_eq!(files.len(), 1, "{files:?}");
+        let text = std::fs::read_to_string(&files[0]).unwrap();
+        assert!(text.starts_with("HTTP/1.1 401") && !text.contains("fake-"), "{text}");
+    }
+
+    /// No live request: with no run approved, the run stops before the
+    /// login, the models' GET and the member's first request.
+    #[test]
+    fn a_run_with_no_budget_sends_nothing() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let service = format!("http://{}/v1", l.local_addr().unwrap());
+        let ran = std::panic::catch_unwind(|| run(0, &service));
+        let why = ran.expect_err("the run went on");
+        assert!(why.downcast_ref::<String>().is_some_and(|w| w.starts_with("no live run is approved")), "{why:?}");
+        l.set_nonblocking(true).unwrap();
+        assert!(l.accept().is_err_and(|e| e.kind() == std::io::ErrorKind::WouldBlock), "a request came");
+    }
+
+    /// The live run against `service`, with `budget` requests in all.
+    fn run(budget: usize, service: &str) {
+        // approved, else the run stops before any request
+        let most = most(budget).unwrap_or_else(|why| panic!("{why}"));
         // signed in, else the run stops before any request
         let mut login = auth::signed_in().unwrap_or_else(|why| panic!("{why}"));
 
@@ -360,8 +432,7 @@ mod live {
         // whole answer is near 1 MB of prompts)
         let stop = AtomicBool::new(false);
         let token = login.access(&stop).unwrap();
-        let mut res =
-            http::get(&format!("{}/models", auth::SERVICE), &[("Authorization", &format!("Bearer {token}"))], &stop, Duration::from_secs(30)).unwrap();
+        let mut res = http::get(&format!("{service}/models"), &[("Authorization", &format!("Bearer {token}"))], &stop, Duration::from_secs(30)).unwrap();
         let text = res.text(1 << 21).unwrap();
         const FIELDS: [&str; 14] = [
             "slug",
@@ -389,8 +460,8 @@ mod live {
         println!("real_native: models HTTP {}, {} bytes", res.status, text.len());
         assert_eq!(res.status, 200, "the models: HTTP {}", res.status);
 
-        let proxy = Proxy::start(auth::SERVICE.into());
-        let _record = Record(&proxy);
+        let proxy = Proxy::start(service.into(), most);
+        let _record = Record(&proxy, fixtures());
 
         // the member sends its requests to the proxy, with its own login;
         // an empty codex home holds no thread to go on with
@@ -448,12 +519,12 @@ mod live {
         // the member reads an answer's end before the service closes it:
         // the proxy keeps it a little after the turn ends
         let end = Instant::now() + Duration::from_secs(30);
-        while proxy.answers.lock().unwrap().len() < proxy.asked.load(Ordering::SeqCst).min(MOST) {
+        while proxy.answers.lock().unwrap().len() < proxy.asked.load(Ordering::SeqCst).min(most) {
             assert!(Instant::now() < end, "an answer did not end");
             std::thread::sleep(Duration::from_millis(50));
         }
         let answers = proxy.answers.lock().unwrap().clone();
-        assert!((3..=MOST).contains(&answers.len()), "{} requests", answers.len());
+        assert!((3..=most).contains(&answers.len()), "{} requests", answers.len());
         // the first answer's reasoning comes back encrypted, and the second
         // request, which sends it back, is answered
         let reasoning = events(split(&answers[0]).1).iter().any(|e| {
@@ -583,6 +654,18 @@ fn the_record_written_holds_no_credential_and_keeps_the_usage() {
     let done = &events(split(&out).1)[0];
     let u = &done["response"]["usage"];
     assert_eq!((&u["input_tokens"], &u["input_tokens_details"]["cached_tokens"], &u["output_tokens"]), (&120.into(), &96.into(), &7.into()));
+}
+
+/// A refusal's JSON body is redacted as an event's data is, and a line that
+/// is not an event's JSON is left out.
+#[test]
+fn the_record_of_a_refusal_holds_no_credential() {
+    let refusal = "HTTP/1.1 401 -\r\n\r\n{\"error\": {\"message\": \"the token Bearer fake-header is invalid\", \"access_token\": \"fake-access\", \"code\": \"invalid_token\"}}";
+    let text = String::from_utf8(redacted(refusal.as_bytes())).unwrap();
+    assert!(!text.contains("fake-") && text.contains("invalid_token"), "{text}");
+    let stream = "HTTP/1.1 200 -\r\n\r\nevent: response.created\ndata: {\"type\": \"response.created\"}\n\ndata: fake-token not JSON\nfake-loose\n\n";
+    let text = String::from_utf8(redacted(stream.as_bytes())).unwrap();
+    assert_eq!(text, "HTTP/1.1 200 -\r\n\r\nevent: response.created\ndata: {\"type\":\"response.created\"}\n\n\n");
 }
 
 #[test]
