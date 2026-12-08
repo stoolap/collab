@@ -5012,9 +5012,14 @@ fn native_context_cost() {
     }
     app.agents[0].context = 101_000;
     let n: u32 = std::env::var("RUNS").ok().and_then(|n| n.parse().ok()).unwrap_or(2_000);
-    let mut measure = |what: &str, f: &mut dyn FnMut(&mut App)| {
+    // the card's count as a start leaves it
+    app.tokens(0);
+    let counted = app.agents[0].tokens[0];
+    // `pre` runs before each call, not measured
+    let mut measure_after = |what: &str, pre: &mut dyn FnMut(&mut App), f: &mut dyn FnMut(&mut App)| {
         let (mut allocs, mut bytes, mut took) = (0, 0, Duration::ZERO);
         for _ in 0..n {
+            pre(&mut app);
             let (c, b, t) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed), Instant::now());
             f(&mut app);
             took += t.elapsed();
@@ -5022,6 +5027,7 @@ fn native_context_cost() {
         }
         println!("{what}: {} allocations, {} bytes, {:?} per call", allocs / n as u64, bytes / n as u64, took / n);
     };
+    let mut measure = |what: &str, f: &mut dyn FnMut(&mut App)| measure_after(what, &mut |_| (), f);
     measure("requests_in (all)", &mut |app| {
         let session = app.agents[0].session.clone().unwrap();
         app.hub.write(|s| s.requests_in(&session, 0)).unwrap();
@@ -5029,6 +5035,21 @@ fn native_context_cost() {
     measure("tokens (after: + last_in)", &mut |app| app.tokens(0));
     // the rows the Context sheet adds each frame
     measure("requested (a frame's rows)", &mut |app| drop(requested(&app.agents[0])));
+    // a request of its session before each, as a turn's Context event
+    // follows one (task 1004): the count goes on by one each time
+    let mut seq = 0;
+    measure_after(
+        "tokens (a new request each)",
+        &mut |app| {
+            let session = app.agents[0].session.clone().unwrap();
+            let usage = Usage { input: 100_000, cached: 90_000, output: 900, reasoning: 300 };
+            let r = Request { name: "test", session: &session, turn: 2, seq, kind: "turn", model: "gpt-6-sol", effort: None };
+            app.hub.write(|s| s.request_add(&r, &Ended { usage: &usage, status: Some(200), error: None, tries: 1, ms: 9 })).unwrap();
+            seq += 1;
+        },
+        &mut |app| app.tokens(0),
+    );
+    assert_eq!(app.agents[0].tokens[0], counted + u64::from(n));
 }
 
 #[test]
