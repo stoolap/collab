@@ -118,6 +118,8 @@ struct Own {
     mode: String,
     auth: Auth,
     store: Session,
+    /// The tokens its context held after the last answer; 0 at its start.
+    context: u64,
 }
 
 /// Starts member `l` on a thread of its own; its events come on `tx` as
@@ -144,6 +146,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         mode: l.mode.to_owned(),
         auth,
         store,
+        context: 0,
     };
     let (cmds, rx) = mpsc::channel();
     let (answers, answered) = mpsc::channel();
@@ -238,7 +241,8 @@ fn run(
         if cut.load(Ordering::SeqCst) == ENDED {
             return;
         }
-        match cmd {
+        // a send's text, or none for /compact
+        let (text, model, effort, planning) = match cmd {
             Cmd::Send { seq, text, model, effort, planning } => {
                 // a /stop of the turn before is spent; one that comes after
                 // this sees `cut` here, or sets `stop` after it
@@ -247,25 +251,38 @@ fn run(
                     emit(AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
                     continue;
                 }
-                let model = model.or_else(|| own.model.clone());
-                let effort = effort.or_else(|| own.effort.clone());
-                // the turn borrows `own` whole: the mode is its own
-                let mode = if planning { "plan".to_owned() } else { own.mode.clone() };
-                let Some(model) = model.as_deref().map(|m| FEATURES.typed(m)) else {
-                    emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: "no model: pick native/<model>".into() });
-                    continue;
-                };
-                let set = Settings { model, effort: effort.as_deref(), mode: &mode };
-                let done = catch_unwind(AssertUnwindSafe(|| turn(&mut own, &text, &set, &tools, &mut items, answers, stop, emit)));
-                if done.is_err() {
-                    emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: "the native member failed in its turn (a panic)".into() });
-                    return;
-                }
+                (Some(text), model, effort, planning)
             }
-            Cmd::Model(m) => own.model = m,
-            Cmd::Effort(e) => own.effort = e,
-            Cmd::Mode(m) => own.mode = m,
-            Cmd::Compact => emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: "a native member cannot compact yet".into() }),
+            Cmd::Compact => {
+                stop.store(false, Ordering::SeqCst);
+                (None, None, None, false)
+            }
+            Cmd::Model(m) => {
+                own.model = m;
+                continue;
+            }
+            Cmd::Effort(e) => {
+                own.effort = e;
+                continue;
+            }
+            Cmd::Mode(m) => {
+                own.mode = m;
+                continue;
+            }
+        };
+        let model = model.or_else(|| own.model.clone());
+        let effort = effort.or_else(|| own.effort.clone());
+        // the turn borrows `own` whole: the mode is its own
+        let mode = if planning { "plan".to_owned() } else { own.mode.clone() };
+        let Some(model) = model.as_deref().map(|m| FEATURES.typed(m)) else {
+            emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: "no model: pick native/<model>".into() });
+            continue;
+        };
+        let set = Settings { model, effort: effort.as_deref(), mode: &mode };
+        let done = catch_unwind(AssertUnwindSafe(|| turn(&mut own, text.as_deref(), &set, &tools, &mut items, answers, stop, emit)));
+        if done.is_err() {
+            emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: "the native member failed in its turn (a panic)".into() });
+            return;
         }
     }
 }
@@ -273,7 +290,7 @@ fn run(
 #[allow(clippy::too_many_arguments)]
 fn turn(
     own: &mut Own,
-    text: &str,
+    text: Option<&str>,
     set: &Settings,
     tools: &RawValue,
     items: &mut Vec<Box<RawValue>>,
@@ -301,8 +318,16 @@ fn turn(
         instructions: &own.instructions,
         answers,
         stop,
+        context: own.context,
     };
-    m.turn(text, set, tools, items, emit);
+    match text {
+        Some(text) => m.turn(text, set, tools, items, emit),
+        None => {
+            let error = m.compact(set, tools, items, false, emit).err().unwrap_or_default();
+            emit(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: 0.0, window: 0, error });
+        }
+    }
+    own.context = m.context;
 }
 
 impl Native {
@@ -401,6 +426,7 @@ mod tests {
             mode: "auto".into(),
             auth: Auth::load(dir.path()).unwrap(),
             store: Session::new(db).unwrap(),
+            context: 0,
         };
         let (tx, events) = mpsc::channel();
         let (cmds, rx) = mpsc::channel();

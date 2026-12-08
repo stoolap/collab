@@ -872,6 +872,21 @@ impl Session {
         rows.error().map_or(Ok(()), Err)
     }
 
+    /// Puts `items` in place of `session`'s conversation (a compaction),
+    /// all or none.
+    pub fn items_set(&self, session: &str, items: &[Box<RawValue>]) -> Result<()> {
+        self.db.execute("BEGIN", ())?;
+        let set =
+            self.items_drop.execute((session,)).map(drop).and_then(|()| items.iter().try_for_each(|i| self.item_add.execute((session, i.get())).map(drop)));
+        match set {
+            Ok(()) => self.db.execute("COMMIT", ()).map(drop),
+            Err(e) => {
+                let _ = self.db.execute("ROLLBACK", ());
+                Err(e)
+            }
+        }
+    }
+
     /// Forgets `session`'s conversation (/clear, or its end).
     pub fn items_drop(&self, session: &str) -> Result<()> {
         self.items_drop.execute((session,))?;
@@ -1552,6 +1567,11 @@ mod tests {
         s.db.execute("ROLLBACK", ()).unwrap();
         s.items_of("s3", &mut got).unwrap();
         assert_eq!(got.len(), 1, "a rolled back item was kept");
+        // a compaction's list takes the place of the conversation, in its order
+        s.items_set("s2", &[raw(r#"{"n":"a"}"#), raw(r#"{"n":"b"}"#)]).unwrap();
+        let mut got = Vec::new();
+        s.items_of("s2", &mut got).unwrap();
+        assert_eq!(got.iter().map(|i| i.get()).collect::<Vec<_>>(), [r#"{"n":"a"}"#, r#"{"n":"b"}"#]);
     }
 
     #[test]
