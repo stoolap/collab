@@ -526,6 +526,8 @@ fn model_pickers_cost() {
     std::fs::write(home.path().join("codex-models.json"), serde_json::to_vec(&models).unwrap()).unwrap();
     // run alone: no other test reads the environment meanwhile
     unsafe { std::env::set_var("COLLAB_HOME", home.path()) };
+    // a test's list is read from its own home, not the environment's
+    crate::harness::native::models::HOME.set(Some(home.path().to_owned()));
     let app = app();
     let n: u64 = std::env::var("FRAMES").ok().and_then(|n| n.parse().ok()).unwrap_or(2000);
     let part: Option<usize> = std::env::var("PART").ok().and_then(|p| p.parse().ok());
@@ -560,25 +562,40 @@ fn model_pickers_cost() {
 #[test]
 fn a_sign_in_is_offered_only_when_none_lets_a_member_run() {
     use crate::harness::native::login::{sign_in_fake, sign_out_fake};
+    use crate::harness::native::models;
     let home = tempfile::tempdir().unwrap();
-    crate::harness::native::models::HOME.set(Some(home.path().to_owned()));
+    // a plan's list kept from before: its row shows in every state
+    let keep = || {
+        let sol = models::Model { slug: "gpt-6.2-sol".into(), display_name: "GPT-6.2 Sol".into(), window: None };
+        std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&[sol]).unwrap()).unwrap();
+    };
+    keep();
+    models::HOME.set(Some(home.path().to_owned()));
     let mut app = app();
     let area = ratatui::layout::Rect::new(0, 0, 160, 45);
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 45)).unwrap();
     // where each shows it: tern's two pickers, the terminal's two, the
-    // /spawn usage in tern's stream and in the terminal's
+    // /spawn usage in tern's stream and in the terminal's; then whether the
+    // four pickers mark the native row as needing it (astra #10758)
     let mut offered = |app: &mut App| {
         let button = crate::harness::login::Provider::Codex.button();
+        let marked = "GPT-6.2 Sol · needs sign-in";
         (app.panel, app.tern) = (None, false);
         app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
-        let mut shown = vec![app.model_picker(0).to_json().to_string().contains(button), app.members_picker().to_json().to_string().contains(button)];
+        let (mut shown, mut marks) = (Vec::new(), Vec::new());
+        for json in [app.model_picker(0).to_json().to_string(), app.members_picker().to_json().to_string()] {
+            shown.push(json.contains(button));
+            marks.push(json.contains(marked));
+        }
         for panel in [None, Some(crate::tui::Panel::Model(0))] {
             term.draw(|f| match panel {
                 None => app.draw_members(f, area, 0),
                 Some(p) => app.draw_pick(f, area, p, 0),
             })
             .unwrap();
-            shown.push(crate::tui::buffer_text(term.backend().buffer(), false).contains(button));
+            let text = crate::tui::buffer_text(term.backend().buffer(), false);
+            shown.push(text.contains(button));
+            marks.push(text.contains(marked));
         }
         app.panel = None;
         app.submit("/spawn");
@@ -587,13 +604,16 @@ fn a_sign_in_is_offered_only_when_none_lets_a_member_run() {
         shown.push(app.node(at, false, true).to_json().to_string().contains(button));
         let (lines, _) = app.special_lines(at, &app.entries[at], false, 8, 150).unwrap();
         shown.push(lines.iter().any(|l| l.to_string().contains(button)));
+        shown.extend(marks);
         shown
     };
-    assert_eq!(offered(&mut app), [true; 6], "none kept");
+    assert_eq!(offered(&mut app), [true; 10], "none kept");
     sign_in_fake(home.path());
-    assert_eq!(offered(&mut app), [false; 6], "signed in");
+    assert_eq!(offered(&mut app), [false; 10], "signed in");
+    // a sign-out takes the list with it; one listed again keeps its row
     sign_out_fake(home.path(), true);
-    assert_eq!(offered(&mut app), [true; 6], "signed out");
+    keep();
+    assert_eq!(offered(&mut app), [true; 10], "signed out");
 }
 
 #[test]
