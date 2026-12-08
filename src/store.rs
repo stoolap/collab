@@ -554,11 +554,9 @@ impl Session {
             prompt_drop: db.prepare("DELETE FROM native_prompts WHERE session = $1")?,
             request_add: db.prepare(
                 "INSERT INTO native_requests (name, session, turn, seq, kind, model, effort, input, cached, output, reasoning, status, error, tries, ms) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) RETURNING id",
             )?,
-            request_kept: db.prepare(
-                "UPDATE native_requests SET error = NULL WHERE session = $1 AND turn = $2 AND seq = $3 AND kind = 'compact' AND error = 'unkept'",
-            )?,
+            request_kept: db.prepare("UPDATE native_requests SET error = NULL WHERE id = $1 AND kind = 'compact' AND error = 'unkept'")?,
             side_refused: db.prepare("SELECT id FROM native_requests WHERE session = $1 AND kind = 'btw' AND error = $2 AND turn >= $3 LIMIT 1")?,
             // from the member's first claim of the task to its done, as its cost
             requests_since: db.prepare(
@@ -962,15 +960,15 @@ impl Session {
 
     /// Puts `items` in place of `session`'s conversation (a compaction),
     /// and `instructions`, if any, in place of its own, and marks the
-    /// compaction's request `from` (its turn and seq), if any, kept: all or
+    /// compaction's request `from` (its row's id), if any, kept: all or
     /// none.
-    pub fn items_set(&self, session: &str, items: &[Box<RawValue>], instructions: Option<&str>, from: Option<(i64, i64)>) -> Result<()> {
+    pub fn items_set(&self, session: &str, items: &[Box<RawValue>], instructions: Option<&str>, from: Option<i64>) -> Result<()> {
         self.db.execute("BEGIN", ())?;
         let set = self
             .items_drop
             .execute((session,))
             .map(drop)
-            .and_then(|()| from.map_or(Ok(()), |(turn, seq)| self.request_kept.execute((session, turn, seq)).map(drop)))
+            .and_then(|()| from.map_or(Ok(()), |id| self.request_kept.execute((id,)).map(drop)))
             .and_then(|()| items.iter().try_for_each(|i| self.item_add.execute((session, i.get())).map(drop)))
             .and_then(|()| match instructions {
                 Some(text) => self.prompt_drop.execute((session,)).and_then(|_| self.prompt_add.execute((session, text))).map(drop),
@@ -1011,8 +1009,9 @@ impl Session {
         }
     }
 
-    /// Keeps a native member's request as it ended, a row of native_requests.
-    pub fn request_add(&self, r: &Request, e: &Ended) -> Result<()> {
+    /// Keeps a native member's request as it ended, a row of
+    /// native_requests: its id.
+    pub fn request_add(&self, r: &Request, e: &Ended) -> Result<i64> {
         let n = |v: u64| Value::Integer(i64::try_from(v).unwrap_or(i64::MAX));
         let text = |s: Option<&str>| s.map_or_else(Value::null_unknown, Value::text);
         let row = [
@@ -1032,8 +1031,11 @@ impl Session {
             Value::Integer(e.tries.into()),
             n(e.ms),
         ];
-        self.request_add.execute(row)?;
-        Ok(())
+        let mut rows = self.request_add.query(row)?;
+        if rows.advance() {
+            return Ok(int(rows.current_row(), 0));
+        }
+        Err(rows.error().unwrap_or_else(|| stoolap::Error::internal("the request's row has no id")))
     }
 
     /// Member `name`'s requests from its first claim of `task` to its done
@@ -1766,7 +1768,13 @@ mod tests {
         s.items_of("s3", &mut got).unwrap();
         assert_eq!(got.len(), 1, "a rolled back item was kept");
         // a compaction's list takes the place of the conversation, in its order
+        // with no row of its request (its insert failed), no unkept row is
+        // marked kept
+        let usage = crate::harness::native::responses::Usage::default();
+        let r = Request { name: "ann", session: "s2", turn: 1, seq: 0, kind: "compact", model: "m", effort: None };
+        s.request_add(&r, &Ended { usage: &usage, status: Some(200), error: Some("unkept"), tries: 1, ms: 1 }).unwrap();
         s.items_set("s2", &[raw(r#"{"n":"a"}"#), raw(r#"{"n":"b"}"#)], None, None).unwrap();
+        assert_eq!(s.db.query_one::<i64, _>("SELECT COUNT(*) FROM native_requests WHERE error = 'unkept'", ()).unwrap(), 1);
         let mut got = Vec::new();
         s.items_of("s2", &mut got).unwrap();
         assert_eq!(got.iter().map(|i| i.get()).collect::<Vec<_>>(), [r#"{"n":"a"}"#, r#"{"n":"b"}"#]);

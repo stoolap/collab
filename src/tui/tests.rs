@@ -4787,7 +4787,9 @@ fn context_cost() {
     let usage = Usage { input: 170_000, cached: 169_000, output: 900, reasoning: 0 };
     let r = Request { name: "test", session: "s1", turn: 1, seq: 0, kind: "turn", model: "gpt-6-sol", effort: None };
     app.hub
-        .write(|s| (0..env("ROWS", 250)).try_for_each(|_| s.request_add(&r, &Ended { usage: &usage, status: Some(200), error: None, tries: 1, ms: 9 })))
+        .write(|s| {
+            (0..env("ROWS", 250)).try_for_each(|_| s.request_add(&r, &Ended { usage: &usage, status: Some(200), error: None, tries: 1, ms: 9 }).map(drop))
+        })
         .unwrap();
     let n = env("N", 2000);
     let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));

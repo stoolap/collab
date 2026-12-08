@@ -126,9 +126,9 @@ pub struct Tried {
     pub code: Option<String>,
 }
 
-/// Keeps the request that `got` as a row of native_requests; a row that
-/// cannot be kept is lost, and the turn goes on.
-pub fn keep(store: &Session, row: &store::Request, got: &Result<responses::Usage, Error>, tried: &Tried, start: Instant) {
+/// Keeps the request that `got` as a row of native_requests: its id; a row
+/// that cannot be kept is lost, and the turn goes on.
+pub fn keep(store: &Session, row: &store::Request, got: &Result<responses::Usage, Error>, tried: &Tried, start: Instant) -> Option<i64> {
     let none = responses::Usage::default();
     // a /stop in the wait after a refusal is why it ended, not the
     // refusal's code; the refusal's status stays
@@ -150,7 +150,7 @@ pub fn keep(store: &Session, row: &store::Request, got: &Result<responses::Usage
         }),
     };
     let ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
-    let _ = store.request_add(row, &store::Ended { usage: got.as_ref().unwrap_or(&none), status: tried.status, error, tries: tried.tries, ms });
+    store.request_add(row, &store::Ended { usage: got.as_ref().unwrap_or(&none), status: tried.status, error, tries: tried.tries, ms }).ok()
 }
 
 /// Now, in unix ms: a turn's key in native_requests.
@@ -520,8 +520,8 @@ fn shown(name: &str, args: &Value, dir: &Path) -> (String, Value) {
 
 impl Member<'_> {
     /// Sends `body`, a request of `kind` (turn or compact), as `send`, and
-    /// keeps it in native_requests.
-    fn request(&mut self, kind: &str, set: &Settings, body: &[u8], on: impl FnMut(Event<'_>)) -> Result<responses::Usage, Error> {
+    /// keeps it in native_requests: its row's id, none when not kept.
+    fn request(&mut self, kind: &str, set: &Settings, body: &[u8], on: impl FnMut(Event<'_>)) -> (Result<responses::Usage, Error>, Option<i64>) {
         // a side question the plan's usage limit refused in this turn holds
         // the turn too: no try goes until the person chooses Retry, a 503's
         // next one neither (astra #9902, #9956)
@@ -531,12 +531,12 @@ impl Member<'_> {
         let got = send(self.url, self.login, self.session, body, self.stop, &held, &mut tried, on);
         // A hold or a failed sign-in before the first try sent no request.
         if tried.tries == 0 {
-            return got;
+            return (got, None);
         }
         let row = store::Request { name: self.name, session: self.session, turn: self.turn, seq: self.seq, kind, model: set.model, effort: set.effort };
-        keep(self.store, &row, &got, &tried, start);
+        let id = keep(self.store, &row, &got, &tried, start);
         self.seq += 1;
-        got
+        (got, id)
     }
 
     /// Runs the turn for `text` on `items`, the conversation, which it adds
@@ -583,7 +583,7 @@ impl Member<'_> {
                 Ok(b) => b,
                 Err(e) => return self.end(format!("the request: {e}"), &items[kept..], emit),
             };
-            let got = self.request("turn", set, &body, |e| match e {
+            let (got, _) = self.request("turn", set, &body, |e| match e {
                 Event::Text(d) => {
                     said.push_str(d);
                     emit(AgentEvent::Delta(d.to_owned()));
@@ -722,7 +722,9 @@ impl Member<'_> {
         let limit = compact_at(set.window);
         // an answer with no summary is asked once more (fable #9487)
         let mut again = true;
-        let (summary, seq) = loop {
+        // the summary, and its request's row: the one items_set marks kept,
+        // none when that row was lost (no other row is marked)
+        let (summary, row) = loop {
             let (list, at) = match short.as_mut() {
                 Some((s, _)) => (s, 0),
                 None => (&mut *items, from),
@@ -747,8 +749,7 @@ impl Member<'_> {
             // the last message's text, as codex's last assistant message,
             // and whether the model called a tool in its place
             let (mut summary, mut called) = (None, false);
-            let seq = self.seq;
-            let got = self.request("compact", set, &body, |e| {
+            let (got, row) = self.request("compact", set, &body, |e| {
                 if let Event::Item(raw) = e {
                     match text_of(raw, "assistant", "output_text") {
                         Some(text) => summary = Some(text),
@@ -782,7 +783,7 @@ impl Member<'_> {
             }
             // an answer that calls a tool is no summary, its text too
             match summary.filter(|s| !called && !s.trim().is_empty()) {
-                Some(summary) => break (summary, seq),
+                Some(summary) => break (summary, row),
                 None if again => again = false,
                 None => {
                     self.auto = false;
@@ -809,7 +810,7 @@ impl Member<'_> {
         if let Some(user) = next {
             new.push(user.to_owned());
         }
-        self.store.items_set(self.session, &new, fresh.as_deref(), Some((self.turn, seq))).map_err(|e| format!("collab cannot keep the compaction: {e}"))?;
+        self.store.items_set(self.session, &new, fresh.as_deref(), row).map_err(|e| format!("collab cannot keep the compaction: {e}"))?;
         *items = new;
         if let Some(f) = fresh {
             *self.instructions = f;
@@ -1273,6 +1274,10 @@ mod tests {
         let usage = responses::Usage { input: 1000, cached: 0, output: 500, reasoning: 0 };
         let row = store::Request { name: "ann", session: "s1", turn: 6, seq: 0, kind: "turn", model: "gpt-test", effort: None };
         store.request_add(&row, &store::Ended { usage: &usage, status: Some(200), error: None, tries: 1, ms: 1 }).unwrap();
+        // an older unkept compaction's row with the key the kept one gets
+        // (turn 7, seq 1): only the kept request's own row is marked
+        let row = store::Request { turn: 7, seq: 1, kind: "compact", ..row };
+        store.request_add(&row, &store::Ended { usage: &usage, status: Some(200), error: Some("unkept"), tries: 1, ms: 1 }).unwrap();
         // the instructions cannot be kept: nor are the items, and the
         // member goes on as it was; its answered request stays unkept, as
         // after a crash before items_set, and a restart reads the context
@@ -1296,7 +1301,9 @@ mod tests {
         // request's row is marked kept, the failed one stays unkept
         assert_eq!(store.context_in("s1").unwrap(), 0);
         let errors: Vec<String> = requests(&store).iter().map(|r| r.split(" | ").nth(11).unwrap().to_owned()).collect();
-        assert_eq!(errors, ["NULL", "unkept", "NULL"]);
+        assert_eq!(errors, ["NULL", "unkept", "unkept", "NULL"]);
+        let keys: Vec<String> = requests(&store).iter().map(|r| r.split(" | ").nth(2).unwrap().to_owned()).collect();
+        assert_eq!(keys, ["0", "1", "0", "1"], "the kept row and the older one share their seq");
     }
 
     /// `req`'s headers name `session` as its session and thread, and none
@@ -1960,7 +1967,7 @@ mod tests {
             seq: 0,
         };
         let set = Settings { model: "gpt-test", effort: None, mode: "auto", window: None };
-        assert!(m.request("turn", &set, b"{}", |_| {}).is_ok());
+        assert!(m.request("turn", &set, b"{}", |_| {}).0.is_ok());
         assert_eq!(requests(&store), ["ann | s1 | 0 | turn | gpt-test | NULL | 100 | 0 | 5 | 0 | 200 | NULL | 2"]);
     }
 
@@ -2146,7 +2153,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(300));
                 stop.store(true, Ordering::Relaxed);
             });
-            assert!(matches!(m.request("turn", &set, b"{}", |_| {}), Err(Error::Stopped)));
+            assert!(matches!(m.request("turn", &set, b"{}", |_| {}), (Err(Error::Stopped), _)));
         });
         assert_eq!(got.lock().unwrap().len(), 1);
         assert_eq!(requests(&store), ["ann | s1 | 0 | turn | gpt-test | NULL | 0 | 0 | 0 | 0 | 503 | stopped | 1"]);
@@ -2156,7 +2163,7 @@ mod tests {
         m.store = &store;
         m.stop = &stop;
         m.login = &mut login;
-        assert!(matches!(m.request("turn", &set, b"{}", |_| {}), Err(Error::Failed(_))));
+        assert!(matches!(m.request("turn", &set, b"{}", |_| {}), (Err(Error::Failed(_)), None)));
         assert!(requests(&store).is_empty());
     }
 }
