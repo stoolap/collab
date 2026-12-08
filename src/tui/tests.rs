@@ -4917,9 +4917,12 @@ fn a_sign_out_stops_the_native_members_and_keeps_what_comes_for_them() {
     // signed out (here, as /logout's end says; or outside): a wake waits
     // and opens no window
     sign_out_fake(home.path(), true);
+    // found with the next message to it: its turn under way stops (astra
+    // #10582; no process here, so the stop says it reached none)
+    app.tell(0, 5, "[collab] #5 @bob wrote to you".into());
+    assert_eq!(last(&app), "could not interrupt @ann: not running");
     app.handle(Ev::SignedOut(harness::login::Provider::Codex, Ok("Signed out.".into())));
     assert_eq!(last(&app), "codex: Signed out.");
-    app.tell(0, 5, "[collab] #5 @bob wrote to you".into());
     app.tell(1, 6, "[collab] #6 @ann wrote to you".into());
     assert!(app.sign_in.is_none());
     assert_eq!(app.held.iter().map(|h| (h.0.as_str(), h.1)).collect::<Vec<_>>(), [("ann", 5)]);
@@ -4953,6 +4956,58 @@ fn a_sign_out_stops_the_native_members_and_keeps_what_comes_for_them() {
     let (reply, _rx) = mpsc::channel();
     app.agent_event(0, AgentEvent::LoginNeeded(harness::login::Provider::Codex, harness::login::Need::Ended, reply));
     assert!(app.sign_in.is_some() && !app.agents[0].signed_out);
+    models::HOME.set(None);
+}
+
+/// Task 1007, astra #10582: a signed-out member moved to another company's
+/// model works and is picked again, and gets what waited for it; /logout
+/// counts a token without the plan's scope, says a record it cannot read,
+/// and /stop @all ends its sign-out, the next one on a stop of its own.
+#[test]
+fn a_logout_reads_any_token_and_a_moved_member_works_again() {
+    use harness::native::login::{sign_in_fake, sign_out_fake};
+    use harness::native::models;
+    let home = tempfile::tempdir().unwrap();
+    models::HOME.set(Some(home.path().to_owned()));
+    let mut app = App::offline(&["ann", "bob"]);
+    app.agents[0].model = Some("native/gpt-6.2-sol".into());
+    app.hub.set_roster(vec!["ann".into(), "bob".into()]);
+    let last = |app: &App| app.entries.last().unwrap().text.clone();
+    let file = home.path().join("codex-login.json");
+    // a token without the plan's scope: the CLI revokes it, so /logout asks
+    std::fs::write(&file, r#"{"host_id":"fake","issuer":"https://auth.openai.com","access_token":"fake","scopes":[]}"#).unwrap();
+    app.submit("/logout codex");
+    assert!(last(&app).ends_with("Type /logout codex again in 60 s to confirm."), "{}", last(&app));
+    std::fs::write(&file, "{").unwrap();
+    app.submit("/logout codex");
+    assert!(last(&app).starts_with("/logout codex: "), "{}", last(&app));
+    // the sign-out runs; /stop @all ends it, and the next has its own stop
+    sign_in_fake(home.path());
+    let (tx, rx) = mpsc::channel();
+    app.tx = Some(tx);
+    app.submit("/logout codex");
+    app.submit("/logout codex");
+    assert!(app.logging_out && app.agents[0].signed_out);
+    let first = app.logout_stop.clone();
+    app.submit("/stop @all");
+    assert!(first.load(std::sync::atomic::Ordering::Relaxed));
+    let ev = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    app.handle(ev);
+    assert!(!app.logging_out);
+    app.submit("/logout codex");
+    app.submit("/logout codex");
+    assert!(!app.logout_stop.load(std::sync::atomic::Ordering::Relaxed) && !Arc::ptr_eq(&first, &app.logout_stop));
+    let ev = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    app.handle(ev);
+    // signed out: a wake waits; moved to Claude, ann works and is picked
+    sign_out_fake(home.path(), true);
+    app.tell(0, 5, "[collab] #5 @bob wrote to you".into());
+    assert!(app.agents[0].signed_out && app.held.len() == 1 && app.hub.signed_out() == ["ann"]);
+    app.agents[0].status = Status::Idle;
+    app.agents[0].limited = true;
+    app.set_model(0, "opus");
+    assert!(!app.agents[0].signed_out && app.hub.signed_out().is_empty() && app.held.is_empty());
+    assert_eq!(app.agents[0].queue.iter().map(|q| q.0).collect::<Vec<_>>(), [5]);
     models::HOME.set(None);
 }
 

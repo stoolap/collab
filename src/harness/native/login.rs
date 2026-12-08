@@ -543,6 +543,11 @@ pub(in crate::harness) fn plan_allowed() -> Result<bool, String> {
     Ok(kept()?.read()?.is_some_and(|r| r.access_token.is_some() && r.scopes.iter().any(|s| s == DIRECT)))
 }
 
+/// Whether a token is kept that `sign_out_at` revokes.
+pub(in crate::harness) fn has_token() -> Result<bool, String> {
+    Ok(kept()?.read()?.is_some_and(|r| r.refresh_token.is_some() || r.access_token.is_some()))
+}
+
 /// Whether the person signed out, and did not sign in since: not a
 /// sign-in that ended on its own (task 1007).
 pub(in crate::harness) fn signed_out() -> Result<bool, String> {

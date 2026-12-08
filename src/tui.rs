@@ -4700,6 +4700,8 @@ impl App {
         self.keep_picks();
         self.read_codex_efforts();
         self.fit_efforts();
+        // off a signed-out provider it may work, and be picked, again
+        self.sign_state();
     }
 
     /// Keeps the members' models and efforts for collab's next start.
@@ -5118,6 +5120,7 @@ impl App {
         let all = named.iter().any(|n| n == "all");
         if all {
             self.sign_in = None;
+            self.logout_stop.store(true, Ordering::Relaxed);
         }
         for i in 0..self.agents.len() {
             if all || named.contains(&self.agents[i].name) {
@@ -5215,24 +5218,49 @@ impl App {
             self.sign_stamp = (stamp, harness::login::Provider::Codex.signed_out());
         }
         let out = self.logging_out || self.sign_stamp.1;
-        let native = |i: usize| !self.agents[i].removed && self.provider_of(i).is_some();
-        if out == self.signed_out && (0..self.agents.len()).all(|i| !native(i) || self.agents[i].signed_out == out) {
+        // a member moved to another model follows its new one (astra #10582)
+        let want = |i: usize| out && !self.agents[i].removed && self.provider_of(i).is_some();
+        if out == self.signed_out && (0..self.agents.len()).all(|i| self.agents[i].signed_out == want(i)) {
             return;
         }
-        let natives: Vec<usize> = (0..self.agents.len()).filter(|&i| native(i)).collect();
+        let wants: Vec<bool> = (0..self.agents.len()).map(want).collect();
         self.signed_out = out;
-        for &i in &natives {
-            self.agents[i].signed_out = out;
+        let (mut names, mut newly, mut working, mut freed) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for (a, &w) in self.agents.iter_mut().zip(&wants) {
+            if !w && a.signed_out {
+                freed.push(a.name.clone());
+            }
+            if w && !a.signed_out {
+                newly.push(a.name.clone());
+                if matches!(a.status, Status::Working | Status::Asking) {
+                    working.push(a.name.clone());
+                }
+            }
+            a.signed_out = w;
+            if w {
+                names.push(a.name.clone());
+            }
         }
-        let names: Vec<String> = natives.iter().filter(|_| out).map(|&i| self.agents[i].name.clone()).collect();
-        self.hub.set_signed_out(names.clone());
-        for name in names {
+        self.hub.set_signed_out(names);
+        for name in newly {
             if let Err(e) = server::hand_over_reviews(&self.hub, &name) {
                 self.error(format!("could not give @{name}'s reviews to others: {e}"));
             }
         }
-        if !out && !self.waiting && !self.paused {
-            self.deliver_held();
+        // their turns stop, on a sign-out here or outside (astra #10582)
+        if !working.is_empty() {
+            self.interrupt(&working);
+        }
+        // what waited goes to those who may work again, once each; the
+        // rest waits on, and a person's message in it opens no window again
+        if !freed.is_empty() && !self.waiting && !self.paused {
+            let (go, wait) = std::mem::take(&mut self.held).into_iter().partition(|h| freed.contains(&h.0));
+            self.held = wait;
+            for (name, about, text) in go {
+                if let Some(i) = agents::find(&self.agents, &name) {
+                    self.tell(i, about, text);
+                }
+            }
         }
     }
 
@@ -5243,9 +5271,17 @@ impl App {
         let Some(provider) = harness::login::Provider::named(rest) else {
             return self.info(format!("/logout provider: {}", harness::login::Provider::ALL.map(|p| p.id()).join(", ")));
         };
-        if provider.signed_out() || !matches!(provider.ready(), Ok(true)) {
-            self.logout_ask = None;
-            return self.info(format!("{}: not signed in.", provider.id()));
+        // any kept token, as the CLI's sign-out revokes it (astra #10582)
+        match provider.has_token() {
+            Ok(true) => {}
+            Ok(false) => {
+                self.logout_ask = None;
+                return self.info(format!("{}: not signed in.", provider.id()));
+            }
+            Err(e) => {
+                self.logout_ask = None;
+                return self.error(format!("/logout {}: {e}", provider.id()));
+            }
         }
         let natives: Vec<usize> = (0..self.agents.len()).filter(|&i| !self.agents[i].removed && self.provider_of(i) == Some(provider)).collect();
         if !self.logout_ask.is_some_and(|(p, until)| p == provider && Instant::now() < until) {
@@ -5264,11 +5300,8 @@ impl App {
         let Some(tx) = self.tx.clone() else { return };
         self.logging_out = true;
         self.sign_state();
-        let named: Vec<String> =
-            natives.iter().filter(|&&i| matches!(self.agents[i].status, Status::Working | Status::Asking)).map(|&i| self.agents[i].name.clone()).collect();
-        if !named.is_empty() {
-            self.interrupt(&named);
-        }
+        // each sign-out its own stop: /stop @all and /quit end this one
+        self.logout_stop = Arc::new(AtomicBool::new(false));
         let stop = self.logout_stop.clone();
         let spawned = thread::Builder::new().name("logout".into()).spawn(move || {
             let _ = tx.send(Ev::SignedOut(provider, provider.sign_out(&stop)));

@@ -137,6 +137,14 @@ impl Provider {
         }
     }
 
+    /// Whether it keeps a token that `sign_out` revokes: also one without
+    /// the plan's scope, which `ready` does not count. Reads local state.
+    pub fn has_token(self) -> Result<bool, String> {
+        match self {
+            Self::Codex => native::login::has_token(),
+        }
+    }
+
     /// When its kept sign-in last changed, and its size: `signed_out`
     /// reads it again only then. None when it keeps none.
     pub fn changed_at(self) -> Option<(std::time::SystemTime, u64)> {
