@@ -653,9 +653,7 @@ impl Hub {
         // every wait, and the screen tells each (an @word that is no one's
         // name, as "@types/node", does not make it to no one)
         let person = author != SYSTEM && (kind == "say" || st.person.as_deref() == Some(author));
-        // the roster when collab runs the members, as a /killed one's slot stays
-        let member = |n: &String| n == "all" || st.roster.as_ref().map_or_else(|| st.agents.iter().any(|s| s.name == *n), |r| r.contains(n));
-        if person && !named.iter().any(member) {
+        if person && !named.iter().any(|n| addressed(&st, n)) {
             named.push("all".to_owned());
         }
         let mut each = |name: &str| {
@@ -1092,6 +1090,16 @@ impl Hub {
         role_of(&self.lock().roles, name)
     }
 
+    /// Whether `body` addresses a member or @all, as a post's wake reads it:
+    /// an @name quoted, in code or no member's addresses no one.
+    pub fn addresses(&self, body: &str) -> bool {
+        let scan = unquoted(body);
+        let st = self.lock();
+        let mut any = false;
+        for_each_mention(&scan, |n| any |= addressed(&st, n));
+        any
+    }
+
     /// Writes the online agents, comma separated, to `out`, each with its
     /// role and what it is doing if collab runs it: "bob (writer · Bash
     /// cargo test · 2m)". What it does is cut to 40 characters: every
@@ -1236,6 +1244,12 @@ pub fn for_each_mention(body: &str, mut f: impl FnMut(&str)) {
             i += 1;
         }
     }
+}
+
+/// Whether `@n` addresses someone: @all, or a member of the roster when
+/// collab runs the members (a /killed one's slot stays), else an agent.
+fn addressed(st: &State, n: &str) -> bool {
+    n == "all" || st.roster.as_ref().map_or_else(|| st.agents.iter().any(|s| s.name == n), |r| r.iter().any(|m| m == n))
 }
 
 /// `body` with what it quotes blanked: each `…`, "…" and “…” that closes, so

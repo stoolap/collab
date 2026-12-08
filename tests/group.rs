@@ -2187,6 +2187,13 @@ fn an_open_task_wakes_a_writer_only_when_one_is_named_so() {
     a.call("task", json!({"title": "seven"}));
     let (t, _) = c.call("read", json!({}));
     assert!(t.contains("@carol: task 7 is open"), "{t}");
+    // a package's @, a name in code or quoted names no one; @all names everyone
+    a.call("task", json!({"title": "Update @types/node"}));
+    a.call("task", json!({"title": "rename `@carol` in the docs"}));
+    a.call("task", json!({"title": "the \"@bob\" example"}));
+    a.call("task", json!({"title": "@all read the docs"}));
+    let w = whom(&mut a);
+    assert!(w.ends_with("\ncarol\ncarol\ncarol\ncarol\nNULL"), "{w}");
 }
 
 #[test]

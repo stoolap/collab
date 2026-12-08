@@ -1023,9 +1023,7 @@ impl Conn {
                 let others = self.hub.said_since(&self.name, seen);
                 // an open task from a non-writer wakes the writer with the
                 // least in hand, unless its title names whom it is for
-                let mut named = false;
-                hub::for_each_mention(&title, |_| named = true);
-                let wake = match a.claim || due.is_some() || named || self.hub.role(&self.name) == Some(Role::Writer) {
+                let wake = match a.claim || due.is_some() || self.hub.addresses(&title) || self.hub.role(&self.name) == Some(Role::Writer) {
                     true => None,
                     false => taker(&self.hub, &self.name, true),
                 };
