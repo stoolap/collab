@@ -1361,10 +1361,13 @@ const SIGN_EVERY: Duration = Duration::from_secs(1);
 /// Sends Ev::SignChanged when `stamp` (the kept sign-in's time and size)
 /// changes, looked at each `every`: a sign-in or sign-out in another
 /// session or the CLI moves the members without a message (task 1025).
-/// One stat each time, on a thread of its own; it ends with the screen.
+/// One stat each time, on a thread of its own; it ends at the first change
+/// after the screen has gone. The first stamp is read here, before it
+/// returns: a change made after that is seen, however late the thread
+/// starts (astra #10914).
 fn watch_sign_in(tx: Sender<Ev>, every: Duration, stamp: impl Fn() -> Option<(std::time::SystemTime, u64)> + Send + 'static) -> io::Result<()> {
+    let mut last = stamp();
     thread::Builder::new().name("sign-in".into()).spawn(move || {
-        let mut last = stamp();
         loop {
             thread::sleep(every);
             let now = stamp();

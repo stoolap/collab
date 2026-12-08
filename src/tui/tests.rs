@@ -5216,10 +5216,19 @@ fn a_sign_in_kept_outside_moves_the_members_with_no_message() {
     };
     app.sign_state();
     assert!(!app.agents[0].signed_out);
-    // the watch reads the record on a thread of its own, as `run` starts it
+    // the watch reads the record on a thread of its own, as `run` starts it;
+    // that thread's first look waits for `go`, sent only after the sign-out
+    // below: a change before the thread starts is seen (astra #10914)
     let (tx, rx) = mpsc::channel();
+    let (go_tx, go) = mpsc::channel::<()>();
+    let (go, here) = (std::sync::Mutex::new(Some(go)), std::thread::current().id());
     let dir = home.path().to_owned();
     super::watch_sign_in(tx, Duration::from_millis(10), move || {
+        if std::thread::current().id() != here
+            && let Some(go) = go.lock().unwrap().take()
+        {
+            go.recv().unwrap();
+        }
         models::HOME.set(Some(dir.clone()));
         harness::login::Provider::Codex.changed_at()
     })
@@ -5231,6 +5240,7 @@ fn a_sign_in_kept_outside_moves_the_members_with_no_message() {
     };
     // signed out in another session: ann stops, her review goes to bob
     sign_out_fake(home.path(), true);
+    go_tx.send(()).unwrap();
     next(&mut app);
     assert!(app.agents[0].signed_out && app.hub.signed_out() == ["ann"]);
     assert_eq!((reviews(&app, "ann"), reviews(&app, "bob")), (vec![], vec![1]));
