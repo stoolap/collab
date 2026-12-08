@@ -2865,7 +2865,11 @@ fn git_killed_by(dir: &Path, args: &[&str], limit: Duration, stop: Option<&Atomi
         }
         thread::sleep(Duration::from_millis(20));
     };
-    crate::proc::ended(pid);
+    // one left keeps its job on Windows, so its group can still be asked
+    // and ended
+    if !matches!(ran, Ran::Left(_)) {
+        crate::proc::ended(pid);
+    }
     ran
 }
 
@@ -2890,12 +2894,12 @@ mod tests {
         assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
     }
 
-    #[cfg(unix)]
     #[test]
     fn a_git_whose_group_cannot_be_ended_is_left_with_its_group_named() {
         let dir = tempfile::tempdir().unwrap();
-        // the group kill fails: git alone is killed, and its shell and
-        // sleeps, as a fetch's remote helper, still run (astra #8969)
+        // the group kill (on Windows the job's) fails: git alone is killed,
+        // and its shell and sleeps, as a fetch's remote helper, still run
+        // (astra #8969, #8996)
         let fail = |_| Err(io::Error::other("no kill"));
         let start = std::time::Instant::now();
         let ran = git_killed_by(dir.path(), &["-c", "alias.hang=!sleep 30 & sleep 30", "hang"], Duration::from_millis(300), None, fail);
@@ -2908,6 +2912,7 @@ mod tests {
             thread::sleep(Duration::from_millis(20));
         }
         assert!(!crate::proc::group_left(pgid), "a group kill ends it");
+        crate::proc::ended(pgid);
     }
 
     #[test]

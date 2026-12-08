@@ -74,8 +74,8 @@ pub fn kill_group(pid: u32) -> std::io::Result<()> {
 }
 
 /// Whether the group led by `pid` still has a process, its leader reaped
-/// first: a leader not reaped is still in it. On Windows a job ended has
-/// none.
+/// first: a leader not reaped is still in it. On Windows its job's count
+/// of processes; a query that fails says yes.
 pub fn group_left(pid: u32) -> bool {
     #[cfg(unix)]
     {
@@ -85,10 +85,7 @@ pub fn group_left(pid: u32) -> bool {
         found || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
     }
     #[cfg(windows)]
-    {
-        let _ = pid;
-        false
-    }
+    job::active(pid)
 }
 
 /// Each group a Job Object: the command starts suspended, joins its job,
@@ -102,8 +99,9 @@ mod job {
     use std::sync::Mutex;
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JobObjectExtendedLimitInformation, SetInformationJobObject, TerminateJobObject,
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation, QueryInformationJobObject,
+        SetInformationJobObject, TerminateJobObject,
     };
     use windows_sys::Win32::System::Threading::CREATE_SUSPENDED;
 
@@ -153,6 +151,19 @@ mod job {
             Some(&(_, job)) if unsafe { TerminateJobObject(job as HANDLE, 1) } == 0 => Err(io::Error::last_os_error()),
             _ => Ok(()),
         }
+    }
+
+    /// Whether `pid`'s job still has a process; a query that fails is
+    /// unknown, so yes. A job closed or never made has none.
+    pub fn active(pid: u32) -> bool {
+        let jobs = JOBS.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(&(_, job)) = jobs.iter().find(|(p, _)| *p == pid) else { return false };
+        // SAFETY: the handle is open until close takes it out; info is as
+        // large as the size given
+        let mut info: JOBOBJECT_BASIC_ACCOUNTING_INFORMATION = unsafe { std::mem::zeroed() };
+        let size = std::mem::size_of::<JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>() as u32;
+        let ok = unsafe { QueryInformationJobObject(job as HANDLE, JobObjectBasicAccountingInformation, (&raw mut info).cast(), size, std::ptr::null_mut()) };
+        ok == 0 || info.ActiveProcesses > 0
     }
 
     pub fn close(pid: u32) {
