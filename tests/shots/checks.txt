@@ -8,3 +8,8 @@ run "sleep 8" done
 close
 settle 2
 shot checks
+# the done card's Diff: the sheet of ann's change, Approve and Send back
+# under it
+click 861 237
+settle 2
+shot diff
