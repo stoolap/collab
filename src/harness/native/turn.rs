@@ -74,12 +74,16 @@ pub fn send(
 ) -> Result<responses::Usage, Error> {
     let (mut renewed, mut busy) = (false, BUSY.iter());
     loop {
+        // A sign-in can wait for the user. Check the plan's hold after
+        // that wait, immediately before this POST.
+        let token = login.access(stop).map_err(login_error)?;
+        if stop.load(Ordering::Relaxed) {
+            return Err(Error::Stopped);
+        }
         if held() {
-            (tried.status, tried.code) = (None, Some(super::USAGE_LIMIT.to_owned()));
+            tried.code = Some(super::USAGE_LIMIT.to_owned());
             return Err(Error::Status(429, responses::meaning(super::USAGE_LIMIT, None).unwrap_or_default()));
         }
-        // a sign-in that fails here sends nothing: no try
-        let token = login.access(stop).map_err(login_error)?;
         tried.tries += 1;
         (tried.status, tried.code) = (None, None);
         let bearer = format!("Bearer {token}");
@@ -522,9 +526,8 @@ impl Member<'_> {
         let held = || store.side_refused(session, super::USAGE_LIMIT, turn).unwrap_or(false);
         let (start, mut tried) = (Instant::now(), Tried::default());
         let got = send(self.url, self.login, self.session, body, self.stop, &held, &mut tried, on);
-        // held before its first try: no request went, none is counted
-        // (astra #9973)
-        if tried.tries == 0 && tried.code.as_deref() == Some(super::USAGE_LIMIT) {
+        // A hold or a failed sign-in before the first try sent no request.
+        if tried.tries == 0 {
             return got;
         }
         let row = store::Request { name: self.name, session: self.session, turn: self.turn, seq: self.seq, kind, model: set.model, effort: set.effort };
@@ -2022,6 +2025,43 @@ mod tests {
         assert_eq!(store.requests_in("s1").unwrap()[0], 3);
     }
 
+    #[test]
+    fn a_side_refusal_while_login_waits_prevents_the_main_post() {
+        struct Wait<F>(Option<F>);
+        impl<F: FnOnce() + Send> Login for Wait<F> {
+            fn access(&mut self, _: &AtomicBool) -> Result<String, super::super::auth::Failure> {
+                self.0.take().unwrap()();
+                Ok("signed-in".into())
+            }
+            fn refused(&mut self, _: &str, _: &AtomicBool) -> Result<bool, super::super::auth::Failure> {
+                Ok(false)
+            }
+        }
+        let db = stoolap::Database::open_in_memory().unwrap();
+        store::init_schema(&db).unwrap();
+        let store = Session::new(db.clone()).unwrap();
+        let (url, sent) = server(vec![Some(answer("must not be sent"))]);
+        let body = r#"{"error":{"code":"subscription_sharing_usage_limit_exceeded"}}"#;
+        let limit = format!("HTTP/1.1 429 No\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+        let (side, asked) = server(vec![Some(limit)]);
+        let mut login = Wait(Some(move || {
+            // The side question finishes before the fake sign-in returns.
+            let store = Session::new(db).unwrap();
+            let tools = RawValue::from_string("[]".into()).unwrap();
+            let mut token = super::super::auth::Token("side-token".into());
+            assert!(matches!(
+                aside(&side, &mut token, &store, "ann", "gpt-test", None, "Work.", &[], &tools, "s1", Duration::from_secs(5)),
+                Err(Error::Status(429, _))
+            ));
+        }));
+        let mut tried = Tried::default();
+        let held = || store.side_refused("s1", super::super::USAGE_LIMIT, 0).unwrap();
+        assert!(!held());
+        let got = send(&url, &mut login, "s1", b"{}", &AtomicBool::new(false), &held, &mut tried, |_| {});
+        assert!(matches!(got, Err(Error::Status(429, _))));
+        assert_eq!((asked.lock().unwrap().len(), sent.lock().unwrap().len(), tried.tries), (1, 0, 0));
+    }
+
     /// A sign-in that cannot give a token.
     struct NoSignIn;
 
@@ -2035,7 +2075,7 @@ mod tests {
     }
 
     #[test]
-    fn a_stop_in_the_wait_and_a_failed_sign_in_are_kept_as_what_they_were() {
+    fn a_stop_after_a_post_is_kept_but_a_failed_sign_in_before_a_post_is_not() {
         let store = db();
         let body = r#"{"error":{"code":"server_is_overloaded","message":"busy"}}"#;
         let busy = format!("HTTP/1.1 503 Busy\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
@@ -2078,6 +2118,6 @@ mod tests {
         m.stop = &stop;
         m.login = &mut login;
         assert!(matches!(m.request("turn", &set, b"{}", |_| {}), Err(Error::Failed(_))));
-        assert_eq!(requests(&store), ["ann | s1 | 1 | turn | gpt-test | NULL | 0 | 0 | 0 | 0 | NULL | failed | 0"]);
+        assert!(requests(&store).is_empty());
     }
 }

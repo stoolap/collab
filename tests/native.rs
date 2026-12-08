@@ -725,6 +725,7 @@ fn relogin(paths: &Paths, opts: &Options, fake: &Fake, home: &std::path::Path) {
     let (_, failed) = tell(&mut a, "Do not reopen the cancelled window.", paths, opts, &tx, &rx);
     assert!(failed.unwrap().contains("not signed in"));
     assert_eq!(fake.requests(), n);
+    assert_eq!(store.requests_in(&session).unwrap()[0], 0);
     a.kill();
 
     let (tx, rx) = channel();
@@ -751,6 +752,7 @@ fn relogin(paths: &Paths, opts: &Options, fake: &Fake, home: &std::path::Path) {
     reply.send(()).unwrap();
     assert!(turn(&mut a, &rx2, |_, _| {}).1.is_none());
     assert_eq!((fake.requests(), fake.lists()), (n + 1, lists));
+    assert_eq!(store.requests_in(&session).unwrap()[0], 1);
     let said = input(&fake.body(n));
     assert_eq!(said.iter().filter(|i| i.contains("Keep this before login.")).count(), 1);
 
@@ -771,5 +773,14 @@ fn relogin(paths: &Paths, opts: &Options, fake: &Fake, home: &std::path::Path) {
     let mut recent = Vec::new();
     opts.hub.as_ref().unwrap().read(|s| s.recent(100, &mut recent)).unwrap();
     assert_eq!(recent.iter().filter(|m| m.body == "sign-in effect once").count(), 1);
+
+    // Cancellation after a rejected POST still counts the request that went out.
+    let counted = store.requests_in(&session).unwrap()[0];
+    fake.then(Reply::Refuse(401, serde_json::json!({"error": {"code": "invalid_token"}})));
+    a.tell(0, "Cancel after the POST.".into(), paths, opts, 0, &tx).unwrap();
+    drop(wait_login(&mut a, &rx2));
+    assert!(turn(&mut a, &rx2, |_, _| {}).1.unwrap().contains("sign-in stopped"));
+    assert_eq!(fake.requests(), n + 5);
+    assert_eq!(store.requests_in(&session).unwrap()[0], counted + 1);
     a.kill();
 }
