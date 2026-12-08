@@ -228,9 +228,11 @@ pub fn post_form<'a>(url: &str, body: &[u8], stop: &'a AtomicBool, idle: Duratio
     send("POST", Some("application/x-www-form-urlencoded"), url, &[("User-Agent", USER_AGENT)], body, &[], stop, idle)
 }
 
-/// GETs `url`, as `post`.
-pub fn get<'a>(url: &str, stop: &'a AtomicBool, idle: Duration) -> Result<Response<'a>, Error> {
-    send("GET", None, url, &[("User-Agent", USER_AGENT)], &[], &[], stop, idle)
+/// GETs `url` with `headers`, as `post`.
+pub fn get<'a>(url: &str, headers: &[(&str, &str)], stop: &'a AtomicBool, idle: Duration) -> Result<Response<'a>, Error> {
+    let mut all = vec![("User-Agent", USER_AGENT)];
+    all.extend_from_slice(headers);
+    send("GET", None, url, &all, &[], &[], stop, idle)
 }
 
 #[allow(clippy::too_many_arguments)]

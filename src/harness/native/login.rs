@@ -304,7 +304,7 @@ fn finish(store: &Store, mut rec: Record, a: &Attempt, query: &str, stop: &Atomi
     }
     let g: Granted = serde_json::from_str(&text).map_err(|_| "the token answer is not as OpenAI's page has it")?;
     let id = g.id_token.as_deref().ok_or("the token answer has no ID token")?;
-    let (_, jwks) = call(http::get(&store.url("/.well-known/jwks.json"), stop, IDLE))?;
+    let (_, jwks) = call(http::get(&store.url("/.well-known/jwks.json"), &[], stop, IDLE))?;
     let jwks: Value = serde_json::from_str(&jwks).map_err(|_| "the authorization server's keys are not JSON")?;
     let who = verify(id, &jwks, &store.issuer, &client, &a.nonce, chrono::Utc::now().timestamp())?;
     if rec.subject.as_ref().is_some_and(|s| *s != who.sub) {

@@ -160,7 +160,8 @@ mod live {
     /// The smallest model, as real_codex runs.
     const MODEL: &str = "native/gpt-6-luna";
     /// The most requests one run may send; the proxy refuses the rest.
-    const MOST: usize = 10;
+    /// Task 937's second run: 4 with the models' GET (fable #9434).
+    const MOST: usize = 3;
 
     /// The local proxy: each request goes on to `service` as it came, and
     /// its answer comes back as it came, kept whole in `answers` once it
@@ -344,7 +345,22 @@ mod live {
     #[ignore = "a live request on the ChatGPT login: cargo test --test real_native -- --ignored"]
     fn a_native_member_takes_a_live_turn_with_a_shell_call() {
         // signed in, else the run stops before any request
-        auth::signed_in().unwrap_or_else(|why| panic!("{why}"));
+        let mut login = auth::signed_in().unwrap_or_else(|why| panic!("{why}"));
+
+        // the models the account lists (fable #9434), one GET, their ids
+        // only kept
+        let stop = AtomicBool::new(false);
+        let token = login.access(&stop).unwrap();
+        let mut res =
+            http::get(&format!("{}/models", auth::SERVICE), &[("Authorization", &format!("Bearer {token}"))], &stop, Duration::from_secs(30)).unwrap();
+        let text = res.text(1 << 20).unwrap();
+        assert_eq!(res.status, 200, "the models: HTTP {}", res.status);
+        let list: Value = serde_json::from_str(&text).unwrap();
+        let mut ids: Vec<&str> = list["data"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str()).collect();
+        ids.sort_unstable();
+        println!("real_native: models {ids:?}");
+        std::fs::write(fixtures().with_file_name("native_models.json"), serde_json::to_string_pretty(&ids).unwrap()).unwrap();
+
         let proxy = Proxy::start(auth::SERVICE.into());
         let _record = Record(&proxy);
 
@@ -395,22 +411,9 @@ mod live {
         let failed = turn(&mut a, &rx, |_| {});
         assert!(failed.is_none(), "turn 2 failed: {failed:?}");
 
-        // the compaction: the conversation and a compaction_trigger, one
-        // compaction item back; then a turn that sends it. Its result is
-        // asserted last, so the other checks run when it fails
-        a.compact().unwrap();
-        let mut compacted = false;
-        let compaction = turn(&mut a, &rx, |e| compacted |= matches!(e, AgentEvent::Compacted { .. }));
-        println!("real_native: the compaction: {compaction:?}, compacted {compacted}");
-        let mut text = String::new();
-        a.tell(0, "Reply with DONE only.".into(), &paths, &opts, 0, &tx).unwrap();
-        let failed = turn(&mut a, &rx, |e| {
-            if let AgentEvent::Text(t) = e {
-                text.push_str(t)
-            }
-        });
-        assert!(failed.is_none(), "the turn after the compaction failed: {failed:?}");
-        assert!(text.contains("DONE"), "the answer after the compaction: {text:?}");
+        // no compaction: this path refuses compaction_trigger (HTTP 400,
+        // subscription_sharing_unsupported_capability, param input; the
+        // first run of task 937)
         a.kill();
 
         // the member reads an answer's end before the service closes it:
@@ -421,7 +424,7 @@ mod live {
             std::thread::sleep(Duration::from_millis(50));
         }
         let answers = proxy.answers.lock().unwrap().clone();
-        assert!((5..=MOST).contains(&answers.len()), "{} requests", answers.len());
+        assert!((3..=MOST).contains(&answers.len()), "{} requests", answers.len());
         // the first answer's reasoning comes back encrypted, and the second
         // request, which sends it back, is answered
         let reasoning = events(split(&answers[0]).1).iter().any(|e| {
@@ -442,7 +445,6 @@ mod live {
         // the turn's second request, and turn 2's first, read the cache
         let cached = |i: usize| usage(split(&answers[i]).1).1;
         assert!(cached(1) > 0 && cached(2) > 0, "the prompt cache: request 2 read {}, request 3 read {}", cached(1), cached(2));
-        assert!(compaction.is_none() && compacted, "the compaction failed: {compaction:?}");
     }
 }
 
