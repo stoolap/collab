@@ -32,10 +32,10 @@
 .sf-col.sf-tray .sf-tray-card[data-waiting]::after { background: var(--sf-c-error); opacity: 1; }
 /* a process that ended on its own: red, dashed, apart from a wait's solid red (task 923) */
 .sf-col.sf-tray .sf-tray-card[data-tone='error']::after { background: repeating-linear-gradient(90deg, var(--sf-c-error) 0 6px, transparent 6px 10px); opacity: 1; }
-/* the arrows stand at the strip's edges, and a card's words start clear of them: the first and last card stay legible */
+/* the arrows stand at the strip's edges, over its faded ends and only while the pointer is on the cards: a card keeps
+   its whole width when they scroll (semih #10856), as padding every card for them left its words in a narrower box */
 .sf-col.sf-tray .sf-tray-chev.prev { left: 2px; }
 .sf-col.sf-tray .sf-tray-chev.next { right: 2px; }
-.sf-col.sf-tray:is(.more-l, .more-r) .sf-tray-card { padding-left: 30px; padding-right: 30px; }
 /* the time in a card's head ends clear of the ^ in its corner, and the context under it ends with it */
 .sf-tray-card:not([data-look='false']) > .sf-row:is([data-role='omp.tray.head'], [data-role='omp.tray.meta']) { padding-right: 8px; }
 /* A card's labels take their own width before the meter fills the rest.

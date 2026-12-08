@@ -1,0 +1,44 @@
+# Cards that scroll keep their whole width (task 1023, semih #10856), with
+# MEMBERS=claude,alex,bob,dan,eve,fay MODEL=native/gpt-6.2-sol: bob stays
+# native, the others run on opus; 6 fit at 1600, 4 at 1000 with arrows
+size 1600 700
+prefs search Chat width
+click 1157 298
+prefs close
+type "/model @claude anthropic/opus"
+key Return
+settle 1
+type "/model @alex anthropic/opus"
+key Return
+type "/model @dan anthropic/opus"
+key Return
+type "/model @eve anthropic/opus"
+key Return
+type "/model @fay anthropic/opus"
+key Return
+type "/role @dan writer"
+key Return
+type "/role @claude writer"
+key Return
+type "/role @alex writer"
+key Return
+type "/role @bob reviewer"
+key Return
+type "/effort @claude high"
+key Return
+type "/effort @alex high"
+key Return
+type "/effort @bob high"
+key Return
+settle 2
+click 118 565
+settle 1
+shot wide
+size 1000 700
+settle 1
+click 118 525
+settle 1
+shot narrow
+click 889 492
+settle 1
+shot scrolled
