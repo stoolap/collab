@@ -4833,6 +4833,8 @@ fn a_listed_native_model_moves_a_member_to_native_and_keeps_it_there() {
     use harness::native::models::{self, Model};
     let home = tempfile::tempdir().unwrap();
     let sol = Model { slug: "gpt-6.2-sol".into(), display_name: "GPT-6.2 Sol".into(), window: Some(500_000) };
+    // signed in here, whatever this machine's sign-in is (task 1005)
+    harness::native::login::sign_in_fake(home.path());
     std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&[sol]).unwrap()).unwrap();
     models::HOME.set(Some(home.path().to_owned()));
     let dir = tempfile::tempdir().unwrap();

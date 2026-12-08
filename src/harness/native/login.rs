@@ -516,7 +516,20 @@ fn listener(port: u16) -> Result<TcpListener, String> {
 }
 
 pub(in crate::harness) fn plan_allowed() -> Result<bool, String> {
-    Ok(Store::here()?.read()?.is_some_and(|r| r.access_token.is_some() && r.scopes.iter().any(|s| s == DIRECT)))
+    // a test's own collab home, as models::kept: the user's sign-in, or
+    // its absence, never reaches a test (task 1005)
+    #[cfg(test)]
+    let store = Store { dir: super::models::HOME.with_borrow(Clone::clone).ok_or("a test sets no collab home")?, issuer: ISSUER.to_owned() };
+    #[cfg(not(test))]
+    let store = Store::here()?;
+    Ok(store.read()?.is_some_and(|r| r.access_token.is_some() && r.scopes.iter().any(|s| s == DIRECT)))
+}
+
+/// A fake sign-in with the plan's scope, kept in a test's collab `dir`.
+#[cfg(test)]
+pub(crate) fn sign_in_fake(dir: &std::path::Path) {
+    let rec = Record { host_id: "fake".into(), access_token: Some("fake-token".into()), scopes: vec![DIRECT.into()], ..Record::default() };
+    Store { dir: dir.to_owned(), issuer: ISSUER.to_owned() }.write(&rec).unwrap();
 }
 
 fn list_models(store: &Store, stop: &AtomicBool) -> Result<Option<String>, String> {
