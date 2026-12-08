@@ -131,9 +131,22 @@ const PROJECT_DOC_MAX: usize = 32 * 1024;
 /// checkout `root`'s (a file kept out of git is only there). It is read
 /// once at the start, so the instructions stay the same for the session.
 fn project_doc(dir: &Path, root: &Path) -> Option<String> {
-    let text = [dir, root].iter().find_map(|d| std::fs::read_to_string(d.join("AGENTS.md")).ok().filter(|t| !t.trim().is_empty()))?;
-    let text = text.trim();
-    Some(text[..text.floor_char_boundary(PROJECT_DOC_MAX)].to_owned())
+    [dir, root].iter().find_map(|d| doc_start(&d.join("AGENTS.md")))
+}
+
+/// The first PROJECT_DOC_MAX bytes of the file at `path`, as text: no
+/// more of it is read. A character the limit cuts, or bytes that are not
+/// UTF-8, end the text before them. None for no file or no text.
+fn doc_start(path: &Path) -> Option<String> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path).ok()?.take(PROJECT_DOC_MAX as u64).read_to_end(&mut bytes).ok()?;
+    let valid = match std::str::from_utf8(&bytes) {
+        Ok(_) => bytes.len(),
+        Err(e) => e.valid_up_to(),
+    };
+    let text = std::str::from_utf8(&bytes[..valid]).ok()?.trim();
+    (!text.is_empty()).then(|| text.to_owned())
 }
 
 /// Starts member `l` on a thread of its own; its events come on `tx` as
@@ -570,10 +583,14 @@ mod tests {
         assert_eq!(project_doc(dir.path(), root.path()).as_deref(), Some("main rules"));
         std::fs::write(dir.path().join("AGENTS.md"), "worktree rules").unwrap();
         assert_eq!(project_doc(dir.path(), root.path()).as_deref(), Some("worktree rules"));
-        // a long file is cut at codex's limit, on a character's edge
-        std::fs::write(dir.path().join("AGENTS.md"), "é".repeat(PROJECT_DOC_MAX)).unwrap();
+        // a long file is read to codex's limit only; the limit falls in the
+        // middle of an é here, which goes whole
+        let long = format!("a{}", "é".repeat(PROJECT_DOC_MAX));
+        assert!(long.len() > 2 * PROJECT_DOC_MAX && !long.is_char_boundary(PROJECT_DOC_MAX));
+        std::fs::write(dir.path().join("AGENTS.md"), &long).unwrap();
         let cut = project_doc(dir.path(), root.path()).unwrap();
-        assert_eq!(cut.len(), PROJECT_DOC_MAX);
+        assert_eq!(cut.len(), PROJECT_DOC_MAX - 1);
+        assert!(long.starts_with(&cut));
     }
 
     #[test]
