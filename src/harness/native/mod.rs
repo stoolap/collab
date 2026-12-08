@@ -18,6 +18,7 @@
 
 pub mod group;
 pub mod http;
+pub mod patch;
 pub mod permit;
 pub mod responses;
 pub mod shell;
