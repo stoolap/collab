@@ -17,7 +17,6 @@
 //! worktrees or the shots a done card keeps only. It reads; it changes
 //! nothing. The text the model reads here is Simplified Technical English.
 
-use std::fs::File;
 use std::io::Read;
 use std::path::Path;
 
@@ -38,7 +37,16 @@ pub fn view(path: &str, dir: &Path, data: &Path, max: u64, stopped: &dyn Fn() ->
     if !inside {
         return Err(format!("{path} is not in a worktree or in the shots directory."));
     }
-    let mut file = File::open(&at).map_err(|e| format!("{path} cannot be read: {e}."))?;
+    if stopped() {
+        return Err("the person stopped the turn.".into());
+    }
+    // opened without a wait: a FIFO with no writer would block the open
+    // (astra #10170); its handle then shows it is no file
+    let mut open = std::fs::OpenOptions::new();
+    open.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut open, libc::O_NONBLOCK);
+    let mut file = open.open(&at).map_err(|e| format!("{path} cannot be read: {e}."))?;
     let meta = file.metadata().map_err(|e| format!("{path} cannot be read: {e}."))?;
     if !meta.is_file() {
         return Err(format!("{path} is not a file."));
@@ -144,13 +152,33 @@ mod tests {
         let (data, dir) = data();
         std::fs::write(dir.join("a.png"), [PNG, &vec![0; 3 * CHUNK]].concat()).unwrap();
         assert_eq!(view("a.png", &dir, data.path(), 1 << 20, &|| true).unwrap_err(), "the person stopped the turn.");
-        // set after the first chunk: the second look sees it
+        // set after the first chunk (one look before the open, one before
+        // each chunk): the third look sees it
         let looks = Cell::new(0);
         let stop = || {
             looks.set(looks.get() + 1);
-            looks.get() > 1
+            looks.get() > 2
         };
         assert_eq!(view("a.png", &dir, data.path(), 1 << 20, &stop).unwrap_err(), "the person stopped the turn.");
-        assert_eq!(looks.get(), 2);
+        assert_eq!(looks.get(), 3);
+    }
+
+    /// A FIFO with no writer neither blocks the open nor outlives /stop.
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_is_refused_at_once() {
+        let (data, dir) = data();
+        let fifo = std::ffi::CString::new(dir.join("f.png").to_str().unwrap()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let root = data.path().to_owned();
+        std::thread::spawn(move || {
+            let not = view("f.png", &dir, &root, 100, &on);
+            let stopped = view("f.png", &dir, &root, 100, &|| true);
+            let _ = tx.send((not, stopped));
+        });
+        let (not, stopped) = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("view blocked on the FIFO");
+        assert_eq!(not.unwrap_err(), "f.png is not a file.");
+        assert_eq!(stopped.unwrap_err(), "the person stopped the turn.");
     }
 }

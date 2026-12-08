@@ -461,22 +461,28 @@ fn retained(items: &[Box<RawValue>], summary: Box<RawValue>) -> Vec<Box<RawValue
 /// What a function call's output says once cut to fit the window.
 const CUT: &str = "The output was removed because it did not fit in the context window.";
 
-/// A copy of `items` with each image output (view_image) in place of a
-/// text that says the service refused it for `why`; none if they hold no
-/// image.
+/// A copy of `items` with each image output (view_image) the service has
+/// not taken yet in place of a text that says the service refused it for
+/// `why`; none if they hold no such image. An item of the model shows the
+/// service took each item before it (astra #10170).
 fn unseen(items: &[Box<RawValue>], why: &str) -> Option<Vec<Box<RawValue>>> {
     #[derive(Deserialize)]
     struct Out<'a> {
         #[serde(rename = "type")]
         kind: Cow<'a, str>,
         #[serde(default, borrow)]
+        role: Option<Cow<'a, str>>,
+        #[serde(default, borrow)]
         call_id: Option<Cow<'a, str>>,
         #[serde(default)]
         output: Option<Vec<serde::de::IgnoredAny>>,
     }
     let mut new = None;
-    for (i, raw) in items.iter().enumerate() {
+    for (i, raw) in items.iter().enumerate().rev() {
         let Ok(o) = serde_json::from_str::<Out>(raw.get()) else { continue };
+        if o.kind == "reasoning" || o.kind == "function_call" || o.role.as_deref() == Some("assistant") {
+            break;
+        }
         if o.kind != "function_call_output" || o.output.is_none() {
             continue;
         }
@@ -625,6 +631,8 @@ impl Member<'_> {
         let planning = set.mode == "plan";
         let mut last = String::new();
         let mut resent = false;
+        // the items before a resend without the new images, and why
+        let mut tried: Option<(Vec<Box<RawValue>>, String)> = None;
         loop {
             last.clear();
             let req = Request {
@@ -673,6 +681,35 @@ impl Member<'_> {
                 Event::Status(_) | Event::Code(_) => {}
             });
             drop(body);
+            // the request sent once more without the new images: through,
+            // it was they; it is kept so, and view_image refuses for the
+            // rest of the run. Else the 400 was not theirs: the items are
+            // as before (astra #10170)
+            if let Some((before, why)) = tried.take() {
+                if got.is_ok() {
+                    *self.no_images = Some(format!("the model's service refused an image in this session ({why})"));
+                    if let Err(e) = self.store.items_set(self.session, &items[..kept], None, None) {
+                        return self.end(format!("collab cannot keep the conversation: {e}"), &[], emit);
+                    }
+                } else {
+                    // unseen kept the length: what follows is the retry's
+                    let round = items.split_off(before.len());
+                    *items = before;
+                    items.extend(round);
+                }
+            } else if let Err(Error::Status(400, body)) = &got
+                && self.no_images.is_none()
+                && let Some(new) = unseen(items, &format!("HTTP 400: {body}"))
+            {
+                // an image the service refuses would refuse each request
+                // after it: the request goes once more with why in its
+                // place (fable #10129)
+                tried = Some((std::mem::replace(items, new), format!("HTTP 400: {body}")));
+                pending.clear();
+                said.clear();
+                thought.clear();
+                continue;
+            }
             // full before COMPACT_AT showed it (after a resume, context is
             // 0): compacted, the request goes once more
             if matches!(got, Err(Error::Full)) && !resent && self.auto {
@@ -684,24 +721,6 @@ impl Member<'_> {
                     return self.end(error, &items[kept..], emit);
                 }
                 kept = items.len();
-                continue;
-            }
-            // an image the service refuses would refuse each request after
-            // it: its outputs say why in its place, kept, and the request
-            // goes once more (fable #10129)
-            if let Err(Error::Status(400, body)) = &got
-                && self.no_images.is_none()
-                && let Some(new) = unseen(items, &format!("HTTP 400: {body}"))
-            {
-                *self.no_images = Some(format!("the model's service refused an image in this session (HTTP 400: {body})"));
-                if let Err(e) = self.store.items_set(self.session, &new, None, None) {
-                    return self.end(format!("collab cannot keep the conversation: {e}"), &[], emit);
-                }
-                *items = new;
-                kept = items.len();
-                pending.clear();
-                said.clear();
-                thought.clear();
                 continue;
             }
             let failed = match got {
@@ -798,6 +817,8 @@ impl Member<'_> {
         let limit = compact_at(set.window);
         // an answer with no summary is asked once more (fable #9487)
         let mut again = true;
+        // why a copy without the new images is sent
+        let mut refused: Option<String> = None;
         // the summary, and its request's row: the one items_set marks kept,
         // none when that row was lost (no other row is marked)
         let (summary, row) = loop {
@@ -855,7 +876,25 @@ impl Member<'_> {
                     }
                     continue;
                 }
+                // as the turn does: a copy without the new images goes once;
+                // the summary keeps no output, so nothing else changes
+                Err(Error::Status(400, body)) if refused.is_none() && self.no_images.is_none() => {
+                    let why = format!("HTTP 400: {body}");
+                    let sent = match &short {
+                        Some((s, _)) => &s[..],
+                        None => &items[from..],
+                    };
+                    let Some(copy) = unseen(sent, &why) else {
+                        return Err(format!("the compaction: {why}"));
+                    };
+                    short = Some((copy, short.as_ref().map_or(0, |(_, cut)| *cut)));
+                    refused = Some(why);
+                    continue;
+                }
                 Err(e) => return Err(format!("the compaction: {e}")),
+            }
+            if let Some(why) = refused.take() {
+                *self.no_images = Some(format!("the model's service refused an image in this session ({why})"));
             }
             // an answer that calls a tool is no summary, its text too
             match summary.filter(|s| !called && !s.trim().is_empty()) {
@@ -1854,6 +1893,61 @@ pub(super) mod tests {
         assert!(again.as_str().unwrap().starts_with("view_image refused: the model's service refused an image in this session (HTTP 400: "), "{again}");
         assert!(got[2..].iter().all(|r| !r.to_string().contains("input_image")));
         assert!(kept(&store).iter().all(|i| !i.contains("input_image")), "the store keeps the image");
+    }
+
+    /// astra #10170: a 400 for another cause changes no image: one the
+    /// service took stays and goes with no resend; a new one goes once
+    /// without it, and when that is refused too, stays as it was.
+    #[test]
+    fn a_400_for_another_cause_keeps_the_images() {
+        let (_data, dir) = worktree();
+        std::fs::write(dir.join("s.png"), b"\x89PNG\r\n\x1a\none").unwrap();
+        let body = r#"{"error":{"code":"subscription_sharing_unsupported_capability","param":"tools[2]"}}"#;
+        let refused =
+            format!("HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+        let view = Some(calls("c1", "view_image", serde_json::json!({"path": "s.png"})));
+        // taken: the model's next call follows it
+        let store = db();
+        let (url, got) = server(vec![view.clone(), Some(calls("c2", "nothing", serde_json::json!({}))), Some(refused.clone())]);
+        let r = turn(&url, &dir, &store, "auto", &AtomicBool::new(false), |_| {});
+        assert!(end(&r.events).1.contains("does not support tools[2]"), "{:?}", end(&r.events));
+        let got = got.lock().unwrap();
+        assert_eq!(got.len(), 3, "no resend");
+        let (first, last) = (got[1]["input"].as_array().unwrap(), got[2]["input"].as_array().unwrap());
+        assert_eq!(first[..], last[..first.len()], "the history goes as it was");
+        assert!(kept(&store).iter().any(|i| i.contains("input_image")));
+        // new, and refused without it as well
+        let store = db();
+        let (url, got) = server(vec![view, Some(refused.clone()), Some(refused)]);
+        let r = turn(&url, &dir, &store, "auto", &AtomicBool::new(false), |_| {});
+        assert!(end(&r.events).0);
+        let got = got.lock().unwrap();
+        assert_eq!(got.len(), 3, "one resend");
+        assert!(got[1].to_string().contains("input_image") && !got[2].to_string().contains("input_image"));
+        assert!(kept(&store).iter().any(|i| i.contains("input_image")), "the store keeps the image");
+        assert!(texts(&r.items).iter().any(|i| i.contains("input_image")), "the conversation keeps the image");
+    }
+
+    /// astra #10170: a compaction's request refused for a new image goes
+    /// once more without it; the summary keeps no output.
+    #[test]
+    fn a_compaction_refused_for_an_image_goes_once_more_without_it() {
+        let (_data, dir) = worktree();
+        std::fs::write(dir.join("s.png"), b"\x89PNG\r\n\x1a\none").unwrap();
+        let store = db();
+        let body = r#"{"error":{"code":"subscription_sharing_unsupported_capability","message":"no images"}}"#;
+        let refused =
+            format!("HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+        let full = sse(&[serde_json::json!({"type": "response.failed", "response": {"error": {"code": "context_length_exceeded", "message": "too long"}}})]);
+        let view = Some(calls("c1", "view_image", serde_json::json!({"path": "s.png"})));
+        let (url, got) = server(vec![view, Some(full), Some(refused), Some(summed(&[], "sum")), Some(answer("ok"))]);
+        let r = turn(&url, &dir, &store, "auto", &AtomicBool::new(false), |_| {});
+        assert_eq!(end(&r.events), (false, ""));
+        let got = got.lock().unwrap();
+        assert_eq!(got.len(), 5);
+        assert!(got[2].to_string().contains("input_image"), "the compaction sends the image");
+        assert!(!got[3].to_string().contains("input_image"), "and once more without it");
+        assert!(kept(&store).iter().all(|i| !i.contains("input_image")));
     }
 
     #[test]
