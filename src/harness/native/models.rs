@@ -111,6 +111,8 @@ pub(super) fn refresh_in(home: &Path, url: &str, login: &mut dyn Login, stop: &A
 #[cfg(test)]
 thread_local! {
     /// A test's own collab home for `kept`: the tests share one environment.
+    /// With none set, a test sees no list: the user's own never reaches it
+    /// (task 947).
     pub(crate) static HOME: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -118,10 +120,10 @@ thread_local! {
 /// file: never listed, or signed out.
 pub fn kept() -> Arc<[Model]> {
     #[cfg(test)]
-    if let Some(home) = HOME.with_borrow(Clone::clone) {
-        return kept_at(&home.join(FILE));
-    }
-    crate::paths::collab_home().map_or_else(|_| Arc::from([]), |h| kept_at(&h.join(FILE)))
+    let home = HOME.with_borrow(Clone::clone);
+    #[cfg(not(test))]
+    let home = crate::paths::collab_home().ok();
+    home.map_or_else(|| Arc::from([]), |h| kept_at(&h.join(FILE)))
 }
 
 fn kept_at(path: &Path) -> Arc<[Model]> {
