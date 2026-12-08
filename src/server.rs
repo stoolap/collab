@@ -1099,9 +1099,20 @@ impl Conn {
                 let branch = match pr {
                     Some(n) => {
                         let r = format!("refs/collab/pr/{n}");
-                        if git(&self.root, &["fetch", "--quiet", "origin", &format!("+pull/{n}/head:{r}")]).is_none() {
-                            let _ = write!(b.text, "PR #{n}: git fetch origin pull/{n}/head failed");
-                            return Ok(Some(false));
+                        match git_within(&self.root, &["fetch", "--quiet", "origin", &format!("+pull/{n}/head:{r}")], FETCH_TIME) {
+                            Some(true) => {}
+                            Some(false) => {
+                                let _ = write!(b.text, "PR #{n}: git fetch origin pull/{n}/head failed");
+                                return Ok(Some(false));
+                            }
+                            None => {
+                                let _ = write!(
+                                    b.text,
+                                    "PR #{n}: git fetch origin pull/{n}/head took more than {} s and was stopped. Call done again.",
+                                    FETCH_TIME.as_secs()
+                                );
+                                return Ok(Some(false));
+                            }
                         }
                         r
                     }
@@ -2785,6 +2796,34 @@ pub fn merge_on_ready(hub: Arc<Hub>, paths: Paths) -> io::Result<thread::JoinHan
 }
 
 /// Runs git in `dir`; its trimmed output when it succeeds.
+/// The most a fetch of a pull request's head may take: a member's call
+/// waits on it, and a native member's turn too.
+const FETCH_TIME: Duration = Duration::from_secs(60);
+
+/// Runs git in `dir` with `args` for at most `limit`: whether it
+/// succeeded, or None when it took longer and was stopped with what it
+/// started (a fetch's remote helper).
+fn git_within(dir: &Path, args: &[&str], limit: Duration) -> Option<bool> {
+    let mut cmd = std::process::Command::new("git");
+    cmd.arg("-C").arg(dir).args(args).env("GIT_TERMINAL_PROMPT", "0");
+    cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    let Ok(mut child) = crate::proc::spawn_group(&mut cmd) else { return Some(false) };
+    let end = std::time::Instant::now() + limit;
+    let ok = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Some(status.success()),
+            Ok(None) if std::time::Instant::now() < end => thread::sleep(Duration::from_millis(20)),
+            _ => {
+                let _ = crate::proc::kill_groups(&[child.id()], false);
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+    crate::proc::ended(child.id());
+    ok
+}
+
 pub(crate) fn git(dir: &Path, args: &[&str]) -> Option<String> {
     // a fetch that wants credentials fails, never waits on a prompt
     let o = std::process::Command::new("git").arg("-C").arg(dir).args(args).env("GIT_TERMINAL_PROMPT", "0").output().ok()?;
@@ -2794,6 +2833,17 @@ pub(crate) fn git(dir: &Path, args: &[&str]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_git_call_past_its_limit_is_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(git_within(dir.path(), &["--version"], Duration::from_secs(10)), Some(true));
+        assert_eq!(git_within(dir.path(), &["no-such-command"], Duration::from_secs(10)), Some(false));
+        // a command that hangs, as a fetch on a network that never answers
+        let start = std::time::Instant::now();
+        assert_eq!(git_within(dir.path(), &["-c", "alias.hang=!sleep 30", "hang"], Duration::from_millis(300)), None);
+        assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
+    }
 
     #[test]
     fn a_local_member_joins_calls_tools_and_leaves_with_its_read_kept() {
