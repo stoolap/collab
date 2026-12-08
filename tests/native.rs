@@ -435,7 +435,7 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
             429,
             "subscription_sharing_usage_limit_exceeded",
             "",
-            "used up (subscription_sharing_usage_limit_exceeded). Manage usage: https://chatgpt.com/settings/usage",
+            "used up (subscription_sharing_usage_limit_exceeded). Manage ChatGPT usage: https://chatgpt.com/settings/usage",
         ),
         (400, "subscription_sharing_unsupported_capability", "tools", "does not support tools"),
         (401, "subscription_sharing_invalid_user", "", "refused the login (request id req-1)"),

@@ -2277,9 +2277,6 @@ impl App {
         if let Some(map) = self.activity_map() {
             rows.push(map);
         }
-        if members.iter().any(|a| a.harness.features().prefix == "native/") {
-            rows.push(ui::text(ui::span(crate::harness::native::MANAGE_USAGE_LABEL).href(crate::harness::native::MANAGE_USAGE)).key("manage-usage").into());
-        }
         let mut list = ui::list().key("members").on_select(|id| Msg::SpendDetail(id.rsplit('.').next().and_then(|n| n.parse().ok()).unwrap_or(usize::MAX)));
         for (i, a) in self.spend_members() {
             let shown = self.spend_detail == Some(i);
@@ -2298,6 +2295,9 @@ impl App {
             }
         }
         rows.push(list.into());
+        if members.iter().any(|a| a.harness.features().prefix == "native/") {
+            rows.push(ui::text(ui::span(crate::harness::native::MANAGE_USAGE_LABEL).href(crate::harness::native::MANAGE_USAGE)).key("manage-usage").into());
+        }
         rows
     }
 

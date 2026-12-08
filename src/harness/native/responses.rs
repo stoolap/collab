@@ -116,7 +116,7 @@ pub(super) fn meaning(code: &str, param: Option<&str>) -> Option<String> {
     Some(match code {
         // the code stays in the text: collab then sends nothing until the
         // person chooses Retry, and guesses no reset time (tui retry_after)
-        super::USAGE_LIMIT => format!("the ChatGPT plan's usage is used up ({code}). Manage usage: {}", super::MANAGE_USAGE),
+        super::USAGE_LIMIT => format!("the ChatGPT plan's usage is used up ({code}). {}: {}", super::MANAGE_USAGE_LABEL, super::MANAGE_USAGE),
         super::USAGE_UNAVAILABLE | "subscription_sharing_user_unavailable" => format!("ChatGPT plan usage is not available now ({code})"),
         "subscription_sharing_user_not_eligible" => "this ChatGPT account cannot use its plan in collab".into(),
         "subscription_sharing_unsupported_capability" => {
@@ -471,7 +471,7 @@ mod tests {
             (
                 429,
                 error("subscription_sharing_usage_limit_exceeded", ""),
-                "used up (subscription_sharing_usage_limit_exceeded). Manage usage: https://chatgpt.com/settings/usage",
+                "used up (subscription_sharing_usage_limit_exceeded). Manage ChatGPT usage: https://chatgpt.com/settings/usage",
             ),
             (503, error("subscription_sharing_usage_unavailable", ""), "not available now"),
             (503, error("subscription_sharing_user_unavailable", ""), "not available now (subscription_sharing_user_unavailable)"),

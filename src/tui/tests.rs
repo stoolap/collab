@@ -1563,7 +1563,7 @@ fn spend_draws_the_costs_the_limits_and_who_worked_when() {
         "Spent $13.50   a merge $3.15 (mean of 4)",
         "5-hour limit  ████████████████░░░░ 80%",
         "@alice   ██",
-        "Manage usage: https://chatgpt.com/settings/usage",
+        "Manage ChatGPT usage: https://chatgpt.com/settings/usage",
     ] {
         assert!(text.contains(said), "{said}\n{text}");
     }
@@ -1572,7 +1572,32 @@ fn spend_draws_the_costs_the_limits_and_who_worked_when() {
     assert!(bob.contains("$2.20") && alice.contains("$4.90 + plan"), "{text}");
     let value_end = |row: &str| Span::raw(row.trim_end_matches('│').trim_end()).width();
     assert_eq!(value_end(bob), value_end(alice));
+    assert!(text.find(alice).unwrap() < text.find("Manage ChatGPT usage").unwrap(), "{text}");
     assert!(!text.contains("3.4M in"));
+}
+
+#[test]
+fn spend_places_the_chatgpt_link_after_members_without_moving_their_click_targets() {
+    let mut app = App::offline(&["alice", "bob", "carol", "dave"]);
+    app.agents[2].tokens = [1, 100, 50, 20];
+    app.submit("/spend");
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+    let mut draw = |app: &App| {
+        term.draw(|f| app.draw(f)).unwrap();
+        buffer_text(term.backend().buffer(), false)
+    };
+    let label = "Manage ChatGPT usage";
+    assert!(!draw(&app).contains(label));
+    for a in &mut app.agents[2..] {
+        a.harness = harness::Kind::Native;
+    }
+    let text = draw(&app);
+    let row = |needle: &str| text.lines().position(|l| l.contains(needle)).unwrap() as u16;
+    assert!(row("@carol ·") < row("@dave ·") && row("@dave ·") < row(label), "{text}");
+    app.handle(Ev::Click(20, row(label)));
+    assert_eq!(app.spend_detail, None);
+    app.handle(Ev::Click(20, row("@carol ·")));
+    assert_eq!(app.spend_detail, Some(2), "{text}");
 }
 
 #[test]
@@ -3601,7 +3626,8 @@ fn the_chatgpt_plan_s_usage_limit_holds_the_member_until_retry() {
     app.agent_event(0, AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: "API Error: 529 Overloaded".into() });
     assert_eq!(app.retries.get("alice"), Some(&1));
     app.agents[0].status = Status::Working;
-    let error = "HTTP 429: the ChatGPT plan's usage is used up (subscription_sharing_usage_limit_exceeded). Manage usage: https://chatgpt.com/settings/usage";
+    let error =
+        "HTTP 429: the ChatGPT plan's usage is used up (subscription_sharing_usage_limit_exceeded). Manage ChatGPT usage: https://chatgpt.com/settings/usage";
     app.agent_event(0, AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: error.into() });
     // no timer and no reset time guessed: it waits for the person
     let ix = app.entries.iter().rposition(|e| e.topic == "failed").unwrap();

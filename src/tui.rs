@@ -6590,9 +6590,6 @@ impl App {
                         stats.push(Span::styled(format!(" (mean of {})", v.len()), dim));
                     }
                     lines.push(Line::from(stats));
-                    if members.iter().any(|a| a.harness.features().prefix == "native/") {
-                        lines.push(Line::raw(format!("{}: {}", harness::native::MANAGE_USAGE_LABEL, harness::native::MANAGE_USAGE)));
-                    }
                     // the account's limits as the last call left them
                     for l in &self.limits {
                         let color = if l.used >= 0.9 {
@@ -6681,6 +6678,18 @@ impl App {
                         if shown && let Some(text) = requests(a) {
                             for line in wrap(&text, w.saturating_sub(4).max(1)) {
                                 lines.push(Line::styled(format!("    {line}"), dim));
+                                spend_hits.push(None);
+                            }
+                        }
+                    }
+                    if members.iter().any(|a| a.harness.features().prefix == "native/") {
+                        let link = format!("{}: {}", harness::native::MANAGE_USAGE_LABEL, harness::native::MANAGE_USAGE);
+                        if link.len() <= w {
+                            lines.push(Line::raw(link));
+                            spend_hits.push(None);
+                        } else {
+                            for line in wrap(&link, w.max(1)) {
+                                lines.push(Line::raw(line));
                                 spend_hits.push(None);
                             }
                         }

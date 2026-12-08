@@ -455,7 +455,7 @@ fn with_no_browser_a_pasted_address_alone_signs_in() {
     assert_eq!(
         attempt("at-2", json!(SCOPE), &str::to_owned),
         format!(
-            "You're using your ChatGPT plan. Eligible requests in collab use your plan. ChatGPT manages this usage separately from collab. Manage usage: {}.\nSigned in as a@example.com.",
+            "You're using your ChatGPT plan. Eligible requests in collab use your plan. ChatGPT manages this usage separately from collab. Manage ChatGPT usage: {}.\nSigned in as a@example.com.",
             crate::harness::native::MANAGE_USAGE
         )
     );

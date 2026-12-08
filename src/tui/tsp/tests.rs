@@ -56,9 +56,11 @@ fn a_native_member_shows_the_chatgpt_plan_and_usage_link() {
     assert!(card.contains("Using ChatGPT plan") && card.contains(crate::harness::native::MANAGE_USAGE), "{card}");
     app.panel = Some((Panel::Spend, 0));
     let view = |app: &App| app.spend().iter().map(|n| n.to_json().to_string()).collect::<String>();
+    let label = "Manage ChatGPT usage";
     let counts = "16K in, 15K cached, 324 out in 1 request";
     let screen = view(&app);
     assert!(screen.contains("ChatGPT plan") && screen.contains(crate::harness::native::MANAGE_USAGE), "{screen}");
+    assert!(screen.find("ChatGPT plan").unwrap() < screen.find(label).unwrap(), "{screen}");
     assert!(!screen.contains(counts), "{screen}");
     app.on_msg(Msg::SpendDetail(0));
     assert!(view(&app).contains(counts));
@@ -68,6 +70,8 @@ fn a_native_member_shows_the_chatgpt_plan_and_usage_link() {
     app.on_msg(Msg::ClosePanel);
     app.on_msg(Msg::Spend);
     assert!(!view(&app).contains(counts));
+    app.agents[0].harness = crate::harness::Kind::Claude;
+    assert!(!view(&app).contains(label));
 }
 
 #[test]
