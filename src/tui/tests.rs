@@ -997,6 +997,36 @@ fn a_codex_member_s_plan_mode_call_makes_its_next_turn_a_plan_mode_one() {
 }
 
 #[test]
+fn a_restart_between_the_plan_mode_call_and_the_plan_post_keeps_plan_mode() {
+    let tmp = tempfile::tempdir().unwrap();
+    let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
+    paths.make_data().unwrap();
+    let db = stoolap::Database::open(&paths.dsn).unwrap();
+    crate::store::init_schema(&db).unwrap();
+    let hub = Arc::new(Hub::new(crate::store::Session::new(db).unwrap()).unwrap());
+    let mut ann = crate::server::Local::join(hub.clone(), &paths, "ann").unwrap();
+    let (text, err) = ann.call("plan_mode", None, "c1", &std::sync::atomic::AtomicBool::new(false));
+    assert!(!err, "{text}");
+    drop(ann);
+    // collab stops before the screen sees the call: the next start finds
+    // ann in plan mode, though no plan of hers waits
+    assert!(!hub.write(|s| s.planning("ann")).unwrap());
+    assert!(kept_planning(&paths, &hub, "ann"));
+    // a rename takes the mode with it
+    paths.rename_kept("ann", "bea").unwrap();
+    assert!(!kept_planning(&paths, &hub, "ann") && kept_planning(&paths, &hub, "bea"));
+    // her plan approved, the next start finds her out of it
+    let mut app = App::offline(&["bea"]);
+    app.hub = hub.clone();
+    app.paths = paths;
+    crate::server::plan(&app.hub, "bea", "1. split the parser").unwrap();
+    let last = app.hub.write(|s| s.last_ids()).unwrap().0;
+    let id = (1..=last).rev().find(|&id| app.hub.write(|s| s.plan(id)).unwrap().is_some()).expect("no plan posted");
+    assert_eq!(app.plan_settled(id, true), Some(true));
+    assert!(!kept_planning(&app.paths, &app.hub, "bea"));
+}
+
+#[test]
 fn a_plan_mode_exit_is_a_plan_post_and_the_persons_approval_ends_plan_mode() {
     let mut app = App::offline(&["alice", "bob"]);
     app.hub.set_person("semih");

@@ -1490,8 +1490,14 @@ impl Conn {
                 Ok(Some(true))
             }
             // a Codex member's way in: the TUI sees the call and starts its
-            // next turn in plan mode
+            // next turn in plan mode; the marker keeps the mode across a
+            // restart before the plan is posted
             "plan_mode" if self.codex => {
+                let file = crate::paths::planning_file(&self.data, &self.name);
+                if let Err(e) = file.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&file, "")) {
+                    let _ = write!(b.text, "plan_mode refused: collab cannot keep the plan mode: {e}");
+                    return Ok(Some(false));
+                }
                 b.text.push_str("collab starts your next turn in plan mode: end this turn now");
                 Ok(Some(true))
             }

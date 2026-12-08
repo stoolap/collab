@@ -171,8 +171,23 @@ impl Paths {
                 .collect();
             whole(&self.data.join(file), &lines.concat())?;
         }
-        Ok(())
+        self.move_planning(old, new)
     }
+
+    /// Moves member `old`'s plan mode marker to `new`, when it has one.
+    pub fn move_planning(&self, old: &str, new: &str) -> io::Result<()> {
+        match std::fs::rename(planning_file(&self.data, old), planning_file(&self.data, new)) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
+}
+
+/// The marker that holds member `name` in plan mode from its plan_mode
+/// call until its plan is approved: a restart before its plan post keeps
+/// the mode.
+pub fn planning_file(data: &Path, name: &str) -> PathBuf {
+    data.join("planning").join(name)
 }
 
 /// Writes `text` to `path` whole or not at all: a stop mid-write leaves

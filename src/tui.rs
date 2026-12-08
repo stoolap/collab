@@ -857,6 +857,16 @@ fn finish_rename(paths: &Paths, hub: &Hub) -> io::Result<Option<(String, String)
     Ok(Some((old, new)))
 }
 
+/// Whether member `n` starts in plan mode: a plan of its own waits, or
+/// it called plan_mode and a restart came before its plan post.
+fn kept_planning(paths: &Paths, hub: &Hub, n: &str) -> bool {
+    let waits = hub.write(|s| s.planning(n)).unwrap_or_else(|e| {
+        crate::log!("collab: @{n}'s plan: {e}");
+        false
+    });
+    waits || crate::paths::planning_file(&paths.data, n).exists()
+}
+
 /// Runs the screen until the user quits. Returns whether the user asked
 /// for /restart.
 pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bool> {
@@ -929,11 +939,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options) -> io::Result<bo
                 Ok((turns, base)) => a.carry(&turns, base),
                 Err(e) => crate::log!("collab: @{n}'s turns: {e}"),
             }
-            // a plan waiting holds it in plan mode across a restart
-            a.planning = hub.write(|s| s.planning(n)).unwrap_or_else(|e| {
-                crate::log!("collab: @{n}'s plan: {e}");
-                false
-            });
+            a.planning = kept_planning(&paths, &hub, n);
             // told its new name, as /rename tells it
             // (kept: a restart before its next start does not lose it)
             a.renamed_from = agents::kept_renamed(&paths, n);
@@ -2390,6 +2396,13 @@ impl App {
                 return None;
             }
         };
+        // approved: its plan_mode call holds it in plan mode no more
+        if ok
+            && let Err(e) = std::fs::remove_file(crate::paths::planning_file(&self.paths.data, &author))
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            self.error(format!("could not take @{author} out of plan mode for the next start: {e}"));
+        }
         if ok
             && let Some(a) = self.agents.iter_mut().find(|a| a.name == author)
             && let Err(e) = a.leave_plan(&self.opts)
@@ -4893,6 +4906,9 @@ impl App {
             return self.error(undone(&self.paths, back, format!("keeping the members: {e}")));
         }
         self.paths.end_rename();
+        if let Err(e) = self.paths.move_planning(old, new) {
+            self.error(format!("could not keep @{new}'s plan mode for the next start: {e}"));
+        }
         let a = &mut self.agents[i];
         new.clone_into(&mut a.name);
         a.dir = dir;
