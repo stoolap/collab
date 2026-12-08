@@ -3433,6 +3433,16 @@ fn a_done_task_keeps_the_native_requests_since_its_claim_as_tokens() {
     app.hub.write(row("s2"));
     app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
     assert_eq!(app.agents[0].tokens, [150, 120, 21]);
+    // /clear: none before the new session's first request
+    assert!(app.agents[0].clear());
+    assert_eq!(app.agents[0].tokens, [0; 3]);
+    // a move to Claude leaves the native session's behind
+    app.agents[0].model = Some("native/gpt-6.2-sol".into());
+    app.agent_event(0, AgentEvent::Session("s2".into()));
+    assert_eq!(app.agents[0].tokens, [150, 120, 21]);
+    app.set_model(0, "opus");
+    assert_eq!((app.agents[0].harness, app.agents[0].tokens), (harness::Kind::Claude, [0; 3]));
+    assert!(!spent(&app.agents[0]).contains("in,"));
 }
 
 #[test]

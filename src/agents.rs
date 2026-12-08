@@ -637,6 +637,8 @@ impl Agent {
                 self.status = Status::Exited;
             }
             self.session = None;
+            // its tokens were the session's
+            self.tokens = [0; 3];
             self.compacted_context = None;
             // nor does it go back to the conversation it joined from: a
             // move back would fork that one again, from before the group
@@ -671,6 +673,7 @@ impl Agent {
         // else its next message does, on a new conversation
         self.kill();
         self.session = None;
+        self.tokens = [0; 3];
         self.origin = None;
         self.rewind_at = None;
         self.cache = None;
