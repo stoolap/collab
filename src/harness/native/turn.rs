@@ -855,6 +855,30 @@ mod tests {
     }
 
     #[test]
+    fn a_call_is_run_by_its_name_whatever_its_namespace_and_sent_back_as_it_came() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = db();
+        let shell = |id: &str, ns: Option<&str>| {
+            let mut call = serde_json::json!({"type": "function_call", "call_id": id, "name": "shell", "arguments": serde_json::json!({"command": format!("echo {id}")}).to_string()});
+            if let Some(ns) = ns {
+                call["namespace"] = ns.into();
+            }
+            call
+        };
+        let three = [shell("c1", None), shell("c2", Some("")), shell("c3", Some("functions"))];
+        let items: Vec<Value> = three.iter().map(|c| serde_json::json!({"type": "response.output_item.done", "item": c})).collect();
+        let (url, got) = server(vec![Some(sse(&[items[0].clone(), items[1].clone(), items[2].clone(), done(50)])), Some(answer("ok"))]);
+        let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
+        assert_eq!(end(&r.events), (false, ""));
+        let reqs = got.lock().unwrap();
+        for (c, id) in three.iter().zip(["c1", "c2", "c3"]) {
+            assert_eq!(output(&reqs[1], id), format!("exit code: 0\n{id}\n"));
+            // the call goes back with its namespace, as the service sent it
+            assert!(reqs[1]["input"].as_array().unwrap().contains(c), "{id}: {}", reqs[1]["input"]);
+        }
+    }
+
+    #[test]
     fn read_and_query_are_run_and_not_kept() {
         let dir = tempfile::tempdir().unwrap();
         let store = db();

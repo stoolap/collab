@@ -205,11 +205,12 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     unsafe { std::env::set_var("CODEX_HOME", &codex) };
     let not = collab::harness::native::auth::login().err();
     assert_eq!(not.as_deref(), Some(collab::harness::native::auth::NOT_SIGNED_IN));
+    // a local url with no token (the pilot's proxy) takes the login too
+    unsafe { std::env::set_var("COLLAB_NATIVE_URL", &fake.url) };
+    let not = collab::harness::native::auth::login().err();
+    assert_eq!(not.as_deref(), Some(collab::harness::native::auth::NOT_SIGNED_IN));
     // a fake token whose requests go to the fake service
-    unsafe {
-        std::env::set_var("COLLAB_NATIVE_URL", &fake.url);
-        std::env::set_var("COLLAB_NATIVE_TOKEN", "fake-token");
-    }
+    unsafe { std::env::set_var("COLLAB_NATIVE_TOKEN", "fake-token") };
     let root = tmp.path().join("repo");
     std::fs::create_dir(&root).unwrap();
     let paths = Paths::new(root.clone(), tmp.path().join("sock"));
@@ -260,6 +261,17 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     hub.read(|s| s.recent(50, &mut recent)).unwrap();
     let posts = recent.iter().filter(|m| m.author == "alice" && m.body == "from the fake").count();
     assert_eq!(posts, 1, "{:?}", recent.iter().map(|m| (&m.author, &m.body)).collect::<Vec<_>>());
+
+    // a name not in the list, and wait, are refused and run nothing
+    for (id, name) in [("w1", "wait"), ("u1", "nope")] {
+        fake.then(Reply::Sse(call(id, name, serde_json::json!({}))));
+        fake.then(Reply::Sse(answer("refused")));
+        let n = fake.requests();
+        let (text, failed) = tell(&mut a, "Call it.", &paths, &opts, &tx, &rx);
+        assert!(failed.is_none(), "{name}: {text:?} {failed:?}");
+        let out = input(&fake.body(n + 1)).into_iter().find(|i| i.contains(&format!(r#""call_id":"{id}""#)) && i.contains("function_call_output")).unwrap();
+        assert!(out.contains("Not waiting") || out.contains("unknown tool nope"), "{name}: {out}");
+    }
 
     // the rules: a sed -i is refused before it runs, and the file stays
     std::fs::write(root.join("note.txt"), "one\n").unwrap();

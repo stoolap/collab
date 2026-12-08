@@ -153,13 +153,10 @@ mod live {
     /// The most requests one run may send; the proxy refuses the rest.
     const MOST: usize = 10;
 
-    /// The token the member sends to the proxy. The real token stays in the
-    /// proxy, so no environment the member's shell calls inherit holds it.
-    const FAKE: &str = "pilot-fake-token";
-
-    /// The local proxy: each request goes on to `service` with `login`'s
-    /// token in place of the member's, and its answer comes back as it
-    /// came, kept whole in `answers` once it ended.
+    /// The local proxy: each request goes on to `service` as it came, and
+    /// its answer comes back as it came, kept whole in `answers` once it
+    /// ended. It counts and records only: the member reads its own login,
+    /// so the token is in no environment its shell calls inherit.
     struct Proxy {
         url: String,
         /// The requests sent on.
@@ -168,7 +165,7 @@ mod live {
     }
 
     impl Proxy {
-        fn start(service: String, mut login: Box<dyn auth::Login>) -> Proxy {
+        fn start(service: String) -> Proxy {
             let l = TcpListener::bind("127.0.0.1:0").unwrap();
             let url = format!("http://{}", l.local_addr().unwrap());
             let asked = Arc::new(AtomicUsize::new(0));
@@ -181,7 +178,7 @@ mod live {
                     let mut line = String::new();
                     rd.read_line(&mut line).unwrap();
                     let path = line.split_ascii_whitespace().nth(1).unwrap().to_owned();
-                    let (mut headers, mut len, mut fake) = (Vec::new(), 0, false);
+                    let (mut headers, mut len) = (Vec::new(), 0);
                     loop {
                         line.clear();
                         rd.read_line(&mut line).unwrap();
@@ -195,31 +192,17 @@ mod live {
                             "content-length" => len = v.parse().unwrap(),
                             // post writes these itself
                             "host" | "content-type" | "connection" => {}
-                            // the member's is the fake; the proxy adds the real one
-                            "authorization" => fake = v == format!("Bearer {FAKE}"),
                             _ => headers.push((k.to_owned(), v.to_owned())),
                         }
                     }
                     let mut body = vec![0; len];
                     rd.read_exact(&mut body).unwrap();
-                    if !fake {
-                        let _ = s.write_all(b"HTTP/1.1 401 Unauthorized\r\nconnection: close\r\n\r\nproxy: not the member's fake token");
-                        continue;
-                    }
                     if sent.fetch_add(1, Ordering::SeqCst) >= MOST {
                         let _ = s.write_all(b"HTTP/1.1 429 Too Many Requests\r\nconnection: close\r\n\r\nthe test's request limit");
                         continue;
                     }
-                    let stop = AtomicBool::new(false);
-                    let bearer = match login.access(&stop) {
-                        Ok(token) => format!("Bearer {token}"),
-                        Err(e) => {
-                            let _ = s.write_all(format!("HTTP/1.1 502 Bad Gateway\r\nconnection: close\r\n\r\nproxy: {e}").as_bytes());
-                            continue;
-                        }
-                    };
-                    headers.push(("Authorization".into(), bearer));
                     let h: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+                    let stop = AtomicBool::new(false);
                     let mut res = match http::post(&format!("{service}{path}"), &h, &body, &KEPT, &stop, Duration::from_secs(120)) {
                         Ok(res) => res,
                         Err(e) => {
@@ -274,10 +257,10 @@ mod live {
         (n(&u["input_tokens"]), n(&u["input_tokens_details"]["cached_tokens"]), n(&u["output_tokens"]))
     }
 
-    /// No live request: the proxy sends the login's token on, and only for
-    /// a request with the member's fake token.
+    /// No live request: the proxy sends the member's token on as it came,
+    /// and what it keeps for the record holds no token.
     #[test]
-    fn the_proxy_puts_the_real_token_in_place_of_the_fake() {
+    fn the_proxy_sends_the_token_on_and_keeps_none() {
         let up = TcpListener::bind("127.0.0.1:0").unwrap();
         let service = format!("http://{}/v1", up.local_addr().unwrap());
         let heads = Arc::new(Mutex::new(Vec::new()));
@@ -292,30 +275,38 @@ mod live {
                     line.clear();
                 }
                 seen.lock().unwrap().push(head);
-                let _ = s.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n");
+                let _ =
+                    s.write_all(b"HTTP/1.1 200 OK\r\nauthorization: Bearer secret\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\ndata: {}\n\n");
             }
         });
-        let proxy = Proxy::start(service, Box::new(auth::Token("real-secret".into())));
+        let proxy = Proxy::start(service);
         let stop = AtomicBool::new(false);
         // the member's URL: COLLAB_NATIVE_URL, then /responses
         let url = format!("{}/responses", proxy.url);
-        let res = http::post(&url, &[("Authorization", &format!("Bearer {FAKE}"))], b"{}", &[], &stop, Duration::from_secs(5)).unwrap();
+        let mut res = http::post(&url, &[("Authorization", "Bearer secret")], b"{}", &[], &stop, Duration::from_secs(5)).unwrap();
         assert_eq!(res.status, 200);
-        let res = http::post(&url, &[("Authorization", "Bearer real-secret")], b"{}", &[], &stop, Duration::from_secs(5)).unwrap();
-        assert_eq!(res.status, 401);
+        let mut rest = Vec::new();
+        while let Ok(true) = res.line(&mut rest) {}
         let heads = heads.lock().unwrap();
-        assert_eq!(heads.len(), 1, "{heads:?}");
-        assert!(heads[0].starts_with("POST /v1/responses ") && heads[0].contains("Authorization: Bearer real-secret\r\n"), "{}", heads[0]);
-        assert!(!heads[0].contains(FAKE), "{}", heads[0]);
+        assert!(heads[0].starts_with("POST /v1/responses ") && heads[0].contains("Authorization: Bearer secret\r\n"), "{}", heads[0]);
+        let end = Instant::now() + Duration::from_secs(5);
+        while proxy.answers.lock().unwrap().is_empty() {
+            assert!(Instant::now() < end, "no answer kept");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let kept = proxy.answers.lock().unwrap();
+        let kept = String::from_utf8_lossy(&kept[0]);
+        assert!(!kept.contains("secret") && !kept.to_ascii_lowercase().contains("authorization"), "{kept}");
     }
 
     #[test]
     #[ignore = "a live request on the ChatGPT login: cargo test --test real_native -- --ignored"]
     fn a_native_member_takes_a_live_turn_with_a_shell_call() {
-        let login = auth::signed_in().unwrap_or_else(|why| panic!("{why}"));
-        let proxy = Proxy::start(auth::SERVICE.into(), login);
+        // signed in, else the run stops before any request
+        auth::signed_in().unwrap_or_else(|why| panic!("{why}"));
+        let proxy = Proxy::start(auth::SERVICE.into());
 
-        // the member sends its requests to the proxy, with the fake token;
+        // the member sends its requests to the proxy, with its own login;
         // an empty codex home holds no thread to go on with
         let tmp = tempfile::tempdir().unwrap();
         let codex = tmp.path().join("codex");
@@ -324,7 +315,6 @@ mod live {
         unsafe {
             std::env::set_var("CODEX_HOME", &codex);
             std::env::set_var("COLLAB_NATIVE_URL", &proxy.url);
-            std::env::set_var("COLLAB_NATIVE_TOKEN", FAKE);
         }
         let root = tmp.path().join("repo");
         std::fs::create_dir(&root).unwrap();

@@ -52,15 +52,17 @@ pub fn signed_in() -> Result<Box<dyn Login>, String> {
     Err(NOT_SIGNED_IN.into())
 }
 
-/// Where a member's requests go, and the login they carry: SERVICE with
-/// the signed-in login; or, for a test's fake service, COLLAB_NATIVE_URL
-/// with COLLAB_NATIVE_TOKEN. That url is on this machine only, so the
-/// token goes nowhere else.
+/// Where a member's requests go, and the login they carry: SERVICE, or
+/// COLLAB_NATIVE_URL for a test's fake service or the pilot's proxy; the
+/// signed-in login, or COLLAB_NATIVE_TOKEN for a fake service. That url is
+/// on this machine only, so the token goes nowhere else.
 pub fn login() -> Result<(String, Box<dyn Login>), String> {
     let Some(url) = std::env::var_os("COLLAB_NATIVE_URL") else { return Ok((SERVICE.to_owned(), signed_in()?)) };
     let url = local(url.to_str().ok_or("COLLAB_NATIVE_URL is not UTF-8")?)?;
-    let token = std::env::var("COLLAB_NATIVE_TOKEN").map_err(|_| "COLLAB_NATIVE_URL needs COLLAB_NATIVE_TOKEN")?;
-    Ok((url, Box::new(Token(token))))
+    match std::env::var("COLLAB_NATIVE_TOKEN") {
+        Ok(token) => Ok((url, Box::new(Token(token)))),
+        Err(_) => Ok((url, signed_in()?)),
+    }
 }
 
 /// `url` when it is on this machine: 127.0.0.1, ::1 or localhost.
