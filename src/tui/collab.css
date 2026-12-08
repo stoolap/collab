@@ -28,6 +28,14 @@
 .sf-col.sf-tray:not(.more-l, .more-r) .sf-tray-scrub { position: static; }
 .sf-col.sf-tray:not(.more-l, .more-r) .sf-tray-segs { top: -1px; }
 .sf-col.sf-tray:not(.more-l, .more-r) .sf-tray-win { display: none; }
+/* with more cards than fit, the bars are a map of every member: the cards in view stand out on it, in the text's colour,
+   so the mark is seen to move as the cards scroll (semih #9083) */
+.sf-col.sf-tray:is(.more-l, .more-r) .sf-tray-win { height: 2px; background: currentColor; }
+.sf-col.sf-tray:is(.more-l, .more-r):has(.sf-tray-main:not(.live, .sel)) .sf-tray-lane { left: 0; }
+/* the arrows stand at the strip's edges, and a card's words start clear of them: the first and last card stay legible */
+.sf-col.sf-tray .sf-tray-chev.prev { left: 2px; }
+.sf-col.sf-tray .sf-tray-chev.next { right: 2px; }
+.sf-col.sf-tray:is(.more-l, .more-r) .sf-tray-card { padding-left: 30px; padding-right: 30px; }
 /* a bar's marks (seen, failed) hang under it, clear of the card's last line */
 .sf-col.sf-tray:not(.more-l, .more-r) .sf-tray-segs > i.viewed::before,
 .sf-col.sf-tray:not(.more-l, .more-r) .sf-tray-segs > i > .sf-fg { bottom: auto; top: 5px; }
