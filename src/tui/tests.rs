@@ -793,7 +793,7 @@ fn a_members_context_size_is_its_own_context_tables_for_the_model_it_runs() {
         assert!(super::context_words(&app.agents[0]).contains(&format!("({size} tokens)")), "{model}");
         app.submit("/context");
         let s = draw(&mut app);
-        assert!(s.contains(&format!("@alice  {size}")) && s.contains(&format!("{model}  {size} tokens")), "{model}: {s}");
+        assert!(s.contains(&format!("@alice  {size}")) && s.contains(&format!("{size}  {model}")), "{model}: {s}");
     }
     let mut app = app();
     app.paths = Paths::new(dir.path().into(), dir.path().join("unused.sock"));
@@ -3007,7 +3007,7 @@ fn context_with_no_one_named_is_a_picker_with_the_picked_ones_table() {
     app.submit("/context");
     assert!(app.panel == Some((Panel::Context, 0)) && app.context_pick == "alice");
     let rows = vec![("Messages".to_owned(), 30_000, 15.0), ("Free space".to_owned(), 150_000, 75.0)];
-    app.usages.insert("bob".into(), Usage { model: "opus".into(), used: 50_000, window: 200_000, rows });
+    app.usages.insert("bob".into(), Usage { model: "opus".into(), used: 50_000, window: 200_000, rows, request_cache: None });
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
     let mut draw = |app: &mut App| {
         term.draw(|f| app.draw(f)).unwrap();
@@ -3018,9 +3018,24 @@ fn context_with_no_one_named_is_a_picker_with_the_picked_ones_table() {
     app.key(KeyEvent::from(KeyCode::Down));
     assert_eq!(app.context_pick, "bob");
     let s = draw(&mut app);
-    assert!(s.contains("opus  50k of 200k tokens") && s.contains("Messages                  30k  15.0%  █") && s.contains("Free space"), "{s}");
+    assert!(s.contains("50k of 200k  opus") && s.contains("Messages                  30k  15.0%  █") && s.contains("Free space"), "{s}");
     app.key(KeyEvent::from(KeyCode::Esc));
     assert!(app.panel.is_none());
+}
+
+#[test]
+fn native_context_heading_fits_at_eighty_columns() {
+    let mut app = App::offline(&["alice"]);
+    let a = &mut app.agents[0];
+    (a.harness, a.model, a.status) = (harness::Kind::Native, Some("native/gpt-daybreak-blue-latest".into()), Status::Idle);
+    (a.context, a.window, a.last) = (54_700, 272_000, [54_681, 52_000, 19, 0]);
+    app.submit("/context");
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let s = buffer_text(term.backend().buffer(), false);
+    let mut lines = s.lines();
+    assert!(lines.any(|line| line.contains("54.7k of 272k  gpt-daybreak-blue-latest")), "{s}");
+    assert!(lines.next().is_some_and(|line| line.contains("last request · cached 52K · new 2K")), "{s}");
 }
 
 #[test]
@@ -5642,7 +5657,7 @@ fn clear_starts_the_members_on_new_conversations() {
     let table = context_file(&app.paths, "bob");
     std::fs::create_dir_all(table.parent().unwrap()).unwrap();
     std::fs::write(&table, "a table").unwrap();
-    app.usages.insert("bob".into(), Usage { model: "m".into(), used: 1, window: 2, rows: Vec::new() });
+    app.usages.insert("bob".into(), Usage { model: "m".into(), used: 1, window: 2, rows: Vec::new(), request_cache: None });
     app.submit("/clear @bob");
     assert!(!table.exists() && !app.usages.contains_key("bob"));
     assert!(app.entries.iter().any(|e| e.text == "before"));
@@ -5703,7 +5718,7 @@ fn a_renamed_member_keeps_its_task_and_conversation_under_its_new_name() {
     let table = context_file(&app.paths, "alice");
     std::fs::create_dir_all(table.parent().unwrap()).unwrap();
     std::fs::write(&table, "a table").unwrap();
-    app.usages.insert("alice".into(), Usage { model: "m".into(), used: 1, window: 2, rows: Vec::new() });
+    app.usages.insert("alice".into(), Usage { model: "m".into(), used: 1, window: 2, rows: Vec::new(), request_cache: None });
     app.set_role(0, Some(Role::Reviewer));
     let marker = crate::paths::planning_file(&app.paths.data, "alice");
     std::fs::create_dir_all(marker.parent().unwrap()).unwrap();

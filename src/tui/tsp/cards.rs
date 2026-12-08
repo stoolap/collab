@@ -878,7 +878,11 @@ pub(super) fn context_rows(u: &crate::tui::Usage) -> Vec<Node<Msg>> {
             Some(ui::Part { value: share / 100.0, token: Some(token.to_owned()), label: Some(c.clone()), hatch: (c == "Autocompact buffer").then_some(true) })
         })
         .collect();
-    let meter = ui::meter().key("meter").parts(parts).style(ui::MeterStyle::Bar).label(format!("{} of {}", k(u.used), k(u.window))).total(u.model.clone());
+    let (size, model, cache) = u.heading();
+    let mut meter = ui::meter().key("meter").parts(parts).style(ui::MeterStyle::Bar).label(size);
+    if !model.is_empty() {
+        meter = meter.total(model.to_owned());
+    }
     let rows: Vec<Node<Msg>> = u
         .rows
         .iter()
@@ -889,5 +893,11 @@ pub(super) fn context_rows(u: &crate::tui::Usage) -> Vec<Node<Msg>> {
         })
         .collect();
     // one column: the bar over its rows, not spread down the sheet
-    vec![ui::col().key("usage").gap("md").child(meter).child(ui::list().key("rows").children(rows)).into()]
+    let head: Node<Msg> = match cache {
+        Some(cache) => {
+            ui::col().key("heading").gap(ui::Gap::Xs).child(meter).child(ui::text(ui::span(cache).style(ui::Token::Dim)).key("request-cache")).into()
+        }
+        None => meter.into(),
+    };
+    vec![ui::col().key("usage").gap("md").child(head).child(ui::list().key("rows").children(rows)).into()]
 }

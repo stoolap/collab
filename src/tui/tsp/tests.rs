@@ -239,6 +239,7 @@ fn the_context_picker_says_a_member_in_a_turn_answers_after_it() {
         used: 30_000,
         window: 1_000_000,
         rows: vec![row("System prompt", 20_000, 2.0), row("Messages", 10_000, 1.0), row("Free space", 970_000, 97.0)],
+        request_cache: None,
     };
     app.usages.insert("alice".into(), u);
     let picker = app.context_picker().to_json().to_string();
@@ -278,7 +279,7 @@ fn the_context_picker_shows_a_native_members_last_request() {
     let mut app = app();
     app.tern = true;
     let a = &mut app.agents[0];
-    (a.harness, a.model, a.status) = (crate::harness::Kind::Native, Some("native/gpt-6-sol".into()), Status::Idle);
+    (a.harness, a.model, a.status) = (crate::harness::Kind::Native, Some("native/gpt-daybreak-blue-latest".into()), Status::Idle);
     (a.context, a.window) = (0, 272_000);
     app.submit("/context");
     let picker = |app: &App| app.context_picker().to_json().to_string();
@@ -291,7 +292,8 @@ fn the_context_picker_shows_a_native_members_last_request() {
     app.agents[0].prompt_tokens = Some(("s1".into(), [1_100, 700, 400, 3_200]));
     let p = picker(&app);
     for row in [
-        "gpt-6-sol · last request · cached 80K · new 20K",
+        r#""total":"gpt-daybreak-blue-latest""#,
+        r#""last request · cached 80K · new 20K""#,
         "102k of 272k",
         "System prompt ~",
         "1.1k · 0.4%",
@@ -350,6 +352,7 @@ fn a_saved_context_table_is_brought_to_the_count_now() {
         used: 30_000,
         window: 1_000_000,
         rows: vec![row("System prompt", 20_000, 2.0), row("Messages", 10_000, 1.0), row("Free space", 970_000, 97.0)],
+        request_cache: None,
     };
     let now = super::super::live(&u, 45_000);
     assert_eq!(now.used, 45_000);

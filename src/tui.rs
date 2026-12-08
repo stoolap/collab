@@ -348,6 +348,16 @@ pub struct Usage {
     pub used: u64,
     pub window: u64,
     pub rows: Vec<(String, u64, f64)>,
+    request_cache: Option<(u64, u64)>,
+}
+
+impl Usage {
+    /// The count and model share a line. A native request's cache counts do not.
+    fn heading(&self) -> (String, &str, Option<String>) {
+        let size = format!("{} of {}", k(self.used), k(self.window));
+        let cache = self.request_cache.map(|(cached, new)| format!("last request · cached {} · new {}", count(cached), count(new)));
+        (size, &self.model, cache)
+    }
 }
 
 /// A native member's context as its last answered request filled it, in
@@ -380,13 +390,14 @@ fn requested(a: &Agent) -> Option<Usage> {
         ("Free space", a.window.saturating_sub(input + output + buffer)),
         ("Autocompact buffer", buffer),
     ]);
-    // the group's model has no pick of its own: then no name
-    let (cached, new) = (count(cached), count(input.saturating_sub(cached)));
-    let model = match a.model.as_deref() {
-        Some(m) => format!("{} · last request · cached {cached} · new {new}", m.strip_prefix("native/").unwrap_or(m)),
-        None => format!("last request · cached {cached} · new {new}"),
-    };
-    Some(Usage { model, used: input + output, window: a.window, rows: rows.map(|(c, n)| (c.to_owned(), n, share(n))).collect() })
+    let model = a.model.as_deref().or_else(|| a.init.as_ref().map(|i| i.model.as_str())).unwrap_or_default();
+    Some(Usage {
+        model: model.strip_prefix("native/").unwrap_or(model).to_owned(),
+        used: input + output,
+        window: a.window,
+        rows: rows.map(|(c, n)| (c.to_owned(), n, share(n))).collect(),
+        request_cache: Some((cached, input.saturating_sub(cached))),
+    })
 }
 
 /// Why a native member's Context shows no tokens: it compacted, or it sent
@@ -436,7 +447,7 @@ pub fn usage(text: &str) -> Option<Usage> {
         };
         Some((n.parse::<f64>().ok()? * times).round() as u64)
     };
-    let mut u = Usage { model: String::new(), used: 0, window: 0, rows: Vec::new() };
+    let mut u = Usage { model: String::new(), used: 0, window: 0, rows: Vec::new(), request_cache: None };
     let mut table = false;
     for line in rest.lines().map(str::trim) {
         if let Some(m) = line.strip_prefix("**Model:**") {
@@ -8044,10 +8055,11 @@ impl App {
             lines.push(Line::raw(""));
         }
         if let Some(u) = saved.map(|u| live(u, a.context)) {
-            lines.push(Line::from(vec![
-                Span::styled(u.model.clone(), Style::default().add_modifier(Modifier::BOLD)),
-                Span::styled(format!("  {} of {} tokens", k(u.used), k(u.window)), dim),
-            ]));
+            let (size, model, cache) = u.heading();
+            lines.push(Line::from(vec![Span::styled(size, dim), Span::raw("  "), Span::styled(model.to_owned(), Modifier::BOLD)]));
+            if let Some(cache) = cache {
+                lines.push(Line::styled(cache, dim));
+            }
             const TONES: [Color; 5] = [Color::Cyan, Color::Green, Color::Yellow, Color::Red, Color::Magenta];
             let mut large = 0;
             let bar_w = (right.width as usize).saturating_sub(40).clamp(4, 30);
