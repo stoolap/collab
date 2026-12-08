@@ -482,7 +482,7 @@ impl Member<'_> {
             drop(body);
             // full before COMPACT_AT showed it (after a resume, context is
             // 0): compacted, the request goes once more
-            if matches!(got, Err(Error::Full)) && !resent {
+            if matches!(got, Err(Error::Full)) && !resent && self.auto {
                 resent = true;
                 pending.clear();
                 said.clear();
@@ -635,7 +635,8 @@ impl Member<'_> {
                 }
                 Err(e) => return Err(format!("the compaction: {e}")),
             }
-            match summary.filter(|s| !s.trim().is_empty()) {
+            // an answer that calls a tool is no summary, its text too
+            match summary.filter(|s| !called && !s.trim().is_empty()) {
                 Some(summary) => break summary,
                 None if again => again = false,
                 None => {
@@ -867,11 +868,22 @@ mod tests {
     /// One turn of member "ann" in `dir`, mode `mode`, against `url`; an
     /// Ask is answered with `refuse`.
     fn turn(url: &str, dir: &Path, store: &Session, mode: &str, stop: &AtomicBool, on: impl FnMut(&AgentEvent)) -> Run {
-        turn_on(Vec::new(), url, dir, store, mode, stop, on)
+        turn_on(Vec::new(), true, url, dir, store, mode, stop, on)
     }
 
-    /// turn() on a conversation that holds `items` already.
-    fn turn_on(mut items: Vec<Box<RawValue>>, url: &str, dir: &Path, store: &Session, mode: &str, stop: &AtomicBool, mut on: impl FnMut(&AgentEvent)) -> Run {
+    /// turn() on a conversation that holds `items` already, by a member
+    /// whose full context compacts itself if `auto`.
+    #[allow(clippy::too_many_arguments)]
+    fn turn_on(
+        mut items: Vec<Box<RawValue>>,
+        auto: bool,
+        url: &str,
+        dir: &Path,
+        store: &Session,
+        mode: &str,
+        stop: &AtomicBool,
+        mut on: impl FnMut(&AgentEvent),
+    ) -> Run {
         let (tx, rx): (Sender<Answered>, _) = channel();
         let mut tools = NoTools(Vec::new());
         // the group's data, with no rule of its own, apart from the worktree
@@ -890,7 +902,7 @@ mod tests {
             answers: &rx,
             stop,
             context: 0,
-            auto: true,
+            auto,
         };
         let specs = specs(&[]);
         let mut events = Vec::new();
@@ -1067,7 +1079,9 @@ mod tests {
         let (url, got) = server(vec![
             Some(sse(&[serde_json::json!({"type": "response.output_item.done", "item": call.clone()}), full.clone()])),
             Some(calls("c2", "shell", serde_json::json!({"command": "true"}))),
-            Some(calls("c3", "shell", serde_json::json!({"command": "true"}))),
+            // a text with a call is no summary: the text may say only what
+            // the call is for
+            Some(summed(&[serde_json::json!({"type": "response.output_item.done", "item": call.clone()})], "I check the files first.")),
         ]);
         let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
         let (failed, why) = end(&r.events);
@@ -1076,6 +1090,15 @@ mod tests {
         assert!(r.ran.is_empty() && !r.auto);
         assert_eq!(r.items.len(), 3, "the message, the call and its output");
         assert_eq!(kept(&store), texts(&r.items));
+        // auto off: a request refused as too long asks for no summary, and
+        // the turn ends with why
+        let store = db();
+        let refused = sse(&[serde_json::json!({"type": "response.failed", "response": {"error": {"code": "context_length_exceeded", "message": "too long"}}})]);
+        let (url, got) = server(vec![Some(refused), Some(summed(&[], "sum"))]);
+        let r = turn_on(Vec::new(), false, &url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
+        assert_eq!(end(&r.events), (true, "the conversation is longer than the model's context window"));
+        assert_eq!(got.lock().unwrap().len(), 1, "no compaction's request");
+        assert!(!r.auto);
         // an empty text is no summary either; one in the second answer is
         let store = db();
         let (url, got) = server(vec![
@@ -1166,7 +1189,7 @@ mod tests {
         let ok = summed(&[], "sum");
         let store = db();
         let (url, got) = server(vec![Some(full.clone()), Some(full.clone()), Some(ok), Some(answer("ok"))]);
-        let r = turn_on(before.clone(), &url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
+        let r = turn_on(before.clone(), true, &url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
         assert_eq!(end(&r.events), (false, ""));
         let reqs = got.lock().unwrap();
         let types = |i: usize| -> Vec<String> { reqs[i]["input"].as_array().unwrap().iter().map(|x| x["type"].as_str().unwrap().to_owned()).collect() };
@@ -1401,7 +1424,7 @@ mod tests {
         // turn's last message is read
         let before = vec![item(&serde_json::json!({"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": plan}]}))];
         let (url, _) = server(vec![Some(answer("still waiting"))]);
-        assert!(asks(&turn_on(before, &url, dir.path(), &db(), "plan", &AtomicBool::new(false), |_| {})).is_empty());
+        assert!(asks(&turn_on(before, true, &url, dir.path(), &db(), "plan", &AtomicBool::new(false), |_| {})).is_empty());
     }
 
     #[test]
