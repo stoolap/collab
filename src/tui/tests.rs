@@ -5311,6 +5311,19 @@ fn a_native_answer_s_plan_usage_is_on_the_card_and_in_spend() {
     let side = agents::Limit { name: "native_seven_day".into(), used: 0.81, resets: at, status: "allowed".into() };
     app.btw_answer("ann", "q".into(), Ok(harness::SideAnswer::Text { text: "a".into(), cost: None, cached: 0, limits: vec![side] }));
     assert!(plan_words(&app.agents[0], &app.limits).is_some_and(|w| w.contains("7-day 81%")));
+    // an empty one too, and it says there was no answer (astra #10840)
+    let side = agents::Limit { name: "native_seven_day".into(), used: 0.85, resets: at, status: "allowed".into() };
+    app.btw_answer("ann", "q".into(), Ok(harness::SideAnswer::Text { text: " ".into(), cost: None, cached: 0, limits: vec![side] }));
+    assert!(plan_words(&app.agents[0], &app.limits).is_some_and(|w| w.contains("7-day 85%")));
+    assert!(app.entries.last().unwrap().text.contains("@ann gave no side answer"));
+    // signed out: that account's usage goes, the wrapper's stays; signed
+    // in again, none shows until an answer says it
+    app.logging_out = true;
+    app.sign_state();
+    assert_eq!(app.limits.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["codex_five_hour"]);
+    app.logging_out = false;
+    app.sign_state();
+    assert_eq!(plan_words(&app.agents[0], &app.limits), None);
     // a Claude limit is not the ChatGPT plan's
     app.limits = vec![agents::Limit { name: "five_hour".into(), used: 0.9, resets: at, status: "allowed".into() }];
     assert_eq!(plan_words(&app.agents[0], &app.limits), None);

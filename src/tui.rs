@@ -5057,8 +5057,12 @@ impl App {
     fn btw_answer(&mut self, name: &str, question: String, answer: Result<harness::SideAnswer, String>) {
         let i = agents::find(&self.agents, name);
         let (text, cost, cached) = match answer {
+            // an empty answer says the plan's usage too (astra #10840)
             Ok(harness::SideAnswer::Text { text, cost, cached, limits }) => {
                 self.take_limits(limits);
+                if text.trim().is_empty() {
+                    return self.error(format!("@{name} gave no side answer (no answer)"));
+                }
                 (text, cost, cached)
             }
             Ok(harness::SideAnswer::Empty(why)) => return self.error(format!("@{name} gave no side answer ({why})")),
@@ -5427,6 +5431,11 @@ impl App {
             return;
         }
         let wants: Vec<bool> = (0..self.agents.len()).map(want).collect();
+        // the plan's usage was the account's signed out of: the next one's
+        // comes with its first answer; a Codex member's stays (astra #10840)
+        if out && !self.signed_out {
+            self.limits.retain(|l| !l.name.starts_with(NATIVE_LIMIT));
+        }
         self.signed_out = out;
         let (mut names, mut newly, mut working, mut freed) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         for (a, &w) in self.agents.iter_mut().zip(&wants) {

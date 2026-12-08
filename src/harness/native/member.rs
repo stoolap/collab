@@ -569,7 +569,8 @@ fn btw(l: &Launch, side: SideQuestion) -> io::Result<SideRun> {
             &stop,
             Duration::from_secs(90),
         ) {
-            Ok((text, _, _)) if text.trim().is_empty() => Ok(SideAnswer::Empty("no answer".into())),
+            // an empty one too: its plan's usage is told; the tui says
+            // there was no answer
             Ok((text, usage, limits)) => Ok(SideAnswer::Text { text, cost: None, cached: usage.cached, limits }),
             Err(e) => Err(io::Error::other(e.to_string())),
         }
