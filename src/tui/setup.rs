@@ -286,7 +286,9 @@ fn choose(mut show: impl FnMut(&[Route], bool, &Step) -> io::Result<()>, mut inp
                 *i = if down { i.saturating_add(1).min(models.len() - 1) } else { i.saturating_sub(1) };
             }
             (Action::Pick(n), Step::Models(models, i)) if n < models.len() => *i = n,
-            (Action::Confirm, Step::Models(models, i)) => return Ok(Start::Native(format!("native/{}", models[*i].slug))),
+            (Action::Confirm, Step::Models(models, i)) => {
+                return Ok(Start::Native(format!("{}{}", crate::harness::native::member::FEATURES.prefix, models[*i].slug)));
+            }
             _ => {}
         }
     }

@@ -393,7 +393,7 @@ fn requested(a: &Agent) -> Option<Usage> {
     ]);
     let model = a.model.as_deref().or_else(|| a.init.as_ref().map(|i| i.model.as_str())).unwrap_or_default();
     Some(Usage {
-        model: model.strip_prefix("native/").unwrap_or(model).to_owned(),
+        model: model.strip_prefix(a.harness.features().prefix).unwrap_or(model).to_owned(),
         used: input + output,
         window: a.window,
         rows: rows.map(|(c, n)| (c.to_owned(), n, share(n))).collect(),
@@ -1498,6 +1498,16 @@ fn requests(a: &Agent) -> Option<String> {
 /// How a native member's usage limit's name starts (task 980).
 const NATIVE_LIMIT: &str = "native_";
 
+/// How a limit the codex program read starts (semih #7493).
+const CODEX_LIMIT: &str = "codex_";
+
+/// The usage limits Spend shows: the codex program's only with none of a
+/// native answer's, as both are the ChatGPT plan's (task 1039).
+fn shown_limits(limits: &[agents::Limit]) -> impl Iterator<Item = &agents::Limit> {
+    let native = limits.iter().any(|l| l.name.starts_with(NATIVE_LIMIT));
+    limits.iter().filter(move |l| !(native && l.name.starts_with(CODEX_LIMIT)))
+}
+
 /// The ChatGPT plan's usage on a native member's card, "plan 5-hour 12% ·
 /// 7-day 40% · resets at 14:30" (the reset of the window used most), as
 /// a native answer's head said it (task 980); none until one says it. A
@@ -1578,19 +1588,18 @@ fn count(n: u64) -> String {
 }
 
 /// A usage limit's window as said, by its company: "five_hour" is "Claude
-/// 5-hour", the codex program's "codex_five_hour" "Codex 5-hour" (semih
-/// #7493), a native member's "native_five_hour" "Native Codex 5-hour"
-/// (task 980).
+/// 5-hour"; the ChatGPT plan's, a native member's "native_five_hour"
+/// (task 980) and the codex program's "codex_five_hour" (semih #7493),
+/// "OpenAI 5-hour" (task 1039).
 fn limit_name(name: &str) -> String {
     let (company, window) = limit_window(name);
     format!("{company} {window}")
 }
 
 fn limit_window(name: &str) -> (&'static str, String) {
-    let (company, name) = match (name.strip_prefix("codex_"), name.strip_prefix(NATIVE_LIMIT)) {
-        (Some(n), _) => ("Codex", n),
-        (_, Some(n)) => ("Native Codex", n),
-        _ => ("Claude", name),
+    let (company, name) = match name.strip_prefix(CODEX_LIMIT).or_else(|| name.strip_prefix(NATIVE_LIMIT)) {
+        Some(n) => ("OpenAI", n),
+        None => ("Claude", name),
     };
     let window = match name {
         "five_hour" => "5-hour".into(),
@@ -4955,14 +4964,14 @@ impl App {
         if thread && to == harness::Kind::Native && !matches!(a.status, agents::Status::Working | agents::Status::Asking) {
             let from = a.session.clone().unwrap_or_default();
             if let Err(e) = self.native_aside(&from) {
-                return self.error(format!("could not switch @{name}'s model: its old native turns could not be kept aside: {e}"));
+                return self.error(format!("could not switch @{name}'s model: its old turns run in collab could not be kept aside: {e}"));
             }
         }
         let a = &mut self.agents[i];
         match a.set_model(own.map(str::to_owned), default) {
             Ok(()) if thread && to == harness::Kind::Native => self.info(format!("@{name} now runs on {}; it goes on with its codex thread", shown(m))),
             Ok(()) if thread => self.info(format!(
-                "@{name} now runs on {}; it goes on with its codex thread. Its native turns stay saved, but the codex thread does not have them",
+                "@{name} now runs on {}; it goes on with its codex thread. Its turns run in collab stay saved, but the codex thread does not have them",
                 shown(m)
             )),
             Ok(()) if moves => {
@@ -5023,7 +5032,7 @@ impl App {
                 let a = &mut self.agents[i];
                 (a.model, a.harness, stays) = (Some(from.clone()), harness::Kind::Wrapper, true);
                 self.error(format!(
-                    "@{name} stays on {from} and does not start: its old native turns could not be kept aside: {e}. Restart collab to try again."
+                    "@{name} stays on the codex wrapper and does not start: its old turns run in collab could not be kept aside: {e}. Restart collab to try again."
                 ));
                 continue;
             }
@@ -5033,11 +5042,11 @@ impl App {
             // from the wrapper's model, its own or the group's
             a.model = Some(from.clone());
             if let Err(e) = a.set_model(Some(to.clone()), new.as_deref()) {
-                self.error(format!("could not move @{name} to native: {e}"));
+                self.error(format!("could not move @{name} to {to}: {e}"));
                 continue;
             }
             let goes_on = if thread { " It continues its codex thread." } else { "" };
-            moved.push((i, before, format!("@{name} ran on {from}, the codex wrapper. It now runs on {to}.{goes_on}")));
+            moved.push((i, before, format!("@{name} ran on the codex wrapper. It now runs on {to} in collab.{goes_on}")));
         }
         self.native_fit = self.paths.native_fit();
         if moved.is_empty() {
@@ -5060,7 +5069,7 @@ impl App {
                 a.harness = harness::Kind::Wrapper;
             }
             return self.error(format!(
-                "could not keep the move of {} to native: {e}. They do not start. Make {} writable, then restart collab.",
+                "could not keep the move of {} off the codex wrapper: {e}. They do not start. Make {} writable, then restart collab.",
                 names.join(", "),
                 self.paths.data.display()
             ));
@@ -5703,7 +5712,7 @@ impl App {
             self.logout_ask = Some((provider, Instant::now() + LOGOUT_ASK));
             let working = natives.iter().filter(|&&i| matches!(self.agents[i].status, Status::Working | Status::Asking)).count();
             let n = natives.len();
-            let mut said = format!("{n} native {} until you sign in again. Nothing is removed.", if n == 1 { "member stops" } else { "members stop" });
+            let mut said = format!("{n} OpenAI {} until you sign in again. Nothing is removed.", if n == 1 { "member stops" } else { "members stop" });
             match working {
                 0 => {}
                 1 => said.push_str(" 1 of them works now: its turn stops."),
@@ -6488,7 +6497,7 @@ impl App {
                     }
                     lines.push(Line::from(stats));
                     // the account's limits as the last call left them
-                    for l in &self.limits {
+                    for l in shown_limits(&self.limits) {
                         let color = if l.used >= 0.9 {
                             Color::Red
                         } else if l.used >= 0.75 {
@@ -6579,7 +6588,7 @@ impl App {
                             }
                         }
                     }
-                    if members.iter().any(|a| a.harness.features().prefix == "native/") {
+                    if members.iter().any(|a| a.harness == harness::Kind::Native) {
                         let link = format!("{}: {}", harness::native::MANAGE_USAGE_LABEL, harness::native::MANAGE_USAGE);
                         if link.len() <= w {
                             lines.push(Line::raw(link));
@@ -7691,7 +7700,7 @@ impl App {
             facts.push(vec![Span::styled("context compacted", dim)]);
         }
         facts.push(vec![Span::styled(format!("spent {}", spent(a)), dim)]);
-        if a.harness.features().prefix == "native/" {
+        if a.harness == harness::Kind::Native {
             facts.push(vec![Span::styled(format!("{}: {}", harness::native::MANAGE_USAGE_LABEL, harness::native::MANAGE_USAGE), dim)]);
         }
         if let Some(&(ahead, behind)) = self.branches.get(&a.name) {

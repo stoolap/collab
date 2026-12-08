@@ -468,7 +468,7 @@ fn with_no_browser_a_pasted_address_alone_signs_in() {
         |s| format!("\x1b[200~{s}\x1b[201~"),
     ];
     for variant in variants {
-        assert_eq!(attempt("at-3", json!(SCOPE), &variant), "Signed in as a@example.com: native members use your ChatGPT plan.");
+        assert_eq!(attempt("at-3", json!(SCOPE), &variant), "Signed in as a@example.com: OpenAI members use your ChatGPT plan.");
     }
 }
 

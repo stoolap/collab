@@ -180,7 +180,7 @@ def shot(binary, out, front):
                                *pause(), "shot turn"])
             roster = [p.read_text() for p in home.rglob("members")]
             assert roster == ["alice"], (roster, list(home.rglob("*")))
-            assert [p.read_text() for p in home.rglob("picks")] == ["alice native/gpt-2 -\n"]
+            assert [p.read_text() for p in home.rglob("models")] == ["alice openai/gpt-2 -\n"]
             assert server.turns == ["gpt-2"], (server.turns, [p.read_text() for p in home.rglob("collab.log")])
             if terminal:
                 terminal_turn(existing=True)

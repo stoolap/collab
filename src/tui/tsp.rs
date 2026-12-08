@@ -2208,10 +2208,10 @@ impl App {
         let mut rows: Vec<Node<Msg>> = vec![ui::row().key("stats").role("omp.usage.stats").children(stats).into()];
         // the account's usage limits, as the last call left them: a bar
         // each, warning past 75% and bad past 90%
-        for company in ["Claude", "Codex", "Native Codex"] {
+        for company in ["Claude", "OpenAI"] {
             let mut group = ui::col().key(format!("limits-{company}")).gap("sm").child(ui::text(company).role("omp.usage.stat.label"));
             let mut populated = false;
-            for l in &self.limits {
+            for l in super::shown_limits(&self.limits) {
                 let (provider, window) = super::limit_window(&l.name);
                 if provider != company {
                     continue;
@@ -2295,7 +2295,7 @@ impl App {
             }
         }
         rows.push(list.into());
-        if members.iter().any(|a| a.harness.features().prefix == "native/") {
+        if members.iter().any(|a| a.harness == crate::harness::Kind::Native) {
             rows.push(ui::text(ui::span(crate::harness::native::MANAGE_USAGE_LABEL).href(crate::harness::native::MANAGE_USAGE)).key("manage-usage").into());
         }
         rows

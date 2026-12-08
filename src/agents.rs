@@ -1507,14 +1507,21 @@ mod tests {
 
     #[test]
     fn a_models_company_names_its_harness() {
-        assert_eq!(Kind::of(Some("openai/gpt-6.2-astra")), Kind::Wrapper);
+        assert_eq!(Kind::of(Some("openai/gpt-6.2-astra")), Kind::Native);
+        // the old prefix, still typed (task 1039)
         assert_eq!(Kind::of(Some("native/gpt-6.2-astra")), Kind::Native);
+        assert_eq!(Kind::of(Some("codex/gpt-6.2-astra")), Kind::Wrapper);
         assert_eq!(Kind::of(Some("anthropic/claude-opus-5-5")), Kind::Claude);
         assert_eq!(Kind::of(Some("opus")), Kind::Claude);
         assert_eq!(Kind::of(None), Kind::Claude);
-        // the wrapper's name, as native runs it (task 1030)
-        assert_eq!(crate::harness::native_of("openai/gpt-6.2-astra"), "native/gpt-6.2-astra");
+        // the wrapper's name and the old one, as native runs them (1030, 1039)
+        assert_eq!(crate::harness::native_of("codex/gpt-6.2-astra"), "openai/gpt-6.2-astra");
+        assert_eq!(crate::harness::native_of("native/gpt-6.2-astra"), "openai/gpt-6.2-astra");
         assert_eq!(crate::harness::native_of("anthropic/openai/x"), "anthropic/openai/x");
+        // the old picks file's: its openai/ was the wrapper's
+        assert_eq!(crate::harness::of_old_picks("openai/gpt-6.2-astra"), "codex/gpt-6.2-astra");
+        assert_eq!(crate::harness::of_old_picks("native/gpt-6.2-astra"), "openai/gpt-6.2-astra");
+        assert_eq!(crate::harness::of_old_picks("opus"), "opus");
     }
 
     /// Task 1030: a member left on the codex wrapper starts no codex

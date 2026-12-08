@@ -88,7 +88,7 @@ impl Paths {
 
     /// Setup only applies to a new group, even if an older group has no roster.
     pub fn has_group(&self) -> bool {
-        ["db", MEMBERS, PICKS, ROLES].iter().any(|file| self.data.join(file).exists())
+        ["db", MEMBERS, PICKS, OLD_PICKS, ROLES].iter().any(|file| self.data.join(file).exists())
     }
 
     /// Keeps the members the group runs with, for the next start.
@@ -97,20 +97,29 @@ impl Paths {
     }
 
     /// The model and effort the person picked for `name` (none: collab's
-    /// own), kept across restarts.
+    /// own), kept across restarts. With none kept yet, the old picks file's,
+    /// its models as they are now (task 1039).
     pub fn picks(&self, name: &str) -> (Option<String>, Option<String>) {
-        let text = std::fs::read_to_string(self.data.join(PICKS)).unwrap_or_default();
+        let (text, old) = match std::fs::read_to_string(self.data.join(PICKS)) {
+            Ok(text) => (text, false),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (std::fs::read_to_string(self.data.join(OLD_PICKS)).unwrap_or_default(), true),
+            Err(_) => (String::new(), false),
+        };
         let own = |w: Option<&str>| w.filter(|&w| w != "-").map(str::to_owned);
-        text.lines().map(|l| l.split_whitespace()).find_map(|mut w| (w.next() == Some(name)).then(|| (own(w.next()), own(w.next())))).unwrap_or_default()
+        let (model, effort) =
+            text.lines().map(|l| l.split_whitespace()).find_map(|mut w| (w.next() == Some(name)).then(|| (own(w.next()), own(w.next())))).unwrap_or_default();
+        (if old { model.map(|m| crate::harness::of_old_picks(&m)) } else { model }, effort)
     }
 
-    /// Keeps each member's picked model and effort, a line each.
+    /// Keeps each member's picked model and effort, a line each; then the
+    /// old picks file goes, once all of it is kept here.
     pub fn keep_picks<'a>(&self, picks: impl Iterator<Item = (&'a str, Option<&'a str>, Option<&'a str>)>) -> io::Result<()> {
         let mut text = String::new();
         for (name, model, effort) in picks.filter(|(_, m, e)| m.is_some() || e.is_some()) {
             text.push_str(&format!("{name} {} {}\n", model.unwrap_or("-"), effort.unwrap_or("-")));
         }
-        whole(&self.data.join(PICKS), &text)
+        whole(&self.data.join(PICKS), &text)?;
+        std::fs::remove_file(self.data.join(OLD_PICKS)).or_else(|e| if e.kind() == io::ErrorKind::NotFound { Ok(()) } else { Err(e) })
     }
 
     /// The members moved off the codex wrapper whose model the plan's list
@@ -180,7 +189,7 @@ impl Paths {
             let names: Vec<String> = names.trim().split(',').map(|n| if n == old { new.to_owned() } else { n.to_owned() }).collect();
             self.keep_members(&names)?;
         }
-        for file in [PICKS, ROLES] {
+        for file in [PICKS, OLD_PICKS, ROLES] {
             let Some(text) = read(file)? else { continue };
             let lines: Vec<String> = text
                 .lines()
@@ -225,7 +234,10 @@ const RENAME: &str = "rename";
 const MEMBERS: &str = "members";
 
 /// The file in a project's data that holds the members' models and efforts.
-const PICKS: &str = "picks";
+const PICKS: &str = "models";
+/// The file that held them before task 1039, its models with the old
+/// prefixes: read while `PICKS` is not there.
+const OLD_PICKS: &str = "picks";
 /// The file in a project's data that holds `Paths::native_fit`'s names.
 const NATIVE_FIT: &str = "native-fit";
 
@@ -292,6 +304,28 @@ pub fn exe() -> std::io::Result<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Task 1039: the old picks file is read with its models as they are
+    /// now until the new one is kept; a cut between the new one's write
+    /// and the old one's removal reads the new one, nothing lost.
+    #[test]
+    fn the_old_picks_are_read_until_the_new_file_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path().to_owned(), dir.path().join("sock"));
+        paths.make_data().unwrap();
+        std::fs::write(paths.data.join(OLD_PICKS), "ann openai/gpt-x high\nbob native/gpt-y -\ncy opus -\n").unwrap();
+        let read = |n: &str| paths.picks(n);
+        assert_eq!(read("ann"), (Some("codex/gpt-x".into()), Some("high".into())));
+        assert_eq!(read("bob"), (Some("openai/gpt-y".into()), None));
+        assert_eq!(read("cy"), (Some("opus".into()), None));
+        // cut after the new file is written: it is the one read
+        whole(&paths.data.join(PICKS), "ann openai/gpt-x high\nbob openai/gpt-y -\ncy opus -\n").unwrap();
+        assert_eq!(read("ann"), (Some("openai/gpt-x".into()), Some("high".into())));
+        // kept: the old one goes, the new one stays as written
+        paths.keep_picks([("ann", Some("openai/gpt-x"), Some("high")), ("cy", Some("opus"), None)].into_iter()).unwrap();
+        assert!(!paths.data.join(OLD_PICKS).exists());
+        assert_eq!((read("ann").0, read("bob").0), (Some("openai/gpt-x".into()), None));
+    }
 
     #[test]
     fn data_is_in_collab_home_by_name_and_path() {

@@ -50,7 +50,7 @@ fn a_native_member_shows_the_chatgpt_plan_and_usage_link() {
     let mut app = app();
     app.tern = true;
     app.agents[0].harness = crate::harness::Kind::Native;
-    app.agents[0].model = Some("native/gpt-6-sol".into());
+    app.agents[0].model = Some("openai/gpt-6-sol".into());
     app.agents[0].tokens = [1, 16_000, 15_000, 324];
     let card = super::cards::tray_card(&app.agents[0], None, "").to_json().to_string();
     assert!(card.contains("Using ChatGPT plan") && card.contains(crate::harness::native::MANAGE_USAGE), "{card}");
@@ -293,7 +293,7 @@ fn the_context_picker_shows_a_native_members_last_request() {
     let mut app = app();
     app.tern = true;
     let a = &mut app.agents[0];
-    (a.harness, a.model, a.status) = (crate::harness::Kind::Native, Some("native/gpt-daybreak-blue-latest".into()), Status::Idle);
+    (a.harness, a.model, a.status) = (crate::harness::Kind::Native, Some("openai/gpt-daybreak-blue-latest".into()), Status::Idle);
     (a.context, a.window) = (0, 272_000);
     app.submit("/context");
     let picker = |app: &App| app.context_picker().to_json().to_string();
@@ -451,7 +451,7 @@ fn tray_cost() {
     let native = std::env::var("NATIVE").as_deref() == Ok("1");
     if native {
         app.agents[0].harness = crate::harness::Kind::Native;
-        app.agents[0].model = Some("native/gpt-6-sol".into());
+        app.agents[0].model = Some("openai/gpt-6-sol".into());
         app.agents[0].tokens = [1, 16_000, 15_000, 324];
     }
     for name in ["bob", "carol"] {
@@ -521,7 +521,7 @@ fn context_panel_cost() {
     }
     for (n, a) in app.agents.iter_mut().enumerate() {
         (a.context, a.window, a.status) = (129_500 + n as u64 * 1_000, 400_000, Status::Idle);
-        a.model = Some(if n % 2 == 0 { "native/gpt-6.2-astra" } else { "claude-opus-5-5" }.into());
+        a.model = Some(if n % 2 == 0 { "openai/gpt-6.2-astra" } else { "claude-opus-5-5" }.into());
     }
     let table = "## Context Usage\n\n**Model:** claude-opus-5-5  \n**Tokens:** 129.5k / 400k (32%)\n\n### Estimated usage by category\n\n\
         | Category | Tokens | Percentage |\n|----------|--------|------------|\n| System prompt | 4.3k | 1.1% |\n| Skills | 4.3k | 1.1% |\n\
@@ -625,7 +625,7 @@ fn a_sign_in_is_offered_only_when_none_lets_a_member_run() {
     // four pickers list the plan's model (astra #10783)
     let mut offered = |app: &mut App| {
         let button = crate::harness::login::Provider::Codex.button();
-        let row = "native/gpt-6.2-sol";
+        let row = "openai/gpt-6.2-sol";
         (app.panel, app.tern) = (None, false);
         app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
         let (mut shown, mut marks) = (Vec::new(), Vec::new());
@@ -1677,7 +1677,7 @@ fn the_usage_limits_are_in_the_spend_sheet_and_a_warning_is_said_once() {
     app.agents[0].harness = crate::harness::Kind::Native;
     app.agent_event(0, AgentEvent::Limits(vec![Limit { name: "native_seven_day".into(), used: 0.85, resets: 0, status: "allowed".into() }]));
     let s = app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string();
-    for want in ["limits-Claude", "limits-Native Codex", "7-day limit · 85%", "7-day limit · 100%", "ChatGPT plan"] {
+    for want in ["limits-Claude", "limits-OpenAI", "7-day limit · 85%", "7-day limit · 100%", "ChatGPT plan"] {
         assert!(s.contains(want), "{want} missing: {s}");
     }
 }
@@ -2326,7 +2326,7 @@ fn model_switches_a_members_model_from_a_picker() {
     // a Codex member's, by its company too
     app.agents[0].harness = crate::harness::Kind::Native;
     app.agent_event(0, AgentEvent::Model("gpt-6.2-astra".into()));
-    assert_eq!(app.model_of(0), "native/gpt-6.2-astra");
+    assert_eq!(app.model_of(0), "openai/gpt-6.2-astra");
     app.agents[0].harness = crate::harness::Kind::Claude;
     app.agent_event(0, AgentEvent::Model("claude-haiku-5-5".into()));
     // its tray card says it with its version, as a Codex model's (semih
@@ -2356,7 +2356,7 @@ fn model_switches_a_members_model_from_a_picker() {
     assert_eq!(glyph["p"]["title"], "medium effort");
     // Keep the full native names available to Tern too.
     app.agents[0].harness = crate::harness::Kind::Native;
-    app.agents[0].model = Some("native/gpt-6.2-sol".into());
+    app.agents[0].model = Some("openai/gpt-6.2-sol".into());
     assert_eq!(runs(&app).unwrap()["c"][0]["p"]["text"], "gpt-6.2-sol");
     // only the company's prefix goes: a typed openai/team/custom keeps its path
     app.agents[0].model = Some("openai/team/custom".into());
@@ -2976,7 +2976,7 @@ fn a_restarted_native_member_s_saved_share_renders_in_both_cards() {
         let mut after = App::offline(&["test"]);
         let a = &mut after.agents[0];
         a.harness = crate::harness::Kind::Native;
-        a.model = Some("native/gpt-6-sol".into());
+        a.model = Some("openai/gpt-6-sol".into());
         a.session = Some("s1".into());
         super::super::native_card(a, &before.hub, None);
         let card = tray_card(a, None, "").to_json().to_string();
@@ -3002,7 +3002,7 @@ fn tray_model_names_shot() {
     // A pane with few reported columns can still have wide tray cards.
     app.cols = 72;
     for (a, (model, context, window)) in
-        app.agents.iter_mut().zip([("native/gpt-6.2-astra", 109_000, 258_000), ("haiku", 90_000, 200_000), ("native/gpt-6.2-sol", 167_000, 500_000)])
+        app.agents.iter_mut().zip([("openai/gpt-6.2-astra", 109_000, 258_000), ("haiku", 90_000, 200_000), ("openai/gpt-6.2-sol", 167_000, 500_000)])
     {
         a.harness = crate::harness::Kind::of(Some(model));
         a.model = Some(model.into());
@@ -3050,7 +3050,7 @@ fn tray_model_motion_shot() {
     app.entry("semih", None, Kind::Mine, "Model names at rest and in motion.".into(), String::new());
     let mut reply = String::new();
     for (i, a) in app.agents.iter_mut().enumerate() {
-        a.model = Some(if i % 2 == 0 { "native/gpt-6.2-astra" } else { "claude-opus-5-5" }.into());
+        a.model = Some(if i % 2 == 0 { "openai/gpt-6.2-astra" } else { "claude-opus-5-5" }.into());
         a.effort = Some("high".into());
         a.status = Status::Working;
         a.context = 118_000;
@@ -3381,7 +3381,7 @@ fn the_members_are_tern_tray_over_the_composer() {
     // the card names the task the member holds, not one it reviews, by
     // its number alone, uncut; its title on hover (semih #11022)
     let board = "task 97 (@bob, in review by @alice) [part of 72] Tern: the toast\ntask 98 (@alice) [part of 72] Tern: the tape";
-    app.agents[0].model = Some("native/gpt-6.2-astra".into());
+    app.agents[0].model = Some("openai/gpt-6.2-astra".into());
     let node = tray_card(&app.agents[0], None, board).to_json();
     let task = node["c"][2]["c"].as_array().and_then(|c| c.iter().find(|c| c["p"]["key"] == "model").cloned()).expect("the task");
     assert_eq!(

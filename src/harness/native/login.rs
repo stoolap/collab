@@ -647,9 +647,12 @@ fn list_models_with(
             return Err(http::Error::Stopped.to_string());
         }
         let said = match listed {
-            Ok(ms) if ms.is_empty() => "The plan lists no model for native members.".to_owned(),
-            Ok(ms) => format!("Native models: {}.", ms.iter().map(|m| format!("{} (native/{})", m.display_name, m.slug)).collect::<Vec<_>>().join(", ")),
-            Err(e) => format!("{e}; the sign-in is kept, and a native member's start lists them again."),
+            Ok(ms) if ms.is_empty() => "The plan lists no OpenAI model.".to_owned(),
+            Ok(ms) => format!(
+                "OpenAI models: {}.",
+                ms.iter().map(|m| format!("{} ({}{})", m.display_name, super::member::FEATURES.prefix, m.slug)).collect::<Vec<_>>().join(", ")
+            ),
+            Err(e) => format!("{e}; the sign-in is kept, and an OpenAI member's start lists them again."),
         };
         return Ok(Some(said));
     }
@@ -741,10 +744,10 @@ fn sign_in_with(
                 super::MANAGE_USAGE
             )
         } else {
-            format!("Signed in as {who}: native members use your ChatGPT plan.")
+            format!("Signed in as {who}: OpenAI members use your ChatGPT plan.")
         }
     } else {
-        format!("Signed in as {who}, but the plan's use was not allowed: native members cannot run. Run `collab login codex` again and allow it.")
+        format!("Signed in as {who}, but the plan's use was not allowed: OpenAI members cannot run. Run `collab login codex` again and allow it.")
     };
     Ok((said, allowed))
 }
@@ -881,12 +884,12 @@ impl Signed {
             if (400..500).contains(&status) && AGAIN.contains(&c.as_str()) {
                 self.rec.sign_out();
                 self.store.write(&self.rec)?;
-                return Err(Failure::SignIn(format!("native: the ChatGPT sign-in ended ({c}): run `collab login codex`")));
+                return Err(Failure::SignIn(format!("OpenAI: the ChatGPT sign-in ended ({c}): run `collab login codex`")));
             }
             if c == "invalid_client" {
-                return Err("native: OpenAI refused collab's client (invalid_client); the sign-in is kept".into());
+                return Err("OpenAI: OpenAI refused collab's client (invalid_client); the sign-in is kept".into());
             }
-            return Err(format!("native: the token refresh failed (HTTP {status}, {c}); the sign-in is kept").into());
+            return Err(format!("OpenAI: the token refresh failed (HTTP {status}, {c}); the sign-in is kept").into());
         }
         let g: Granted = serde_json::from_str(&text).map_err(|_| "the token answer is not as OpenAI's page has it; the sign-in is kept")?;
         self.rec.take(g, now);
@@ -906,7 +909,7 @@ impl Login for Signed {
             self.refresh(None, stop)?;
         }
         if !self.rec.scopes.iter().any(|s| s == DIRECT) {
-            return Err(Failure::SignIn("native: the ChatGPT sign-in does not allow the plan's use; run `collab login codex` and allow it".into()));
+            return Err(Failure::SignIn("OpenAI: the ChatGPT sign-in does not allow the plan's use; run `collab login codex` and allow it".into()));
         }
         self.rec.access_token.clone().ok_or_else(missing)
     }
@@ -924,7 +927,7 @@ impl Login for Signed {
         let _lock = self.store.lock(stop)?;
         let same = self.store.read()?.is_some_and(|r| r.access_token.is_some() && r.subject == self.rec.subject && r.scopes.iter().any(|s| s == DIRECT));
         if !same {
-            return Err("native: the sign-in ended or changed while the models were listed; they are not kept".into());
+            return Err("OpenAI: the sign-in ended or changed while the models were listed; they are not kept".into());
         }
         write()
     }

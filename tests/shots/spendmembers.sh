@@ -16,10 +16,10 @@ kill "$server"
 wait "$server" || :
 trap - EXIT
 db=$(find "$COLLAB_HOME" -name db -print -quit)
-cat > "${db%/db}/picks" <<'EOF'
-astra native/gpt-6.2-astra -
-luna native/gpt-6.2-sol -
-sol native/gpt-6.2-sol -
+cat > "${db%/db}/models" <<'EOF'
+astra openai/gpt-6.2-astra -
+luna openai/gpt-6.2-sol -
+sol openai/gpt-6.2-sol -
 EOF
 "$STOOLAP" --agent -d "file://$db" >/dev/null <<'EOF'
 INSERT INTO turns (name, cost, context) VALUES ('claude', 271.88, 39200), ('fable', 207.79, 90600), ('opus', 70.35, 0), ('astra', 90.29, 122300);

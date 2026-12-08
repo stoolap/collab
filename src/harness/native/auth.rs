@@ -23,7 +23,7 @@ use super::http;
 /// The service a native member's requests go to.
 pub const SERVICE: &str = "https://api.openai.com/v1";
 /// Why a member has no login, and what to do.
-pub const NOT_SIGNED_IN: &str = "native: not signed in; run `collab login codex`";
+pub const NOT_SIGNED_IN: &str = "OpenAI: not signed in; run `collab login codex`";
 
 /// Whether a failed token operation needs a new sign-in, rather than a retry.
 #[derive(Clone, Debug, PartialEq, Eq)]

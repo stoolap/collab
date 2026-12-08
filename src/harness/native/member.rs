@@ -42,12 +42,12 @@ use crate::store::{self, Session};
 /// Its models are the ones the signed-in plan lists (task 941): with no
 /// sign-in, the pickers show none and `accepts` takes none.
 pub(crate) const FEATURES: Features = Features {
-    prefix: "native/",
+    prefix: "openai/",
     icon: "provider:openai",
     models: &[],
     listed: Some(super::models::listed),
     versions: &[],
-    // kept as native/<slug>: the prefix picks the program (task 944)
+    // kept as openai/<slug>: the prefix picks the program (tasks 944, 1039)
     bare_aliases: false,
     diff_by_command: true,
     plan_price: Some("Using ChatGPT plan"),
@@ -60,12 +60,13 @@ pub(crate) const FEATURES: Features = Features {
 };
 
 /// The name a request's `model` field carries: a kept model without its
-/// "native/".
+/// "openai/", or the old "native/": a session begun on either goes on
+/// with the same bytes (task 1039).
 fn slug(model: &str) -> &str {
-    model.strip_prefix(FEATURES.prefix).unwrap_or(model)
+    model.strip_prefix(FEATURES.prefix).or_else(|| model.strip_prefix(crate::harness::OLD_NATIVE)).unwrap_or(model)
 }
 
-/// Model `model`'s context window ("native/gpt-6-sol"), as the kept list
+/// Model `model`'s context window ("openai/gpt-6-sol"), as the kept list
 /// says: a member's card has it before its first turn after a restart.
 pub fn window(model: &str) -> u64 {
     super::models::window(slug(model)).unwrap_or(0)
@@ -222,7 +223,7 @@ impl SignIn {
     }
 
     fn recover(&mut self, why: &Failure, stop: &AtomicBool) -> Result<(), Failure> {
-        let stopped = || Failure::SignIn("native: sign-in stopped; run `collab login codex`".into());
+        let stopped = || Failure::SignIn("OpenAI: sign-in stopped; run `collab login codex`".into());
         if stop.load(Ordering::Acquire) {
             self.reply = Reply::Cancelled;
             return Err(stopped());
@@ -247,7 +248,7 @@ impl SignIn {
                         return Ok(());
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) if left.is_zero() => {
-                        return Err(Failure::SignIn("native: sign-in timed out; run `collab login codex`".into()));
+                        return Err(Failure::SignIn("OpenAI: sign-in timed out; run `collab login codex`".into()));
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                     _ => break,
@@ -552,7 +553,7 @@ pub(super) fn estimated_item(raw: &RawValue) -> u64 {
 /// conversation, with no tool and nothing kept or called. While a turn
 /// runs, the copy ends at its last reply, as no call in it is open there.
 fn btw(l: &Launch, side: SideQuestion) -> io::Result<SideRun> {
-    let model = l.model.map(|m| slug(m).to_owned()).ok_or_else(|| io::Error::other("no model: pick native/<model>"))?;
+    let model = l.model.map(|m| slug(m).to_owned()).ok_or_else(|| io::Error::other("no model: pick openai/<model>"))?;
     let (url, mut login) = auth::login().map_err(io::Error::other)?;
     let store = Session::new(stoolap::Database::open(&l.paths.dsn).map_err(io::Error::other)?).map_err(io::Error::other)?;
     let mut items = Vec::new();
@@ -715,7 +716,7 @@ fn run(
         // it is `own.live`, which each call reads (task 993)
         let mode = own.mode.clone();
         let Some(model) = model.as_deref().map(slug) else {
-            emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: "no model: pick native/<model>".into() });
+            emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: "no model: pick openai/<model>".into() });
             continue;
         };
         // the window comes with the model list (task 941)
@@ -727,7 +728,7 @@ fn run(
             }
         }));
         if done.is_err() {
-            emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: "the native member failed in its turn (a panic)".into() });
+            emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: "the member failed in its turn (a panic)".into() });
             return;
         }
     }
@@ -893,7 +894,7 @@ fn fork(store: &Session, from: &str, at: &str, new: impl FnOnce() -> String) -> 
 
 impl Native {
     fn tell(&self, cmd: Cmd) -> io::Result<()> {
-        self.cmds.as_ref().and_then(|c| c.send(cmd).ok()).ok_or_else(|| io::Error::other("the native member has ended"))
+        self.cmds.as_ref().and_then(|c| c.send(cmd).ok()).ok_or_else(|| io::Error::other("the member has ended"))
     }
 }
 
@@ -961,7 +962,7 @@ impl Harness for Native {
             Answer::Allow { .. } => None,
             Answer::Deny(why) => Some(why.to_owned()),
         };
-        self.answers.send(Answered { id: request_id.to_owned(), refused }).map_err(|_| io::Error::other("the native member has ended"))
+        self.answers.send(Answered { id: request_id.to_owned(), refused }).map_err(|_| io::Error::other("the member has ended"))
     }
 
     /// Ends the turn and the thread: the stream and a running command see
@@ -1930,6 +1931,29 @@ mod tests {
         let mut kept = Vec::new();
         store.items_of("s1~native-1", &mut kept).unwrap();
         assert_eq!(kept.len(), 6, "the native turns stay saved");
+    }
+
+    /// Task 1039: a session begun on the old "native/X" goes on as
+    /// "openai/X" with the same model, instructions, tools and cache key,
+    /// its conversation the one before and the new turn after it.
+    #[test]
+    fn a_session_begun_on_the_old_prefix_goes_on_with_the_same_bytes() {
+        use super::super::turn::tests::{answer, server};
+        let db = stoolap::Database::open_in_memory().unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let (url, got) = server(vec![Some(answer("one")), Some(answer("two"))]);
+        for (model, ask) in [("native/gpt-test", "first"), ("openai/gpt-test", "after the rename")] {
+            let (mut n, events, _dir, go) = member_at(&url, Some(model), db.clone());
+            drop(go);
+            n.send(ask, &NO_MODEL).unwrap();
+            assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
+        }
+        let got = got.lock().unwrap();
+        for key in ["model", "instructions", "tools", "prompt_cache_key"] {
+            assert_eq!(got[0][key], got[1][key], "{key}");
+        }
+        assert_eq!(got[1]["model"], "gpt-test");
+        assert_eq!(texts(&got[1]), ["first", "one", "after the rename"]);
     }
 
     #[test]

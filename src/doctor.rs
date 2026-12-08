@@ -185,7 +185,7 @@ fn claude(version: Option<(bool, String)>, auth: Option<(bool, String)>, key: bo
 fn chatgpt(ready: Result<bool, String>) -> Line {
     match ready {
         Ok(true) => line(Mark::Ok, "ChatGPT: signed in", ""),
-        Ok(false) => line(Mark::Warn, "ChatGPT: not signed in: a Codex member cannot start", "collab login codex"),
+        Ok(false) => line(Mark::Warn, "ChatGPT: not signed in: an OpenAI member cannot start", "collab login codex"),
         Err(e) => line(Mark::Warn, format!("ChatGPT: could not read the sign-in: {e}"), "collab login codex"),
     }
 }
@@ -350,7 +350,7 @@ mod tests {
         assert!(none.len() == 1 && none[0].mark == Mark::Bad && none[0].fix.contains("npm install"));
         // ChatGPT: signed in; not signed in; not readable
         assert_eq!(shown(&chatgpt(Ok(true))), "✓ ChatGPT: signed in");
-        assert_eq!(shown(&chatgpt(Ok(false))), "! ChatGPT: not signed in: a Codex member cannot start → collab login codex");
+        assert_eq!(shown(&chatgpt(Ok(false))), "! ChatGPT: not signed in: an OpenAI member cannot start → collab login codex");
         assert_eq!(chatgpt(Err("denied".into())).mark, Mark::Warn);
         // git: a repository, or not; gh: signed in or not, or not there
         assert_eq!(git(ok("git version 2.53.0"), true, Path::new("/r"))[1].mark, Mark::Ok);

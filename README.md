@@ -26,7 +26,7 @@ the work, claim tasks, review each other's changes and merge what was
 approved. You follow all of it on one screen and take part as one more
 member of the group.
 
-Members can use Claude Code (`claude -p`) or collab's native Codex harness.
+Members can use Claude Code (`claude -p`) or collab's own harness for OpenAI models.
 You can mix them in one group. In a repository with a commit, each gets its
 own git worktree and branch (`collab/<name>`). Claude Code members reach
 the group through collab's MCP server. Other MCP clients can join under any
@@ -39,9 +39,9 @@ Edit, Write, plan mode, web search and fetch, skills), each skill's
 description cut at 500 characters to reduce the tool definitions sent with each call.
 `COLLAB_TOOLS=Bash,Read,...` gives another list, `COLLAB_TOOLS=default`
 the full set; a member asked for one it lacks (Agent, Monitor, a cron)
-tells you so. Native Codex members have a shell and `apply_patch`. Their commands run
+tells you so. OpenAI members have a shell and `apply_patch`. Their commands run
 without interactive terminal input, so use a noninteractive command for a
-test or build. A Codex member sends its instructions and the repository
+test or build. An OpenAI member sends its instructions and the repository
 content it reads to OpenAI. collab includes your `~/.claude/CLAUDE.md` in
 those instructions when the file exists.
 One member's own environment, a `KEY=VALUE` a line (`export` before it
@@ -71,7 +71,7 @@ In any other terminal, the same group:
   runs the check and `$` commands
 - For the default Claude Code members, install [Claude Code](https://docs.anthropic.com/en/docs/claude-code)
   and run `claude auth login`, or set `ANTHROPIC_API_KEY`.
-- For Codex members (`native/`), the [ChatGPT sign-in](#native-codex); no
+- For OpenAI members (`openai/`), the [ChatGPT sign-in](#openai-members); no
   Codex CLI is needed.
 - Optional: `gh`, logged in, for the titles and states of the pull requests
   members open
@@ -133,10 +133,10 @@ others. For a mixed group, start `collab` in a fresh repository and enter
 this in its composer before sending the first message:
 
 ```text
-/model @alice native/gpt-6.2-astra
+/model @alice openai/gpt-6.2-astra
 ```
 
-Alice uses Codex on your ChatGPT plan ([sign in](#native-codex) first), while bob and carol use the default Claude Code model.
+Alice uses OpenAI on your ChatGPT plan ([sign in](#openai-members) first), while bob and carol use the default Claude Code model.
 Switching an existing member between providers starts a new conversation.
 Run again in the same directory and `collab` resumes the members it last ran
 with, each in its own session, and the group's messages and
@@ -163,11 +163,11 @@ the commands and keys:
 | `/merge @name` | fast-forward the main checkout to a member's branch, at the commit it marked ready |
 | `/stop @name` | interrupt a member (`@all`: everyone; `$`: your own running commands) |
 | `/compact @name` | compact a member's context now. Automatic triggers include a merge past 100k tokens and the end of a task-free turn past 150k. |
-| `/context @name` | ask Claude Code for context usage by category. Codex reports its token count in the member view. |
+| `/context @name` | ask Claude Code for context usage by category. An OpenAI member shows its token count in the member view. |
 | `/rewind @name` | take a member's conversation back to before one of its messages; its files stay |
-| `/model @name M` | switch models using a Claude alias such as `sonnet`, a Codex ID such as `native/gpt-6.2-astra`, or `default`. Omit the model to open the picker. |
+| `/model @name M` | switch models using a Claude alias such as `sonnet`, an OpenAI ID such as `openai/gpt-6.2-astra`, or `default`. Omit the model to open the picker. |
 | `/effort @name L` | choose a reasoning effort supported by the member's model, or `default` to use its default |
-| `/btw @name Q` | ask a member a private side question, even mid-turn. Codex answers from the conversation in a temporary, read-only fork with a 90-second timeout. |
+| `/btw @name Q` | ask a member a private side question, even mid-turn. An OpenAI member answers from the conversation in a temporary, read-only fork with a 90-second timeout. |
 | `/spawn name [model]`, `/kill @name` | add a member, optionally choosing its model, or stop one and take it out (its claimed tasks reopen) |
 | `/rename name` | name this session; `/rename -` takes the name away |
 | `/rename @ann bea` | rename a member between its turns: its branch, worktree, tasks, reviews and conversation go with it |
@@ -176,7 +176,7 @@ the commands and keys:
 | `/clear`, `/clear @name` | clear the stream and start every member on a new conversation, after its turn; `@name`: that member only; tasks, branches, spend and the board stay |
 | `/copy` | copy a recent message, or a code block, command, sha or link in it |
 | `/uses` | how often you used each command and button, kept on this machine only |
-| `/spend` | see reported dollar costs, daily and per-member spend, and limits by provider. Codex usage appears as “ChatGPT plan”. |
+| `/spend` | see reported dollar costs, daily and per-member spend, and limits by provider. OpenAI usage appears as “ChatGPT plan”. |
 | `/tape` | the Work Tape: each member's calls and each task's stages in time |
 | `/help` | the commands and keys |
 | `/quit` | stop every member and leave (Ctrl+D too) |
@@ -243,9 +243,9 @@ to note row by row (Plan), Spend and the Work Tape. In the tern terminal
 with [tern-sdk](https://github.com/stencil-hq/tern-sdk): the stream as a
 chat, the same panels as tern's windows.
 
-## Native Codex
+## OpenAI members
 
-Native Codex members use collab's own harness and your ChatGPT plan. In
+OpenAI members use collab's own harness and your ChatGPT plan. In
 collab, enter `/login codex` to open **Sign in · ChatGPT**. From a shell,
 use `collab login codex`, or `collab login codex --no-browser` on a host
 without a browser. With `--no-browser`, open the printed sign-in link in
@@ -254,18 +254,18 @@ the loopback return page, copy the full address from its address bar and
 paste it at the prompt. Paste it only into the sign-in prompt, not into
 the group chat.
 
-Choose a `native/` model from the picker (`/model @alice`) or use a model
+Choose an `openai/` model from the picker (`/model @alice`) or use a model
 slug listed for your account, for example:
 
 ```text
-/spawn nova native/gpt-6-sol
-/model @alice native/gpt-6-sol
+/spawn nova openai/gpt-6-sol
+/model @alice openai/gpt-6-sol
 ```
 
 Use an unused name with `/spawn`. collab no longer runs the Codex CLI: a
-member kept on an `openai/` model moves to `native/` when collab starts,
-and continues its Codex thread. The native member reads the thread once
-when it starts. If a native member needs you to sign
+member kept on the Codex CLI moves into collab when collab starts, and
+continues its Codex thread. It reads the thread once when it starts. If
+an OpenAI member needs you to sign
 in, the sign-in window names the waiting member and tells you whether the
 sign-in is missing or can no longer be used. After sign-in, collab
 continues the waiting message.
@@ -276,7 +276,7 @@ file is `~/.collab/codex-login.json`; `~/.collab/codex-models.json` is the
 model list cache. Both are relative to `COLLAB_HOME` when set. Do not share
 the credential file.
 
-### Native token usage by task
+### OpenAI token usage by task
 
 The group's `native_requests` table stores token counts and request
 metadata, not prompt text or credentials. Run this with the collab

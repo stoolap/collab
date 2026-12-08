@@ -83,7 +83,7 @@ struct Listing {
 /// The models of the service's answer `text` that a picker shows:
 /// visibility "list"; one with none is not shown (fable #9487).
 fn parse(text: &str) -> Result<Vec<Model>, String> {
-    let all: Listing = serde_json::from_str(text).map_err(|e| format!("native: the models list is not as codex-rs reads it: {e}"))?;
+    let all: Listing = serde_json::from_str(text).map_err(|e| format!("OpenAI: the models list is not as codex-rs reads it: {e}"))?;
     Ok(all
         .models
         .into_iter()
@@ -100,7 +100,7 @@ fn parse(text: &str) -> Result<Vec<Model>, String> {
 /// Reads the list from the service at `url` with `login`'s token, once,
 /// and keeps it. A failure keeps the old list: no request is tried again.
 pub fn refresh(url: &str, login: &mut dyn Login, stop: &AtomicBool) -> Result<Arc<[Model]>, String> {
-    let home = crate::paths::collab_home().map_err(|e| format!("native: no home for collab: {e}"))?;
+    let home = crate::paths::collab_home().map_err(|e| format!("OpenAI: no home for collab: {e}"))?;
     refresh_in(&home, url, login, stop)
 }
 
@@ -109,7 +109,7 @@ pub fn refresh(url: &str, login: &mut dyn Login, stop: &AtomicBool) -> Result<Ar
 pub(super) fn refresh_in(home: &Path, url: &str, login: &mut dyn Login, stop: &AtomicBool) -> Result<Arc<[Model]>, String> {
     let token = login.access(stop)?;
     let bearer = format!("Bearer {token}");
-    let fail = |e: http::Error| format!("native: the models list: {e}");
+    let fail = |e: http::Error| format!("OpenAI: the models list: {e}");
     let mut res = http::get(&format!("{url}/models"), &[("Authorization", &bearer)], stop, IDLE).map_err(fail)?;
     if res.status != 200 {
         let status = res.status;
@@ -217,7 +217,7 @@ mod tests {
             vec![("gpt-x".into(), "X".into())]
         }
         let f = crate::harness::Features { listed: Some(one), ..super::super::member::FEATURES };
-        assert!(f.accepts("native/gpt-x") && !f.accepts("native/gpt-y") && !f.accepts("native/"));
+        assert!(f.accepts("openai/gpt-x") && !f.accepts("openai/gpt-y") && !f.accepts("openai/"));
     }
 
     /// Pilot A's record (939) in codex-rs's `ModelsResponse` envelope, with

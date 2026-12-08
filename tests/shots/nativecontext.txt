@@ -1,7 +1,7 @@
 # The Context sheet of native members (task 992), with
 # MODEL=native/gpt-6.2-sol: ann's fake turn has a long model name, and her
 # row shows her last request's tokens; bob sent none yet.
-type "/model @ann native/gpt-daybreak-blue-latest"
+type "/model @ann openai/gpt-daybreak-blue-latest"
 key Return
 settle 1
 type "@ann run the tests"
