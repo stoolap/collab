@@ -1792,6 +1792,7 @@ impl App {
             facts.push(format!("${:.2}", a.cost()));
         }
         facts.extend(super::requests(a));
+        facts.extend(super::plan_words(a, &self.limits));
         if !all.is_empty() {
             facts.push(format!("{} tool call{}", all.len(), if all.len() == 1 { "" } else { "s" }));
         }
@@ -2596,6 +2597,7 @@ impl App {
             facts.push(super::context_words(a));
         }
         facts.extend(super::requests(a));
+        facts.extend(super::plan_words(a, &self.limits));
         if let Some(&(ahead, behind)) = self.branches.get(&a.name) {
             facts.push(format!("collab/{} {}", a.name, super::ahead_behind(ahead, behind)));
         }

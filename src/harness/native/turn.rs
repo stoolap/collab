@@ -838,6 +838,9 @@ impl Member<'_> {
                     }
                     items.push(raw.to_owned());
                 }
+                // the plan's usage, for /spend and the card as a Codex
+                // member's (task 980)
+                Event::Limits(l) => emit(AgentEvent::Limits(l)),
                 // send takes them
                 Event::Status(_) | Event::Code(_) => {}
             });
@@ -2129,6 +2132,20 @@ pub(super) mod tests {
         let told: Vec<u64> = r.events.iter().filter_map(|e| if let AgentEvent::Context(n, _) = e { Some(*n) } else { None }).collect();
         assert_eq!(told, [92_000, 140_000]);
         assert_eq!(told[1] * 100 / 272_000, 51);
+    }
+
+    #[test]
+    fn an_answer_s_plan_usage_is_told_as_limits_and_none_without_it() {
+        // task 980: the head's x-codex usage, as a Codex member tells it
+        let dir = tempfile::tempdir().unwrap();
+        let call = serde_json::json!({"type": "function_call", "call_id": "c1", "name": "read", "arguments": "{}"});
+        let head = "HTTP/1.1 200 OK\r\nx-codex-primary-used-percent: 81\r\nx-codex-primary-window-minutes: 300\r\nconnection: close\r\n\r\n";
+        let first = format!("{head}{}", sse(&[serde_json::json!({"type": "response.output_item.done", "item": call}), done(100)]));
+        let (url, _) = server(vec![Some(first), Some(answer("ok"))]);
+        let r = turn(&url, dir.path(), &db(), "auto", &AtomicBool::new(false), |_| {});
+        let told: Vec<&Vec<crate::agents::Limit>> = r.events.iter().filter_map(|e| if let AgentEvent::Limits(l) = e { Some(l) } else { None }).collect();
+        let five = crate::agents::Limit { name: "codex_five_hour".into(), used: 0.81, resets: 0, status: "allowed".into() };
+        assert_eq!(told, [&vec![five]], "the second answer has no usage headers");
     }
 
     #[test]

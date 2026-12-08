@@ -24,6 +24,7 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 
 use super::http::{self, Error};
+use crate::agents::Limit;
 
 /// What the stream tells as it comes.
 #[derive(Debug)]
@@ -40,6 +41,9 @@ pub enum Event<'a> {
     /// The code of the error the service refused or failed the request
     /// with ("subscription_sharing_…", "rate_limit_exceeded"), as it named it.
     Code(&'a str),
+    /// The plan's usage limits, when the answer's head said them (task
+    /// 980), after its status.
+    Limits(Vec<Limit>),
 }
 
 /// The header that names a request: a refused login's report gives it.
@@ -69,6 +73,39 @@ pub(super) fn for_web(why: &str) -> bool {
         Some(part) => part.starts_with(super::turn::WEB_AT),
         None => why.contains("web_search"),
     }
+}
+
+/// The headers kept of an answer: its request's name, then the plan's
+/// usage of each window, as codex-rs codex-api rate_limits.rs reads them
+/// (task 980). Today's answers have none of the usage ones (claude #9991).
+const KEEP: [&str; 7] = [
+    REQUEST_ID,
+    "x-codex-primary-used-percent",
+    "x-codex-primary-window-minutes",
+    "x-codex-primary-reset-at",
+    "x-codex-secondary-used-percent",
+    "x-codex-secondary-window-minutes",
+    "x-codex-secondary-reset-at",
+];
+
+/// The plan's usage limits the head of `res` says, each window as the
+/// Codex member names it; none when it says none. A window is there when
+/// its used share is a number and it says more than 0 (rate_limits.rs).
+fn limits(res: &http::Response) -> Vec<Limit> {
+    KEEP[1..]
+        .chunks(3)
+        .filter_map(|h| {
+            let used: f64 = res.header(h[0])?.trim().parse().ok().filter(|u: &f64| u.is_finite())?;
+            let minutes = res.header(h[1]).and_then(|m| m.trim().parse::<u64>().ok());
+            let resets = res.header(h[2]).and_then(|r| r.trim().parse::<i64>().ok());
+            (used != 0.0 || minutes.is_some_and(|m| m != 0) || resets.is_some()).then(|| Limit {
+                name: crate::harness::codex::window_name(minutes.unwrap_or(0)),
+                used: used / 100.0,
+                resets: resets.unwrap_or(0),
+                status: if used >= 100.0 { "rejected" } else { "allowed" }.into(),
+            })
+        })
+        .collect()
 }
 
 /// What a refusal with `code` means for the member, as the service's
@@ -219,8 +256,15 @@ fn stream_upto(
     event_max: usize,
     mut on: impl FnMut(Event<'_>),
 ) -> Result<Usage, Error> {
-    let mut res = http::post(url, headers, body, &[REQUEST_ID], stop, idle)?;
+    let mut res = http::post(url, headers, body, &KEEP, stop, idle)?;
     on(Event::Status(res.status));
+    if (200..300).contains(&res.status) {
+        // none collects into no allocation
+        let limits = limits(&res);
+        if !limits.is_empty() {
+            on(Event::Limits(limits));
+        }
+    }
     if !(200..300).contains(&res.status) {
         // the status is the answer; a body cut short still has it
         let text = match res.text(16 << 10) {
@@ -358,6 +402,7 @@ mod tests {
                 Event::Text(t) => format!("text {t}"),
                 Event::Summary(t) => format!("summary {t}"),
                 Event::Item(i) => format!("item {}", i.get()),
+                Event::Limits(l) => format!("limits {l:?}"),
                 Event::Status(_) | Event::Code(_) => return,
             })
         });
@@ -395,6 +440,27 @@ mod tests {
         assert!(collect(&url, &AtomicBool::new(false), Duration::from_secs(10)).0.is_ok());
         let url = serve(|mut s, _| write!(s, "HTTP/1.1 200 OK\r\n\r\n{SSE}").unwrap());
         assert!(collect(&url, &AtomicBool::new(false), Duration::from_secs(10)).0.is_ok());
+    }
+
+    /// The plan's usage in an answer's head is told after its status, each
+    /// window as the Codex member names it; a head without it, or a window
+    /// that says only 0, tells none (task 980).
+    #[test]
+    fn an_answer_s_usage_headers_are_its_limits() {
+        let usage = "x-codex-primary-used-percent: 12.5\r\nX-Codex-Primary-Window-Minutes: 300\r\nx-codex-primary-reset-at: 1796750000\r\n\
+                     x-codex-secondary-used-percent: 100\r\nx-codex-secondary-window-minutes: 10080\r\n";
+        let url = serve(move |mut s, _| write!(s, "HTTP/1.1 200 OK\r\n{usage}content-length: {}\r\n\r\n{SSE}", SSE.len()).unwrap());
+        let (r, got) = collect(&url, &AtomicBool::new(false), Duration::from_secs(10));
+        assert!(r.is_ok());
+        let five = Limit { name: "codex_five_hour".into(), used: 0.125, resets: 1_796_750_000, status: "allowed".into() };
+        let week = Limit { name: "codex_seven_day".into(), used: 1.0, resets: 0, status: "rejected".into() };
+        assert_eq!(got[0], format!("limits {:?}", [five, week]));
+        let zero = "x-codex-primary-used-percent: 0\r\nx-codex-secondary-used-percent: many\r\n";
+        let url = serve(move |mut s, _| write!(s, "HTTP/1.1 200 OK\r\n{zero}content-length: {}\r\n\r\n{SSE}", SSE.len()).unwrap());
+        assert!(!collect(&url, &AtomicBool::new(false), Duration::from_secs(10)).1.iter().any(|e| e.starts_with("limits")));
+        let url = serve(|mut s, _| write!(s, "HTTP/1.1 503 Busy\r\nx-codex-primary-used-percent: 50\r\ncontent-length: 2\r\n\r\n{{}}").unwrap());
+        let (r, got) = collect(&url, &AtomicBool::new(false), Duration::from_secs(10));
+        assert!(matches!(r, Err(Error::Status(503, _))) && got.is_empty(), "{got:?}");
     }
 
     #[test]
@@ -561,6 +627,57 @@ mod tests {
             Err(Error::Status(401, body)) => assert!(body.contains("error"), "{body}"),
             other => panic!("{other:?}"),
         }
+    }
+
+    /// What reading an answer's head costs a request (task 980): N calls to
+    /// a local server whose head has 20 headers, the plan's usage ones with
+    /// LIMITS=1. `cargo test --lib head_cost -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn head_cost() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let n: u32 = std::env::var("N").ok().and_then(|n| n.parse().ok()).unwrap_or(2000);
+        let mut head = String::from("HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\n");
+        for h in ["date", "server", "openai-version", "openai-processing-ms", "x-request-id", "x-envoy-upstream-service-time", "cf-ray", "cf-cache-status"] {
+            head.push_str(&format!("{h}: 0123456789abcdef0123456789abcdef\r\n"));
+        }
+        for h in ["strict-transport-security", "x-content-type-options", "alt-svc", "x-codex-turn-state", "set-cookie", "vary"] {
+            head.push_str(&format!("{h}: some-value; with=parts\r\n"));
+        }
+        if std::env::var_os("LIMITS").is_some() {
+            head.push_str("x-codex-primary-used-percent: 12.5\r\nx-codex-primary-window-minutes: 300\r\nx-codex-primary-reset-at: 1796750000\r\n");
+            head.push_str("x-codex-secondary-used-percent: 40\r\nx-codex-secondary-window-minutes: 10080\r\nx-codex-secondary-reset-at: 1797000000\r\n");
+        }
+        let done = "data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":12,\"output_tokens\":3}}}\n\n";
+        let answer = format!("{head}content-length: {}\r\n\r\n{done}", done.len());
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1/responses", l.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                let mut s = s.unwrap();
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                let (mut len, mut line) = (0, String::new());
+                while line != "\r\n" {
+                    line.clear();
+                    r.read_line(&mut line).unwrap();
+                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        len = v.trim().parse().unwrap();
+                    }
+                }
+                r.read_exact(&mut vec![0; len]).unwrap();
+                s.write_all(answer.as_bytes()).unwrap();
+            }
+        });
+        let stop = AtomicBool::new(false);
+        let call = || stream(&url, &[], b"{}", &stop, Duration::from_secs(10), |_| {}).unwrap();
+        call();
+        let (allocs, bytes, start) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed), Instant::now());
+        for _ in 0..n {
+            call();
+        }
+        let took = start.elapsed() / n;
+        let (allocs, bytes) = ((crate::ALLOCS.load(Relaxed) - allocs) / u64::from(n), (crate::ALLOC_BYTES.load(Relaxed) - bytes) / u64::from(n));
+        println!("a request: {allocs} allocations, {bytes} bytes, {took:?}");
     }
 
     #[test]

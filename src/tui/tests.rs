@@ -5284,6 +5284,27 @@ fn context_cost() {
     println!("context: {allocs} allocations, {bytes} bytes, {took:?} per event; {:?}", app.agents[0].tokens);
 }
 
+/// The plan's usage a native answer's head said goes to /spend's limits,
+/// as a Codex member's does, and to the native member's card; another's
+/// card has none, nor a native one before any came (task 980).
+#[test]
+fn a_native_answer_s_plan_usage_is_on_the_card_and_in_spend() {
+    let mut app = App::offline(&["ann", "bob"]);
+    app.agents[0].harness = harness::Kind::Native;
+    assert_eq!(plan_words(&app.agents[0], &app.limits), None);
+    let at = chrono::Utc::now().timestamp() + 3600;
+    let five = agents::Limit { name: "codex_five_hour".into(), used: 0.125, resets: at - 1800, status: "allowed".into() };
+    let week = agents::Limit { name: "codex_seven_day".into(), used: 0.4, resets: at, status: "allowed".into() };
+    app.agent_event(0, AgentEvent::Limits(vec![five.clone(), week.clone()]));
+    assert_eq!(app.limits, [five, week]);
+    let words = format!("plan 5-hour 12% · 7-day 40% · resets {}", resets_at(at));
+    assert_eq!(plan_words(&app.agents[0], &app.limits), Some(words));
+    assert_eq!(plan_words(&app.agents[1], &app.limits), None);
+    // a Claude limit is not the ChatGPT plan's
+    app.limits = vec![agents::Limit { name: "five_hour".into(), used: 0.9, resets: at, status: "allowed".into() }];
+    assert_eq!(plan_words(&app.agents[0], &app.limits), None);
+}
+
 #[test]
 fn a_native_member_s_card_has_its_context_share_and_requests_and_keeps_them_past_a_restart() {
     // task 966: the window came only with a turn's end, the count not at all

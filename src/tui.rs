@@ -1420,6 +1420,27 @@ fn requests(a: &Agent) -> Option<String> {
     (requests > 0).then(|| format!("{} in, {} cached, {} out in {} {calls}", count(input), count(cached), count(output), count(requests)))
 }
 
+/// The ChatGPT plan's usage on a native member's card, "plan 5-hour 12% ·
+/// 7-day 40% · resets at 14:30" (the reset of the window used most), as
+/// the last answer's head or a Codex member said it (task 980); none until
+/// one says it.
+fn plan_words(a: &Agent, limits: &[agents::Limit]) -> Option<String> {
+    if a.harness != harness::Kind::Native {
+        return None;
+    }
+    let mut words = String::new();
+    let mut most: Option<&agents::Limit> = None;
+    for l in limits.iter().filter(|l| l.name.starts_with("codex_")) {
+        words.push_str(&format!("{} {} {:.0}%", if words.is_empty() { "plan" } else { " ·" }, limit_window(&l.name).1, l.used * 100.0));
+        most = most.filter(|m| m.used >= l.used).or(Some(l));
+    }
+    let most = most?;
+    if most.resets > 0 {
+        words.push_str(&format!(" · resets {}", resets_at(most.resets)));
+    }
+    Some(words)
+}
+
 /// A native member's card as it was before a restart, until its first turn
 /// after it: its session's context after its last answered request of the
 /// conversation, of its model's window, and its session's requests (task
@@ -7495,6 +7516,7 @@ impl App {
                 facts.push(format!("${:.2}", a.cost()));
             }
             facts.extend(requests(a));
+            facts.extend(plan_words(a, &self.limits));
             if !calls.is_empty() {
                 facts.push(format!("{} tool call{}", calls.len(), if calls.len() == 1 { "" } else { "s" }));
             }
