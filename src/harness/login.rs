@@ -194,7 +194,7 @@ impl Provider {
 
     /// A late paste must not send a sign-in return address to a member.
     pub fn is_return_address(text: &str) -> bool {
-        text.contains(CALLBACK) && PastedAddress::parse(text).is_ok_and(|a| a.callback_port().is_some() && a.query.is_some())
+        text.contains('?') && PastedAddress::callback_start(text).is_some()
     }
 
     pub fn in_error(error: &str) -> Option<Self> {

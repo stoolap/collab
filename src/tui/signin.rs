@@ -561,6 +561,26 @@ mod tests {
     }
 
     #[test]
+    fn a_late_multiline_return_address_does_not_reach_the_composer_or_history() {
+        let paste = "\x1b[200~<https://localhost:1455/auth/callback/?code=HIDDEN\n&state=HIDDEN>\x1b[201~";
+        for tern in [false, true] {
+            let mut app = App::offline(&["ann"]);
+            app.tern = tern;
+            app.input.set("keep the draft".into());
+            if tern {
+                app.on_msg(super::super::tsp::Msg::Edit(0, 0, paste.into(), 0, 14));
+                app.on_msg(super::super::tsp::Msg::Send(paste.into()));
+            }
+            app.handle(Ev::Paste(paste.into()));
+            app.submit(paste);
+            assert_eq!(app.input.text(), "keep the draft");
+            assert!(app.sent.is_empty() && app.pasted.is_empty() && app.sign_in.is_none());
+            assert!(app.entries.iter().any(|e| e.text == crate::harness::login::CLOSED_ADDRESS));
+            assert!(app.entries.iter().all(|e| !e.text.contains("HIDDEN") && !e.detail.contains("HIDDEN")));
+        }
+    }
+
+    #[test]
     fn frame_changes_on_worker_progress_input_and_timer() {
         let mut window = Window::first_member(Provider::Codex);
         let (send, events) = mpsc::channel();
