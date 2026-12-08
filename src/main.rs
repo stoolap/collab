@@ -165,6 +165,28 @@ takes something from it.
 example:
   collab doctor ~/src/app",
     ),
+    (
+        "Tools",
+        "login",
+        "sign in with ChatGPT for Codex members",
+        "\
+usage: collab login codex
+
+Signs in with ChatGPT in the browser, so that collab's own Codex members use
+your ChatGPT plan. collab registers as its own app the first time; the tokens
+stay in collab's home (~/.collab/codex-login.json), yours alone, and collab
+refreshes them. On another machine than the browser's, forward the port the
+command prints (ssh -L) or paste the address the browser ends on.",
+    ),
+    (
+        "Tools",
+        "logout",
+        "sign out of ChatGPT for Codex members",
+        "\
+usage: collab logout codex
+
+Revokes the ChatGPT sign-in at OpenAI and removes its tokens here.",
+    ),
     ("Tools", "version", "print collab's version (also --version, -V)", "usage: collab version\n\nPrints collab's version."),
     (
         "Run by collab itself",
@@ -257,6 +279,12 @@ fn main() -> ExitCode {
         }),
         Some("hook") if (2..=3).contains(&args.len()) => hook(&args[1], args.get(2).map(String::as_str)),
         Some("update") if args.len() == 1 => update(),
+        Some(c @ ("login" | "logout")) if args.len() == 2 && args[1] == "codex" => {
+            use collab::harness::native::login;
+            let stop = std::sync::atomic::AtomicBool::new(false);
+            let out = &mut std::io::stdout();
+            if c == "login" { login::sign_in(out, &stop) } else { login::sign_out(out, &stop) }.map_err(bad)
+        }
         Some("doctor") if args.len() <= 2 => doctor(args.get(1).map_or(".", String::as_str)),
         // a directory named like a command is still the command
         Some(d) if Path::new(d).is_dir() => up(&args),

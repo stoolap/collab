@@ -212,13 +212,18 @@ const ROLES: &str = "roles";
 
 /// The project's place in collab's home: `~/.collab/<name>/<id>`.
 fn home_data(root: &Path) -> io::Result<PathBuf> {
-    let home = match std::env::var_os("COLLAB_HOME") {
-        Some(h) => PathBuf::from(h),
-        None => user_home().ok_or_else(|| io::Error::other("no HOME for ~/.collab"))?.join(".collab"),
-    };
+    let home = collab_home()?;
     // a ? would end the database's path in its DSN
     let name = root.file_name().map_or("root".into(), |n| n.to_string_lossy().replace('?', "_"));
     Ok(home.join(name).join(format!("{:08x}", fnv1a(root.as_os_str().as_encoded_bytes()) >> 32)))
+}
+
+/// collab's home: COLLAB_HOME, else `~/.collab`.
+pub fn collab_home() -> io::Result<PathBuf> {
+    match std::env::var_os("COLLAB_HOME") {
+        Some(h) => Ok(PathBuf::from(h)),
+        None => Ok(user_home().ok_or_else(|| io::Error::other("no HOME for ~/.collab"))?.join(".collab")),
+    }
 }
 
 /// The user's home: HOME, else Windows' USERPROFILE.

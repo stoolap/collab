@@ -217,6 +217,33 @@ pub fn split(url: &str) -> Result<(bool, &str, &str, u16, &str), Error> {
 /// head, keeping the headers named in `keep`; its body is the
 /// `Response`'s to read. Waits until /stop or `idle` with nothing heard.
 pub fn post<'a>(url: &str, headers: &[(&str, &str)], body: &[u8], keep: &[&'static str], stop: &'a AtomicBool, idle: Duration) -> Result<Response<'a>, Error> {
+    send("POST", Some("application/json"), url, headers, body, keep, stop, idle)
+}
+
+/// Who sends a request: collab, by its version.
+pub const USER_AGENT: &str = concat!("collab/", env!("CARGO_PKG_VERSION"));
+
+/// POSTs `body` as a form, an OAuth endpoint's, as `post`.
+pub fn post_form<'a>(url: &str, body: &[u8], stop: &'a AtomicBool, idle: Duration) -> Result<Response<'a>, Error> {
+    send("POST", Some("application/x-www-form-urlencoded"), url, &[("User-Agent", USER_AGENT)], body, &[], stop, idle)
+}
+
+/// GETs `url`, as `post`.
+pub fn get<'a>(url: &str, stop: &'a AtomicBool, idle: Duration) -> Result<Response<'a>, Error> {
+    send("GET", None, url, &[("User-Agent", USER_AGENT)], &[], &[], stop, idle)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn send<'a>(
+    method: &str,
+    kind: Option<&str>,
+    url: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+    keep: &[&'static str],
+    stop: &'a AtomicBool,
+    idle: Duration,
+) -> Result<Response<'a>, Error> {
     let (secure, authority, host, port, path) = split(url)?;
     let mut clock = Clock { stop, idle, heard: Instant::now() };
     // stopped before it is sent: no connection at all
@@ -253,7 +280,11 @@ pub fn post<'a>(url: &str, headers: &[(&str, &str)], body: &[u8], keep: &[&'stat
         Conn::Plain(sock)
     };
     let mut head = Vec::with_capacity(160 + headers.iter().map(|(k, v)| k.len() + v.len() + 4).sum::<usize>());
-    write!(head, "POST {path} HTTP/1.1\r\nHost: {authority}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n", body.len())?;
+    write!(head, "{method} {path} HTTP/1.1\r\nHost: {authority}\r\n")?;
+    if let Some(kind) = kind {
+        write!(head, "Content-Type: {kind}\r\nContent-Length: {}\r\n", body.len())?;
+    }
+    head.extend_from_slice(b"Connection: close\r\n");
     for (k, v) in headers {
         if k.contains(['\r', '\n', ':']) || v.contains(['\r', '\n']) {
             return Err(Error::Bad("a header with a line break"));

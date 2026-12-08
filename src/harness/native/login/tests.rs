@@ -1,0 +1,535 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! The sign-in against a fake authorization server on this machine, with a
+//! fake RSA key (tests/fixtures/fake-login-rsa.pk8): no request leaves it.
+
+use super::*;
+use std::collections::VecDeque;
+use std::io::Read;
+use std::sync::{Arc, Mutex};
+
+use ring::signature::{RSA_PKCS1_SHA256, RsaKeyPair, RsaPublicKeyComponents};
+use serde_json::json;
+
+const KEY: &[u8] = include_bytes!("../../../../tests/fixtures/fake-login-rsa.pk8");
+const CLIENT: &str = "oaiapp_test1";
+
+fn key() -> RsaKeyPair {
+    RsaKeyPair::from_pkcs8(KEY).unwrap()
+}
+
+fn jwks() -> Value {
+    let k: RsaPublicKeyComponents<Vec<u8>> = key().public().into();
+    json!({"keys": [{"kty": "RSA", "kid": "k1", "alg": "RS256", "n": b64(&k.n), "e": b64(&k.e)}]})
+}
+
+/// A JWT with `head`, signed with the fake key when it says RS256.
+fn jwt(head: Value, claims: Value) -> String {
+    let signed = format!("{}.{}", b64(head.to_string().as_bytes()), b64(claims.to_string().as_bytes()));
+    let mut sig = vec![0; key().public().modulus_len()];
+    if head["alg"] == "RS256" {
+        key().sign(&RSA_PKCS1_SHA256, &ring::rand::SystemRandom::new(), signed.as_bytes(), &mut sig).unwrap();
+    }
+    format!("{signed}.{}", b64(&sig))
+}
+
+fn now() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
+/// The claims of an ID token from `iss` for this attempt's `nonce`.
+fn claims(iss: &str, nonce: &str) -> Value {
+    json!({"iss": iss, "aud": CLIENT, "exp": now() + 600, "iat": now(), "nonce": nonce, "sub": "user-1", "email": "a@example.com"})
+}
+
+fn id_token(iss: &str, nonce: &str) -> String {
+    jwt(json!({"alg": "RS256", "kid": "k1"}), claims(iss, nonce))
+}
+
+type Answers = Arc<Mutex<VecDeque<(u16, String)>>>;
+
+/// A fake authorization server: its keys, and the answers its token and
+/// revocation endpoints give in turn; each request's path and body kept.
+struct Fake {
+    url: String,
+    log: Arc<Mutex<Vec<(String, String)>>>,
+    token: Answers,
+    revoke: Answers,
+}
+
+impl Fake {
+    fn start() -> Fake {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let f = Fake { url, log: Arc::default(), token: Arc::default(), revoke: Arc::default() };
+        let (log, token, revoke) = (f.log.clone(), f.token.clone(), f.revoke.clone());
+        std::thread::spawn(move || {
+            for s in l.incoming() {
+                let Ok(mut s) = s else { return };
+                let mut r = BufReader::new(s.try_clone().unwrap());
+                let mut line = String::new();
+                r.read_line(&mut line).unwrap();
+                let path = line.split_ascii_whitespace().nth(1).unwrap_or("").to_owned();
+                let mut len = 0;
+                loop {
+                    let mut h = String::new();
+                    r.read_line(&mut h).unwrap();
+                    if let Some(v) = h.to_ascii_lowercase().strip_prefix("content-length:") {
+                        len = v.trim().parse().unwrap();
+                    }
+                    if h == "\r\n" || h.is_empty() {
+                        break;
+                    }
+                }
+                let mut body = vec![0; len];
+                r.read_exact(&mut body).unwrap();
+                log.lock().unwrap().push((path.clone(), String::from_utf8(body).unwrap()));
+                let (status, text) = match path.as_str() {
+                    "/.well-known/jwks.json" => (200, jwks().to_string()),
+                    "/api/accounts/oauth/token" => token.lock().unwrap().pop_front().unwrap_or((500, "{}".into())),
+                    "/api/accounts/oauth/revoke" => revoke.lock().unwrap().pop_front().unwrap_or((500, "{}".into())),
+                    _ => (404, "{}".into()),
+                };
+                let _ = write!(s, "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{text}", text.len());
+            }
+        });
+        f
+    }
+
+    fn store(&self, dir: &tempfile::TempDir) -> Store {
+        Store { dir: dir.path().to_owned(), issuer: self.url.clone() }
+    }
+
+    fn answer_token(&self, status: u16, body: Value) {
+        self.token.lock().unwrap().push_back((status, body.to_string()));
+    }
+
+    fn answer_revoke(&self, status: u16) {
+        self.revoke.lock().unwrap().push_back((status, String::new()));
+    }
+
+    /// The requests to `path`, by their bodies' pairs.
+    fn sent(&self, path: &str) -> Vec<Vec<(String, String)>> {
+        self.log.lock().unwrap().iter().filter(|(p, _)| p == path).map(|(_, b)| params(b)).collect()
+    }
+}
+
+fn pair<'a>(p: &'a [(String, String)], k: &str) -> Option<&'a str> {
+    p.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str())
+}
+
+/// A signed-in record whose access token ends at `end`.
+fn signed(end: i64) -> Record {
+    Record {
+        host_id: "urn:uuid:h".into(),
+        client_id: Some(CLIENT.into()),
+        subject: Some("user-1".into()),
+        email: Some("a@example.com".into()),
+        id_token: Some("old-id".into()),
+        access_token: Some("at-1".into()),
+        refresh_token: Some("rt-1".into()),
+        scopes: SCOPE.split(' ').map(str::to_owned).collect(),
+        expires_at: Some(end),
+        ..Record::default()
+    }
+}
+
+fn granted(access: &str, refresh: &str) -> Value {
+    json!({"access_token": access, "refresh_token": refresh, "token_type": "Bearer", "expires_in": 3600, "scope": SCOPE})
+}
+
+const TOKEN: &str = "/api/accounts/oauth/token";
+const REVOKE: &str = "/api/accounts/oauth/revoke";
+
+#[test]
+fn a_first_sign_in_registers_collab_and_keeps_the_issued_client() {
+    let f = Fake::start();
+    let dir = tempfile::tempdir().unwrap();
+    let store = f.store(&dir);
+    let rec = Record { host_id: host_id().unwrap(), ..Record::default() };
+    let a = begin(&store, &rec, 1234).unwrap();
+    let (base, q) = a.url.split_once('?').unwrap();
+    assert_eq!(base, format!("{}/api/accounts/authorize", f.url));
+    let q = params(q);
+    for (k, v) in [
+        ("client_id", DYNAMIC),
+        ("agent_name_hint", "collab"),
+        ("response_type", "code"),
+        ("redirect_uri", "http://127.0.0.1:1234/auth/callback"),
+        ("scope", SCOPE),
+        ("resource", "https://api.openai.com/v1"),
+        ("code_challenge_method", "S256"),
+        ("ext_agent_host_id", &rec.host_id),
+        ("state", &a.state),
+        ("nonce", &a.nonce),
+    ] {
+        assert_eq!(pair(&q, k), Some(v), "{k}");
+    }
+    assert_eq!(pair(&q, "code_challenge"), Some(b64(&Sha256::digest(a.verifier.as_bytes()))).as_deref());
+    assert_eq!(pair(&q, "id_token_hint"), None);
+
+    let mut g = granted("at-1", "rt-1");
+    g["id_token"] = id_token(&f.url, &a.nonce).into();
+    f.answer_token(200, g);
+    let stop = AtomicBool::new(false);
+    let answer = format!("code=C1&state={}&client_id={CLIENT}&scope=openid", a.state);
+    let rec = finish(&store, rec, &a, &answer, &stop).unwrap();
+    assert_eq!(rec.client_id.as_deref(), Some(CLIENT));
+    assert_eq!((rec.subject.as_deref(), rec.email.as_deref()), (Some("user-1"), Some("a@example.com")));
+    assert!(rec.expires_at.unwrap() > now() + 3500);
+    let sent = f.sent(TOKEN);
+    assert_eq!(sent.len(), 1);
+    for (k, v) in [
+        ("grant_type", "authorization_code"),
+        ("client_id", CLIENT),
+        ("code", "C1"),
+        ("code_verifier", &a.verifier),
+        ("redirect_uri", "http://127.0.0.1:1234/auth/callback"),
+        ("resource", "https://api.openai.com/v1"),
+    ] {
+        assert_eq!(pair(&sent[0], k), Some(v), "{k}");
+    }
+    let file = std::fs::read_to_string(dir.path().join(FILE)).unwrap();
+    assert!(!file.contains(DYNAMIC), "{file}");
+    assert_eq!(store.read().unwrap().unwrap().refresh_token.as_deref(), Some("rt-1"));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(dir.path().join(FILE)).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+}
+
+#[test]
+fn a_later_sign_in_goes_with_the_kept_client_and_its_hints() {
+    let f = Fake::start();
+    let dir = tempfile::tempdir().unwrap();
+    let store = f.store(&dir);
+    let mut rec = signed(0);
+    rec.sign_out(true);
+    let a = begin(&store, &rec, 1455).unwrap();
+    let q = params(a.url.split_once('?').unwrap().1);
+    assert_eq!(pair(&q, "client_id"), Some(CLIENT));
+    assert_eq!(pair(&q, "id_token_hint"), Some("old-id"));
+    assert_eq!(pair(&q, "login_hint"), Some("a@example.com"));
+    assert_eq!(pair(&q, "agent_name_hint"), None);
+    let stop = AtomicBool::new(false);
+
+    // another client in the answer: nothing is exchanged
+    let other = format!("code=C1&state={}&client_id=oaiapp_other", a.state);
+    assert!(finish(&store, rec.clone(), &a, &other, &stop).unwrap_err().contains("another client"));
+    assert!(f.sent(TOKEN).is_empty());
+
+    // no client in the answer: the kept one; another account is refused
+    let mut c = claims(&f.url, &a.nonce);
+    c["sub"] = "user-2".into();
+    let mut g = granted("at-2", "rt-2");
+    g["id_token"] = jwt(json!({"alg": "RS256", "kid": "k1"}), c).into();
+    f.answer_token(200, g);
+    let err = finish(&store, rec.clone(), &a, &format!("code=C1&state={}", a.state), &stop).unwrap_err();
+    assert!(err.contains("another ChatGPT account"), "{err}");
+    assert_eq!(pair(&f.sent(TOKEN)[0], "client_id"), Some(CLIENT));
+    assert!(store.read().unwrap().is_none());
+}
+
+#[test]
+fn each_attempt_has_its_own_state_nonce_and_verifier() {
+    let store = Store { dir: PathBuf::new(), issuer: ISSUER.into() };
+    let rec = Record { host_id: "h".into(), ..Record::default() };
+    let (a, b) = (begin(&store, &rec, 1).unwrap(), begin(&store, &rec, 1).unwrap());
+    assert!(a.state != b.state && a.nonce != b.nonce && a.verifier != b.verifier);
+    assert!(a.verifier.len() >= 43, "PKCE wants 43 to 128 characters");
+}
+
+#[test]
+fn a_wrong_state_or_a_refusal_exchanges_nothing() {
+    let f = Fake::start();
+    let dir = tempfile::tempdir().unwrap();
+    let store = f.store(&dir);
+    let rec = Record { host_id: "h".into(), ..Record::default() };
+    let a = begin(&store, &rec, 1).unwrap();
+    let stop = AtomicBool::new(false);
+    let err = finish(&store, rec.clone(), &a, &format!("code=C&state=x&client_id={CLIENT}"), &stop).unwrap_err();
+    assert!(err.contains("not this attempt's"), "{err}");
+    let err = finish(&store, rec.clone(), &a, &format!("error=access_denied&state={}", a.state), &stop).unwrap_err();
+    assert!(err.contains("access_denied"), "{err}");
+    let err = finish(&store, rec, &a, &format!("code=C&state={}&client_id={DYNAMIC}", a.state), &stop).unwrap_err();
+    assert!(err.contains("not complete"), "{err}");
+    assert!(f.log.lock().unwrap().is_empty());
+}
+
+#[test]
+fn an_id_token_is_checked_before_anything_is_kept() {
+    let (iss, keys) = ("https://auth.example", jwks());
+    let check = |t: &str| verify(t, &keys, iss, CLIENT, "n1", now()).map(|c| c.sub);
+    assert_eq!(check(&id_token(iss, "n1")).unwrap(), "user-1");
+    let with = |k: &str, v: Value| {
+        let mut c = claims(iss, "n1");
+        c[k] = v;
+        jwt(json!({"alg": "RS256", "kid": "k1"}), c)
+    };
+    let good = id_token(iss, "n1");
+    let (h, rest) = good.split_once('.').unwrap();
+    let tampered = format!("{h}.{}.{}", b64(claims(iss, "n1").to_string().replace("user-1", "user-9").as_bytes()), rest.split_once('.').unwrap().1);
+    for (t, why) in [
+        (jwt(json!({"alg": "none", "kid": "k1"}), claims(iss, "n1")), "RS256"),
+        (jwt(json!({"alg": "HS256", "kid": "k1"}), claims(iss, "n1")), "RS256"),
+        (jwt(json!({"alg": "RS256", "kid": "k2"}), claims(iss, "n1")), "key"),
+        (jwt(json!({"alg": "RS256"}), claims(iss, "n1")), "names no key"),
+        (tampered, "signature"),
+        (with("iss", "https://other.example".into()), "issuer"),
+        (with("aud", "oaiapp_other".into()), "client"),
+        (with("exp", (now() - 1).into()), "expired"),
+        (with("nonce", "n2".into()), "nonce"),
+        ("a.b".into(), "JWT"),
+    ] {
+        let err = check(&t).unwrap_err();
+        assert!(err.contains(why), "{why}: {err}");
+    }
+    assert!(check(&with("aud", json!(["x", CLIENT]))).is_ok());
+}
+
+#[test]
+fn a_refused_code_says_its_code_and_no_secret() {
+    let f = Fake::start();
+    let dir = tempfile::tempdir().unwrap();
+    let store = f.store(&dir);
+    let rec = Record { host_id: "h".into(), ..Record::default() };
+    let a = begin(&store, &rec, 1).unwrap();
+    f.answer_token(400, json!({"error": "invalid_grant", "error_description": "code SECRET-CODE and verifier echoed"}));
+    let stop = AtomicBool::new(false);
+    let err = finish(&store, rec, &a, &format!("code=SECRET-CODE&state={}&client_id={CLIENT}", a.state), &stop).unwrap_err();
+    assert!(err.contains("invalid_grant") && err.contains("collab login codex"), "{err}");
+    assert!(!err.contains("SECRET") && !err.contains(&a.verifier), "{err}");
+    assert!(store.read().unwrap().is_none());
+}
+
+/// A request line sent to `addr`, and the answer.
+fn get(addr: std::net::SocketAddr, target: &str) -> String {
+    let mut s = TcpStream::connect(addr).unwrap();
+    write!(s, "GET {target} HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
+    let mut out = String::new();
+    s.read_to_string(&mut out).unwrap();
+    out
+}
+
+#[test]
+fn the_listener_answers_only_its_callback_and_shows_no_code() {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = l.local_addr().unwrap();
+    let (_tx, rx) = mpsc::channel();
+    let t = std::thread::spawn(move || wait(&l, &rx, Instant::now() + Duration::from_secs(10), &AtomicBool::new(false)));
+    assert!(get(addr, "/favicon.ico").starts_with("HTTP/1.1 404"));
+    assert!(get(addr, "/auth/callbackx?code=1").starts_with("HTTP/1.1 404"));
+    let page = get(addr, "/auth/callback?code=SECRET-CODE&state=s1");
+    assert!(page.starts_with("HTTP/1.1 200") && !page.contains("SECRET"), "{page}");
+    assert_eq!(t.join().unwrap().unwrap(), "code=SECRET-CODE&state=s1");
+    // one request only: the listener is gone
+    assert!(TcpStream::connect(addr).is_err());
+}
+
+#[test]
+fn an_address_pasted_from_another_machine_signs_in_too() {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (tx, rx) = mpsc::channel();
+    tx.send("not it".into()).unwrap();
+    tx.send("  http://127.0.0.1:1455/auth/callback?code=c&state=s#top ".into()).unwrap();
+    assert_eq!(wait(&l, &rx, Instant::now() + Duration::from_secs(10), &AtomicBool::new(false)).unwrap(), "code=c&state=s");
+}
+
+#[test]
+fn the_listener_ends_at_its_time_and_on_stop() {
+    let l = TcpListener::bind("127.0.0.1:0").unwrap();
+    let (_tx, rx) = mpsc::channel::<String>();
+    let err = wait(&l, &rx, Instant::now() + Duration::from_millis(150), &AtomicBool::new(false)).unwrap_err();
+    assert!(err.contains("10 minutes"), "{err}");
+    let t = Instant::now();
+    let err = wait(&l, &rx, Instant::now() + Duration::from_secs(10), &AtomicBool::new(true)).unwrap_err();
+    assert_eq!(err, http::Error::Stopped.to_string());
+    assert!(t.elapsed() < Duration::from_millis(500));
+}
+
+/// `rec` kept in a new home on `f`, and the sign-in read from it.
+fn kept(f: &Fake, rec: &Record) -> (tempfile::TempDir, Signed) {
+    let dir = tempfile::tempdir().unwrap();
+    f.store(&dir).write(rec).unwrap();
+    let s = Signed::at(f.store(&dir)).unwrap();
+    (dir, s)
+}
+
+#[test]
+fn a_due_token_is_refreshed_and_its_rotation_kept_together() {
+    let f = Fake::start();
+    let (dir, mut s) = kept(&f, &signed(now() + 60));
+    f.answer_token(200, granted("at-2", "rt-2"));
+    let stop = AtomicBool::new(false);
+    assert_eq!(s.access(&stop).unwrap(), "at-2");
+    let sent = f.sent(TOKEN);
+    for (k, v) in [("grant_type", "refresh_token"), ("client_id", CLIENT), ("refresh_token", "rt-1"), ("resource", "https://api.openai.com/v1")] {
+        assert_eq!(pair(&sent[0], k), Some(v), "{k}");
+    }
+    assert_eq!(pair(&sent[0], "scope"), None, "the grant is kept as it is");
+    let on_disk = f.store(&dir).read().unwrap().unwrap();
+    assert_eq!((on_disk.access_token.as_deref(), on_disk.refresh_token.as_deref()), (Some("at-2"), Some("rt-2")));
+    // fresh now: no second request
+    assert_eq!(s.access(&stop).unwrap(), "at-2");
+    assert_eq!(f.sent(TOKEN).len(), 1);
+}
+
+#[test]
+fn no_refresh_before_earliest_refresh_at() {
+    let f = Fake::start();
+    let mut rec = signed(now() + 60);
+    rec.earliest_refresh_at = Some(now() + 30);
+    let (_dir, mut s) = kept(&f, &rec);
+    let stop = AtomicBool::new(false);
+    assert_eq!(s.access(&stop).unwrap(), "at-1");
+    assert!(!s.refused("at-1", &stop).unwrap());
+    assert!(f.sent(TOKEN).is_empty());
+}
+
+#[test]
+fn a_second_process_waits_for_the_lock_and_takes_the_first_one_s_token() {
+    let f = Fake::start();
+    let (dir, mut s) = kept(&f, &signed(now() + 60));
+    let store = f.store(&dir);
+    // the first process: it holds the lock while its refresh is out
+    let held = store.lock(&AtomicBool::new(false)).unwrap();
+    let t = std::thread::spawn(move || s.access(&AtomicBool::new(false)));
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(!t.is_finished(), "the second process waits");
+    let mut theirs = signed(now() + 3600);
+    theirs.access_token = Some("at-theirs".into());
+    theirs.refresh_token = Some("rt-theirs".into());
+    store.write(&theirs).unwrap();
+    drop(held);
+    assert_eq!(t.join().unwrap().unwrap(), "at-theirs");
+    assert!(f.sent(TOKEN).is_empty(), "the rotated refresh token is not spent twice");
+}
+
+#[test]
+fn stop_ends_a_wait_for_the_lock() {
+    let f = Fake::start();
+    let (dir, mut s) = kept(&f, &signed(now() + 60));
+    let _held = f.store(&dir).lock(&AtomicBool::new(false)).unwrap();
+    let t = Instant::now();
+    assert_eq!(s.access(&AtomicBool::new(true)).unwrap_err(), http::Error::Stopped.to_string());
+    assert!(t.elapsed() < Duration::from_millis(500));
+    assert!(f.log.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_refused_token_is_refreshed_once_or_another_s_newer_one_taken() {
+    let f = Fake::start();
+    let (dir, mut s) = kept(&f, &signed(now() + 3600));
+    f.answer_token(200, granted("at-2", "rt-2"));
+    let stop = AtomicBool::new(false);
+    assert!(s.refused("at-1", &stop).unwrap());
+    assert_eq!(s.access(&stop).unwrap(), "at-2");
+    // another process refreshed since: its token, with no request
+    let mut theirs = signed(now() + 3600);
+    theirs.access_token = Some("at-3".into());
+    f.store(&dir).write(&theirs).unwrap();
+    assert!(s.refused("at-2", &stop).unwrap());
+    assert_eq!(s.access(&stop).unwrap(), "at-3");
+    assert_eq!(f.sent(TOKEN).len(), 1);
+}
+
+#[test]
+fn a_terminal_refresh_error_signs_out_and_a_passing_one_keeps_the_sign_in() {
+    let f = Fake::start();
+    let stop = AtomicBool::new(false);
+    for (status, code, ends) in [
+        (400, "refresh_token_reused", true),
+        (400, "invalid_grant", true),
+        (401, "refresh_token_expired", true),
+        (401, "invalid_client", false),
+        (503, "temporarily_unavailable", false),
+    ] {
+        let (dir, mut s) = kept(&f, &signed(now() + 60));
+        f.answer_token(status, json!({"error": {"code": code, "message": "rt-1 was sent"}}));
+        let err = s.access(&stop).unwrap_err();
+        assert!(err.contains(code) && !err.contains("rt-1"), "{code}: {err}");
+        let on_disk = f.store(&dir).read().unwrap().unwrap();
+        assert_eq!(on_disk.refresh_token.is_none(), ends, "{code}");
+        assert_eq!(err.contains("run `collab login codex`"), ends, "{code}: {err}");
+        assert_eq!(on_disk.id_token.as_deref(), Some("old-id"), "the hint is kept for the next sign-in");
+        if ends {
+            assert_eq!(Signed::at(f.store(&dir)).err().as_deref(), Some(SIGN_IN));
+        }
+    }
+}
+
+#[test]
+fn without_the_plan_s_scope_the_sign_in_is_kept_but_sends_nothing() {
+    let f = Fake::start();
+    let mut rec = signed(now() + 3600);
+    rec.scopes.retain(|s| s != DIRECT);
+    let (_dir, mut s) = kept(&f, &rec);
+    let err = s.access(&AtomicBool::new(false)).unwrap_err();
+    assert!(err.contains("does not allow the plan's use"), "{err}");
+}
+
+#[test]
+fn sign_out_revokes_then_forgets_the_tokens_and_keeps_the_client() {
+    let f = Fake::start();
+    let (dir, _) = kept(&f, &signed(now() + 3600));
+    let store = f.store(&dir);
+    let stop = AtomicBool::new(false);
+    f.answer_revoke(503);
+    f.answer_revoke(200);
+    assert_eq!(sign_out_at(&store, &stop, Duration::ZERO).unwrap(), "Signed out.");
+    let sent = f.sent(REVOKE);
+    assert_eq!(sent.len(), 2, "a 5xx is tried again");
+    for (k, v) in [("token", "rt-1"), ("token_type_hint", "refresh_token"), ("client_id", CLIENT)] {
+        assert_eq!(pair(&sent[1], k), Some(v), "{k}");
+    }
+    let left = store.read().unwrap().unwrap();
+    assert!(left.access_token.is_none() && left.refresh_token.is_none() && left.id_token.is_none());
+    assert_eq!((left.host_id.as_str(), left.client_id.as_deref(), left.email.as_deref()), ("urn:uuid:h", Some(CLIENT), Some("a@example.com")));
+    assert_eq!(sign_out_at(&store, &stop, Duration::ZERO).unwrap(), "Not signed in.");
+
+    // not confirmed: the tokens go anyway, and the person is told where to look
+    let (dir, _) = kept(&f, &signed(now() + 3600));
+    f.answer_revoke(400);
+    assert!(sign_out_at(&f.store(&dir), &stop, Duration::ZERO).unwrap().contains("ChatGPT's settings"));
+    assert!(f.store(&dir).read().unwrap().unwrap().refresh_token.is_none());
+}
+
+#[test]
+fn a_test_auth_url_is_on_this_machine_only() {
+    assert_eq!(local("http://127.0.0.1:9/").unwrap(), "http://127.0.0.1:9");
+    for bad in ["https://auth.openai.com", "http://10.0.0.1", "http://localhost:80@evil.example", "http://localhost.evil.example"] {
+        assert!(local(bad).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn a_host_id_is_a_random_uuid() {
+    let (a, b) = (host_id().unwrap(), host_id().unwrap());
+    assert_ne!(a, b);
+    let u = a.strip_prefix("urn:uuid:").unwrap();
+    assert_eq!(u.len(), 36);
+    assert_eq!(&u[14..15], "4");
+}
+
+#[test]
+fn a_form_round_trips_and_base64url_too() {
+    let f = form(&[("a b", "x&y=z/é"), ("c", "")]);
+    assert_eq!(f, "a%20b=x%26y%3Dz%2F%C3%A9&c=");
+    assert_eq!(params(&f), [("a b".to_owned(), "x&y=z/é".to_owned()), ("c".to_owned(), String::new())]);
+    assert_eq!(base64url(&b64(b"\xff\xfe\xfd\x00")).unwrap(), b"\xff\xfe\xfd\x00");
+    assert_eq!(base64url("aGk=").unwrap(), b"hi");
+    assert!(base64url("a b").is_none());
+}

@@ -23,6 +23,7 @@
 pub mod auth;
 pub mod group;
 pub mod http;
+pub mod login;
 pub mod member;
 pub mod patch;
 pub mod permit;

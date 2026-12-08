@@ -1,0 +1,747 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! `collab login codex` (task 932, design #9366, fable #9367): Sign in
+//! with ChatGPT for a native member, as OpenAI's pages have it
+//! (developers.openai.com/siwc/token-sharing-open-source: sign-in,
+//! token-reference, profiles-and-sessions, errors-and-recovery,
+//! self-hosted-vms). collab registers as its own client; the tokens stay
+//! in collab's home, its owner's alone, and collab refreshes them.
+
+use std::fs::File;
+use std::io::{self, BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+use super::http;
+
+/// OpenAI's authorization server.
+const ISSUER: &str = "https://auth.openai.com";
+/// The service the tokens are for.
+const RESOURCE: &str = "https://api.openai.com/v1";
+/// Who the person is, and the use of their plan.
+const SCOPE: &str = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
+/// The scope without which no request goes to the service.
+const DIRECT: &str = "chatgpt.tokens.use.direct";
+/// The client a first sign-in registers through; never kept.
+const DYNAMIC: &str = "dynamic_agent_client";
+/// The port a sign-in listens on first: a fixed one, so that
+/// `ssh -L 1455:127.0.0.1:1455` reaches it from another machine.
+const PORT: u16 = 1455;
+const CALLBACK: &str = "/auth/callback";
+/// How long a sign-in waits for the browser.
+const LISTEN: Duration = Duration::from_secs(10 * 60);
+/// An access token this close to its end is refreshed first.
+const WINDOW: i64 = 5 * 60;
+/// The longest a request to the authorization server waits with nothing
+/// heard.
+const IDLE: Duration = Duration::from_secs(20);
+/// How often a wait looks at /stop.
+const TICK: Duration = Duration::from_millis(100);
+/// The most of an answer read.
+const BODY_MAX: usize = 64 << 10;
+/// The sign-in, in collab's home.
+const FILE: &str = "codex-login.json";
+/// The lock its refreshes take, one at a time across processes.
+const LOCK: &str = "codex-login.lock";
+/// Why a member has no usable sign-in, and what to do.
+pub const SIGN_IN: &str = "native: not signed in; run `collab login codex`";
+
+/// The sign-in as it is kept: the record OpenAI's sign-in page describes.
+/// Signed out, only the host, the client and who it was are kept.
+#[derive(Serialize, Deserialize, Default, Clone, PartialEq)]
+#[serde(default)]
+struct Record {
+    /// This machine, to the authorization server: opaque, stable.
+    host_id: String,
+    /// The client the first sign-in registered.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    client_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    issuer: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    subject: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    email: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id_token: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    access_token: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    refresh_token: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    token_type: Option<String>,
+    scopes: Vec<String>,
+    /// When the access token ends, in unix seconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expires_at: Option<i64>,
+    /// No refresh before this, in unix seconds.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    earliest_refresh_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    saved_at: Option<String>,
+}
+
+/// Who it is, with no token: a debug print shows no secret.
+impl std::fmt::Debug for Record {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Record").field("client_id", &self.client_id).field("subject", &self.subject).field("signed_in", &self.access_token.is_some()).finish()
+    }
+}
+
+impl Record {
+    /// Signed out: the tokens gone; with `hint`, the ID token kept for the
+    /// next sign-in's hint.
+    fn sign_out(&mut self, hint: bool) {
+        if !hint {
+            self.id_token = None;
+        }
+        self.access_token = None;
+        self.refresh_token = None;
+        self.token_type = None;
+        self.scopes.clear();
+        self.expires_at = None;
+        self.earliest_refresh_at = None;
+        self.saved_at = None;
+    }
+
+    /// Whether its access token is to be refreshed at `now`.
+    fn due(&self, now: i64) -> bool {
+        self.expires_at.is_none_or(|end| end - now <= WINDOW) && self.earliest_refresh_at.is_none_or(|t| now >= t)
+    }
+
+    /// A token answer's tokens, taken together.
+    fn take(&mut self, g: Granted, now: i64) {
+        self.access_token = Some(g.access_token);
+        if let Some(r) = g.refresh_token {
+            self.refresh_token = Some(r);
+        }
+        if let Some(id) = g.id_token {
+            self.id_token = Some(id);
+        }
+        if let Some(t) = g.token_type {
+            self.token_type = Some(t);
+        }
+        if let Some(s) = g.scope {
+            self.scopes = s.split_ascii_whitespace().map(str::to_owned).collect();
+        }
+        self.expires_at = g.expires_in.map(|s| now + s);
+        self.earliest_refresh_at = g.earliest_refresh_at;
+        self.saved_at = Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+    }
+}
+
+/// A token endpoint's answer.
+#[derive(Deserialize)]
+struct Granted {
+    access_token: String,
+    refresh_token: Option<String>,
+    id_token: Option<String>,
+    token_type: Option<String>,
+    expires_in: Option<i64>,
+    scope: Option<String>,
+    earliest_refresh_at: Option<i64>,
+}
+
+/// Where the sign-in is kept, and the authorization server it is with.
+struct Store {
+    dir: PathBuf,
+    issuer: String,
+}
+
+impl Store {
+    /// collab's home, with OpenAI's server; or, for a test's fake one,
+    /// COLLAB_AUTH_URL, which is on this machine only.
+    fn here() -> Result<Store, String> {
+        let dir = crate::paths::collab_home().map_err(|e| e.to_string())?;
+        let issuer = match std::env::var("COLLAB_AUTH_URL") {
+            Ok(url) => local(&url)?,
+            Err(_) => ISSUER.to_owned(),
+        };
+        Ok(Store { dir, issuer })
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}{path}", self.issuer)
+    }
+
+    fn read(&self) -> Result<Option<Record>, String> {
+        match std::fs::read_to_string(self.dir.join(FILE)) {
+            Ok(text) => serde_json::from_str(&text).map(Some).map_err(|_| format!("{FILE} is not as collab writes it")),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("{FILE}: {e}")),
+        }
+    }
+
+    /// The record written whole or not at all, readable by its owner only.
+    fn write(&self, rec: &Record) -> Result<(), String> {
+        let write = || -> io::Result<()> {
+            make_dir(&self.dir)?;
+            let mut tmp = tempfile::NamedTempFile::new_in(&self.dir)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                tmp.as_file().set_permissions(std::fs::Permissions::from_mode(0o600))?;
+            }
+            serde_json::to_writer_pretty(&mut tmp, rec).map_err(io::Error::from)?;
+            tmp.flush()?;
+            tmp.as_file().sync_all()?;
+            tmp.persist(self.dir.join(FILE)).map_err(|e| e.error)?;
+            Ok(())
+        };
+        write().map_err(|e| format!("{FILE}: {e}"))
+    }
+
+    /// The refresh lock, held until the file is dropped; another process
+    /// holding it is waited for, until /stop. The system lets it go when a
+    /// process dies, so no lock is ever left behind.
+    fn lock(&self, stop: &AtomicBool) -> Result<File, String> {
+        let open = || -> io::Result<File> {
+            make_dir(&self.dir)?;
+            File::options().read(true).write(true).create(true).truncate(false).open(self.dir.join(LOCK))
+        };
+        let lock = open().map_err(|e| format!("{LOCK}: {e}"))?;
+        loop {
+            match lock.try_lock() {
+                Ok(()) => return Ok(lock),
+                Err(std::fs::TryLockError::WouldBlock) if stop.load(Ordering::Relaxed) => return Err(http::Error::Stopped.to_string()),
+                Err(std::fs::TryLockError::WouldBlock) => std::thread::sleep(TICK),
+                Err(std::fs::TryLockError::Error(e)) => return Err(format!("{LOCK}: {e}")),
+            }
+        }
+    }
+}
+
+/// collab's home, made its owner's alone when it is new.
+fn make_dir(dir: &std::path::Path) -> io::Result<()> {
+    let mut b = std::fs::DirBuilder::new();
+    b.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+    b.create(dir)
+}
+
+/// `url` when it is on this machine: 127.0.0.1, ::1 or localhost.
+fn local(url: &str) -> Result<String, String> {
+    let url = url.trim_end_matches('/');
+    let (_, _, host, _, _) = http::split(url).map_err(|e| format!("COLLAB_AUTH_URL: {e}"))?;
+    if !matches!(host, "127.0.0.1" | "::1" | "localhost") {
+        return Err(format!("COLLAB_AUTH_URL goes only to 127.0.0.1, ::1 or localhost, not {host}"));
+    }
+    Ok(url.to_owned())
+}
+
+/// One sign-in attempt: what its answer is checked against.
+struct Attempt {
+    /// The authorization request, for the browser.
+    url: String,
+    redirect: String,
+    verifier: String,
+    state: String,
+    nonce: String,
+}
+
+/// An attempt for `rec`'s host, answered on `port`: a first sign-in
+/// registers collab; a later one goes with the client it registered.
+fn begin(store: &Store, rec: &Record, port: u16) -> Result<Attempt, String> {
+    let verifier = b64(&random::<32>()?);
+    let challenge = b64(&Sha256::digest(verifier.as_bytes()));
+    let (state, nonce) = (b64(&random::<16>()?), b64(&random::<16>()?));
+    let redirect = format!("http://127.0.0.1:{port}{CALLBACK}");
+    let mut q = vec![("response_type", "code"), ("redirect_uri", &redirect), ("scope", SCOPE), ("resource", RESOURCE)];
+    q.extend([("state", state.as_str()), ("nonce", &nonce), ("code_challenge_method", "S256"), ("code_challenge", &challenge)]);
+    q.push(("ext_agent_host_id", &rec.host_id));
+    match &rec.client_id {
+        Some(id) => {
+            q.push(("client_id", id));
+            q.extend(rec.id_token.as_deref().map(|t| ("id_token_hint", t)));
+            q.extend(rec.email.as_deref().map(|e| ("login_hint", e)));
+        }
+        None => q.extend([("client_id", DYNAMIC), ("agent_name_hint", "collab")]),
+    }
+    let url = format!("{}?{}", store.url("/api/accounts/authorize"), form(&q));
+    Ok(Attempt { url, redirect, verifier, state, nonce })
+}
+
+/// The sign-in `query` answers, checked and kept: its code exchanged, its
+/// ID token's signature and claims checked against `a`.
+fn finish(store: &Store, mut rec: Record, a: &Attempt, query: &str, stop: &AtomicBool) -> Result<Record, String> {
+    let p = params(query);
+    let get = |k: &str| p.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str());
+    if get("state") != Some(a.state.as_str()) {
+        return Err("the sign-in's answer is not this attempt's: run `collab login codex` again".into());
+    }
+    if let Some(e) = get("error") {
+        return Err(format!("the sign-in ended with {}: nothing is kept", code(e)));
+    }
+    let given = get("code").ok_or("the sign-in's answer has no code")?;
+    let client = match (&rec.client_id, get("client_id")) {
+        (Some(kept), Some(c)) if c != kept => return Err("the sign-in came back with another client than collab's: nothing is kept".into()),
+        (Some(kept), _) => kept.clone(),
+        (None, Some(c)) if c != DYNAMIC => c.to_owned(),
+        (None, _) => return Err("the registration is not complete: the answer has no client; run `collab login codex` again".into()),
+    };
+    let body = form(&[
+        ("grant_type", "authorization_code"),
+        ("client_id", &client),
+        ("code", given),
+        ("code_verifier", &a.verifier),
+        ("redirect_uri", &a.redirect),
+        ("resource", RESOURCE),
+    ]);
+    let (status, text) = call(http::post_form(&store.url("/api/accounts/oauth/token"), body.as_bytes(), stop, IDLE))?;
+    if status != 200 {
+        let c = error_code(&text);
+        let again = if c == "invalid_grant" { ": run `collab login codex` again" } else { "" };
+        return Err(format!("the sign-in's code was refused (HTTP {status}, {c}){again}"));
+    }
+    let g: Granted = serde_json::from_str(&text).map_err(|_| "the token answer is not as OpenAI's page has it")?;
+    let id = g.id_token.as_deref().ok_or("the token answer has no ID token")?;
+    let (_, jwks) = call(http::get(&store.url("/.well-known/jwks.json"), stop, IDLE))?;
+    let jwks: Value = serde_json::from_str(&jwks).map_err(|_| "the authorization server's keys are not JSON")?;
+    let who = verify(id, &jwks, &store.issuer, &client, &a.nonce, chrono::Utc::now().timestamp())?;
+    if rec.subject.as_ref().is_some_and(|s| *s != who.sub) {
+        return Err(format!("this is another ChatGPT account than the one collab registered: remove {FILE} in collab's home to register it"));
+    }
+    rec.client_id = Some(client);
+    rec.issuer = Some(store.issuer.clone());
+    rec.subject = Some(who.sub);
+    rec.email = who.email;
+    rec.take(g, chrono::Utc::now().timestamp());
+    let _lock = store.lock(stop)?;
+    store.write(&rec)?;
+    Ok(rec)
+}
+
+/// An answer's status and text; a body over BODY_MAX is an error.
+fn call(res: Result<http::Response<'_>, http::Error>) -> Result<(u16, String), String> {
+    let mut res = res.map_err(|e| format!("the authorization server: {e}"))?;
+    let text = res.text(BODY_MAX).map_err(|e| format!("the authorization server: {e}"))?;
+    Ok((res.status, text))
+}
+
+/// An OAuth error's code, `error` or `error.code`, as a name; nothing else
+/// of the body, which may echo what was sent.
+fn error_code(body: &str) -> String {
+    let v: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    let e = v.get("error");
+    code(e.and_then(|e| e.as_str().or_else(|| e.get("code")?.as_str())).unwrap_or(""))
+}
+
+/// `s` when it is a code's name, else a word that says it is not.
+fn code(s: &str) -> String {
+    let name = !s.is_empty() && s.len() <= 64 && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.');
+    if name { s.to_owned() } else { "an unnamed error".to_owned() }
+}
+
+/// An ID token's claims, the part read here.
+#[derive(Deserialize)]
+struct IdClaims {
+    iss: String,
+    aud: Audience,
+    exp: i64,
+    nonce: Option<String>,
+    sub: String,
+    email: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Audience {
+    One(String),
+    Many(Vec<String>),
+}
+
+/// The ID token `jwt`'s claims, when it is RS256 signed by a key of
+/// `jwks` its `kid` names, from `issuer` to `client`, unexpired at `now`,
+/// and of this attempt's `nonce`.
+fn verify(jwt: &str, jwks: &Value, issuer: &str, client: &str, nonce: &str, now: i64) -> Result<IdClaims, String> {
+    let mut parts = jwt.split('.');
+    let (Some(head), Some(body), Some(sig), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else {
+        return Err("the ID token is not a JWT".into());
+    };
+    let signed = &jwt[..head.len() + 1 + body.len()];
+    let head: Value = base64url(head).and_then(|h| serde_json::from_slice(&h).ok()).ok_or("the ID token's header is not JSON")?;
+    if head.get("alg").and_then(Value::as_str) != Some("RS256") {
+        return Err("the ID token is not signed with RS256".into());
+    }
+    let kid = head.get("kid").and_then(Value::as_str).ok_or("the ID token names no key")?;
+    let keys = jwks.get("keys").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    let key = keys.iter().find(|k| k.get("kid").and_then(Value::as_str) == Some(kid) && k.get("kty").and_then(Value::as_str) == Some("RSA"));
+    let key = key.ok_or("the ID token's key is not one of the authorization server's")?;
+    let part = |name: &str| key.get(name).and_then(Value::as_str).and_then(base64url).ok_or("the authorization server's key is not as RS256 has it");
+    let rsa = ring::signature::RsaPublicKeyComponents { n: part("n")?, e: part("e")? };
+    let sig = base64url(sig).ok_or("the ID token's signature is not base64url")?;
+    rsa.verify(&ring::signature::RSA_PKCS1_2048_8192_SHA256, signed.as_bytes(), &sig).map_err(|_| "the ID token's signature does not verify")?;
+    let c: IdClaims = base64url(body).and_then(|b| serde_json::from_slice(&b).ok()).ok_or("the ID token's claims are not as OpenAI's page has them")?;
+    let aud = match &c.aud {
+        Audience::One(a) => a == client,
+        Audience::Many(a) => a.iter().any(|a| a == client),
+    };
+    let fail = if c.iss != issuer {
+        "the ID token is from another issuer"
+    } else if !aud {
+        "the ID token is for another client"
+    } else if c.exp <= now {
+        "the ID token has expired"
+    } else if c.nonce.as_deref() != Some(nonce) {
+        "the ID token is not this attempt's (nonce)"
+    } else {
+        return Ok(c);
+    };
+    Err(fail.into())
+}
+
+/// The query of the first request to `l`'s CALLBACK, or of a line on
+/// `paste` with it: the browser's own, or the address it ended on, pasted
+/// on another machine. Any other request is answered 404; none waits past
+/// `until` or /stop.
+fn wait(l: &TcpListener, paste: &mpsc::Receiver<String>, until: Instant, stop: &AtomicBool) -> Result<String, String> {
+    l.set_nonblocking(true).map_err(|e| e.to_string())?;
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return Err(http::Error::Stopped.to_string());
+        }
+        if Instant::now() >= until {
+            return Err("no sign-in came in 10 minutes: run `collab login codex` again".into());
+        }
+        match l.accept() {
+            Ok((s, _)) => {
+                if let Some(q) = answer(s) {
+                    return Ok(q);
+                }
+                continue;
+            }
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
+            Err(e) => return Err(e.to_string()),
+        }
+        if let Ok(line) = paste.try_recv()
+            && let Some(q) = line.trim().split_once(CALLBACK).and_then(|(_, q)| q.strip_prefix('?'))
+        {
+            return Ok(q.split('#').next().unwrap_or_default().to_owned());
+        }
+        std::thread::sleep(TICK);
+    }
+}
+
+/// A request to the listener: CALLBACK's query, answered with a page that
+/// says no more than where to look; any other, 404.
+fn answer(s: TcpStream) -> Option<String> {
+    s.set_nonblocking(false).ok()?;
+    s.set_read_timeout(Some(Duration::from_secs(5))).ok()?;
+    let mut line = String::new();
+    BufReader::new(io::Read::take(&s, 8 << 10)).read_line(&mut line).ok()?;
+    let target = line.strip_prefix("GET ").and_then(|l| l.split_ascii_whitespace().next()).unwrap_or("");
+    let query = target.strip_prefix(CALLBACK).and_then(|q| q.strip_prefix('?')).map(str::to_owned);
+    let (status, page) = match query {
+        Some(_) => ("200 OK", "collab has the sign-in: the terminal says how it went. This tab can be closed."),
+        None => ("404 Not Found", "not found"),
+    };
+    let _ = write!(&s, "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}", page.len());
+    query
+}
+
+/// `collab login codex`: signs in through the browser and keeps the
+/// sign-in; what came of it is written to `out`.
+pub fn sign_in(out: &mut dyn Write, stop: &AtomicBool) -> Result<(), String> {
+    let store = Store::here()?;
+    let rec = match store.read()? {
+        Some(r) => r,
+        None => Record { host_id: host_id()?, ..Record::default() },
+    };
+    let l = TcpListener::bind(("127.0.0.1", PORT)).or_else(|_| TcpListener::bind(("127.0.0.1", 0))).map_err(|e| e.to_string())?;
+    let port = l.local_addr().map_err(|e| e.to_string())?.port();
+    let a = begin(&store, &rec, port)?;
+    let say = |out: &mut dyn Write, s: &str| writeln!(out, "{s}").map_err(|e| e.to_string());
+    say(out, &format!("Sign in with ChatGPT in the browser:\n\n  {}\n", a.url))?;
+    say(out, &format!("On another machine than this one, run `ssh -L {port}:127.0.0.1:{port} THIS_HOST` there first,"))?;
+    say(out, "or paste here the address the browser ends on (it may say the page cannot be reached).")?;
+    open(&a.url);
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for line in io::stdin().lock().lines().map_while(Result::ok) {
+            if tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let query = wait(&l, &rx, Instant::now() + LISTEN, stop)?;
+    let rec = finish(&store, rec, &a, &query, stop)?;
+    let who = rec.email.as_deref().unwrap_or("your ChatGPT account");
+    if rec.scopes.iter().any(|s| s == DIRECT) {
+        say(out, &format!("Signed in as {who}: native members use your ChatGPT plan."))
+    } else {
+        say(out, &format!("Signed in as {who}, but the plan's use was not granted: native members cannot run. Run `collab login codex` again and allow it."))
+    }
+}
+
+/// `collab logout codex`: the session revoked at the server, then the
+/// tokens removed here, revoked or not; the host and the client are kept.
+pub fn sign_out(out: &mut dyn Write, stop: &AtomicBool) -> Result<(), String> {
+    let store = Store::here()?;
+    let said = sign_out_at(&store, stop, Duration::from_secs(1))?;
+    writeln!(out, "{said}").map_err(|e| e.to_string())
+}
+
+fn sign_out_at(store: &Store, stop: &AtomicBool, pause: Duration) -> Result<&'static str, String> {
+    let Some(mut rec) = store.read()? else { return Ok("Not signed in.") };
+    let Some(refresh) = rec.refresh_token.clone() else { return Ok("Not signed in.") };
+    let client = rec.client_id.clone().unwrap_or_default();
+    let body = form(&[("token", &refresh), ("token_type_hint", "refresh_token"), ("client_id", &client)]);
+    let mut revoked = false;
+    for n in 0..3 {
+        if n > 0 && !pause_for(pause, stop) {
+            break;
+        }
+        match call(http::post_form(&store.url("/api/accounts/oauth/revoke"), body.as_bytes(), stop, IDLE)) {
+            Ok((200..=299, _)) => {
+                revoked = true;
+                break;
+            }
+            Ok((500..=599, _)) | Err(_) => continue,
+            Ok(_) => break,
+        }
+    }
+    let _lock = store.lock(stop)?;
+    rec = store.read()?.unwrap_or(rec);
+    rec.sign_out(false);
+    store.write(&rec)?;
+    Ok(if revoked { "Signed out." } else { "Signed out here, but OpenAI did not confirm it: disconnect collab in ChatGPT's settings (Connected apps)." })
+}
+
+/// Waits `d`; false on /stop.
+fn pause_for(d: Duration, stop: &AtomicBool) -> bool {
+    let until = Instant::now() + d;
+    while Instant::now() < until {
+        if stop.load(Ordering::Relaxed) {
+            return false;
+        }
+        std::thread::sleep(TICK.min(until - Instant::now()));
+    }
+    true
+}
+
+/// The kept sign-in, as a member's requests use it: its access token,
+/// refreshed before it ends.
+pub struct Signed {
+    store: Store,
+    rec: Record,
+}
+
+impl Signed {
+    /// The sign-in `collab login codex` kept.
+    pub fn load() -> Result<Signed, String> {
+        Signed::at(Store::here()?)
+    }
+
+    fn at(store: Store) -> Result<Signed, String> {
+        let rec = store.read()?.filter(|r| r.access_token.is_some()).ok_or(SIGN_IN)?;
+        Ok(Signed { store, rec })
+    }
+
+    /// The access token for the next request.
+    pub fn access(&mut self, stop: &AtomicBool) -> Result<String, String> {
+        if !self.rec.scopes.iter().any(|s| s == DIRECT) {
+            return Err("native: the ChatGPT sign-in does not allow the plan's use; run `collab login codex` and allow it".into());
+        }
+        if self.rec.due(chrono::Utc::now().timestamp()) {
+            self.refresh(None, stop)?;
+        }
+        self.rec.access_token.clone().ok_or_else(|| SIGN_IN.into())
+    }
+
+    /// The service refused `token` (HTTP 401): true when a newer token is
+    /// to be tried, once; false when the member stops.
+    pub fn refused(&mut self, token: &str, stop: &AtomicBool) -> Result<bool, String> {
+        self.refresh(Some(token), stop)?;
+        Ok(self.rec.access_token.as_deref().is_some_and(|t| t != token))
+    }
+
+    /// Refreshes the access token under the lock: one another process
+    /// refreshed while this waited is taken as it is, unless it is due too
+    /// or is the `refused` one.
+    fn refresh(&mut self, refused: Option<&str>, stop: &AtomicBool) -> Result<(), String> {
+        let _lock = self.store.lock(stop)?;
+        let kept = self.store.read()?.filter(|r| r.access_token.is_some()).ok_or(SIGN_IN)?;
+        let now = chrono::Utc::now().timestamp();
+        self.rec = kept;
+        // a token another process refreshed is taken: due, or the refused
+        // one, it is refreshed, once the server allows it
+        let wanted = match refused {
+            Some(t) => self.rec.access_token.as_deref() == Some(t) && self.rec.earliest_refresh_at.is_none_or(|e| now >= e),
+            None => self.rec.due(now),
+        };
+        if !wanted {
+            return Ok(());
+        }
+        let client = self.rec.client_id.clone().unwrap_or_default();
+        let token = self.rec.refresh_token.clone().unwrap_or_default();
+        let body = form(&[("grant_type", "refresh_token"), ("client_id", &client), ("refresh_token", &token), ("resource", RESOURCE)]);
+        let (status, text) = call(http::post_form(&self.store.url("/api/accounts/oauth/token"), body.as_bytes(), stop, IDLE))
+            .map_err(|e| format!("{e}; the sign-in is kept"))?;
+        if status != 200 {
+            let c = error_code(&text);
+            const AGAIN: [&str; 7] = [
+                "invalid_grant",
+                "invalid_refresh_token",
+                "token_expired",
+                "refresh_token_expired",
+                "refresh_token_invalidated",
+                "refresh_token_reused",
+                "unauthorized",
+            ];
+            if AGAIN.contains(&c.as_str()) {
+                self.rec.sign_out(true);
+                self.store.write(&self.rec)?;
+                return Err(format!("native: the ChatGPT sign-in ended ({c}): run `collab login codex`"));
+            }
+            if c == "invalid_client" {
+                return Err("native: OpenAI refused collab's client (invalid_client); the sign-in is kept".into());
+            }
+            return Err(format!("native: the token refresh failed (HTTP {status}, {c}); the sign-in is kept"));
+        }
+        let g: Granted = serde_json::from_str(&text).map_err(|_| "the token answer is not as OpenAI's page has it; the sign-in is kept")?;
+        self.rec.take(g, now);
+        self.store.write(&self.rec)
+    }
+}
+
+/// A new host's ID: a random UUID, as OpenAI's page has it.
+fn host_id() -> Result<String, String> {
+    let mut b = random::<16>()?;
+    b[6] = b[6] & 0x0f | 0x40;
+    b[8] = b[8] & 0x3f | 0x80;
+    let h: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    Ok(format!("urn:uuid:{}-{}-{}-{}-{}", &h[..8], &h[8..12], &h[12..16], &h[16..20], &h[20..]))
+}
+
+/// `N` bytes from the system's randomness.
+fn random<const N: usize>() -> Result<[u8; N], String> {
+    let mut b = [0; N];
+    ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut b).map_err(|_| "the system gave no randomness")?;
+    Ok(b)
+}
+
+/// Opens `url` in a browser, when this machine has a screen; it is
+/// printed anyway. A text browser is not started on a terminal.
+fn open(url: &str) {
+    let cmd = if cfg!(target_os = "macos") {
+        Some("open")
+    } else if cfg!(windows) {
+        None
+    } else if std::env::var_os("DISPLAY").is_some() || std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        Some("xdg-open")
+    } else {
+        None
+    };
+    if let Some(cmd) = cmd {
+        let _ = std::process::Command::new(cmd)
+            .arg(url)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn();
+    }
+}
+
+/// `pairs` as a form, or a url's query.
+fn form(pairs: &[(&str, &str)]) -> String {
+    let mut s = String::new();
+    for (i, (k, v)) in pairs.iter().enumerate() {
+        if i > 0 {
+            s.push('&');
+        }
+        enc(&mut s, k);
+        s.push('=');
+        enc(&mut s, v);
+    }
+    s
+}
+
+fn enc(out: &mut String, s: &str) {
+    for b in s.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => out.push(b as char),
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+}
+
+/// A query's pairs, decoded; one that does not decode is left out.
+fn params(q: &str) -> Vec<(String, String)> {
+    q.split('&').filter_map(|p| p.split_once('=')).filter_map(|(k, v)| Some((dec(k)?, dec(v)?))).collect()
+}
+
+fn dec(s: &str) -> Option<String> {
+    let mut out = Vec::with_capacity(s.len());
+    let mut b = s.bytes();
+    while let Some(c) = b.next() {
+        match c {
+            b'+' => out.push(b' '),
+            b'%' => {
+                let hex = [b.next()?, b.next()?];
+                out.push(u8::from_str_radix(std::str::from_utf8(&hex).ok()?, 16).ok()?);
+            }
+            c => out.push(c),
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+/// base64url with no padding, as PKCE and JWTs have it.
+fn b64(b: &[u8]) -> String {
+    const A: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut s = String::with_capacity(b.len().div_ceil(3) * 4);
+    for c in b.chunks(3) {
+        let n = c.iter().enumerate().fold(0u32, |n, (i, &x)| n | (x as u32) << (16 - 8 * i));
+        for i in 0..=c.len() {
+            s.push(A[(n >> (18 - 6 * i) & 63) as usize] as char);
+        }
+    }
+    s
+}
+
+/// base64url, padded or not, as a JWT's parts are.
+fn base64url(s: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::with_capacity(s.len() * 3 / 4);
+    let (mut acc, mut bits) = (0u32, 0);
+    for b in s.bytes() {
+        let v = match b {
+            b'A'..=b'Z' => b - b'A',
+            b'a'..=b'z' => b - b'a' + 26,
+            b'0'..=b'9' => b - b'0' + 52,
+            b'-' | b'+' => 62,
+            b'_' | b'/' => 63,
+            b'=' => break,
+            _ => return None,
+        };
+        acc = (acc << 6 | v as u32) & 0xffff;
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((acc >> bits) as u8);
+        }
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests;

@@ -187,6 +187,7 @@ dependencies = [
  "interprocess",
  "libc",
  "ratatui",
+ "ring",
  "rustls",
  "serde",
  "serde_json",
