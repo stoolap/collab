@@ -124,6 +124,9 @@ pub fn init_schema(db: &Database) -> Result<()> {
         "ALTER TABLE turns ADD COLUMN input INTEGER",
         "ALTER TABLE turns ADD COLUMN cached INTEGER",
         "ALTER TABLE turns ADD COLUMN output INTEGER",
+        // a native session's tools' JSON, kept with its instructions (task
+        // 983); none: a session from before, sent the tools of then
+        "ALTER TABLE native_prompts ADD COLUMN tools TEXT",
     ] {
         match db.execute(sql, ()) {
             Ok(_) | Err(stoolap::Error::DuplicateColumn) => {}
@@ -549,8 +552,8 @@ impl Session {
             item_add: db.prepare("INSERT INTO native_items (session, item) VALUES ($1, $2)")?,
             items_get: db.prepare("SELECT item FROM native_items WHERE session = $1 ORDER BY id")?,
             items_drop: db.prepare("DELETE FROM native_items WHERE session = $1")?,
-            prompt_get: db.prepare("SELECT instructions FROM native_prompts WHERE session = $1")?,
-            prompt_add: db.prepare("INSERT INTO native_prompts (session, instructions) VALUES ($1, $2)")?,
+            prompt_get: db.prepare("SELECT instructions, tools FROM native_prompts WHERE session = $1")?,
+            prompt_add: db.prepare("INSERT INTO native_prompts (session, instructions, tools) VALUES ($1, $2, $3)")?,
             prompt_drop: db.prepare("DELETE FROM native_prompts WHERE session = $1")?,
             request_add: db.prepare(
                 "INSERT INTO native_requests (name, session, turn, seq, kind, model, effort, input, cached, output, reasoning, status, error, tries, ms) \
@@ -959,10 +962,10 @@ impl Session {
     }
 
     /// Puts `items` in place of `session`'s conversation (a compaction),
-    /// and `instructions`, if any, in place of its own, and marks the
-    /// compaction's request `from` (its row's id), if any, kept: all or
-    /// none.
-    pub fn items_set(&self, session: &str, items: &[Box<RawValue>], instructions: Option<&str>, from: Option<i64>) -> Result<()> {
+    /// and `prefix`, its instructions and tools, if any, in place of its
+    /// own, and marks the compaction's request `from` (its row's id), if
+    /// any, kept: all or none.
+    pub fn items_set(&self, session: &str, items: &[Box<RawValue>], prefix: Option<(&str, &str)>, from: Option<i64>) -> Result<()> {
         self.db.execute("BEGIN", ())?;
         let set = self
             .items_drop
@@ -970,8 +973,8 @@ impl Session {
             .map(drop)
             .and_then(|()| from.map_or(Ok(()), |id| self.request_kept.execute((id,)).map(drop)))
             .and_then(|()| items.iter().try_for_each(|i| self.item_add.execute((session, i.get())).map(drop)))
-            .and_then(|()| match instructions {
-                Some(text) => self.prompt_drop.execute((session,)).and_then(|_| self.prompt_add.execute((session, text))).map(drop),
+            .and_then(|()| match prefix {
+                Some((text, tools)) => self.prompt_drop.execute((session,)).and_then(|_| self.prompt_add.execute((session, text, tools))).map(drop),
                 None => Ok(()),
             });
         match set {
@@ -991,15 +994,22 @@ impl Session {
         Ok(())
     }
 
-    /// The instructions `session` keeps sending; none before its first.
-    pub fn prompt_of(&self, session: &str) -> Result<Option<String>> {
-        self.prompt_get.query_opt::<String, _>((session,))
+    /// The instructions and tools `session` keeps sending; none before its
+    /// first. Its tools are none if it kept none (before task 983).
+    pub fn prompt_of(&self, session: &str) -> Result<Option<(String, Option<String>)>> {
+        let mut rows = self.prompt_get.query((session,))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(None), Err);
+        }
+        let r = rows.current_row();
+        Ok(Some((text(r, 0).to_owned(), r.get(1).and_then(Value::as_str).map(str::to_owned))))
     }
 
-    /// Keeps `text` as `session`'s instructions, in place of any before.
-    pub fn prompt_set(&self, session: &str, text: &str) -> Result<()> {
+    /// Keeps `text` as `session`'s instructions and `tools` as its tools
+    /// (none: the tools of before task 983), in place of any before.
+    pub fn prompt_set(&self, session: &str, text: &str, tools: Option<&str>) -> Result<()> {
         self.db.execute("BEGIN", ())?;
-        let set = self.prompt_drop.execute((session,)).and_then(|_| self.prompt_add.execute((session, text)));
+        let set = self.prompt_drop.execute((session,)).and_then(|_| self.prompt_add.execute((session, text, tools)));
         match set {
             Ok(_) => self.db.execute("COMMIT", ()).map(drop),
             Err(e) => {
@@ -1749,16 +1759,17 @@ mod tests {
         assert_eq!(got, [r#"{"type":"message","n":1}"#, r#"{"type":"function_call","n":2}"#, r#"{"type":"function_call_output","n":3}"#]);
         // its instructions: none at first, then one in place of the last,
         // each session its own (task 950)
+        let kept = |i: &str, t: &str| Some((i.to_owned(), Some(t.to_owned())));
         assert_eq!(s.prompt_of("s1").unwrap(), None);
-        s.prompt_set("s1", "you are @alice").unwrap();
-        s.prompt_set("s2", "other").unwrap();
-        s.prompt_set("s1", "you are @ann").unwrap();
-        assert_eq!(s.prompt_of("s1").unwrap().as_deref(), Some("you are @ann"));
+        s.prompt_set("s1", "you are @alice", Some("[1]")).unwrap();
+        s.prompt_set("s2", "other", Some("[2]")).unwrap();
+        s.prompt_set("s1", "you are @ann", Some("[3]")).unwrap();
+        assert_eq!(s.prompt_of("s1").unwrap(), kept("you are @ann", "[3]"));
         s.items_drop("s1").unwrap();
         let mut got = Vec::new();
         s.items_of("s1", &mut got).unwrap();
         assert!(got.is_empty());
-        assert_eq!((s.prompt_of("s1").unwrap(), s.prompt_of("s2").unwrap().as_deref()), (None, Some("other")));
+        assert_eq!((s.prompt_of("s1").unwrap(), s.prompt_of("s2").unwrap()), (None, kept("other", "[2]")));
         s.items_of("s2", &mut got).unwrap();
         assert_eq!(got.len(), 1, "another session's items stay");
         // items_add's BEGIN holds the prepared insert: a rollback undoes it
@@ -1778,15 +1789,29 @@ mod tests {
         let mut got = Vec::new();
         s.items_of("s2", &mut got).unwrap();
         assert_eq!(got.iter().map(|i| i.get()).collect::<Vec<_>>(), [r#"{"n":"a"}"#, r#"{"n":"b"}"#]);
-        assert_eq!(s.prompt_of("s2").unwrap().as_deref(), Some("other"));
-        // with new instructions, both or neither (950)
-        s.items_set("s2", &[raw(r#"{"n":"c"}"#)], Some("you are @bob"), None).unwrap();
-        assert_eq!(s.prompt_of("s2").unwrap().as_deref(), Some("you are @bob"));
+        assert_eq!(s.prompt_of("s2").unwrap(), kept("other", "[2]"));
+        // with new instructions and tools, both or neither (950, 983)
+        s.items_set("s2", &[raw(r#"{"n":"c"}"#)], Some(("you are @bob", "[4]")), None).unwrap();
+        assert_eq!(s.prompt_of("s2").unwrap(), kept("you are @bob", "[4]"));
         s.db.execute("DROP TABLE native_prompts", ()).unwrap();
-        assert!(s.items_set("s2", &[raw(r#"{"n":"d"}"#)], Some("you are @cy"), None).is_err());
+        assert!(s.items_set("s2", &[raw(r#"{"n":"d"}"#)], Some(("you are @cy", "[5]")), None).is_err());
         let mut got = Vec::new();
         s.items_of("s2", &mut got).unwrap();
         assert_eq!(got.iter().map(|i| i.get()).collect::<Vec<_>>(), [r#"{"n":"c"}"#], "the items went without their instructions");
+    }
+
+    /// A session's instructions kept before its tools were (task 983)
+    /// come with none: it goes on with the tools of then.
+    #[test]
+    fn instructions_kept_before_the_tools_column_have_no_tools() {
+        let db = Database::open_in_memory().unwrap();
+        db.execute("CREATE TABLE native_prompts (id INTEGER PRIMARY KEY AUTO_INCREMENT, session TEXT NOT NULL, instructions TEXT NOT NULL)", ()).unwrap();
+        db.execute("INSERT INTO native_prompts (session, instructions) VALUES ('s1', 'you are @ann')", ()).unwrap();
+        init_schema(&db).unwrap();
+        let s = Session::new(db).unwrap();
+        assert_eq!(s.prompt_of("s1").unwrap(), Some(("you are @ann".to_owned(), None)));
+        s.prompt_set("s2", "you are @bob", Some("[1]")).unwrap();
+        assert_eq!(s.prompt_of("s2").unwrap(), Some(("you are @bob".to_owned(), Some("[1]".to_owned()))));
     }
 
     #[test]

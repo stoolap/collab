@@ -1,0 +1,156 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! view_image (task 983): a PNG or JPEG file read for the model, as codex's
+//! view_image gives it (core/src/tools/handlers/view_image.rs), from the
+//! worktrees or the shots a done card keeps only. It reads; it changes
+//! nothing. The text the model reads here is Simplified Technical English.
+
+use std::fs::File;
+use std::io::Read;
+use std::path::Path;
+
+/// How much is read between two looks at /stop.
+const CHUNK: usize = 64 << 10;
+
+/// The file at `path` (relative to `dir`, the member's worktree, or
+/// absolute) as a data URL, with what the screen shows of it: its path,
+/// type and size, never its bytes. It must be in `data`'s worktrees or
+/// shots, at most `max` bytes, and a PNG or JPEG by its first bytes. Err
+/// says why not. `stopped` (/stop) is asked before each chunk read.
+pub fn view(path: &str, dir: &Path, data: &Path, max: u64, stopped: &dyn Fn() -> bool) -> Result<(String, String), String> {
+    if path.is_empty() {
+        return Err("the call has no path.".into());
+    }
+    let at = dir.join(path).canonicalize().map_err(|e| format!("{path} cannot be read: {e}."))?;
+    let inside = ["worktrees", "shots"].iter().any(|d| data.join(d).canonicalize().is_ok_and(|root| at.starts_with(root)));
+    if !inside {
+        return Err(format!("{path} is not in a worktree or in the shots directory."));
+    }
+    let mut file = File::open(&at).map_err(|e| format!("{path} cannot be read: {e}."))?;
+    let meta = file.metadata().map_err(|e| format!("{path} cannot be read: {e}."))?;
+    if !meta.is_file() {
+        return Err(format!("{path} is not a file."));
+    }
+    if meta.len() > max {
+        return Err(format!("{path} has {} bytes. The limit is {max} bytes.", meta.len()));
+    }
+    // the size is known: one buffer, and the file may not grow past the limit
+    let mut bytes = Vec::with_capacity(meta.len() as usize);
+    let mut chunk = vec![0; CHUNK];
+    loop {
+        if stopped() {
+            return Err("the person stopped the turn.".into());
+        }
+        let n = file.read(&mut chunk).map_err(|e| format!("{path} cannot be read: {e}."))?;
+        if n == 0 {
+            break;
+        }
+        bytes.extend_from_slice(&chunk[..n]);
+        if bytes.len() as u64 > max {
+            return Err(format!("{path} has more than {max} bytes. The limit is {max} bytes."));
+        }
+    }
+    let kind = match bytes.as_slice() {
+        [0x89, b'P', b'N', b'G', ..] => "png",
+        [0xff, 0xd8, 0xff, ..] => "jpeg",
+        _ => return Err(format!("{path} is not a PNG or JPEG file.")),
+    };
+    let mut url = String::with_capacity(22 + bytes.len().div_ceil(3) * 4);
+    url.push_str("data:image/");
+    url.push_str(kind);
+    url.push_str(";base64,");
+    crate::tui::base64(&bytes, &mut url);
+    Ok((format!("{path}: {}, {} bytes", kind.to_uppercase(), bytes.len()), url))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\nrest";
+
+    fn on() -> bool {
+        false
+    }
+
+    /// A group's data with ann's worktree and a shot.
+    fn data() -> (tempfile::TempDir, std::path::PathBuf) {
+        let data = tempfile::tempdir().unwrap();
+        let dir = data.path().join("worktrees/ann");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::create_dir_all(data.path().join("shots")).unwrap();
+        (data, dir)
+    }
+
+    #[test]
+    fn a_png_in_the_worktree_or_the_shots_is_a_data_url() {
+        let (data, dir) = data();
+        std::fs::write(dir.join("a.png"), PNG).unwrap();
+        let shot = data.path().join("shots/task-1.png");
+        std::fs::write(&shot, b"\xff\xd8\xff\xe0jpeg").unwrap();
+        let stop = on;
+        let (said, url) = view("a.png", &dir, data.path(), 100, &stop).unwrap();
+        assert_eq!((said.as_str(), url.as_str()), ("a.png: PNG, 12 bytes", "data:image/png;base64,iVBORw0KGgpyZXN0"));
+        // the other members' worktrees and the done card's copy
+        std::fs::create_dir_all(data.path().join("worktrees/bob")).unwrap();
+        std::fs::write(data.path().join("worktrees/bob/b.png"), PNG).unwrap();
+        assert!(view("../bob/b.png", &dir, data.path(), 100, &stop).is_ok());
+        let (said, url) = view(shot.to_str().unwrap(), &dir, data.path(), 100, &stop).unwrap();
+        assert!(said.ends_with(": JPEG, 8 bytes"), "{said}");
+        assert!(url.starts_with("data:image/jpeg;base64,"), "{url}");
+    }
+
+    #[test]
+    fn a_refusal_says_why() {
+        let (data, dir) = data();
+        let outside = tempfile::tempdir().unwrap();
+        std::fs::write(outside.path().join("o.png"), PNG).unwrap();
+        std::fs::write(dir.join("t.png"), b"text, not an image").unwrap();
+        std::fs::write(dir.join("big.png"), [PNG, &[0; 100]].concat()).unwrap();
+        std::fs::write(data.path().join("rules"), PNG).unwrap();
+        let stop = on;
+        let o = outside.path().join("o.png");
+        let cases = [
+            ("", "the call has no path."),
+            ("none.png", "none.png cannot be read: No such file or directory (os error 2)."),
+            (o.to_str().unwrap(), "is not in a worktree or in the shots directory."),
+            ("../../rules", "../../rules is not in a worktree or in the shots directory."),
+            (".", ". is not a file."),
+            ("t.png", "t.png is not a PNG or JPEG file."),
+            ("big.png", "big.png has 112 bytes. The limit is 100 bytes."),
+        ];
+        for (path, why) in cases {
+            let got = view(path, &dir, data.path(), 100, &stop).unwrap_err();
+            assert!(got.ends_with(why), "{path}: {got}");
+        }
+    }
+
+    /// /stop before the read and while it reads (each chunk looks).
+    #[test]
+    fn a_stop_ends_the_read() {
+        let (data, dir) = data();
+        std::fs::write(dir.join("a.png"), [PNG, &vec![0; 3 * CHUNK]].concat()).unwrap();
+        assert_eq!(view("a.png", &dir, data.path(), 1 << 20, &|| true).unwrap_err(), "the person stopped the turn.");
+        // set after the first chunk: the second look sees it
+        let looks = Cell::new(0);
+        let stop = || {
+            looks.set(looks.get() + 1);
+            looks.get() > 1
+        };
+        assert_eq!(view("a.png", &dir, data.path(), 1 << 20, &stop).unwrap_err(), "the person stopped the turn.");
+        assert_eq!(looks.get(), 2);
+    }
+}

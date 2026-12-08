@@ -8501,9 +8501,9 @@ fn hint(s: &str, w: u16) -> String {
 }
 
 /// Appends `s` to `out` in base64 (standard alphabet, padded).
-fn base64(s: &str, out: &mut String) {
+pub(crate) fn base64(s: impl AsRef<[u8]>, out: &mut String) {
     const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    for c in s.as_bytes().chunks(3) {
+    for c in s.as_ref().chunks(3) {
         let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
         for k in 0..4 {
             if k <= c.len() {

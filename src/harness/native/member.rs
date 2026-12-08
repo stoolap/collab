@@ -112,10 +112,17 @@ impl Tools for Collab {
     }
 }
 
-/// The tools the model is given: its own, then collab's in `mcp::TOOLS`'s
-/// order, but `wait` (collab runs the member). Made the same for a turn, a
-/// turn in plan mode and a side question, so the prompt cache serves all.
-fn tools() -> Box<RawValue> {
+/// The tools a session keeps sending: `kept`, or those of before task 983
+/// (no view_image) if it kept none or they are not JSON.
+fn kept_tools(kept: Option<String>) -> Box<RawValue> {
+    kept.and_then(|t| RawValue::from_string(t).ok()).unwrap_or_else(|| tools(false))
+}
+
+/// The tools the model is given: its own (view_image if `images`), then
+/// collab's in `mcp::TOOLS`'s order, but `wait` (collab runs the member).
+/// Made the same for a turn, a turn in plan mode and a side question, so
+/// the prompt cache serves all.
+fn tools(images: bool) -> Box<RawValue> {
     let list: Value = serde_json::from_str(crate::mcp::TOOLS).unwrap_or_default();
     let collab: Vec<Value> = list["tools"]
         .as_array()
@@ -125,7 +132,7 @@ fn tools() -> Box<RawValue> {
         .filter(|t| t["name"] != "wait")
         .map(|t| serde_json::json!({"type": "function", "name": t["name"], "description": t["description"], "strict": false, "parameters": t["inputSchema"]}))
         .collect();
-    super::turn::specs(&collab)
+    super::turn::specs(&collab, images)
 }
 
 /// A native member running: its thread, and what reaches it.
@@ -156,8 +163,11 @@ struct Own {
     /// Where its requests go: the service, or a test's fake one.
     url: String,
     session: String,
-    /// The session's kept instructions (turn::Member).
+    /// The session's kept instructions and tools (turn::Member).
     instructions: String,
+    specs: Box<RawValue>,
+    /// Why view_image refuses in this run: the service refused an image.
+    no_images: Option<String>,
     /// What its fresh instructions are made of, besides its name and dir.
     place: String,
     root: PathBuf,
@@ -319,13 +329,13 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         (Some(s), Some(at)) => fork(&store, s, at, new)?,
         _ => resume(&store, &home, l.session, new)?,
     };
-    let instructions = match store.prompt_of(&session).map_err(io::Error::other)? {
-        Some(kept) => kept,
+    let (instructions, specs) = match store.prompt_of(&session).map_err(io::Error::other)? {
+        Some((kept, tools)) => (kept, kept_tools(tools)),
         // a new session, or one from before they were kept (950)
         None => {
-            let fresh = instructions(l.name, l.place, l.dir, &l.paths.root);
-            store.prompt_set(&session, &fresh).map_err(io::Error::other)?;
-            fresh
+            let (fresh, specs) = (instructions(l.name, l.place, l.dir, &l.paths.root), self::tools(true));
+            store.prompt_set(&session, &fresh, Some(specs.get())).map_err(io::Error::other)?;
+            (fresh, specs)
         }
     };
     let (cmds, rx) = mpsc::channel();
@@ -341,6 +351,8 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         url: format!("{url}/responses"),
         session,
         instructions,
+        specs,
+        no_images: None,
         place: l.place.to_owned(),
         root: l.paths.root.clone(),
         model: l.model.map(str::to_owned),
@@ -404,13 +416,15 @@ fn btw(l: &Launch, side: SideQuestion) -> io::Result<SideRun> {
         items.truncate(n);
     }
     items.push(item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": super::super::side_prompt(&side)}]})));
-    // the session's own instructions, so the prompt cache serves its prefix;
-    // nothing is kept here
-    let instructions = store.prompt_of(side.session).map_err(io::Error::other)?.unwrap_or_else(|| instructions(l.name, l.place, l.dir, &l.paths.root));
+    // the session's own instructions and tools, so the prompt cache serves
+    // its prefix; nothing is kept here
+    let (instructions, tools) = match store.prompt_of(side.session).map_err(io::Error::other)? {
+        Some((kept, tools)) => (kept, kept_tools(tools)),
+        None => (instructions(l.name, l.place, l.dir, &l.paths.root), tools(true)),
+    };
     let (session, effort, name) = (side.session.to_owned(), l.effort.map(str::to_owned), l.name.to_owned());
     let url = format!("{url}/responses");
     Ok(SideRun::Exchange(Box::new(move || {
-        let tools = tools();
         // the codex wrapper's side question ends after 90 s too
         let stop = AtomicBool::new(false);
         match super::turn::aside(
@@ -514,7 +528,6 @@ fn run(
     cut: &AtomicU64,
     emit: &mut dyn FnMut(AgentEvent),
 ) {
-    let tools = tools();
     while let Ok(cmd) = rx.recv() {
         if cut.load(Ordering::SeqCst) == ENDED {
             return;
@@ -560,9 +573,9 @@ fn run(
         // the window comes with the model list (task 941)
         let set = Settings { model, effort: effort.as_deref(), mode: &mode, window: super::models::window(model) };
         let done = catch_unwind(AssertUnwindSafe(|| {
-            let ended = turn(&mut own, text.as_deref(), &set, &tools, &mut items, answers, stop, emit);
+            let ended = turn(&mut own, text.as_deref(), &set, &mut items, answers, stop, emit);
             if let Some(human) = suggest.as_deref().filter(|_| ended) {
-                guess(&mut own, human, &set, &tools, &mut items, hint, emit);
+                guess(&mut own, human, &set, &mut items, hint, emit);
             }
         }));
         if done.is_err() {
@@ -579,7 +592,6 @@ fn turn(
     own: &mut Own,
     text: Option<&str>,
     set: &Settings,
-    tools: &RawValue,
     items: &mut Vec<Box<RawValue>>,
     answers: &Receiver<Answered>,
     stop: &AtomicBool,
@@ -595,7 +607,9 @@ fn turn(
         store: &own.store,
         tools: &mut own.collab,
         instructions: &mut own.instructions,
-        fresh: &|| instructions(&own.name, &own.place, &own.dir, &own.root),
+        specs: &mut own.specs,
+        fresh: &|| (instructions(&own.name, &own.place, &own.dir, &own.root), tools(true)),
+        no_images: &mut own.no_images,
         answers,
         stop,
         context: own.context,
@@ -634,9 +648,9 @@ fn turn(
     }
     match (text, kept) {
         (Some(_), Err(error)) => hold(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error }),
-        (Some(text), Ok(())) => m.turn(text, set, tools, items, &mut hold),
+        (Some(text), Ok(())) => m.turn(text, set, items, &mut hold),
         (None, _) => {
-            let error = m.compact(set, tools, items, false, &mut hold).err().unwrap_or_default();
+            let error = m.compact(set, items, false, &mut hold).err().unwrap_or_default();
             hold(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: 0.0, window: 0, error });
         }
     }
@@ -663,7 +677,7 @@ const GUESS_WORDS: usize = 20;
 /// (task 978). Nothing of it is kept but its row. It ends at `hint`; a
 /// failure, an empty or a long answer, and a plan whose usage is low this
 /// run give none, and nothing else happens.
-fn guess(own: &mut Own, human: &str, set: &Settings, tools: &RawValue, items: &mut Vec<Box<RawValue>>, hint: &AtomicBool, emit: &mut dyn FnMut(AgentEvent)) {
+fn guess(own: &mut Own, human: &str, set: &Settings, items: &mut Vec<Box<RawValue>>, hint: &AtomicBool, emit: &mut dyn FnMut(AgentEvent)) {
     if hint.load(Ordering::SeqCst) || super::low(&own.url) {
         return;
     }
@@ -681,7 +695,7 @@ fn guess(own: &mut Own, human: &str, set: &Settings, tools: &RawValue, items: &m
         set.effort,
         &own.instructions,
         items,
-        tools,
+        &own.specs,
         &own.session,
         hint,
         GUESS_TIME,
@@ -717,8 +731,8 @@ fn fork(store: &Session, from: &str, at: &str, new: impl FnOnce() -> String) -> 
     items.truncate(n);
     store.items_add(&session, &items).map_err(io::Error::other)?;
     // its copy goes on with `from`'s instructions, as its prefix holds them
-    if let Some(kept) = store.prompt_of(from).map_err(io::Error::other)? {
-        store.prompt_set(&session, &kept).map_err(io::Error::other)?;
+    if let Some((kept, tools)) = store.prompt_of(from).map_err(io::Error::other)? {
+        store.prompt_set(&session, &kept, tools.as_deref()).map_err(io::Error::other)?;
     }
     Ok((session, items, None))
 }
@@ -844,6 +858,8 @@ mod tests {
             url: url.into(),
             session: "s1".into(),
             instructions: BASE.into(),
+            specs: tools(true),
+            no_images: None,
             place: String::new(),
             root: dir.path().into(),
             model: model.map(str::to_owned),
@@ -1130,14 +1146,14 @@ mod tests {
 
     #[test]
     fn the_tools_are_the_own_then_collab_s_in_order_without_wait() {
-        let all: Value = serde_json::from_str(tools().get()).unwrap();
+        let all: Value = serde_json::from_str(tools(true).get()).unwrap();
         assert_eq!((all.as_array().unwrap().len(), &all[0]["type"]), (1, &Value::from("namespace")));
         let list = all[0]["tools"].as_array().unwrap();
         let names: Vec<&str> = list.iter().map(|t| t["name"].as_str().unwrap()).collect();
         let mcp: Value = serde_json::from_str(crate::mcp::TOOLS).unwrap();
         let collab: Vec<&str> = mcp["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).filter(|n| *n != "wait").collect();
-        assert_eq!(names[..2], ["shell", "apply_patch"]);
-        assert_eq!(names[2..], collab[..]);
+        assert_eq!(names[..3], ["shell", "apply_patch", "view_image"]);
+        assert_eq!(names[3..], collab[..]);
         assert!(names.contains(&"plan_mode"));
         // one name, one tool: collab's do not take the own tools' names
         let mut unique = names.clone();
@@ -1146,7 +1162,16 @@ mod tests {
         assert_eq!(unique.len(), names.len());
         assert!(list[2..].iter().all(|t| t["type"] == "function" && t["strict"] == false && t["parameters"]["type"] == "object"));
         // the same bytes each time: a turn's and a side question's prefix
-        assert_eq!(tools().get(), tools().get());
+        assert_eq!(tools(true).get(), tools(true).get());
+        // a session from before view_image: the same list without it
+        let old: Value = serde_json::from_str(tools(false).get()).unwrap();
+        let mut without = all.clone();
+        without[0]["tools"].as_array_mut().unwrap().remove(2);
+        assert_eq!(old, without);
+        // what a session kept goes as it is; none, or no JSON, is the old list
+        assert_eq!(kept_tools(Some("[1]".into())).get(), "[1]");
+        assert_eq!(kept_tools(None).get(), tools(false).get());
+        assert_eq!(kept_tools(Some("not json".into())).get(), tools(false).get());
     }
 
     #[test]
@@ -1225,7 +1250,7 @@ mod tests {
         ];
         let texts = |items: &[Box<RawValue>]| items.iter().map(|i| i.get().to_owned()).collect::<Vec<_>>();
         store.items_add("s1", &all).unwrap();
-        store.prompt_set("s1", "you are @ann").unwrap();
+        store.prompt_set("s1", "you are @ann", Some("[1]")).unwrap();
         // the reply id after "first", as its turn's end told it
         let at = reply_id(&all[..2]).unwrap();
         assert_ne!(Some(&at), reply_id(&all).as_ref());
@@ -1236,8 +1261,8 @@ mod tests {
         store.items_of("s2", &mut kept).unwrap();
         store.items_of("s1", &mut old).unwrap();
         assert_eq!((texts(&kept), texts(&old)), (texts(&all[..2]), texts(&all)), "the fork is kept, the old one stays whole");
-        // it goes on with the instructions its prefix was sent with (950)
-        assert_eq!(store.prompt_of("s2").unwrap().as_deref(), Some("you are @ann"));
+        // it goes on with the instructions and tools its prefix was sent with (950, 983)
+        assert_eq!(store.prompt_of("s2").unwrap(), Some(("you are @ann".to_owned(), Some("[1]".to_owned()))));
         // a compaction since replaced the reply: a new empty session, and why
         store.items_set("s1", &[raw(r#"{"type":"message","role":"user","content":"two"}"#), raw(r#"{"type":"compaction"}"#)], None, None).unwrap();
         let (session, items, gone) = fork(&store, "s1", &at, || "s3".into()).unwrap();
@@ -1262,6 +1287,8 @@ mod tests {
             r#"{"type":"function_call","call_id":"c2","name":"apply_patch","arguments":"{}"}"#,
             // a read keeps no row: it changed nothing, and goes again
             r#"{"type":"function_call","call_id":"c3","name":"read","arguments":"{}"}"#,
+            // an image read neither: the file is not read on resume (983)
+            r#"{"type":"function_call","call_id":"c4","name":"view_image","arguments":"{\"path\":\"s.png\"}"}"#,
         ]
         .iter()
         .map(|s| RawValue::from_string((*s).into()).unwrap())
@@ -1284,7 +1311,8 @@ mod tests {
         assert_eq!(out("c1"), ["exit code: 0\none\n"], "the kept result");
         assert!(matches!(&out("c2")[..], [t] if t.starts_with("apply_patch not run again: collab stopped while it ran")));
         assert_eq!(out("c3"), ["read not run: collab stopped first. Call it again."]);
-        assert_eq!(items.len(), 9);
+        assert_eq!(out("c4"), ["view_image not run: collab stopped first. Call it again."]);
+        assert_eq!(items.len(), 11);
         // the outputs are kept: a second resume adds none
         let (_, again, _) = resume(&store, home.path(), Some("s1"), || "new".into()).unwrap();
         assert_eq!(again.iter().map(|i| i.get()).collect::<Vec<_>>(), items.iter().map(|i| i.get()).collect::<Vec<_>>());

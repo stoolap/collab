@@ -33,13 +33,21 @@ use super::auth::Login;
 use super::http::{self, Error};
 use super::permit::{self, Decision};
 use super::responses::{self, Event};
-use super::{Call, Output, Tools, group, patch, shell};
+use super::{Call, Output, Tools, group, image, patch, shell};
 use crate::agents::AgentEvent;
 use crate::harness::codex::PLAN_ASK;
 use crate::store::{self, Session};
 
 /// The tools the model calls that are not collab's: a command and a patch.
 const OWN_TOOLS: &str = r#"{"type":"function","name":"shell","description":"Run a command in your worktree. Use the command to read files, search, build and test. You get the output and the exit code.","strict":false,"parameters":{"type":"object","properties":{"command":{"type":"string","description":"The command line for the shell."},"timeout_ms":{"type":"integer","description":"The maximum time for the command in milliseconds. The default is 120000. The limit is 600000."}},"required":["command"],"additionalProperties":false}},{"type":"function","name":"apply_patch","description":"Change files in your worktree with a patch. Use apply_patch for each file edit. Write the patch in this format:\n*** Begin Patch\n*** Add File: <path>\n+<line>\n*** Delete File: <path>\n*** Update File: <path>\n*** Move to: <new path>\n@@ <a line before the change>\n <context line>\n-<removed line>\n+<added line>\n*** End Patch\nWrite each path relative to the worktree. Give 3 context lines before and after each change.","strict":false,"parameters":{"type":"object","properties":{"patch":{"type":"string","description":"The patch, from *** Begin Patch to *** End Patch."}},"required":["patch"],"additionalProperties":false}}"#;
+
+/// The tool that shows the model an image file, as codex's view_image
+/// (core/src/tools/handlers/view_image.rs): sessions from task 983 on.
+const VIEW_IMAGE: &str = r#"{"type":"function","name":"view_image","description":"Show a PNG or JPEG file to you as an image. Use view_image to look at a screenshot.","strict":false,"parameters":{"type":"object","properties":{"path":{"type":"string","description":"The path of the file, relative to your worktree or absolute."}},"required":["path"],"additionalProperties":false}}"#;
+
+/// The most bytes an image file may have: its item goes again in each
+/// request until a compaction (fable #10129).
+const IMAGE_MAX: u64 = 2 << 20;
 
 /// A command's time when the call gives none, and the most it may ask.
 const SHELL_TIME: u64 = 120_000;
@@ -224,10 +232,15 @@ pub struct Member<'a> {
     pub tools: &'a mut dyn Tools,
     /// The session's instructions, the same bytes for each request.
     pub instructions: &'a mut String,
-    /// Makes the instructions as they are now (its name, AGENTS.md): a
-    /// compaction, which sends a new prefix anyway, moves the session to
-    /// them (fable #9661).
-    pub fresh: &'a dyn Fn() -> String,
+    /// The session's tools, the same bytes for each request (task 983).
+    pub specs: &'a mut Box<RawValue>,
+    /// Makes the instructions and tools as they are now (its name,
+    /// AGENTS.md, a new tool): a compaction, which sends a new prefix
+    /// anyway, moves the session to them (fable #9661).
+    pub fresh: &'a dyn Fn() -> (String, Box<RawValue>),
+    /// The service refused an image in this session: view_image refuses
+    /// with this reason after it (fable #10129).
+    pub no_images: &'a mut Option<String>,
     pub answers: &'a Receiver<Answered>,
     pub stop: &'a AtomicBool,
     /// The tokens its context held after the last answer.
@@ -257,18 +270,24 @@ pub struct Settings<'a> {
 const NAMESPACE: &str = r#"[{"type":"namespace","name":"functions","description":"","tools":["#;
 
 /// The JSON array of the tools: one `functions` namespace holding shell,
-/// apply_patch, then `collab`'s function specs; made once per member.
-pub fn specs(collab: &[Value]) -> Box<RawValue> {
-    let mut s = String::with_capacity(NAMESPACE.len() + OWN_TOOLS.len() + 3 + collab.len() * 512);
+/// apply_patch, view_image if `images` (a session from before task 983
+/// goes on without it), then `collab`'s function specs.
+pub fn specs(collab: &[Value], images: bool) -> Box<RawValue> {
+    let mut s = String::with_capacity(NAMESPACE.len() + OWN_TOOLS.len() + VIEW_IMAGE.len() + 4 + collab.len() * 512);
     s.push_str(NAMESPACE);
     s.push_str(OWN_TOOLS);
+    if images {
+        s.push(',');
+        s.push_str(VIEW_IMAGE);
+    }
     for t in collab {
         s.push(',');
         // a Value always writes as JSON
         s.push_str(&t.to_string());
     }
     s.push_str("]}]");
-    // OWN_TOOLS is JSON (a test checks it) and each Value writes as JSON
+    // OWN_TOOLS and VIEW_IMAGE are JSON (a test checks it) and each Value
+    // writes as JSON
     #[allow(clippy::expect_used)]
     RawValue::from_string(s).expect("the tools are JSON")
 }
@@ -442,10 +461,39 @@ fn retained(items: &[Box<RawValue>], summary: Box<RawValue>) -> Vec<Box<RawValue
 /// What a function call's output says once cut to fit the window.
 const CUT: &str = "The output was removed because it did not fit in the context window.";
 
+/// A copy of `items` with each image output (view_image) in place of a
+/// text that says the service refused it for `why`; none if they hold no
+/// image.
+fn unseen(items: &[Box<RawValue>], why: &str) -> Option<Vec<Box<RawValue>>> {
+    #[derive(Deserialize)]
+    struct Out<'a> {
+        #[serde(rename = "type")]
+        kind: Cow<'a, str>,
+        #[serde(default, borrow)]
+        call_id: Option<Cow<'a, str>>,
+        #[serde(default)]
+        output: Option<Vec<serde::de::IgnoredAny>>,
+    }
+    let mut new = None;
+    for (i, raw) in items.iter().enumerate() {
+        let Ok(o) = serde_json::from_str::<Out>(raw.get()) else { continue };
+        if o.kind != "function_call_output" || o.output.is_none() {
+            continue;
+        }
+        let text = format!("view_image refused: the model's service refused the image ({why}).");
+        let out = new.get_or_insert_with(|| items.to_vec());
+        out[i] = item(&serde_json::json!({"type": "function_call_output", "call_id": o.call_id, "output": text}));
+    }
+    new
+}
+
 /// A copy of `items` with their largest outputs cut, largest first, until
 /// they come to `limit` tokens at 4 bytes a token, and the `least`
 /// largest always; with how many it cut. None when they hold fewer
 /// than `least` outputs.
+// An image's base64 counts here as far more tokens than the service
+// counts for it, so it is cut first. That is acceptable: this runs only
+// on a refusal for the window, and compact_at reads the service's counts.
 fn shortened(items: &[Box<RawValue>], least: usize, limit: u64) -> Option<(Vec<Box<RawValue>>, usize)> {
     let mut outputs: Vec<(usize, String)> = items
         .iter()
@@ -474,8 +522,8 @@ fn shortened(items: &[Box<RawValue>], least: usize, limit: u64) -> Option<(Vec<B
     Some((out, cut))
 }
 
-/// collab's tools that change nothing: `calls` keeps no row for them.
-pub const UNKEPT: [&str; 2] = ["read", "query"];
+/// The tools that change nothing: `calls` keeps no row for them.
+pub const UNKEPT: [&str; 3] = ["read", "query", "view_image"];
 
 /// The output of call `name` that started and has no result: it is not
 /// run again, and it says how to check its effect.
@@ -525,6 +573,8 @@ fn shown(name: &str, args: &Value, dir: &Path) -> (String, Value) {
     match name {
         "shell" => crate::harness::bash(args["command"].as_str().unwrap_or_default()),
         "apply_patch" => patch::shown(args["patch"].as_str().unwrap_or_default(), dir),
+        // Claude Code reads an image with Read
+        "view_image" => ("Read".into(), serde_json::json!({ "file_path": args["path"] })),
         _ => crate::harness::mcp("collab", name, args.clone()),
     }
 }
@@ -552,7 +602,7 @@ impl Member<'_> {
 
     /// Runs the turn for `text` on `items`, the conversation, which it adds
     /// to; tells `emit` what happens, the turn's end last.
-    pub fn turn(&mut self, text: &str, set: &Settings, tools: &RawValue, items: &mut Vec<Box<RawValue>>, emit: &mut dyn FnMut(AgentEvent)) {
+    pub fn turn(&mut self, text: &str, set: &Settings, items: &mut Vec<Box<RawValue>>, emit: &mut dyn FnMut(AgentEvent)) {
         let user = item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}));
         // Authentication can stop before the first request. Keep the user
         // item before that wait, including when a compaction comes first.
@@ -560,7 +610,7 @@ impl Member<'_> {
             return emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: format!("collab cannot keep the conversation: {e}") });
         }
         if self.auto && self.context >= compact_at(set.window) {
-            if let Err(error) = self.compact_before(set, tools, items, true, Some(&user), emit) {
+            if let Err(error) = self.compact_before(set, items, true, Some(&user), emit) {
                 items.push(user);
                 return emit(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: 0.0, window: 0, error });
             }
@@ -581,7 +631,7 @@ impl Member<'_> {
                 model: set.model,
                 instructions: self.instructions,
                 input: items,
-                tools,
+                tools: self.specs,
                 tool_choice: "auto",
                 parallel_tool_calls: false,
                 reasoning: Reasoning { effort: set.effort, summary: "auto" },
@@ -630,10 +680,28 @@ impl Member<'_> {
                 pending.clear();
                 said.clear();
                 thought.clear();
-                if let Err(error) = self.compact(set, tools, items, true, emit) {
+                if let Err(error) = self.compact(set, items, true, emit) {
                     return self.end(error, &items[kept..], emit);
                 }
                 kept = items.len();
+                continue;
+            }
+            // an image the service refuses would refuse each request after
+            // it: its outputs say why in its place, kept, and the request
+            // goes once more (fable #10129)
+            if let Err(Error::Status(400, body)) = &got
+                && self.no_images.is_none()
+                && let Some(new) = unseen(items, &format!("HTTP 400: {body}"))
+            {
+                *self.no_images = Some(format!("the model's service refused an image in this session (HTTP 400: {body})"));
+                if let Err(e) = self.store.items_set(self.session, &new, None, None) {
+                    return self.end(format!("collab cannot keep the conversation: {e}"), &[], emit);
+                }
+                *items = new;
+                kept = items.len();
+                pending.clear();
+                said.clear();
+                thought.clear();
                 continue;
             }
             let failed = match got {
@@ -665,12 +733,17 @@ impl Member<'_> {
             // every call the model made gets its output, run or not, or
             // the next request is refused for a call with none
             for p in pending.drain(..) {
-                let out = if failed.is_some() || self.stop.load(Ordering::Relaxed) {
-                    error(format!("{} not run: the turn stopped before the call.", p.name))
+                let (out, image) = if failed.is_some() || self.stop.load(Ordering::Relaxed) {
+                    (error(format!("{} not run: the turn stopped before the call.", p.name)), None)
                 } else {
                     self.run(&p, set.mode, emit)
                 };
-                items.push(item(&serde_json::json!({"type": "function_call_output", "call_id": p.id, "output": out.text})));
+                // an image goes as codex's view_image gives it: the output's content
+                let output = match image {
+                    Some(url) => serde_json::json!([{"type": "input_image", "image_url": url, "detail": "high"}]),
+                    None => Value::String(out.text),
+                };
+                items.push(item(&serde_json::json!({"type": "function_call_output", "call_id": p.id, "output": output})));
             }
             // the plan, as Codex's plan mode gives it: an Ask nothing waits
             // for, so the turn ends while the plan waits for its approval
@@ -689,7 +762,7 @@ impl Member<'_> {
             }
             if self.auto
                 && self.context >= compact_at(set.window)
-                && let Err(error) = self.compact(set, tools, items, true, emit)
+                && let Err(error) = self.compact(set, items, true, emit)
             {
                 return emit(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: 0.0, window: 0, error });
             }
@@ -702,21 +775,13 @@ impl Member<'_> {
     /// messages stay before it, as codex compacts on its own (compact.rs).
     /// Only the summary's text is kept. Err says why it failed; it is
     /// empty when /stop stopped it, and `items` then stay as they were.
-    pub fn compact(
-        &mut self,
-        set: &Settings,
-        tools: &RawValue,
-        items: &mut Vec<Box<RawValue>>,
-        auto: bool,
-        emit: &mut dyn FnMut(AgentEvent),
-    ) -> Result<(), String> {
-        self.compact_before(set, tools, items, auto, None, emit)
+    pub fn compact(&mut self, set: &Settings, items: &mut Vec<Box<RawValue>>, auto: bool, emit: &mut dyn FnMut(AgentEvent)) -> Result<(), String> {
+        self.compact_before(set, items, auto, None, emit)
     }
 
     fn compact_before(
         &mut self,
         set: &Settings,
-        tools: &RawValue,
         items: &mut Vec<Box<RawValue>>,
         auto: bool,
         next: Option<&RawValue>,
@@ -745,7 +810,7 @@ impl Member<'_> {
                 model: set.model,
                 instructions: self.instructions,
                 input: &list[at..],
-                tools,
+                tools: self.specs,
                 tool_choice: "auto",
                 parallel_tool_calls: false,
                 reasoning: Reasoning { effort: set.effort, summary: "auto" },
@@ -816,15 +881,18 @@ impl Member<'_> {
             new.insert(at, item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": standing}]})));
         }
         // the next request's prefix is new anyway: it takes the
-        // instructions as they are now, kept with the items or neither (950)
-        let fresh = Some((self.fresh)()).filter(|f| f != self.instructions);
+        // instructions and tools as they are now, kept with the items or
+        // neither (950, 983)
+        let fresh = Some((self.fresh)()).filter(|(i, t)| i != self.instructions || t.get() != self.specs.get());
         if let Some(user) = next {
             new.push(user.to_owned());
         }
-        self.store.items_set(self.session, &new, fresh.as_deref(), row).map_err(|e| format!("collab cannot keep the compaction: {e}"))?;
+        let prefix = fresh.as_ref().map(|(i, t)| (i.as_str(), t.get()));
+        self.store.items_set(self.session, &new, prefix, row).map_err(|e| format!("collab cannot keep the compaction: {e}"))?;
         *items = new;
-        if let Some(f) = fresh {
-            *self.instructions = f;
+        if let Some((i, t)) = fresh {
+            *self.instructions = i;
+            *self.specs = t;
         }
         self.auto = true;
         emit(AgentEvent::Compacted { auto, before: std::mem::take(&mut self.context), after: 0 });
@@ -844,17 +912,27 @@ impl Member<'_> {
     }
 
     /// Call `p`, its use and result told: a command or patch through
-    /// `permit` and `calls`, any other tool collab's.
-    fn run(&mut self, p: &Pending, mode: &str, emit: &mut dyn FnMut(AgentEvent)) -> Output {
+    /// `permit` and `calls`, an image read, any other tool collab's. With
+    /// the image's data URL, which only the request carries.
+    fn run(&mut self, p: &Pending, mode: &str, emit: &mut dyn FnMut(AgentEvent)) -> (Output, Option<String>) {
         let args: Value = match serde_json::from_str(if p.args.is_empty() { "{}" } else { &p.args }) {
             Ok(v) => v,
-            Err(e) => return error(format!("{} refused: the arguments are not JSON: {e}", p.name)),
+            Err(e) => return (error(format!("{} refused: the arguments are not JSON: {e}", p.name)), None),
         };
         let (name, input) = shown(&p.name, &args, self.dir);
         emit(AgentEvent::ToolUse { id: p.id.clone(), name, input });
-        let out = self.call(p, &args, mode, emit);
+        let (out, image) = match &*p.name {
+            "view_image" => match self.no_images.as_deref() {
+                Some(why) => (error(format!("view_image refused: {why}.")), None),
+                None => match image::view(args["path"].as_str().unwrap_or_default(), self.dir, self.data, IMAGE_MAX, &|| self.stop.load(Ordering::Relaxed)) {
+                    Ok((said, url)) => (Output { text: said, is_error: false }, Some(url)),
+                    Err(why) => (error(format!("view_image refused: {why}")), None),
+                },
+            },
+            _ => (self.call(p, &args, mode, emit), None),
+        };
         emit(AgentEvent::ToolResult { id: p.id.clone(), is_error: out.is_error, text: out.text.clone() });
-        out
+        (out, image)
     }
 
     fn call(&mut self, p: &Pending, args: &Value, mode: &str, emit: &mut dyn FnMut(AgentEvent)) -> Output {
@@ -1071,8 +1149,10 @@ pub(super) mod tests {
     ) -> Run {
         let (tx, rx): (Sender<Answered>, _) = channel();
         let mut tools = NoTools(Vec::new());
-        // the group's data, with no rule of its own, apart from the worktree
-        let data = tempfile::tempdir().unwrap();
+        // the group's data, with no rule of its own: the one the worktree
+        // is in (<data>/worktrees/<name>), else one apart from it
+        let apart = tempfile::tempdir().unwrap();
+        let data = dir.parent().filter(|p| p.ends_with("worktrees")).and_then(Path::parent).unwrap_or(apart.path());
         let mut login = super::super::auth::Token("t".into());
         let mut m = Member {
             url,
@@ -1080,11 +1160,13 @@ pub(super) mod tests {
             name: "ann",
             session: "s1",
             dir,
-            data: data.path(),
+            data,
             store,
             tools: &mut tools,
             instructions: &mut "Work.".to_owned(),
-            fresh: &|| "Work.".to_owned(),
+            specs: &mut specs(&[], true),
+            fresh: &|| ("Work.".to_owned(), specs(&[], true)),
+            no_images: &mut None,
             answers: &rx,
             stop,
             context: 0,
@@ -1092,9 +1174,8 @@ pub(super) mod tests {
             turn: 1,
             seq: 0,
         };
-        let specs = specs(&[]);
         let mut events = Vec::new();
-        m.turn("hi", &Settings { model: "gpt-test", effort: Some("low"), mode, window: None }, &specs, &mut items, &mut |e| {
+        m.turn("hi", &Settings { model: "gpt-test", effort: Some("low"), mode, window: None }, &mut items, &mut |e| {
             if let AgentEvent::Ask { request_id, .. } = &e {
                 tx.send(Answered { id: request_id.clone(), refused: Some("not now".into()) }).unwrap();
             }
@@ -1261,10 +1342,12 @@ pub(super) mod tests {
         let store = Session::new(db.clone()).unwrap();
         let old = vec![item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hi"}]}))];
         store.items_add("s1", &old).unwrap();
-        store.prompt_set("s1", "You are @alice.").unwrap();
+        // a session from before its tools were kept (983)
+        store.prompt_set("s1", "You are @alice.", None).unwrap();
         let (url, got) = server(vec![Some(summed(&[], "sum")), Some(summed(&[], "sum"))]);
         let mut login = super::super::auth::Token("t".into());
         let mut instructions = "You are @alice.".to_owned();
+        let mut tools = specs(&[], false);
         let mut m = Member {
             url: &url,
             login: &mut login,
@@ -1275,7 +1358,9 @@ pub(super) mod tests {
             store: &store,
             tools: &mut NoTools(Vec::new()),
             instructions: &mut instructions,
-            fresh: &|| "You are @ann.".to_owned(),
+            specs: &mut tools,
+            fresh: &|| ("You are @ann.".to_owned(), specs(&[], true)),
+            no_images: &mut None,
             answers: &channel().1,
             stop: &AtomicBool::new(false),
             context: 0,
@@ -1284,7 +1369,6 @@ pub(super) mod tests {
             seq: 0,
         };
         let set = Settings { model: "gpt-test", effort: None, mode: "auto", window: None };
-        let specs = specs(&[]);
         // the turn before had a context of 1500 tokens
         let usage = responses::Usage { input: 1000, cached: 0, output: 500, reasoning: 0 };
         let row = store::Request { name: "ann", session: "s1", turn: 6, seq: 0, kind: "turn", model: "gpt-test", effort: None };
@@ -1299,19 +1383,21 @@ pub(super) mod tests {
         // the conversation still has (astra #10080)
         db.execute("DROP TABLE native_prompts", ()).unwrap();
         let mut items = old.clone();
-        let failed = m.compact(&set, &specs, &mut items, false, &mut |_| {}).unwrap_err();
+        let failed = m.compact(&set, &mut items, false, &mut |_| {}).unwrap_err();
         assert!(failed.contains("collab cannot keep the compaction"), "{failed}");
         assert_eq!((texts(&items), kept(&store)), (texts(&old), texts(&old)));
-        assert_eq!(m.instructions.as_str(), "You are @alice.");
+        assert_eq!((m.instructions.as_str(), m.specs.get()), ("You are @alice.", specs(&[], false).get()));
         assert_eq!(store.context_in("s1").unwrap(), 1500);
         // kept: the summary's request still sends the old ones, as its
         // prefix is the conversation's; the next request the new ones
         store::init_schema(&db).unwrap();
-        m.compact(&set, &specs, &mut items, false, &mut |_| {}).unwrap();
+        m.compact(&set, &mut items, false, &mut |_| {}).unwrap();
         assert_eq!(kept(&store), texts(&items));
-        assert_eq!(m.instructions.as_str(), "You are @ann.");
-        assert_eq!(store.prompt_of("s1").unwrap().as_deref(), Some("You are @ann."));
-        assert!(got.lock().unwrap().iter().all(|r| r["instructions"] == "You are @alice."));
+        assert_eq!((m.instructions.as_str(), m.specs.get()), ("You are @ann.", specs(&[], true).get()));
+        let new = Some(("You are @ann.".to_owned(), Some(specs(&[], true).get().to_owned())));
+        assert_eq!(store.prompt_of("s1").unwrap(), new);
+        let old_tools: Value = serde_json::from_str(specs(&[], false).get()).unwrap();
+        assert!(got.lock().unwrap().iter().all(|r| r["instructions"] == "You are @alice." && r["tools"] == old_tools));
         // kept with its summary: the context is new, and only that
         // request's row is marked kept, the failed one stays unkept
         assert_eq!(store.context_in("s1").unwrap(), 0);
@@ -1576,12 +1662,13 @@ pub(super) mod tests {
         let login = &mut super::super::auth::Token("t".into());
         let stop = AtomicBool::new(false);
         let (text, _) =
-            aside(&url, login, &store, "ann", "btw", "gpt-test", Some("low"), "Work.", &input, &specs(&[]), "s1", &stop, Duration::from_secs(10)).unwrap();
+            aside(&url, login, &store, "ann", "btw", "gpt-test", Some("low"), "Work.", &input, &specs(&[], true), "s1", &stop, Duration::from_secs(10))
+                .unwrap();
         assert_eq!(text, "it builds");
         let req = &got.lock().unwrap()[0];
         // the member's tools and cache key, so the prompt cache serves it
         assert_eq!((req["tool_choice"].as_str(), req["prompt_cache_key"].as_str()), (Some("none"), Some("s1")));
-        assert_eq!(req["tools"][0]["tools"].as_array().unwrap().len(), 2);
+        assert_eq!(req["tools"][0]["tools"].as_array().unwrap().len(), 3);
         assert_eq!(req["input"][0]["content"][0]["text"], "does it build?");
         session_named(req, "s1");
         the_route_takes(req);
@@ -1609,11 +1696,11 @@ pub(super) mod tests {
         let refused = "HTTP/1.1 401 No\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_owned();
         let (url, got) = server(vec![Some(refused.clone()), Some(refused), Some(answer("x"))]);
         let stop = AtomicBool::new(false);
-        let r = aside(&url, &mut Renews, &store, "ann", "suggest", "gpt-test", None, "Work.", &[], &specs(&[]), "s1", &stop, Duration::from_secs(5));
+        let r = aside(&url, &mut Renews, &store, "ann", "suggest", "gpt-test", None, "Work.", &[], &specs(&[], true), "s1", &stop, Duration::from_secs(5));
         assert!(matches!(r, Err(Error::Status(401, _))));
         assert_eq!(got.lock().unwrap().len(), 1);
         // a side question renews it and asks again
-        let r = aside(&url, &mut Renews, &store, "ann", "btw", "gpt-test", None, "Work.", &[], &specs(&[]), "s1", &stop, Duration::from_secs(5));
+        let r = aside(&url, &mut Renews, &store, "ann", "btw", "gpt-test", None, "Work.", &[], &specs(&[], true), "s1", &stop, Duration::from_secs(5));
         assert_eq!(r.unwrap().0, "x");
         assert_eq!(got.lock().unwrap().len(), 3);
     }
@@ -1627,7 +1714,7 @@ pub(super) mod tests {
         let store = db();
         let login = &mut super::super::auth::Token("t".into());
         let stop = AtomicBool::new(false);
-        let r = aside(&url, login, &store, "ann", "btw", "gpt-test", None, "Work.", &input, &specs(&[]), "s1", &stop, Duration::from_millis(300));
+        let r = aside(&url, login, &store, "ann", "btw", "gpt-test", None, "Work.", &input, &specs(&[], true), "s1", &stop, Duration::from_millis(300));
         assert!(matches!(r, Err(Error::Bad(why)) if why.contains("in time")));
         assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
         // the answer began: its status is kept, and the stop that cut it
@@ -1689,8 +1776,84 @@ pub(super) mod tests {
         let tools = req["tools"].as_array().unwrap();
         assert_eq!((tools.len(), &tools[0]["type"], &tools[0]["name"]), (1, &Value::from("namespace"), &Value::from("functions")));
         let names: Vec<_> = tools[0]["tools"].as_array().unwrap().iter().map(|t| (t["type"].as_str().unwrap(), t["name"].as_str().unwrap())).collect();
-        assert_eq!(names, [("function", "shell"), ("function", "apply_patch")]);
+        assert_eq!(names, [("function", "shell"), ("function", "apply_patch"), ("function", "view_image")]);
         assert_eq!(r.items.len(), 2, "the user's message and the answer");
+    }
+
+    /// The group's data with ann's worktree in it.
+    fn worktree() -> (tempfile::TempDir, std::path::PathBuf) {
+        let data = tempfile::tempdir().unwrap();
+        let dir = data.path().join("worktrees/ann");
+        std::fs::create_dir_all(&dir).unwrap();
+        (data, dir)
+    }
+
+    /// Task 983: view_image's output is the image, as codex gives it; the
+    /// screens see its path, type and size only. A resume sends the item
+    /// as kept and does not read the file again.
+    #[test]
+    fn an_image_goes_as_its_output_and_a_resume_sends_it_as_kept() {
+        let (_data, dir) = worktree();
+        std::fs::write(dir.join("s.png"), b"\x89PNG\r\n\x1a\none").unwrap();
+        let store = db();
+        let (url, got) = server(vec![Some(calls("c1", "view_image", serde_json::json!({"path": "s.png"}))), Some(answer("I see it"))]);
+        let r = turn(&url, &dir, &store, "auto", &AtomicBool::new(false), |_| {});
+        assert_eq!(end(&r.events), (false, ""));
+        assert!(r.events.iter().any(
+            |e| matches!(e, AgentEvent::ToolUse { id, name, input } if id == "c1" && name == "Read" && *input == serde_json::json!({"file_path": "s.png"}))
+        ));
+        assert!(r.events.iter().any(|e| matches!(e, AgentEvent::ToolResult { id, is_error: false, text } if id == "c1" && text == "s.png: PNG, 11 bytes")));
+        let told = |e: &AgentEvent| match e {
+            AgentEvent::ToolUse { input, .. } => input.to_string(),
+            AgentEvent::ToolResult { text, .. } | AgentEvent::Text(text) | AgentEvent::Delta(text) => text.clone(),
+            _ => String::new(),
+        };
+        assert!(r.events.iter().all(|e| !told(e).contains("base64")), "a screen got the image's bytes");
+        let image = serde_json::json!([{"type": "input_image", "image_url": "data:image/png;base64,iVBORw0KGgpvbmU=", "detail": "high"}]);
+        let out = |req: &Value| req["input"].as_array().unwrap().iter().find(|i| i["type"] == "function_call_output").cloned().unwrap();
+        let sent = out(&got.lock().unwrap()[1]);
+        assert_eq!(sent, serde_json::json!({"type": "function_call_output", "call_id": "c1", "output": image}));
+        assert!(store.call_of("s1", "c1").unwrap().is_none(), "it changes nothing: no calls row");
+        // the file changes; a resume sends the item kept, byte for byte
+        std::fs::write(dir.join("s.png"), b"\x89PNG\r\n\x1a\ntwo").unwrap();
+        let mut items = Vec::new();
+        store.items_of("s1", &mut items).unwrap();
+        let kept = items.iter().find(|i| i.get().contains("input_image")).unwrap().get().to_owned();
+        let (url, got) = server(vec![Some(answer("ok"))]);
+        let r = turn_on(items, true, &url, &dir, &store, "auto", &AtomicBool::new(false), |_| {});
+        assert_eq!(end(&r.events), (false, ""));
+        assert!(r.items.iter().any(|i| i.get() == kept));
+        assert_eq!(out(&got.lock().unwrap()[0]), sent);
+    }
+
+    /// fable #10129: an image the service refuses (HTTP 400) does not
+    /// refuse each request after it: its output says why in its place,
+    /// kept, and the request goes once more; a view_image after it in that
+    /// run is refused with the reason, and reads nothing.
+    #[test]
+    fn a_refused_image_is_replaced_by_why_and_the_request_goes_once_more() {
+        let (_data, dir) = worktree();
+        std::fs::write(dir.join("s.png"), b"\x89PNG\r\n\x1a\none").unwrap();
+        let store = db();
+        let body = r#"{"error":{"code":"subscription_sharing_unsupported_capability","message":"no images"}}"#;
+        let refused =
+            format!("HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+        let view = |id: &str| Some(calls(id, "view_image", serde_json::json!({"path": "s.png"})));
+        let (url, got) = server(vec![view("c1"), Some(refused), view("c2"), Some(answer("no image"))]);
+        let r = turn(&url, &dir, &store, "auto", &AtomicBool::new(false), |_| {});
+        assert_eq!(end(&r.events), (false, ""));
+        let got = got.lock().unwrap();
+        assert_eq!(got.len(), 4);
+        let output = |req: &Value, id: &str| {
+            req["input"].as_array().unwrap().iter().find(|i| i["type"] == "function_call_output" && i["call_id"] == id).unwrap()["output"].clone()
+        };
+        assert!(output(&got[1], "c1").is_array(), "the first try sends the image");
+        let why = output(&got[2], "c1");
+        assert!(why.as_str().unwrap().starts_with("view_image refused: the model's service refused the image (HTTP 400: the ChatGPT plan"), "{why}");
+        let again = output(&got[3], "c2");
+        assert!(again.as_str().unwrap().starts_with("view_image refused: the model's service refused an image in this session (HTTP 400: "), "{again}");
+        assert!(got[2..].iter().all(|r| !r.to_string().contains("input_image")));
+        assert!(kept(&store).iter().all(|i| !i.contains("input_image")), "the store keeps the image");
     }
 
     #[test]
@@ -2004,7 +2167,9 @@ pub(super) mod tests {
             store: &store,
             tools: &mut NoTools(Vec::new()),
             instructions: &mut "Work.".to_owned(),
-            fresh: &|| "Work.".to_owned(),
+            specs: &mut specs(&[], true),
+            fresh: &|| ("Work.".to_owned(), specs(&[], true)),
+            no_images: &mut None,
             answers: &channel().1,
             stop: &AtomicBool::new(false),
             context: 0,
@@ -2200,7 +2365,9 @@ pub(super) mod tests {
             store: &store,
             tools: &mut NoTools(Vec::new()),
             instructions: &mut "Work.".to_owned(),
-            fresh: &|| "Work.".to_owned(),
+            specs: &mut specs(&[], true),
+            fresh: &|| ("Work.".to_owned(), specs(&[], true)),
+            no_images: &mut None,
             answers: &channel().1,
             stop: &stop,
             context: 0,
