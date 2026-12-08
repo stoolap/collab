@@ -369,7 +369,9 @@ fn requested(a: &Agent) -> Option<Usage> {
     if sum > input {
         kept = kept.map(|n| n * input / sum);
     }
-    let buffer = a.window - harness::native::turn::compact_at(Some(a.window));
+    // past the compaction point the buffer holds part of the request: that
+    // part is counted once, in its rows
+    let buffer = (a.window - harness::native::turn::compact_at(Some(a.window))).min(a.window.saturating_sub(input + output));
     let parts = ["System prompt ~", "AGENTS.md ~", "Skills ~", "Tools ~"].into_iter().zip(kept).filter(|p| p.1 > 0);
     let rows = parts.chain([
         ("Messages", input - kept.iter().sum::<u64>()),

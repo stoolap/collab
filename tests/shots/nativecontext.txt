@@ -11,3 +11,13 @@ shot ann
 key Down
 settle 1
 shot bob
+# compacted, ann's size comes with her next request (task 1012)
+key Escape
+settle 1
+type "/compact @ann"
+key Return
+settle 3
+type "/context"
+key Return
+settle 2
+shot compacted

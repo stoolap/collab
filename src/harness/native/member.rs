@@ -450,8 +450,13 @@ pub fn estimated_tokens(bytes: usize, json: bool) -> u64 {
 /// conversation is not read (fable #10612).
 pub fn prompt_tokens(instructions: &str, tools: Option<String>) -> [u64; 4] {
     let end = instructions.len();
-    // the skills last, after an AGENTS.md that may name them
-    let skills = instructions.rfind(super::skills::INTRO).map_or(end, |i| i.saturating_sub(2));
+    // the skills last, after an AGENTS.md that may quote their intro: a
+    // list is one only when each line after it is a skill or a count
+    let list = |at: &usize| {
+        let rest = &instructions[at + 2 + super::skills::INTRO.len()..];
+        rest.strip_prefix('\n').is_some_and(|r| r.lines().all(|l| l.starts_with("- ") || l.starts_with(|c: char| c.is_ascii_digit())))
+    };
+    let skills = instructions.rfind(&format!("\n\n{}", super::skills::INTRO)).filter(list).unwrap_or(end);
     let agents = instructions[..skills].find(AGENTS_HEAD).unwrap_or(skills);
     [
         estimated_tokens(agents, false),
@@ -1408,7 +1413,18 @@ mod tests {
         let said = now();
         let system = said.find(AGENTS_HEAD).unwrap();
         let web_only = Some(r#"[{"type":"web_search"}]"#.to_owned());
-        assert_eq!(prompt_tokens(&said, web_only), [est(system, false), est(AGENTS_HEAD.len() + doc.len(), false), est(2 + list.len(), false), est(23, true)]);
+        assert_eq!(
+            prompt_tokens(&said, web_only.clone()),
+            [est(system, false), est(AGENTS_HEAD.len() + doc.len(), false), est(2 + list.len(), false), est(23, true)]
+        );
+        // a quote with no list after it is AGENTS.md's, and a split by a
+        // character of two or more bytes is no panic (astra #10686)
+        std::fs::remove_dir_all(&at).unwrap();
+        for doc in [format!("€\n\n{}", super::super::skills::INTRO), format!("€\n\n{} and more", super::super::skills::INTRO)] {
+            std::fs::write(dir.path().join("AGENTS.md"), &doc).unwrap();
+            let said = now();
+            assert_eq!(prompt_tokens(&said, web_only.clone()), [est(system, false), est(AGENTS_HEAD.len() + doc.len(), false), 0, est(23, true)], "{doc}");
+        }
         // none of either: all is the system prompt's; no kept tools, the old list
         assert_eq!(prompt_tokens(BASE, None), [est(BASE.len(), false), 0, 0, est(tools(false, false).get().len(), true)]);
     }

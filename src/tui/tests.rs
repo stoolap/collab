@@ -5257,6 +5257,13 @@ fn a_native_member_s_context_rows_split_its_kept_prompt() {
     let short = rows(&app);
     assert_eq!(sum(&short, "Reasoning"), 600, "{short:?}");
     assert!(short[0].1 < 1000 && short.iter().any(|r| r.0 == "Messages" && r.1 < 2), "{short:?}");
+    // past the compaction point the buffer holds the rest: the rows fill the
+    // window once, not over it (astra #10686)
+    (app.agents[0].window, app.agents[0].context, app.agents[0].last) = (100_000, 95_000, [94_000, 0, 1000, 0]);
+    let full = rows(&app);
+    assert_eq!(full.iter().map(|r| r.1).sum::<u64>(), 100_000, "{full:?}");
+    assert_eq!(full[full.len() - 2..], [("Free space".into(), 0), ("Autocompact buffer".into(), 5000)]);
+    app.agents[0].window = 272_000;
     // compacted: read again
     app.agents[0].last_compact = true;
     kept_prompt(&mut app.agents[0], &app.hub, "s1");
