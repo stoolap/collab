@@ -102,7 +102,9 @@ pub fn specs(collab: &[Value]) -> Box<RawValue> {
         s.push_str(&t.to_string());
     }
     s.push(']');
-    RawValue::from_string(s).unwrap_or_else(|_| RawValue::from_string(format!("[{OWN_TOOLS}]")).expect("the own tools are JSON"))
+    // OWN_TOOLS is JSON (a test checks it) and each Value writes as JSON
+    #[allow(clippy::expect_used)]
+    RawValue::from_string(s).expect("the tools are JSON")
 }
 
 /// A side question (/btw): one request on `input`, a copy of the
@@ -205,7 +207,9 @@ struct Pending {
 
 /// `v` as an item of the input.
 pub(super) fn item(v: &Value) -> Box<RawValue> {
-    // a Value always writes as JSON
+    // a Value always writes as JSON; a null in its place would be kept and
+    // sent again in every request (fable #9033)
+    #[allow(clippy::expect_used)]
     RawValue::from_string(v.to_string()).expect("a Value is JSON")
 }
 

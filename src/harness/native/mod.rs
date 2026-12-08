@@ -16,6 +16,10 @@
 //! called from here and its tools are collab's functions (plan #8608,
 //! task 867). The commands it runs are its only processes.
 
+// a panic here ends a member's turn: production code returns errors
+// (fable #8983, task 912)
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
+
 pub mod auth;
 pub mod group;
 pub mod http;
