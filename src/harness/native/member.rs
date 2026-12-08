@@ -49,7 +49,7 @@ pub(crate) const FEATURES: Features = Features {
     plan_price: Some("on Codex's plan"),
     plan_mode_tool: false,
     context: false,
-    rewind: false,
+    rewind: true,
     jobs: false,
     suggestions: false,
     side_chat: None,
@@ -131,7 +131,11 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     let db = stoolap::Database::open(&l.paths.dsn).map_err(io::Error::other)?;
     let store = Session::new(db).map_err(io::Error::other)?;
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let (session, items, gone) = resume(&store, &home, l.session, || format!("native-{nanos:x}-{:x}", std::process::id()))?;
+    let new = || format!("native-{nanos:x}-{:x}", std::process::id());
+    let (session, items, gone) = match (l.session, l.rewind_at) {
+        (Some(s), Some(at)) => fork(&store, s, at, new)?,
+        _ => resume(&store, &home, l.session, new)?,
+    };
     let brief = crate::mcp::codex_brief(crate::mcp::BRIEF).replace("{name}", l.name).replace("{idle}", crate::mcp::IDLE_MANAGED);
     let instructions = format!("{BASE}\n\n{}", super::super::codex::instructions(&brief, l.place, super::super::codex::users().as_deref()));
     let own = Own {
@@ -157,6 +161,10 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         let _ = tx.send((ix, AgentEvent::Session(own.session.clone())));
         if let Some(why) = gone {
             let _ = tx.send((ix, AgentEvent::SessionGone(why)));
+        }
+        // the point before its first message here
+        if let Some(id) = reply_id(&items) {
+            let _ = tx.send((ix, AgentEvent::Reply(id)));
         }
         run(own, items, &rx, &answered, &flag, &cut_, &mut |e| {
             let _ = tx.send((ix, e));
@@ -320,14 +328,52 @@ fn turn(
         stop,
         context: own.context,
     };
+    // the turn's end waits for its reply's id: collab takes a turn's
+    // rewind point at its end
+    let mut end = None;
+    let mut hold = |e: AgentEvent| match e {
+        AgentEvent::TurnEnd { .. } => end = Some(e),
+        e => emit(e),
+    };
     match text {
-        Some(text) => m.turn(text, set, tools, items, emit),
+        Some(text) => m.turn(text, set, tools, items, &mut hold),
         None => {
-            let error = m.compact(set, tools, items, false, emit).err().unwrap_or_default();
-            emit(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: 0.0, window: 0, error });
+            let error = m.compact(set, tools, items, false, &mut hold).err().unwrap_or_default();
+            hold(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: 0.0, window: 0, error });
         }
     }
     own.context = m.context;
+    if let Some(id) = reply_id(items) {
+        emit(AgentEvent::Reply(id));
+    }
+    if let Some(e) = end {
+        emit(e);
+    }
+}
+
+/// The id /rewind goes back to the end of `items` by: their count, and a
+/// hash of the last, so a compaction since is seen and not cut wrong.
+fn reply_id(items: &[Box<RawValue>]) -> Option<String> {
+    let last = items.last()?;
+    // FNV-1a: the same in every build and run
+    let hash = last.get().bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+    Some(format!("{}-{hash:x}", items.len()))
+}
+
+/// /rewind: a new session, named by `new`, with `from`'s conversation up
+/// to reply `at`; `from` stays as it is. A reply no longer there gives an
+/// empty one, and why.
+fn fork(store: &Session, from: &str, at: &str, new: impl FnOnce() -> String) -> io::Result<(String, Vec<Box<RawValue>>, Option<String>)> {
+    let mut items = Vec::new();
+    store.items_of(from, &mut items).map_err(io::Error::other)?;
+    let n = at.split_once('-').and_then(|(n, _)| n.parse::<usize>().ok()).filter(|&n| n <= items.len() && reply_id(&items[..n]).as_deref() == Some(at));
+    let session = new();
+    let Some(n) = n else {
+        return Ok((session, Vec::new(), Some(format!("session {from} no longer holds that reply: a compaction replaced it"))));
+    };
+    items.truncate(n);
+    store.items_add(&session, &items).map_err(io::Error::other)?;
+    Ok((session, items, None))
 }
 
 impl Native {
@@ -542,6 +588,39 @@ mod tests {
         std::fs::write(dir.join("rollout-2026-12-07T11-00-00-t3.jsonl"), r#"{"ordinal":0,"type":"session_meta","payload":{"id":"t3"}}"#).unwrap();
         let (_, _, gone) = resume(&store, home.path(), Some("t3"), || "new".into()).unwrap();
         assert_eq!(gone.as_deref(), Some("thread t3 holds no message"));
+    }
+
+    #[test]
+    fn a_rewind_forks_the_conversation_at_a_reply_and_keeps_the_old_one() {
+        let db = stoolap::Database::open_in_memory().unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let store = Session::new(db).unwrap();
+        let raw = |s: &str| RawValue::from_string(s.into()).unwrap();
+        let all = vec![
+            raw(r#"{"type":"message","role":"user","content":"one"}"#),
+            raw(r#"{"type":"message","role":"assistant","content":"first"}"#),
+            raw(r#"{"type":"message","role":"user","content":"two"}"#),
+            raw(r#"{"type":"message","role":"assistant","content":"second"}"#),
+        ];
+        let texts = |items: &[Box<RawValue>]| items.iter().map(|i| i.get().to_owned()).collect::<Vec<_>>();
+        store.items_add("s1", &all).unwrap();
+        // the reply id after "first", as its turn's end told it
+        let at = reply_id(&all[..2]).unwrap();
+        assert_ne!(Some(&at), reply_id(&all).as_ref());
+        let (session, items, gone) = fork(&store, "s1", &at, || "s2".into()).unwrap();
+        assert_eq!((session.as_str(), gone), ("s2", None));
+        assert_eq!(texts(&items), texts(&all[..2]));
+        let (mut kept, mut old) = (Vec::new(), Vec::new());
+        store.items_of("s2", &mut kept).unwrap();
+        store.items_of("s1", &mut old).unwrap();
+        assert_eq!((texts(&kept), texts(&old)), (texts(&all[..2]), texts(&all)), "the fork is kept, the old one stays whole");
+        // a compaction since replaced the reply: a new empty session, and why
+        store.items_set("s1", &[raw(r#"{"type":"message","role":"user","content":"two"}"#), raw(r#"{"type":"compaction"}"#)]).unwrap();
+        let (session, items, gone) = fork(&store, "s1", &at, || "s3".into()).unwrap();
+        assert_eq!((session.as_str(), items.len()), ("s3", 0));
+        assert!(gone.is_some_and(|w| w.contains("compaction")));
+        // an id that is not one goes the same way
+        assert!(fork(&store, "s1", "x", || "s4".into()).unwrap().2.is_some());
     }
 
     #[test]
