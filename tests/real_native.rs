@@ -159,10 +159,13 @@ mod live {
 
     /// The smallest model, as real_codex runs.
     const MODEL: &str = "native/gpt-6-luna";
-    /// The most requests one run may send; the proxy refuses the rest.
-    /// Task 939's run: 7 with the models' GET (semih #9443); the brief has
-    /// turn 1 call read and query before the shell.
+    /// The most requests one run may send; the proxy refuses the rest. The
+    /// models' GET is one more. Task 939's run sent the GET and 5: the
+    /// brief has turn 1 call read and query before the shell.
     const MOST: usize = 6;
+    /// Whether semih approved a live run. Each run needs his OK for a
+    /// count (#9456, #9457); task 939's is used, so this is false.
+    const APPROVED: bool = false;
 
     /// The local proxy: each request goes on to `service` as it came, and
     /// its answer comes back as it came, kept whole in `answers` once it
@@ -345,6 +348,10 @@ mod live {
     #[test]
     #[ignore = "a live request on the ChatGPT login: cargo test --test real_native -- --ignored"]
     fn a_native_member_takes_a_live_turn_with_a_shell_call() {
+        // approved, else the run stops before any request
+        if !APPROVED {
+            panic!("no live run is approved: ask semih for a count, then set APPROVED and MOST");
+        }
         // signed in, else the run stops before any request
         let mut login = auth::signed_in().unwrap_or_else(|why| panic!("{why}"));
 
