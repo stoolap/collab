@@ -73,7 +73,12 @@ pub fn start(paths: &Paths) -> io::Result<(Arc<Hub>, thread::JoinHandle<()>)> {
         e => other(e),
     })?;
     store::init_schema(&db).map_err(other)?;
-    let hub = Arc::new(Hub::new(Session::new(db.clone()).map_err(other)?).map_err(other)?);
+    let session = Session::new(db.clone()).map_err(other)?;
+    // the native members' commands collab died under, before any resumes
+    if let Err(e) = crate::harness::native::group::sweep(&session) {
+        crate::log!("collab: native commands left from before: {e}");
+    }
+    let hub = Arc::new(Hub::new(session).map_err(other)?);
     let listener = bind(paths)?;
     let root: Arc<Path> = paths.root.clone().into();
     let data: Arc<Path> = paths.data.clone().into();
