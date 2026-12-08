@@ -111,6 +111,12 @@ pub(super) fn keys_panel(rules: String, allowed: String) -> Node<Msg> {
         .into()
 }
 
+/// A row of buttons: every one of them is built here, so none draws its
+/// buttons stuck together (semih #9207).
+pub(super) fn buttons_row(key: &str) -> ui::Row<Msg> {
+    ui::row().key(key.to_owned()).gap(ui::Gap::Sm)
+}
+
 /// The × at a sheet's head end: it closes the sheet, as Esc and a click
 /// outside it do.
 pub(super) fn close_x() -> ui::Button<Msg> {

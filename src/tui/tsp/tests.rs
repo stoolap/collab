@@ -2021,6 +2021,18 @@ fn a_plan_waiting_for_the_person_is_approved_from_its_notice_in_my_messages() {
 }
 
 #[test]
+fn a_plan_s_approve_and_review_have_a_gap_between_them() {
+    let mut app = app();
+    app.tern = true;
+    let plan = app.entry("bob", None, Kind::Post { to_me: false }, "[plan] 1. the lexer".into(), "1. the lexer".into());
+    app.entries[plan].post = 7;
+    let card = app.node(plan, false, false).to_json();
+    // the row that holds the two buttons: stuck together without a gap (semih #9207)
+    let row = card["c"].as_array().and_then(|c| c.iter().find(|n| n["p"]["key"] == "plan")).unwrap_or_else(|| panic!("{card}"));
+    assert!(row["k"] == "row" && row["p"]["gap"] == "sm" && row["c"].as_array().is_some_and(|c| c.len() == 2), "{row}");
+}
+
+#[test]
 fn a_plan_approved_already_is_not_approved_again() {
     // bob in semih's Windows trial (#8457): the plan, approved and carried
     // out, took a second approval from its card

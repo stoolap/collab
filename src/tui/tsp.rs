@@ -1035,7 +1035,7 @@ impl App {
                 .on_send(|_| Msg::Cast)
                 .on_edit(|e| Msg::WhyEdit(e.from, e.to, e.text.clone(), e.cursor, e.len));
             let vote = ui::button("Vote").key("vote").variant(ui::ButtonVariant::Primary).disabled(picked.is_none()).on_click(Msg::Cast);
-            let foot = ui::row().key("foot").gap(ui::Gap::Sm).child(later).child(vote);
+            let foot = buttons_row("foot").child(later).child(vote);
             let tag = ui::text("Poll").key("tag").role("collab.ballot.tag");
             dock.push(ui::col().key("ballot").role("collab.ballot").child(tag).child(card).child(field).child(foot).into());
         }
@@ -1142,9 +1142,7 @@ impl App {
                 // the reply answers its newest post not the person's
                 let e = self.replying().unwrap_or(&self.entries[i]);
                 // in the head, so a long post needs no scroll back up to them
-                let nav = ui::row()
-                    .key("nav")
-                    .gap(ui::Gap::Sm)
+                let nav = buttons_row("nav")
                     .child(ui::button("← Back").key("back").size(ui::ButtonSize::Sm).on_click(Msg::Read(None)))
                     .child(ui::button("Show in stream").key("goto").size(ui::ButtonSize::Sm).on_click(Msg::Goto(i)))
                     .child(close_x().key("x"));
@@ -2821,7 +2819,7 @@ impl App {
     /// the person has not answered it (semih #6493), Review to note its rows.
     fn plan_buttons(&self, p: usize) -> Node<Msg> {
         let review = ui::button("Review").key("review").size(ui::ButtonSize::Sm).on_click(Msg::Plan(p));
-        let row = ui::row().key("plan");
+        let row = buttons_row("plan");
         if self.plan_waiting(p) {
             // tern's own approval card, as a member's permission ask has
             // (tern docs elements/work): Send back opens the plan for a note
@@ -2929,9 +2927,7 @@ impl App {
             1 => " · 1 note".to_owned(),
             n => format!(" · {n} notes"),
         };
-        let acts = ui::row()
-            .key("acts")
-            .gap(ui::Gap::Sm)
+        let acts = buttons_row("acts")
             .child(ui::button(format!("Approve{with}")).key("ok").on_click(Msg::PlanVerdict(true)))
             .child(ui::button(format!("Send back{with}")).key("back").disabled(notes.is_empty()).on_click(Msg::PlanVerdict(false)));
         Some(
@@ -3749,9 +3745,7 @@ impl App {
                 1 => " · 1 note".to_owned(),
                 n => format!(" · {n} notes"),
             };
-            let acts = ui::row()
-                .key("acts")
-                .gap(ui::Gap::Sm)
+            let acts = buttons_row("acts")
                 .child(ui::button(format!("Approve{with}")).key("ok").on_click(Msg::Review(id, "ok".into())))
                 .child(ui::button(format!("Send back{with}")).key("back").on_click(Msg::Review(id, "back".into())));
             body = body.child(acts);
@@ -3930,7 +3924,7 @@ impl App {
         };
         // the change itself, file by file, before a verdict
         let diff = ui::button("Diff").key("diff").size(ui::ButtonSize::Sm).on_click(Msg::Diff(id));
-        ui::row().key("review").gap(ui::Gap::Sm).child(diff).child(button("Approve", "ok")).child(button("Send back", "back"))
+        buttons_row("review").child(diff).child(button("Approve", "ok")).child(button("Send back", "back"))
     }
 
     /// Entry `i` as a node: a message, a tool card or a notice line.
