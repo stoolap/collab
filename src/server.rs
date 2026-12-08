@@ -2139,8 +2139,12 @@ struct Crew {
 }
 
 impl Crew {
+    /// A member signed out is none of them (task 1007).
     fn of(hub: &Hub) -> Crew {
-        Crew { names: hub.members(), warm: hub.warm(), roles: hub.roles() }
+        let mut names = hub.members();
+        let out = hub.signed_out();
+        names.retain(|n| !out.contains(n));
+        Crew { names, warm: hub.warm(), roles: hub.roles() }
     }
 }
 

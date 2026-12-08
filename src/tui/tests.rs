@@ -2035,7 +2035,7 @@ fn help_is_terns_keys_panel_in_the_terminal_too() {
     for want in ["Writing", "Ctrl+R ", "A member asks", "In a terminal", "Shift+↑ ↓", "Rules", "Bash | git stash pop"] {
         assert!(s.contains(want), "{want}: {s}");
     }
-    assert!(s.lines().any(|l| l.contains("/task title") && l.contains("/btw @name Q")), "{s}");
+    assert!(s.lines().any(|l| l.contains("/task title") && l.contains("/spawn name")), "{s}");
     // a long one wraps under its words, not under its key
     assert!(s.lines().any(|l| l.contains(&format!("│{}all members voted", " ".repeat(23)))), "{s}");
     // longer than the screen, it ends over the composer, never on it
@@ -4333,7 +4333,7 @@ fn a_scene_draws_the_screen_without_running_anyone() {
     // the queue's row over the list: the person's post waits for the busy members
     // the / list: LIST_ROWS of it and how many more, the stream keeping its room
     let text = screen("commands", 110, 34, false).unwrap();
-    assert!(text.contains("› /task title") && !text.contains("/restart") && text.contains("of 30") && text.contains("↑↓ for the rest"), "{text}");
+    assert!(text.contains("› /task title") && !text.contains("/restart") && text.contains("of 31") && text.contains("↑↓ for the rest"), "{text}");
     // 10 rows leave the composer none under its rule: no panic (task 644)
     for w in [40, 80, 120] {
         screen("commands", w, 10, false).unwrap();
@@ -4865,6 +4865,118 @@ fn a_listed_native_model_moves_a_member_to_native_and_keeps_it_there() {
     let usage = &app.entries.last().unwrap().text;
     assert!(usage.contains("native/gpt-6.2-sol") && !usage.contains("native/…"), "{usage}");
     models::HOME.set(None);
+}
+
+/// Task 1007, fable #10488: /logout asks first; signed out, here or
+/// outside, a native member stays, is "signed out", is no one's reviewer,
+/// and what comes for it waits: only the person's own message opens the
+/// window; signed in again, here or outside, each goes once.
+#[test]
+fn a_sign_out_stops_the_native_members_and_keeps_what_comes_for_them() {
+    use harness::native::login::{sign_in_fake, sign_out_fake};
+    use harness::native::models;
+    let home = tempfile::tempdir().unwrap();
+    sign_in_fake(home.path());
+    models::HOME.set(Some(home.path().to_owned()));
+    let mut app = App::offline(&["ann", "bob"]);
+    app.agents[0].model = Some("native/gpt-6.2-sol".into());
+    // working: what goes to it waits in its queue, and starts nothing here
+    app.agents[0].status = Status::Working;
+    // ann reviews cat's task 1
+    app.hub.set_roster(vec!["ann".into(), "bob".into(), "cat".into()]);
+    app.hub
+        .write(|s| {
+            s.add_task(1, "lexer", "cat", None, None)?;
+            s.claim(1, "cat", &mut String::new())?;
+            s.done(1, "cat", None, Some("ann"), &mut String::new()).map(drop)
+        })
+        .unwrap();
+    let reviews = |app: &App, who: &str| {
+        let mut out = Vec::new();
+        app.hub.write(|s| s.reviews_of(who, &mut out)).unwrap();
+        out.into_iter().map(|r| r.0).collect::<Vec<_>>()
+    };
+    assert_eq!(reviews(&app, "ann"), [1]);
+    let last = |app: &App| app.entries.last().unwrap().text.clone();
+    app.submit("/logout");
+    assert_eq!(last(&app), "/logout provider: codex");
+    let asked =
+        "1 native member stops until you sign in again. Nothing is removed. 1 of them works now: its turn stops. Type /logout codex again in 60 s to confirm.";
+    app.submit("/logout codex");
+    assert_eq!(last(&app), asked);
+    assert!(!app.agents[0].signed_out, "asked only");
+    // another command between them, or the time gone: it asks again
+    app.submit("/help");
+    app.panel = None;
+    app.submit("/logout codex");
+    assert_eq!(last(&app), asked);
+    app.logout_ask = app.logout_ask.map(|(p, _)| (p, Instant::now()));
+    app.submit("/logout codex");
+    assert_eq!(last(&app), asked);
+    assert!(app.logout_ask.is_some() && !app.logging_out);
+    // signed out (here, as /logout's end says; or outside): a wake waits
+    // and opens no window
+    sign_out_fake(home.path(), true);
+    app.handle(Ev::SignedOut(harness::login::Provider::Codex, Ok("Signed out.".into())));
+    assert_eq!(last(&app), "codex: Signed out.");
+    app.tell(0, 5, "[collab] #5 @bob wrote to you".into());
+    app.tell(1, 6, "[collab] #6 @ann wrote to you".into());
+    assert!(app.sign_in.is_none());
+    assert_eq!(app.held.iter().map(|h| (h.0.as_str(), h.1)).collect::<Vec<_>>(), [("ann", 5)]);
+    assert!(app.agents[0].queue.is_empty() && !app.agents[1].signed_out);
+    assert_eq!(app.hub.signed_out(), ["ann"]);
+    // its review goes to another member
+    assert_eq!((reviews(&app, "ann"), reviews(&app, "bob")), (vec![], vec![1]));
+    app.agents[0].status = Status::Idle;
+    assert_eq!(activity(&app.agents[0]), "signed out");
+    app.agents[0].status = Status::Working;
+    // a wake's turn that asks for the sign-in opens none either
+    let (reply, _rx) = mpsc::channel();
+    app.agent_event(0, AgentEvent::LoginNeeded(harness::login::Provider::Codex, harness::login::Need::Missing, reply));
+    assert!(app.sign_in.is_none());
+    app.submit("/logout codex");
+    assert_eq!(last(&app), "codex: not signed in.");
+    // the person's own message waits and opens the window
+    app.agents[0].asked.push((7, "semih".into()));
+    app.tell(0, 7, "[collab] #7 @semih wrote to you".into());
+    assert!(app.sign_in.is_some());
+    assert_eq!(app.held.len(), 2);
+    // signed in again outside (`collab login codex`): with the next
+    // message to it, each goes once
+    app.sign_in = None;
+    sign_in_fake(home.path());
+    app.tell(0, 8, "[collab] #8 @bob wrote to you".into());
+    assert!(app.held.is_empty() && !app.agents[0].signed_out && app.hub.signed_out().is_empty());
+    assert_eq!(app.agents[0].queue.iter().map(|q| q.0).collect::<Vec<_>>(), [5, 7, 8]);
+    // a sign-in that ended on its own is not the person's: 970's window
+    sign_out_fake(home.path(), false);
+    let (reply, _rx) = mpsc::channel();
+    app.agent_event(0, AgentEvent::LoginNeeded(harness::login::Provider::Codex, harness::login::Need::Ended, reply));
+    assert!(app.sign_in.is_some() && !app.agents[0].signed_out);
+    models::HOME.set(None);
+}
+
+/// What reading the sign-in costs a message to a native member (task
+/// 1007): N reads of a signed-in record, as `tell` makes one.
+#[test]
+#[ignore]
+fn sign_state_cost() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let home = tempfile::tempdir().unwrap();
+    harness::native::login::sign_in_fake(home.path());
+    harness::native::models::HOME.set(Some(home.path().to_owned()));
+    let mut app = App::offline(&["ann"]);
+    app.agents[0].model = Some("native/gpt-6.2-sol".into());
+    let n = std::env::var("N").ok().and_then(|n| n.parse().ok()).unwrap_or(2000u64);
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let start = std::time::Instant::now();
+    for _ in 0..n {
+        app.sign_state();
+    }
+    let took = start.elapsed() / n.max(1) as u32;
+    let (allocs, bytes) = ((crate::ALLOCS.load(Relaxed) - allocs) / n.max(1), (crate::ALLOC_BYTES.load(Relaxed) - bytes) / n.max(1));
+    println!("sign_state: {allocs} allocations, {bytes} bytes, {took:?} per message");
+    harness::native::models::HOME.set(None);
 }
 
 /// What a native request's Context costs the screen (task 966): its card's

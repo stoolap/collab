@@ -1,0 +1,6 @@
+# /logout asks first (task 1007), with MODEL=native/gpt-6.2-sol: the
+# question says how many native members stop and that nothing is removed
+type "/logout codex"
+key Return
+settle 1
+shot ask

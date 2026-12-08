@@ -184,7 +184,9 @@ fn a_first_sign_in_registers_collab_and_keeps_the_issued_client() {
     f.answer_token(200, g);
     let stop = AtomicBool::new(false);
     let answer = format!("code=C1&state={}&client_id={CLIENT}&scope=openid", a.state);
-    let rec = finish(&store, rec, &a, &answer, &stop).unwrap();
+    // after the person's sign-out: a new sign-in ends it (task 1007)
+    let rec = finish(&store, Record { signed_out_at: Some("2026-12-08T21:00:00Z".into()), ..rec }, &a, &answer, &stop).unwrap();
+    assert!(rec.signed_out_at.is_none());
     assert_eq!(rec.client_id.as_deref(), Some(CLIENT));
     assert_eq!((rec.subject.as_deref(), rec.email.as_deref()), (Some("user-1"), Some("a@example.com")));
     assert!(rec.expires_at.unwrap() > now() + 3500);
@@ -643,6 +645,8 @@ fn a_terminal_refresh_error_signs_out_and_a_passing_one_keeps_the_sign_in() {
         assert!(err.contains(code) && !err.contains("rt-1"), "{code}: {err}");
         let on_disk = f.store(&dir).read().unwrap().unwrap();
         assert_eq!(on_disk.refresh_token.is_none(), ends, "{code}");
+        // no sign-out of the person's: its members open the window (task 1007)
+        assert!(on_disk.signed_out_at.is_none(), "{code}");
         assert_eq!(err.contains("run `collab login codex`"), ends, "{code}: {err}");
         assert_eq!(on_disk.client_id.as_deref(), Some(CLIENT), "the client is kept for the next sign-in");
         if ends {
@@ -798,6 +802,8 @@ fn sign_out_revokes_then_forgets_the_tokens_and_keeps_the_client() {
     let left = store.read().unwrap().unwrap();
     assert!(left.access_token.is_none() && left.refresh_token.is_none() && left.scopes.is_empty());
     assert_eq!((left.host_id.as_str(), left.client_id.as_deref(), left.email.as_deref()), ("urn:uuid:h", Some(CLIENT), Some("a@example.com")));
+    // the person's sign-out, kept so: their members wait (task 1007)
+    assert!(left.signed_out_at.is_some());
     assert_eq!(sign_out_at(&store, &stop, Duration::ZERO).unwrap(), "Not signed in.");
 
     // not confirmed: the tokens go anyway, and the person is told where to look

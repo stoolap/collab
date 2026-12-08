@@ -101,6 +101,11 @@ struct Record {
     /// said of a tool is kept by it (task 985).
     #[serde(skip_serializing_if = "Option::is_none")]
     signed_in_at: Option<String>,
+    /// When the person signed out (`collab logout codex`, /logout): a
+    /// refresh the server refused signs out too, but does not write it
+    /// (task 1007). A new sign-in takes it away.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signed_out_at: Option<String>,
 }
 
 /// Who it is, with no token: a debug print shows no secret.
@@ -327,6 +332,7 @@ fn finish(store: &Store, mut rec: Record, a: &Attempt, query: &str, stop: &Atomi
     rec.sign_out();
     rec.take(g, chrono::Utc::now().timestamp());
     rec.signed_in_at.clone_from(&rec.saved_at);
+    rec.signed_out_at = None;
     let _lock = store.lock(stop)?;
     if stop.load(Ordering::Relaxed) {
         return Err(http::Error::Stopped.to_string());
@@ -524,14 +530,44 @@ fn listener(port: u16) -> Result<TcpListener, String> {
     TcpListener::bind(("127.0.0.1", port)).or_else(|_| TcpListener::bind(("127.0.0.1", 0))).map_err(|e| e.to_string())
 }
 
-pub(in crate::harness) fn plan_allowed() -> Result<bool, String> {
-    // a test's own collab home, as models::kept: the user's sign-in, or
-    // its absence, never reaches a test (task 1005)
+/// Where the sign-in is kept: a test's own collab home, as models::kept:
+/// the user's sign-in, or its absence, never reaches a test (task 1005).
+fn kept() -> Result<Store, String> {
     #[cfg(test)]
-    let store = Store { dir: super::models::HOME.with_borrow(Clone::clone).ok_or("a test sets no collab home")?, issuer: ISSUER.to_owned() };
+    return Ok(Store { dir: super::models::HOME.with_borrow(Clone::clone).ok_or("a test sets no collab home")?, issuer: ISSUER.to_owned() });
     #[cfg(not(test))]
-    let store = Store::here()?;
-    Ok(store.read()?.is_some_and(|r| r.access_token.is_some() && r.scopes.iter().any(|s| s == DIRECT)))
+    Store::here()
+}
+
+pub(in crate::harness) fn plan_allowed() -> Result<bool, String> {
+    Ok(kept()?.read()?.is_some_and(|r| r.access_token.is_some() && r.scopes.iter().any(|s| s == DIRECT)))
+}
+
+/// Whether the person signed out, and did not sign in since: not a
+/// sign-in that ended on its own (task 1007).
+pub(in crate::harness) fn signed_out() -> Result<bool, String> {
+    Ok(kept()?.read()?.is_some_and(|r| r.access_token.is_none() && r.signed_out_at.is_some()))
+}
+
+/// When the kept sign-in last changed, and its size: a sign-in and a
+/// sign-out written in the same tick of the clock differ in size. None
+/// when there is none.
+pub(in crate::harness) fn changed_at() -> Option<(std::time::SystemTime, u64)> {
+    let m = std::fs::metadata(kept().ok()?.dir.join(FILE)).ok()?;
+    Some((m.modified().ok()?, m.len()))
+}
+
+/// `/logout codex`: as `collab logout codex`, what came of it.
+pub(in crate::harness) fn sign_out_here(stop: &AtomicBool) -> Result<&'static str, String> {
+    sign_out_at(&kept()?, stop, Duration::from_secs(1))
+}
+
+/// A sign-in that ended in a test's collab `dir`: the person's sign-out
+/// if `on_purpose`, else a refresh the server refused.
+#[cfg(test)]
+pub(crate) fn sign_out_fake(dir: &std::path::Path, on_purpose: bool) {
+    let rec = Record { host_id: "fake".into(), signed_out_at: on_purpose.then(|| "2026-12-08T21:00:00Z".into()), ..Record::default() };
+    Store { dir: dir.to_owned(), issuer: ISSUER.to_owned() }.write(&rec).unwrap();
 }
 
 /// A fake sign-in with the plan's scope, kept in a test's collab `dir`.
@@ -684,8 +720,7 @@ collab waits 10 minutes.
 /// `collab logout codex`: the session revoked at the server, then the
 /// tokens removed here, revoked or not; the host and the client are kept.
 pub fn sign_out(out: &mut dyn Write, stop: &AtomicBool) -> Result<(), String> {
-    let store = Store::here()?;
-    let said = sign_out_at(&store, stop, Duration::from_secs(1))?;
+    let said = sign_out_here(stop)?;
     writeln!(out, "{said}").map_err(|e| e.to_string())
 }
 
@@ -718,6 +753,7 @@ fn sign_out_at(store: &Store, stop: &AtomicBool, pause: Duration) -> Result<&'st
         }
     }
     rec.sign_out();
+    rec.signed_out_at = Some(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
     store.write(&rec)?;
     Ok(if revoked { "Signed out." } else { "Signed out here, but OpenAI did not confirm it: disconnect collab in ChatGPT's settings (Connected apps)." })
 }

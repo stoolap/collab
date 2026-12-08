@@ -413,6 +413,9 @@ pub struct Agent {
     /// Its process ended with no stop from collab or the person (a crash,
     /// a kill from outside): an error, not a stop.
     pub crashed: bool,
+    /// The person signed out of its provider: it does nothing until they
+    /// sign in again, and what comes for it waits (task 1007).
+    pub signed_out: bool,
     /// What its process runs, as its model said when it started.
     pub harness: Kind,
     /// The name it had until /rename: its next start tells it, once.
@@ -452,6 +455,7 @@ impl Agent {
             planning: false,
             plan_call: None,
             crashed: false,
+            signed_out: false,
             harness: Kind::default(),
             renamed_from: None,
             removed: false,

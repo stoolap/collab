@@ -90,6 +90,8 @@ impl super::App {
                     let _ = reply.send(());
                 }
                 self.info(note);
+                // what waited for the sign-in goes now (task 1007)
+                self.sign_state();
             }
             Err(error) => self.error(format!("{error} Try /login {} or run `collab login {}`.", group.window.provider.id(), group.window.provider.id())),
         }

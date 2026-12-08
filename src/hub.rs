@@ -84,6 +84,9 @@ struct State {
     roster: Option<Vec<String>>,
     /// The members' roles the person set; one with none has none.
     roles: Vec<(String, Role)>,
+    /// The members that cannot work until the person signs in again: none
+    /// is picked to review or to take a task (task 1007).
+    signed_out: Vec<String>,
     /// The person collab runs the members for: a poll waits on their vote
     /// too; none under `collab serve`.
     person: Option<String>,
@@ -213,6 +216,7 @@ impl Hub {
                 changes: Vec::new(),
                 roster: None,
                 roles: Vec::new(),
+                signed_out: Vec::new(),
                 person: None,
                 unread: Vec::new(),
                 paused: false,
@@ -1139,6 +1143,16 @@ impl Hub {
     /// The members' roles.
     pub fn roles(&self) -> Vec<(String, Role)> {
         self.lock().roles.clone()
+    }
+
+    /// Sets the members that cannot work until the person signs in again.
+    pub fn set_signed_out(&self, names: Vec<String>) {
+        self.lock().signed_out = names;
+    }
+
+    /// The members that cannot work until the person signs in again.
+    pub fn signed_out(&self) -> Vec<String> {
+        self.lock().signed_out.clone()
     }
 
     /// Member `name`'s role, if it has one.

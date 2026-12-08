@@ -129,6 +129,30 @@ impl Provider {
         }
     }
 
+    /// The person signed out, and did not sign in since: its members wait,
+    /// and no wake opens a sign-in window (task 1007). Reads local state.
+    pub fn signed_out(self) -> bool {
+        match self {
+            Self::Codex => native::login::signed_out().unwrap_or(false),
+        }
+    }
+
+    /// When its kept sign-in last changed, and its size: `signed_out`
+    /// reads it again only then. None when it keeps none.
+    pub fn changed_at(self) -> Option<(std::time::SystemTime, u64)> {
+        match self {
+            Self::Codex => native::login::changed_at(),
+        }
+    }
+
+    /// Signs out, as `collab logout <id>` does; what came of it. Run off
+    /// the UI thread: it asks the provider to end the sign-in, until stop.
+    pub fn sign_out(self, stop: &AtomicBool) -> Result<String, String> {
+        match self {
+            Self::Codex => native::login::sign_out_here(stop).map(str::to_owned),
+        }
+    }
+
     pub fn models(self) -> Arc<[Model]> {
         match self {
             Self::Codex => native::models::kept(),

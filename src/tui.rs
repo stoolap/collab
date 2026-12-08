@@ -20,6 +20,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{self, Write as _};
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -108,6 +109,8 @@ enum Ev {
     Agent(usize, AgentEvent),
     /// /restart's build ended: its error output if it failed.
     Built(Result<(), String>),
+    /// /logout's sign-out ended: what came of it, or why it failed.
+    SignedOut(harness::login::Provider, Result<String, String>),
     /// What gh read of a pull request: its url, and its title and state
     /// unless gh failed.
     Pr(String, Option<(String, String)>),
@@ -710,6 +713,21 @@ struct App {
     /// The person's /pause: no member is sent anything new until /resume;
     /// what comes meanwhile waits in `held`, as at a waiting restart.
     paused: bool,
+    /// The person signed out of codex (`signed_out` of Provider): native
+    /// members do nothing, and what comes for them waits in `held`, until
+    /// they sign in again, here or outside (task 1007).
+    signed_out: bool,
+    /// The kept sign-in as last read: when it changed and its size, and
+    /// whether the person signed out in it.
+    sign_stamp: (Option<(std::time::SystemTime, u64)>, bool),
+    /// /logout asked to confirm: for which provider, until when a second
+    /// /logout of it signs out.
+    logout_ask: Option<(harness::login::Provider, Instant)>,
+    /// A sign-out under way stops when collab quits.
+    logout_stop: Arc<AtomicBool>,
+    /// A sign-out is under way: the native members count as signed out
+    /// already, so no turn starts before it ends.
+    logging_out: bool,
     /// How many times in a row each member's turn failed and was set to
     /// be retried by collab; gone once a turn ends otherwise.
     retries: HashMap<String, u32>,
@@ -874,6 +892,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ),
     ("/spawn name", "add a member while the group runs; a model after the name: on it"),
     ("/login provider", "sign in to a model provider without leaving collab"),
+    ("/logout provider", "sign out of a model provider; its members stay, do nothing and keep what comes for them until you sign in again"),
     ("/kill @name", "stop a member and take it out; its claimed tasks reopen"),
     ("/rename …", "rename a member: /rename @ann bea; name the session: /rename <title>; /rename - takes its name away"),
     ("/restart", "build collab if it is this project's, then stop every member and start again; members go on with their conversations"),
@@ -1146,6 +1165,11 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool) -> 
         waited: None,
         held: Vec::new(),
         paused: false,
+        signed_out: false,
+        sign_stamp: (None, false),
+        logout_ask: None,
+        logout_stop: Arc::new(AtomicBool::new(false)),
+        logging_out: false,
         retries: HashMap::new(),
         phases: Default::default(),
         flow_lanes: Default::default(),
@@ -1193,6 +1217,8 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool) -> 
     let asked = std::fs::read_to_string(&restarted).ok();
     let _ = std::fs::remove_file(&restarted);
     let waking: Vec<&str> = told.iter().map(|(n, ..)| n.as_str()).collect();
+    // signed out before this start: the native members wait (task 1007)
+    app.sign_state();
     app.resume_held(asked.as_deref(), &waking);
     for (name, about, msg) in told {
         if let Some(i) = agents::find(&app.agents, &name) {
@@ -1313,6 +1339,9 @@ fn retry_after(error: &str, tries: u32) -> Option<Duration> {
     }
     None
 }
+
+/// How long a /logout's question holds: a second /logout in it signs out.
+const LOGOUT_ASK: Duration = Duration::from_secs(60);
 
 fn now() -> String {
     chrono::Local::now().format("%H:%M").to_string()
@@ -1750,6 +1779,7 @@ impl App {
 
     fn handle(&mut self, ev: Ev) {
         match ev {
+            Ev::SignedOut(provider, got) => self.signed_out_ended(provider, got),
             Ev::Built(Ok(())) => {
                 self.sign_in = None;
                 self.building = false;
@@ -2677,10 +2707,29 @@ impl App {
     }
 
     fn tell(&mut self, i: usize, about: i64, text: String) {
-        let a = &mut self.agents[i];
-        if a.removed {
+        if self.agents[i].removed {
             return;
         }
+        // signed out on purpose, here or outside: it waits for the sign-in;
+        // only the person's own message opens the window (fable #10488);
+        // a sign-in outside sends what waits with the next message to one
+        let provider = self.provider_of(i);
+        if provider.is_some() {
+            self.sign_state();
+        }
+        if let Some(provider) = provider
+            && self.signed_out
+        {
+            if about != 0 && self.agents[i].asked.iter().any(|(id, _)| *id == about) {
+                self.open_sign_in(provider);
+                if let Some(group) = self.sign_in.as_mut().filter(|g| g.window.provider == provider) {
+                    group.window.need = harness::login::Need::Missing;
+                }
+            }
+            self.held.push((self.agents[i].name.clone(), about, text));
+            return;
+        }
+        let a = &mut self.agents[i];
         // a waiting restart or a pause starts no new turn: it is told after
         if (self.waiting || self.paused) && !matches!(a.status, Status::Working | Status::Asking) {
             self.held.push((a.name.clone(), about, text));
@@ -2920,7 +2969,10 @@ impl App {
         }
         match e {
             AgentEvent::LoginNeeded(provider, need, reply) => {
-                if !self.waiting && !self.quit && !self.agents[i].removed && !self.agents[i].stopped {
+                // signed out on purpose: no wake opens the window; the
+                // turn ends, and what comes next waits (fable #10488)
+                self.sign_state();
+                if !self.signed_out && !self.waiting && !self.quit && !self.agents[i].removed && !self.agents[i].stopped {
                     self.open_sign_in(provider);
                     if let Some(group) = self.sign_in.as_mut().filter(|g| g.window.provider == provider) {
                         // the member's reason, not the /login's that opened it
@@ -4294,12 +4346,20 @@ impl App {
         if cmd == "$" || COMMANDS.iter().any(|(c, _)| c.split(' ').next() == Some(cmd)) {
             self.used(cmd);
         }
+        // another command between them: /logout asks again (fable #10529)
+        if cmd != "/logout" {
+            self.logout_ask = None;
+        }
         match cmd {
-            "/quit" | "/exit" => self.quit = true,
+            "/quit" | "/exit" => {
+                self.logout_stop.store(true, Ordering::Relaxed);
+                self.quit = true;
+            }
             "/login" => match harness::login::Provider::named(rest) {
                 Some(provider) => self.open_sign_in(provider),
                 None => self.info(format!("/login provider: {}", harness::login::Provider::ALL.map(|p| p.id()).join(", "))),
             },
+            "/logout" => self.logout(rest),
             "/uses" => self.uses(),
             "/spend" => {
                 self.panel = Some((Panel::Spend, 0));
@@ -5136,6 +5196,97 @@ impl App {
                 self.tell(i, about, text);
             }
         }
+    }
+
+    /// The provider whose sign-in member `i` runs on: a native member's.
+    fn provider_of(&self, i: usize) -> Option<harness::login::Provider> {
+        let a = &self.agents[i];
+        a.model.as_deref().or(self.opts.model.as_deref()).and_then(harness::login::Provider::for_model)
+    }
+
+    /// Reads whether the person signed out of codex, here or outside, and
+    /// moves the native members with it: signed out, none is picked to
+    /// review or take a task, and their reviews go to others; signed in
+    /// again, what waited goes to them, once each (fable #10488).
+    fn sign_state(&mut self) {
+        // the file read again only when it changed (fable #10529)
+        let stamp = harness::login::Provider::Codex.changed_at();
+        if stamp != self.sign_stamp.0 {
+            self.sign_stamp = (stamp, harness::login::Provider::Codex.signed_out());
+        }
+        let out = self.logging_out || self.sign_stamp.1;
+        let native = |i: usize| !self.agents[i].removed && self.provider_of(i).is_some();
+        if out == self.signed_out && (0..self.agents.len()).all(|i| !native(i) || self.agents[i].signed_out == out) {
+            return;
+        }
+        let natives: Vec<usize> = (0..self.agents.len()).filter(|&i| native(i)).collect();
+        self.signed_out = out;
+        for &i in &natives {
+            self.agents[i].signed_out = out;
+        }
+        let names: Vec<String> = natives.iter().filter(|_| out).map(|&i| self.agents[i].name.clone()).collect();
+        self.hub.set_signed_out(names.clone());
+        for name in names {
+            if let Err(e) = server::hand_over_reviews(&self.hub, &name) {
+                self.error(format!("could not give @{name}'s reviews to others: {e}"));
+            }
+        }
+        if !out && !self.waiting && !self.paused {
+            self.deliver_held();
+        }
+    }
+
+    /// /logout `rest`: the first asks, a second within LOGOUT_ASK signs
+    /// out. No member is removed: the native ones stop until the person
+    /// signs in again (semih #10487).
+    fn logout(&mut self, rest: &str) {
+        let Some(provider) = harness::login::Provider::named(rest) else {
+            return self.info(format!("/logout provider: {}", harness::login::Provider::ALL.map(|p| p.id()).join(", ")));
+        };
+        if provider.signed_out() || !matches!(provider.ready(), Ok(true)) {
+            self.logout_ask = None;
+            return self.info(format!("{}: not signed in.", provider.id()));
+        }
+        let natives: Vec<usize> = (0..self.agents.len()).filter(|&i| !self.agents[i].removed && self.provider_of(i) == Some(provider)).collect();
+        if !self.logout_ask.is_some_and(|(p, until)| p == provider && Instant::now() < until) {
+            self.logout_ask = Some((provider, Instant::now() + LOGOUT_ASK));
+            let working = natives.iter().filter(|&&i| matches!(self.agents[i].status, Status::Working | Status::Asking)).count();
+            let n = natives.len();
+            let mut said = format!("{n} native {} until you sign in again. Nothing is removed.", if n == 1 { "member stops" } else { "members stop" });
+            match working {
+                0 => {}
+                1 => said.push_str(" 1 of them works now: its turn stops."),
+                w => said.push_str(&format!(" {w} of them work now: their turns stop.")),
+            }
+            return self.info(format!("{said} Type /logout {} again in {} s to confirm.", provider.id(), LOGOUT_ASK.as_secs()));
+        }
+        self.logout_ask = None;
+        let Some(tx) = self.tx.clone() else { return };
+        self.logging_out = true;
+        self.sign_state();
+        let named: Vec<String> =
+            natives.iter().filter(|&&i| matches!(self.agents[i].status, Status::Working | Status::Asking)).map(|&i| self.agents[i].name.clone()).collect();
+        if !named.is_empty() {
+            self.interrupt(&named);
+        }
+        let stop = self.logout_stop.clone();
+        let spawned = thread::Builder::new().name("logout".into()).spawn(move || {
+            let _ = tx.send(Ev::SignedOut(provider, provider.sign_out(&stop)));
+        });
+        if let Err(e) = spawned {
+            self.signed_out_ended(provider, Err(e.to_string()));
+        }
+    }
+
+    /// /logout's sign-out ended: said, and the members move with what
+    /// the sign-in is now (a failed one leaves it as it was).
+    fn signed_out_ended(&mut self, provider: harness::login::Provider, got: Result<String, String>) {
+        self.logging_out = false;
+        match got {
+            Ok(said) => self.info(format!("{}: {said}", provider.id())),
+            Err(e) => self.error(format!("/logout {}: {e}", provider.id())),
+        }
+        self.sign_state();
     }
 
     /// /pause: members end the turns under way, and nothing new is sent to
@@ -8865,6 +9016,11 @@ impl App {
             waited: None,
             held: Vec::new(),
             paused: false,
+            signed_out: false,
+            sign_stamp: (None, false),
+            logout_ask: None,
+            logout_stop: Arc::new(AtomicBool::new(false)),
+            logging_out: false,
             retries: HashMap::new(),
             phases: Default::default(),
             flow_lanes: Default::default(),
@@ -9124,6 +9280,7 @@ fn dot(a: &Agent) -> (String, Color) {
 /// What a member is doing, in a few words.
 fn activity(a: &Agent) -> String {
     match a.status {
+        Status::NotStarted | Status::Idle | Status::Exited if a.signed_out => "signed out".to_owned(),
         Status::NotStarted => "not started".to_owned(),
         Status::Idle => "idle".to_owned(),
         Status::Working => a.doing.clone().unwrap_or_else(|| "thinking".into()),

@@ -1,0 +1,17 @@
+# signed out on purpose (task 1007), with MODEL=native/gpt-6.2-sol: the
+# members stay, "signed out"; a message to ann waits and opens no window
+# but the person's own, which opens it; /logout says it is not signed in
+type "/logout codex"
+key Return
+settle 1
+shot said
+# the members' cards
+click 603 648
+settle 1
+shot cards
+key Escape
+# the person's own message waits, and opens the sign-in window
+type "@ann look at the lexer"
+key Return
+settle 1
+shot window
