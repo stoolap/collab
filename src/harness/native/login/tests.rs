@@ -524,7 +524,7 @@ fn a_terminal_refresh_error_signs_out_and_a_passing_one_keeps_the_sign_in() {
         assert_eq!(err.contains("run `collab login codex`"), ends, "{code}: {err}");
         assert_eq!(on_disk.id_token.as_deref(), Some("old-id"), "the hint is kept for the next sign-in");
         if ends {
-            assert_eq!(Signed::at(f.store(&dir)).err().as_deref(), Some(SIGN_IN));
+            assert_eq!(Signed::at(f.store(&dir)).err().as_deref(), Some(NOT_SIGNED_IN));
         }
     }
 }
@@ -566,11 +566,12 @@ fn sign_out_revokes_then_forgets_the_tokens_and_keeps_the_client() {
 }
 
 #[test]
-fn a_test_auth_url_is_on_this_machine_only() {
-    assert_eq!(local("http://127.0.0.1:9/").unwrap(), "http://127.0.0.1:9");
-    for bad in ["https://auth.openai.com", "http://10.0.0.1", "http://localhost:80@evil.example", "http://localhost.evil.example"] {
-        assert!(local(bad).is_err(), "{bad}");
-    }
+fn with_no_sign_in_kept_a_member_is_told_to_sign_in() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = || Store { dir: dir.path().to_owned(), issuer: ISSUER.into() };
+    assert_eq!(Signed::at(store()).err().as_deref(), Some(NOT_SIGNED_IN));
+    store().write(&Record { host_id: "h".into(), ..Record::default() }).unwrap();
+    assert_eq!(Signed::at(store()).err().as_deref(), Some(NOT_SIGNED_IN));
 }
 
 #[test]

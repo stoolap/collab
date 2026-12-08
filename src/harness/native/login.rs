@@ -31,6 +31,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use super::auth::{Login, NOT_SIGNED_IN, local};
 use super::http;
 
 /// OpenAI's authorization server.
@@ -62,8 +63,6 @@ const BODY_MAX: usize = 64 << 10;
 const FILE: &str = "codex-login.json";
 /// The lock its refreshes take, one at a time across processes.
 const LOCK: &str = "codex-login.lock";
-/// Why a member has no usable sign-in, and what to do.
-pub const SIGN_IN: &str = "native: not signed in; run `collab login codex`";
 
 /// The sign-in as it is kept: the record OpenAI's sign-in page describes.
 /// Signed out, only the host, the client and who it was are kept.
@@ -173,7 +172,7 @@ impl Store {
     fn here() -> Result<Store, String> {
         let dir = crate::paths::collab_home().map_err(|e| e.to_string())?;
         let issuer = match std::env::var("COLLAB_AUTH_URL") {
-            Ok(url) => local(&url)?,
+            Ok(url) => local("COLLAB_AUTH_URL", &url)?,
             Err(_) => ISSUER.to_owned(),
         };
         Ok(Store { dir, issuer })
@@ -237,16 +236,6 @@ fn make_dir(dir: &std::path::Path) -> io::Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
     b.create(dir)
-}
-
-/// `url` when it is on this machine: 127.0.0.1, ::1 or localhost.
-fn local(url: &str) -> Result<String, String> {
-    let url = url.trim_end_matches('/');
-    let (_, _, host, _, _) = http::split(url).map_err(|e| format!("COLLAB_AUTH_URL: {e}"))?;
-    if !matches!(host, "127.0.0.1" | "::1" | "localhost") {
-        return Err(format!("COLLAB_AUTH_URL goes only to 127.0.0.1, ::1 or localhost, not {host}"));
-    }
-    Ok(url.to_owned())
 }
 
 /// One sign-in attempt: what its answer is checked against.
@@ -597,26 +586,8 @@ impl Signed {
     }
 
     fn at(store: Store) -> Result<Signed, String> {
-        let rec = store.read()?.filter(|r| r.access_token.is_some()).ok_or(SIGN_IN)?;
+        let rec = store.read()?.filter(|r| r.access_token.is_some()).ok_or(NOT_SIGNED_IN)?;
         Ok(Signed { store, rec })
-    }
-
-    /// The access token for the next request.
-    pub fn access(&mut self, stop: &AtomicBool) -> Result<String, String> {
-        if !self.rec.scopes.iter().any(|s| s == DIRECT) {
-            return Err("native: the ChatGPT sign-in does not allow the plan's use; run `collab login codex` and allow it".into());
-        }
-        if self.rec.due(chrono::Utc::now().timestamp()) {
-            self.refresh(None, stop)?;
-        }
-        self.rec.access_token.clone().ok_or_else(|| SIGN_IN.into())
-    }
-
-    /// The service refused `token` (HTTP 401): true when a newer token is
-    /// to be tried, once; false when the member stops.
-    pub fn refused(&mut self, token: &str, stop: &AtomicBool) -> Result<bool, String> {
-        self.refresh(Some(token), stop)?;
-        Ok(self.rec.access_token.as_deref().is_some_and(|t| t != token))
     }
 
     /// Refreshes the access token under the lock: one another process
@@ -624,7 +595,7 @@ impl Signed {
     /// or is the `refused` one.
     fn refresh(&mut self, refused: Option<&str>, stop: &AtomicBool) -> Result<(), String> {
         let _lock = self.store.lock(stop)?;
-        let kept = self.store.read()?.filter(|r| r.access_token.is_some()).ok_or(SIGN_IN)?;
+        let kept = self.store.read()?.filter(|r| r.access_token.is_some()).ok_or(NOT_SIGNED_IN)?;
         let now = chrono::Utc::now().timestamp();
         self.rec = kept;
         // a token another process refreshed is taken: due, or the refused
@@ -665,6 +636,27 @@ impl Signed {
         let g: Granted = serde_json::from_str(&text).map_err(|_| "the token answer is not as OpenAI's page has it; the sign-in is kept")?;
         self.rec.take(g, now);
         self.store.write(&self.rec)
+    }
+}
+
+impl Login for Signed {
+    /// The access token, refreshed first when it is due; none without the
+    /// plan's scope.
+    fn access(&mut self, stop: &AtomicBool) -> Result<String, String> {
+        if !self.rec.scopes.iter().any(|s| s == DIRECT) {
+            return Err("native: the ChatGPT sign-in does not allow the plan's use; run `collab login codex` and allow it".into());
+        }
+        if self.rec.due(chrono::Utc::now().timestamp()) {
+            self.refresh(None, stop)?;
+        }
+        self.rec.access_token.clone().ok_or_else(|| NOT_SIGNED_IN.into())
+    }
+
+    /// A newer token when another process has one, else one refreshed,
+    /// once the server allows it.
+    fn refused(&mut self, token: &str, stop: &AtomicBool) -> Result<bool, String> {
+        self.refresh(Some(token), stop)?;
+        Ok(self.rec.access_token.as_deref().is_some_and(|t| t != token))
     }
 }
 

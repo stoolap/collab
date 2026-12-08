@@ -30,7 +30,7 @@ use serde_json::Value;
 use serde_json::value::RawValue;
 
 use super::auth::Login;
-use super::http::Error;
+use super::http::{self, Error};
 use super::permit::{self, Decision};
 use super::responses::{self, Event};
 use super::{Call, Output, Tools, group, patch, shell};
@@ -52,9 +52,6 @@ const IDLE: Duration = Duration::from_secs(300);
 /// cannot serve the plan now (503): few and short, as its errors page asks.
 const BUSY: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)];
 
-/// Who sends the requests (semih #9279).
-const AGENT: &str = concat!("collab/", env!("CARGO_PKG_VERSION"));
-
 /// POSTs `body` to `url` with `login`'s token and tells `on` the answer's
 /// events, as responses::stream. A refusal before the stream starts is
 /// sent again: a 401 once, when `login` gives a new token; a 503 after
@@ -64,7 +61,7 @@ pub fn send(url: &str, login: &mut dyn Login, body: &[u8], stop: &AtomicBool, mu
     loop {
         let token = login.access(stop).map_err(Error::Failed)?;
         let bearer = format!("Bearer {token}");
-        let got = responses::stream(url, &[("Authorization", &bearer), ("User-Agent", AGENT)], body, stop, IDLE, &mut on);
+        let got = responses::stream(url, &[("Authorization", &bearer), ("User-Agent", http::USER_AGENT)], body, stop, IDLE, &mut on);
         match &got {
             Err(Error::Status(401, _)) if !renewed => {
                 renewed = true;

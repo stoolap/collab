@@ -14,8 +14,7 @@
 
 //! A native member's login (task 933, semih #9295): a Sign in with ChatGPT
 //! token, which its requests carry to the Responses API at api.openai.com.
-//! `collab login codex` (task 932) gives the token; until then a member
-//! has none.
+//! `collab login codex` (task 932, login.rs) gives the token.
 
 use std::sync::atomic::AtomicBool;
 
@@ -49,7 +48,7 @@ impl Login for Token {
 
 /// The login `collab login codex` keeps.
 pub fn signed_in() -> Result<Box<dyn Login>, String> {
-    Err(NOT_SIGNED_IN.into())
+    Ok(Box::new(super::login::Signed::load()?))
 }
 
 /// Where a member's requests go, and the login they carry: SERVICE, or
@@ -58,19 +57,20 @@ pub fn signed_in() -> Result<Box<dyn Login>, String> {
 /// on this machine only, so the token goes nowhere else.
 pub fn login() -> Result<(String, Box<dyn Login>), String> {
     let Some(url) = std::env::var_os("COLLAB_NATIVE_URL") else { return Ok((SERVICE.to_owned(), signed_in()?)) };
-    let url = local(url.to_str().ok_or("COLLAB_NATIVE_URL is not UTF-8")?)?;
+    let url = local("COLLAB_NATIVE_URL", url.to_str().ok_or("COLLAB_NATIVE_URL is not UTF-8")?)?;
     match std::env::var("COLLAB_NATIVE_TOKEN") {
         Ok(token) => Ok((url, Box::new(Token(token)))),
         Err(_) => Ok((url, signed_in()?)),
     }
 }
 
-/// `url` when it is on this machine: 127.0.0.1, ::1 or localhost.
-fn local(url: &str) -> Result<String, String> {
+/// `url`, environment variable `var`'s, when it is on this machine:
+/// 127.0.0.1, ::1 or localhost.
+pub(super) fn local(var: &str, url: &str) -> Result<String, String> {
     let url = url.trim_end_matches('/');
-    let (_, _, host, _, _) = http::split(url).map_err(|e| format!("COLLAB_NATIVE_URL: {e}"))?;
+    let (_, _, host, _, _) = http::split(url).map_err(|e| format!("{var}: {e}"))?;
     if !matches!(host, "127.0.0.1" | "::1" | "localhost") {
-        return Err(format!("COLLAB_NATIVE_URL goes only to 127.0.0.1, ::1 or localhost, not {host}"));
+        return Err(format!("{var} goes only to 127.0.0.1, ::1 or localhost, not {host}"));
     }
     Ok(url.to_owned())
 }
@@ -81,6 +81,7 @@ mod tests {
 
     #[test]
     fn the_test_url_is_on_this_machine_only() {
+        let local = |url| local("COLLAB_NATIVE_URL", url);
         assert_eq!(local("http://127.0.0.1:9/v1/").unwrap(), "http://127.0.0.1:9/v1");
         assert_eq!(local("http://[::1]:9/v1").unwrap(), "http://[::1]:9/v1");
         assert_eq!(local("https://localhost/v1").unwrap(), "https://localhost/v1");
@@ -94,10 +95,5 @@ mod tests {
         ] {
             assert!(local(bad).is_err(), "{bad}");
         }
-    }
-
-    #[test]
-    fn with_no_login_the_member_is_told_to_sign_in() {
-        assert_eq!(signed_in().err().as_deref(), Some(NOT_SIGNED_IN));
     }
 }

@@ -220,7 +220,7 @@ pub fn post<'a>(url: &str, headers: &[(&str, &str)], body: &[u8], keep: &[&'stat
     send("POST", Some("application/json"), url, headers, body, keep, stop, idle)
 }
 
-/// Who sends a request: collab, by its version.
+/// Who sends a request: collab, by its version (semih #9279).
 pub const USER_AGENT: &str = concat!("collab/", env!("CARGO_PKG_VERSION"));
 
 /// POSTs `body` as a form, an OAuth endpoint's, as `post`.
