@@ -1020,6 +1020,12 @@ impl Session {
         }
     }
 
+    /// Runs `sql` as it is: a test breaks or mends the store with it.
+    #[cfg(test)]
+    pub fn exec(&self, sql: &str) -> Result<()> {
+        self.db.execute(sql, ()).map(drop)
+    }
+
     /// Puts `items` in place of `session`'s conversation (a compaction),
     /// and `prefix`, its instructions and tools, if any, in place of its
     /// own, and marks the compaction's request `from` (its row's id), if

@@ -5042,6 +5042,7 @@ impl App {
         self.opts.model = new.clone();
         // (member, its model before, the line that says the move)
         let mut moved: Vec<(usize, Option<String>, String)> = Vec::new();
+        let mut stays = false;
         for i in 0..self.agents.len() {
             let a = &self.agents[i];
             let Some(from) = a.model.clone().or(old.clone()).filter(|m| harness::Kind::of(Some(m)) == harness::Kind::Codex) else { continue };
@@ -5052,7 +5053,14 @@ impl App {
                 continue;
             }
             if thread && let Err(e) = self.native_aside(a.session.as_deref().unwrap_or_default()) {
-                self.error(format!("@{name} stays on {from}: its old native turns could not be kept aside: {e}"));
+                // on native it would go on with those turns, not its
+                // thread: the wrapper's model, its own and kept, starts
+                // not; the next start puts them aside (astra #11066)
+                let a = &mut self.agents[i];
+                (a.model, a.harness, stays) = (Some(from.clone()), harness::Kind::Codex, true);
+                self.error(format!(
+                    "@{name} stays on {from} and does not start: its old native turns could not be kept aside: {e}. Restart collab to try again."
+                ));
                 continue;
             }
             let a = &mut self.agents[i];
@@ -5069,6 +5077,9 @@ impl App {
         }
         self.native_fit = self.paths.native_fit();
         if moved.is_empty() {
+            if stays {
+                self.keep_picks();
+            }
             return self.fit_native();
         }
         // the plan's list checks their models once, after a restart too:
@@ -5112,6 +5123,8 @@ impl App {
         let prefix = harness::native::member::FEATURES.prefix;
         let to = format!("{prefix}{}", default.slug);
         let mut changed = false;
+        // checked: off the list once their models are kept (astra #11066)
+        let mut fit = Vec::new();
         for name in std::mem::take(&mut self.native_fit) {
             let Some(i) = agents::find(&self.agents, &name).filter(|&i| !self.agents[i].removed) else { continue };
             let Some(m) = self.agents[i].model.clone().or(self.opts.model.clone()).filter(|m| harness::Kind::of(Some(m)) == harness::Kind::Native) else {
@@ -5119,6 +5132,7 @@ impl App {
             };
             let slug = m.strip_prefix(prefix).unwrap_or(&m);
             if list.iter().any(|x| x.slug == slug) {
+                fit.push(name);
                 continue;
             }
             let default = self.opts.model.clone();
@@ -5126,6 +5140,7 @@ impl App {
                 Ok(()) => {
                     self.info(format!("@{name} was on {m}. The plan has no {slug}. It now runs on {to}."));
                     changed = true;
+                    fit.push(name);
                 }
                 // at work: the next list looks again
                 Err(e) => {
@@ -5134,8 +5149,14 @@ impl App {
                 }
             }
         }
+        // not kept: a restart reads the old model, and checks it again
+        if !fit.is_empty()
+            && let Err(e) = self.kept_picks()
+        {
+            self.error(format!("could not keep the models of @{}: {e}. The next list or start checks them again.", fit.join(", @")));
+            self.native_fit.extend(fit);
+        }
         if changed {
-            self.keep_picks();
             // an effort the new model takes not goes to its own, said
             self.fit_efforts();
         }

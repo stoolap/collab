@@ -5166,6 +5166,34 @@ fn a_wrapper_member_moves_to_native_at_a_start_once() {
     };
     let wrapper_lines = |app: &App| app.entries.iter().filter(|e| e.text.contains("the codex wrapper. It now runs")).count();
 
+    // the old native turns cannot be put aside: ann and bob stay on the
+    // wrapper, which starts not, bob on its own model, kept; dan moves
+    hub.write(|s| s.exec("DROP TABLE native_web")).unwrap();
+    let mut app = start();
+    app.move_to_native();
+    let a = &app.agents;
+    assert_eq!(
+        [(a[0].harness, a[0].model.as_deref()), (a[1].harness, a[1].model.as_deref()), (a[3].harness, a[3].model.as_deref())],
+        [(Codex, Some("openai/gpt-6.2-astra")), (Codex, Some("openai/gpt-6.2-sol")), (Native, None)]
+    );
+    assert_eq!(paths().picks("bob").0.as_deref(), Some("openai/gpt-6.2-sol"));
+    let said: Vec<&str> = app.entries.iter().map(|e| e.text.as_str()).filter(|t| t.contains("does not start")).collect();
+    assert!(
+        said.len() == 2 && said[0].starts_with("@ann stays on openai/gpt-6.2-astra and does not start: its old native turns could not be kept aside: "),
+        "{said:?}"
+    );
+    assert!(said[1].starts_with("@bob stays on openai/gpt-6.2-sol") && said[1].ends_with(". Restart collab to try again."));
+    assert_eq!((items("t1"), wrapper_lines(&app)), (2, 0));
+    // mended, the next start moves both, ann's old turns aside first
+    hub.write(|s| {
+        s.exec("CREATE TABLE native_web (id INTEGER PRIMARY KEY AUTO_INCREMENT, sign_in TEXT NOT NULL, state TEXT NOT NULL, session TEXT, why TEXT)")
+    })
+    .unwrap();
+    let mut app = start();
+    app.move_to_native();
+    moved(&app);
+    wrapper();
+
     // the picks cannot be kept: both stay on the wrapper, which starts not
     let mut app = start();
     on_wrapper(&app);
@@ -5289,15 +5317,28 @@ fn a_moved_member_off_the_plans_list_goes_on_its_default_once() {
     // first, the slug sorted after
     harness::native::login::sign_in_fake(home.path());
     write(&[model("gpt-6.2-sol", Some(2)), model("gpt-6-luna", Some(1)), model("gpt-6-astra", Some(1))]);
-    let said = app.entries.len();
+    // the picks cannot be kept: ann runs on the default, and waits on the
+    // list (astra #11066)
+    let picks = dir.path().join(".collab/picks");
+    std::fs::remove_file(&picks).unwrap();
+    std::fs::create_dir(&picks).unwrap();
     app.handle(Ev::SignChanged);
     assert_eq!(models_of(&app), ["native/gpt-6-astra", "native/gpt-5.6-terra"]);
+    assert_eq!((&app.native_fit[..], paths().native_fit()), (&["ann".to_owned()][..], vec!["ann".to_owned()]));
+    let said = &app.entries.last().unwrap().text;
+    assert!(said.starts_with("could not keep the models of @ann: ") && said.ends_with(". The next list or start checks them again."), "{said}");
+    // mended, a restart reads the old model and moves it again, kept
+    std::fs::remove_dir(&picks).unwrap();
+    paths().keep_picks([("ann", Some("native/gpt-5.6-terra"), None), ("bob", Some("native/gpt-5.6-terra"), None)].into_iter()).unwrap();
+    let mut app = start();
+    assert_eq!(models_of(&app), ["native/gpt-6-astra", "native/gpt-5.6-terra"]);
     let line = "@ann was on native/gpt-5.6-terra. The plan has no gpt-5.6-terra. It now runs on native/gpt-6-astra.";
-    assert_eq!(app.entries[said..].iter().map(|e| e.text.as_str()).collect::<Vec<_>>(), [line]);
+    assert_eq!(app.entries.iter().filter(|e| e.text.starts_with('@')).map(|e| e.text.as_str()).collect::<Vec<_>>(), [line]);
     assert_eq!((paths().picks("ann").0.as_deref(), paths().native_fit()), (Some("native/gpt-6-astra"), vec![]));
     // once: neither a list again nor a restart moves it
+    let said = app.entries.len();
     app.fit_native();
-    assert_eq!(app.entries.len(), said + 1);
+    assert_eq!(app.entries.len(), said);
     let app = start();
     assert_eq!(models_of(&app), ["native/gpt-6-astra", "native/gpt-5.6-terra"]);
     models::HOME.set(None);
