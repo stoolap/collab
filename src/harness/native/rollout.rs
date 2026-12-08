@@ -140,9 +140,11 @@ fn read(home: &Path, thread: &str, upto: Option<u64>, depth: usize, items: &mut 
                 } else if let Some(summary) = c.message.filter(|m| !m.is_empty()) {
                     // an older codex kept only the summary's text: its
                     // user messages stay, the summary after them, as
-                    // codex rebuilds it (rollout_reconstruction.rs)
-                    items.retain(|i| i.get().starts_with(r#"{"type":"message","role":"user""#));
-                    let text = format!("{}\n{summary}", super::turn::SUMMARY);
+                    // codex rebuilds it (rollout_reconstruction.rs); an
+                    // earlier summary goes, as codex's compact.rs drops it
+                    let head = format!("{}\n", super::turn::SUMMARY);
+                    items.retain(|i| user_text(i).is_some_and(|t| !t.starts_with(&head)));
+                    let text = format!("{head}{summary}");
                     let content = serde_json::json!([{ "type": "input_text", "text": text }]);
                     let content = serde_json::value::to_raw_value(&content).map_err(bad)?;
                     items.push(serde_json::value::to_raw_value(&Out::Message { role: "user", content: &content }).map_err(bad)?);
@@ -172,6 +174,16 @@ fn keep(raw: &RawValue, items: &mut Vec<Box<RawValue>>) -> Result<(), serde_json
     };
     items.push(serde_json::value::to_raw_value(&out)?);
     Ok(())
+}
+
+/// The first text of `item` when it is a user message.
+fn user_text(item: &RawValue) -> Option<String> {
+    let item: Item = serde_json::from_str(item.get()).ok()?;
+    if (&*item.kind, item.role.as_deref()) != ("message", Some("user")) {
+        return None;
+    }
+    let parts: Vec<Part> = serde_json::from_str(item.content?.get()).ok()?;
+    Some(parts.into_iter().next().and_then(|p| p.text).unwrap_or_default().into_owned())
 }
 
 /// Whether a user message's `content` is codex's context, not the user's.
@@ -277,6 +289,19 @@ mod tests {
                 r#"{"type":"message","role":"user","content":[{"type":"input_text","text":"ask"}]}"#.to_owned(),
                 format!(r#"{{"type":"message","role":"user","content":[{{"type":"input_text","text":"{summary}"}}]}}"#),
                 r#"{"type":"message","role":"user","content":[{"type":"input_text","text":"new"}]}"#.to_owned(),
+            ]
+        );
+        // a second one: the user's messages and its summary, not the first's
+        let again = r#"{"ordinal":5,"type":"compacted","payload":{"message":"the rest"}}"#;
+        let lines = [lines.to_vec(), vec![again.to_owned()]].concat();
+        write(home.path(), "2026/12/07", "t1", &lines.iter().map(String::as_str).collect::<Vec<_>>());
+        let rest = format!("{}\\nthe rest", super::super::turn::SUMMARY);
+        assert_eq!(
+            texts(&import(home.path(), "t1").unwrap()),
+            [
+                r#"{"type":"message","role":"user","content":[{"type":"input_text","text":"ask"}]}"#.to_owned(),
+                r#"{"type":"message","role":"user","content":[{"type":"input_text","text":"new"}]}"#.to_owned(),
+                format!(r#"{{"type":"message","role":"user","content":[{{"type":"input_text","text":"{rest}"}}]}}"#),
             ]
         );
     }
