@@ -538,9 +538,15 @@ pub fn sign_out(out: &mut dyn Write, stop: &AtomicBool) -> Result<(), String> {
 fn sign_out_at(store: &Store, stop: &AtomicBool, pause: Duration) -> Result<&'static str, String> {
     let _lock = store.lock(stop)?;
     let Some(mut rec) = store.read()? else { return Ok("Not signed in.") };
-    let Some(refresh) = rec.refresh_token.clone() else { return Ok("Not signed in.") };
+    // the refresh token, which ends the session; a grant without one has
+    // its access token revoked
+    let (token, kind) = match (&rec.refresh_token, &rec.access_token) {
+        (Some(r), _) => (r.clone(), "refresh_token"),
+        (None, Some(a)) => (a.clone(), "access_token"),
+        (None, None) => return Ok("Not signed in."),
+    };
     let client = rec.client_id.clone().unwrap_or_default();
-    let body = form(&[("token", &refresh), ("token_type_hint", "refresh_token"), ("client_id", &client)]);
+    let body = form(&[("token", &token), ("token_type_hint", kind), ("client_id", &client)]);
     let mut revoked = false;
     for n in 0..3 {
         if n > 0 && !pause_for(pause, stop) {

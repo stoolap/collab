@@ -615,6 +615,20 @@ fn sign_out_waits_for_a_refresh_and_revokes_its_new_token() {
 }
 
 #[test]
+fn sign_out_of_a_grant_with_no_refresh_token_revokes_its_access_token() {
+    let f = Fake::start();
+    let mut rec = signed(now() + 3600);
+    rec.refresh_token = None;
+    let (dir, _) = kept(&f, &rec);
+    f.answer_revoke(200);
+    assert_eq!(sign_out_at(&f.store(&dir), &AtomicBool::new(false), Duration::ZERO).unwrap(), "Signed out.");
+    let sent = f.sent(REVOKE);
+    assert_eq!((pair(&sent[0], "token"), pair(&sent[0], "token_type_hint")), (Some("at-1"), Some("access_token")));
+    assert_eq!(Signed::at(f.store(&dir)).err().as_deref(), Some(NOT_SIGNED_IN));
+    assert_eq!(f.store(&dir).read().unwrap().unwrap().client_id.as_deref(), Some(CLIENT));
+}
+
+#[test]
 fn sign_out_revokes_then_forgets_the_tokens_and_keeps_the_client() {
     let f = Fake::start();
     let (dir, _) = kept(&f, &signed(now() + 3600));
