@@ -70,15 +70,19 @@ pub enum Kind {
     #[default]
     Claude,
     Codex,
+    /// Codex's models run by collab itself, no program (task 867); its
+    /// pick is hidden until the pilot.
+    Native,
 }
 
 impl Kind {
-    pub const ALL: [Self; 2] = [Self::Claude, Self::Codex];
+    pub const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::Native];
 
     pub fn features(self) -> &'static Features {
         match self {
             Self::Claude => &claude::FEATURES,
             Self::Codex => &codex::FEATURES,
+            Self::Native => &native::member::FEATURES,
         }
     }
 
@@ -180,6 +184,7 @@ impl Kind {
         match self {
             Kind::Claude => claude::start(l, ix, tx),
             Kind::Codex => codex::start(l, ix, tx),
+            Kind::Native => native::member::start(l, ix, tx),
         }
     }
 }

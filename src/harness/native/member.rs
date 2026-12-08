@@ -1,0 +1,336 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! A native member as collab drives it (task 883): no process, a thread
+//! of its own that runs each turn (`turn`), told what to do on a channel.
+//! /stop sets its stop flag, which the stream and a running command read;
+//! its end ends the thread, and a panic in a turn ends only this member.
+
+use std::io;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread::JoinHandle;
+
+use serde_json::value::RawValue;
+
+use super::auth::{self, Auth};
+use super::turn::{Answered, Member, Settings};
+use super::{Call, Output, Tools};
+use crate::agents::AgentEvent;
+use crate::harness::{Answer, Features, Harness, Launch, Started, Turn};
+use crate::store::Session;
+
+/// Hidden from the pickers until the pilot (task 874): no model is listed,
+/// and `accepts` takes none, so only a member kept as `native/<model>`
+/// runs here.
+pub(crate) const FEATURES: Features = Features {
+    prefix: "native/",
+    icon: "provider:openai",
+    models: &[],
+    versions: &[],
+    bare_aliases: true,
+    diff_by_command: true,
+    plan_price: Some("on Codex's plan"),
+    plan_mode_tool: false,
+    context: false,
+    rewind: false,
+    jobs: false,
+    suggestions: false,
+    side_chat: None,
+};
+
+/// How the native member works, before its brief: the model has no other
+/// instructions. Simplified Technical English (#8724).
+const BASE: &str = "You are a coding agent in a terminal. You work in a git worktree.\n\
+- Use the shell tool to read files, search, build and test.\n\
+- Use the apply_patch tool for each file edit. Do not edit files with the shell.\n\
+- Make only the changes that the task needs.\n\
+- Before you say that a change is done, run the tests that check the change.";
+
+/// What the thread is told.
+enum Cmd {
+    Send { text: String, model: Option<String>, effort: Option<String>, planning: bool },
+    Model(Option<String>),
+    Effort(Option<String>),
+    Mode(String),
+    Compact,
+}
+
+/// collab's own tools, until task 875 gives a native member them.
+struct NoCollabTools;
+
+impl Tools for NoCollabTools {
+    fn call(&mut self, call: &Call, _: &AtomicBool) -> Output {
+        Output { text: format!("{} refused: collab tools are not ready for a native member yet.", call.name), is_error: true }
+    }
+}
+
+/// A native member running: its thread, and what reaches it.
+pub struct Native {
+    cmds: Option<Sender<Cmd>>,
+    answers: Sender<Answered>,
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<()>>,
+}
+
+/// What the thread works with, made before it starts so a failure is the
+/// start's error.
+struct Own {
+    name: String,
+    dir: PathBuf,
+    data: PathBuf,
+    home: PathBuf,
+    session: String,
+    instructions: String,
+    model: Option<String>,
+    effort: Option<String>,
+    mode: String,
+    auth: Auth,
+    store: Session,
+}
+
+/// Starts member `l` on a thread of its own; its events come on `tx` as
+/// `ix`'s. The conversation is not kept yet (task 872): a session it was
+/// to resume is gone, and it begins a new one.
+pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<Started> {
+    let home = auth::home().ok_or_else(|| io::Error::other("no home directory for codex's login"))?;
+    let auth = Auth::load(&home).map_err(|e| io::Error::other(e.to_string()))?;
+    let db = stoolap::Database::open(&l.paths.dsn).map_err(io::Error::other)?;
+    let store = Session::new(db).map_err(io::Error::other)?;
+    let brief = crate::mcp::codex_brief(crate::mcp::BRIEF).replace("{name}", l.name).replace("{idle}", crate::mcp::IDLE_MANAGED);
+    let instructions = format!("{BASE}\n\n{}", super::super::codex::instructions(&brief, l.place, super::super::codex::users().as_deref()));
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let own = Own {
+        name: l.name.to_owned(),
+        dir: l.dir.to_path_buf(),
+        data: l.paths.data.clone(),
+        home,
+        session: format!("native-{nanos:x}-{:x}", std::process::id()),
+        instructions,
+        model: l.model.map(str::to_owned),
+        effort: l.effort.map(str::to_owned),
+        mode: l.mode.to_owned(),
+        auth,
+        store,
+    };
+    let (cmds, rx) = mpsc::channel();
+    let (answers, answered) = mpsc::channel();
+    let stop = Arc::new(AtomicBool::new(false));
+    let (tx, flag) = (tx.clone(), stop.clone());
+    let gone = l.session.is_some();
+    let thread = std::thread::Builder::new().name(format!("native-{}", l.name)).spawn(move || {
+        let _ = tx.send((ix, AgentEvent::Session(own.session.clone())));
+        if gone {
+            let _ = tx.send((ix, AgentEvent::SessionGone));
+        }
+        run(own, &rx, &answered, &flag, &mut |e| {
+            let _ = tx.send((ix, e));
+        });
+        let _ = tx.send((ix, AgentEvent::Exited));
+    })?;
+    Ok(Started { proc: Box::new(Native { cmds: Some(cmds), answers, stop, thread: Some(thread) }), prompt: None, resuming: false })
+}
+
+/// The thread: each command as it comes, until collab ends the member.
+fn run(mut own: Own, rx: &Receiver<Cmd>, answers: &Receiver<Answered>, stop: &AtomicBool, emit: &mut dyn FnMut(AgentEvent)) {
+    let tools = super::turn::specs(&[]);
+    let mut items: Vec<Box<RawValue>> = Vec::new();
+    while let Ok(cmd) = rx.recv() {
+        match cmd {
+            Cmd::Send { text, model, effort, planning } => {
+                // a /stop of the turn before is spent
+                stop.store(false, Ordering::Relaxed);
+                let model = model.or_else(|| own.model.clone());
+                let effort = effort.or_else(|| own.effort.clone());
+                // the turn borrows `own` whole: the mode is its own
+                let mode = if planning { "plan".to_owned() } else { own.mode.clone() };
+                let Some(model) = model.as_deref().map(|m| FEATURES.typed(m)) else {
+                    emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: "no model: pick native/<model>".into() });
+                    continue;
+                };
+                let set = Settings { model, effort: effort.as_deref(), mode: &mode };
+                let done = catch_unwind(AssertUnwindSafe(|| turn(&mut own, &text, &set, &tools, &mut items, answers, stop, emit)));
+                if done.is_err() {
+                    emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: "the native member failed in its turn (a panic)".into() });
+                    return;
+                }
+            }
+            Cmd::Model(m) => own.model = m,
+            Cmd::Effort(e) => own.effort = e,
+            Cmd::Mode(m) => own.mode = m,
+            Cmd::Compact => emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: "a native member cannot compact yet".into() }),
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn turn(
+    own: &mut Own,
+    text: &str,
+    set: &Settings,
+    tools: &RawValue,
+    items: &mut Vec<Box<RawValue>>,
+    answers: &Receiver<Answered>,
+    stop: &AtomicBool,
+    emit: &mut dyn FnMut(AgentEvent),
+) {
+    if own.auth.stale()
+        && let Err(e) = own.auth.refresh(&own.home, auth::REFRESH_URL, stop)
+    {
+        return emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: e.to_string() });
+    }
+    let url = format!("{}/responses", own.auth.base_url());
+    let headers: Vec<(&str, &str)> = own.auth.headers().collect();
+    let mut collab = NoCollabTools;
+    let mut m = Member {
+        url: &url,
+        headers: &headers,
+        name: &own.name,
+        session: &own.session,
+        dir: &own.dir,
+        data: &own.data,
+        store: &own.store,
+        tools: &mut collab,
+        instructions: &own.instructions,
+        answers,
+        stop,
+    };
+    m.turn(text, set, tools, items, emit);
+}
+
+impl Native {
+    fn tell(&self, cmd: Cmd) -> io::Result<()> {
+        self.cmds.as_ref().and_then(|c| c.send(cmd).ok()).ok_or_else(|| io::Error::other("the native member has ended"))
+    }
+}
+
+impl Harness for Native {
+    fn send(&mut self, text: &str, turn: &Turn) -> io::Result<()> {
+        self.tell(Cmd::Send { text: text.to_owned(), model: turn.model.map(str::to_owned), effort: turn.effort.map(str::to_owned), planning: turn.planning })
+    }
+
+    fn compact(&mut self) -> io::Result<()> {
+        self.tell(Cmd::Compact)
+    }
+
+    fn interrupt(&mut self) -> io::Result<()> {
+        self.stop.store(true, Ordering::Relaxed);
+        Ok(())
+    }
+
+    fn set_model(&mut self, model: Option<&str>) -> io::Result<()> {
+        self.tell(Cmd::Model(model.map(str::to_owned)))
+    }
+
+    fn set_effort(&mut self, effort: Option<&str>) -> io::Result<()> {
+        self.tell(Cmd::Effort(effort.map(str::to_owned)))
+    }
+
+    fn set_mode(&mut self, mode: &str) -> io::Result<()> {
+        self.tell(Cmd::Mode(mode.to_owned()))
+    }
+
+    fn answer(&mut self, request_id: &str, answer: Answer) -> io::Result<()> {
+        let refused = match answer {
+            Answer::Allow { .. } => None,
+            Answer::Deny(why) => Some(why.to_owned()),
+        };
+        self.answers.send(Answered { id: request_id.to_owned(), refused }).map_err(|_| io::Error::other("the native member has ended"))
+    }
+
+    /// Ends the turn and the thread: the stream and a running command see
+    /// the stop at once, and the closed channel ends the thread after.
+    fn kill(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        self.cmds = None;
+    }
+
+    fn wait(&mut self) {
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+impl Drop for Native {
+    fn drop(&mut self) {
+        self.kill();
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// A native member's thread on a fake login that never calls out: its
+    /// events, and the member.
+    fn member() -> (Native, Receiver<(usize, AgentEvent)>, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let db = stoolap::Database::open_in_memory().unwrap();
+        crate::store::init_schema(&db).unwrap();
+        std::fs::write(dir.path().join("auth.json"), r#"{"OPENAI_API_KEY": "sk-test"}"#).unwrap();
+        let own = Own {
+            name: "ann".into(),
+            dir: dir.path().into(),
+            data: dir.path().into(),
+            home: dir.path().into(),
+            session: "s1".into(),
+            instructions: BASE.into(),
+            model: None,
+            effort: None,
+            mode: "auto".into(),
+            auth: Auth::load(dir.path()).unwrap(),
+            store: Session::new(db).unwrap(),
+        };
+        let (tx, events) = mpsc::channel();
+        let (cmds, rx) = mpsc::channel();
+        let (answers, answered) = mpsc::channel();
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = stop.clone();
+        let thread = std::thread::spawn(move || {
+            run(own, &rx, &answered, &flag, &mut |e| {
+                let _ = tx.send((0, e));
+            });
+            let _ = tx.send((0, AgentEvent::Exited));
+        });
+        (Native { cmds: Some(cmds), answers, stop, thread: Some(thread) }, events, dir)
+    }
+
+    #[test]
+    fn a_turn_with_no_model_ends_with_why_and_the_member_goes_on() {
+        let (mut n, events, _dir) = member();
+        n.send("hi", &Turn { model: None, effort: None, planning: false }).unwrap();
+        let (_, e) = events.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(matches!(e, AgentEvent::TurnEnd { is_error: true, error, .. } if error.contains("no model")));
+        n.set_mode("plan").unwrap();
+        n.compact().unwrap();
+        let (_, e) = events.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(matches!(e, AgentEvent::TurnEnd { is_error: true, .. }));
+    }
+
+    #[test]
+    fn kill_ends_the_thread_and_says_so() {
+        let (mut n, events, _dir) = member();
+        let start = Instant::now();
+        n.kill();
+        n.wait();
+        assert!(start.elapsed() < Duration::from_secs(2));
+        assert!(matches!(events.recv_timeout(Duration::from_secs(1)).unwrap().1, AgentEvent::Exited));
+        assert!(n.send("hi", &Turn { model: None, effort: None, planning: false }).is_err());
+    }
+}

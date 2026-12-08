@@ -212,7 +212,7 @@ fn side_text(item: &Value) -> Option<&str> {
 
 /// What the user tells every Claude Code session, ~/.claude/CLAUDE.md:
 /// codex reads only AGENTS.md, so a Codex member has it from collab.
-fn users() -> Option<String> {
+pub(super) fn users() -> Option<String> {
     // a test's threads do not open with the file of who runs it
     if cfg!(test) {
         return None;
@@ -222,7 +222,7 @@ fn users() -> Option<String> {
 
 /// A thread's developer instructions: the member's brief, its place, and
 /// what the user tells every session, when they wrote any.
-fn instructions(brief: &str, place: &str, users: Option<&str>) -> String {
+pub(super) fn instructions(brief: &str, place: &str, users: Option<&str>) -> String {
     match users.map(str::trim).filter(|u| !u.is_empty()) {
         Some(u) => format!("{brief}\n\n{place}\n\nThe user's own instructions for every project (their ~/.claude/CLAUDE.md):\n\n{u}"),
         None => format!("{brief}\n\n{place}"),

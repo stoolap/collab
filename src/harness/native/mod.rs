@@ -19,6 +19,7 @@
 pub mod auth;
 pub mod group;
 pub mod http;
+pub mod member;
 pub mod patch;
 pub mod permit;
 pub mod responses;
