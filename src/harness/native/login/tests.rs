@@ -348,6 +348,64 @@ fn an_address_pasted_from_another_machine_signs_in_too() {
     assert_eq!(wait(&l, &rx, Instant::now() + Duration::from_secs(10), &AtomicBool::new(false)).unwrap(), "code=c&state=s");
 }
 
+/// A sign-in's end, and what it wrote.
+type Ended = std::thread::JoinHandle<(Result<String, String>, String)>;
+
+/// A sign-in with no browser, run on a thread: the address it printed,
+/// the paste line to send, and its end.
+fn browserless(f: &Fake, dir: &tempfile::TempDir) -> (String, mpsc::Sender<String>, Ended) {
+    let store = f.store(dir);
+    let (tx, rx) = mpsc::channel();
+    let (url_tx, url_rx) = mpsc::channel();
+    let t = std::thread::spawn(move || {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut out = Vec::new();
+        let got = sign_in_at(&store, &l, &rx, &mut out, |url| url_tx.send(url.to_owned()).is_err(), &AtomicBool::new(false));
+        (got, String::from_utf8(out).unwrap())
+    });
+    (url_rx.recv().unwrap(), tx, t)
+}
+
+#[test]
+fn with_no_browser_a_pasted_address_alone_signs_in() {
+    let f = Fake::start();
+    let dir = tempfile::tempdir().unwrap();
+    let (url, paste, t) = browserless(&f, &dir);
+    let q = params(url.split_once('?').unwrap().1);
+    let (state, nonce, redirect) = (pair(&q, "state").unwrap(), pair(&q, "nonce").unwrap(), pair(&q, "redirect_uri").unwrap());
+    let mut g = granted("at-1", "rt-1");
+    g["id_token"] = id_token(&f.url, nonce).into();
+    f.answer_token(200, g);
+    paste.send(format!("{redirect}?code=C1&state={state}&client_id={CLIENT}")).unwrap();
+    let (got, out) = t.join().unwrap();
+    assert_eq!(got.unwrap(), "Signed in as a@example.com: native members use your ChatGPT plan.");
+    for step in ["No browser can be opened here", &url, "does not open. This is expected.", "address bar, paste it here"] {
+        assert!(out.contains(step), "{step}: {out}");
+    }
+    assert_eq!(f.store(&dir).read().unwrap().unwrap().access_token.as_deref(), Some("at-1"));
+}
+
+#[test]
+fn with_no_browser_a_pasted_address_of_another_attempt_is_refused() {
+    let f = Fake::start();
+    let dir = tempfile::tempdir().unwrap();
+    let (_url, paste, t) = browserless(&f, &dir);
+    paste.send(format!("http://127.0.0.1:1455/auth/callback?code=C1&state=old&client_id={CLIENT}")).unwrap();
+    let err = t.join().unwrap().0.unwrap_err();
+    assert!(err.contains("not this attempt's"), "{err}");
+    assert!(f.log.lock().unwrap().is_empty());
+    // the host's ID alone is kept, for the next attempt
+    let left = f.store(&dir).read().unwrap().unwrap();
+    assert!(left.host_id.starts_with("urn:uuid:") && left.access_token.is_none() && left.client_id.is_none());
+}
+
+#[test]
+fn with_a_browser_the_steps_are_still_there_for_another_machine() {
+    let s = steps("https://x/authorize?a=1", 1455, true);
+    assert!(s.starts_with("A browser opened the sign-in page."), "{s}");
+    assert!(s.contains("ssh -L 1455:127.0.0.1:1455"), "{s}");
+}
+
 #[test]
 fn the_listener_ends_at_its_time_and_on_stop() {
     let l = TcpListener::bind("127.0.0.1:0").unwrap();

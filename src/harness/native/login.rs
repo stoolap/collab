@@ -459,22 +459,12 @@ fn answer(s: TcpStream) -> Option<String> {
     query
 }
 
-/// `collab login codex`: signs in through the browser and keeps the
-/// sign-in; what came of it is written to `out`.
-pub fn sign_in(out: &mut dyn Write, stop: &AtomicBool) -> Result<(), String> {
+/// `collab login codex [--no-browser]`: signs in through a browser, on
+/// this machine or another, and keeps the sign-in; what came of it is
+/// written to `out`.
+pub fn sign_in(out: &mut dyn Write, browser: bool, stop: &AtomicBool) -> Result<(), String> {
     let store = Store::here()?;
-    let rec = match store.read()? {
-        Some(r) => r,
-        None => Record { host_id: host_id()?, ..Record::default() },
-    };
     let l = TcpListener::bind(("127.0.0.1", PORT)).or_else(|_| TcpListener::bind(("127.0.0.1", 0))).map_err(|e| e.to_string())?;
-    let port = l.local_addr().map_err(|e| e.to_string())?.port();
-    let a = begin(&store, &rec, port)?;
-    let say = |out: &mut dyn Write, s: &str| writeln!(out, "{s}").map_err(|e| e.to_string());
-    say(out, &format!("Sign in with ChatGPT in the browser:\n\n  {}\n", a.url))?;
-    say(out, &format!("On another machine than this one, run `ssh -L {port}:127.0.0.1:{port} THIS_HOST` there first,"))?;
-    say(out, "or paste here the address the browser ends on (it may say the page cannot be reached).")?;
-    open(&a.url);
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
         for line in io::stdin().lock().lines().map_while(Result::ok) {
@@ -483,14 +473,68 @@ pub fn sign_in(out: &mut dyn Write, stop: &AtomicBool) -> Result<(), String> {
             }
         }
     });
-    let query = wait(&l, &rx, Instant::now() + LISTEN, stop)?;
-    let rec = finish(&store, rec, &a, &query, stop)?;
+    let said = sign_in_at(&store, &l, &rx, out, |url| browser && open(url), stop)?;
+    writeln!(out, "{said}").map_err(|e| e.to_string())
+}
+
+/// The sign-in on `l` or `paste`, its steps written to `out`; `open`
+/// opens the browser at an address, true when it could.
+fn sign_in_at(
+    store: &Store,
+    l: &TcpListener,
+    paste: &mpsc::Receiver<String>,
+    out: &mut dyn Write,
+    open: impl FnOnce(&str) -> bool,
+    stop: &AtomicBool,
+) -> Result<String, String> {
+    // a new host's ID is kept before its first attempt: it stays the same
+    // whatever comes of it
+    let rec = match store.read()? {
+        Some(r) => r,
+        None => {
+            let r = Record { host_id: host_id()?, ..Record::default() };
+            store.write(&r)?;
+            r
+        }
+    };
+    let port = l.local_addr().map_err(|e| e.to_string())?.port();
+    let a = begin(store, &rec, port)?;
+    let opened = open(&a.url);
+    out.write_all(steps(&a.url, port, opened).as_bytes()).map_err(|e| e.to_string())?;
+    let query = wait(l, paste, Instant::now() + LISTEN, stop)?;
+    let rec = finish(store, rec, &a, &query, stop)?;
     let who = rec.email.as_deref().unwrap_or("your ChatGPT account");
-    if rec.scopes.iter().any(|s| s == DIRECT) {
-        say(out, &format!("Signed in as {who}: native members use your ChatGPT plan."))
+    Ok(if rec.scopes.iter().any(|s| s == DIRECT) {
+        format!("Signed in as {who}: native members use your ChatGPT plan.")
     } else {
-        say(out, &format!("Signed in as {who}, but the plan's use was not granted: native members cannot run. Run `collab login codex` again and allow it."))
-    }
+        format!("Signed in as {who}, but the plan's use was not allowed: native members cannot run. Run `collab login codex` again and allow it.")
+    })
+}
+
+/// What the person does, in order: with a browser here, only sign in; with
+/// none, the address goes to a browser elsewhere and its answer comes back
+/// pasted, or through a forwarded port.
+fn steps(url: &str, port: u16, opened: bool) -> String {
+    let first = if opened {
+        "A browser opened the sign-in page. If none did, or the browser is on another machine, do these steps:"
+    } else {
+        "No browser can be opened here. Sign in from a browser on any machine:"
+    };
+    format!(
+        "{first}
+
+  1. Open this address in the browser:
+
+     {url}
+
+  2. Sign in with ChatGPT and allow collab.
+  3. The browser then goes to http://127.0.0.1:{port}/auth/callback?… On another machine than this one, that page does not open. This is expected.
+  4. Copy the whole address from the browser's address bar, paste it here and press Enter.
+
+With `ssh -L {port}:127.0.0.1:{port} THIS_HOST`, the browser reaches collab directly, and no paste is needed.
+collab waits 10 minutes.
+"
+    )
 }
 
 /// `collab logout codex`: the session revoked at the server, then the
@@ -642,7 +686,7 @@ fn random<const N: usize>() -> Result<[u8; N], String> {
 
 /// Opens `url` in a browser, when this machine has a screen; it is
 /// printed anyway. A text browser is not started on a terminal.
-fn open(url: &str) {
+fn open(url: &str) -> bool {
     let cmd = if cfg!(target_os = "macos") {
         Some("open")
     } else if cfg!(windows) {
@@ -652,14 +696,9 @@ fn open(url: &str) {
     } else {
         None
     };
-    if let Some(cmd) = cmd {
-        let _ = std::process::Command::new(cmd)
-            .arg(url)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn();
-    }
+    let Some(cmd) = cmd else { return false };
+    let null = std::process::Stdio::null;
+    std::process::Command::new(cmd).arg(url).stdin(null()).stdout(null()).stderr(null()).status().is_ok_and(|s| s.success())
 }
 
 /// `pairs` as a form, or a url's query.
