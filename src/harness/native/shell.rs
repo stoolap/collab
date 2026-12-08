@@ -49,7 +49,12 @@ pub fn run(cmd: &str, dir: &Path, timeout: Duration, stop: &AtomicBool) -> io::R
     c.current_dir(dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     let mut child = proc::spawn_group(&mut c)?;
     let pid = child.id();
-    let mut out = child.stdout.take().expect("piped");
+    let Some(mut out) = child.stdout.take() else {
+        let _ = proc::kill_groups(&[pid], false);
+        let _ = child.wait();
+        proc::ended(pid);
+        return Err(io::Error::other("the command's output was not piped"));
+    };
     let reader = std::thread::spawn(move || {
         let (mut kept, mut more, mut buf) = (Vec::new(), 0usize, [0u8; 8192]);
         while let Ok(n) = out.read(&mut buf) {
@@ -81,7 +86,8 @@ pub fn run(cmd: &str, dir: &Path, timeout: Duration, stop: &AtomicBool) -> io::R
     let _ = child.wait();
     proc::ended(pid);
     let (kept, more) = reader.join().unwrap_or_default();
-    let mut output = String::from_utf8_lossy(&kept).into_owned();
+    // valid UTF-8, the usual case, is taken as it is, not copied
+    let mut output = String::from_utf8(kept).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
     if more > 0 {
         output.push_str(&format!("\n[{more} bytes more not shown]"));
     }
