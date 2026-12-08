@@ -69,11 +69,13 @@ pub fn send(
     body: &[u8],
     stop: &AtomicBool,
     held: &dyn Fn() -> bool,
-    busy: &[Duration],
+    retry: bool,
     tried: &mut Tried,
     mut on: impl FnMut(Event<'_>),
 ) -> Result<responses::Usage, Error> {
-    let (mut renewed, mut busy) = (false, busy.iter());
+    // no retry: a 401 is not renewed and a 503 not waited out
+    let waits: &[Duration] = if retry { &BUSY } else { &[] };
+    let (mut renewed, mut busy) = (!retry, waits.iter());
     loop {
         // A sign-in can wait for the user. Check the plan's hold after
         // that wait, immediately before this POST.
@@ -317,9 +319,8 @@ pub fn aside(
                 stop.store(true, Ordering::Relaxed);
             }
         });
-        // a guess is of no use late: it waits for no busy service
-        let busy: &[Duration] = if kind == "suggest" { &[] } else { &BUSY };
-        let got = send(url, login, session, &body, stop, &|| false, busy, &mut tried, |e| {
+        // a guess is of no use late: it is sent once, never again
+        let got = send(url, login, session, &body, stop, &|| false, kind != "suggest", &mut tried, |e| {
             if let Event::Text(d) = e {
                 text.push_str(d);
             }
@@ -535,7 +536,7 @@ impl Member<'_> {
         let (store, session, turn) = (self.store, self.session, self.turn);
         let held = || store.side_refused(session, super::USAGE_LIMIT, turn).unwrap_or(false);
         let (start, mut tried) = (Instant::now(), Tried::default());
-        let got = send(self.url, self.login, self.session, body, self.stop, &held, &BUSY, &mut tried, on);
+        let got = send(self.url, self.login, self.session, body, self.stop, &held, true, &mut tried, on);
         // A hold or a failed sign-in before the first try sent no request.
         if tried.tries == 0 {
             return (got, None);
@@ -1586,6 +1587,34 @@ pub(super) mod tests {
         assert_eq!(requests(&store), ["ann | s1 | 0 | btw | gpt-test | low | 100 | 0 | 5 | 0 | 200 | NULL | 1"]);
     }
 
+    /// A sign-in that renews each refused token.
+    struct Renews;
+
+    impl Login for Renews {
+        fn access(&mut self, _: &AtomicBool) -> Result<String, super::super::auth::Failure> {
+            Ok("t".into())
+        }
+        fn refused(&mut self, _: &str, _: &AtomicBool) -> Result<bool, super::super::auth::Failure> {
+            Ok(true)
+        }
+    }
+
+    /// astra #10040: a guess is sent once; a 401 is not renewed for it.
+    #[test]
+    fn a_refused_guess_is_not_sent_again() {
+        let store = db();
+        let refused = "HTTP/1.1 401 No\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_owned();
+        let (url, got) = server(vec![Some(refused.clone()), Some(refused), Some(answer("x"))]);
+        let stop = AtomicBool::new(false);
+        let r = aside(&url, &mut Renews, &store, "ann", "suggest", "gpt-test", None, "Work.", &[], &specs(&[]), "s1", &stop, Duration::from_secs(5));
+        assert!(matches!(r, Err(Error::Status(401, _))));
+        assert_eq!(got.lock().unwrap().len(), 1);
+        // a side question renews it and asks again
+        let r = aside(&url, &mut Renews, &store, "ann", "btw", "gpt-test", None, "Work.", &[], &specs(&[]), "s1", &stop, Duration::from_secs(5));
+        assert_eq!(r.unwrap().0, "x");
+        assert_eq!(got.lock().unwrap().len(), 3);
+    }
+
     #[test]
     fn a_side_question_with_no_answer_in_time_ends() {
         // the server sends a first delta and then holds the stream
@@ -2000,7 +2029,7 @@ pub(super) mod tests {
         ] {
             let (url, got) = server(vec![refusal(status, code), Some(answer("ok"))]);
             let mut tried = Tried::default();
-            let r = send(&url, &mut super::super::auth::Token("t".into()), "s1", b"{}", &AtomicBool::new(false), &|| false, &BUSY, &mut tried, |_| {});
+            let r = send(&url, &mut super::super::auth::Token("t".into()), "s1", b"{}", &AtomicBool::new(false), &|| false, true, &mut tried, |_| {});
             assert!(matches!(r, Err(Error::Status(s, _)) if s == status), "{code}");
             assert_eq!((got.lock().unwrap().len(), tried.tries, tried.code.as_deref()), (1, 1, Some(code)));
         }
@@ -2008,7 +2037,7 @@ pub(super) mod tests {
         let busy = refusal(503, "subscription_sharing_user_unavailable");
         let (url, got) = server(vec![busy.clone(), busy.clone(), busy.clone(), busy.clone(), busy, Some(answer("ok"))]);
         let mut tried = Tried::default();
-        let r = send(&url, &mut super::super::auth::Token("t".into()), "s1", b"{}", &AtomicBool::new(false), &|| false, &BUSY, &mut tried, |_| {});
+        let r = send(&url, &mut super::super::auth::Token("t".into()), "s1", b"{}", &AtomicBool::new(false), &|| false, true, &mut tried, |_| {});
         assert!(matches!(r, Err(Error::Status(503, _))));
         assert_eq!((got.lock().unwrap().len(), tried.tries), (BUSY.len() + 1, 4));
     }
@@ -2133,7 +2162,7 @@ pub(super) mod tests {
         let mut tried = Tried::default();
         let held = || store.side_refused("s1", super::super::USAGE_LIMIT, 0).unwrap();
         assert!(!held());
-        let got = send(&url, &mut login, "s1", b"{}", &AtomicBool::new(false), &held, &BUSY, &mut tried, |_| {});
+        let got = send(&url, &mut login, "s1", b"{}", &AtomicBool::new(false), &held, true, &mut tried, |_| {});
         assert!(matches!(got, Err(Error::Status(429, _))));
         assert_eq!((asked.lock().unwrap().len(), sent.lock().unwrap().len(), tried.tries), (1, 0, 0));
     }

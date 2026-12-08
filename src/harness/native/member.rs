@@ -756,6 +756,10 @@ impl Harness for Native {
         Ok(())
     }
 
+    fn hush(&mut self) {
+        self.hint.store(true, Ordering::SeqCst);
+    }
+
     fn set_model(&mut self, model: Option<&str>) -> io::Result<()> {
         self.tell(Cmd::Model(model.map(str::to_owned)))
     }
@@ -948,7 +952,7 @@ mod tests {
         let refused = "HTTP/1.1 503 No\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}".to_owned();
         let answers = vec![Some(answer("a")), None, Some(answer("b")), None, Some(answer("c")), Some(answer(&long)), Some(answer("d")), Some(refused)];
         let (url, got) = server(answers);
-        let (mut n, events, _dir, go) = member_at(&url, Some("native/gpt-test"), db);
+        let (mut n, events, _dir, go) = member_at(&url, Some("native/gpt-test"), db.clone());
         drop(go);
         n.send("one", &FROM_SEMIH).unwrap();
         turn_and_next(&events, Duration::ZERO);
@@ -960,9 +964,22 @@ mod tests {
         assert!(ended.iter().all(|e| !e.starts_with("suggestion")), "{ended:?}");
         assert!(start.elapsed() < Duration::from_secs(5), "the guess was not cut");
         assert!(next.is_none(), "{next:?}");
-        // the second guess is held too: /stop cuts it
+        // the second guess is held too: /stop on the ended turn cuts it
         asked(&got, 4);
-        n.interrupt().unwrap();
+        n.hush();
+        // its row comes once the stream is cut, long before the hold ends
+        let store = Session::new(db.clone()).unwrap();
+        let end = Instant::now() + Duration::from_secs(3);
+        loop {
+            let mut out = String::new();
+            store.query("SELECT error FROM native_requests WHERE kind = 'suggest' AND error = 'stopped'", 4096, &mut out).unwrap();
+            if out.lines().skip(1).filter(|l| !l.starts_with('(')).count() == 2 {
+                break;
+            }
+            assert!(Instant::now() < end, "the guess was not cut: {out}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(events.try_recv().is_err(), "a guess showed");
         n.send("three", &FROM_SEMIH).unwrap();
         // a long guess shows nothing
         let (ended, next) = turn_and_next(&events, Duration::from_millis(500));

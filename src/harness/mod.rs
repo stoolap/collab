@@ -305,6 +305,9 @@ pub trait Harness: Send {
     fn compact(&mut self) -> io::Result<()>;
     /// Stops the turn running.
     fn interrupt(&mut self) -> io::Result<()>;
+    /// Drops the suggestion it still makes after its turn; a program that
+    /// makes it in its turn has none to drop.
+    fn hush(&mut self) {}
     /// Its model from now; none: the program's own default.
     fn set_model(&mut self, model: Option<&str>) -> io::Result<()>;
     /// Its effort from now; none: the program's own default.

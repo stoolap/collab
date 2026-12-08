@@ -739,6 +739,9 @@ impl Agent {
         if matches!(self.status, Status::Working | Status::Asking) {
             running(&mut self.proc)?.interrupt()?;
             self.stopped = true;
+        } else if let Some(p) = &mut self.proc {
+            // its turn ended: a guess at the person's next message may run
+            p.hush();
         }
         Ok(())
     }
@@ -2071,6 +2074,51 @@ mod tests {
         }
         fn kill(&mut self) {}
         fn wait(&mut self) {}
+    }
+
+    /// A process that counts its hushes.
+    struct Hushed(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+    impl harness::Harness for Hushed {
+        fn send(&mut self, _: &str, _: &harness::Turn) -> io::Result<()> {
+            Ok(())
+        }
+        fn compact(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+        fn interrupt(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+        fn hush(&mut self) {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+        fn set_model(&mut self, _: Option<&str>) -> io::Result<()> {
+            Ok(())
+        }
+        fn set_effort(&mut self, _: Option<&str>) -> io::Result<()> {
+            Ok(())
+        }
+        fn set_mode(&mut self, _: &str) -> io::Result<()> {
+            Ok(())
+        }
+        fn answer(&mut self, _: &str, _: Answer) -> io::Result<()> {
+            Ok(())
+        }
+        fn kill(&mut self) {}
+        fn wait(&mut self) {}
+    }
+
+    /// astra #10040: /stop on a member whose turn ended reaches the guess
+    /// it still makes; it stops no turn.
+    #[test]
+    fn a_stop_after_the_turn_hushes_its_guess() {
+        let hushes = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let mut a = Agent::new("ann", std::env::temp_dir(), None, None);
+        a.proc = Some(Box::new(Hushed(hushes.clone())));
+        a.status = Status::Idle;
+        a.interrupt().unwrap();
+        assert_eq!(hushes.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert!(!a.stopped);
     }
 
     #[test]
