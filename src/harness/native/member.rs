@@ -119,22 +119,24 @@ struct Own {
 }
 
 /// Starts member `l` on a thread of its own; its events come on `tx` as
-/// `ix`'s. The conversation is not kept yet (task 872): a session it was
-/// to resume is gone, and it begins a new one.
+/// `ix`'s. It goes on with the conversation kept for its session; a session
+/// with none kept (a codex thread's) is gone, and it begins a new one.
 pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<Started> {
     let home = auth::home().ok_or_else(|| io::Error::other("no home directory for codex's login"))?;
     let auth = Auth::load(&home).map_err(|e| io::Error::other(e.to_string()))?;
     let db = stoolap::Database::open(&l.paths.dsn).map_err(io::Error::other)?;
     let store = Session::new(db).map_err(io::Error::other)?;
+    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let (session, items) = resume(&store, l.session, || format!("native-{nanos:x}-{:x}", std::process::id()))?;
     let brief = crate::mcp::codex_brief(crate::mcp::BRIEF).replace("{name}", l.name).replace("{idle}", crate::mcp::IDLE_MANAGED);
     let instructions = format!("{BASE}\n\n{}", super::super::codex::instructions(&brief, l.place, super::super::codex::users().as_deref()));
-    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+    let gone = l.session.is_some_and(|s| s != session);
     let own = Own {
         name: l.name.to_owned(),
         dir: l.dir.to_path_buf(),
         data: l.paths.data.clone(),
         home,
-        session: format!("native-{nanos:x}-{:x}", std::process::id()),
+        session,
         instructions,
         model: l.model.map(str::to_owned),
         effort: l.effort.map(str::to_owned),
@@ -147,13 +149,12 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     let stop = Arc::new(AtomicBool::new(false));
     let cut = Arc::new(AtomicU64::new(0));
     let (tx, flag, cut_) = (tx.clone(), stop.clone(), cut.clone());
-    let gone = l.session.is_some();
     let thread = std::thread::Builder::new().name(format!("native-{}", l.name)).spawn(move || {
         let _ = tx.send((ix, AgentEvent::Session(own.session.clone())));
         if gone {
             let _ = tx.send((ix, AgentEvent::SessionGone));
         }
-        run(own, &rx, &answered, &flag, &cut_, &mut |e| {
+        run(own, items, &rx, &answered, &flag, &cut_, &mut |e| {
             let _ = tx.send((ix, e));
         });
         let _ = tx.send((ix, AgentEvent::Exited));
@@ -161,10 +162,33 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     Ok(Started { proc: Box::new(Native { cmds: Some(cmds), answers, stop, cut, sent: 0, thread: Some(thread) }), prompt: None, resuming: false })
 }
 
-/// The thread: each command as it comes, until collab ends the member.
-fn run(mut own: Own, rx: &Receiver<Cmd>, answers: &Receiver<Answered>, stop: &AtomicBool, cut: &AtomicU64, emit: &mut dyn FnMut(AgentEvent)) {
+/// The session to go on with and its conversation: `asked`'s, kept in the
+/// store; one with none kept (a codex thread's) is gone, and `new` names
+/// the one begun instead. Each request round is kept with its calls'
+/// outputs (turn.rs), so no call read back lacks the output the API needs.
+fn resume(store: &Session, asked: Option<&str>, new: impl FnOnce() -> String) -> io::Result<(String, Vec<Box<RawValue>>)> {
+    let mut items = Vec::new();
+    if let Some(s) = asked {
+        store.items_of(s, &mut items).map_err(io::Error::other)?;
+        if !items.is_empty() {
+            return Ok((s.to_owned(), items));
+        }
+    }
+    Ok((new(), items))
+}
+
+/// The thread: each command as it comes, on the conversation `items`,
+/// until collab ends the member.
+fn run(
+    mut own: Own,
+    mut items: Vec<Box<RawValue>>,
+    rx: &Receiver<Cmd>,
+    answers: &Receiver<Answered>,
+    stop: &AtomicBool,
+    cut: &AtomicU64,
+    emit: &mut dyn FnMut(AgentEvent),
+) {
     let tools = super::turn::specs(&[]);
-    let mut items: Vec<Box<RawValue>> = Vec::new();
     while let Ok(cmd) = rx.recv() {
         if cut.load(Ordering::SeqCst) == ENDED {
             return;
@@ -342,7 +366,7 @@ mod tests {
         let (go, held) = mpsc::channel::<()>();
         let thread = std::thread::spawn(move || {
             let _ = held.recv();
-            run(own, &rx, &answered, &flag, &cut_, &mut |e| {
+            run(own, Vec::new(), &rx, &answered, &flag, &cut_, &mut |e| {
                 let _ = tx.send((0, e));
             });
             let _ = tx.send((0, AgentEvent::Exited));
@@ -398,6 +422,26 @@ mod tests {
         n.compact().unwrap();
         let (_, e) = events.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(matches!(e, AgentEvent::TurnEnd { is_error: true, .. }));
+    }
+
+    #[test]
+    fn a_kept_session_goes_on_and_one_with_nothing_kept_is_new() {
+        let db = stoolap::Database::open_in_memory().unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let store = Session::new(db).unwrap();
+        let kept: Vec<Box<RawValue>> = [r#"{"type":"message","role":"user"}"#, r#"{"type":"message","role":"assistant"}"#]
+            .iter()
+            .map(|s| RawValue::from_string((*s).into()).unwrap())
+            .collect();
+        store.items_add("s1", &kept).unwrap();
+        let (session, items) = resume(&store, Some("s1"), || "new".into()).unwrap();
+        assert_eq!(session, "s1");
+        assert_eq!(items.iter().map(|i| i.get()).collect::<Vec<_>>(), kept.iter().map(|i| i.get()).collect::<Vec<_>>());
+        // a codex thread's id has nothing kept here; no session asked is new too
+        for asked in [Some("thread-1"), None] {
+            let (session, items) = resume(&store, asked, || "new".into()).unwrap();
+            assert_eq!((session.as_str(), items.len()), ("new", 0));
+        }
     }
 
     #[test]
