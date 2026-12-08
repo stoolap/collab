@@ -95,11 +95,17 @@ impl Kind {
     }
 }
 
+/// A model a service lists: its name as typed after the prefix, and the
+/// name shown.
+pub type Listed = (String, String);
+
 /// Model names and operations supplied by a member's program.
 pub struct Features {
     pub prefix: &'static str,
     pub icon: &'static str,
     pub models: &'static [&'static str],
+    /// The models its service lists for the account now, after `models`.
+    pub listed: Option<fn() -> Vec<Listed>>,
     /// The version an alias of `models` runs on as the program last said:
     /// a picker's row names it until a member on it reports its own.
     pub versions: &'static [(&'static str, &'static str)],
@@ -176,7 +182,12 @@ impl Features {
     }
 
     pub fn accepts(&self, model: &str) -> bool {
-        if self.bare_aliases { self.models.contains(&self.typed(model)) } else { model.strip_prefix(self.prefix).is_some_and(|name| !name.is_empty()) }
+        if self.bare_aliases {
+            let typed = self.typed(model);
+            self.models.contains(&typed) || self.listed.is_some_and(|l| l().iter().any(|(m, _)| m == typed))
+        } else {
+            model.strip_prefix(self.prefix).is_some_and(|name| !name.is_empty())
+        }
     }
 }
 

@@ -25,6 +25,7 @@ pub mod group;
 pub mod http;
 pub mod login;
 pub mod member;
+pub mod models;
 pub mod patch;
 pub mod permit;
 pub mod responses;

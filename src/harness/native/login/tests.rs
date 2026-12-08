@@ -634,9 +634,13 @@ fn sign_out_revokes_then_forgets_the_tokens_and_keeps_the_client() {
     let (dir, _) = kept(&f, &signed(now() + 3600));
     let store = f.store(&dir);
     let stop = AtomicBool::new(false);
+    // the plan's models, listed at the sign-in, go with it (task 941)
+    let listed = dir.path().join(crate::harness::native::models::FILE);
+    std::fs::write(&listed, "[]").unwrap();
     f.answer_revoke(503);
     f.answer_revoke(200);
     assert_eq!(sign_out_at(&store, &stop, Duration::ZERO).unwrap(), "Signed out.");
+    assert!(!listed.exists());
     let sent = f.sent(REVOKE);
     assert_eq!(sent.len(), 2, "a 5xx is tried again");
     for (k, v) in [("token", "rt-1"), ("token_type_hint", "refresh_token"), ("client_id", CLIENT)] {

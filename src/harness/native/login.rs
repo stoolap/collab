@@ -189,8 +189,11 @@ impl Store {
     }
 
     /// The record written whole or not at all, readable by its owner only,
-    /// with this server's name.
+    /// with this server's name. Signed out, the models listed go with it.
     fn write(&self, rec: &Record) -> Result<(), String> {
+        if rec.access_token.is_none() {
+            let _ = std::fs::remove_file(self.dir.join(super::models::FILE));
+        }
         let rec = &Record { issuer: Some(self.issuer.clone()), ..rec.clone() };
         let write = || -> io::Result<()> {
             make_dir(&self.dir)?;
@@ -463,7 +466,18 @@ pub fn sign_in(out: &mut dyn Write, browser: bool, stop: &AtomicBool) -> Result<
         }
     });
     let said = sign_in_at(&store, &l, &rx, out, |url| browser && open(url), stop)?;
-    writeln!(out, "{said}").map_err(|e| e.to_string())
+    writeln!(out, "{said}").map_err(|e| e.to_string())?;
+    // the models the plan lists, once: a failure keeps the sign-in
+    if store.read()?.is_some_and(|r| r.scopes.iter().any(|s| s == DIRECT)) {
+        let listed = super::auth::login().and_then(|(url, mut login)| super::models::refresh(&url, &mut *login, stop));
+        let said = match listed {
+            Ok(ms) if ms.is_empty() => "The plan lists no model for native members.".to_owned(),
+            Ok(ms) => format!("Native models: {}.", ms.iter().map(|m| format!("{} (native/{})", m.display_name, m.slug)).collect::<Vec<_>>().join(", ")),
+            Err(e) => format!("{e}; the sign-in is kept, and a native member's start lists them again."),
+        };
+        writeln!(out, "{said}").map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// The sign-in on `l` or `paste`, its steps written to `out`; `open`

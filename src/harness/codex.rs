@@ -33,6 +33,7 @@ pub(super) const FEATURES: super::Features = super::Features {
     prefix: "openai/",
     icon: "provider:openai",
     models: &["openai/gpt-6.2-astra", "openai/gpt-6.2-sol", "openai/gpt-6-luna"],
+    listed: None,
     versions: &[],
     bare_aliases: false,
     diff_by_command: true,

@@ -297,7 +297,13 @@ pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str, room: Option
     let needs = runs.map_or(0, |r| r.chars().count()) + 4 + 2 + 12 + if owned.is_some() { 8 } else { 0 };
     if let Some(m) = model.filter(|_| room.is_some_and(|w| needs > w)) {
         // a Codex id is its own family in the list: no shorter
-        let family = crate::tui::model_ids().find(|f| m.contains(*f)).map(|f| f.split_once('/').map_or(f, |(_, name)| name)).filter(|&f| Some(f) != runs);
+        let family = crate::tui::model_ids()
+            .find(|f| m.contains(f.as_str()))
+            .and_then(|f| {
+                let name = f.split_once('/').map_or(f.as_str(), |(_, name)| name);
+                m.find(name).map(|at| &m[at..at + name.len()])
+            })
+            .filter(|&f| Some(f) != runs);
         runs = Some(family.unwrap_or_else(|| m.rsplit(['-', '/']).next().unwrap_or(m)));
     }
     if let Some(runs) = runs {

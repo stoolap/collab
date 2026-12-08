@@ -38,13 +38,13 @@ use crate::agents::AgentEvent;
 use crate::harness::{Answer, Features, Harness, Launch, SideAnswer, SideQuestion, SideRun, Started, Turn};
 use crate::store::{self, Session};
 
-/// Hidden from the pickers until the pilot (task 874): no model is listed,
-/// and `accepts` takes none, so only a member kept as `native/<model>`
-/// runs here.
+/// Its models are the ones the signed-in plan lists (task 941): with no
+/// sign-in, the pickers show none and `accepts` takes none.
 pub(crate) const FEATURES: Features = Features {
     prefix: "native/",
     icon: "provider:openai",
     models: &[],
+    listed: Some(super::models::listed),
     versions: &[],
     bare_aliases: true,
     diff_by_command: true,
@@ -215,6 +215,11 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     let cut = Arc::new(AtomicU64::new(0));
     let (tx, flag, cut_) = (tx.clone(), stop.clone(), cut.clone());
     let thread = std::thread::Builder::new().name(format!("native-{}", l.name)).spawn(move || {
+        let mut own = own;
+        // the models the plan lists, once as it starts (fable #9487): a
+        // failure keeps the list before; a login's or the service's shows
+        // in its first turn
+        let _ = super::models::refresh(&url, &mut *own.login, &flag);
         let _ = tx.send((ix, AgentEvent::Session(own.session.clone())));
         if let Some(why) = gone {
             let _ = tx.send((ix, AgentEvent::SessionGone(why)));
@@ -389,7 +394,7 @@ fn run(
             continue;
         };
         // the window comes with the model list (task 941)
-        let set = Settings { model, effort: effort.as_deref(), mode: &mode, window: None };
+        let set = Settings { model, effort: effort.as_deref(), mode: &mode, window: super::models::window(model) };
         let done = catch_unwind(AssertUnwindSafe(|| turn(&mut own, text.as_deref(), &set, &tools, &mut items, answers, stop, emit)));
         if done.is_err() {
             emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: "the native member failed in its turn (a panic)".into() });
@@ -425,10 +430,11 @@ fn turn(
         auto: own.auto,
     };
     // the turn's end waits for its reply's id: collab takes a turn's
-    // rewind point at its end
+    // rewind point at its end; it gives the screen the model's window
     let mut end = None;
+    let window = set.window.unwrap_or(0);
     let mut hold = |e: AgentEvent| match e {
-        AgentEvent::TurnEnd { .. } => end = Some(e),
+        AgentEvent::TurnEnd { is_error, cost, error, .. } => end = Some(AgentEvent::TurnEnd { is_error, cost, window, error }),
         e => emit(e),
     };
     match text {

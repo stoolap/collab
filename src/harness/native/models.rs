@@ -1,0 +1,234 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! The models a native member can run (task 941): the list the service
+//! gives the signed-in account (GET /models, codex-rs's `ModelsResponse`),
+//! kept in collab's home for the pickers. It is read only when
+//! `collab login codex` ends and when a native member starts, never on its
+//! own (fable #9487): no request goes to the account unasked.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, SystemTime};
+
+use serde::{Deserialize, Serialize};
+
+use super::auth::Login;
+use super::http;
+
+/// The kept list, in collab's home: a cache, removed at sign-out.
+pub(super) const FILE: &str = "codex-models.json";
+/// The most of the service's answer read: it is near 1 MB of prompts.
+const MAX: usize = 8 << 20;
+/// How long the service may stay silent.
+const IDLE: Duration = Duration::from_secs(30);
+
+/// A model the account lists.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Model {
+    /// The name a request's `model` field carries.
+    pub slug: String,
+    /// The name the screens show.
+    pub display_name: String,
+    /// Its context window in tokens, when the service says it.
+    pub window: Option<u64>,
+}
+
+/// A model as the service lists it: the fields read, the rest ignored.
+#[derive(Deserialize)]
+struct Listed {
+    slug: String,
+    #[serde(default)]
+    display_name: String,
+    visibility: Option<String>,
+    context_window: Option<u64>,
+    max_context_window: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct Listing {
+    models: Vec<Listed>,
+}
+
+/// The models of the service's answer `text` that a picker shows:
+/// visibility "list"; one with none is not shown (fable #9487).
+fn parse(text: &str) -> Result<Vec<Model>, String> {
+    let all: Listing = serde_json::from_str(text).map_err(|e| format!("native: the models list is not as codex-rs reads it: {e}"))?;
+    Ok(all
+        .models
+        .into_iter()
+        .filter(|m| m.visibility.as_deref() == Some("list"))
+        .map(|m| Model {
+            display_name: if m.display_name.is_empty() { m.slug.clone() } else { m.display_name },
+            window: m.context_window.or(m.max_context_window),
+            slug: m.slug,
+        })
+        .collect())
+}
+
+/// Reads the list from the service at `url` with `login`'s token, once,
+/// and keeps it. A failure keeps the old list: no request is tried again.
+pub fn refresh(url: &str, login: &mut dyn Login, stop: &AtomicBool) -> Result<Arc<[Model]>, String> {
+    let home = crate::paths::collab_home().map_err(|e| format!("native: no home for collab: {e}"))?;
+    refresh_in(&home, url, login, stop)
+}
+
+/// `refresh`, the list kept in `home`.
+fn refresh_in(home: &Path, url: &str, login: &mut dyn Login, stop: &AtomicBool) -> Result<Arc<[Model]>, String> {
+    let token = login.access(stop)?;
+    let bearer = format!("Bearer {token}");
+    let fail = |e: http::Error| format!("native: the models list: {e}");
+    let mut res = http::get(&format!("{url}/models"), &[("Authorization", &bearer), ("User-Agent", http::USER_AGENT)], stop, IDLE).map_err(fail)?;
+    if res.status != 200 {
+        return Err(format!("native: the models list failed (HTTP {})", res.status));
+    }
+    let list: Arc<[Model]> = parse(&res.text(MAX).map_err(fail)?)?.into();
+    // written whole or not at all
+    let write = || -> std::io::Result<()> {
+        std::fs::create_dir_all(home)?;
+        let mut tmp = tempfile::NamedTempFile::new_in(home)?;
+        serde_json::to_writer(&mut tmp, &*list).map_err(std::io::Error::from)?;
+        tmp.persist(home.join(FILE)).map_err(|e| e.error)?;
+        Ok(())
+    };
+    write().map_err(|e| format!("{FILE}: {e}"))?;
+    Ok(list)
+}
+
+/// The kept list, read again only when its file changed; empty with no
+/// file: never listed, or signed out.
+pub fn kept() -> Arc<[Model]> {
+    crate::paths::collab_home().map_or_else(|_| Arc::from([]), |h| kept_at(&h.join(FILE)))
+}
+
+fn kept_at(path: &Path) -> Arc<[Model]> {
+    /// The file read last, as it was then, and its list.
+    type Read = (PathBuf, SystemTime, Arc<[Model]>);
+    static KEPT: Mutex<Option<Read>> = Mutex::new(None);
+    let Ok(at) = std::fs::metadata(path).and_then(|m| m.modified()) else { return Arc::from([]) };
+    let mut k = KEPT.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some((p, t, list)) = &*k
+        && p == path
+        && *t == at
+    {
+        return list.clone();
+    }
+    let list: Arc<[Model]> = std::fs::read(path).ok().and_then(|b| serde_json::from_slice::<Vec<Model>>(&b).ok()).unwrap_or_default().into();
+    *k = Some((path.to_owned(), at, list.clone()));
+    list
+}
+
+/// The kept models as the pickers take them: each slug and display name.
+pub fn listed() -> Vec<(String, String)> {
+    kept().iter().map(|m| (m.slug.clone(), m.display_name.clone())).collect()
+}
+
+/// Model `slug`'s context window, as the kept list says.
+pub fn window(slug: &str) -> Option<u64> {
+    kept().iter().find(|m| m.slug == slug).and_then(|m| m.window)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_listed_models_are_shown_with_their_window() {
+        let text = serde_json::json!({"models": [
+            {"slug": "gpt-6.2-sol", "display_name": "GPT-6.2 Sol", "visibility": "list", "context_window": 500000, "max_context_window": 872000, "shell_type": "x"},
+            {"slug": "gpt-hidden", "display_name": "Hidden", "visibility": "hide", "context_window": 1},
+            {"slug": "gpt-none", "display_name": "None", "visibility": "none"},
+            {"slug": "gpt-unsaid", "display_name": "Unsaid"},
+            {"slug": "gpt-max", "visibility": "list", "max_context_window": 9},
+        ]})
+        .to_string();
+        let ms = parse(&text).unwrap();
+        assert_eq!(
+            ms,
+            [
+                Model { slug: "gpt-6.2-sol".into(), display_name: "GPT-6.2 Sol".into(), window: Some(500_000) },
+                Model { slug: "gpt-max".into(), display_name: "gpt-max".into(), window: Some(9) },
+            ]
+        );
+        assert!(parse("[]").is_err() && parse(r#"{"models": 1}"#).is_err());
+    }
+
+    #[test]
+    fn a_listed_model_is_accepted_and_no_other() {
+        fn one() -> Vec<(String, String)> {
+            vec![("gpt-x".into(), "X".into())]
+        }
+        let f = crate::harness::Features { listed: Some(one), ..super::super::member::FEATURES };
+        assert!(f.accepts("native/gpt-x") && !f.accepts("native/gpt-y") && !f.accepts("native/"));
+    }
+
+    /// Pilot A's record (939) in codex-rs's `ModelsResponse` envelope, with
+    /// the fields it did not keep: `display_name` from the slug, and
+    /// `visibility` "list" but for astra, "hide".
+    fn listing() -> String {
+        let record: Vec<serde_json::Value> = serde_json::from_str(include_str!("../../../tests/fixtures/native_models.json")).unwrap();
+        let models: Vec<_> = record
+            .into_iter()
+            .map(|mut m| {
+                let slug = m["slug"].as_str().unwrap().to_owned();
+                m["display_name"] = slug.to_uppercase().into();
+                m["visibility"] = if slug == "gpt-6.2-astra" { "hide" } else { "list" }.into();
+                m
+            })
+            .collect();
+        serde_json::json!({ "models": models }).to_string()
+    }
+
+    /// A fake service answering one request with `status` and `body`; the
+    /// request's head comes on the receiver.
+    fn serve(status: u16, body: String) -> (String, std::sync::mpsc::Receiver<String>) {
+        use std::io::{BufRead, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", l.local_addr().unwrap());
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let mut r = std::io::BufReader::new(s.try_clone().unwrap());
+            let mut head = String::new();
+            while r.read_line(&mut head).unwrap() > 2 && !head.ends_with("\r\n\r\n") {}
+            tx.send(head).unwrap();
+            write!(s, "HTTP/1.1 {status} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+        });
+        (url, rx)
+    }
+
+    #[test]
+    fn the_list_is_read_once_kept_and_gives_the_window() {
+        let home = tempfile::tempdir().unwrap();
+        let stop = AtomicBool::new(false);
+        let (url, head) = serve(200, listing());
+        let list = refresh_in(home.path(), &url, &mut super::super::auth::Token("fake-token".into()), &stop).unwrap();
+        let head = head.recv().unwrap();
+        assert!(head.starts_with("GET /v1/models HTTP/1.1\r\n") && head.contains("\r\nAuthorization: Bearer fake-token\r\n"), "{head}");
+        let slugs: Vec<&str> = list.iter().map(|m| m.slug.as_str()).collect();
+        assert!(slugs.contains(&"gpt-6.2-sol") && !slugs.contains(&"gpt-6.2-astra"), "{slugs:?}");
+        let kept = kept_at(&home.path().join(FILE));
+        assert_eq!(*kept, *list);
+        let sol = kept.iter().find(|m| m.slug == "gpt-6.2-sol").unwrap();
+        assert_eq!((sol.display_name.as_str(), sol.window), ("GPT-6.2-SOL", Some(500_000)));
+
+        // a refusal keeps the list before and is not tried again
+        let (url, head) = serve(401, "{}".into());
+        let why = refresh_in(home.path(), &url, &mut super::super::auth::Token("fake-token".into()), &stop).unwrap_err();
+        assert!(why.contains("HTTP 401"), "{why}");
+        head.recv().unwrap();
+        assert_eq!(*kept_at(&home.path().join(FILE)), *list);
+    }
+}

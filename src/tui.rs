@@ -734,9 +734,30 @@ pub(crate) const NAME_FILE: &str = "name";
 /// its work, when the person gave it no name.
 pub(crate) const TITLE_FILE: &str = "title";
 
-/// Each program's suggested models in picker order, then the group's default.
-fn model_ids() -> impl Iterator<Item = &'static str> {
-    harness::Kind::ALL.into_iter().flat_map(|k| k.features().models.iter().copied()).chain(["default"])
+/// Each program's suggested models in picker order, each followed by the
+/// ones its service lists, then the group's default.
+fn model_ids() -> impl Iterator<Item = String> {
+    harness::Kind::ALL
+        .into_iter()
+        .flat_map(|k| {
+            let f = k.features();
+            let listed = f.listed.map(|l| l()).unwrap_or_default();
+            f.models.iter().map(|m| (*m).to_owned()).chain(listed.into_iter().map(move |(m, _)| format!("{}{m}", f.prefix)))
+        })
+        .chain(["default".to_owned()])
+}
+
+/// The name a listed model's service gives it: "GPT-6.2 Sol".
+fn model_name(m: &str) -> Option<String> {
+    let f = harness::Kind::of(Some(m)).features();
+    let typed = f.typed(m);
+    f.listed?().into_iter().find(|(id, _)| id == typed).map(|(_, name)| name)
+}
+
+/// Why no native model is listed, when none is: the plan's list comes
+/// with a sign-in.
+fn unlisted() -> Option<&'static str> {
+    harness::native::models::kept().is_empty().then_some("native/… after `collab login codex` lists the plan's models")
 }
 
 /// Whether /model and /spawn accept this choice.
@@ -757,9 +778,9 @@ fn typed(m: &str) -> &str {
 
 /// The models by their shown names, for a usage line.
 fn models_shown(default: bool) -> String {
-    let choices = model_ids().filter(|m| default || *m != "default").map(shown);
+    let choices = model_ids().filter(|m| default || m != "default").map(|m| shown(&m));
     let custom = harness::Kind::ALL.into_iter().map(|k| k.features()).filter(|f| !f.bare_aliases).map(|f| format!("{}…", f.prefix));
-    choices.chain(custom).collect::<Vec<_>>().join(", ")
+    choices.chain(custom).chain(unlisted().map(str::to_owned)).collect::<Vec<_>>().join(", ")
 }
 
 /// The effort levels a member can think at (/effort), least first; default:
@@ -3506,7 +3527,7 @@ impl App {
                 KeyCode::Up => self.panel = Some((Panel::Members, at.saturating_sub(1))),
                 KeyCode::Down => self.panel = Some((Panel::Members, (at + 1).min(model_ids().count() as u16 - 1))),
                 KeyCode::Enter => {
-                    self.on_msg(tsp::Msg::SetModel(i, model_ids().nth(at as usize).unwrap_or("default").to_owned()));
+                    self.on_msg(tsp::Msg::SetModel(i, model_ids().nth(at as usize).unwrap_or_else(|| "default".into())));
                 }
                 KeyCode::Left | KeyCode::Right => {
                     let to = if k.code == KeyCode::Left { effort.saturating_sub(1) } else { (effort + 1).min(efforts.len() - 1) };
@@ -3570,7 +3591,7 @@ impl App {
                 }
                 KeyCode::Enter if rows > 0 => {
                     let m = match open {
-                        Panel::Model(_) => tsp::Msg::Model(model_ids().nth(at).unwrap_or("default").to_owned()),
+                        Panel::Model(_) => tsp::Msg::Model(model_ids().nth(at).unwrap_or_else(|| "default".into())),
                         Panel::Effort(_) => tsp::Msg::Effort(self.efforts(i)[at].to_owned()),
                         _ => tsp::Msg::Rewind((turns - 1 - at).to_string()),
                     };
@@ -6970,9 +6991,12 @@ impl App {
             .enumerate()
             .map(|(n, m)| {
                 let mark = if m == model { Span::styled(" ✓ ", Style::default().fg(Color::Green)) } else { Span::raw("   ") };
-                let detail =
-                    if m == "default" { self.opts.model.as_ref().map_or("Claude Code's own".to_owned(), |d| format!("collab's: {d}")) } else { String::new() };
-                let line = Line::from(vec![mark, Span::raw(format!("{:<21}", shown(m))), Span::styled(detail, dim)]);
+                let detail = if m == "default" {
+                    self.opts.model.as_ref().map_or("Claude Code's own".to_owned(), |d| format!("collab's: {d}"))
+                } else {
+                    model_name(&m).unwrap_or_default()
+                };
+                let line = Line::from(vec![mark, Span::raw(format!("{:<21}", shown(&m))), Span::styled(detail, dim)]);
                 if n == at { line.patch_style(Modifier::REVERSED) } else { line }
             })
             .collect();
@@ -7029,7 +7053,7 @@ impl App {
         f.render_widget(Paragraph::new(rows).block(Block::default().borders(Borders::RIGHT).border_style(dim)), models);
         // a click on a member picks it, as Tab; on a model it switches to it
         self.hit_rows(rail, 0, 1, members.iter().map(|(_, a)| Some(tsp::Msg::Crew(a.name.clone()))));
-        self.hit_rows(models, 0, 1, model_ids().map(|m| Some(tsp::Msg::SetModel(i, m.to_owned()))));
+        self.hit_rows(models, 0, 1, model_ids().map(|m| Some(tsp::Msg::SetModel(i, m))));
         // a click on a level, on its bar or its name, sets it
         if bar_row + 2 <= models.height {
             for (n, &e) in efforts.iter().enumerate() {
@@ -7061,17 +7085,21 @@ impl App {
                 let on = a.model.as_deref().unwrap_or("default");
                 let rows = model_ids()
                     .map(|m| {
-                        let mut detail = match m {
+                        let mut detail = match m.as_str() {
                             "default" => self.opts.model.as_ref().map_or("Claude Code's own".to_owned(), |d| format!("collab's: {d}")),
-                            _ => String::new(),
+                            _ => model_name(&m).unwrap_or_default(),
                         };
                         if m == on {
                             detail = if detail.is_empty() { "now".into() } else { format!("{detail} · now") };
                         }
-                        Line::from(vec![mark(m == on), Span::raw(format!("{:<21}", shown(m))), Span::styled(detail, dim)])
+                        Line::from(vec![mark(m == on), Span::raw(format!("{:<21}", shown(&m))), Span::styled(detail, dim)])
                     })
                     .collect();
-                (format!(" Model · @{} ", a.name), format!("Runs on {}; a switch starts its prompt cache cold", self.model_of(i)), rows)
+                let mut sub = format!("Runs on {}; a switch starts its prompt cache cold", self.model_of(i));
+                if let Some(why) = unlisted() {
+                    sub = format!("{sub}; {why}");
+                }
+                (format!(" Model · @{} ", a.name), sub, rows)
             }
             Panel::Effort(_) => {
                 let on = a.effort.as_deref().unwrap_or("default");

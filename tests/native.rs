@@ -49,6 +49,7 @@ struct Fake {
     replies: Arc<Mutex<VecDeque<Reply>>>,
     heads: Arc<Mutex<Vec<String>>>,
     bodies: Arc<Mutex<Vec<String>>>,
+    lists: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Fake {
@@ -57,11 +58,12 @@ impl Fake {
         let url = format!("http://{}/v1", l.local_addr().unwrap());
         let replies = Arc::new(Mutex::new(VecDeque::new()));
         let (heads, bodies) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(Vec::new())));
-        let (r, h, b) = (replies.clone(), heads.clone(), bodies.clone());
+        let lists = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let (r, h, b, l1) = (replies.clone(), heads.clone(), bodies.clone(), lists.clone());
         std::thread::spawn(move || {
             for s in l.incoming() {
                 let Ok(mut s) = s else { return };
-                let (r, h, b) = (r.clone(), h.clone(), b.clone());
+                let (r, h, b, l2) = (r.clone(), h.clone(), b.clone(), l1.clone());
                 // a held stream does not hold the next request
                 std::thread::spawn(move || {
                     let mut rd = BufReader::new(s.try_clone().unwrap());
@@ -78,6 +80,18 @@ impl Fake {
                             break;
                         }
                         head.push_str(&line);
+                    }
+                    // the models list a member reads as it starts, as
+                    // codex-rs's ModelsResponse has it: kept apart, counted
+                    if head.starts_with("GET /v1/models ") {
+                        let models = serde_json::json!({"models": [
+                            {"slug": "gpt-test", "display_name": "GPT Test", "visibility": "list", "context_window": 123456, "shell_type": "shell_command"},
+                            {"slug": "gpt-hidden", "display_name": "Hidden", "visibility": "hide", "context_window": 1},
+                        ]})
+                        .to_string();
+                        l2.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        let _ = write!(s, "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{models}", models.len());
+                        return;
                     }
                     let mut body = vec![0; len];
                     rd.read_exact(&mut body).unwrap();
@@ -104,7 +118,12 @@ impl Fake {
                 });
             }
         });
-        Fake { url, replies, heads, bodies }
+        Fake { url, replies, heads, bodies, lists }
+    }
+
+    /// How many models lists were asked for.
+    fn lists(&self) -> usize {
+        self.lists.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     fn head(&self, n: usize) -> String {
@@ -228,6 +247,12 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     fake.then(Reply::Sse(answer("PONG")));
     let (text, failed) = tell(&mut a, "Reply with PONG.", &paths, &opts, &tx, &rx);
     assert!(failed.is_none() && text.contains("PONG"), "turn: {text:?} {failed:?}");
+    // the models list, read once as it started and kept: the model's
+    // window is the list's, a hidden model is not listed (task 941)
+    assert_eq!(fake.lists(), 1);
+    let listed = collab::harness::native::models::listed();
+    assert_eq!(listed, [("gpt-test".to_owned(), "GPT Test".to_owned())]);
+    assert_eq!(a.window, 123_456);
     let session = a.session.clone().expect("no session");
     let mut online = String::new();
     hub.online(&mut online);
