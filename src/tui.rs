@@ -2223,7 +2223,7 @@ impl App {
             // the person's own post: a turn they may want a next message
             // after; collab's wakes cost a guess for no one (fable #9972)
             if p.author == human {
-                self.agents[i].suggest_due = Some(human.clone());
+                self.agents[i].asked.push((p.id, human.clone()));
             }
             self.tell(i, p.id, text);
         }

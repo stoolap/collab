@@ -1539,10 +1539,68 @@ fn only_the_person_s_post_asks_for_a_suggestion_after_the_turn() {
         about: Default::default(),
     };
     app.posted(post(1, "bob", "alice"));
-    assert_eq!(app.agents[0].suggest_due, None);
+    assert!(app.agents[0].asked.is_empty());
     app.posted(post(2, "semih", "bob"));
-    assert_eq!(app.agents[1].suggest_due.as_deref(), Some("semih"));
-    assert_eq!(app.agents[0].suggest_due, None);
+    assert_eq!(app.agents[1].asked, [(2, "semih".to_owned())]);
+    assert!(app.agents[0].asked.is_empty());
+}
+
+/// A process that keeps each turn's `suggest`.
+struct Suggests(std::sync::Arc<std::sync::Mutex<Vec<Option<String>>>>);
+
+impl crate::harness::Harness for Suggests {
+    fn send(&mut self, _: &str, turn: &crate::harness::Turn) -> std::io::Result<()> {
+        self.0.lock().unwrap().push(turn.suggest.map(str::to_owned));
+        Ok(())
+    }
+    fn compact(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn interrupt(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn set_model(&mut self, _: Option<&str>) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn set_effort(&mut self, _: Option<&str>) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn set_mode(&mut self, _: &str) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn answer(&mut self, _: &str, _: crate::harness::Answer) -> std::io::Result<()> {
+        Ok(())
+    }
+    fn kill(&mut self) {}
+    fn wait(&mut self) {}
+}
+
+/// nativereviewer #10099: held through /pause, a member's notice and then
+/// the person's post go as two turns; only the person's one guesses.
+#[test]
+fn the_turn_that_carries_the_person_s_post_is_the_one_that_guesses() {
+    let mut app = App::offline(&["alice"]);
+    let turns = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    app.agents[0].run_on(Box::new(Suggests(turns.clone())));
+    app.agents[0].status = Status::Idle;
+    app.pause(true);
+    for (id, author) in [(1, "bob"), (2, "semih")] {
+        app.posted(Posted {
+            id,
+            author: author.into(),
+            kind: "say".into(),
+            body: "@alice look".into(),
+            mentions: vec!["alice".into()],
+            about: Default::default(),
+        });
+    }
+    app.pause(false);
+    // the notice's turn runs; the person's post waits for its end
+    assert_eq!(*turns.lock().unwrap(), [None]);
+    app.agents[0].status = Status::Idle;
+    app.agents[0].flush(0, || None).unwrap();
+    assert_eq!(*turns.lock().unwrap(), [None, Some("semih".to_owned())]);
+    assert!(app.agents[0].asked.is_empty());
 }
 
 #[test]

@@ -364,9 +364,10 @@ pub struct Agent {
     /// The ChatGPT plan's usage limit stopped its last turn: what comes
     /// waits in `queue` until the person chooses Retry (task 958).
     pub limited: bool,
-    /// The person whose post its next message carries: after that turn
-    /// the member may guess their next message (task 978).
-    pub suggest_due: Option<String>,
+    /// The person's posts told to it and not yet sent, each with the
+    /// person: the turn that carries one may end with a guess at their
+    /// next message (task 978).
+    pub asked: Vec<(i64, String)>,
     /// Whether its next message, collab's own word, carries its read too
     /// (a restart's wake), or else asks for one.
     pub read_due: bool,
@@ -429,7 +430,7 @@ impl Agent {
             joining: None,
             opening: false,
             limited: false,
-            suggest_due: None,
+            asked: Vec::new(),
             read_due: false,
             brief_due: false,
             compact_due: false,
@@ -526,10 +527,34 @@ impl Agent {
                 if self.resuming {
                     self.first = Some(text.clone());
                 }
-                self.send_user(&text)
+                let suggest = self.asker(&[about]);
+                self.send_user(&text, suggest)
             }
-            Status::Idle => self.send_user(&text),
+            Status::Idle => {
+                let suggest = self.asker(&[about]);
+                self.send_user(&text, suggest)
+            }
         }
+    }
+
+    /// Runs it on `proc`, a test's.
+    #[cfg(test)]
+    pub(crate) fn run_on(&mut self, proc: Box<dyn Harness>) {
+        self.proc = Some(proc);
+    }
+
+    /// The person whose post among `ids` it is sent now, if any; those
+    /// posts leave `asked`.
+    fn asker(&mut self, ids: &[i64]) -> Option<String> {
+        let mut who = None;
+        self.asked.retain(|(id, human)| {
+            let sent = ids.contains(id);
+            if sent {
+                who = Some(human.clone());
+            }
+            !sent
+        });
+        who
     }
 
     /// After a turn: sends what was queued meanwhile, as one message,
@@ -549,17 +574,21 @@ impl Agent {
             return self.ask_context();
         }
         let mut fresh = std::mem::take(&mut self.queue);
-        // 0: collab's own word, about no message, always goes
+        // 0: collab's own word, about no message, always goes; a post of
+        // the person's it read in that turn asks for no guess
+        let (sent, read_in_turn): (Vec<i64>, Vec<i64>) = fresh.iter().map(|(id, _)| *id).partition(|id| *id == 0 || *id > seen);
+        self.asker(&read_in_turn);
         fresh.retain(|(id, _)| *id == 0 || *id > seen);
         if fresh.is_empty() {
             return Ok(());
         }
+        let suggest = self.asker(&sent);
         let due = std::mem::take(&mut self.read_due);
         let text = match (due || fresh.iter().any(|(id, _)| *id > 0)).then(read).flatten() {
             Some(r) => woken(&fresh, &r),
             None => fresh.into_iter().map(|(_, t)| t).collect::<Vec<_>>().join("\n\n") + if due { READ_FIRST } else { "" },
         };
-        self.send_user(&text)
+        self.send_user(&text, suggest)
     }
 
     /// A repeat compaction should reclaim enough to justify reading the
@@ -625,7 +654,9 @@ impl Agent {
         }
     }
 
-    fn send_user(&mut self, text: &str) -> io::Result<()> {
+    /// Sends `text` as its next turn; `suggest`, the person whose post it
+    /// carries, makes that turn end with a guess at their next message.
+    fn send_user(&mut self, text: &str, suggest: Option<String>) -> io::Result<()> {
         let briefed;
         let text = if self.brief_due {
             briefed = format!("{}\n\n{text}", self.brief_note);
@@ -633,7 +664,6 @@ impl Agent {
         } else {
             text
         };
-        let suggest = self.suggest_due.take();
         let turn = harness::Turn { model: self.model.as_deref(), effort: self.effort.as_deref(), planning: self.planning, suggest: suggest.as_deref() };
         running(&mut self.proc)?.send(text, &turn)?;
         self.brief_due = false;
@@ -2378,7 +2408,7 @@ mod tests {
             }
             let at = Instant::now();
             for _ in 0..rounds {
-                a.send_user(text).unwrap();
+                a.send_user(text, None).unwrap();
             }
             let took = at.elapsed();
             a.kill();
