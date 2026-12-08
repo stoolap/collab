@@ -108,11 +108,31 @@ struct Incomplete {
 /// POSTs `body`, a Responses request with `"stream": true`, to `url` and
 /// tells `on` each event until the response completes: then its usage.
 /// Ends with `Error::Stopped` once `stop` is set, `Error::Idle` after
-/// `idle` with nothing heard.
-pub fn stream(url: &str, headers: &[(&str, &str)], body: &[u8], stop: &AtomicBool, idle: Duration, mut on: impl FnMut(Event<'_>)) -> Result<Usage, Error> {
+/// `idle` with nothing heard; an event no longer than `EVENT_MAX`.
+pub fn stream(url: &str, headers: &[(&str, &str)], body: &[u8], stop: &AtomicBool, idle: Duration, on: impl FnMut(Event<'_>)) -> Result<Usage, Error> {
+    stream_upto(url, headers, body, stop, idle, EVENT_MAX, on)
+}
+
+/// The most one event's data may be, its lines together: a whole output
+/// item, a long file the model wrote among them.
+const EVENT_MAX: usize = 16 << 20;
+
+fn stream_upto(
+    url: &str,
+    headers: &[(&str, &str)],
+    body: &[u8],
+    stop: &AtomicBool,
+    idle: Duration,
+    event_max: usize,
+    mut on: impl FnMut(Event<'_>),
+) -> Result<Usage, Error> {
     let mut res = http::post(url, headers, body, stop, idle)?;
     if !(200..300).contains(&res.status) {
-        let text = res.text(16 << 10)?;
+        // the status is the answer; a body cut short still has it
+        let text = match res.text(16 << 10) {
+            Err(Error::Stopped) => return Err(Error::Stopped),
+            r => r.unwrap_or_default(),
+        };
         return Err(Error::Status(res.status, text));
     }
     let (mut line, mut data) = (Vec::with_capacity(4 << 10), Vec::with_capacity(4 << 10));
@@ -131,6 +151,9 @@ pub fn stream(url: &str, headers: &[(&str, &str)], body: &[u8], stop: &AtomicBoo
                 data.clear();
             }
         } else if let Some(d) = l.strip_prefix(b"data:") {
+            if data.len() + 1 + d.len() > event_max {
+                return Err(Error::Bad("an event of the stream is too long"));
+            }
             if !data.is_empty() {
                 data.push(b'\n');
             }
@@ -310,6 +333,63 @@ mod tests {
         let start = Instant::now();
         assert!(matches!(collect(&serve(hang), &AtomicBool::new(false), Duration::from_millis(400)).0, Err(Error::Idle)));
         assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn stopped_before_it_is_sent_nothing_is_sent() {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1/responses", l.local_addr().unwrap());
+        assert!(matches!(collect(&url, &AtomicBool::new(true), Duration::from_secs(10)).0, Err(Error::Stopped)));
+        l.set_nonblocking(true).unwrap();
+        assert_eq!(l.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock, "a connection was made");
+    }
+
+    #[test]
+    fn an_event_after_stop_is_not_told_though_it_is_read_in() {
+        let two = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"a\"}\n\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"b\"}\n\n";
+        // both events in one chunk, so in one buffer
+        let url = serve(move |s, _| chunked(s, two, 4096));
+        let stop = AtomicBool::new(false);
+        let mut got = Vec::new();
+        let r = stream(&url, &[], b"{}", &stop, Duration::from_secs(10), |e| {
+            if let Event::Text(t) = e {
+                got.push(t.to_owned());
+            }
+            stop.store(true, Ordering::Relaxed);
+        });
+        assert!(matches!(r, Err(Error::Stopped)), "{r:?}");
+        assert_eq!(got, ["a"]);
+    }
+
+    #[test]
+    fn an_event_of_many_lines_is_read_up_to_its_limit() {
+        let sse = "data: {\"type\":\ndata: \"response.output_text.delta\",\ndata: \"delta\":\"x\"}\n\ndata: {\"type\":\"response.completed\"}\n\n";
+        let run = |max| {
+            let url = serve(move |s, _| chunked(s, sse, 9));
+            let mut got = Vec::new();
+            let r = stream_upto(&url, &[], b"{}", &AtomicBool::new(false), Duration::from_secs(10), max, |e| {
+                if let Event::Text(t) = e {
+                    got.push(t.to_owned());
+                }
+            });
+            (r, got)
+        };
+        let (r, got) = run(80);
+        assert!(r.is_ok(), "{r:?}");
+        assert_eq!(got, ["x"]);
+        assert!(matches!(run(40).0, Err(Error::Bad(m)) if m.contains("too long")));
+    }
+
+    #[test]
+    fn a_long_error_body_of_one_line_keeps_its_status() {
+        let url = serve(|mut s, _| {
+            let body = "e".repeat(100_000);
+            write!(s, "HTTP/1.1 500 Internal Server Error\r\ncontent-length: {}\r\n\r\n{body}", body.len()).unwrap();
+        });
+        match collect(&url, &AtomicBool::new(false), Duration::from_secs(10)).0 {
+            Err(Error::Status(500, body)) => assert_eq!(body.len(), 16 << 10),
+            other => panic!("{other:?}"),
+        }
     }
 
     /// TLS to the real service, with no account: its 401 comes back.

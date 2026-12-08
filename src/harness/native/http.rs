@@ -103,6 +103,11 @@ struct Clock<'a> {
 }
 
 impl Clock<'_> {
+    /// `Error::Stopped` once /stop is set.
+    fn check(&self) -> Result<(), Error> {
+        if self.stop.load(Ordering::Relaxed) { Err(Error::Stopped) } else { Ok(()) }
+    }
+
     fn again(&self, e: io::Error) -> Result<(), Error> {
         match e.kind() {
             io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => {
@@ -181,6 +186,8 @@ fn split(url: &str) -> Result<(bool, &str, &str, u16, &str), Error> {
 pub fn post<'a>(url: &str, headers: &[(&str, &str)], body: &[u8], stop: &'a AtomicBool, idle: Duration) -> Result<Response<'a>, Error> {
     let (secure, authority, host, port, path) = split(url)?;
     let mut clock = Clock { stop, idle, heard: Instant::now() };
+    // stopped before it is sent: no connection at all
+    clock.check()?;
     let mut last = None;
     let mut sock = None;
     for addr in (host, port).to_socket_addrs()? {
@@ -223,6 +230,7 @@ pub fn post<'a>(url: &str, headers: &[(&str, &str)], body: &[u8], stop: &'a Atom
         }
     }
     head.extend_from_slice(b"\r\n");
+    clock.check()?;
     conn.write_all(&head)?;
     conn.write_all(body)?;
     conn.flush()?;
@@ -290,6 +298,18 @@ impl Response<'_> {
     /// A last line with no `\n` is a line.
     pub fn line(&mut self, out: &mut Vec<u8>) -> Result<bool, Error> {
         let start = out.len();
+        let more = self.upto(out, LINE_MAX + 1)?;
+        if out.len() - start > LINE_MAX {
+            return Err(Error::Bad("a line of the answer is too long"));
+        }
+        Ok(more)
+    }
+
+    /// The body's next line onto `out`, or its first `cap` bytes; false at
+    /// the body's end. Stopped, it reads no more.
+    fn upto(&mut self, out: &mut Vec<u8>, cap: usize) -> Result<bool, Error> {
+        self.clock.check()?;
+        let start = out.len();
         loop {
             let left = match self.framing {
                 Framing::Length(0) | Framing::Chunked(None) => return Ok(out.len() > start),
@@ -326,7 +346,8 @@ impl Response<'_> {
                 };
             }
             let buf = self.r.buffer();
-            let buf = &buf[..buf.len().min(usize::try_from(left).unwrap_or(usize::MAX))];
+            let room = (cap - (out.len() - start)).min(usize::try_from(left).unwrap_or(usize::MAX));
+            let buf = &buf[..buf.len().min(room)];
             let (n, done) = buf.iter().position(|b| *b == b'\n').map_or((buf.len(), false), |i| (i + 1, true));
             out.extend_from_slice(&buf[..n]);
             self.r.consume(n);
@@ -334,20 +355,21 @@ impl Response<'_> {
                 Framing::Length(l) | Framing::Chunked(Some(l)) => *l -= n as u64,
                 _ => {}
             }
-            if done {
+            if done || out.len() - start >= cap {
                 return Ok(true);
-            }
-            if out.len() - start > LINE_MAX {
-                return Err(Error::Bad("a line of the answer is too long"));
             }
         }
     }
 
-    /// The body as text, its first `max` bytes: an error's.
+    /// The body as text, its first `max` bytes at most: an error's.
     pub fn text(&mut self, max: usize) -> Result<String, Error> {
         let mut out = Vec::new();
-        while out.len() < max && self.line(&mut out)? {}
-        out.truncate(max);
+        while out.len() < max {
+            let room = max - out.len();
+            if !self.upto(&mut out, room)? {
+                break;
+            }
+        }
         Ok(String::from_utf8_lossy(&out).into_owned())
     }
 }
