@@ -299,6 +299,12 @@ fn view_cost() {
 fn tray_cost() {
     use std::sync::atomic::Ordering::Relaxed;
     let mut app = app();
+    let native = std::env::var("NATIVE").as_deref() == Ok("1");
+    if native {
+        app.agents[0].harness = crate::harness::Kind::Native;
+        app.agents[0].model = Some("native/gpt-6-sol".into());
+        app.agents[0].tokens = [16_000, 15_000, 324];
+    }
     for name in ["bob", "carol"] {
         app.agents.push(Agent::new(name, std::env::temp_dir(), None, None));
     }
@@ -321,6 +327,9 @@ fn tray_cost() {
     };
     measure("tray", &|| drop(app.tray("")));
     measure("status line", &|| drop(app.status_line(area)));
+    if native {
+        measure("tern Spend", &|| drop(app.spend()));
+    }
 }
 
 /// What the model pickers cost each frame with 20 native models kept
