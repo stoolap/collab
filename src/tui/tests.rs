@@ -982,16 +982,28 @@ fn a_codex_member_s_plan_mode_call_makes_its_next_turn_a_plan_mode_one() {
     // a Claude member has EnterPlanMode: the call does nothing to it
     app.agent_event(1, call("c0"));
     assert!(!app.agents[1].planning && app.agents[1].queue.is_empty());
+    let result = |id: &str, is_error: bool| AgentEvent::ToolResult { id: id.into(), is_error, text: String::new() };
+    app.agent_event(1, result("c0", false));
+    assert!(!app.agents[1].planning && app.agents[1].queue.is_empty());
     app.agents[0].harness = harness::Kind::Codex;
+    // a call collab refused (it could not keep the mode) leaves it as it was
     app.agent_event(0, call("c1"));
+    assert!(!app.agents[0].planning);
+    app.agent_event(0, result("c1", true));
+    assert!(!app.agents[0].planning && app.agents[0].queue.is_empty());
+    // a call that succeeds makes its next turn a plan mode one
+    app.agent_event(0, call("c2"));
+    app.agent_event(0, result("c2", false));
     assert!(app.agents[0].planning);
     assert_eq!(app.agents[0].queue, vec![(0, agents::PLAN_TURN.to_owned())]);
     // a second call queues no second turn
-    app.agent_event(0, call("c2"));
+    app.agent_event(0, call("c3"));
+    app.agent_event(0, result("c3", false));
     assert_eq!(app.agents[0].queue.len(), 1);
     // a native member calls it by its bare name
     app.agents[1].harness = harness::Kind::Native;
-    app.agent_event(1, AgentEvent::ToolUse { id: "c3".into(), name: "plan_mode".into(), input: serde_json::json!({}) });
+    app.agent_event(1, AgentEvent::ToolUse { id: "c4".into(), name: "plan_mode".into(), input: serde_json::json!({}) });
+    app.agent_event(1, result("c4", false));
     assert!(app.agents[1].planning);
     assert_eq!(app.agents[1].queue, vec![(0, agents::PLAN_TURN.to_owned())]);
 }
@@ -1022,6 +1034,18 @@ fn a_restart_between_the_plan_mode_call_and_the_plan_post_keeps_plan_mode() {
     crate::server::plan(&app.hub, "bea", "1. split the parser").unwrap();
     let last = app.hub.write(|s| s.last_ids()).unwrap().0;
     let id = (1..=last).rev().find(|&id| app.hub.write(|s| s.plan(id)).unwrap().is_some()).expect("no plan posted");
+    // a marker that cannot be removed keeps the plan waiting: no approval
+    // is kept that the next start would not see
+    let marker = crate::paths::planning_file(&app.paths.data, "bea");
+    std::fs::remove_file(&marker).unwrap();
+    std::fs::remove_dir(marker.parent().unwrap()).unwrap();
+    std::fs::write(marker.parent().unwrap(), "").unwrap();
+    assert_eq!(app.plan_settled(id, true), None);
+    assert!(app.hub.write(|s| s.planning("bea")).unwrap());
+    std::fs::remove_file(marker.parent().unwrap()).unwrap();
+    // a stop after the marker went and before the approval was kept: the
+    // plan still waits, so the next start finds her in plan mode
+    assert!(kept_planning(&app.paths, &app.hub, "bea"));
     assert_eq!(app.plan_settled(id, true), Some(true));
     assert!(!kept_planning(&app.paths, &app.hub, "bea"));
 }
@@ -4372,8 +4396,13 @@ fn a_renamed_member_keeps_its_task_and_conversation_under_its_new_name() {
     std::fs::write(&table, "a table").unwrap();
     app.usages.insert("alice".into(), Usage { model: "m".into(), used: 1, window: 2, rows: Vec::new() });
     app.set_role(0, Some(Role::Reviewer));
+    let marker = crate::paths::planning_file(&app.paths.data, "alice");
+    std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+    std::fs::write(&marker, "").unwrap();
     app.submit("/rename @alice ann");
     assert_eq!(app.agents[0].name, "ann");
+    // its plan mode marker goes with it
+    assert!(!marker.exists() && crate::paths::planning_file(&app.paths.data, "ann").exists());
     // its role goes with it, here and for the next start
     assert_eq!((app.hub.role("ann"), app.hub.role("alice")), (Some(Role::Reviewer), None));
     assert_eq!(app.paths.roles(), [("ann".into(), "reviewer".into())]);

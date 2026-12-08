@@ -375,6 +375,9 @@ pub struct Agent {
     /// Its plan from plan mode waits for its review and the user's
     /// approval: a process starts in plan mode until then.
     pub planning: bool,
+    /// Its plan_mode call that waits for its result: only a call that
+    /// succeeds puts it in plan mode.
+    pub plan_call: Option<String>,
     /// What its process runs, as its model said when it started.
     pub harness: Kind,
     /// The name it had until /rename: its next start tells it, once.
@@ -410,6 +413,7 @@ impl Agent {
             context_asked: false,
             stopped: false,
             planning: false,
+            plan_call: None,
             harness: Kind::default(),
             renamed_from: None,
             removed: false,

@@ -2383,25 +2383,27 @@ impl App {
     /// mode not yet approved, approved its author leaves plan mode, sent back
     /// it stays. Some(ok) then; None for any other message.
     fn plan_settled(&mut self, post: i64, ok: bool) -> Option<bool> {
-        let found = self.hub.write(|s| -> stoolap::Result<_> {
-            let Some((author, ..)) = s.plan(post)?.filter(|p| p.1 != "plan.approved") else { return Ok(None) };
-            s.set_plan(post, if ok { "plan.approved" } else { "plan.back" })?;
-            Ok(Some(author))
-        });
-        let author = match found {
-            Ok(Some(author)) => author,
-            Ok(None) => return None,
+        let author = match self.hub.write(|s| s.plan(post)) {
+            Ok(Some((author, step, _))) if step != "plan.approved" => author,
+            Ok(_) => return None,
             Err(e) => {
                 self.error(format!("could not settle plan #{post}: {e}"));
                 return None;
             }
         };
-        // approved: its plan_mode call holds it in plan mode no more
+        // approved: its plan_mode call holds it in plan mode no more. The
+        // marker goes before the approval is kept: a stop between them
+        // finds the plan waiting, and the person approves it again.
         if ok
             && let Err(e) = std::fs::remove_file(crate::paths::planning_file(&self.paths.data, &author))
             && e.kind() != std::io::ErrorKind::NotFound
         {
-            self.error(format!("could not take @{author} out of plan mode for the next start: {e}"));
+            self.error(format!("could not settle plan #{post}: its plan mode marker: {e}"));
+            return None;
+        }
+        if let Err(e) = self.hub.write(|s| s.set_plan(post, if ok { "plan.approved" } else { "plan.back" })) {
+            self.error(format!("could not settle plan #{post}: {e}"));
+            return None;
         }
         if ok
             && let Some(a) = self.agents.iter_mut().find(|a| a.name == author)
@@ -2731,10 +2733,10 @@ impl App {
             }
             AgentEvent::ToolUse { id, name: tool, input } => {
                 // a Codex member's way into plan mode: its next turn is one
-                // (a native member calls collab's tools by their bare name)
+                // once the call succeeds (a native member calls collab's
+                // tools by their bare name)
                 if (tool == "mcp__collab__plan_mode" || tool == "plan_mode") && self.agents[i].harness.features().plan_mode_tool && !self.agents[i].planning {
-                    self.agents[i].planning = true;
-                    self.agents[i].queue.push((0, agents::PLAN_TURN.into()));
+                    self.agents[i].plan_call = Some(id.clone());
                 }
                 if agents::is_quiet_tool(&tool) {
                     // a call still running stays what it is doing
@@ -2783,6 +2785,15 @@ impl App {
                 self.runs[i] = Some(ix);
             }
             AgentEvent::ToolResult { id, is_error, text } => {
+                // its plan_mode call kept the marker: its next turn is in
+                // plan mode; a refused call leaves its mode as it was
+                if self.agents[i].plan_call.as_ref() == Some(&id) {
+                    self.agents[i].plan_call = None;
+                    if !is_error && !self.agents[i].planning {
+                        self.agents[i].planning = true;
+                        self.agents[i].queue.push((0, agents::PLAN_TURN.into()));
+                    }
+                }
                 if let Some(key) = self.agents[i].calls.remove(&id) {
                     self.repeated(i, key, &text);
                 }
@@ -4883,21 +4894,25 @@ impl App {
         // the hub's roles already carry the new name
         let roles = self.hub.roles();
         let keep_roles = |paths: &Paths, roles: &[(String, Role)]| paths.keep_roles(roles.iter().map(|(n, r)| (n.as_str(), r.name())));
+        // its plan mode marker first: a stop after it finds the rename's
+        // record, and the next start moves the rest
         let kept = self
             .paths
-            .keep_members(&members)
+            .move_planning(old, new)
+            .and_then(|()| self.paths.keep_members(&members))
             .and_then(|()| self.paths.keep_picks(picks.iter().map(|(n, m, e)| (n.as_str(), *m, *e))))
             .and_then(|()| keep_roles(&self.paths, &roles));
         if let Err(e) = kept {
-            // the members and picks as they are, under the old name, kept
-            // again: one of them may have been written (Alice #8300); the
-            // roles, written last and whole, were not
+            // the marker, members and picks as they are, under the old
+            // name, kept again: one of them may have been written (Alice
+            // #8300); the roles, written last and whole, were not
             let members: Vec<String> = self.agents.iter().filter(|a| !a.removed).map(|a| a.name.clone()).collect();
             let back = self
                 .hub
                 .rename_member(new, old)
                 .map_err(|e| e.to_string())
                 .and_then(|()| agents::finish_tree(&self.paths, new, old))
+                .and_then(|()| self.paths.move_planning(new, old).map_err(|e| e.to_string()))
                 .and_then(|()| self.paths.keep_members(&members).map_err(|e| e.to_string()))
                 .and_then(|()| {
                     let picks = self.agents.iter().map(|a| (a.name.as_str(), a.model.as_deref(), a.effort.as_deref()));
@@ -4906,9 +4921,6 @@ impl App {
             return self.error(undone(&self.paths, back, format!("keeping the members: {e}")));
         }
         self.paths.end_rename();
-        if let Err(e) = self.paths.move_planning(old, new) {
-            self.error(format!("could not keep @{new}'s plan mode for the next start: {e}"));
-        }
         let a = &mut self.agents[i];
         new.clone_into(&mut a.name);
         a.dir = dir;
