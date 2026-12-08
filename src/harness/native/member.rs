@@ -447,12 +447,22 @@ fn turn(
         AgentEvent::TurnEnd { is_error, cost, error, .. } => end = Some(AgentEvent::TurnEnd { is_error, cost, window, error }),
         e => emit(e),
     };
+    // a new conversation begins with the decisions the user keeps, as a
+    // wrapped member's `initialize` gives them: an item of their own, kept
+    // before it is sent, so the instructions stay the same bytes for the
+    // session and a compaction can put them anew (task 945); one kept
+    // later comes as its notice in a read
+    if text.is_some() && items.is_empty() {
+        let standing = crate::server::standing_decisions(&own.store);
+        if !standing.is_empty() {
+            let it = item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": standing}]}));
+            match own.store.items_add(&own.session, std::slice::from_ref(&it)) {
+                Ok(()) => items.push(it),
+                Err(e) => crate::log!("collab: keeping @{}'s standing decisions: {e}", own.name),
+            }
+        }
+    }
     match text {
-        // a new conversation's first message carries the decisions the
-        // user keeps, as a wrapped member's `initialize` does: kept with
-        // it, so the instructions stay the same bytes for the session
-        // (task 945); one kept later comes as its notice in a read
-        Some(text) if items.is_empty() => m.turn(&format!("{}{text}", crate::server::standing_decisions(&own.store)), set, tools, items, &mut hold),
         Some(text) => m.turn(text, set, tools, items, &mut hold),
         None => {
             let error = m.compact(set, tools, items, false, &mut hold).err().unwrap_or_default();

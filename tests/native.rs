@@ -269,7 +269,8 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     let first = fake.body(0);
     let f = fields(&first);
     let said = input(&first);
-    assert!(said.len() == 1 && said[0].contains("Standing decisions") && said[0].contains("no sed in the worktree"), "{said:?}");
+    assert!(said.len() == 2 && said[0].contains("Standing decisions") && said[0].contains("no sed in the worktree"), "{said:?}");
+    assert!(said[1].contains(r#"Reply with PONG.""#) && !said[1].contains("Standing decisions"), "{said:?}");
     assert!(!f["instructions"].get().contains("no sed in the worktree"));
     assert_eq!(f["model"].get(), r#""gpt-test""#);
     assert_eq!(f["prompt_cache_key"].get(), format!("\"{session}\""));
@@ -476,5 +477,23 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     assert!(result.as_deref().is_some_and(|t| t.contains("stopped: the person stopped the turn")), "{result:?}");
     assert!(failed.is_none(), "a stopped turn is no error: {failed:?}");
     assert_eq!(fake.requests(), n + 1, "the stopped turn asked the model again");
+
+    // /compact: the first task of the session (/clear's above) stays word
+    // for word, and the decisions the user keeps now come once, beside
+    // the summary (945)
+    fake.then(Reply::Sse(answer("the work so far")));
+    a.compact().unwrap();
+    let (_, failed) = turn(&mut a, &rx, |_, _| {});
+    assert!(failed.is_none(), "compact: {failed:?}");
+    let n = fake.requests();
+    let (_, failed) = tell(&mut a, "Go on.", &paths, &opts, &tx, &rx);
+    assert!(failed.is_none(), "after compact: {failed:?}");
+    let after = input(&fake.body(n));
+    let count = |s: &str| after.iter().filter(|i| i.contains(s)).count();
+    assert_eq!(count(r#"do not hunt for.\n\nStart fresh.""#), 1, "{after:?}");
+    assert_eq!(count("Standing decisions"), 1, "{after:?}");
+    let standing = after.iter().position(|i| i.contains("Standing decisions")).unwrap();
+    assert!(after[standing].contains("no sed in the worktree") && after[standing].contains("commit with -F"), "{}", after[standing]);
+    assert!(after[standing + 1].contains("the work so far"), "{after:?}");
     a.kill();
 }
