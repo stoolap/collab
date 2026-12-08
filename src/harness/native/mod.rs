@@ -69,28 +69,49 @@ pub(crate) fn mark_low(url: &str, code: Option<&str>) {
 /// service's members make no suggestion (task 987).
 const GUESS_UP_TO: f64 = 0.8;
 
-/// The services whose last answer told a window of the plan used at
-/// GUESS_UP_TO or over.
-static HIGH: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+/// Each service's plan usage as its answers told it: the sign-in they came
+/// under (`sign_in` of Login), and each window's last value by its name.
+static USED: std::sync::Mutex<Vec<Used>> = std::sync::Mutex::new(Vec::new());
 
-/// Keeps what `url`'s answer told of the plan's usage; an answer that told
-/// none changes nothing.
-pub(crate) fn mark_used(url: &str, limits: &[crate::agents::Limit]) {
-    if limits.is_empty() {
-        return;
+struct Used {
+    url: String,
+    sign_in: Option<String>,
+    windows: Vec<(String, f64)>,
+}
+
+/// Keeps what `url`'s answer under `sign_in` told of the plan's usage, each
+/// window apart: a window it did not tell keeps its last value. Another
+/// sign-in's values go (astra #10862).
+pub(crate) fn mark_used(url: &str, sign_in: Option<String>, limits: &[crate::agents::Limit]) {
+    let mut used = USED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let i = match used.iter().position(|u| u.url == url) {
+        Some(i) => i,
+        None => {
+            used.push(Used { url: url.to_owned(), sign_in: sign_in.clone(), windows: Vec::new() });
+            used.len() - 1
+        }
+    };
+    let u = &mut used[i];
+    if u.sign_in != sign_in {
+        (u.sign_in, u.windows) = (sign_in, Vec::new());
     }
-    let mut high = HIGH.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    high.retain(|u| u != url);
-    if limits.iter().any(|l| l.used >= GUESS_UP_TO) {
-        high.push(url.to_owned());
+    for l in limits {
+        match u.windows.iter_mut().find(|(n, _)| *n == l.name) {
+            Some((_, v)) => *v = l.used,
+            None => u.windows.push((l.name.clone(), l.used)),
+        }
     }
 }
 
 /// Whether a request to `url` found the plan's usage low in this process,
-/// or its last answer told a window at GUESS_UP_TO or over.
-pub(crate) fn low(url: &str) -> bool {
-    let has = |m: &std::sync::Mutex<Vec<String>>| m.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().any(|u| u == url);
-    has(&LOW) || has(&HIGH)
+/// or a window's last value under `sign_in` is GUESS_UP_TO or over.
+pub(crate) fn low(url: &str, sign_in: Option<&str>) -> bool {
+    LOW.lock().unwrap_or_else(std::sync::PoisonError::into_inner).iter().any(|u| u == url)
+        || USED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .any(|u| u.url == url && u.sign_in.as_deref() == sign_in && u.windows.iter().any(|&(_, v)| v >= GUESS_UP_TO))
 }
 
 /// A call the model made to one of collab's own tools (post, read, task …).

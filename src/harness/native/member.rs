@@ -810,7 +810,7 @@ const GUESS_WORDS: usize = 20;
 /// failure, an empty or a long answer, and a plan whose usage is low this
 /// run or at 80% in a window give none, and nothing else happens.
 fn guess(own: &mut Own, human: &str, set: &Settings, items: &mut Vec<Box<RawValue>>, hint: &AtomicBool, emit: &mut dyn FnMut(AgentEvent)) {
-    if hint.load(Ordering::SeqCst) || super::low(&own.url) {
+    if hint.load(Ordering::SeqCst) || super::low(&own.url, own.login.sign_in().as_deref()) {
         return;
     }
     // the login under the sign-in: a guess never asks the person to sign in
@@ -970,6 +970,7 @@ impl Drop for Native {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
     use std::time::{Duration, Instant};
 
     /// A native member's thread on a fake login that never calls out: its
@@ -1340,32 +1341,71 @@ mod tests {
         drop(go);
         n.send("one", &FROM_SEMIH).unwrap();
         turn_and_next(&events, Duration::from_millis(500));
-        assert!(super::super::low(&url));
+        assert!(super::super::low(&url, None));
         n.send("two", &FROM_SEMIH).unwrap();
         let (_, next) = turn_and_next(&events, Duration::from_millis(500));
         assert!(next.is_none(), "{next:?}");
         assert_eq!(got.lock().unwrap().len(), 3);
     }
 
-    /// task 987: an answer that tells a window of the plan at 80% or over
-    /// stops the guesses; one that tells less starts them again.
+    /// A token whose sign-in the test names: another account's sign-in on
+    /// the same service.
+    struct Named(Arc<Mutex<&'static str>>);
+
+    impl Login for Named {
+        fn access(&mut self, _: &AtomicBool) -> Result<String, Failure> {
+            Ok("t".into())
+        }
+        fn refused(&mut self, _: &str, _: &AtomicBool) -> Result<bool, Failure> {
+            Ok(false)
+        }
+        fn sign_in(&self) -> Option<String> {
+            Some((*self.0.lock().unwrap()).to_owned())
+        }
+    }
+
+    /// task 987: while a window of the plan was last told at 80% or over,
+    /// no guess; an answer that tells only another window keeps it so;
+    /// one that tells it less starts them again (astra #10862). Another
+    /// sign-in's usage does not stop them.
     #[test]
     fn no_guess_while_a_plan_window_is_at_80_percent() {
         use super::super::turn::tests::{answer, server};
         let db = stoolap::Database::open_in_memory().unwrap();
         crate::store::init_schema(&db).unwrap();
-        let head =
-            |used: u32| format!("HTTP/1.1 200 OK\r\nx-codex-primary-used-percent: {used}\r\nx-codex-primary-window-minutes: 300\r\nconnection: close\r\n\r\n");
-        let (url, got) = server(vec![Some(format!("{}{}", head(80), answer("a"))), Some(format!("{}{}", head(79), answer("b"))), Some(answer("go on"))]);
-        let (mut n, events, _dir, go) = member_at(&url, Some("native/gpt-test"), db);
+        let head = |five: Option<u32>, week: Option<u32>| {
+            let five = five.map(|u| format!("x-codex-primary-used-percent: {u}\r\nx-codex-primary-window-minutes: 300\r\n")).unwrap_or_default();
+            let week = week.map(|u| format!("x-codex-secondary-used-percent: {u}\r\nx-codex-secondary-window-minutes: 10080\r\n")).unwrap_or_default();
+            format!("HTTP/1.1 200 OK\r\n{five}{week}connection: close\r\n\r\n")
+        };
+        let (url, got) = server(vec![
+            Some(format!("{}{}", head(Some(20), Some(81)), answer("a"))),
+            Some(format!("{}{}", head(Some(20), None), answer("b"))),
+            Some(format!("{}{}", head(None, Some(79)), answer("c"))),
+            Some(answer("go on")),
+            Some(format!("{}{}", head(None, Some(85)), answer("d"))),
+            Some(answer("e")),
+            Some(answer("as b")),
+        ]);
+        let who = Arc::new(Mutex::new("a"));
+        let (mut n, events, _dir, go) = member_on(&url, Some("native/gpt-test"), db, Box::new(Named(who.clone())));
         drop(go);
-        n.send("one", &FROM_SEMIH).unwrap();
-        let (_, next) = turn_and_next(&events, Duration::from_millis(500));
-        assert!(next.is_none(), "{next:?}");
-        assert_eq!(got.lock().unwrap().len(), 1);
-        n.send("two", &FROM_SEMIH).unwrap();
-        let (_, next) = turn_and_next(&events, Duration::from_secs(5));
-        assert_eq!(next.as_deref(), Some("suggestion: go on"));
+        let mut turn = |text: &str, wait: Duration| {
+            n.send(text, &FROM_SEMIH).unwrap();
+            turn_and_next(&events, wait).1
+        };
+        let short = Duration::from_millis(500);
+        // the week at 81%: none
+        assert_eq!(turn("one", short), None);
+        // only the five hours told: the week's 81% stays
+        assert_eq!(turn("two", short), None);
+        assert_eq!(got.lock().unwrap().len(), 2);
+        // the week at 79%: one again
+        assert_eq!(turn("three", Duration::from_secs(5)).as_deref(), Some("suggestion: go on"));
+        // the week at 85% under a; b signs in, its answer tells none
+        assert_eq!(turn("four", short), None);
+        *who.lock().unwrap() = "b";
+        assert_eq!(turn("five", Duration::from_secs(5)).as_deref(), Some("suggestion: as b"));
     }
 
     /// The next event: a turn's end, as (is_error, error).
