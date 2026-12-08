@@ -21,7 +21,7 @@ use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
 
@@ -63,7 +63,14 @@ const BASE: &str = "You are a coding agent in a terminal. You work in a git work
 
 /// What the thread is told.
 enum Cmd {
-    Send { text: String, model: Option<String>, effort: Option<String>, planning: bool },
+    /// `seq` counts the sends: /stop cuts each one sent before it.
+    Send {
+        seq: u64,
+        text: String,
+        model: Option<String>,
+        effort: Option<String>,
+        planning: bool,
+    },
     Model(Option<String>),
     Effort(Option<String>),
     Mode(String),
@@ -83,9 +90,17 @@ impl Tools for NoCollabTools {
 pub struct Native {
     cmds: Option<Sender<Cmd>>,
     answers: Sender<Answered>,
+    /// The running turn's stop, which the stream and a command read.
     stop: Arc<AtomicBool>,
+    /// The last send /stop cut; `ENDED` once the member ends. A send still
+    /// in the channel then never runs.
+    cut: Arc<AtomicU64>,
+    sent: u64,
     thread: Option<JoinHandle<()>>,
 }
+
+/// `cut` once the member ends: every send is cut, and the thread returns.
+const ENDED: u64 = u64::MAX;
 
 /// What the thread works with, made before it starts so a failure is the
 /// start's error.
@@ -130,30 +145,39 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     let (cmds, rx) = mpsc::channel();
     let (answers, answered) = mpsc::channel();
     let stop = Arc::new(AtomicBool::new(false));
-    let (tx, flag) = (tx.clone(), stop.clone());
+    let cut = Arc::new(AtomicU64::new(0));
+    let (tx, flag, cut_) = (tx.clone(), stop.clone(), cut.clone());
     let gone = l.session.is_some();
     let thread = std::thread::Builder::new().name(format!("native-{}", l.name)).spawn(move || {
         let _ = tx.send((ix, AgentEvent::Session(own.session.clone())));
         if gone {
             let _ = tx.send((ix, AgentEvent::SessionGone));
         }
-        run(own, &rx, &answered, &flag, &mut |e| {
+        run(own, &rx, &answered, &flag, &cut_, &mut |e| {
             let _ = tx.send((ix, e));
         });
         let _ = tx.send((ix, AgentEvent::Exited));
     })?;
-    Ok(Started { proc: Box::new(Native { cmds: Some(cmds), answers, stop, thread: Some(thread) }), prompt: None, resuming: false })
+    Ok(Started { proc: Box::new(Native { cmds: Some(cmds), answers, stop, cut, sent: 0, thread: Some(thread) }), prompt: None, resuming: false })
 }
 
 /// The thread: each command as it comes, until collab ends the member.
-fn run(mut own: Own, rx: &Receiver<Cmd>, answers: &Receiver<Answered>, stop: &AtomicBool, emit: &mut dyn FnMut(AgentEvent)) {
+fn run(mut own: Own, rx: &Receiver<Cmd>, answers: &Receiver<Answered>, stop: &AtomicBool, cut: &AtomicU64, emit: &mut dyn FnMut(AgentEvent)) {
     let tools = super::turn::specs(&[]);
     let mut items: Vec<Box<RawValue>> = Vec::new();
     while let Ok(cmd) = rx.recv() {
+        if cut.load(Ordering::SeqCst) == ENDED {
+            return;
+        }
         match cmd {
-            Cmd::Send { text, model, effort, planning } => {
-                // a /stop of the turn before is spent
-                stop.store(false, Ordering::Relaxed);
+            Cmd::Send { seq, text, model, effort, planning } => {
+                // a /stop of the turn before is spent; one that comes after
+                // this sees `cut` here, or sets `stop` after it
+                stop.store(false, Ordering::SeqCst);
+                if seq <= cut.load(Ordering::SeqCst) {
+                    emit(AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
+                    continue;
+                }
                 let model = model.or_else(|| own.model.clone());
                 let effort = effort.or_else(|| own.effort.clone());
                 // the turn borrows `own` whole: the mode is its own
@@ -220,15 +244,24 @@ impl Native {
 
 impl Harness for Native {
     fn send(&mut self, text: &str, turn: &Turn) -> io::Result<()> {
-        self.tell(Cmd::Send { text: text.to_owned(), model: turn.model.map(str::to_owned), effort: turn.effort.map(str::to_owned), planning: turn.planning })
+        self.sent += 1;
+        self.tell(Cmd::Send {
+            seq: self.sent,
+            text: text.to_owned(),
+            model: turn.model.map(str::to_owned),
+            effort: turn.effort.map(str::to_owned),
+            planning: turn.planning,
+        })
     }
 
     fn compact(&mut self) -> io::Result<()> {
         self.tell(Cmd::Compact)
     }
 
+    /// Stops the running turn, and cuts each send still in the channel.
     fn interrupt(&mut self) -> io::Result<()> {
-        self.stop.store(true, Ordering::Relaxed);
+        self.cut.fetch_max(self.sent, Ordering::SeqCst);
+        self.stop.store(true, Ordering::SeqCst);
         Ok(())
     }
 
@@ -253,9 +286,10 @@ impl Harness for Native {
     }
 
     /// Ends the turn and the thread: the stream and a running command see
-    /// the stop at once, and the closed channel ends the thread after.
+    /// the stop at once; the thread runs no command still in the channel.
     fn kill(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
+        self.cut.store(ENDED, Ordering::SeqCst);
+        self.stop.store(true, Ordering::SeqCst);
         self.cmds = None;
     }
 
@@ -279,7 +313,9 @@ mod tests {
 
     /// A native member's thread on a fake login that never calls out: its
     /// events, and the member.
-    fn member() -> (Native, Receiver<(usize, AgentEvent)>, tempfile::TempDir) {
+    /// The thread takes no command until `go` is sent or dropped, so a test
+    /// can queue sends and /stop before it.
+    fn member() -> (Native, Receiver<(usize, AgentEvent)>, tempfile::TempDir, Sender<()>) {
         let dir = tempfile::tempdir().unwrap();
         let db = stoolap::Database::open_in_memory().unwrap();
         crate::store::init_schema(&db).unwrap();
@@ -301,19 +337,60 @@ mod tests {
         let (cmds, rx) = mpsc::channel();
         let (answers, answered) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
-        let flag = stop.clone();
+        let cut = Arc::new(AtomicU64::new(0));
+        let (flag, cut_) = (stop.clone(), cut.clone());
+        let (go, held) = mpsc::channel::<()>();
         let thread = std::thread::spawn(move || {
-            run(own, &rx, &answered, &flag, &mut |e| {
+            let _ = held.recv();
+            run(own, &rx, &answered, &flag, &cut_, &mut |e| {
                 let _ = tx.send((0, e));
             });
             let _ = tx.send((0, AgentEvent::Exited));
         });
-        (Native { cmds: Some(cmds), answers, stop, thread: Some(thread) }, events, dir)
+        (Native { cmds: Some(cmds), answers, stop, cut, sent: 0, thread: Some(thread) }, events, dir, go)
+    }
+
+    const NO_MODEL: Turn = Turn { model: None, effort: None, planning: false };
+
+    /// The next event: a turn's end, as (is_error, error).
+    fn ended(events: &Receiver<(usize, AgentEvent)>) -> (bool, String) {
+        match events.recv_timeout(Duration::from_secs(5)).unwrap().1 {
+            AgentEvent::TurnEnd { is_error, error, .. } => (is_error, error),
+            _ => panic!("not a turn's end"),
+        }
+    }
+
+    #[test]
+    fn a_send_stopped_before_the_thread_takes_it_never_runs() {
+        let (mut n, events, _dir, go) = member();
+        n.send("one", &NO_MODEL).unwrap();
+        n.send("two", &NO_MODEL).unwrap();
+        n.interrupt().unwrap();
+        n.send("three", &NO_MODEL).unwrap();
+        go.send(()).unwrap();
+        // a send that ran would end with "no model"; a cut one, stopped
+        assert_eq!(ended(&events), (false, String::new()));
+        assert_eq!(ended(&events), (false, String::new()));
+        let (is_error, error) = ended(&events);
+        assert!(is_error && error.contains("no model"), "the send after /stop runs: {error}");
+    }
+
+    #[test]
+    fn kill_with_sends_queued_runs_none_and_ends() {
+        let (mut n, events, _dir, go) = member();
+        n.send("one", &NO_MODEL).unwrap();
+        n.send("two", &NO_MODEL).unwrap();
+        n.kill();
+        go.send(()).unwrap();
+        let start = Instant::now();
+        n.wait();
+        assert!(start.elapsed() < Duration::from_secs(2));
+        assert!(matches!(events.recv_timeout(Duration::from_secs(1)).unwrap().1, AgentEvent::Exited), "no turn ran");
     }
 
     #[test]
     fn a_turn_with_no_model_ends_with_why_and_the_member_goes_on() {
-        let (mut n, events, _dir) = member();
+        let (mut n, events, _dir, _) = member();
         n.send("hi", &Turn { model: None, effort: None, planning: false }).unwrap();
         let (_, e) = events.recv_timeout(Duration::from_secs(5)).unwrap();
         assert!(matches!(e, AgentEvent::TurnEnd { is_error: true, error, .. } if error.contains("no model")));
@@ -325,7 +402,7 @@ mod tests {
 
     #[test]
     fn kill_ends_the_thread_and_says_so() {
-        let (mut n, events, _dir) = member();
+        let (mut n, events, _dir, _) = member();
         let start = Instant::now();
         n.kill();
         n.wait();
