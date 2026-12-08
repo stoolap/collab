@@ -667,11 +667,13 @@ fn guess(own: &mut Own, human: &str, set: &Settings, tools: &RawValue, items: &m
     if hint.load(Ordering::SeqCst) || super::low(&own.url) {
         return;
     }
+    // the login under the sign-in: a guess never asks the person to sign in
+    let Ok(login) = own.login.login.as_mut() else { return };
     let ask = super::super::suggest_prompt(human);
     items.push(item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": ask}]})));
     let got = super::turn::aside(
         &own.url,
-        &mut own.login,
+        &mut **login,
         &own.store,
         &own.name,
         "suggest",
@@ -823,6 +825,16 @@ mod tests {
 
     /// member() on the service at `url`, on `model`, kept in `db`.
     fn member_at(url: &str, model: Option<&str>, db: stoolap::Database) -> (Native, Receiver<(usize, AgentEvent)>, tempfile::TempDir, Sender<()>) {
+        member_on(url, model, db, Box::new(auth::Token("sk-test".into())))
+    }
+
+    /// member_at() on `login`.
+    fn member_on(
+        url: &str,
+        model: Option<&str>,
+        db: stoolap::Database,
+        login: Box<dyn Login>,
+    ) -> (Native, Receiver<(usize, AgentEvent)>, tempfile::TempDir, Sender<()>) {
         let dir = tempfile::tempdir().unwrap();
         let (tx, events) = mpsc::channel();
         let own = Own {
@@ -837,7 +849,7 @@ mod tests {
             model: model.map(str::to_owned),
             effort: None,
             mode: "auto".into(),
-            login: SignIn { ix: 0, events: tx.clone(), reply: Reply::NotAsked, starting: false, login: Ok(Box::new(auth::Token("sk-test".into()))) },
+            login: SignIn { ix: 0, events: tx.clone(), reply: Reply::NotAsked, starting: false, login: Ok(login) },
             store: Session::new(db).unwrap(),
             context: 0,
             auto: true,
@@ -989,6 +1001,41 @@ mod tests {
         let (_, next) = turn_and_next(&events, Duration::from_millis(500));
         assert!(next.is_none(), "{next:?}");
         assert_eq!(got.lock().unwrap().len(), 8);
+    }
+
+    /// A login whose first token is good; then the person must sign in.
+    struct EndsAfterOne(u32);
+
+    impl Login for EndsAfterOne {
+        fn access(&mut self, _: &AtomicBool) -> Result<String, Failure> {
+            self.0 += 1;
+            if self.0 == 1 { Ok("t".into()) } else { Err(Failure::SignIn("signed out".into())) }
+        }
+        fn refused(&mut self, _: &str, _: &AtomicBool) -> Result<bool, Failure> {
+            Ok(false)
+        }
+    }
+
+    /// astra #10085: a guess whose sign-in ended asks nobody to sign in,
+    /// sends nothing and keeps no request.
+    #[test]
+    fn a_guess_never_asks_for_a_sign_in() {
+        use super::super::turn::tests::{answer, server};
+        let db = stoolap::Database::open_in_memory().unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let (url, got) = server(vec![Some(answer("a")), Some(answer("b"))]);
+        let (mut n, events, _dir, go) = member_on(&url, Some("native/gpt-test"), db.clone(), Box::new(EndsAfterOne(0)));
+        drop(go);
+        n.send("one", &FROM_SEMIH).unwrap();
+        let (ended, next) = turn_and_next(&events, Duration::from_millis(500));
+        assert_eq!(ended.last().map(String::as_str), Some("end: false "));
+        // no LoginNeeded, no suggestion: nothing after the turn's end
+        assert!(next.is_none(), "{next:?}");
+        assert_eq!(got.lock().unwrap().len(), 1);
+        let mut out = String::new();
+        Session::new(db).unwrap().query("SELECT kind FROM native_requests", 4096, &mut out).unwrap();
+        let kinds: Vec<&str> = out.lines().skip(1).filter(|l| !l.starts_with('(')).map(str::trim).collect();
+        assert_eq!(kinds, ["turn"]);
     }
 
     /// fable #9997: once the plan's usage limit refused a request of this

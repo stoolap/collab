@@ -328,8 +328,11 @@ pub fn aside(
         drop(done);
         got
     });
-    let row = store::Request { name, session, turn: now_ms(), seq: 0, kind, model, effort };
-    keep(store, &row, &got, &tried, start);
+    // a failed sign-in before the first try sent no request: none is kept
+    if tried.tries > 0 {
+        let row = store::Request { name, session, turn: now_ms(), seq: 0, kind, model, effort };
+        keep(store, &row, &got, &tried, start);
+    }
     match got {
         Ok(usage) => Ok((text, usage)),
         Err(Error::Stopped) => Err(Error::Bad("the side question got no answer in time")),
