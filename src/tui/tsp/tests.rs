@@ -470,10 +470,34 @@ fn tray_cost() {
         for _ in 0..n {
             f();
         }
+        if n == 0 {
+            return;
+        }
         let took = start.elapsed() / n as u32;
         let (allocs, bytes) = ((crate::ALLOCS.load(Relaxed) - allocs) / n, (crate::ALLOC_BYTES.load(Relaxed) - bytes) / n);
         println!("{what}: {allocs} allocations, {bytes} bytes, {took:?} per frame");
     };
+    if std::env::var("PART").as_deref() == Ok("spend") {
+        use crate::harness::Kind;
+        app.agents[0].harness = Kind::Native;
+        app.agents[0].window = 272_000;
+        app.agents[0].carry(&[(90.29, 122_300)], None);
+        app.agents[0].tokens = [284, 23_700_000, 22_200_000, 26_000];
+        app.agents[1].carry(&[(70.35, 32_000)], None);
+        app.agents[1].window = 400_000;
+        app.agents.push(Agent::new("dave", std::env::temp_dir(), None, None));
+        for name in ["eve", "frank"] {
+            let mut a = Agent::new(name, std::env::temp_dir(), None, None);
+            a.harness = Kind::Native;
+            a.window = 500_000;
+            a.tokens = [2, 82_400, 77_800, 1_624];
+            app.agents.push(a);
+        }
+        app.agents[4].last_compact = true;
+        app.agents[5].context = 41_200;
+        measure("tern Spend", &|| drop(app.spend()));
+        return;
+    }
     measure("tray", &|| drop(app.tray("")));
     measure("status line", &|| drop(app.status_line(area)));
     if native {
