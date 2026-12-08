@@ -699,6 +699,7 @@ impl Member<'_> {
                 }
             } else if let Err(Error::Status(400, body)) = &got
                 && self.no_images.is_none()
+                && responses::for_images(body)
                 && let Some(new) = unseen(items, &format!("HTTP 400: {body}"))
             {
                 // an image the service refuses would refuse each request
@@ -878,7 +879,7 @@ impl Member<'_> {
                 }
                 // as the turn does: a copy without the new images goes once;
                 // the summary keeps no output, so nothing else changes
-                Err(Error::Status(400, body)) if refused.is_none() && self.no_images.is_none() => {
+                Err(Error::Status(400, body)) if refused.is_none() && self.no_images.is_none() && responses::for_images(&body) => {
                     let why = format!("HTTP 400: {body}");
                     let sent = match &short {
                         Some((s, _)) => &s[..],
@@ -1916,7 +1917,17 @@ pub(super) mod tests {
         let (first, last) = (got[1]["input"].as_array().unwrap(), got[2]["input"].as_array().unwrap());
         assert_eq!(first[..], last[..first.len()], "the history goes as it was");
         assert!(kept(&store).iter().any(|i| i.contains("input_image")));
-        // new, and refused without it as well
+        // new: a refusal that names the tools sends nothing again (958)
+        let store = db();
+        let (url, got) = server(vec![view.clone(), Some(refused)]);
+        let r = turn(&url, &dir, &store, "auto", &AtomicBool::new(false), |_| {});
+        assert!(end(&r.events).1.contains("does not support tools[2]"), "{:?}", end(&r.events));
+        assert_eq!(got.lock().unwrap().len(), 2, "no resend");
+        assert!(kept(&store).iter().any(|i| i.contains("input_image")));
+        // new, refused for an image and without it as well: one resend
+        let body = r#"{"error":{"code":"invalid_request","message":"The image data you provided does not represent a valid image."}}"#;
+        let refused =
+            format!("HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
         let store = db();
         let (url, got) = server(vec![view, Some(refused.clone()), Some(refused)]);
         let r = turn(&url, &dir, &store, "auto", &AtomicBool::new(false), |_| {});

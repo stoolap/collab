@@ -45,6 +45,21 @@ pub enum Event<'a> {
 /// The header that names a request: a refused login's report gives it.
 const REQUEST_ID: &str = "x-request-id";
 
+/// How an unsupported_capability refusal starts, and the part it names
+/// when the service named none.
+const UNSUPPORTED: &str = "the ChatGPT plan does not support ";
+const NO_PART: &str = "a part of the request";
+
+/// Whether a 400 that says `why` (its meaning) can be for an image in the
+/// input: it names an image, or the plan's refusal names the input or no
+/// part. One that names another part (tools[2]) is not (astra #10192).
+pub(super) fn for_images(why: &str) -> bool {
+    match why.strip_prefix(UNSUPPORTED) {
+        Some(part) => part.starts_with(NO_PART) || part.starts_with("input") || part.to_ascii_lowercase().contains("image"),
+        None => why.to_ascii_lowercase().contains("image"),
+    }
+}
+
 /// What a refusal with `code` means for the member, as the service's
 /// errors page says (developers.openai.com/siwc/token-sharing-open-source/
 /// errors-and-recovery); none for a code the page does not name.
@@ -56,7 +71,7 @@ pub(super) fn meaning(code: &str, param: Option<&str>) -> Option<String> {
         super::USAGE_UNAVAILABLE | "subscription_sharing_user_unavailable" => format!("ChatGPT plan usage is not available now ({code})"),
         "subscription_sharing_user_not_eligible" => "this ChatGPT account cannot use its plan in collab".into(),
         "subscription_sharing_unsupported_capability" => {
-            format!("the ChatGPT plan does not support {}: collab does not send this request again", param.unwrap_or("a part of the request"))
+            format!("{UNSUPPORTED}{}: collab does not send this request again", param.unwrap_or(NO_PART))
         }
         "subscription_sharing_route_not_supported" => "the service does not accept this route for the ChatGPT plan".into(),
         "subscription_sharing_invalid_user" => "the service refused the login".into(),
@@ -404,6 +419,17 @@ mod tests {
         assert!(
             matches!(collect(&url, &AtomicBool::new(false), Duration::from_secs(10)).0, Err(Error::Failed(why)) if why.contains(crate::harness::native::USAGE_LIMIT))
         );
+    }
+
+    /// astra #10192: only a 400 that can be for an image starts its resend.
+    #[test]
+    fn a_400_for_an_image_names_it_the_input_or_no_part() {
+        let unsupported = |param| meaning("subscription_sharing_unsupported_capability", param).unwrap();
+        assert!(for_images(&unsupported(None)));
+        assert!(for_images(&unsupported(Some("input[3].output[0].image_url"))));
+        assert!(for_images("The image data you provided does not represent a valid image."));
+        assert!(!for_images(&unsupported(Some("tools[2]"))));
+        assert!(!for_images("Unknown parameter: 'reasoning.foo'."));
     }
 
     #[test]
