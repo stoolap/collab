@@ -4856,8 +4856,9 @@ impl App {
             .and_then(|()| self.paths.keep_picks(picks.iter().map(|(n, m, e)| (n.as_str(), *m, *e))))
             .and_then(|()| keep_roles(&self.paths, &roles));
         if let Err(e) = kept {
-            // the members, picks and roles as they are, under the old name,
-            // kept again: one of them may have been written (Alice #8300)
+            // the members and picks as they are, under the old name, kept
+            // again: one of them may have been written (Alice #8300); the
+            // roles, written last and whole, were not
             let members: Vec<String> = self.agents.iter().filter(|a| !a.removed).map(|a| a.name.clone()).collect();
             let back = self
                 .hub
@@ -4868,8 +4869,7 @@ impl App {
                 .and_then(|()| {
                     let picks = self.agents.iter().map(|a| (a.name.as_str(), a.model.as_deref(), a.effort.as_deref()));
                     self.paths.keep_picks(picks).map_err(|e| e.to_string())
-                })
-                .and_then(|()| keep_roles(&self.paths, &self.hub.roles()).map_err(|e| e.to_string()));
+                });
             return self.error(undone(&self.paths, back, format!("keeping the members: {e}")));
         }
         self.paths.end_rename();

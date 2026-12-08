@@ -4222,14 +4222,16 @@ fn a_renamed_member_keeps_its_task_and_conversation_under_its_new_name() {
     app.submit("/rename work");
     assert_eq!(app.opts.name.as_deref(), Some("work"));
     // the roles not kept: the rename is undone whole, its role on its
-    // name as it was
+    // name as it was, and the next start finishes no rename
     std::fs::create_dir_all(dir.path().join(".collab/roles.new")).unwrap();
     app.submit("/rename @ann cy");
-    assert!(last(&app).contains("keeping the members"), "{}", last(&app));
+    assert!(last(&app).contains("keeping the members") && !last(&app).contains("/restart"), "{}", last(&app));
     assert_eq!((app.agents[0].name.as_str(), app.hub.role("ann")), ("ann", Some(Role::Reviewer)));
     assert_eq!(app.paths.roles(), [("ann".into(), "reviewer".into())]);
     std::fs::remove_dir(dir.path().join(".collab/roles.new")).unwrap();
-    app.paths.end_rename();
+    assert_eq!(app.paths.pending_rename().unwrap(), None);
+    assert_eq!(finish_rename(&app.paths, &app.hub).unwrap(), None);
+    assert_eq!(app.paths.roles(), [("ann".into(), "reviewer".into())]);
     // the members not kept, nor kept back as they were: the record stays
     // and the next start finishes the rename (Alice #8300)
     std::fs::remove_file(dir.path().join(".collab/members")).unwrap();
