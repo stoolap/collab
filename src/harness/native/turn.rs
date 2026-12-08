@@ -712,15 +712,7 @@ impl Member<'_> {
         if let Err(e) = self.store.items_add(self.session, std::slice::from_ref(&user)) {
             return emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: format!("collab cannot keep the conversation: {e}") });
         }
-        // a kept prefix with the web search the sign-in may not send now:
-        // a copy (/rewind) of the session that tries it, or one the
-        // service refused in another session (astra #10483)
-        if !*self.web_ok
-            && has_web(self.specs)
-            && let Some(s) = self.login.sign_in()
-            && !web_offer(self.store, Some(&s), self.session)
-            && let Err(e) = self.web_drop()
-        {
+        if let Err(e) = self.web_check() {
             items.push(user);
             return emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: e });
         }
@@ -940,7 +932,22 @@ impl Member<'_> {
     /// Only the summary's text is kept. Err says why it failed; it is
     /// empty when /stop stopped it, and `items` then stay as they were.
     pub fn compact(&mut self, set: &Settings, items: &mut Vec<Box<RawValue>>, auto: bool, emit: &mut dyn FnMut(AgentEvent)) -> Result<(), String> {
+        self.web_check()?;
         self.compact_before(set, items, auto, None, emit)
+    }
+
+    /// Takes the web search out of a kept prefix the sign-in may not send
+    /// now: a copy (/rewind) of the session that tries it, or a refusal
+    /// in another session, also one that came while this one runs (astra
+    /// #10483, #10498). Before each turn and /compact: one indexed read.
+    fn web_check(&mut self) -> Result<(), String> {
+        if has_web(self.specs)
+            && let Some(s) = self.login.sign_in()
+            && !web_offer(self.store, Some(&s), self.session)
+        {
+            self.web_drop()?;
+        }
+        Ok(())
     }
 
     fn compact_before(
@@ -2290,6 +2297,59 @@ pub(super) mod tests {
         assert_eq!(end(&events), (false, ""));
         let req = &got.lock().unwrap()[0];
         assert_eq!((req["instructions"].as_str(), req["tools"].as_array().unwrap().len()), (Some("Work."), 1));
+    }
+
+    /// astra #10498: a member that stays open sees a refusal another
+    /// session got after its own success; a /compact of a copy of the
+    /// session that tries it goes without it too.
+    #[test]
+    fn an_open_member_and_a_compact_see_the_kept_web_search_state() {
+        let store = db();
+        let web = (format!("Work.{WEB}"), specs(&[], true, true));
+        assert!(web_offer(&store, Some(""), "s1"));
+        store.prompt_set("s2", &web.0, Some(web.1.get())).unwrap();
+        let (url, got) = server(vec![Some(summed(&[], "sum")), Some(answer("ok")), Some(answer("ok"))]);
+        let (dir, (_tx, rx)) = (tempfile::tempdir().unwrap(), channel::<Answered>());
+        let (mut instructions, mut tools, mut ok) = (web.0.clone(), web.1.clone(), false);
+        let mut login = super::super::auth::Token("t".into());
+        let mut m = Member {
+            url: &url,
+            login: &mut login,
+            name: "ann",
+            // s2, a copy of s1 while s1 tries it: its /compact goes first
+            session: "s2",
+            dir: dir.path(),
+            data: dir.path(),
+            store: &store,
+            tools: &mut NoTools(Vec::new()),
+            instructions: &mut instructions,
+            specs: &mut tools,
+            fresh: &|web| (if web { format!("Now.{WEB}") } else { "Now.".to_owned() }, specs(&[], true, web)),
+            web_ok: &mut ok,
+            no_images: &mut None,
+            answers: &rx,
+            stop: &AtomicBool::new(false),
+            live: &Live::default(),
+            context: 0,
+            auto: true,
+            turn: 1,
+            seq: 0,
+        };
+        let set = Settings { model: "gpt-test", effort: None, mode: "auto", window: None };
+        let mut items = Vec::new();
+        m.compact(&set, &mut items, false, &mut |_| {}).unwrap();
+        assert_eq!(store.prompt_of("s2").unwrap(), Some(("Now.".to_owned(), Some(specs(&[], true, false).get().to_owned()))));
+        // s1, open: it takes it, then another session's refusal comes
+        (m.session, *m.instructions, *m.specs) = ("s1", web.0.clone(), web.1.clone());
+        let mut items = Vec::new();
+        m.turn("one", &set, &mut items, &mut |_| {});
+        assert!(*m.web_ok, "taken");
+        store.web_refused("", "HTTP 400: no").unwrap();
+        m.turn("two", &set, &mut items, &mut |_| {});
+        let got = got.lock().unwrap();
+        let sent: Vec<usize> = got.iter().map(|r| r["tools"].as_array().unwrap().len()).collect();
+        assert_eq!(sent, [1, 2, 1]);
+        assert_eq!(got[2]["instructions"], "Work.");
     }
 
     /// astra #10483: a kept prefix with the web search goes without it when
