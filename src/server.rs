@@ -1509,6 +1509,12 @@ impl Conn {
             // restart before the plan is posted
             "plan_mode" if self.codex => {
                 let file = crate::paths::planning_file(&self.data, &self.name);
+                // in plan mode already (a plan sent back): no next turn
+                // comes, so this one writes the plan (task 954)
+                if file.exists() {
+                    b.text.push_str("You are in plan mode already. Write the plan now.");
+                    return Ok(Some(true));
+                }
                 if let Err(e) = file.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&file, "")) {
                     let _ = write!(b.text, "plan_mode refused: collab cannot keep the plan mode: {e}");
                     return Ok(Some(false));
@@ -2410,7 +2416,7 @@ pub fn review_plan(hub: &Hub, reviewer: &str, id: i64, approve: bool, note: &str
     text.push_str(if approve {
         "\nIt waits for the user's approval (the plan is in their My messages); its author stays in plan mode until then."
     } else {
-        "\nIt is back with its author: change it, then call ExitPlanMode again."
+        "\nIt is back with its author, who is still in plan mode: change it, then call ExitPlanMode again."
     });
     let step = approve.then(|| PLAN_WAITS.to_owned());
     hub.notice_to("review", &text, Some(&author), About { whom: Some(author.clone()), step, ..About::of(reviewer, None, None) })?;

@@ -947,7 +947,7 @@ fn a_plan_from_plan_mode_is_reviewed_then_waits_for_the_user() {
     assert!(!err && t == format!("sent back plan #{id}"), "{t}");
     assert_eq!(step(id).unwrap().0, "plan.back");
     let (t, _) = a.call("read", json!({}));
-    assert!(t.contains("too wide\n- no tests named\nIt is back with its author: change it, then call ExitPlanMode again."), "{t}");
+    assert!(t.contains("too wide\n- no tests named\nIt is back with its author, who is still in plan mode: change it, then call ExitPlanMode again."), "{t}");
 
     // once the user approves it, she is out of plan mode
     g.hub.write(|s| s.set_plan(id, "plan.approved")).unwrap();

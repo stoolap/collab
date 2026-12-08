@@ -503,5 +503,29 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     let standing = after.iter().position(|i| i.contains("Standing decisions")).unwrap();
     assert!(after[standing].contains("no sed in the worktree") && after[standing].contains("commit with -F"), "{}", after[standing]);
     assert!(after[standing + 1].contains("the work so far"), "{after:?}");
+
+    // a plan sent back: alice is in plan mode still, and calls plan_mode
+    // again. collab says so, and she writes the plan in the same turn: no
+    // next turn is to come, so none is waited for (task 954)
+    let marker = collab::paths::planning_file(&paths.data, "alice");
+    std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
+    std::fs::write(&marker, "").unwrap();
+    a.planning = true;
+    fake.then(Reply::Sse(call("pm1", "plan_mode", serde_json::json!({}))));
+    fake.then(Reply::Sse(answer("<proposed_plan>\n# Split the parser\n</proposed_plan>\n")));
+    let n = fake.requests();
+    let mut plans = Vec::new();
+    a.tell(0, "Your plan was sent back: change it.".into(), &paths, &opts, 0, &tx).unwrap();
+    let (_, failed) = turn(&mut a, &rx, |_, e| {
+        if let AgentEvent::Ask { tool, input, .. } = e {
+            plans.push((tool.clone(), input["plan"].clone()));
+        }
+    });
+    assert!(failed.is_none(), "plan again: {failed:?}");
+    assert_eq!(fake.requests(), n + 2);
+    let out = input(&fake.body(n + 1)).into_iter().find(|i| i.contains(r#""call_id":"pm1""#) && i.contains("function_call_output")).unwrap();
+    assert!(out.contains("You are in plan mode already. Write the plan now."), "{out}");
+    assert_eq!(plans, [("ExitPlanMode".to_owned(), Value::from("# Split the parser"))]);
+    assert!(marker.exists(), "the plan mode marker went");
     a.kill();
 }
