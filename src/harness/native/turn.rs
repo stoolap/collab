@@ -55,13 +55,16 @@ const BUSY: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(2), Dur
 /// POSTs `body` to `url` with `login`'s token and tells `on` the answer's
 /// events, as responses::stream. A refusal before the stream starts is
 /// sent again: a 401 once, when `login` gives a new token; a 503 after
-/// each of BUSY's waits. A wait ends at /stop.
-pub fn send(url: &str, login: &mut dyn Login, body: &[u8], stop: &AtomicBool, mut on: impl FnMut(Event<'_>)) -> Result<responses::Usage, Error> {
+/// each of BUSY's waits. A wait ends at /stop. `session`, the prompt
+/// cache's key, names the session and the thread, as codex's
+/// build_session_headers (codex-api requests/headers.rs; fable #9487).
+pub fn send(url: &str, login: &mut dyn Login, session: &str, body: &[u8], stop: &AtomicBool, mut on: impl FnMut(Event<'_>)) -> Result<responses::Usage, Error> {
     let (mut renewed, mut busy) = (false, BUSY.iter());
     loop {
         let token = login.access(stop).map_err(Error::Failed)?;
         let bearer = format!("Bearer {token}");
-        let got = responses::stream(url, &[("Authorization", &bearer), ("User-Agent", http::USER_AGENT)], body, stop, IDLE, &mut on);
+        let headers = [("Authorization", bearer.as_str()), ("User-Agent", http::USER_AGENT), ("session-id", session), ("thread-id", session)];
+        let got = responses::stream(url, &headers, body, stop, IDLE, &mut on);
         match &got {
             Err(Error::Status(401, _)) if !renewed => {
                 renewed = true;
@@ -222,7 +225,7 @@ pub fn aside(
                 stop.store(true, Ordering::Relaxed);
             }
         });
-        let got = send(url, login, &body, stop, |e| {
+        let got = send(url, login, session, &body, stop, |e| {
             if let Event::Text(d) = e {
                 text.push_str(d);
             }
@@ -450,7 +453,7 @@ impl Member<'_> {
                 Ok(b) => b,
                 Err(e) => return self.end(format!("the request: {e}"), &items[kept..], emit),
             };
-            let got = send(self.url, self.login, &body, self.stop, |e| match e {
+            let got = send(self.url, self.login, self.session, &body, self.stop, |e| match e {
                 Event::Text(d) => {
                     said.push_str(d);
                     emit(AgentEvent::Delta(d.to_owned()));
@@ -600,7 +603,7 @@ impl Member<'_> {
             // the last message's text, as codex's last assistant message,
             // and whether the model called a tool in its place
             let (mut summary, mut called) = (None, false);
-            let got = send(self.url, self.login, &body, self.stop, |e| {
+            let got = send(self.url, self.login, self.session, &body, self.stop, |e| {
                 if let Event::Item(raw) = e {
                     match text_of(raw, "assistant", "output_text") {
                         Some(text) => summary = Some(text),
@@ -777,7 +780,8 @@ mod tests {
 
     /// A Responses server that answers each request with the next of
     /// `answers`, an SSE body, or holds the stream open for `None`; the
-    /// requests' bodies are kept.
+    /// requests' bodies are kept, each with its headers under "_head",
+    /// their names in lower case.
     fn server(answers: Vec<Option<String>>) -> (String, Arc<Mutex<Vec<Value>>>) {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/v1/responses", l.local_addr().unwrap());
@@ -788,19 +792,25 @@ mod tests {
                 let Ok((mut s, _)) = l.accept() else { return };
                 let mut r = BufReader::new(s.try_clone().unwrap());
                 let mut len = 0;
+                let mut head = serde_json::Map::new();
                 loop {
                     let mut line = String::new();
                     r.read_line(&mut line).unwrap();
-                    if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
-                        len = v.trim().parse().unwrap();
-                    }
                     if line == "\r\n" {
                         break;
                     }
+                    if let Some((k, v)) = line.split_once(':') {
+                        head.insert(k.to_ascii_lowercase(), v.trim().into());
+                    }
+                }
+                if let Some(v) = head.get("content-length") {
+                    len = v.as_str().unwrap().parse().unwrap();
                 }
                 let mut body = vec![0; len];
                 r.read_exact(&mut body).unwrap();
-                kept.lock().unwrap().push(serde_json::from_slice(&body).unwrap());
+                let mut body: Value = serde_json::from_slice(&body).unwrap();
+                body["_head"] = Value::Object(head);
+                kept.lock().unwrap().push(body);
                 let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
                 match a {
                     Some(sse) => s.write_all(format!("{head}{sse}").as_bytes()).unwrap(),
@@ -1015,6 +1025,10 @@ mod tests {
         for key in ["instructions", "tools", "prompt_cache_key"] {
             assert_eq!(reqs[1][key], reqs[0][key], "{key}");
         }
+        // each request, the compaction's too, names the session as codex does
+        for req in reqs.iter() {
+            session_named(req, "s1");
+        }
         // after it: the user's message, then the summary's text alone
         let after: Vec<&str> = reqs[2]["input"].as_array().unwrap().iter().map(|i| i["type"].as_str().unwrap()).collect();
         assert_eq!(after, ["message", "message"]);
@@ -1023,6 +1037,15 @@ mod tests {
         assert_eq!(reqs[2]["input"][1]["content"][0]["text"], format!("{SUMMARY}\nthe work so far"));
         assert_eq!(kept(&store), texts(&r.items));
         assert_eq!(r.items.len(), 3, "the user's message, the summary and the answer");
+    }
+
+    /// `req`'s headers name `session` as its session and thread, and none
+    /// of codex's own (fable #9302).
+    fn session_named(req: &Value, session: &str) {
+        let head = req["_head"].as_object().unwrap();
+        assert_eq!((head["session-id"].as_str(), head["thread-id"].as_str()), (Some(session), Some(session)), "{head:?}");
+        assert!(!head.keys().any(|k| k.starts_with("x-codex-") || k == "originator" || k == "x-client-request-id"), "{head:?}");
+        assert_eq!(req["prompt_cache_key"], session);
     }
 
     /// A stream's events: `first`, the summary `text` as its message, then
@@ -1244,6 +1267,7 @@ mod tests {
         assert_eq!((req["tool_choice"].as_str(), req["prompt_cache_key"].as_str()), (Some("none"), Some("s1")));
         assert_eq!(req["tools"][0]["tools"].as_array().unwrap().len(), 2);
         assert_eq!(req["input"][0]["content"][0]["text"], "does it build?");
+        session_named(req, "s1");
         assert!(kept(&store).is_empty());
     }
 

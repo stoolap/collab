@@ -245,14 +245,16 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     assert!(inner.iter().all(|t| t["type"] == "function"), "{tools}");
     let named: Vec<&str> = inner.iter().filter_map(|t| t["name"].as_str()).collect();
     assert!(named.starts_with(&["shell", "apply_patch"]) && named.contains(&"post"), "{named:?}");
-    // the head: the Responses route, the token, collab by name, no other
-    // id of its own
+    // the head: the Responses route, the token, collab by name, the session
+    // as codex names it (session-id, thread-id), no other id of its own
     let head = fake.head(0);
     assert!(head.starts_with("POST /v1/responses HTTP/1.1\r\n"), "{head}");
     assert!(head.contains("\r\nAuthorization: Bearer fake-token\r\n"), "{head}");
     assert!(head.contains(&format!("\r\nUser-Agent: collab/{}\r\n", env!("CARGO_PKG_VERSION"))), "{head}");
+    let named = format!("\r\nsession-id: {session}\r\nthread-id: {session}\r\n");
+    assert!(head.contains(&named), "{head}");
     let names: Vec<String> = head.lines().skip(1).filter_map(|l| Some(l.split_once(':')?.0.to_ascii_lowercase())).collect();
-    assert_eq!(names, ["host", "content-type", "content-length", "connection", "authorization", "user-agent"], "{head}");
+    assert_eq!(names, ["host", "content-type", "content-length", "connection", "authorization", "user-agent", "session-id", "thread-id"], "{head}");
 
     // a collab tool: the post is in the group once
     fake.then(Reply::Sse(call("p1", "post", serde_json::json!({"kind": "finding", "body": "from the fake"}))));
@@ -327,6 +329,7 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     for field in ["instructions", "tools", "prompt_cache_key"] {
         assert_eq!(fields(&before)[field].get(), fields(&resumed)[field].get(), "{field} changed over the restart");
     }
+    assert!(fake.head(n).contains(&named), "the session's headers changed over the restart: {}", fake.head(n));
 
     // the plan's refusals, as the errors page says to meet them
     let error = |code: &str, param: &str| serde_json::json!({"error": {"code": code, "message": "m", "param": param}});
