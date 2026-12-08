@@ -32,7 +32,7 @@ const DESCRIPTION_MAX: usize = 512;
 /// skills left out (per directory) with it.
 const LIST_MAX: usize = 4096;
 
-const INTRO: &str = "Skills: a skill is a file of instructions for one type of work. When your work is that type, read the skill's file with the shell before you start. Then obey it. The rules of collab and of AGENTS.md apply first. If the skill names a tool that you do not have, do the same work with the shell.";
+pub(super) const INTRO: &str = "Skills: a skill is a file of instructions for one type of work. When your work is that type, read the skill's file with the shell before you start. Then obey it. The rules of collab and of AGENTS.md apply first. If the skill names a tool that you do not have, do the same work with the shell.";
 
 /// The skills under `home`'s `.claude/skills` and the project's (its
 /// worktree `dir`'s, else the main checkout `root`'s), as the

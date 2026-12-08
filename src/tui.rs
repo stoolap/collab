@@ -353,26 +353,38 @@ pub struct Usage {
 /// A native member's context as its last answered request filled it, in
 /// the /context table's form: none before its first, after a compaction
 /// (its request held the context before it) or with no window known. Its
-/// rows are the request's tokens, not categories (task 992).
+/// rows are as Claude Code's /context's: its kept prompt's parts, estimated
+/// from their size ("~"), then its conversation, the service's input less
+/// them, its answer, and the room left (task 1012).
 fn requested(a: &Agent) -> Option<Usage> {
     let [input, cached, output, reasoning] = a.last;
     if a.harness != harness::Kind::Native || a.window == 0 || a.context == 0 || input == 0 || a.last_compact {
         return None;
     }
     let share = |n: u64| (n as f64 * 1000.0 / a.window as f64).round() / 10.0;
-    let rows = [
-        ("Cached input", cached),
-        ("New input", input.saturating_sub(cached)),
+    let mut kept = a.prompt_tokens.as_ref().filter(|p| a.session.as_deref() == Some(p.0.as_str())).map_or([0; 4], |p| p.1);
+    // a short conversation's input under the estimate: the parts shrink
+    // with it, and the total stays the service's
+    let sum: u64 = kept.iter().sum();
+    if sum > input {
+        kept = kept.map(|n| n * input / sum);
+    }
+    let buffer = a.window - harness::native::turn::compact_at(Some(a.window));
+    let parts = ["System prompt ~", "AGENTS.md ~", "Skills ~", "Tools ~"].into_iter().zip(kept).filter(|p| p.1 > 0);
+    let rows = parts.chain([
+        ("Messages", input - kept.iter().sum::<u64>()),
         ("Reasoning", reasoning),
         ("Answer", output.saturating_sub(reasoning)),
-        ("Free space", a.window.saturating_sub(input + output)),
-    ];
+        ("Free space", a.window.saturating_sub(input + output + buffer)),
+        ("Autocompact buffer", buffer),
+    ]);
     // the group's model has no pick of its own: then no name
+    let (cached, new) = (count(cached), count(input.saturating_sub(cached)));
     let model = match a.model.as_deref() {
-        Some(m) => format!("{} · last request", m.strip_prefix("native/").unwrap_or(m)),
-        None => "last request".to_owned(),
+        Some(m) => format!("{} · last request · cached {cached} · new {new}", m.strip_prefix("native/").unwrap_or(m)),
+        None => format!("last request · cached {cached} · new {new}"),
     };
-    Some(Usage { model, used: input + output, window: a.window, rows: rows.into_iter().map(|(c, n)| (c.to_owned(), n, share(n))).collect() })
+    Some(Usage { model, used: input + output, window: a.window, rows: rows.map(|(c, n)| (c.to_owned(), n, share(n))).collect() })
 }
 
 /// Why a native member's Context shows no tokens: it compacted, or it sent
@@ -1417,6 +1429,21 @@ fn native_card(a: &mut Agent, hub: &Hub, default: Option<&str>) {
     let (new, last) = hub.write(|s| stoolap::Result::Ok((s.requests_in(&session, after)?, s.last_in(&session)?))).unwrap_or_default();
     add_requests(a, &session, new);
     (a.context, (a.last_compact, a.last)) = (crate::store::context_of(last), last);
+    kept_prompt(a, hub, &session);
+}
+
+/// Reads `session`'s kept prompt into `a.prompt_tokens`, its size: once a
+/// session, and again after a compaction, when the prompt may change
+/// (fable #10612).
+fn kept_prompt(a: &mut Agent, hub: &Hub, session: &str) {
+    if !a.last_compact && a.prompt_tokens.as_ref().is_some_and(|p| p.0 == session) {
+        return;
+    }
+    // a session from before prompts were kept (950) has none: read once too
+    if let Ok(kept) = hub.write(|s| s.prompt_of(session)) {
+        let parts = kept.map_or([0; 4], |(text, tools)| harness::native::member::prompt_tokens(&text, tools));
+        a.prompt_tokens = Some((session.to_owned(), parts));
+    }
 }
 
 /// The id of the last request of `session` that `a`'s tokens count: 0 for
@@ -2417,6 +2444,9 @@ impl App {
             let a = &mut self.agents[i];
             add_requests(a, &session, new);
             (a.last_compact, a.last) = (compact, last);
+            if a.harness == harness::Kind::Native {
+                kept_prompt(a, &self.hub, &session);
+            }
         }
     }
 

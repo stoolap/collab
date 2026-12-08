@@ -259,20 +259,42 @@ fn the_context_picker_shows_a_native_members_last_request() {
     let picker = |app: &App| app.context_picker().to_json().to_string();
     let p = picker(&app);
     assert!(p.contains("@alice has sent no request in this conversation") && !p.contains("total tokens only"), "{p}");
-    // input 100K of which 80K cached, output 2K of which 1.5K reasoning
+    // input 100K of which 80K cached, output 2K of which 1.5K reasoning;
+    // its kept prompt's parts by size, the rest its messages (task 1012)
     (app.agents[0].context, app.agents[0].last) = (102_000, [100_000, 80_000, 2_000, 1_500]);
+    app.agents[0].session = Some("s1".into());
+    app.agents[0].prompt_tokens = Some(("s1".into(), [1_100, 700, 400, 3_200]));
     let p = picker(&app);
-    for row in ["gpt-6-sol · last request", "102k of 272k", "Cached input", "80k · 29.4%", "New input", "20k · 7.4%", "Reasoning", "1.5k", "Answer", "500"] {
+    for row in [
+        "gpt-6-sol · last request · cached 80K · new 20K",
+        "102k of 272k",
+        "System prompt ~",
+        "1.1k · 0.4%",
+        "AGENTS.md ~",
+        "Skills ~",
+        "Tools ~",
+        "3.2k · 1.2%",
+        "Messages",
+        "94.6k · 34.8%",
+        "Reasoning",
+        "1.5k",
+        "Answer",
+        "500",
+        "Free space",
+        "142.8k",
+        "Autocompact buffer",
+        "27.2k · 10%",
+    ] {
         assert!(p.contains(row), "{row}: {p}");
     }
     // after a restart, before its first turn: its session's, not "no context"
     app.agents[0].status = Status::NotStarted;
     let p = picker(&app);
-    assert!(p.contains("Cached input") && !p.contains("is not running"), "{p}");
+    assert!(p.contains("Messages") && !p.contains("is not running"), "{p}");
     // compacted: the last request held the context before it
     (app.agents[0].context, app.agents[0].last_compact) = (0, true);
     let p = picker(&app);
-    assert!(p.contains("@alice's context was compacted: its size comes with its next request") && !p.contains("Cached input"), "{p}");
+    assert!(p.contains("@alice's context was compacted: its size comes with its next request") && !p.contains("Messages"), "{p}");
     app.agents[0].status = Status::Idle;
     let p = picker(&app);
     // the word, not "?", in the list and on its card; no empty bar (fable #10222)

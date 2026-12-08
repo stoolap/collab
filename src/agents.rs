@@ -330,6 +330,9 @@ pub struct Agent {
     pub last: [u64; 4],
     /// Whether that request was a compaction (task 992).
     pub last_compact: bool,
+    /// A native session's kept prompt in estimated tokens: its system
+    /// prompt, AGENTS.md, skills and tools (task 1012).
+    pub prompt_tokens: Option<(String, [u64; 4])>,
     /// What the turn under way used so far, as `AgentEvent::Used` says:
     /// requests, input, cached and output tokens.
     pub used: [u64; 4],
@@ -486,6 +489,7 @@ impl Agent {
             tokens_to: None,
             last: [0; 4],
             last_compact: false,
+            prompt_tokens: None,
             used: [0; 4],
             cost_before: 0.0,
             cost_now: 0.0,

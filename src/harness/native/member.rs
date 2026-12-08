@@ -420,7 +420,7 @@ fn instructions_at(name: &str, place: &str, dir: &Path, root: &Path, web: bool, 
     let base = if web { Cow::Owned(format!("{BASE}{WEB}")) } else { Cow::Borrowed(BASE) };
     let mut instructions = format!("{base}\n\n{}", super::super::codex::instructions(&brief, place, super::super::codex::users().as_deref()));
     if let Some(doc) = project_doc(dir, root) {
-        instructions.push_str("\n\nThe project's own instructions (its AGENTS.md):\n\n");
+        instructions.push_str(AGENTS_HEAD);
         instructions.push_str(&doc);
     }
     if let Some(skills) = super::skills::list(home, dir, root) {
@@ -428,6 +428,37 @@ fn instructions_at(name: &str, place: &str, dir: &Path, root: &Path, web: bool, 
         instructions.push_str(&skills);
     }
     instructions
+}
+
+/// What comes before the project's AGENTS.md in the instructions.
+const AGENTS_HEAD: &str = "\n\nThe project's own instructions (its AGENTS.md):\n\n";
+
+/// Bytes per token, as o200k_base counts collab's own instructions (4.1
+/// to 4.9) and tools' JSON (4.13) (task 1012): an estimate's only ratios.
+const TEXT_BYTES_PER_TOKEN: f64 = 4.3;
+const JSON_BYTES_PER_TOKEN: f64 = 4.1;
+
+/// The tokens `bytes` of text, or of JSON, take, estimated from their size:
+/// collab's one estimate (fable #10617). Not for images or encrypted
+/// reasoning, whose tokens are not in proportion to their bytes.
+pub fn estimated_tokens(bytes: usize, json: bool) -> u64 {
+    (bytes as f64 / if json { JSON_BYTES_PER_TOKEN } else { TEXT_BYTES_PER_TOKEN }).round() as u64
+}
+
+/// The tokens a session's kept prompt takes, estimated from its size: its
+/// system prompt, AGENTS.md, skill list and tools (task 1012). The
+/// conversation is not read (fable #10612).
+pub fn prompt_tokens(instructions: &str, tools: Option<String>) -> [u64; 4] {
+    let end = instructions.len();
+    // the skills last, after an AGENTS.md that may name them
+    let skills = instructions.rfind(super::skills::INTRO).map_or(end, |i| i.saturating_sub(2));
+    let agents = instructions[..skills].find(AGENTS_HEAD).unwrap_or(skills);
+    [
+        estimated_tokens(agents, false),
+        estimated_tokens(skills - agents, false),
+        estimated_tokens(end - skills, false),
+        estimated_tokens(kept_tools(tools).get().len(), true),
+    ]
 }
 
 /// A side question (/btw): one request on a copy of the member's kept
@@ -1368,6 +1399,18 @@ mod tests {
         let list = super::super::skills::list(Some(home.path()), dir.path(), root.path()).unwrap();
         assert!(said.ends_with(&format!("worktree rules\n\n{list}")), "{said}");
         assert!(list.ends_with(&format!("- pin: Pin a run. ({})", at.join("SKILL.md").display())));
+        // its parts by size for the Context window (task 1012), the skills
+        // found after an AGENTS.md that quotes their intro
+        assert_eq!((estimated_tokens(43, false), estimated_tokens(41, true)), (10, 10));
+        let est = |bytes: usize, json: bool| estimated_tokens(bytes, json);
+        let doc = format!("worktree rules\n\n{}", super::super::skills::INTRO);
+        std::fs::write(dir.path().join("AGENTS.md"), &doc).unwrap();
+        let said = now();
+        let system = said.find(AGENTS_HEAD).unwrap();
+        let web_only = Some(r#"[{"type":"web_search"}]"#.to_owned());
+        assert_eq!(prompt_tokens(&said, web_only), [est(system, false), est(AGENTS_HEAD.len() + doc.len(), false), est(2 + list.len(), false), est(23, true)]);
+        // none of either: all is the system prompt's; no kept tools, the old list
+        assert_eq!(prompt_tokens(BASE, None), [est(BASE.len(), false), 0, 0, est(tools(false, false).get().len(), true)]);
     }
 
     #[test]

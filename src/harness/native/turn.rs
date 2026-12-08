@@ -201,7 +201,7 @@ const COMPACT_AT: u64 = 272_000 * 95 / 100 * 9 / 10;
 /// The tokens a context holds when it is compacted: 90% of the model's
 /// `window`, as codex's auto_compact_token_limit (openai_models.rs), else
 /// COMPACT_AT.
-fn compact_at(window: Option<u64>) -> u64 {
+pub fn compact_at(window: Option<u64>) -> u64 {
     window.map_or(COMPACT_AT, |w| w * 9 / 10)
 }
 

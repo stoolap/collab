@@ -5204,7 +5204,7 @@ fn a_native_member_s_card_has_its_context_share_and_requests_and_keeps_them_past
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
     term.draw(|f| after.draw(f)).unwrap();
     let panel = buffer_text(term.backend().buffer(), false);
-    assert!(panel.contains("Cached input") && !panel.contains("is not running"), "{panel}");
+    assert!(panel.contains("Messages") && !panel.contains("is not running"), "{panel}");
     // a compaction answered whose summary was not kept: the context as it
     // was (astra #10080); one kept last: none of it is in the context any more
     app.hub.write(sent("compact", 174_000, 2_000, Some("unkept")));
@@ -5223,6 +5223,44 @@ fn a_native_member_s_card_has_its_context_share_and_requests_and_keeps_them_past
     native_card(&mut b, &app.hub, None);
     assert_eq!((b.window, b.context, b.tokens), (0, 0, [0; 4]));
     models::HOME.set(None);
+}
+
+/// Task 1012, fable #10612: a native member's Context rows are its kept
+/// prompt's parts by size, read once a session, and the service's input
+/// less them as its messages: images and reasoning in a long conversation
+/// go to Messages; a short one's parts shrink, and the sum stays the input.
+#[test]
+fn a_native_member_s_context_rows_split_its_kept_prompt() {
+    const TOOLS: &str = r#"[{"type":"web_search"}]"#;
+    let mut app = App::offline(&["ann"]);
+    app.hub.write(|s| s.prompt_set("s1", &"word ".repeat(860), Some(TOOLS))).unwrap();
+    let a = &mut app.agents[0];
+    (a.harness, a.model, a.session, a.window) = (harness::Kind::Native, Some("native/gpt-6-sol".into()), Some("s1".into()), 272_000);
+    kept_prompt(a, &app.hub, "s1");
+    let kept = harness::native::member::prompt_tokens(&"word ".repeat(860), Some(TOOLS.into()));
+    assert_eq!(a.prompt_tokens, Some(("s1".into(), kept)));
+    assert!(kept[0] == 1000 && kept[1..3] == [0, 0] && kept[3] > 0, "{kept:?}");
+    // read once a session: a changed prompt is not read again before a compaction
+    app.hub.write(|s| s.prompt_set("s1", "other", Some(TOOLS))).unwrap();
+    kept_prompt(&mut app.agents[0], &app.hub, "s1");
+    assert_eq!(app.agents[0].prompt_tokens.as_ref().unwrap().1, kept);
+    let rows = |app: &App| requested(&app.agents[0]).unwrap().rows.into_iter().map(|r| (r.0, r.1)).collect::<Vec<_>>();
+    let sum = |rows: &[(String, u64)], upto: &str| rows.iter().take_while(|r| r.0 != upto).map(|r| r.1).sum::<u64>();
+    // a long conversation (images, encrypted reasoning): its parts stay
+    (app.agents[0].context, app.agents[0].last) = (200_900, [200_000, 0, 900, 300]);
+    let long = rows(&app);
+    assert_eq!(long[..2], [("System prompt ~".into(), 1000), ("Tools ~".into(), kept[3])]);
+    assert_eq!((long[2].0.as_str(), sum(&long, "Reasoning")), ("Messages", 200_000));
+    assert_eq!(long.last().unwrap(), &("Autocompact buffer".into(), 27_200));
+    // a short one, under the estimate: the parts shrink with it, no Messages
+    (app.agents[0].context, app.agents[0].last) = (700, [600, 0, 100, 0]);
+    let short = rows(&app);
+    assert_eq!(sum(&short, "Reasoning"), 600, "{short:?}");
+    assert!(short[0].1 < 1000 && short.iter().any(|r| r.0 == "Messages" && r.1 < 2), "{short:?}");
+    // compacted: read again
+    app.agents[0].last_compact = true;
+    kept_prompt(&mut app.agents[0], &app.hub, "s1");
+    assert_ne!(app.agents[0].prompt_tokens.as_ref().unwrap().1, kept);
 }
 
 /// A request reads only its session's rows after the ones counted; a new
