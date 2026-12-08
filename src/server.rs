@@ -1107,9 +1107,11 @@ impl Conn {
                             let _ = match ran {
                                 Ran::Late => write!(b.text, "{fetch} took more than {} s and was stopped. Call done again.", FETCH_TIME.as_secs()),
                                 Ran::Stopped => write!(b.text, "{fetch} was stopped by /stop. Call done again."),
-                                Ran::Left(g) => {
-                                    write!(b.text, "{fetch} was stopped, but its process group {g} did not end. Stop it before you call done again.")
-                                }
+                                Ran::Left(g) => write!(
+                                    b.text,
+                                    "{fetch} did not end, and collab could not stop all of it: process group {g} can still run. \
+                                     Stop that group before you call done again."
+                                ),
                                 Ran::Ok | Ran::Failed => write!(b.text, "{fetch} failed"),
                             };
                             return Ok(Some(false));
@@ -2812,7 +2814,8 @@ enum Ran {
     Late,
     /// `stop` was set (the member's /stop) and it was stopped.
     Stopped,
-    /// It was stopped but its group, led by this pid, did not end.
+    /// It did not end in time, and collab could not prove its group, led
+    /// by this pid, ended: a process of it can still run.
     Left(u32),
 }
 
@@ -2820,6 +2823,11 @@ enum Ran {
 /// set; one stopped is stopped with what it started (a fetch's remote
 /// helper).
 fn git_within(dir: &Path, args: &[&str], limit: Duration, stop: Option<&AtomicBool>) -> Ran {
+    git_killed_by(dir, args, limit, stop, crate::proc::kill_group)
+}
+
+/// git_within, its group ended with `kill`: a test's fails.
+fn git_killed_by(dir: &Path, args: &[&str], limit: Duration, stop: Option<&AtomicBool>, kill: fn(u32) -> io::Result<()>) -> Ran {
     let mut cmd = std::process::Command::new("git");
     cmd.arg("-C").arg(dir).args(args).env("GIT_TERMINAL_PROMPT", "0");
     cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
@@ -2836,19 +2844,28 @@ fn git_within(dir: &Path, args: &[&str], limit: Duration, stop: Option<&AtomicBo
             _ => break Ran::Late,
         }
     };
-    // the group; with no kill program, the leader alone
-    if crate::proc::kill_groups(&[child.id()], false).is_err() {
+    // the group; if that fails, the leader alone, and the rest unknown
+    let pid = child.id();
+    if kill(pid).is_err() {
         let _ = child.kill();
     }
+    // the leader reaped first, as the group has it until then; then the
+    // group empty, the only proof that all of it ended
     let end = std::time::Instant::now() + END_TIME;
+    let mut reaped = false;
     let ran = loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break ran,
-            Ok(None) if std::time::Instant::now() < end => thread::sleep(Duration::from_millis(20)),
-            _ => break Ran::Left(child.id()),
+        if !reaped {
+            reaped = matches!(child.try_wait(), Ok(Some(_)));
         }
+        if reaped && !crate::proc::group_left(pid) {
+            break ran;
+        }
+        if std::time::Instant::now() >= end {
+            break Ran::Left(pid);
+        }
+        thread::sleep(Duration::from_millis(20));
     };
-    crate::proc::ended(child.id());
+    crate::proc::ended(pid);
     ran
 }
 
@@ -2871,6 +2888,26 @@ mod tests {
         let start = std::time::Instant::now();
         assert_eq!(git_within(dir.path(), &["-c", "alias.hang=!sleep 30", "hang"], Duration::from_millis(300), None), Ran::Late);
         assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_git_whose_group_cannot_be_ended_is_left_with_its_group_named() {
+        let dir = tempfile::tempdir().unwrap();
+        // the group kill fails: git alone is killed, and its shell and
+        // sleeps, as a fetch's remote helper, still run (astra #8969)
+        let fail = |_| Err(io::Error::other("no kill"));
+        let start = std::time::Instant::now();
+        let ran = git_killed_by(dir.path(), &["-c", "alias.hang=!sleep 30 & sleep 30", "hang"], Duration::from_millis(300), None, fail);
+        let Ran::Left(pgid) = ran else { panic!("{ran:?}") };
+        assert!(crate::proc::group_left(pgid), "its group still runs");
+        assert!(start.elapsed() < Duration::from_secs(10), "{:?}", start.elapsed());
+        crate::proc::kill_group(pgid).unwrap();
+        let end = std::time::Instant::now() + Duration::from_secs(5);
+        while crate::proc::group_left(pgid) && std::time::Instant::now() < end {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert!(!crate::proc::group_left(pgid), "a group kill ends it");
     }
 
     #[test]

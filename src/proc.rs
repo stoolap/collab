@@ -57,6 +57,40 @@ pub fn kill_groups(pids: &[u32], term: bool) -> std::io::Result<()> {
     }
 }
 
+/// Ends the group `spawn_group` started, led by `pid`, with SIGKILL: one
+/// OS call, its failure returned. On Windows its job is ended.
+pub fn kill_group(pid: u32) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        let pgid = i32::try_from(pid).map_err(std::io::Error::other)?;
+        // SAFETY: a signal to the group spawn_group made, led by pid
+        match unsafe { libc::kill(-pgid, libc::SIGKILL) } {
+            0 => Ok(()),
+            _ => Err(std::io::Error::last_os_error()),
+        }
+    }
+    #[cfg(windows)]
+    job::terminate(pid)
+}
+
+/// Whether the group led by `pid` still has a process, its leader reaped
+/// first: a leader not reaped is still in it. On Windows a job ended has
+/// none.
+pub fn group_left(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        let Ok(pgid) = i32::try_from(pid) else { return false };
+        // SAFETY: signal 0 only asks whether the group has a process
+        let found = unsafe { libc::kill(-pgid, 0) } == 0;
+        found || std::io::Error::last_os_error().raw_os_error() != Some(libc::ESRCH)
+    }
+    #[cfg(windows)]
+    {
+        let _ = pid;
+        false
+    }
+}
+
 /// Each group a Job Object: the command starts suspended, joins its job,
 /// then runs, so all it starts is in the job from its first instruction.
 #[cfg(windows)]
