@@ -2663,7 +2663,7 @@ fn the_members_window_switches_a_members_model_and_effort() {
     let s = buffer_text(term.backend().buffer(), false);
     let rows: Vec<&str> = s.lines().collect();
     let bottom = rows.iter().position(|l| l.contains("Esc closes")).unwrap();
-    assert!(bottom == 17 && !s.contains("bob says"), "{s}");
+    assert!(bottom == 18 && s.contains("Continue with ChatGPT") && !s.contains("bob says"), "{s}");
     assert!(rows[bottom + 1..].iter().take(8).all(|l| l.trim().is_empty()), "{s}");
     assert!(
         app.hits
@@ -4319,7 +4319,7 @@ fn a_scene_draws_the_screen_without_running_anyone() {
     // the queue's row over the list: the person's post waits for the busy members
     // the / list: LIST_ROWS of it and how many more, the stream keeping its room
     let text = screen("commands", 110, 34, false).unwrap();
-    assert!(text.contains("› /task title") && !text.contains("/restart") && text.contains("of 2") && text.contains("↑↓ for the rest"), "{text}");
+    assert!(text.contains("› /task title") && !text.contains("/restart") && text.contains("of 30") && text.contains("↑↓ for the rest"), "{text}");
     // 10 rows leave the composer none under its rule: no panic (task 644)
     for w in [40, 80, 120] {
         screen("commands", w, 10, false).unwrap();

@@ -55,6 +55,22 @@ impl Provider {
         }
     }
 
+    pub fn for_model(model: &str) -> Option<Self> {
+        (super::Kind::of(Some(model)) == super::Kind::Native).then_some(Self::Codex)
+    }
+
+    /// A late paste must not send a sign-in return address to a member.
+    pub fn is_return_address(text: &str) -> bool {
+        let Some((host, path)) = text.trim().strip_prefix("http://127.0.0.1:").and_then(|s| s.split_once('/')) else { return false };
+        host.parse::<u16>().is_ok() && path.starts_with("auth/callback?")
+    }
+
+    pub fn in_error(error: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|p| match p {
+            Self::Codex => error.contains("`collab login codex`"),
+        })
+    }
+
     /// Read local state only. This does not refresh the sign-in.
     pub fn ready(self) -> Result<bool, String> {
         match self {

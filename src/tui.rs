@@ -48,6 +48,7 @@ mod matches;
 mod refs;
 mod secrets;
 mod setup;
+mod signin;
 mod term;
 mod testrun;
 mod tsp;
@@ -448,6 +449,7 @@ struct App {
     stopped: HashSet<String>,
     /// Permission requests waiting for an answer, oldest first.
     asks: VecDeque<usize>,
+    sign_in: Option<signin::Group>,
     /// Per member, in its current turn: whether it posted, and its last text.
     turns: Vec<(bool, Option<usize>)>,
     /// Per member, its last tool call while nothing else came from it.
@@ -762,10 +764,18 @@ fn model_ids() -> impl Iterator<Item = String> {
     model_rows().map(|(m, _)| m)
 }
 
+fn picker_models() -> impl Iterator<Item = (String, String)> {
+    model_rows().chain(harness::login::Provider::ALL.map(|p| (format!("login:{}", p.id()), p.button().to_owned())))
+}
+
+fn sign_in_choice(id: &str) -> Option<harness::login::Provider> {
+    harness::login::Provider::named(id.strip_prefix("login:")?)
+}
+
 /// Why no native model is listed, when none is: the plan's list comes
 /// with a sign-in.
 fn unlisted() -> Option<&'static str> {
-    harness::native::models::kept().is_empty().then_some("native/… after `collab login codex` lists the plan's models")
+    harness::native::models::kept().is_empty().then_some("sign in to see the plan's models")
 }
 
 /// Whether /model and /spawn accept this choice.
@@ -828,6 +838,7 @@ const COMMANDS: &[(&str, &str)] = &[
         "ask a member aside, even mid-turn: a fork of its conversation answers without tools; neither it nor the group sees it; the next carries its last 3 (/btw @name alone forgets them)",
     ),
     ("/spawn name", "add a member while the group runs; a model after the name: on it"),
+    ("/login provider", "sign in to a model provider without leaving collab"),
     ("/kill @name", "stop a member and take it out; its claimed tasks reopen"),
     ("/rename …", "rename a member: /rename @ann bea; name the session: /rename <title>; /rename - takes its name away"),
     ("/restart", "build collab if it is this project's, then stop every member and start again; members go on with their conversations"),
@@ -1010,6 +1021,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool) -> 
         shells: Vec::new(),
         stopped: HashSet::new(),
         asks: VecDeque::new(),
+        sign_in: None,
         turns: vec![(false, None); names.len()],
         runs: vec![None; names.len()],
         live: vec![None; names.len()],
@@ -1178,6 +1190,7 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool) -> 
     let _ = io::stdout().write_all(b"\x1b[23;0t");
     let _ = io::stdout().flush();
     // what members hold stays theirs, to go on with when collab starts again
+    app.sign_in = None;
     app.hub.stop();
     for a in &mut app.agents {
         a.kill();
@@ -1388,6 +1401,7 @@ impl App {
         let tern = std::env::var_os("TERM_PROGRAM").is_some_and(|t| t == "tern");
         let (mut reported, mut status, mut scratch) = (String::new(), String::new(), String::new());
         while !self.quit {
+            self.poll_sign_in();
             self.publish();
             if tern {
                 self.program_status(&mut status, &mut scratch);
@@ -1420,7 +1434,7 @@ impl App {
             // and a check's bar
             // the welcome's logo blooms in frames of 34ms
             let bloom = self.blooming().is_some();
-            let ev = if self.agents.iter().any(|a| a.since.is_some()) || !self.hub.checks().is_empty() || bloom {
+            let ev = if self.sign_in.is_some() || self.agents.iter().any(|a| a.since.is_some()) || !self.hub.checks().is_empty() || bloom {
                 // the spinner's comet steps a dot each 100ms
                 match rx.recv_timeout(Duration::from_millis(if bloom { 34 } else { 100 })) {
                     Ok(ev) => ev,
@@ -1679,6 +1693,7 @@ impl App {
     fn handle(&mut self, ev: Ev) {
         match ev {
             Ev::Built(Ok(())) => {
+                self.sign_in = None;
                 self.building = false;
                 if self.asked.is_some() {
                     self.waiting = true;
@@ -1713,7 +1728,7 @@ impl App {
             // as in tern: ↑↓ walk what was sent, Alt+↑ takes back a queued
             // post; Shift+↑↓ and PgUp/PgDn pick an entry
             Ev::Key(k) => {
-                if !self.edit_queued(&k) && !self.recall(&k) {
+                if self.sign_in.is_some() || (!self.edit_queued(&k) && !self.recall(&k)) {
                     self.key(k)
                 }
             }
@@ -1760,6 +1775,12 @@ impl App {
                     lift => self.lift.set(lift.saturating_add_signed(-by * 3)),
                 },
             },
+            Ev::Paste(s) if self.sign_in.is_some() => {
+                if let Some(group) = &mut self.sign_in {
+                    group.window.paste(s);
+                }
+            }
+            Ev::Paste(s) if harness::login::Provider::is_return_address(&s) => {}
             Ev::Paste(s) => {
                 // terminals paste line ends as \r, as insert_str mends them
                 let s = s.replace("\r\n", "\n").replace('\r', "\n");
@@ -2823,9 +2844,14 @@ impl App {
             a.since.get_or_insert_with(Instant::now);
         }
         match e {
-            // The sign-in window takes this reply in task 973. Until then
-            // dropping it stops the request with the CLI sign-in hint.
-            AgentEvent::LoginNeeded(..) => {}
+            AgentEvent::LoginNeeded(provider, reply) => {
+                if !self.waiting && !self.quit && !self.agents[i].removed && !self.agents[i].stopped {
+                    self.open_sign_in(provider);
+                    if let Some(group) = self.sign_in.as_mut().filter(|g| g.window.provider == provider) {
+                        group.waiters.push((i, reply));
+                    }
+                }
+            }
             // the /context the person asked for: its table goes to the
             // sheet, not the stream
             AgentEvent::Delta(_) if self.agents[i].context_asked => {}
@@ -3077,6 +3103,7 @@ impl App {
             }
             AgentEvent::Window(window) => self.agents[i].window = window,
             AgentEvent::TurnEnd { is_error, cost, window, error } => {
+                self.remove_sign_in_waiter(i);
                 // what it was told meanwhile goes now: after this turn's
                 // last reply, and what it read in it
                 let a = &mut self.agents[i];
@@ -3402,6 +3429,7 @@ impl App {
                 }
             }
             AgentEvent::Exited => {
+                self.remove_sign_in_waiter(i);
                 // one that ran, not one that failed to start, is started again
                 // for what waits for it; the message a start was for waits
                 // with the rest (Fable #7099 §2.8)
@@ -3492,6 +3520,16 @@ impl App {
     }
 
     fn key(&mut self, k: KeyEvent) {
+        if let Some(group) = &mut self.sign_in {
+            if let Some(action) = group.window.key(k)
+                && let Some(copy) = self.on_msg(tsp::Msg::SignInAction(action)).copy
+            {
+                let mut out = io::stdout();
+                let _ = out.write_all(copy.as_bytes());
+                let _ = out.flush();
+            }
+            return;
+        }
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         // Ctrl+D leaves, as a shell's end of input: only with nothing being
         // written, so a slip loses no message; Ctrl+C no longer
@@ -3665,9 +3703,11 @@ impl App {
                     self.panel = Some((Panel::Members, self.members_at()));
                 }
                 KeyCode::Up => self.panel = Some((Panel::Members, at.saturating_sub(1))),
-                KeyCode::Down => self.panel = Some((Panel::Members, (at + 1).min(model_ids().count() as u16 - 1))),
+                KeyCode::Down => self.panel = Some((Panel::Members, (at + 1).min(picker_models().count() as u16 - 1))),
                 KeyCode::Enter => {
-                    self.on_msg(tsp::Msg::SetModel(i, model_ids().nth(at as usize).unwrap_or_else(|| "default".into())));
+                    if let Some((model, _)) = picker_models().nth(at as usize) {
+                        self.on_msg(tsp::Msg::SetModel(i, model));
+                    }
                 }
                 KeyCode::Left | KeyCode::Right => {
                     let to = if k.code == KeyCode::Left { effort.saturating_sub(1) } else { (effort + 1).min(efforts.len() - 1) };
@@ -3715,7 +3755,7 @@ impl App {
         {
             let turns = self.agents[i].turns.len();
             let rows = match open {
-                Panel::Model(_) => model_ids().count(),
+                Panel::Model(_) => picker_models().count(),
                 Panel::Effort(_) => self.efforts(i).len(),
                 _ => turns,
             };
@@ -3735,7 +3775,7 @@ impl App {
                 }
                 KeyCode::Enter if rows > 0 => {
                     let m = match open {
-                        Panel::Model(_) => tsp::Msg::Model(model_ids().nth(at).unwrap_or_else(|| "default".into())),
+                        Panel::Model(_) => tsp::Msg::Model(picker_models().nth(at).map_or_else(|| "default".into(), |(model, _)| model)),
                         Panel::Effort(_) => tsp::Msg::Effort(self.efforts(i)[at].to_owned()),
                         // the first Enter asks, as tern's confirm strip does
                         // the one it asked about, whatever came in since
@@ -4179,6 +4219,10 @@ impl App {
         }
         match cmd {
             "/quit" | "/exit" => self.quit = true,
+            "/login" => match harness::login::Provider::named(rest) {
+                Some(provider) => self.open_sign_in(provider),
+                None => self.info(format!("/login provider: {}", harness::login::Provider::ALL.map(|p| p.id()).join(", "))),
+            },
             "/uses" => self.uses(),
             "/spend" => {
                 self.panel = Some((Panel::Spend, 0));
@@ -4405,8 +4449,26 @@ impl App {
         let mut words = rest.split_whitespace();
         let name = words.next().unwrap_or_default().trim_start_matches('@');
         let model = words.next();
+        if let Some(provider) = model.and_then(sign_in_choice) {
+            self.open_sign_in(provider);
+            return;
+        }
+        if let Some(provider) = model.and_then(harness::login::Provider::for_model)
+            && matches!(provider.ready(), Ok(false))
+        {
+            self.open_sign_in(provider);
+            return;
+        }
         if !valid_name(name) || name == self.opts.human || words.next().is_some() || model.is_some_and(|m| m == "default" || !known_model(m)) {
-            return self.info(format!("/spawn name [MODEL]: a name of 1 to 32 of a-z 0-9 _ -, not yours; a model of {}", models_shown(false)));
+            let ix = self.entry(
+                SYSTEM,
+                None,
+                Kind::Info,
+                format!("/spawn name [MODEL]: a name of 1 to 32 of a-z 0-9 _ -, not yours; a model of {}", models_shown(false)),
+                String::new(),
+            );
+            self.entries[ix].topic = "spawn models".into();
+            return;
         }
         match agents::find(&self.agents, name) {
             Some(i) if !self.agents[i].removed => return self.info(format!("@{name} is already a member")),
@@ -4907,6 +4969,9 @@ impl App {
     }
 
     fn interrupt(&mut self, named: &[String]) {
+        if named.iter().any(|n| n == "all") || self.sign_in.as_ref().is_some_and(|g| g.waiters.iter().any(|(i, _)| named.contains(&self.agents[*i].name))) {
+            self.sign_in = None;
+        }
         for i in 0..self.agents.len() {
             if named.iter().any(|n| n == "all" || *n == self.agents[i].name)
                 && let Err(e) = self.agents[i].interrupt()
@@ -4920,6 +4985,7 @@ impl App {
     /// Starts collab again. When collab is built from this project, the
     /// new build is made first: the restart comes when it succeeds.
     fn restart(&mut self) {
+        self.sign_in = None;
         if self.building {
             return self.info("/restart: the build is running; the restart follows it".into());
         }
@@ -5394,6 +5460,14 @@ impl App {
 
     fn draw(&self, f: &mut Frame) {
         self.hits.borrow_mut().clear();
+        self.draw_main(f);
+        if let Some(group) = &self.sign_in {
+            self.hits.borrow_mut().retain(|(_, msg)| matches!(msg, tsp::Msg::StopAll));
+            group.window.terminal(f, |area, act| self.hit(area, tsp::Msg::SignInAction(act)));
+        }
+    }
+
+    fn draw_main(&self, f: &mut Frame) {
         let width = f.area().width.saturating_sub(2) as usize;
         let (rows, cursor) = self.input.layout(width);
         // a rule, then the rows written, from 1 up to 8
@@ -6018,7 +6092,9 @@ impl App {
             }
             // what a member does and since when the dock's spinner row says
             // (poll 21); one stopped or not started it has not, so it stays
-            if matches!(a.status, Status::Exited | Status::NotStarted) {
+            if self.waits_for_sign_in(&a.name) {
+                spans.push(Span::styled(" waits for the user", Style::default().fg(Color::Red)));
+            } else if matches!(a.status, Status::Exited | Status::NotStarted) {
                 spans.push(Span::styled(format!(" {}", activity(a)), Style::default().fg(Color::Gray)));
             }
             if let Some((text, style)) = context_span(a.context, a.window).filter(|(_, s)| context && s.fg != Some(Color::DarkGray)) {
@@ -7177,12 +7253,18 @@ impl App {
                 if n == picked { line.patch_style(Modifier::REVERSED | Modifier::BOLD) } else { line }
             })
             .collect();
-        let mut rows: Vec<Line> = model_rows()
+        let mut rows: Vec<Line> = picker_models()
             .enumerate()
             .map(|(n, (m, name))| {
                 let mark = if m == model { Span::styled(" ✓ ", Style::default().fg(Color::Green)) } else { Span::raw("   ") };
-                let detail = if m == "default" { self.opts.model.as_ref().map_or("Claude Code's own".to_owned(), |d| format!("collab's: {d}")) } else { name };
-                let line = Line::from(vec![mark, Span::raw(format!("{:<21}", shown(&m))), Span::styled(detail, dim)]);
+                let (label, detail) = if sign_in_choice(&m).is_some() {
+                    (name, String::new())
+                } else {
+                    let detail =
+                        if m == "default" { self.opts.model.as_ref().map_or("Claude Code's own".to_owned(), |d| format!("collab's: {d}")) } else { name };
+                    (shown(&m), detail)
+                };
+                let line = Line::from(vec![mark, Span::raw(format!("{label:<21}")), Span::styled(detail, dim)]);
                 if n == at { line.patch_style(Modifier::REVERSED) } else { line }
             })
             .collect();
@@ -7239,7 +7321,7 @@ impl App {
         f.render_widget(Paragraph::new(rows).block(Block::default().borders(Borders::RIGHT).border_style(dim)), models);
         // a click on a member picks it, as Tab; on a model it switches to it
         self.hit_rows(rail, 0, 1, members.iter().map(|(_, a)| Some(tsp::Msg::Crew(a.name.clone()))));
-        self.hit_rows(models, 0, 1, model_ids().map(|m| Some(tsp::Msg::SetModel(i, m))));
+        self.hit_rows(models, 0, 1, picker_models().map(|(m, _)| Some(tsp::Msg::SetModel(i, m))));
         // a click on a level, on its bar or its name, sets it
         if bar_row + 2 <= models.height {
             for (n, &e) in efforts.iter().enumerate() {
@@ -7274,8 +7356,11 @@ impl App {
         let (title, sub, rows): (String, String, Vec<Line>) = match open {
             Panel::Model(_) => {
                 let on = a.model.as_deref().unwrap_or("default");
-                let rows = model_rows()
+                let rows = picker_models()
                     .map(|(m, name)| {
+                        if sign_in_choice(&m).is_some() {
+                            return Line::raw(format!("  {name}"));
+                        }
                         let mut detail = match m.as_str() {
                             "default" => self.opts.model.as_ref().map_or("Claude Code's own".to_owned(), |d| format!("collab's: {d}")),
                             _ => name,
@@ -7347,6 +7432,9 @@ impl App {
         let top = at.saturating_sub(list.height.saturating_sub(1) as usize);
         let border = if preview.is_some() { Borders::RIGHT } else { Borders::NONE };
         f.render_widget(Paragraph::new(rows).scroll((top.min(u16::MAX as usize) as u16, 0)).block(Block::default().borders(border).border_style(dim)), list);
+        if matches!(open, Panel::Model(_)) {
+            self.hit_rows(list, 0, 1, picker_models().skip(top).map(|(m, _)| Some(tsp::Msg::Model(m))));
+        }
         if let (Some(r), Some(t)) = (preview, a.turns.len().checked_sub(1 + at).and_then(|k| a.turns.get(k))) {
             f.render_widget(Paragraph::new(t.text.clone()).wrap(Wrap { trim: false }), r.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }));
         }
@@ -8593,6 +8681,7 @@ impl App {
             shells: Vec::new(),
             stopped: HashSet::new(),
             asks: VecDeque::new(),
+            sign_in: None,
             turns: vec![(false, None); names.len()],
             runs: vec![None; names.len()],
             live: vec![None; names.len()],

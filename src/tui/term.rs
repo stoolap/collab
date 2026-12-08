@@ -345,6 +345,16 @@ impl App {
                 lines.push(Line::from(first));
                 lines.push(Line::from(vec![pad(), Span::styled(gauge(used, 24), Style::default().fg(color)), Span::raw(format!(" {:.0}%", used * 100.0))]));
             }
+            Kind::Info if e.topic == "spawn models" => {
+                lines.push(Line::from(vec![pad(), Span::raw(e.text.clone())]));
+                for provider in crate::harness::login::Provider::ALL {
+                    let mut line = Line::from(pad());
+                    let (label, hit) = button(&line, provider.button(), Msg::SignIn(provider), lines.len());
+                    line.spans.push(label);
+                    lines.push(line);
+                    buttons.push(hit);
+                }
+            }
             Kind::Info if matches!(e.topic.as_str(), "failed" | "retried" | "btw failed" | "btw retried") => {
                 // why, in red, and Retry, which tells it to go on; once retried, said so
                 let mut first = head("✗", Style::default().fg(Color::Red));
@@ -352,7 +362,8 @@ impl App {
                 let said = if side { format!("@{}'s side answer failed", e.who) } else { format!("@{}'s turn failed", e.who) };
                 let at = e.text.split_once("; collab retries at ").filter(|_| e.topic == "failed").map(|(_, at)| format!(" · retries at {at}"));
                 // why gives way, so Retry stays on the line
-                let room = body_w.saturating_sub(said.chars().count() + at.as_ref().map_or(0, |a| a.chars().count()) + 9 + 3);
+                let sign_in = (e.topic == "failed").then(|| crate::harness::login::Provider::in_error(&e.detail)).flatten();
+                let room = body_w.saturating_sub(said.chars().count() + at.as_ref().map_or(0, |a| a.chars().count()) + 12);
                 first.push(Span::styled(said, Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)));
                 first.push(Span::styled(format!(" · {}", cut(&e.detail, room.saturating_sub(1))), dim));
                 if let Some(at) = at {
@@ -368,6 +379,13 @@ impl App {
                     line.spans.push(Span::styled("  retried", dim));
                 }
                 lines.push(line);
+                if let Some(provider) = sign_in {
+                    let mut line = Line::from(pad());
+                    let (label, hit) = button(&line, provider.button(), Msg::SignIn(provider), lines.len());
+                    line.spans.push(label);
+                    lines.push(line);
+                    buttons.push(hit);
+                }
                 // the plan's usage page, whole on its own line: the cut
                 // reason above hides it (astra #9902)
                 if e.detail.contains(crate::harness::native::MANAGE_USAGE) {

@@ -3680,7 +3680,7 @@ fn the_stream_is_drawn_as_messages_and_tool_cards() {
     assert_eq!(rail, app.agents.iter().map(|a| format!("@{}", a.name)).collect::<Vec<_>>());
     assert_eq!((&p["scope"], &p["current"], &p["selected"]), (&serde_json::json!("alice"), &serde_json::json!(["default"]), &serde_json::json!("default")));
     let models: Vec<_> = p["items"].as_array().unwrap().iter().map(|m| m["id"].as_str().unwrap()).collect();
-    assert!(models.into_iter().eq(crate::tui::model_ids()));
+    assert!(models.into_iter().eq(crate::tui::picker_models().map(|(m, _)| m)));
     assert!(p.get("strip").is_none(), "{p:?}");
     // a member picked in the rail that is gone: the first again
     app.agents[0].model = Some("opus".into());

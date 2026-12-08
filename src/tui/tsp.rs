@@ -312,6 +312,8 @@ fn step_said(kind: &str, body: &str) -> &'static str {
 pub(super) enum Msg {
     /// First-run actions, before the group is open.
     Setup(setup::Action),
+    SignIn(crate::harness::login::Provider),
+    SignInAction(super::signin::Action),
     /// tern submits text into the composer.
     Send(String),
     /// Native editing: UTF-16 `[from, to)` becomes the text, the caret goes
@@ -511,8 +513,31 @@ impl App {
     /// state changes, and what the screen must do comes back.
     pub(super) fn on_msg(&mut self, m: Msg) -> Effect {
         let mut fx = Effect::default();
+        if self.sign_in.is_some() && matches!(&m, Msg::Edit(..) | Msg::WhyEdit(..) | Msg::Send(_) | Msg::Focus | Msg::Submit) {
+            if let Msg::Send(text) = &m
+                && (text == "/stop" || text.starts_with("/stop "))
+            {
+                let mut names = Vec::new();
+                if text == "/stop" {
+                    names.push("all".into());
+                }
+                super::for_each_mention(text, |n| names.push(n.to_owned()));
+                self.interrupt(&names);
+            }
+            return fx;
+        }
         match m {
             Msg::Setup(_) => {}
+            Msg::SignIn(provider) => self.open_sign_in(provider),
+            Msg::SignInAction(super::signin::Action::Cancel) => {
+                self.cancel_sign_in();
+                fx.caret = Some(EDITOR);
+            }
+            Msg::SignInAction(action) => {
+                if let Some(group) = &mut self.sign_in {
+                    fx.copy = group.window.act(action).map(osc52);
+                }
+            }
             Msg::Inbox => {
                 self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Inbox)).then_some((Panel::Inbox, 0));
             }
@@ -567,6 +592,9 @@ impl App {
                 self.cast();
             }
             Msg::Send(text) => {
+                if crate::harness::login::Provider::is_return_address(&text) {
+                    return fx;
+                }
                 self.input.set(text);
                 self.key(KeyEvent::from(KeyCode::Enter));
             }
@@ -681,6 +709,10 @@ impl App {
                 }
             }
             Msg::Model(m) => {
+                if let Some(provider) = super::sign_in_choice(&m) {
+                    self.open_sign_in(provider);
+                    return fx;
+                }
                 if let Some((Panel::Model(i), _)) = self.panel
                     && super::known_model(&m)
                 {
@@ -706,6 +738,10 @@ impl App {
             }
             // a click on the one it is on already switches nothing
             Msg::SetModel(i, m) => {
+                if let Some(provider) = super::sign_in_choice(&m) {
+                    self.open_sign_in(provider);
+                    return fx;
+                }
                 if i < self.agents.len() && super::known_model(&m) && self.agents[i].model.as_deref().unwrap_or("default") != m {
                     self.set_model(i, &m);
                 }
@@ -830,6 +866,11 @@ impl App {
         // how many entries were looked at for a done's png
         let mut scanned = 0;
         while !self.quit {
+            let was_signing_in = self.sign_in.is_some();
+            self.poll_sign_in();
+            if was_signing_in && self.sign_in.is_none() {
+                caret = Some(EDITOR);
+            }
             self.publish();
             self.program_status(&mut status, &mut scratch);
             if status != reported {
@@ -884,7 +925,7 @@ impl App {
             if let Some(id) = caret.take() {
                 s.focus(sf, Some(id)).map_err(io::Error::other)?;
             }
-            let input = s.next(wait);
+            let input = s.next(if self.sign_in.is_some() { Some(Duration::from_millis(100)) } else { wait });
             // a button of the person's, counted; typing and sending are not
             if let Ok(Some(Input::Msg(m, _))) = &input
                 && let Some(name) = button(m)
@@ -895,6 +936,16 @@ impl App {
                 // Cmd+A selects the composer's text: tern leaves selecting
                 // to the app, as stoolap-tern does it; not the
                 // reply's or a vote's why, which show only part of the text
+                Ok(Some(Input::Key(k))) if self.sign_in.is_some() => {
+                    if k.name == "paste" {
+                        self.handle(Ev::Paste(k.text.unwrap_or_default()));
+                    } else if let Some(k) = key_event(&k) {
+                        self.key(k);
+                        if self.sign_in.is_none() {
+                            caret = Some(EDITOR);
+                        }
+                    }
+                }
                 Ok(Some(Input::Key(k))) if k.meta && k.name == "a" => {
                     if self.replying().is_none() && !self.why_open() {
                         self.input.select_all();
@@ -1493,7 +1544,9 @@ impl App {
         if !decor.is_empty() {
             ed = ed.decor(decor);
         }
-        composer = composer.child(ed);
+        if self.sign_in.is_none() {
+            composer = composer.child(ed);
+        }
         composer = composer.child(self.composer_bar());
         dock.push(composer.into());
         let mut bar = ui::status().key("bar").prop("transparent", true);
@@ -1553,6 +1606,9 @@ impl App {
         dock.push(bar.into());
         if self.tape {
             layer.push(self.tape());
+        }
+        if let Some(group) = &self.sign_in {
+            layer.push(group.window.tern(Msg::SignInAction));
         }
         if fresh {
             // a release's notes stay, under it
@@ -2457,6 +2513,9 @@ impl App {
             (None, _) => activity(a),
         };
         let mut badges = Vec::new();
+        if self.waits_for_sign_in(&a.name) {
+            badges.push(serde_json::json!({ "text": "waits for the user", "tone": "error" }));
+        }
         if a.status == Status::Asking {
             badges.push(serde_json::json!({ "text": "asks you", "tone": "warning" }));
         }
@@ -3344,8 +3403,11 @@ impl App {
         use ui::PickerItem;
         let a = &self.agents[i];
         let on = a.model.as_deref().unwrap_or("default");
-        let items: Vec<PickerItem> = super::model_rows()
+        let items: Vec<PickerItem> = super::picker_models()
             .map(|(m, name)| {
+                if super::sign_in_choice(&m).is_some() {
+                    return PickerItem::new(&m, name);
+                }
                 let mut item = PickerItem::new(&m, self.listed(&m));
                 let mut detail = match m.as_str() {
                     "default" => self.opts.model.as_ref().map_or("Claude Code's own".to_owned(), |d| format!("collab's: {d}")),
@@ -3424,8 +3486,11 @@ impl App {
         };
         let model = a.model.as_deref().unwrap_or("default");
         let effort = a.effort.as_deref().unwrap_or("default");
-        let items: Vec<PickerItem> = super::model_rows()
+        let items: Vec<PickerItem> = super::picker_models()
             .map(|(m, name)| {
+                if super::sign_in_choice(&m).is_some() {
+                    return PickerItem::new(&m, name);
+                }
                 let mut item = PickerItem::new(&m, self.listed(&m));
                 if m == "default" {
                     item.detail = Some(self.opts.model.as_ref().map_or("Claude Code's own".to_owned(), |d| format!("collab's: {d}")).into());
@@ -4312,11 +4377,19 @@ impl App {
                     .child(ui::icon("x-circle").key("icon"))
                     .child(ui::text(head).key("head").prop("grow", 1));
                 row = match e.topic.as_str() {
+                    "failed" if let Some(provider) = crate::harness::login::Provider::in_error(&e.detail) => row
+                        .child(ui::button(provider.button()).key("sign-in").on_click(Msg::SignIn(provider)))
+                        .child(ui::button("Retry").key("retry").on_click(Msg::Retry(i))),
                     "failed" | "btw failed" => row.child(ui::button("Retry").key("retry").on_click(Msg::Retry(i))),
                     _ => row.child(ui::text(ui::span("retried").style(ui::Token::Dim)).key("retried")),
                 };
                 row.into()
             }
+            Kind::Info if e.topic == "spawn models" => ui::col()
+                .key(i)
+                .child(ui::text(e.text.clone()).key("usage"))
+                .children(crate::harness::login::Provider::ALL.map(|p| ui::button(p.button()).key(p.id()).on_click(Msg::SignIn(p))))
+                .into(),
             // the color is the span's: tern draws no text's tone in the stream;
             // collab's word dim as its quiet notices, its errors red
             Kind::Info => ui::text(ui::span(e.text.clone()).style(ui::Token::Dim)).key(i).prop("chatPart", "notice").into(),
