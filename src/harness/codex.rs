@@ -893,7 +893,7 @@ fn ask(codex: &str, method: &str, wait: Duration) -> io::Result<Value> {
 
 /// A rate limit's window by its length, as Claude Code's are named, with
 /// "codex_" before it: another account's, kept apart from Claude's.
-fn window_name(mins: u64) -> String {
+pub(super) fn window_name(mins: u64) -> String {
     match mins {
         300 => "codex_five_hour".into(),
         10080 => "codex_seven_day".into(),

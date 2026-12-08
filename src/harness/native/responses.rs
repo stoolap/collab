@@ -24,6 +24,7 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 
 use super::http::{self, Error};
+use crate::agents::Limit;
 
 /// What the stream tells as it comes.
 #[derive(Debug)]
@@ -35,6 +36,39 @@ pub enum Event<'a> {
     /// An output item whole: a message, a reasoning, a function call; as
     /// the model sent it, to be sent back as it is.
     Item(&'a RawValue),
+    /// The plan's limits, from the answer's head: told first, also for an
+    /// answer refused (429).
+    Limits(Vec<Limit>),
+}
+
+/// The plan's limits in an answer's x-codex-* headers, read as the Codex
+/// wrapper reads app-server's (codex.rs `limits`); none when it sent none.
+fn limits(res: &http::Response) -> Option<Vec<Limit>> {
+    let num = |w: &str, part: &str| res.header(&format!("x-codex-{w}-{part}")).map(str::trim);
+    // (used %, window in minutes, resets at): a window the head names
+    let windows: Vec<(f64, u64, i64)> = ["primary", "secondary"]
+        .into_iter()
+        .filter_map(|w| {
+            let used = num(w, "used-percent")?.parse::<f64>().ok().filter(|u| u.is_finite())?;
+            let mins = num(w, "window-minutes").and_then(|m| m.parse().ok()).unwrap_or(0);
+            let resets = num(w, "reset-at").and_then(|r| r.parse().ok());
+            (used != 0.0 || mins != 0 || resets.is_some()).then_some((used, mins, resets.unwrap_or(0)))
+        })
+        .collect();
+    if windows.is_empty() {
+        return None;
+    }
+    let reached = res.header("x-codex-rate-limit-reached-type").is_some_and(|t| !t.trim().is_empty());
+    // a limit reached names no window: the full one is, the other still has
+    // room; with none full, each is
+    let any_full = windows.iter().any(|w| w.0 >= 100.0);
+    let limit = |(used, mins, resets): (f64, u64, i64)| Limit {
+        name: super::super::codex::window_name(mins),
+        used: used / 100.0,
+        resets,
+        status: if reached && (used >= 100.0 || !any_full) { "rejected" } else { "allowed" }.into(),
+    };
+    Some(windows.into_iter().map(limit).collect())
 }
 
 /// The tokens a response took.
@@ -127,6 +161,9 @@ fn stream_upto(
     mut on: impl FnMut(Event<'_>),
 ) -> Result<Usage, Error> {
     let mut res = http::post(url, headers, body, stop, idle)?;
+    if let Some(l) = limits(&res) {
+        on(Event::Limits(l));
+    }
     if !(200..300).contains(&res.status) {
         // the status is the answer; a body cut short still has it
         let text = match res.text(16 << 10) {
@@ -253,6 +290,9 @@ mod tests {
                 Event::Text(t) => format!("text {t}"),
                 Event::Summary(t) => format!("summary {t}"),
                 Event::Item(i) => format!("item {}", i.get()),
+                Event::Limits(l) => {
+                    format!("limits {}", l.iter().map(|l| format!("{} {} {} {}", l.name, l.used, l.resets, l.status)).collect::<Vec<_>>().join(", "))
+                }
             })
         });
         (r, got)
@@ -289,6 +329,27 @@ mod tests {
         assert!(collect(&url, &AtomicBool::new(false), Duration::from_secs(10)).0.is_ok());
         let url = serve(|mut s, _| write!(s, "HTTP/1.1 200 OK\r\n\r\n{SSE}").unwrap());
         assert!(collect(&url, &AtomicBool::new(false), Duration::from_secs(10)).0.is_ok());
+    }
+
+    #[test]
+    fn the_plan_s_limits_come_first_from_the_head() {
+        let head = "x-codex-primary-used-percent: 42.5\r\nX-Codex-Primary-Window-Minutes: 300\r\nx-codex-primary-reset-at: 1796895171\r\n\
+                    x-codex-secondary-used-percent: 0\r\nx-codex-secondary-window-minutes: 10080\r\n";
+        let url = serve(move |mut s, _| write!(s, "HTTP/1.1 200 OK\r\n{head}content-length: {}\r\n\r\n{SSE}", SSE.len()).unwrap());
+        let (r, got) = collect(&url, &AtomicBool::new(false), Duration::from_secs(10));
+        assert!(r.is_ok());
+        assert_eq!(got[0], "limits codex_five_hour 0.425 1796895171 allowed, codex_seven_day 0 0 allowed");
+        // a 429 with one window full: that one is reached, the other not
+        let head = "x-codex-primary-used-percent: 100\r\nx-codex-primary-window-minutes: 300\r\n\
+                    x-codex-secondary-used-percent: 60\r\nx-codex-secondary-window-minutes: 10080\r\n\
+                    x-codex-rate-limit-reached-type: rate_limit_reached\r\n";
+        let url = serve(move |mut s, _| write!(s, "HTTP/1.1 429 Too Many Requests\r\n{head}content-length: 2\r\n\r\n{{}}").unwrap());
+        let (r, got) = collect(&url, &AtomicBool::new(false), Duration::from_secs(10));
+        assert!(matches!(r, Err(Error::Status(429, _))));
+        assert_eq!(got, ["limits codex_five_hour 1 0 rejected, codex_seven_day 0.6 0 allowed"]);
+        // a head with no limits tells none
+        let url = serve(|mut s, _| write!(s, "HTTP/1.1 200 OK\r\nx-codex-primary-used-percent: 0\r\ncontent-length: {}\r\n\r\n{SSE}", SSE.len()).unwrap());
+        assert!(!collect(&url, &AtomicBool::new(false), Duration::from_secs(10)).1[0].starts_with("limits"));
     }
 
     #[test]

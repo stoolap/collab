@@ -177,6 +177,7 @@ impl Member<'_> {
                     emit(AgentEvent::Delta(d.to_owned()));
                 }
                 Event::Summary(d) => thought.push_str(d),
+                Event::Limits(l) => emit(AgentEvent::Limits(l)),
                 Event::Item(raw) => {
                     let Ok(it) = serde_json::from_str::<Item>(raw.get()) else { return };
                     match &*it.kind {

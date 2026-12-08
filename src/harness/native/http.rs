@@ -30,6 +30,8 @@ const TICK: Duration = Duration::from_millis(100);
 const CONNECT: Duration = Duration::from_secs(15);
 /// The most an answer's head, or a line of it, may be.
 const LINE_MAX: usize = 1 << 20;
+/// The most headers of an answer kept; the rest are read and dropped.
+const HEADERS_MAX: usize = 128;
 
 #[derive(Debug)]
 pub enum Error {
@@ -136,6 +138,8 @@ enum Framing {
 /// An answer, its body read a line at a time.
 pub struct Response<'a> {
     pub status: u16,
+    /// Its headers, each name in lower case.
+    headers: Vec<(String, String)>,
     r: BufReader<Conn>,
     framing: Framing,
     clock: Clock<'a>,
@@ -235,7 +239,7 @@ pub fn post<'a>(url: &str, headers: &[(&str, &str)], body: &[u8], stop: &'a Atom
     conn.write_all(body)?;
     conn.flush()?;
     clock.heard = Instant::now();
-    let mut res = Response { status: 0, r: BufReader::with_capacity(16 << 10, conn), framing: Framing::Close, clock, size: Vec::new() };
+    let mut res = Response { status: 0, headers: Vec::new(), r: BufReader::with_capacity(16 << 10, conn), framing: Framing::Close, clock, size: Vec::new() };
     head.clear();
     res.raw_line(&mut head)?;
     let status = std::str::from_utf8(&head).ok().and_then(|l| l.split_ascii_whitespace().nth(1)).and_then(|s| s.parse().ok());
@@ -255,11 +259,22 @@ pub fn post<'a>(url: &str, headers: &[(&str, &str)], body: &[u8], stop: &'a Atom
             let n = std::str::from_utf8(value).ok().and_then(|v| v.parse().ok());
             res.framing = Framing::Length(n.ok_or(Error::Bad("a content-length not a number"))?);
         }
+        if res.headers.len() < HEADERS_MAX
+            && let (Ok(name), Ok(value)) = (std::str::from_utf8(name), std::str::from_utf8(value))
+        {
+            res.headers.push((name.to_ascii_lowercase(), value.to_owned()));
+        }
     }
     Ok(res)
 }
 
 impl Response<'_> {
+    /// Header `name`'s value, `name` in lower case; the first if it came
+    /// more than once.
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.iter().find(|(n, _)| n == name).map(|(_, v)| v.as_str())
+    }
+
     /// Bytes buffered, read in if none are; 0 at the connection's end.
     fn fill(&mut self) -> Result<usize, Error> {
         loop {
