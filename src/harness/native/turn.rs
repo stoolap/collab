@@ -97,13 +97,29 @@ fn pause(d: Duration, stop: &AtomicBool) -> Result<(), Error> {
 }
 
 /// The tokens a context holds when it is compacted before the next
-/// request: codex's limit for a 272K window, 90% of its usable 95%. A
-/// model with a larger window compacts early too (task 874 lists them).
+/// request, when the model's window is not known: codex's limit for a
+/// 272K window, 90% of its usable 95%.
 const COMPACT_AT: u64 = 272_000 * 95 / 100 * 9 / 10;
 
+/// The tokens a context holds when it is compacted: 90% of the model's
+/// `window`, as codex's auto_compact_token_limit (openai_models.rs), else
+/// COMPACT_AT.
+fn compact_at(window: Option<u64>) -> u64 {
+    window.map_or(COMPACT_AT, |w| w * 9 / 10)
+}
+
 /// How much of the user's latest messages a compaction keeps before its
-/// summary, in bytes: codex's 64K tokens, at 4 bytes a token.
-const RETAINED: usize = 64_000 * 4;
+/// summary, in bytes: codex's 20K tokens (COMPACT_USER_MESSAGE_MAX_TOKENS),
+/// at 4 bytes a token.
+const RETAINED: usize = 20_000 * 4;
+
+/// What a compaction asks the model for, after the conversation: codex's
+/// summarization prompt, in STE.
+const SUMMARIZE: &str = "Write a summary of this conversation for the model that continues the work. Include the task, the decisions, the constraints and the user's preferences. Include the work that is done, the work that is not done and the next steps. Include the file paths, commands and data that the next model needs. Do not call tools.";
+
+/// What starts the user message that holds a compaction's summary: codex's
+/// SUMMARY_PREFIX, in STE.
+const SUMMARY: &str = "This is a summary of the earlier conversation. Another model wrote it. The earlier messages were removed.";
 
 /// The person's answer to an `Ask`: its request id (the call's), and why
 /// not if refused.
@@ -130,6 +146,10 @@ pub struct Member<'a> {
     pub stop: &'a AtomicBool,
     /// The tokens its context held after the last answer.
     pub context: u64,
+    /// A full context compacts itself before the next request. Off after
+    /// a compaction the model answered twice with no summary, until a
+    /// /compact succeeds, so no turn sends that request again (fable #9487).
+    pub auto: bool,
 }
 
 /// What one turn runs with.
@@ -138,6 +158,8 @@ pub struct Settings<'a> {
     pub effort: Option<&'a str>,
     /// Its permission mode: plan, default, acceptEdits, auto.
     pub mode: &'a str,
+    /// The model's context window in tokens, when known.
+    pub window: Option<u64>,
 }
 
 /// The tools array opens one namespace, as the official route asks of
@@ -267,15 +289,42 @@ pub(super) fn item(v: &Value) -> Box<RawValue> {
     RawValue::from_string(v.to_string()).expect("a Value is JSON")
 }
 
+/// A message item's role and parts, read when its text is needed.
+#[derive(Deserialize)]
+struct Message<'a> {
+    #[serde(rename = "type", borrow)]
+    kind: Cow<'a, str>,
+    #[serde(borrow, default)]
+    role: Option<Cow<'a, str>>,
+    #[serde(borrow, default)]
+    content: Vec<Part<'a>>,
+}
+
+#[derive(Deserialize)]
+struct Part<'a> {
+    #[serde(rename = "type", borrow)]
+    kind: Cow<'a, str>,
+    #[serde(borrow, default)]
+    text: Option<Cow<'a, str>>,
+}
+
+/// The text of `raw` when it is a message of `role`: its parts of `kind`,
+/// joined.
+fn text_of(raw: &RawValue, role: &str, kind: &str) -> Option<String> {
+    let m = serde_json::from_str::<Message>(raw.get()).ok().filter(|m| m.kind == "message" && m.role.as_deref() == Some(role))?;
+    Some(m.content.iter().filter(|p| p.kind == kind).filter_map(|p| p.text.as_deref()).collect())
+}
+
 /// A compaction's list: the user's latest messages that fit in RETAINED,
 /// in their order, then `summary`. A message too long for what is left is
-/// left out, and older ones may still fit.
+/// left out, and older ones may still fit. An earlier summary is left out,
+/// as codex's is_summary_message: the new one holds what it said.
 fn retained(items: &[Box<RawValue>], summary: Box<RawValue>) -> Vec<Box<RawValue>> {
     let mut left = RETAINED;
     let mut kept: Vec<&RawValue> = Vec::new();
     for raw in items.iter().rev() {
         let size = raw.get().len();
-        if size <= left && is_user(raw) {
+        if size <= left && is_user(raw) && !text_of(raw, "user", "input_text").is_some_and(|t| t.starts_with(SUMMARY)) {
             left -= size;
             kept.push(raw);
         }
@@ -289,10 +338,10 @@ fn retained(items: &[Box<RawValue>], summary: Box<RawValue>) -> Vec<Box<RawValue
 const CUT: &str = "The output was removed because it did not fit in the context window.";
 
 /// A copy of `items` with their largest outputs cut, largest first, until
-/// they come to COMPACT_AT tokens at 4 bytes a token, and the `least`
+/// they come to `limit` tokens at 4 bytes a token, and the `least`
 /// largest always; with how many it cut. None when they hold fewer
 /// than `least` outputs.
-fn shortened(items: &[Box<RawValue>], least: usize) -> Option<(Vec<Box<RawValue>>, usize)> {
+fn shortened(items: &[Box<RawValue>], least: usize, limit: u64) -> Option<(Vec<Box<RawValue>>, usize)> {
     let mut outputs: Vec<(usize, String)> = items
         .iter()
         .enumerate()
@@ -309,7 +358,7 @@ fn shortened(items: &[Box<RawValue>], least: usize) -> Option<(Vec<Box<RawValue>
     let mut size: usize = items.iter().map(|i| i.get().len()).sum();
     let mut cut = 0;
     for (i, id) in outputs {
-        if cut >= least && (size / 4) as u64 <= COMPACT_AT {
+        if cut >= least && (size / 4) as u64 <= limit {
             break;
         }
         let new = item(&serde_json::json!({"type": "function_call_output", "call_id": id, "output": CUT}));
@@ -367,7 +416,8 @@ impl Member<'_> {
     /// Runs the turn for `text` on `items`, the conversation, which it adds
     /// to; tells `emit` what happens, the turn's end last.
     pub fn turn(&mut self, text: &str, set: &Settings, tools: &RawValue, items: &mut Vec<Box<RawValue>>, emit: &mut dyn FnMut(AgentEvent)) {
-        if self.context >= COMPACT_AT
+        if self.auto
+            && self.context >= compact_at(set.window)
             && let Err(error) = self.compact(set, tools, items, true, emit)
         {
             return emit(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: 0.0, window: 0, error });
@@ -491,7 +541,8 @@ impl Member<'_> {
             if let Err(e) = self.store.items_add(self.session, &items[kept..]) {
                 return emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: format!("collab cannot keep the conversation: {e}") });
             }
-            if self.context >= COMPACT_AT
+            if self.auto
+                && self.context >= compact_at(set.window)
                 && let Err(error) = self.compact(set, tools, items, true, emit)
             {
                 return emit(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: 0.0, window: 0, error });
@@ -500,9 +551,10 @@ impl Member<'_> {
         }
     }
 
-    /// Puts a compaction in place of `items`, kept all or none: the model
-    /// sums the conversation up in one item, and the user's latest messages
-    /// stay before it, as codex compacts. Err says why it failed; it is
+    /// Puts a summary in place of `items`, kept all or none: the model
+    /// sums the conversation up in a message, and the user's latest
+    /// messages stay before it, as codex compacts on its own (compact.rs).
+    /// Only the summary's text is kept. Err says why it failed; it is
     /// empty when /stop stopped it, and `items` then stay as they were.
     pub fn compact(
         &mut self,
@@ -520,12 +572,15 @@ impl Member<'_> {
         // outputs are cut (codex cuts the newest)
         // and how many it cuts
         let mut short: Option<(Vec<Box<RawValue>>, usize)> = None;
+        let limit = compact_at(set.window);
+        // an answer with no summary is asked once more (fable #9487)
+        let mut again = true;
         let summary = loop {
             let (list, at) = match short.as_mut() {
                 Some((s, _)) => (s, 0),
                 None => (&mut *items, from),
             };
-            list.push(item(&serde_json::json!({"type": "compaction_trigger"})));
+            list.push(item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": SUMMARIZE}]})));
             let req = Request {
                 model: set.model,
                 instructions: self.instructions,
@@ -542,13 +597,16 @@ impl Member<'_> {
             let body = serde_json::to_vec(&req);
             list.pop();
             let body = body.map_err(|e| format!("the compaction's request: {e}"))?;
-            let (mut summary, mut n) = (None, 0);
-            let got = send(self.url, self.login, &body, self.stop, |e| match e {
-                Event::Item(raw) if serde_json::from_str::<Item>(raw.get()).is_ok_and(|it| it.kind == "compaction") => {
-                    n += 1;
-                    summary.get_or_insert_with(|| raw.to_owned());
+            // the last message's text, as codex's last assistant message,
+            // and whether the model called a tool in its place
+            let (mut summary, mut called) = (None, false);
+            let got = send(self.url, self.login, &body, self.stop, |e| {
+                if let Event::Item(raw) = e {
+                    match text_of(raw, "assistant", "output_text") {
+                        Some(text) => summary = Some(text),
+                        None => called |= serde_json::from_str::<Item>(raw.get()).is_ok_and(|it| it.kind.ends_with("call")),
+                    }
                 }
-                _ => {}
             });
             match got {
                 Ok(_) => {}
@@ -566,7 +624,7 @@ impl Member<'_> {
                             None => 1,
                         },
                     };
-                    short = shortened(&items[from..], least);
+                    short = shortened(&items[from..], least, limit);
                     if short.is_none() {
                         return Err(format!("the compaction: {}", Error::Full));
                     }
@@ -574,14 +632,24 @@ impl Member<'_> {
                 }
                 Err(e) => return Err(format!("the compaction: {e}")),
             }
-            let Some(summary) = summary.filter(|_| n == 1) else {
-                return Err(format!("the compaction gave {n} summaries, not one"));
-            };
-            break summary;
+            match summary.filter(|s| !s.trim().is_empty()) {
+                Some(summary) => break summary,
+                None if again => again = false,
+                None => {
+                    self.auto = false;
+                    let why = if called { "called a tool" } else { "wrote no text" };
+                    return Err(format!(
+                        "the compaction: the model {why} in place of a summary, two times. The conversation is not compacted. Collab does not compact it again until you run /compact."
+                    ));
+                }
+            }
         };
+        let summary =
+            item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": format!("{SUMMARY}\n{summary}")}]}));
         let new = retained(&items[from..], summary);
         self.store.items_set(self.session, &new).map_err(|e| format!("collab cannot keep the compaction: {e}"))?;
         *items = new;
+        self.auto = true;
         emit(AgentEvent::Compacted { auto, before: std::mem::take(&mut self.context), after: 0 });
         Ok(())
     }
@@ -782,6 +850,8 @@ mod tests {
         items: Vec<Box<RawValue>>,
         /// The collab tools it ran.
         ran: Vec<String>,
+        /// Whether a full context compacts itself after the turn.
+        auto: bool,
     }
 
     /// One turn of member "ann" in `dir`, mode `mode`, against `url`; an
@@ -810,17 +880,19 @@ mod tests {
             answers: &rx,
             stop,
             context: 0,
+            auto: true,
         };
         let specs = specs(&[]);
         let mut events = Vec::new();
-        m.turn("hi", &Settings { model: "gpt-test", effort: Some("low"), mode }, &specs, &mut items, &mut |e| {
+        m.turn("hi", &Settings { model: "gpt-test", effort: Some("low"), mode, window: None }, &specs, &mut items, &mut |e| {
             if let AgentEvent::Ask { request_id, .. } = &e {
                 tx.send(Answered { id: request_id.clone(), refused: Some("not now".into()) }).unwrap();
             }
             on(&e);
             events.push(e);
         });
-        Run { events, items, ran: tools.0 }
+        let auto = m.auto;
+        Run { events, items, ran: tools.0, auto }
     }
 
     #[test]
@@ -925,38 +997,106 @@ mod tests {
         let call =
             serde_json::json!({"type": "function_call", "call_id": "c1", "name": "shell", "arguments": serde_json::json!({"command": "echo hi"}).to_string()});
         let full = serde_json::json!({"type": "response.completed", "response": {"usage": {"input_tokens": COMPACT_AT, "output_tokens": 5}}});
-        let cmp = serde_json::json!({"type": "compaction", "id": "cmp_1", "encrypted_content": "ENC"});
+        let thought = serde_json::json!({"type": "reasoning", "id": "rs_1", "summary": [], "encrypted_content": "ENC"});
         let (url, got) = server(vec![
             Some(sse(&[serde_json::json!({"type": "response.output_item.done", "item": call}), full])),
-            Some(sse(&[serde_json::json!({"type": "response.output_item.done", "item": cmp}), done(10)])),
+            Some(summed(&[serde_json::json!({"type": "response.output_item.done", "item": thought})], "the work so far")),
             Some(answer("ok")),
         ]);
         let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
         assert_eq!(end(&r.events), (false, ""));
         assert!(r.events.iter().any(|e| matches!(e, AgentEvent::Compacted { auto: true, before, after: 0 } if *before == COMPACT_AT + 5)));
         let reqs = got.lock().unwrap();
-        // the compaction's request: the whole conversation, the trigger last
+        // the compaction's request: the whole conversation, the ask last,
+        // with the member's instructions, tools and cache key
         let input = reqs[1]["input"].as_array().unwrap();
-        assert_eq!(input.last().unwrap(), &serde_json::json!({"type": "compaction_trigger"}));
+        assert_eq!(input.last().unwrap()["content"][0]["text"], SUMMARIZE);
         assert_eq!(output(&reqs[1], "c1"), "exit code: 0\nhi\n");
-        // after it: the user's message, then the summary
+        for key in ["instructions", "tools", "prompt_cache_key"] {
+            assert_eq!(reqs[1][key], reqs[0][key], "{key}");
+        }
+        // after it: the user's message, then the summary's text alone
         let after: Vec<&str> = reqs[2]["input"].as_array().unwrap().iter().map(|i| i["type"].as_str().unwrap()).collect();
-        assert_eq!(after, ["message", "compaction"]);
+        assert_eq!(after, ["message", "message"]);
         assert_eq!(reqs[2]["input"][0]["content"][0]["text"], "hi");
+        assert_eq!(reqs[2]["input"][1]["role"], "user");
+        assert_eq!(reqs[2]["input"][1]["content"][0]["text"], format!("{SUMMARY}\nthe work so far"));
         assert_eq!(kept(&store), texts(&r.items));
         assert_eq!(r.items.len(), 3, "the user's message, the summary and the answer");
     }
 
+    /// A stream's events: `first`, the summary `text` as its message, then
+    /// its end.
+    fn summed(first: &[Value], text: &str) -> String {
+        let said = serde_json::json!({"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": text}]});
+        let mut events = first.to_vec();
+        events.extend([serde_json::json!({"type": "response.output_item.done", "item": said}), done(10)]);
+        sse(&events)
+    }
+
     #[test]
-    fn a_compaction_that_fails_ends_the_turn_and_keeps_the_conversation() {
+    fn a_compaction_with_no_summary_is_asked_once_more_then_ends_auto_compaction() {
         let dir = tempfile::tempdir().unwrap();
         let store = db();
         let call =
             serde_json::json!({"type": "function_call", "call_id": "c1", "name": "shell", "arguments": serde_json::json!({"command": "true"}).to_string()});
         let full = serde_json::json!({"type": "response.completed", "response": {"usage": {"input_tokens": COMPACT_AT, "output_tokens": 0}}});
-        let (url, _) = server(vec![Some(sse(&[serde_json::json!({"type": "response.output_item.done", "item": call}), full])), Some(answer("no summary"))]);
+        let (url, got) = server(vec![
+            Some(sse(&[serde_json::json!({"type": "response.output_item.done", "item": call.clone()}), full.clone()])),
+            Some(calls("c2", "shell", serde_json::json!({"command": "true"}))),
+            Some(calls("c3", "shell", serde_json::json!({"command": "true"}))),
+        ]);
         let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
-        assert_eq!(end(&r.events), (true, "the compaction gave 0 summaries, not one"));
+        let (failed, why) = end(&r.events);
+        assert!(failed && why.contains("called a tool") && why.contains("/compact"), "{why}");
+        assert_eq!(got.lock().unwrap().len(), 3, "the turn's request, then the compaction's two");
+        assert!(r.ran.is_empty() && !r.auto);
+        assert_eq!(r.items.len(), 3, "the message, the call and its output");
+        assert_eq!(kept(&store), texts(&r.items));
+        // an empty text is no summary either; one in the second answer is
+        let store = db();
+        let (url, got) = server(vec![
+            Some(sse(&[serde_json::json!({"type": "response.output_item.done", "item": call}), full])),
+            Some(answer(" ")),
+            Some(summed(&[], "sum")),
+            Some(answer("ok")),
+        ]);
+        let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
+        assert_eq!(end(&r.events), (false, ""));
+        assert!(r.auto);
+        assert_eq!(got.lock().unwrap()[3]["input"][1]["content"][0]["text"], format!("{SUMMARY}\nsum"));
+    }
+
+    #[test]
+    fn a_member_with_a_known_window_compacts_at_90_percent_of_it() {
+        assert_eq!(compact_at(None), COMPACT_AT);
+        assert_eq!(compact_at(Some(500_000)), 450_000);
+    }
+
+    #[test]
+    fn stop_in_a_compaction_ends_it_and_keeps_the_conversation() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = db();
+        let call =
+            serde_json::json!({"type": "function_call", "call_id": "c1", "name": "shell", "arguments": serde_json::json!({"command": "true"}).to_string()});
+        let full = serde_json::json!({"type": "response.completed", "response": {"usage": {"input_tokens": COMPACT_AT, "output_tokens": 0}}});
+        // the compaction's stream sends a delta, then holds
+        let (url, got) = server(vec![Some(sse(&[serde_json::json!({"type": "response.output_item.done", "item": call}), full])), None]);
+        let stop = AtomicBool::new(false);
+        let start = Instant::now();
+        let r = std::thread::scope(|s| {
+            s.spawn(|| {
+                while got.lock().unwrap().len() < 2 {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                std::thread::sleep(Duration::from_millis(200));
+                stop.store(true, Ordering::Relaxed);
+            });
+            turn(&url, dir.path(), &store, "auto", &stop, |_| {})
+        });
+        assert_eq!(end(&r.events), (false, ""));
+        assert!(start.elapsed() < Duration::from_secs(5), "{:?}", start.elapsed());
+        assert!(!r.events.iter().any(|e| matches!(e, AgentEvent::Compacted { .. })));
         assert_eq!(r.items.len(), 3, "the message, the call and its output");
         assert_eq!(kept(&store), texts(&r.items));
     }
@@ -966,20 +1106,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = db();
         let full = sse(&[serde_json::json!({"type": "response.failed", "response": {"error": {"code": "context_length_exceeded", "message": "too long"}}})]);
-        let cmp = serde_json::json!({"type": "compaction", "id": "cmp_1", "encrypted_content": "ENC"});
-        let (url, got) =
-            server(vec![Some(full.clone()), Some(sse(&[serde_json::json!({"type": "response.output_item.done", "item": cmp}), done(10)])), Some(answer("ok"))]);
+        let (url, got) = server(vec![Some(full.clone()), Some(summed(&[], "sum")), Some(answer("ok"))]);
         let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
         assert_eq!(end(&r.events), (false, ""));
         assert!(r.events.iter().any(|e| matches!(e, AgentEvent::Compacted { auto: true, .. })));
         let reqs = got.lock().unwrap();
         let after: Vec<&str> = reqs[2]["input"].as_array().unwrap().iter().map(|i| i["type"].as_str().unwrap()).collect();
-        assert_eq!(after, ["message", "compaction"]);
+        assert_eq!(after, ["message", "message"]);
         drop(reqs);
         assert_eq!(kept(&store), texts(&r.items));
         // refused again after the compaction: the turn ends, the message kept
-        let (url, got) =
-            server(vec![Some(full.clone()), Some(sse(&[serde_json::json!({"type": "response.output_item.done", "item": cmp}), done(10)])), Some(full)]);
+        let (url, got) = server(vec![Some(full.clone()), Some(summed(&[], "sum")), Some(full)]);
         let store = db();
         let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
         assert_eq!(end(&r.events), (true, "the conversation is longer than the model's context window"));
@@ -1003,8 +1140,7 @@ mod tests {
             said(),
         ];
         let full = sse(&[serde_json::json!({"type": "response.failed", "response": {"error": {"code": "context_length_exceeded", "message": "too long"}}})]);
-        let cmp = serde_json::json!({"type": "compaction", "id": "cmp_1", "encrypted_content": "ENC"});
-        let ok = sse(&[serde_json::json!({"type": "response.output_item.done", "item": cmp}), done(10)]);
+        let ok = summed(&[], "sum");
         let store = db();
         let (url, got) = server(vec![Some(full.clone()), Some(full.clone()), Some(ok), Some(answer("ok"))]);
         let r = turn_on(before.clone(), &url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
@@ -1014,10 +1150,10 @@ mod tests {
         // the first compaction sends all; the second starts at "mid", with
         // no output whose call is gone
         assert_eq!(types(1).len(), 8);
-        assert_eq!(types(2), ["message", "message", "message", "compaction_trigger"]);
+        assert_eq!(types(2), ["message", "message", "message", "message"]);
         assert_eq!(reqs[2]["input"][0]["content"][0]["text"], "mid");
         let after: Vec<String> = types(3);
-        assert_eq!(after, ["message", "message", "compaction"], "mid, hi, then the summary");
+        assert_eq!(after, ["message", "message", "message"], "mid, hi, then the summary");
         drop(reqs);
         assert_eq!(kept(&store), texts(&r.items));
         // nothing left to drop: the turn ends with why, the conversation kept
@@ -1034,12 +1170,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = db();
         let full = sse(&[serde_json::json!({"type": "response.failed", "response": {"error": {"code": "context_length_exceeded", "message": "too long"}}})]);
-        let cmp = serde_json::json!({"type": "compaction", "id": "cmp_1", "encrypted_content": "ENC"});
         let (url, got) = server(vec![
             Some(calls("c1", "shell", serde_json::json!({"command": "echo hi"}))),
             Some(full.clone()),
             Some(full),
-            Some(sse(&[serde_json::json!({"type": "response.output_item.done", "item": cmp}), done(10)])),
+            Some(summed(&[], "sum")),
             Some(answer("ok")),
         ]);
         let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
@@ -1058,14 +1193,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = db();
         let full = sse(&[serde_json::json!({"type": "response.failed", "response": {"error": {"code": "context_length_exceeded", "message": "too long"}}})]);
-        let cmp = serde_json::json!({"type": "compaction", "id": "cmp_1", "encrypted_content": "ENC"});
         let (url, got) = server(vec![
             Some(calls("c1", "shell", serde_json::json!({"command": "echo hi"}))),
             Some(calls("c2", "shell", serde_json::json!({"command": "echo a longer output"}))),
             Some(full.clone()),
             Some(full.clone()),
             Some(full),
-            Some(sse(&[serde_json::json!({"type": "response.output_item.done", "item": cmp}), done(10)])),
+            Some(summed(&[], "sum")),
             Some(answer("ok")),
         ]);
         let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
@@ -1084,7 +1218,7 @@ mod tests {
         let big = COMPACT_AT as usize * 4;
         let items = vec![out("a", 10), out("b", big), out("c", big / 2), out("d", 20)];
         let said = |least| {
-            let (short, cut) = shortened(&items, least).unwrap();
+            let (short, cut) = shortened(&items, least, COMPACT_AT).unwrap();
             let said: Vec<String> = short.iter().map(|i| serde_json::from_str::<Value>(i.get()).unwrap()["output"].as_str().unwrap().to_owned()).collect();
             (said, cut)
         };
@@ -1092,8 +1226,8 @@ mod tests {
         assert_eq!(said(1), (vec!["x".repeat(10), CUT.into(), "x".repeat(big / 2), "x".repeat(20)], 1));
         // refused again, one more: c, the largest left whole
         assert_eq!(said(2), (vec!["x".repeat(10), CUT.into(), CUT.into(), "x".repeat(20)], 2));
-        assert!(shortened(&items, 5).is_none());
-        assert!(shortened(&[item(&serde_json::json!({"type": "message", "role": "user", "content": []}))], 1).is_none());
+        assert!(shortened(&items, 5, COMPACT_AT).is_none());
+        assert!(shortened(&[item(&serde_json::json!({"type": "message", "role": "user", "content": []}))], 1, COMPACT_AT).is_none());
     }
 
     #[test]
@@ -1131,15 +1265,16 @@ mod tests {
         let big = "x".repeat(RETAINED);
         let items = vec![
             user("first"),
-            raw(r#"{"type":"compaction","encrypted_content":"OLD"}"#.into()),
+            // an earlier summary: the new one holds what it said
+            user(&format!("{SUMMARY}\nold")),
             raw(r#"{"type":"message","role":"assistant","content":[]}"#.into()),
             user(&big),
             raw(r#"{"type":"function_call_output","call_id":"c","output":"o"}"#.into()),
             user("last"),
         ];
-        let new = retained(&items, raw(r#"{"type":"compaction","encrypted_content":"NEW"}"#.into()));
+        let new = retained(&items, user("new"));
         let said: Vec<&str> = new.iter().map(|i| i.get().split("\"text\":\"").nth(1).map_or(i.get(), |t| t.split('"').next().unwrap())).collect();
-        assert_eq!(said, ["first", "last", r#"{"type":"compaction","encrypted_content":"NEW"}"#]);
+        assert_eq!(said, ["first", "last", "new"]);
     }
 
     #[test]

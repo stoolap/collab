@@ -145,6 +145,8 @@ struct Own {
     store: Session,
     /// The tokens its context held after the last answer; 0 at its start.
     context: u64,
+    /// A full context compacts itself: turn::Member's `auto`.
+    auto: bool,
     collab: Collab,
 }
 
@@ -203,6 +205,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         login,
         store,
         context: 0,
+        auto: true,
         // it joins the group here: one already connected is the start's error
         collab: Collab(l.hub.map(|h| crate::server::Local::join(h.clone(), l.paths, l.name)).transpose()?),
     };
@@ -385,7 +388,8 @@ fn run(
             emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: "no model: pick native/<model>".into() });
             continue;
         };
-        let set = Settings { model, effort: effort.as_deref(), mode: &mode };
+        // the window comes with the model list (task 941)
+        let set = Settings { model, effort: effort.as_deref(), mode: &mode, window: None };
         let done = catch_unwind(AssertUnwindSafe(|| turn(&mut own, text.as_deref(), &set, &tools, &mut items, answers, stop, emit)));
         if done.is_err() {
             emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: "the native member failed in its turn (a panic)".into() });
@@ -418,6 +422,7 @@ fn turn(
         answers,
         stop,
         context: own.context,
+        auto: own.auto,
     };
     // the turn's end waits for its reply's id: collab takes a turn's
     // rewind point at its end
@@ -434,6 +439,7 @@ fn turn(
         }
     }
     own.context = m.context;
+    own.auto = m.auto;
     if let Some(id) = reply_id(items) {
         emit(AgentEvent::Reply(id));
     }
@@ -567,6 +573,7 @@ mod tests {
             login: Box::new(auth::Token("sk-test".into())),
             store: Session::new(db).unwrap(),
             context: 0,
+            auto: true,
             collab: Collab(None),
         };
         let (tx, events) = mpsc::channel();
