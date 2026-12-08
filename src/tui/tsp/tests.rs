@@ -239,10 +239,16 @@ fn the_context_picker_shows_a_native_members_last_request() {
     for row in ["gpt-6-sol · last request", "102k of 272k", "Cached input", "80k · 29.4%", "New input", "20k · 7.4%", "Reasoning", "1.5k", "Answer", "500"] {
         assert!(p.contains(row), "{row}: {p}");
     }
+    // after a restart, before its first turn: its session's, not "no context"
+    app.agents[0].status = Status::NotStarted;
+    let p = picker(&app);
+    assert!(p.contains("Cached input") && !p.contains("is not running"), "{p}");
     // compacted: the last request held the context before it
-    app.agents[0].context = 0;
+    (app.agents[0].context, app.agents[0].last_compact) = (0, true);
     let p = picker(&app);
     assert!(p.contains("@alice's context was compacted: its size comes with its next request") && !p.contains("Cached input"), "{p}");
+    app.agents[0].status = Status::Idle;
+    let p = picker(&app);
     // the word, not "?", in the list and on its card; no empty bar (fable #10222)
     assert!(p.contains("compacted · 272K tokens") && !p.contains("? of"), "{p}");
     let card = tray_card(&app.agents[0], None, "", None).to_json().to_string();
@@ -253,8 +259,11 @@ fn the_context_picker_shows_a_native_members_last_request() {
     assert!(!card.contains(r#""compacted""#) && card.contains("\"meter\""), "{card}");
     assert!(picker(&app).contains("30K of 272K tokens"));
     // a session with no request at all keeps "?"
-    (app.agents[0].context, app.agents[0].last) = (0, [0; 4]);
+    (app.agents[0].context, app.agents[0].last_compact, app.agents[0].last) = (0, false, [0; 4]);
     assert!(picker(&app).contains("? of 272K tokens"));
+    app.agents[0].status = Status::NotStarted;
+    assert!(picker(&app).contains("@alice has sent no request in this conversation"));
+    app.agents[0].status = Status::Idle;
     // a wrapper member keeps its sentence
     (app.agents[0].harness, app.agents[0].context) = (crate::harness::Kind::Codex, 102_000);
     assert!(picker(&app).contains("Codex reports total tokens only."));

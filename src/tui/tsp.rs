@@ -3347,7 +3347,10 @@ impl App {
             let requested = super::requested(a);
             let saved = self.usages.get(&a.name).filter(|_| a.harness.features().context).or(requested.as_ref());
             let wait = match a.status {
-                Status::NotStarted | Status::Exited => Some(format!("@{} is not running: it has no context", a.name)),
+                // a native member's context is its session's, kept across a restart
+                Status::NotStarted | Status::Exited if a.harness != crate::harness::Kind::Native => {
+                    Some(format!("@{} is not running: it has no context", a.name))
+                }
                 // a saved table is shown meanwhile, brought to now
                 _ if saved.is_some() => None,
                 _ if a.harness == crate::harness::Kind::Native => Some(super::unmeasured(a)),

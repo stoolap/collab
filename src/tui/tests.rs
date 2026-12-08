@@ -4930,15 +4930,21 @@ fn a_native_member_s_card_has_its_context_share_and_requests_and_keeps_them_past
     assert_eq!(app.agents[0].last, [173_500, 172_500, 500, 0]);
     let mut after = App::offline(&["test"]);
     (after.agents[0].harness, after.agents[0].session) = (harness::Kind::Native, Some("s1".into()));
-    native_card(&mut after.agents[0], &app.hub, None);
+    native_card(&mut after.agents[0], &app.hub, Some("native/gpt-6-sol"));
     assert_eq!(after.agents[0].last, [173_500, 172_500, 500, 0]);
+    // not started yet: its panel shows them, not "no context"
+    after.submit("/context");
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+    term.draw(|f| after.draw(f)).unwrap();
+    let panel = buffer_text(term.backend().buffer(), false);
+    assert!(panel.contains("Cached input") && !panel.contains("is not running"), "{panel}");
     // a compaction answered whose summary was not kept: the context as it
     // was (astra #10080); one kept last: none of it is in the context any more
     app.hub.write(sent("compact", 174_000, 2_000, Some("unkept")));
     app.hub.write(sent("compact", 174_000, 2_000, Some("unkept")));
     assert_eq!(restarted(&app).0, now.0);
     app.hub.write(sent("compact", 174_000, 2_000, None));
-    assert_eq!(app.hub.write(|s| s.context_in("s1")).unwrap(), 0);
+    assert_eq!(app.hub.write(|s| s.last_in("s1")).unwrap(), (true, [174_000, 173_000, 2_000, 0]));
     // after a restart its card says so, not "?" (fable #10222)
     let mut after = App::offline(&["test"]);
     (after.agents[0].harness, after.agents[0].session) = (harness::Kind::Native, Some("s1".into()));

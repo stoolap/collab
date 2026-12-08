@@ -353,7 +353,7 @@ pub struct Usage {
 /// rows are the request's tokens, not categories (task 992).
 fn requested(a: &Agent) -> Option<Usage> {
     let [input, cached, output, reasoning] = a.last;
-    if a.harness != harness::Kind::Native || a.window == 0 || a.context == 0 || input == 0 {
+    if a.harness != harness::Kind::Native || a.window == 0 || a.context == 0 || input == 0 || a.last_compact {
         return None;
     }
     let share = |n: u64| (n as f64 * 1000.0 / a.window as f64).round() / 10.0;
@@ -375,7 +375,7 @@ fn requested(a: &Agent) -> Option<Usage> {
 /// Why a native member's Context shows no tokens: it compacted, or it sent
 /// no request in this conversation (task 992).
 fn unmeasured(a: &Agent) -> String {
-    if a.last[0] > 0 {
+    if a.last_compact {
         format!("@{}'s context was compacted: its size comes with its next request", a.name)
     } else {
         format!("@{} has sent no request in this conversation", a.name)
@@ -1365,8 +1365,8 @@ fn requests(a: &Agent) -> Option<String> {
 fn native_card(a: &mut Agent, hub: &Hub, default: Option<&str>) {
     let Some(session) = a.session.as_deref().filter(|_| a.harness == harness::Kind::Native) else { return };
     a.window = harness::native::member::window(a.model.as_deref().or(default).unwrap_or_default());
-    (a.context, a.tokens, a.last) =
-        hub.write(|s| stoolap::Result::Ok((s.context_in(session)?, s.requests_in(session)?, s.last_in(session)?))).unwrap_or_default();
+    let (tokens, last) = hub.write(|s| stoolap::Result::Ok((s.requests_in(session)?, s.last_in(session)?))).unwrap_or_default();
+    (a.context, a.tokens, (a.last_compact, a.last)) = (crate::store::context_of(last), tokens, last);
 }
 
 /// A count of tokens, short: "950", "12K", "3.4M".
@@ -2342,8 +2342,8 @@ impl App {
             return;
         }
         let Some(session) = a.session.clone() else { return };
-        if let Ok((used, last)) = self.hub.write(|s| stoolap::Result::Ok((s.requests_in(&session)?, s.last_in(&session)?))) {
-            (self.agents[i].tokens, self.agents[i].last) = (used, last);
+        if let Ok((used, (compact, last))) = self.hub.write(|s| stoolap::Result::Ok((s.requests_in(&session)?, s.last_in(&session)?))) {
+            (self.agents[i].tokens, self.agents[i].last_compact, self.agents[i].last) = (used, compact, last);
         }
     }
 
@@ -7573,7 +7573,8 @@ impl App {
         let saved = self.usages.get(&a.name).or(requested.as_ref());
         let mut lines = Vec::new();
         let wait = match a.status {
-            Status::NotStarted | Status::Exited => Some(format!("@{} is not running: it has no context", a.name)),
+            // a native member's context is its session's, kept across a restart
+            Status::NotStarted | Status::Exited if a.harness != harness::Kind::Native => Some(format!("@{} is not running: it has no context", a.name)),
             _ if saved.is_some() => None,
             _ if a.harness == harness::Kind::Native => Some(unmeasured(a)),
             _ if a.window > 0 => Some(format!("{} tokens; its table by category comes once @{}'s turn ends", of_window(a), a.name)),
@@ -9122,7 +9123,7 @@ fn context_words(a: &Agent) -> String {
 /// Whether a native member's context is unknown because it compacted: its
 /// size comes with its next request (fable #10222).
 fn compacted(a: &Agent) -> bool {
-    a.harness == harness::Kind::Native && a.context == 0 && a.last[0] > 0
+    a.harness == harness::Kind::Native && a.context == 0 && a.last_compact
 }
 
 /// A member's tokens of its window, "97K of 200K"; "? of 200K" from a
