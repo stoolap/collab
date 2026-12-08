@@ -4948,6 +4948,41 @@ fn a_native_member_s_card_has_its_context_share_and_requests_and_keeps_them_past
     models::HOME.set(None);
 }
 
+/// A request reads only its session's rows after the ones counted; a new
+/// session counts its own from none (task 1004).
+#[test]
+fn a_native_member_s_tokens_add_only_its_session_s_new_requests() {
+    use crate::store::{Ended, Request};
+    use harness::native::responses::Usage;
+    let mut app = App::offline(&["test"]);
+    let a = &mut app.agents[0];
+    (a.harness, a.session) = (harness::Kind::Native, Some("s1".into()));
+    let sent = |session: &'static str, input: u64| {
+        move |s: &crate::store::Session| {
+            let usage = Usage { input, cached: 0, output: 1, reasoning: 0 };
+            let r = Request { name: "test", session, turn: 1, seq: 0, kind: "turn", model: "gpt-6-sol", effort: None };
+            s.request_add(&r, &Ended { usage: &usage, status: Some(200), error: None, tries: 1, ms: 9 }).unwrap();
+        }
+    };
+    app.hub.write(sent("s1", 100));
+    app.tokens(0);
+    app.hub.write(sent("other", 1_000));
+    app.hub.write(sent("s1", 200));
+    app.tokens(0);
+    assert_eq!(app.agents[0].tokens, [2, 300, 0, 2]);
+    // nothing new: the same
+    app.tokens(0);
+    assert_eq!(app.agents[0].tokens, [2, 300, 0, 2]);
+    // a member's sum equals the table's
+    let (to, all) = app.hub.write(|s| s.requests_in("s1", 0)).unwrap();
+    assert_eq!((app.agents[0].tokens_to.clone(), app.agents[0].tokens), (Some(("s1".into(), to)), all));
+    // its next session (/clear) starts from none
+    app.agents[0].session = Some("s2".into());
+    app.hub.write(sent("s2", 50));
+    app.tokens(0);
+    assert_eq!(app.agents[0].tokens, [1, 50, 0, 1]);
+}
+
 /// Task 992's cost: a native member's request reads its last request's
 /// tokens too (one more query), and the Context sheet builds its rows each
 /// frame. `cargo test --release native_context_cost -- --ignored --nocapture`
@@ -4961,9 +4996,15 @@ fn native_context_cost() {
     let mut app = App::offline(&["test"]);
     let a = &mut app.agents[0];
     (a.harness, a.model, a.session, a.status, a.window) = (harness::Kind::Native, Some("native/gpt-6-sol".into()), Some("s1".into()), Status::Idle, 272_000);
-    // ROWS requests, a tenth of them the member's session's (200 at 2000)
+    // ROWS requests, a tenth of them the member's session's (200 at 2000);
+    // or DB=file:///copy and SESSION=its session, a database on disk (task 1004)
     let rows: u64 = std::env::var("ROWS").ok().and_then(|n| n.parse().ok()).unwrap_or(2_000);
-    for seq in 0..rows {
+    if let Ok(dsn) = std::env::var("DB") {
+        let db = stoolap::Database::open(&dsn).unwrap();
+        app.hub = std::sync::Arc::new(crate::hub::Hub::new(crate::store::Session::new(db).unwrap()).unwrap());
+        app.agents[0].session = std::env::var("SESSION").ok();
+    }
+    for seq in (0..rows).filter(|_| std::env::var("DB").is_err()) {
         let usage = Usage { input: 100_000 + seq, cached: 90_000, output: 900, reasoning: 300 };
         let session = if seq % 10 == 0 { "s1" } else { "other" };
         let r = Request { name: "test", session, turn: 1, seq: seq as i64, kind: "turn", model: "gpt-6-sol", effort: None };
@@ -4981,8 +5022,9 @@ fn native_context_cost() {
         }
         println!("{what}: {} allocations, {} bytes, {:?} per call", allocs / n as u64, bytes / n as u64, took / n);
     };
-    measure("requests_in (before)", &mut |app| {
-        app.hub.write(|s| s.requests_in("s1")).unwrap();
+    measure("requests_in (all)", &mut |app| {
+        let session = app.agents[0].session.clone().unwrap();
+        app.hub.write(|s| s.requests_in(&session, 0)).unwrap();
     });
     measure("tokens (after: + last_in)", &mut |app| app.tokens(0));
     // the rows the Context sheet adds each frame

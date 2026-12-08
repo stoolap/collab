@@ -584,7 +584,11 @@ impl Session {
                  AND at >= (SELECT MIN(at) FROM messages WHERE kind = 'claim' AND task = $2 AND actor = $1) \
                  AND at <= (SELECT at FROM messages WHERE id = $3)",
             )?,
-            requests_in: db.prepare("SELECT COUNT(*), SUM(input), SUM(cached), SUM(output) FROM native_requests WHERE session = $1")?,
+            // the id's range first: the session's index alone reads all its
+            // rows, 374 µs at 50k (task 1004)
+            requests_in: db.prepare(
+                "SELECT COUNT(*), SUM(input), SUM(cached), SUM(output), MAX(id) FROM native_requests WHERE id > $2 AND session = $1",
+            )?,
             last_in: db.prepare(
                 "SELECT kind, input, cached, output, reasoning FROM native_requests \
                  WHERE session = $1 AND kind IN ('turn', 'compact') AND error IS NULL ORDER BY id DESC LIMIT 1",
@@ -1084,9 +1088,19 @@ impl Session {
         rows.error().map_or(Ok(any), Err)
     }
 
-    /// The requests of `session`, as requests_since.
-    pub fn requests_in(&self, session: &str) -> Result<[u64; 4]> {
-        sums(self.requests_in.query((session,))?)
+    /// The requests of `session` after its request `after` (0: all), as
+    /// requests_since, and the last one's id (`after` when none).
+    pub fn requests_in(&self, session: &str, after: i64) -> Result<(i64, [u64; 4])> {
+        let mut rows = self.requests_in.query((session, after))?;
+        let mut sums = (after, [0; 4]);
+        if rows.advance() {
+            let r = rows.current_row();
+            for (i, s) in sums.1.iter_mut().enumerate() {
+                *s = u64::try_from(int(r, i)).unwrap_or(0);
+            }
+            sums.0 = int(r, 4).max(after);
+        }
+        rows.error().map_or(Ok(sums), Err)
     }
 
     /// The last answered request of `session`'s main conversation (a side

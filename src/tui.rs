@@ -1363,10 +1363,32 @@ fn requests(a: &Agent) -> Option<String> {
 /// conversation, of its model's window, and its session's requests (task
 /// 966). Others' come with their turns.
 fn native_card(a: &mut Agent, hub: &Hub, default: Option<&str>) {
-    let Some(session) = a.session.as_deref().filter(|_| a.harness == harness::Kind::Native) else { return };
+    let Some(session) = a.session.clone().filter(|_| a.harness == harness::Kind::Native) else { return };
     a.window = harness::native::member::window(a.model.as_deref().or(default).unwrap_or_default());
-    let (tokens, last) = hub.write(|s| stoolap::Result::Ok((s.requests_in(session)?, s.last_in(session)?))).unwrap_or_default();
-    (a.context, a.tokens, (a.last_compact, a.last)) = (crate::store::context_of(last), tokens, last);
+    let after = counted_to(a, &session);
+    let (new, last) = hub.write(|s| stoolap::Result::Ok((s.requests_in(&session, after)?, s.last_in(&session)?))).unwrap_or_default();
+    add_requests(a, &session, new);
+    (a.context, (a.last_compact, a.last)) = (crate::store::context_of(last), last);
+}
+
+/// The id of the last request of `session` that `a`'s tokens count: 0 for
+/// none or another session's (task 1004).
+fn counted_to(a: &Agent, session: &str) -> i64 {
+    a.tokens_to.as_ref().filter(|t| t.0 == session).map_or(0, |t| t.1)
+}
+
+/// Adds `session`'s requests after counted_to, up to request `to`, to
+/// `a`'s tokens.
+fn add_requests(a: &mut Agent, session: &str, (to, new): (i64, [u64; 4])) {
+    match &mut a.tokens_to {
+        Some((s, last)) if s == session => {
+            *last = to;
+            for (t, n) in a.tokens.iter_mut().zip(new) {
+                *t += n;
+            }
+        }
+        _ => (a.tokens_to, a.tokens) = (Some((session.to_owned(), to)), new),
+    }
 }
 
 /// A count of tokens, short: "950", "12K", "3.4M".
@@ -2341,8 +2363,11 @@ impl App {
             return;
         }
         let Some(session) = a.session.clone() else { return };
-        if let Ok((used, (compact, last))) = self.hub.write(|s| stoolap::Result::Ok((s.requests_in(&session)?, s.last_in(&session)?))) {
-            (self.agents[i].tokens, self.agents[i].last_compact, self.agents[i].last) = (used, compact, last);
+        let after = counted_to(a, &session);
+        if let Ok((new, (compact, last))) = self.hub.write(|s| stoolap::Result::Ok((s.requests_in(&session, after)?, s.last_in(&session)?))) {
+            let a = &mut self.agents[i];
+            add_requests(a, &session, new);
+            (a.last_compact, a.last) = (compact, last);
         }
     }
 

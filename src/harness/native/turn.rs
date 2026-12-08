@@ -2469,7 +2469,7 @@ pub(super) mod tests {
         assert!(end.is_some_and(|e| e.contains(super::super::USAGE_LIMIT) && e.contains(super::super::MANAGE_USAGE)), "{end:?}");
         // the old refusal, the main POST and the side one; the held request
         // is not counted (astra #9973)
-        assert_eq!(store.requests_in("s1").unwrap()[0], 3);
+        assert_eq!(store.requests_in("s1", 0).unwrap().1[0], 3);
     }
 
     #[test]

@@ -318,6 +318,9 @@ pub struct Agent {
     /// many, input, cached and output, as native_requests holds them after
     /// its last request (tasks 943, 966).
     pub tokens: [u64; 4],
+    /// The session `tokens` count and its last request's id: a request
+    /// reads only the rows after it (task 1004).
+    pub tokens_to: Option<(String, i64)>,
     /// A native member's last answered request of its conversation: input,
     /// cached, output and reasoning tokens (task 992).
     pub last: [u64; 4],
@@ -471,6 +474,7 @@ impl Agent {
             init: None,
             queue: Vec::new(),
             tokens: [0; 4],
+            tokens_to: None,
             last: [0; 4],
             last_compact: false,
             used: [0; 4],
@@ -702,7 +706,7 @@ impl Agent {
             }
             self.session = None;
             // its tokens were the session's
-            self.tokens = [0; 4];
+            (self.tokens, self.tokens_to) = ([0; 4], None);
             self.compacted_context = None;
             // nor does it go back to the conversation it joined from: a
             // move back would fork that one again, from before the group
@@ -739,7 +743,7 @@ impl Agent {
         self.kill();
         self.status = if ending { Status::Working } else { Status::Exited };
         self.session = None;
-        self.tokens = [0; 4];
+        (self.tokens, self.tokens_to) = ([0; 4], None);
         (self.last_compact, self.last) = (false, [0; 4]);
         self.origin = None;
         self.rewind_at = None;
