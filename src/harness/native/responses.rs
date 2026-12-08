@@ -143,7 +143,13 @@ struct Done {
 struct Failure {
     #[serde(default)]
     message: String,
+    #[serde(default)]
+    code: String,
 }
+
+/// The code a request longer than the model's context window is refused
+/// with, in a response.failed or a 400's body.
+const FULL: &str = "context_length_exceeded";
 
 #[derive(Deserialize)]
 struct Incomplete {
@@ -182,6 +188,9 @@ fn stream_upto(
             Err(Error::Stopped) => return Err(Error::Stopped),
             r => r.unwrap_or_default(),
         };
+        if res.status == 400 && text.contains(FULL) {
+            return Err(Error::Full);
+        }
         return Err(Error::Status(res.status, text));
     }
     let (mut line, mut data) = (Vec::with_capacity(4 << 10), Vec::with_capacity(4 << 10));
@@ -225,8 +234,11 @@ fn event(data: &[u8], on: &mut impl FnMut(Event<'_>)) -> Result<Option<Usage>, E
         }
         "response.completed" => return Ok(Some(d.response.and_then(|r| r.usage).unwrap_or_default())),
         "response.failed" => {
-            let msg = d.response.and_then(|r| r.error).map(|e| e.message);
-            return Err(Error::Failed(msg.unwrap_or_else(|| "the response failed".into())));
+            return Err(match d.response.and_then(|r| r.error) {
+                Some(e) if e.code == FULL => Error::Full,
+                Some(e) => Error::Failed(e.message),
+                None => Error::Failed("the response failed".into()),
+            });
         }
         "response.incomplete" => {
             let why = d.response.and_then(|r| r.incomplete_details).map(|i| i.reason);
@@ -375,6 +387,13 @@ mod tests {
             Err(Error::Status(429, body)) => assert_eq!(body, r#"{"error":"rl"}"#),
             other => panic!("{other:?}"),
         }
+        // a request longer than the window, refused at once or in the stream
+        let body = r#"{"error":{"code":"context_length_exceeded"}}"#;
+        let url = serve(move |mut s, _| write!(s, "HTTP/1.1 400 Bad Request\r\ncontent-length: {}\r\n\r\n{body}", body.len()).unwrap());
+        assert!(matches!(collect(&url, &AtomicBool::new(false), Duration::from_secs(10)).0, Err(Error::Full)));
+        let failed = "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"context_length_exceeded\",\"message\":\"m\"}}}\n\n";
+        let url = serve(move |s, _| chunked(s, failed, 5));
+        assert!(matches!(collect(&url, &AtomicBool::new(false), Duration::from_secs(10)).0, Err(Error::Full)));
     }
 
     #[test]

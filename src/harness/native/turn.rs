@@ -191,6 +191,7 @@ impl Member<'_> {
         items.push(item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]})));
         let mut pending: Vec<Pending> = Vec::new();
         let (mut said, mut thought) = (String::new(), String::new());
+        let mut resent = false;
         loop {
             let req = Request {
                 model: set.model,
@@ -232,6 +233,19 @@ impl Member<'_> {
                 }
             });
             drop(body);
+            // full before COMPACT_AT showed it (after a resume, context is
+            // 0): compacted, the request goes once more
+            if matches!(got, Err(Error::Full)) && !resent {
+                resent = true;
+                pending.clear();
+                said.clear();
+                thought.clear();
+                if let Err(error) = self.compact(set, tools, items, true, emit) {
+                    return self.end(error, &items[kept..], emit);
+                }
+                kept = items.len();
+                continue;
+            }
             let failed = match got {
                 Ok(usage) => {
                     self.context = usage.input + usage.output;
@@ -628,6 +642,33 @@ mod tests {
         assert_eq!(end(&r.events), (true, "the compaction gave 0 summaries, not one"));
         assert_eq!(r.items.len(), 3, "the message, the call and its output");
         assert_eq!(kept(&store), texts(&r.items));
+    }
+
+    #[test]
+    fn a_request_refused_as_too_long_is_compacted_and_sent_once_more() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = db();
+        let full = sse(&[serde_json::json!({"type": "response.failed", "response": {"error": {"code": "context_length_exceeded", "message": "too long"}}})]);
+        let cmp = serde_json::json!({"type": "compaction", "id": "cmp_1", "encrypted_content": "ENC"});
+        let (url, got) =
+            server(vec![Some(full.clone()), Some(sse(&[serde_json::json!({"type": "response.output_item.done", "item": cmp}), done(10)])), Some(answer("ok"))]);
+        let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
+        assert_eq!(end(&r.events), (false, ""));
+        assert!(r.events.iter().any(|e| matches!(e, AgentEvent::Compacted { auto: true, .. })));
+        let reqs = got.lock().unwrap();
+        let after: Vec<&str> = reqs[2]["input"].as_array().unwrap().iter().map(|i| i["type"].as_str().unwrap()).collect();
+        assert_eq!(after, ["message", "compaction"]);
+        drop(reqs);
+        assert_eq!(kept(&store), texts(&r.items));
+        // refused again after the compaction: the turn ends, the message kept
+        let (url, got) =
+            server(vec![Some(full.clone()), Some(sse(&[serde_json::json!({"type": "response.output_item.done", "item": cmp}), done(10)])), Some(full)]);
+        let store = db();
+        let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
+        assert_eq!(end(&r.events), (true, "the conversation is longer than the model's context window"));
+        assert_eq!(got.lock().unwrap().len(), 3);
+        assert_eq!(kept(&store), texts(&r.items));
+        assert_eq!(r.items.len(), 2, "the user's message and the summary");
     }
 
     #[test]

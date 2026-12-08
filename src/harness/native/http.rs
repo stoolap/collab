@@ -44,6 +44,8 @@ pub enum Error {
     Bad(&'static str),
     /// The model's service said the response failed.
     Failed(String),
+    /// The model refused the request: it is longer than its context window.
+    Full,
 }
 
 impl From<io::Error> for Error {
@@ -61,6 +63,7 @@ impl fmt::Display for Error {
             Error::Status(code, body) => write!(f, "HTTP {code}: {body}"),
             Error::Bad(what) => f.write_str(what),
             Error::Failed(msg) => f.write_str(msg),
+            Error::Full => f.write_str("the conversation is longer than the model's context window"),
         }
     }
 }
