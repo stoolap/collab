@@ -100,13 +100,24 @@ fn limits(res: &http::Response) -> Vec<Limit> {
             let minutes = res.header(h[1]).and_then(|m| m.trim().parse::<u64>().ok());
             let resets = res.header(h[2]).and_then(|r| r.trim().parse::<i64>().ok());
             (used != 0.0 || minutes.is_some_and(|m| m != 0) || resets.is_some()).then(|| Limit {
-                name: crate::harness::codex::window_name("native", minutes.unwrap_or(0)),
+                name: window_name(minutes.unwrap_or(0)),
                 used: used / 100.0,
                 resets: resets.unwrap_or(0),
                 status: if used >= 100.0 { "rejected" } else { "allowed" }.into(),
             })
         })
         .collect()
+}
+
+/// A rate limit's window by its length, as Claude Code's are named, with
+/// "native_" before it: another account's, kept apart from Claude's
+/// (astra #10149).
+fn window_name(mins: u64) -> String {
+    match mins {
+        300 => "native_five_hour".into(),
+        10080 => "native_seven_day".into(),
+        m => format!("native_{m}_minutes"),
+    }
 }
 
 /// What a refusal with `code` means for the member, as the service's

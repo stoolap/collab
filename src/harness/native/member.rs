@@ -423,11 +423,30 @@ fn instructions(name: &str, place: &str, dir: &Path, root: &Path, web: bool) -> 
     instructions_at(name, place, dir, root, web, home.as_deref())
 }
 
+/// What the user tells every Claude Code session, ~/.claude/CLAUDE.md:
+/// the model reads only AGENTS.md, so a native member has it from collab.
+fn users() -> Option<String> {
+    // a test's conversations do not open with the file of who runs it
+    if cfg!(test) {
+        return None;
+    }
+    std::fs::read_to_string(std::env::home_dir()?.join(".claude/CLAUDE.md")).ok()
+}
+
+/// The member's brief, its place, and what the user tells every session,
+/// when they wrote any.
+fn with_users(brief: &str, place: &str, users: Option<&str>) -> String {
+    match users.map(str::trim).filter(|u| !u.is_empty()) {
+        Some(u) => format!("{brief}\n\n{place}\n\nThe user's own instructions for every project (their ~/.claude/CLAUDE.md):\n\n{u}"),
+        None => format!("{brief}\n\n{place}"),
+    }
+}
+
 /// [`instructions`], with the user's skills under `home`.
 fn instructions_at(name: &str, place: &str, dir: &Path, root: &Path, web: bool, home: Option<&Path>) -> String {
     let brief = crate::mcp::codex_brief(crate::mcp::BRIEF).replace("{name}", name).replace("{idle}", crate::mcp::IDLE_MANAGED);
     let base = if web { Cow::Owned(format!("{BASE}{WEB}")) } else { Cow::Borrowed(BASE) };
-    let mut instructions = format!("{base}\n\n{}", super::super::codex::instructions(&brief, place, super::super::codex::users().as_deref()));
+    let mut instructions = format!("{base}\n\n{}", with_users(&brief, place, users().as_deref()));
     if let Some(doc) = project_doc(dir, root) {
         instructions.push_str(AGENTS_HEAD);
         instructions.push_str(&doc);
@@ -935,7 +954,7 @@ impl Harness for Native {
 
     fn answer(&mut self, request_id: &str, answer: Answer) -> io::Result<()> {
         // a plan's Ask is no request: its turn has ended
-        if request_id.starts_with(crate::harness::codex::PLAN_ASK) {
+        if request_id.starts_with(super::turn::PLAN_ASK) {
             return Ok(());
         }
         let refused = match answer {
@@ -972,6 +991,15 @@ mod tests {
     use super::*;
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn the_user_s_own_instructions_reach_a_native_member() {
+        let with = with_users("brief", "place", Some("No Co-Author lines.\n"));
+        assert!(with.starts_with("brief\n\nplace\n\n") && with.ends_with("CLAUDE.md):\n\nNo Co-Author lines."), "{with}");
+        // none written, or an empty file: as it was
+        assert_eq!(with_users("brief", "place", None), "brief\n\nplace");
+        assert_eq!(with_users("brief", "place", Some(" \n")), "brief\n\nplace");
+    }
 
     /// A native member's thread on a fake login that never calls out: its
     /// events, and the member.

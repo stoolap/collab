@@ -35,8 +35,11 @@ use super::permit::{self, Decision};
 use super::responses::{self, Event};
 use super::{Call, Output, Tools, group, image, patch, shell};
 use crate::agents::AgentEvent;
-use crate::harness::codex::PLAN_ASK;
 use crate::store::{self, Session};
+
+/// The id an Ask carries for a plan from plan mode: no call waits on it,
+/// so its answer goes to the model as the user's next words (task 764).
+pub const PLAN_ASK: &str = "plan:";
 
 /// The tools the model calls that are not collab's: a command and a patch.
 const OWN_TOOLS: &str = r#"{"type":"function","name":"shell","description":"Run a command in your worktree. Use the command to read files, search, build and test. You get the output and the exit code.","strict":false,"parameters":{"type":"object","properties":{"command":{"type":"string","description":"The command line for the shell."},"timeout_ms":{"type":"integer","description":"The maximum time for the command in milliseconds. The default is 120000. The limit is 600000."}},"required":["command"],"additionalProperties":false}},{"type":"function","name":"apply_patch","description":"Change files in your worktree with a patch. Use apply_patch for each file edit. Write the patch in this format:\n*** Begin Patch\n*** Add File: <path>\n+<line>\n*** Delete File: <path>\n*** Update File: <path>\n*** Move to: <new path>\n@@ <a line before the change>\n <context line>\n-<removed line>\n+<added line>\n*** End Patch\nWrite each path relative to the worktree. Give 3 context lines before and after each change.","strict":false,"parameters":{"type":"object","properties":{"patch":{"type":"string","description":"The patch, from *** Begin Patch to *** End Patch."}},"required":["patch"],"additionalProperties":false}}"#;
