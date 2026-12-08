@@ -507,25 +507,57 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     // a plan sent back: alice is in plan mode still, and calls plan_mode
     // again. collab says so, and she writes the plan in the same turn: no
     // next turn is to come, so none is waited for (task 954)
+    let mut bob = server::Local::join(hub.clone(), &paths, "bob").unwrap();
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let output = |n: usize, id: &str| {
+        input(&fake.body(n)).into_iter().find(|i| i.contains(&format!(r#""call_id":"{id}""#)) && i.contains("function_call_output")).unwrap()
+    };
+    // a turn of alice's: the plan she asks with, if any
+    let planned = |a: &mut Agent, text: &str| {
+        let mut plans = Vec::new();
+        a.tell(0, text.into(), &paths, &opts, 0, &tx).unwrap();
+        let (_, failed) = turn(a, &rx, |_, e| {
+            if let AgentEvent::Ask { tool, input, .. } = e {
+                assert_eq!(tool, "ExitPlanMode");
+                plans.push(input["plan"].as_str().unwrap().to_owned());
+            }
+        });
+        assert!(failed.is_none(), "{text}: {failed:?}");
+        assert!(plans.len() < 2, "{plans:?}");
+        plans.pop()
+    };
+    // her plan_mode keeps the marker, and her next turn is in plan mode,
+    // as the TUI starts it
     let marker = collab::paths::planning_file(&paths.data, "alice");
-    std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
-    std::fs::write(&marker, "").unwrap();
-    a.planning = true;
-    fake.then(Reply::Sse(call("pm1", "plan_mode", serde_json::json!({}))));
-    fake.then(Reply::Sse(answer("<proposed_plan>\n# Split the parser\n</proposed_plan>\n")));
+    fake.then(Reply::Sse(call("pm0", "plan_mode", serde_json::json!({}))));
+    fake.then(Reply::Sse(answer("Ending the turn.")));
     let n = fake.requests();
-    let mut plans = Vec::new();
-    a.tell(0, "Your plan was sent back: change it.".into(), &paths, &opts, 0, &tx).unwrap();
-    let (_, failed) = turn(&mut a, &rx, |_, e| {
-        if let AgentEvent::Ask { tool, input, .. } = e {
-            plans.push((tool.clone(), input["plan"].clone()));
-        }
-    });
-    assert!(failed.is_none(), "plan again: {failed:?}");
-    assert_eq!(fake.requests(), n + 2);
-    let out = input(&fake.body(n + 1)).into_iter().find(|i| i.contains(r#""call_id":"pm1""#) && i.contains("function_call_output")).unwrap();
-    assert!(out.contains("You are in plan mode already. Write the plan now."), "{out}");
-    assert_eq!(plans, [("ExitPlanMode".to_owned(), Value::from("# Split the parser"))]);
+    assert_eq!(planned(&mut a, "Plan the parser's split."), None);
+    assert!(output(n + 1, "pm0").contains("collab starts your next turn in plan mode"));
+    assert!(marker.exists(), "no plan mode marker");
+    a.planning = true;
+    fake.then(Reply::Sse(answer("<proposed_plan>\n# Split the parser\n</proposed_plan>\n")));
+    let plan = planned(&mut a, collab::agents::PLAN_TURN).expect("no plan");
+    // collab posts it as the TUI does, and bob sends it back
+    let posted = server::plan(&hub, "alice", &plan).unwrap();
+    assert!(posted.contains("@bob reviews it"), "{posted}");
+    let id = posted["collab posted your plan as #".len()..].split(':').next().unwrap();
+    bob.call("read", None, "b1", &stop);
+    let args = serde_json::json!({"id": id.parse::<i64>().unwrap(), "plan": true, "approve": false, "note": "too wide", "findings": ["no tests named"]});
+    let args = RawValue::from_string(args.to_string()).unwrap();
+    let (t, err) = bob.call("review", Some(&args), "b2", &stop);
+    assert!(!err && t == format!("sent back plan #{id}"), "{t}");
+    // woken, she reads the send-back, calls plan_mode, and writes the plan
+    fake.then(Reply::Sse(call("r1", "read", serde_json::json!({}))));
+    fake.then(Reply::Sse(call("pm1", "plan_mode", serde_json::json!({}))));
+    fake.then(Reply::Sse(answer("<proposed_plan>\n# Split the parser, with tests\n</proposed_plan>\n")));
+    let n = fake.requests();
+    let woken = "[collab] @bob wrote to you.\n\nCall `read` first: it has everything new in the group and the task board.";
+    assert_eq!(planned(&mut a, woken).as_deref(), Some("# Split the parser, with tests"));
+    assert_eq!(fake.requests(), n + 3);
+    let read = output(n + 1, "r1");
+    assert!(read.contains("too wide") && read.contains("who is still in plan mode"), "{read}");
+    assert!(output(n + 2, "pm1").contains("You are in plan mode already. Write the plan now."));
     assert!(marker.exists(), "the plan mode marker went");
     a.kill();
 }
