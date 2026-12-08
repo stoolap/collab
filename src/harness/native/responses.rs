@@ -51,11 +51,12 @@ const UNSUPPORTED: &str = "the ChatGPT plan does not support ";
 const NO_PART: &str = "a part of the request";
 
 /// Whether a 400 that says `why` (its meaning) can be for an image in the
-/// input: it names an image, or the plan's refusal names the input or no
-/// part. One that names another part (tools[2]) is not (astra #10192).
+/// input: it names an image, or the plan's refusal names no part. One that
+/// names another part (tools[2], input[0].encrypted_content) is not (astra
+/// #10192, #10217).
 pub(super) fn for_images(why: &str) -> bool {
     match why.strip_prefix(UNSUPPORTED) {
-        Some(part) => part.starts_with(NO_PART) || part.starts_with("input") || part.to_ascii_lowercase().contains("image"),
+        Some(part) => part.starts_with(NO_PART) || part.split(':').next().is_some_and(|p| p.to_ascii_lowercase().contains("image")),
         None => why.to_ascii_lowercase().contains("image"),
     }
 }
@@ -429,6 +430,7 @@ mod tests {
         assert!(for_images(&unsupported(Some("input[3].output[0].image_url"))));
         assert!(for_images("The image data you provided does not represent a valid image."));
         assert!(!for_images(&unsupported(Some("tools[2]"))));
+        assert!(!for_images(&unsupported(Some("input[0].encrypted_content"))));
         assert!(!for_images("Unknown parameter: 'reasoning.foo'."));
     }
 

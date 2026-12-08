@@ -1917,13 +1917,18 @@ pub(super) mod tests {
         let (first, last) = (got[1]["input"].as_array().unwrap(), got[2]["input"].as_array().unwrap());
         assert_eq!(first[..], last[..first.len()], "the history goes as it was");
         assert!(kept(&store).iter().any(|i| i.contains("input_image")));
-        // new: a refusal that names the tools sends nothing again (958)
-        let store = db();
-        let (url, got) = server(vec![view.clone(), Some(refused)]);
-        let r = turn(&url, &dir, &store, "auto", &AtomicBool::new(false), |_| {});
-        assert!(end(&r.events).1.contains("does not support tools[2]"), "{:?}", end(&r.events));
-        assert_eq!(got.lock().unwrap().len(), 2, "no resend");
-        assert!(kept(&store).iter().any(|i| i.contains("input_image")));
+        // new: a refusal that names another part sends nothing again (958)
+        for param in ["tools[2]", "input[0].encrypted_content"] {
+            let body = format!(r#"{{"error":{{"code":"subscription_sharing_unsupported_capability","param":"{param}"}}}}"#);
+            let refused =
+                format!("HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+            let store = db();
+            let (url, got) = server(vec![view.clone(), Some(refused)]);
+            let r = turn(&url, &dir, &store, "auto", &AtomicBool::new(false), |_| {});
+            assert!(end(&r.events).1.contains(&format!("does not support {param}")), "{:?}", end(&r.events));
+            assert_eq!(got.lock().unwrap().len(), 2, "{param}: no resend");
+            assert!(kept(&store).iter().any(|i| i.contains("input_image")), "{param}");
+        }
         // new, refused for an image and without it as well: one resend
         let body = r#"{"error":{"code":"invalid_request","message":"The image data you provided does not represent a valid image."}}"#;
         let refused =
