@@ -357,17 +357,23 @@ fn a_native_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     assert!(fake.head(n).contains(&named), "the session's headers changed over the restart: {}", fake.head(n));
 
     // /clear starts a fresh conversation, without any of the old items.
-    // The old process's exit event changes Idle to Exited before the next tell.
+    // A message just after /clear waits for the old process's exit event.
     for _ in rx.try_iter() {}
     assert!(a.clear());
+    a.tell(0, "Start fresh.".into(), &paths, &opts, 0, &tx).unwrap();
+    assert_eq!(a.queue.len(), 1);
+    let n = fake.requests();
     loop {
         if matches!(rx.recv_timeout(Duration::from_secs(5)).unwrap().1, AgentEvent::Exited) {
             a.on_exit();
             break;
         }
     }
-    let n = fake.requests();
-    let (text, failed) = tell(&mut a, "Start fresh.", &paths, &opts, &tx, &rx);
+    assert_eq!(fake.requests(), n, "the old process received a message after /clear");
+    for (about, text) in std::mem::take(&mut a.queue) {
+        a.tell(about, text, &paths, &opts, 0, &tx).unwrap();
+    }
+    let (text, failed) = turn(&mut a, &rx, |_, _| {});
     assert!(failed.is_none(), "cleared: {text:?} {failed:?}");
     let fresh = a.session.clone().expect("no new session");
     assert_ne!(fresh, session);

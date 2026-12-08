@@ -671,7 +671,9 @@ impl Agent {
         self.clear_due = false;
         // its process's end, as a rewind's, starts it again for what waits;
         // else its next message does, on a new conversation
+        let ending = self.proc.is_some();
         self.kill();
+        self.status = if ending { Status::Working } else { Status::Exited };
         self.session = None;
         self.tokens = [0; 3];
         self.origin = None;
@@ -1941,7 +1943,7 @@ mod tests {
         a.status = Status::Idle;
         assert!(a.clear());
         // a new conversation: nothing of the old one's, nor a compaction of it
-        assert!(!a.clear_due && !a.compact_due && a.session.is_none() && a.context == 0);
+        assert!(!a.clear_due && !a.compact_due && a.session.is_none() && a.context == 0 && a.status == Status::Exited);
         assert_eq!(a.first_note().as_deref(), Some(NEWCOMER));
         // its plan still waits: the new conversation is told of it
         a.planning = true;
