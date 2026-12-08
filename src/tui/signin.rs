@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::harness::login::{BadAddress, Need, PastedAddress, Provider, SignInEvent};
+use crate::harness::login::{BadAddress, Need, PastedAddress, Provider, SignInEvent, unwrapped};
 
 const WAIT: Duration = Duration::from_secs(600);
 const MAX_ADDRESS: usize = 16 * 1024;
@@ -293,14 +293,14 @@ impl Window {
     /// The pasted address as the field shows it: a return address's start
     /// (http://127.0.0.1:port/auth/callback?), then • for the code and
     /// state, which are never shown; any other text is all •, as it can be
-    /// a code alone (test2 #10468). With its length, so a cut paste shows
-    /// (semih #10462). None while it is empty.
+    /// a code alone (test2 #10468). With the length inside any paste
+    /// wrappers, so a cut paste shows (semih #10462). None while it is empty.
     fn shown(&self) -> Option<(String, String)> {
         if self.input.is_empty() {
             return None;
         }
         let preview = PastedAddress::callback_start(&self.input).map_or_else(|| "••••••••".into(), |a| a.summary("?••••••••"));
-        Some((preview, format!("{} characters", self.input.chars().count())))
+        Some((preview, format!("{} characters", unwrapped(&self.input).chars().count())))
     }
 
     /// Who waits for the sign-in and why, then what the button does: the
@@ -615,7 +615,10 @@ mod tests {
             w.shown().unwrap()
         };
         let start = "http://127.0.0.1:1455/auth/callback?••••••••";
-        assert_eq!(shown(&mut w, "localhost:1455/auth/callback?code=SECRET&state=S"), (start.into(), "48 characters".into()));
+        let callback = "localhost:1455/auth/callback?code=SECRET&state=S";
+        for text in [callback.into(), format!("'{callback}'"), format!("\r\n<{callback}>\r\n"), format!("\x1b[200~\"{callback}\"\x1b[201~")] {
+            assert_eq!(shown(&mut w, &text), (start.into(), "48 characters".into()));
+        }
         for other in ["SECRET-CODE", "http://user:SECRET@127.0.0.1:1455/auth/callback?code=x", "http://example.test/auth/callback?code=SECRET", "SECRET?code=x"]
         {
             let (said, count) = shown(&mut w, other);

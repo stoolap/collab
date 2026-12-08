@@ -101,12 +101,16 @@ def clipboard_owner():
     gtk.gtk_main()
 
 
-def clipboard_flow(root, out, command, server, terminal):
+def clipboard_flow(root, out, command, server, terminal, no_url_quotes):
     """Drive the native X11 clipboard and inspect the render before submission."""
     endpoint = root / "tern.sock"
     out.mkdir(parents=True, exist_ok=True)
+    config = root / "tern-config"
+    if no_url_quotes:
+        config.mkdir()
+        (config / "settings.json").write_text(json.dumps({"paste": {"quote_urls_at_prompt": False}}))
     env = {**os.environ, "HOME": str(root), **{f"XDG_{kind}_HOME": str(root / kind.lower()) for kind in ("CONFIG", "CACHE", "DATA", "STATE")},
-           "TERN_DAEMON_SOCKET": str(root / "daemon.sock"), "TERN_CONFIG_DIR": str(root / "tern-config"),
+           "TERN_DAEMON_SOCKET": str(root / "daemon.sock"), "TERN_CONFIG_DIR": str(config),
            "TERN_AUTH_URL": server.url, "TERN_BUILD_URL": server.url}
     with subprocess.Popen(["tern", "--control", str(endpoint)], env=env, cwd=out,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as tern:
@@ -139,7 +143,7 @@ def clipboard_flow(root, out, command, server, terminal):
         def key(name):
             ctl("key", name)
 
-        def paste(text):
+        def paste(text, expected=" characters"):
             with subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--clipboard-owner"],
                                   stdin=subprocess.PIPE, stdout=subprocess.PIPE) as owner:
                 try:
@@ -147,7 +151,7 @@ def clipboard_flow(root, out, command, server, terminal):
                     owner.stdin.close()
                     assert owner.stdout.readline() == b"ready\n", "Could not set the X11 clipboard"
                     ctl("plugins", "run", "paste")
-                    shown(" characters")
+                    shown(expected)
                 finally:
                     owner.terminate()
 
@@ -194,9 +198,7 @@ def clipboard_flow(root, out, command, server, terminal):
                 paste(text)
                 key("Return")
                 capture(name, reason, secrets)
-            if terminal:
-                assert not server.exchanges, "A rejected address reached the token endpoint"
-                return
+            assert not server.exchanges, "A rejected address reached the token endpoint"
 
             def address(code):
                 return f"{redirect}?" + urllib.parse.urlencode({"state": state, "code": code, "client_id": CLIENT})
@@ -214,20 +216,14 @@ def clipboard_flow(root, out, command, server, terminal):
             # A stray character and a repeated paste must each leave exactly one address.
             key("x")
             shown("1 characters")
-            paste(pasted)
-            def counts_on_screen():
-                return re.findall(r"(\d+) characters", ctl("tree"))
-
-            counts = counts_on_screen()
-            # Some Tern builds add two characters around a pasted URL.
-            # Report the difference. The token exchange below checks every byte of the code.
-            assert len(counts) == 1 and int(counts[0]) in (len(pasted), len(pasted) + 2), (len(pasted), counts)
-            print(f"Tern clipboard: {len(pasted)} characters; field: {counts[0]} characters")
-            paste(pasted)
-            capture("masked-long-paste", f"{counts[0]} characters", (state, "SECRET-CODE", "fake-access"))
-            assert counts_on_screen() == counts, "The second paste changed the length"
+            expected = f"{len(pasted)} characters"
+            paste(pasted, expected)
+            paste(pasted, expected)
+            capture("masked-long-paste", expected, (state, "SECRET-CODE", "fake-access"))
+            print(f"{out.name}: clipboard and field: {len(pasted)} characters")
             key("Return")
             shown("The waiting turn continued")
+            until(lambda: sorted(server.sessions.copy().values()), lambda counts: counts == [1, 1])
             ctl("shot", "success")
             assert server.exchanges == ["refuse", code], "The provider did not receive the complete pasted code"
         except AssertionError:
@@ -237,7 +233,7 @@ def clipboard_flow(root, out, command, server, terminal):
             tern.terminate()
 
 
-def shot(binary, out, terminal):
+def shot(binary, out, terminal, no_url_quotes=False):
     env = os.environ.copy()
     modulus = subprocess.check_output(["openssl", "rsa", "-inform", "DER", "-in", str(KEY), "-noout", "-modulus"]).strip().split(b"=", 1)[1]
     with tempfile.TemporaryDirectory(prefix="collab-signin-") as temp, http.server.ThreadingHTTPServer(("127.0.0.1", 0), Fake) as server:
@@ -264,9 +260,9 @@ def shot(binary, out, terminal):
                    f"COLLAB_AUTH_URL={server.url}", f"COLLAB_NATIVE_URL={server.url}/v1",
                    "COLLAB_TSP=0" if terminal else "COLLAB_TSP=1", str(binary), "up", "--members", "ann,bob", "--model", "native/gpt-test"]
             command = f"cd {shlex.quote(str(root))} && {shlex.join(cmd)}"
-            clipboard_flow(root, out / ("terminal" if terminal else "tern"), command, server, terminal)
-            if not terminal:
-                assert sorted(server.sessions.values()) == [1, 1], server.sessions
+            profile = "terminal" if terminal else "tern-no-url-quotes" if no_url_quotes else "tern"
+            clipboard_flow(root, out / profile, command, server, terminal, no_url_quotes)
+            assert sorted(server.sessions.values()) == [1, 1], server.sessions
         finally:
             server.shutdown()
             thread.join()
@@ -277,8 +273,9 @@ if __name__ == "__main__":
         clipboard_owner()
     elif sys.argv[1] == "--display":
         binary, out = (Path(arg).resolve() for arg in sys.argv[2:])
-        for terminal in (False, True):
-            shot(binary, out, terminal)
+        shot(binary, out, terminal=False)
+        shot(binary, out, terminal=False, no_url_quotes=True)
+        shot(binary, out, terminal=True)
     else:
         binary, out = (Path(arg).resolve() for arg in sys.argv[1:])
         subprocess.run(["xvfb-run", "-a", sys.executable, str(Path(__file__).resolve()), "--display", str(binary), str(out)], check=True)

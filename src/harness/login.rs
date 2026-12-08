@@ -144,7 +144,7 @@ impl<'a> PastedAddress<'a> {
     }
 }
 
-fn unwrapped(text: &str) -> &str {
+pub(crate) fn unwrapped(text: &str) -> &str {
     let text = text.trim();
     let text = text.strip_prefix("\x1b[200~").unwrap_or(text);
     let text = text.strip_suffix("\x1b[201~").unwrap_or(text).trim();
