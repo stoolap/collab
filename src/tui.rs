@@ -5271,6 +5271,12 @@ impl App {
         let Some(provider) = harness::login::Provider::named(rest) else {
             return self.info(format!("/logout provider: {}", harness::login::Provider::ALL.map(|p| p.id()).join(", ")));
         };
+        // one at a time: a second would take the stop /stop @all gives the
+        // first (astra #10613)
+        if self.logging_out {
+            self.logout_ask = None;
+            return self.info(format!("{}: the sign-out is under way; /stop @all ends it.", provider.id()));
+        }
         // any kept token, as the CLI's sign-out revokes it (astra #10582)
         match provider.has_token() {
             Ok(true) => {}

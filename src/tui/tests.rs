@@ -4989,6 +4989,11 @@ fn a_logout_reads_any_token_and_a_moved_member_works_again() {
     app.submit("/logout codex");
     assert!(app.logging_out && app.agents[0].signed_out);
     let first = app.logout_stop.clone();
+    // another while it runs starts none, and keeps its stop (astra #10613)
+    app.submit("/logout codex");
+    assert_eq!(app.entries.last().unwrap().text, "codex: the sign-out is under way; /stop @all ends it.");
+    app.submit("/logout codex");
+    assert!(Arc::ptr_eq(&first, &app.logout_stop) && app.logout_ask.is_none());
     app.submit("/stop @all");
     assert!(first.load(std::sync::atomic::Ordering::Relaxed));
     let ev = rx.recv_timeout(Duration::from_secs(5)).unwrap();
