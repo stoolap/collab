@@ -27,6 +27,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
+use serde_json::Value;
 use serde_json::value::RawValue;
 
 use super::auth::{self, Auth};
@@ -80,13 +81,34 @@ enum Cmd {
     Compact,
 }
 
-/// collab's own tools, until task 875 gives a native member them.
-struct NoCollabTools;
+/// collab's own tools, called in its process; none with no hub (a test).
+struct Collab(Option<crate::server::Local>);
 
-impl Tools for NoCollabTools {
+impl Tools for Collab {
     fn call(&mut self, call: &Call, _: &AtomicBool) -> Output {
-        Output { text: format!("{} refused: collab tools are not ready for a native member yet.", call.name), is_error: true }
+        let Some(local) = &mut self.0 else {
+            return Output { text: format!("{} refused: collab's tools are not here.", call.name), is_error: true };
+        };
+        let args = serde_json::value::to_raw_value(call.args).ok();
+        let (text, is_error) = local.call(call.name, args.as_deref(), call.id);
+        Output { text, is_error }
     }
+}
+
+/// The tools the model is given: its own, then collab's in `mcp::TOOLS`'s
+/// order, but `wait` (collab runs the member) and `plan_mode`. Made the same
+/// for a turn and a side question, so the prompt cache serves both.
+fn tools() -> Box<RawValue> {
+    let list: Value = serde_json::from_str(crate::mcp::TOOLS).unwrap_or_default();
+    let collab: Vec<Value> = list["tools"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter(|t| t["name"] != "wait" && t["name"] != "plan_mode")
+        .map(|t| serde_json::json!({"type": "function", "name": t["name"], "description": t["description"], "strict": false, "parameters": t["inputSchema"]}))
+        .collect();
+    super::turn::specs(&collab)
 }
 
 /// A native member running: its thread, and what reaches it.
@@ -121,6 +143,7 @@ struct Own {
     store: Session,
     /// The tokens its context held after the last answer; 0 at its start.
     context: u64,
+    collab: Collab,
 }
 
 /// The most of a project's AGENTS.md a member is told, in bytes: codex's
@@ -178,6 +201,8 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         auth,
         store,
         context: 0,
+        // it joins the group here: one already connected is the start's error
+        collab: Collab(l.hub.map(|h| crate::server::Local::join(h.clone(), l.paths, l.name)).transpose()?),
     };
     let (cmds, rx) = mpsc::channel();
     let (answers, answered) = mpsc::channel();
@@ -235,7 +260,7 @@ fn btw(l: &Launch, side: SideQuestion) -> io::Result<SideRun> {
     Ok(SideRun::Exchange(Box::new(move || {
         let url = format!("{}/responses", auth.base_url());
         let headers: Vec<(&str, &str)> = auth.headers().collect();
-        let tools = super::turn::specs(&[]);
+        let tools = tools();
         // the codex wrapper's side question ends after 90 s too
         match super::turn::aside(&url, &headers, &model, effort.as_deref(), &instructions, &items, &tools, &session, Duration::from_secs(90)) {
             Ok((text, _)) if text.trim().is_empty() => Ok(SideAnswer::Empty("no answer".into())),
@@ -302,7 +327,9 @@ fn answer_open(store: &Session, session: &str, items: &mut Vec<Box<RawValue>>) -
     for (id, name) in open {
         let text = match store.call_of(session, &id).map_err(io::Error::other)? {
             Some(store::Call::Done { text, .. }) => text,
-            _ => format!("{name}: collab ended while the call ran, and its result is unknown: it may have run. Check the files and state."),
+            // kept for none: it changed nothing
+            None if super::turn::UNKEPT.contains(&&*name) => format!("{name} not run: collab stopped first. Call it again."),
+            _ => super::turn::unknown(&name),
         };
         items.push(item(&serde_json::json!({"type": "function_call_output", "call_id": id, "output": text})));
     }
@@ -320,7 +347,7 @@ fn run(
     cut: &AtomicU64,
     emit: &mut dyn FnMut(AgentEvent),
 ) {
-    let tools = super::turn::specs(&[]);
+    let tools = tools();
     while let Ok(cmd) = rx.recv() {
         if cut.load(Ordering::SeqCst) == ENDED {
             return;
@@ -389,7 +416,6 @@ fn turn(
     }
     let url = format!("{}/responses", own.auth.base_url());
     let headers: Vec<(&str, &str)> = own.auth.headers().collect();
-    let mut collab = NoCollabTools;
     let mut m = Member {
         url: &url,
         headers: &headers,
@@ -398,7 +424,7 @@ fn turn(
         dir: &own.dir,
         data: &own.data,
         store: &own.store,
-        tools: &mut collab,
+        tools: &mut own.collab,
         instructions: &own.instructions,
         answers,
         stop,
@@ -549,6 +575,7 @@ mod tests {
             auth: Auth::load(dir.path()).unwrap(),
             store: Session::new(db).unwrap(),
             context: 0,
+            collab: Collab(None),
         };
         let (tx, events) = mpsc::channel();
         let (cmds, rx) = mpsc::channel();
@@ -636,6 +663,25 @@ mod tests {
         let cut = project_doc(dir.path(), root.path()).unwrap();
         assert_eq!(cut.len(), PROJECT_DOC_MAX - 1);
         assert!(long.starts_with(&cut));
+    }
+
+    #[test]
+    fn the_tools_are_the_own_then_collab_s_in_order_without_wait_and_plan_mode() {
+        let list: Vec<Value> = serde_json::from_str(tools().get()).unwrap();
+        let names: Vec<&str> = list.iter().map(|t| t["name"].as_str().unwrap()).collect();
+        let mcp: Value = serde_json::from_str(crate::mcp::TOOLS).unwrap();
+        let collab: Vec<&str> =
+            mcp["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).filter(|n| *n != "wait" && *n != "plan_mode").collect();
+        assert_eq!(names[..2], ["shell", "apply_patch"]);
+        assert_eq!(names[2..], collab[..]);
+        // one name, one tool: collab's do not take the own tools' names
+        let mut unique = names.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), names.len());
+        assert!(list[2..].iter().all(|t| t["type"] == "function" && t["strict"] == false && t["parameters"]["type"] == "object"));
+        // the same bytes each time: a turn's and a side question's prefix
+        assert_eq!(tools().get(), tools().get());
     }
 
     #[test]
@@ -760,6 +806,8 @@ mod tests {
             r#"{"type":"message","role":"user"}"#,
             r#"{"type":"function_call","call_id":"c1","name":"shell","arguments":"{}"}"#,
             r#"{"type":"function_call","call_id":"c2","name":"apply_patch","arguments":"{}"}"#,
+            // a read keeps no row: it changed nothing, and goes again
+            r#"{"type":"function_call","call_id":"c3","name":"read","arguments":"{}"}"#,
         ]
         .iter()
         .map(|s| RawValue::from_string((*s).into()).unwrap())
@@ -780,8 +828,9 @@ mod tests {
         };
         assert_eq!(out("c0"), ["zero"]);
         assert_eq!(out("c1"), ["exit code: 0\none\n"], "the kept result");
-        assert!(matches!(&out("c2")[..], [t] if t.starts_with("apply_patch: collab ended while the call ran")));
-        assert_eq!(items.len(), 7);
+        assert!(matches!(&out("c2")[..], [t] if t.starts_with("apply_patch not run again: collab stopped while it ran")));
+        assert_eq!(out("c3"), ["read not run: collab stopped first. Call it again."]);
+        assert_eq!(items.len(), 9);
         // the outputs are kept: a second resume adds none
         let (_, again, _) = resume(&store, home.path(), Some("s1"), || "new".into()).unwrap();
         assert_eq!(again.iter().map(|i| i.get()).collect::<Vec<_>>(), items.iter().map(|i| i.get()).collect::<Vec<_>>());

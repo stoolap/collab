@@ -262,6 +262,21 @@ fn shortened(items: &[Box<RawValue>], least: usize) -> Option<(Vec<Box<RawValue>
     Some((out, cut))
 }
 
+/// collab's tools that change nothing: `calls` keeps no row for them.
+pub const UNKEPT: [&str; 2] = ["read", "query"];
+
+/// The output of call `name` that started and has no result: it is not
+/// run again, and it says how to check its effect.
+pub fn unknown(name: &str) -> String {
+    let check = match name {
+        "post" => "Query your last messages before you post again.",
+        "task" | "claim" | "done" | "drop" | "review" | "ready" => "Read the board before you call it again.",
+        "shell" | "apply_patch" => "Check the files and state.",
+        _ => "Check its effect before you call it again.",
+    };
+    format!("{name} not run again: collab stopped while it ran, and its result is unknown. {check}")
+}
+
 fn is_user(raw: &RawValue) -> bool {
     serde_json::from_str::<Item>(raw.get()).is_ok_and(|it| it.kind == "message" && it.role.as_deref() == Some("user"))
 }
@@ -505,28 +520,34 @@ impl Member<'_> {
     fn call(&mut self, p: &Pending, args: &Value, mode: &str, emit: &mut dyn FnMut(AgentEvent)) -> Output {
         match self.store.call_of(self.session, &p.id) {
             Ok(Some(store::Call::Done { text, is_error })) => return Output { text, is_error },
-            Ok(Some(store::Call::Started(_))) => {
-                return error(format!("{} not run again: the call started before, and its result is unknown. Check the files and state.", p.name));
-            }
+            Ok(Some(store::Call::Started(_))) => return error(unknown(&p.name)),
             Ok(None) => {}
             Err(e) => return error(format!("{} not run: collab cannot read its calls: {e}", p.name)),
         }
-        if p.name != "shell" && p.name != "apply_patch" {
+        let collab = p.name != "shell" && p.name != "apply_patch";
+        // they change nothing: run again, not kept
+        if collab && UNKEPT.contains(&&*p.name) {
             return self.tools.call(&Call { session: self.session, id: &p.id, name: &p.name, args }, self.stop);
         }
-        match permit::decide(self.data, self.name, self.dir, mode, &p.name, args) {
-            Decision::Allow => {}
-            Decision::Deny(why) => return error(format!("{} refused: {why}", p.name)),
-            Decision::Ask => {
-                if let Some(why) = self.ask(p, args, emit) {
-                    return error(format!("{} refused: {why}", p.name));
+        if !collab {
+            match permit::decide(self.data, self.name, self.dir, mode, &p.name, args) {
+                Decision::Allow => {}
+                Decision::Deny(why) => return error(format!("{} refused: {why}", p.name)),
+                Decision::Ask => {
+                    if let Some(why) = self.ask(p, args, emit) {
+                        return error(format!("{} refused: {why}", p.name));
+                    }
                 }
             }
         }
         if let Err(e) = self.store.call_started(self.session, &p.id, &p.name) {
             return error(format!("{} not run: collab cannot keep the call: {e}", p.name));
         }
-        let out = if p.name == "shell" { self.shell(p, args) } else { self.patch(args) };
+        let out = match &*p.name {
+            "shell" => self.shell(p, args),
+            "apply_patch" => self.patch(args),
+            _ => self.tools.call(&Call { session: self.session, id: &p.id, name: &p.name, args }, self.stop),
+        };
         if let Err(e) = self.store.call_done(self.session, &p.id, &out.text, out.is_error) {
             return error(format!("{}\n[collab cannot keep the result: {e}]", out.text));
         }
@@ -653,16 +674,20 @@ mod tests {
         sse(&[serde_json::json!({"type": "response.output_item.done", "item": call}), done(50)])
     }
 
-    struct NoTools;
+    /// collab's tools: each call is named in it, and answered `{name} ran`.
+    struct NoTools(Vec<String>);
     impl Tools for NoTools {
         fn call(&mut self, call: &Call, _: &AtomicBool) -> Output {
-            error(format!("no tool {}", call.name))
+            self.0.push(call.name.to_owned());
+            Output { text: format!("{} ran", call.name), is_error: false }
         }
     }
 
     struct Run {
         events: Vec<AgentEvent>,
         items: Vec<Box<RawValue>>,
+        /// The collab tools it ran.
+        ran: Vec<String>,
     }
 
     /// One turn of member "ann" in `dir`, mode `mode`, against `url`; an
@@ -674,7 +699,7 @@ mod tests {
     /// turn() on a conversation that holds `items` already.
     fn turn_on(mut items: Vec<Box<RawValue>>, url: &str, dir: &Path, store: &Session, mode: &str, stop: &AtomicBool, mut on: impl FnMut(&AgentEvent)) -> Run {
         let (tx, rx): (Sender<Answered>, _) = channel();
-        let mut tools = NoTools;
+        let mut tools = NoTools(Vec::new());
         // the group's data, with no rule of its own, apart from the worktree
         let data = tempfile::tempdir().unwrap();
         let mut m = Member {
@@ -700,7 +725,49 @@ mod tests {
             on(&e);
             events.push(e);
         });
-        Run { events, items }
+        Run { events, items, ran: tools.0 }
+    }
+
+    #[test]
+    fn a_collab_call_is_kept_and_answered_from_calls_when_delivered_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = db();
+        let post = || Some(calls("c1", "post", serde_json::json!({"kind": "answer", "body": "it builds"})));
+        let (url, got) = server(vec![post(), Some(answer("ok")), post(), Some(answer("ok"))]);
+        let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
+        assert_eq!(r.ran, ["post"]);
+        assert!(matches!(store.call_of("s1", "c1").unwrap(), Some(store::Call::Done { text, is_error: false }) if text == "post ran"));
+        // the same call again: its kept result, the post not made twice
+        let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
+        assert!(r.ran.is_empty());
+        assert_eq!(output(&got.lock().unwrap()[3], "c1"), "post ran");
+    }
+
+    #[test]
+    fn a_collab_call_left_started_is_not_run_again_and_says_how_to_check() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = db();
+        // collab stopped between the post and its result
+        store.call_started("s1", "c1", "post").unwrap();
+        let (url, got) = server(vec![Some(calls("c1", "post", serde_json::json!({"kind": "answer", "body": "it builds"}))), Some(answer("ok"))]);
+        let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
+        assert!(r.ran.is_empty());
+        let out = output(&got.lock().unwrap()[1], "c1");
+        assert!(out.starts_with("post not run again") && out.contains("Query your last messages"), "{out}");
+    }
+
+    #[test]
+    fn read_and_query_are_run_and_not_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = db();
+        let (url, _got) = server(vec![
+            Some(calls("c1", "read", serde_json::json!({}))),
+            Some(calls("c2", "query", serde_json::json!({"sql": "SELECT 1"}))),
+            Some(answer("ok")),
+        ]);
+        let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
+        assert_eq!(r.ran, ["read", "query"]);
+        assert!(store.call_of("s1", "c1").unwrap().is_none() && store.call_of("s1", "c2").unwrap().is_none());
     }
 
     fn db() -> Session {
