@@ -26,13 +26,13 @@ fn a_native_member_shows_the_chatgpt_plan_and_usage_link() {
     app.tern = true;
     app.agents[0].harness = crate::harness::Kind::Native;
     app.agents[0].model = Some("native/gpt-6-sol".into());
-    app.agents[0].tokens = [16_000, 15_000, 324];
+    app.agents[0].tokens = [1, 16_000, 15_000, 324];
     let card = super::cards::tray_card(&app.agents[0], None, "", None).to_json().to_string();
     assert!(card.contains("Using ChatGPT plan") && card.contains(crate::harness::native::MANAGE_USAGE), "{card}");
     app.panel = Some((Panel::Spend, 0));
     let screen = app.view().regions().iter().flatten().map(|n| n.to_json().to_string()).collect::<String>();
     assert!(screen.contains("Using ChatGPT plan") && screen.contains(crate::harness::native::MANAGE_USAGE), "{screen}");
-    assert!(screen.contains(r#""text":"Using ChatGPT plan · 16K in, 15K cached, 324 out""#), "{screen}");
+    assert!(screen.contains(r#""text":"Using ChatGPT plan · 16K in, 15K cached, 324 out in 1 request""#), "{screen}");
 }
 
 #[test]
@@ -305,7 +305,7 @@ fn tray_cost() {
     if native {
         app.agents[0].harness = crate::harness::Kind::Native;
         app.agents[0].model = Some("native/gpt-6-sol".into());
-        app.agents[0].tokens = [16_000, 15_000, 324];
+        app.agents[0].tokens = [1, 16_000, 15_000, 324];
     }
     for name in ["bob", "carol"] {
         app.agents.push(Agent::new(name, std::env::temp_dir(), None, None));

@@ -30,12 +30,12 @@ fn a_codex_member_s_limits_model_and_spend_are_its_own() {
     a.carry(&[(1.5, 0)], Some(1.5));
     assert_eq!(spent(&a), "$1.50 + on Codex's plan");
     // a native member's tokens, as native_requests holds them
-    a.tokens = [3_412_000, 2_900_000, 41_500];
-    assert_eq!(spent(&a), "$1.50 + on Codex's plan · 3.4M in, 2.9M cached, 41K out");
+    a.tokens = [225, 3_412_000, 2_900_000, 41_500];
+    assert_eq!(spent(&a), "$1.50 + on Codex's plan · 3.4M in, 2.9M cached, 41K out in 225 requests");
     // with no dollars, native usage still identifies whose plan it consumes
     let mut b = Agent::new("dan", std::env::temp_dir(), None, None);
-    (b.harness, b.tokens) = (harness::Kind::Native, [41_200, 38_900, 812]);
-    assert_eq!(spent(&b), "Using ChatGPT plan · 41K in, 38K cached, 812 out");
+    (b.harness, b.tokens) = (harness::Kind::Native, [1, 41_200, 38_900, 812]);
+    assert_eq!(spent(&b), "Using ChatGPT plan · 41K in, 38K cached, 812 out in 1 request");
     let details = app().member_facts(&b, "", 90).iter().map(|line| line.to_string()).collect::<Vec<_>>().join("\n");
     assert!(details.contains("Using ChatGPT plan") && details.contains(harness::native::MANAGE_USAGE), "{details}");
     // /spend asks codex for its limits only with a Codex member in the group
@@ -1434,7 +1434,7 @@ fn spend_draws_the_costs_the_limits_and_who_worked_when() {
     let mut app = app();
     app.submit("/spend");
     assert!(matches!(app.panel, Some((Panel::Spend, 0))));
-    let text = screen("spend", 100, 45, false).unwrap();
+    let text = screen("spend", 100, 48, false).unwrap();
     for said in [
         "Spent $13.50   a merge $3.15 (mean of 4)",
         "5-hour limit  ████████████████░░░░ 80%",
@@ -3553,21 +3553,25 @@ fn a_done_task_keeps_the_native_requests_since_its_claim_as_tokens() {
     // each turn; a new session (/clear) counts from nothing
     app.agents[0].harness = harness::Kind::Native;
     app.agent_event(0, AgentEvent::Session("s".into()));
-    assert_eq!(app.agents[0].tokens, [100, 80, 14]);
+    assert_eq!(app.agents[0].tokens, [2, 100, 80, 14]);
     app.agent_event(0, AgentEvent::Session("s2".into()));
-    assert_eq!(app.agents[0].tokens, [100, 80, 14]);
+    assert_eq!(app.agents[0].tokens, [2, 100, 80, 14]);
     app.hub.write(row("s2"));
     app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
-    assert_eq!(app.agents[0].tokens, [150, 120, 21]);
+    assert_eq!(app.agents[0].tokens, [3, 150, 120, 21]);
+    // each request's context brings its count, in the turn too (task 966)
+    app.hub.write(row("s2"));
+    app.agent_event(0, AgentEvent::Context(57, None));
+    assert_eq!(app.agents[0].tokens, [4, 200, 160, 28]);
     // /clear: none before the new session's first request
     assert!(app.agents[0].clear());
-    assert_eq!(app.agents[0].tokens, [0; 3]);
+    assert_eq!(app.agents[0].tokens, [0; 4]);
     // a move to Claude leaves the native session's behind
     app.agents[0].model = Some("native/gpt-6.2-sol".into());
     app.agent_event(0, AgentEvent::Session("s2".into()));
-    assert_eq!(app.agents[0].tokens, [150, 120, 21]);
+    assert_eq!(app.agents[0].tokens, [4, 200, 160, 28]);
     app.set_model(0, "opus");
-    assert_eq!((app.agents[0].harness, app.agents[0].tokens), (harness::Kind::Claude, [0; 3]));
+    assert_eq!((app.agents[0].harness, app.agents[0].tokens), (harness::Kind::Claude, [0; 4]));
     assert!(!spent(&app.agents[0]).contains("in,"));
 }
 
@@ -4764,6 +4768,50 @@ fn a_listed_native_model_moves_a_member_to_native_and_keeps_it_there() {
     app.submit("/spawn");
     let usage = &app.entries.last().unwrap().text;
     assert!(usage.contains("native/gpt-6.2-sol") && !usage.contains("native/…"), "{usage}");
+    models::HOME.set(None);
+}
+
+#[test]
+fn a_native_member_s_card_has_its_context_share_and_requests_and_keeps_them_past_a_restart() {
+    // task 966: the window came only with a turn's end, the count not at all
+    use crate::harness::native::responses::Usage;
+    use crate::store::{Ended, Request};
+    use harness::native::models::{self, Model};
+    let home = tempfile::tempdir().unwrap();
+    let sol = Model { slug: "gpt-6-sol".into(), display_name: "GPT-6 Sol".into(), window: Some(272_000) };
+    std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&[sol]).unwrap()).unwrap();
+    models::HOME.set(Some(home.path().to_owned()));
+    let mut app = App::offline(&["test"]);
+    let a = &mut app.agents[0];
+    (a.harness, a.model, a.session, a.status) = (harness::Kind::Native, Some("native/gpt-6-sol".into()), Some("s1".into()), Status::Working);
+    let request = |input: u64, output: u64| {
+        move |s: &crate::store::Session| {
+            let usage = Usage { input, cached: input - 1000, output, reasoning: 0 };
+            let r = Request { name: "test", session: "s1", turn: 1, seq: 0, kind: "turn", model: "gpt-6-sol", effort: None };
+            s.request_add(&r, &Ended { usage: &usage, status: Some(200), error: None, tries: 1, ms: 9 }).unwrap();
+        }
+    };
+    // a turn's start gives the window; each request its context and count
+    app.agent_event(0, AgentEvent::Window(272_000));
+    app.hub.write(request(170_000, 3_000));
+    app.agent_event(0, AgentEvent::Context(173_000, None));
+    app.hub.write(request(173_500, 500));
+    app.agent_event(0, AgentEvent::Context(174_000, None));
+    let card = |app: &App| (context_span(app.agents[0].context, app.agents[0].window).unwrap().0, spent(&app.agents[0]));
+    let now = ("63%".to_owned(), "Using ChatGPT plan · 343K in, 341K cached, 3K out in 2 requests".to_owned());
+    assert_eq!(card(&app), now);
+    app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 272_000, error: String::new() });
+    // the next start: the card as it was, before the member starts
+    let turns = app.hub.write(|s| s.turns("test", agents::CONTEXTS)).unwrap();
+    let mut after = App::offline(&["test"]);
+    let a = &mut after.agents[0];
+    (a.harness, a.model, a.session) = (harness::Kind::Native, Some("native/gpt-6-sol".into()), Some("s1".into()));
+    native_card(a, &turns, &app.hub, None);
+    assert_eq!(card(&after), now);
+    // one not native, or with no session, is left to its turns
+    let mut b = Agent::new("bob", std::env::temp_dir(), None, Some("s1".into()));
+    native_card(&mut b, &turns, &app.hub, None);
+    assert_eq!((b.window, b.context, b.tokens), (0, 0, [0; 4]));
     models::HOME.set(None);
 }
 

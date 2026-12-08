@@ -981,7 +981,10 @@ pub fn run(paths: Paths, names: Vec<String>, mut opts: Options, setup: bool) -> 
             a.harness = harness::Kind::of(a.model.as_deref().or(opts.model.as_deref()));
             // its spend and contexts before a restart
             match hub.write(|s| stoolap::Result::Ok((s.turns(n, agents::CONTEXTS)?, s.turn_base(n)?))) {
-                Ok((turns, base)) => a.carry(&turns, base),
+                Ok((turns, base)) => {
+                    a.carry(&turns, base);
+                    native_card(&mut a, &turns, &hub, opts.model.as_deref());
+                }
                 Err(e) => crate::log!("collab: @{n}'s turns: {e}"),
             }
             a.planning = kept_planning(&paths, &hub, n);
@@ -1289,15 +1292,32 @@ fn spent(a: &Agent) -> String {
         Some(plan) => plan.to_owned(),
         None => format!("${:.2}", a.cost()),
     };
-    if let [input, cached, output] = a.tokens
-        && input > 0
-    {
+    if let Some(used) = requests(a) {
         if !s.is_empty() {
             s.push_str(" · ");
         }
-        s.push_str(&format!("{} in, {} cached, {} out", count(input), count(cached), count(output)));
+        s.push_str(&used);
     }
     s
+}
+
+/// A native member's session's tokens and requests, as its card and the
+/// Spend sheet say them; none before its first request (task 966).
+fn requests(a: &Agent) -> Option<String> {
+    let [requests, input, cached, output] = a.tokens;
+    // the count last: a narrow line cuts it before the tokens
+    let calls = if requests == 1 { "request" } else { "requests" };
+    (requests > 0).then(|| format!("{} in, {} cached, {} out in {} {calls}", count(input), count(cached), count(output), count(requests)))
+}
+
+/// A native member's card as it was before a restart, until its first turn
+/// after it: its last context (`turns`, oldest first) of its model's window,
+/// and its session's requests (task 966). Others' come with their turns.
+fn native_card(a: &mut Agent, turns: &[(f64, u64)], hub: &Hub, default: Option<&str>) {
+    let Some(session) = a.session.as_deref().filter(|_| a.harness == harness::Kind::Native) else { return };
+    a.window = harness::native::member::window(a.model.as_deref().or(default).unwrap_or_default());
+    a.context = turns.last().map_or(0, |t| t.1);
+    a.tokens = hub.write(|s| s.requests_in(session)).unwrap_or_default();
 }
 
 /// A count of tokens, short: "950", "12K", "3.4M".
@@ -2260,8 +2280,8 @@ impl App {
             return;
         }
         let Some(session) = a.session.clone() else { return };
-        if let Ok([_, input, cached, output]) = self.hub.write(|s| s.requests_in(&session)) {
-            self.agents[i].tokens = [input, cached, output];
+        if let Ok(used) = self.hub.write(|s| s.requests_in(&session)) {
+            self.agents[i].tokens = used;
         }
     }
 
@@ -3046,7 +3066,11 @@ impl App {
                 if let Some(ttl) = ttl.or(a.cache.map(|c| c.1)) {
                     a.cache = Some((Instant::now(), ttl));
                 }
+                // a native member's request is kept before its context
+                // comes: its session's count goes on in the turn too
+                self.tokens(i);
             }
+            AgentEvent::Window(window) => self.agents[i].window = window,
             AgentEvent::TurnEnd { is_error, cost, window, error } => {
                 // what it was told meanwhile goes now: after this turn's
                 // last reply, and what it read in it
@@ -6937,6 +6961,7 @@ impl App {
             if a.cost() > 0.0 {
                 facts.push(format!("${:.2}", a.cost()));
             }
+            facts.extend(requests(a));
             if !calls.is_empty() {
                 facts.push(format!("{} tool call{}", calls.len(), if calls.len() == 1 { "" } else { "s" }));
             }
@@ -8793,7 +8818,7 @@ fn staged(scene: &str) -> io::Result<App> {
                 }
                 // alice moved to a native model on the plan: its tokens (task 943)
                 app.agents[1].harness = crate::harness::Kind::Native;
-                app.agents[1].tokens = [3_412_000, 2_900_000, 41_500];
+                app.agents[1].tokens = [225, 3_412_000, 2_900_000, 41_500];
                 app.panel = Some((Panel::Spend, 0));
             }
             // a member's report in markdown: a table, a list, a rule, a link

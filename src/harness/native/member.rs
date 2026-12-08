@@ -65,6 +65,12 @@ fn slug(model: &str) -> &str {
     model.strip_prefix(FEATURES.prefix).unwrap_or(model)
 }
 
+/// Model `model`'s context window ("native/gpt-6-sol"), as the kept list
+/// says: a member's card has it before its first turn after a restart.
+pub fn window(model: &str) -> u64 {
+    super::models::window(slug(model)).unwrap_or(0)
+}
+
 /// How the native member works, before its brief: the model has no other
 /// instructions. Simplified Technical English (#8724).
 const BASE: &str = "You are a coding agent in a terminal. You work in a git worktree.\n\
@@ -572,6 +578,10 @@ fn turn(
     // rewind point at its end; it gives the screen the model's window
     let mut end = None;
     let window = set.window.unwrap_or(0);
+    // the screen's share of it from the turn's first request (task 966)
+    if window > 0 {
+        emit(AgentEvent::Window(window));
+    }
     let mut hold = |e: AgentEvent| match e {
         AgentEvent::TurnEnd { is_error, cost, error, .. } => end = Some(AgentEvent::TurnEnd { is_error, cost, window, error }),
         e => emit(e),

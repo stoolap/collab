@@ -155,6 +155,9 @@ pub enum AgentEvent {
     /// The tokens the member's context holds, after one of its replies, and
     /// how long the prompt cache it wrote lasts (none if it wrote none).
     Context(u64, Option<Duration>),
+    /// The model's context size in tokens, as a turn starts: the share of
+    /// it the context holds shows before the turn ends (task 966).
+    Window(u64),
     /// What its requests used, since the last of these: how many, and
     /// their input (cache reads and writes in it), cached and output
     /// tokens, as a native member's native_requests rows count them (task
@@ -311,9 +314,10 @@ pub struct Agent {
     pub repeat: Option<(String, String, u32)>,
     /// The tasks it holds that are over their budget, with what each cost.
     pub over: Vec<(i64, f64)>,
-    /// A native member's tokens in all its requests: input, cached and
-    /// output, as native_requests holds them after its last turn (task 943).
-    pub tokens: [u64; 3],
+    /// A native member's requests and their tokens in its session: how
+    /// many, input, cached and output, as native_requests holds them after
+    /// its last request (tasks 943, 966).
+    pub tokens: [u64; 4],
     /// What the turn under way used so far, as `AgentEvent::Used` says:
     /// requests, input, cached and output tokens.
     pub used: [u64; 4],
@@ -456,7 +460,7 @@ impl Agent {
             plan: None,
             init: None,
             queue: Vec::new(),
-            tokens: [0; 3],
+            tokens: [0; 4],
             used: [0; 4],
             cost_before: 0.0,
             cost_now: 0.0,
@@ -658,7 +662,7 @@ impl Agent {
             }
             self.session = None;
             // its tokens were the session's
-            self.tokens = [0; 3];
+            self.tokens = [0; 4];
             self.compacted_context = None;
             // nor does it go back to the conversation it joined from: a
             // move back would fork that one again, from before the group
@@ -695,7 +699,7 @@ impl Agent {
         self.kill();
         self.status = if ending { Status::Working } else { Status::Exited };
         self.session = None;
-        self.tokens = [0; 3];
+        self.tokens = [0; 4];
         self.origin = None;
         self.rewind_at = None;
         self.cache = None;
