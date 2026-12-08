@@ -59,17 +59,25 @@ const BUSY: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(2), Dur
 /// cache's key, names the session and the thread, as codex's
 /// build_session_headers (codex-api requests/headers.rs; fable #9487).
 /// `tried` gets the tries and the last one's status and error code.
+/// `held` is asked before each try: true, the plan's usage limit holds
+/// the session, and nothing more is sent (astra #9956).
+#[allow(clippy::too_many_arguments)]
 pub fn send(
     url: &str,
     login: &mut dyn Login,
     session: &str,
     body: &[u8],
     stop: &AtomicBool,
+    held: &dyn Fn() -> bool,
     tried: &mut Tried,
     mut on: impl FnMut(Event<'_>),
 ) -> Result<responses::Usage, Error> {
     let (mut renewed, mut busy) = (false, BUSY.iter());
     loop {
+        if held() {
+            (tried.status, tried.code) = (None, Some(super::USAGE_LIMIT.to_owned()));
+            return Err(Error::Status(429, responses::meaning(super::USAGE_LIMIT, None).unwrap_or_default()));
+        }
         // a sign-in that fails here sends nothing: no try
         let token = login.access(stop).map_err(Error::Failed)?;
         tried.tries += 1;
@@ -293,7 +301,7 @@ pub fn aside(
                 stop.store(true, Ordering::Relaxed);
             }
         });
-        let got = send(url, login, session, &body, stop, &mut tried, |e| {
+        let got = send(url, login, session, &body, stop, &|| false, &mut tried, |e| {
             if let Event::Text(d) = e {
                 text.push_str(d);
             }
@@ -504,13 +512,12 @@ impl Member<'_> {
     /// keeps it in native_requests.
     fn request(&mut self, kind: &str, set: &Settings, body: &[u8], on: impl FnMut(Event<'_>)) -> Result<responses::Usage, Error> {
         // a side question the plan's usage limit refused in this turn holds
-        // the turn too: no request goes until the person chooses Retry
-        // (astra #9902)
-        if self.store.side_refused(self.session, super::USAGE_LIMIT, self.turn).unwrap_or(false) {
-            return Err(Error::Status(429, responses::meaning(super::USAGE_LIMIT, None).unwrap_or_default()));
-        }
+        // the turn too: no try goes until the person chooses Retry, a 503's
+        // next one neither (astra #9902, #9956)
+        let (store, session, turn) = (self.store, self.session, self.turn);
+        let held = || store.side_refused(session, super::USAGE_LIMIT, turn).unwrap_or(false);
         let (start, mut tried) = (Instant::now(), Tried::default());
-        let got = send(self.url, self.login, self.session, body, self.stop, &mut tried, on);
+        let got = send(self.url, self.login, self.session, body, self.stop, &held, &mut tried, on);
         let row = store::Request { name: self.name, session: self.session, turn: self.turn, seq: self.seq, kind, model: set.model, effort: set.effort };
         keep(self.store, &row, &got, &tried, start);
         self.seq += 1;
@@ -1899,7 +1906,7 @@ mod tests {
         ] {
             let (url, got) = server(vec![refusal(status, code), Some(answer("ok"))]);
             let mut tried = Tried::default();
-            let r = send(&url, &mut super::super::auth::Token("t".into()), "s1", b"{}", &AtomicBool::new(false), &mut tried, |_| {});
+            let r = send(&url, &mut super::super::auth::Token("t".into()), "s1", b"{}", &AtomicBool::new(false), &|| false, &mut tried, |_| {});
             assert!(matches!(r, Err(Error::Status(s, _)) if s == status), "{code}");
             assert_eq!((got.lock().unwrap().len(), tried.tries, tried.code.as_deref()), (1, 1, Some(code)));
         }
@@ -1907,9 +1914,41 @@ mod tests {
         let busy = refusal(503, "subscription_sharing_user_unavailable");
         let (url, got) = server(vec![busy.clone(), busy.clone(), busy.clone(), busy.clone(), busy, Some(answer("ok"))]);
         let mut tried = Tried::default();
-        let r = send(&url, &mut super::super::auth::Token("t".into()), "s1", b"{}", &AtomicBool::new(false), &mut tried, |_| {});
+        let r = send(&url, &mut super::super::auth::Token("t".into()), "s1", b"{}", &AtomicBool::new(false), &|| false, &mut tried, |_| {});
         assert!(matches!(r, Err(Error::Status(503, _))));
         assert_eq!((got.lock().unwrap().len(), tried.tries), (BUSY.len() + 1, 4));
+    }
+
+    #[test]
+    fn a_side_question_the_usage_limit_refuses_in_a_503_s_wait_holds_the_next_try() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = stoolap::Database::open_in_memory().unwrap();
+        store::init_schema(&db).unwrap();
+        let store = Session::new(db.clone()).unwrap();
+        let busy = "HTTP/1.1 503 No\r\ncontent-type: application/json\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}".to_owned();
+        let (url, got) = server(vec![Some(busy), Some(answer("ok"))]);
+        let body = r#"{"error":{"code":"subscription_sharing_usage_limit_exceeded","message":"m"}}"#;
+        let limit = format!("HTTP/1.1 429 No\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", body.len());
+        let (side, asked) = server(vec![Some(limit)]);
+        // the main request gets its 503; in BUSY's first wait a side
+        // question on its own thread and store is refused with the limit
+        let main = got.clone();
+        let refused = std::thread::spawn(move || {
+            while main.lock().unwrap().is_empty() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let store = Session::new(db).unwrap();
+            let tools = RawValue::from_string("[]".into()).unwrap();
+            let mut login = super::super::auth::Token("t".into());
+            aside(&side, &mut login, &store, "ann", "gpt-test", None, "Work.", &[], &tools, "s1", Duration::from_secs(5)).unwrap_err()
+        });
+        let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
+        refused.join().unwrap();
+        assert_eq!((asked.lock().unwrap().len(), got.lock().unwrap().len()), (1, 1), "no try after the wait");
+        let end = r.events.iter().find_map(|e| if let AgentEvent::TurnEnd { is_error: true, error, .. } = e { Some(error) } else { None });
+        assert!(end.is_some_and(|e| e.contains(super::super::USAGE_LIMIT)), "{end:?}");
+        // the hold is kept as the request's end, with the one try it made
+        assert!(requests(&store).iter().any(|r| r.contains("turn") && r.contains("subscription_sharing_usage_limit_exceeded | 1")), "{:?}", requests(&store));
     }
 
     #[test]
