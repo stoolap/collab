@@ -27,7 +27,15 @@ fn a_collab_permission_uses_the_same_plain_action_in_tern() {
 fn a_compacting_card_is_timed_from_the_compaction() {
     let mut app = app();
     app.tern = true;
-    let age = |app: &App| tray_card(&app.agents[0], None, "", None).to_json()["c"][0]["c"][2]["p"]["age"].as_u64().unwrap();
+    let time = |app: &App| tray_card(&app.agents[0], None, "", None).to_json()["c"][0]["c"][2]["p"]["age"].as_u64();
+    let age = |app: &App| time(app).unwrap();
+    // idle, before its turn's first request: timed only while it compacts
+    app.agents[0].status = Status::Idle;
+    assert_eq!(time(&app), None);
+    app.agent_event(0, crate::agents::AgentEvent::Compacting(true));
+    assert!(age(&app) < 60_000, "{}", age(&app));
+    app.agent_event(0, crate::agents::AgentEvent::Compacting(false));
+    assert_eq!(time(&app), None);
     app.agents[0].status = Status::Working;
     app.agents[0].since = Some(std::time::Instant::now() - std::time::Duration::from_secs(360));
     assert!(age(&app) >= 360_000);
