@@ -255,6 +255,56 @@ fn refused(status: u16, body: &str) -> Option<Error> {
     }
 }
 
+/// Where the model's service is: the `openai_base_url` that `home`'s
+/// config.toml names, with a ChatGPT login or an API key alike, as codex
+/// (model-provider-info/src/lib.rs, to_api_provider); else the login's
+/// own. A value collab cannot read, or plain http to another machine,
+/// is an error: the request carries the login's token.
+pub fn base_url(home: &Path, auth: &Auth) -> Result<String, String> {
+    let file = home.join("config.toml");
+    let text = match std::fs::read_to_string(&file) {
+        Ok(text) => text,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(auth.base_url().to_owned()),
+        Err(e) => return Err(format!("{}: {e}", file.display())),
+    };
+    match config_base_url(&text) {
+        Ok(Some(url)) => Ok(url),
+        Ok(None) => Ok(auth.base_url().to_owned()),
+        Err(why) => Err(format!("openai_base_url in {}: {why}", file.display())),
+    }
+}
+
+/// config.toml's top-level `openai_base_url = "…"`, a trailing comment
+/// allowed; one in a table is not it. Its value is a basic string with no
+/// escape, https, or http to this machine alone.
+fn config_base_url(text: &str) -> Result<Option<String>, &'static str> {
+    let line =
+        text.lines().map(str::trim).take_while(|l| !l.starts_with('[')).find_map(|l| l.split_once('=').filter(|(key, _)| key.trim() == "openai_base_url"));
+    let Some((_, value)) = line else { return Ok(None) };
+    let unread = "collab reads only a value in double quotes, with no escape";
+    let (url, rest) = value.trim().strip_prefix('"').and_then(|v| v.split_once('"')).ok_or(unread)?;
+    let rest = rest.trim();
+    if url.contains('\\') || !(rest.is_empty() || rest.starts_with('#')) {
+        return Err(unread);
+    }
+    let url = url.trim_end_matches('/');
+    // the host, with no port; none with a user name, which could hide it
+    let host = |rest: &str| {
+        let authority = rest.split('/').next().unwrap_or_default();
+        let host = match authority.strip_prefix('[') {
+            Some(v6) => v6.split(']').next(),
+            None => authority.split(':').next(),
+        };
+        host.filter(|h| !h.is_empty() && !authority.contains('@')).map(str::to_owned)
+    };
+    match (url.strip_prefix("https://").map(host), url.strip_prefix("http://").map(host)) {
+        (Some(Some(_)), _) => Ok(Some(url.to_owned())),
+        (_, Some(Some(h))) if matches!(h.as_str(), "127.0.0.1" | "::1" | "localhost") => Ok(Some(url.to_owned())),
+        (_, Some(_)) => Err("plain http goes only to 127.0.0.1, ::1 or localhost: use https"),
+        _ => Err("it is not an https URL with a host"),
+    }
+}
+
 fn read(home: &Path) -> Result<Value, Error> {
     let text = match std::fs::read_to_string(home.join("auth.json")) {
         Ok(t) => t,
@@ -390,11 +440,47 @@ mod tests {
     }
 
     #[test]
+    fn config_toml_s_openai_base_url_is_the_service_as_codex_reads_it() {
+        let home = home_with(&chatgpt(2_000_000_000));
+        let a = Auth::load(home.path()).unwrap();
+        // no file: the login's own
+        let own = "https://chatgpt.com/backend-api/codex";
+        assert_eq!(base_url(home.path(), &a).unwrap(), own);
+        let at = |toml: &str| {
+            std::fs::write(home.path().join("config.toml"), toml).unwrap();
+            base_url(home.path(), &a)
+        };
+        // quoted, with a trailing comment; with a ChatGPT login too
+        assert_eq!(at("model = \"m\"\nopenai_base_url = \"http://127.0.0.1:9/v1/\"  # local\n").unwrap(), "http://127.0.0.1:9/v1");
+        assert_eq!(at("openai_base_url = \"http://[::1]:9/v1\"\n").unwrap(), "http://[::1]:9/v1");
+        assert_eq!(at("openai_base_url = \"https://proxy.example/v1\"\n").unwrap(), "https://proxy.example/v1");
+        // in a table, or another key: the login's own
+        assert_eq!(at("[profiles.x]\nopenai_base_url = \"http://x/v1\"\n").unwrap(), own);
+        assert_eq!(at("openai_base_url_x = \"http://x/v1\"\n").unwrap(), own);
+        // one collab cannot read, or plain http to another machine, is an
+        // error that names the key and the file
+        for bad in [
+            "openai_base_url = http://127.0.0.1/v1",
+            "openai_base_url = 'http://127.0.0.1/v1'",
+            "openai_base_url = \"http://127.0.0.1\\u002f\"",
+            "openai_base_url = \"http://127.0.0.1/v1\" x",
+            "openai_base_url = \"\"",
+            "openai_base_url = \"http://10.0.0.1/v1\"",
+            "openai_base_url = \"http://localhost:80@evil.example/v1\"",
+            "openai_base_url = \"ftp://x/v1\"",
+        ] {
+            let e = at(bad).unwrap_err();
+            assert!(e.starts_with("openai_base_url in ") && e.contains("config.toml"), "{bad}: {e}");
+        }
+    }
+
+    #[test]
     fn an_api_key_sends_only_itself_and_is_never_refreshed() {
         let home = home_with(&serde_json::json!({"OPENAI_API_KEY": "sk-1"}));
         let mut a = Auth::load(home.path()).unwrap();
         assert_eq!(headers(&a), [("Authorization", "Bearer sk-1".to_owned())]);
         assert_eq!(a.base_url(), "https://api.openai.com/v1");
+        assert_eq!(base_url(home.path(), &a).unwrap(), "https://api.openai.com/v1");
         assert!(!a.stale_at(i64::MAX - WINDOW));
         // no request: the url would refuse one
         a.refresh(home.path(), "http://127.0.0.1:1/", &AtomicBool::new(false)).unwrap();

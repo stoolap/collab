@@ -135,6 +135,8 @@ struct Own {
     dir: PathBuf,
     data: PathBuf,
     home: PathBuf,
+    /// Where its requests go: the login's service, or config.toml's.
+    url: String,
     session: String,
     instructions: String,
     model: Option<String>,
@@ -189,11 +191,13 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         _ => resume(&store, &home, l.session, new)?,
     };
     let instructions = instructions(l);
+    let url = format!("{}/responses", auth::base_url(&home, &auth).map_err(io::Error::other)?);
     let own = Own {
         name: l.name.to_owned(),
         dir: l.dir.to_path_buf(),
         data: l.paths.data.clone(),
         home,
+        url,
         session,
         instructions,
         model: l.model.map(str::to_owned),
@@ -258,8 +262,8 @@ fn btw(l: &Launch, side: SideQuestion) -> io::Result<SideRun> {
     }
     items.push(item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": super::super::side_prompt(&side)}]})));
     let (instructions, session, effort) = (instructions(l), side.session.to_owned(), l.effort.map(str::to_owned));
+    let url = format!("{}/responses", auth::base_url(&home, &auth).map_err(io::Error::other)?);
     Ok(SideRun::Exchange(Box::new(move || {
-        let url = format!("{}/responses", auth.base_url());
         let headers: Vec<(&str, &str)> = auth.headers().collect();
         let tools = tools();
         // the codex wrapper's side question ends after 90 s too
@@ -415,10 +419,9 @@ fn turn(
     {
         return emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: e.to_string() });
     }
-    let url = format!("{}/responses", own.auth.base_url());
     let headers: Vec<(&str, &str)> = own.auth.headers().collect();
     let mut m = Member {
-        url: &url,
+        url: &own.url,
         headers: &headers,
         name: &own.name,
         session: &own.session,
@@ -572,6 +575,7 @@ mod tests {
             dir: dir.path().into(),
             data: dir.path().into(),
             home: dir.path().into(),
+            url: "http://127.0.0.1:1/v1/responses".into(),
             session: "s1".into(),
             instructions: BASE.into(),
             model: None,
