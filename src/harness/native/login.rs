@@ -493,7 +493,6 @@ fn sign_in_at(
     open: impl FnOnce(&str) -> bool,
     stop: &AtomicBool,
 ) -> Result<String, String> {
-    let first_sign_in = store.read()?.is_none_or(|r| r.access_token.is_none());
     // a new host's ID is kept before its first attempt: it stays the same
     // whatever comes of it
     let rec = match store.read()? {
@@ -504,6 +503,7 @@ fn sign_in_at(
             r
         }
     };
+    let first_plan_use = rec.access_token.is_none() || !rec.scopes.iter().any(|s| s == DIRECT);
     let port = l.local_addr().map_err(|e| e.to_string())?.port();
     let a = begin(store, &rec, port)?;
     let opened = open(&a.url);
@@ -512,7 +512,7 @@ fn sign_in_at(
     let rec = finish(store, rec, &a, &query, stop)?;
     let who = rec.email.as_deref().unwrap_or("your ChatGPT account");
     Ok(if rec.scopes.iter().any(|s| s == DIRECT) {
-        if first_sign_in {
+        if first_plan_use {
             format!(
                 "You're using your ChatGPT plan. Eligible requests in collab use your plan. ChatGPT manages this usage separately from collab. {}: {}.\nSigned in as {who}.",
                 super::MANAGE_USAGE_LABEL,

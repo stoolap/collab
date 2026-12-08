@@ -369,35 +369,32 @@ fn browserless(f: &Fake, dir: &tempfile::TempDir) -> (String, mpsc::Sender<Strin
 fn with_no_browser_a_pasted_address_alone_signs_in() {
     let f = Fake::start();
     let dir = tempfile::tempdir().unwrap();
-    let (url, paste, t) = browserless(&f, &dir);
-    let q = params(url.split_once('?').unwrap().1);
-    let (state, nonce, redirect) = (pair(&q, "state").unwrap(), pair(&q, "nonce").unwrap(), pair(&q, "redirect_uri").unwrap());
-    let mut g = granted("at-1", "rt-1");
-    g["id_token"] = id_token(&f.url, nonce).into();
-    f.answer_token(200, g);
-    paste.send(format!("{redirect}?code=C1&state={state}&client_id={CLIENT}")).unwrap();
-    let (got, out) = t.join().unwrap();
+    let attempt = |access, scope| {
+        let (url, paste, t) = browserless(&f, &dir);
+        let q = params(url.split_once('?').unwrap().1);
+        let (state, nonce, redirect) = (pair(&q, "state").unwrap(), pair(&q, "nonce").unwrap(), pair(&q, "redirect_uri").unwrap());
+        let mut g = granted(access, "rt-1");
+        g["scope"] = scope;
+        g["id_token"] = id_token(&f.url, nonce).into();
+        f.answer_token(200, g);
+        paste.send(format!("{redirect}?code=C1&state={state}&client_id={CLIENT}")).unwrap();
+        let (got, out) = t.join().unwrap();
+        for step in ["Continue with ChatGPT", "No browser can be opened here", &url, "does not open. This is expected.", "address bar, paste it here"] {
+            assert!(out.contains(step), "{step}: {out}");
+        }
+        assert_eq!(f.store(&dir).read().unwrap().unwrap().access_token.as_deref(), Some(access));
+        got.unwrap()
+    };
+    let denied = attempt("at-1", json!("openid offline_access"));
+    assert!(denied.contains("the plan's use was not allowed") && !denied.contains("You're using your ChatGPT plan"), "{denied}");
     assert_eq!(
-        got.unwrap(),
+        attempt("at-2", json!(SCOPE)),
         format!(
             "You're using your ChatGPT plan. Eligible requests in collab use your plan. ChatGPT manages this usage separately from collab. Manage usage: {}.\nSigned in as a@example.com.",
             crate::harness::native::MANAGE_USAGE
         )
     );
-    for step in ["Continue with ChatGPT", "No browser can be opened here", &url, "does not open. This is expected.", "address bar, paste it here"] {
-        assert!(out.contains(step), "{step}: {out}");
-    }
-    assert_eq!(f.store(&dir).read().unwrap().unwrap().access_token.as_deref(), Some("at-1"));
-
-    // Signing in again does not repeat the first-use information.
-    let (url, paste, t) = browserless(&f, &dir);
-    let q = params(url.split_once('?').unwrap().1);
-    let (state, nonce, redirect) = (pair(&q, "state").unwrap(), pair(&q, "nonce").unwrap(), pair(&q, "redirect_uri").unwrap());
-    let mut g = granted("at-2", "rt-2");
-    g["id_token"] = id_token(&f.url, nonce).into();
-    f.answer_token(200, g);
-    paste.send(format!("{redirect}?code=C2&state={state}&client_id={CLIENT}")).unwrap();
-    assert_eq!(t.join().unwrap().0.unwrap(), "Signed in as a@example.com: native members use your ChatGPT plan.");
+    assert_eq!(attempt("at-3", json!(SCOPE)), "Signed in as a@example.com: native members use your ChatGPT plan.");
 }
 
 #[test]

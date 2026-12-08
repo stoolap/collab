@@ -356,7 +356,7 @@ pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str, room: Option
                 ui::span("Using ChatGPT plan · ").style(ui::Token::Dim),
                 ui::span(crate::harness::native::MANAGE_USAGE_LABEL).href(crate::harness::native::MANAGE_USAGE),
             ])
-            .key("plan")
+            .key("chatgpt-plan")
             .role("omp.tray.doing"),
         );
     }

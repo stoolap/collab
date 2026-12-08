@@ -5642,6 +5642,9 @@ impl App {
                         stats.push(Span::styled(format!(" (mean of {})", v.len()), dim));
                     }
                     lines.push(Line::from(stats));
+                    if members.iter().any(|a| a.harness.features().prefix == "native/") {
+                        lines.push(Line::raw(format!("{}: {}", harness::native::MANAGE_USAGE_LABEL, harness::native::MANAGE_USAGE)));
+                    }
                     // the account's limits as the last call left them
                     for l in &self.limits {
                         let color = if l.used >= 0.9 {

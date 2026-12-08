@@ -1440,6 +1440,7 @@ fn spend_draws_the_costs_the_limits_and_who_worked_when() {
         "5-hour limit  ████████████████░░░░ 80%",
         "@alice   ██",
         "@bob     190K of 200K tokens  $2.20",
+        "Manage usage: https://chatgpt.com/settings/usage",
         "$4.90 + Using ChatGPT plan · 3.4M in, 2.9M cached, 41K out",
     ] {
         assert!(text.contains(said), "{said}\n{text}");

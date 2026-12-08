@@ -2155,12 +2155,17 @@ impl App {
         }
         let items = members
             .iter()
+            .filter(|a| a.harness.features().prefix != "native/")
             .map(|a| {
                 let context = if a.window > 0 { format!("{} tokens", super::of_window(a.context, a.window)) } else { String::new() };
                 ui::item(format!("@{}", a.name)).key(a.name.clone()).detail(context).value(super::spent(a)).into()
             })
             .collect::<Vec<Node<Msg>>>();
         rows.push(ui::list().key("members").children(items).into());
+        for a in members.iter().filter(|a| a.harness.features().prefix == "native/") {
+            let name = if a.window > 0 { format!("@{} · {} tokens", a.name, super::of_window(a.context, a.window)) } else { format!("@{}", a.name) };
+            rows.push(ui::col().key(format!("native-{}", a.name)).child(ui::text(name).key("name")).child(ui::text(super::spent(a)).key("usage")).into());
+        }
         rows
     }
 
