@@ -1,0 +1,21 @@
+# ann's answers in bubbles: the stream, then the long one read whole in My
+# messages (task 1029)
+settle 2
+# real time for bubbles.sh's four posts: waits are app time
+split down
+run "sleep 18" done
+close
+split down
+run "sleep 12" done
+close
+settle 2
+shot stream
+click 463 647
+wait 3000
+move 600 147
+wait 300
+click 600 147
+wait 1500
+move 600 300
+wait 800
+shot read

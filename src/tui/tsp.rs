@@ -1262,6 +1262,7 @@ impl App {
                         _ => m
                             .prop("author", format!("@{}", e.who))
                             .prop("side", "start")
+                            .variant(ui::MessageVariant::Bubble)
                             .avatar(ui::avatar(e.who.clone()).seed(e.who.clone()).size(ui::AvatarSize::Sm)),
                     }
                 });
@@ -4186,7 +4187,10 @@ impl App {
             // the person's own messages need no face
             if continued || e.kind == Kind::Mine { m } else { m.avatar(ui::avatar(e.who.clone()).seed(e.who.clone()).size(ui::AvatarSize::Sm)) }
         };
-        let message = |side: &str, part: &str| -> Node<Msg> { head(ui::message(), part).prop("side", side).child(ui::md(e.text.clone()).key("t")).into() };
+        // a member's words to the group and the person in a bubble, as the
+        // person's own are (semih #10941)
+        let bubble = || head(ui::message(), "reply").prop("side", "start").variant(ui::MessageVariant::Bubble);
+        let message = || -> Node<Msg> { bubble().child(ui::md(e.text.clone()).key("t")).into() };
         match e.kind {
             // its references set off as code, as they stood out in the composer
             Kind::Mine => head(ui::message(), "prompt").prop("side", "end").child(ui::md(super::refs::marked(&e.text)).key("t")).into(),
@@ -4195,16 +4199,13 @@ impl App {
                 // the post's kind goes by the time, quiet: "21:25 · finding"
                 let m: Node<Msg> = match e.text.strip_prefix('[').and_then(|t| t.split_once("] ")) {
                     Some((kind, body)) => {
-                        let m = head(ui::message(), "reply")
-                            .prop("side", "start")
-                            .prop("time", format!("{} · {kind}", e.at))
-                            .child(ui::md(body.to_owned()).key("t"));
+                        let m = bubble().prop("time", format!("{} · {kind}", e.at)).child(ui::md(body.to_owned()).key("t"));
                         // a plan, line by line to note and answer; from the
                         // notice that it waits for the person too
                         let plan = if kind == "plan" && e.post > 0 && self.plan_for_person(i) { Some(i) } else { self.approval_plan(e) };
                         if let Some(j) = plan { m.child(self.plan_buttons(j)).into() } else { m.into() }
                     }
-                    None => message("start", "reply"),
+                    None => message(),
                 };
                 // a bar down a post to the person, as the ratatui screen has (collab's sheet)
                 let m = if to_me { m.prop("role", FOR_ME) } else { m };
@@ -4225,7 +4226,7 @@ impl App {
                         .child(ui::md(e.text.clone()).key("t")),
                 )
                 .into(),
-            Kind::Text => message("start", "reply"),
+            Kind::Text => message(),
             Kind::Tool(_) if e.run > 0 && self.filter == Filter::All => self.run_trace(i),
             Kind::Tool(state) => {
                 let status = tool_status(state);

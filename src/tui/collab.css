@@ -83,8 +83,13 @@ box-shadow: 0 18px 48px light-dark(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.55)), 0 
 .sf-message[data-role='collab.for-me'] .sf-msg-body { border-left: 2px solid var(--sf-c-accent); padding: 2px 12px; }
 [data-role='collab.shot'] { max-width: 360px; max-height: 240px; border-radius: 6px; cursor: zoom-in; }
 .sf-message[data-side='end'] { --msg-bubble: light-dark(rgb(from var(--t1) r g b / 7%), rgb(from var(--t1) r g b / 10%)); }
-.sf-message[data-side='start']:not(.reveal) { position: relative; }
-.sf-message[data-side='start']:not(.reveal) > .sf-msg-foot { position: absolute; top: 8px; right: 0; }
+.sf-message[data-side='start']:not([data-variant='bubble']):not(.reveal) { position: relative; }
+.sf-message[data-side='start']:not([data-variant='bubble']):not(.reveal) > .sf-msg-foot { position: absolute; top: 8px; right: 0; }
+/* a member's bubble has Copy and its status beside its foot, in no row of their own (task 1029) */
+.sf-message[data-variant='bubble'][data-side='start'] { --msg-other: light-dark(rgb(from var(--t1) r g b / 4%), rgb(from var(--t1) r g b / 5.5%)); grid-template-columns: var(--msg-av) minmax(0, max-content) minmax(0, 1fr); }
+.sf-message[data-variant='bubble'][data-side='start'] > :is(.sf-msg-head, .sf-msg-reacts) { grid-column: 2 / -1; }
+.sf-message[data-variant='bubble'][data-side='start'] > .sf-msg-body { max-width: 560px; }
+.sf-message[data-variant='bubble'][data-side='start'] > .sf-msg-foot { grid-column: 3; grid-row: 2; align-self: end; margin: 0 0 0 4px; }
 .sf-tool:not(.ask-card) > .sf-tool-head { position: relative; padding-right: 6px; }
 .sf-tool:not(.ask-card) > .sf-tool-head > :is(.sf-tool-st, .sf-chev, .sf-tool-copy) { position: absolute; top: 50%; transform: translateY(-50%); }
 .sf-tool:not(.ask-card) > .sf-tool-head > .sf-tool-st { left: 6px; }

@@ -1170,9 +1170,13 @@ fn a_message_for_the_person_stands_out() {
     assert_eq!(main.matches(r#""status":"for you""#).count(), 1, "{main}");
     // and it has collab's quiet accent bar, no yellow, the other not
     assert_eq!(main.matches(FOR_ME).count(), 1, "{main}");
+    // both posts in a bubble, as the person's own are (task 1029)
+    assert_eq!(main.matches(r#""variant":"bubble""#).count(), 2, "{main}");
     assert!(SHEET.contains(FOR_ME) && SHEET.contains("font-size: 14px") && SHEET.contains("border-left: 2px solid var(--sf-c-accent)"));
     // an earlier reply keeps no blank row for its hover actions
-    assert!(SHEET.contains(".sf-message[data-side='start']:not(.reveal) > .sf-msg-foot { position: absolute;"));
+    assert!(SHEET.contains(".sf-message[data-side='start']:not([data-variant='bubble']):not(.reveal) > .sf-msg-foot { position: absolute;"));
+    // and a bubble's beside it (task 1029)
+    assert!(SHEET.contains(".sf-message[data-variant='bubble'][data-side='start'] > .sf-msg-foot { grid-column: 3; grid-row: 2;"));
     // the stream's text is tern's own 13px: 12 and 12.5 were too small
     assert!(!SHEET.contains(".sf-message, .sf-tool:not(.ask-card), .sf-card"));
     assert!(!SHEET.contains("var(--warn) r g b"));
