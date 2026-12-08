@@ -659,7 +659,9 @@ mod tests {
 
     #[test]
     fn the_tools_are_the_own_then_collab_s_in_order_without_wait() {
-        let list: Vec<Value> = serde_json::from_str(tools().get()).unwrap();
+        let all: Value = serde_json::from_str(tools().get()).unwrap();
+        assert_eq!((all.as_array().unwrap().len(), &all[0]["type"]), (1, &Value::from("namespace")));
+        let list = all[0]["tools"].as_array().unwrap();
         let names: Vec<&str> = list.iter().map(|t| t["name"].as_str().unwrap()).collect();
         let mcp: Value = serde_json::from_str(crate::mcp::TOOLS).unwrap();
         let collab: Vec<&str> = mcp["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).filter(|n| *n != "wait").collect();

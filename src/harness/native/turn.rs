@@ -143,18 +143,22 @@ pub struct Settings<'a> {
     pub mode: &'a str,
 }
 
-/// The JSON array of every tool's spec: shell, apply_patch, then
-/// `collab`'s, each a function spec of its own; made once per member.
+/// The tools array opens one namespace, as the official route asks of
+/// function tools (preview-limitations; codex-rs names it the same).
+const NAMESPACE: &str = r#"[{"type":"namespace","name":"functions","description":"","tools":["#;
+
+/// The JSON array of the tools: one `functions` namespace holding shell,
+/// apply_patch, then `collab`'s function specs; made once per member.
 pub fn specs(collab: &[Value]) -> Box<RawValue> {
-    let mut s = String::with_capacity(OWN_TOOLS.len() + 2 + collab.len() * 512);
-    s.push('[');
+    let mut s = String::with_capacity(NAMESPACE.len() + OWN_TOOLS.len() + 3 + collab.len() * 512);
+    s.push_str(NAMESPACE);
     s.push_str(OWN_TOOLS);
     for t in collab {
         s.push(',');
         // a Value always writes as JSON
         s.push_str(&t.to_string());
     }
-    s.push(']');
+    s.push_str("]}]");
     // OWN_TOOLS is JSON (a test checks it) and each Value writes as JSON
     #[allow(clippy::expect_used)]
     RawValue::from_string(s).expect("the tools are JSON")
@@ -1083,7 +1087,7 @@ mod tests {
         let req = &got.lock().unwrap()[0];
         // the member's tools and cache key, so the prompt cache serves it
         assert_eq!((req["tool_choice"].as_str(), req["prompt_cache_key"].as_str()), (Some("none"), Some("s1")));
-        assert_eq!(req["tools"].as_array().unwrap().len(), 2);
+        assert_eq!(req["tools"][0]["tools"].as_array().unwrap().len(), 2);
         assert_eq!(req["input"][0]["content"][0]["text"], "does it build?");
         assert!(kept(&store).is_empty());
     }
@@ -1129,8 +1133,11 @@ mod tests {
         assert_eq!((req["model"].as_str(), req["store"].as_bool(), req["stream"].as_bool()), (Some("gpt-test"), Some(false), Some(true)));
         assert_eq!((req["reasoning"]["effort"].as_str(), req["prompt_cache_key"].as_str()), (Some("low"), Some("s1")));
         assert_eq!(req["input"][0]["content"][0]["text"], "hi");
-        let names: Vec<_> = req["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
-        assert_eq!(names, ["shell", "apply_patch"]);
+        // the function tools in one namespace, as the official route asks
+        let tools = req["tools"].as_array().unwrap();
+        assert_eq!((tools.len(), &tools[0]["type"], &tools[0]["name"]), (1, &Value::from("namespace"), &Value::from("functions")));
+        let names: Vec<_> = tools[0]["tools"].as_array().unwrap().iter().map(|t| (t["type"].as_str().unwrap(), t["name"].as_str().unwrap())).collect();
+        assert_eq!(names, [("function", "shell"), ("function", "apply_patch")]);
         assert_eq!(r.items.len(), 2, "the user's message and the answer");
     }
 
