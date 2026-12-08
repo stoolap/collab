@@ -24,12 +24,10 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::harness::login::{Provider, SignInEvent};
+use crate::harness::login::{BadAddress, Provider, SignInEvent};
 
 const WAIT: Duration = Duration::from_secs(600);
 const MAX_ADDRESS: usize = 16 * 1024;
-const PASTE: &str = "Return address (hidden): paste the full address from the browser, then press Enter.";
-const INVALID: &str = "This address does not match this sign-in. Paste the address for this attempt.";
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Action {
@@ -42,7 +40,7 @@ pub(super) enum Action {
 
 enum Event {
     Address(String, u16),
-    Invalid,
+    Invalid(BadAddress),
     End(Result<String, String>),
 }
 
@@ -65,8 +63,10 @@ pub(super) struct Window {
     address: Option<(String, u16)>,
     input: String,
     submitted: bool,
-    invalid: bool,
+    invalid: Option<BadAddress>,
     failure: Option<String>,
+    /// A sign-in was there and can no longer be used, as it opened.
+    expired: bool,
 }
 
 pub(super) struct Group {
@@ -111,6 +111,11 @@ impl super::App {
         }
     }
 
+    /// The names of the members that wait for the sign-in.
+    pub(super) fn sign_in_waiting(&self) -> Vec<&str> {
+        self.sign_in.as_ref().map_or_else(Vec::new, |g| g.waiters.iter().map(|(i, _)| self.agents[*i].name.as_str()).collect())
+    }
+
     pub(super) fn waits_for_sign_in(&self, name: &str) -> bool {
         self.sign_in.as_ref().is_some_and(|g| g.waiters.iter().any(|(i, _)| self.agents[*i].name == name))
     }
@@ -118,7 +123,20 @@ impl super::App {
 
 impl Window {
     pub(super) fn new(provider: Provider) -> Self {
-        Self { provider, end: Instant::now() + WAIT, worker: None, address: None, input: String::new(), submitted: false, invalid: false, failure: None }
+        // a usable record, yet a member asks to sign in: its refresh was
+        // refused
+        let expired = provider.ready() == Ok(true);
+        Self {
+            provider,
+            end: Instant::now() + WAIT,
+            worker: None,
+            address: None,
+            input: String::new(),
+            submitted: false,
+            invalid: None,
+            failure: None,
+            expired,
+        }
     }
 
     pub(super) fn poll(&mut self) -> Option<Result<String, String>> {
@@ -130,8 +148,8 @@ impl Window {
         let result = loop {
             match worker.events.try_recv() {
                 Ok(Event::Address(url, port)) => self.address = Some((url, port)),
-                Ok(Event::Invalid) => {
-                    self.invalid = true;
+                Ok(Event::Invalid(why)) => {
+                    self.invalid = Some(why);
                     self.submitted = false;
                 }
                 Ok(Event::End(result)) => break result,
@@ -143,7 +161,7 @@ impl Window {
         self.address = None;
         self.input = String::new();
         self.submitted = false;
-        self.invalid = false;
+        self.invalid = None;
         match result {
             Ok(note) => Some(Ok(note)),
             Err(error) => {
@@ -155,12 +173,14 @@ impl Window {
 
     pub(super) fn paste(&mut self, address: String) {
         if self.address.is_some() && !self.submitted {
-            if address.len() <= MAX_ADDRESS {
-                self.input = address;
-                self.invalid = false;
+            // added to what is there, as a field's paste: one that comes
+            // in parts keeps them all (a refused address empties the field)
+            if self.input.len() + address.len() <= MAX_ADDRESS {
+                self.input.push_str(&address);
+                self.invalid = None;
             } else {
                 self.input = String::new();
-                self.invalid = true;
+                self.invalid = Some(BadAddress::Long);
             }
         }
     }
@@ -204,7 +224,7 @@ impl Window {
             Action::Copy => return self.address.as_ref().map(|(url, _)| url.as_str()),
             Action::Submit if !self.input.trim().is_empty() && !self.submitted => {
                 if let Some(worker) = &self.worker {
-                    self.invalid = false;
+                    self.invalid = None;
                     self.submitted = worker.paste.send(std::mem::take(&mut self.input)).is_ok();
                 }
             }
@@ -227,8 +247,8 @@ impl Window {
                         let _ = output.send(Event::Address(url.to_owned(), port));
                         open(provider, url.to_owned(), Arc::clone(&stopped));
                     }
-                    SignInEvent::InvalidAddress => {
-                        let _ = output.send(Event::Invalid);
+                    SignInEvent::InvalidAddress(why) => {
+                        let _ = output.send(Event::Invalid(why));
                     }
                 });
                 let _ = output.send(Event::End(result));
@@ -238,36 +258,93 @@ impl Window {
         Ok(())
     }
 
-    fn masked(&self) -> &'static str {
-        if self.submitted {
-            "Checking the return address…"
-        } else if self.input.is_empty() {
-            "[ Paste return address ]"
-        } else {
-            "[ •••••••• ]"
+    /// The pasted address as the field shows it: a return address's start
+    /// (http://127.0.0.1:port/auth/callback?), then • for the code and
+    /// state, which are never shown; any other text is all •, as it can be
+    /// a code alone (test2 #10468). With its length, so a cut paste shows
+    /// (semih #10462). None while it is empty.
+    fn shown(&self) -> Option<(String, String)> {
+        if self.input.is_empty() {
+            return None;
+        }
+        let address = crate::harness::login::return_address(&self.input);
+        let start = address
+            .strip_prefix("http://127.0.0.1:")
+            .and_then(|rest| rest.split_once("/auth/callback?"))
+            .filter(|(port, _)| port.parse::<u16>().is_ok())
+            .map(|(port, _)| format!("http://127.0.0.1:{port}/auth/callback?"));
+        Some((format!("{}••••••••", start.unwrap_or_default()), format!("{} characters", self.input.chars().count())))
+    }
+
+    /// Who waits for the sign-in and why, then what the button does: the
+    /// first screen's lines (fable #10481). `waiting` are the members'
+    /// names.
+    fn before(&self, waiting: &[&str]) -> [String; 2] {
+        let name = self.provider.name();
+        let lack = if self.expired { "has expired" } else { "is missing" };
+        let who = match waiting {
+            [] => return [format!("The {name} sign-in {lack}."), format!("Your browser opens the {name} sign-in page.")],
+            [one] => format!("@{one} is waiting"),
+            [some @ .., last] => format!("@{} and @{last} are waiting", some.join(", @")),
+        };
+        let messages = if waiting.len() == 1 { "message" } else { "messages" };
+        [format!("{who}: the {name} sign-in {lack}."), format!("Your browser opens. After you sign in, collab continues the waiting {messages}.")]
+    }
+
+    /// The steps once the sign-in page is known, and the time left.
+    fn steps(&self, port: u16) -> [String; 3] {
+        let left = self.end.saturating_duration_since(Instant::now()).as_secs().div_ceil(60);
+        [
+            "1. Sign in in the browser. If the browser did not open, open the sign-in page or copy its link.".into(),
+            format!("2. The browser then goes to 127.0.0.1:{port}. If it cannot connect, copy the address from the address bar and paste it here."),
+            format!("This sign-in attempt ends in {left} min."),
+        ]
+    }
+
+    /// The line under the field: why the last address was refused, or
+    /// that it is checked.
+    fn verdict(&self, port: u16) -> Option<(String, bool)> {
+        match self.invalid {
+            Some(why) => Some((why.says(port), true)),
+            None => self.submitted.then(|| ("Checking the return address…".into(), false)),
         }
     }
 
-    pub(super) fn tern<M: Clone + Send + Sync + 'static>(&self, msg: impl Fn(Action) -> M) -> tern_sdk::Node<M> {
+    pub(super) fn tern<M: Clone + Send + Sync + 'static>(&self, waiting: &[&str], msg: impl Fn(Action) -> M) -> tern_sdk::Node<M> {
         use tern_sdk::ui;
         let mut body = ui::col().key("body").gap(ui::Gap::Sm);
         if let Some((url, port)) = &self.address {
+            let [first, second, left] = self.steps(*port);
             body = body
-                .child(ui::text("If the browser does not open, use this link:").key("hint"))
-                .child(ui::text(ui::span(url.clone()).href(url.clone())).key("address"))
-                .child(ui::button("Copy sign-in link").key("copy").on_click(msg(Action::Copy)))
+                .child(ui::text(first).key("first"))
                 .child(
-                    ui::text(format!("Sign in. The browser returns to 127.0.0.1:{port}. If it cannot connect, paste the return address here.")).key("return"),
+                    ui::row()
+                        .key("links")
+                        .gap(ui::Gap::Sm)
+                        .child(ui::button("Open sign-in page").key("open").on_click(msg(Action::Open)))
+                        .child(ui::button("Copy sign-in link").key("copy").on_click(msg(Action::Copy))),
                 )
-                .child(ui::text(PASTE).key("label"))
-                .child(ui::text(self.masked()).key("masked"))
-                .child(ui::button("Submit return address").key("submit").disabled(self.input.is_empty()).on_click(msg(Action::Submit)));
-            if self.invalid {
-                body = body.child(ui::text(ui::span(INVALID).style(ui::Token::Error)).key("invalid"));
+                .child(ui::text(ui::span(url.clone()).href(url.clone())).key("address"))
+                .child(ui::text(second).key("second"));
+            // a field the paste goes to, as the terminal's: Tern's keys
+            // and pastes come to the window, not to the field
+            let mut field = ui::input().key("field").readonly(true).mono(true).placeholder("Paste return address");
+            if let Some((shown, count)) = self.shown() {
+                field = field.text(shown).suffix(count);
             }
+            body = body
+                .child(field)
+                .child(ui::button("Submit return address").key("submit").disabled(self.input.is_empty() || self.submitted).on_click(msg(Action::Submit)));
+            if let Some((said, error)) = self.verdict(*port) {
+                let span = ui::span(said);
+                body = body.child(ui::text(if error { span.style(ui::Token::Error) } else { span }).key("verdict"));
+            }
+            body = body.child(ui::text(ui::span(left).style(ui::Token::Muted)).key("left"));
         } else if self.worker.is_some() {
             body = body.child(ui::text("Preparing sign-in…").key("prepare"));
         } else {
+            let [why, then] = self.before(waiting);
+            body = body.child(ui::text(why).key("why")).child(ui::text(then).key("then"));
             if let Some(failure) = &self.failure {
                 body = body.child(ui::text(ui::span(failure.clone()).style(ui::Token::Error)).key("failure"));
             }
@@ -284,15 +361,15 @@ impl Window {
             .into()
     }
 
-    pub(super) fn terminal(&self, frame: &mut ratatui::Frame, mut hit: impl FnMut(ratatui::layout::Rect, Action)) {
+    pub(super) fn terminal(&self, waiting: &[&str], frame: &mut ratatui::Frame, mut hit: impl FnMut(ratatui::layout::Rect, Action)) {
         use ratatui::{
             layout::{Margin, Rect},
             style::{Color, Style},
-            text::Line,
+            text::{Line, Span},
             widgets::{Block, Borders, Clear, Paragraph, Wrap},
         };
         let available = frame.area().inner(Margin { horizontal: 2, vertical: 1 });
-        let height = available.height.min(if self.address.is_some() { 18 } else { 8 });
+        let height = available.height.min(if self.address.is_some() { 22 } else { 10 });
         let area = Rect { y: available.y + (available.height - height) / 2, height, ..available };
         if area.width < 4 || area.height < 4 {
             return;
@@ -319,18 +396,33 @@ impl Window {
         row(Line::styled(" Cancel [Esc] ", link), Some(Action::Cancel));
         row(Line::raw(""), None);
         if let Some((url, port)) = &self.address {
+            let [first, second, left] = self.steps(*port);
+            row(Line::raw(first), None);
+            row(Line::styled(" Open sign-in page [Ctrl+O] ", link), Some(Action::Open));
             row(Line::styled(" Copy sign-in link [Ctrl+C] ", link), Some(Action::Copy));
             row(Line::styled(url, link), Some(Action::Open));
             row(Line::raw(""), None);
-            row(Line::raw(format!("Sign in in the browser. It returns to 127.0.0.1:{port}.")), None);
-            row(Line::raw(PASTE), None);
-            row(Line::raw(self.masked()), None);
-            if self.invalid {
-                row(Line::styled(INVALID, Style::default().fg(Color::Red)), None);
+            row(Line::raw(second), None);
+            // the field: a bar the width of the window, less its count
+            let bar = Style::default().bg(Color::DarkGray);
+            let (text, count, style) = match self.shown() {
+                Some((shown, count)) => (shown, count, bar.fg(Color::White)),
+                None => ("Paste return address".into(), String::new(), bar.fg(Color::Gray).add_modifier(ratatui::style::Modifier::ITALIC)),
+            };
+            let width = (inner.width as usize).saturating_sub(count.chars().count() + 3).max(20);
+            row(Line::from(vec![Span::styled(format!(" {text:<width$}"), style), Span::raw(format!("  {count}"))]), None);
+            if let Some((said, error)) = self.verdict(*port) {
+                row(if error { Line::styled(said, Style::default().fg(Color::Red)) } else { Line::raw(said) }, None);
             }
+            row(Line::raw(""), None);
+            row(Line::styled(left, Style::default().fg(Color::DarkGray)), None);
         } else if self.worker.is_some() {
             row(Line::raw("Preparing sign-in…"), None);
         } else {
+            for line in self.before(waiting) {
+                row(Line::raw(line), None);
+            }
+            row(Line::raw(""), None);
             row(Line::styled(format!(" {} [Enter] ", self.provider.button()), link), Some(Action::Begin));
             if let Some(failure) = &self.failure {
                 row(Line::styled(failure, Style::default().fg(Color::Red)), None);
@@ -383,11 +475,17 @@ mod tests {
         term.draw(|f| app.draw(f)).unwrap();
         let frame = crate::tui::buffer_text(term.backend().buffer(), false);
         assert!(frame.contains("••••••••") && frame.contains("waits for the user") && !frame.contains("HIDDEN"), "{frame}");
+        // its start shows, and its length; not its state (semih #10462)
+        let count = format!("{} characters", return_address.len());
+        assert!(frame.contains("http://127.0.0.1:1455/auth/callback?••••••••") && frame.contains(&count) && !frame.contains("state=test"), "{frame}");
         app.key(KeyEvent::from(KeyCode::Enter));
         assert_eq!(returned.try_recv().unwrap(), return_address);
-        send.send(Event::Invalid).unwrap();
+        send.send(Event::Invalid(BadAddress::Attempt)).unwrap();
         app.poll_sign_in();
-        assert!(app.sign_in.as_ref().unwrap().window.invalid);
+        assert_eq!(app.sign_in.as_ref().unwrap().window.invalid, Some(BadAddress::Attempt));
+        term.draw(|f| app.draw(f)).unwrap();
+        let frame = crate::tui::buffer_text(term.backend().buffer(), false);
+        assert!(frame.contains("from another sign-in attempt"), "{frame}");
         send.send(Event::End(Err("the sign-in's code was refused".into()))).unwrap();
         app.poll_sign_in();
         assert!(app.sign_in.as_ref().unwrap().window.failure.is_some());
@@ -404,6 +502,51 @@ mod tests {
         assert_eq!(app.input.text(), "keep the draft");
         assert!(app.sent.is_empty() && app.pasted.is_empty());
         assert!(!app.entries.iter().any(|e| e.text.contains("HIDDEN") || e.detail.contains("HIDDEN")));
+    }
+
+    #[test]
+    fn only_a_return_address_s_start_shows_and_a_paste_in_parts_is_whole() {
+        // test2 #10468: a code alone, a user name or another host shows as • only
+        let mut w = Window::new(Provider::Codex);
+        w.address = Some(("http://127.0.0.1:1/authorize".into(), 1455));
+        let shown = |w: &mut Window, text: &str| {
+            w.input.clear();
+            w.paste(text.into());
+            w.shown().unwrap()
+        };
+        let start = "http://127.0.0.1:1455/auth/callback?••••••••";
+        assert_eq!(shown(&mut w, "localhost:1455/auth/callback?code=SECRET&state=S"), (start.into(), "48 characters".into()));
+        for other in ["SECRET-CODE", "http://user:SECRET@127.0.0.1:1455/auth/callback?code=x", "http://example.test/auth/callback?code=SECRET", "SECRET?code=x"]
+        {
+            let (said, count) = shown(&mut w, other);
+            assert_eq!(said, "••••••••", "{other}");
+            assert_eq!(count, format!("{} characters", other.chars().count()));
+        }
+        // a paste in parts is added up, not the last part alone
+        w.input.clear();
+        for part in ["http://127.0.0.1:1455/auth/", "callback?code=c&state=s"] {
+            w.paste(part.into());
+        }
+        assert_eq!(w.input, "http://127.0.0.1:1455/auth/callback?code=c&state=s");
+    }
+
+    #[test]
+    fn the_first_screen_says_who_waits_why_and_what_comes() {
+        // fable #10481
+        let mut w = Window::new(Provider::Codex);
+        assert_eq!(
+            w.before(&["test2"]),
+            ["@test2 is waiting: the ChatGPT sign-in is missing.", "Your browser opens. After you sign in, collab continues the waiting message."]
+        );
+        assert_eq!(w.before(&["ann", "bob", "cy"])[0], "@ann, @bob and @cy are waiting: the ChatGPT sign-in is missing.");
+        assert!(w.before(&["ann", "bob"])[1].ends_with("the waiting messages."));
+        w.expired = true;
+        assert_eq!(w.before(&[]), ["The ChatGPT sign-in has expired.", "Your browser opens the ChatGPT sign-in page."]);
+        let [first, second, left] = w.steps(1455);
+        assert!(
+            first.starts_with("1. Sign in in the browser.") && second.contains("127.0.0.1:1455") && left == "This sign-in attempt ends in 10 min.",
+            "{left}"
+        );
     }
 
     #[test]

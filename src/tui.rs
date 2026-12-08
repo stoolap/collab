@@ -5549,7 +5549,7 @@ impl App {
         self.draw_main(f);
         if let Some(group) = &self.sign_in {
             self.hits.borrow_mut().retain(|(_, msg)| matches!(msg, tsp::Msg::StopAll));
-            group.window.terminal(f, |area, act| self.hit(area, tsp::Msg::SignInAction(act)));
+            group.window.terminal(&self.sign_in_waiting(), f, |area, act| self.hit(area, tsp::Msg::SignInAction(act)));
         }
     }
 

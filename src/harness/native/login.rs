@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::harness::login::SignInEvent;
+use crate::harness::login::{BadAddress, SignInEvent};
 
 use super::auth::{Failure, Login, NOT_SIGNED_IN, local};
 use super::http;
@@ -421,7 +421,7 @@ fn wait(
     until: Instant,
     stop: &AtomicBool,
     a: &Attempt,
-    mut invalid: impl FnMut() -> Result<(), String>,
+    mut invalid: impl FnMut(BadAddress) -> Result<(), String>,
 ) -> Result<String, String> {
     l.set_nonblocking(true).map_err(|e| e.to_string())?;
     loop {
@@ -434,18 +434,22 @@ fn wait(
         match l.accept() {
             Ok((s, _)) => match answer(s, until, stop, &a.state) {
                 Some(Ok(q)) => return Ok(q),
-                Some(Err(())) => invalid()?,
+                // the browser came back with another attempt's state
+                Some(Err(())) => invalid(BadAddress::Attempt)?,
                 None => {}
             },
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
             Err(e) => return Err(e.to_string()),
         }
         if let Ok(line) = paste.try_recv() {
-            let query = line.trim().strip_prefix(&a.redirect).and_then(|q| q.strip_prefix('?')).map(|q| q.split('#').next().unwrap_or_default());
-            if let Some(q) = query.filter(|q| q.len() <= 8 << 10 && state_matches(q, &a.state)) {
-                return Ok(q.to_owned());
-            }
-            invalid()?;
+            let line = crate::harness::login::return_address(&line);
+            let query = line.strip_prefix(&a.redirect).and_then(|q| q.strip_prefix('?')).map(|q| q.split('#').next().unwrap_or_default());
+            invalid(match query {
+                None => BadAddress::Start,
+                Some(q) if q.len() > 8 << 10 => BadAddress::Long,
+                Some(q) if !state_matches(q, &a.state) => BadAddress::Attempt,
+                Some(q) => return Ok(q.to_owned()),
+            })?;
         }
         std::thread::sleep(TICK);
     }
@@ -594,12 +598,13 @@ fn sign_in_at(
     open: impl FnOnce(&str) -> bool,
     stop: &AtomicBool,
 ) -> Result<String, String> {
-    let mut open = Some(open);
+    let (mut open, mut at) = (Some(open), 0);
     sign_in_with(store, l, paste, stop, |event| match event {
-        SignInEvent::Address { url, port } => out.write_all(steps(url, port, open.take().is_some_and(|open| open(url))).as_bytes()).map_err(|e| e.to_string()),
-        SignInEvent::InvalidAddress => {
-            writeln!(out, "This address does not match this sign-in. Paste the address for this attempt.").map_err(|e| e.to_string())
+        SignInEvent::Address { url, port } => {
+            at = port;
+            out.write_all(steps(url, port, open.take().is_some_and(|open| open(url))).as_bytes()).map_err(|e| e.to_string())
         }
+        SignInEvent::InvalidAddress(why) => writeln!(out, "{}", why.says(at)).map_err(|e| e.to_string()),
     })
     .map(|(said, _)| said)
 }
@@ -631,7 +636,7 @@ fn sign_in_with(
     let port = l.local_addr().map_err(|e| e.to_string())?.port();
     let a = begin(store, &rec, port)?;
     show(SignInEvent::Address { url: &a.url, port })?;
-    let query = wait(l, paste, Instant::now() + LISTEN, stop, &a, || show(SignInEvent::InvalidAddress))?;
+    let query = wait(l, paste, Instant::now() + LISTEN, stop, &a, |why| show(SignInEvent::InvalidAddress(why)))?;
     let rec = finish(store, rec, &a, &query, stop)?;
     let who = rec.email.as_deref().unwrap_or("your ChatGPT account");
     let allowed = rec.scopes.iter().any(|s| s == DIRECT);

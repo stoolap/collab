@@ -332,7 +332,7 @@ fn the_listener_answers_only_its_callback_and_shows_no_code() {
     let dir = tempfile::tempdir().unwrap();
     let a = begin(&f.store(&dir), &Record::default(), addr.port()).unwrap();
     let target = format!("/auth/callback?code=SECRET-CODE&state={}", a.state);
-    let t = std::thread::spawn(move || wait(&l, &rx, Instant::now() + Duration::from_secs(10), &AtomicBool::new(false), &a, || Ok(())));
+    let t = std::thread::spawn(move || wait(&l, &rx, Instant::now() + Duration::from_secs(10), &AtomicBool::new(false), &a, |_| Ok(())));
     assert!(get(addr, "/favicon.ico").starts_with("HTTP/1.1 404"));
     assert!(get(addr, "/auth/callbackx?code=1").starts_with("HTTP/1.1 404"));
     let rejected = get(addr, "/auth/callback?code=SECRET-CODE&state=old");
@@ -353,15 +353,42 @@ fn an_address_pasted_from_another_machine_signs_in_too() {
     let a = begin(&f.store(&dir), &Record::default(), l.local_addr().unwrap().port()).unwrap();
     tx.send(format!("{}?code=secret&state=wrong", a.redirect)).unwrap();
     tx.send(format!("https://example.test/{}?code=secret&state={}", a.redirect, a.state)).unwrap();
+    tx.send(format!("{}?code={}&state={}", a.redirect, "c".repeat(8 << 10), a.state)).unwrap();
     let query = format!("code=c&state={}", a.state);
     tx.send(format!("  {}?{query}#top ", a.redirect)).unwrap();
-    let mut invalid = 0;
-    let got = wait(&l, &rx, Instant::now() + Duration::from_secs(10), &AtomicBool::new(false), &a, || {
-        invalid += 1;
+    let mut invalid = Vec::new();
+    let got = wait(&l, &rx, Instant::now() + Duration::from_secs(10), &AtomicBool::new(false), &a, |why| {
+        invalid.push(why);
         Ok(())
     });
     assert_eq!(got.unwrap(), query);
-    assert_eq!(invalid, 2);
+    // each refusal says why (semih #10462)
+    assert_eq!(invalid, [BadAddress::Attempt, BadAddress::Start, BadAddress::Long]);
+    // with no scheme, or localhost, as an address bar can show it: the
+    // same address; the state is checked as before (semih #10462)
+    let port = l.local_addr().unwrap().port();
+    for (pasted, refused) in [
+        (format!("localhost:{port}/auth/callback?code=c&state=wrong"), vec![BadAddress::Attempt]),
+        (format!("127.0.0.1:{port}/auth/callback?{query}"), vec![]),
+        (format!("http://localhost:{port}/auth/callback?{query}"), vec![]),
+    ] {
+        tx.send(pasted).unwrap();
+        let mut invalid = Vec::new();
+        if refused.is_empty() {
+            let got = wait(&l, &rx, Instant::now() + Duration::from_secs(10), &AtomicBool::new(false), &a, |why| {
+                invalid.push(why);
+                Ok(())
+            });
+            assert_eq!(got.unwrap(), query);
+        } else {
+            let got = wait(&l, &rx, Instant::now() + Duration::from_millis(300), &AtomicBool::new(false), &a, |why| {
+                invalid.push(why);
+                Ok(())
+            });
+            assert!(got.is_err());
+        }
+        assert_eq!(invalid, refused);
+    }
 }
 
 /// A sign-in's end, and what it wrote.
@@ -464,7 +491,8 @@ fn with_no_browser_a_pasted_address_of_another_attempt_is_refused() {
     let err = sign_in_with(&store, &l, &rx, &stop, |event| {
         match event {
             SignInEvent::Address { port, .. } => tx.send(format!("http://127.0.0.1:{port}/auth/callback?code=C1&state=old&client_id={CLIENT}")).unwrap(),
-            SignInEvent::InvalidAddress => {
+            SignInEvent::InvalidAddress(why) => {
+                assert_eq!(why, BadAddress::Attempt);
                 rejected = true;
                 stop.store(true, Ordering::Relaxed);
             }
@@ -494,10 +522,10 @@ fn the_listener_ends_at_its_time_and_on_stop() {
     let f = Fake::start();
     let dir = tempfile::tempdir().unwrap();
     let a = begin(&f.store(&dir), &Record::default(), l.local_addr().unwrap().port()).unwrap();
-    let err = wait(&l, &rx, Instant::now() + Duration::from_millis(150), &AtomicBool::new(false), &a, || Ok(())).unwrap_err();
+    let err = wait(&l, &rx, Instant::now() + Duration::from_millis(150), &AtomicBool::new(false), &a, |_| Ok(())).unwrap_err();
     assert!(err.contains("10 minutes"), "{err}");
     let t = Instant::now();
-    let err = wait(&l, &rx, Instant::now() + Duration::from_secs(10), &AtomicBool::new(true), &a, || Ok(())).unwrap_err();
+    let err = wait(&l, &rx, Instant::now() + Duration::from_secs(10), &AtomicBool::new(true), &a, |_| Ok(())).unwrap_err();
     assert_eq!(err, http::Error::Stopped.to_string());
     assert!(t.elapsed() < Duration::from_millis(500));
 }

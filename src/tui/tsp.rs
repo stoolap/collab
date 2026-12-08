@@ -1618,7 +1618,7 @@ impl App {
             layer.push(self.tape());
         }
         if let Some(group) = &self.sign_in {
-            layer.push(group.window.tern(Msg::SignInAction));
+            layer.push(group.window.tern(&self.sign_in_waiting(), Msg::SignInAction));
         }
         if fresh {
             // a release's notes stay, under it

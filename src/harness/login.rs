@@ -22,7 +22,38 @@ pub use native::models::Model;
 /// Progress from the sign-in worker. No return address or tokens leave it.
 pub enum SignInEvent<'a> {
     Address { url: &'a str, port: u16 },
-    InvalidAddress,
+    InvalidAddress(BadAddress),
+}
+
+/// Why a pasted return address was refused (semih #10462).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BadAddress {
+    /// It does not start with this attempt's return address.
+    Start,
+    /// Its state is another attempt's.
+    Attempt,
+    Long,
+}
+
+impl BadAddress {
+    /// What the user is told, for the attempt that returns to `port`.
+    pub fn says(self, port: u16) -> String {
+        match self {
+            Self::Start => format!("This is not the return address. It must start with http://127.0.0.1:{port}/auth/callback?"),
+            Self::Attempt => "This return address is from another sign-in attempt. Sign in again with the link above, then paste the new address.".into(),
+            Self::Long => "This address is too long for a return address. Copy the full address from the browser again.".into(),
+        }
+    }
+}
+
+/// A pasted return address as the browser sends it: one with no scheme,
+/// or with localhost, which a browser's address bar can show, is the
+/// same address (semih #10462).
+pub fn return_address(text: &str) -> String {
+    let text = text.trim();
+    let text = text.strip_prefix("http://").unwrap_or(text);
+    let text = text.strip_prefix("localhost:").map_or_else(|| text.to_owned(), |rest| format!("127.0.0.1:{rest}"));
+    format!("http://{text}")
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -49,6 +80,13 @@ impl Provider {
         }
     }
 
+    /// The account's name in the sign-in window's words.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Codex => "ChatGPT",
+        }
+    }
+
     pub const fn button(self) -> &'static str {
         match self {
             Self::Codex => "Continue with ChatGPT",
@@ -61,7 +99,8 @@ impl Provider {
 
     /// A late paste must not send a sign-in return address to a member.
     pub fn is_return_address(text: &str) -> bool {
-        let Some((host, path)) = text.trim().strip_prefix("http://127.0.0.1:").and_then(|s| s.split_once('/')) else { return false };
+        let text = return_address(text);
+        let Some((host, path)) = text.strip_prefix("http://127.0.0.1:").and_then(|s| s.split_once('/')) else { return false };
         host.parse::<u16>().is_ok() && path.starts_with("auth/callback?")
     }
 
@@ -96,6 +135,30 @@ impl Provider {
     pub fn open(self, url: &str, stop: &AtomicBool) -> bool {
         match self {
             Self::Codex => native::login::open(url, stop),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_return_address_with_no_scheme_or_localhost_is_the_same_address() {
+        let want = "http://127.0.0.1:1455/auth/callback?code=c&state=s";
+        for pasted in [
+            want,
+            " http://127.0.0.1:1455/auth/callback?code=c&state=s\n",
+            "127.0.0.1:1455/auth/callback?code=c&state=s",
+            "localhost:1455/auth/callback?code=c&state=s",
+            "http://localhost:1455/auth/callback?code=c&state=s",
+        ] {
+            assert_eq!(return_address(pasted), want, "{pasted:?}");
+            assert!(Provider::is_return_address(pasted), "{pasted:?}");
+        }
+        // another host, scheme or path is no return address
+        for other in ["https://127.0.0.1:1455/auth/callback?code=c", "http://example.test:1455/auth/callback?x", "http://127.0.0.1:1455/other?x", "hello"] {
+            assert!(!Provider::is_return_address(other), "{other:?}");
         }
     }
 }

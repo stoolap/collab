@@ -110,7 +110,15 @@ def shot(binary, out, terminal):
             # Capture the authorization link as a browser would. Fail the
             # launch to reproduce the UI when there is no usable browser.
             opener = root / "xdg-open"
-            opener.write_text('#!/bin/sh\ncurl -fsS "$1" >/dev/null\nexit 1\n')
+            finishes = ""
+            if terminal:
+                # A split's close leaves the headless terminal pane blank,
+                # so there the browser finishes each attempt itself after
+                # 8 s: the first refused, the next accepted.
+                finishes = (f'n=$(cat "{root}/attempts" 2>/dev/null || echo 0); echo $((n + 1)) > "{root}/attempts"\n'
+                            f'[ "$n" = 0 ] && code=refuse || code=accept\n'
+                            f'(sleep 8; curl -fsS "{server.url}/finish?$code" >/dev/null) &\n')
+            opener.write_text(f'#!/bin/sh\ncurl -fsS "$1" >/dev/null\n{finishes}exit 1\n')
             opener.chmod(0o700)
             cmd = ["env", "-u", "COLLAB_NATIVE_TOKEN", f"PATH={root}:{env['PATH']}", f"HOME={root}",
                    f"COLLAB_HOME={root / 'collab'}", "DISPLAY=:fake", "COLLAB_NO_UPDATE=1",
@@ -126,9 +134,23 @@ def shot(binary, out, terminal):
             def finish(code):
                 return ["split down", f'run "curl -fSs \'{server.url}/finish?{code}\'" done', "close", *pause()]
 
+            # 1006: the field shows the address to its "?" and its length;
+            # one of another attempt (its state), then one not for this
+            # port, each refused with its own reason. The sign-in listens
+            # on 1455 when it is free.
+            other = "http://127.0.0.1:1455/auth/callback?code=fake-code&state=another-attempt"
             lines = ["ready", f"run {json.dumps(command)}", *pause(), 'type "@all say ready"', "key Return",
-                      *pause(), "shot open", "key Return", *pause(), "shot link", 'type "not a return address"', "wait 500", "shot masked",
-                      "key Return", *pause(), *finish("refuse"), "shot failure", "key Return", *pause(), *finish("accept"), "shot success"]
+                      *pause(), "shot open", "key Return", *pause(), "shot link", f"type {json.dumps(other)}", *pause(), "shot masked",
+                      "key Return", *pause(), "shot attempt", 'type "localhost:9/auth/callback?code=x"', "key Return", *pause(), "shot start",
+                      *finish("refuse"), "shot failure", "key Return", *pause(), *finish("accept"), "shot success"]
+            if terminal:
+                # the terminal waits, in real time, on what its pane shows
+                lines = ["ready", f"run {json.dumps(command)}", 'expect "members"', 'type "@all say ready"', "key Return",
+                         'expect "Continue with ChatGPT"', "shot open", "key Return", 'expect "Copy sign-in link"', "shot link",
+                         f"type {json.dumps(other)}", f'expect "{len(other)} characters"', "shot masked",
+                         "key Return", 'expect "another sign-in"', "shot attempt", 'type "localhost:9/auth/callback?code=x"', "key Return",
+                         'expect "not the return address"', "shot start", 'expect "Continue with ChatGPT"', "shot failure",
+                         "key Return", 'expect "The waiting turn continued"', "shot success"]
             scenario.write_text("\n".join(lines) + "\n")
             subprocess.run(["tern", "shot", str(scenario), "--out", str(out), "--size", "1200x700", "--scale", "1", "--theme", "dark"], check=True)
             assert server.exchanges == ["refuse", "accept"], (server.exchanges, server.paths)
