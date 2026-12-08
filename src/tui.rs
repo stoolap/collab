@@ -3110,7 +3110,7 @@ impl App {
             }
             // its new conversation knows nothing: it starts as a newcomer
             // does, the group unread, as when Claude Code's session is gone
-            AgentEvent::SessionGone => {
+            AgentEvent::SessionGone(why) => {
                 self.hub.rewind(&name, REREAD);
                 let a = &mut self.agents[i];
                 a.compacted_context = None;
@@ -3124,7 +3124,8 @@ impl App {
                 // beside (/btw) went with it
                 a.turns.clear();
                 a.last_reply.clear();
-                self.info(format!("@{name}'s session could not be continued; it starts a new one"));
+                let why = if why.is_empty() { why } else { format!(" ({why})") };
+                self.info(format!("@{name}'s session could not be continued{why}; it starts a new one"));
             }
             AgentEvent::Reply(u) => self.agents[i].last_reply = u,
             // one account's limits, so one word for the group: a window

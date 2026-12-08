@@ -162,8 +162,9 @@ pub enum AgentEvent {
     /// The process's session id, to continue it if the process ends.
     Session(String),
     /// The session it was to continue is gone, and its program went on in
-    /// a new one (a Codex thread; Claude Code ends over it instead).
-    SessionGone,
+    /// a new one (a Codex thread; Claude Code ends over it instead): why,
+    /// when known.
+    SessionGone(String),
     /// What the process said of itself as it started.
     Init(Init),
     /// The uuid of a message of its own, the last of which a rewind goes

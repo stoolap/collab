@@ -731,7 +731,7 @@ impl Rpc {
                             }
                             self.request(&method, params)?;
                             crate::log!("codex: {open}: {e}");
-                            return Ok(vec![AgentEvent::SessionGone]);
+                            return Ok(vec![AgentEvent::SessionGone(String::new())]);
                         }
                         _ => {
                             self.close();
@@ -1139,7 +1139,7 @@ mod tests {
         rpc.heard(&hooks(hook)).unwrap();
         sink.take();
         let gone = rpc.heard(&json!({"id":3,"error":{"message":"no rollout found for thread id old"}})).unwrap();
-        assert!(matches!(&gone[..], [AgentEvent::SessionGone]));
+        assert!(matches!(&gone[..], [AgentEvent::SessionGone(_)]));
         let start = sink.take();
         assert_eq!(start.len(), 1);
         assert_eq!(start[0]["method"], "thread/start");
@@ -1226,7 +1226,7 @@ mod tests {
         assert_eq!(resume[0]["params"]["config"], json!({"hooks.state": {"/<session-flags>/config.toml:pre_tool_use:0:0": {"trusted_hash": "sha256:4cff"}}}));
         // a thread gone starts a new one with the same settings, and says so
         let gone = rpc.heard(&json!({"id": 3, "error": {"code": -32600, "message": "no rollout found for thread id old"}})).unwrap();
-        assert!(matches!(&gone[..], [AgentEvent::SessionGone]));
+        assert!(matches!(&gone[..], [AgentEvent::SessionGone(_)]));
         let start = sink.take();
         assert_eq!((start[0]["method"].as_str(), start[0]["params"].get("threadId")), (Some("thread/start"), None));
         assert_eq!(start[0]["params"]["config"], resume[0]["params"]["config"]);

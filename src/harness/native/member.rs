@@ -20,7 +20,7 @@
 use std::borrow::Cow;
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -29,6 +29,7 @@ use std::thread::JoinHandle;
 use serde_json::value::RawValue;
 
 use super::auth::{self, Auth};
+use super::rollout;
 use super::turn::{Answered, Member, Settings, item};
 use super::{Call, Output, Tools};
 use crate::agents::AgentEvent;
@@ -120,18 +121,17 @@ struct Own {
 }
 
 /// Starts member `l` on a thread of its own; its events come on `tx` as
-/// `ix`'s. It goes on with the conversation kept for its session; a session
-/// with none kept (a codex thread's) is gone, and it begins a new one.
+/// `ix`'s. It goes on with the conversation kept for its session, or a
+/// codex thread's from its rollout; else it begins a new one.
 pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<Started> {
     let home = auth::home().ok_or_else(|| io::Error::other("no home directory for codex's login"))?;
     let auth = Auth::load(&home).map_err(|e| io::Error::other(e.to_string()))?;
     let db = stoolap::Database::open(&l.paths.dsn).map_err(io::Error::other)?;
     let store = Session::new(db).map_err(io::Error::other)?;
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let (session, items) = resume(&store, l.session, || format!("native-{nanos:x}-{:x}", std::process::id()))?;
+    let (session, items, gone) = resume(&store, &home, l.session, || format!("native-{nanos:x}-{:x}", std::process::id()))?;
     let brief = crate::mcp::codex_brief(crate::mcp::BRIEF).replace("{name}", l.name).replace("{idle}", crate::mcp::IDLE_MANAGED);
     let instructions = format!("{BASE}\n\n{}", super::super::codex::instructions(&brief, l.place, super::super::codex::users().as_deref()));
-    let gone = l.session.is_some_and(|s| s != session);
     let own = Own {
         name: l.name.to_owned(),
         dir: l.dir.to_path_buf(),
@@ -152,8 +152,8 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     let (tx, flag, cut_) = (tx.clone(), stop.clone(), cut.clone());
     let thread = std::thread::Builder::new().name(format!("native-{}", l.name)).spawn(move || {
         let _ = tx.send((ix, AgentEvent::Session(own.session.clone())));
-        if gone {
-            let _ = tx.send((ix, AgentEvent::SessionGone));
+        if let Some(why) = gone {
+            let _ = tx.send((ix, AgentEvent::SessionGone(why)));
         }
         run(own, items, &rx, &answered, &flag, &cut_, &mut |e| {
             let _ = tx.send((ix, e));
@@ -163,19 +163,27 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     Ok(Started { proc: Box::new(Native { cmds: Some(cmds), answers, stop, cut, sent: 0, thread: Some(thread) }), prompt: None, resuming: false })
 }
 
-/// The session to go on with and its conversation: `asked`'s, kept in the
-/// store; one with none kept (a codex thread's) is gone, and `new` names
-/// the one begun instead.
-fn resume(store: &Session, asked: Option<&str>, new: impl FnOnce() -> String) -> io::Result<(String, Vec<Box<RawValue>>)> {
+/// The session to go on with, its conversation, and why `asked` is gone
+/// when it is. `asked`'s conversation is kept in the store; with none
+/// kept, it is a codex thread's, read once from its rollout under `home`
+/// and kept. A thread that cannot be read is gone, and `new` names the
+/// session begun instead.
+fn resume(store: &Session, home: &Path, asked: Option<&str>, new: impl FnOnce() -> String) -> io::Result<(String, Vec<Box<RawValue>>, Option<String>)> {
     let mut items = Vec::new();
-    if let Some(s) = asked {
-        store.items_of(s, &mut items).map_err(io::Error::other)?;
-        if !items.is_empty() {
-            answer_open(store, s, &mut items)?;
-            return Ok((s.to_owned(), items));
-        }
+    let Some(s) = asked else { return Ok((new(), items, None)) };
+    store.items_of(s, &mut items).map_err(io::Error::other)?;
+    if !items.is_empty() {
+        answer_open(store, s, &mut items)?;
+        return Ok((s.to_owned(), items, None));
     }
-    Ok((new(), items))
+    match rollout::import(home, s) {
+        Ok(items) if !items.is_empty() => {
+            store.items_add(s, &items).map_err(io::Error::other)?;
+            Ok((s.to_owned(), items, None))
+        }
+        Ok(_) => Ok((new(), items, Some(format!("thread {s} holds no message")))),
+        Err(why) => Ok((new(), items, Some(why))),
+    }
 }
 
 #[derive(serde::Deserialize)]
@@ -471,14 +479,43 @@ mod tests {
             .map(|s| RawValue::from_string((*s).into()).unwrap())
             .collect();
         store.items_add("s1", &kept).unwrap();
-        let (session, items) = resume(&store, Some("s1"), || "new".into()).unwrap();
-        assert_eq!(session, "s1");
+        let home = tempfile::tempdir().unwrap();
+        let (session, items, gone) = resume(&store, home.path(), Some("s1"), || "new".into()).unwrap();
+        assert_eq!((session.as_str(), gone), ("s1", None));
         assert_eq!(items.iter().map(|i| i.get()).collect::<Vec<_>>(), kept.iter().map(|i| i.get()).collect::<Vec<_>>());
-        // a codex thread's id has nothing kept here; no session asked is new too
-        for asked in [Some("thread-1"), None] {
-            let (session, items) = resume(&store, asked, || "new".into()).unwrap();
-            assert_eq!((session.as_str(), items.len()), ("new", 0));
-        }
+        // a codex thread with no rollout is gone, and says why; no session asked is new
+        let (session, items, gone) = resume(&store, home.path(), Some("thread-1"), || "new".into()).unwrap();
+        assert_eq!((session.as_str(), items.len(), gone.as_deref()), ("new", 0, Some("no rollout of thread thread-1")));
+        let (session, items, gone) = resume(&store, home.path(), None, || "new".into()).unwrap();
+        assert_eq!((session.as_str(), items.len(), gone), ("new", 0, None));
+    }
+
+    #[test]
+    fn a_codex_thread_goes_on_from_its_rollout_read_once() {
+        let db = stoolap::Database::open_in_memory().unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let store = Session::new(db).unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("sessions/2026/12/07");
+        std::fs::create_dir_all(&dir).unwrap();
+        let rollout = dir.join("rollout-2026-12-07T10-00-00-t1.jsonl");
+        let lines = [
+            r#"{"ordinal":0,"type":"session_meta","payload":{"id":"t1"}}"#,
+            r#"{"ordinal":1,"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}}"#,
+            r#"{"ordinal":2,"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"hello"}]}}"#,
+        ];
+        std::fs::write(&rollout, lines.join("\n")).unwrap();
+        let (session, items, gone) = resume(&store, home.path(), Some("t1"), || "new".into()).unwrap();
+        assert_eq!((session.as_str(), items.len(), gone), ("t1", 2, None), "the thread's id goes on");
+        // kept: the next start reads the store, not the rollout
+        std::fs::remove_file(&rollout).unwrap();
+        let (session, again, _) = resume(&store, home.path(), Some("t1"), || "new".into()).unwrap();
+        assert_eq!(session, "t1");
+        assert_eq!(again.iter().map(|i| i.get()).collect::<Vec<_>>(), items.iter().map(|i| i.get()).collect::<Vec<_>>());
+        // a rollout with no message the member can use is gone too
+        std::fs::write(dir.join("rollout-2026-12-07T11-00-00-t3.jsonl"), r#"{"ordinal":0,"type":"session_meta","payload":{"id":"t3"}}"#).unwrap();
+        let (_, _, gone) = resume(&store, home.path(), Some("t3"), || "new".into()).unwrap();
+        assert_eq!(gone.as_deref(), Some("thread t3 holds no message"));
     }
 
     #[test]
@@ -502,7 +539,8 @@ mod tests {
         store.call_started("s1", "c1", "shell").unwrap();
         store.call_done("s1", "c1", "exit code: 0\none\n", false).unwrap();
         store.call_started("s1", "c2", "apply_patch").unwrap();
-        let (_, items) = resume(&store, Some("s1"), || "new".into()).unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let (_, items, _) = resume(&store, home.path(), Some("s1"), || "new".into()).unwrap();
         let out = |id: &str| -> Vec<String> {
             items
                 .iter()
@@ -516,7 +554,7 @@ mod tests {
         assert!(matches!(&out("c2")[..], [t] if t.starts_with("apply_patch: collab ended while the call ran")));
         assert_eq!(items.len(), 7);
         // the outputs are kept: a second resume adds none
-        let (_, again) = resume(&store, Some("s1"), || "new".into()).unwrap();
+        let (_, again, _) = resume(&store, home.path(), Some("s1"), || "new".into()).unwrap();
         assert_eq!(again.iter().map(|i| i.get()).collect::<Vec<_>>(), items.iter().map(|i| i.get()).collect::<Vec<_>>());
     }
 

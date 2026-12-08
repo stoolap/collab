@@ -4316,8 +4316,11 @@ fn a_member_not_running_moved_to_another_company_leaves_its_session() {
     // a Codex thread that could not be resumed: said, and it starts as a
     // newcomer, with no turn of the old one to rewind to or ask beside
     app.agents[0].last_reply = "u1".into();
-    app.agent_event(0, AgentEvent::SessionGone);
+    app.agent_event(0, AgentEvent::SessionGone(String::new()));
     assert!(app.agents[0].last_reply.is_empty() && app.agents[0].turns.is_empty());
     assert!(app.entries.iter().any(|e| e.text == "@alice's session could not be continued; it starts a new one"));
+    // a native member's says why
+    app.agent_event(0, AgentEvent::SessionGone("no rollout of thread t9".into()));
+    assert!(app.entries.iter().any(|e| e.text == "@alice's session could not be continued (no rollout of thread t9); it starts a new one"));
     assert!(app.agents[0].read_due && app.agents[0].queue.iter().any(|(_, t)| t == agents::NEWCOMER));
 }
