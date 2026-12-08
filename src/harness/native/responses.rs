@@ -1,0 +1,332 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! One streamed call to the Responses API (semih #8684): its server-sent
+//! events read a line at a time, each told as it comes, borrowed from the
+//! line read, so text and items cost no copy of their own.
+
+use std::borrow::Cow;
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+
+use serde::Deserialize;
+use serde_json::value::RawValue;
+
+use super::http::{self, Error};
+
+/// What the stream tells as it comes.
+#[derive(Debug)]
+pub enum Event<'a> {
+    /// Text of the answer, a piece.
+    Text(&'a str),
+    /// The summary of its reasoning, a piece.
+    Summary(&'a str),
+    /// An output item whole: a message, a reasoning, a function call; as
+    /// the model sent it, to be sent back as it is.
+    Item(&'a RawValue),
+}
+
+/// The tokens a response took.
+#[derive(Debug, Default, PartialEq, Eq, Deserialize)]
+pub struct Usage {
+    #[serde(rename = "input_tokens")]
+    pub input: u64,
+    #[serde(rename = "output_tokens")]
+    pub output: u64,
+    #[serde(rename = "input_tokens_details", default, deserialize_with = "cached")]
+    pub cached: u64,
+    #[serde(rename = "output_tokens_details", default, deserialize_with = "reasoning")]
+    pub reasoning: u64,
+}
+
+fn cached<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    #[derive(Deserialize)]
+    struct Details {
+        #[serde(default)]
+        cached_tokens: u64,
+    }
+    Ok(Option::<Details>::deserialize(d)?.map_or(0, |x| x.cached_tokens))
+}
+
+fn reasoning<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u64, D::Error> {
+    #[derive(Deserialize)]
+    struct Details {
+        #[serde(default)]
+        reasoning_tokens: u64,
+    }
+    Ok(Option::<Details>::deserialize(d)?.map_or(0, |x| x.reasoning_tokens))
+}
+
+/// An event's data, only what is read of it.
+#[derive(Deserialize)]
+struct Data<'a> {
+    #[serde(rename = "type", borrow)]
+    kind: Cow<'a, str>,
+    #[serde(borrow, default)]
+    delta: Option<Cow<'a, str>>,
+    #[serde(borrow, default)]
+    item: Option<&'a RawValue>,
+    #[serde(default)]
+    response: Option<Done>,
+    #[serde(borrow, default)]
+    message: Option<Cow<'a, str>>,
+}
+
+#[derive(Deserialize)]
+struct Done {
+    #[serde(default)]
+    usage: Option<Usage>,
+    #[serde(default)]
+    error: Option<Failure>,
+    #[serde(default)]
+    incomplete_details: Option<Incomplete>,
+}
+
+#[derive(Deserialize)]
+struct Failure {
+    #[serde(default)]
+    message: String,
+}
+
+#[derive(Deserialize)]
+struct Incomplete {
+    #[serde(default)]
+    reason: String,
+}
+
+/// POSTs `body`, a Responses request with `"stream": true`, to `url` and
+/// tells `on` each event until the response completes: then its usage.
+/// Ends with `Error::Stopped` once `stop` is set, `Error::Idle` after
+/// `idle` with nothing heard.
+pub fn stream(url: &str, headers: &[(&str, &str)], body: &[u8], stop: &AtomicBool, idle: Duration, mut on: impl FnMut(Event<'_>)) -> Result<Usage, Error> {
+    let mut res = http::post(url, headers, body, stop, idle)?;
+    if !(200..300).contains(&res.status) {
+        let text = res.text(16 << 10)?;
+        return Err(Error::Status(res.status, text));
+    }
+    let (mut line, mut data) = (Vec::with_capacity(4 << 10), Vec::with_capacity(4 << 10));
+    loop {
+        line.clear();
+        if !res.line(&mut line)? {
+            return Err(Error::Bad("the stream ended before the response completed"));
+        }
+        let l = line.strip_suffix(b"\n").unwrap_or(&line);
+        let l = l.strip_suffix(b"\r").unwrap_or(l);
+        if l.is_empty() {
+            if !data.is_empty() {
+                if let Some(usage) = event(&data, &mut on)? {
+                    return Ok(usage);
+                }
+                data.clear();
+            }
+        } else if let Some(d) = l.strip_prefix(b"data:") {
+            if !data.is_empty() {
+                data.push(b'\n');
+            }
+            data.extend_from_slice(d.strip_prefix(b" ").unwrap_or(d));
+        }
+        // event:, id:, retry: and comments say nothing the data does not
+    }
+}
+
+/// One event's data told to `on`; the usage once the response completed.
+fn event(data: &[u8], on: &mut impl FnMut(Event<'_>)) -> Result<Option<Usage>, Error> {
+    let d: Data = serde_json::from_slice(data).map_err(|_| Error::Bad("an event that is not JSON as the Responses API sends it"))?;
+    match &*d.kind {
+        "response.output_text.delta" => on(Event::Text(d.delta.as_deref().unwrap_or_default())),
+        "response.reasoning_summary_text.delta" => on(Event::Summary(d.delta.as_deref().unwrap_or_default())),
+        "response.output_item.done" => {
+            if let Some(item) = d.item {
+                on(Event::Item(item));
+            }
+        }
+        "response.completed" => return Ok(Some(d.response.and_then(|r| r.usage).unwrap_or_default())),
+        "response.failed" => {
+            let msg = d.response.and_then(|r| r.error).map(|e| e.message);
+            return Err(Error::Failed(msg.unwrap_or_else(|| "the response failed".into())));
+        }
+        "response.incomplete" => {
+            let why = d.response.and_then(|r| r.incomplete_details).map(|i| i.reason);
+            return Err(Error::Failed(format!("the response is incomplete: {}", why.as_deref().unwrap_or("no reason given"))));
+        }
+        "error" => return Err(Error::Failed(d.message.map_or_else(|| "the stream sent an error".into(), Cow::into_owned))),
+        _ => {}
+    }
+    Ok(None)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::{TcpListener, TcpStream};
+    use std::sync::atomic::Ordering;
+    use std::time::Instant;
+
+    /// A server for one request: reads it whole, hands it to `answer`.
+    fn serve(answer: impl FnOnce(TcpStream, String) + Send + 'static) -> String {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (s, _) = l.accept().unwrap();
+            let mut r = BufReader::new(s.try_clone().unwrap());
+            let (mut len, mut head) = (0, String::new());
+            loop {
+                let mut line = String::new();
+                r.read_line(&mut line).unwrap();
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    len = v.trim().parse().unwrap();
+                }
+                head.push_str(&line);
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            let mut body = vec![0; len];
+            r.read_exact(&mut body).unwrap();
+            head.push_str(&String::from_utf8(body).unwrap());
+            answer(s, head);
+        });
+        format!("http://{addr}/v1/responses")
+    }
+
+    /// `sse` sent chunked, `size` bytes a chunk, so lines and events break
+    /// across chunks.
+    fn chunked(mut s: TcpStream, sse: &str, size: usize) {
+        s.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n").unwrap();
+        for c in sse.as_bytes().chunks(size) {
+            write!(s, "{:x};ext=1\r\n", c.len()).unwrap();
+            s.write_all(c).unwrap();
+            s.write_all(b"\r\n").unwrap();
+        }
+        s.write_all(b"0\r\n\r\n").unwrap();
+    }
+
+    const SSE: &str = concat!(
+        "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"r1\",\"output\":[]}}\n\n",
+        ": a comment\r\n",
+        "event: response.reasoning_summary_text.delta\r\ndata: {\"type\":\"response.reasoning_summary_text.delta\",\"delta\":\"thinking\"}\r\n\r\n",
+        "data: {\"type\":\"response.output_text.delta\",\"delta\":\"h\\u00e9\\n\"}\n\n",
+        "data: {\"type\":\"response.output_text.delta\",\"delta\":\"ğü\"}\n\n",
+        "data: {\"type\":\"response.output_item.done\",\"item\":{\"type\":\"function_call\",\"name\":\"shell\",\"arguments\":\"{\\\"command\\\":\\\"ls\\\"}\",\"call_id\":\"c1\"}}\n\n",
+        "data: {\"type\":\"response.completed\",\"response\":{\"id\":\"r1\",\"usage\":{\"input_tokens\":12,\"input_tokens_details\":{\"cached_tokens\":8},\"output_tokens\":3,\"output_tokens_details\":{\"reasoning_tokens\":1},\"total_tokens\":15}}}\n\n",
+    );
+
+    fn collect(url: &str, stop: &AtomicBool, idle: Duration) -> (Result<Usage, Error>, Vec<String>) {
+        let mut got = Vec::new();
+        let r = stream(url, &[("Authorization", "Bearer t")], br#"{"model":"m","stream":true}"#, stop, idle, |e| {
+            got.push(match e {
+                Event::Text(t) => format!("text {t}"),
+                Event::Summary(t) => format!("summary {t}"),
+                Event::Item(i) => format!("item {}", i.get()),
+            })
+        });
+        (r, got)
+    }
+
+    #[test]
+    fn a_stream_tells_its_text_items_and_usage() {
+        for size in [1, 7, 4096] {
+            let (tx, rx) = std::sync::mpsc::channel();
+            let url = serve(move |s, req| {
+                tx.send(req).unwrap();
+                chunked(s, SSE, size)
+            });
+            let (r, got) = collect(&url, &AtomicBool::new(false), Duration::from_secs(10));
+            assert_eq!(r.unwrap(), Usage { input: 12, output: 3, cached: 8, reasoning: 1 }, "chunks of {size}");
+            assert_eq!(
+                got,
+                [
+                    "summary thinking",
+                    "text hé\n",
+                    "text ğü",
+                    r#"item {"type":"function_call","name":"shell","arguments":"{\"command\":\"ls\"}","call_id":"c1"}"#
+                ]
+            );
+            let req = rx.recv().unwrap();
+            assert!(req.starts_with("POST /v1/responses HTTP/1.1\r\n"), "{req}");
+            assert!(req.contains("\r\nAuthorization: Bearer t\r\n") && req.ends_with(r#"{"model":"m","stream":true}"#), "{req}");
+        }
+    }
+
+    #[test]
+    fn a_stream_with_a_length_or_none_is_read_too() {
+        let url = serve(|mut s, _| write!(s, "HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n{SSE}", SSE.len()).unwrap());
+        assert!(collect(&url, &AtomicBool::new(false), Duration::from_secs(10)).0.is_ok());
+        let url = serve(|mut s, _| write!(s, "HTTP/1.1 200 OK\r\n\r\n{SSE}").unwrap());
+        assert!(collect(&url, &AtomicBool::new(false), Duration::from_secs(10)).0.is_ok());
+    }
+
+    #[test]
+    fn an_error_status_comes_back_with_its_body() {
+        let url = serve(|mut s, _| s.write_all(b"HTTP/1.1 429 Too Many Requests\r\ncontent-length: 14\r\n\r\n{\"error\":\"rl\"}").unwrap());
+        match collect(&url, &AtomicBool::new(false), Duration::from_secs(10)).0 {
+            Err(Error::Status(429, body)) => assert_eq!(body, r#"{"error":"rl"}"#),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_failed_or_broken_stream_is_an_error() {
+        let failed = "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"x\",\"message\":\"overloaded\"}}}\n\n";
+        let url = serve(move |s, _| chunked(s, failed, 5));
+        assert!(matches!(collect(&url, &AtomicBool::new(false), Duration::from_secs(10)).0, Err(Error::Failed(m)) if m == "overloaded"));
+        // the connection closes before response.completed
+        let cut = &SSE[..SSE.len() - 20];
+        let url = serve(move |mut s, _| write!(s, "HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n{:x}\r\n{cut}", cut.len() + 100).unwrap());
+        assert!(matches!(collect(&url, &AtomicBool::new(false), Duration::from_secs(10)).0, Err(Error::Bad(_))));
+        let url = serve(|s, _| chunked(s, "data: {not json\n\n", 4));
+        assert!(matches!(collect(&url, &AtomicBool::new(false), Duration::from_secs(10)).0, Err(Error::Bad(_))));
+        let url = serve(|s, _| chunked(s, "data: {\"type\":\"response.output_text.delta\",\"delta\":\"a\"}\n\n", 4));
+        assert!(matches!(collect(&url, &AtomicBool::new(false), Duration::from_secs(10)).0, Err(Error::Bad(_))));
+    }
+
+    #[test]
+    fn stop_and_silence_end_a_stream_at_once() {
+        let hang = |mut s: TcpStream, _| {
+            s.write_all(b"HTTP/1.1 200 OK\r\ntransfer-encoding: chunked\r\n\r\n").unwrap();
+            std::thread::sleep(Duration::from_secs(30));
+        };
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let s2 = stop.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            s2.store(true, Ordering::Relaxed);
+        });
+        let start = Instant::now();
+        assert!(matches!(collect(&serve(hang), &stop, Duration::from_secs(60)).0, Err(Error::Stopped)));
+        assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+        let start = Instant::now();
+        assert!(matches!(collect(&serve(hang), &AtomicBool::new(false), Duration::from_millis(400)).0, Err(Error::Idle)));
+        assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+    }
+
+    /// TLS to the real service, with no account: its 401 comes back.
+    /// `cargo test --lib tls_reaches -- --ignored`
+    #[test]
+    #[ignore]
+    fn tls_reaches_the_real_service() {
+        match collect("https://api.openai.com/v1/responses", &AtomicBool::new(false), Duration::from_secs(30)).0 {
+            Err(Error::Status(401, body)) => assert!(body.contains("error"), "{body}"),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_url_is_split_or_refused() {
+        assert!(matches!(collect("ftp://x/", &AtomicBool::new(false), Duration::from_secs(1)).0, Err(Error::Bad(_))));
+        assert!(matches!(collect("https://:1/", &AtomicBool::new(false), Duration::from_secs(1)).0, Err(Error::Bad(_))));
+        assert!(matches!(collect("http://x:port/", &AtomicBool::new(false), Duration::from_secs(1)).0, Err(Error::Bad(_))));
+    }
+}

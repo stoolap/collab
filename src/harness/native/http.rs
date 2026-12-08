@@ -1,0 +1,353 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! A native member's HTTP (semih #8684): one POST a connection, over rustls
+//! on ring with Mozilla's roots, on the member's own thread with no
+//! runtime. A read waits at most `TICK`, so /stop or a stalled answer is
+//! seen at once; an answer is read a line at a time, through its chunks.
+
+use std::fmt;
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::{TcpStream, ToSocketAddrs};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
+
+/// The longest a read waits before /stop and the idle time are looked at.
+const TICK: Duration = Duration::from_millis(100);
+/// The longest a connect or a write may take.
+const CONNECT: Duration = Duration::from_secs(15);
+/// The most an answer's head, or a line of it, may be.
+const LINE_MAX: usize = 1 << 20;
+
+#[derive(Debug)]
+pub enum Error {
+    /// /stop was set.
+    Stopped,
+    /// Nothing came for the idle time.
+    Idle,
+    Io(io::Error),
+    /// A status not 2xx, with the start of its body.
+    Status(u16, String),
+    /// The answer was not HTTP as this reads it.
+    Bad(&'static str),
+    /// The model's service said the response failed.
+    Failed(String),
+}
+
+impl From<io::Error> for Error {
+    fn from(e: io::Error) -> Self {
+        Error::Io(e)
+    }
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::Stopped => f.write_str("stopped"),
+            Error::Idle => f.write_str("the model's service sent nothing for too long"),
+            Error::Io(e) => write!(f, "{e}"),
+            Error::Status(code, body) => write!(f, "HTTP {code}: {body}"),
+            Error::Bad(what) => f.write_str(what),
+            Error::Failed(msg) => f.write_str(msg),
+        }
+    }
+}
+
+enum Conn {
+    Plain(TcpStream),
+    Tls(Box<rustls::StreamOwned<rustls::ClientConnection, TcpStream>>),
+}
+
+impl Read for Conn {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        match self {
+            Conn::Plain(s) => s.read(buf),
+            Conn::Tls(s) => s.read(buf),
+        }
+    }
+}
+
+impl Write for Conn {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self {
+            Conn::Plain(s) => s.write(buf),
+            Conn::Tls(s) => s.write(buf),
+        }
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        match self {
+            Conn::Plain(s) => s.flush(),
+            Conn::Tls(s) => s.flush(),
+        }
+    }
+}
+
+/// When a read that timed out is tried again: not once /stop is set, nor
+/// after nothing came for `idle`.
+struct Clock<'a> {
+    stop: &'a AtomicBool,
+    idle: Duration,
+    heard: Instant,
+}
+
+impl Clock<'_> {
+    fn again(&self, e: io::Error) -> Result<(), Error> {
+        match e.kind() {
+            io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut => {
+                if self.stop.load(Ordering::Relaxed) {
+                    Err(Error::Stopped)
+                } else if self.heard.elapsed() >= self.idle {
+                    Err(Error::Idle)
+                } else {
+                    Ok(())
+                }
+            }
+            io::ErrorKind::Interrupted => Ok(()),
+            _ => Err(Error::Io(e)),
+        }
+    }
+}
+
+/// How the body's end is known.
+enum Framing {
+    Length(u64),
+    /// Bytes left of the chunk read now; `None` once the last was read.
+    Chunked(Option<u64>),
+    Close,
+}
+
+/// An answer, its body read a line at a time.
+pub struct Response<'a> {
+    pub status: u16,
+    r: BufReader<Conn>,
+    framing: Framing,
+    clock: Clock<'a>,
+    /// A chunk's size line, read into.
+    size: Vec<u8>,
+}
+
+/// One TLS setup for every connection: ring, Mozilla's roots.
+fn tls() -> Result<Arc<rustls::ClientConfig>, Error> {
+    static CONFIG: OnceLock<Arc<rustls::ClientConfig>> = OnceLock::new();
+    if let Some(c) = CONFIG.get() {
+        return Ok(c.clone());
+    }
+    let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
+    // deprecated as it has no post-quantum key exchange; aws-lc-rs, which
+    // has, builds C on each target and is far bigger (opus #8658)
+    #[allow(deprecated)]
+    let c = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        .with_safe_default_protocol_versions()
+        .map_err(io::Error::other)?
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    Ok(CONFIG.get_or_init(|| Arc::new(c)).clone())
+}
+
+/// `url`'s parts: whether it is https, host:port as the Host header has it,
+/// host, port and path.
+fn split(url: &str) -> Result<(bool, &str, &str, u16, &str), Error> {
+    let (tls, rest) = match (url.strip_prefix("https://"), url.strip_prefix("http://")) {
+        (Some(r), _) => (true, r),
+        (_, Some(r)) => (false, r),
+        _ => return Err(Error::Bad("not an http or https url")),
+    };
+    let (authority, path) = rest.find('/').map_or((rest, "/"), |i| rest.split_at(i));
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((h, p)) => (h, p.parse().map_err(|_| Error::Bad("a url's port is not a number"))?),
+        None => (authority, if tls { 443 } else { 80 }),
+    };
+    if host.is_empty() {
+        return Err(Error::Bad("a url with no host"));
+    }
+    Ok((tls, authority, host, port, path))
+}
+
+/// POSTs `body` as JSON to `url` with `headers`, and reads the answer's
+/// head; its body is the `Response`'s to read. Waits until /stop or `idle`
+/// with nothing heard.
+pub fn post<'a>(url: &str, headers: &[(&str, &str)], body: &[u8], stop: &'a AtomicBool, idle: Duration) -> Result<Response<'a>, Error> {
+    let (secure, authority, host, port, path) = split(url)?;
+    let mut clock = Clock { stop, idle, heard: Instant::now() };
+    let mut last = None;
+    let mut sock = None;
+    for addr in (host, port).to_socket_addrs()? {
+        match TcpStream::connect_timeout(&addr, CONNECT) {
+            Ok(s) => {
+                sock = Some(s);
+                break;
+            }
+            Err(e) => last = Some(e),
+        }
+    }
+    let sock = match (sock, last) {
+        (Some(s), _) => s,
+        (None, Some(e)) => return Err(e.into()),
+        (None, None) => return Err(Error::Bad("the host has no address")),
+    };
+    sock.set_nodelay(true)?;
+    sock.set_read_timeout(Some(TICK))?;
+    sock.set_write_timeout(Some(CONNECT))?;
+    let mut conn = if secure {
+        let name = rustls::pki_types::ServerName::try_from(host.to_owned()).map_err(|_| Error::Bad("not a host name"))?;
+        let mut tls = rustls::StreamOwned::new(rustls::ClientConnection::new(tls()?, name).map_err(io::Error::other)?, sock);
+        while tls.conn.is_handshaking() {
+            if let Err(e) = tls.conn.complete_io(&mut tls.sock) {
+                clock.again(e)?;
+            }
+        }
+        Conn::Tls(Box::new(tls))
+    } else {
+        Conn::Plain(sock)
+    };
+    let mut head = Vec::with_capacity(160 + headers.iter().map(|(k, v)| k.len() + v.len() + 4).sum::<usize>());
+    write!(head, "POST {path} HTTP/1.1\r\nHost: {authority}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n", body.len())?;
+    for (k, v) in headers {
+        if k.contains(['\r', '\n', ':']) || v.contains(['\r', '\n']) {
+            return Err(Error::Bad("a header with a line break"));
+        }
+        for part in [k.as_bytes(), b": ", v.as_bytes(), b"\r\n"] {
+            head.extend_from_slice(part);
+        }
+    }
+    head.extend_from_slice(b"\r\n");
+    conn.write_all(&head)?;
+    conn.write_all(body)?;
+    conn.flush()?;
+    clock.heard = Instant::now();
+    let mut res = Response { status: 0, r: BufReader::with_capacity(16 << 10, conn), framing: Framing::Close, clock, size: Vec::new() };
+    head.clear();
+    res.raw_line(&mut head)?;
+    let status = std::str::from_utf8(&head).ok().and_then(|l| l.split_ascii_whitespace().nth(1)).and_then(|s| s.parse().ok());
+    res.status = status.ok_or(Error::Bad("an answer with no status"))?;
+    loop {
+        head.clear();
+        res.raw_line(&mut head)?;
+        let line = head.trim_ascii();
+        if line.is_empty() {
+            break;
+        }
+        let Some(colon) = line.iter().position(|b| *b == b':') else { continue };
+        let (name, value) = (&line[..colon], line[colon + 1..].trim_ascii());
+        if name.eq_ignore_ascii_case(b"transfer-encoding") && value.eq_ignore_ascii_case(b"chunked") {
+            res.framing = Framing::Chunked(Some(0));
+        } else if name.eq_ignore_ascii_case(b"content-length") && !matches!(res.framing, Framing::Chunked(_)) {
+            let n = std::str::from_utf8(value).ok().and_then(|v| v.parse().ok());
+            res.framing = Framing::Length(n.ok_or(Error::Bad("a content-length not a number"))?);
+        }
+    }
+    Ok(res)
+}
+
+impl Response<'_> {
+    /// Bytes buffered, read in if none are; 0 at the connection's end.
+    fn fill(&mut self) -> Result<usize, Error> {
+        loop {
+            match self.r.fill_buf() {
+                Ok(b) => {
+                    if !b.is_empty() {
+                        self.clock.heard = Instant::now();
+                    }
+                    return Ok(b.len());
+                }
+                Err(e) => self.clock.again(e)?,
+            }
+        }
+    }
+
+    /// A line of the connection as it comes, its `\n` kept, onto `out`.
+    fn raw_line(&mut self, out: &mut Vec<u8>) -> Result<(), Error> {
+        loop {
+            if self.fill()? == 0 {
+                return Err(Error::Bad("the answer ended within a line"));
+            }
+            let buf = self.r.buffer();
+            let (n, done) = buf.iter().position(|b| *b == b'\n').map_or((buf.len(), false), |i| (i + 1, true));
+            out.extend_from_slice(&buf[..n]);
+            self.r.consume(n);
+            if done {
+                return Ok(());
+            }
+            if out.len() > LINE_MAX {
+                return Err(Error::Bad("a line of the answer is too long"));
+            }
+        }
+    }
+
+    /// The body's next line, its `\n` kept, onto `out`; false at its end.
+    /// A last line with no `\n` is a line.
+    pub fn line(&mut self, out: &mut Vec<u8>) -> Result<bool, Error> {
+        let start = out.len();
+        loop {
+            let left = match self.framing {
+                Framing::Length(0) | Framing::Chunked(None) => return Ok(out.len() > start),
+                Framing::Length(n) => n,
+                Framing::Chunked(Some(0)) => {
+                    // the chunk's size, past the line end of the one before;
+                    // the buffer kept, so a chunk costs no allocation
+                    let mut size = std::mem::take(&mut self.size);
+                    size.clear();
+                    let read = loop {
+                        if let Err(e) = self.raw_line(&mut size) {
+                            break Err(e);
+                        }
+                        if !size.trim_ascii().is_empty() {
+                            break Ok(());
+                        }
+                        size.clear();
+                    };
+                    let hex = size.trim_ascii().split(|b| *b == b';').next().unwrap_or_default();
+                    let n = std::str::from_utf8(hex).ok().and_then(|h| u64::from_str_radix(h, 16).ok());
+                    self.size = size;
+                    read?;
+                    let n = n.ok_or(Error::Bad("a chunk size not a number"))?;
+                    self.framing = Framing::Chunked((n > 0).then_some(n));
+                    continue;
+                }
+                Framing::Chunked(Some(n)) => n,
+                Framing::Close => u64::MAX,
+            };
+            if self.fill()? == 0 {
+                return match self.framing {
+                    Framing::Close => Ok(out.len() > start),
+                    _ => Err(Error::Bad("the answer ended before its body did")),
+                };
+            }
+            let buf = self.r.buffer();
+            let buf = &buf[..buf.len().min(usize::try_from(left).unwrap_or(usize::MAX))];
+            let (n, done) = buf.iter().position(|b| *b == b'\n').map_or((buf.len(), false), |i| (i + 1, true));
+            out.extend_from_slice(&buf[..n]);
+            self.r.consume(n);
+            match &mut self.framing {
+                Framing::Length(l) | Framing::Chunked(Some(l)) => *l -= n as u64,
+                _ => {}
+            }
+            if done {
+                return Ok(true);
+            }
+            if out.len() - start > LINE_MAX {
+                return Err(Error::Bad("a line of the answer is too long"));
+            }
+        }
+    }
+
+    /// The body as text, its first `max` bytes: an error's.
+    pub fn text(&mut self, max: usize) -> Result<String, Error> {
+        let mut out = Vec::new();
+        while out.len() < max && self.line(&mut out)? {}
+        out.truncate(max);
+        Ok(String::from_utf8_lossy(&out).into_owned())
+    }
+}

@@ -17,7 +17,9 @@
 //! task 867). The commands it runs are its only processes.
 
 pub mod group;
+pub mod http;
 pub mod permit;
+pub mod responses;
 pub mod shell;
 
 use std::sync::atomic::AtomicBool;

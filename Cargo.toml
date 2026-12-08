@@ -21,6 +21,10 @@ stoolap-jemalloc = "0.1"
 tempfile = "3.27.0"
 tern-sdk = "0.2.0"
 unicode-width = { version = "0.2.3", default-features = false }
+# a native Codex member's HTTPS (plan #8608, semih #8684): collab's own
+# client on its own thread, over rustls on ring, Mozilla's roots built in
+rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1.0.12"
 
 # the terminal's background asked on Unix only (src/tui.rs light_ground)
 [target.'cfg(unix)'.dependencies]
