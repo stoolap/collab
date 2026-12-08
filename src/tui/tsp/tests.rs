@@ -2300,11 +2300,16 @@ fn model_switches_a_members_model_from_a_picker() {
     let meta = tray_card(&app.agents[0], None, board).to_json()["c"][2]["c"].clone();
     let held = meta.as_array().and_then(|c| c.iter().find(|c| c["p"]["key"] == "runs").cloned()).unwrap();
     assert!(held["p"].get("grow").is_none(), "{held}");
-    // Tern clips the name to the card's actual width, not an estimate
-    // based on how many members share the pane.
+    // the card's own width clips the name, not an estimate based on how
+    // many members share the pane: collab.css cuts it at its start, as
+    // Tern's start cut keeps the shorter width (task 1028)
     let tight = runs(&app).unwrap();
     assert_eq!(tight["p"]["text"], "claude-haiku-5-5");
-    assert_eq!(tight["p"]["truncate"], "start");
+    assert_eq!((&tight["p"]["role"], tight["p"].get("truncate")), (&serde_json::json!("omp.tray.runs"), None));
+    assert!(
+        include_str!("../collab.css")
+            .contains("[data-role='omp.tray.runs'] { flex-grow: 0 !important; min-width: 0; overflow: hidden; display: flex; justify-content: flex-end; }")
+    );
     app.agents[0].cache = Some((std::time::Instant::now(), Duration::from_secs(3600)));
     app.submit("/model @alice sonnet");
     assert_eq!(runs(&app).unwrap()["p"]["text"], "claude-sonnet-5-5");

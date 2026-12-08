@@ -290,7 +290,10 @@ pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str) -> Node<Msg>
     if let Some(runs) = model.map(|m| m.split_once('/').map_or(m, |(_, name)| name)) {
         // Tern knows the width of this card. The pane's column count does
         // not: the tray can scroll, and an absent meter takes no space.
-        let runs = line(runs.to_owned(), "runs", "omp.tray.stats").prop("truncate", "start").prop("shrink", 1);
+        // collab.css cuts it at its start, with no cut of Tern's: Tern writes
+        // the shorter text into its box, which then keeps that width when
+        // the card widens again (task 1028)
+        let runs = ui::text(runs.to_owned()).key("runs").role("omp.tray.runs").prop("wrap", "none").prop("shrink", 1);
         // with no task before it, the model starts the line, under what the
         // member does, and its glyph and context stand at the right (plan #8014)
         meta = meta.child(if owned.is_none() { runs.prop("grow", 1) } else { runs });

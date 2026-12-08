@@ -39,9 +39,17 @@
 /* the time in a card's head ends clear of the ^ in its corner, and the context under it ends with it */
 .sf-tray-card:not([data-look='false']) > .sf-row:is([data-role='omp.tray.head'], [data-role='omp.tray.meta']) { padding-right: 8px; }
 /* A card's labels take their own width before the meter fills the rest.
-   On narrow cards the labels still shrink, not the effort or percentage. */
+   On narrow cards the meter goes down to a short bar first, then the labels
+   shrink, never the effort or percentage (task 1028). */
 .sf-tray-card[data-item='agent'] > [data-role='omp.tray.meta']:has(> .sf-meter) > .sf-text { flex-grow: 0 !important; }
-.sf-tray-card[data-item='agent'] > [data-role='omp.tray.meta'] > .sf-meter { flex-grow: 1; }
+.sf-tray-card[data-item='agent'] > [data-role='omp.tray.meta'] > .sf-meter { flex: 1 1 0px !important; min-width: 64px; }
+/* the model's name is cut at its start, "-6.2-astra": the whole name stays
+   in the page, so its box takes it back when the card widens; the name
+   stands at its box's end, which clips its start (WebKit's ellipsis cuts a
+   right-to-left box's end too). Its box is as wide as the name; what follows
+   it stands at the right */
+.sf-tray-card [data-role='omp.tray.runs'] { flex-grow: 0 !important; min-width: 0; overflow: hidden; display: flex; justify-content: flex-end; }
+.sf-tray-card [data-role='omp.tray.runs'] + * { margin-left: auto; }
 .sf-col.sf-tray .sf-tray-tape { margin-right: 8px; }
 /* a member's role after its name, quiet as tern's dim token (semih #9056): a plain node, as a styled span costs a map per frame */
 .sf-tray-card [data-role='omp.tray.role'] { color: var(--sf-c-dim); white-space: nowrap; flex-shrink: 1000; overflow: hidden; text-overflow: ellipsis; }
