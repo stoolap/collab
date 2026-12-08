@@ -16,8 +16,11 @@
 //! line each, with the fix for what is not. ✗ stops collab, ! only takes
 //! something from it.
 
+use std::io::{self, Read, Seek};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use crate::paths::Paths;
 use crate::update;
@@ -98,17 +101,83 @@ fn first(text: &str) -> &str {
     text.lines().next().unwrap_or_default().trim()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClaudeStatus {
+    Ready,
+    Missing,
+    SignInRequired,
+    Unknown,
+}
+
+/// Local Claude Code status. Run on a worker, not the UI thread. Set `stop`
+/// and join the worker when leaving setup so no child is left behind.
+pub fn probe_claude(stop: &AtomicBool) -> ClaudeStatus {
+    let key = std::env::var_os("ANTHROPIC_API_KEY").is_some_and(|k| !k.is_empty());
+    probe(&crate::paths::claude(), key, Duration::from_secs(2), stop)
+}
+
+fn probe(exe: &Path, key: bool, timeout: Duration, stop: &AtomicBool) -> ClaudeStatus {
+    if stop.load(Ordering::Relaxed) {
+        return ClaudeStatus::Unknown;
+    }
+    match auth_status(exe, Instant::now() + timeout, stop) {
+        Ok(Some(status)) => match (claude_auth(Some(&status)), key) {
+            (Some((true, _)), _) | (_, true) => ClaudeStatus::Ready,
+            (Some((false, _)), false) => ClaudeStatus::SignInRequired,
+            (None, false) => ClaudeStatus::Unknown,
+        },
+        Ok(None) => ClaudeStatus::Missing,
+        Err(_) => ClaudeStatus::Unknown,
+    }
+}
+
+fn auth_status(exe: &Path, deadline: Instant, stop: &AtomicBool) -> io::Result<Option<String>> {
+    // A file cannot block waiting for an inherited stdout pipe to close.
+    let mut stdout = tempfile::tempfile()?;
+    let mut cmd = Command::new(exe);
+    cmd.args(["auth", "status"]).stdin(Stdio::null()).stderr(Stdio::null()).stdout(stdout.try_clone()?);
+    let mut child = match crate::proc::spawn_tied(&mut cmd) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        result => result?,
+    };
+    let pid = child.id();
+    let result = loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if stop.load(Ordering::Relaxed) || left.is_zero() {
+            break Err(io::Error::new(io::ErrorKind::Interrupted, "Claude status check stopped"));
+        }
+        match child.try_wait() {
+            // Signed-out status can have a nonzero exit code and valid JSON.
+            Ok(Some(_)) => break Ok(()),
+            Ok(None) => std::thread::sleep(left.min(Duration::from_millis(10))),
+            Err(e) => break Err(e),
+        }
+    };
+    let _ = crate::proc::kill_group(pid);
+    let _ = child.wait();
+    crate::proc::ended(pid);
+    result?;
+    stdout.rewind()?;
+    let mut text = String::new();
+    stdout.take(8192).read_to_string(&mut text)?;
+    Ok(Some(text))
+}
+
+fn claude_auth(auth: Option<&str>) -> Option<(bool, Option<String>)> {
+    let json: serde_json::Value = serde_json::from_str(auth?).ok()?;
+    Some((json["loggedIn"].as_bool()?, json["authMethod"].as_str().map(str::to_owned)))
+}
+
 /// Claude Code, which every member is, and whether it is signed in; with
 /// `key` (ANTHROPIC_API_KEY set) it runs signed out too.
 fn claude(version: Option<(bool, String)>, auth: Option<(bool, String)>, key: bool) -> Vec<Line> {
     let Some((_, v)) = version else {
         return vec![line(Mark::Bad, "claude: not found", "install Claude Code: npm install -g @anthropic-ai/claude-code")];
     };
-    let signed = auth.and_then(|(_, a)| serde_json::from_str::<serde_json::Value>(&a).ok());
-    let auth = match signed {
-        Some(s) if s["loggedIn"] == true => line(Mark::Ok, format!("claude: signed in ({})", s["authMethod"].as_str().unwrap_or("?")), ""),
-        Some(_) if key => line(Mark::Warn, "claude: not signed in: it runs on ANTHROPIC_API_KEY", "claude auth login"),
-        Some(_) => line(Mark::Bad, "claude: not signed in", "claude auth login"),
+    let auth = match claude_auth(auth.as_ref().map(|(_, a)| a.as_str())) {
+        Some((true, method)) => line(Mark::Ok, format!("claude: signed in ({})", method.as_deref().unwrap_or("?")), ""),
+        Some((false, _)) if key => line(Mark::Warn, "claude: not signed in: it runs on ANTHROPIC_API_KEY", "claude auth login"),
+        Some((false, _)) => line(Mark::Bad, "claude: not signed in", "claude auth login"),
         None => line(Mark::Warn, "claude: could not tell whether it is signed in", "claude auth status"),
     };
     vec![line(Mark::Ok, format!("claude {}", first(&v)), ""), auth]
@@ -204,6 +273,64 @@ fn running(sock: &Path, answers: bool) -> Line {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    fn fake_claude(dir: &Path, body: &str) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let exe = dir.join("claude");
+        std::fs::write(&exe, format!("#!/bin/sh\n[ \"$*\" = 'auth status' ] || exit 2\n{body}\n")).unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o700)).unwrap();
+        exe
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn local_claude_probe_distinguishes_missing_signed_out_and_ready() {
+        let dir = tempfile::tempdir().unwrap();
+        let stop = AtomicBool::new(false);
+        let check = |exe: &Path, key| probe(exe, key, Duration::from_secs(2), &stop);
+        assert_eq!(check(&dir.path().join("claude"), true), ClaudeStatus::Missing);
+        let exe = fake_claude(dir.path(), "printf '%s' '{\"loggedIn\":false}'; exit 1");
+        assert_eq!(check(&exe, false), ClaudeStatus::SignInRequired);
+        assert_eq!(check(&exe, true), ClaudeStatus::Ready);
+        let exe = fake_claude(dir.path(), "printf '%s' '{\"loggedIn\":true}'");
+        assert_eq!(check(&exe, false), ClaudeStatus::Ready);
+        let exe = fake_claude(dir.path(), "printf '%s' '{}'");
+        assert_eq!(check(&exe, false), ClaudeStatus::Unknown);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn local_claude_probe_reaps_on_timeout_and_cancel() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("pid");
+        let exe = fake_claude(dir.path(), "printf '%s' \"$$\" > \"${0%/*}/pid\"; exec /bin/sleep 30");
+        let stop = AtomicBool::new(true);
+        assert_eq!(probe(&exe, false, Duration::from_secs(2), &stop), ClaudeStatus::Unknown);
+        assert!(!pid_file.exists());
+        stop.store(false, Ordering::Relaxed);
+        let assert_gone = || {
+            let pid = std::fs::read_to_string(&pid_file).unwrap().parse().unwrap();
+            assert!(!crate::proc::group_left(pid));
+        };
+        let start = Instant::now();
+        assert_eq!(probe(&exe, false, Duration::from_millis(500), &stop), ClaudeStatus::Unknown);
+        assert!(start.elapsed() < Duration::from_secs(2));
+        assert_gone();
+        std::fs::remove_file(&pid_file).unwrap();
+        std::thread::scope(|scope| {
+            let run = scope.spawn(|| probe(&exe, false, Duration::from_secs(2), &stop));
+            let start = Instant::now();
+            while !std::fs::read_to_string(&pid_file).is_ok_and(|s| !s.is_empty()) {
+                assert!(start.elapsed() < Duration::from_secs(1));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            stop.store(true, Ordering::Relaxed);
+            assert_eq!(run.join().unwrap(), ClaudeStatus::Unknown);
+            assert!(start.elapsed() < Duration::from_secs(1));
+            assert_gone();
+        });
+    }
 
     #[test]
     fn each_check_says_what_it_found_and_the_fix() {
