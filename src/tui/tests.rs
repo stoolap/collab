@@ -3521,6 +3521,30 @@ fn a_task_counts_each_harness_s_requests_once_and_an_ended_process_its_own() {
     app.agent_event(0, AgentEvent::Exited);
     assert_eq!(app.agents[0].used, [0; 4]);
     pause();
+    // a done in a turn its process ends in, with no TurnEnd: measured at
+    // the exit, a native member's requests with nothing used as well
+    for (task, used) in [(5, [2, 20, 10, 2]), (6, [0; 4])] {
+        notice(&mut app, 10 + task, "claim", task);
+        pause();
+        app.agents[0].status = Status::Working;
+        if used == [0; 4] {
+            let r = Request { name: "alice", session: "s", turn: 2, seq: 0, kind: "turn", model: "m", effort: None };
+            app.hub.write(|s| s.request_add(&r, &Ended { usage: &usage, status: Some(200), error: None, tries: 1, ms: 9 })).unwrap();
+        } else {
+            app.agent_event(0, AgentEvent::Used(used));
+        }
+        notice(&mut app, 20 + task, "done", task);
+        assert_eq!(of(&app, task), [None; 4]);
+        app.agent_event(0, AgentEvent::Exited);
+        pause();
+    }
+    let ended = [(5, [Some(2.0), Some(20.0), Some(10.0), Some(2.0)]), (6, [Some(1.0), Some(50.0), Some(40.0), Some(7.0)])];
+    assert_eq!(ended.map(|(t, _)| of(&app, t)), ended.map(|(_, m)| m));
+    // the next turn changes neither
+    app.agent_event(0, AgentEvent::Used([4, 4, 4, 4]));
+    end(&mut app);
+    assert_eq!(ended.map(|(t, _)| of(&app, t)), ended.map(|(_, m)| m));
+    pause();
     notice(&mut app, 3, "claim", 8);
     pause();
     app.agent_event(0, AgentEvent::Used([1, 10, 5, 1]));

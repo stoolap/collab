@@ -3352,10 +3352,12 @@ impl App {
                 self.runs[i] = None;
                 self.live[i] = None;
                 // a turn its process ended in keeps what its requests used,
-                // not the next turn
+                // not the next turn, and a done in it is measured now: no
+                // TurnEnd comes for it, and the next turn is not its task's
                 if self.agents[i].used != [0; 4] {
                     self.keep_turn(i);
                 }
+                self.costed(&name);
                 self.agents[i].on_exit();
                 // told mid-turn and that turn never ended: no point to go back to
                 self.agents[i].turns.retain(|t| !t.uuid.is_empty());
