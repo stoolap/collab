@@ -17,3 +17,31 @@
 //! task 867). The commands it runs are its only processes.
 
 pub mod shell;
+
+use std::sync::atomic::AtomicBool;
+
+use serde_json::Value;
+
+/// A call the model made to one of collab's own tools (post, read, task …).
+pub struct Call<'a> {
+    /// The member's session: a call is known again by it and `id`.
+    pub session: &'a str,
+    /// The model's id for the call: the same call delivered again has it.
+    pub id: &'a str,
+    pub name: &'a str,
+    pub args: &'a Value,
+}
+
+/// What a tool call gives the model back.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Output {
+    pub text: String,
+    pub is_error: bool,
+}
+
+/// collab's tools as a native member calls them, in its own process: the
+/// call blocks its loop until the answer is there (a `wait` until it is
+/// woken), or `stop` is set by /stop or its end, which it then answers.
+pub trait Tools: Send {
+    fn call(&mut self, call: &Call, stop: &AtomicBool) -> Output;
+}
