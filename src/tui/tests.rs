@@ -5286,20 +5286,31 @@ fn context_cost() {
 
 /// The plan's usage a native answer's head said goes to /spend's limits,
 /// as a Codex member's does, and to the native member's card; another's
-/// card has none, nor a native one before any came (task 980).
+/// card has none, nor a native one before any came (task 980). A Codex
+/// member's limits, maybe another account's, are apart from them: in
+/// /spend, and on no native card (astra #10149).
 #[test]
 fn a_native_answer_s_plan_usage_is_on_the_card_and_in_spend() {
     let mut app = App::offline(&["ann", "bob"]);
     app.agents[0].harness = harness::Kind::Native;
     assert_eq!(plan_words(&app.agents[0], &app.limits), None);
     let at = chrono::Utc::now().timestamp() + 3600;
-    let five = agents::Limit { name: "codex_five_hour".into(), used: 0.125, resets: at - 1800, status: "allowed".into() };
-    let week = agents::Limit { name: "codex_seven_day".into(), used: 0.4, resets: at, status: "allowed".into() };
+    // only the wrapper said its account's usage: not the native card's
+    let wrapper = agents::Limit { name: "codex_five_hour".into(), used: 0.7, resets: at, status: "allowed".into() };
+    app.agent_event(1, AgentEvent::Limits(vec![wrapper.clone()]));
+    assert_eq!(plan_words(&app.agents[0], &app.limits), None);
+    let five = agents::Limit { name: "native_five_hour".into(), used: 0.125, resets: at - 1800, status: "allowed".into() };
+    let week = agents::Limit { name: "native_seven_day".into(), used: 0.4, resets: at, status: "allowed".into() };
     app.agent_event(0, AgentEvent::Limits(vec![five.clone(), week.clone()]));
-    assert_eq!(app.limits, [five, week]);
+    assert_eq!(app.limits, [wrapper, five, week]);
     let words = format!("plan 5-hour 12% · 7-day 40% · resets {}", resets_at(at));
     assert_eq!(plan_words(&app.agents[0], &app.limits), Some(words));
     assert_eq!(plan_words(&app.agents[1], &app.limits), None);
+    assert_eq!((limit_name("codex_five_hour"), limit_name("native_five_hour")), ("Codex 5-hour".into(), "Native Codex 5-hour".into()));
+    // a native side answer's usage is taken too
+    let side = agents::Limit { name: "native_seven_day".into(), used: 0.81, resets: at, status: "allowed".into() };
+    app.btw_answer("ann", "q".into(), Ok(harness::SideAnswer::Text { text: "a".into(), cost: None, cached: 0, limits: vec![side] }));
+    assert!(plan_words(&app.agents[0], &app.limits).is_some_and(|w| w.contains("7-day 81%")));
     // a Claude limit is not the ChatGPT plan's
     app.limits = vec![agents::Limit { name: "five_hour".into(), used: 0.9, resets: at, status: "allowed".into() }];
     assert_eq!(plan_words(&app.agents[0], &app.limits), None);

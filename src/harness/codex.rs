@@ -175,7 +175,7 @@ fn side_exchange(stdin: std::process::ChildStdin, stdout: std::process::ChildStd
             return Ok(if text.trim().is_empty() {
                 super::SideAnswer::Empty("no answer".into())
             } else {
-                super::SideAnswer::Text { text, cached, cost: None }
+                super::SideAnswer::Text { text, cached, cost: None, limits: Vec::new() }
             });
         }
         if rpc.turn.is_some() && p["turnId"].as_str() == rpc.turn.as_deref() {
@@ -823,7 +823,7 @@ fn limits(r: &Value) -> Vec<Limit> {
     windows
         .into_iter()
         .map(|w| Limit {
-            name: window_name(w["windowDurationMins"].as_u64().unwrap_or(0)),
+            name: window_name("codex", w["windowDurationMins"].as_u64().unwrap_or(0)),
             used: w["usedPercent"].as_f64().unwrap_or(0.0) / 100.0,
             resets: w["resetsAt"].as_i64().unwrap_or(0),
             status: if reached && (full(w) || !any_full) { "rejected" } else { "allowed" }.into(),
@@ -903,12 +903,14 @@ fn ask(codex: &str, method: &str, wait: Duration) -> io::Result<Value> {
 }
 
 /// A rate limit's window by its length, as Claude Code's are named, with
-/// "codex_" before it: another account's, kept apart from Claude's.
-pub(super) fn window_name(mins: u64) -> String {
+/// `of` and "_" before it ("codex_"): another account's, kept apart from
+/// Claude's; a native member's ("native_") can be another account again
+/// (astra #10149).
+pub(super) fn window_name(of: &str, mins: u64) -> String {
     match mins {
-        300 => "codex_five_hour".into(),
-        10080 => "codex_seven_day".into(),
-        m => format!("codex_{m}_minutes"),
+        300 => format!("{of}_five_hour"),
+        10080 => format!("{of}_seven_day"),
+        m => format!("{of}_{m}_minutes"),
     }
 }
 

@@ -2204,7 +2204,7 @@ impl App {
         let mut rows: Vec<Node<Msg>> = vec![ui::row().key("stats").role("omp.usage.stats").children(stats).into()];
         // the account's usage limits, as the last call left them: a bar
         // each, warning past 75% and bad past 90%
-        for company in ["Claude", "Codex"] {
+        for company in ["Claude", "Codex", "Native Codex"] {
             let mut group = ui::col().key(format!("limits-{company}")).gap("sm").child(ui::text(company).role("omp.usage.stat.label"));
             let mut populated = false;
             for l in &self.limits {

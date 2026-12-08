@@ -212,7 +212,13 @@ pub(super) fn suggest_prompt(human: &str) -> String {
 
 #[derive(Debug)]
 pub enum SideAnswer {
-    Text { text: String, cost: Option<f64>, cached: u64 },
+    /// `limits`: the plan's usage its answer said (a native member's)
+    Text {
+        text: String,
+        cost: Option<f64>,
+        cached: u64,
+        limits: Vec<crate::agents::Limit>,
+    },
     Empty(String),
 }
 

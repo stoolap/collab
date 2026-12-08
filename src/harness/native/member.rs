@@ -569,8 +569,8 @@ fn btw(l: &Launch, side: SideQuestion) -> io::Result<SideRun> {
             &stop,
             Duration::from_secs(90),
         ) {
-            Ok((text, _)) if text.trim().is_empty() => Ok(SideAnswer::Empty("no answer".into())),
-            Ok((text, usage)) => Ok(SideAnswer::Text { text, cost: None, cached: usage.cached }),
+            Ok((text, _, _)) if text.trim().is_empty() => Ok(SideAnswer::Empty("no answer".into())),
+            Ok((text, usage, limits)) => Ok(SideAnswer::Text { text, cost: None, cached: usage.cached, limits }),
             Err(e) => Err(io::Error::other(e.to_string())),
         }
     })))
@@ -832,7 +832,10 @@ fn guess(own: &mut Own, human: &str, set: &Settings, items: &mut Vec<Box<RawValu
         GUESS_TIME,
     );
     items.pop();
-    let Ok((text, _)) = got else { return };
+    let Ok((text, _, limits)) = got else { return };
+    if !limits.is_empty() {
+        emit(AgentEvent::Limits(limits));
+    }
     let line = text.trim().lines().next().unwrap_or_default().trim();
     if !line.is_empty() && line.split_whitespace().count() <= GUESS_WORDS && !hint.load(Ordering::SeqCst) {
         emit(AgentEvent::Suggestion(line.to_owned()));

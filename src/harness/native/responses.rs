@@ -89,8 +89,9 @@ const KEEP: [&str; 7] = [
 ];
 
 /// The plan's usage limits the head of `res` says, each window as the
-/// Codex member names it; none when it says none. A window is there when
-/// its used share is a number and it says more than 0 (rate_limits.rs).
+/// Codex member names it, "native_" for "codex_"; none when it says none.
+/// A window is there when its used share is a number and it says more
+/// than 0 (rate_limits.rs).
 fn limits(res: &http::Response) -> Vec<Limit> {
     KEEP[1..]
         .chunks(3)
@@ -99,7 +100,7 @@ fn limits(res: &http::Response) -> Vec<Limit> {
             let minutes = res.header(h[1]).and_then(|m| m.trim().parse::<u64>().ok());
             let resets = res.header(h[2]).and_then(|r| r.trim().parse::<i64>().ok());
             (used != 0.0 || minutes.is_some_and(|m| m != 0) || resets.is_some()).then(|| Limit {
-                name: crate::harness::codex::window_name(minutes.unwrap_or(0)),
+                name: crate::harness::codex::window_name("native", minutes.unwrap_or(0)),
                 used: used / 100.0,
                 resets: resets.unwrap_or(0),
                 status: if used >= 100.0 { "rejected" } else { "allowed" }.into(),
@@ -452,8 +453,8 @@ mod tests {
         let url = serve(move |mut s, _| write!(s, "HTTP/1.1 200 OK\r\n{usage}content-length: {}\r\n\r\n{SSE}", SSE.len()).unwrap());
         let (r, got) = collect(&url, &AtomicBool::new(false), Duration::from_secs(10));
         assert!(r.is_ok());
-        let five = Limit { name: "codex_five_hour".into(), used: 0.125, resets: 1_796_750_000, status: "allowed".into() };
-        let week = Limit { name: "codex_seven_day".into(), used: 1.0, resets: 0, status: "rejected".into() };
+        let five = Limit { name: "native_five_hour".into(), used: 0.125, resets: 1_796_750_000, status: "allowed".into() };
+        let week = Limit { name: "native_seven_day".into(), used: 1.0, resets: 0, status: "rejected".into() };
         assert_eq!(got[0], format!("limits {:?}", [five, week]));
         let zero = "x-codex-primary-used-percent: 0\r\nx-codex-secondary-used-percent: many\r\n";
         let url = serve(move |mut s, _| write!(s, "HTTP/1.1 200 OK\r\n{zero}content-length: {}\r\n\r\n{SSE}", SSE.len()).unwrap());

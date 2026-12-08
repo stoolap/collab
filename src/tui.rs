@@ -1420,17 +1420,21 @@ fn requests(a: &Agent) -> Option<String> {
     (requests > 0).then(|| format!("{} in, {} cached, {} out in {} {calls}", count(input), count(cached), count(output), count(requests)))
 }
 
+/// How a native member's usage limit's name starts (task 980).
+const NATIVE_LIMIT: &str = "native_";
+
 /// The ChatGPT plan's usage on a native member's card, "plan 5-hour 12% ·
 /// 7-day 40% · resets at 14:30" (the reset of the window used most), as
-/// the last answer's head or a Codex member said it (task 980); none until
-/// one says it.
+/// a native answer's head said it (task 980); none until one says it. A
+/// Codex member's limits are not its: they can be another account's
+/// (astra #10149).
 fn plan_words(a: &Agent, limits: &[agents::Limit]) -> Option<String> {
     if a.harness != harness::Kind::Native {
         return None;
     }
     let mut words = String::new();
     let mut most: Option<&agents::Limit> = None;
-    for l in limits.iter().filter(|l| l.name.starts_with("codex_")) {
+    for l in limits.iter().filter(|l| l.name.starts_with(NATIVE_LIMIT)) {
         words.push_str(&format!("{} {} {:.0}%", if words.is_empty() { "plan" } else { " ·" }, limit_window(&l.name).1, l.used * 100.0));
         most = most.filter(|m| m.used >= l.used).or(Some(l));
     }
@@ -1499,14 +1503,19 @@ fn count(n: u64) -> String {
 }
 
 /// A usage limit's window as said, by its company: "five_hour" is "Claude
-/// 5-hour", "codex_five_hour" "Codex 5-hour" (semih #7493).
+/// 5-hour", "codex_five_hour" "Codex 5-hour" (semih #7493), a native
+/// member's "native_five_hour" "Native Codex 5-hour" (task 980).
 fn limit_name(name: &str) -> String {
     let (company, window) = limit_window(name);
     format!("{company} {window}")
 }
 
 fn limit_window(name: &str) -> (&'static str, String) {
-    let (company, name) = name.strip_prefix("codex_").map_or(("Claude", name), |n| ("Codex", n));
+    let (company, name) = match (name.strip_prefix("codex_"), name.strip_prefix(NATIVE_LIMIT)) {
+        (Some(n), _) => ("Codex", n),
+        (_, Some(n)) => ("Native Codex", n),
+        _ => ("Claude", name),
+    };
     let window = match name {
         "five_hour" => "5-hour".into(),
         "seven_day" => "7-day".into(),
@@ -5048,7 +5057,10 @@ impl App {
     fn btw_answer(&mut self, name: &str, question: String, answer: Result<harness::SideAnswer, String>) {
         let i = agents::find(&self.agents, name);
         let (text, cost, cached) = match answer {
-            Ok(harness::SideAnswer::Text { text, cost, cached }) => (text, cost, cached),
+            Ok(harness::SideAnswer::Text { text, cost, cached, limits }) => {
+                self.take_limits(limits);
+                (text, cost, cached)
+            }
             Ok(harness::SideAnswer::Empty(why)) => return self.error(format!("@{name} gave no side answer ({why})")),
             // the plan's usage limit holds the member as a turn's does: a
             // failed line with Retry, and nothing sent until then

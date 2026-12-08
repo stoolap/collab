@@ -202,6 +202,7 @@ pub(crate) fn side_answer(out: &[u8]) -> Option<super::SideAnswer> {
             text,
             cost: Some(r["total_cost_usd"].as_f64().unwrap_or_default()),
             cached: r["usage"]["cache_read_input_tokens"].as_u64().unwrap_or_default(),
+            limits: Vec::new(),
         },
         _ => super::SideAnswer::Empty(r["subtype"].as_str().unwrap_or("no answer").into()),
     })

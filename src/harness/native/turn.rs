@@ -110,6 +110,7 @@ pub fn send(
         let got = responses::stream(url, &headers, body, stop, IDLE, |e| match e {
             Event::Status(s) => tried.status = Some(s),
             Event::Code(c) => tried.code = Some(c.to_owned()),
+            Event::Limits(l) => tried.limits = l,
             e => on(e),
         });
         super::mark_low(url, tried.code.as_deref());
@@ -144,6 +145,9 @@ pub struct Tried {
     pub status: Option<u16>,
     /// The code of the last try's error, as the service named it.
     pub code: Option<String>,
+    /// The plan's usage its answer's head said; every kind of request
+    /// tells it (task 980, astra #10149).
+    pub limits: Vec<crate::agents::Limit>,
 }
 
 /// Keeps the request that `got` as a row of native_requests: its id; a row
@@ -431,7 +435,8 @@ fn web_call(raw: &RawValue) -> (String, Value) {
 }
 
 /// A side question (/btw): one request on `input`, a copy of the
-/// conversation with the question last, that may call no tool; its answer.
+/// conversation with the question last, that may call no tool; its answer,
+/// and the plan's usage its head said.
 /// The tools and `session` stay the member's, so the prompt cache serves it.
 /// The request is kept in `store` as member `name`'s, of `kind` (btw, or
 /// suggest for a guess at the person's next message). It ends at `stop`,
@@ -451,7 +456,7 @@ pub fn aside(
     session: &str,
     stop: &AtomicBool,
     limit: Duration,
-) -> Result<(String, responses::Usage), Error> {
+) -> Result<(String, responses::Usage, Vec<crate::agents::Limit>), Error> {
     let req = Request {
         model,
         instructions,
@@ -491,7 +496,7 @@ pub fn aside(
         keep(store, &row, &got, &tried, start);
     }
     match got {
-        Ok(usage) => Ok((text, usage)),
+        Ok(usage) => Ok((text, usage, tried.limits)),
         Err(Error::Stopped) => Err(Error::Bad("the side question got no answer in time")),
         Err(e) => Err(e),
     }
@@ -734,8 +739,15 @@ impl Member<'_> {
     }
 
     /// Sends `body`, a request of `kind` (turn or compact), as `send`, and
-    /// keeps it in native_requests: its row's id, none when not kept.
-    fn request(&mut self, kind: &str, set: &Settings, body: &[u8], on: impl FnMut(Event<'_>)) -> (Result<responses::Usage, Error>, Option<i64>) {
+    /// keeps it in native_requests: its row's id, none when not kept, and
+    /// the plan's usage its answer said.
+    fn request(
+        &mut self,
+        kind: &str,
+        set: &Settings,
+        body: &[u8],
+        on: impl FnMut(Event<'_>),
+    ) -> (Result<responses::Usage, Error>, Option<i64>, Vec<crate::agents::Limit>) {
         // a side question the plan's usage limit refused in this turn holds
         // the turn too: no try goes until the person chooses Retry, a 503's
         // next one neither (astra #9902, #9956)
@@ -745,12 +757,12 @@ impl Member<'_> {
         let got = send(self.url, self.login, self.session, body, self.stop, &held, true, &mut tried, on);
         // A hold or a failed sign-in before the first try sent no request.
         if tried.tries == 0 {
-            return (got, None);
+            return (got, None, tried.limits);
         }
         let row = store::Request { name: self.name, session: self.session, turn: self.turn, seq: self.seq, kind, model: set.model, effort: set.effort };
         let id = keep(self.store, &row, &got, &tried, start);
         self.seq += 1;
-        (got, id)
+        (got, id, tried.limits)
     }
 
     /// Runs the turn for `text` on `items`, the conversation, which it adds
@@ -805,7 +817,7 @@ impl Member<'_> {
                 Ok(b) => b,
                 Err(e) => return self.end(format!("the request: {e}"), &items[kept..], emit),
             };
-            let (got, _) = self.request("turn", set, &body, |e| match e {
+            let (got, _, limits) = self.request("turn", set, &body, |e| match e {
                 Event::Text(d) => {
                     said.push_str(d);
                     emit(AgentEvent::Delta(d.to_owned()));
@@ -838,12 +850,12 @@ impl Member<'_> {
                     }
                     items.push(raw.to_owned());
                 }
-                // the plan's usage, for /spend and the card as a Codex
-                // member's (task 980)
-                Event::Limits(l) => emit(AgentEvent::Limits(l)),
                 // send takes them
-                Event::Status(_) | Event::Code(_) => {}
+                Event::Status(_) | Event::Code(_) | Event::Limits(_) => {}
             });
+            if !limits.is_empty() {
+                emit(AgentEvent::Limits(limits));
+            }
             drop(body);
             // the service refused the web search: no session of this
             // sign-in gets it again, and nothing is sent again (fable
@@ -1087,7 +1099,7 @@ impl Member<'_> {
             // the last message's text, as codex's last assistant message,
             // and whether the model called a tool in its place
             let (mut summary, mut called) = (None, false);
-            let (got, row) = self.request("compact", set, &body, |e| {
+            let (got, row, limits) = self.request("compact", set, &body, |e| {
                 if let Event::Item(raw) = e {
                     match text_of(raw, "assistant", "output_text") {
                         Some(text) => summary = Some(text),
@@ -1095,6 +1107,9 @@ impl Member<'_> {
                     }
                 }
             });
+            if !limits.is_empty() {
+                emit(AgentEvent::Limits(limits));
+            }
             match got {
                 Ok(_) => {}
                 Err(Error::Stopped) => return Err(String::new()),
@@ -2032,7 +2047,7 @@ pub(super) mod tests {
         let input = vec![item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "does it build?"}]}))];
         let login = &mut super::super::auth::Token("t".into());
         let stop = AtomicBool::new(false);
-        let (text, _) =
+        let (text, _, _) =
             aside(&url, login, &store, "ann", "btw", "gpt-test", Some("low"), "Work.", &input, &specs(&[], true, true), "s1", &stop, Duration::from_secs(10))
                 .unwrap();
         assert_eq!(text, "it builds");
@@ -2144,8 +2159,49 @@ pub(super) mod tests {
         let (url, _) = server(vec![Some(first), Some(answer("ok"))]);
         let r = turn(&url, dir.path(), &db(), "auto", &AtomicBool::new(false), |_| {});
         let told: Vec<&Vec<crate::agents::Limit>> = r.events.iter().filter_map(|e| if let AgentEvent::Limits(l) = e { Some(l) } else { None }).collect();
-        let five = crate::agents::Limit { name: "codex_five_hour".into(), used: 0.81, resets: 0, status: "allowed".into() };
+        let five = crate::agents::Limit { name: "native_five_hour".into(), used: 0.81, resets: 0, status: "allowed".into() };
         assert_eq!(told, [&vec![five]], "the second answer has no usage headers");
+    }
+
+    #[test]
+    fn a_compaction_s_and_a_side_question_s_plan_usage_is_told_too() {
+        // astra #10149: an answer of any kind says the plan's usage, not
+        // only the turn's
+        let head = |used: u32| {
+            format!("HTTP/1.1 200 OK\r\nx-codex-secondary-used-percent: {used}\r\nx-codex-secondary-window-minutes: 10080\r\nconnection: close\r\n\r\n")
+        };
+        let week = |used: f64| vec![crate::agents::Limit { name: "native_seven_day".into(), used, resets: 0, status: "allowed".into() }];
+        let dir = tempfile::tempdir().unwrap();
+        let full = serde_json::json!({"type": "response.completed", "response": {"usage": {"input_tokens": COMPACT_AT, "output_tokens": 5}}});
+        let call =
+            serde_json::json!({"type": "function_call", "call_id": "c1", "name": "shell", "arguments": serde_json::json!({"command": "echo hi"}).to_string()});
+        let (url, _) = server(vec![
+            Some(sse(&[serde_json::json!({"type": "response.output_item.done", "item": call}), full])),
+            Some(format!("{}{}", head(81), summed(&[], "the work so far"))),
+            Some(answer("ok")),
+        ]);
+        let r = turn(&url, dir.path(), &db(), "auto", &AtomicBool::new(false), |_| {});
+        assert_eq!(end(&r.events), (false, ""));
+        let told: Vec<&Vec<crate::agents::Limit>> = r.events.iter().filter_map(|e| if let AgentEvent::Limits(l) = e { Some(l) } else { None }).collect();
+        assert_eq!(told, [&week(0.81)], "only the compaction's answer has them");
+        let (url, _) = server(vec![Some(format!("{}{}", head(90), answer("aside")))]);
+        let login = &mut super::super::auth::Token("t".into());
+        let got = aside(
+            &url,
+            login,
+            &db(),
+            "ann",
+            "btw",
+            "gpt-test",
+            None,
+            "Work.",
+            &[],
+            &specs(&[], true, false),
+            "s1",
+            &AtomicBool::new(false),
+            Duration::from_secs(5),
+        );
+        assert_eq!(got.unwrap().2, week(0.9));
     }
 
     #[test]
@@ -3152,7 +3208,7 @@ pub(super) mod tests {
                 std::thread::sleep(Duration::from_millis(300));
                 stop.store(true, Ordering::Relaxed);
             });
-            assert!(matches!(m.request("turn", &set, b"{}", |_| {}), (Err(Error::Stopped), _)));
+            assert!(matches!(m.request("turn", &set, b"{}", |_| {}), (Err(Error::Stopped), _, _)));
         });
         assert_eq!(got.lock().unwrap().len(), 1);
         assert_eq!(requests(&store), ["ann | s1 | 0 | turn | gpt-test | NULL | 0 | 0 | 0 | 0 | 503 | stopped | 1"]);
@@ -3162,7 +3218,7 @@ pub(super) mod tests {
         m.store = &store;
         m.stop = &stop;
         m.login = &mut login;
-        assert!(matches!(m.request("turn", &set, b"{}", |_| {}), (Err(Error::Failed(_)), None)));
+        assert!(matches!(m.request("turn", &set, b"{}", |_| {}), (Err(Error::Failed(_)), None, _)));
         assert!(requests(&store).is_empty());
     }
 }
