@@ -259,12 +259,17 @@ pub fn collab_home() -> io::Result<PathBuf> {
     }
 }
 
-/// The user's home: HOME, else Windows' USERPROFILE, else the account's
-/// home from `std::env::home_dir` (on Unix, the passwd entry).
-/// `std::env::home_dir` reads no HOME on Windows, so collab finds the home
-/// here only.
+/// The user's home from the environment only: HOME, else Windows'
+/// USERPROFILE.
 pub fn user_home() -> Option<PathBuf> {
-    home_of(|v| std::env::var_os(v), std::env::home_dir)
+    home_of(|v| std::env::var_os(v), || None)
+}
+
+/// The account's home, as `std::env::home_dir` finds it (on Unix HOME,
+/// else the passwd entry). On Windows `home_dir` reads no HOME, so HOME
+/// and USERPROFILE come first there.
+pub fn account_home() -> Option<PathBuf> {
+    if cfg!(windows) { home_of(|v| std::env::var_os(v), std::env::home_dir) } else { std::env::home_dir() }
 }
 
 fn home_of(var: impl Fn(&str) -> Option<std::ffi::OsString>, account: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
@@ -395,11 +400,15 @@ mod tests {
                 _ => None,
             }
         };
+        let env = || None;
+        // user_home: the environment only, so no HOME is no ~/.collab
+        assert_eq!(home_of(vars(Some("/h"), Some("/p")), env), Some("/h".into()));
+        assert_eq!(home_of(vars(None, Some("/p")), env), Some("/p".into()));
+        assert_eq!(home_of(vars(None, None), env), None);
+        // account_home on Windows: the environment, then the account
         assert_eq!(home_of(vars(Some("/h"), Some("/p")), account), Some("/h".into()));
         assert_eq!(home_of(vars(None, Some("/p")), account), Some("/p".into()));
-        // no HOME on Unix: the passwd entry, as `std::env::home_dir` found it
         assert_eq!(home_of(vars(None, None), account), Some("/account".into()));
-        assert_eq!(home_of(vars(None, None), || None), None);
     }
 
     #[test]

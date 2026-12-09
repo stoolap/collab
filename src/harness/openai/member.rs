@@ -500,7 +500,7 @@ fn users() -> Option<String> {
     if cfg!(test) {
         return None;
     }
-    std::fs::read_to_string(crate::platform::paths::user_home()?.join(".claude/CLAUDE.md")).ok()
+    std::fs::read_to_string(crate::platform::paths::account_home()?.join(".claude/CLAUDE.md")).ok()
 }
 
 /// The member's brief, its place, and what the user tells every session,
