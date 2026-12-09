@@ -1064,7 +1064,7 @@ fn shown(m: &str) -> String {
 }
 
 /// A typed model as it is kept: anthropic/opus is Claude Code's opus, and
-/// the old OpenAI alias and the wrapper's codex/X are openai/X (tasks 1030, 1039).
+/// the old OpenAI alias and the wrapper's codex/X are openai/X.
 fn typed(m: &str) -> String {
     let m = harness::openai_of(m);
     harness::Kind::of(Some(&m)).features().typed(&m).to_owned()

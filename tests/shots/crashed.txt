@@ -1,5 +1,5 @@
 # ann's process ends on its own: its card is in the error tone and says
-# crashed, beside bob at work (923)
+# crashed, beside bob at work
 settle 3
 type "@ann run the tests"
 key Return

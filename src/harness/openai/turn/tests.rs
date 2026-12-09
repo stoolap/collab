@@ -491,7 +491,7 @@ fn a_full_context_is_compacted_before_the_next_request() {
         Some(summed(&[serde_json::json!({"type": "response.output_item.done", "item": thought})], "the work so far")),
         Some(answer("ok")),
     ]);
-    // a decision the user keeps comes back beside the summary (945)
+    // a decision the user keeps comes back beside the summary
     store.post(90_001, "semih", "say", "no sed", &store::About::default()).unwrap();
     store.toggle_kept(90_001).unwrap();
     let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
@@ -530,7 +530,7 @@ fn a_compaction_moves_to_the_instructions_as_they_are_now_kept_with_its_items_or
     let store = Session::new(db.clone()).unwrap();
     let old = vec![item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hi"}]}))];
     store.items_add("s1", &old).unwrap();
-    // a session from before its tools were kept (983)
+    // a session from before its tools were kept
     store.prompt_set("s1", "You are @alice.", None).unwrap();
     let (url, got) = server(vec![Some(summed(&[], "sum")), Some(summed(&[], "sum"))]);
     let mut login = super::super::auth::Token("t".into());
@@ -1188,7 +1188,7 @@ fn a_400_for_another_cause_keeps_the_images() {
     let (first, last) = (got[1]["input"].as_array().unwrap(), got[2]["input"].as_array().unwrap());
     assert_eq!(first[..], last[..first.len()], "the history goes as it was");
     assert!(kept(&store).iter().any(|i| i.contains("input_image")));
-    // new: a refusal that names another part sends nothing again (958)
+    // new: a refusal that names another part sends nothing again
     for param in ["tools[2]", "input[0].encrypted_content"] {
         let body = format!(r#"{{"error":{{"code":"subscription_sharing_unsupported_capability","param":"{param}"}}}}"#);
         let refused =

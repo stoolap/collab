@@ -67,7 +67,7 @@ pub(super) fn retained(store: &Session, items: &[Box<RawValue>], summary: Box<Ra
         }
     }
     let mut new: Vec<Box<RawValue>> = kept.into_iter().rev().map(|r| r.to_owned()).collect();
-    // The first message that carried the decisions may be gone (945).
+    // The first message that carried the decisions may be gone.
     let standing = crate::runtime::server::standing_decisions(store);
     if !standing.is_empty() {
         new.push(item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": standing}]})));
@@ -393,7 +393,7 @@ impl Member<'_> {
         let mut new = retained(self.store, &items[from..], summary);
         // the next request's prefix is new anyway: it takes the
         // instructions and tools as they are now, kept with the items or
-        // neither (950, 983)
+        // neither
         let web = web_offer(self.store, self.login.sign_in().as_deref(), &self.session);
         let fresh = Some((self.fresh)(web)).filter(|(i, t)| i != self.instructions || t.get() != self.specs.get());
         if let Some(user) = next {

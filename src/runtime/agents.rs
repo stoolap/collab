@@ -367,7 +367,7 @@ pub struct Agent {
     pub over: Vec<(i64, f64)>,
     /// An OpenAI member's requests and their tokens in its session: how
     /// many, input, cached and output, as openai_requests holds them after
-    /// its last request (tasks 943, 966).
+    /// its last request.
     pub tokens: [u64; 4],
     /// The session `tokens` count and its last request's id: a request
     /// reads only the rows after it.
@@ -1082,7 +1082,7 @@ impl Agent {
     }
 
     /// How a Claude Code member pays, as its process's init and its `claude
-    /// auth status` said; Unknown before its start (tasks 1072, 1114).
+    /// auth status` said; Unknown before its start.
     pub fn paid(&self) -> crate::store::Paid {
         self.init.as_ref().map_or(crate::store::Paid::Unknown, |i| i.paid(self.login))
     }

@@ -187,7 +187,7 @@ pub(super) fn kept_prompt(a: &mut Agent, hub: &Hub, session: &str) {
     if !a.last_compact && a.prompt_tokens.as_ref().is_some_and(|p| p.0 == session) {
         return;
     }
-    // a session from before prompts were kept (950) has none: read once too
+    // a session from before prompts were kept has none: read once too
     if let Ok(kept) = hub.write(|s| s.prompt_of(session)) {
         let parts = kept.map_or([0; 4], |(text, tools)| harness::openai::member::prompt_tokens(&text, tools));
         a.prompt_tokens = Some((session.to_owned(), parts));
@@ -256,7 +256,7 @@ pub(super) fn resets_at(secs: i64) -> String {
 }
 
 /// How a Claude Code member pays, as its process's init and its `claude
-/// auth status` said; Unknown before its start (tasks 1072, 1114).
+/// auth status` said; Unknown before its start.
 pub(super) fn claude_paid(a: &Agent) -> Paid {
     a.paid()
 }
@@ -345,7 +345,7 @@ impl App {
 
     /// Spend's provider sections, OpenAI then Claude, each of the login used
     /// now only: a plan's line and limits, or the API's dollars. An earlier
-    /// route's dollars stay kept and come back with it (tasks 1100, 1119).
+    /// route's dollars stay kept and come back with it.
     pub(super) fn spend_sections<'a>(&'a self, members: &[&Agent]) -> [(&'static str, Vec<SpendLine<'a>>); 2] {
         let text = |key, text: String, dim| SpendLine::Text { key, text, dim, warn: false };
         let limits = |company: &'static str| shown_limits(&self.limits).filter(move |l| limit_window(&l.name).0 == company).map(SpendLine::Limit);

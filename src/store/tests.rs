@@ -188,7 +188,7 @@ fn an_openai_conversation_is_kept_in_order_and_resumed() {
     s.items_of("s2", &mut got).unwrap();
     assert_eq!(got.iter().map(|i| i.get()).collect::<Vec<_>>(), [r#"{"n":"a"}"#, r#"{"n":"b"}"#]);
     assert_eq!(s.prompt_of("s2").unwrap(), kept("other", "[2]"));
-    // with new instructions and tools, both or neither (950, 983)
+    // with new instructions and tools, both or neither
     s.items_set("s2", &[raw(r#"{"n":"c"}"#)], Some(("you are @bob", "[4]")), None).unwrap();
     assert_eq!(s.prompt_of("s2").unwrap(), kept("you are @bob", "[4]"));
     s.db.execute("DROP TABLE openai_prompts", ()).unwrap();

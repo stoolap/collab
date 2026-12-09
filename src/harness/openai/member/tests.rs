@@ -1246,7 +1246,7 @@ fn a_rewind_forks_the_conversation_at_a_reply_and_keeps_the_old_one() {
     store.items_of("s2", &mut kept).unwrap();
     store.items_of("s1", &mut old).unwrap();
     assert_eq!((texts(&kept), texts(&old)), (texts(&all[..2]), texts(&all)), "the fork is kept, the old one stays whole");
-    // it goes on with the instructions and tools its prefix was sent with (950, 983)
+    // it goes on with the instructions and tools its prefix was sent with
     assert_eq!(store.prompt_of("s2").unwrap(), Some(("you are @ann".to_owned(), Some("[1]".to_owned()))));
     assert_eq!(store.request_route("s2").unwrap(), Some(auth::Route::Api));
     let (copy, _, _) = fork(&store, "s2", &at, || "copy-of-copy".into()).unwrap();
@@ -1275,7 +1275,7 @@ fn a_call_cut_by_collab_s_end_gets_its_output_on_resume() {
         r#"{"type":"function_call","call_id":"c2","name":"apply_patch","arguments":"{}"}"#,
         // a read keeps no row: it changed nothing, and goes again
         r#"{"type":"function_call","call_id":"c3","name":"read","arguments":"{}"}"#,
-        // an image read neither: the file is not read on resume (983)
+        // an image read neither: the file is not read on resume
         r#"{"type":"function_call","call_id":"c4","name":"view_image","arguments":"{\"path\":\"s.png\"}"}"#,
     ]
     .iter()

@@ -64,7 +64,7 @@ impl App {
         }
         let mut rows: Vec<Node<Msg>> = vec![ui::row().key("stats").role("omp.usage.stats").children(stats).into()];
         // a section per provider under its heading, of the login used now;
-        // one with nothing to show has none (tasks 1100, 1119)
+        // one with nothing to show has none
         for (company, section) in self.spend_sections(&members) {
             if section.is_empty() {
                 continue;

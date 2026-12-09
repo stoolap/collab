@@ -415,7 +415,7 @@ fn a_redirect_or_tee_into_the_worktree_is_a_change_refused() {
 
 #[test]
 fn in_collab_s_data_or_another_s_tree_only_a_read_runs() {
-    // What got through 706's rules
+    // commands an older rule set let through
     let data = Path::new("/home/u/.collab/p/1");
     let cwd = Path::new("/home/u/.collab/p/1/worktrees/bob");
     let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/home/u")), c);
@@ -441,7 +441,7 @@ fn in_collab_s_data_or_another_s_tree_only_a_read_runs() {
         "busybox rm ../../rules",
         "cd ../../main && cargo fmt",
         "find ../alice -delete",
-        // 715's review: a branch made, sed's w writing there
+        // a branch made, sed's w writing there
         "git -C ../alice branch foo",
         "sed -n 'w ../../rules' x",
         "sed 's/a/b/w ../../rules' x",
@@ -563,7 +563,7 @@ fn a_scratch_file_in_tmp_and_a_read_of_another_s_tree_go_on() {
 
 #[test]
 fn what_holds_the_data_main_and_another_s_branch_are_not_moved() {
-    // What got through 722's rules
+    // commands an older rule set let through
     let data = Path::new("/home/u/.collab/p/1");
     let cwd = Path::new("/home/u/.collab/p/1/worktrees/bob");
     let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/home/u")), c);

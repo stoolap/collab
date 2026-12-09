@@ -47,7 +47,7 @@ pub(crate) const FEATURES: Features = Features {
     models: &[],
     listed: Some(super::models::listed),
     versions: &[],
-    // kept as openai/<slug>: the prefix picks the program (tasks 944, 1039)
+    // kept as openai/<slug>: the prefix picks the program
     bare_aliases: false,
     diff_by_command: true,
     plan_price: Some("Using ChatGPT plan"),
@@ -397,7 +397,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     };
     let (instructions, specs) = match store.prompt_of(&session).map_err(io::Error::other)? {
         Some((kept, tools)) => (kept, kept_tools(tools)),
-        // a new session, or one from before they were kept (950)
+        // a new session, or one from before they were kept
         None => {
             let web = super::turn::web_offer(&store, login.as_ref().ok().and_then(|l| l.sign_in()).as_deref(), &session);
             let (fresh, specs) = (instructions(l.name, l.place, l.dir, &l.paths.root, web), self::tools(true, web));

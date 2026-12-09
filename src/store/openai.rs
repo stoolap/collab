@@ -435,7 +435,7 @@ impl Session {
 
     /// The last answered request of `session`'s main conversation (a side
     /// question's is not the conversation's): whether it was a compaction,
-    /// and its input, cached, output and reasoning tokens (tasks 966, 992).
+    /// and its input, cached, output and reasoning tokens.
     pub fn last_in(&self, session: &str) -> Result<LastRequest> {
         if let Some(last) = last_request(self.last_in.query((session,))?)? {
             // Detail is newer by id than the folded prefix.

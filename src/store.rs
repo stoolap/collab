@@ -1048,7 +1048,7 @@ impl Session {
     /// finished, and of the other tasks of their owners since the first of
     /// those claims, oldest first, each with its member's turn ends around
     /// it; and the parts kept of those given back (COST_PART): a start
-    /// rebuilds each task's cost from them (tasks 1093, 1103).
+    /// rebuilds each task's cost from them.
     pub fn held_claims(&self) -> Result<(Vec<HeldClaim>, CostParts)> {
         let mut rows = self.db.query(HELD_EVENTS, ())?;
         let mut held = Vec::new();

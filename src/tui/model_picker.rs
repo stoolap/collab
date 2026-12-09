@@ -154,7 +154,7 @@ impl App {
     /// Moves each member on the codex wrapper to OpenAI, with its thread,
     /// before any starts: signed in or not, as the wrapper
     /// starts no more. Its tasks, role, spend and what waits for it stay;
-    /// its first OpenAI start reads the thread once (964). One on the
+    /// its first OpenAI start reads the thread once. One on the
     /// group's model (`--model`) with a codex thread gets the OpenAI one
     /// as its own: the next start's `--model` is the wrapper's again.
     /// None starts before the move is kept, so a second

@@ -273,7 +273,7 @@ mod tests {
         assert!(f.accepts("openai/gpt-x") && !f.accepts("openai/gpt-y") && !f.accepts("openai/"));
     }
 
-    /// Pilot A's record (939) in codex-rs's `ModelsResponse` envelope, with
+    /// Pilot A's record in codex-rs's `ModelsResponse` envelope, with
     /// the fields it did not keep: `display_name` from the slug, and
     /// `visibility` "list" but for astra, "hide".
     fn listing() -> String {

@@ -20,7 +20,7 @@ fn a_models_company_names_its_harness() {
     assert_eq!(Kind::of(Some("anthropic/claude-opus-5-5")), Kind::Claude);
     assert_eq!(Kind::of(Some("opus")), Kind::Claude);
     assert_eq!(Kind::of(None), Kind::Claude);
-    // the wrapper's name and the old one, as collab runs them (1030, 1039)
+    // the wrapper's name and the old one, as collab runs them
     assert_eq!(crate::harness::openai_of("codex/gpt-6.2-astra"), "openai/gpt-6.2-astra");
     assert_eq!(crate::harness::openai_of("native/gpt-6.2-astra"), "openai/gpt-6.2-astra");
     assert_eq!(crate::harness::openai_of("anthropic/openai/x"), "anthropic/openai/x");

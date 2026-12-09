@@ -193,7 +193,7 @@ fn spend_asks_the_codex_program_only_for_a_plan_member() {
 fn a_codex_member_s_limits_model_and_spend_are_its_own() {
     // OpenAI's windows are another account's, named apart from Claude's
     assert_eq!((limit_name("seven_day"), limit_name("openai_seven_day")), ("Claude 7-day".into(), "OpenAI 7-day".into()));
-    // openai/X is collab's: none with no plan's list (tasks 1030, 1039)
+    // openai/X is collab's: none with no plan's list
     assert!(!known_model("openai/gpt-6.2-astra") && known_model("opus") && !known_model("openai/") && !known_model("gpt-6"));
     assert!(known_model("anthropic/opus") && !known_model("anthropic/unknown") && !known_model("anthropic/openai/custom"));
     let mut a = Agent::new("carol", std::env::temp_dir(), None, None);
@@ -1572,8 +1572,8 @@ fn budget_cost() {
     println!("{}: {allocs} allocations, {bytes} bytes, {took:?} per call", if load { "load" } else { "budget" });
 }
 
-/// Two members, alice and bob, and their tasks, for the tests of task
-/// 1103: the notices of the one acting (`me`, alice at first) kept as the
+/// Two members, alice and bob, and their tasks, for the tests of a task's
+/// cost: the notices of the one acting (`me`, alice at first) kept as the
 /// server keeps them and shown, apart in time from its turns.
 struct Works {
     app: App,
@@ -6309,7 +6309,7 @@ fn a_resume_that_fails_for_another_reason_keeps_the_session() {
 
 #[test]
 fn a_scheduled_task_held_for_one_removed_waits_for_anyone() {
-    // 739's review: held() has no scheduled tasks, so the sweep missed them
+    // held() has no scheduled tasks, so the sweep missed them
     let mut app = App::offline(&["alice"]);
     let mut t = String::new();
     app.hub.add_task_due("measure", "semih", None, &[], i64::MAX, Some((i64::MAX - 1, Some("carol"))), None, &mut t).unwrap();
@@ -6325,7 +6325,7 @@ fn a_member_spawned_on_a_model_is_kept_on_it() {
     let mut app = App::offline(&["alice"]);
     app.paths = Paths::new(dir.path().to_owned(), dir.path().join("sock"));
     app.paths.make_data().unwrap();
-    // openai/X runs on OpenAI, as the plan lists X (tasks 1030, 1039)
+    // openai/X runs on OpenAI, as the plan lists X
     use harness::openai::models::{self, Model};
     let home = tempfile::tempdir().unwrap();
     let astra = Model { slug: "gpt-6.2-astra".into(), display_name: "GPT-6.2 Astra".into(), window: None, priority: None };
@@ -6847,7 +6847,7 @@ fn a_sign_out_stops_the_openai_members_and_keeps_what_comes_for_them() {
     app.tell(0, 8, "[collab] #8 @bob wrote to you".into());
     assert!(app.held.is_empty() && !app.agents[0].signed_out && app.hub.signed_out().is_empty());
     assert_eq!(app.agents[0].queue.iter().map(|q| q.0).collect::<Vec<_>>(), [5, 7, 8]);
-    // a sign-in that ended on its own is not the person's: 970's window
+    // a sign-in that ended on its own is not the person's: a new sign-in window opens
     sign_out_fake(home.path(), false);
     let (reply, _rx) = mpsc::channel();
     app.agent_event(0, AgentEvent::LoginNeeded(harness::sign_in::Provider::Codex, harness::sign_in::Need::Ended, reply));

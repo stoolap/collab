@@ -73,7 +73,7 @@ pub enum Kind {
     #[default]
     Claude,
     /// A pick kept from the codex wrapper: it starts not, and collab moves
-    /// it to OpenAI at its start (tasks 1030, 1031).
+    /// it to OpenAI at its start.
     Wrapper,
     /// OpenAI's models run by collab itself, no program.
     OpenAi,

@@ -275,7 +275,7 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     let (tx, rx) = channel();
 
     // a decision the user keeps: in the new conversation's first message,
-    // not in the instructions, which stay the same for the session (945)
+    // not in the instructions, which stay the same for the session
     // kept in the store, past the hub's ids: a post would leave alice a
     // message behind, and her own post would wait for its read
     let keep = |id: i64, body: &str| {
@@ -317,7 +317,7 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     assert_eq!(f["prompt_cache_key"].get(), format!("\"{session}\""));
     assert_eq!((f["store"].get(), f["stream"].get()), ("false", "true"));
     // the function tools in one namespace, as preview-limitations asks; the
-    // first session of the sign-in tries the service's web search (985)
+    // first session of the sign-in tries the service's web search
     let tools: Value = serde_json::from_str(f["tools"].get()).unwrap();
     assert_eq!((tools.as_array().unwrap().len(), &tools[0]["type"], &tools[0]["name"]), (2, &Value::from("namespace"), &Value::from("functions")));
     assert_eq!(tools[1]["type"], "web_search");
@@ -564,7 +564,7 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
 
     // /compact: the first task of the session (/clear's above) stays word
     // for word, and the decisions the user keeps now come once, beside
-    // the summary (945); the compaction's request goes with the session's
+    // the summary; the compaction's request goes with the session's
     // instructions, the next with the new name's and the AGENTS.md as it
     // is now, changed while the member runs
     std::fs::write(root.join("AGENTS.md"), "Run the check first.").unwrap();
@@ -653,7 +653,7 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     a.kill();
 
     // a codex thread goes on from its rollout: its encrypted items, made
-    // for another client, are not sent; its messages are, in order (962)
+    // for another client, are not sent; its messages are, in order
     let day = codex.join("sessions/2026/12/07");
     std::fs::create_dir_all(&day).unwrap();
     let lines = [

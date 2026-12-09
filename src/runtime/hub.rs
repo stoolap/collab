@@ -633,7 +633,7 @@ impl Hub {
 
     /// Keeps what a member spent on task `task` it gave back, and how it
     /// paid: in the metrics table as collab's, not with the measurements
-    /// read (tasks 1093, 1094).
+    /// read.
     pub fn add_cost_part(&self, task: i64, value: f64, paid: crate::store::Paid) -> stoolap::Result<()> {
         self.lock().session.add_metric(task, SYSTEM, crate::store::COST_PART, value, Some("$"), None, paid.note()).map(drop)
     }

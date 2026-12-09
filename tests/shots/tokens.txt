@@ -1,4 +1,4 @@
-# An OpenAI member's tokens (tasks 943, 966), with MODEL=openai/gpt-6.2-sol:
+# An OpenAI member's tokens, with MODEL=openai/gpt-6.2-sol:
 # ann's turn goes to tokens.py's fake service, and the Spend sheet's line
 # for it counts its session's input, cached and output tokens and its
 # requests; its card in the Members window has its context's share
