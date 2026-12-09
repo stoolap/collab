@@ -179,7 +179,7 @@ fn close_reports_a_missing_listener_path_without_hanging() {
     open(&paths).unwrap().close().unwrap();
 }
 
-/// A forked child keeps the lock a moment after a close (task 1101):
+/// A forked child keeps the lock a moment after a close:
 /// a lock this process took last, `open` waits out; another process's
 /// lock says collab runs, at once.
 #[cfg(target_os = "linux")]
@@ -267,7 +267,6 @@ fn a_git_whose_group_cannot_be_ended_is_left_with_its_group_named() {
     let dir = tempfile::tempdir().unwrap();
     // the group kill (on Windows the job's) fails: git alone is killed,
     // and its shell and sleeps, as a fetch's remote helper, still run
-    // (astra #8969, #8996)
     let fail = |_| Err(io::Error::other("no kill"));
     let start = std::time::Instant::now();
     let ran = git_killed_by(dir.path(), &["-c", "alias.hang=!sleep 30 & sleep 30", "hang"], Duration::from_millis(300), None, fail);
@@ -313,7 +312,6 @@ fn a_job_goes_to_its_role_first_and_the_others_without_one() {
     assert_eq!(pick(&crew, Role::Reviewer, "cy"), "ann");
     crew.roles.retain(|(n, _)| n != "ann");
     // the role's member gone from the group: as if it had none
-    // (fable #8962)
     crew.names.retain(|n| n != "cy");
     assert_eq!(pick(&crew, Role::Reviewer, "bob"), "ann");
     crew.names.retain(|n| n != "dee");
@@ -340,7 +338,7 @@ fn at_equal_load_a_warm_openai_writer_precedes_a_cold_claude_writer() {
 
 /// At equal load a member on a plan goes first, then a warm one, then by
 /// name; the load still comes first. The same rule picks a reviewer and a
-/// taker (task 1122).
+/// taker.
 #[test]
 fn at_equal_load_a_member_on_a_plan_precedes_a_warm_one_on_the_api() {
     // its own database: "memory://" is one the process shares, and other
@@ -420,7 +418,7 @@ fn a_local_member_s_stop_ends_the_fetch_its_done_waits_on_and_the_task_stays() {
 }
 
 /// A rebase's failed check says check.back only when it gave its done
-/// task back; one held again already says check.fail (task 1103).
+/// task back; one held again already says check.fail.
 #[test]
 fn a_rebase_s_failed_check_says_back_only_when_it_gave_the_task_back() {
     let db = Database::open_in_memory().unwrap();

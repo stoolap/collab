@@ -64,15 +64,15 @@ impl Client {
         let r = c.recv();
         assert_eq!(r["id"], id);
         let brief = r["result"]["instructions"].as_str().unwrap();
-        // one collab runs has the brief in its system prompt, whole (task 698)
+        // one collab runs has the brief in its system prompt, whole
         if !mode.is_empty() {
             assert!(!brief.contains("You are @"), "{brief}");
             c.brief = brief.to_owned();
             return c;
         }
         assert!(brief.contains(&format!("@{name}")));
-        // a PR names no member, neither in its title nor in its body
-        // (semih #6262), and its body says nothing of collab
+        // a PR names no member, neither in its title nor in its body,
+        // and its body says nothing of collab
         assert!(brief.contains("names no member nor collab") && !brief.contains(&format!("({name})")) && !brief.contains("collab member:"), "{brief}");
         c.brief = brief.to_owned();
         c
@@ -100,7 +100,7 @@ impl Client {
     }
 
     /// Waits until collab has stored `who`'s leave, which another's read
-    /// does not show (task 696).
+    /// does not show.
     fn until_left(&mut self, who: &str) {
         let deadline = Instant::now() + Duration::from_secs(10);
         let sql = format!("SELECT id FROM messages WHERE kind = 'leave' AND body LIKE '@{who} left%'");
@@ -139,7 +139,7 @@ fn tools_are_listed() {
     m.send("tools/list", json!({}));
     let r = m.recv();
     let names: Vec<_> = r["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_owned()).collect();
-    // and it moves lines: collab answers its calls (task 1098)
+    // and it moves lines: collab answers its calls
     assert_eq!(
         names,
         ["read", "query", "post", "task", "claim", "done", "drop", "review", "ready", "restart", "title", "poll", "vote", "metric", "move_lines"]
@@ -275,7 +275,7 @@ fn a_long_gap_is_read_as_a_catch_up() {
 
 #[test]
 fn a_new_members_first_catch_up_keeps_to_its_budget() {
-    // task 945: a member new to a long history got every one of the user's
+    // A member new to a long history got every one of the user's
     // and every @all message whole, 268 KB for 7462 messages
     let g = group();
     let long = "x".repeat(300);
@@ -436,7 +436,7 @@ fn a_decision_the_person_keeps_is_in_every_brief_after() {
     }
     assert_eq!(g.hub.write(|s| s.toggle_kept(999)).unwrap(), None);
     let b = Client::join(&g, "bob");
-    // first: Claude Code cuts the instructions at INSTRUCTIONS_MAX chars (bob #4648)
+    // first: Claude Code cuts the instructions at INSTRUCTIONS_MAX chars
     let kept = format!("Standing decisions the user keeps; they hold until the user says otherwise:\n#{old} semih [say] no sed on files, ever\n\nYou are @bob");
     assert!(b.brief.starts_with(&kept), "{}", b.brief);
     assert!(b.brief.chars().count() <= collab::runtime::mcp::INSTRUCTIONS_MAX, "{}", b.brief.chars().count());
@@ -454,7 +454,7 @@ fn a_decision_the_person_keeps_is_in_every_brief_after() {
     assert!(longest.chars().count() + 600 <= collab::runtime::mcp::INSTRUCTIONS_MAX, "{}", longest.chars().count());
     let (t, _) = a.call("query", json!({"sql": "SELECT id FROM messages WHERE kept = true"}));
     assert_eq!(t, format!("id\n{old}"));
-    // kept past the room: each cut to its first line, the rest counted, the brief whole (Fable review 2, 3)
+    // kept past the room: each cut to its first line, the rest counted, the brief whole
     for _ in 0..30 {
         let id = g.hub.post("semih", "say", &"a long goal ".repeat(40)).unwrap();
         g.hub.write(|s| s.toggle_kept(id)).unwrap();
@@ -530,7 +530,7 @@ fn a_mention_wakes_a_waiter() {
 
 #[test]
 fn the_persons_word_to_no_member_ends_every_wait() {
-    // Fable review (#4699): it named no one, so no wait woke for it
+    // it named no one, so no wait woke for it
     let g = group();
     let mut a = Client::join(&g, "alice");
     let mut b = Client::join(&g, "bob");
@@ -552,7 +552,7 @@ fn the_persons_word_to_no_member_ends_every_wait() {
 
 #[test]
 fn a_member_collab_runs_ends_its_turn_instead_of_waiting() {
-    // its wait kept its turn going and every wake queued behind it (#4699)
+    // its wait kept its turn going and every wake queued behind it
     let g = group();
     let mut a = Client::managed(&g, "alice");
     let start = Instant::now();
@@ -939,7 +939,7 @@ fn a_plan_from_plan_mode_is_reviewed_then_waits_for_the_user() {
     assert!(planning());
     let (t, _) = a.call("read", json!({}));
     assert!(t.contains(&format!("@bob approved plan #{id} by @alice: sound\n- nit: name the module\nIt waits for the user's approval")), "{t}");
-    // no second post to the person: the plan itself reaches them (semih #6513)
+    // no second post to the person: the plan itself reaches them
     let (t, _) = c.call("read", json!({}));
     assert!(!t.contains("bob [review] @semih"), "{t}");
     let (t, err) = b.call("review", json!({"id": id, "plan": true, "approve": true, "note": "again"}));
@@ -1163,7 +1163,7 @@ fn a_post_waits_until_the_poster_has_read_the_others() {
     // bob has not read alice's plan to him: his post is refused and shows it
     let (t, err) = b.call("post", json!({"kind": "plan", "body": "I take the parser too"}));
     assert!(err && t.starts_with("Not posted:") && t.contains("alice [plan] @bob I take the parser"), "{t}");
-    // what it shows is read: the refusal says no read call is needed (alice #7477)
+    // what it shows is read: the refusal says no read call is needed
     assert!(t.contains("now marked read: no read call is needed"), "{t}");
     // having seen it, he posts again
     let (t, err) = b.call("post", json!({"kind": "plan", "body": "then I take the lexer"}));
@@ -1455,7 +1455,7 @@ fn a_fix_in_review_goes_to_the_same_reviewer_with_what_changed() {
 
 #[test]
 fn a_fix_after_a_send_back_shows_its_reviewer_only_what_changed() {
-    // task 779: the whole change again was 22k tokens of a reviewer's context
+    // The whole change again was 22k tokens of a reviewer's context
     let g = group();
     let root = g.paths.root.clone();
     let git = |args: &[&str]| {
@@ -1518,7 +1518,7 @@ fn a_fix_after_a_send_back_shows_its_reviewer_only_what_changed() {
             && t.contains("(again); @carol reviews it: look at the change, then call review with task 1 to approve it or send it back"),
         "{t}"
     );
-    // told who sent it back, where its findings are and what changed since (task 984)
+    // told who sent it back, where its findings are and what changed since
     let left = format!("(it was sent back at {second} by @bob: read #");
     let rest = format!(" for the findings; what changed since: git diff {second}..{third})");
     assert!(t.contains(&left) && t.contains(&rest), "{t}");
@@ -1526,7 +1526,7 @@ fn a_fix_after_a_send_back_shows_its_reviewer_only_what_changed() {
 
 #[test]
 fn a_review_handed_over_after_a_send_back_says_where_the_findings_are() {
-    // task 984: bob sends it back, alice fixes it, bob leaves before he
+    // Bob sends it back, alice fixes it, bob leaves before he
     // reviews the fix; carol is told what bob found and what changed since
     let g = group();
     let root = g.paths.root.clone();
@@ -1582,7 +1582,7 @@ fn a_review_handed_over_after_a_send_back_says_where_the_findings_are() {
 
 #[test]
 fn a_fix_after_a_failed_check_goes_to_the_member_who_sent_it_back() {
-    // task 984: collab's send-back of a failed check reviews no code; 978
+    // collab's send-back of a failed check reviews no code; 978
     // went to a new reviewer, who read it all again
     let g = group();
     let (_git, commit) = no_commit_repo(&g);
@@ -1651,7 +1651,7 @@ fn no_commit_repo(g: &Group) -> (impl Fn(&[&str]) -> String, impl Fn(&str) -> St
 
 #[test]
 fn a_task_done_with_no_commit_is_approved_with_nothing_to_merge() {
-    // task 988: a measurement or a cleanup goes through no merge step
+    // A measurement or a cleanup goes through no merge step
     let g = group();
     let (git, commit) = no_commit_repo(&g);
     // the project's check has no change to check: it would fail if it ran
@@ -1731,7 +1731,7 @@ fn a_task_done_with_no_commit_goes_back_to_its_reviewer_with_no_diff() {
 
 #[test]
 fn an_approval_as_a_no_commit_review_opens_merges_nothing() {
-    // nativereviewer #10221: the review opened, then no_commit was kept;
+    // The review opened, then no_commit was kept;
     // an approval between them took the branch's head as the task's
     let g = group();
     let (git, commit) = no_commit_repo(&g);
@@ -1754,7 +1754,7 @@ fn an_approval_as_a_no_commit_review_opens_merges_nothing() {
 
 #[test]
 fn a_no_commit_check_a_restart_cut_short_is_not_passed_by_an_earlier_one() {
-    // nativereviewer #10221: main's commit is the same for both dones
+    // main's commit is the same for both dones
     let g = group();
     let _ = no_commit_repo(&g);
     let mut a = Client::join(&g, "alice");
@@ -2197,14 +2197,14 @@ fn a_codex_reviewers_read_names_the_changes_command_not_its_diff() {
     git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x"]);
     git(&["checkout", "-q", "main"]);
     let mut a = Client::join(&g, "alice");
-    // Codex's compaction keeps a wake's text whole (Fable #7819 2.1): a
+    // Codex's compaction keeps a wake's text whole: a
     // OpenAI member's wake reads it as `read_for` makes it
     let _b = Client::join(&g, "bob");
     a.call("task", json!({"title": "lexer"}));
     a.call("claim", json!({"id": 1}));
     assert!(a.call("done", json!({"id": 1, "note": "x"})).0.contains("@bob reviews it"));
     // main moves on before bob reads: the command is against main's commit
-    // at the done, not its name, or it would show nothing (alice #7859)
+    // at the done, not its name, or it would show nothing
     git(&["merge", "-q", "--ff-only", "collab/alice"]);
     let t = server::read_for(&g.hub, "bob", true).unwrap();
     let cmd = t.split("run `").nth(1).and_then(|r| r.split('`').next()).unwrap_or_default();
@@ -2470,7 +2470,7 @@ fn a_task_given_back_carries_its_handoff_to_the_next_claimer() {
     assert_eq!(a.call("drop", json!({"id": 1, "note": note, "reopen": true})).0, "gave back task 1");
     let (t, _) = b.call("read", json!({}));
     assert!(t.contains(&format!("@alice gave back task 1 (one): {note}\n@bob: it is back on the board; claim it if you can take it.")), "{t}");
-    // bob is woken to take it (Fable review 4)
+    // bob is woken to take it
     let (t, _) = b.call("query", json!({"sql": "SELECT whom FROM messages WHERE kind = 'drop'"}));
     assert_eq!(t, "whom\nbob");
     let (t, err) = b.call("claim", json!({"id": 1}));
@@ -2703,7 +2703,7 @@ fn the_person_works_with_the_group_from_the_shell() {
     assert_eq!(shim::ask(&g.paths, "semih", "read", "1", "").unwrap(), "#3 collab [task] @alice added task 1: Fix the parser\n");
     assert!(shim::ask(&g.paths, "semih", "read", "", "").unwrap().starts_with("#1 collab [join] @alice joined\n#2 semih [say]"));
     assert!(shim::ask(&g.paths, "semih", "tasks", "", "").unwrap().contains("task 1 (open) Fix the parser"));
-    // `collab doctor`'s rows: a name and a count a line, nothing else (task 1078)
+    // `collab doctor`'s rows: a name and a count a line, nothing else
     let tables = shim::ask(&g.paths, "doctor", "tables", "", "").unwrap();
     assert!(tables.lines().any(|l| l == "messages 3") && tables.lines().any(|l| l == "tasks 1"), "{tables}");
     assert!(tables.lines().all(|l| l.split(' ').count() == 2 && l.rsplit_once(' ').unwrap().1.parse::<i64>().is_ok()), "{tables}");
@@ -2716,7 +2716,7 @@ fn the_person_works_with_the_group_from_the_shell() {
         assert_eq!(e.to_string(), why);
     }
     // a say is read to its length, its writing not ended, as a named pipe
-    // cannot end it (task 675); an older collab's, with no length, to its end
+    // cannot end it; an older collab's, with no length, to its end
     let mut s = ipc::connect(&g.paths.sock).unwrap();
     ipc::read_timeout(&s, Some(Duration::from_secs(5))).unwrap();
     s.write_all(b"collab-cli semih say 8\nhi\nthere").unwrap();
@@ -2814,7 +2814,7 @@ fn status_without_collab_reads_the_database() {
 
 /// A group served by collab's own binary (`collab serve`) over a git
 /// repository, so a restart is a real one: the process killed mid-work and
-/// a new one started on the same data (semih #7210).
+/// a new one started on the same data.
 struct Served {
     _home: tempfile::TempDir,
     _repo: tempfile::TempDir,

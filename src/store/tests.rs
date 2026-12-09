@@ -1,6 +1,6 @@
 use super::*;
 
-/// What a start's read of the held tasks' history costs (task 1103):
+/// What a start's read of the held tasks' history costs:
 /// 100,000 messages, a tenth of them claims, dones, send-backs and
 /// give-backs of 2,000 tasks, 20 of them not finished, by 4 members
 /// with 5,000 turns. N=0 gives the setup alone.
@@ -80,7 +80,7 @@ fn an_openai_call_is_kept_from_its_start_to_its_result() {
     assert!(open.is_empty());
 }
 
-/// Task 964, fable #10688: an OpenAI session's rows move to another
+/// An OpenAI session's rows move to another
 /// name in each table, all or none, also when collab ends mid-way; the
 /// member's requests count the same.
 #[test]
@@ -123,7 +123,7 @@ fn an_openai_session_moves_all_or_none() {
     assert_eq!((count(&s, "t2")[0], spent(&s)), (1, 1));
 }
 
-/// The cost of moving a long OpenAI session (fable #10688): 10,000
+/// The cost of moving a long OpenAI session: 10,000
 /// items, 20 MB. `cargo test --release -- --ignored openai_move_cost`.
 #[test]
 #[ignore]
@@ -156,7 +156,7 @@ fn an_openai_conversation_is_kept_in_order_and_resumed() {
     let got: Vec<&str> = got.iter().map(|i| i.get()).collect();
     assert_eq!(got, [r#"{"type":"message","n":1}"#, r#"{"type":"function_call","n":2}"#, r#"{"type":"function_call_output","n":3}"#]);
     // its instructions: none at first, then one in place of the last,
-    // each session its own (task 950)
+    // each session its own
     let kept = |i: &str, t: &str| Some((i.to_owned(), Some(t.to_owned())));
     assert_eq!(s.prompt_of("s1").unwrap(), None);
     s.prompt_set("s1", "you are @alice", Some("[1]")).unwrap();
@@ -198,7 +198,7 @@ fn an_openai_conversation_is_kept_in_order_and_resumed() {
     assert_eq!(got.iter().map(|i| i.get()).collect::<Vec<_>>(), [r#"{"n":"c"}"#], "the items went without their instructions");
 }
 
-/// A session's instructions kept before its tools were (task 983)
+/// A session's instructions kept before its tools were
 /// come with none: it goes on with the tools of then.
 #[test]
 fn paid_totals_from_the_request_rows_match_incremental_totals_after_reopen() {
@@ -342,7 +342,7 @@ fn the_spend_kept_before_the_base_loses_its_restart_jumps_once() {
     assert_eq!(read("SELECT cost FROM turns_uncorrected ORDER BY id"), [2.0, 20.0, 6.0, 20.5, 12.25, 12.75]);
     assert_eq!(read("SELECT value FROM metrics_uncorrected ORDER BY id"), [4.0, 1.5, 2.5, 6.75, 99.0]);
     // the turns kept before their tokens were count none, a new one its
-    // own (task 952)
+    // own
     let s = Session::new(db.clone()).unwrap();
     s.add_turn("alice", 13.0, 0.0, 0, [2, 300, 200, 30], None).unwrap();
     let day = chrono::Duration::days(1);

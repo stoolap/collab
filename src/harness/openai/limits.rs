@@ -13,7 +13,7 @@
 // limitations under the License.
 
 //! Temporary: delete this file when the service gives the plan's usage on
-//! its official path (semih #11117).
+//! its official path.
 //!
 //! The plan's limits for /spend, asked of an installed `codex` with its own
 //! sign-in: the only place collab starts the `codex` program. No member
@@ -50,7 +50,7 @@ fn limits(r: &Value) -> Vec<Limit> {
 
 /// A window by its length, as Claude Code's are named, with "codex_"
 /// before it: the codex program's account, kept apart from Claude's and
-/// from an OpenAI member's ("openai_", astra #10149).
+/// from an OpenAI member's ("openai_").
 fn window_name(mins: u64) -> String {
     match mins {
         300 => "codex_five_hour".into(),
@@ -60,7 +60,7 @@ fn window_name(mins: u64) -> String {
 }
 
 /// The plan's limits now, asked of a `codex app-server` of its own, for
-/// /spend (semih #7431). It opens no thread, so it uses none of the plan;
+/// /spend. It opens no thread, so it uses none of the plan;
 /// one that does not answer in `wait` is stopped. `codex` is its program:
 /// "codex", or a test's.
 pub fn read_limits(codex: &str, wait: Duration) -> io::Result<Vec<Limit>> {

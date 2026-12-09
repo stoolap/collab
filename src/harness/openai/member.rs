@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! An OpenAI member as collab drives it (task 883): no process, a thread
+//! An OpenAI member as collab drives it: no process, a thread
 //! of its own that runs each turn (`turn`), told what to do on a channel.
 //! /stop sets its stop flag, which the stream and a running command read;
 //! its end ends the thread, and a panic in a turn ends only this member.
@@ -39,7 +39,7 @@ use crate::harness::{Answer, Features, Harness, Launch, SideAnswer, SideQuestion
 use crate::runtime::agents::AgentEvent;
 use crate::store::{self, Session};
 
-/// Its models are the ones the signed-in plan lists (task 941): with no
+/// Its models are the ones the signed-in plan lists: with no
 /// sign-in, the pickers show none and `accepts` takes none.
 pub(crate) const FEATURES: Features = Features {
     prefix: "openai/",
@@ -61,7 +61,7 @@ pub(crate) const FEATURES: Features = Features {
 
 /// The name a request's `model` field carries: a kept model without its
 /// "openai/", or its old alias: a session begun on either goes on
-/// with the same bytes (task 1039).
+/// with the same bytes.
 fn slug(model: &str) -> &str {
     model.strip_prefix(FEATURES.prefix).or_else(|| model.strip_prefix(crate::store::openai_migration::OLD_MODEL)).unwrap_or(model)
 }
@@ -90,7 +90,7 @@ fn windows(slug: &str, route: auth::Route) -> (Option<u64>, Option<&'static str>
 }
 
 /// How the OpenAI member works, before its brief: the model has no other
-/// instructions. Simplified Technical English (#8724).
+/// instructions. Simplified Technical English.
 const BASE: &str = "You are a coding agent in a terminal. You work in a git worktree.\n\
 - Use the shell tool to read files, search, build and test.\n\
 - Use the apply_patch tool for each file edit. Do not edit files with the shell.\n\
@@ -129,7 +129,7 @@ impl Tools for Collab {
     }
 }
 
-/// The tools a session keeps sending: `kept`, or those of before task 983
+/// The tools a session keeps sending: `kept`, or those of before view_image
 /// (no view_image) if it kept none or they are not JSON.
 fn kept_tools(kept: Option<String>) -> Box<RawValue> {
     kept.and_then(|t| RawValue::from_string(t).ok()).unwrap_or_else(|| tools(false, false))
@@ -166,7 +166,7 @@ pub struct OpenAi {
     cut: Arc<AtomicU64>,
     /// Its mode as collab said last: a send's planning, or the mode set
     /// since. Its turn reads it at each call, so a plan approved during
-    /// the turn lets the next call write (task 993).
+    /// the turn lets the next call write.
     live: Arc<Live>,
     sent: u64,
     thread: Option<JoinHandle<()>>,
@@ -206,7 +206,7 @@ struct Own {
     /// its session's last answer's, 0 after a compaction or with none.
     context: u64,
     /// turn::Member's `estimate`: what its conversation holds while no
-    /// answer has measured it (task 963).
+    /// answer has measured it.
     estimate: u64,
     /// A full context compacts itself: turn::Member's `auto`.
     auto: bool,
@@ -413,7 +413,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     let thread_name = format!("openai-{}", l.name);
     // the conversation it goes on with, unmeasured until its first answer:
     // a full one compacts before its first request, not after the service
-    // refuses it (task 963)
+    // refuses it
     let estimate = estimated_context(&instructions, &specs, &items);
     let mut own = Own {
         name: l.name.to_owned(),
@@ -454,7 +454,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
             },
             None => None,
         };
-        // the models the plan lists, once as it starts (fable #9487): a
+        // the models the plan lists, once as it starts: a
         // failure keeps the list before; a login's or the service's shows
         // in its first turn
         if own.login.route() == auth::Route::Plan {
@@ -529,12 +529,12 @@ fn instructions_at(name: &str, place: &str, dir: &Path, root: &Path, web: bool, 
 const AGENTS_HEAD: &str = "\n\nThe project's own instructions (its AGENTS.md):\n\n";
 
 /// Bytes per token, as o200k_base counts collab's own instructions (4.1
-/// to 4.9) and tools' JSON (4.13) (task 1012): an estimate's only ratios.
+/// to 4.9) and tools' JSON (4.13): an estimate's only ratios.
 const TEXT_BYTES_PER_TOKEN: f64 = 4.3;
 const JSON_BYTES_PER_TOKEN: f64 = 4.1;
 
 /// The tokens `bytes` of text, or of JSON, take, estimated from their size:
-/// collab's one estimate (fable #10617). Not for images or encrypted
+/// collab's one estimate. Not for images or encrypted
 /// reasoning, whose tokens are not in proportion to their bytes: those
 /// [`estimated_context`] counts as codex does.
 pub fn estimated_tokens(bytes: usize, json: bool) -> u64 {
@@ -542,8 +542,8 @@ pub fn estimated_tokens(bytes: usize, json: bool) -> u64 {
 }
 
 /// The tokens a session's kept prompt takes, estimated from its size: its
-/// system prompt, AGENTS.md, skill list and tools (task 1012). The
-/// conversation is not read (fable #10612).
+/// system prompt, AGENTS.md, skill list and tools. The
+/// conversation is not read.
 pub fn prompt_tokens(instructions: &str, tools: Option<String>) -> [u64; 4] {
     let end = instructions.len();
     // the skills last, after an AGENTS.md that may quote their intro: a
@@ -571,7 +571,7 @@ const IMAGE_BYTES: usize = 7373;
 /// item's JSON with its images and encrypted reasoning taken out, an image
 /// at IMAGE_BYTES, encrypted reasoning at 3/4 of its length less 650 bytes,
 /// at 4 bytes a token. The item's keys and escapes count too, so it errs
-/// high a little: a compaction a little early, never a refusal (task 963).
+/// high a little: a compaction a little early, never a refusal.
 pub(super) fn estimated_context(instructions: &str, specs: &RawValue, items: &[Box<RawValue>]) -> u64 {
     estimated_tokens(instructions.len(), false) + estimated_tokens(specs.get().len(), true) + items.iter().map(|i| estimated_item(i)).sum::<u64>()
 }
@@ -785,7 +785,7 @@ fn run(
         let model = model.or_else(|| own.model.clone());
         let effort = effort.or_else(|| own.effort.clone());
         // the turn borrows `own` whole: the mode is its own; plan mode over
-        // it is `own.live`, which each call reads (task 993)
+        // it is `own.live`, which each call reads
         let mode = own.mode.clone();
         let Some(model) = model.as_deref().map(slug) else {
             emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: "no model: pick openai/<model>".into() });
@@ -856,7 +856,7 @@ fn turn(
     // rewind point at its end; it gives the screen the model's window
     let mut end = None;
     let window = set.window.unwrap_or(0);
-    // the screen's share of it from the turn's first request (task 966)
+    // the screen's share of it from the turn's first request
     if window > 0 {
         emit(AgentEvent::Window(window));
     }
@@ -867,7 +867,7 @@ fn turn(
     // a new conversation begins with the decisions the user keeps, as a
     // wrapped member's `initialize` gives them: an item of their own, kept
     // before it is sent, so the instructions stay the same bytes for the
-    // session and a compaction can put them anew (task 945); one kept
+    // session and a compaction can put them anew; one kept
     // later comes as its notice in a read
     // one not kept ends the turn before any request: the next goes again
     let mut kept = Ok(());
@@ -934,8 +934,8 @@ const GUESS_TIME: Duration = Duration::from_secs(20);
 const GUESS_WORDS: usize = 20;
 
 /// After a turn the person's message started: one request, as a side
-/// question's, for `human`'s next message, which the empty composer offers
-/// (task 978). Nothing of it is kept but its row. It ends at `hint`; a
+/// question's, for `human`'s next message, which the empty composer offers.
+/// Nothing of it is kept but its row. It ends at `hint`; a
 /// failure, an empty or a long answer, and a plan whose usage is low this
 /// run or at 80% in a window give none, and nothing else happens.
 fn guess(own: &mut Own, human: &str, set: &Settings, items: &mut Vec<Box<RawValue>>, hint: &AtomicBool, emit: &mut dyn FnMut(AgentEvent)) {
@@ -1016,7 +1016,7 @@ impl Harness for OpenAi {
         // a guess still asked is of no use now
         self.hint.store(true, Ordering::SeqCst);
         // set here, in collab's order of sends and modes: a send still in
-        // the channel takes no approval back (task 993)
+        // the channel takes no approval back
         self.live.planning.store(turn.planning, Ordering::SeqCst);
         self.tell(Cmd::Send {
             seq: self.sent,

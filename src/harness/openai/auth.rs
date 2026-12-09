@@ -12,9 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! An OpenAI member's login (task 933, semih #9295): a Sign in with ChatGPT
+//! An OpenAI member's login: a Sign in with ChatGPT
 //! token, which its requests carry to the Responses API at api.openai.com.
-//! `collab login codex` (task 932, oauth.rs) gives the token.
+//! `collab login codex` (oauth.rs) gives the token.
 
 use std::ffi::OsString;
 use std::sync::atomic::AtomicBool;
@@ -94,7 +94,7 @@ pub trait Login: Send {
         write()
     }
     /// What names this sign-in, the same over its refreshes: what the
-    /// service said of a tool is kept under it (task 985). None when
+    /// service said of a tool is kept under it. None when
     /// signed out.
     fn sign_in(&self) -> Option<String> {
         Some(String::new())
@@ -524,8 +524,8 @@ mod tests {
         assert!(replacement.access(&stop).is_err(), "the old API login must not start a request");
     }
 
-    /// The user's saved key and OPENAI_API_KEY never reach a test (task
-    /// 1061): a child test process gets a collab home with a marker key and
+    /// The user's saved key and OPENAI_API_KEY never reach a test:
+    /// a child test process gets a collab home with a marker key and
     /// the marker in its environment, and no credential read sees either.
     #[test]
     fn a_test_never_reads_the_users_api_key() {

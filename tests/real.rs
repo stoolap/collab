@@ -42,7 +42,7 @@ fn main() {
     let ignored = args.iter().any(|a| a == "--ignored" || a == "--include-ignored");
     // `cargo nextest` lists a binary's tests with libtest's `--list
     // --format terse`, the ignored ones apart with `--ignored`: this one
-    // test is an ignored one (task 1123)
+    // test is an ignored one
     if args.iter().any(|a| a == "--list") {
         if ignored {
             println!("smoke: test");

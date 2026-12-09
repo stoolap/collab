@@ -48,7 +48,7 @@ impl App {
     }
 
     /// Whether a card stands in the composer's place, as Claude Code's
-    /// question does (semih #5900): a permission ask or a poll is open and
+    /// question does: a permission ask or a poll is open and
     /// nothing is written, no panel or search over it.
     pub(super) fn card(&self) -> bool {
         self.panel.is_none() && self.searching.is_none() && self.input.is_empty() && (!self.asks.is_empty() || self.ballot().is_some())
@@ -130,8 +130,8 @@ impl App {
         picker(Line::from(head), &question, &options, at, keys, width)
     }
 
-    /// The oldest permission ask over the composer as Claude Code's
-    /// (semih #5872): who asks, its call, the answers numbered with ❯ on
+    /// The oldest permission ask over the composer as Claude Code's:
+    /// who asks, its call, the answers numbered with ❯ on
     /// the one ↑↓ moved to, and its keys; each row with the answer it is
     /// of (from 1), for its click. With something written, Ctrl's keys.
     pub(super) fn ask_lines(&self, width: u16) -> Vec<(Line<'static>, Option<usize>)> {
@@ -153,7 +153,7 @@ impl App {
     }
 
     /// The poll card (ballot_lines), each option's rows a click voting it
-    /// (a Mac's Option is no Alt in most terminals, semih #5845), each tab
+    /// (a Mac's Option is no Alt in most terminals), each tab
     /// a click going to its poll; the cursor after a why being written.
     fn draw_ballot(&self, f: &mut Frame, area: Rect) {
         let Some((id, ..)) = self.ballot() else { return };
@@ -184,7 +184,7 @@ impl App {
 
     /// The oldest permission ask (ask_lines), each answer's rows a click
     /// answering with it; the poll under it (behind the ask it was never
-    /// seen, semih #5843).
+    /// seen).
     pub(super) fn draw_ask(&self, f: &mut Frame, area: Rect) {
         let Some(&ix) = self.asks.front() else { return self.draw_ballot(f, area) };
         let lines = fit(self.ask_lines(area.width), area.height as usize);
@@ -230,7 +230,7 @@ impl App {
         // the files, the picked one in view
         let skip = pick.saturating_sub(left.height.saturating_sub(1) as usize);
         // a path too long for the column keeps its end, the file's name,
-        // after "…" (Fable #12); the border takes a cell
+        // after "…"; the border takes a cell
         let room = (left.width as usize).saturating_sub(1);
         let names: Vec<Line> = files
             .iter()
@@ -285,7 +285,7 @@ impl App {
             }
         }
         // a commit's scrolls, as far as its last line on the panel's last
-        // row (Fable #9); a task's keeps its picked line in view
+        // row; a task's keeps its picked line in view
         let end = lines.len().saturating_sub(right.height as usize);
         let top = if id.is_some() {
             at.saturating_sub(right.height.saturating_sub(1) as usize)
@@ -343,7 +343,7 @@ impl App {
         let foot = if self.noting.is_some() { 2 } else { 1 };
         let [body, foot_area] = Layout::vertical([Constraint::Min(1), Constraint::Length(foot)]).areas(inner);
         // wrapped here, not by the Paragraph, so the picked row's place is
-        // counted in the rows drawn (Fable #7): prose at its words under its
+        // counted in the rows drawn: prose at its words under its
         // indent, code cut at the width
         let width = (body.width as usize).saturating_sub(1).max(1);
         let rows = |l: &str, code: bool| -> Vec<String> {
@@ -594,7 +594,6 @@ impl App {
             }
         }
         // the wheel and PgDn scroll the change as far as its last line
-        // (semih #6027)
         let end = lines.len().saturating_sub(right.height as usize).min(u16::MAX as usize) as u16;
         self.panel_end.set(end);
         f.render_widget(Paragraph::new(lines).scroll((scroll.min(end), 0)), right.inner(ratatui::layout::Margin { horizontal: 1, vertical: 0 }));
@@ -602,7 +601,7 @@ impl App {
 
     /// Where the terminal's Members window opens: on the model the member
     /// picked in it runs on; tern's keeps 0. Each opening reads the kept
-    /// sign-in once, for its rows; a frame reads none (task 1017).
+    /// sign-in once, for its rows; a frame reads none.
     pub(super) fn members_at(&mut self) -> u16 {
         self.sign_read();
         if self.tern {
@@ -952,7 +951,7 @@ impl App {
             .map(|(n, (_, a))| {
                 let (dot, color) = dot(a);
                 let mut line = Line::from(vec![Span::styled(format!("{dot} "), Style::default().fg(color)), Span::raw(format!("@{}", a.name))]);
-                // its role, dim after its name (semih #9056)
+                // its role, dim after its name
                 if let Some(r) = self.hub.role(&a.name) {
                     line.push_span(Span::styled(format!(" {}", r.name()), dim));
                 }
@@ -1190,7 +1189,7 @@ impl App {
             Some((.., text)) => Paragraph::new(text.clone()).wrap(Wrap { trim: false }),
             None => Paragraph::new(Line::styled("nothing to copy yet", dim)),
         };
-        // PgDn and the wheel scroll it as far as its last line (Fable #9)
+        // PgDn and the wheel scroll it as far as its last line
         let end = preview.line_count(right.width).saturating_sub(right.height as usize).min(u16::MAX as usize) as u16;
         self.panel_end.set(end);
         f.render_widget(preview.scroll((scroll.min(end), 0)), right);
@@ -1225,7 +1224,7 @@ impl App {
             .collect();
         f.render_widget(Paragraph::new(rows).block(Block::default().borders(Borders::RIGHT).border_style(dim)), left);
         let Some(a) = members.get(picked) else { return };
-        // an OpenAI member's: its last request's tokens (task 992)
+        // an OpenAI member's: its last request's tokens
         let requested = requested(a, self.route(a));
         let saved = self.usages.get(&a.name).or(requested.as_ref());
         let mut lines = Vec::new();

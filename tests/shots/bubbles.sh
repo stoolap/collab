@@ -1,5 +1,5 @@
 # a member's short answer and a long one with a code block, a table and a
-# list, in one conversation with the person (task 1029): the bubbles in the
+# list, in one conversation with the person: the bubbles in the
 # stream, then in My messages
 post() { sh "$SHOTS/mcp.sh" ann post "{\"kind\":\"$1\",\"body\":\"$2\"}"; }
 said() { "$COLLAB" read -n 10 | sed -n 's/^#\([0-9]*\) ann \[.*/\1/p' | tail -1; }

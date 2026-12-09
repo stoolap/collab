@@ -97,7 +97,7 @@ fn member_on_session(
 /// In the child process it starts, true; else runs `test` there alone and
 /// false. A closed engine's file lock lives on in a child another test
 /// thread forks until it execs, so a test that closes its file database
-/// and opens it on a new engine runs where no other test forks (task 1116).
+/// and opens it on a new engine runs where no other test forks.
 fn alone(test: &str) -> bool {
     const CHILD: &str = "COLLAB_TEST_ALONE";
     if std::env::var_os(CHILD).is_some() {
@@ -304,7 +304,7 @@ fn a_new_attachment_names_the_image_tool_only_if_the_session_has_it() {
     }
 }
 
-/// semih #9966: after a turn @semih's post started, one request on the
+/// After a turn @semih's post started, one request on the
 /// conversation with the ask last guesses their next message: the
 /// same instructions, tools and cache key, no tool call. The
 /// conversation does not keep the ask: the next turn sends none.
@@ -345,7 +345,7 @@ fn a_turn_the_person_started_ends_with_a_guess_at_their_next_message() {
     assert_eq!(kinds, ["turn", "suggest", "turn"]);
 }
 
-/// Task 993: plan mode holds while collab says so, and ends as the
+/// Plan mode holds while collab says so, and ends as the
 /// person approves, also for a send already in the channel.
 #[test]
 fn a_plan_sent_back_still_refuses_a_write_and_an_approved_one_does_not() {
@@ -357,7 +357,6 @@ fn a_plan_sent_back_still_refuses_a_write_and_an_approved_one_does_not() {
     let (mut n, events, dir, go) = member_at(&url, Some("openai/gpt-test"), db);
     let plan = Turn { planning: true, ..NO_MODEL };
     // its own mode plan, as for one started while its plan waits
-    // (astra #10251)
     n.set_mode("plan").unwrap();
     drop(go);
     n.send("plan it", &plan).unwrap();
@@ -493,7 +492,7 @@ fn signing_in_with_an_api_key_does_not_resume_a_waiting_plan_request() {
     assert_eq!(pending.route(), auth::Route::Api);
 }
 
-/// astra, task 1006: a member's sign-in request says why, as its
+/// A member's sign-in request says why, as its
 /// login failed: none kept, or one that can no longer be used (a
 /// refused refresh: login's tests give its failure that need).
 #[test]
@@ -521,7 +520,7 @@ fn a_sign_in_request_says_why() {
     }
 }
 
-/// astra #10085: a guess whose sign-in ended asks nobody to sign in,
+/// A guess whose sign-in ended asks nobody to sign in,
 /// sends nothing and keeps no request.
 #[test]
 fn a_guess_never_asks_for_a_sign_in() {
@@ -543,7 +542,7 @@ fn a_guess_never_asks_for_a_sign_in() {
     assert_eq!(kinds, ["turn"]);
 }
 
-/// fable #9997: once the plan's usage limit refused a request of this
+/// Once the plan's usage limit refused a request of this
 /// run, its service's members guess no more.
 #[test]
 fn no_guess_once_the_plan_s_usage_is_low() {
@@ -580,9 +579,9 @@ impl Login for Named {
     }
 }
 
-/// task 987: while a window of the plan was last told at 80% or over,
+/// While a window of the plan was last told at 80% or over,
 /// no guess; an answer that tells only another window keeps it so;
-/// one that tells it less starts them again (astra #10862). Another
+/// one that tells it less starts them again. Another
 /// sign-in's usage does not stop them.
 #[test]
 fn no_guess_while_a_plan_window_is_at_80_percent() {
@@ -744,7 +743,7 @@ fn the_instructions_hold_the_project_s_agents_md() {
     let web = instructions_at("ann", "", dir.path(), root.path(), true, Some(home.path()));
     assert_eq!(web.replacen(WEB, "", 1), said);
     assert!(web.starts_with(&format!("{BASE}{WEB}\n\n")));
-    // the user's skills come after it (task 986)
+    // the user's skills come after it
     let at = home.path().join(".claude/skills/pin");
     std::fs::create_dir_all(&at).unwrap();
     std::fs::write(at.join("SKILL.md"), "---\nname: pin\ndescription: Pin a run.\n---\n").unwrap();
@@ -752,7 +751,7 @@ fn the_instructions_hold_the_project_s_agents_md() {
     let list = super::super::skills::list(Some(home.path()), dir.path(), root.path()).unwrap();
     assert!(said.ends_with(&format!("worktree rules\n\n{list}")), "{said}");
     assert!(list.ends_with(&format!("- pin: Pin a run. ({})", at.join("SKILL.md").display())));
-    // its parts by size for the Context window (task 1012), the skills
+    // its parts by size for the Context window, the skills
     // found after an AGENTS.md that quotes their intro
     assert_eq!((estimated_tokens(43, false), estimated_tokens(41, true)), (10, 10));
     let est = |bytes: usize, json: bool| estimated_tokens(bytes, json);
@@ -766,7 +765,7 @@ fn the_instructions_hold_the_project_s_agents_md() {
         [est(system, false), est(AGENTS_HEAD.len() + doc.len(), false), est(2 + list.len(), false), est(23, true)]
     );
     // a quote with no list after it is AGENTS.md's, and a split by a
-    // character of two or more bytes is no panic (astra #10686)
+    // character of two or more bytes is no panic
     std::fs::remove_dir_all(&at).unwrap();
     for doc in [format!("€\n\n{}", super::super::skills::INTRO), format!("€\n\n{} and more", super::super::skills::INTRO)] {
         std::fs::write(dir.path().join("AGENTS.md"), &doc).unwrap();
@@ -822,10 +821,10 @@ fn kinds(db: &stoolap::Database) -> Vec<String> {
     out.lines().skip(1).filter(|l| !l.starts_with('(')).map(|l| l.trim().to_owned()).collect()
 }
 
-/// Task 963: a conversation it goes on with (a codex thread, a session
+/// A conversation it goes on with (a codex thread, a session
 /// after a restart) is estimated before its first request: one past
 /// 90% of the window compacts first, not after a refusal; near the
-/// line, 89% does not, 91% does (fable #10617).
+/// line, 89% does not, 91% does.
 #[test]
 fn a_full_conversation_it_goes_on_with_compacts_before_its_first_request() {
     use super::super::turn::WINDOW;
@@ -843,10 +842,10 @@ fn a_full_conversation_it_goes_on_with_compacts_before_its_first_request() {
     }
 }
 
-/// Task 963: one larger than the window: the compaction's own request
+/// One larger than the window: the compaction's own request
 /// leaves the oldest user turns out until it fits, so no request is
 /// refused; after it, a restart estimates the summary and does not
-/// compact again (fable #10617, 4).
+/// compact again.
 #[test]
 fn one_larger_than_the_window_is_compacted_in_a_request_that_fits() {
     use super::super::turn::WINDOW;
@@ -881,7 +880,7 @@ fn first_request(got: &std::sync::Mutex<Vec<serde_json::Value>>) -> (u64, Vec<se
     (size, sent["input"].as_array().unwrap().clone())
 }
 
-/// astra #10714: a conversation that fills the window to the token
+/// A conversation that fills the window to the token
 /// leaves room for the ask for a summary in its first request.
 #[test]
 fn a_conversation_that_fills_the_window_is_cut_for_the_ask_too() {
@@ -901,7 +900,7 @@ fn a_conversation_that_fills_the_window_is_cut_for_the_ask_too() {
     assert!(size <= WINDOW && input.len() == 4, "{size} tokens in {} items", input.len());
 }
 
-/// astra #10714: one user turn whose tool output is past the window
+/// One user turn whose tool output is past the window
 /// alone: the output is cut before the first request, its call kept
 /// with it.
 #[test]
@@ -929,9 +928,9 @@ fn one_turn_past_the_window_has_its_output_cut_before_the_first_request() {
     assert!(input[2]["output"].as_str().unwrap().len() < 100, "{}", input[2]["output"]);
 }
 
-/// Task 963: /stop while the compaction before the first request
+/// /stop while the compaction before the first request
 /// runs ends the turn with the conversation as it was kept; the next
-/// start decides the same (fable #10617, 6).
+/// start decides the same.
 #[test]
 fn a_stop_in_the_compaction_before_the_first_request_keeps_the_conversation() {
     use super::super::turn::WINDOW;
@@ -967,7 +966,7 @@ fn a_stop_in_the_compaction_before_the_first_request_keeps_the_conversation() {
     assert_eq!(kinds(&db).iter().filter(|k| *k == "compact").count(), 2, "{:?}", kinds(&db));
 }
 
-/// What the estimate costs a member's start (task 963, fable #10617 5):
+/// What the estimate costs a member's start:
 /// a 1 MB conversation of text, tool calls and reasoning, and a 20 MB
 /// one that holds 16 images of 1 MB too. Run alone:
 /// cargo test --release estimate_cost -- --ignored --nocapture
@@ -1053,7 +1052,7 @@ fn a_codex_thread_goes_on_from_its_rollout_read_once() {
     let (_, _, gone) = resume(&store, home.path(), Some("t3"), || "new".into()).unwrap();
     assert_eq!(gone.as_deref(), Some("thread t3 holds no message"));
     // back on codex, the OpenAI rows move to a name of their own: the
-    // next move reads the thread again, with what codex added (task 964)
+    // next move reads the thread again, with what codex added
     store.openai_move("t1", "t1~openai-1").unwrap();
     let mut moved = Vec::new();
     store.items_of("t1~openai-1", &mut moved).unwrap();
@@ -1071,7 +1070,7 @@ fn a_codex_thread_goes_on_from_its_rollout_read_once() {
     assert_eq!(kept.len(), 3);
 }
 
-/// Task 964, astra #10730: a codex thread moved to OpenAI goes to the
+/// A codex thread moved to OpenAI goes to the
 /// service once in its first request, the OpenAI answer is kept across
 /// a restart, and moved aside, the thread is read again with what codex
 /// added after it, without the OpenAI turns.
@@ -1118,7 +1117,7 @@ fn a_thread_moved_to_openai_is_sent_once_and_its_openai_turns_kept() {
     assert_eq!(kept.len(), 6, "the OpenAI turns stay saved");
 }
 
-/// Task 1039: a session begun on the old "native/X" goes on as
+/// A session begun on the old "native/X" goes on as
 /// "openai/X" with the same model, instructions, tools and cache key,
 /// its conversation the one before and the new turn after it.
 #[test]
@@ -1174,7 +1173,7 @@ fn a_migrated_disk_session_replays_its_raw_items_and_cache_key() {
     assert!(got[0]["_raw"].as_str().unwrap().contains(item));
 }
 
-/// Task 1099: a session saved before move_lines was listed goes on with
+/// A session saved before move_lines was listed goes on with
 /// the tools and instructions it was sent with, its items and its
 /// call/output pairs byte for byte; move_lines comes with a new session.
 #[test]

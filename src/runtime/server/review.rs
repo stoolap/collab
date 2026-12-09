@@ -50,7 +50,7 @@ pub(super) struct Crew {
 }
 
 impl Crew {
-    /// A member signed out is none of them (task 1007).
+    /// A member signed out is none of them.
     pub(super) fn of(hub: &Hub) -> Crew {
         let mut names = hub.members();
         let out = hub.signed_out();
@@ -65,8 +65,8 @@ impl Crew {
 /// those with no role kept from it: a writer and an advisor review code
 /// only when no one else can, an advisor takes a task only then. Among
 /// them the one with the least in hand (tasks it works on or reviews);
-/// among equals one in `plan`, whose turns cost no API dollars (task
-/// 1122), then one in `warm`, whose prompt cache it need not write again,
+/// among equals one in `plan`, whose turns cost no API dollars,
+/// then one in `warm`, whose prompt cache it need not write again,
 /// then by name. None when there is no one.
 pub(super) fn pick_reviewer(s: &Session, crew: &Crew, job: Role, owner: &str, not: &str) -> stoolap::Result<Option<String>> {
     let mut names = crew.names.clone();
@@ -94,8 +94,7 @@ pub(super) fn pick_reviewer(s: &Session, crew: &Crew, job: Role, owner: &str, no
 }
 
 /// What `reviewer`, woken to review task `id`, is told to do: a member
-/// calls review; the person, who reviews when no member can (feedback
-/// #6639), answers on the done notice or with /review.
+/// calls review; the person, who reviews when no member can, answers on the done notice or with /review.
 pub(super) fn reviews(hub: &Hub, reviewer: &str, id: i64) -> String {
     match hub.person().as_deref() == Some(reviewer) {
         true => format!(
@@ -133,7 +132,7 @@ pub fn hand_over_reviews(hub: &Hub, gone: &str) -> stoolap::Result<Vec<i64>> {
             let to = pick_reviewer(s, &crew, Role::Reviewer, &owner, gone)?.or_else(|| person.clone());
             s.set_reviewer(id, to.as_deref())?;
             // a fix after a send-back: the new reviewer is told where the
-            // findings are and what changed since (task 984)
+            // findings are and what changed since
             let since = match s.sent_back_by(id)? {
                 Some(back) if Some(&back.by) != to.as_ref() => match (back.sha, done) {
                     (Some(p), Some(c)) => {
@@ -231,7 +230,7 @@ pub fn review(
     // for its own review. An approval of an earlier task keeps a later
     // approved commit that has its change, as it was or rebased: git cherry
     // marks none of its commits "+", not in the later one
-    // with no commit, nothing of it merges and the branch keeps its approval (task 988)
+    // with no commit, nothing of it merges and the branch keeps its approval
     let done = match none {
         true => None,
         false => hub.done_at(id).or_else(|| git(root, &["rev-parse", "--verify", "--quiet", &format!("collab/{owner}")])),
@@ -310,8 +309,7 @@ pub fn review(
 
 /// Task `part` left the board: when it was the last of its task's parts,
 /// collab tells the person what they came to and wakes whoever holds that
-/// task to say what is left, so a finished plan waits on no one unseen
-/// (semih #6559, #6563).
+/// task to say what is left, so a finished plan waits on no one unseen.
 pub(super) fn parts_finished(hub: &Hub, root: &Path, part: i64) -> stoolap::Result<()> {
     let found = hub.write(|s| -> stoolap::Result<_> {
         let Some((.., Some(task))) = s.task(part)? else { return Ok(None) };
@@ -387,7 +385,7 @@ pub fn plan(hub: &Hub, author: &str, plan: &str) -> stoolap::Result<String> {
 
 /// The step of collab's notice that plan #N (the first "plan #N" in it) now
 /// waits for the person: the TUI puts the plan itself in their My
-/// messages, so no member posts them a second message for it (semih #6513).
+/// messages, so no member posts them a second message for it.
 pub const PLAN_WAITS: &str = "plan.user";
 
 /// `reviewer`'s review of plan `id`: approved, it waits for the user's
@@ -445,7 +443,7 @@ const CHANGE_LINE_BYTES: usize = 400;
 
 /// The main checkout's commit now, which a review's diff is against: its
 /// branch's name would move on with a merge before the reviewer runs the
-/// command, and a detached HEAD names the reviewer's own (alice #7859).
+/// command, and a detached HEAD names the reviewer's own.
 pub(super) fn main_at(root: &Path) -> String {
     git(root, &["rev-parse", "--short", "HEAD"]).unwrap_or_else(|| "HEAD".into())
 }

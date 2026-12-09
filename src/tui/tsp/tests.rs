@@ -22,7 +22,7 @@ fn a_collab_permission_uses_the_same_plain_action_in_tern() {
     );
 }
 
-/// Task 1019, astra #10762: a compaction late in a long turn times the
+/// A compaction late in a long turn times the
 /// card from its own start, as the Online line does; its end gives the
 /// turn's age back.
 #[test]
@@ -110,7 +110,7 @@ fn a_task_s_cost_is_said_to_the_cent() {
         values: values.to_vec(),
         paid: None,
     };
-    // semih #8281: "cost 1.4029721999999936 $"
+    // "cost 1.4029721999999936 $"
     assert_eq!(measure(&m("$", &[1.4029721999999936])), "cost $1.40");
     assert_eq!(measure(&m("$", &[0.5, 1.4029721999999936])), "cost $0.50 → $1.40 (2)");
     assert_eq!(measure(&m("ms", &[12.5, 7.25])), "cost 12.5 → 7.25 ms (2)");
@@ -246,9 +246,9 @@ fn the_context_picker_says_a_member_in_a_turn_answers_after_it() {
     let picker = app.context_picker().to_json().to_string();
     assert!(picker.contains("? of 1m tokens; its table") && !picker.contains("\"0 of"), "{picker}");
     app.agents[0].context = 40_000;
-    // its close is an X, as every picker's (semih #4341, #4792)
+    // its close is an X, as every picker's
     assert!(picker.contains(r#""role":"collab.context""#) && SHEET.contains("\n.pk-esc::before { content: '×';"), "{picker}");
-    // and no bare count stands beside it, only Branch's "N rows" (semih #4801)
+    // and no bare count stands beside it, only Branch's "N rows"
     assert!(
         SHEET.contains("\n.pk-count { display: none;")
             && SHEET.contains("\n[data-role='collab.branch'] .pk-count { display: inline;")
@@ -268,7 +268,7 @@ fn the_context_picker_says_a_member_in_a_turn_answers_after_it() {
     assert!(!picker.contains("its table by category") && picker.contains("40k of 1m") && picker.contains("20k · 2%"), "{picker}");
 }
 
-/// semih #10533 (task 1011): tern's Context list, its table and the
+/// tern's Context list, its table and the
 /// member's card say one size, of the model it runs, in one form, where a
 /// turn's end says 1m for each.
 #[test]
@@ -294,7 +294,7 @@ fn the_context_list_its_table_and_the_card_say_one_size() {
     }
 }
 
-/// Task 992: an OpenAI member's Context is its last request's tokens, not
+/// An OpenAI member's Context is its last request's tokens, not
 /// the wrapper's "total tokens only"; compacted or with none, it says why.
 #[test]
 fn the_context_picker_shows_an_openai_members_last_request() {
@@ -308,7 +308,7 @@ fn the_context_picker_shows_an_openai_members_last_request() {
     let p = picker(&app);
     assert!(p.contains("@alice has sent no request in this conversation") && !p.contains("total tokens only"), "{p}");
     // input 100K of which 80K cached, output 2K of which 1.5K reasoning;
-    // its kept prompt's parts by size, the rest its messages (task 1012)
+    // its kept prompt's parts by size, the rest its messages
     (app.agents[0].context, app.agents[0].last) = (102_000, [100_000, 80_000, 2_000, 1_500]);
     app.agents[0].session = Some("s1".into());
     app.agents[0].prompt_tokens = Some(("s1".into(), [1_100, 700, 400, 3_200]));
@@ -346,7 +346,7 @@ fn the_context_picker_shows_an_openai_members_last_request() {
     assert!(p.contains("@alice's context was compacted: its size comes with its next request") && !p.contains("Messages"), "{p}");
     app.agents[0].status = Status::Idle;
     let p = picker(&app);
-    // the word, not "?", in the list and on its card; no empty bar (fable #10222)
+    // the word, not "?", in the list and on its card; no empty bar
     assert!(p.contains("compacted · 272k tokens") && !p.contains("? of"), "{p}");
     let card = tray_card(&app.agents[0], None, "").to_json().to_string();
     assert!(card.contains(r#""compacted""#) && !card.contains("\"meter\""), "{card}");
@@ -450,7 +450,7 @@ fn tray_cost() {
     use std::sync::atomic::Ordering::Relaxed;
     let mut app = app();
     // DB=file:///copy: a copy of a group's database, its metrics and turns
-    // read as collab reads them (task 994)
+    // read as collab reads them
     if let Ok(dsn) = std::env::var("DB") {
         let db = stoolap::Database::open(&dsn).unwrap();
         crate::store::init_schema(&db).unwrap();
@@ -534,11 +534,11 @@ fn tray_cost() {
     if openai {
         measure("tern Spend", &mut || drop(app.spend()));
     }
-    // the Work Tape's lanes, each frame it is open (task 1003)
+    // the Work Tape's lanes, each frame it is open
     measure("tape lanes", &mut || drop(app.tape_lanes()));
 }
 
-/// What the Context panel costs each frame (task 1011): three members, one
+/// What the Context panel costs each frame: three members, one
 /// with its /context table, tern's picker and tray, the terminal's frame
 /// with the panel open. Run alone, FRAMES=0 for the setup alone:
 /// cargo test context_panel_cost -- --ignored --nocapture
@@ -580,7 +580,7 @@ fn context_panel_cost() {
         _ => {
             measure("tern Context picker", &mut || drop(app.context_picker()));
             measure("tern tray", &mut || drop(app.tray("")));
-            // two members on a task each: the card's task line (task 1034)
+            // two members on a task each: the card's task line
             let held = "task 1030 (@alice) [part of 867] Wrapper'ı kaldırma 1/2 (874): Codex üyeleri yalnız OpenAI ile çalışsın\n\
                 task 1034 (@bob) Tern üye kartı: görevli üyede yalnız görev numarası yazılsın, başlık yazılmasın";
             measure("tern tray, tasks held", &mut || drop(app.tray(held)));
@@ -588,8 +588,8 @@ fn context_panel_cost() {
     }
 }
 
-/// What the model pickers cost each frame with 20 OpenAI models kept
-/// (task 941): tern's /model and Members pickers, the terminal's Members
+/// What the model pickers cost each frame with 20 OpenAI models kept:
+/// tern's /model and Members pickers, the terminal's Members
 /// window and /model sheet. PART picks one, for `perf stat -e
 /// instructions:u` with FRAMES=0 and FRAMES=n. Run alone:
 /// cargo test model_pickers_cost -- --ignored --nocapture
@@ -639,7 +639,7 @@ fn model_pickers_cost() {
     });
 }
 
-/// A sign-in is offered only when one is needed (task 1017, semih #10700):
+/// A sign-in is offered only when one is needed:
 /// signed in, neither front end's model pickers nor /spawn's usage show
 /// "Continue with ChatGPT"; with none kept, or signed out, all of them do.
 #[test]
@@ -653,7 +653,7 @@ fn a_sign_in_is_offered_only_when_none_lets_a_member_run() {
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 45)).unwrap();
     // where each shows it: tern's two pickers, the terminal's two, the
     // /spawn usage in tern's stream and in the terminal's; then whether the
-    // four pickers list the plan's model (astra #10783)
+    // four pickers list the plan's model
     let mut offered = |app: &mut App| {
         let button = crate::harness::sign_in::Provider::Codex.button();
         let row = "openai/gpt-6.2-sol";
@@ -697,7 +697,7 @@ fn a_sign_in_is_offered_only_when_none_lets_a_member_run() {
     assert_eq!(offered(&mut app), want(false), "signed in");
     sign_out_fake(home.path(), true);
     assert_eq!(offered(&mut app), want(true), "signed out");
-    // a list left behind with no sign-in shows no row (astra #10798)
+    // a list left behind with no sign-in shows no row
     keep();
     assert_eq!(offered(&mut app), want(true), "list left, signed out");
 }
@@ -809,7 +809,7 @@ fn a_turn_ends_with_a_receipt() {
 
 #[test]
 fn the_board_lists_the_last_tasks_done_under_finished() {
-    // semih #6883: a task done alone left the board, and no panel showed it
+    // A task done alone left the board, and no panel showed it
     let app = App::offline(&["alice"]);
     let mut t = String::new();
     app.hub.add_task("Lexer: the EOF case", "semih", None, &[], i64::MAX, &mut t).unwrap();
@@ -849,8 +849,8 @@ fn help_opens_the_keys_panel() {
     // the bar's segs sized for its 14px, so a hover has room
     assert!(SHEET.contains(".sf-status[data-id='dock.bar'] .sf-seg { height: 28px; padding: 0 10px;"));
     // a word with no space ("open_branch/pick_branch_row/…") breaks in
-    // its box, the task list's popup too, rather than run past it
-    // (semih #5244); with no weight, any rule of the kit's wins
+    // its box, the task list's popup too, rather than run past it;
+    // with no weight, any rule of the kit's wins
     assert!(SHEET.contains("\n:where(*) { overflow-wrap: break-word; }"));
     app.submit("/help");
     assert!(app.panel == Some((Panel::Keys, 0)));
@@ -859,7 +859,7 @@ fn help_opens_the_keys_panel() {
     assert_eq!((&o["p"]["role"], &o["p"]["actions"]["outside"]), (&serde_json::json!("omp.overlay.hotkeys"), &serde_json::json!("close")));
     let groups = o["c"][0]["c"].as_array().unwrap();
     let heads: Vec<&str> = groups.iter().map(|g| g["p"]["head"].as_str().unwrap()).collect();
-    // the commands in two halves side by side, under the keys (semih #5011)
+    // the commands in two halves side by side, under the keys
     assert_eq!(heads, ["Writing", "Panels", "A member asks", "Rules", "Commands", ""]);
     let count = |g: &serde_json::Value| g["c"][0]["c"].as_array().unwrap().len();
     assert_eq!(count(&groups[4]) + count(&groups[5]), crate::tui::COMMANDS.len());
@@ -905,7 +905,7 @@ fn the_spend_seg_opens_what_the_group_spent() {
     assert_eq!(tiles.len(), 1);
     assert_eq!((&tiles[0]["c"][1]["p"]["text"], &tiles[0]["p"]["role"]), (&serde_json::json!("$1.50"), &serde_json::json!("omp.usage.stat")));
     let members = o["c"][1].to_string();
-    // alice's route is not known: her row has no dollars (task 1119)
+    // alice's route is not known: her row has no dollars
     assert!(members.contains("@alice") && members.contains("login not known") && members.contains("130k of 1m tokens"), "{members}");
     // each merge's group cost and each task's cost: their means, and
     // the merges in task order as a line
@@ -913,7 +913,7 @@ fn the_spend_seg_opens_what_the_group_spent() {
     for (task, name, v) in [(7, "group cost", 4.0), (8, "group cost", 2.0), (8, "cost", 1.0), (9, "cost", 0.0), (9, "group cost", 0.0)] {
         app.hub.add_metric(task, "collab", name, v, Some("$"), None, None).unwrap();
     }
-    // a part a member gave back is no task's cost (task 1093)
+    // a part a member gave back is no task's cost
     app.hub.add_cost_part(8, 50.0, crate::store::Paid::Api).unwrap();
     let o = sheet(&app);
     let tiles = o["c"][0]["c"].as_array().unwrap();
@@ -954,7 +954,7 @@ fn the_spend_seg_opens_what_the_group_spent() {
     let tips = p["tips"][0].to_string();
     assert!(tips.contains("@alice 14:00: 2 calls") && tips.contains("@alice 14:10: 1 call\""), "{tips}");
     // past MERGE_POINTS merges the line has the last ones, the tile all
-    // of them (task 1002)
+    // of them
     for task in 10..10 + MERGE_POINTS as i64 {
         app.hub.add_metric(task, "collab", "group cost", task as f64, Some("$"), None, None).unwrap();
     }
@@ -1257,25 +1257,25 @@ fn a_message_for_the_person_stands_out() {
     assert_eq!(main.matches(r#""status":"for you""#).count(), 1, "{main}");
     // and it has collab's quiet accent bar, no yellow, the other not
     assert_eq!(main.matches(FOR_ME).count(), 1, "{main}");
-    // both posts in a bubble, as the person's own are (task 1029)
+    // both posts in a bubble, as the person's own are
     assert_eq!(main.matches(r#""variant":"bubble""#).count(), 2, "{main}");
     assert!(SHEET.contains(FOR_ME) && SHEET.contains("font-size: 14px") && SHEET.contains("border-left: 2px solid var(--sf-c-accent)"));
     // an earlier reply keeps no blank row for its hover actions
     assert!(SHEET.contains(".sf-message[data-side='start']:not([data-variant='bubble']):not(.reveal) > .sf-msg-foot { position: absolute;"));
-    // and a bubble's beside it (task 1029)
+    // and a bubble's beside it
     assert!(SHEET.contains(".sf-message[data-variant='bubble'][data-side='start'] > .sf-msg-foot { grid-column: 3; grid-row: 2;"));
     // the stream's text is tern's own 13px: 12 and 12.5 were too small
     assert!(!SHEET.contains(".sf-message, .sf-tool:not(.ask-card), .sf-card"));
     assert!(!SHEET.contains("var(--warn) r g b"));
     // the seg shows its tone on a bell, and a click goes to it; first
-    // under the prompt, not in the status bar (semih #6100)
+    // under the prompt, not in the status bar
     let bar = dock.child_nodes().iter().find(|n| n.kind() == "status").unwrap().to_json();
     assert!(!bar["c"].as_array().unwrap().iter().any(|s| s["p"]["key"] == "unread"), "{bar}");
     let bar = app.composer_bar().to_json();
     let seg = &bar["c"][0]["c"][0];
     assert_eq!((&bar["c"][0]["p"]["key"], &seg["p"]["key"]), (&serde_json::json!("extras"), &serde_json::json!("unread")), "{bar}");
     assert_eq!(seg["p"]["text"], format!("{ENVELOPE}messages · 1 new"));
-    // its key is in its hover tip, not on the bar (semih #5014)
+    // its key is in its hover tip, not on the bar
     assert_eq!(seg["p"]["title"], "My Messages  Ctrl+P");
     // a click on it opens the person's inbox: the posts to it, newest first
     app.posted(post(3, "semih", "@semih and this?"));
@@ -1316,7 +1316,7 @@ fn a_message_for_the_person_stands_out() {
     assert_eq!(rows, [("● ", "@bob · question", true, "and this?", "new"), ("● ", "@bob · question", true, "which way?", "new")]);
     let newest = app.entries.len() - 1;
     // sending a message in tern reads none of them: My messages does;
-    // closed, as Enter on its list opens a row (semih #7730)
+    // closed, as Enter on its list opens a row
     app.tern = true;
     app.panel = None;
     app.input.set("@bob on it".into());
@@ -1409,7 +1409,7 @@ fn a_message_for_the_person_stands_out() {
     // a post left unanswered gives the draft back too
     app.read(Some(newest));
     app.key(KeyEvent::from(KeyCode::Char('x')));
-    // Esc in it goes back to the list, as ← Back does (semih #4841)
+    // Esc in it goes back to the list, as ← Back does
     app.tern_key(KeyEvent::from(KeyCode::Esc));
     assert!(app.reading.is_none() && app.panel == Some((Panel::Inbox, 0)));
     assert_eq!(app.input.text(), "half a draft");
@@ -1420,7 +1420,7 @@ fn a_message_for_the_person_stands_out() {
 
 #[test]
 fn my_messages_in_tern_opens_on_its_first_row_and_keys_walk_the_list() {
-    // semih #7730: the first row picked, ↑↓ PgUp PgDn move, Enter opens,
+    // The first row picked, ↑↓ PgUp PgDn move, Enter opens,
     // Esc is back on the row it opened
     let mut app = app();
     app.tern = true;
@@ -1673,7 +1673,7 @@ fn the_spend_sheet_charts_the_days_once_a_turn_spent() {
     };
     end(&mut app, 1.0);
     assert!(!sheet(&app).contains("spent each day"));
-    // the next adds its spend to today's as it ends (task 1001)
+    // the next adds its spend to today's as it ends
     end(&mut app, 1.75);
     let s = sheet(&app);
     let today = chrono::Local::now().format("%b %-d").to_string();
@@ -1710,9 +1710,9 @@ fn the_api_view_has_no_plan_limit_or_plan_link() {
     for want in ["limits-OpenAI", "OpenAI API", "price unknown", "\"requests 17 left\"", "\"API · price unknown\""] {
         assert!(api.contains(want), "{want}: {api}");
     }
-    // an earlier plan request does not keep the plan row (task 1100)
+    // an earlier plan request does not keep the plan row
     assert!(!api.contains("ChatGPT plan · subscription"), "{api}");
-    // the key's limits are one line, not one under each member (task 1058)
+    // the key's limits are one line, not one under each member
     assert!(!api.contains("api-limits-0") && !api.contains("\"api-0\"") && api.matches("17 left").count() == 1, "{api}");
     assert!(!api.contains("Manage ChatGPT usage") && !api.contains("91%"), "{api}");
     let members = app.members_picker().to_json().to_string();
@@ -1721,7 +1721,7 @@ fn the_api_view_has_no_plan_limit_or_plan_link() {
     ledger.report(attempt, name, "gpt-5.4", report);
     let plan = view(&app);
     assert!(plan.contains("Manage ChatGPT usage") && plan.contains("91%") && !plan.contains("17 left"), "{plan}");
-    // on the plan no API dollars, though some are kept (task 1119)
+    // on the plan no API dollars, though some are kept
     assert!(plan.contains("\"ChatGPT plan\"") && !plan.contains("OpenAI API") && !plan.contains("api-exclusions"), "{plan}");
 
     // no OpenAI member and no key: no OpenAI section
@@ -1742,7 +1742,7 @@ fn the_usage_limits_are_in_the_spend_sheet_and_a_warning_is_said_once() {
         AgentEvent::Limits(vec![Limit { name: "seven_day".into(), used, resets: chrono::Local::now().timestamp() + 3600, status: status.into() }])
     };
     let cards = |app: &App| app.entries.iter().filter(|e| e.topic == "limit").count();
-    // on a subscription: Spend shows its limits (task 1119)
+    // on a subscription: Spend shows its limits
     app.agents[0].init = Some(crate::runtime::agents::Init { key_source: "none".into(), ..Default::default() });
     app.agents[0].login = crate::store::Paid::Plan;
     let card = |app: &App| app.node(app.entries.iter().rposition(|e| e.topic == "limit").unwrap(), false, false).to_json().to_string();
@@ -1774,7 +1774,7 @@ fn the_usage_limits_are_in_the_spend_sheet_and_a_warning_is_said_once() {
     app.agent_event(0, limits(1.0, "rejected"));
     assert_eq!(cards(&app), 2);
     // an OpenAI member's plan's are under OpenAI; its row is its plan's,
-    // not $0.00; with no Claude member no Claude limits (task 1119)
+    // not $0.00; with no Claude member no Claude limits
     app.agents[0].harness = crate::harness::Kind::OpenAi;
     app.agent_event(0, AgentEvent::Limits(vec![Limit { name: "openai_seven_day".into(), used: 0.85, resets: 0, status: "allowed".into() }]));
     let s = app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string();
@@ -2415,13 +2415,13 @@ fn model_switches_a_members_model_from_a_picker() {
     let s = app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string();
     assert!(s.contains("Model · @alice") && s.contains(r#""selected":"default""#) && s.contains("Claude Code's own · now"), "{s}");
     // each by its company's mark, as in the Members window
-    // and no codex wrapper's: its models run on OpenAI (task 1030)
+    // and no codex wrapper's: its models run on OpenAI
     assert!(!s.contains("openai/") && s.contains(r#"{"text":"opus","icon":"provider:anthropic"}"#), "{s}");
     // each named company/model, Claude Code's alias its id and its
-    // version the label (semih #7829)
+    // version the label
     assert!(s.contains(r#""id":"opus","label":"anthropic/claude-opus-5-5""#), "{s}");
     // a member's own version of the family names it; another company's
-    // model that holds the alias does not (alice #7852)
+    // model that holds the alias does not
     let label = |app: &mut App, model: &str| {
         app.agents[0].init.as_mut().unwrap().model = model.into();
         app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string()
@@ -2456,9 +2456,8 @@ fn model_switches_a_members_model_from_a_picker() {
     assert_eq!(app.model_of(0), "openai/gpt-6.2-astra");
     app.agents[0].harness = crate::harness::Kind::Claude;
     app.agent_event(0, AgentEvent::Model("claude-haiku-5-5".into()));
-    // its tray card says it with its version, as a Codex model's (semih
-    // #7758), and a switch makes it cold: the alias's version until it
-    // starts on it (semih #8140)
+    // its tray card says it with its version, as a Codex model's, and a switch makes it cold: the alias's version until it
+    // starts on it
     let runs =
         |app: &App| tray_card(&app.agents[0], None, "").to_json()["c"][2]["c"].as_array().and_then(|c| c.iter().find(|c| c["p"]["key"] == "runs").cloned());
     // The outer row clips the name at the card's own width. The text and
@@ -2472,12 +2471,12 @@ fn model_switches_a_members_model_from_a_picker() {
     app.submit("/model @alice sonnet");
     assert_eq!(runs(&app).unwrap()["c"][0]["p"]["text"], "claude-sonnet-5-5");
     assert!(app.agents[0].cache.is_none());
-    // a Codex model by its name alone, as Claude's (semih #7622)
+    // a Codex model by its name alone, as Claude's
     app.agents[0].init = None;
     app.agents[0].model = Some("openai/gpt-6.2-astra".into());
     app.agents[0].effort = Some("medium".into());
     assert_eq!(runs(&app).unwrap()["c"][0]["p"]["text"], "gpt-6.2-astra");
-    // its effort glyph names its level on a hover (semih #7994)
+    // its effort glyph names its level on a hover
     let meta = tray_card(&app.agents[0], None, "").to_json()["c"][2]["c"].clone();
     let glyph = meta.as_array().and_then(|c| c.iter().find(|c| c["p"]["key"] == "effort").cloned()).unwrap();
     assert_eq!(glyph["p"]["title"], "medium effort");
@@ -2532,10 +2531,10 @@ fn effort_sets_how_hard_a_member_thinks_from_a_picker() {
     app.submit("/effort @alice hard");
     assert!(last(&app).contains("not one of low, medium, high, xhigh, max, default"));
     // its tray card shows it beside the model as tern's glyph, not its
-    // name (semih #7791)
+    // name
     app.agents[0].model = Some("opus".into());
     let card = tray_card(&app.agents[0], None, "").to_json().to_string();
-    // an alias by its version before the member said it (semih #8140)
+    // an alias by its version before the member said it
     assert!(card.contains(r#""text":"claude-opus-5-5""#) && card.contains(r#""level":"max""#) && !card.contains("opus · max"), "{card}");
     app.submit("/effort @alice default");
     assert_eq!(app.agents[0].effort, None);
@@ -2581,7 +2580,7 @@ fn a_plan_is_noted_line_by_line_and_answered_in_one_post() {
     // only a plan's card has Review
     let has = |app: &App, i| app.node(i, false, false).to_json().to_string().contains(r#""text":"Review""#);
     assert!(has(&app, plan) && !has(&app, finding));
-    // read in My messages it has Review too (semih #6282), a finding not
+    // read in My messages it has Review too, a finding not
     let sheet = |app: &mut App, i| {
         app.panel = Some((Panel::Inbox, 0));
         app.reading = Some(i);
@@ -2717,10 +2716,10 @@ fn only_a_plan_for_the_person_has_approve_and_review() {
         i
     };
     // one among members, one that names the person, one that answers
-    // theirs, one from plan mode that waits for them (plan #9215)
+    // theirs, one from plan mode that waits for them
     let (team, named, answer, waits) =
         (plan("fable", "@opus fix 921 first", 4), plan("fable", "@semih two kinds", 5), plan("fable", "re://3 two parts", 6), plan("bob", "1. the lexer", 7));
-    // the person's name as an example in code names no one (astra #9294)
+    // the person's name as an example in code names no one
     let example = plan("fable", "@opus use `@semih` in the test", 8);
     app.waiting_plans.insert(7);
     let card = |app: &App, i| app.node(i, false, false).to_json().to_string();
@@ -2746,14 +2745,14 @@ fn a_plan_s_approve_and_review_have_a_gap_between_them() {
     let plan = app.entry("bob", None, Kind::Post { to_me: true }, "[plan] @semih 1. the lexer".into(), "1. the lexer".into());
     app.entries[plan].post = 7;
     let card = app.node(plan, false, false).to_json();
-    // the row that holds the two buttons: stuck together without a gap (semih #9207)
+    // the row that holds the two buttons: stuck together without a gap
     let row = card["c"].as_array().and_then(|c| c.iter().find(|n| n["p"]["key"] == "plan")).unwrap_or_else(|| panic!("{card}"));
     assert!(row["k"] == "row" && row["p"]["gap"] == "sm" && row["c"].as_array().is_some_and(|c| c.len() == 2), "{row}");
 }
 
 #[test]
 fn a_plan_approved_already_is_not_approved_again() {
-    // bob in semih's Windows trial (#8457): the plan, approved and carried
+    // in a Windows trial: the plan, approved and carried
     // out, took a second approval from its card
     let mut app = app();
     app.tern = true;
@@ -2778,8 +2777,8 @@ fn a_plan_waiting_for_the_person_is_tern_s_approval_card_and_status() {
     let plan = app.entry("bob", None, Kind::Post { to_me: true }, "[plan] 1. the lexer".into(), "1. the lexer".into());
     app.entries[plan].post = 7;
     let ask = |app: &App| app.node(plan, false, false).to_json().to_string();
-    // for the person by a mention alone, it does not wait for them
-    // (alice #6544): sent back by its reviewer it would wait forever
+    // for the person by a mention alone, it does not wait for them:
+    // sent back by its reviewer it would wait forever
     assert!(!ask(&app).contains(r#""status":"ask""#) && !app.plan_waiting(plan));
     // collab's plan.user notice: tern's ask card on it, Approve and
     // Send back, Review beside it
@@ -2899,7 +2898,7 @@ fn the_first_screen_is_a_welcome_until_something_is_said() {
     // it names the members, so no tray yet, and no empty inbox or Keys beside it
     let dock = app.view().regions()[1].unwrap().to_json().to_string();
     assert!(!dock.contains("omp.tray") && !dock.contains(r#""key":"unread""#) && !dock.contains(r#""key":"keys""#), "{dock}");
-    // a release's notes do not end it: they show under it (semih #5138)
+    // a release's notes do not end it: they show under it
     app.update_notice("news", "Updated to collab 9.9.9 (was 0.1.5)".into(), "- A new logo".into());
     let main = app.view().regions()[0].unwrap().to_json().to_string();
     assert!(main.contains(r#""role":"collab.welcome""#) && main.contains("Updated to collab 9.9.9") && !main.contains("collab for /r"), "{main}");
@@ -2912,20 +2911,20 @@ fn the_first_screen_is_a_welcome_until_something_is_said() {
     app.entry("semih", None, Kind::Mine, "hello".into(), String::new());
     let main = app.view().regions()[0].unwrap().to_json().to_string();
     assert!(!main.contains("collab.welcome") && main.contains("hello"), "{main}");
-    // /clear takes the stream back to it (semih #4829), and a post open in My messages goes with it
+    // /clear takes the stream back to it, and a post open in My messages goes with it
     app.reading = Some(app.entries.len() - 1);
     app.submit("/clear");
     let main = app.view().regions()[0].unwrap().to_json().to_string();
     assert!(main.contains(r#""role":"collab.welcome""#) && !main.contains("hello"), "{main}");
     assert_eq!(app.reading, None);
-    // and says under it what it did: the members start new conversations (semih #8333)
+    // and says under it what it did: the members start new conversations
     assert!(main.contains("Cleared: every member starts a new conversation"), "{main}");
-    // its words rise in one by one after the logo's bloom, at once for reduced motion (semih #4885)
+    // its words rise in one by one after the logo's bloom, at once for reduced motion
     assert!(SHEET.contains("\n[data-role='collab.word'] { animation-delay: 1.2s; }"));
     assert!(SHEET.contains("\n[data-role='collab.tip'] { animation-delay: 1.65s; }"));
     assert!(SHEET.contains("\n@media (prefers-reduced-motion: reduce) { [data-role='collab.welcome']"));
-    // the logo's dots bloom from the centre out, the last at 980ms (task 517), while their group closes in
-    // from wider about the logo's centre (semih #4959), then it turns without end in steps (semih #4928)
+    // the logo's dots bloom from the centre out, the last at 980ms, while their group closes in
+    // from wider about the logo's centre, then it turns without end in steps
     assert!(SHEET.contains("\n[data-role='collab.logo'] circle { transform-box: fill-box; transform-origin: center; animation: collab-bloom"));
     assert!(SHEET.contains("\n[data-role='collab.logo'] g { transform-box: view-box; transform-origin: 36px 34px; animation: collab-gather"));
     assert!(SHEET.contains("\n[data-role='collab.logo'] circle:nth-child(n+29) { animation-delay: 980ms; }"));
@@ -3297,7 +3296,7 @@ fn a_tray_card_passes_the_role_to_tern_at_any_pane_width() {
 
 #[test]
 fn an_api_member_s_tray_card_head_shows_its_role_alone() {
-    // the paid route shows in Spend and the member sheet, not on the card (semih #11701)
+    // the paid route shows in Spend and the member sheet, not on the card
     let mut app = app();
     app.agents[0].harness = crate::harness::Kind::OpenAi;
     app.agents[0].status = Status::Idle;
@@ -3558,7 +3557,7 @@ fn the_members_are_tern_tray_over_the_composer() {
         assert!(r.contains(want), "{want} missing: {r}");
     }
     // what each does is on its card, not again over it; who waits for the
-    // person is there by name, its card perhaps out of view (plan #8014)
+    // person is there by name, its card perhaps out of view
     assert!(!r.contains("@alice Bash cargo build"), "{r}");
     let mut bob = crate::tui::Agent::new("bob", std::env::temp_dir(), None, None);
     (bob.status, bob.since) = (crate::runtime::agents::Status::Asking, Some(Instant::now()));
@@ -3568,11 +3567,11 @@ fn the_members_are_tern_tray_over_the_composer() {
     assert!(row(&app).contains(r#""text":"@bob waits for you""#), "{}", row(&app));
     app.agents[0].status = crate::runtime::agents::Status::Working;
     app.agents.pop();
-    // once tern holds the spinner's svg, the spinner is the bloom in pixels, lit from the centre out (semih #4928 #4936)
+    // once tern holds the spinner's svg, the spinner is the bloom in pixels, lit from the centre out
     app.spin = Some("spin-blob".into());
     let r = row(&app);
     assert!(r.contains(r#""role":"collab.spin""#) && r.contains("spin-blob") && !r.contains(r#""k":"spinner""#), "{r}");
-    // round, and a pixel goes out completely (semih #4985)
+    // round, and a pixel goes out completely
     assert!(SHEET.contains("\n[data-role='collab.spin'] rect { animation: collab-pix 1.6s steps(1, end) infinite;"));
     assert!(SHEET.contains("\n[data-role='collab.spin'] rect:nth-child(16) { animation-delay: -0.85s; }"));
     assert!(SHEET.contains("@keyframes collab-pix { 0% { opacity: 1; } 55%, 100% { opacity: 0; } }"));
@@ -3627,7 +3626,7 @@ fn the_members_are_tern_tray_over_the_composer() {
     app.open("alice");
     assert!(app.panel.is_none());
     // the card names the task the member holds, not one it reviews, by
-    // its number alone, uncut; its title on hover (semih #11022)
+    // its number alone, uncut; its title on hover
     let board = "task 97 (@bob, in review by @alice) [part of 72] Tern: the toast\ntask 98 (@alice) [part of 72] Tern: the tape";
     app.agents[0].model = Some("openai/gpt-6.2-astra".into());
     let node = tray_card(&app.agents[0], None, board).to_json();
@@ -4282,8 +4281,8 @@ fn the_stream_is_drawn_as_messages_and_tool_cards() {
     let view = app.view();
     let card = &view.regions()[2].unwrap().child_nodes()[0];
     assert_eq!((card.kind(), &card.props()["title"]), ("picker", &serde_json::json!("Members")));
-    // Claude's models by its company's mark, none of the codex wrapper's
-    // (task 1030); a click on one switches the member to it
+    // Claude's models by its company's mark, none of the codex wrapper's;
+    // a click on one switches the member to it
     let s = card.to_json().to_string();
     assert!(!s.contains("openai/") && s.contains(r#"{"text":"opus","icon":"provider:anthropic"}"#), "{s}");
     app.on_msg(Msg::SetModel(0, "haiku".into()));
@@ -4314,26 +4313,26 @@ fn the_stream_is_drawn_as_messages_and_tool_cards() {
     assert!(row.contains(r#"{"t":"context 25% (50k of 200k tokens) · collab/alice even with the main checkout","s":"dim"}"#), "{row}");
     // its other task under it, dim too
     assert!(row.contains(r#"{"t":"task 3 ⊂ 1 (@alice) Docs: the poll","s":"dim"}"#), "{row}");
-    // no role, no word; its role as tern's agent type (semih #9056)
+    // no role, no word; its role as tern's agent type
     assert!(!p.contains(r#""agent":"#), "{p}");
     app.hub.set_roles(vec![("alice".into(), crate::runtime::hub::Role::Writer)]);
     let view = app.view();
     let alice = &view.regions()[2].unwrap().child_nodes()[0].child_nodes()[0].child_nodes()[1];
     assert_eq!(alice.props()["agent"], "writer");
     app.hub.set_roles(Vec::new());
-    // as omp's model selector (semih #4779): the members in the rail,
+    // as omp's model selector: the members in the rail,
     // the picked one's models as rows, the one it runs on checked; its
     // effort over its row: its glyph and name, then the levels by name,
-    // default then low .. max, its own lit (semih #6052)
-    // the effort group, then the role group, apart (semih #9041)
+    // default then low .. max, its own lit
+    // the effort group, then the role group, apart
     let effort = |app: &App| app.view().regions()[2].unwrap().child_nodes()[0].child_nodes()[0].child_nodes()[0].child_nodes()[0].to_json().to_string();
     let groups = app.view().regions()[2].unwrap().child_nodes()[0].child_nodes()[0].child_nodes()[0].to_json().to_string();
     assert!(groups.starts_with(r#"{"k":"col","p":{"key":"effort-pick","gap":"lg"},"c":[{"k":"col","p":{"key":"effort-group"}"#), "{groups}");
     assert!(groups.contains(r#"{"k":"col","p":{"key":"role-group"},"c":[{"k":"text","p":{"spans":[{"t":"Role · ""#), "{groups}");
     let s = effort(&app);
     assert!(s.contains("Effort · ") && s.contains("default, Claude Code's own") && !s.contains(r#""kind":"effort""#), "{s}");
-    // the levels as small joined buttons (semih #6062), each with its
-    // role for its color, the member's pressed (semih #6070)
+    // the levels as small joined buttons, each with its
+    // role for its color, the member's pressed
     let levels = |app: &App| {
         let pick = app.view().regions()[2].unwrap().child_nodes()[0].child_nodes()[0].child_nodes()[0].child_nodes()[0].child_nodes()[1].clone();
         pick.child_nodes().iter().map(|b| b.to_json()).collect::<Vec<_>>()
@@ -4405,7 +4404,7 @@ impl tern_sdk::term::Terminal for Fake {
 }
 
 /// What the view costs each frame with runs of steps: alice's edits and
-/// commands in a row, then one of bob's, 150 times (task 968). FRAMES=0
+/// commands in a row, then one of bob's, 150 times. FRAMES=0
 /// and FRAMES=n under `perf stat -e instructions:u` give a frame's
 /// instructions. Run alone:
 /// cargo test --release steps_cost -- --ignored --nocapture
@@ -4441,8 +4440,8 @@ fn steps_cost() {
 fn spend_says_a_claude_member_on_an_api_key_and_that_its_limits_do_not_come() {
     use super::super::{CLAUDE_NO_LIMITS, CLAUDE_PLAN, CLAUDE_ROUTE_UNKNOWN, buffer_text, staged};
     // claude and bob are Claude Code members, alice an OpenAI one; "" is
-    // a member with no init yet (task 1072); "none" pays as its login,
-    // "console" is "none" with a Console (API) login (task 1114)
+    // a member with no init yet; "none" pays as its login,
+    // "console" is "none" with a Console (API) login
     let draw = |sources: [&str; 2]| {
         use crate::store::Paid;
         let mut app = staged("spend").unwrap();
@@ -4463,7 +4462,7 @@ fn spend_says_a_claude_member_on_an_api_key_and_that_its_limits_do_not_come() {
     let row = |text: &str, name: &str| text.lines().find(|r| r.contains(name)).unwrap_or_else(|| panic!("{name}: {text}")).to_owned();
     // both on a key: the API's dollars, and one line for the limits Claude
     // Code does not send; no plan row nor limit bar; a row the API's
-    // dollars only, not its $6.40 and $2.20 from before (task 1119)
+    // dollars only, not its $6.40 and $2.20 from before
     let (text, tern) = draw(["ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY"]);
     let api = "$0.00 API";
     assert!(row(&text, "@claude ·").contains(api) && row(&text, "@bob ·").contains(api), "{text}");
@@ -4473,7 +4472,7 @@ fn spend_says_a_claude_member_on_an_api_key_and_that_its_limits_do_not_come() {
         assert!(!both.contains("$6.40") && !both.contains("$2.20"), "{both}");
     }
     assert!(tern.contains(api), "{tern}");
-    // a Console login and a key: both the API, as Semih #12313
+    // a Console login and a key: both the API
     let (text, tern) = draw(["console", "ANTHROPIC_API_KEY"]);
     assert!(row(&text, "@claude ·").contains(api) && row(&text, "@bob ·").contains(api), "{text}");
     assert!(text.contains(CLAUDE_NO_LIMITS) && tern.contains(CLAUDE_NO_LIMITS) && tern.contains(api), "{text}{tern}");
@@ -4508,8 +4507,7 @@ fn spend_says_a_claude_member_on_an_api_key_and_that_its_limits_do_not_come() {
 }
 
 /// Spend has a section per provider under its heading, OpenAI then
-/// Claude; the ChatGPT plan row only while a member is on the plan now
-/// (task 1100).
+/// Claude; the ChatGPT plan row only while a member is on the plan now.
 #[test]
 fn spend_puts_each_provider_under_its_heading() {
     use super::super::{CLAUDE_NO_LIMITS, CLAUDE_PLAN, PLAN_USAGE, buffer_text, staged};
@@ -4540,7 +4538,7 @@ fn spend_puts_each_provider_under_its_heading() {
     assert!(at(&tern, "limits-OpenAI") < at(&tern, "api-usage") && at(&tern, "api-exclusions") < at(&tern, "limits-Claude"), "{tern}");
     assert!(at(&tern, "limits-Claude") < at(&tern, CLAUDE_NO_LIMITS) && !tern.contains(PLAN_USAGE), "{tern}");
     // on the plan now, with API spend from before: the plan row alone
-    // under OpenAI (task 1119)
+    // under OpenAI
     let (text, tern) = draw(false, false, crate::harness::Kind::OpenAi);
     assert!(at(&text, "│OpenAI ") < at(&text, PLAN_USAGE) && at(&text, PLAN_USAGE) < at(&text, "│Claude ") && !text.contains("OpenAI API"), "{text}");
     assert!(at(&text, "│Claude ") < at(&text, CLAUDE_PLAN) && at(&text, CLAUDE_PLAN) < at(&text, "5-hour limit"), "{text}");
@@ -4556,8 +4554,7 @@ fn spend_puts_each_provider_under_its_heading() {
 #[test]
 fn a_claude_member_moved_to_an_api_key_keeps_its_dollars_apart_from_the_route() {
     // $90 spent on the subscription before a restart, then started on a
-    // key with no request yet: the $90 is not called the key's bill (tasks
-    // 1072, 1119)
+    // key with no request yet: the $90 is not called the key's bill
     let mut app = super::super::staged("spend").unwrap();
     let a = &mut app.agents[0];
     a.carry(&[(90.0, 1000)], Some(90.0));
@@ -4566,7 +4563,7 @@ fn a_claude_member_moved_to_an_api_key_keeps_its_dollars_apart_from_the_route() 
 }
 
 /// What Tern's Spend sheet costs a frame for a group of plan and API
-/// members with the key's limits (task 1058).
+/// members with the key's limits.
 /// `cargo test --release --lib mixed_spend_frame -- --ignored --nocapture`
 #[test]
 #[ignore]

@@ -82,7 +82,7 @@ fn cancelling_a_stalled_close_does_not_checkpoint() {
 fn a_side_question_running_at_close_ends_with_its_processes() {
     let alive = |pid: &str| std::process::Command::new("kill").args(["-0", pid]).stderr(std::process::Stdio::null()).status().unwrap().success();
     // its command waits for its sleep; or it ends first and the sleep keeps
-    // its stdout open (astra on task 1092)
+    // its stdout open
     for wait in ["wait", ""] {
         let mut app = app();
         let (hub, server) = server::start(&app.paths).unwrap();
@@ -155,7 +155,7 @@ fn spend_skips_a_missing_codex_after_the_retry_interval() {
     assert_eq!(app.codex_read, Some(last));
 }
 
-/// The codex program's limits reader (semih #11117): /spend asks it only
+/// The codex program's limits reader: /spend asks it only
 /// with a plan member in the group, not for one removed; with no codex
 /// there is no row and no error; what it reads is its own row.
 #[test]
@@ -177,12 +177,12 @@ fn spend_asks_the_codex_program_only_for_a_plan_member() {
     let week = agents::Limit { name: "codex_seven_day".into(), used: 0.85, resets: 0, status: "allowed".into() };
     app.handle(Ev::CodexLimits(vec![week]));
     assert_eq!(limit_name(&app.limits[0].name), "OpenAI 7-day");
-    // Spend shows it alone; with a OpenAI answer's, that one only (task 1039)
+    // Spend shows it alone; with a OpenAI answer's, that one only
     assert_eq!(shown_limits(&app.limits).count(), 1);
     let openai = agents::Limit { name: "openai_seven_day".into(), used: 0.5, resets: 0, status: "allowed".into() };
     app.limits.push(openai);
     assert_eq!(shown_limits(&app.limits).map(|l| l.name.as_str()).collect::<Vec<_>>(), ["openai_seven_day"]);
-    // an OpenAI 5-hour hides only the codex 5-hour: the 7-day stays (astra)
+    // an OpenAI 5-hour hides only the codex 5-hour: the 7-day stays
     let limit = |name: &str| agents::Limit { name: name.into(), used: 0.1, resets: 0, status: "allowed".into() };
     app.limits = vec![limit("openai_five_hour"), limit("codex_five_hour"), limit("codex_seven_day")];
     let shown: Vec<_> = shown_limits(&app.limits).map(|l| limit_name(&l.name)).collect();
@@ -236,7 +236,7 @@ fn a_compacted_member_is_told_what_it_holds_and_owes() {
         .unwrap();
     app.agents[0].status = Status::Working;
     // one in the middle of its work: it goes on in that turn, and a note
-    // at its end would start another for nothing (#7099 §2.9)
+    // at its end would start another for nothing
     app.agents[0].context = 173_000;
     app.agent_event(0, AgentEvent::Compacted { auto: true, before: 0, after: 0 });
     assert!(app.agents[0].queue.is_empty());
@@ -552,19 +552,19 @@ fn wheel_reads_a_tall_answer_from_its_head_and_holds_while_posts_come() {
     assert!(s.contains("new post") && !s.contains("below:") && app.input.text() == "draft", "{s}");
     app.handle(Ev::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
     assert_eq!(app.input.text(), "");
-    // an entry picked, Esc drops the pick and keeps the draft too (Fable #2)
+    // an entry picked, Esc drops the pick and keeps the draft too
     app.input.insert_str("draft");
     app.handle(Ev::Key(KeyEvent::new(KeyCode::Up, KeyModifiers::SHIFT)));
     app.sel = app.sel.or(Some(ix));
     app.handle(Ev::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
     assert!(app.sel.is_none() && app.input.text() == "draft");
-    // an entry's box open over a peek: one Esc closes the box (Fable #10)
+    // an entry's box open over a peek: one Esc closes the box
     app.peek = Some("alice".into());
     app.detail = Some((ix, 0));
     app.handle(Ev::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)));
     assert!(app.detail.is_none() && app.peek.is_some());
     // in a draft of two lines ↑ moves the caret to the first, a second
-    // ↑ picks in the stream; ↓ comes back down (Fable #6)
+    // ↑ picks in the stream; ↓ comes back down
     app.input.set("one\ntwo".into());
     app.handle(Ev::Key(KeyEvent::from(KeyCode::Up)));
     assert!(app.sel.is_none() && app.input.cursor() == 3);
@@ -900,7 +900,7 @@ pub(super) fn context_table(model: &str, window: &str) -> String {
     )
 }
 
-/// semih #10533: the list said a turn's end's size (the model's largest),
+/// The list said a turn's end's size (the model's largest),
 /// the table its own /context's, and a table of the model before a
 /// /model stayed: the list, the card and the table now say one size, of
 /// the model it runs, in one form; the terminal's Context panel here,
@@ -1117,7 +1117,7 @@ fn a_held_task_past_three_times_the_median_cost_tells_its_owner_once() {
 }
 
 /// A task's cost row and card say how its owner paid, as at its claim
-/// and at each turn end after (task 1094): a change on the way is mixed.
+/// and at each turn end after: a change on the way is mixed.
 #[test]
 fn a_task_s_cost_says_how_it_was_paid() {
     let (plan, key) = (Some("none"), Some("ANTHROPIC_API_KEY"));
@@ -1135,7 +1135,7 @@ fn a_task_s_cost_says_how_it_was_paid() {
     ] {
         let mut app = App::offline(&["alice"]);
         app.hub.add_task("t", "carol", None, &[], i64::MAX, &mut String::new()).unwrap();
-        // "none" with a subscription's login (task 1114)
+        // "none" with a subscription's login
         let pays = |app: &mut App, way: Option<&str>| {
             app.agents[0].init = way.map(|s| agents::Init { key_source: s.into(), ..Default::default() });
             app.agents[0].login = Paid::Plan;
@@ -1172,8 +1172,7 @@ fn a_task_s_cost_says_how_it_was_paid() {
 
 /// A member's spend is weighed by the median of the tasks paid as it
 /// pays now: not the rows from before collab kept that, not a member's
-/// own `cost` metric, and nothing while how it pays is not known (task
-/// 1094).
+/// own `cost` metric, and nothing while how it pays is not known.
 #[test]
 fn a_budget_weighs_a_member_by_the_tasks_paid_as_it_pays() {
     let mut app = App::offline(&["alice"]);
@@ -1211,7 +1210,7 @@ fn a_budget_weighs_a_member_by_the_tasks_paid_as_it_pays() {
 
 /// A held task with a part paid another way than its owner pays now is
 /// weighed by no median: a plan's $10 estimate and a key's $0.10 are no
-/// one sum (task 1094). Its owner moved in it, or took it from one on a
+/// one sum. Its owner moved in it, or took it from one on a
 /// plan.
 #[test]
 fn a_held_task_paid_two_ways_is_over_no_budget() {
@@ -1243,7 +1242,7 @@ fn a_held_task_paid_two_ways_is_over_no_budget() {
 
 /// A finished task's route is collab's last cost row's, warm and read
 /// again: one with no route known after one on a key is in no median; a
-/// member's own row changes nothing (task 1094).
+/// member's own row changes nothing.
 #[test]
 fn a_task_s_route_is_collab_s_last_cost_row_s() {
     let app = App::offline(&["alice"]);
@@ -1270,7 +1269,7 @@ fn a_task_s_route_is_collab_s_last_cost_row_s() {
 /// started and as they ended, apart from the rest, and outlive a restart
 /// and a turn on another provider: a turn whose route is not known as it
 /// starts, or changes in it, adds none; a new session's spend after a
-/// restart adds only what it spent (task 1112).
+/// restart adds only what it spent.
 #[test]
 fn a_claude_member_s_api_dollars_are_kept_apart_across_a_restart() {
     use std::sync::{Arc, atomic::AtomicBool};
@@ -1296,7 +1295,7 @@ fn a_claude_member_s_api_dollars_are_kept_apart_across_a_restart() {
     start(&mut app);
     login(&mut app, Paid::Api);
     end(&mut app, 2.0);
-    // newly on the API: its $2.00 from before are not the API's (task 1119)
+    // newly on the API: its $2.00 from before are not the API's
     assert_eq!(shown(&app), ("$0.00 API".into(), "Claude API · $0.00".into()));
     // the API as it starts and ends: its $1.50
     start(&mut app);
@@ -1354,7 +1353,7 @@ fn a_claude_member_s_api_dollars_are_kept_apart_across_a_restart() {
     login(&mut app, Paid::Plan);
     start(&mut app);
     end(&mut app, 7.0);
-    // on the plan its row names the plan and no dollars (task 1119)
+    // on the plan its row names the plan and no dollars
     assert_eq!(shown(&app), ("Claude plan".into(), "Claude API · $2.50".into()));
     // on the API again: the kept dollars come back
     init(&mut app, "ANTHROPIC_API_KEY");
@@ -1496,7 +1495,7 @@ fn a_task_given_back_with_no_price_for_its_part_has_no_cost() {
     }
 }
 
-/// What a turn end's cost check costs (task 1093): `costed` with CLAIMS
+/// What a turn end's cost check costs: `costed` with CLAIMS
 /// tasks claimed, none done; PENDING=1 has another member's give-back
 /// wait for its turn end. N=0 gives the setup alone, for `perf stat`.
 #[test]
@@ -1528,7 +1527,7 @@ fn costed_cost() {
     println!("costed: {allocs} allocations, {bytes} bytes, {took:?} per turn end");
 }
 
-/// What the metrics table costs the budget (task 1094): ROWS rows, a
+/// What the metrics table costs the budget: ROWS rows, a
 /// fifth of them collab's `cost` with a route; a read of them all, and
 /// a turn end's budget check of a member holding a task. N=0 gives the
 /// setup alone, for `perf stat`; PART picks `load` or `budget`.
@@ -1628,8 +1627,8 @@ impl Works {
         self.app.posted(p);
     }
 
-    /// The user's /assign of task `id` to the one acting, kept and shown
-    /// (task 1105); `false` when it was refused and nothing was posted.
+    /// The user's /assign of task `id` to the one acting, kept and shown;
+    /// `false` when it was refused and nothing was posted.
     fn assign(&mut self, id: i64) -> bool {
         self.keep_assign(id).map(|p| self.show(p)).is_some()
     }
@@ -1727,7 +1726,7 @@ impl Works {
 
 /// A member holding a parent and its parts: each turn goes to the one it
 /// works on, the one it claimed last not in review, and its tokens with
-/// it (task 1103).
+/// it.
 #[test]
 fn a_turn_goes_to_the_one_task_its_member_works_on() {
     let mut w = Works::new(3);
@@ -1755,7 +1754,7 @@ fn a_turn_goes_to_the_one_task_its_member_works_on() {
 
 /// A task in review takes no turn: not one with no task, not one on
 /// another task; sent back, it is the one worked on again, the turn it
-/// comes in too (task 1103).
+/// comes in too.
 #[test]
 fn a_task_in_review_takes_no_turn_until_it_is_sent_back() {
     let mut w = Works::new(2);
@@ -1785,7 +1784,7 @@ fn a_task_in_review_takes_no_turn_until_it_is_sent_back() {
 }
 
 /// A done and a claim in one turn: the turn is the done's, the claim's
-/// task starts at its end (task 1103).
+/// task starts at its end.
 #[test]
 fn a_claim_in_a_done_s_turn_starts_at_its_end() {
     let mut w = Works::new(2);
@@ -1803,7 +1802,7 @@ fn a_claim_in_a_done_s_turn_starts_at_its_end() {
 
 /// A task given back and taken by another: its tokens are both owners'
 /// turns on it, as its dollars are; read back by a start, and with the
-/// new owner done before the give-back's turn ends (task 1103).
+/// new owner done before the give-back's turn ends.
 #[test]
 fn a_task_handed_over_keeps_each_owner_s_tokens() {
     for (restart, early) in [(false, false), (true, false), (false, true)] {
@@ -1841,7 +1840,7 @@ fn a_task_handed_over_keeps_each_owner_s_tokens() {
 
 /// A give-back shown after its turn ended, as when the turn end comes
 /// first: the task it worked on before goes on from that turn's end,
-/// live and read back by a start alike (task 1103).
+/// live and read back by a start alike.
 #[test]
 fn a_give_back_shown_after_its_turn_is_that_turn_s() {
     let mut w = Works::new(2);
@@ -1862,8 +1861,7 @@ fn a_give_back_shown_after_its_turn_is_that_turn_s() {
 }
 
 /// A rebase's failed check gives a finished task back to its owner as a
-/// send-back does: the one worked on, read back by a start alike (task
-/// 1103).
+/// send-back does: the one worked on, read back by a start alike.
 #[test]
 fn a_failed_check_makes_its_task_the_one_worked_on() {
     let mut w = Works::new(2);
@@ -1882,7 +1880,7 @@ fn a_failed_check_makes_its_task_the_one_worked_on() {
 }
 
 /// A failed check that gave its task nothing back, as its review could
-/// not send it back, leaves the task worked on as it was (task 1103).
+/// not send it back, leaves the task worked on as it was.
 #[test]
 fn a_failed_check_that_gave_nothing_back_changes_no_task() {
     let mut w = Works::new(2);
@@ -1902,7 +1900,7 @@ fn a_failed_check_that_gave_nothing_back_changes_no_task() {
 
 /// A task the user gives a member with /assign costs as one it claimed:
 /// its done card has its dollars and its `cost` is kept, also when
-/// collab started again in between (task 1105).
+/// collab started again in between.
 #[test]
 fn an_assigned_task_costs_as_a_claimed_one() {
     for restart in [false, true] {
@@ -1927,7 +1925,7 @@ fn an_assigned_task_costs_as_a_claimed_one() {
 
 /// An /assign that comes in a member's turn: that turn stays with the
 /// task it had, and the one assigned is the one it works on from its
-/// next turn, the same after a start (task 1105).
+/// next turn, the same after a start.
 #[test]
 fn an_assign_in_a_turn_leaves_that_turn_to_the_task_it_had() {
     let mut w = Works::new(2);
@@ -1944,7 +1942,7 @@ fn an_assign_in_a_turn_leaves_that_turn_to_the_task_it_had() {
 }
 
 /// The same when the /assign's notice is shown only after the turn it
-/// came in ended: the next turn is the assigned task's (task 1105).
+/// came in ended: the next turn is the assigned task's.
 #[test]
 fn an_assign_shown_after_its_turn_ended_gives_the_next_turn_to_its_task() {
     let mut w = Works::new(2);
@@ -1962,7 +1960,7 @@ fn an_assign_shown_after_its_turn_ended_gives_the_next_turn_to_its_task() {
 }
 
 /// /assign of a task held already, by another or by the member itself,
-/// is refused: no part opens, and the owner's part stays (task 1105).
+/// is refused: no part opens, and the owner's part stays.
 #[test]
 fn an_assign_of_a_held_task_opens_no_part() {
     let mut w = Works::new(2);
@@ -1989,7 +1987,7 @@ fn an_assign_of_a_held_task_opens_no_part() {
 
 /// Any order of claims, dones, send-backs, give-backs and turn ends:
 /// alice's tasks never cost more than it spent, and a start reads back
-/// what each cost (task 1103).
+/// what each cost.
 #[test]
 fn a_member_s_tasks_never_cost_more_than_it_spent() {
     for seed in 1..=16u64 {
@@ -2337,7 +2335,7 @@ fn a_plan_mode_exit_is_a_plan_post_and_the_persons_approval_ends_plan_mode() {
     app.hub.write(|s| s.recent(1, &mut told)).unwrap();
     let body = format!("@alice's plan #{id} waits for the user's approval; its author stays in plan mode until then.");
     assert_eq!((told[0].author.as_str(), told[0].body.as_str(), told[0].about.step.as_deref()), (SYSTEM, &*body, Some("plan.user")));
-    // that notice makes the plan itself the person's (semih #6513):
+    // that notice makes the plan itself the person's:
     // replayed, it is in My messages; posted, unread too
     let plan = app.entry("alice", None, Kind::Post { to_me: false }, "[plan] 1. split the parser".into(), "1. split the parser".into());
     app.entries[plan].post = id;
@@ -2423,7 +2421,7 @@ fn a_claude_member_s_move_lines_call_is_allowed_once_as_its_mode_says() {
     let stdin = child.stdin.take().unwrap();
     app.agents[0].run_on(Box::new(crate::harness::claude::Claude::new(child, stdin, "mover")));
     let input = serde_json::json!({"source": "a.rs", "target": "b.rs"});
-    // Claude Code 2.1.340's request, as task 1098's probe got it
+    // Claude Code 2.1.340's request, as a probe got it
     // the hook's mode comes in decision_reason (rules::MOVE_ASK)
     let ask = |app: &mut App, request: &str, call: &str, hook: &str| {
         let m = serde_json::json!({"type": "control_request", "request_id": request, "request": {
@@ -2668,7 +2666,7 @@ fn rename_names_the_session_and_keeps_it() {
 
 #[test]
 fn a_plan_read_in_my_messages_is_reviewed_with_ctrl_r() {
-    // semih #6282: no need to find it in the stream
+    // No need to find it in the stream
     let mut app = app();
     for (id, kind) in [(1, "question"), (2, "plan")] {
         app.posted(Posted {
@@ -2711,7 +2709,7 @@ fn a_plan_read_in_my_messages_is_reviewed_with_ctrl_r() {
 
 #[test]
 fn the_wheel_scrolls_a_conversation_in_my_messages_as_pgup_and_pgdn_do() {
-    // Fable #5: it counts up from the newest, so the wheel up goes up
+    // It counts up from the newest, so the wheel up goes up
     let mut app = app();
     let body: String = (1..=40).map(|n| format!("line {n}\n\n")).collect();
     app.posted(Posted {
@@ -2723,7 +2721,7 @@ fn the_wheel_scrolls_a_conversation_in_my_messages_as_pgup_and_pgdn_do() {
         about: Default::default(),
     });
     app.key(KeyEvent::new(KeyCode::Char('p'), KeyModifiers::CONTROL));
-    // a click on its row opens it, as Enter (Fable #11)
+    // a click on its row opens it, as Enter
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 20)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
     let s = buffer_text(term.backend().buffer(), false);
@@ -2756,7 +2754,7 @@ fn my_messages_opens_on_ctrl_p_and_a_conversation_is_read_and_answered_there() {
     let key = |app: &mut App, code: KeyCode, m: KeyModifiers| app.key(KeyEvent::new(code, m));
     key(&mut app, KeyCode::Char('p'), KeyModifiers::CONTROL);
     assert!(matches!(app.panel, Some((Panel::Inbox, 0))));
-    // PgDn and the wheel stop on the last of the two (Fable #8)
+    // PgDn and the wheel stop on the last of the two
     app.panel_end.set(50);
     key(&mut app, KeyCode::PageDown, KeyModifiers::NONE);
     assert!(matches!(app.panel, Some((Panel::Inbox, 1))));
@@ -2779,7 +2777,7 @@ fn my_messages_opens_on_ctrl_p_and_a_conversation_is_read_and_answered_there() {
     key(&mut app, KeyCode::Esc, KeyModifiers::NONE);
     assert!(matches!(app.panel, Some((Panel::Inbox, _))) && app.reading.is_none());
     assert_eq!(app.input.text(), "draft");
-    // back on the row it opened, Enter opens it again (semih #7730);
+    // back on the row it opened, Enter opens it again;
     // Ctrl+G in a conversation shows it in the stream
     key(&mut app, KeyCode::Enter, KeyModifiers::NONE);
     key(&mut app, KeyCode::Char('g'), KeyModifiers::CONTROL);
@@ -2788,8 +2786,8 @@ fn my_messages_opens_on_ctrl_p_and_a_conversation_is_read_and_answered_there() {
     key(&mut app, KeyCode::Char('p'), KeyModifiers::CONTROL);
     key(&mut app, KeyCode::Char('p'), KeyModifiers::CONTROL);
     assert!(app.panel.is_none());
-    // an answer to the person's post is to them without their @name
-    // (semih #5831); one to another's is not
+    // an answer to the person's post is to them without their @name;
+    // one to another's is not
     let mine = 10;
     app.posted(Posted { author: "semih".into(), kind: "say".into(), mentions: Vec::new(), ..post(mine, "how does it look?") });
     let answer = |id: i64, to: i64| Posted { mentions: Vec::new(), ..post(id, &format!("re://{to} it reads well")) };
@@ -2828,7 +2826,7 @@ fn spend_draws_the_costs_the_limits_and_who_worked_when() {
     }
     let bob = text.lines().find(|row| row.contains("@bob · 95% · 190k of 200k tokens")).unwrap();
     let alice = text.lines().find(|row| row.contains("@alice · 41% · 82k of 200k tokens")).unwrap();
-    // on a plan a row names it, no dollars (task 1119)
+    // on a plan a row names it, no dollars
     assert!(bob.contains("Claude plan") && alice.contains("ChatGPT plan") && !alice.contains('$'), "{text}");
     let value_end = |row: &str| Span::raw(row.trim_end_matches('│').trim_end()).width();
     assert_eq!(value_end(bob), value_end(alice));
@@ -2860,7 +2858,7 @@ fn spend_places_the_chatgpt_link_after_members_without_moving_their_click_target
     assert_eq!(app.spend_detail, Some(2), "{text}");
 }
 
-/// Task 1068: on the API route the terminal's member card has a known
+/// On the API route the terminal's member card has a known
 /// model's share even when low; an unknown model's tokens alone.
 #[test]
 fn an_api_member_s_terminal_card_has_its_known_model_s_share() {
@@ -2920,7 +2918,7 @@ fn spend_and_members_keep_api_estimates_and_limits_away_from_plan_usage() {
         assert!(text.contains(want), "{want}: {text}");
     }
     // earlier plan requests do not keep the plan row: every member is on
-    // the key now (task 1100)
+    // the key now
     // and on the key a row has the key's dollars only, not ann's $90.29
     assert!(!text.contains("ChatGPT plan") && !text.contains("Manage ChatGPT usage") && !text.contains("91%"), "{text}");
     let ann = text.lines().find(|r| r.contains("@ann ·")).unwrap();
@@ -2954,7 +2952,7 @@ fn spend_and_members_keep_api_estimates_and_limits_away_from_plan_usage() {
     assert_eq!(app.spend_member_value(&app.agents[0]), "at least $0.11 API · 1 unpriced");
 
     // back on the plan: the plan's row and limits, no API dollars though
-    // some are kept, nor the member's other dollars (task 1119)
+    // some are kept, nor the member's other dollars
     app.hub.api_spend.select_api(false);
     let plan = draw(&app);
     for want in ["ChatGPT plan · subscription", "91%", "Manage ChatGPT usage"] {
@@ -3040,7 +3038,7 @@ fn the_tape_draws_each_lane_in_time_and_a_member_s_name_opens_its_stream() {
     app.handle(Ev::Click(2, y));
     assert!(!app.tape && app.filter == Filter::Agent(1), "{text}");
     // more lanes than rows: ↑↓, PgUp/PgDn and the wheel scroll them,
-    // a name's click staying on its lane (Fable #12)
+    // a name's click staying on its lane
     let text = screen("tape", 100, 8, false).unwrap();
     assert!(text.contains("lanes 1–2 of 4 ↑↓") && text.contains("│@claude") && !text.contains("│@bob"), "{text}");
     let mut app = App::offline(&["alice", "bob", "carol"]);
@@ -3094,7 +3092,7 @@ fn the_queue_shows_over_the_composer_and_alt_up_takes_the_newest_back() {
     assert_eq!(app.input.text(), body);
 }
 
-/// Task 978: only the person's own post makes the member's next turn one
+/// Only the person's own post makes the member's next turn one
 /// it guesses their next message after; a member's post does not.
 #[test]
 fn only_the_person_s_post_asks_for_a_suggestion_after_the_turn() {
@@ -3146,7 +3144,7 @@ impl crate::harness::Harness for Suggests {
     fn wait(&mut self) {}
 }
 
-/// nativereviewer #10099: held through /pause, a member's notice and then
+/// Held through /pause, a member's notice and then
 /// the person's post go as two turns; only the person's one guesses.
 #[test]
 fn the_turn_that_carries_the_person_s_post_is_the_one_that_guesses() {
@@ -3201,7 +3199,7 @@ fn the_dock_says_who_works_and_no_toast_says_again_what_came() {
     };
     let text = draw(&app);
     assert!(text.contains("@semih ok?") && !text.contains("@alice wrote to you"), "{text}");
-    // a permission ask as Claude Code's (semih #5872): its call, then
+    // a permission ask as Claude Code's: its call, then
     // the answers numbered, ❯ on the first
     let ask = |app: &mut App, command: &str| {
         let input = serde_json::json!({ "command": command });
@@ -3209,7 +3207,7 @@ fn the_dock_says_who_works_and_no_toast_says_again_what_came() {
     };
     ask(&mut app, "ls");
     ask(&mut app, "pwd");
-    // with nothing written, a card in the composer's place (semih #5900)
+    // with nothing written, a card in the composer's place
     let text = draw(&app);
     assert!(
             text.contains("@alice asks (+1 more)\n Bash ls\n\n ❯ 1. Allow\n   2. Always allow, every member\n   3. Deny\n\n ↑↓ or 1–3 move · Enter or a click answers · Esc denies\n─"),
@@ -3232,7 +3230,7 @@ fn the_dock_says_who_works_and_no_toast_says_again_what_came() {
     press(&mut app, KeyCode::Enter);
     assert!(app.asks.is_empty() && app.entries.iter().any(|e| e.text == "Bash pwd" && e.kind == Kind::Ask(AskState::Allowed)));
     // Esc denies; but with the stream lifted or an entry picked it
-    // returns the stream to its end first (Fable #1)
+    // returns the stream to its end first
     ask(&mut app, "date");
     app.lift.set(3);
     press(&mut app, KeyCode::Esc);
@@ -3375,7 +3373,7 @@ fn the_composer_and_status_bars_are_terns_and_their_segs_click() {
     let (bar, _) = app.composer_line(80);
     let text = bar.to_string();
     assert!(text.starts_with("─ ✉ messages ─ → @bob ─ task 3 ───") && text.ends_with("─ Help ─ ⏎ Send") && text.chars().count() == 80, "{bar}");
-    // My Messages first, its ✉ in color (semih #5976)
+    // My Messages first, its ✉ in color
     assert!(bar.spans.iter().any(|s| s.content == "✉ messages" && s.style.fg == Some(Color::Cyan)), "{bar:?}");
     // a narrow bar drops its last left segs, not Send
     let narrow = app.composer_line(32).0.to_string();
@@ -3620,7 +3618,7 @@ fn task_at_a_time_is_scheduled_for_a_member() {
     for bad in ["at 18:00", "at 18:00 @alice", "at 2026-12-01 10:00 past"] {
         assert!(scheduled(bad, now).is_err(), "{bad}");
     }
-    // a title may start with "at": no time follows (Fable via semih #7099)
+    // a title may start with "at": no time follows
     assert_eq!(scheduled("at least one test", now), Ok(None));
     assert_eq!(scheduled("at soon look", now), Ok(None));
     assert!(scheduled("at 18;00 x", now).is_err());
@@ -3667,7 +3665,7 @@ fn a_done_waiting_on_review_opens_its_diff_to_note_and_answer() {
     let s = draw(&mut app);
     assert!(s.contains("task 1 · 2 files") && s.contains("src/lex.rs +2 −1") && s.contains("10 + let a = 2;") && s.contains("a Approve   b Send back"), "{s}");
     // the wheel moves the line as ↓↑ do, to the change's last line, not
-    // where another panel's end was left (Fable #8, semih #6133)
+    // where another panel's end was left
     app.panel_end.set(0);
     app.handle(Ev::Scroll(1));
     assert!(app.panel == Some((Panel::Diff, 3)));
@@ -3689,7 +3687,7 @@ fn a_done_waiting_on_review_opens_its_diff_to_note_and_answer() {
     assert_eq!((app.notes.len(), app.input.text()), (1, "my draft"));
     let s = draw(&mut app);
     assert!(s.contains("✎ why 2?") && s.contains("a Approve · 1 note   b Send back · 1 note"), "{s}");
-    // a click on a file shows it from its first line (Fable #11), as → does
+    // a click on a file shows it from its first line, as → does
     app.key(KeyEvent::from(KeyCode::Down));
     app.click(Position::new(3, s.lines().position(|l| l.contains("README.md +1")).unwrap() as u16));
     assert!(app.panel == Some((Panel::Diff, 0)) && app.diff.as_ref().is_some_and(|d| d.3 == 1));
@@ -3703,7 +3701,7 @@ fn a_done_waiting_on_review_opens_its_diff_to_note_and_answer() {
 
 #[test]
 fn widths_count_cells_and_a_long_path_keeps_its_file_name() {
-    // Fable #12: a wide character takes two cells
+    // A wide character takes two cells
     assert_eq!((cut("abcdef", 3), cut("abc", 3), cut("長い題名です", 5)), ("abc…".to_owned(), "abc".to_owned(), "長い…".to_owned()));
     let mut app = app();
     let patch = "diff --git a/x b/x\n@@ -1 +1 @@\n-a\n+b\n";
@@ -3754,7 +3752,7 @@ fn a_plan_post_opens_to_note_its_rows_and_answer_in_one_post() {
     app.hub.write(|s| s.recent(1, &mut recent)).unwrap();
     assert_eq!(recent[0].body, "@bob re://7\n\n> 2. the parser\ntests first");
     assert!(app.panel.is_none() && app.input.text() == "my draft");
-    // rows that wrap: the picked one is still on screen, whole (Fable #7)
+    // rows that wrap: the picked one is still on screen, whole
     let long = (1..=12).map(|n| format!("{n}. {}", "word ".repeat(40))).collect::<Vec<_>>().join("\n");
     let plan = app.entry("bob", None, Kind::Post { to_me: false }, format!("[plan] {long}"), long.clone());
     app.entries[plan].post = 8;
@@ -3858,7 +3856,7 @@ fn a_poll_not_voted_on_stands_in_the_composers_place_and_votes_at_once() {
     let s = draw(&mut app);
     assert!(s.contains("  ☐ poll 2  0/0 voted\n Tabs?") && !s.contains("←→"), "{s}");
     // Esc puts it off; /vote alone, or with its id, brings it back from
-    // the keyboard (semih #5949)
+    // the keyboard
     press(&mut app, KeyCode::Esc);
     assert!(!draw(&mut app).contains("0/0 voted"));
     app.submit("/vote");
@@ -3866,7 +3864,7 @@ fn a_poll_not_voted_on_stands_in_the_composers_place_and_votes_at_once() {
     press(&mut app, KeyCode::Esc);
     app.submit("/vote 2");
     assert!(draw(&mut app).contains("☐ poll 2  0/0 voted\n Tabs?"));
-    // and a message sent, what Esc was for, brings it back too (bob #5956)
+    // and a message sent, what Esc was for, brings it back too
     press(&mut app, KeyCode::Esc);
     app.submit("@claude hi");
     assert!(draw(&mut app).contains("☐ poll 2  0/0 voted\n Tabs?"));
@@ -3899,7 +3897,6 @@ fn a_poll_with_long_options_has_each_written_whole() {
     // the option wrapped under its label, not cut
     assert!(s.contains(" ❯ 1. the top line") && s.contains("\n      members, the top") && s.contains("\n      the members, end\n   2. short"), "{s}");
     // on a short terminal its keys stay, the options cut around the ❯
-    // (semih #5997)
     let mut short = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 15)).unwrap();
     short.draw(|f| app.draw(f)).unwrap();
     let cut = buffer_text(short.backend().buffer(), false);
@@ -3918,7 +3915,7 @@ fn a_poll_with_long_options_has_each_written_whole() {
     assert!(above < cut.find(" ❯ 3. None of these").unwrap(), "{cut}");
     app.key(KeyEvent::from(KeyCode::Up));
     // at 10 rows the blank rows, the question's later row and the rule
-    // go; its head, ❯, "… more" and keys stay (Fable #3)
+    // go; its head, ❯, "… more" and keys stay
     let mut tiny = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 10)).unwrap();
     tiny.draw(|f| app.draw(f)).unwrap();
     let cut = buffer_text(tiny.backend().buffer(), false);
@@ -3969,7 +3966,7 @@ fn the_branch_panel_lists_branches_commits_and_prs_and_shows_the_picked_change()
     ] {
         assert!(s.contains(want), "{want:?} missing:\n{s}");
     }
-    // a click picks a row, the change from its top (Fable #11)
+    // a click picks a row, the change from its top
     app.panel = Some((Panel::Branch, 5));
     let y = s.lines().position(|l| l.contains("Cards: change 4")).unwrap();
     app.click(Position::new(4, y as u16));
@@ -4011,7 +4008,7 @@ fn the_branch_panel_lists_branches_commits_and_prs_and_shows_the_picked_change()
 
 #[test]
 fn the_branch_panels_change_scrolls_by_the_wheel_to_its_last_line() {
-    // semih #6027: the wheel did nothing, as it stopped at the end
+    // The wheel did nothing, as it stopped at the end
     // another panel had left
     let mut app = app();
     app.branches.insert("alice".into(), (1, 0));
@@ -4064,10 +4061,10 @@ fn copy_lists_the_latest_messages_and_their_pieces_and_enter_copies_one() {
         s.contains("  $ cd x &&") && !s.contains("$ $") && s.contains("◆ @bob: Merged at 22786fe") && s.contains("  · 22786fe") && s.contains("cargo test"),
         "{s}"
     );
-    // a click picks a row (Fable #11)
+    // a click picks a row
     app.click(Position::new(4, s.lines().position(|l| l.contains("◆ @bob")).unwrap() as u16));
     assert_eq!(app.copy_pick, "0");
-    // a short preview: PgDn does not scroll it past its last line (Fable #9)
+    // a short preview: PgDn does not scroll it past its last line
     app.key(KeyEvent::from(KeyCode::PageDown));
     assert!(app.panel == Some((Panel::Copy, 0)));
     app.key(KeyEvent::from(KeyCode::Down));
@@ -4118,7 +4115,7 @@ fn model_effort_and_rewind_with_no_choice_are_pickers() {
     assert!(app.panel == Some((Panel::Model(0), 4)));
     let s = draw(&mut app);
     assert!(s.contains("Model · @alice") && s.contains("✓ default") && s.contains("Claude Code's own · now") && s.contains("  anthropic/haiku"), "{s}");
-    // not the codex wrapper's: its models run on OpenAI (task 1030)
+    // not the codex wrapper's: its models run on OpenAI
     assert!(!s.contains("openai/"), "{s}");
     app.key(KeyEvent::from(KeyCode::Up));
     app.key(KeyEvent::from(KeyCode::Up));
@@ -4157,7 +4154,7 @@ fn model_effort_and_rewind_with_no_choice_are_pickers() {
     assert!(draw(&mut app).contains("It forgets this one message."));
     // a message in between: the next Enter asks again, about the same one
     app.agents[0].turns.push(agents::Turn { at: "12:01".into(), text: "third ask".into(), seen: 0, uuid: "u-3".into() });
-    // the preview stays on the one asked about, not the new one (astra #9792)
+    // the preview stays on the one asked about, not the new one
     assert!(draw(&mut app).contains("in two lines"));
     app.key(KeyEvent::from(KeyCode::Enter));
     assert_eq!(app.agents[0].turns.len(), 3);
@@ -4216,7 +4213,7 @@ fn the_members_window_switches_a_members_model_and_effort() {
     let s = buffer_text(term.backend().buffer(), false);
     assert!(s.contains(&format!("│ {}{} ", "━".repeat(24), "─".repeat(16))), "{s}");
     // r gives it the next role, a click on one that role; kept for the
-    // next start, and none by default (semih #8963)
+    // next start, and none by default
     let dir = tempfile::tempdir().unwrap();
     app.paths = Paths::new(dir.path().to_owned(), dir.path().join("sock"));
     app.paths.make_data().unwrap();
@@ -4227,7 +4224,7 @@ fn the_members_window_switches_a_members_model_and_effort() {
     let advisor = app.hits.borrow().iter().find(|(_, m)| matches!(m, tsp::Msg::SetRole(1, Some(Role::Advisor)))).map(|(r, _)| *r).unwrap();
     app.click(Position { x: advisor.x, y: advisor.y });
     assert_eq!(app.hub.role("bob"), Some(Role::Advisor));
-    // the rail says it, dim after the name (semih #9056)
+    // the rail says it, dim after the name
     term.draw(|f| app.draw(f)).unwrap();
     let s = buffer_text(term.backend().buffer(), false);
     assert!(s.contains("@bob advisor │"), "{s}");
@@ -4244,7 +4241,7 @@ fn the_members_window_switches_a_members_model_and_effort() {
     // back on alice, on her own model
     app.key(KeyEvent::from(KeyCode::BackTab));
     assert!(app.crew.as_deref() == Some("alice") && app.panel == Some((Panel::Members, 4)));
-    // a click on bob in the rail picks him, on his model (Fable #11);
+    // a click on bob in the rail picks him, on his model;
     // one on a model row switches him to it
     let at = |app: &mut App, term: &mut ratatui::Terminal<ratatui::backend::TestBackend>, text: &str| {
         term.draw(|f| app.draw(f)).unwrap();
@@ -4505,13 +4502,13 @@ fn a_turn_ending_with_no_task_under_way_compacts_a_big_context() {
     end(&mut app, 150_000);
     assert!(tried(&app));
     // its compaction's numbers are its context at once, so a merge before
-    // its next reply sees the summary, not the 150k (semih #6768)
+    // its next reply sees the summary, not the 150k
     app.agent_event(0, AgentEvent::Compacted { auto: false, before: 150_000, after: 12_000 });
     assert_eq!(app.agents[0].context, 12_000);
     assert!(!compacts(app.agents[0].context, 1_000_000, COMPACT_AT));
 }
 
-/// Task 1068 (fable #11654, astra): an API member's known window is for its
+/// An API member's known window is for its
 /// card alone; its turns compact at 100k as before, the plan's at 150k.
 #[test]
 fn an_api_member_s_turn_compacts_at_100k_though_its_window_is_known() {
@@ -4560,7 +4557,7 @@ fn an_idle_member_is_compacted_before_its_cache_ends_and_a_stale_prompt_at_its_t
     app.handle(Ev::Idle("alice".into(), at));
     assert_eq!(tried(&app), 1);
     // a session that began with another system prompt is compacted at its
-    // turn's end, however small its context (Fable via semih #7099 §1.3)
+    // turn's end, however small its context
     let end = |app: &mut App| {
         app.agents[0].status = Status::Working;
         app.agents[0].context = 10_000;
@@ -4585,7 +4582,7 @@ fn a_merge_compacts_a_context_past_100k_or_half_a_small_window() {
     // a window under 200k: its half
     assert!(!compacts(59_999, 120_000, COMPACT_AT) && compacts(60_000, 120_000, COMPACT_AT));
     // no window known yet, as in the first turn after a start: the
-    // smallest, 200k (#7099 §2.10)
+    // smallest, 200k
     assert!(!compacts(99_999, 0, COMPACT_AT) && compacts(100_000, 0, COMPACT_AT));
     assert!(compacts(100_000, 0, TURN_COMPACT_AT));
     // a turn with no task: 150k, or half a window under 300k
@@ -4904,7 +4901,7 @@ fn a_restart_shows_the_stream_as_it_was_the_members_work_too() {
 
 #[test]
 fn a_restart_keeps_what_is_unread_unread() {
-    // semih #6804: after a restart, what was unread showed as read
+    // After a restart, what was unread showed as read
     let dir = tempfile::tempdir().unwrap();
     let mut app = App::offline(&["alice"]);
     app.paths.data = dir.path().to_path_buf();
@@ -4960,7 +4957,7 @@ fn the_chatgpt_plan_s_usage_limit_holds_the_member_until_retry() {
     // no timer and no reset time guessed: it waits for the person
     let ix = app.entries.iter().rposition(|e| e.topic == "failed").unwrap();
     assert!(app.agents[0].limited && !app.retries.contains_key("alice"));
-    // the timer of the failure before comes: it ends no hold (astra #9849)
+    // the timer of the failure before comes: it ends no hold
     app.handle(Ev::Retry("alice".into(), 1));
     assert!(app.agents[0].limited && app.entries[ix].topic == "failed");
     // nor does a side question go
@@ -4985,7 +4982,7 @@ fn the_chatgpt_plan_s_usage_limit_holds_the_member_until_retry() {
     app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
     assert!(app.agents[0].limited && app.entries[ix].topic == "btw failed");
     // its Retry asks the question again aside: the member's conversation
-    // is told nothing (astra #9902)
+    // is told nothing
     let queued = app.agents[0].queue.len();
     app.retry(ix);
     assert!(!app.agents[0].limited && app.entries[ix].topic == "btw retried");
@@ -5227,7 +5224,7 @@ fn a_done_task_keeps_the_openai_requests_since_its_claim_as_tokens() {
     app.hub.write(row("s2"));
     app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
     assert_eq!(app.agents[0].tokens, [3, 150, 120, 21]);
-    // each request's context brings its count, in the turn too (task 966)
+    // each request's context brings its count, in the turn too
     app.hub.write(row("s2"));
     app.agent_event(0, AgentEvent::Context(57, None));
     assert_eq!(app.agents[0].tokens, [4, 200, 160, 28]);
@@ -5374,7 +5371,7 @@ fn a_member_s_design_wakes_only_the_advisor() {
     };
     // no advisor: no one
     assert_eq!(design(&mut app, "alice", "the wire format", &[]), Vec::<String>::new());
-    // an advisor: only it, with no plan to make (plan #9215)
+    // an advisor: only it, with no plan to make
     app.hub.set_role("bob", Some(Role::Advisor));
     let w = design(&mut app, "alice", "the wire format", &[]);
     assert!(w.len() == 1 && w[0].starts_with("bob: ") && w[0].contains("wrote to you") && !w[0].contains("Plan it"), "{w:?}");
@@ -5383,7 +5380,7 @@ fn a_member_s_design_wakes_only_the_advisor() {
     // a mention: as any post
     let w = design(&mut app, "alice", "@carol the prompt", &["carol"]);
     assert!(w.len() == 1 && w[0].starts_with("carol: "), "{w:?}");
-    // two advisors: one's own design wakes not the other (astra #9311),
+    // two advisors: one's own design wakes not the other,
     // and its @name still does
     app.hub.set_role("alice", Some(Role::Advisor));
     assert_eq!(design(&mut app, "alice", "the store", &[]), Vec::<String>::new());
@@ -5401,7 +5398,7 @@ fn the_user_s_message_to_no_one_wakes_the_advisors_first() {
         a.status = Status::Working;
     }
     // the post as the hub hands it on, its mentions the hub's: it names a
-    // message to no one "all" (#9253)
+    // message to no one "all"
     app.hub.set_roster(vec!["alice".into(), "bob".into(), "carol".into()]);
     let (tx, rx) = std::sync::mpsc::channel();
     app.hub.set_listener(tx);
@@ -5487,7 +5484,7 @@ fn the_user_s_message_to_no_one_wakes_the_advisors_first() {
     assert_eq!(app.wakes(), "a message wakes the advisor, who plans it; @name only that member");
 }
 
-/// #9253 as it came: the roles from the data's file, as a start loads
+/// A start as it came: the roles from the data's file, as a start loads
 /// them, the members not started (a restart) or idle, the post the hub's
 /// own. A message to no one wakes the advisor alone, and the tips say so.
 #[test]
@@ -5540,7 +5537,7 @@ fn user_post_cost() {
             author: "semih".into(),
             kind: "say".into(),
             body: "add a parser".into(),
-            // as the hub names a message to no one (#9253)
+            // as the hub names a message to no one
             mentions: vec!["all".into()],
             about: Default::default(),
         };
@@ -5579,7 +5576,7 @@ fn a_branch_is_counted_ahead_and_behind() {
 }
 
 /// The 15 s git read runs on a thread, one at a time; its result comes
-/// back as an event (Fable #7099).
+/// back as an event.
 #[test]
 fn the_git_read_runs_off_the_screen_one_at_a_time() {
     let mut app = app();
@@ -5682,7 +5679,7 @@ fn the_status_line_has_each_member_short_and_the_panel_the_rest() {
     let peeks: Vec<String> =
         app.hits.borrow().iter().filter(|(_, m)| matches!(m, tsp::Msg::Peek(_))).map(|(r, m)| format!("{}+{} {m:?}", r.x, r.width)).collect();
     assert!(peeks.len() == 2 && peeks[1].starts_with("10+4 ") && peeks[1].contains("bob"), "{peeks:?}");
-    // a member's role, dim after its name (semih #9056); too narrow: the
+    // a member's role, dim after its name; too narrow: the
     // role goes first, then the context
     app.hub.set_roles(vec![("bob".into(), Role::Reviewer)]);
     assert_eq!(narrow(0), "⠋ alice   ⠋ bob reviewer context 75%   ⠋ carol   $0.00 · Ctrl+O members".replace('⠋', &text[..3]));
@@ -5821,7 +5818,7 @@ fn a_branch_marked_ready_is_merged_at_once() {
     let mut rows = Vec::new();
     app.hub.read(|s| s.recent(1, &mut rows)).unwrap();
     assert_eq!(rows[0].about, About { sha: Some(marked.clone()), ..About::of("alice", Some(2), Some("merge.ok")) });
-    // and how far main is ahead of its origin, for the push (semih #5169)
+    // and how far main is ahead of its origin, for the push
     assert!(rows[0].body.ends_with("; main is 1 commit ahead of origin/main"), "{}", rows[0].body);
     // a merge git refuses (a file of the main checkout's in the way):
     // the mark is cleared and alice hears why
@@ -5866,7 +5863,7 @@ fn restart_waits_for_a_good_build() {
 
 #[test]
 fn a_hint_drops_its_last_parts_whole_on_a_narrow_window() {
-    // Fable #12: not cut mid-word, nor run into its border's corner
+    // Not cut mid-word, nor run into its border's corner
     assert_eq!(hint(" a · bb · cc ", 20), " a · bb · cc ");
     assert_eq!(hint(" a · bb · cc ", 12), " a · bb ");
     assert_eq!(hint(" one ", 3), " one ");
@@ -5905,12 +5902,12 @@ fn a_scene_draws_the_screen_without_running_anyone() {
     // the / list: LIST_ROWS of it and how many more, the stream keeping its room
     let text = screen("commands", 110, 34, false).unwrap();
     assert!(text.contains("› /task title") && !text.contains("/restart") && text.contains("of 31") && text.contains("↑↓ for the rest"), "{text}");
-    // 10 rows leave the composer none under its rule: no panic (task 644)
+    // 10 rows leave the composer none under its rule: no panic
     for w in [40, 80, 120] {
         screen("commands", w, 10, false).unwrap();
     }
     // on a short terminal the ask keeps its keys and the list its
-    // "N of M" (Fable #3)
+    // "N of M"
     let text = screen("commands", 60, 16, false).unwrap();
     assert!(text.contains("3. Deny") && text.contains("Ctrl+N denies") && text.contains("› /task title") && text.contains("1 of "), "{text}");
     let text = screen("group", 80, 11, false).unwrap();
@@ -6291,7 +6288,7 @@ fn a_restart_held_too_long_by_a_turn_gives_up() {
 
 #[test]
 fn a_resume_that_fails_for_another_reason_keeps_the_session() {
-    // Fable #7099 §2.7: a typo in env/<name> made collab forget the session
+    // A typo in env/<name> made collab forget the session
     let mut app = App::offline(&["alice"]);
     let dir = tempfile::tempdir().unwrap();
     app.paths = Paths::new(dir.path().to_path_buf(), dir.path().join("unused.sock"));
@@ -6362,11 +6359,11 @@ fn a_member_spawned_on_a_model_is_kept_on_it() {
 
 #[test]
 fn a_listed_openai_model_moves_a_member_to_openai_and_keeps_it_there() {
-    // task 944: native/<slug> was kept as <slug>, which is Claude's
+    // native/<slug> was kept as <slug>, which is Claude's
     use harness::openai::models::{self, Model};
     let home = tempfile::tempdir().unwrap();
     let sol = Model { slug: "gpt-6.2-sol".into(), display_name: "GPT-6.2 Sol".into(), window: Some(500_000), priority: None };
-    // signed in here, whatever this machine's sign-in is (task 1005)
+    // signed in here, whatever this machine's sign-in is
     harness::openai::oauth::sign_in_fake(home.path());
     std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&[sol]).unwrap()).unwrap();
     models::HOME.set(Some(home.path().to_owned()));
@@ -6381,7 +6378,7 @@ fn a_listed_openai_model_moves_a_member_to_openai_and_keeps_it_there() {
     assert_eq!(openai(&app, 0), on_sol);
     assert!(app.entries.last().unwrap().text.contains("now runs on openai/gpt-6.2-sol"), "{}", app.entries.last().unwrap().text);
     // a new member on it, as Pilot B spawns one; the old prefix typed is
-    // kept as the new one (task 1039)
+    // kept as the new one
     app.submit("/spawn bob native/gpt-6.2-sol");
     assert_eq!(openai(&app, 1), on_sol);
     // the next start finds both on it: its program by the kept model
@@ -6401,7 +6398,7 @@ fn a_listed_openai_model_moves_a_member_to_openai_and_keeps_it_there() {
     models::HOME.set(None);
 }
 
-/// Task 964, fable #10688: a codex member moved to OpenAI goes on with its
+/// A codex member moved to OpenAI goes on with its
 /// thread; back on codex, on its next move to OpenAI its old OpenAI rows
 /// move to a name of their own first, none removed.
 #[test]
@@ -6416,7 +6413,7 @@ fn a_codex_thread_moves_to_openai_and_back() {
     let mut app = App::offline(&["ann"]);
     app.paths = Paths::new(dir.path().to_owned(), dir.path().join("sock"));
     app.paths.make_data().unwrap();
-    // a pick kept from the wrapper, which /model offers no more (task 1030)
+    // a pick kept from the wrapper, which /model offers no more
     let codex = |app: &mut App| {
         (app.agents[0].model, app.agents[0].harness) = (Some("codex/gpt-6.2-astra".into()), harness::Kind::Wrapper);
         app.keep_picks();
@@ -6440,7 +6437,7 @@ fn a_codex_thread_moves_to_openai_and_back() {
     app.hub.write(|s| s.prompt_set("t1", "you are @ann", None)).unwrap();
     codex(&mut app);
     // nothing moves yet: a cut here leaves a member on codex or on OpenAI,
-    // each with its own conversation (astra #10730)
+    // each with its own conversation
     let mut left = Vec::new();
     app.hub.read(|s| s.items_of("t1", &mut left)).unwrap();
     assert_eq!(left.len(), 2);
@@ -6462,7 +6459,7 @@ fn a_codex_thread_moves_to_openai_and_back() {
     app.submit("/model @ann default");
     assert!(app.entries.last().unwrap().text.starts_with("could not keep @ann's model for the next start"), "{}", app.entries.last().unwrap().text);
     std::fs::remove_dir(&picks).unwrap();
-    // the old name is the new one's: it stays, its session too (task 1039)
+    // the old name is the new one's: it stays, its session too
     app.submit("/model @ann openai/gpt-6.2-sol");
     app.agents[0].session = Some("native-1".into());
     app.submit("/model @ann openai/gpt-6.2-sol");
@@ -6471,7 +6468,7 @@ fn a_codex_thread_moves_to_openai_and_back() {
     models::HOME.set(None);
 }
 
-/// Task 1030, fable #11004, astra #11020: at a start, each member on the
+/// At a start, each member on the
 /// codex wrapper, its own model or the group's (`--model`, given again
 /// at each start), runs on OpenAI with its thread, signed out too; what
 /// waits for it stays. Each start here is a new screen on the picks the
@@ -6487,7 +6484,7 @@ fn a_wrapper_member_moves_to_openai_at_a_start_once() {
     let dir = tempfile::tempdir().unwrap();
     let paths = || Paths::new(dir.path().to_owned(), dir.path().join("sock"));
     paths().make_data().unwrap();
-    // the picks file before task 1039, its openai/ the wrapper's; a cut
+    // the old picks file, its openai/ the wrapper's; a cut
     // before the new one is kept leaves it alone
     let wrapper = || {
         let _ = std::fs::remove_file(dir.path().join(".collab/models"));
@@ -6623,7 +6620,7 @@ fn a_wrapper_member_moves_to_openai_at_a_start_once() {
     harness::openai::models::HOME.set(None);
 }
 
-/// Task 1030, astra #11020: with no sign-in kept at all, a member moved
+/// With no sign-in kept at all, a member moved
 /// off the wrapper waits signed out: none picks it to review, collab's
 /// wake opens no window; the first sign-in sends what waited, once.
 #[test]
@@ -6649,9 +6646,9 @@ fn a_moved_member_waits_signed_out_for_the_first_sign_in() {
     models::HOME.set(None);
 }
 
-/// Task 1030: an OpenAI member on a model the plan does not list goes on
+/// An OpenAI member on a model the plan does not list goes on
 /// the plan's first, said once; with no list, none moves.
-/// Task 1030, astra #11020, fable #11023: a member moved off the wrapper
+/// A member moved off the wrapper
 /// signed out waits, across a restart, for the plan's list; on a model
 /// the plan has no more, it goes on the plan's default, once. A list kept
 /// with no order decides nothing; an OpenAI member not moved stays as it
@@ -6664,7 +6661,7 @@ fn a_moved_member_off_the_plans_list_goes_on_its_default_once() {
     let dir = tempfile::tempdir().unwrap();
     let paths = || Paths::new(dir.path().to_owned(), dir.path().join("sock"));
     paths().make_data().unwrap();
-    // the picks file before task 1039: ann's the wrapper's, bob's OpenAI's
+    // the old picks file: ann's the wrapper's, bob's OpenAI's
     std::fs::write(dir.path().join(".collab/picks"), "ann openai/gpt-5.6-terra -\nbob native/gpt-5.6-terra -\n").unwrap();
     let start = || {
         let mut app = App::offline(&["ann", "bob"]);
@@ -6695,7 +6692,7 @@ fn a_moved_member_off_the_plans_list_goes_on_its_default_once() {
     harness::openai::oauth::sign_in_fake(home.path());
     write(&[model("gpt-6.2-sol", Some(2)), model("gpt-6-luna", Some(1)), model("gpt-6-astra", Some(1))]);
     // the picks cannot be kept: ann runs on the default, and waits on the
-    // list (astra #11066)
+    // list
     let picks = dir.path().join(".collab/models");
     std::fs::remove_file(&picks).unwrap();
     std::fs::create_dir(&picks).unwrap();
@@ -6730,7 +6727,7 @@ fn wrapper_migration_requires_a_usable_sign_in() {
     let mut app = App::offline(&["ann"]);
     app.paths = Paths::new(dir.path().to_owned(), dir.path().join("sock"));
     app.paths.make_data().unwrap();
-    // a pick kept from the wrapper, which /model offers no more (task 1030)
+    // a pick kept from the wrapper, which /model offers no more
     (app.agents[0].model, app.agents[0].harness) = (Some("codex/gpt-6.2-astra".into()), harness::Kind::Wrapper);
     app.keep_picks();
     (app.agents[0].session, app.agents[0].origin) = (Some("t1".into()), Some("joined".into()));
@@ -6766,7 +6763,7 @@ fn wrapper_migration_requires_a_usable_sign_in() {
     models::HOME.set(None);
 }
 
-/// Task 1007, fable #10488: /logout asks first; signed out, here or
+/// /logout asks first; signed out, here or
 /// outside, an OpenAI member stays, is "signed out", is no one's reviewer,
 /// and what comes for it waits: only the person's own message opens the
 /// window; signed in again, here or outside, each goes once.
@@ -6816,8 +6813,8 @@ fn a_sign_out_stops_the_openai_members_and_keeps_what_comes_for_them() {
     // signed out (here, as /logout's end says; or outside): a wake waits
     // and opens no window
     sign_out_fake(home.path(), true);
-    // found with the next message to it: its turn under way stops (astra
-    // #10582; no process here, so the stop says it reached none)
+    // found with the next message to it: its turn under way stops (no
+    // process here, so the stop says it reached none)
     app.tell(0, 5, "[collab] #5 @bob wrote to you".into());
     assert_eq!(last(&app), "could not interrupt @ann: not running");
     app.handle(Ev::SignedOut(harness::sign_in::Provider::Codex, Ok("Signed out.".into())));
@@ -6858,7 +6855,7 @@ fn a_sign_out_stops_the_openai_members_and_keeps_what_comes_for_them() {
     models::HOME.set(None);
 }
 
-/// Task 1025 (astra #10869): a sign-out and a sign-in kept by another
+/// A sign-out and a sign-in kept by another
 /// session or the CLI move this one's OpenAI members with no message to
 /// them: its watch on the record wakes it, and what waited goes once.
 #[test]
@@ -6888,7 +6885,7 @@ fn a_sign_in_kept_outside_moves_the_members_with_no_message() {
     assert!(!app.agents[0].signed_out);
     // the watch reads the record on a thread of its own, as `run` starts it;
     // that thread's first look waits for `go`, sent only after the sign-out
-    // below: a change before the thread starts is seen (astra #10914)
+    // below: a change before the thread starts is seen
     let (tx, rx) = mpsc::channel();
     let (go_tx, go) = mpsc::channel::<()>();
     let (go, here) = (std::sync::Mutex::new(Some(go)), std::thread::current().id());
@@ -6927,7 +6924,7 @@ fn a_sign_in_kept_outside_moves_the_members_with_no_message() {
     models::HOME.set(None);
 }
 
-/// Task 1007, astra #10582: a signed-out member moved to another company's
+/// A signed-out member moved to another company's
 /// model works and is picked again, and gets what waited for it; /logout
 /// counts a token without the plan's scope, says a record it cannot read,
 /// and /stop @all ends its sign-out, the next one on a stop of its own.
@@ -6957,7 +6954,7 @@ fn a_logout_reads_any_token_and_a_moved_member_works_again() {
     app.submit("/logout codex");
     assert!(app.logging_out && app.agents[0].signed_out);
     let first = app.logout_stop.clone();
-    // another while it runs starts none, and keeps its stop (astra #10613)
+    // another while it runs starts none, and keeps its stop
     app.submit("/logout codex");
     assert_eq!(app.entries.last().unwrap().text, "codex: the sign-out is under way; /stop @all ends it.");
     app.submit("/logout codex");
@@ -6984,8 +6981,8 @@ fn a_logout_reads_any_token_and_a_moved_member_works_again() {
     models::HOME.set(None);
 }
 
-/// What reading the sign-in costs a message to an OpenAI member (task
-/// 1007): N reads of a signed-in record, as `tell` makes one.
+/// What reading the sign-in costs a message to an OpenAI member:
+/// N reads of a signed-in record, as `tell` makes one.
 #[test]
 #[ignore]
 fn sign_state_cost() {
@@ -7039,7 +7036,7 @@ fn an_openai_main_response_warms_its_hub_member_until_the_deadline() {
 /// Claude member once its init said a subscription, the OpenAI members
 /// while no API key is selected; not a wrapper member, nor a Claude
 /// member before its init. It is told at the start (the roster), on an
-/// init, a login and a model change; no frame, no `publish` (task 1122).
+/// init, a login and a model change; no frame, no `publish`.
 #[test]
 fn the_hub_learns_which_members_a_plan_pays_as_their_route_changes() {
     let mut app = App::offline(&["ann", "bob", "cy", "dee"]);
@@ -7071,7 +7068,7 @@ fn the_hub_learns_which_members_a_plan_pays_as_their_route_changes() {
     assert!(app.hub.on_plan().is_empty());
 }
 
-/// What an OpenAI request's Context costs the screen (task 966): its card's
+/// What an OpenAI request's Context costs the screen: its card's
 /// tokens read again from openai_requests, ROWS of its session (250: a
 /// day of `test`'s). TTL=300 includes the warmth signal. N=0 gives the setup
 /// alone, for `perf stat`.
@@ -7107,9 +7104,9 @@ fn context_cost() {
 
 /// The plan's usage a OpenAI answer's head said goes to /spend's limits,
 /// as a Codex member's does, and to the OpenAI member's card; another's
-/// card has none, nor an OpenAI one before any came (task 980). A Claude
+/// card has none, nor an OpenAI one before any came. A Claude
 /// member's limits, another account's, are apart from them: in /spend,
-/// and on no OpenAI card (astra #10149).
+/// and on no OpenAI card.
 #[test]
 fn an_openai_answer_s_plan_usage_is_on_the_card_and_in_spend() {
     let mut app = App::offline(&["ann", "bob"]);
@@ -7132,7 +7129,7 @@ fn an_openai_answer_s_plan_usage_is_on_the_card_and_in_spend() {
     let side = agents::Limit { name: "openai_seven_day".into(), used: 0.81, resets: at, status: "allowed".into() };
     app.btw_answer("ann", "q".into(), Ok(harness::SideAnswer::Text { text: "a".into(), cost: None, cached: 0, limits: vec![side] }));
     assert!(plan_words(&app.agents[0], &app.limits).is_some_and(|w| w.contains("7-day 81%")));
-    // an empty one too, and it says there was no answer (astra #10840)
+    // an empty one too, and it says there was no answer
     let side = agents::Limit { name: "openai_seven_day".into(), used: 0.85, resets: at, status: "allowed".into() };
     app.btw_answer("ann", "q".into(), Ok(harness::SideAnswer::Text { text: " ".into(), cost: None, cached: 0, limits: vec![side] }));
     assert!(plan_words(&app.agents[0], &app.limits).is_some_and(|w| w.contains("7-day 85%")));
@@ -7152,7 +7149,7 @@ fn an_openai_answer_s_plan_usage_is_on_the_card_and_in_spend() {
 
 /// Another account's sign-in kept outside, with no sign-out seen between,
 /// takes the plan's usage off the OpenAI card and Spend; the same
-/// account's refresh keeps it (astra #10848).
+/// account's refresh keeps it.
 #[test]
 fn another_account_s_sign_in_takes_the_plan_usage_a_refresh_keeps_it() {
     use harness::openai::oauth::sign_in_fake_as;
@@ -7180,7 +7177,7 @@ fn another_account_s_sign_in_takes_the_plan_usage_a_refresh_keeps_it() {
 
 #[test]
 fn an_openai_member_s_card_has_its_context_share_and_requests_and_keeps_them_past_a_restart() {
-    // task 966: the window came only with a turn's end, the count not at all
+    // The window came only with a turn's end, the count not at all
     use crate::harness::openai::auth::Route;
     use crate::harness::openai::responses::Usage;
     use crate::store::{Ended, Request};
@@ -7226,14 +7223,14 @@ fn an_openai_member_s_card_has_its_context_share_and_requests_and_keeps_them_pas
     };
     let restarted = |app: &App| restarted_on(app, "openai/gpt-6-sol", Route::Plan).0;
     assert_eq!(restarted(&app).0, now.0);
-    // on the API route the API list's window, not the plan catalog's
-    // (astra on task 1068): a model only the catalog knows has none; Spend's
+    // on the API route the API list's window, not the plan catalog's:
+    // a model only the catalog knows has none; Spend's
     // Members row has the share too, with no request since
     let ((share, _), window, row) = restarted_on(&app, "openai/gpt-6.2-astra", Route::Api);
     assert_eq!((share.as_str(), window, row.as_str()), ("16%", 1_050_000, "16% · 174k of 1.1m tokens"));
     assert_eq!(restarted_on(&app, "openai/gpt-6-sol", Route::Api).2, "context unknown");
     assert_eq!(restarted_on(&app, "openai/gpt-6.2-astra", Route::Plan).1, 0);
-    // its last request's tokens for the Context panel, live and after a restart (task 992)
+    // its last request's tokens for the Context panel, live and after a restart
     assert_eq!(app.agents[0].last, [173_500, 172_500, 500, 0]);
     let mut after = App::offline(&["test"]);
     (after.agents[0].harness, after.agents[0].session) = (harness::Kind::OpenAi, Some("s1".into()));
@@ -7247,7 +7244,7 @@ fn an_openai_member_s_card_has_its_context_share_and_requests_and_keeps_them_pas
     let panel = buffer_text(term.backend().buffer(), false);
     assert!(panel.contains("Messages") && !panel.contains("is not running"), "{panel}");
     // a compaction answered whose summary was not kept: the context as it
-    // was (astra #10080); one kept last: none of it is in the context any more
+    // was; one kept last: none of it is in the context any more
     app.hub.write(sent("compact", 174_000, 2_000, Some("unkept")));
     app.hub.write(sent("compact", 174_000, 2_000, Some("unkept")));
     assert_eq!(restarted(&app).0, now.0);
@@ -7255,7 +7252,7 @@ fn an_openai_member_s_card_has_its_context_share_and_requests_and_keeps_them_pas
     let last = app.hub.write(|s| s.last_in("s1")).unwrap();
     assert_eq!((last.compact, last.tokens), (true, [174_000, 173_000, 2_000, 0]));
     assert!(last.at.is_some_and(|t| t >= at));
-    // after a restart its card says so, not "?" (fable #10222)
+    // after a restart its card says so, not "?"
     let mut after = App::offline(&["test"]);
     (after.agents[0].harness, after.agents[0].session) = (harness::Kind::OpenAi, Some("s1".into()));
     openai_card(&mut after.agents[0], &app.hub, None, Route::Plan);
@@ -7269,7 +7266,7 @@ fn an_openai_member_s_card_has_its_context_share_and_requests_and_keeps_them_pas
     models::HOME.set(None);
 }
 
-/// Task 1019, fable #10732: a member compacting says so, on its card and in
+/// A member compacting says so, on its card and in
 /// the others' `read`, timed from the compaction's start; no tool takes its
 /// place; at its end, or a turn's end (/stop, a failure), it does not stay.
 #[test]
@@ -7306,7 +7303,7 @@ fn a_member_compacting_says_so_until_it_ends() {
     assert_eq!((activity(&app.agents[0]), app.agents[0].doing_since), ("idle".into(), None));
 }
 
-/// Task 1012, fable #10612: an OpenAI member's Context rows are its kept
+/// An OpenAI member's Context rows are its kept
 /// prompt's parts by size, read once a session, and the service's input
 /// less them as its messages: images and reasoning in a long conversation
 /// go to Messages; a short one's parts shrink, and the sum stays the input.
@@ -7339,7 +7336,7 @@ fn an_openai_member_s_context_rows_split_its_kept_prompt() {
     assert_eq!(sum(&short, "Reasoning"), 600, "{short:?}");
     assert!(short[0].1 < 1000 && short.iter().any(|r| r.0 == "Messages" && r.1 < 2), "{short:?}");
     // past the compaction point the buffer holds the rest: the rows fill the
-    // window once, not over it (astra #10686)
+    // window once, not over it
     (app.agents[0].window, app.agents[0].context, app.agents[0].last) = (100_000, 95_000, [94_000, 0, 1000, 0]);
     let full = rows(&app);
     assert_eq!(full.iter().map(|r| r.1).sum::<u64>(), 100_000, "{full:?}");
@@ -7352,7 +7349,7 @@ fn an_openai_member_s_context_rows_split_its_kept_prompt() {
 }
 
 /// A request reads only its session's rows after the ones counted; a new
-/// session counts its own from none (task 1004).
+/// session counts its own from none.
 #[test]
 fn an_openai_member_s_tokens_add_only_its_session_s_new_requests() {
     use crate::store::{Ended, Request};
@@ -7386,7 +7383,7 @@ fn an_openai_member_s_tokens_add_only_its_session_s_new_requests() {
     assert_eq!(app.agents[0].tokens, [1, 50, 0, 1]);
 }
 
-/// Task 992's cost: an OpenAI member's request reads its last request's
+/// The Context sheet's cost: an OpenAI member's request reads its last request's
 /// tokens too (one more query), and the Context sheet builds its rows each
 /// frame. `cargo test --release openai_context_cost -- --ignored --nocapture`
 #[test]
@@ -7400,7 +7397,7 @@ fn openai_context_cost() {
     let a = &mut app.agents[0];
     (a.harness, a.model, a.session, a.status, a.window) = (harness::Kind::OpenAi, Some("openai/gpt-6-sol".into()), Some("s1".into()), Status::Idle, 272_000);
     // ROWS requests, a tenth of them the member's session's (200 at 2000);
-    // or DB=file:///copy and SESSION=its session, a database on disk (task 1004)
+    // or DB=file:///copy and SESSION=its session, a database on disk
     let rows: u64 = std::env::var("ROWS").ok().and_then(|n| n.parse().ok()).unwrap_or(2_000);
     if let Ok(dsn) = std::env::var("DB") {
         let db = stoolap::Database::open(&dsn).unwrap();
@@ -7439,7 +7436,7 @@ fn openai_context_cost() {
     // the rows the Context sheet adds each frame
     measure("requested (a frame's rows)", &mut |app| drop(requested(&app.agents[0], app.route(&app.agents[0]))));
     // a request of its session before each, as a turn's Context event
-    // follows one (task 1004): the count goes on by one each time
+    // follows one: the count goes on by one each time
     let mut seq = 0;
     measure_after(
         "tokens (a new request each)",
@@ -7464,7 +7461,7 @@ fn clear_starts_the_members_on_new_conversations() {
     }
     let session = |app: &App, name: &str| app.hub.read(|s| s.saved_session(name)).unwrap();
     app.info("before".into());
-    // a target named wrong: its usage, no one cleared, the stream kept (Alice #8334)
+    // a target named wrong: its usage, no one cleared, the stream kept
     for bad in ["/clear alice", "/clear @", "/clear @carol", "/clear @bob @carol", "/clear @all?", "/clear @bob alice"] {
         app.submit(bad);
         assert!(app.entries.last().unwrap().text.starts_with("/clear: the stream"), "{bad}");
@@ -7583,7 +7580,7 @@ fn a_renamed_member_keeps_its_task_and_conversation_under_its_new_name() {
     assert_eq!(finish_rename(&app.paths, &app.hub).unwrap(), None);
     assert_eq!(app.paths.roles(), [("ann".into(), "reviewer".into())]);
     // the members not kept, nor kept back as they were: the record stays
-    // and the next start finishes the rename (Alice #8300)
+    // and the next start finishes the rename
     std::fs::remove_file(dir.path().join(".collab/members")).unwrap();
     std::fs::create_dir_all(dir.path().join(".collab/members.new")).unwrap();
     app.submit("/rename @ann bea");
@@ -7629,7 +7626,7 @@ fn a_rename_collab_stopped_in_is_finished_at_the_next_start() {
     screen.submit("/rename @alice ann");
     assert!(screen.entries.last().unwrap().text.contains("is there already"), "{}", screen.entries.last().unwrap().text);
     assert_eq!(paths.pending_rename().unwrap(), None);
-    // a record cut or unread stops the start too (Alice #8285)
+    // a record cut or unread stops the start too
     for bad in ["alice", "alice ann bea", ""] {
         std::fs::write(paths.data.join("rename"), bad).unwrap();
         assert!(finish_rename(&paths, &app.hub).is_err(), "{bad:?}");
@@ -7672,7 +7669,7 @@ fn a_rename_collab_stopped_in_is_finished_at_the_next_start() {
     assert_eq!(paths.last_members().as_deref(), Some("ann,bob"));
     assert_eq!(paths.picks("ann"), (Some("opus".into()), Some("high".into())));
     assert_eq!(paths.picks("bob"), (None, Some("low".into())));
-    // its role goes with its name (fable #8962)
+    // its role goes with its name
     assert_eq!(paths.roles(), [("ann".into(), "reviewer".into()), ("bob".into(), "advisor".into())]);
     // done once: the next start finds nothing to finish
     assert_eq!(paths.pending_rename().unwrap(), None);
@@ -7696,7 +7693,7 @@ fn a_member_not_running_moved_to_another_company_leaves_its_session() {
     app.agents[0].session = Some("claude-session".into());
     app.agents[0].origin = Some("before-the-group".into());
     app.hub.write(|s| s.save_session("alice", "claude-session", None)).unwrap();
-    // the wrapper's openai/X runs on OpenAI (task 1030), signed in, as the plan lists X
+    // the wrapper's openai/X runs on OpenAI, signed in, as the plan lists X
     use harness::openai::models::{self, Model};
     let home = tempfile::tempdir().unwrap();
     let listed = ["gpt-6.2-astra", "gpt-6-luna"].map(|m| Model { slug: m.into(), display_name: m.into(), window: None, priority: None });
@@ -7730,7 +7727,7 @@ fn a_member_not_running_moved_to_another_company_leaves_its_session() {
 
 #[test]
 fn a_start_says_a_large_history_once_and_that_nothing_is_deleted() {
-    // the line is the person's alone, an entry, never a group message (task 1078)
+    // the line is the person's alone, an entry, never a group message
     assert_eq!(many_messages(crate::store::MESSAGES_WARN), None);
     let line = many_messages(crate::store::MESSAGES_WARN + 1).unwrap();
     assert_eq!(line, "The group has 100001 messages. collab deletes none of them; `collab doctor` shows the size of the database.");

@@ -25,7 +25,7 @@ class Fake(http.server.BaseHTTPRequestHandler):
             + event({"type": "response.completed", "response": {"usage": USAGE}})
         ).encode()
         self.send_response(200)
-        # the plan's usage, as codex-rs reads it (task 980): the card and
+        # the plan's usage, as codex-rs reads it: the card and
         # Spend show it; the real service sends none today
         now = int(time.time())
         for window, used, minutes, reset in (("primary", "34", "300", now + 7200), ("secondary", "61", "10080", now + 3 * 86400)):

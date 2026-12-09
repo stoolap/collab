@@ -62,7 +62,7 @@ const READ_BYTES: usize = 16 * 1024;
 const READ_LIMIT: i64 = 200;
 /// The most latest messages a catch-up shows whole.
 const CATCH_UP_LATEST: usize = 30;
-/// The most a catch-up's earlier lines take, ~8k tokens (task 945): past
+/// The most a catch-up's earlier lines take, ~8k tokens: past
 /// it the oldest are left to `read` before=N and `query`.
 const CATCH_UP_BYTES: usize = 32 * 1024;
 /// The longest message a catch-up shows whole, in bytes.
@@ -243,8 +243,8 @@ pub fn open_for_retention(paths: &Paths) -> io::Result<(Database, File)> {
 
 /// Opens the database; a second collab here finds the lock the first
 /// holds. A child process that another thread forks keeps the lock file
-/// open until it execs, so the lock can stay a moment after a close (task
-/// 1101): `/restart` execs in place, with the same pid, and opens again at
+/// open until it execs, so the lock can stay a moment after a close:
+/// `/restart` execs in place, with the same pid, and opens again at
 /// once. Stoolap writes its holder's pid in the lock file: a lock this
 /// process took last is tried again for at most `LOCK_WAIT`; another
 /// process's lock fails at once.
@@ -670,7 +670,7 @@ fn cli(hub: &Hub, db: Database, root: &Path, cmd: &str, mut reader: BufReader<St
         "tasks" => hub.board(&mut out).map_err(|e| e.to_string()),
         "status" => status(hub, db, root, &person, &mut out).map_err(|e| e.to_string()),
         // `collab doctor` while collab holds the database: "NAME ROWS" a
-        // table, on this connection's handle, not the hub's lock (task 1078)
+        // table, on this connection's handle, not the hub's lock
         "tables" => store::table_rows(&db).map(|t| t.iter().for_each(|(name, n)| _ = writeln!(out, "{name} {n}"))).map_err(|e| e.to_string()),
         c => Err(format!("no command {c:?}")),
     };
@@ -736,7 +736,7 @@ const APPROVED_END: &str = "\nIt is done; its owner marks the branch ready when 
 const SENT_BACK_END: &str = "\nIt is back with its owner: fix it, then call done again.";
 const REBASED_END: &str = "\nIt is done; collab runs its check on the rebase and merges it once that passes.";
 const MERGED_END: &str = "\nIt is done, and collab merges it now: its branch fast-forwards the main one. Ask for a restart if the person should see it.";
-/// A task done with no commit: its approval closes it (task 988).
+/// A task done with no commit: its approval closes it.
 const NO_COMMIT_END: &str = "\nIt is done; it made no commit, so nothing of it merges.";
 
 impl Conn {

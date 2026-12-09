@@ -1,6 +1,6 @@
 # The Members window (the seg before spend in the composer's bar, as
 # Ctrl+O), as omp's model selector: the members in the rail, the picked
-# one's models with a check, its efforts as chips (semih #4742, #4779)
+# one's models with a check, its efforts as chips
 type "@ann run the tests"
 key Return
 settle 1

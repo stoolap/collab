@@ -30,7 +30,7 @@ pub(super) const COMPACT_AT: u64 = WINDOW * 9 / 10;
 /// The tokens a context holds when it is compacted: 90% of the model's
 /// `window`, as codex's auto_compact_token_limit (openai_models.rs), else
 /// COMPACT_AT. On the billed API, never past COMPACT_AT: a request stays
-/// under the 272K long-context price step (task 1068).
+/// under the 272K long-context price step.
 pub fn compact_at(window: Option<u64>, route: Route) -> u64 {
     let at = window.map_or(COMPACT_AT, |w| w * 9 / 10);
     if route == Route::Api { at.min(COMPACT_AT) } else { at }
@@ -82,7 +82,7 @@ pub(super) const CUT: &str = "The output was removed because it did not fit in t
 /// A copy of `items` with each image output (view_image) the service has
 /// not taken yet in place of a text that says the service refused it for
 /// `why`; none if they hold no such image. An item of the model shows the
-/// service took each item before it (astra #10170).
+/// service took each item before it.
 pub(super) fn unseen(items: &[Box<RawValue>], why: &str) -> Option<Vec<Box<RawValue>>> {
     #[derive(Deserialize)]
     struct Out<'a> {
@@ -217,8 +217,8 @@ impl Member<'_> {
 
     /// Takes the web search out of a kept prefix the sign-in may not send
     /// now: a copy (/rewind) of the session that tries it, or a refusal
-    /// in another session, also one that came while this one runs (astra
-    /// #10483, #10498). Before each turn and /compact: one indexed read.
+    /// in another session, also one that came while this one runs.
+    /// Before each turn and /compact: one indexed read.
     pub(super) fn web_check(&mut self) -> Result<(), String> {
         if has_web(self.specs)
             && let Some(s) = self.login.sign_in()
@@ -230,7 +230,7 @@ impl Member<'_> {
     }
 
     /// [`Self::compact_run`], said to collab as it begins and as it ends,
-    /// whatever came of it: done, refused, cut by /stop (task 1019).
+    /// whatever came of it: done, refused, cut by /stop.
     pub(super) fn compact_before(
         &mut self,
         set: &Settings,
@@ -266,7 +266,7 @@ impl Member<'_> {
         // unmeasured (a thread imported, a session after a restart): the
         // first request, with its ask, is estimated to fit the window; the
         // oldest user turns go first, then the largest outputs of the one
-        // left, as a refusal would take them (task 963, astra #10714)
+        // left, as a refusal would take them
         if self.estimate > 0 {
             let room = set.window.unwrap_or(WINDOW);
             let base = super::super::member::estimated_context(self.instructions, self.specs, &[]) + super::super::member::estimated_item(&ask);
@@ -281,7 +281,7 @@ impl Member<'_> {
                 short = shortened(&items[from..], 1, room.saturating_sub(base));
             }
         }
-        // an answer with no summary is asked once more (fable #9487)
+        // an answer with no summary is asked once more
         let mut again = true;
         // why a copy without the new images is sent
         let mut refused: Option<String> = None;
@@ -350,7 +350,7 @@ impl Member<'_> {
                     }
                     continue;
                 }
-                // as the turn does: nothing is sent again (fable #10448)
+                // as the turn does: nothing is sent again
                 Err(Error::Status(400, body)) if has_web(self.specs) && responses::for_web(&body) => {
                     let why = format!("HTTP 400: {body}");
                     return Err(format!("the compaction: web_search refused: {why}. {}", self.web_refused(&why)));
@@ -419,7 +419,7 @@ impl Member<'_> {
 
     /// The service refused the web search, `why`: no session of this
     /// sign-in gets it again until a new sign-in, and this one goes on
-    /// without it (fable #10448). Says what came of it.
+    /// without it. Says what came of it.
     pub(super) fn web_refused(&mut self, why: &str) -> String {
         if let Some(s) = self.login.sign_in()
             && let Err(e) = self.store.web_refused(&s, why)

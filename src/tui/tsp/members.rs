@@ -251,7 +251,7 @@ impl App {
         }
         let mut row =
             ui::node("agent").key(a.name.clone()).prop("name", me).prop("status", status).prop("task", task).prop("badges", badges).prop("stats", stats);
-        // its role as tern's agent type, dim after its name (semih #9056)
+        // its role as tern's agent type, dim after its name
         if let Some(r) = self.hub.role(&a.name) {
             row = row.prop("agent", r.name());
         }
@@ -354,7 +354,7 @@ impl App {
     /// newest first, each its time and first line; the picked one whole in
     /// the preview. Enter, or a click on a row, goes back to before it.
     /// A picker's row for model `m`: an alias by the version it runs on,
-    /// "anthropic/claude-opus-5-5" (semih #7829), as a member on it said,
+    /// "anthropic/claude-opus-5-5", as a member on it said,
     /// else as its program last did.
     fn listed(&self, m: &str) -> String {
         let kind = crate::harness::Kind::of(Some(m));
@@ -364,7 +364,7 @@ impl App {
         }
         let Some(&(_, known)) = f.versions.iter().find(|(alias, _)| *alias == m) else { return super::super::shown(m) };
         // a member's own, run by the same program and of the same family
-        // ("claude-opus-"): another company's model is not it (alice #7852, #7877)
+        // ("claude-opus-"): another company's model is not it
         let family = known.find(m).and_then(|at| known.get(..at + m.len() + 1));
         let seen = self
             .agents
@@ -424,11 +424,11 @@ impl App {
             .into()
     }
 
-    /// The Members window, as omp's model selector (semih #4742, #4779):
+    /// The Members window, as omp's model selector:
     /// the members in the rail at the left, each by its avatar and a dot
     /// of its state; the picked one's models as rows, the one it runs on
     /// checked; in the preview its effort, its glyph and name over the
-    /// levels by name, default then low to max, its own lit (semih #6052),
+    /// levels by name, default then low to max, its own lit,
     /// over its row (state, task, context, spend). A click switches at once.
     pub(super) fn members_picker(&self) -> Node<Msg> {
         use ui::{PickerItem, Scope};
@@ -485,7 +485,7 @@ impl App {
             })
             .collect();
         // the levels by name in a row of buttons, the member's lit, under
-        // its glyph and name (semih #6052: the slider's 0-5 said nothing)
+        // its glyph and name (the slider's 0-5 said nothing)
         let named = if effort == "default" { "default, Claude Code's own" } else { effort };
         let mut head = ui::row().key("effort-head").gap(ui::Gap::Sm);
         if effort != "default" {
@@ -493,9 +493,9 @@ impl App {
         }
         let head = head.child(ui::text(vec![ui::span("Effort · ").style(ui::Token::Muted), ui::span(named).style(ui::Token::Strong)]));
         // default first, then low .. max, as small joined buttons so the six
-        // fit the preview (semih #6062); each in its level's color, gray
+        // fit the preview; each in its level's color, gray
         // blue purple magenta pink orange, the member's pressed and filled
-        // with it (collab.css, semih #6070)
+        // with it (collab.css)
         let efforts = super::super::EFFORTS;
         let tabs = std::iter::once(&"default").chain(&efforts[..efforts.len() - 1]).fold(
             ui::buttons().key("effort").variant(ui::ButtonsVariant::Joined).size(ui::ButtonSize::Sm).label("Effort"),
@@ -517,7 +517,7 @@ impl App {
             ui::span("Role · ").style(ui::Token::Muted),
             ui::span(role.map_or("none", crate::runtime::hub::Role::name)).style(ui::Token::Strong),
         ]);
-        // two groups, apart as the member row is from them (semih #9041)
+        // two groups, apart as the member row is from them
         let pick = ui::col()
             .key("effort-pick")
             .gap(ui::Gap::Lg)
@@ -604,7 +604,7 @@ impl App {
         };
         let mut picker = ui::picker();
         // a click picks a row, opening one asks: going back cuts the
-        // conversation (semih #9716)
+        // conversation
         if let Some((k, _)) = self.rewind_ask {
             picker = picker
                 .confirm(ui::Confirm { text: self.rewind_question(i, k), act: Some("rewind".into()), label: Some("Rewind".into()) })

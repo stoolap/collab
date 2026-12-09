@@ -32,7 +32,7 @@ fn a_quoted_name_addresses_no_one() {
         names
     };
     assert_eq!(unquoted("a `b` c \"d"), "a   c \"d");
-    // bob #4610: #4529 and #4560 named bob only as an example
+    // a message that names bob only as an example
     assert_eq!(to("@semih re #4556: kalıyor (\"@semih @bob re #4:\"), kime gittiğini"), ["semih"]);
     assert_eq!(to("`@bob` and “@carol” and ```\n@alice\n``` cc @all"), ["all"]);
     // a reply's quote names its post's author, the reply goes to the person
@@ -55,7 +55,7 @@ fn a_members_reply_names_its_post_and_wakes_its_author() {
 
 #[test]
 fn a_reply_to_a_reply_quotes_its_own_words() {
-    // semih #6271: the quotes nested, "re #1074 ("re #1073 ("…
+    // The quotes nested, "re #1074 ("re #1073 ("…
     let first = reply("bob", 1, "hello there", "alice", "first words");
     assert_eq!(reply("alice", 2, &first, "bob", "next"), "@alice re #2 (\"first words\"): next");
     // one written before, its quote nested already
@@ -84,7 +84,7 @@ fn a_quoted_name_wakes_no_one() {
 #[test]
 fn a_notice_wakes_only_whom_it_is_for() {
     // a done names who sent the task back: its new reviewer alone is
-    // woken (task 984)
+    // woken
     let db = stoolap::Database::open_in_memory().unwrap();
     crate::store::init_schema(&db).unwrap();
     let hub = Hub::new(Session::new(db).unwrap()).unwrap();
@@ -158,7 +158,7 @@ fn a_scheduled_task_waits_off_the_board_then_wakes_its_owner() {
     hub.write(|s| s.parts(trial, &mut left)).unwrap();
     assert_eq!(left, [part]);
     // and is not one of its settled parts, which the Tasks panel lists
-    // as finished (Fable via semih #7099 §2.6)
+    // as finished
     let mut settled = Vec::new();
     hub.settled_parts(trial, &mut settled).unwrap();
     assert!(settled.is_empty(), "{settled:?}");
@@ -197,7 +197,7 @@ fn a_scheduled_task_waits_off_the_board_then_wakes_its_owner() {
     hub.board(&mut board).unwrap();
     assert!(board.contains(&format!("task {open} (open) look again")), "{board}");
     // one held for a member that left is no one's: it still waits, then
-    // comes on open (Fable via semih #7099 §2.5)
+    // comes on open
     let mut ids = Vec::new();
     hub.write(|s| s.release("bob", &mut ids)).unwrap();
     board.clear();
@@ -376,7 +376,7 @@ fn a_members_spend_and_contexts_outlive_a_restart() {
     a.carry(&hub.write(|s| s.turns("alice", crate::runtime::agents::CONTEXTS)).unwrap(), base);
     assert_eq!((a.cost(), a.base(), a.contexts.clone()), (2.25, 0.0, vec![40_000]));
     // its resumed session reports its spend from the session's start,
-    // the $2.25 before the restart included: not added again (#6834)
+    // the $2.25 before the restart included: not added again
     a.on_turn_end(2.75, 0);
     assert_eq!(a.cost(), 2.75);
     // a turn kept before the base was has none: all it spent counts as
@@ -421,7 +421,7 @@ fn the_groups_spend_is_summed_by_day() {
     turn("carol", 1.0, 0);
     // dave's process, killed, resumes its session at a cost it saved
     // before: the drop is no day's spend, what it spends after is
-    // (semih #7951: each restart counted a member's whole $90)
+    // (each restart counted a member's whole $90)
     turn("dave", 90.0, 1);
     turn("dave", 91.0, 0);
     turn("dave", 88.0, 0);
@@ -429,7 +429,7 @@ fn the_groups_spend_is_summed_by_day() {
     let hub = Hub::new(Session::new(db.clone()).unwrap()).unwrap();
     assert_eq!(hub.write(|s| s.days(3)).unwrap(), vec![0.0, 2.0, 4.25]);
     // a turn kept now gives its spend as days counts it, which the
-    // Spend sheet adds to today's (task 1001)
+    // Spend sheet adds to today's
     let add = |name: &str, cost: f64| hub.write(|s| s.add_turn(name, cost, 0.0, 0, [0; 4], None)).unwrap().0;
     assert_eq!(add("dave", 90.5), 1.5);
     assert_eq!(add("carol", 0.5), 0.0);

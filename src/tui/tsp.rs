@@ -110,7 +110,7 @@ const SHEET: &str = include_str!("collab.css");
 /// collab's mark on the first screen: three members, overlapping; its
 /// classes are the ones tern animates on omp's welcome.
 const LOGO: &str = include_str!("logo.svg");
-/// The working spinner: the bloom in pixels, lit from the centre out (semih #4928 #4936).
+/// The working spinner: the bloom in pixels, lit from the centre out.
 const SPIN: &str = include_str!("spin.svg");
 /// How many of a member's last tool calls its closer look in the tray shows.
 pub(super) const PEEK_CALLS: usize = 8;

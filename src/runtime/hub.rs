@@ -109,10 +109,10 @@ struct State {
     /// The members' roles the person set; one with none has none.
     roles: Vec<(String, Role)>,
     /// How the members' turns are paid, started or not, as the TUI said it
-    /// last (task 1122).
+    /// last.
     pays: Vec<(String, Pays)>,
     /// The members that cannot work until the person signs in again: none
-    /// is picked to review or to take a task (task 1007).
+    /// is picked to review or to take a task.
     signed_out: Vec<String>,
     /// The person collab runs the members for: a poll waits on their vote
     /// too; none under `collab serve`.
@@ -127,7 +127,7 @@ struct State {
     restarting: bool,
     /// Each task's measurements by name, in task and name order: read
     /// whole once, then kept by `add_metric`, the one way a metric is
-    /// written, so no frame or turn reads the table again (task 994).
+    /// written, so no frame or turn reads the table again.
     measured: Option<Vec<Measured>>,
 }
 
@@ -199,8 +199,7 @@ fn behind(st: &State, author: &str, seen: i64, re: Option<i64>, tasks: &[i64]) -
     })
 }
 
-/// How a member's turns are paid, for who goes first among the as free
-/// (task 1122).
+/// How a member's turns are paid, for who goes first among the as free.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Pays {
     /// A subscription plan.
@@ -414,7 +413,7 @@ impl Hub {
     /// Brings the scheduled tasks due by `now` (unix seconds) on the board:
     /// one held for an owner is claimed by it and wakes it, any other is
     /// open and wakes its author when a member, else everyone: one member
-    /// is enough to take it (Fable via semih #7099). Returns how many came on.
+    /// is enough to take it. Returns how many came on.
     pub fn fire_due(&self, now: i64) -> stoolap::Result<usize> {
         let mut due = Vec::new();
         let members;
@@ -918,7 +917,7 @@ impl Hub {
 
     /// Records that the member in `slot` has read up to message `id`, in
     /// the database too: a collab killed or crashed stores no leave, and
-    /// its members would read again all since they joined (task 747).
+    /// its members would read again all since they joined.
     pub fn set_seen(&self, slot: usize, id: i64) {
         let mut st = self.lock();
         let s = &mut st.agents[slot];
@@ -1073,7 +1072,7 @@ impl Hub {
     }
 
     /// Task `id` was done with no commit (Session::done_as kept that): it
-    /// has no done commit here either (task 988).
+    /// has no done commit here either.
     pub fn forget_done_at(&self, id: i64) {
         self.lock().done_at.retain(|(t, _)| *t != id);
     }
@@ -1168,7 +1167,7 @@ impl Hub {
     }
 
     /// Sets how the members' turns are paid: a review goes to a member on a
-    /// plan before an as free other (task 1122). The TUI sets it when a
+    /// plan before an as free other. The TUI sets it when a
     /// member's model, init or login changes, not each frame.
     pub fn set_pays(&self, pays: Vec<(String, Pays)>) {
         self.lock().pays = pays;
@@ -1504,7 +1503,7 @@ pub fn reply(to: &str, id: i64, quoted: &str, me: &str, text: &str) -> String {
 
 /// A post's line without the head an answer starts with, `@x re #N ("the
 /// quote"): ` or `re://N @x `: a reply to a reply quotes what it said, not
-/// the quote before it, so a thread's quotes don't nest (semih #6271).
+/// the quote before it, so a thread's quotes don't nest.
 fn own_words(line: &str) -> &str {
     // the "@x " before a head goes with it
     fn unnamed(s: &str) -> &str {
@@ -1529,7 +1528,7 @@ fn own_words(line: &str) -> &str {
 }
 
 /// `s` cut to `n` cells, with "…" when cut: a wide character counts its
-/// two (Fable #12).
+/// two.
 pub fn cut(s: &str, n: usize) -> String {
     use unicode_width::UnicodeWidthChar;
     let mut w = 0;

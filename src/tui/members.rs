@@ -20,8 +20,7 @@ impl App {
     /// Member `i`'s kept /context table against the model it runs now: of
     /// it, its context size is the member's, and its tokens while none is
     /// known (a compaction since); of another (a model changed since), it
-    /// is gone, and the size unknown until a turn's end gives it (semih
-    /// #10533, task 1011).
+    /// is gone, and the size unknown until a turn's end gives it.
     pub(super) fn its_model(&mut self, i: usize) {
         let a = &mut self.agents[i];
         match self.usages.get(&a.name) {
@@ -316,7 +315,7 @@ impl App {
 
     /// Goes back to before member `i`'s turn `k`: its process ends, the
     /// next forks its session at the reply before it, with its read back
-    /// there too, and is first told what stays done since (bob #3969).
+    /// there too, and is first told what stays done since.
     /// What a rewind to before member i's kth message asks first: the
     /// messages it takes back, that one with them (both front ends).
     pub(super) fn rewind_question(&self, i: usize, k: usize) -> String {
@@ -364,7 +363,7 @@ impl App {
     }
 
     /// /rename @old new: member `old` is `new` from now on, its branch,
-    /// worktree, env, tasks, read and session with it (semih #8198). Only
+    /// worktree, env, tasks, read and session with it. Only
     /// between its turns: its process stops, and its next start goes on
     /// with its conversation under the new name, told so once.
     pub(super) fn rename_member(&mut self, rest: &str) {
@@ -383,20 +382,20 @@ impl App {
         if matches!(self.agents[i].status, Status::Working | Status::Asking) {
             return self.info(format!("@{old} is in a turn: /stop @{old} or wait for it to end, then /rename again"));
         }
-        // what would still go to the old name (Alice #8224)
+        // what would still go to the old name
         match self.hub.rename_held(old) {
             Ok(None) => {}
             Ok(Some(why)) => return self.info(format!("/rename @{old}: {why}; rename it once that is done")),
             Err(e) => return self.error(format!("database error: {e}")),
         }
-        // one left unfinished is the next start's to finish (Alice #8285)
+        // one left unfinished is the next start's to finish
         match self.paths.pending_rename() {
             Ok(None) => {}
             Ok(Some((o, n))) => return self.info(format!("the rename of @{o} to @{n} is not finished: /restart finishes it, then /rename again")),
             Err(e) => return self.error(format!("could not rename @{old}: {e}")),
         }
         // a collab stopped from here on finishes it at its next start: onto
-        // nothing of another's (Alice #8271)
+        // nothing of another's
         if let Err(e) = agents::rename_free(&self.paths, new).and_then(|()| self.paths.begin_rename(old, new).map_err(|e| e.to_string())) {
             return self.error(format!("could not rename @{old}: {e}"));
         }
@@ -446,8 +445,8 @@ impl App {
             .and_then(|()| keep_roles(&self.paths, &roles));
         if let Err(e) = kept {
             // the marker, members and picks as they are, under the old
-            // name, kept again: one of them may have been written (Alice
-            // #8300); the roles, written last and whole, were not
+            // name, kept again: one of them may have been written;
+            // the roles, written last and whole, were not
             let members: Vec<String> = self.agents.iter().filter(|a| !a.removed).map(|a| a.name.clone()).collect();
             let back = self
                 .hub

@@ -1,5 +1,5 @@
 # ann's answers in bubbles: the stream, then the long one read whole in My
-# messages (task 1029); each at its end, then scrolled up to ann's short
+# messages; each at its end, then scrolled up to ann's short
 # answer, her avatar, name and time
 settle 2
 # real time for bubbles.sh's four posts: waits are app time

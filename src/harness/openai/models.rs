@@ -12,11 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The models an OpenAI member can run (task 941): the list the service
+//! The models an OpenAI member can run: the list the service
 //! gives the signed-in account (GET /models, codex-rs's `ModelsResponse`),
 //! kept in collab's home for the pickers. It is read only when
 //! `collab login codex` ends and when an OpenAI member starts, never on its
-//! own (fable #9487): no request goes to the account unasked.
+//! own: no request goes to the account unasked.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -66,7 +66,7 @@ pub struct ApiModel<'a> {
 // the API defaults to none for both. The window is not the input limit.
 // developers.openai.com/api/docs/models/gpt-6.2-astra.md and
 // developers.openai.com/api/docs/models/gpt-6.2-sol.md give the window but
-// list no efforts, so these send none and the service picks (task 1068).
+// list no efforts, so these send none and the service picks.
 // Do not use metadata from the ChatGPT catalog for the billed API.
 const API_MODELS: [(&str, u64, Option<&str>); 4] =
     [("gpt-5.4-mini", 400_000, Some("medium")), ("gpt-5.4", 1_050_000, Some("medium")), ("gpt-6.2-astra", 1_050_000, None), ("gpt-6.2-sol", 1_050_000, None)];
@@ -105,7 +105,7 @@ struct Listed {
 /// codex-rs marks it (`mark_default_by_picker_visibility`), a slug first
 /// on a tie. The first start's picker offers it, and a member moved off
 /// a model the plan has no more goes on it. None: no list, or one kept
-/// without the order, which decides nothing (fable #11023).
+/// without the order, which decides nothing.
 pub fn default_of(list: &[Model]) -> Option<&Model> {
     if list.iter().any(|m| m.priority.is_none()) {
         return None;
@@ -119,7 +119,7 @@ struct Listing {
 }
 
 /// The models of the service's answer `text` that a picker shows:
-/// visibility "list"; one with none is not shown (fable #9487).
+/// visibility "list"; one with none is not shown.
 fn parse(text: &str) -> Result<Vec<Model>, String> {
     let all: Listing = serde_json::from_str(text).map_err(|e| format!("OpenAI: the models list is not as codex-rs reads it: {e}"))?;
     Ok(all
@@ -182,8 +182,7 @@ pub(super) fn refresh_in(home: &Path, url: &str, login: &mut dyn Login, stop: &A
 #[cfg(test)]
 thread_local! {
     /// A test's own collab home for `kept`: the tests share one environment.
-    /// With none set, a test sees no list: the user's own never reaches it
-    /// (task 947).
+    /// With none set, a test sees no list: the user's own never reaches it.
     pub(crate) static HOME: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -333,7 +332,7 @@ mod tests {
         assert_eq!(*kept_at(&home.path().join(FILE)), *list);
     }
 
-    /// Fable #11023: the default is the list's first in the plan's order
+    /// The default is the list's first in the plan's order
     /// (`priority`, as codex-rs's `ModelInfo` names it), not in the order
     /// it comes in; a hidden one is none; a list kept without the order
     /// decides nothing.

@@ -83,7 +83,7 @@ pub(super) fn keys_panel(rules: String, allowed: String) -> Node<Msg> {
         })
         .collect();
     // what a rule is, one to show its form, and where the two files are, for the person to edit; plain words, not
-    // the rules file's own dense line (semih #5020); beside A member asks, so the commands start a row
+    // the rules file's own dense line; beside A member asks, so the commands start a row
     let example = vec![Span::new("Bash | git stash pop | Never pop the shared stash").style(ui::Token::Code)];
     let files = rows(vec![(vec![Span::new("rules file")], &rules), (vec![Span::new("always allowed")], &allowed)]);
     let rule = ui::col()
@@ -94,7 +94,7 @@ pub(super) fn keys_panel(rules: String, allowed: String) -> Node<Msg> {
         .child(files.key("files"))
         .child(ui::text("Ctrl+A adds to always allowed; delete a line to take it back.").key("ctrl-a"));
     groups.push(ui::section().key("rules").head("Rules").role("omp.hotkeys.group").child(rule).into());
-    // the commands in two halves side by side, so the long list takes the sheet's width, not one column (semih #5011)
+    // the commands in two halves side by side, so the long list takes the sheet's width, not one column
     let commands = |c: &[(&str, &'static str)]| c.iter().map(|(c, what)| (vec![Span::new(*c).style(ui::Token::Code)], *what)).collect();
     let (first, second) = COMMANDS.split_at(COMMANDS.len().div_ceil(2));
     groups.push(ui::section().key("commands").head("Commands").role("omp.hotkeys.group").child(rows(commands(first))).into());
@@ -112,7 +112,7 @@ pub(super) fn keys_panel(rules: String, allowed: String) -> Node<Msg> {
 }
 
 /// A row of buttons: every one of them is built here, so none draws its
-/// buttons stuck together (semih #9207).
+/// buttons stuck together.
 pub(super) fn buttons_row(key: &str) -> ui::Row<Msg> {
     ui::row().key(key.to_owned()).gap(ui::Gap::Sm)
 }
@@ -277,14 +277,14 @@ pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str) -> Node<Msg>
             tone = "warning";
         }
         // its number alone, never cut, its title on hover: a title cut to
-        // the card's room took the model's too (semih #11022)
+        // the card's room took the model's too
         let task = ui::text(format!("#{id}{over}")).key("model").role("omp.tray.model").prop("wrap", "none").prop("shrink", 0);
         meta = meta.child(task.title(part_of(title).1.to_owned()));
     }
     // the model it runs on, by its name with its version and without its
-    // company, "claude-haiku-5-5" or "gpt-6.2-astra" (semih #7622, #7758);
-    // and its own effort as tern's effort glyph, not its name (semih #7791)
-    // before its first turn says it, an alias by the version it stands for (semih #8140)
+    // company, "claude-haiku-5-5" or "gpt-6.2-astra";
+    // and its own effort as tern's effort glyph, not its name
+    // before its first turn says it, an alias by the version it stands for
     let alias = a.model.as_deref().map(|m| a.harness.features().versions.iter().find(|(alias, _)| *alias == m).map_or(m, |&(_, v)| v));
     let model = a.init.as_ref().map(|x| x.model.as_str()).filter(|m| !m.is_empty()).or(alias);
     if let Some(runs) = model.map(|m| m.split_once('/').map_or(m, |(_, name)| name)) {
@@ -296,7 +296,7 @@ pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str) -> Node<Msg>
             .child(ui::row().key("runs").role("omp.tray.runs").title(runs.to_owned()).prop("shrink", 1).child(ui::text(runs.to_owned()).prop("wrap", "none")));
     }
     if let Some(effort) = a.effort.as_deref() {
-        // the glyph alone is no word: a hover names it (semih #7994)
+        // the glyph alone is no word: a hover names it
         meta = meta.child(ui::effort(effort).key("effort").title(format!("{effort} effort")).prop("shrink", 0));
     }
     // the context as a bar of its window, warning past 70% and bad past
@@ -319,7 +319,7 @@ pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str) -> Node<Msg>
         };
         meta = meta.child(stats);
     } else if crate::tui::compacted(a) {
-        // its size comes with its next request: a word, not an empty bar (fable #10222)
+        // its size comes with its next request: a word, not an empty bar
         meta = meta.child(line("compacted".to_owned(), "stats", "omp.tray.stats"));
     }
     let mut card = ui::col()

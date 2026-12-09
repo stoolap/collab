@@ -58,13 +58,13 @@ impl App {
         if let Some((Panel::Inbox, scroll)) = self.panel {
             match (self.reading, k.code) {
                 // Esc in a conversation goes back to the list, as ← Back
-                // does; on the list it closes the window (semih #4841)
+                // does; on the list it closes the window
                 (Some(_), KeyCode::Esc) => return self.read(None),
                 // on the list ↑↓ pick a conversation and Enter opens it, in
-                // tern too (semih #7730)
+                // tern too
                 (None, KeyCode::Up) => return self.panel = Some((Panel::Inbox, scroll.saturating_sub(1))),
                 (None, KeyCode::Down) => return self.panel = Some((Panel::Inbox, (scroll + 1).min(self.inbox().len().saturating_sub(1) as u16))),
-                // PgUp PgDn a page of them, never past the last (Fable #8)
+                // PgUp PgDn a page of them, never past the last
                 (None, KeyCode::PageUp) => return self.panel = Some((Panel::Inbox, scroll.saturating_sub(10))),
                 (None, KeyCode::PageDown) => {
                     return self.panel = Some((Panel::Inbox, scroll.saturating_add(10).min(self.inbox().len().saturating_sub(1) as u16)));
@@ -84,7 +84,7 @@ impl App {
                     return;
                 }
                 // Ctrl+R reviews a plan in it, as Enter on its card in the
-                // stream does (semih #6282)
+                // stream does
                 (Some(i), KeyCode::Char('r')) if ctrl && let Some(p) = self.plan_in(i) => return self.open_plan(p),
                 // its lines from the newest up
                 (Some(_), KeyCode::PageUp) => return self.panel = Some((Panel::Inbox, scroll.saturating_add(10).min(self.panel_end.get()))),
@@ -222,7 +222,7 @@ impl App {
             return;
         }
         // Esc closes the tray's peek first, as its ×, but an entry's box
-        // over it first (Fable #10)
+        // over it first
         if !self.tern && self.panel.is_none() && self.detail.is_none() && self.peek.is_some() && k.code == KeyCode::Esc {
             self.peek = None;
             return;
@@ -404,12 +404,12 @@ impl App {
         }
         let alt = k.modifiers.contains(KeyModifiers::ALT);
         // with the stream lifted or an entry picked, Esc returns it to its
-        // end, as its last row says, and denies or puts off nothing (Fable #1)
+        // end, as its last row says, and denies or puts off nothing
         if k.code == KeyCode::Esc && (self.sel.is_some() || self.lift.get() != 0) {
             return self.key_rest(k);
         }
-        // a member's permission ask takes them first, as Claude Code's
-        // (semih #5872), with nothing written: ↑↓ or 1–3 move its ❯, Enter
+        // a member's permission ask takes them first, as Claude Code's,
+        // with nothing written: ↑↓ or 1–3 move its ❯, Enter
         // answers with it, Esc denies; a number does not answer, so a
         // message begun "1." as the ask comes allows nothing
         if !ctrl
@@ -432,7 +432,7 @@ impl App {
             }
         }
         // a poll not voted on takes the keys as Claude Code's question
-        // does (semih #5872, #5900), with nothing written: ↑↓ move its ❯,
+        // does, with nothing written: ↑↓ move its ❯,
         // Enter or 1–n votes at once, ←→ go to the other polls, Esc puts
         // it off; None of these first takes its why in its row; under an
         // ask the keys it leaves start a message
@@ -615,7 +615,7 @@ impl App {
             KeyCode::Esc => {
                 // lifted or with an entry picked, it returns the stream to
                 // its end, as the stream's last row says, and keeps what is
-                // written (Fable #2)
+                // written
                 let picked = self.sel.take().is_some();
                 if self.lift.replace(0) == 0 && !picked {
                     self.input.clear();
@@ -624,7 +624,7 @@ impl App {
             }
             // in a draft of several lines they move the caret, past its
             // first or last line they pick in the stream, as tern's own
-            // editor does (Fable #6)
+            // editor does
             KeyCode::Up if !self.tern && self.sel.is_none() && self.input.up() => {}
             KeyCode::Down if !self.tern && self.sel.is_none() && self.input.down() => {}
             KeyCode::Up => self.select(-1),

@@ -1,4 +1,4 @@
-//! A command and what it starts, ended together (task 678). On Unix a
+//! A command and what it starts, ended together. On Unix a
 //! command runs in a process group of its own, and a kill goes to the
 //! group; Claude Code's Bash commands leave the group, so a member's tree
 //! is found by parent. On Windows a command runs in a Job Object of its
@@ -21,7 +21,7 @@ pub fn spawn_group(cmd: &mut Command) -> std::io::Result<Child> {
 }
 
 /// `spawn_group`, but on Windows its job also ends when collab does, however
-/// collab ends: an OpenAI member's command (plan #8608). On Unix collab's
+/// collab ends: an OpenAI member's command. On Unix collab's
 /// start looks for what is left (`harness::openai::group`).
 pub fn spawn_tied(cmd: &mut Command) -> std::io::Result<Child> {
     #[cfg(unix)]
@@ -178,7 +178,7 @@ mod job {
 
 /// Lifts the soft limit on open files toward the hard one: macOS starts a
 /// shell at 256, and a group's connections, database, git and checks are
-/// more at once (task 749). 10240 is the most macOS takes.
+/// more at once. 10240 is the most macOS takes.
 pub fn raise_file_limit() {
     #[cfg(unix)]
     {

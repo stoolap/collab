@@ -1,6 +1,6 @@
 //! The shell the project's check and the person's `$ command` run in: sh
 //! on Unix; on Windows the bash of Git for Windows, which runs the same
-//! lines, else cmd (task 676).
+//! lines, else cmd.
 
 use std::process::Command;
 

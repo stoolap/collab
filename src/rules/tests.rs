@@ -84,7 +84,7 @@ fn move_lines_reads_the_mode_and_caller_from_each_hook_event() {
     let cwd = data.path().join("worktrees/alice");
     std::fs::create_dir_all(&cwd).unwrap();
     std::fs::write(data.path().join(FILE), "Edit | locked.rs | frozen file").unwrap();
-    // the event as Claude Code 2.1.340 sent it (task 1098's probe)
+    // the event as Claude Code 2.1.340 sent it to a probe
     let mut event = serde_json::json!({
         "session_id": "e9006f37", "prompt_id": "4597bd5a", "permission_mode": "default", "effort": {"level": "medium"},
         "hook_event_name": "PreToolUse", "tool_name": "mcp__collab__move_lines", "tool_use_id": "toolu_01Fo",
@@ -335,7 +335,7 @@ fn the_hook_refuses_as_claude_code_reads_it_and_else_says_nothing() {
     assert!(out["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().starts_with("collab's rule: Never publish"));
     assert_eq!(hook(dir.path(), None, "not json"), None);
     // the group's own rule names Edit or Write: an OpenAI member reads its
-    // apply_patch, a Claude Code member as written (task 780)
+    // apply_patch, a Claude Code member as written
     std::fs::write(dir.path().join(FILE), "Bash | sed -i | Change files with your Edit or Write tool, not sed.").unwrap();
     let input = json!({ "command": "sed -i s/a/b/ /tmp/x" });
     let openai = refusal(dir.path(), None, "Bash", &input, Path::new(""), true, false).unwrap();
@@ -415,7 +415,7 @@ fn a_redirect_or_tee_into_the_worktree_is_a_change_refused() {
 
 #[test]
 fn in_collab_s_data_or_another_s_tree_only_a_read_runs() {
-    // Fable via semih #6834 §3: what got through 706's rules
+    // What got through 706's rules
     let data = Path::new("/home/u/.collab/p/1");
     let cwd = Path::new("/home/u/.collab/p/1/worktrees/bob");
     let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/home/u")), c);
@@ -494,7 +494,7 @@ fn in_collab_s_data_or_another_s_tree_only_a_read_runs() {
 
 #[test]
 fn home_and_variables_are_put_in_before_a_path_is_judged() {
-    // Fable via semih #6921 §1: ~ and $HOME, the natural spelling, got through
+    // ~ and $HOME, the natural spelling, got through
     let data = Path::new("/home/u/.collab/p/1");
     let cwd = Path::new("/home/u/.collab/p/1/worktrees/bob");
     let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/home/u")), c);
@@ -535,7 +535,7 @@ fn home_and_variables_are_put_in_before_a_path_is_judged() {
 
 #[test]
 fn a_scratch_file_in_tmp_and_a_read_of_another_s_tree_go_on() {
-    // Fable via semih #7099 §3: refused, though nothing to review changed
+    // refused, though nothing to review changed
     for c in ["sed -i 's/a/b/' /tmp/x.txt", "sed -i -e s/a/b/ /tmp/a /tmp/b", "perl -pi -e 's/a/b/' /tmp/x", "sed -n -i.bak 1p /tmp/x"] {
         assert_eq!(runs(c, 0), None, "{c}");
     }
@@ -563,7 +563,7 @@ fn a_scratch_file_in_tmp_and_a_read_of_another_s_tree_go_on() {
 
 #[test]
 fn what_holds_the_data_main_and_another_s_branch_are_not_moved() {
-    // Fable via semih #7099 §3: what got through 722's rules
+    // What got through 722's rules
     let data = Path::new("/home/u/.collab/p/1");
     let cwd = Path::new("/home/u/.collab/p/1/worktrees/bob");
     let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/home/u")), c);
@@ -604,7 +604,7 @@ fn what_holds_the_data_main_and_another_s_branch_are_not_moved() {
 }
 
 /// Windows, where Claude Code's Bash is Git Bash: a path written /c/
-/// and the home as $USERPROFILE reach the data as C:\ does (task 748).
+/// and the home as $USERPROFILE reach the data as C:\ does.
 #[cfg(windows)]
 #[test]
 fn git_bash_s_drive_and_userprofile_reach_the_data() {
@@ -634,7 +634,7 @@ fn git_bash_s_drive_and_userprofile_reach_the_data() {
     assert_eq!(edit(r"c:\users\u\.collab\p\1\worktrees\BOB\a.rs"), None);
 }
 
-/// A Codex member on Windows runs PowerShell (task 836): its commands
+/// A Codex member on Windows runs PowerShell: its commands
 /// are held as a shell's are, once their \ and $env: are read.
 #[test]
 fn powershell_s_own_commands_are_held_as_a_shell_s() {
@@ -710,7 +710,7 @@ fn a_rule_written_for_powershell_holds_through_the_hook() {
 }
 
 /// A junction in its own tree opens nothing past it, as a symlink does
-/// not: Windows makes one with no right a symlink needs (task 836).
+/// not: Windows makes one with no right a symlink needs.
 #[cfg(windows)]
 #[test]
 fn a_junction_in_its_own_tree_opens_nothing_past_it() {

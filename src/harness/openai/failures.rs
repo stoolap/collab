@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The local log of failed OpenAI API responses (task 1062): what the
+//! The local log of failed OpenAI API responses: what the
 //! service said, so the person can see why a response did not complete.
 //! It keeps no key, no Authorization header, no request body and no item
 //! of the conversation. A successful request writes nothing.
@@ -28,7 +28,7 @@ const FILE: &str = "openai-api-errors.log";
 /// The most the log may be: past it, its older half goes.
 const MAX: u64 = 1 << 20;
 
-/// Where the log is; in a test, in its own collab home (task 1061).
+/// Where the log is; in a test, in its own collab home.
 pub(crate) fn path() -> Option<PathBuf> {
     super::api_key::home().ok().map(|home| home.join(FILE))
 }

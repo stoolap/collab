@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! An OpenAI member's HTTP (semih #8684): one POST a connection, over rustls
+//! An OpenAI member's HTTP: one POST a connection, over rustls
 //! on ring with Mozilla's roots, on the member's own thread with no
 //! runtime. A read waits at most `TICK`, so /stop or a stalled answer is
 //! seen at once; an answer is read a line at a time, through its chunks.
@@ -159,7 +159,7 @@ fn tls() -> Result<Arc<rustls::ClientConfig>, Error> {
     }
     let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
     // deprecated as it has no post-quantum key exchange; aws-lc-rs, which
-    // has, builds C on each target and is far bigger (opus #8658)
+    // has, builds C on each target and is far bigger
     #[allow(deprecated)]
     let c = rustls::ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
         .with_safe_default_protocol_versions()
@@ -223,7 +223,7 @@ pub fn post<'a>(url: &str, headers: &[(&str, &str)], body: &[u8], keep: &[&'stat
     send("POST", Some("application/json"), url, headers, body, keep, stop, idle)
 }
 
-/// Who sends a request: collab, by its version (semih #9279).
+/// Who sends a request: collab, by its version.
 pub const USER_AGENT: &str = concat!("collab/", env!("CARGO_PKG_VERSION"));
 
 /// POSTs `body` as a form, an OAuth endpoint's, as `post`.

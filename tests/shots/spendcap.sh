@@ -1,4 +1,4 @@
-# more merges than the Spend sheet's cost line shows (task 1002): 130
+# more merges than the Spend sheet's cost line shows: 130
 # tasks, each merge's group cost falling from $9 to $2.5, ten at a time
 for k in $(seq 0 12); do
   set --

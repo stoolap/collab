@@ -79,7 +79,7 @@ pub fn string(out: &mut Vec<u8>, s: &str) {
 pub const SERVER_INFO: &str = concat!(r#"{"name":"collab","version":""#, env!("CARGO_PKG_VERSION"), r#""}"#);
 
 /// What Claude Code keeps of a server's instructions, in chars: past it the
-/// rest is cut to "… [truncated]" (bob #4648, measured on this brief).
+/// rest is cut to "… [truncated]" (measured on this brief).
 pub const INSTRUCTIONS_MAX: usize = 4096;
 
 /// What a Codex member's brief says in place of BRIEF's Claude Code words:
@@ -163,7 +163,7 @@ no goal kept (a rule is not one), end your turn.
 /// The last lines of the brief for a member collab runs: it is woken by a
 /// message, so it ends its turn instead of waiting; it starts with a short
 /// list of Claude Code's tools, so it tells the person how to get one it
-/// lacks (semih #7021).
+/// lacks.
 pub const IDLE_MANAGED: &str = "- When you see nothing worth doing, or are blocked on someone, end your turn: \
 collab sends you a message when someone mentions you.
 - Asked for what a Claude Code tool you lack does (a subagent, a monitor): say collab \

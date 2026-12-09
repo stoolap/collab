@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! An OpenAI member end to end, as collab drives it (task 921): an Agent
+//! An OpenAI member end to end, as collab drives it: an Agent
 //! on `openai/<model>`, the group's real hub, and a local fake Responses
 //! server that answers from a script. The login is fake; no request
 //! leaves the machine. It is `real_codex`'s smoke for the OpenAI member.
@@ -188,8 +188,7 @@ fn input(body: &str) -> Vec<String> {
 }
 
 /// A request's instructions, its input's first item, as its bytes were sent:
-/// a developer message, never the top-level field GPT-6.2 bills uncached
-/// (task 1107).
+/// a developer message, never the top-level field GPT-6.2 bills uncached.
 fn instructions(body: &str) -> String {
     let f = fields(body);
     assert!(!f.contains_key("instructions"), "{body}");
@@ -296,7 +295,7 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     let (text, failed) = tell(&mut a, "Reply with PONG.", &paths, &opts, &tx, &rx);
     assert!(failed.is_none() && text.contains("PONG"), "turn: {text:?} {failed:?}");
     // the models list, read once as it started and kept: the model's
-    // window is the list's, a hidden model is not listed (task 941)
+    // window is the list's, a hidden model is not listed
     assert_eq!(fake.lists(), 1);
     let listed = collab::harness::openai::models::listed();
     assert_eq!(listed, [("gpt-test".to_owned(), "GPT Test".to_owned())]);
@@ -531,7 +530,7 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     assert!(failed.is_none(), "a stopped turn is no error: {failed:?}");
     assert_eq!(fake.requests(), n + 1, "the stopped turn asked the model again");
 
-    // /rename @alice ann, as the screen does it (task 950): the same
+    // /rename @alice ann, as the screen does it: the same
     // session goes on under the new name, with the same instructions and
     // items all sent again; the message after them says the rename
     let before = fake.body(fake.requests() - 1);
@@ -567,7 +566,7 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     // for word, and the decisions the user keeps now come once, beside
     // the summary (945); the compaction's request goes with the session's
     // instructions, the next with the new name's and the AGENTS.md as it
-    // is now, changed while the member runs (950, fable #9661)
+    // is now, changed while the member runs
     std::fs::write(root.join("AGENTS.md"), "Run the check first.").unwrap();
     fake.then(Reply::Sse(answer("the work so far")));
     let n = fake.requests();
@@ -598,7 +597,7 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
 
     // a plan sent back: ann is in plan mode still, and calls plan_mode
     // again. collab says so, and she writes the plan in the same turn: no
-    // next turn is to come, so none is waited for (task 954)
+    // next turn is to come, so none is waited for
     let mut bob = server::Local::join(hub.clone(), &paths, "bob").unwrap();
     let stop = std::sync::atomic::AtomicBool::new(false);
     let output = |n: usize, id: &str| {

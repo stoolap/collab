@@ -1,4 +1,4 @@
-# An OpenAI member's calls (task 948), with MODEL=openai/gpt-6.2-sol: ann's
+# An OpenAI member's calls, with MODEL=openai/gpt-6.2-sol: ann's
 # turn goes to openaicalls.py's fake service; its shell call shows as Bash,
 # its patch as an Edit with the diff, its collab post as the group's post,
 # and no line of the stream is the model's JSON

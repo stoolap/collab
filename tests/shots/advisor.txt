@@ -1,4 +1,4 @@
 # The welcome with an advisor in the group: its tip says a message to no
-# one wakes the advisor, as it does (#9253, task 930)
+# one wakes the advisor, as it does
 settle 2
 shot welcome

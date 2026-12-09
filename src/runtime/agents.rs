@@ -172,12 +172,12 @@ pub enum AgentEvent {
     /// how long the prompt cache it wrote lasts (none if it wrote none).
     Context(u64, Option<Duration>),
     /// The model's context size in tokens, as a turn starts: the share of
-    /// it the context holds shows before the turn ends (task 966).
+    /// it the context holds shows before the turn ends.
     Window(u64),
     /// What its requests used, since the last of these: how many, and
     /// their input (cache reads and writes in it), cached and output
-    /// tokens, as an OpenAI member's openai_requests rows count them (task
-    /// 952). Its turn's end keeps the sum with the turn.
+    /// tokens, as an OpenAI member's openai_requests rows count them.
+    /// Its turn's end keeps the sum with the turn.
     Used([u64; 4]),
     /// `window`: the model's context size in tokens, 0 if not given;
     /// `error`: what a failed turn ended on ("API Error: 529 …"), its first line.
@@ -200,7 +200,7 @@ pub enum AgentEvent {
     /// What the process said of itself as it started.
     Init(Init),
     /// How a Claude Code process's login pays, as `claude auth status`
-    /// said beside it (task 1114), and that process's end flag: set, the
+    /// said beside it, and that process's end flag: set, the
     /// answer is an ended process's and changes nothing.
     Login(crate::store::Paid, std::sync::Arc<std::sync::atomic::AtomicBool>),
     /// The uuid of a message of its own, the last of which a rewind goes
@@ -214,7 +214,7 @@ pub enum AgentEvent {
     /// Claude Code refused to stop a background task (stop_task): why.
     StopRefused(String),
     /// A compaction began (true) or ended (false), as an OpenAI member
-    /// says it: each start has its end, whatever came of it (task 1019).
+    /// says it: each start has its end, whatever came of it.
     Compacting(bool),
     /// Its context was compacted: on its own when full (or asked), and the
     /// tokens it held before and after (0 when not given).
@@ -256,7 +256,7 @@ pub enum AgentEvent {
 /// version, its permission mode and its MCP servers with their status
 /// ("connected", "failed", …); and how Claude Code pays, its
 /// `apiKeySource`: "none" on a subscription, else the key's source
-/// ("ANTHROPIC_API_KEY", …), its name alone (task 1072).
+/// ("ANTHROPIC_API_KEY", …), its name alone.
 #[derive(Clone, Default)]
 pub struct Init {
     pub model: String,
@@ -269,7 +269,7 @@ pub struct Init {
 impl Init {
     /// How the process pays: Api by the key sources Claude Code 2.1.340
     /// names; with "none", an OAuth login, as `login` (its `claude auth
-    /// status`) says: a subscription's or the Console's API (task 1114).
+    /// status`) says: a subscription's or the Console's API.
     /// A legacy, an unknown or no source is Unknown.
     pub fn paid(&self, login: crate::store::Paid) -> crate::store::Paid {
         match self.key_source.as_str() {
@@ -322,8 +322,8 @@ pub struct Agent {
     pub status: Status,
     /// The tool the current turn runs, for the status line.
     pub doing: Option<String>,
-    /// When what it does began, when that is not its turn: a compaction
-    /// (task 1019). Until it ends, no tool takes `doing`'s place.
+    /// When what it does began, when that is not its turn: a compaction.
+    /// Until it ends, no tool takes `doing`'s place.
     pub doing_since: Option<Instant>,
     pub api_attempt: Option<Instant>,
     pub api_wait: Option<(Instant, u64, String)>,
@@ -335,7 +335,7 @@ pub struct Agent {
     pub window: u64,
     /// The context size its own /context gave for the model it runs, 0 when
     /// none did: Claude Code compacts by it, where a turn's end gives the
-    /// model's largest (semih #10533, task 1011).
+    /// model's largest.
     pub told_window: u64,
     /// Its context at each turn's end since collab started, the last
     /// CONTEXTS of them: a compaction is a drop.
@@ -351,7 +351,7 @@ pub struct Agent {
     /// What its process said of itself as it started.
     pub init: Option<Init>,
     /// How its process's login pays, as `claude auth status` said; Unknown
-    /// until it says (task 1114).
+    /// until it says.
     pub login: crate::store::Paid,
     /// Messages for the next turn, sent when the current one ends, with the
     /// id of the group message each is about.
@@ -370,18 +370,18 @@ pub struct Agent {
     /// its last request (tasks 943, 966).
     pub tokens: [u64; 4],
     /// The session `tokens` count and its last request's id: a request
-    /// reads only the rows after it (task 1004).
+    /// reads only the rows after it.
     pub tokens_to: Option<(String, i64)>,
     /// An OpenAI member's last answered request of its conversation: input,
-    /// cached, output and reasoning tokens (task 992).
+    /// cached, output and reasoning tokens.
     pub last: [u64; 4],
     /// When that request ended, in Unix milliseconds.
     pub last_at: Option<i64>,
     pub(crate) cache_line: RefCell<Option<CacheLine>>,
-    /// Whether that request was a compaction (task 992).
+    /// Whether that request was a compaction.
     pub last_compact: bool,
     /// An OpenAI session's kept prompt in estimated tokens: its system
-    /// prompt, AGENTS.md, skills and tools (task 1012).
+    /// prompt, AGENTS.md, skills and tools.
     pub prompt_tokens: Option<(String, [u64; 4])>,
     /// What the turn under way used so far, as `AgentEvent::Used` says:
     /// requests, input, cached and output tokens.
@@ -396,10 +396,10 @@ pub struct Agent {
     /// before is in `cost_before` already, so its first report adds nothing.
     base_unknown: bool,
     /// Of its dollars, what a Claude member spent on the API in all, from
-    /// its turns kept since task 1112.
+    /// its turns kept since `turns.api` was added.
     pub api_spent: f64,
     /// How it paid as its turn now running started, Mixed after a change
-    /// in it; none with no turn started (task 1112).
+    /// in it; none with no turn started.
     pub paid_from: Option<crate::store::Paid>,
     proc: Option<Box<dyn Harness>>,
     /// The session of an earlier process, continued by the next one.
@@ -431,11 +431,11 @@ pub struct Agent {
     /// joins, so the wake can carry its read.
     pub joining: Option<Instant>,
     /// The ChatGPT plan's usage limit stopped its last turn: what comes
-    /// waits in `queue` until the person chooses Retry (task 958).
+    /// waits in `queue` until the person chooses Retry.
     pub limited: bool,
     /// The person's posts told to it and not yet sent, each with the
     /// person: the turn that carries one may end with a guess at their
-    /// next message (task 978).
+    /// next message.
     pub asked: Vec<(i64, String)>,
     /// Whether its next message, collab's own word, carries its read too
     /// (a restart's wake), or else asks for one.
@@ -453,7 +453,7 @@ pub struct Agent {
     pub compacting: bool,
     /// The session it continues began with another system prompt or tool
     /// list than this process's, which a resumed session keeps until a
-    /// compaction takes this one (Fable via semih #7099 §1.3).
+    /// compaction takes this one.
     pub prompt_stale: bool,
     /// This process's system prompt and tool list, as `prompt_stale`
     /// compares them.
@@ -475,7 +475,7 @@ pub struct Agent {
     /// a kill from outside): an error, not a stop.
     pub crashed: bool,
     /// The person signed out of its provider: it does nothing until they
-    /// sign in again, and what comes for it waits (task 1007).
+    /// sign in again, and what comes for it waits.
     pub signed_out: bool,
     /// What its process runs, as its model said when it started.
     pub harness: Kind,
@@ -674,7 +674,7 @@ impl Agent {
     }
 
     /// When what it shows it does began: a compaction's start, else its
-    /// turn's (task 1019).
+    /// turn's.
     pub fn doing_for(&self) -> Option<Instant> {
         self.doing_since.or(self.since)
     }
@@ -702,7 +702,7 @@ impl Agent {
                 self.works();
                 self.compacting = true;
                 self.since.get_or_insert_with(Instant::now);
-                // its turn is the compaction: said so, from any program (task 1019)
+                // its turn is the compaction: said so, from any program
                 (self.doing, self.doing_since) = (Some(COMPACTING.into()), Some(Instant::now()));
                 Ok(())
             }
@@ -773,7 +773,7 @@ impl Agent {
         self.model = model;
         // a new model reads none of the old one's cache
         self.cache = None;
-        // a codex thread goes on from the wrapper to OpenAI (task 964)
+        // a codex thread goes on from the wrapper to OpenAI
         let thread = moves && self.thread_moves(to);
         if moves {
             if self.proc.is_some() {
@@ -809,8 +809,8 @@ impl Agent {
     }
 
     /// Whether its session, a codex thread, goes on when it moves to `to`:
-    /// the wrapper's to OpenAI, which reads it once from its rollout (task
-    /// 964). An OpenAI session begun here is no codex thread.
+    /// the wrapper's to OpenAI, which reads it once from its rollout.
+    /// An OpenAI session begun here is no codex thread.
     pub fn thread_moves(&self, to: Kind) -> bool {
         (self.harness, to) == (Kind::Wrapper, Kind::OpenAi) && self.session.as_deref().is_some_and(|s| !crate::store::openai_migration::is_openai_session(s))
     }
@@ -1037,7 +1037,7 @@ impl Agent {
 
     fn start(&mut self, paths: &Paths, opts: &Options, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<()> {
         // a unit test starts no real member: each was a paid Opus session
-        // in /tmp, thousands a day (semih #8546)
+        // in /tmp, thousands a day
         if cfg!(test) {
             return Err(io::Error::other("a unit test starts no member"));
         }
@@ -1088,14 +1088,14 @@ impl Agent {
     }
 
     /// Its init or login changed: a turn running that started paying
-    /// otherwise is Mixed (task 1112).
+    /// otherwise is Mixed.
     pub fn paid_changed(&mut self) {
         if self.paid_from.is_some_and(|p| p != self.paid()) {
             self.paid_from = Some(crate::store::Paid::Mixed);
         }
     }
 
-    /// Its turn runs: one that starts now keeps how it pays (task 1112).
+    /// Its turn runs: one that starts now keeps how it pays.
     pub fn works(&mut self) {
         if !matches!(self.status, Status::Working | Status::Asking) {
             self.paid_from = Some(self.paid());
@@ -1106,7 +1106,7 @@ impl Agent {
     /// What a member starting a conversation is told with its first message:
     /// one continuing an outside session, that it now goes on in the group,
     /// whose brief its system prompt has now; a new one, to understand the
-    /// group before it acts (semih #6341). None for one that resumes.
+    /// group before it acts. None for one that resumes.
     fn first_note(&self) -> Option<String> {
         match (&self.session, &self.origin) {
             (Some(_), _) => self.renamed_from.as_ref().map(|old| {
@@ -1240,12 +1240,12 @@ pub fn kept_renamed(paths: &Paths, name: &str) -> Option<String> {
 }
 
 /// What a member does while its context is compacted: its card, and the
-/// others' `read` (task 1019).
+/// others' `read`.
 pub const COMPACTING: &str = "compacting";
 
 /// What a new member is told with its first message: the group was here
 /// before it, so it learns what the group knows before it decides (carol
-/// hunted the whole disk for a file the group's history named, #6330).
+/// hunted the whole disk for a file the group's history named).
 pub const NEWCOMER: &str = "[collab] Your conversation starts here; the group's may be older. Understand before \
      you act: after `read`, `query` the group's history for what touches your work (what was decided, tried and \
      found, and where things are: a file, a path, a command), and decide only then. What the group already knows, \
@@ -1260,8 +1260,7 @@ collab posts it, a member reviews it, the user approves it, and your next turn a
 pub const READ_FIRST: &str = "\n\nCall `read` first: it has everything new in the group and the task board.";
 
 /// Whom the user's message to no one is for, in an advisor's wake: its
-/// first line, which collab writes, so no message's text can make it
-/// (semih #8973, fable #8993).
+/// first line, which collab writes, so no message's text can make it.
 pub const FOR_PLAN: &str = "everyone, for you to plan";
 
 /// What an advisor's wake for the user's message to no one adds, after the
@@ -1364,7 +1363,7 @@ pub fn rename_free(paths: &Paths, new: &str) -> Result<(), String> {
     if let Some(there) = [paths.data.join("worktrees").join(new), paths.data.join("env").join(new)].into_iter().find(|p| p.exists()) {
         return Err(format!("{} is there already", there.display()));
     }
-    // nor its branch: an undo would find one under both names (Alice #8300)
+    // nor its branch: an undo would find one under both names
     let branch = format!("refs/heads/collab/{new}");
     let has =
         Command::new("git").arg("-C").arg(&paths.root).args(["rev-parse", "--verify", "--quiet", &branch]).stdout(Stdio::null()).stderr(Stdio::null()).status();
@@ -1496,7 +1495,7 @@ pub fn summary(name: &str, input: &Value, dir: &Path) -> String {
     let what = match name {
         name if name.starts_with("mcp__collab__") => return collab_summary(&name[13..], input),
         "Bash" => heredoc_arg(field("command")).unwrap_or_else(|| field("command").to_owned()),
-        // an OpenAI member's patch asked: each file it changes (task 948)
+        // an OpenAI member's patch asked: each file it changes
         "Write" | "Edit" | "MultiEdit" if input["changes"].is_array() => {
             input["changes"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")
         }

@@ -1,4 +1,4 @@
-# An OpenAI member's suggestion (task 978), with MODEL=openai/gpt-6.2-sol:
+# An OpenAI member's suggestion, with MODEL=openai/gpt-6.2-sol:
 # suggest.py answers ann's turn, then the guess at the person's next
 # message after it, which the empty composer offers (Tab takes it)
 type "@ann run the tests"

@@ -17,11 +17,11 @@
 
 use super::*;
 
-/// Finishes the /rename a stopped collab left half done (Alice #8249):
+/// Finishes the /rename a stopped collab left half done:
 /// its branch, worktree, env file, rows and kept members and picks all
 /// under the new name. The rename, (old, new); none when none was left.
 /// One that cannot be finished stops the start, its record kept for the
-/// next (Alice #8271): no member starts half moved.
+/// next: no member starts half moved.
 pub(super) fn finish_rename(paths: &Paths, hub: &Hub) -> io::Result<Option<(String, String)>> {
     let Some((old, new)) = paths.pending_rename()? else {
         return Ok(None);
@@ -65,8 +65,7 @@ pub(super) fn kept_pick(a: &mut Agent, paths: &Paths, default: Option<&str>) {
 
 /// The server while collab starts: a start that fails or panics before
 /// the screen takes it stops, drains and closes it, so the database's
-/// lock and checkpoint do not wait on the threads that hold the hub
-/// (astra on task 1092).
+/// lock and checkpoint do not wait on the threads that hold the hub.
 pub(super) struct Starting(pub(super) Option<server::Server>);
 
 impl Drop for Starting {
@@ -218,11 +217,11 @@ pub(super) const SIGN_EVERY: Duration = Duration::from_secs(1);
 
 /// Sends Ev::SignChanged when `stamp` (the kept sign-in's time and size)
 /// changes, looked at each `every`: a sign-in or sign-out in another
-/// session or the CLI moves the members without a message (task 1025).
+/// session or the CLI moves the members without a message.
 /// One stat each time, on a thread of its own; it ends at the first change
 /// after the screen has gone. The first stamp is read here, before it
 /// returns: a change made after that is seen, however late the thread
-/// starts (astra #10914).
+/// starts.
 pub(super) fn watch_sign_in<T: PartialEq + Send + 'static>(tx: Sender<Ev>, every: Duration, stamp: impl Fn() -> T + Send + 'static) -> io::Result<()> {
     let mut last = stamp();
     thread::Builder::new().name("sign-in".into()).spawn(move || {
@@ -251,7 +250,7 @@ pub(super) fn forward<T: Send + 'static>(rx: Receiver<T>, tx: Sender<Ev>, f: imp
 }
 
 /// The start's line when the group has more than store::MESSAGES_WARN
-/// messages (task 1078).
+/// messages.
 pub(super) fn many_messages(n: i64) -> Option<String> {
     (n > crate::store::MESSAGES_WARN)
         .then(|| format!("The group has {n} messages. collab deletes none of them; `collab doctor` shows the size of the database."))
@@ -314,7 +313,7 @@ impl App {
                 self.left_post();
             }
             // a note half written goes with the Diff or Plan panel, the
-            // draft back, as in tern (Fable #11)
+            // draft back, as in tern
             if !matches!(self.panel, Some((Panel::Diff | Panel::Plan, _))) {
                 self.drop_note();
             }

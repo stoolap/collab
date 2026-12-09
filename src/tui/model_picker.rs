@@ -59,7 +59,7 @@ impl App {
             Some(x) => x.model.clone(),
             None => a.model.clone().or(self.opts.model.clone()).unwrap_or_else(|| "Claude Code's default".into()),
         };
-        // company/model, as the pickers' rows (alice #7442)
+        // company/model, as the pickers' rows
         if m.contains('/') || m.contains(' ') { m } else { format!("{}{m}", a.harness.features().prefix) }
     }
 
@@ -97,11 +97,11 @@ impl App {
         // another company's model is another program: a new conversation
         let to = harness::Kind::of(own.or(default));
         let moves = harness::Kind::of(a.model.as_deref().or(default)) != to;
-        // a codex thread goes on (task 964). Codex owns it: OpenAI rows kept
+        // a codex thread goes on. Codex owns it: OpenAI rows kept
         // under its name, from a move back, are older than it, and move to a
         // name of their own first, so the OpenAI start reads the thread
         // again with what codex added. A cut after it changes nothing: the
-        // member is still on codex (astra #10730)
+        // member is still on codex
         let thread = moves && a.thread_moves(to);
         if thread && to == harness::Kind::OpenAi && !matches!(a.status, agents::Status::Working | agents::Status::Asking) {
             let from = a.session.clone().unwrap_or_default();
@@ -144,7 +144,7 @@ impl App {
 
     /// Puts the OpenAI rows kept under codex thread `from` under a name of
     /// their own: codex owns the thread, so they are older than it, and a
-    /// OpenAI start reads the thread again (task 964). With none, nothing.
+    /// OpenAI start reads the thread again. With none, nothing.
     fn openai_aside(&self, from: &str) -> stoolap::Result<()> {
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
         let prefix = crate::harness::openai::member::SESSION;
@@ -152,12 +152,12 @@ impl App {
     }
 
     /// Moves each member on the codex wrapper to OpenAI, with its thread,
-    /// before any starts (task 1030): signed in or not, as the wrapper
+    /// before any starts: signed in or not, as the wrapper
     /// starts no more. Its tasks, role, spend and what waits for it stay;
     /// its first OpenAI start reads the thread once (964). One on the
     /// group's model (`--model`) with a codex thread gets the OpenAI one
-    /// as its own: the next start's `--model` is the wrapper's again
-    /// (astra #11020). None starts before the move is kept, so a second
+    /// as its own: the next start's `--model` is the wrapper's again.
+    /// None starts before the move is kept, so a second
     /// start finds none; a cut before that does it again, with nothing
     /// left to put aside.
     pub(super) fn move_to_openai(&mut self) {
@@ -179,7 +179,7 @@ impl App {
             if thread && let Err(e) = self.openai_aside(a.session.as_deref().unwrap_or_default()) {
                 // on OpenAI it would go on with those turns, not its
                 // thread: the wrapper's model, its own and kept, starts
-                // not; the next start puts them aside (astra #11066)
+                // not; the next start puts them aside
                 let a = &mut self.agents[i];
                 (a.model, a.harness, stays) = (Some(from.clone()), harness::Kind::Wrapper, true);
                 self.error(format!(
@@ -207,7 +207,7 @@ impl App {
             return self.fit_openai();
         }
         // the plan's list checks their models once, after a restart too:
-        // kept before the move is (fable #11023)
+        // kept before the move is
         let mut fit = self.openai_fit.clone();
         fit.extend(moved.iter().map(|(i, ..)| self.agents[*i].name.clone()).filter(|n| !self.openai_fit.contains(n)));
         if let Err(e) = self.paths.keep_openai_fit(&fit).and_then(|()| self.kept_picks()) {
@@ -234,7 +234,7 @@ impl App {
 
     /// Each member moved off the codex wrapper whose model the plan's
     /// list is yet to check: one the plan has no more goes on the plan's
-    /// default (task 1030, fable #11023). Once each, when a list comes: at
+    /// default. Once each, when a list comes: at
     /// the start, a sign-in here or outside, an OpenAI member's start. With
     /// no list, or one with no order, none changes and they wait on.
     pub(super) fn fit_openai(&mut self) {
@@ -246,7 +246,7 @@ impl App {
         let Some(default) = provider.default_of(&list) else { return };
         let prefix = harness::openai::member::FEATURES.prefix;
         let to = format!("{prefix}{}", default.slug);
-        // checked: off the list once their models are kept (astra #11066)
+        // checked: off the list once their models are kept
         let mut fit = Vec::new();
         for name in std::mem::take(&mut self.openai_fit) {
             let Some(i) = agents::find(&self.agents, &name).filter(|&i| !self.agents[i].removed) else { continue };
@@ -336,7 +336,7 @@ impl App {
     }
 
     /// Reads the kept sign-in into `sign_stamp`: the file read again only
-    /// when it changed (fable #10529).
+    /// when it changed.
     pub(super) fn sign_read(&mut self) {
         let p = harness::sign_in::Provider::Codex;
         let stamp = Some(p.changed_at());
@@ -348,7 +348,7 @@ impl App {
             self.sign_stamp = (stamp, !api && p.signed_out(), api || matches!(p.ready(), Ok(true)));
             let _ = harness::openai::auth::effective(Some(&self.hub));
             // another account's sign-in, with no sign-out seen between:
-            // the plan's usage was the one before's (astra #10848)
+            // the plan's usage was the one before's
             let who = p.account();
             if who != self.sign_who {
                 self.limits.retain(|l| !l.name.starts_with(OPENAI_LIMIT));
@@ -376,14 +376,14 @@ impl App {
     }
 
     /// The providers whose sign-in a picker and /spawn's usage offer: those
-    /// with none that lets a member run, as last read (task 1017).
+    /// with none that lets a member run, as last read.
     pub(super) fn sign_in_rows(&self) -> impl Iterator<Item = harness::sign_in::Provider> + use<> {
         let ready = self.sign_stamp.2;
         harness::sign_in::Provider::ALL.into_iter().filter(move |_| !ready)
     }
 
     /// The model pickers' rows: `model_rows`, those of a provider with no
-    /// sign-in left out, then a sign-in that is needed (fable #10793).
+    /// sign-in left out, then a sign-in that is needed.
     pub(super) fn picker_models(&self) -> impl Iterator<Item = (String, String)> + use<> {
         let ready = self.sign_stamp.2;
         let api = self.api_catalog.as_ref();
@@ -403,18 +403,18 @@ impl App {
     /// Reads whether the person signed out of codex, here or outside, and
     /// moves the OpenAI members with it: signed out, none is picked to
     /// review or take a task, and their reviews go to others; signed in
-    /// again, what waited goes to them, once each (fable #10488).
+    /// again, what waited goes to them, once each.
     pub(super) fn sign_state(&mut self) {
         self.sign_read();
         let out = self.logging_out || self.sign_stamp.1;
-        // a member moved to another model follows its new one (astra #10582)
+        // a member moved to another model follows its new one
         let want = |i: usize| out && !self.agents[i].removed && self.provider_of(i).is_some();
         if out == self.signed_out && (0..self.agents.len()).all(|i| self.agents[i].signed_out == want(i)) {
             return;
         }
         let wants: Vec<bool> = (0..self.agents.len()).map(want).collect();
         // the plan's usage was the account's signed out of: the next one's
-        // comes with its first answer; a Codex member's stays (astra #10840)
+        // comes with its first answer; a Codex member's stays
         if out && !self.signed_out {
             self.limits.retain(|l| !l.name.starts_with(OPENAI_LIMIT));
         }
@@ -441,7 +441,7 @@ impl App {
                 self.error(format!("could not give @{name}'s reviews to others: {e}"));
             }
         }
-        // their turns stop, on a sign-out here or outside (astra #10582)
+        // their turns stop, on a sign-out here or outside
         if !working.is_empty() {
             self.interrupt(&working);
         }
@@ -460,7 +460,7 @@ impl App {
 
     /// /logout `rest`: the first asks, a second within LOGOUT_ASK signs
     /// out. No member is removed: the OpenAI ones stop until the person
-    /// signs in again (semih #10487).
+    /// signs in again.
     pub(super) fn logout(&mut self, rest: &str) {
         match rest {
             "openai --api-key" => {
@@ -483,12 +483,12 @@ impl App {
             return self.info("Use /logout openai to choose which credential to remove.".into());
         };
         // one at a time: a second would take the stop /stop @all gives the
-        // first (astra #10613)
+        // first
         if self.logging_out {
             self.logout_ask = None;
             return self.info(format!("{}: the sign-out is under way; /stop @all ends it.", provider.id()));
         }
-        // any kept token, as the CLI's sign-out revokes it (astra #10582)
+        // any kept token, as the CLI's sign-out revokes it
         match provider.has_token() {
             Ok(true) => {}
             Ok(false) => {

@@ -1,4 +1,4 @@
-# The plan's OpenAI models (task 941): with a kept list, /model @ann and
+# The plan's OpenAI models: with a kept list, /model @ann and
 # the Members window show each as openai/<slug>, its display name beside
 # it; with none (model.txt), the picker says how to list them
 settle 1

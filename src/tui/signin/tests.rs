@@ -104,12 +104,12 @@ fn one_window_masks_paste_and_only_a_success_wakes_both_members() {
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
     let tern = |app: &App| serde_json::to_string(&app.sign_in.as_ref().unwrap().window.tern(&[], |_| ()).to_json()).unwrap();
     // the link's state is the attempt's: neither front end shows it,
-    // Copy gives it (astra, task 1006)
+    // Copy gives it
     term.draw(|f| app.draw(f)).unwrap();
     let frame = crate::tui::buffer_text(term.backend().buffer(), false);
     assert!(!frame.contains("LINKSTATE"), "{frame}");
     // Tern gets it only as Open's link, which Tern opens on its own
-    // machine: no event comes to collab, no browser starts here (task 1024)
+    // machine: no event comes to collab, no browser starts here
     let tree = app.sign_in.as_ref().unwrap().window.tern(&[], |_| ()).to_json();
     let button = &tree["c"][0]["c"][1]["c"][0]["p"];
     assert_eq!((&button["key"], &button["href"], &button["actions"]), (&"open".into(), &link.into(), &serde_json::json!({"click": "open"})));
@@ -129,7 +129,7 @@ fn one_window_masks_paste_and_only_a_success_wakes_both_members() {
     term.draw(|f| app.draw(f)).unwrap();
     let frame = crate::tui::buffer_text(term.backend().buffer(), false);
     assert!(frame.contains("••••••••") && frame.contains("waits for the user") && !frame.contains("HIDDEN"), "{frame}");
-    // its start shows, and its length; not its state (semih #10462)
+    // its start shows, and its length; not its state
     let count = format!("{} characters", return_address.len());
     assert!(frame.contains("http://127.0.0.1:1455/auth/callback?••••••••") && frame.contains(&count) && !frame.contains("state=test"), "{frame}");
     assert!(!tern(&app).contains("HIDDEN") && !tern(&app).contains("state=test"));
@@ -209,7 +209,7 @@ fn frame_changes_on_worker_progress_input_and_timer() {
 
 #[test]
 fn only_a_return_address_s_start_shows_and_a_paste_in_parts_is_whole() {
-    // test2 #10468: a code alone, a user name or another host shows as • only
+    // A code alone, a user name or another host shows as • only
     let mut w = Window::new(Provider::Codex);
     w.address = Some(("http://127.0.0.1:1/authorize".into(), 1455));
     let shown = |w: &mut Window, text: &str| {
@@ -243,7 +243,6 @@ fn only_a_return_address_s_start_shows_and_a_paste_in_parts_is_whole() {
 
 #[test]
 fn the_first_screen_says_who_waits_why_and_what_comes() {
-    // fable #10481
     let mut w = Window::new(Provider::Codex);
     assert_eq!(
         w.before(&["test2"]),
@@ -256,14 +255,13 @@ fn the_first_screen_says_who_waits_why_and_what_comes() {
     let [first, second, left] = w.steps(1455);
     assert!(first.starts_with("1. Sign in in the browser.") && second.contains("127.0.0.1:1455") && left == "This sign-in attempt ends in 10 min.", "{left}");
     // in Tern the browser does not open by itself: the person opens it
-    // (task 1024)
     w.opens_here = false;
     assert_eq!(w.before(&["ann"])[1], "After you sign in, collab continues the waiting message.");
     assert_eq!(w.steps(1455)[0], "1. Open the sign-in page or copy its link, then sign in in the browser.");
     assert_eq!(Window::first_member(Provider::Codex).before(&[])[1], "Your browser opens the ChatGPT sign-in page.");
 }
 
-/// astra, task 1006: the window says why it opened, from where it
+/// The window says why it opened, from where it
 /// opened: /login is the user's ask, whatever is kept; a member's
 /// request brings its own reason.
 #[test]

@@ -26,7 +26,7 @@ pub(super) fn in_review(hub: &crate::runtime::hub::Hub, root: &std::path::Path) 
     let mut out = Vec::new();
     for (id, state, _) in board.lines().filter_map(board_item) {
         let (Ok(id), Some((owner, _))) = (id.parse::<i64>(), state.split_once(", in review")) else { continue };
-        // done with no commit: in review, with no change to show (task 988)
+        // done with no commit: in review, with no change to show
         if hub.write(|s| s.no_commit(id)).unwrap_or(false) {
             out.push((id, "HEAD".into(), String::new()));
             continue;
@@ -128,7 +128,7 @@ impl App {
     }
 
     /// Under a plan, or the notice that it waits: Approve at once while
-    /// the person has not answered it (semih #6493), Review to note its rows.
+    /// the person has not answered it, Review to note its rows.
     pub(super) fn plan_buttons(&self, p: usize) -> Node<Msg> {
         let review = ui::button("Review").key("review").size(ui::ButtonSize::Sm).on_click(Msg::Plan(p));
         let row = buttons_row("plan");
@@ -158,7 +158,7 @@ impl App {
 
     /// Plan entry `p` is for the person, so it has Approve and Review:
     /// collab's plan.user notice said it waits for them, or it names them
-    /// or answers theirs. A plan among members has none (plan #9215).
+    /// or answers theirs. A plan among members has none.
     pub(in crate::tui) fn plan_for_person(&self, p: usize) -> bool {
         let e = &self.entries[p];
         let mut named = false;
@@ -186,7 +186,7 @@ impl App {
         }
         let Some((i, notes)) = self.plan.take_if(|p| ok || !p.1.is_empty()) else { return };
         // one from plan mode approved already, whose author went on with
-        // it: not approved again (bob, semih #8457)
+        // it: not approved again
         let post = self.entries[i].post;
         if let Ok(Some((author, ..))) = self.hub.write(|s| s.plan(post)).map(|p| p.filter(|p| p.1 == "plan.approved")) {
             self.panel = None;
@@ -701,7 +701,7 @@ impl App {
 
     /// Whether `e` is the done notice of a task that waits for the person's
     /// own review, as no member can do it: theirs in My messages until they
-    /// answer it, so it does not wait unseen (feedback #6639, alice #6675).
+    /// answer it, so it does not wait unseen.
     pub(super) fn review_for_me(&self, e: &super::super::Entry) -> bool {
         e.topic == "done" && e.about.whom.as_deref() == Some(self.opts.human.as_str()) && self.review_of(e).is_some()
     }

@@ -42,7 +42,7 @@ impl App {
                 }
             }
         }
-        // the last tasks done, which left the board (semih #6883)
+        // the last tasks done, which left the board
         let mut finished = Vec::new();
         let _ = self.hub.finished(FINISHED, &mut finished);
         if tops.is_empty() && finished.is_empty() {

@@ -44,7 +44,7 @@ pub(in super::super) fn server_on(answers: Vec<Option<String>>, raw: bool) -> (S
             let mut parsed: Value = serde_json::from_slice(&body).unwrap();
             // every request (not a test's own body): no top-level
             // instructions; they are the input's first item, a developer
-            // message of one text part (task 1107). The item goes to
+            // message of one text part. The item goes to
             // `_instructions`, so a test reads the input as the
             // conversation's items.
             if let Some(input) = parsed["input"].as_array_mut() {
@@ -462,7 +462,7 @@ fn end(events: &[AgentEvent]) -> (bool, &str) {
     }
 }
 
-/// A compaction's events in `events`, in order (task 1019).
+/// A compaction's events in `events`, in order.
 fn compactions(events: &[AgentEvent]) -> Vec<&'static str> {
     let said = |e: &AgentEvent| match e {
         AgentEvent::Compacting(true) => Some("start"),
@@ -572,7 +572,7 @@ fn a_compaction_moves_to_the_instructions_as_they_are_now_kept_with_its_items_or
     // the instructions cannot be kept: nor are the items, and the
     // member goes on as it was; its answered request stays unkept, as
     // after a crash before items_set, and a restart reads the context
-    // the conversation still has (astra #10080)
+    // the conversation still has
     db.execute("DROP TABLE openai_prompts", ()).unwrap();
     let mut items = old.clone();
     let failed = m.compact(&set, &mut items, false, &mut |_| {}).unwrap_err();
@@ -600,7 +600,7 @@ fn a_compaction_moves_to_the_instructions_as_they_are_now_kept_with_its_items_or
 }
 
 /// `req`'s headers name `session` as its session and thread, and none
-/// of codex's own (fable #9302).
+/// of codex's own.
 fn session_named(req: &Value, session: &str) {
     let head = req["_head"].as_object().unwrap();
     assert_eq!((head["session-id"].as_str(), head["thread-id"].as_str()), (Some(session), Some(session)), "{head:?}");
@@ -619,7 +619,7 @@ fn the_route_takes(req: &Value) {
     assert_eq!((req["store"].as_bool(), req["stream"].as_bool()), (Some(false), Some(true)));
     assert!(req["input"].as_array().unwrap().iter().all(|i| i["role"] != "system"), "{}", req["input"]);
     // the functions in one namespace; the service's web search, a tool
-    // it runs, after it (task 985)
+    // it runs, after it
     for space in req["tools"].as_array().unwrap() {
         if space["type"] == "web_search" {
             continue;
@@ -654,14 +654,14 @@ fn a_compaction_with_no_summary_is_asked_once_more_then_ends_auto_compaction() {
     let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
     let (failed, why) = end(&r.events);
     assert!(failed && why.contains("called a tool") && why.contains("/compact"), "{why}");
-    // its end is said too: the member is not left compacting (task 1019)
+    // its end is said too: the member is not left compacting
     assert_eq!(compactions(&r.events), ["start", "end"]);
     assert_eq!(got.lock().unwrap().len(), 3, "the turn's request, then the compaction's two");
     assert!(r.ran.is_empty() && !r.auto);
     assert_eq!(r.items.len(), 3, "the message, the call and its output");
     assert_eq!(kept(&store), texts(&r.items));
     // both answers are counted, and a restart reads the context the
-    // conversation still has, not a compacted one (astra #10080)
+    // conversation still has, not a compacted one
     let rows = requests(&store);
     assert_eq!(rows.iter().filter(|r| r.contains("| compact |") && r.contains("| unkept |")).count(), 2, "{rows:?}");
     assert_eq!(store.context_in("s1").unwrap(), COMPACT_AT);
@@ -692,7 +692,7 @@ fn a_compaction_with_no_summary_is_asked_once_more_then_ends_auto_compaction() {
 fn a_member_with_a_known_window_compacts_at_90_percent_of_it() {
     assert_eq!(compact_at(None, Route::Plan), COMPACT_AT);
     assert_eq!(compact_at(Some(500_000), Route::Plan), 450_000);
-    // the billed API stays under the long-context price step (task 1068)
+    // the billed API stays under the long-context price step
     for model in ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-5.4"] {
         let window = super::super::models::api_model(model).0;
         assert_eq!(window, Some(1_050_000), "{model}");
@@ -774,7 +774,7 @@ fn a_compaction_too_long_drops_the_oldest_user_turn_and_goes_again() {
     let (url, got) = server(vec![Some(full.clone()), Some(full.clone()), Some(ok), Some(answer("ok"))]);
     let r = turn_on(before.clone(), true, &url, dir.path(), &store, "auto", &AtomicBool::new(false), &Live::default(), |_| {});
     assert_eq!(end(&r.events), (false, ""));
-    // one start and one end over the cut copies (task 1019)
+    // one start and one end over the cut copies
     assert_eq!(compactions(&r.events), ["start", "compacted", "end"]);
     let reqs = got.lock().unwrap();
     let types = |i: usize| -> Vec<String> { reqs[i]["input"].as_array().unwrap().iter().map(|x| x["type"].as_str().unwrap().to_owned()).collect() };
@@ -875,7 +875,7 @@ fn a_side_question_calls_no_tool_and_keeps_nothing() {
     assert_eq!(text, "it builds");
     let req = &got.lock().unwrap()[0];
     // the member's tools and cache key, so the prompt cache serves it;
-    // no tool may be used, the service's web search neither (fable #10448)
+    // no tool may be used, the service's web search neither
     assert_eq!((req["tool_choice"].as_str(), req["prompt_cache_key"].as_str()), (Some("none"), Some("s1")));
     assert_eq!(req["tools"][0]["tools"].as_array().unwrap().len(), 3);
     assert_eq!(req["tools"][1]["type"], "web_search");
@@ -899,7 +899,7 @@ impl Login for Renews {
     }
 }
 
-/// astra #10040: a guess is sent once; a 401 is not renewed for it.
+/// A guess is sent once; a 401 is not renewed for it.
 #[test]
 fn a_refused_guess_is_not_sent_again() {
     let store = db();
@@ -954,7 +954,7 @@ fn a_compaction_keeps_the_latest_user_messages_that_fit() {
 
 #[test]
 fn each_request_tells_its_input_and_output_as_the_context() {
-    // task 966, fable #10018: the card's share is the last request's
+    // The card's share is the last request's
     // input and output, the next request's input, as codex-rs counts
     // total_tokens; its input alone would say 37%, not 51%
     let dir = tempfile::tempdir().unwrap();
@@ -990,7 +990,7 @@ fn cache_warmth_uses_the_route_model_and_cacheable_input() {
 
 #[test]
 fn an_answer_s_plan_usage_is_told_as_limits_and_none_without_it() {
-    // task 980: the head's x-codex usage, as a Codex member tells it
+    // The head's x-codex usage, as a Codex member tells it
     let dir = tempfile::tempdir().unwrap();
     let call = serde_json::json!({"type": "function_call", "call_id": "c1", "name": "read", "arguments": "{}"});
     let head = "HTTP/1.1 200 OK\r\nx-codex-primary-used-percent: 81\r\nx-codex-primary-window-minutes: 300\r\nconnection: close\r\n\r\n";
@@ -1004,7 +1004,7 @@ fn an_answer_s_plan_usage_is_told_as_limits_and_none_without_it() {
 
 #[test]
 fn a_compaction_s_and_a_side_question_s_plan_usage_is_told_too() {
-    // astra #10149: an answer of any kind says the plan's usage, not
+    // An answer of any kind says the plan's usage, not
     // only the turn's
     let head = |used: u32| {
         format!("HTTP/1.1 200 OK\r\nx-codex-secondary-used-percent: {used}\r\nx-codex-secondary-window-minutes: 10080\r\nconnection: close\r\n\r\n")
@@ -1071,7 +1071,7 @@ fn worktree() -> (tempfile::TempDir, std::path::PathBuf) {
     (data, dir)
 }
 
-/// Task 983: view_image's output is the image, as codex gives it; the
+/// view_image's output is the image, as codex gives it; the
 /// screens see its path, type and size only. A resume sends the item
 /// as kept and does not read the file again.
 #[test]
@@ -1111,7 +1111,7 @@ fn an_image_goes_as_its_output_and_a_resume_sends_it_as_kept() {
     assert_eq!(out(&got.lock().unwrap()[0]), sent);
 }
 
-/// semih #10531: an image outside the worktrees and shots, as a Tern
+/// An image outside the worktrees and shots, as a Tern
 /// attachment, opens in auto with no card; in the default mode the
 /// card asks with its real path, and a refusal reads nothing.
 #[test]
@@ -1139,7 +1139,7 @@ fn an_attachment_opens_as_the_mode_says() {
     }
 }
 
-/// fable #10129: an image the service refuses (HTTP 400) does not
+/// An image the service refuses (HTTP 400) does not
 /// refuse each request after it: its output says why in its place,
 /// kept, and the request goes once more; a view_image after it in that
 /// run is refused with the reason, and reads nothing.
@@ -1168,7 +1168,7 @@ fn a_refused_image_is_replaced_by_why_and_the_request_goes_once_more() {
     assert!(kept(&store).iter().all(|i| !i.contains("input_image")), "the store keeps the image");
 }
 
-/// astra #10170: a 400 for another cause changes no image: one the
+/// A 400 for another cause changes no image: one the
 /// service took stays and goes with no resend; a new one goes once
 /// without it, and when that is refused too, stays as it was.
 #[test]
@@ -1255,7 +1255,7 @@ fn web_turn(url: &str, store: &Session, session: &str, context: u64) -> (Vec<Age
     (events, instructions, tools.get().to_owned())
 }
 
-/// task 985: the service's web search is a line on the screen, its
+/// The service's web search is a line on the screen, its
 /// items go back as they came, and the sign-in's state turns ok, so
 /// every new session gets it.
 #[test]
@@ -1307,7 +1307,7 @@ fn a_web_search_is_a_line_on_the_screen_and_goes_back_as_it_came() {
     }
 }
 
-/// fable #10448: a refused web search ends the turn with why and sends
+/// A refused web search ends the turn with why and sends
 /// nothing again; the session goes on without it, and no new session of
 /// the sign-in gets it until a new sign-in.
 #[test]
@@ -1334,7 +1334,7 @@ fn a_refused_web_search_leaves_the_session_and_every_new_one() {
     assert!(responses::for_web("Tool 'web_search' is not supported with this model."));
 }
 
-/// fable #10448: a web search the stream did not finish is not kept.
+/// A web search the stream did not finish is not kept.
 #[test]
 fn a_web_search_the_stream_cut_is_not_kept() {
     let store = db();
@@ -1348,7 +1348,7 @@ fn a_web_search_the_stream_cut_is_not_kept() {
     assert!(!events.iter().any(|e| matches!(e, AgentEvent::ToolUse { .. })));
 }
 
-/// astra #10483: a compaction refused for the web search is not sent
+/// A compaction refused for the web search is not sent
 /// again, and the next turn goes on without it.
 #[test]
 fn a_compaction_refused_for_the_web_search_ends_and_the_next_turn_goes_without_it() {
@@ -1372,7 +1372,7 @@ fn a_compaction_refused_for_the_web_search_ends_and_the_next_turn_goes_without_i
     assert_eq!((req["_instructions"].as_str(), req["tools"].as_array().unwrap().len()), (Some("Work."), 1));
 }
 
-/// astra #10498: a member that stays open sees a refusal another
+/// A member that stays open sees a refusal another
 /// session got after its own success; a /compact of a copy of the
 /// session that tries it goes without it too.
 #[test]
@@ -1426,12 +1426,12 @@ fn an_open_member_and_a_compact_see_the_kept_web_search_state() {
     let sent: Vec<usize> = got.iter().map(|r| r["tools"].as_array().unwrap().len()).collect();
     assert_eq!(sent, [1, 2, 1, 1]);
     // the input's first item changes with the instructions once, then
-    // stays the same (task 1107)
+    // stays the same
     let told: Vec<&str> = got[1..].iter().map(|r| r["_instructions"].as_str().unwrap()).collect();
     assert_eq!(told, [web.0.as_str(), "Work.", "Work."]);
 }
 
-/// astra #10483: a kept prefix with the web search goes without it when
+/// A kept prefix with the web search goes without it when
 /// the sign-in may not send it now: a copy (/rewind) of the session
 /// that tries it, or a session the refusal of another one came after.
 #[test]
@@ -1461,7 +1461,7 @@ fn a_kept_web_search_the_sign_in_may_not_send_is_taken_out() {
     assert_eq!(got.lock().unwrap()[0]["tools"].as_array().unwrap().len(), 1);
 }
 
-/// astra #10170: a compaction's request refused for a new image goes
+/// A compaction's request refused for a new image goes
 /// once more without it; the summary keeps no output.
 #[test]
 fn a_compaction_refused_for_an_image_goes_once_more_without_it() {
@@ -1520,10 +1520,9 @@ fn a_call_already_done_is_answered_from_calls_not_run() {
 
 #[test]
 fn a_plan_approved_during_the_turn_lets_its_next_call_write() {
-    // task 993: the approval came while the turn ran; its mode was the
+    // The approval came while the turn ran; its mode was the
     // turn's start's, so every later write was refused. The turn's mode
-    // is plan too for a member started while its plan waited (astra
-    // #10251)
+    // is plan too for a member started while its plan waited
     for start in ["auto", "plan"] {
         let dir = tempfile::tempdir().unwrap();
         let store = db();
@@ -1632,7 +1631,7 @@ fn a_patch_is_applied_and_kept() {
 
 #[test]
 fn calls_are_shown_as_claude_code_names_them() {
-    // task 948: the screens read Edit, Write and mcp__collab__*, not
+    // The screens read Edit, Write and mcp__collab__*, not
     // the model's JSON; the request keeps the model's names
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.txt"), "one\ntwo\nthree\nfour\n").unwrap();
@@ -1664,7 +1663,7 @@ fn calls_are_shown_as_claude_code_names_them() {
 
 #[test]
 fn a_patch_asked_shows_each_file_it_changes() {
-    // astra's 948 review: an approval runs the whole patch, so its card
+    // an approval runs the whole patch, so its card
     // names every file, a move's new path too, and holds the patch whole
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
@@ -2012,7 +2011,7 @@ fn an_api_key_refusal_takes_precedence_over_quota_and_rate_codes() {
 #[test]
 fn api_refusal_stops_without_a_plan_hold_or_a_credential_retry() {
     let secret = "sk-test-never-print";
-    // not a plain code: the error line shows it not (task 1062)
+    // not a plain code: the error line shows it not
     let echoed = "never print";
     let body = format!(r#"{{"error":{{"code":"{echoed}","message":"{secret}"}}}}"#);
     let refusal = format!(
@@ -2032,9 +2031,9 @@ fn api_refusal_stops_without_a_plan_hold_or_a_credential_retry() {
     assert_eq!(limits.requests.reset, Some(Duration::from_millis(62_500)));
 }
 
-/// Task 1062: a failed API response is a line of the local log, with
+/// A failed API response is a line of the local log, with
 /// the codes the service gave and no key, prompt, item or free text of
-/// the service, which may quote them (astra #11498); its error line
+/// the service, which may quote them; its error line
 /// names its code and the log.
 #[test]
 fn a_failed_api_response_is_logged_without_the_key_or_the_prompt() {
@@ -2105,7 +2104,7 @@ fn a_failed_api_response_is_logged_without_the_key_or_the_prompt() {
     assert!(seen.lock().unwrap().iter().all(|r| r["input"] == prompt), "the requests carried the prompt");
     // nothing the service said in free text, nor the key or prompt it
     // echoed, reaches the log, the error line, the events the turn is
-    // told, or Stoolap (fable #11485)
+    // told, or Stoolap
     let mut all = requests(&store).join("\n");
     all.push_str(&told.join("\n"));
     all.push_str(&said.join("\n"));
@@ -2277,7 +2276,7 @@ fn a_side_question_the_usage_limit_refuses_holds_the_turn_s_next_request() {
     let end = r.events.iter().find_map(|e| if let AgentEvent::TurnEnd { is_error: true, error, .. } = e { Some(error) } else { None });
     assert!(end.is_some_and(|e| e.contains(super::super::USAGE_LIMIT) && e.contains(super::super::MANAGE_USAGE)), "{end:?}");
     // the old refusal, the main POST and the side one; the held request
-    // is not counted (astra #9973)
+    // is not counted
     assert_eq!(store.requests_in("s1", 0).unwrap().1[0], 3);
 }
 

@@ -1,5 +1,5 @@
 # The terminal's cards at 80 columns, a member with a task beside one
-# without (task 1034, astra #11050): the status line names each member and
+# without: the status line names each member and
 # its state, no task nor model, so no title is cut there.
 # MODEL=openai/gpt-6.2-sol with MEMBERS=ann,sol,astra; all runners are fake.
 size 640 700

@@ -85,7 +85,7 @@ fn api_errors_are_typed_without_forwarding_service_error_text() {
     };
     assert!(matches!(call(&url).0, Err(Error::EncryptedReasoning)));
 
-    // a code that is not plain is not kept; a plain one is (task 1062)
+    // a code that is not plain is not kept; a plain one is
     let url = serve(move |s, _| {
         chunked(s, "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"secret part\",\"message\":\"secret-part\"}}}\n\n", 128);
     });
@@ -103,8 +103,8 @@ fn api_errors_are_typed_without_forwarding_service_error_text() {
         assert_eq!(failures[0].code.as_deref(), code, "{event}");
     }
 
-    // only a 400's code changes the error: a 503's stays a status, as
-    // before task 1062, and turn::send tries it again (astra #11498)
+    // only a 400's code changes the error: a 503's stays a status, and
+    // turn::send tries it again
     for (status, full) in [(400, true), (503, false)] {
         let refused = r#"{"error":{"code":"context_length_exceeded","message":"m"}}"#;
         let url = serve(move |mut s, _| write!(s, "HTTP/1.1 {status} No\r\ncontent-length: {}\r\n\r\n{refused}", refused.len()).unwrap());
@@ -242,7 +242,7 @@ fn a_stream_with_a_length_or_none_is_read_too() {
 
 /// The plan's usage in an answer's head is told after its status, each
 /// window as the Codex member names it; a head without it, or a window
-/// that says only 0, tells none (task 980).
+/// that says only 0, tells none.
 #[test]
 fn an_answer_s_usage_headers_are_its_limits() {
     let usage = "x-codex-primary-used-percent: 12.5\r\nX-Codex-Primary-Window-Minutes: 300\r\nx-codex-primary-reset-at: 1796750000\r\n\
@@ -295,7 +295,7 @@ fn a_refusal_says_what_the_errors_page_says_of_its_code() {
     );
 }
 
-/// astra #10192: only a 400 that can be for an image starts its resend.
+/// Only a 400 that can be for an image starts its resend.
 #[test]
 fn a_400_for_an_image_names_it_the_input_or_no_part() {
     let unsupported = |param| meaning("subscription_sharing_unsupported_capability", param).unwrap();
@@ -426,7 +426,7 @@ fn tls_reaches_the_real_service() {
     }
 }
 
-/// What reading an answer's head costs a request (task 980): N calls to
+/// What reading an answer's head costs a request: N calls to
 /// a local server whose head has 20 headers, the plan's usage ones with
 /// LIMITS=1, an API request's with API=1.
 /// `cargo test --lib head_cost -- --ignored --nocapture`
@@ -446,7 +446,7 @@ fn head_cost() {
         head.push_str("x-codex-primary-used-percent: 12.5\r\nx-codex-primary-window-minutes: 300\r\nx-codex-primary-reset-at: 1796750000\r\n");
         head.push_str("x-codex-secondary-used-percent: 40\r\nx-codex-secondary-window-minutes: 10080\r\nx-codex-secondary-reset-at: 1797000000\r\n");
     }
-    // API=1: an API request's, with its rate limit headers (task 1062)
+    // API=1: an API request's, with its rate limit headers
     let route = if std::env::var_os("API").is_some() { Route::Api } else { Route::Plan };
     if route == Route::Api {
         for h in &API_KEEP[..9] {

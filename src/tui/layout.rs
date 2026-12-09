@@ -35,11 +35,11 @@ impl App {
         let card = self.card();
         let input_h = if card { 0 } else { rows.len().clamp(1, 8) as u16 + 1 };
         // a permission ask, and a poll the person has not voted on under it
-        // (behind the ask it was never seen, semih #5843)
+        // (behind the ask it was never seen)
         // at most all but 8 rows, so the stream keeps a few (fit cuts the
         // cards' options to it); on a short terminal 5 rows if the status
         // line, the rule, the message line and a row of the stream leave
-        // them, its head, ❯, "… more" and keys (Fable #3)
+        // them, its head, ❯, "… more" and keys
         let h = f.area().height;
         let cards = (self.ask_lines(f.area().width).len() + self.ballot_lines(f.area().width).len()) as u16;
         let ask_h = cards.min(h.saturating_sub(8).max(h.saturating_sub(input_h + 3).min(5)));
@@ -165,7 +165,7 @@ impl App {
             f.render_widget(Clear, under);
         }
         // the panels' room: in from the sides, a blank row under the status
-        // line (on it, a panel's top border ran into it, semih #5878), down
+        // line (on it, a panel's top border ran into it), down
         // to the ask, never over the composer
         let mut room = f.area().inner(ratatui::layout::Margin { horizontal: 2, vertical: 1 });
         room.y += 1;
@@ -362,8 +362,7 @@ impl App {
                     }
                     lines.push(Line::from(stats));
                     // a section per provider under its heading, of the login
-                    // used now; one with nothing to show has none (tasks
-                    // 1100, 1119)
+                    // used now; one with nothing to show has none
                     for (company, section) in self.spend_sections(&members) {
                         if section.is_empty() {
                             continue;
@@ -710,7 +709,7 @@ impl App {
             let (dot, color) = dot(a);
             spans.push(Span::styled(format!("{dot} "), Style::default().fg(color)));
             spans.push(Span::styled(a.name.clone(), Style::default().add_modifier(Modifier::BOLD)));
-            // its role, dim after its name (semih #9056)
+            // its role, dim after its name
             if let Some(r) = self.hub.role(&a.name).filter(|_| role) {
                 spans.push(Span::styled(" ", dim));
                 spans.push(Span::styled(r.name(), dim));
@@ -875,13 +874,13 @@ impl App {
         lines
     }
 
-    /// tern's composer bar, under the message: My Messages first (semih
-    /// #5976), the branch (a click opens the Branch panel), whom the
+    /// tern's composer bar, under the message: My Messages first, the
+    /// branch (a click opens the Branch panel), whom the
     /// message goes to, each reference picked in its colour, the session's
     /// name last; at the right Stop all while a member works, else Send.
     pub(super) fn composer_line(&self, width: usize) -> Buttoned {
         let dim = Style::default().fg(Color::DarkGray);
-        // the status bar's, on the same line (semih #5734): the members and
+        // the status bar's, on the same line: the members and
         // the spend are the status line's, at the top
         let (mut left, mut right) = self.footer_segs();
         if !self.head.is_empty() {
@@ -923,7 +922,7 @@ impl App {
     fn footer_segs(&self) -> (Vec<Seg>, Vec<Seg>) {
         let fresh = self.first_screen();
         let mut left: Vec<Seg> = Vec::new();
-        // first on the bar, in color so its ✉ shows (semih #5976)
+        // first on the bar, in color so its ✉ shows
         let n = self.unread.len();
         if !fresh || n > 0 {
             let inbox = if n == 0 {

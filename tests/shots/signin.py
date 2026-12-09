@@ -112,7 +112,7 @@ def clipboard_flow(root, out, command, server, terminal, no_url_quotes):
     env = {**os.environ, "HOME": str(root), **{f"XDG_{kind}_HOME": str(root / kind.lower()) for kind in ("CONFIG", "CACHE", "DATA", "STATE")},
            "TERN_DAEMON_SOCKET": str(root / "daemon.sock"), "TERN_CONFIG_DIR": str(config),
            "TERN_AUTH_URL": server.url, "TERN_BUILD_URL": server.url,
-           # Tern's own opener, apart from collab's: which side opened the link (task 1024)
+           # Tern's own opener, apart from collab's: which side opened the link
            "PATH": f"{root / 'tern-bin'}:{os.environ['PATH']}"}
     with subprocess.Popen(["tern", "--control", str(endpoint)], env=env, cwd=out,
                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as tern:
@@ -214,7 +214,7 @@ def clipboard_flow(root, out, command, server, terminal, no_url_quotes):
             shown("Copy sign-in link")
             # Open: the terminal opens the link on collab's machine as it is
             # known, and its Open says when that fails; in Tern only Tern
-            # opens it, on its own machine, when Open is clicked (task 1024)
+            # opens it, on its own machine, when Open is clicked
             if not terminal:
                 ctl("shot", "open")
                 time.sleep(1)
@@ -297,7 +297,7 @@ def shot(binary, out, terminal, no_url_quotes=False):
                             "commit", "--allow-empty", "-qm", "Initial commit"], check=True)
             # Capture the authorization link as a browser would. Fail the
             # launch to reproduce the UI when there is no usable browser.
-            # Each opener marks who ran it: collab's, and Tern's (task 1024).
+            # Each opener marks who ran it: collab's, and Tern's.
             (root / "tern-bin").mkdir()
             for opener, side in ((root / "xdg-open", "collab"), (root / "tern-bin" / "xdg-open", "tern")):
                 opener.write_text(f'#!/bin/sh\necho {side} >> "{root}/opened"\ncurl -fsS "$1" >/dev/null\nexit 1\n')

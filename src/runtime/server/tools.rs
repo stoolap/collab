@@ -164,7 +164,7 @@ impl Conn {
             "wait" => {
                 let a: WaitArgs = args(call.arguments).map_err(bad)?;
                 // collab runs this member: a wait would keep its turn going,
-                // and every wake queued behind it (Fable review, #4699)
+                // and every wake queued behind it
                 let Some(jobs) = jobs.filter(|_| !self.managed) else {
                     b.text.push_str(MANAGED_WAIT);
                     return Ok(Some(false));
@@ -299,7 +299,7 @@ impl Conn {
                     }
                 }
                 // a task that made no commit: its reviewer checks its result,
-                // and its approval merges nothing (task 988)
+                // and its approval merges nothing
                 let none = !claim && a.no_commit;
                 if none && a.pr.is_some() {
                     b.text.push_str("a pull request is a commit: call done with pr or with no_commit, not both");
@@ -410,7 +410,7 @@ impl Conn {
                 }
                 // done again after a send-back: who sent it back reviews the
                 // fix, and reads only what changed since; the whole change
-                // again was 22k tokens of a reviewer's context (task 779)
+                // again was 22k tokens of a reviewer's context
                 if !claim
                     && keep.is_none()
                     && changed.is_none()
@@ -419,7 +419,7 @@ impl Conn {
                     && back.by != self.name
                 {
                     // a member no more in the group: another reviews the
-                    // whole change, told where the findings are (task 984)
+                    // whole change, told where the findings are
                     let here = self.hub.members().contains(&back.by);
                     let by = if here { String::new() } else { format!(" by @{}: read #{} for the findings", back.by, back.msg) };
                     // the commit it sent back, not a failed check's since
@@ -468,7 +468,7 @@ impl Conn {
                 let crew = (!claim).then(|| Crew::of(&self.hub));
                 // no member to review it: the person does, if collab runs
                 // the group for one; a check's pass alone approves nothing
-                // then (feedback #6639)
+                // then
                 let person = self.hub.person();
                 let refused = self
                     .hub
@@ -531,7 +531,7 @@ impl Conn {
                                 }
                                 if none {
                                     b.scratch.push_str("\nThis task made no commit: check its result, not a diff.");
-                                    // the branch's other work is its own tasks' (fable #10181)
+                                    // the branch's other work is its own tasks'
                                     let ahead = git(&self.root, &["log", "--format=%h", &format!("HEAD..{branch}")]).unwrap_or_default();
                                     let ahead: Vec<&str> = ahead.split_whitespace().collect();
                                     if !ahead.is_empty() {
@@ -762,7 +762,7 @@ impl Conn {
             "plan_mode" if self.codex => {
                 let file = crate::platform::paths::planning_file(&self.data, &self.name);
                 // in plan mode already (a plan sent back): no next turn
-                // comes, so this one writes the plan (task 954)
+                // comes, so this one writes the plan
                 if file.exists() {
                     b.text.push_str("You are in plan mode already. Write the plan now.");
                     return Ok(Some(true));
@@ -914,7 +914,7 @@ impl Conn {
         // after the approved commit is left on the branch with it
         let mut held = Vec::new();
         hub.write(|s| s.held(&mut held))?;
-        // one done with no commit has nothing on the branch (task 988)
+        // one done with no commit has nothing on the branch
         for h in held.iter().filter(|h| h.owner == name && !h.no_commit) {
             let at = hub.done_at(h.id);
             if partial && at.as_deref().is_some_and(|c| git(&["merge-base", "--is-ancestor", c, &approved]).is_none()) {
@@ -1078,7 +1078,7 @@ struct IdArgs<'a> {
     reopen: bool,
     /// done: the pull request the work is, in place of the member's branch
     pr: Option<i64>,
-    /// done: the task made no commit, so nothing of it merges (task 988)
+    /// done: the task made no commit, so nothing of it merges
     #[serde(default)]
     no_commit: bool,
 }

@@ -12,8 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! The skills an OpenAI member is told of (task 986, design #10146, fable
-//! #10154): the user's `~/.claude/skills` and the project's
+//! The skills an OpenAI member is told of: the user's `~/.claude/skills` and the project's
 //! `.claude/skills`, each a directory with a SKILL.md. Its instructions
 //! get each skill's name, description and file; the member reads the
 //! file with the shell when its work needs it.
@@ -42,7 +41,7 @@ pub(super) const INTRO: &str = "Skills: a skill is a file of instructions for on
 /// adds nothing.
 pub fn list(home: Option<&Path>, dir: &Path, root: &Path) -> Option<String> {
     // each directory, with a short name for the count of the skills left
-    // out: a long path must not take the room (astra #10471)
+    // out: a long path must not take the room
     let user = home.map(|h| (h.join(".claude/skills"), "~/.claude/skills"));
     let project = [(dir, ".claude/skills"), (root, "the main checkout's .claude/skills")]
         .into_iter()
@@ -72,7 +71,7 @@ pub fn list(home: Option<&Path>, dir: &Path, root: &Path) -> Option<String> {
         left[*at] += 1;
     }
     // the most skills, in name order, whose text with the count of the
-    // rest is within the limit (astra #10454), in one pass
+    // rest is within the limit, in one pass
     let (mut out, mut line, mut rest) = (String::from(INTRO), String::new(), String::new());
     for (name, (description, file, at)) in &found {
         line.clear();
@@ -101,7 +100,7 @@ pub fn list(home: Option<&Path>, dir: &Path, root: &Path) -> Option<String> {
 /// description.
 fn read(file: &Path, dir_name: &str) -> Option<(String, Option<String>)> {
     // opened without a wait, as image::view: a FIFO with no writer would
-    // block the open (astra #10454); its handle then shows it is no file
+    // block the open; its handle then shows it is no file
     let mut open = std::fs::OpenOptions::new();
     open.read(true);
     #[cfg(unix)]
@@ -289,7 +288,7 @@ mod tests {
 
     #[test]
     fn long_directories_keep_the_text_within_the_limit() {
-        // astra #10471: a skill in each of two roots with 10 parts of 220
+        // A skill in each of two roots with 10 parts of 220
         // characters; the count of those left out uses short names
         let (home, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let deep = |at: &Path| (0..10).fold(at.to_path_buf(), |p, i| p.join(format!("{i}{}", "d".repeat(219))));

@@ -14,7 +14,7 @@
 
 //! Whether an OpenAI member's command or patch runs, asked before it
 //! starts: the group's rules as the hook gives them a Codex member, then
-//! its permission mode (plan #8608, part 3).
+//! its permission mode.
 
 use std::path::Path;
 
@@ -41,7 +41,7 @@ pub enum Decision {
 ///
 /// `view_image` with `{"path"}`, a file outside the worktrees and shots
 /// (a person's attachment), is a read: it opens in auto and plan, and
-/// Asks in the modes that ask (semih #10531).
+/// Asks in the modes that ask.
 pub fn decide(data: &Path, name: &str, cwd: &Path, mode: &str, tool: &str, input: &Value) -> Decision {
     let refused = match tool {
         "shell" => crate::rules::refusal(data, Some(name), "Bash", input, cwd, true, false),

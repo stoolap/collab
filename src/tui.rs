@@ -345,7 +345,7 @@ struct Kept {
     post: i64,
     #[serde(default)]
     about: About,
-    /// Unread in My messages: a restart keeps it so (semih #6804).
+    /// Unread in My messages: a restart keeps it so.
     #[serde(default)]
     unread: bool,
 }
@@ -398,7 +398,7 @@ impl Usage {
 /// (its request held the context before it) or with no window known. Its
 /// rows are as Claude Code's /context's: its kept prompt's parts, estimated
 /// from their size ("~"), then its conversation, the service's input less
-/// them, its answer, and the room left (task 1012), the buffer as `route`
+/// them, its answer, and the room left, the buffer as `route`
 /// compacts.
 fn requested(a: &Agent, route: harness::openai::auth::Route) -> Option<Usage> {
     let [input, cached, output, reasoning] = a.last;
@@ -435,7 +435,7 @@ fn requested(a: &Agent, route: harness::openai::auth::Route) -> Option<Usage> {
 }
 
 /// Why an OpenAI member's Context shows no tokens: it compacted, or it sent
-/// no request in this conversation (task 992).
+/// no request in this conversation.
 fn unmeasured(a: &Agent) -> String {
     if a.last_compact {
         format!("@{}'s context was compacted: its size comes with its next request", a.name)
@@ -587,7 +587,7 @@ struct App {
     /// Terminal line at which the member list starts in Spend.
     spend_list_top: std::cell::Cell<u16>,
     /// Spend's OpenAI API limits line and the limits it says: made again
-    /// only when a response says new ones, not each frame (task 1058).
+    /// only when a response says new ones, not each frame.
     api_limits_line: std::cell::RefCell<Option<(harness::openai::responses::ApiLimits, String)>>,
     /// The member picked in tern's Members window, by name (none: the
     /// first): its model and effort are the window's to switch.
@@ -595,7 +595,7 @@ struct App {
     /// tern's Work Tape is open (the tray's Tape button).
     tape: bool,
     /// The Work Tape's first lane shown and how many fit, as it was last
-    /// drawn: ↑↓, PgUp/PgDn and the wheel move the first (Fable #12).
+    /// drawn: ↑↓, PgUp/PgDn and the wheel move the first.
     tape_top: std::cell::Cell<(usize, usize)>,
     /// The member whose closer look shows in tern's tray (a click on its card).
     peek: Option<String>,
@@ -698,7 +698,7 @@ struct App {
     days: Vec<(chrono::NaiveDate, f64)>,
     /// The /rewind picker's picked row: a turn's index.
     rewind_pick: String,
-    /// The /rewind picker asks to confirm (semih #9716): the message it
+    /// The /rewind picker asks to confirm: the message it
     /// goes back to before, and the member's message count it said
     /// would go. A rewind takes only that; a changed count asks again.
     rewind_ask: Option<(usize, usize)>,
@@ -770,7 +770,7 @@ struct App {
     /// and its owner's spans.
     due: Vec<Due>,
     /// Each member's way to pay at its last look and how many times it
-    /// changed (App::paid_now, task 1094).
+    /// changed (App::paid_now).
     paying: HashMap<String, (Paid, u32)>,
     /// Counts the times a part became its member's work (Part::order).
     works: u64,
@@ -778,8 +778,7 @@ struct App {
     /// next starts at that turn's end (App::work_on).
     leaving: Vec<String>,
     /// The user's /assigns in a member's turn whose notice is not seen
-    /// yet: member, task, and the end of that turn once it ended
-    /// (task 1105).
+    /// yet: member, task, and the end of that turn once it ended.
     assigned: Vec<(String, i64, Option<store::TurnEnd>)>,
     /// Each member's last turn end in this run.
     ended: HashMap<String, store::At>,
@@ -816,7 +815,7 @@ struct App {
     paused: bool,
     /// The person signed out of codex (`signed_out` of Provider): OpenAI
     /// members do nothing, and what comes for them waits in `held`, until
-    /// they sign in again, here or outside (task 1007).
+    /// they sign in again, here or outside.
     signed_out: bool,
     /// The kept sign-in as last read (None: not read yet): when it changed
     /// and its size, whether the person signed out in it, and whether it
@@ -861,7 +860,7 @@ const BUDGET_KNOWN: usize = 5;
 
 /// A task's clock and its spend: each owner's from its own claim, so a
 /// task given back and taken by another costs the two parts, not the
-/// difference of two members' totals (task 1093).
+/// difference of two members' totals.
 #[derive(Default)]
 struct Claim {
     /// Its first claim; none when that is not known.
@@ -871,7 +870,7 @@ struct Claim {
     /// What the owners before spent on it, in the parts ended (App::given
     /// has those not yet).
     earlier: f64,
-    /// How those parts were paid; none before the first ends (task 1094).
+    /// How those parts were paid; none before the first ends.
     paid: Option<Paid>,
     /// The turn ends between which the owners before worked on it, in
     /// those parts: their tokens, as `earlier` is their dollars.
@@ -882,7 +881,7 @@ struct Claim {
 }
 
 /// A member and two of its turn ends: what it used between them went to
-/// a task (task 1103).
+/// a task.
 type Worked = (String, store::At, store::At);
 
 /// A done waiting on a part given back (App::due).
@@ -893,14 +892,14 @@ type Priced = (f64, Paid);
 
 /// An owner's hold of a task, from its claim. A member's turn goes to one
 /// task: the one it works on, which it claimed or had sent back last of
-/// those it holds not in review; the others wait (task 1103).
+/// those it holds not in review; the others wait.
 struct Part {
     who: String,
     /// What it had spent in all at its claim, less what it spent while the
     /// part waited.
     since: f64,
     /// How it paid then, and how many times its way to pay had changed
-    /// (App::paid_now): a change since makes the part Mixed (task 1094).
+    /// (App::paid_now): a change since makes the part Mixed.
     paid: (Paid, u32),
     /// What its member had spent in all when the part began to wait; none
     /// while its member works on it.
@@ -911,7 +910,7 @@ struct Part {
     /// held not in review is.
     order: u64,
     /// The turn ends between which its member worked on it, the last open
-    /// while it does: its tokens (task 1103).
+    /// while it does: its tokens.
     spans: Vec<(store::At, Option<store::At>)>,
 }
 
@@ -957,7 +956,7 @@ impl Part {
 }
 
 /// How a part was paid that began paying as `was`, its member paying as
-/// `now` (App::paid_now): a change between makes it Mixed (task 1094).
+/// `now` (App::paid_now): a change between makes it Mixed.
 fn paid_as(was: (Paid, u32), now: (Paid, u32)) -> Paid {
     if was.1 == now.1 { was.0 } else { was.0.and(now.0).and(Paid::Mixed) }
 }
@@ -1027,7 +1026,7 @@ pub(crate) const TITLE_FILE: &str = "title";
 fn model_rows() -> impl Iterator<Item = (String, String)> {
     harness::Kind::ALL
         .into_iter()
-        // the codex wrapper is no choice: its models run on OpenAI (task 1030)
+        // the codex wrapper is no choice: its models run on OpenAI
         .filter(|&k| k != harness::Kind::Wrapper)
         .flat_map(|k| {
             let f = k.features();
@@ -1058,7 +1057,7 @@ fn known_model(m: &str) -> bool {
     m == "default" || harness::Kind::of(Some(&m)).features().accepts(&m)
 }
 
-/// A model as the screen names it, company/model (semih #7321, #7431):
+/// A model as the screen names it, company/model:
 /// Claude Code's aliases are kept bare, as it takes them.
 fn shown(m: &str) -> String {
     if m == "default" || m.contains('/') { m.to_owned() } else { format!("{}{m}", harness::Kind::of(Some(m)).features().prefix) }
@@ -1191,7 +1190,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
     let mut starting = Starting(Some(server));
     hub.load_api_spend().map_err(io::Error::other)?;
     // the kept credential's route, so a restored card has its model's
-    // window on that route before its first turn (astra on task 1068)
+    // window on that route before its first turn
     let _ = harness::openai::auth::effective(Some(&hub));
     let route = if hub.api_spend.is_api() { harness::openai::auth::Route::Api } else { harness::openai::auth::Route::Plan };
     opts.hub = Some(hub.clone());
@@ -1426,7 +1425,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
     app.read_days();
     app.reclaim();
     // a large group history: said once a start, to the person alone, not
-    // to the members (task 1078)
+    // to the members
     match app.hub.read(|s| s.message_count()) {
         Ok(n) => many_messages(n).into_iter().for_each(|l| app.info(l)),
         Err(e) => crate::log!("collab: the messages' count: {e}"),
@@ -1446,7 +1445,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
     let asked = std::fs::read_to_string(&restarted).ok();
     let _ = std::fs::remove_file(&restarted);
     let waking: Vec<&str> = told.iter().map(|(n, ..)| n.as_str()).collect();
-    // signed out before this start: the OpenAI members wait (task 1007)
+    // signed out before this start: the OpenAI members wait
     app.sign_state();
     app.resume_held(asked.as_deref(), &waking);
     for (name, about, msg) in told {

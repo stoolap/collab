@@ -25,7 +25,7 @@ pub enum SignInEvent<'a> {
     InvalidAddress(BadAddress),
 }
 
-/// Why the sign-in window opens: the window says it (astra, task 1006).
+/// Why the sign-in window opens: the window says it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Need {
     /// The user asked for it: /login or a model choice.
@@ -37,7 +37,7 @@ pub enum Need {
     Ended,
 }
 
-/// Why a pasted return address was refused (semih #10462).
+/// Why a pasted return address was refused.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum BadAddress {
     Blank,
@@ -211,8 +211,8 @@ impl Provider {
     }
 
     /// The person signed out, and did not sign in since, or never signed
-    /// in: its members wait, and no wake opens a sign-in window (task
-    /// 1007, astra #11020). Reads local state.
+    /// in: its members wait, and no wake opens a sign-in window.
+    /// Reads local state.
     pub fn signed_out(self) -> bool {
         match self {
             Self::Codex => openai::oauth::signed_out().unwrap_or(false),

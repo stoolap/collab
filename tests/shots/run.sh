@@ -67,7 +67,7 @@ for scenario in "$@"; do
   if [ -f "$dir/$name.py" ]; then
     python3 -I "$dir/$name.py" "$tmp/port" &
     serve=$!
-    # the loop's end kills it first: set -e must not end the trap there (task 969)
+    # the loop's end kills it first: set -e must not end the trap there
     trap 'kill $serve 2>/dev/null || :; rm -rf "$tmp" "$repo"' EXIT
     while [ ! -s "$tmp/port" ]; do sleep 0.1; done
     openai="COLLAB_OPENAI_URL=http://127.0.0.1:$(cat "$tmp/port")/v1 COLLAB_OPENAI_TOKEN=fake "

@@ -14,7 +14,7 @@ impl Agent {
 #[test]
 fn a_models_company_names_its_harness() {
     assert_eq!(Kind::of(Some("openai/gpt-6.2-astra")), Kind::OpenAi);
-    // the old prefix, still typed (task 1039)
+    // the old prefix, still typed
     assert_eq!(Kind::of(Some("native/gpt-6.2-astra")), Kind::OpenAi);
     assert_eq!(Kind::of(Some("codex/gpt-6.2-astra")), Kind::Wrapper);
     assert_eq!(Kind::of(Some("anthropic/claude-opus-5-5")), Kind::Claude);
@@ -30,7 +30,7 @@ fn a_models_company_names_its_harness() {
     assert_eq!(crate::harness::of_old_picks("opus"), "opus");
 }
 
-/// Task 1030: a member left on the codex wrapper starts no codex
+/// A member left on the codex wrapper starts no codex
 /// program: no process, not even its stderr file.
 #[test]
 fn the_codex_wrapper_starts_no_more() {
@@ -221,7 +221,7 @@ fn a_side_question_forks_the_members_session_with_no_tools() {
     // its cache's key as the member's: the same system prompt and server
     assert!(args.iter().any(|x| x == "--append-system-prompt") && args.iter().any(|x| x == "--mcp-config"));
     // the brief whole in the system prompt, not cut at 4096 as the
-    // server's instructions are (task 698)
+    // server's instructions are
     let system = &args[args.iter().position(|x| x == "--append-system-prompt").unwrap() + 1];
     assert!(
         system.starts_with("You are @ann,") && system.contains(crate::runtime::mcp::IDLE_MANAGED) && system.contains("collab: the user is @semih"),
@@ -236,8 +236,8 @@ fn a_side_question_forks_the_members_session_with_no_tools() {
     let env = cmd.get_envs().find(|(k, _)| *k == NO_CONNECTORS.0).and_then(|(_, v)| v);
     assert_eq!(env.is_some(), std::env::var_os(NO_CONNECTORS.0).is_none(), "{env:?}");
     assert!(env.is_none_or(|v| v == NO_CONNECTORS.1));
-    // the short built-in tool list and skill descriptions, as the member's
-    // (task 725); COLLAB_TOOLS changes the list, `default` drops it
+    // the short built-in tool list and skill descriptions, as the member's;
+    // COLLAB_TOOLS changes the list, `default` drops it
     if std::env::var_os("COLLAB_TOOLS").is_none() {
         assert!(has(&["--tools", TOOLS]), "{args:?}");
     }
@@ -268,7 +268,7 @@ fn a_side_question_forks_the_members_session_with_no_tools() {
 
 #[test]
 fn a_resumed_session_that_began_with_another_prompt_is_stale_until_compacted() {
-    // Fable via semih #7099 §1.3: a resumed session keeps its first
+    // A resumed session keeps its first
     // system prompt and tool list; a compaction takes the process's
     let tmp = tempfile::tempdir().unwrap();
     let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
@@ -289,7 +289,7 @@ fn a_resumed_session_that_began_with_another_prompt_is_stale_until_compacted() {
     assert!(!a.prompt_stale);
     a.prompt_check(&paths);
     assert!(!a.prompt_stale);
-    // another model or effort is the same prompt (alice, task 737)
+    // another model or effort is the same prompt
     let opts = |m: &str| Options { model: Some(m.into()), permission_mode: None, human: "semih".into(), resume: Vec::new(), name: None, hub: None };
     let first = prompt_of(&a.claude(&paths, &opts("opus"), "--managed").unwrap());
     a.effort = Some("low".into());
@@ -316,7 +316,7 @@ fn a_side_answer_is_the_result_alone_or_last_of_the_events() {
 }
 
 /// What each program is started with, every argument as collab gave it
-/// before the harness split (alice #7525): a new Claude Code member, one
+/// before the harness split: a new Claude Code member, one
 /// rewound, a side question, and a Codex member. The test binary's path
 /// reads <exe>; `--tools` follows COLLAB_TOOLS and the connectors switch
 /// the person's env, so they are left out. A change meant to be:
@@ -572,7 +572,7 @@ fn a_compaction_asked_mid_turn_waits_for_its_end() {
     assert!(a.flush(0, || None).is_err());
     assert!(!a.compact_due && a.queue.len() == 1);
     // a /compact running: a merge or its own turn's end asks none more
-    // (Fable via semih #6768: a summary of the summary)
+    // (a summary of the summary)
     a.status = Status::Working;
     a.compacting = true;
     a.compact().unwrap();
@@ -583,13 +583,13 @@ fn a_compaction_asked_mid_turn_waits_for_its_end() {
     a.compact().unwrap();
     assert!(a.compact_due);
     // a process that died in its /compact or /context: the next start
-    // compacts again, and reads its reply into the stream (Fable #7099 §2.8)
+    // compacts again, and reads its reply into the stream
     a.compacting = true;
     a.context_asked = true;
     a.on_exit();
     assert!(!a.compacting && !a.context_asked);
     // a /compact of an idle member, of any program: it says it compacts
-    // until its turn ends (task 1019)
+    // until its turn ends
     a.proc = Some(Box::new(Still));
     a.status = Status::Idle;
     a.compact().unwrap();
@@ -659,7 +659,7 @@ impl harness::Harness for Hushed {
     fn wait(&mut self) {}
 }
 
-/// astra #10040: /stop on a member whose turn ended reaches the guess
+/// /stop on a member whose turn ended reaches the guess
 /// it still makes; it stops no turn.
 #[test]
 fn a_stop_after_the_turn_hushes_its_guess() {
@@ -673,7 +673,7 @@ fn a_stop_after_the_turn_hushes_its_guess() {
 }
 
 /// What `flush` costs a call with collab's notices queued and no post
-/// of the person's (nativereviewer #10125). FLUSHES=0 and FLUSHES=n
+/// of the person's. FLUSHES=0 and FLUSHES=n
 /// under `perf stat -e instructions:u` give a call's instructions.
 /// Run alone:
 /// cargo test --release flush_cost -- --ignored --nocapture
@@ -790,7 +790,7 @@ fn reads_how_claude_code_pays_from_its_recorded_init() {
     // Claude Code 2.1.340's init, recorded with a local /cost (no model
     // request): on the subscription, and with a fake ANTHROPIC_API_KEY
     // and every request sent to a closed loopback port; lists and paths
-    // cut (task 1072)
+    // cut
     let read = |name: &str| -> serde_json::Value {
         let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures").join(name);
         serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap()
@@ -801,7 +801,6 @@ fn reads_how_claude_code_pays_from_its_recorded_init() {
     };
     use crate::store::Paid;
     // "none" is an OAuth login: how it pays is its `claude auth status`'s
-    // (task 1114)
     let i = init(&read("claude_init.json"));
     assert_eq!(i.key_source, "none");
     for login in [Paid::Plan, Paid::Api, Paid::Unknown] {
@@ -974,7 +973,7 @@ fn reads_context_and_window() {
 
 /// Each harness's stream read into events, as a member's reader thread
 /// does: the time and heap a line costs, before and after a change to
-/// the read path (semih #7517). `cargo test -q --release --lib
+/// the read path. `cargo test -q --release --lib
 /// parse_speed -- --ignored --nocapture`; under valgrind with
 /// PARSE_ROUNDS=100 for the allocations.
 #[test]
@@ -1003,7 +1002,7 @@ fn parse_speed() {
 /// The send path's cost, each harness's turn written to a real pipe
 /// (`cat`): `cargo test --release --lib send_speed -- --ignored
 /// --nocapture`; under valgrind, two SEND_ROUNDS give the allocations
-/// per turn (semih #7517, alice #7525).
+/// per turn.
 #[test]
 #[ignore]
 fn send_speed() {

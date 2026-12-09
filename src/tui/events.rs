@@ -72,8 +72,8 @@ impl App {
             // the Work Tape over the screen takes the wheel, a lane a step
             Ev::Scroll(by) if self.tape => self.scroll_tape(by),
             // where a panel has a row picked the wheel moves it as ↑↓ do,
-            // to that panel's own end, not another's (Fable #8; the Diff
-            // panel's change did not scroll, semih #6133): 3 lines a step
+            // to that panel's own end, not another's (the Diff panel's
+            // change did not scroll): 3 lines a step
             // in a change or a plan, a row in a list
             Ev::Scroll(by)
                 if !self.tern
@@ -91,7 +91,7 @@ impl App {
             }
             Ev::Scroll(by) => match &mut self.panel {
                 // a member's sheet counts up from its newest, as does a
-                // conversation in My messages (Fable #5)
+                // conversation in My messages
                 Some((open, scroll))
                     if !self.tern && (matches!(open, Panel::Member(_) | Panel::Steps) || (*open == Panel::Inbox && self.reading.is_some())) =>
                 {
@@ -286,7 +286,7 @@ impl App {
             AgentEvent::ApiAttempt(attempt) => self.api_attempt(i, attempt),
             AgentEvent::LoginNeeded(provider, need, reply) => {
                 // signed out on purpose: no wake opens the window; the
-                // turn ends, and what comes next waits (fable #10488)
+                // turn ends, and what comes next waits
                 self.sign_state();
                 if !self.signed_out && !self.waiting && !self.quit && !self.agents[i].removed && !self.agents[i].stopped {
                     self.open_sign_in(provider);
@@ -371,7 +371,7 @@ impl App {
                 }
                 if agents::is_quiet_tool(&tool) {
                     // a call still running stays what it is doing
-                    // nor does it take a compaction's place (task 1019)
+                    // nor does it take a compaction's place
                     if self.agents[i].calls.is_empty() && self.agents[i].doing_since.is_none() {
                         self.agents[i].doing = Some(secrets::mask(&agents::summary(&tool, &input, &self.agents[i].dir)));
                     }
@@ -578,7 +578,7 @@ impl App {
             AgentEvent::TurnEnd { is_error, cost, window, error } => {
                 self.remove_sign_in_waiter(i);
                 // how it paid, before its end sends what waits and so
-                // starts its next turn (task 1112)
+                // starts its next turn
                 let api = self.turn_paid_api(i);
                 // a Move Lines allowance is its turn's only
                 crate::runtime::move_lines::revoke(&name);
@@ -609,9 +609,9 @@ impl App {
                 let was_context = self.agents[i].context_asked;
                 // a work boundary: its turn ended with no task of its own
                 // under way, so a big context is compacted, as after a merge,
-                // and each later call reads less (Fable via semih #6696)
+                // and each later call reads less
                 // on the API route the window is for the card alone: a turn
-                // compacts as with no window known, at 100k (fable #11654)
+                // compacts as with no window known, at 100k
                 let w = if self.uses_api(&self.agents[i]) {
                     0
                 } else if window > 0 {
@@ -620,7 +620,7 @@ impl App {
                     self.agents[i].window
                 };
                 // so is one whose session began with another system prompt
-                // or tool list, which only a compaction brings it (#7099)
+                // or tool list, which only a compaction brings it
                 if !is_error
                     && !self.waiting
                     && !self.paused
@@ -634,8 +634,8 @@ impl App {
                 self.tokens(i);
                 // a long cache ends with an hour idle, and the next call
                 // writes the whole context again at twice the input's price:
-                // shortly before, a big one is compacted while it is warm
-                // (Fable via semih #7099 §1.2); a 5m cache has no time for it
+                // shortly before, a big one is compacted while it is warm;
+                // a 5m cache has no time for it
                 if let (false, Some((at, ttl)), Some(tx)) = (is_error, self.agents[i].cache, self.tx.clone())
                     && self.agents[i].harness != harness::Kind::OpenAi
                     && ttl > IDLE_MARGIN * 2
@@ -714,7 +714,7 @@ impl App {
             // silent in Claude Code's output otherwise: the person sees why
             // a member may have forgotten something
             // what it does, from the compaction's start, until it ends: also
-            // before its turn's first request (task 1019)
+            // before its turn's first request
             AgentEvent::Compacting(on) => {
                 let a = &mut self.agents[i];
                 (a.doing, a.doing_since) = if on { (Some(agents::COMPACTING.into()), Some(Instant::now())) } else { (None, None) };
@@ -748,7 +748,7 @@ impl App {
                 // on it, after the turn under way (alive only: no start);
                 // only after one collab asked for, a turn of its own: one
                 // in the middle of its work goes on in that turn, and the
-                // note at its end would start another for nothing (#7099 §2.9)
+                // note at its end would start another for nothing
                 if self.agents[i].compacting
                     && let Some(note) = self.compacted_note(&name)
                     && matches!(self.agents[i].status, Status::Idle | Status::Working | Status::Asking)
@@ -913,7 +913,7 @@ impl App {
                 }
             }
             // its session is gone only when Claude Code says so: an exit for
-            // another reason (a typo in env/<name>) keeps it (Fable #7099 §2.7)
+            // another reason (a typo in env/<name>) keeps it
             AgentEvent::Exited
                 if self.agents[i].resuming
                     && std::fs::read_to_string(self.paths.data.join(format!("{name}.stderr"))).is_ok_and(|e| e.contains("No conversation found")) =>
@@ -940,7 +940,7 @@ impl App {
                 self.remove_sign_in_waiter(i);
                 // one that ran, not one that failed to start, is started again
                 // for what waits for it; the message a start was for waits
-                // with the rest (Fable #7099 §2.8)
+                // with the rest
                 let a = &mut self.agents[i];
                 let ran = !a.resuming && a.joining.is_none();
                 a.resuming = false;

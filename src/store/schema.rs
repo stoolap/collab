@@ -44,30 +44,28 @@ pub(super) const SCHEMA: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS uses (id INTEGER PRIMARY KEY AUTO_INCREMENT, name TEXT NOT NULL UNIQUE, n INTEGER NOT NULL)",
     // an OpenAI member's tool call by its session and the model's id for
     // it: 'started' before its effect, 'done' with its result after, so
-    // the same call delivered again is answered, not run again (plan
-    // #8608); a command's group (pgid, its leader's start) once it runs;
+    // the same call delivered again is answered, not run again; a command's group (pgid, its leader's start) once it runs;
     // is_error: what the tool answered was an error (done is not success)
     "CREATE TABLE IF NOT EXISTS calls (id INTEGER PRIMARY KEY AUTO_INCREMENT, session TEXT NOT NULL, call TEXT NOT NULL, tool TEXT NOT NULL, \
      status TEXT NOT NULL, result TEXT, is_error BOOLEAN, pgid INTEGER, started INTEGER)",
     "CREATE UNIQUE INDEX IF NOT EXISTS calls_key ON calls (session, call)",
     // an OpenAI member's conversation, an item a row in its order, as the
-    // model's service gave it or collab sent it (task 872): resumed from
+    // model's service gave it or collab sent it: resumed from
     // here, as the request's input
     "CREATE TABLE IF NOT EXISTS openai_items (id INTEGER PRIMARY KEY AUTO_INCREMENT, session TEXT NOT NULL, item TEXT NOT NULL)",
     "CREATE INDEX IF NOT EXISTS openai_items_session ON openai_items (session)",
     // an OpenAI session's instructions, kept as its first request sent
     // them: each request after sends the same bytes, over a /rename or a
-    // restart, until a compaction moves it to new ones (task 950)
+    // restart, until a compaction moves it to new ones
     "CREATE TABLE IF NOT EXISTS openai_prompts (id INTEGER PRIMARY KEY AUTO_INCREMENT, session TEXT NOT NULL, instructions TEXT NOT NULL)",
     "CREATE UNIQUE INDEX IF NOT EXISTS openai_prompts_session ON openai_prompts (session)",
-    // what the service said of the web_search tool for a sign-in (task
-    // 985, fable #10448): trying in `session`, the one session offered it
+    // what the service said of the web_search tool for a sign-in: trying in `session`, the one session offered it
     // until an answer; ok; or refused, with why. No row: not tried yet.
     // A new sign-in has a new key, so only it tries again
     "CREATE TABLE IF NOT EXISTS openai_web (id INTEGER PRIMARY KEY AUTO_INCREMENT, sign_in TEXT NOT NULL, state TEXT NOT NULL, session TEXT, why TEXT)",
     "CREATE UNIQUE INDEX IF NOT EXISTS openai_web_sign_in ON openai_web (sign_in)",
-    // an OpenAI member's request to the model's service, as it ended (task
-    // 943): its turn (the turn's start, unix ms) and its place in it,
+    // an OpenAI member's request to the model's service, as it ended: its
+    // turn (the turn's start, unix ms) and its place in it,
     // kind turn, compact or btw, the tokens, the last try's HTTP status
     // (none: no answer), the error's code (none: it went well; unkept: a
     // compaction's answer whose summary did not become the conversation,
@@ -110,21 +108,20 @@ pub fn init_schema(db: &Database) -> Result<()> {
         "ALTER TABLE tasks ADD COLUMN pr INTEGER",
         // when a scheduled task comes on the board, in unix seconds
         "ALTER TABLE tasks ADD COLUMN due INTEGER",
-        // what a turn's requests used, as AgentEvent::Used says (task 952)
+        // what a turn's requests used, as AgentEvent::Used says
         "ALTER TABLE turns ADD COLUMN requests INTEGER",
         "ALTER TABLE turns ADD COLUMN input INTEGER",
         "ALTER TABLE turns ADD COLUMN cached INTEGER",
         "ALTER TABLE turns ADD COLUMN output INTEGER",
-        // an OpenAI session's tools' JSON, kept with its instructions (task
-        // 983); none: a session from before, sent the tools of then
+        // an OpenAI session's tools' JSON, kept with its instructions; none: a session from before, sent the tools of then
         "ALTER TABLE openai_prompts ADD COLUMN tools TEXT",
-        // a task done with no commit: nothing of it merges (task 988)
+        // a task done with no commit: nothing of it merges
         "ALTER TABLE tasks ADD COLUMN no_commit BOOLEAN",
         // NULL identifies an older request made with a ChatGPT plan.
         "ALTER TABLE openai_requests ADD COLUMN api BOOLEAN",
         "ALTER TABLE openai_prompts ADD COLUMN api BOOLEAN",
-        // what a Claude member spent on the API in all, as its turn ended
-        // (task 1112); NULL for another member and a turn from before
+        // what a Claude member spent on the API in all, as its turn ended;
+        // NULL for another member and a turn from before
         "ALTER TABLE turns ADD COLUMN api FLOAT",
     ] {
         match db.execute(sql, ()) {
@@ -142,12 +139,11 @@ pub fn init_schema(db: &Database) -> Result<()> {
     openai_retention::init(db)
 }
 
-/// Above this many messages collab says so once a start; it deletes none
-/// (task 1078).
+/// Above this many messages collab says so once a start; it deletes none.
 pub const MESSAGES_WARN: i64 = 100_000;
 
 /// Each table of the database with its rows, by name. Stoolap answers a
-/// bare COUNT(*) from its row counts, not a scan (task 1078).
+/// bare COUNT(*) from its row counts, not a scan.
 pub fn table_rows(db: &Database) -> Result<Vec<(String, i64)>> {
     let mut tables = db.query("SHOW TABLES", ())?.map(|row| row?.get::<String>(0)).collect::<Result<Vec<_>>>()?;
     tables.sort();
@@ -162,7 +158,7 @@ pub fn table_rows(db: &Database) -> Result<Vec<(String, i64)>> {
 
 /// A turn that adds this much is no turn's spend: before turns kept a base,
 /// a member's first turn after a restart added its session's whole spend
-/// again (#6834), $5 to $75, where a turn costs cents to a dollar or two.
+/// again, $5 to $75, where a turn costs cents to a dollar or two.
 const JUMP: f64 = 5.0;
 
 /// Takes the restart jumps out of the spend kept before turns had a base,

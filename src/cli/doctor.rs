@@ -295,7 +295,7 @@ fn sized(n: u64) -> String {
 }
 
 /// The database's size on disk, its tables, WAL and snapshots apart, and
-/// each backup of the OpenAI rename beside it (task 1078). Stoolap names
+/// each backup of the OpenAI rename beside it. Stoolap names
 /// no table's files in its API, so the tables' bytes are one sum.
 fn size(data: &Path) -> Line {
     let measure = || -> Result<String, String> {
@@ -359,7 +359,7 @@ mod tests {
         let exe = dir.join("claude");
         // written by a shell of its own: had this process the file open, a
         // child another test forks meanwhile would hold it too, and running
-        // it would fail with "text file busy" (task 979)
+        // it would fail with "text file busy"
         let script = format!("#!/bin/sh\n[ \"$*\" = 'auth status' ] || exit 2\n{body}\n");
         let new = dir.join("claude.new");
         let ok = Command::new("/bin/sh").args(["-c", "printf '%s' \"$1\" > \"$2\" && chmod 700 \"$2\"", "sh", &script]).arg(&new).status().unwrap();
@@ -404,7 +404,7 @@ mod tests {
         assert_eq!(probe(&exe, false, Duration::from_millis(500), &stop), ClaudeStatus::Unknown);
         assert!(start.elapsed() < Duration::from_secs(2));
         // under load the timeout may kill the script before it writes its
-        // pid (task 979): then no process of it was left to reap
+        // pid: then no process of it was left to reap
         if pid_file.exists() {
             assert_gone();
             std::fs::remove_file(&pid_file).unwrap();
@@ -474,7 +474,7 @@ mod tests {
 
     #[test]
     fn the_database_says_its_size_and_each_tables_rows() {
-        // collab does not run: doctor counts on the database itself (task 1078)
+        // collab does not run: doctor counts on the database itself
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::new(dir.path().into(), dir.path().join("sock"));
         {

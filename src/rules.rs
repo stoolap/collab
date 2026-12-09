@@ -145,7 +145,7 @@ fn runs(command: &str, depth: u32) -> Option<String> {
 /// of its commands is a shell or an interpreter with no script and no
 /// input of its own (`sh`, `bash -i`, `python3`), or one kept open after
 /// its script (`python3 -i x.py`), there to be typed into, with nothing to
-/// type into it (task 802's live run). One fed by a pipe, a heredoc or a
+/// type into it (a live run showed it). One fed by a pipe, a heredoc or a
 /// file (`python3 - <<EOF`) ends by itself. Only these programs are known:
 /// it says why to the member, and what holds the rest (`cat | sh`, a
 /// screen editor, another REPL) is its shell, which gives no command a
@@ -213,7 +213,7 @@ fn ran(args: &[&str], depth: u32) -> Option<String> {
     let (first, rest) = args.get(command_at(args)..)?.split_first()?;
     let name = program(first);
     let in_place = match name {
-        // a scratch file in /tmp is no change to review (Fable #7099 §3)
+        // a scratch file in /tmp is no change to review
         "sed" | "gsed" => sed_in_place(rest) && !scratch(rest, "ef", "ef"),
         "perl" | "ruby" => switch_in_place(rest) && !scratch(rest, "eEMmIr", "eE"),
         "awk" | "gawk" => rest.windows(2).any(|w| w == ["-i", "inplace"]) || rest.iter().any(|a| matches!(*a, "-iinplace" | "--include=inplace")),
@@ -227,7 +227,7 @@ fn ran(args: &[&str], depth: u32) -> Option<String> {
             );
         }
         // past the review: main is what collab merges, and only main itself
-        // goes to origin, with the person's OK (Fable via semih #6834 §3)
+        // goes to origin, with the person's OK
         "git" if pushes_main(rest) => {
             return Some("Never push another branch onto main, nor force main: main moves only by collab's merge of an approved branch.".into());
         }
@@ -482,9 +482,9 @@ fn under(at: &Path, base: &Path) -> bool {
 /// Whether path `at`, as given (../ and all), is collab's or another
 /// member's: in the data `data`, past the member's own tree `own`; as
 /// written, or as the file system has it, so a symlink in its own tree to
-/// past it (`ln -s ../.. up`) does not open the rest (Fable #7819). Each
+/// past it (`ln -s ../.. up`) does not open the rest. Each
 /// starts from `at` as given: after a symlink, its ../ is the file
-/// system's (alice #7909). A path whose links this cannot follow (a loop)
+/// system's. A path whose links this cannot follow (a loop)
 /// is shut when it is in the data as written.
 fn shut(data: &Path, own: Option<&Path>, at: &Path) -> bool {
     let shut_in = |at: &Path, data: &Path, own: Option<&Path>| under(at, data) && !own.is_some_and(|o| under(at, o));
@@ -559,7 +559,7 @@ fn redirected(data: &Path, name: Option<&str>, cwd: &Path, home: Option<&Path>, 
 
 /// Word `t` with a leading `~`, `$HOME`, `${HOME}` or `$NAME` set earlier
 /// in the command (`vars`) put in, as the shell would; none when it starts
-/// with a variable this cannot tell (Fable via semih #6921 §1). On Windows
+/// with a variable this cannot tell. On Windows
 /// `$USERPROFILE` is the home too, and Git Bash's /c/ is C:/.
 fn expand(t: &str, vars: &[(String, String)], home: Option<&Path>) -> Option<String> {
     let home = || home.map(|h| h.to_string_lossy().into_owned());
@@ -691,9 +691,9 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
             }
             // anything else that reaches collab's data or another's tree,
             // by a path (its own, an assignment before it: GIT_DIR=) or by
-            // a cd there, runs only if it reads (Fable via semih #6834 §3):
+            // a cd there, runs only if it reads:
             // rm, ln, dd of=, git -C ../alice reset; so does one that names
-            // what holds the data (rm -rf ~/.collab, ~) (Fable via semih #7099 §3)
+            // what holds the data (rm -rf ~/.collab, ~)
             _ if !reads(name, rest) && !built(first) => {
                 let hit = here.clone().filter(|h| shut(h)).or_else(|| {
                     let sed = if name == "sed" { sed_written(rest) } else { Vec::new() };
@@ -1249,8 +1249,8 @@ pub fn refusal(data: &Path, name: Option<&str>, original_tool: &str, input: &ser
             ruled(&rules, tool, written, input)
         })?;
     // each harness is named only its own edit tool: codex's events carry a
-    // turn_id, Claude Code's none (alice #7477); the group's own rules
-    // name Edit or Write alone (task 780)
+    // turn_id, Claude Code's none; the group's own rules
+    // name Edit or Write alone
     Some(match codex {
         true => message
             .replace("your Edit or Write tool (apply_patch on Codex)", "your apply_patch tool")

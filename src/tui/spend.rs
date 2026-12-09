@@ -37,7 +37,7 @@ pub(super) fn spent(a: &Agent) -> String {
 
 /// An API key's limits as a response's head said them: "tokens 963k of
 /// 1M left · resets in 2s · requests 4,999 of 5,000 left". A reset under
-/// half a second is left out (task 1058).
+/// half a second is left out.
 pub(super) fn api_limit_words(limits: &harness::openai::responses::ApiLimits) -> String {
     use std::fmt::Write as _;
     let mut words = String::new();
@@ -92,7 +92,7 @@ fn grouped(n: u64) -> String {
 }
 
 /// A member's context on Spend's Members row: "2% · 23k of 1.1m tokens"
-/// once its window and tokens are known, the share first (task 1068).
+/// once its window and tokens are known, the share first.
 pub(super) fn spend_context(a: &Agent) -> String {
     match context_span(a.context, a.window) {
         _ if a.window == 0 => "context unknown".into(),
@@ -116,11 +116,11 @@ pub(super) fn api_estimate(estimate: harness::openai::pricing::Estimate) -> Stri
 pub(super) const API_EXCLUSIONS: &str = "List-price estimate excludes unpriced models, web search fees, and image charges.";
 pub(super) const API_LONG_CONTEXT: &str = "The estimate also excludes the long-context surcharge.";
 /// Spend's OpenAI line while a member is on the ChatGPT plan now; an
-/// earlier plan request does not keep it (task 1100).
+/// earlier plan request does not keep it.
 pub(super) const PLAN_USAGE: &str = "ChatGPT plan · subscription";
 
 /// An OpenAI member's session's tokens and requests, as its card and the
-/// Spend sheet say them; none before its first request (task 966).
+/// Spend sheet say them; none before its first request.
 pub(super) fn requests(a: &Agent) -> Option<String> {
     let [requests, input, cached, output] = a.tokens;
     // the count last: a narrow line cuts it before the tokens
@@ -128,15 +128,15 @@ pub(super) fn requests(a: &Agent) -> Option<String> {
     (requests > 0).then(|| format!("{} in, {} cached, {} out in {} {calls}", count(input), count(cached), count(output), count(requests)))
 }
 
-/// How an OpenAI member's usage limit's name starts (task 980).
+/// How an OpenAI member's usage limit's name starts.
 pub(super) const OPENAI_LIMIT: &str = crate::harness::openai::responses::LIMIT;
 
-/// How a limit the codex program read starts (semih #7493).
+/// How a limit the codex program read starts.
 const CODEX_LIMIT: &str = "codex_";
 
 /// The usage limits Spend shows: a window the codex program read only when
 /// no OpenAI answer said the same window, as both are the ChatGPT plan's
-/// (task 1039; astra: the other windows stay).
+/// (the other windows stay).
 pub(super) fn shown_limits(limits: &[agents::Limit]) -> impl Iterator<Item = &agents::Limit> {
     limits.iter().filter(|l| {
         let Some(window) = l.name.strip_prefix(CODEX_LIMIT) else { return true };
@@ -146,9 +146,8 @@ pub(super) fn shown_limits(limits: &[agents::Limit]) -> impl Iterator<Item = &ag
 
 /// The ChatGPT plan's usage on an OpenAI member's card, "plan 5-hour 12% ·
 /// 7-day 40% · resets at 14:30" (the reset of the window used most), as
-/// a OpenAI answer's head said it (task 980); none until one says it. A
-/// Codex member's limits are not its: they can be another account's
-/// (astra #10149).
+/// a OpenAI answer's head said it; none until one says it. A
+/// Codex member's limits are not its: they can be another account's.
 pub(super) fn plan_words(a: &Agent, limits: &[agents::Limit]) -> Option<String> {
     if a.harness != harness::Kind::OpenAi {
         return None;
@@ -168,8 +167,8 @@ pub(super) fn plan_words(a: &Agent, limits: &[agents::Limit]) -> Option<String> 
 
 /// An OpenAI member's card as it was before a restart, until its first turn
 /// after it: its session's context after its last answered request of the
-/// conversation, of its model's window, and its session's requests (task
-/// 966). Others' come with their turns. The window is its model's on
+/// conversation, of its model's window, and its session's requests.
+/// Others' come with their turns. The window is its model's on
 /// `route`, the kept credential's.
 pub(super) fn openai_card(a: &mut Agent, hub: &Hub, default: Option<&str>, route: harness::openai::auth::Route) {
     let Some(session) = a.session.clone().filter(|_| a.harness == harness::Kind::OpenAi) else { return };
@@ -183,8 +182,7 @@ pub(super) fn openai_card(a: &mut Agent, hub: &Hub, default: Option<&str>, route
 }
 
 /// Reads `session`'s kept prompt into `a.prompt_tokens`, its size: once a
-/// session, and again after a compaction, when the prompt may change
-/// (fable #10612).
+/// session, and again after a compaction, when the prompt may change.
 pub(super) fn kept_prompt(a: &mut Agent, hub: &Hub, session: &str) {
     if !a.last_compact && a.prompt_tokens.as_ref().is_some_and(|p| p.0 == session) {
         return;
@@ -197,7 +195,7 @@ pub(super) fn kept_prompt(a: &mut Agent, hub: &Hub, session: &str) {
 }
 
 /// The id of the last request of `session` that `a`'s tokens count: 0 for
-/// none or another session's (task 1004).
+/// none or another session's.
 pub(super) fn counted_to(a: &Agent, session: &str) -> i64 {
     a.tokens_to.as_ref().filter(|t| t.0 == session).map_or(0, |t| t.1)
 }
@@ -227,8 +225,8 @@ pub(super) fn count(n: u64) -> String {
 
 /// A usage limit's window as said, by its company: "five_hour" is "Claude
 /// 5-hour"; the ChatGPT plan's, an OpenAI member's "openai_five_hour"
-/// (task 980) and the codex program's "codex_five_hour" (semih #7493),
-/// "OpenAI 5-hour" (task 1039).
+/// and the codex program's "codex_five_hour",
+/// "OpenAI 5-hour".
 pub(super) fn limit_name(name: &str) -> String {
     let (company, window) = limit_window(name);
     format!("{company} {window}")
@@ -265,7 +263,7 @@ pub(super) fn claude_paid(a: &Agent) -> Paid {
 
 /// How `a`'s turns are paid, as Spend says its route; the hub reads the
 /// OpenAI login only when it picks a member. A Claude member before its
-/// init, and a wrapper member, are not on a plan (task 1122).
+/// init, and a wrapper member, are not on a plan.
 pub(super) fn pays(a: &Agent) -> hub::Pays {
     match a.harness {
         harness::Kind::Claude if claude_paid(a) == Paid::Plan => hub::Pays::Plan,
@@ -276,20 +274,20 @@ pub(super) fn pays(a: &Agent) -> hub::Pays {
 
 /// Spend's line where the Claude limits would be, when every started
 /// Claude member pays the API: Claude Code sends its limits
-/// (`rate_limit_event`) only on a subscription (task 1072).
-/// It sits under the Claude heading (task 1100).
+/// (`rate_limit_event`) only on a subscription.
+/// It sits under the Claude heading.
 pub(super) const CLAUDE_NO_LIMITS: &str = "API: Claude Code sends no limit data on this route";
 
 /// Spend's line of a Claude subscription, as PLAN_USAGE is OpenAI's.
 pub(super) const CLAUDE_PLAN: &str = "Claude plan · subscription";
 /// Spend's Claude line before the members said how they pay, or when they
-/// pay differently: it shows no plan nor API figures (task 1119).
+/// pay differently: it shows no plan nor API figures.
 pub(super) const CLAUDE_ROUTE_UNKNOWN: &str = "Login not known yet: no plan or API figures";
-/// A member's Spend value while its route is not known (task 1119).
+/// A member's Spend value while its route is not known.
 pub(super) const SPEND_ROUTE_UNKNOWN: &str = "login not known";
 
 /// Spend's line of the dollars the Claude members spent on the API, from
-/// their turns kept since task 1112.
+/// their turns kept since `turns.api` was added.
 pub(super) fn claude_api_line(members: &[&Agent]) -> String {
     let api: f64 = members.iter().filter(|a| a.harness == harness::Kind::Claude).map(|a| a.api_spent).sum();
     format!("Claude API · ${api:.2}")
@@ -297,7 +295,7 @@ pub(super) fn claude_api_line(members: &[&Agent]) -> String {
 
 /// How the Claude members pay, as Spend's Claude section says it: none
 /// with no Claude member; Unknown until a started one said it, and when
-/// the started ones differ (task 1119).
+/// the started ones differ.
 pub(super) fn claude_route(members: &[&Agent]) -> Option<Paid> {
     let mut claude = members.iter().filter(|a| a.harness == harness::Kind::Claude).peekable();
     claude.peek()?;
@@ -387,13 +385,12 @@ impl App {
     /// plan" or "ChatGPT plan" on a plan; on the API the dollars kept for it,
     /// as "$6.40 API", "$0.00 API", "<$0.01 API", "API · price unknown" or
     /// "at least $1.20 API · 1 unpriced"; a route not known says neither.
-    /// An earlier route's dollars stay kept and come back with it (tasks
-    /// 1058, 1119).
+    /// An earlier route's dollars stay kept and come back with it.
     pub(super) fn spend_member_value(&self, a: &Agent) -> String {
         match a.harness {
             harness::Kind::Claude => {
                 return match claude_paid(a) {
-                    // what its turns kept since task 1112 paid the API
+                    // what its turns kept since `turns.api` was added paid the API
                     Paid::Api => format!("${:.2} API", a.api_spent),
                     Paid::Plan => "Claude plan".into(),
                     _ => SPEND_ROUTE_UNKNOWN.into(),

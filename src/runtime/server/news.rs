@@ -68,7 +68,6 @@ pub(super) fn digest(hub: &Hub, slot: usize, codex: bool, news: &str, out: &mut 
     // the change collab asked this member to review, so it need not dig
     // it out of git; a Codex member gets the command that shows it, as
     // its compaction keeps a wake's text whole but drops a tool's output
-    // (Fable #7819 2.1)
     for (id, diff, cmd) in hub.take_changes(slot) {
         if codex {
             let _ = writeln!(out, "\nThe change of task {id} to review: run `{cmd}` in your worktree");
@@ -161,7 +160,7 @@ fn catch_up(name: &str, members: &[String], msgs: &[Msg], out: &mut String) {
 
 /// A catch-up's message: whole, or past CATCH_UP_WHOLE bytes its first
 /// line and how to read it whole, so one long message keeps the catch-up
-/// in its budget (task 945).
+/// in its budget.
 fn capped(out: &mut String, m: &Msg) {
     if m.body.len() <= CATCH_UP_WHOLE {
         return line(out, m, usize::MAX);

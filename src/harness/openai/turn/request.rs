@@ -64,10 +64,10 @@ impl ApiRetry<'_> {
 /// sent again: a 401 once, when `login` gives a new token; a 503 after
 /// each of `busy`'s waits (BUSY, or none). A wait ends at /stop. `session`, the prompt
 /// cache's key, names the session and the thread, as codex's
-/// build_session_headers (codex-api requests/headers.rs; fable #9487).
+/// build_session_headers (codex-api requests/headers.rs).
 /// `tried` gets the tries and the last one's status and error code.
 /// `held` is asked before each try: true, the plan's usage limit holds
-/// the session, and nothing more is sent (astra #9956).
+/// the session, and nothing more is sent.
 #[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn send(
@@ -216,7 +216,7 @@ pub(super) fn send_on(
             }
             Err(Error::Status(503, _)) => {
                 if let Some(wait) = busy.next() {
-                    // its log line says another try followed (task 1062)
+                    // its log line says another try followed
                     if let Some(f) = tried.api_failures.last_mut().filter(|f| f.try_no == tried.tries) {
                         f.retried = true;
                     }
@@ -234,7 +234,7 @@ fn login_error(failure: super::super::auth::Failure) -> Error {
     Error::Failed(failure.into())
 }
 
-/// What a request's tries came to, besides its answer (task 943).
+/// What a request's tries came to, besides its answer.
 #[derive(Default)]
 pub struct Tried {
     pub tries: u32,
@@ -244,12 +244,12 @@ pub struct Tried {
     /// The code of the last try's error, as the service named it.
     pub code: Option<String>,
     /// The plan's usage its answer's head said; every kind of request
-    /// tells it (task 980, astra #10149).
+    /// tells it.
     pub limits: Vec<crate::runtime::agents::Limit>,
     pub api_limits: Option<responses::ApiLimits>,
     pub(super) api_observed: Option<Instant>,
     /// What the service said of each API try that failed, for the local
-    /// log (task 1062); none when every try completed.
+    /// log; none when every try completed.
     pub api_failures: Vec<responses::ApiFailure>,
 }
 
@@ -261,7 +261,7 @@ pub fn keep(store: &Session, row: &store::Request, got: &mut Result<responses::U
 
 /// Keeps the request as `keep`, and logs its failed API tries: the error
 /// line of the last names its code, and where the log is or that it could
-/// not be written (task 1062, fable #11485). The row keeps the error's kind.
+/// not be written. The row keeps the error's kind.
 pub(super) fn keep_on(
     store: &Session,
     row: &store::Request,

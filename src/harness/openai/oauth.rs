@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! `collab login codex` (task 932, design #9366, fable #9367): Sign in
+//! `collab login codex`: Sign in
 //! with ChatGPT for an OpenAI member, as OpenAI's pages have it
 //! (developers.openai.com/siwc/token-sharing-open-source: sign-in,
 //! token-reference, profiles-and-sessions, errors-and-recovery,
@@ -97,12 +97,12 @@ struct Record {
     #[serde(skip_serializing_if = "Option::is_none")]
     saved_at: Option<String>,
     /// When this sign-in was made; a refresh keeps it. What the service
-    /// said of a tool is kept by it (task 985).
+    /// said of a tool is kept by it.
     #[serde(skip_serializing_if = "Option::is_none")]
     signed_in_at: Option<String>,
     /// When the person signed out (`collab logout codex`, /logout): a
-    /// refresh the server refused signs out too, but does not write it
-    /// (task 1007). A new sign-in takes it away.
+    /// refresh the server refused signs out too, but does not write it.
+    /// A new sign-in takes it away.
     #[serde(skip_serializing_if = "Option::is_none")]
     signed_out_at: Option<String>,
 }
@@ -558,7 +558,7 @@ fn listener(port: u16) -> Result<TcpListener, String> {
 }
 
 /// Where the sign-in is kept: a test's own collab home, as models::kept:
-/// the user's sign-in, or its absence, never reaches a test (task 1005).
+/// the user's sign-in, or its absence, never reaches a test.
 fn kept() -> Result<Store, String> {
     #[cfg(test)]
     return Ok(Store { dir: super::models::HOME.with_borrow(Clone::clone).ok_or("a test sets no collab home")?, issuer: ISSUER.to_owned() });
@@ -576,9 +576,8 @@ pub(in crate::harness) fn has_token() -> Result<bool, String> {
 }
 
 /// Whether the person signed out, and did not sign in since: not a
-/// sign-in that ended on its own (task 1007). None kept is signed out
-/// too: a member moved off the codex wrapper waits for the first sign-in
-/// (astra #11020).
+/// sign-in that ended on its own. None kept is signed out
+/// too: a member moved off the codex wrapper waits for the first sign-in.
 pub(in crate::harness) fn signed_out() -> Result<bool, String> {
     Ok(kept()?.read()?.is_none_or(|r| r.access_token.is_none() && r.signed_out_at.is_some()))
 }
@@ -642,7 +641,7 @@ fn list_models_with(
         return Err(http::Error::Stopped.to_string());
     }
     // the models the plan lists, once: a failure keeps the sign-in, and
-    // the list kept before when it is the same person's (fable #9487)
+    // the list kept before when it is the same person's
     if store.read()?.is_some_and(|r| r.scopes.iter().any(|s| s == DIRECT)) {
         let listed = list();
         if stop.load(Ordering::Relaxed) {
@@ -756,7 +755,7 @@ fn sign_in_with(
 
 /// What the person does, in order: with a browser here, only sign in; with
 /// none, the address goes to a browser elsewhere and its answer comes back
-/// pasted: the one way shown (fable #9393).
+/// pasted: the one way shown.
 fn steps(url: &str, port: u16, opened: bool) -> String {
     let first = if opened {
         "Continue with ChatGPT. A browser opened the sign-in page. If none did, or the browser is on another machine, do these steps:"
@@ -959,7 +958,7 @@ impl Login for Signed {
     }
 
     /// The time the sign-in was made: a new `collab login codex` is a new
-    /// one. A sign-in made before task 985 has none, and is "".
+    /// one. An older sign-in has none, and is "".
     fn sign_in(&self) -> Option<String> {
         Some(self.rec.signed_in_at.clone().unwrap_or_default())
     }

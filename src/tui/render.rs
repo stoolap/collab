@@ -116,7 +116,7 @@ pub(super) fn actor(p: &Posted) -> Option<&str> {
 }
 
 /// Keeps what a task's requests used, one metric each, the same for every
-/// harness; none when it made no request (task 952).
+/// harness; none when it made no request.
 pub(super) fn used(hub: &Hub, task: i64, [n, input, cached, output]: [u64; 4]) -> stoolap::Result<()> {
     if n == 0 {
         return Ok(());
@@ -241,7 +241,7 @@ pub(super) fn ref_style(style: &str) -> Style {
 /// The blue tern's dark theme gives the welcome's logo (#00b4ff).
 pub(super) const LOGO_BLUE: Color = Color::Rgb(0x00, 0xb4, 0xff);
 
-/// collab's mark, the bloom of logo.svg (semih #5668, #5698): each of its
+/// collab's mark, the bloom of logo.svg: each of its
 /// dots a filled disc as big as the svg draws it, in half blocks, so the
 /// spiral reads as one shape; in blues paler at the centre, only the first
 /// `shown` from the centre out, so it blooms. 25 columns by 13 rows.
@@ -278,8 +278,7 @@ pub(super) fn logo(shown: usize) -> Vec<Line<'static>> {
         .collect()
 }
 
-/// "collab" in letters four rows tall, under the welcome's logo (semih
-/// #5774): each letter eight pixels high, two to a cell in half blocks.
+/// "collab" in letters four rows tall, under the welcome's logo: each letter eight pixels high, two to a cell in half blocks.
 pub(super) fn big_name() -> Vec<Line<'static>> {
     const C: [&str; 8] = ["....", "....", "....", ".###", "#...", "#...", "#...", ".###"];
     const O: [&str; 8] = ["....", "....", "....", ".##.", "#..#", "#..#", "#..#", ".##."];
@@ -313,7 +312,7 @@ pub(super) fn logo_shown(ms: u128) -> usize {
     (ms / 34) as usize + 1
 }
 
-/// The working spinner, as tern's (semih #5783): the logo's bloom on a
+/// The working spinner, as tern's: the logo's bloom on a
 /// round disc of braille dots. They light one by one from the centre out in
 /// the golden-angle spiral's order, then go out in the same order, a round
 /// each 1.6s; each is lit 0.88s, longer than the lighting takes to reach
@@ -388,7 +387,7 @@ pub(super) fn shade(n: u32, most: u32) -> &'static str {
 
 /// A panel's title or key hint, " a · b · c ", on a border `w` cells wide:
 /// its last parts go whole till it fits between the corners, so it is not
-/// cut mid-word nor run into one (Fable #12).
+/// cut mid-word nor run into one.
 pub(super) fn hint(s: &str, w: u16) -> String {
     let mut s = s.trim().to_owned();
     while Span::raw(&s).width() + 4 > w as usize
@@ -497,7 +496,7 @@ pub(super) fn activity(a: &Agent) -> String {
     match a.status {
         Status::NotStarted | Status::Idle | Status::Exited if a.signed_out => "signed out".to_owned(),
         Status::NotStarted => "not started".to_owned(),
-        // a compaction before its turn's first request too (task 1019)
+        // a compaction before its turn's first request too
         Status::Idle | Status::Working if a.doing_since.is_some() => a.doing.clone().unwrap_or_default(),
         Status::Idle => "idle".to_owned(),
         Status::Working => a.doing.clone().unwrap_or_else(|| "thinking".into()),
@@ -508,7 +507,7 @@ pub(super) fn activity(a: &Agent) -> String {
 }
 
 /// Tokens as Claude Code's /context writes them, "823", "14.6k", "1m": the
-/// Context list, a card and a /context table say a size alike (task 1011).
+/// Context list, a card and a /context table say a size alike.
 pub(crate) fn k(n: u64) -> String {
     // in tenths of its unit, rounded: one string, no float
     let (tenths, unit) = match n {
@@ -572,7 +571,7 @@ pub(super) fn stat_spans(stat: &str) -> Vec<Span<'static>> {
 /// The grounds of a diff's added and removed lines, under their colours.
 pub(super) const ADD_BG: Color = Color::Rgb(22, 62, 34);
 pub(super) const DEL_BG: Color = Color::Rgb(72, 24, 28);
-/// The same on a light terminal, where the text is dark (bob, task 672).
+/// The same on a light terminal, where the text is dark.
 pub(super) const LIGHT_ADD_BG: Color = Color::Rgb(214, 244, 220);
 pub(super) const LIGHT_DEL_BG: Color = Color::Rgb(252, 222, 224);
 
@@ -730,9 +729,9 @@ pub(super) fn picker(head: Line<'static>, text: &str, options: &[impl AsRef<str>
 
 /// A picker's lines in `h` rows: past them, the options' rows are cut to
 /// those around the ❯ and a "… N more" row, so its head and its keys stay
-/// (on a short terminal the keys were cut, semih #5997). Its blank rows go
+/// (on a short terminal the keys were cut). Its blank rows go
 /// first, and where even one option and its "… more" do not fit, the
-/// question's later rows, then the rule (Fable #3).
+/// question's later rows, then the rule.
 pub(super) fn fit(mut lines: Vec<(Line<'static>, Option<usize>)>, h: usize) -> Vec<(Line<'static>, Option<usize>)> {
     while lines.len() > h
         && let Some(b) = lines.iter().rposition(|l| l.1.is_none() && l.0.width() == 0)

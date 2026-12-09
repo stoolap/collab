@@ -13,7 +13,7 @@
 // limitations under the License.
 
 //! The programs a member runs, each behind `Harness`: collab asks every
-//! member the same, and a new program is one more module (semih #7507).
+//! member the same, and a new program is one more module.
 //! What each says back is read into `AgentEvent`s, which the rest of
 //! collab reads alone.
 
@@ -75,13 +75,13 @@ pub enum Kind {
     /// A pick kept from the codex wrapper: it starts not, and collab moves
     /// it to OpenAI at its start (tasks 1030, 1031).
     Wrapper,
-    /// OpenAI's models run by collab itself, no program (task 867).
+    /// OpenAI's models run by collab itself, no program.
     OpenAi,
 }
 
 /// The codex wrapper's picks, read only to move them to OpenAI. Its prefix
 /// is collab's own, never shown nor typed: the old picks file's "openai/X"
-/// is read as "codex/X" (task 1039).
+/// is read as "codex/X".
 const WRAPPER: Features = Features {
     prefix: "codex/",
     icon: "provider:openai",
@@ -112,7 +112,7 @@ impl Kind {
 
     /// What runs `model`, by its company: "openai/…" (or its old alias)
     /// collab, "codex/…" the wrapper, which starts not; any
-    /// other, "anthropic/…" or a bare "opus", Claude Code (semih #7321).
+    /// other, "anthropic/…" or a bare "opus", Claude Code.
     pub fn of(model: Option<&str>) -> Kind {
         match model {
             Some(m) if m.starts_with(crate::store::openai_migration::OLD_MODEL) => Kind::OpenAi,
@@ -122,8 +122,8 @@ impl Kind {
     }
 }
 
-/// A model as collab runs it for OpenAI: the wrapper's "codex/X" (task
-/// 1030) and the old OpenAI alias are "openai/X"; any other is itself.
+/// A model as collab runs it for OpenAI: the wrapper's "codex/X" and
+/// the old OpenAI alias are "openai/X"; any other is itself.
 pub fn openai_of(model: &str) -> std::borrow::Cow<'_, str> {
     match model.strip_prefix(WRAPPER.prefix).or_else(|| model.strip_prefix(crate::store::openai_migration::OLD_MODEL)) {
         Some(name) => format!("{}{name}", openai::member::FEATURES.prefix).into(),
@@ -131,7 +131,7 @@ pub fn openai_of(model: &str) -> std::borrow::Cow<'_, str> {
     }
 }
 
-/// A model as the picks file before task 1039 kept it: its old alias is
+/// A model as the old picks file kept it: its old alias is
 /// "openai/X", and its "openai/X" the wrapper's, "codex/X".
 pub fn of_old_picks(model: &str) -> String {
     match model.strip_prefix(openai::member::FEATURES.prefix) {
@@ -185,7 +185,7 @@ pub struct Features {
     pub versions: &'static [(&'static str, &'static str)],
     pub bare_aliases: bool,
     /// Its compaction keeps a wake's text whole: a review's diff comes as
-    /// the command that shows it, not in the wake (Fable #7819 2.1).
+    /// the command that shows it, not in the wake.
     pub diff_by_command: bool,
     pub plan_price: Option<&'static str>,
     pub plan_mode_tool: bool,
@@ -207,8 +207,7 @@ pub enum SideRun {
 
 impl SideRun {
     /// Runs it to its answer. A command runs in a group of its own: when
-    /// `stop` is set (collab closes), the group is killed and waited for
-    /// (astra on task 1092).
+    /// `stop` is set (collab closes), the group is killed and waited for.
     pub fn run(self, stop: &AtomicBool) -> io::Result<SideAnswer> {
         let closing = || io::Error::new(io::ErrorKind::Interrupted, "collab is closing");
         match self {
@@ -280,8 +279,7 @@ pub(super) fn side_prompt(side: &SideQuestion) -> String {
     prompt
 }
 
-/// What asks a member for `human`'s next message, after its turn (task 978;
-/// fable #9997).
+/// What asks a member for `human`'s next message, after its turn.
 pub(super) fn suggest_prompt(human: &str) -> String {
     format!(
         "[collab] Do not answer this message and do not use a tool. Write the next message that @{human} will probably send to you. \
@@ -324,7 +322,7 @@ impl Kind {
     pub fn start(self, l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<Started> {
         match self {
             Kind::Claude => claude::start(l, ix, tx),
-            // the wrapper starts no more: its members run on OpenAI (task 1030)
+            // the wrapper starts no more: its members run on OpenAI
             Kind::Wrapper => Err(io::Error::other(format!("@{} is on the codex wrapper, which collab no longer starts. Restart collab to move it.", l.name))),
             Kind::OpenAi => openai::member::start(l, ix, tx),
         }
@@ -352,8 +350,7 @@ pub(crate) fn hook_command(exe: &Path, data: &Path, name: &str) -> String {
 }
 
 /// Member `name`'s own environment, a KEY=VALUE a line in env/<name> in the
-/// data: a trial on one member, such as a shorter prompt cache (Fable #6921
-/// §2); a shell's `export X=1` and `X = 1` read as X=1 (Fable via semih #7099).
+/// data: a trial on one member, such as a shorter prompt cache; a shell's `export X=1` and `X = 1` read as X=1.
 pub(crate) fn own_env(cmd: &mut Command, paths: &Paths, name: &str) {
     for l in std::fs::read_to_string(paths.data.join("env").join(name)).unwrap_or_default().lines() {
         let l = l.trim();
@@ -371,7 +368,7 @@ pub struct Turn<'a> {
     /// Its plan waits for approval: the turn is in plan mode.
     pub planning: bool,
     /// The person whose message starts the turn: a member that makes its
-    /// own suggestions guesses their next message after it (task 978).
+    /// own suggestions guesses their next message after it.
     pub suggest: Option<&'a str>,
 }
 

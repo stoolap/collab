@@ -19,7 +19,7 @@ use super::*;
 impl App {
     /// collab's notice that a plan now waits for the person: the plan post
     /// itself is for them from now, in My messages with its Approve, as no
-    /// member posts them a second message for it (semih #6513). Its entry.
+    /// member posts them a second message for it. Its entry.
     pub(super) fn plan_waits(&mut self, body: &str, about: &crate::store::About) -> Option<usize> {
         if about.step.as_deref() != Some(crate::runtime::server::PLAN_WAITS) {
             return None;
@@ -140,15 +140,15 @@ impl App {
         // wake the members mentioned, other than the author; the user's
         // message that mentions no one is for everyone, and wakes the
         // advisors first when one runs: they plan it and add its tasks, the
-        // others read it in their next read (semih #8973, fable #8993).
+        // others read it in their next read.
         // The hub names such a message "all" for the waits (hub.rs post),
         // as it names one that says @all: only the latter's body addresses
-        // someone (#9253); one with no @ is read no further
+        // someone; one with no @ is read no further
         let to_all = |p: &Posted| p.mentions.iter().any(|m| m == "all") && (!p.body.contains('@') || !self.hub.addresses(&p.body));
         let all = p.author == human && (p.mentions.is_empty() || to_all(&p));
         // a member's design that mentions no one is for the advisors
         // alone: it wakes no one when none runs, nor when its author is
-        // one, whose design is for the others to read (plan #9215)
+        // one, whose design is for the others to read
         let design = p.kind == "design" && p.author != human && p.mentions.is_empty();
         let mut targets: Vec<usize> = if all || design { (0..self.agents.len()).collect() } else { Vec::new() };
         targets.retain(|&i| !self.agents[i].removed);
@@ -191,7 +191,7 @@ impl App {
             text.push_str(plan_it);
             text.push_str(agents::READ_FIRST);
             // the person's own post: a turn they may want a next message
-            // after; collab's wakes cost a guess for no one (fable #9972)
+            // after; collab's wakes cost a guess for no one
             if p.author == human {
                 self.agents[i].asked.push((p.id, human.clone()));
             }
@@ -319,8 +319,7 @@ impl App {
         }
         // what it cost and used: Claude Code and Codex count a turn's only
         // at its end, so a done in a turn is costed when that turn ends; a
-        // start rebuilds what the claims before it cost (tasks 943, 952,
-        // 1093)
+        // start rebuilds what the claims before it cost
         self.unpriced.push((who.to_owned(), id, ix, p.id));
         if idle {
             self.costed(who);
@@ -331,7 +330,7 @@ impl App {
     /// claims, give-backs and kept parts before this start left them: a
     /// receipt keeps them live only in memory. A give-back with no part
     /// kept ended in the run before or never had a price: its task's cost
-    /// is not known (task 1093).
+    /// is not known.
     pub(super) fn reclaim(&mut self) {
         let (held, parts) = match self.hub.read(|s| s.held_claims()) {
             Ok(held) => held,
@@ -365,7 +364,7 @@ impl App {
             match h.kind {
                 HeldKind::Claim | HeldKind::Busy => match mine {
                     Some(o) => (o.order, o.done) = (order, false),
-                    // how it paid then is not kept (task 1094); a give-back
+                    // how it paid then is not kept; a give-back
                     // not seen ends at this claim
                     None => gave = c.owner.replace(Part::new(&h.who, before.0, (Paid::Unknown, 0), order)).zip(h.at),
                 },
@@ -426,7 +425,7 @@ impl App {
     /// Member `who`'s turn ended at `spent` (none: it left or has no
     /// price): the parts it gave back end, each kept with its task as a
     /// COST_PART, and a done that waited for the last of its task's goes
-    /// out (task 1093).
+    /// out.
     pub(super) fn end_parts(&mut self, who: &str, spent: Option<f64>, on_plan: bool) {
         // the common case: none given back
         if !self.given.iter().any(|g| g.1.who == who) {
@@ -456,10 +455,10 @@ impl App {
         }
     }
 
-    /// How member `who` pays now (task 1094), and how many times that
+    /// How member `who` pays now, and how many times that
     /// changed since collab started: a part that sees a change is Mixed.
     /// An OpenAI member by the key or the plan collab uses; a Claude
-    /// member by its init's `apiKeySource` and its login (task 1114), not
+    /// member by its init's `apiKeySource` and its login, not
     /// known before them.
     pub(super) fn paid_now(&mut self, who: &str) -> (Paid, u32) {
         let Some(a) = self.agents.iter().find(|a| a.name == who) else { return (Paid::Unknown, 0) };
@@ -513,7 +512,7 @@ impl App {
             let (cost, paid) = (c.earlier + own, c.paid.map_or(paid, |p| p.and(paid)));
             // kept with the task too, to weigh a change to what members
             // spend, with how it was paid: a budget weighs a member's
-            // spend by the tasks paid as it pays (task 1094)
+            // spend by the tasks paid as it pays
             let _ = self.hub.add_metric(id, SYSTEM, "cost", cost, Some("$"), None, paid.note());
             // its card, unless dropped from the stream since; one paid
             // both ways in the words Spend uses
@@ -529,7 +528,7 @@ impl App {
     /// What task `id` has cost while member `who` holds it: the parts
     /// ended, the ones given back still running and its own; none when
     /// another holds it or a part is not known. With how its parts were
-    /// paid as one (task 1094).
+    /// paid as one.
     fn task_cost(&mut self, id: i64, who: &str) -> Option<Priced> {
         let mut gave = Vec::new();
         for (_, given) in self.given.iter().filter(|g| g.0 == id) {
@@ -555,7 +554,7 @@ impl App {
 
     /// Member `who` works on the part it holds not in review that it
     /// claimed or had sent back last, from the turn end `end`; its other
-    /// parts wait from there (task 1103).
+    /// parts wait from there.
     fn work_on(&mut self, who: &str, end: store::TurnEnd) {
         let mine = || self.claims.values().filter_map(|c| c.owner.as_ref()).filter(|o| o.who == who);
         let work = mine().filter(|o| !o.done).map(|o| o.order).max();
@@ -566,7 +565,7 @@ impl App {
 
     /// Task `id` sent back to its owner `who`: it works on it again, from
     /// its last turn end or, in a turn with a done or a give-back, from
-    /// that turn's end (task 1103).
+    /// that turn's end.
     fn sent_back(&mut self, who: &str, id: i64) {
         let Some(o) = self.claims.get_mut(&id).and_then(|c| c.owner.as_mut()).filter(|o| o.who == who) else { return };
         self.works += 1;
@@ -580,7 +579,7 @@ impl App {
     }
 
     /// A plan's member `i`: what openai_requests holds of its session, its
-    /// card's tokens (task 943).
+    /// card's tokens.
     pub(super) fn tokens(&mut self, i: usize) {
         let a = &self.agents[i];
         if a.harness.features().plan_price.is_none() {
@@ -598,8 +597,8 @@ impl App {
         }
     }
 
-    /// Whether Claude member `i`'s turn that ends paid the API (task
-    /// 1112): only when it paid so as it started and now, with no change
+    /// Whether Claude member `i`'s turn that ends paid the API:
+    /// only when it paid so as it started and now, with no change
     /// in it; none for another member. Read before its end can start its
     /// next turn.
     pub(super) fn turn_paid_api(&mut self, i: usize) -> Option<bool> {
@@ -615,7 +614,7 @@ impl App {
     /// Keeps member `i`'s turn as it ended, so a restart carries on from
     /// it: its spend, its context and what its requests used.
     /// Keeps member i's turn, and adds its spend to today's on the Spend
-    /// sheet: the days are read in all only as collab starts (task 1001).
+    /// sheet: the days are read in all only as collab starts.
     /// `api`: whether a Claude member's turn paid the API (turn_paid_api).
     pub(super) fn keep_turn(&mut self, i: usize, api: Option<bool>) {
         let a = &mut self.agents[i];
@@ -628,7 +627,7 @@ impl App {
                 }
                 let name = &self.agents[i].name;
                 // after the turn's own time: a task's tokens are the turns
-                // after one of its member's turn ends (task 1103)
+                // after one of its member's turn ends
                 let now = chrono::Utc::now();
                 self.ended.insert(name.clone(), now);
                 // the turn an /assign came in ended before its notice
@@ -698,7 +697,7 @@ impl App {
         // weighed by the tasks paid as it pays now: a plan's estimates and
         // a key's dollars are not one scale; a mixed task, one from before
         // collab kept how it was paid and a member's own `cost` metric are
-        // in no median (task 1094)
+        // in no median
         let name = self.agents[i].name.clone();
         let paid = match self.paid_now(&name).0 {
             paid @ (Paid::Api | Paid::Plan) => paid,
@@ -747,7 +746,7 @@ impl App {
 
     /// Tells the hub how each member's turns are paid, for picking: called
     /// when the members, a model, an init or a login change, not each
-    /// frame (task 1122).
+    /// frame.
     pub(super) fn tell_pays(&self) {
         self.hub.set_pays(self.agents.iter().filter(|a| !a.removed).map(|a| (a.name.clone(), spend::pays(a))).collect());
     }
@@ -887,7 +886,7 @@ impl App {
         let Some(e) = self.entries.get_mut(ix).filter(|e| e.topic == "failed" || e.topic == "btw failed") else { return };
         let Some(i) = e.agent.filter(|&i| !self.agents[i].removed) else { return };
         // a side question's: it is asked again aside, and the member's
-        // conversation is told nothing (astra #9902)
+        // conversation is told nothing
         if e.topic == "btw failed" {
             e.topic = "btw retried".into();
             let ask = format!("@{} {}", self.agents[i].name, e.text);
@@ -960,7 +959,7 @@ impl App {
             return;
         }
         // signed out on purpose, here or outside: it waits for the sign-in;
-        // only the person's own message opens the window (fable #10488);
+        // only the person's own message opens the window;
         // a sign-in outside sends what waits with the next message to one
         let provider = self.provider_of(i);
         if provider.is_some() {

@@ -107,7 +107,7 @@ impl App {
             _ => {}
         }
         // a conversation opened reads from its newest line; left, its row
-        // on the list is the one picked (semih #7730)
+        // on the list is the one picked
         let row = match (self.reading, i) {
             (Some(r), None) => {
                 let thread = self.thread(r);
@@ -130,7 +130,7 @@ impl App {
     }
 
     /// Whether `body` answers a post of the person's (its re://N): a
-    /// member's answer to them is to them, an @name or not (semih #5831).
+    /// member's answer to them is to them, an @name or not.
     pub(in crate::tui) fn answers_mine(&self, body: &str) -> bool {
         answers(body).is_some_and(|n| self.entries.iter().any(|e| e.post == n && e.kind == Kind::Mine))
     }
@@ -278,7 +278,7 @@ impl App {
         let picked = members.iter().find(|a| a.name == self.context_pick).or(members.first());
         let mut preview: Vec<Node<Msg>> = Vec::new();
         if let Some(a) = picked {
-            // an OpenAI member's: its last request's tokens (task 992)
+            // an OpenAI member's: its last request's tokens
             let requested = super::super::requested(a, self.route(a));
             let saved = self.usages.get(&a.name).filter(|_| a.harness.features().context).or(requested.as_ref());
             let wait = match a.status {

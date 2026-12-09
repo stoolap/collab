@@ -347,7 +347,7 @@ impl App {
             }
             Kind::Info if e.topic == "spawn models" => {
                 lines.push(Line::from(vec![pad(), Span::raw(e.text.clone())]));
-                // the sign-ins needed when it was said (task 1017)
+                // the sign-ins needed when it was said
                 for provider in e.detail.split(' ').filter_map(crate::harness::sign_in::Provider::named) {
                     let mut line = Line::from(pad());
                     let (label, hit) = button(&line, provider.button(), Msg::SignIn(provider), lines.len());
@@ -388,7 +388,7 @@ impl App {
                     buttons.push(hit);
                 }
                 // the plan's usage page, whole on its own line: the cut
-                // reason above hides it (astra #9902)
+                // reason above hides it
                 if e.detail.contains(crate::harness::openai::MANAGE_USAGE) {
                     let mut usage = vec![pad()];
                     usage.push(Span::styled(format!("{}: ", crate::harness::openai::MANAGE_USAGE_LABEL), dim));

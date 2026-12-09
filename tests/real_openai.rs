@@ -12,15 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! An OpenAI member on the live service (task 922, semih #9173): a small
+//! An OpenAI member on the live service: a small
 //! turn with one shell call, then a second turn for the prompt cache. It
 //! uses the Sign in with ChatGPT login (`collab login codex`) and the
 //! plan's quota on api.openai.com, so it runs only when asked:
 //! `cargo test --test real_openai -- --ignored`. The record here is still
-//! the one from the ChatGPT backend (task 922); the next pilot run on
-//! api.openai.com records it again (task 933). The
-//! pilot's requests are counted over all its runs (#9176): each run needs
-//! semih's OK for its requests, and a run that fails is fixed against the
+//! the one from the ChatGPT backend; the next pilot run on
+//! api.openai.com records it again. The
+//! pilot's requests are counted over all its runs: each run needs
+//! the user's OK for its requests, and a run that fails is fixed against the
 //! record, not run again.
 //!
 //! The member's requests go through a local proxy, which sends them on to
@@ -40,7 +40,7 @@ use collab::harness::openai::auth::Route;
 use collab::harness::openai::responses::{self, Event};
 use serde_json::{Map, Value};
 
-/// The plan's limit headers that the ChatGPT backend sent (task 922); a
+/// The plan's limit headers that the ChatGPT backend sent; a
 /// record keeps them, to show whether api.openai.com sends them too.
 const LIMITS: [&str; 7] = [
     "x-codex-primary-used-percent",
@@ -172,8 +172,8 @@ mod live {
     const MODEL: &str = "openai/gpt-6-luna";
     /// The live requests one run may send, the models' GET at the
     /// member's start and its turns' requests together; 0: no run is
-    /// approved. Each run needs semih's OK for a count (#9456, #9457).
-    /// Task 939's run sent the GET and 5: the brief has turn 1 call read
+    /// approved. Each run needs the user's OK for a count.
+    /// A live run sent the GET and 5: the brief has turn 1 call read
     /// and query before the shell.
     const BUDGET: usize = 0;
 
@@ -218,7 +218,7 @@ mod live {
     }
 
     /// An answer after which the run stops, GET's or POST's: a 401, a 403
-    /// or a subscription_sharing_* error (task 937).
+    /// or a subscription_sharing_* error.
     fn refusal(status: u16, answer: &[u8]) -> bool {
         matches!(status, 401 | 403) || answer.windows(21).any(|w| w == b"subscription_sharing_")
     }
@@ -280,7 +280,7 @@ mod live {
                     let mut body = vec![0; len];
                     rd.read_exact(&mut body).unwrap();
                     // after a 401, a 403 or a subscription_sharing_* error
-                    // the run stops: no request goes again (task 937)
+                    // the run stops: no request goes again
                     if halt.load(Ordering::SeqCst) {
                         let _ = s.write_all(b"HTTP/1.1 429 Too Many Requests\r\nconnection: close\r\n\r\nthe run stopped on a refusal");
                         continue;
@@ -346,7 +346,7 @@ mod live {
 
     /// The proxy's answers, redacted, written in the directory as the
     /// record when the run ends, a failed run too: a failure is fixed
-    /// against the record, not by a second run (task 937).
+    /// against the record, not by a second run.
     struct Record<'a>(&'a Proxy, PathBuf);
 
     impl Drop for Record<'_> {
@@ -394,7 +394,7 @@ mod live {
     }
 
     /// No live request: the proxy sends the member's token on as it came,
-    /// the models' GET as one GET (task 941) and a turn's POST as a POST,
+    /// the models' GET as one GET and a turn's POST as a POST,
     /// counts both against the run's most, and what it keeps for the
     /// record holds no token: the models' fields to their file, the POST's
     /// answer to `answers`.
@@ -559,7 +559,7 @@ mod live {
         // signed in, else the run stops before any request
         auth::signed_in().unwrap_or_else(|why| panic!("{why}"));
 
-        // the models the account lists (fable #9434) come with the
+        // the models the account lists come with the
         // member's start, one GET through the proxy, which records them
         let proxy = Proxy::start(service.into(), most, fixtures().with_file_name("openai_models.json"));
         let _record = Record(&proxy, fixtures());
@@ -581,7 +581,7 @@ mod live {
         let opts = Options { model: None, permission_mode: None, human: "user".into(), resume: Vec::new(), name: None, hub: Some(hub) };
         let mut a = Agent::new("alice", root, None, None);
         a.model = Some(MODEL.into());
-        // low effort sent no reasoning item (task 937)
+        // low effort sent no reasoning item
         a.effort = Some("medium".into());
         a.harness = Kind::of(a.model.as_deref());
         assert_eq!(a.harness, Kind::OpenAi);
@@ -614,7 +614,7 @@ mod live {
 
         // no compaction: this path refuses compaction_trigger (HTTP 400,
         // subscription_sharing_unsupported_capability, param input; the
-        // first run of task 937)
+        // first live run)
         a.kill();
 
         // the member reads an answer's end before the service closes it:
@@ -645,7 +645,7 @@ mod live {
         }
         println!("real_openai: {} requests, input {} cached {} output {}", answers.len(), total.0, total.1, total.2);
         // turn 2 reads the cache that turn 1's first request wrote; within
-        // a turn, requests a second apart read none (task 939's run:
+        // a turn, requests a second apart read none (a live run:
         // [0, 0, 0, 0, 4224])
         let cached: Vec<u64> = answers.iter().map(|a| usage(split(a).1).1).collect();
         assert!(cached.last().is_some_and(|&c| c > 0), "the prompt cache read per request: {cached:?}");

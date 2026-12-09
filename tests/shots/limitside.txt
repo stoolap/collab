@@ -1,5 +1,5 @@
-# A side question the ChatGPT plan's usage limit refuses (task 958, astra
-# #9902), with MODEL=openai/gpt-6.2-sol: limitside.py answers ann's turn,
+# A side question the ChatGPT plan's usage limit refuses, with
+# MODEL=openai/gpt-6.2-sol: limitside.py answers ann's turn,
 # then refuses the /btw with subscription_sharing_usage_limit_exceeded. The
 # side answer's failed line has Retry, which asks it again aside, and the
 # Manage usage address whole

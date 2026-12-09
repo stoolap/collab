@@ -1,5 +1,5 @@
 # A member's card names the task it holds by its number alone, the model's
-# name whole beside it (task 1034, semih #11022). MODEL=openai/gpt-6.2-sol
+# name whole beside it. MODEL=openai/gpt-6.2-sol
 # with MEMBERS=ann,sol,astra (three cards) or ann,sol,astra,dan,eve,fay
 # (narrow cards). All runners are fake; the dots open the tray.
 size 1600 700

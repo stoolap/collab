@@ -24,7 +24,7 @@ impl App {
         // as before 359 every one was
         self.hub
             .measured(|all| {
-                // one pass over them: there can be 100k (task 1002)
+                // one pass over them: there can be 100k
                 let (mut merges, mut tasks) = (Vec::new(), Vec::new());
                 for m in all.iter().filter(|m| m.last > 0.0) {
                     match m.name.as_str() {
@@ -90,8 +90,8 @@ impl App {
         }
         if merges.len() > 1 {
             // in task order, the last MERGE_POINTS, as the terminal's line
-            // has the last that fit: each point is a node a frame (task
-            // 1002); an old task merged late is left out with the rest
+            // has the last that fit: each point is a node a frame; an old
+            // task merged late is left out with the rest
             let shown = &merges[merges.len().saturating_sub(MERGE_POINTS)..];
             let points: Vec<_> = shown.iter().map(|&value| ui::Point { value, ..ui::Point::default() }).collect();
             let last = if shown.len() < merges.len() { format!(", the {} highest-numbered tasks", shown.len()) } else { String::new() };

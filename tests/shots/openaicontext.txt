@@ -1,4 +1,4 @@
-# The Context sheet of OpenAI members (task 992), with
+# The Context sheet of OpenAI members, with
 # MODEL=openai/gpt-6.2-sol: ann's fake turn has a long model name, and her
 # row shows her last request's tokens; bob sent none yet.
 type "/model @ann openai/gpt-daybreak-blue-latest"
@@ -14,7 +14,7 @@ shot ann
 key Down
 settle 1
 shot bob
-# compacted, ann's size comes with her next request (task 1012)
+# compacted, ann's size comes with her next request
 key Escape
 settle 1
 type "/compact @ann"

@@ -14,7 +14,7 @@
 
 //! An OpenAI member's command collab died under: at collab's next start,
 //! before any member resumes, each command kept as started is looked at
-//! (plan #8608, part 3). Only a group proven its own is killed: its leader
+//! Only a group proven its own is killed: its leader
 //! alive, started when it was kept; else it is left and the member told.
 //! On Windows the job of a command ends with collab (`proc`), so none is
 //! left to look at.
@@ -51,7 +51,7 @@ impl Swept {
 
 /// Linux counts a start in ticks since boot, the same again after a reboot
 /// for an early process: the low 40 bits hold them (348 years at 100 Hz),
-/// the bits above this boot's (opus #8660).
+/// the bits above this boot's.
 #[cfg(target_os = "linux")]
 const TICKS: u32 = 40;
 

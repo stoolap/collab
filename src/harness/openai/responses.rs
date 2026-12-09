@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! One streamed call to the Responses API (semih #8684): its server-sent
+//! One streamed call to the Responses API: its server-sent
 //! events read a line at a time, each told as it comes, borrowed from the
 //! line read, so text and items cost no copy of their own.
 
@@ -42,20 +42,20 @@ pub enum Event<'a> {
     /// The code of the error the service refused or failed the request
     /// with ("subscription_sharing_…", "rate_limit_exceeded"), as it named it.
     Code(&'a str),
-    /// The plan's usage limits, when the answer's head said them (task
-    /// 980), after its status.
+    /// The plan's usage limits, when the answer's head said them,
+    /// after its status.
     Limits(Vec<Limit>),
     /// API limits are separate from ChatGPT plan usage.
     ApiLimits(ApiLimits),
-    /// Why an API response failed, for the local log only (task 1062).
+    /// Why an API response failed, for the local log only.
     ApiFailure(Box<ApiFailure>),
     /// A boundary from the caller's retry loop, not a service event.
     ApiAttempt(crate::runtime::agents::ApiAttempt),
 }
 
-/// What the service said of a failed API response: the local log keeps it
-/// (task 1062). Each text is plain (`plain`): no free text of the service,
-/// which may quote the request, is kept (astra #11498).
+/// What the service said of a failed API response: the local log keeps it.
+/// Each text is plain (`plain`): no free text of the service,
+/// which may quote the request, is kept.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ApiFailure {
     /// "http" for a refusal before the stream, "eof" or "cut" for a stream
@@ -73,7 +73,7 @@ pub struct ApiFailure {
     pub try_no: u32,
     pub retried: bool,
     /// The fields the service sent that are not kept: "had no code" and
-    /// "had one not kept" differ (fable #11506).
+    /// "had one not kept" differ.
     pub dropped: Vec<&'static str>,
     /// How long the service's message was; its text is not kept.
     pub message_bytes: usize,
@@ -156,7 +156,7 @@ impl ApiFailure {
 
     /// Each text the service may have echoed, gone: one that holds `key`
     /// or is part of it, and one found in `request` unless the API names
-    /// it (KNOWN). A prompt or an item is never kept (astra #11503).
+    /// it (KNOWN). A prompt or an item is never kept.
     pub fn drop_echoes(&mut self, key: &str, request: &[u8]) {
         let ApiFailure { code, kind, reason, request_id, dropped, .. } = self;
         let mut fields = [("code", code), ("type", kind), ("reason", reason), ("request_id", request_id)];
@@ -283,8 +283,7 @@ const NO_PART: &str = "a part of the request";
 
 /// Whether a 400 that says `why` (its meaning) can be for an image in the
 /// input: it names an image, or the plan's refusal names no part. One that
-/// names another part (tools[2], input[0].encrypted_content) is not (astra
-/// #10192, #10217).
+/// names another part (tools[2], input[0].encrypted_content) is not.
 pub(super) fn for_images(why: &str) -> bool {
     match why.strip_prefix(UNSUPPORTED) {
         Some(part) => part.starts_with(NO_PART) || part.split(':').next().is_some_and(|p| p.to_ascii_lowercase().contains("image")),
@@ -294,7 +293,7 @@ pub(super) fn for_images(why: &str) -> bool {
 
 /// Whether a 400 that says `why` (its meaning) is for the web search
 /// tool: the plan's refusal names its place in the tools, or the text
-/// names it (task 985).
+/// names it.
 pub(super) fn for_web(why: &str) -> bool {
     match why.strip_prefix(UNSUPPORTED) {
         Some(part) => part.starts_with(super::turn::WEB_AT),
@@ -303,8 +302,8 @@ pub(super) fn for_web(why: &str) -> bool {
 }
 
 /// The headers kept of an answer: its request's name, then the plan's
-/// usage of each window, as codex-rs codex-api rate_limits.rs reads them
-/// (task 980). Today's answers have none of the usage ones (claude #9991).
+/// usage of each window, as codex-rs codex-api rate_limits.rs reads them.
+/// Today's answers have none of the usage ones.
 const KEEP: [&str; 7] = [
     REQUEST_ID,
     "x-codex-primary-used-percent",
@@ -336,13 +335,12 @@ fn limits(res: &http::Response) -> Vec<Limit> {
         .collect()
 }
 
-/// How an OpenAI member's usage limit's name starts (task 980). It keeps
+/// How an OpenAI member's usage limit's name starts. It keeps
 /// "openai_": the prefix of an OpenAI plan limit.
 pub(crate) const LIMIT: &str = "openai_";
 
 /// A rate limit's window by its length, as Claude Code's are named, with
-/// `LIMIT` before it: another account's, kept apart from Claude's
-/// (astra #10149).
+/// `LIMIT` before it: another account's, kept apart from Claude's.
 fn window_name(mins: u64) -> String {
     match mins {
         300 => format!("{LIMIT}five_hour"),
@@ -446,7 +444,7 @@ struct Data<'a> {
     response: Option<Done>,
     #[serde(borrow, default)]
     message: Option<Cow<'a, str>>,
-    /// An `error` event's, at its top or in its `error` (task 1062).
+    /// An `error` event's, at its top or in its `error`.
     #[serde(borrow, default)]
     code: Option<Cow<'a, str>>,
     #[serde(default)]
@@ -476,7 +474,7 @@ struct Failure {
 }
 
 /// A text field the service may send as null: the API's errors have
-/// `"code": null` (task 1062).
+/// `"code": null`.
 fn text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     Ok(Option::<String>::deserialize(d)?.unwrap_or_default())
 }
@@ -552,7 +550,7 @@ fn stream_upto(
             let r: Refusal = serde_json::from_str(&text).unwrap_or_default();
             let said = r.error.as_ref().map_or(text.len(), |e| e.message.len());
             let failure = ApiFailure::new("http", r.error, None, said).with_head(&res, api);
-            // only a 400's code changes the error (astra #11498)
+            // only a 400's code changes the error
             let error = match (res.status, failure.code.as_deref()) {
                 (400, Some(ENCRYPTED)) => Error::EncryptedReasoning,
                 (400, code) => api_error(code).unwrap_or_else(|| api_status(res.status)),
@@ -607,7 +605,7 @@ fn stream_upto(
         // event:, id:, retry: and comments say nothing the data does not
     };
     // a stream that ended or broke before the response did; /stop is no
-    // failure of the service (astra #11498)
+    // failure of the service
     if route == Route::Api && !matches!(ended, Error::Stopped) {
         let event = if matches!(ended, Error::Bad(ENDED)) { "eof" } else { "cut" };
         let failure = ApiFailure::new(event, None, None, 0).with_head(&res, api);
@@ -619,7 +617,7 @@ fn stream_upto(
 const ENDED: &str = "the stream ended before the response completed";
 
 /// How an event ended the stream: an API failure is told and logged by
-/// the caller, which has the answer's head (task 1062).
+/// the caller, which has the answer's head.
 enum Failed {
     Api(Box<ApiFailure>),
     Plan(Error),

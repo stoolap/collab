@@ -1,4 +1,4 @@
-# A Claude member's API dollars apart from the rest (task 1112): ann
+# A Claude member's API dollars apart from the rest: ann
 # spends on its plan, moves to an API key and spends on it; bob is on a
 # key throughout. A turn over the change and a member's first turn add
 # none, so Spend says ann "$3.40 · $1.80 API", bob "$1.40 · $1.20 API" and

@@ -30,7 +30,7 @@ impl App {
     /// Nothing said yet: the stream holds only collab's intro, so both
     /// screens show the welcome in its place; any other line, as /help's
     /// answer, ends it. A release's notes or an installed update do not:
-    /// they show under it (semih #5138).
+    /// they show under it.
     pub(super) fn first_screen(&self) -> bool {
         self.entries.iter().all(|e| e.who == SYSTEM && e.kind == Kind::Info && (e.text.starts_with("collab for ") || is_update(e)))
     }

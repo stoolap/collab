@@ -79,7 +79,7 @@ pub fn merge(hub: &Hub, paths: &Paths, who: &str) -> Merged {
             let stat = head(git(&["diff", "--shortstat", &range])).unwrap_or_default();
             let task = hub.write(|s| s.last_done(who)).ok().flatten();
             let about = About { sha: head(git(&["rev-parse", "HEAD"])), ..About::of(who, task, Some("merge.ok")) };
-            // how far a push is behind, so no one has to look (semih #5169)
+            // how far a push is behind, so no one has to look
             let ahead = head(git(&["rev-parse", "--abbrev-ref", "@{upstream}"]))
                 .zip(head(git(&["rev-list", "--count", "@{upstream}..HEAD"])))
                 .map_or(String::new(), |(up, n)| format!("; {base} is {n} commit{} ahead of {up}", if n == "1" { "" } else { "s" }));

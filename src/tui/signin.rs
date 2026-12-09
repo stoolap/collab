@@ -30,7 +30,7 @@ const WAIT: Duration = Duration::from_secs(600);
 const MAX_ADDRESS: usize = 16 * 1024;
 /// The terminal's Open found no browser on collab's machine (SSH, no screen).
 /// collab draws on Tern's screen: Tern, which can run on another machine,
-/// opens the sign-in page, not collab (task 1024). Set as the screen starts.
+/// opens the sign-in page, not collab. Set as the screen starts.
 static IN_TERN: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn in_tern(tern: bool) {
@@ -87,7 +87,7 @@ pub(super) struct Window {
     /// The terminal's Open did not open a browser on this machine.
     unopened: bool,
     /// The sign-in page opens on collab's machine as it is known: in the
-    /// terminal; Tern's Open opens it on Tern's machine (astra, task 1024).
+    /// terminal; Tern's Open opens it on Tern's machine.
     opens_here: bool,
     revision: u64,
     /// Why it opened: a waiting member's reason, else the user's ask.
@@ -118,7 +118,7 @@ impl super::App {
                 // the sign-in read the plan's list: the members moved off
                 // the wrapper fit it before what waited starts them
                 self.fit_openai();
-                // what waited for the sign-in goes now (task 1007)
+                // what waited for the sign-in goes now
                 self.sign_state();
             }
             Err(error) => self.error(format!("{error} Try /login {} or run `collab login {}`.", group.window.provider.id(), group.window.provider.id())),
@@ -377,8 +377,8 @@ impl Window {
     /// The pasted address as the field shows it: a return address's start
     /// (http://127.0.0.1:port/auth/callback?), then • for the code and
     /// state, which are never shown; any other text is all •, as it can be
-    /// a code alone (test2 #10468). With the length inside any paste
-    /// wrappers, so a cut paste shows (semih #10462). None while it is empty.
+    /// a code alone. With the length inside any paste
+    /// wrappers, so a cut paste shows. None while it is empty.
     fn shown(&self) -> Option<(String, String)> {
         if self.input.is_empty() {
             return None;
@@ -388,7 +388,7 @@ impl Window {
     }
 
     /// Who waits for the sign-in and why, then what the button does: the
-    /// first screen's lines (fable #10481). `waiting` are the members'
+    /// first screen's lines. `waiting` are the members'
     /// names.
     fn before(&self, waiting: &[&str]) -> [String; 2] {
         let name = self.provider.name();
@@ -442,8 +442,7 @@ impl Window {
     pub(super) fn tern<M: Clone + Send + Sync + 'static>(&self, waiting: &[&str], msg: impl Fn(Action) -> M) -> tern_sdk::Node<M> {
         use tern_sdk::ui;
         let mut body = ui::col().key("body").gap(ui::Gap::Sm);
-        // the link is not shown: its state is this attempt's (astra, task
-        // 1006); Open and Copy take it
+        // the link is not shown: its state is this attempt's; Open and Copy take it
         if self.api_key {
             let mut field = ui::input().key("field").readonly(true).mono(true).placeholder(API_INPUT);
             if !self.input.is_empty() || self.submitted {
@@ -468,7 +467,7 @@ impl Window {
                         .key("links")
                         .gap(ui::Gap::Sm)
                         // Tern opens it on its own machine, which can be
-                        // another than collab's (semih #10877, task 1024)
+                        // another than collab's
                         .child(
                             ui::button("Open sign-in page")
                                 .key("open")

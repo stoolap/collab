@@ -12,11 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! An OpenAI member's turn (task 882): its request sent, the stream told as
+//! An OpenAI member's turn: its request sent, the stream told as
 //! `AgentEvent`s, each function call run and its output sent back, again
 //! until the model calls nothing. A command or patch is asked of `permit`
 //! first and kept in `calls`, so a call delivered again is not run again.
-//! The text the model reads here is Simplified Technical English (#8724):
+//! The text the model reads here is Simplified Technical English:
 //! short sentences, one instruction each, one term for one thing.
 
 use std::borrow::Cow;
@@ -53,7 +53,7 @@ pub(super) use tools::{WEB, WEB_AT};
 use tools::{attachment_hint, error, has_web, web_call};
 
 /// The id an Ask carries for a plan from plan mode: no call waits on it,
-/// so its answer goes to the model as the user's next words (task 764).
+/// so its answer goes to the model as the user's next words.
 pub const PLAN_ASK: &str = "plan:";
 
 /// Estimate cache warmth for dispatch, not a guarantee of a cache hit.
@@ -90,34 +90,34 @@ pub struct Member<'a> {
     pub tools: &'a mut dyn Tools,
     /// The session's instructions, the same bytes for each request.
     pub instructions: &'a mut String,
-    /// The session's tools, the same bytes for each request (task 983).
+    /// The session's tools, the same bytes for each request.
     pub specs: &'a mut Box<RawValue>,
     /// Makes the instructions and tools as they are now (its name,
     /// AGENTS.md, a new tool): a compaction, which sends a new prefix
-    /// anyway, moves the session to them (fable #9661).
-    /// With the web search if the bool says so (task 985).
+    /// anyway, moves the session to them.
+    /// With the web search if the bool says so.
     pub fresh: &'a dyn Fn(bool) -> (String, Box<RawValue>),
     /// This run knows the service took the web search: no need to say so
-    /// to the store again (task 985).
+    /// to the store again.
     pub web_ok: &'a mut bool,
     /// The service refused an image in this session: view_image refuses
-    /// with this reason after it (fable #10129).
+    /// with this reason after it.
     pub no_images: &'a mut Option<String>,
     pub answers: &'a Receiver<Answered>,
     pub stop: &'a AtomicBool,
     /// Its mode as collab sets it now, over the settings' mode: each call
-    /// reads it, so an approval during a turn holds at once (task 993).
+    /// reads it, so an approval during a turn holds at once.
     pub live: &'a Live,
     /// The tokens its context held after the last answer.
     pub context: u64,
     /// The tokens its context is estimated to hold while no answer has
     /// measured it (a thread imported, a session after a restart or a
     /// compaction): it decides a compaction before the first request
-    /// only, never shown nor kept (task 963); 0 once one is measured.
+    /// only, never shown nor kept; 0 once one is measured.
     pub estimate: u64,
     /// A full context compacts itself before the next request. Off after
     /// a compaction the model answered twice with no summary, until a
-    /// /compact succeeds, so no turn sends that request again (fable #9487).
+    /// /compact succeeds, so no turn sends that request again.
     pub auto: bool,
     /// The turn's start, unix ms, and the requests it sent: the key of
     /// the next one's row in openai_requests.
@@ -126,7 +126,7 @@ pub struct Member<'a> {
 }
 
 /// A member's mode as collab sets it, which collab's thread writes and
-/// each call of a running turn reads (task 993): plan while `planning`
+/// each call of a running turn reads: plan while `planning`
 /// holds, else the mode collab set last, if any, else the turn's. A member
 /// started in plan mode has plan as the turn's mode: its approval sets
 /// `mode` too.
@@ -245,7 +245,7 @@ struct Request<'a> {
 /// message, then the conversation's items. From GPT-6.2 the top-level
 /// `instructions` go after the input and are billed uncached on every
 /// request; the first developer message is in the cached prefix (OpenAI's
-/// prompt caching guide, task 1107). The message is in no stored list: each
+/// prompt caching guide). The message is in no stored list: each
 /// request writes the same bytes from the kept instructions.
 struct Input<'a> {
     instructions: &'a str,
@@ -319,7 +319,7 @@ struct Pending {
 /// `v` as an item of the input.
 pub(super) fn item(v: &Value) -> Box<RawValue> {
     // a Value always writes as JSON; a null in its place would be kept and
-    // sent again in every request (fable #9033)
+    // sent again in every request
     #[allow(clippy::expect_used)]
     RawValue::from_string(v.to_string()).expect("a Value is JSON")
 }
@@ -396,7 +396,7 @@ impl Member<'_> {
     ) -> (Result<responses::Usage, Error>, Option<i64>, Vec<crate::runtime::agents::Limit>) {
         // a side question the plan's usage limit refused in this turn holds
         // the turn too: no try goes until the person chooses Retry, a 503's
-        // next one neither (astra #9902, #9956)
+        // next one neither
         let (store, session, turn) = (self.store, self.session.as_ref(), self.turn);
         let held = || store.side_refused(session, super::USAGE_LIMIT, turn).unwrap_or(false);
         let (start, mut tried) = (Instant::now(), Tried::default());
@@ -460,7 +460,7 @@ impl Member<'_> {
         loop {
             last.clear();
             // in plan mode, the last message: its plan block goes to the
-            // group; a plan approved during the turn ends it (task 993)
+            // group; a plan approved during the turn ends it
             let planning = self.mode(set.mode) == "plan";
             let req = Request {
                 model: set.model,
@@ -545,8 +545,8 @@ impl Member<'_> {
                 }
             }
             // the service refused the web search: no session of this
-            // sign-in gets it again, and nothing is sent again (fable
-            // #10448); this session's next turn goes on without it
+            // sign-in gets it again, and nothing is sent again; this
+            // session's next turn goes on without it
             if let Err(Error::Status(400, why)) = &got
                 && has_web(self.specs)
                 && responses::for_web(why)
@@ -563,7 +563,7 @@ impl Member<'_> {
             // the request sent once more without the new images: through,
             // it was they; it is kept so, and view_image refuses for the
             // rest of the run. Else the 400 was not theirs: the items are
-            // as before (astra #10170)
+            // as before
             if let Some((before, why)) = tried.take() {
                 if got.is_ok() {
                     *self.no_images = Some(format!("the model's service refused an image in this session ({why})"));
@@ -584,7 +584,7 @@ impl Member<'_> {
             {
                 // an image the service refuses would refuse each request
                 // after it: the request goes once more with why in its
-                // place (fable #10129)
+                // place
                 tried = Some((std::mem::replace(items, new), format!("HTTP 400: {body}")));
                 pending.clear();
                 said.clear();

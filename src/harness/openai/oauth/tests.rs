@@ -247,7 +247,7 @@ fn a_first_sign_in_registers_collab_and_keeps_the_issued_client() {
     f.answer_token(200, g);
     let stop = AtomicBool::new(false);
     let answer = format!("code=C1&state={}&client_id={CLIENT}&scope=openid", a.state);
-    // after the person's sign-out: a new sign-in ends it (task 1007)
+    // after the person's sign-out: a new sign-in ends it
     let rec = finish(&store, Record { signed_out_at: Some("2026-12-08T21:00:00Z".into()), ..rec }, &a, &answer, &stop).unwrap();
     assert!(rec.signed_out_at.is_none());
     assert_eq!(rec.client_id.as_deref(), Some(CLIENT));
@@ -427,10 +427,10 @@ fn an_address_pasted_from_another_machine_signs_in_too() {
         Ok(())
     });
     assert_eq!(got.unwrap(), query);
-    // each refusal says why (semih #10462)
+    // each refusal says why
     assert_eq!(invalid, [BadAddress::Attempt, BadAddress::Other("https://[hidden host]/[hidden path]".into()), BadAddress::Long]);
     // with no scheme, or localhost, as an address bar can show it: the
-    // same address; the state is checked as before (semih #10462)
+    // same address; the state is checked as before
     let port = l.local_addr().unwrap().port();
     for (pasted, refused) in [
         (format!("localhost:{port}/auth/callback?code=c&state=wrong"), vec![BadAddress::Attempt]),
@@ -729,7 +729,7 @@ fn a_terminal_refresh_error_signs_out_and_a_passing_one_keeps_the_sign_in() {
         f.answer_token(status, json!({"error": {"code": code, "message": "rt-1 was sent"}}));
         let err = s.access(&stop).unwrap_err();
         assert_eq!(matches!(&err, Failure::SignIn(_)), ends, "{code}: {err:?}");
-        // the window says it ended, not that none is kept (astra, task 1006)
+        // the window says it ended, not that none is kept
         if ends {
             assert_eq!(err.need(), crate::harness::sign_in::Need::Ended, "{code}");
         }
@@ -737,7 +737,7 @@ fn a_terminal_refresh_error_signs_out_and_a_passing_one_keeps_the_sign_in() {
         assert!(err.contains(code) && !err.contains("rt-1"), "{code}: {err}");
         let on_disk = f.store(&dir).read().unwrap().unwrap();
         assert_eq!(on_disk.refresh_token.is_none(), ends, "{code}");
-        // no sign-out of the person's: its members open the window (task 1007)
+        // no sign-out of the person's: its members open the window
         assert!(on_disk.signed_out_at.is_none(), "{code}");
         assert_eq!(err.contains("run `collab login codex`"), ends, "{code}: {err}");
         assert_eq!(on_disk.client_id.as_deref(), Some(CLIENT), "the client is kept for the next sign-in");
@@ -783,7 +783,7 @@ fn a_new_sign_in_without_the_plan_s_scope_keeps_none_of_the_old_one() {
     let f = Fake::start();
     let dir = tempfile::tempdir().unwrap();
     f.store(&dir).write(&signed(now() + 3600)).unwrap();
-    // the plan's models go with the scope (task 941)
+    // the plan's models go with the scope
     let listed = dir.path().join(crate::harness::openai::models::FILE);
     std::fs::write(&listed, "[]").unwrap();
     let (url, paste, t) = browserless(&f, &dir);
@@ -879,7 +879,7 @@ fn sign_out_revokes_then_forgets_the_tokens_and_keeps_the_client() {
     let (dir, _) = kept(&f, &signed(now() + 3600));
     let store = f.store(&dir);
     let stop = AtomicBool::new(false);
-    // the plan's models, listed at the sign-in, go with it (task 941)
+    // the plan's models, listed at the sign-in, go with it
     let listed = dir.path().join(crate::harness::openai::models::FILE);
     std::fs::write(&listed, "[]").unwrap();
     f.answer_revoke(503);
@@ -894,7 +894,7 @@ fn sign_out_revokes_then_forgets_the_tokens_and_keeps_the_client() {
     let left = store.read().unwrap().unwrap();
     assert!(left.access_token.is_none() && left.refresh_token.is_none() && left.scopes.is_empty());
     assert_eq!((left.host_id.as_str(), left.client_id.as_deref(), left.email.as_deref()), ("urn:uuid:h", Some(CLIENT), Some("a@example.com")));
-    // the person's sign-out, kept so: their members wait (task 1007)
+    // the person's sign-out, kept so: their members wait
     assert!(left.signed_out_at.is_some());
     assert_eq!(sign_out_at(&store, &stop, Duration::ZERO).unwrap(), "Not signed in.");
 
@@ -977,7 +977,7 @@ fn stop_kills_a_waiting_browser_launcher() {
 }
 
 /// A new sign-in of the same person keeps the list kept before until one
-/// is listed again, a failed listing too (fable #9487); another person's
+/// is listed again, a failed listing too; another person's
 /// sign-in removes it.
 #[test]
 fn a_sign_in_keeps_the_list_of_the_same_person_only() {
@@ -995,7 +995,7 @@ fn a_sign_in_keeps_the_list_of_the_same_person_only() {
     assert!(!listed.exists());
 }
 
-/// The plan's models (task 941) are kept only while the sign-in they were
+/// The plan's models are kept only while the sign-in they were
 /// listed with stays: one signed out, or another person's, while the
 /// answer is on its way keeps none.
 #[test]

@@ -1,5 +1,5 @@
 # compacting.py PORTFILE: a fake Responses service on 127.0.0.1 for the
-# compacting scenario (task 1019). A compaction's request is answered after
+# compacting scenario. A compaction's request is answered after
 # 20 s, so the shot sees the member compacting; any other at once. It writes its port to PORTFILE once it listens. No request
 # leaves this machine.
 import http.server

@@ -98,7 +98,7 @@ impl Paths {
 
     /// The model and effort the person picked for `name` (none: collab's
     /// own), kept across restarts. With none kept yet, the old picks file's,
-    /// its models as they are now (task 1039).
+    /// its models as they are now.
     pub fn picks(&self, name: &str) -> (Option<String>, Option<String>) {
         let (text, old) = match std::fs::read_to_string(self.data.join(PICKS)) {
             Ok(text) => (text, false),
@@ -123,7 +123,7 @@ impl Paths {
     }
 
     /// The members moved off the codex wrapper whose model the plan's list
-    /// is yet to check (task 1030), a name a line; kept across restarts.
+    /// is yet to check, a name a line; kept across restarts.
     pub fn openai_fit(&self) -> Vec<String> {
         let text = std::fs::read_to_string(self.data.join(OPENAI_FIT)).unwrap_or_default();
         text.lines().filter(|l| !l.is_empty()).map(str::to_owned).collect()
@@ -151,14 +151,13 @@ impl Paths {
     }
 
     /// Notes that member `old` is being renamed `new`, before anything
-    /// moves: a start that finds it finishes the rename (Alice #8249).
+    /// moves: a start that finds it finishes the rename.
     pub fn begin_rename(&self, old: &str, new: &str) -> io::Result<()> {
         whole(&self.data.join(RENAME), &format!("{old} {new}"))
     }
 
     /// The rename a stopped collab left half done: (old, new). A record
-    /// that cannot be read, or is not two names, is an error, not none
-    /// (Alice #8285).
+    /// that cannot be read, or is not two names, is an error, not none.
     pub fn pending_rename(&self) -> io::Result<Option<(String, String)>> {
         let path = self.data.join(RENAME);
         let text = match std::fs::read_to_string(&path) {
@@ -220,7 +219,7 @@ pub fn planning_file(data: &Path, name: &str) -> PathBuf {
 }
 
 /// Writes `text` to `path` whole or not at all: a stop mid-write leaves
-/// the old file, not a cut one (Alice #8271).
+/// the old file, not a cut one.
 pub(crate) fn whole(path: &Path, text: &str) -> io::Result<()> {
     let tmp = path.with_extension("new");
     std::fs::write(&tmp, text)?;
@@ -235,7 +234,7 @@ const MEMBERS: &str = "members";
 
 /// The file in a project's data that holds the members' models and efforts.
 pub(crate) const PICKS: &str = "models";
-/// The file that held them before task 1039, its models with the old
+/// The file that held them before, its models with the old
 /// prefixes: read while `PICKS` is not there.
 pub(crate) const OLD_PICKS: &str = "picks";
 /// The file in a project's data that holds `Paths::openai_fit`'s names.
@@ -267,7 +266,7 @@ fn user_home() -> Option<PathBuf> {
 
 /// Claude Code's program: claude when it is on PATH, as before; else
 /// where its native installer puts it, ~/.local/bin, which a shell (as
-/// Windows' by default) may not have on PATH (semih #6481).
+/// Windows' by default) may not have on PATH.
 pub fn claude() -> PathBuf {
     let name = format!("claude{}", std::env::consts::EXE_SUFFIX);
     let on_path = std::env::var_os("PATH").is_some_and(|p| std::env::split_paths(&p).any(|d| d.join(&name).is_file()));
@@ -305,7 +304,7 @@ pub fn exe() -> std::io::Result<PathBuf> {
 mod tests {
     use super::*;
 
-    /// Task 1039: the old picks file is read with its models as they are
+    /// The old picks file is read with its models as they are
     /// now until the new one is kept; a cut between the new one's write
     /// and the old one's removal reads the new one, nothing lost.
     #[test]

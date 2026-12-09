@@ -1,4 +1,4 @@
-# A task paid both ways (task 1094): ann claims it on its plan, moves to an
+# A task paid both ways: ann claims it on its plan, moves to an
 # API key in it and finishes it; the done card's cost says
 # "plan + API". ann's play is fake: its init says how it pays, and its
 # {} lines give the time between its turn on the plan and the one on the

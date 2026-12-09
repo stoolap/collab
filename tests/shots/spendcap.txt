@@ -1,4 +1,4 @@
-# the Spend sheet past 120 merges (task 1002): the cost line has the last
+# the Spend sheet past 120 merges: the cost line has the last
 # 120, its summary says so; the Merge tile is the mean of all 130
 type "@ann go"
 key Return

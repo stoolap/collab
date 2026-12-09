@@ -1,6 +1,6 @@
 //! The local socket the members' shims and the shell's commands reach
 //! collab on: a Unix socket on Unix, at `Paths::sock`; a named pipe on
-//! Windows, named from that path (task 675). Both read and write from two
+//! Windows, named from that path. Both read and write from two
 //! threads at once, the stream cloned.
 
 use std::io;

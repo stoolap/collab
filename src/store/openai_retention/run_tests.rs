@@ -21,7 +21,7 @@ fn seed(db: &Database, count: i64) -> At {
 #[test]
 fn offline_preview_and_confirmed_run_preserve_spend_and_leave_the_backup() {
     // Test close and reopen in a process without other tests forking children
-    // that can briefly inherit the DB lock (task 1116).
+    // that can briefly inherit the DB lock.
     const CHILD: &str = "COLLAB_TEST_RETENTION_REOPEN";
     if std::env::var_os(CHILD).is_none() {
         let out = std::process::Command::new(std::env::current_exe().unwrap())

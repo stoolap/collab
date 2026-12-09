@@ -1,4 +1,4 @@
-# the models the plan lists, as `collab login codex` keeps them (task 941):
+# the models the plan lists, as `collab login codex` keeps them:
 # the pickers show each as openai/<slug> with its display name
 mkdir -p "$COLLAB_HOME"
 cat > "$COLLAB_HOME/codex-models.json" <<'EOF'

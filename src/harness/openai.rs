@@ -13,11 +13,9 @@
 // limitations under the License.
 
 //! A member collab runs itself, with no program of its own: its model is
-//! called from here and its tools are collab's functions (plan #8608,
-//! task 867). The commands it runs are its only processes.
+//! called from here and its tools are collab's functions. The commands it runs are its only processes.
 
 // a panic here ends a member's turn: production code returns errors
-// (fable #8983, task 912)
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
 pub mod api_key;
@@ -48,7 +46,7 @@ use std::sync::atomic::AtomicBool;
 use serde_json::Value;
 
 /// The code of the refusal that says the plan's usage limit is reached:
-/// collab sends no new request until the person chooses Retry (task 958).
+/// collab sends no new request until the person chooses Retry.
 pub const USAGE_LIMIT: &str = "subscription_sharing_usage_limit_exceeded";
 
 /// The code of the refusal that says the plan's usage is not available now.
@@ -56,7 +54,7 @@ pub const USAGE_UNAVAILABLE: &str = "subscription_sharing_usage_unavailable";
 
 /// The services (their urls) that refused a request of this process with
 /// USAGE_LIMIT or USAGE_UNAVAILABLE: the plan's usage is low, and their
-/// members make no suggestion until collab starts again (fable #9997).
+/// members make no suggestion until collab starts again.
 static LOW: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 
 /// Marks `url`'s plan usage as low when `code` says so.
@@ -70,7 +68,7 @@ pub(crate) fn mark_low(url: &str, code: Option<&str>) {
 }
 
 /// The most of the plan a guess may take: at or over it in any window, the
-/// service's members make no suggestion (task 987).
+/// service's members make no suggestion.
 const GUESS_UP_TO: f64 = 0.8;
 
 /// Each service's plan usage as its answers told it: the sign-in they came
@@ -85,7 +83,7 @@ struct Used {
 
 /// Keeps what `url`'s answer under `sign_in` told of the plan's usage, each
 /// window apart: a window it did not tell keeps its last value. Another
-/// sign-in's values go (astra #10862).
+/// sign-in's values go.
 pub(crate) fn mark_used(url: &str, sign_in: Option<String>, limits: &[crate::runtime::agents::Limit]) {
     let mut used = USED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let i = match used.iter().position(|u| u.url == url) {

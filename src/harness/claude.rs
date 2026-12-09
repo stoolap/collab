@@ -36,8 +36,8 @@ pub(crate) const NO_CONNECTORS: (&str, &str) = ("ENABLE_CLAUDEAI_MCP_SERVERS", "
 
 /// The built-in tools a member starts with: what its work uses. Each tool's
 /// definition is in every call's prefix; Claude Code's full set made it 30k
-/// tokens, this with skill descriptions cut 18k, skills kept (task 725,
-/// semih #6978, #6982). collab's own tools come from its server, not this.
+/// tokens, this with skill descriptions cut 18k, skills kept.
+/// collab's own tools come from its server, not this.
 pub(crate) const TOOLS: &str = "Bash,Read,Edit,Write,EnterPlanMode,ExitPlanMode,ToolSearch,WebSearch,WebFetch,AskUserQuestion,TaskStop,Skill";
 
 /// The person's own list in `COLLAB_TOOLS` (`set`) over [`TOOLS`];
@@ -66,14 +66,14 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<Command> {
     // every call is checked against the group's rules before it runs; a
     // skill's description cut at 500 characters, when to use it, in
     // every call's prefix: a person's own skill is whole, a long bundled
-    // one is cut (task 725, semih #6995)
+    // one is cut
     let hooks = json!({
         "hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": hook_command(&exe, &l.paths.data, l.name)}]}]},
         "skillListingMaxDescChars": 500,
     });
     // the brief in the system prompt, where nothing cuts it, and not in
     // the server's instructions, which Claude Code cuts at 4096 chars
-    // (16 KB came whole, alice task 698)
+    // (16 KB came whole)
     let brief = crate::runtime::mcp::BRIEF.replace("{name}", l.name).replace("{idle}", crate::runtime::mcp::IDLE_MANAGED);
     let mut cmd = Command::new(crate::platform::paths::claude());
     cmd.arg("--mcp-config").arg(mcp.to_string()).arg("--settings").arg(hooks.to_string()).arg("--append-system-prompt").arg(format!("{brief}\n\n{}", l.place));
@@ -115,7 +115,7 @@ fn place(cmd: &mut Command, l: &Launch) {
 const LOGIN_WAIT: Duration = Duration::from_secs(5);
 
 /// How Claude Code pays with an init's "none" key source, from `claude auth
-/// status --json` (task 1114): a subscription's OAuth login names its
+/// status --json`: a subscription's OAuth login names its
 /// `subscriptionType`, a Console (API) OAuth login names none. Only
 /// `loggedIn`, `authMethod`, `apiProvider` and `subscriptionType` are read:
 /// the output also names the account. Anything else is Unknown.
@@ -263,7 +263,7 @@ pub(crate) fn side_answer(out: &[u8]) -> Option<super::SideAnswer> {
 }
 
 /// The /compact collab sends, with what its summary keeps: what is lost is
-/// read again after it, at a cost (semih's token report, #6753).
+/// read again after it, at a cost.
 const COMPACT: &str = "/compact Keep: the tasks you hold or review (ids, titles, state), your branch and what on it is not merged, \
 review findings not yet fixed, decisions the group made, and the files and line ranges you were working in. \
 Drop tool output already acted on.";
@@ -475,7 +475,7 @@ pub(crate) fn events(m: Value) -> Vec<AgentEvent> {
             // this turn's requests and tokens: `usage` is the turn's own, as
             // recorded results show, where `modelUsage` adds up the session's
             // and the side calls'; `num_turns` counts its requests to the
-            // model, near enough (task 952)
+            // model, near enough
             let u = &m["usage"];
             let n = |k: &str| u[k].as_u64().unwrap_or(0);
             let (cached, wrote) = (n("cache_read_input_tokens"), n("cache_creation_input_tokens"));
@@ -591,7 +591,7 @@ mod tests {
     use super::*;
 
     /// What collab wrote to Claude Code before the harness split, byte for
-    /// byte: a changed message would be a changed prompt (semih #7517).
+    /// byte: a changed message would be a changed prompt.
     #[test]
     fn claude_code_is_sent_what_it_was_before_the_split() {
         let line = |v: Value| v.to_string();

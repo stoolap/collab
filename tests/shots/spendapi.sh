@@ -1,6 +1,6 @@
 # No member requests a model. Keep a mixed history with separate billing
 # routes: astra paid both ways, luna only the API with a priced and an
-# unpriced model, sol only the plan (task 1058).
+# unpriced model, sol only the plan.
 set -eu
 sh "$SHOTS/spendmembers.sh"
 db=$(find "$COLLAB_HOME" -name db -print -quit)

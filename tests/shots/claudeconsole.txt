@@ -1,4 +1,4 @@
-# ann and bob are Claude Code on a Console (API) OAuth login (task 1114):
+# ann and bob are Claude Code on a Console (API) OAuth login:
 # their init's key source is "none", and `claude auth status` names no
 # subscriptionType. Spend has the Claude heading, its no-limits line, and
 # "· API" on each member's row. UI=terminal shoots the terminal's box.

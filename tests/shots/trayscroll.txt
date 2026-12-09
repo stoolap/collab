@@ -1,4 +1,4 @@
-# Cards that scroll keep their whole width (task 1023, semih #10856), with
+# Cards that scroll keep their whole width, with
 # MEMBERS=claude,alex,bob,dan,eve,fay MODEL=openai/gpt-6.2-sol: bob stays
 # on OpenAI, the others run on opus; 6 fit at 1600, 4 at 1000 with arrows
 size 1600 700

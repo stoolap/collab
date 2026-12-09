@@ -104,8 +104,8 @@ pub struct About {
     /// check.carry (an approval carries over a rebase), check.alone
     /// (approved, as no one reviews it), check.fail (its task's state is
     /// as it was), check.back (a rebase's fail gives its task back to its
-    /// owner, task 1103); assign.busy (the user's /assign came in its
-    /// member's turn, task 1105); review.approve,
+    /// owner); assign.busy (the user's /assign came in its member's turn);
+    /// review.approve,
     /// review.back, review.hand (a review handed to another member);
     /// merge.ok, merge.fail; drop.drop, drop.give; restart.ask,
     /// restart.failed (its build), restart.giveup (it waited too long).
@@ -139,7 +139,7 @@ pub struct Held {
     pub owner: String,
     pub reviewer: Option<String>,
     pub title: String,
-    /// done with no commit: no branch waits on it (task 988)
+    /// done with no commit: no branch waits on it
     pub no_commit: bool,
 }
 
@@ -155,11 +155,11 @@ pub struct Measured {
     /// Every value, first to last, for a chart.
     pub values: Vec<f64>,
     /// A `cost`'s last row by collab with a route in its note: the route
-    /// and the value, for the budget's median (task 1094).
+    /// and the value, for the budget's median.
     pub paid: Option<(Paid, f64)>,
 }
 
-/// How a member pays for what a task cost (task 1094), kept in the note
+/// How a member pays for what a task cost, kept in the note
 /// of collab's `cost` and COST_PART rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Paid {
@@ -330,7 +330,7 @@ pub struct Session {
     votes: Statement,
 }
 
-/// An OpenAI member's request to the model's service, as it ended (task 943).
+/// An OpenAI member's request to the model's service, as it ended.
 pub struct Request<'a> {
     pub name: &'a str,
     pub session: &'a str,
@@ -345,7 +345,7 @@ pub struct Request<'a> {
 }
 
 /// The metric that keeps what an owner spent on a task it gave back: no
-/// measurement, so the views of a task's metrics leave it out (task 1093).
+/// measurement, so the views of a task's metrics leave it out.
 /// collab writes it as its author, a name no member has: a member's own
 /// metric of that name is a measurement as any.
 pub const COST_PART: &str = "cost_part";
@@ -359,8 +359,7 @@ pub enum HeldKind {
     /// A claim, or the user's /assign to a member between turns.
     Claim,
     /// The user's /assign to a member in a turn (assign.busy): its part
-    /// opens as a claim's, and that turn stays with the task it had
-    /// (task 1105).
+    /// opens as a claim's, and that turn stays with the task it had.
     Busy,
     /// Given back or dropped.
     Drop,
@@ -494,7 +493,7 @@ impl Session {
             // goes to review again when its branch changed after approval,
             // one in review when its owner adds a fix
             // with no commit, no done commit either, in the same step as
-            // its review opens: an approval never reads one half (task 988)
+            // its review opens: an approval never reads one half
             done: db.prepare(
                 "UPDATE tasks SET status = $4, note = $1, reviewer = $5, no_commit = $6, done_at = CASE WHEN $6 THEN NULL ELSE done_at END \
                  WHERE id = $2 AND owner = $3 AND (status = 'claimed' OR status = 'done' OR status = 'review')",
@@ -570,12 +569,12 @@ impl Session {
             )?,
             request_kept: db.prepare("UPDATE openai_requests SET error = NULL WHERE id = $1 AND kind = 'compact' AND error = 'unkept'")?,
             side_refused: db.prepare("SELECT id FROM openai_requests WHERE session = $1 AND kind = 'btw' AND error = $2 AND turn >= $3 LIMIT 1")?,
-            // a member's between two turn ends, as a task's (task 1103)
+            // a member's between two turn ends, as a task's
             requests_between: db.prepare(
                 "SELECT COUNT(*), SUM(input), SUM(cached), SUM(output) FROM openai_requests WHERE name = $1 AND at > $2 AND at <= $3",
             )?,
             // the id's range first: the session's index alone reads all its
-            // rows, 374 µs at 50k (task 1004)
+            // rows, 374 µs at 50k
             requests_in: db.prepare(
                 "SELECT COUNT(*), SUM(input), SUM(cached), SUM(output), MAX(id) FROM openai_requests WHERE id > $2 AND session = $1",
             )?,
@@ -599,8 +598,8 @@ impl Session {
             metric_runs: db.prepare(
                 "SELECT value FROM metrics WHERE task = $1 AND name = $2 AND NOT (name = 'cost_part' AND author = 'collab') ORDER BY id",
             )?,
-            // a cost's author and note: its route, for the budget (task
-            // 1094); plain columns, as a CASE for each row cost 25% more
+            // a cost's author and note: its route, for the budget; plain
+            // columns, as a CASE for each row cost 25% more
             metric_all: db.prepare(
                 "SELECT task, name, value, unit, author, note FROM metrics WHERE NOT (name = 'cost_part' AND author = 'collab') \
                  ORDER BY task, name, id",
@@ -616,7 +615,7 @@ impl Session {
             turns_of: db.prepare("SELECT cost, context FROM turns WHERE name = $1 ORDER BY id DESC LIMIT $2")?,
             turn_base_of: db.prepare("SELECT base FROM turns WHERE name = $1 ORDER BY id DESC LIMIT 1")?,
             // a turn on another provider writes NULL: the Claude total
-            // before it holds (task 1112)
+            // before it holds
             turn_api_of: db.prepare("SELECT api FROM turns WHERE name = $1 AND api IS NOT NULL ORDER BY id DESC LIMIT 1")?,
             // a turn's spend is its member's spend in all less its turn
             // before, or all of it when that fell (a member removed and
@@ -631,7 +630,7 @@ impl Session {
             uses_all: db.prepare("SELECT name, n FROM uses ORDER BY n DESC, name")?,
             last_done: db.prepare("SELECT id FROM tasks WHERE owner = $1 AND status = 'done' ORDER BY id DESC LIMIT 1")?,
             // a member's verdict: collab's send-back of a failed check reviews
-            // no code, and a review handed over is no verdict (task 984)
+            // no code, and a review handed over is no verdict
             last_review: db.prepare(
                 "SELECT actor, step, sha, id FROM messages WHERE task = $1 AND kind = 'review' AND step IN ('review.approve', 'review.back') AND actor <> $2 ORDER BY id DESC LIMIT 1",
             )?,
@@ -1029,7 +1028,7 @@ impl Session {
     /// it was in the sessions it left, its context, and what its requests
     /// used (AgentEvent::Used). Returns the turn's spend as days counts
     /// it: its cost less its turn before, none for its first turn or a
-    /// cost that fell. With `api`, a Claude member's (task 1112): whether
+    /// cost that fell. With `api`, a Claude member's: whether
     /// the turn paid the API, which adds its spend to the member's API
     /// spend in all, returned with it; none keeps none.
     pub fn add_turn(&self, name: &str, cost: f64, base: f64, context: u64, used: [u64; 4], api: Option<bool>) -> Result<(f64, Option<f64>)> {
@@ -1064,7 +1063,7 @@ impl Session {
                 (_, "review.back" | "check.back") => HeldKind::Back,
                 _ => continue,
             };
-            // an /assign from before it kept its task (task 1105)
+            // an /assign from before it kept its task
             let Some(task) = r.get(0).and_then(Value::as_int64) else { continue };
             // a review's goes to its owner; a check's is about its owner
             let who = if text(r, 1) == "review" { text(r, 4) } else { text(r, 3) };
@@ -1122,7 +1121,7 @@ impl Session {
     }
 
     /// What Claude member `name` had spent on the API in all, as its last
-    /// turn ended (task 1112): 0 for a turn from before it was kept.
+    /// turn ended: 0 for a turn from before it was kept.
     pub fn turn_api(&self, name: &str) -> Result<f64> {
         let mut rows = self.turn_api_of.query((name,))?;
         let api = if rows.advance() { rows.current_row().get(0).and_then(Value::as_float64) } else { None };

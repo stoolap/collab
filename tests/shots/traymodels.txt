@@ -1,6 +1,6 @@
-# The model's name keeps its whole width beside the context bar (task 1028,
-# semih #10915), with MODEL=openai/gpt-6.2-sol and MEMBERS=ann,sol,astra
-# (three cards: wide, then about 270 px each as in #10915) or
+# The model's name keeps its whole width beside the context bar, with
+# MODEL=openai/gpt-6.2-sol and MEMBERS=ann,sol,astra
+# (three cards: wide, then about 270 px each) or
 # ann,sol,astra,dan,eve,fay (narrow cards and the scrolled strip). All
 # runners are fake; the dots open the tray once the turns end.
 size 1600 700

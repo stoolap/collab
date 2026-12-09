@@ -1,4 +1,4 @@
-# An OpenAI member's web search (task 985), with MODEL=openai/gpt-6.2-sol:
+# An OpenAI member's web search, with MODEL=openai/gpt-6.2-sol:
 # ann's turn goes to openaiweb.py's fake service, whose answer holds the
 # service's web_search_call items; the search shows as WebSearch with its
 # query, the page as WebFetch with its address, and no line is their JSON

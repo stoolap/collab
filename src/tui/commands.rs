@@ -27,7 +27,7 @@ impl App {
         }
         self.recall = None;
         // what Esc was put off for is written: the polls put off come back,
-        // as Claude Code's question stays till it is answered (bob #5956)
+        // as Claude Code's question stays till it is answered
         if !self.tern {
             self.put_off.clear();
         }
@@ -42,7 +42,7 @@ impl App {
         if cmd == "$" || COMMANDS.iter().any(|(c, _)| c.split(' ').next() == Some(cmd)) {
             self.used(cmd);
         }
-        // another command between them: /logout asks again (fable #10529)
+        // another command between them: /logout asks again
         if cmd != "/logout" {
             self.logout_ask = None;
         }
@@ -68,9 +68,9 @@ impl App {
             "/resume" => self.pause(false),
             "/rename" => self.rename(rest),
             // the stream starts over at the welcome, and every member on a new
-            // conversation; spend and activity stay (semih #8317)
+            // conversation; spend and activity stay
             "/clear" => {
-                // each word exactly @all or @member, else no one is cleared (Alice #8334, #8344)
+                // each word exactly @all or @member, else no one is cleared
                 let member = |n: &str| n == "all" || self.agents.iter().any(|a| !a.removed && a.name == n);
                 let named: Option<Vec<String>> = rest.split_whitespace().map(|w| w.strip_prefix('@').filter(|n| member(n)).map(str::to_owned)).collect();
                 let Some(named) = named else {
@@ -122,7 +122,7 @@ impl App {
             }
             "/poll" => self.poll(rest),
             // alone, the polls put off with Esc come back; with a poll's id
-            // alone, that one's card (semih #5949: once put off, none came back)
+            // alone, that one's card (once put off, none came back)
             "/vote" if rest.trim().is_empty() => self.put_off.clear(),
             "/vote" if let Ok(id) = rest.trim().parse::<i64>() => {
                 self.put_off.remove(&id);
@@ -148,9 +148,9 @@ impl App {
                     return self.info("/review 3 ok note, or /review 3 back what to fix: the note too, as members give".into());
                 };
                 // a plan waiting for the person: their verdict, as the Plan
-                // panel's, with no need to find the plan (semih #6486)
+                // panel's, with no need to find the plan
                 // only one waiting for them, so a task with its number is not
-                // taken for an older plan (alice #6494)
+                // taken for an older plan
                 if let Ok(Some((author, ..))) = self.hub.write(|s| s.plan(id)).map(|p| p.filter(|p| p.1 == "plan.user")) {
                     let ok = verdict == "ok";
                     let text = format!("@{author} re://{id} {} {note}", if ok { "approved:" } else { "sent back:" });
@@ -413,7 +413,7 @@ impl App {
     }
 
     /// /spend opened: the plan's limits, asked of the codex program in the
-    /// background (semih #7431, #11117); at most once a minute. With no
+    /// background; at most once a minute. With no
     /// codex, or no plan member in the group, there is none to show.
     pub(super) fn read_codex_limits(&mut self) {
         if self.hub.api_spend.is_api() || !self.agents.iter().any(|a| !a.removed && a.harness.features().plan_price.is_some()) {
@@ -444,7 +444,7 @@ impl App {
     pub(super) fn btw_answer(&mut self, name: &str, question: String, answer: Result<harness::SideAnswer, String>) {
         let i = agents::find(&self.agents, name);
         let (text, cost, cached) = match answer {
-            // an empty answer says the plan's usage too (astra #10840)
+            // an empty answer says the plan's usage too
             Ok(harness::SideAnswer::Text { text, cost, cached, limits }) => {
                 self.take_limits(limits);
                 if text.trim().is_empty() {
@@ -736,14 +736,14 @@ impl App {
         let Some(a) = agents::find(&self.agents, who) else {
             return self.info(format!("@{who} is not a member"));
         };
-        // in a turn: that turn stays with the task it had (task 1105)
+        // in a turn: that turn stays with the task it had
         let busy = matches!(self.agents[a].status, Status::Working | Status::Asking).then_some("assign.busy");
         let mut title = String::new();
         match self.hub.write(|s| s.claim(id, who, &mut title)) {
             Ok(None) => {
                 let human = self.opts.human.clone();
                 // its actor and task: the assigned member's part opens as
-                // with a claim, live and at a start (task 1105)
+                // with a claim, live and at a start
                 let about = About::of(who, Some(id), busy);
                 if busy.is_some() {
                     self.assigned.push((who.to_owned(), id, None));

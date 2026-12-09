@@ -57,7 +57,7 @@ impl App {
                 continue;
             }
             // a post of another kind than the one before it heads its own,
-            // so its kind shows: a design after a plan (plan #9215)
+            // so its kind shows: a design after a plan
             let kind = |j: usize| {
                 let e = &self.entries[j];
                 matches!(e.kind, Kind::Post { .. }).then(|| e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).map(|k| k.0)).flatten()
@@ -223,7 +223,7 @@ impl App {
                     let e = &self.entries[j];
                     let m = ui::message().key(j).prop("time", time).prop("chatPart", "reply").child(ui::md(body).key("t"));
                     // a plan is reviewed from here too, as from its card in
-                    // the stream (semih #6282)
+                    // the stream
                     let plan = if e.text.starts_with("[plan] ") && e.post > 0 && self.plan_for_person(j) { Some(j) } else { self.approval_plan(e) };
                     let m = if let Some(p) = plan { m.child(self.plan_buttons(p)) } else { m };
                     // and a task that waits for their review
@@ -278,7 +278,7 @@ impl App {
                 // the posts to the person as a mail list: a row a post, newest first, who
                 // and its kind, its first line, its time and "new" while
                 // unread; a click shows it whole here, as Enter on the row
-                // ↑↓ pick (semih #7730)
+                // ↑↓ pick
                 let rows = self.inbox();
                 let picked = rows.get(row as usize).or(rows.last()).map(|r| format!("layer.inbox.posts.{}", r.0)).unwrap_or_default();
                 let mine: Vec<Node<Msg>> = rows
@@ -383,7 +383,7 @@ impl App {
         // omp's activity row over the tray: while members work, a spinner,
         // the time since the first of them started, how many work and who
         // waits for the person, by name, as a card can be out of view (what
-        // each does is on its card; plan #8014); the board's pill at its
+        // each does is on its card); the board's pill at its
         // right (the task in work and how many are done; a click opens the
         // whole list)
         let mut activity = ui::row().key("activity").role("omp.hud.activity");
@@ -399,7 +399,7 @@ impl App {
                 label.push(format!("{} {} for you", asking.join(", "), if asking.len() == 1 { "waits" } else { "wait" }));
             }
             let label = label.join(" · ");
-            // the spinner is collab's bloom in pixels (semih #4928 #4936); tern's ring
+            // the spinner is collab's bloom in pixels; tern's ring
             // until the blob is there
             let spin: Node<Msg> = match &self.spin {
                 Some(blob) => ui::image().blob(blob.clone()).w(18.0).h(18.0).alt("working").key("spin").role("collab.spin").into(),
@@ -664,12 +664,12 @@ impl App {
     pub(super) fn composer_bar(&self) -> Node<Msg> {
         let mut place = ui::status().key("extras").role("omp.composer.extras").prop("transparent", true).prop("grow", 1);
         // the person's inbox, first under the prompt, as the ratatui rule
-        // has it (semih #6100): what is unread in the warning tone (it shows
+        // has it: what is unread in the warning tone (it shows
         // on the icon); a click opens the posts to the person. An envelope:
         // tern's icon set has none, so its Nerd Font glyph, which tern draws
         // as an icon in the text; with no icon slot the tone shows on the
         // text, through collab's sheet. Its key in its hover tip and in
-        // /help, not on the bar (semih #5014).
+        // /help, not on the bar.
         let n = self.unread.len();
         let inbox = if n == 0 { ui::seg(format!("{ENVELOPE}messages")) } else { ui::seg(format!("{ENVELOPE}messages · {n} new")).tone(Tone::Warning) };
         // on the welcome there is nothing in it, and the keys are in its tip's /help
@@ -747,7 +747,7 @@ impl App {
         // the group's spend at a glance, as the ratatui status line has it;
         // each member's own is on its tray card
         // before it, the members' window, where each one's model and effort
-        // switch (semih #4779)
+        // switch
         let members = self.agents.iter().filter(|a| !a.removed).count();
         if members > 0 {
             place = place.child(

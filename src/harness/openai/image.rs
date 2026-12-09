@@ -12,10 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! view_image (task 983): a PNG or JPEG file read for the model, as codex's
+//! view_image: a PNG or JPEG file read for the model, as codex's
 //! view_image gives it (core/src/tools/handlers/view_image.rs): from the
 //! worktrees or the shots a done card keeps, or elsewhere as the member's
-//! permission mode allows (task 1010). It reads; it changes nothing. The text the model reads here is Simplified Technical English.
+//! permission mode allows. It reads; it changes nothing. The text the model reads here is Simplified Technical English.
 
 use std::io::Read;
 use std::path::Path;
@@ -28,7 +28,7 @@ const CHUNK: usize = 64 << 10;
 /// type and size, never its bytes. It must be at most `max` bytes, and a
 /// PNG or JPEG by its first bytes. One outside `data`'s worktrees and
 /// shots, as a person's attachment, opens only if `outside` allows its
-/// real path: the member's permission mode (semih #10531). Err says why
+/// real path: the member's permission mode. Err says why
 /// not. `stopped` (/stop) is asked before each chunk read.
 pub fn view(
     path: &str,
@@ -41,8 +41,8 @@ pub fn view(
     if path.is_empty() {
         return Err("the call has no path.".into());
     }
-    // opened without a wait: a FIFO with no writer would block the open
-    // (astra #10170); its handle then shows it is no file
+    // opened without a wait: a FIFO with no writer would block the open;
+    // its handle then shows it is no file
     let mut open = std::fs::OpenOptions::new();
     open.read(true);
     #[cfg(unix)]
@@ -53,7 +53,7 @@ pub fn view(
     let cannot = |e: std::io::Error| format!("{path} cannot be read: {e}.");
     // opened before its permission is asked: the file read is the file
     // asked for, even if the path leads elsewhere once the card is
-    // answered (astra, task 1010); the real path must name that file
+    // answered; the real path must name that file
     let mut file = open.open(dir.join(path)).map_err(cannot)?;
     let at = dir.join(path).canonicalize().map_err(cannot)?;
     if id(&file).map_err(cannot)? != id(&open.open(&at).map_err(cannot)?).map_err(cannot)? {
@@ -195,7 +195,7 @@ mod tests {
         }
     }
 
-    /// semih #10531: a file outside, as a Tern attachment, opens once its
+    /// A file outside, as a Tern attachment, opens once its
     /// permission allows it, asked with its real path: a link or `..` in
     /// a worktree that leads out is asked as the file it leads to.
     #[cfg(unix)]

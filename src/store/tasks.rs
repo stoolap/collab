@@ -58,8 +58,7 @@ impl Session {
 
     /// Whether task `id`'s check passed at the commit starting `short`.
     /// Whether task `id`'s check passed since its last done: one done with
-    /// no commit checks main, which a pass of an earlier done may name too
-    /// (task 988).
+    /// no commit checks main, which a pass of an earlier done may name too.
     pub fn passed_since_done(&self, id: i64) -> Result<bool> {
         let mut rows = self.passed_since_done.query((id,))?;
         let any = rows.advance();
@@ -199,7 +198,7 @@ impl Session {
     }
 
     /// [`Self::done`], with `no_commit`: the task made no commit, so it
-    /// keeps no done commit (task 988).
+    /// keeps no done commit.
     pub fn done_as(&self, id: i64, owner: &str, note: Option<&str>, reviewer: Option<&str>, no_commit: bool, title: &mut String) -> Result<Option<Refusal>> {
         let status = if reviewer.is_some() { "review" } else { "done" };
         let changed = self.done.execute((note, id, owner, status, reviewer, no_commit))?;

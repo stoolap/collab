@@ -93,8 +93,7 @@ pub(super) fn session_totals(db: &Database, session: &str) -> Result<Option<(i64
 const KEEP_DAYS: i64 = 30;
 /// An unfinished task holds the cut back for its spans this long after the
 /// turn end its first event follows. Past it the cut goes on, and that
-/// task's tokens are unknown, so one stale task does not stop retention
-/// (fable #12262/1).
+/// task's tokens are unknown, so one stale task does not stop retention.
 const PIN_DAYS: i64 = 90;
 
 /// The newest request time a fold may take at `now`, and the task that
@@ -660,7 +659,7 @@ fn a_held_task_s_tokens_are_the_same_at_every_cut_or_unknown() {
     let now = d(40, 0);
     // task 1's claim follows ann's turn end at day 1, 9:00: it holds the cut
     assert_eq!(cut(&store, now).unwrap(), (d(1, 9), Some((1, d(1, 9)))));
-    // task 909 reads a done task's output tokens from its metric
+    // a report reads a done task's output tokens from its metric
     store.add_metric(4, crate::runtime::hub::SYSTEM, "tokens_output", 123.0, None, None, None).unwrap();
     let spans = held_spans(&db, &store, now);
     assert!(spans.len() > 40, "{}", spans.len());

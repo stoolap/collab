@@ -154,7 +154,7 @@ impl App {
             if continued || e.kind == Kind::Mine { m } else { m.avatar(ui::avatar(e.who.clone()).seed(e.who.clone()).size(ui::AvatarSize::Sm)) }
         };
         // a member's words to the group and the person in a bubble, as the
-        // person's own are (semih #10941)
+        // person's own are
         let bubble = || head(ui::message(), "reply").prop("side", "start").variant(ui::MessageVariant::Bubble);
         let message = || -> Node<Msg> { bubble().child(ui::md(e.text.clone()).key("t")).into() };
         match e.kind {

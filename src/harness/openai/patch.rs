@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! An OpenAI member's apply_patch (semih #8684): the `*** Begin Patch`
+//! An OpenAI member's apply_patch: the `*** Begin Patch`
 //! format Codex models write, parsed borrowing from the patch, matched as
 //! Codex does (exact, then trailing space, then all space, then fancy
 //! punctuation), and written only once every file of it applies: a patch
@@ -112,7 +112,7 @@ fn parse(patch: &str) -> Result<Vec<Hunk<'_>>, String> {
     Ok(hunks)
 }
 
-/// The patch's first file as the screens show a change (task 948): an
+/// The patch's first file as the screens show a change: an
 /// update as Claude Code's Edit, each run one edit; a new file as Write;
 /// a removed one, or a patch not read, as an Edit of the file alone.
 pub fn shown(patch: &str, root: &Path) -> (String, serde_json::Value) {

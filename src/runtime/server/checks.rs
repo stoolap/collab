@@ -27,7 +27,7 @@ fn check_command(data: &Path) -> Option<String> {
 /// What a done of task `id` checks: Some with the project's check, if any
 /// and `project`, when that or the task's own accept lines written "$ cmd"
 /// are there to run; None when nothing is. A task done with no commit has
-/// no change for the project's check (task 988).
+/// no change for the project's check.
 pub(super) fn task_checks(hub: &Hub, data: &Path, id: i64, project: bool) -> Option<Option<String>> {
     let project = if project { check_command(data) } else { None };
     let own = hub.write(|s| s.accept(id)).unwrap_or_default().lines().any(|l| l.starts_with("$ "));
@@ -66,7 +66,7 @@ pub fn resume_checks(hub: &Arc<Hub>, root: &Arc<Path>, data: &Arc<Path>) {
         run_check(hub.clone(), root.clone(), data.clone(), h.id, commit.clone(), cmd, h.owner, Some(reviewer), false);
     }
     // and a rebase's whose approval waits on it: a done task its branch is
-    // at, not yet approved there (Fable #7099 §2.2)
+    // at, not yet approved there
     for (id, commit) in &done_at {
         let Ok(Some((status, Some(owner), ..))) = hub.write(|s| s.task(*id)) else { continue };
         if status != "done"
@@ -165,7 +165,7 @@ pub(super) fn run_check(
         let about = |step: &str| About { sha: Some(commit.clone()), whom: reviewer.clone(), ..About::of(&owner, Some(id), Some(step)) };
         // a PR merges on GitHub: the owner's branch keeps its approval
         let pr = if failed.is_none() && reviewer.is_none() { hub.write(|s| s.pr(id)).unwrap_or(None) } else { None };
-        // one done with no commit checked the main branch: no approval to keep (task 988)
+        // one done with no commit checked the main branch: no approval to keep
         let none = failed.is_none() && reviewer.is_none() && !carry && hub.write(|s| s.no_commit(id)).unwrap_or(false);
         let result = match failed {
             None if none => {
@@ -200,7 +200,7 @@ pub(super) fn run_check(
                     false => format!("its check could not run at {short}, which is collab's, not the change's: call done again to run it"),
                 };
                 // a rebase's: the task is done, so no review sends it back;
-                // held by its owner again, ready refuses it (Fable #7099 §2.3)
+                // held by its owner again, ready refuses it
                 if carry {
                     let text = format!("✗ task {id}: {note}, on collab's rebase of collab/{owner}, so it is not merged: fix it and call done again: {why}");
                     if let Err(e) = rebase_failed(&hub, id, &owner, &text, about) {
@@ -222,7 +222,7 @@ pub(super) fn run_check(
 
 /// A rebase's failed check: done task `id` goes back to `owner`, said
 /// check.back. One no longer done goes back to no one, said check.fail,
-/// so no member's turn moves to it (task 1103).
+/// so no member's turn moves to it.
 pub(super) fn rebase_failed(hub: &Hub, id: i64, owner: &str, text: &str, about: impl Fn(&str) -> About) -> stoolap::Result<()> {
     let back = hub.write(|s| s.undone(id))?;
     hub.notice_to("check", text, Some(owner), about(if back { "check.back" } else { "check.fail" }))?;
@@ -231,7 +231,7 @@ pub(super) fn rebase_failed(hub: &Hub, id: i64, owner: &str, text: &str, about: 
 
 /// Rebases member `owner`'s approved branch, which main moved past, on the
 /// main checkout's branch in a worktree of collab's own, so the owner need
-/// not (Fable via semih #6768 §4.4, #6917). Only the approved commit, with
+/// not. Only the approved commit, with
 /// nothing after it, and only a rebase with no conflict that keeps the
 /// branch's own lines as approved; the branch then moves to it, in its
 /// worktree with its uncommitted changes kept. The rebased commit, or None
@@ -243,7 +243,7 @@ pub(super) fn rebase_approved(hub: &Hub, root: &Path, data: &Path, owner: &str) 
         return None;
     }
     let base = git(root, &["rev-parse", "HEAD"])?;
-    // one main has not moved past has nothing to rebase (Fable #7099 §2.1)
+    // one main has not moved past has nothing to rebase
     if git(root, &["merge-base", "--is-ancestor", &base, &approved]).is_some() {
         return None;
     }
@@ -286,7 +286,7 @@ pub(super) fn rebase_approved(hub: &Hub, root: &Path, data: &Path, owner: &str) 
     // the branch moves only from the approved commit, at once, so a commit
     // made meanwhile stays; then its worktree's files and index follow as
     // a checkout's do, its staged and unstaged changes kept, or the branch
-    // goes back (Fable #7099 §2.4). A commit made in the few ms between
+    // goes back. A commit made in the few ms between
     // the two lands on the rebased commit with the approved tree's index:
     // far narrower than a reset after a HEAD check
     let r = format!("refs/heads/{branch}");

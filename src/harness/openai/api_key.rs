@@ -31,12 +31,12 @@ pub const ENV: &str = "OPENAI_API_KEY";
 
 #[cfg(test)]
 thread_local! {
-    /// A test's own OPENAI_API_KEY: the user's never reaches a test (task 1061).
+    /// A test's own OPENAI_API_KEY: the user's never reaches a test.
     pub(crate) static TEST_ENV: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
 }
 
 /// The collab home that keeps the saved key: in a test, its own home from
-/// models::HOME, never the user's (task 1061).
+/// models::HOME, never the user's.
 pub(super) fn home() -> Result<std::path::PathBuf, &'static str> {
     #[cfg(test)]
     return super::models::HOME.with_borrow(Clone::clone).ok_or("A test sets no collab home.");
@@ -44,7 +44,7 @@ pub(super) fn home() -> Result<std::path::PathBuf, &'static str> {
     crate::platform::paths::collab_home().map_err(|_| "Collab cannot find its credential files.")
 }
 
-/// OPENAI_API_KEY: in a test, only the value the test set (task 1061).
+/// OPENAI_API_KEY: in a test, only the value the test set.
 pub(super) fn env() -> Result<String, std::env::VarError> {
     #[cfg(test)]
     return TEST_ENV.with_borrow(Clone::clone).ok_or(std::env::VarError::NotPresent);

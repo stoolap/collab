@@ -94,7 +94,7 @@ impl Session {
 
     /// Moves OpenAI session `from`'s rows, in each table that keeps them,
     /// to session `to`, all or none: a codex thread's own name is then free
-    /// for its next import (task 964). Nothing is removed.
+    /// for its next import. Nothing is removed.
     pub fn openai_move(&self, from: &str, to: &str) -> Result<()> {
         self.db.execute("BEGIN", ())?;
         let moved = MOVED_OPENAI_TABLES.iter().try_for_each(|t| self.db.execute(&move_openai_rows(t), (to, from)).map(drop));
@@ -201,7 +201,7 @@ impl Session {
     }
 
     /// The instructions and tools `session` keeps sending; none before its
-    /// first. Its tools are none if it kept none (before task 983).
+    /// first. Its tools are none if it kept none (a session from before view_image).
     pub fn prompt_of(&self, session: &str) -> Result<Option<(String, Option<String>)>> {
         let mut rows = self.prompt_get.query((session,))?;
         if !rows.advance() {
@@ -212,7 +212,7 @@ impl Session {
     }
 
     /// Whether a new prefix of `session` gets the web_search tool under
-    /// `sign_in` (task 985): yes once the service took it; yes for the
+    /// `sign_in`: yes once the service took it; yes for the
     /// first session to ask, which then tries it alone; no after a refusal.
     pub fn web_offer(&self, sign_in: &str, session: &str) -> Result<bool> {
         let add = self.db.execute(WEB_OFFER, (sign_in, session));
@@ -250,7 +250,7 @@ impl Session {
     }
 
     /// Keeps `text` as `session`'s instructions and `tools` as its tools
-    /// (none: the tools of before task 983), in place of any before.
+    /// (none: the tools of before view_image), in place of any before.
     pub fn prompt_set(&self, session: &str, text: &str, tools: Option<&str>) -> Result<()> {
         self.prompt_update.execute((session, text, tools)).map(drop)
     }
