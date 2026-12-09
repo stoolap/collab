@@ -1261,14 +1261,18 @@ fn a_part_given_back_is_kept_but_is_no_measurement() {
     let app = App::offline(&["alice"]);
     app.hub.add_task("t", "carol", None, &[], i64::MAX, &mut String::new()).unwrap();
     app.hub.add_metric(1, SYSTEM, "cost", 1.0, Some("$"), None, None).unwrap();
-    // a member's own measurement of the name, as one from before collab
-    // kept parts: a measurement as any, and no part of the task's cost
-    app.hub.add_metric(1, "alice", "cost_part", 7.0, Some("$"), None, None).unwrap();
+    let names = |all: &[crate::store::Measured]| all.iter().map(|m| (m.name.clone(), m.first, m.n, m.values.clone())).collect::<Vec<_>>();
+    // the measurements read, kept warm through the writes
+    app.hub.measured(names).unwrap();
     app.hub.add_cost_part(1, 50.0).unwrap();
+    // a member's own measurement of the name, as one from before collab
+    // kept parts: a measurement as any, its first and count its own, and
+    // no part of the task's cost
+    assert_eq!(app.hub.add_metric(1, "alice", "cost_part", 7.0, Some("$"), None, None).unwrap(), (7.0, 1));
+    assert_eq!(app.hub.add_metric(1, "alice", "cost_part", 9.0, Some("$"), None, None).unwrap(), (7.0, 2));
     // neither the measurements read nor a fresh read of the table has
     // collab's part
-    let names = |all: &[crate::store::Measured]| all.iter().map(|m| (m.name.clone(), m.values.clone())).collect::<Vec<_>>();
-    let said = [("cost".to_owned(), vec![1.0]), ("cost_part".to_owned(), vec![7.0])];
+    let said = [("cost".to_owned(), 1.0, 1, vec![1.0]), ("cost_part".to_owned(), 7.0, 2, vec![7.0, 9.0])];
     assert_eq!(app.hub.measured(names).unwrap(), said);
     let fresh = app
         .hub

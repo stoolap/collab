@@ -704,8 +704,11 @@ impl Session {
                  AND id > (SELECT MAX(id) FROM messages WHERE kind = 'done' AND task = $1) LIMIT 1",
             )?,
             metric_add: db.prepare("INSERT INTO metrics (task, author, name, value, unit, sha, note) VALUES ($1, $2, $3, $4, $5, $6, $7)")?,
-            metric_runs: db.prepare("SELECT value FROM metrics WHERE task = $1 AND name = $2 ORDER BY id")?,
-            // a given-back part is collab's bookkeeping, no measurement
+            // a given-back part is collab's bookkeeping, no measurement:
+            // neither the first nor the count of a member's own of the name
+            metric_runs: db.prepare(
+                "SELECT value FROM metrics WHERE task = $1 AND name = $2 AND NOT (name = 'cost_part' AND author = 'collab') ORDER BY id",
+            )?,
             metric_all: db.prepare(
                 "SELECT task, name, value, unit FROM metrics WHERE NOT (name = 'cost_part' AND author = 'collab') ORDER BY task, name, id",
             )?,
