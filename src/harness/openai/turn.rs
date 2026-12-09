@@ -2070,6 +2070,42 @@ pub(super) mod tests {
         }
     }
 
+    /// Loopback request, streamed events, Stoolap rows and stream-file save.
+    /// `N=1000 API=1 cargo test --release --lib successful_stream_cost -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn successful_stream_cost() {
+        let n: u32 = std::env::var("N").ok().and_then(|n| n.parse().ok()).unwrap_or(1000);
+        let home = tempfile::tempdir().unwrap();
+        let mut feed = crate::tui::stream_cost_sink(home.path());
+        let store = db();
+        let (url, _) = server(vec![Some(answer("One local response.")); n as usize + 1]);
+        let mut login: Box<dyn Login> = if std::env::var_os("API").is_some() {
+            Box::new(super::super::api_key::ApiKey::parse("test-only-key".into()).unwrap())
+        } else {
+            Box::new(super::super::auth::Token("test-only-plan".into()))
+        };
+        let (stop, live) = (AtomicBool::new(false), Live::default());
+        let mut one = |seq| {
+            let run = turn_with_login(&format!("fixture-{seq}"), Vec::new(), false, &url, home.path(), &store, "auto", &stop, &live, &mut *login, |_| {});
+            assert!(!end(&run.events).0);
+            feed(run.events);
+        };
+        one(0);
+        let (a, b, start) = (crate::ALLOCS.load(Ordering::Relaxed), crate::ALLOC_BYTES.load(Ordering::Relaxed), Instant::now());
+        for seq in 1..=n {
+            one(seq);
+        }
+        if n > 0 {
+            println!(
+                "successful stream: {} allocations, {} B, {:?}",
+                (crate::ALLOCS.load(Ordering::Relaxed) - a) / u64::from(n),
+                (crate::ALLOC_BYTES.load(Ordering::Relaxed) - b) / u64::from(n),
+                start.elapsed() / n
+            );
+        }
+    }
+
     /// The conversation kept for session s1, as the turn holds it.
     fn kept(store: &Session) -> Vec<String> {
         let mut items = Vec::new();

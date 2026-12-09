@@ -512,6 +512,18 @@ type Commit = [String; 4];
 /// member, address, when.
 type Pr = [String; 4];
 
+#[cfg(test)]
+pub(crate) fn stream_cost_sink(data: &Path) -> impl FnMut(Vec<AgentEvent>) + use<> {
+    let mut app = App::offline(&["ann"]);
+    app.paths.data = data.to_owned();
+    move |events| {
+        for event in events {
+            app.agent_event(0, event);
+        }
+        app.keep().unwrap();
+    }
+}
+
 struct App {
     hub: Arc<Hub>,
     paths: Paths,
