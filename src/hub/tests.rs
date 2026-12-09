@@ -363,12 +363,12 @@ fn a_members_spend_and_contexts_outlive_a_restart() {
     let mut a = crate::agents::Agent::new("alice", std::env::temp_dir(), None, None);
     a.context = 40_000;
     a.on_turn_end(1.5, 0);
-    hub.write(|s| s.add_turn("alice", a.cost(), a.base(), a.context, [0; 4])).unwrap();
+    hub.write(|s| s.add_turn("alice", a.cost(), a.base(), a.context, [0; 4], None)).unwrap();
     // a turn with no context known yet adds no point to the line
     a.context = 0;
     a.on_turn_end(2.25, 0);
-    hub.write(|s| s.add_turn("alice", a.cost(), a.base(), a.context, [0; 4])).unwrap();
-    hub.write(|s| s.add_turn("bob", 9.0, 0.0, 5_000, [0; 4])).unwrap();
+    hub.write(|s| s.add_turn("alice", a.cost(), a.base(), a.context, [0; 4], None)).unwrap();
+    hub.write(|s| s.add_turn("bob", 9.0, 0.0, 5_000, [0; 4], None)).unwrap();
     drop(hub);
     let hub = Hub::new(Session::new(db.clone()).unwrap()).unwrap();
     let mut a = crate::agents::Agent::new("alice", std::env::temp_dir(), None, None);
@@ -430,7 +430,7 @@ fn the_groups_spend_is_summed_by_day() {
     assert_eq!(hub.write(|s| s.days(3)).unwrap(), vec![0.0, 2.0, 4.25]);
     // a turn kept now gives its spend as days counts it, which the
     // Spend sheet adds to today's (task 1001)
-    let add = |name: &str, cost: f64| hub.write(|s| s.add_turn(name, cost, 0.0, 0, [0; 4])).unwrap();
+    let add = |name: &str, cost: f64| hub.write(|s| s.add_turn(name, cost, 0.0, 0, [0; 4], None)).unwrap().0;
     assert_eq!(add("dave", 90.5), 1.5);
     assert_eq!(add("carol", 0.5), 0.0);
     assert_eq!(add("erin", 7.0), 0.0);

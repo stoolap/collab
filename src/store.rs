@@ -180,6 +180,9 @@ pub fn init_schema(db: &Database) -> Result<()> {
         // NULL identifies an older request made with a ChatGPT plan.
         "ALTER TABLE openai_requests ADD COLUMN api BOOLEAN",
         "ALTER TABLE openai_prompts ADD COLUMN api BOOLEAN",
+        // what a Claude member spent on the API in all, as its turn ended
+        // (task 1112); NULL for another member and a turn from before
+        "ALTER TABLE turns ADD COLUMN api FLOAT",
     ] {
         match db.execute(sql, ()) {
             Ok(_) | Err(stoolap::Error::DuplicateColumn) => {}
@@ -533,6 +536,7 @@ pub struct Session {
     turns_between: Statement,
     turns_from: Statement,
     turn_base_of: Statement,
+    turn_api_of: Statement,
     turns_spent: Statement,
     use_add: Statement,
     uses_all: Statement,
@@ -825,7 +829,7 @@ impl Session {
                  ORDER BY task, name, id",
             )?,
             turn_add: db.prepare(
-                "INSERT INTO turns (name, cost, base, context, requests, input, cached, output) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+                "INSERT INTO turns (name, cost, base, context, requests, input, cached, output, api) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
             )?,
             turns_between: db.prepare("SELECT SUM(requests), SUM(input), SUM(cached), SUM(output) FROM turns WHERE name = $1 AND at > $2 AND at <= $3")?,
             // a member's turn ends from the last at or before a time on
@@ -834,6 +838,7 @@ impl Session {
             )?,
             turns_of: db.prepare("SELECT cost, context FROM turns WHERE name = $1 ORDER BY id DESC LIMIT $2")?,
             turn_base_of: db.prepare("SELECT base FROM turns WHERE name = $1 ORDER BY id DESC LIMIT 1")?,
+            turn_api_of: db.prepare("SELECT api FROM turns WHERE name = $1 ORDER BY id DESC LIMIT 1")?,
             // a turn's spend is its member's spend in all less its turn
             // before, or all of it when that fell (a member removed and
             // added again starts at $0); by the hour, so the days can be the
@@ -1749,12 +1754,20 @@ impl Session {
     /// it was in the sessions it left, its context, and what its requests
     /// used (AgentEvent::Used). Returns the turn's spend as days counts
     /// it: its cost less its turn before, none for its first turn or a
-    /// cost that fell.
-    pub fn add_turn(&self, name: &str, cost: f64, base: f64, context: u64, used: [u64; 4]) -> Result<f64> {
+    /// cost that fell. With `api`, a Claude member's (task 1112): whether
+    /// the turn paid the API, which adds its spend to the member's API
+    /// spend in all, returned with it; none keeps none.
+    pub fn add_turn(&self, name: &str, cost: f64, base: f64, context: u64, used: [u64; 4], api: Option<bool>) -> Result<(f64, Option<f64>)> {
         let before = self.turns(name, 1)?.first().map_or(cost, |t| t.0);
+        let turn = if cost < before { 0.0 } else { cost - before };
+        let api = match api {
+            Some(paid) => Some(self.turn_api(name)? + if paid { turn } else { 0.0 }),
+            None => None,
+        };
         let [n, input, cached, output] = used.map(|v| i64::try_from(v).unwrap_or(i64::MAX));
-        self.turn_add.execute((name, cost, base, context as i64, n, input, cached, output))?;
-        Ok(if cost < before { 0.0 } else { cost - before })
+        let api_value = api.map_or_else(Value::null_unknown, Value::Float);
+        self.turn_add.execute((name, cost, base, context as i64, n, input, cached, output, api_value))?;
+        Ok((turn, api))
     }
 
     /// The claims, give-backs, dones and send-backs of the tasks not
@@ -1831,6 +1844,14 @@ impl Session {
         let mut rows = self.turn_base_of.query((name,))?;
         let base = if rows.advance() { rows.current_row().get(0).and_then(Value::as_float64) } else { None };
         rows.error().map_or(Ok(base), Err)
+    }
+
+    /// What Claude member `name` had spent on the API in all, as its last
+    /// turn ended (task 1112): 0 for a turn from before it was kept.
+    pub fn turn_api(&self, name: &str) -> Result<f64> {
+        let mut rows = self.turn_api_of.query((name,))?;
+        let api = if rows.advance() { rows.current_row().get(0).and_then(Value::as_float64) } else { None };
+        rows.error().map_or(Ok(api.unwrap_or(0.0)), Err)
     }
 
     /// Member `name`'s last `n` turns, oldest first: its spend in all and its
@@ -2311,7 +2332,7 @@ mod tests {
             insert.execute((id, "collab", kind, actor, task, step, whom)).unwrap();
         }
         for t in 0..5000 {
-            s.add_turn(who[t % 4], t as f64, 0.0, 0, [1, 1, 1, 1]).unwrap();
+            s.add_turn(who[t % 4], t as f64, 0.0, 0, [1, 1, 1, 1], None).unwrap();
         }
         db.execute("COMMIT", ()).unwrap();
         let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
@@ -2623,7 +2644,7 @@ mod tests {
         // the turns kept before their tokens were count none, a new one its
         // own (task 952)
         let s = Session::new(db.clone()).unwrap();
-        s.add_turn("alice", 13.0, 0.0, 0, [2, 300, 200, 30]).unwrap();
+        s.add_turn("alice", 13.0, 0.0, 0, [2, 300, 200, 30], None).unwrap();
         let day = chrono::Duration::days(1);
         assert_eq!(s.turns_between("alice", chrono::Utc::now() - day, chrono::Utc::now() + day).unwrap(), [2, 300, 200, 30]);
         // a database new to collab has nothing to correct

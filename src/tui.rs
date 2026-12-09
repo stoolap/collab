@@ -770,6 +770,9 @@ struct App {
     /// Each member's way to pay at its last look and how many times it
     /// changed (App::paid_now, task 1094).
     paying: HashMap<String, (Paid, u32)>,
+    /// Each Claude member's count of `paying` at its last turn end: a turn
+    /// over a change adds nothing to its API spend (task 1112).
+    turn_paid: HashMap<String, u32>,
     /// Counts the times a part became its member's work (Part::order).
     works: u64,
     /// Members whose turn has a done or a give-back: what they work on
@@ -1250,9 +1253,10 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
             let mut a = Agent::new(n, dir, origin, session);
             kept_pick(&mut a, &paths, opts.model.as_deref());
             // its spend and contexts before a restart
-            match hub.write(|s| stoolap::Result::Ok((s.turns(n, agents::CONTEXTS)?, s.turn_base(n)?))) {
-                Ok((turns, base)) => {
+            match hub.write(|s| stoolap::Result::Ok((s.turns(n, agents::CONTEXTS)?, s.turn_base(n)?, s.turn_api(n)?))) {
+                Ok((turns, base, api)) => {
                     a.carry(&turns, base);
+                    a.api_spent = api;
                     openai_card(&mut a, &hub, opts.model.as_deref(), route);
                 }
                 Err(e) => crate::log!("collab: @{n}'s turns: {e}"),
@@ -1362,6 +1366,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         given: Vec::new(),
         due: Vec::new(),
         paying: HashMap::new(),
+        turn_paid: HashMap::new(),
         works: 0,
         leaving: Vec::new(),
         assigned: Vec::new(),

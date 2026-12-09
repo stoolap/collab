@@ -395,6 +395,9 @@ pub struct Agent {
     /// Carried on from a turn kept with no base: what its session spent
     /// before is in `cost_before` already, so its first report adds nothing.
     base_unknown: bool,
+    /// Of its dollars, what a Claude member spent on the API in all, from
+    /// its turns kept since task 1112.
+    pub api_spent: f64,
     proc: Option<Box<dyn Harness>>,
     /// The session of an earlier process, continued by the next one.
     pub session: Option<String>,
@@ -546,6 +549,7 @@ impl Agent {
             cost_before: 0.0,
             cost_now: 0.0,
             base_unknown: false,
+            api_spent: 0.0,
             proc: None,
         }
     }

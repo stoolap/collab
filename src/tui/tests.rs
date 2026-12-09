@@ -1255,6 +1255,60 @@ fn a_task_s_route_is_collab_s_last_cost_row_s() {
     assert_eq!(paid(&app), None);
 }
 
+/// A Claude member's API dollars are its turns' that paid the API, apart
+/// from the rest, and outlive a restart: a turn over a change of route
+/// and one with no route known add none; a new session's spend after a
+/// restart adds only what it spent (task 1112).
+#[test]
+fn a_claude_member_s_api_dollars_are_kept_apart_across_a_restart() {
+    let pays = |app: &mut App, s: &str| app.agents[0].init = (!s.is_empty()).then(|| agents::Init { key_source: s.into(), ..Default::default() });
+    let end = |app: &mut App, cost| app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost, window: 0, error: String::new() });
+    let shown = |app: &App| {
+        let members: Vec<&Agent> = app.agents.iter().collect();
+        (app.spend_member_value(&app.agents[0]), claude_api_line(&members))
+    };
+    let mut app = App::offline(&["alice"]);
+    // no route known yet, then the plan: none of it is the API's
+    pays(&mut app, "");
+    end(&mut app, 1.0);
+    end(&mut app, 2.0);
+    pays(&mut app, "none");
+    end(&mut app, 3.0);
+    assert_eq!(shown(&app), ("$3.00".into(), None));
+    // a key: the turn over the change adds none, the next its $1.50
+    pays(&mut app, "ANTHROPIC_API_KEY");
+    end(&mut app, 4.0);
+    end(&mut app, 5.5);
+    let before = shown(&app);
+    assert_eq!(before, ("$5.50 · $1.50 API".into(), Some("Claude API · $1.50".into())));
+    // a turn from before the column has NULL, which counts 0
+    app.hub.write(|s| s.add_turn("bob", 9.0, 0.0, 0, [0; 4], None)).unwrap();
+    assert_eq!(app.hub.write(|s| s.turn_api("bob")).unwrap(), 0.0);
+    // all of it on the API: the API's alone
+    let mut all = Agent::new("carol", app.paths.root.clone(), None, None);
+    all.carry(&[(4.0, 0)], Some(0.0));
+    all.api_spent = 4.0;
+    assert_eq!(app.spend_member_value(&all), "$4.00 API");
+    // collab starts again, as its start reads a member back; its resumed
+    // session reports from the session's start, the $5.50 included
+    let hub = app.hub.clone();
+    let mut app = App::offline(&["alice"]);
+    app.hub = hub;
+    let (turns, base, api) =
+        app.hub.write(|s| stoolap::Result::Ok((s.turns("alice", agents::CONTEXTS)?, s.turn_base("alice")?, s.turn_api("alice")?))).unwrap();
+    app.agents[0].carry(&turns, base);
+    app.agents[0].api_spent = api;
+    pays(&mut app, "ANTHROPIC_API_KEY");
+    assert_eq!(shown(&app), before);
+    end(&mut app, 6.0);
+    assert_eq!(shown(&app), ("$6.00 · $2.00 API".into(), Some("Claude API · $2.00".into())));
+    // back on the plan: the turn over the change and the plan's add none
+    pays(&mut app, "none");
+    end(&mut app, 6.5);
+    end(&mut app, 7.5);
+    assert_eq!(shown(&app), ("$7.50 · $2.00 API".into(), Some("Claude API · $2.00".into())));
+}
+
 /// When a task's earlier owner's part ends, in a_task_given_back_* .
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Handoff {
@@ -7011,7 +7065,7 @@ fn an_openai_member_s_card_has_its_context_share_and_requests_and_keeps_them_pas
     // a restart in the turn, before its end, with an older session's turn
     // kept by the same name: the card as it was, before the member starts;
     // a side question and a failed request leave the context as it was
-    app.hub.write(|s| s.add_turn("test", 0.0, 0.0, 20_000, [1, 20_000, 0, 10])).unwrap();
+    app.hub.write(|s| s.add_turn("test", 0.0, 0.0, 20_000, [1, 20_000, 0, 10], None)).unwrap();
     app.hub.write(sent("btw", 250_000, 900, None));
     app.hub.write(sent("turn", 260_000, 0, Some("stopped")));
     let restarted_on = |app: &App, model: &str, route| {

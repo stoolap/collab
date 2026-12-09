@@ -274,6 +274,13 @@ fn claude_on_api(a: &Agent) -> bool {
 /// It sits under the Claude heading (task 1100).
 pub(super) const CLAUDE_NO_LIMITS: &str = "API: Claude Code sends no limit data on this route";
 
+/// Spend's line of the dollars the Claude members spent on the API, from
+/// their turns kept since task 1112; none with none.
+pub(super) fn claude_api_line(members: &[&Agent]) -> Option<String> {
+    let api: f64 = members.iter().filter(|a| a.harness == harness::Kind::Claude).map(|a| a.api_spent).sum();
+    (api >= 0.005).then(|| format!("Claude API · ${api:.2}"))
+}
+
 /// Whether Spend says CLAUDE_NO_LIMITS in place of the Claude limit rows.
 pub(super) fn claude_limits_unknown(members: &[&Agent]) -> bool {
     let mut started = members.iter().filter(|a| a.harness == harness::Kind::Claude && a.init.is_some()).peekable();
@@ -312,14 +319,20 @@ impl App {
     }
 
     /// A member's one Spend value: what it spent, then how it paid, as
-    /// "$90.29 · API", "$90.29 + plan", "$1.20 API + plan", "API · price unknown",
+    /// "$90.29 · API", "$9.10 · $6.40 API", "$6.40 API", "$90.29 + plan",
+    /// "$1.20 API + plan", "API · price unknown",
     /// "at least $1.20 API + plan · 1 unpriced" or "ChatGPT plan" (task 1058).
     pub(super) fn spend_member_value(&self, a: &Agent) -> String {
         if a.harness != harness::Kind::OpenAi {
-            // Claude Code's own dollars, sessions before included: their
-            // route is not kept, so the API shows as the route now
+            // Claude Code's own dollars, sessions before included, then
+            // what of them its turns kept since task 1112 paid the API;
+            // the rest's route is not all known (task 1112)
+            let (cost, api) = (a.cost(), a.api_spent);
+            if api >= 0.005 {
+                return if cost - api < 0.005 { format!("${api:.2} API") } else { format!("${cost:.2} · ${api:.2} API") };
+            }
             let api = if claude_on_api(a) { " · API" } else { "" };
-            return format!("${:.2}{api}", a.cost());
+            return format!("${cost:.2}{api}");
         }
         let total = self.hub.api_spend.member(&a.name);
         let mut parts = Vec::new();

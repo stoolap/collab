@@ -86,6 +86,9 @@ impl App {
             }
         }
         let mut claude: Vec<Node<Msg>> = Vec::new();
+        if let Some(line) = super::super::claude_api_line(&members) {
+            claude.push(ui::text(line).key("claude-api").into());
+        }
         let claude_unknown = super::super::claude_limits_unknown(&members);
         if claude_unknown {
             claude.push(ui::text(super::super::CLAUDE_NO_LIMITS).key("no-limits").into());

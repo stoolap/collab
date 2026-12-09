@@ -388,6 +388,9 @@ impl App {
                         }
                     }
                     let mut claude = Vec::new();
+                    if let Some(line) = claude_api_line(&members) {
+                        claude.push(Line::raw(line));
+                    }
                     let claude_unknown = claude_limits_unknown(&members);
                     if claude_unknown {
                         claude.push(Line::styled(CLAUDE_NO_LIMITS, dim));

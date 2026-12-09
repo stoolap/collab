@@ -595,6 +595,21 @@ impl App {
         }
     }
 
+    /// Whether Claude member `i`'s turn that ends paid the API (task
+    /// 1112): only when it paid so at its last turn end and now, with no
+    /// change between; none for another member.
+    fn turn_paid_api(&mut self, i: usize) -> Option<bool> {
+        if self.agents[i].harness != harness::Kind::Claude {
+            return None;
+        }
+        let name = self.agents[i].name.clone();
+        let now = self.paid_now(&name);
+        // its first turn end since collab started: its init, from its
+        // process's start, is how the turn paid
+        let was = self.turn_paid.insert(name, now.1).unwrap_or(now.1);
+        Some(now.0 == Paid::Api && was == now.1)
+    }
+
     /// Member `who`'s turn ended (or it had none): each done of its that
     /// waits on its spend gets it, on the receipt and as the task's cost.
     /// Keeps member `i`'s turn as it ended, so a restart carries on from
@@ -602,11 +617,16 @@ impl App {
     /// Keeps member i's turn, and adds its spend to today's on the Spend
     /// sheet: the days are read in all only as collab starts (task 1001).
     pub(super) fn keep_turn(&mut self, i: usize) {
+        let api = self.turn_paid_api(i);
         let a = &mut self.agents[i];
         let (spent, base, context, used) = (a.cost(), a.base(), a.context, std::mem::take(&mut a.used));
         let name = &a.name;
-        match self.hub.write(|s| s.add_turn(name, spent, base, context, used)) {
-            Ok(turn) => {
+        match self.hub.write(|s| s.add_turn(name, spent, base, context, used, api)) {
+            Ok((turn, api)) => {
+                if let Some(api) = api {
+                    self.agents[i].api_spent = api;
+                }
+                let name = &self.agents[i].name;
                 // after the turn's own time: a task's tokens are the turns
                 // after one of its member's turn ends (task 1103)
                 let now = chrono::Utc::now();
