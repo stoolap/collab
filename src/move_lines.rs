@@ -345,15 +345,14 @@ fn recorded(data: &Path, name: &str, call: &str) -> io::Result<Option<Option<Rep
 /// One record write at a time: each reads the end it writes at.
 static RECORDING: Mutex<()> = Mutex::new(());
 
-/// `record`, its wait for its turn ended by `stop`: no line is written.
-fn record_unless(data: &Path, name: &str, call: &str, reply: Option<&Reply>, stop: &AtomicBool) -> io::Result<()> {
+/// Keep `call`'s start (`reply` None) or reply; `stop` ends the wait for
+/// the turn to write, and then no line is written. A start is not kept
+/// once stopped; a reply is, if its turn comes without a wait.
+fn record(data: &Path, name: &str, call: &str, reply: Option<&Reply>, stop: &AtomicBool) -> io::Result<()> {
     let _one = wait(&RECORDING, stop)?;
-    stopped(stop)?;
-    write_record(data, name, call, reply)
-}
-
-fn record(data: &Path, name: &str, call: &str, reply: Option<&Reply>) -> io::Result<()> {
-    let _one = RECORDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if reply.is_none() {
+        stopped(stop)?;
+    }
     write_record(data, name, call, reply)
 }
 
@@ -481,11 +480,14 @@ fn run_allowed(data: &Path, name: &str, call: &str, allowed: bool, args: &str, s
     if !allowed {
         return Err("collab did not allow this call. No file changed.".into());
     }
-    record_unless(data, name, call, None, stop).map_err(|e| format!("collab cannot keep a record of this call: {e} No file changed."))?;
+    record(data, name, call, None, stop).map_err(|e| format!("collab cannot keep a record of this call: {e} No file changed."))?;
     let said = self::call(data, name, args, stop);
-    match record(data, name, call, Some(&said)) {
-        Ok(()) => said,
-        Err(e) => said.map(|s| format!("{s} (collab could not keep this reply: {e})")),
+    // the start is on disk: without the reply the same call again moves nothing
+    let lost = |s: String, e: io::Error| format!("{s} collab did not keep this reply: {e} The same call again does not move.");
+    match (record(data, name, call, Some(&said), stop), said) {
+        (Ok(()), said) => said,
+        (Err(e), Ok(s)) => Ok(lost(s, e)),
+        (Err(e), Err(s)) => Err(lost(s, e)),
     }
 }
 

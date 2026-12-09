@@ -246,7 +246,7 @@ fn records_written_at_once_all_stay() {
             s.spawn(move || {
                 for n in 0..50 {
                     let reply = (n % 2 == 0).then(|| Ok(format!("moved {t}-{n}")));
-                    record(data, "kim", &format!("toolu_{t}_{n}"), reply.as_ref()).unwrap();
+                    record(data, "kim", &format!("toolu_{t}_{n}"), reply.as_ref(), &AtomicBool::new(false)).unwrap();
                 }
             });
         }
@@ -274,7 +274,7 @@ fn a_call_after_a_cut_record_is_kept_and_never_moves_twice() {
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(&file, "{\"call\":\"toolu_old\",\"reply\":null}\n{\"call\":\"toolu_old\",\"rep").unwrap();
     // a new call starts, moves, and collab ends before its reply is kept
-    record(data, "kim", "toolu_new", None).unwrap();
+    record(data, "kim", "toolu_new", None, &AtomicBool::new(false)).unwrap();
     call(data, "kim", &args.to_string(), &AtomicBool::new(false)).unwrap();
     let moved = || (fs::read_to_string(tree.join("a.rs")).unwrap(), fs::read_to_string(tree.join("b.rs")).unwrap());
     assert_eq!(moved(), ("one\ntwo\n".into(), "zero\ntwo\n".into()));
@@ -329,4 +329,51 @@ fn a_stop_returns_while_a_call_waits_for_the_record() {
     assert_eq!(fs::read_to_string(tree.join("a.rs")).unwrap(), "one\ntwo\n");
     assert_eq!(fs::read_to_string(tree.join("b.rs")).unwrap(), "zero\n");
     assert_eq!(recorded(data, "lea", "toolu_wait").unwrap(), None);
+}
+
+#[test]
+fn a_stop_returns_while_a_moved_call_waits_to_keep_its_reply() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path();
+    let tree = data.join("worktrees/mia");
+    fs::create_dir_all(&tree).unwrap();
+    // the guard lines are there twice: a second move would match them
+    fs::write(tree.join("a.rs"), "one\ntwo\ntwo\n").unwrap();
+    fs::write(tree.join("b.rs"), "zero\n").unwrap();
+    let args = json!({"source": "a.rs", "target": "b.rs", "first": 2, "last": 2, "first_text": "two", "last_text": "two", "at": "end"});
+    let moved = || (fs::read_to_string(tree.join("a.rs")).unwrap(), fs::read_to_string(tree.join("b.rs")).unwrap());
+    let soon = |done: &dyn Fn() -> bool, what: &str| {
+        let start = std::time::Instant::now();
+        while !done() {
+            assert!(start.elapsed() < Duration::from_secs(1), "{what}");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    };
+    asked("rq_reply", "toolu_reply", Some("auto"));
+    answered("mia", "rq_reply", Some(&args));
+    // the call keeps its start, then waits for another edit
+    let editing = lock(&AtomicBool::new(false)).unwrap();
+    let said = std::thread::scope(|s| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let args = &args;
+        s.spawn(move || tx.send(call_allowed(data, "mia", "toolu_reply", args, &args.to_string())).unwrap());
+        soon(&|| recorded(data, "mia", "toolu_reply").unwrap() == Some(None), "no start record");
+        // another member's record write is slow on disk while the call moves
+        let slow = RECORDING.lock().unwrap();
+        drop(editing);
+        soon(&|| moved().1 == "zero\ntwo\n", "no move");
+        revoke("mia");
+        let said = rx.recv_timeout(Duration::from_secs(1)).expect("the call waited for the record lock after a stop");
+        drop(slow);
+        said
+    });
+    let said = said.unwrap();
+    assert!(said.contains("did not keep this reply") && said.contains("does not move"), "{said}");
+    assert_eq!(moved(), ("one\ntwo\n".into(), "zero\ntwo\n".into()));
+    // the same call allowed again: its effect is not known, no second move
+    asked("rq_reply2", "toolu_reply", Some("auto"));
+    answered("mia", "rq_reply2", Some(&args));
+    let said = call_allowed(data, "mia", "toolu_reply", &args, &args.to_string()).unwrap_err();
+    assert!(said.contains("its effect is not known"), "{said}");
+    assert_eq!(moved(), ("one\ntwo\n".into(), "zero\ntwo\n".into()));
 }
