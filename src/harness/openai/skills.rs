@@ -288,22 +288,22 @@ mod tests {
 
     #[test]
     fn long_directories_keep_the_text_within_the_limit() {
-        // A skill in each of two roots with 10 parts of 220
-        // characters; the count of those left out uses short names
+        // Use long paths that fit the file system but do not all fit the list.
         let (home, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
-        let deep = |at: &Path| (0..10).fold(at.to_path_buf(), |p, i| p.join(format!("{i}{}", "d".repeat(219))));
+        let deep = |at: &Path| at.join("d".repeat(200)).join("e".repeat(200));
         let (home, dir) = (deep(home.path()), deep(dir.path()));
-        skill(&home, "a", "---\nname: a\ndescription: The user's.\n---\n");
-        skill(&home, "b", "---\nname: b\ndescription: The user's too.\n---\n");
-        skill(&dir, "c", "---\nname: c\ndescription: The project's.\n---\n");
-        let said = list(Some(&home), &dir, &dir).unwrap();
-        assert!(said.len() <= LIST_MAX, "{}", said.len());
-        assert_eq!(said.matches("\n- ").count(), 1, "{said}");
-        assert!(said.ends_with("\n1 more skill is in ~/.claude/skills.\n1 more skill is in .claude/skills."), "{said}");
-        // the main checkout's, when the worktree has none
+        for i in 0..8 {
+            for (name, root, description) in [(format!("s{i}a"), &home, "User skill"), (format!("s{i}b"), &dir, "Project skill")] {
+                skill(root, &name, &format!("---\nname: {name}\ndescription: {description}\n---\n"));
+            }
+        }
         let other = tempfile::tempdir().unwrap();
-        let said = list(Some(&home), other.path(), &dir).unwrap();
-        assert!(said.len() <= LIST_MAX && said.ends_with("\n1 more skill is in the main checkout's .claude/skills."), "{said}");
+        for (worktree, base) in [(dir.as_path(), ".claude/skills"), (other.path(), "the main checkout's .claude/skills")] {
+            let said = list(Some(&home), worktree, &dir).unwrap();
+            let (user, project) = (said.matches(": User skill (").count(), said.matches(": Project skill (").count());
+            assert!(said.len() <= LIST_MAX && (1..8).contains(&user) && (1..8).contains(&project), "{said}");
+            assert!(said.ends_with(&format!("\n{} more skills are in ~/.claude/skills.\n{} more skills are in {base}.", 8 - user, 8 - project)), "{said}");
+        }
     }
 
     #[test]

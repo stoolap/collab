@@ -77,6 +77,15 @@ enum Conn {
     Tls(Box<rustls::StreamOwned<rustls::ClientConnection, TcpStream>>),
 }
 
+impl Conn {
+    fn socket(&self) -> &TcpStream {
+        match self {
+            Self::Plain(s) => s,
+            Self::Tls(s) => &s.sock,
+        }
+    }
+}
+
 impl Read for Conn {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         match self {
@@ -248,7 +257,7 @@ static CONNECTING: AtomicUsize = AtomicUsize::new(0);
 /// A connection to the host, looked up and made on a thread of its own:
 /// neither reads /stop, so the wait for them does.
 fn connect(host: &str, port: u16, clock: &Clock) -> Result<TcpStream, Error> {
-    connect_on(host, port, clock, &CONNECTING, CONNECTING_MAX)
+    connect_on(host, port, clock, &CONNECTING, CONNECTING_MAX, open)
 }
 
 /// One of `live`'s `max` places, given back when dropped.
@@ -272,7 +281,14 @@ impl Drop for Left {
 /// `connect` with `max` threads of `live` at most: the next waits for a
 /// place, as /stop allows. A thread left by its wait tries no further
 /// address, ends and gives its place back.
-fn connect_on(host: &str, port: u16, clock: &Clock, live: &'static AtomicUsize, max: usize) -> Result<TcpStream, Error> {
+fn connect_on(
+    host: &str,
+    port: u16,
+    clock: &Clock,
+    live: &'static AtomicUsize,
+    max: usize,
+    open: impl FnOnce(&str, u16, &AtomicBool) -> Result<TcpStream, Error> + Send + 'static,
+) -> Result<TcpStream, Error> {
     while live.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < max).then_some(n + 1)).is_err() {
         clock.check()?;
         std::thread::sleep(TICK / 10);
@@ -310,20 +326,26 @@ fn open(host: &str, port: u16, gone: &AtomicBool) -> Result<TcpStream, Error> {
     Err(last.map_or(Error::Bad("the host has no address"), Error::from))
 }
 
-/// Writes `parts` whole. Each write reads /stop first and waits at most
-/// `TICK`, so /stop is seen at once, also while a slow reader takes a
-/// little at a time; one that moves nothing for `CONNECT` fails.
+/// Writes `parts` whole on a nonblocking socket. A blocking write can
+/// outlast its timeout while the peer reads a little at a time.
 fn put(conn: &mut Conn, parts: &[&[u8]], clock: &Clock) -> Result<(), Error> {
+    // Bound the work between stop checks to the TLS stream's 64 KiB buffer.
+    const WRITE_MAX: usize = 64 << 10;
+    conn.socket().set_nonblocking(true)?;
     let mut moved = Instant::now();
     let wait = |e: io::Error, moved: Instant| match e.kind() {
-        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut if moved.elapsed() < CONNECT => clock.check(),
+        io::ErrorKind::WouldBlock if moved.elapsed() < CONNECT => {
+            clock.check()?;
+            std::thread::sleep(TICK / 10);
+            Ok(())
+        }
         io::ErrorKind::Interrupted => Ok(()),
         _ => Err(Error::Io(e)),
     };
     for mut buf in parts.iter().copied() {
         while !buf.is_empty() {
             clock.check()?;
-            match conn.write(buf) {
+            match conn.write(&buf[..buf.len().min(WRITE_MAX)]) {
                 Ok(0) => return Err(io::Error::from(io::ErrorKind::WriteZero).into()),
                 Ok(n) => {
                     buf = &buf[n..];
@@ -335,8 +357,10 @@ fn put(conn: &mut Conn, parts: &[&[u8]], clock: &Clock) -> Result<(), Error> {
     }
     loop {
         clock.check()?;
+        // Rustls can accept plaintext before the socket takes its records.
+        // Flush the remaining records before restoring blocking reads.
         match conn.flush() {
-            Ok(()) => return Ok(()),
+            Ok(()) => return conn.socket().set_nonblocking(false).map_err(Error::from),
             Err(e) => wait(e, moved)?,
         }
     }
@@ -581,14 +605,18 @@ mod tests {
     /// at `after`, and whether it ended as stopped.
     fn stopped_after(url: &str, body: &[u8], after: Duration) -> (Duration, bool) {
         let stop = AtomicBool::new(after.is_zero());
+        let started = Instant::now();
+        let set = OnceLock::new();
         std::thread::scope(|s| {
-            s.spawn(|| {
-                std::thread::sleep(after);
-                stop.store(true, Ordering::Relaxed);
-            });
-            let start = Instant::now();
+            if !after.is_zero() {
+                s.spawn(|| {
+                    std::thread::sleep(after);
+                    set.set(Instant::now()).unwrap();
+                    stop.store(true, Ordering::Relaxed);
+                });
+            }
             let stopped = matches!(post(url, &[], body, &[], &stop, Duration::from_secs(60)), Err(Error::Stopped));
-            (start.elapsed().saturating_sub(after), stopped)
+            (set.get().unwrap_or(&started).elapsed(), stopped)
         })
     }
 
@@ -623,47 +651,93 @@ mod tests {
         assert!(waits < 3 * TICK && moves < 3 * TICK, "waits {waits:?}, moves {moves:?}");
     }
 
-    /// A connect stopped while its host takes none ends within a few
-    /// `TICK`s; the threads stops leave running stay at the most allowed,
-    /// and the next connect waits for a place as /stop allows.
-    #[cfg(unix)]
+    #[test]
+    fn a_large_tls_body_arrives_whole_at_a_slow_reader() {
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject};
+        // A self-signed localhost certificate and its test-only key.
+        let pem = include_bytes!("../../../tests/fixtures/loopback-test-tls.pem");
+        let cert = CertificateDer::from_pem_slice(pem).unwrap();
+        let key = PrivateKeyDer::from_pem_slice(pem).unwrap();
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(cert.clone()).unwrap();
+        let client = rustls::ClientConfig::builder().with_root_certificates(roots).with_no_client_auth();
+        let server = rustls::ServerConfig::builder().with_no_client_auth().with_single_cert(vec![cert], key).unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let sock = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (peer, _) = listener.accept().unwrap();
+        for s in [&sock, &peer] {
+            s.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        }
+        let mut tls = rustls::StreamOwned::new(rustls::ClientConnection::new(Arc::new(client), "localhost".try_into().unwrap()).unwrap(), sock);
+        let mut peer = rustls::StreamOwned::new(rustls::ServerConnection::new(Arc::new(server)).unwrap(), peer);
+        let body: Vec<_> = (0..6 << 20).map(|i| (i % 251) as u8).collect();
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                let mut received = [0; 16 << 10];
+                for expected in body.chunks(received.len()) {
+                    std::thread::sleep(Duration::from_millis(1));
+                    let received = &mut received[..expected.len()];
+                    peer.read_exact(received).unwrap();
+                    assert!(received == expected, "the TLS body changed");
+                }
+                peer.write_all(b"K").unwrap();
+                peer.flush().unwrap();
+            });
+            while tls.conn.is_handshaking() {
+                tls.conn.complete_io(&mut tls.sock).unwrap();
+            }
+            let stop = AtomicBool::new(false);
+            let clock = Clock { stop: &stop, idle: Duration::from_secs(5), heard: Instant::now() };
+            let mut conn = Conn::Tls(Box::new(tls));
+            put(&mut conn, &[&body], &clock).unwrap();
+            assert!(matches!(&conn, Conn::Tls(tls) if !tls.conn.wants_write()));
+            let mut ack = [0];
+            conn.read_exact(&mut ack).unwrap();
+            assert_eq!(&ack, b"K");
+        });
+    }
+
+    /// Stop while two workers wait. Neither caller waits for the worker,
+    /// and another caller can stop while it waits for a free place.
     #[test]
     fn a_stop_ends_a_connect_and_stopped_ones_stay_few() {
-        use std::net::TcpListener;
-        use std::os::fd::AsRawFd;
         static LIVE: AtomicUsize = AtomicUsize::new(0);
-        let after = Duration::from_millis(150);
-        // takes none: its queue full, the next connect waits on the SYN
-        let full = TcpListener::bind("127.0.0.1:0").unwrap();
-        // SAFETY: `full` is a socket that listens and is open.
-        assert_eq!(unsafe { libc::listen(full.as_raw_fd(), 0) }, 0);
-        let addr = full.local_addr().unwrap();
-        let mut held = Vec::new();
-        while let Ok(s) = TcpStream::connect_timeout(&addr, Duration::from_millis(200)) {
-            held.push(s);
-            assert!(held.len() < 64, "the queue does not fill");
-        }
-        let stop = AtomicBool::new(false);
+        let stop = Arc::new(AtomicBool::new(false));
         let clock = Clock { stop: &stop, idle: Duration::from_secs(60), heard: Instant::now() };
-        let mut longest = Duration::ZERO;
-        for _ in 0..6 {
-            stop.store(false, Ordering::SeqCst);
-            let (took, got) = std::thread::scope(|s| {
-                s.spawn(|| {
-                    std::thread::sleep(after);
-                    stop.store(true, Ordering::SeqCst);
-                });
-                let start = Instant::now();
-                let got = connect_on("127.0.0.1", addr.port(), &clock, &LIVE, 2);
-                (start.elapsed().saturating_sub(after), got)
+        let mut held = Vec::new();
+        for n in 1..=2 {
+            stop.store(false, Ordering::Relaxed);
+            let (release, blocked) = mpsc::channel::<()>();
+            let stop_worker = stop.clone();
+            let started = Instant::now();
+            let got = connect_on("", 0, &clock, &LIVE, 2, move |_, _, _| {
+                stop_worker.store(true, Ordering::Relaxed);
+                let _ = blocked.recv_timeout(Duration::from_secs(5));
+                Err(Error::Stopped)
             });
             assert!(matches!(got, Err(Error::Stopped)), "{got:?}");
-            assert!(LIVE.load(Ordering::SeqCst) <= 2);
-            longest = longest.max(took);
+            assert!(started.elapsed() < 3 * TICK);
+            assert_eq!(LIVE.load(Ordering::SeqCst), n);
+            held.push(release);
         }
-        eprintln!("back after /stop: connect {longest:?}");
-        assert!(longest < 3 * TICK, "connect {longest:?}");
-        assert_eq!(LIVE.load(Ordering::SeqCst), 2, "two still wait on the host");
+        stop.store(false, Ordering::Relaxed);
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(TICK);
+                stop.store(true, Ordering::Relaxed);
+            });
+            let started = Instant::now();
+            let got = connect_on("", 0, &clock, &LIVE, 2, |_, _, _| panic!("no slot is free"));
+            assert!(matches!(got, Err(Error::Stopped)), "{got:?}");
+            assert!(started.elapsed() < 3 * TICK);
+        });
+        assert_eq!(LIVE.load(Ordering::SeqCst), 2);
+        drop(held);
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while LIVE.load(Ordering::SeqCst) != 0 {
+            assert!(Instant::now() < deadline, "the workers did not return their slots");
+            std::thread::sleep(TICK / 10);
+        }
     }
 
     /// A connect its wait left tries no further address.
