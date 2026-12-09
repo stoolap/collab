@@ -115,18 +115,21 @@ fn place(cmd: &mut Command, l: &Launch) {
 const LOGIN_WAIT: Duration = Duration::from_secs(5);
 
 /// How Claude Code pays with an init's "none" key source, from `claude auth
-/// status --json`: a subscription's OAuth login names its
-/// `subscriptionType`, a Console (API) OAuth login names none. Only
-/// `loggedIn`, `authMethod`, `apiProvider` and `subscriptionType` are read:
-/// the output also names the account. Anything else is Unknown.
+/// status --json`. Claude Code 2.1.340 as recorded: a subscription's login
+/// is `authMethod` "claude.ai" and names its `subscriptionType`; a Console
+/// (API) OAuth login is "oauth_token" and names none. Only `loggedIn`,
+/// `authMethod`, `apiProvider` and `subscriptionType` are read: the output
+/// also names the account. Anything else, a pairing not recorded too, is
+/// Unknown.
 pub(crate) fn login(out: &[u8]) -> Paid {
     let Ok(v) = serde_json::from_slice::<Value>(out) else { return Paid::Unknown };
-    if v["loggedIn"] != true || v["authMethod"] != "oauth_token" || v["apiProvider"] != "firstParty" {
+    if v["loggedIn"] != true || v["apiProvider"] != "firstParty" {
         return Paid::Unknown;
     }
-    match &v["subscriptionType"] {
-        Value::Null => Paid::Api,
-        Value::String(s) if !s.is_empty() => Paid::Plan,
+    let plan = matches!(&v["subscriptionType"], Value::String(s) if !s.is_empty());
+    match (v["authMethod"].as_str(), &v["subscriptionType"]) {
+        (Some("claude.ai" | "oauth_token"), _) if plan => Paid::Plan,
+        (Some("oauth_token"), Value::Null) => Paid::Api,
         _ => Paid::Unknown,
     }
 }
@@ -625,7 +628,7 @@ mod tests {
     }
 
     #[cfg(unix)]
-    const PLAN: &str = r#"{"loggedIn":true,"authMethod":"oauth_token","apiProvider":"firstParty","subscriptionType":"max"}"#;
+    const PLAN: &str = r#"{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","subscriptionType":"max"}"#;
     #[cfg(unix)]
     const API: &str = r#"{"loggedIn":true,"authMethod":"oauth_token","apiProvider":"firstParty"}"#;
 

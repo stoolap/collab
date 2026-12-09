@@ -841,6 +841,15 @@ fn reads_how_an_oauth_login_pays_from_claude_auth_status() {
     let mut null = console.clone();
     null["subscriptionType"] = serde_json::Value::Null;
     assert_eq!(paid(&null), Paid::Api);
+    // a subscription's own login (`claude auth login`, claude.ai), as
+    // recorded on 2.1.340 (#13271): the plan, not "not known yet"
+    let mut subscription = console.clone();
+    subscription["authMethod"] = json!("claude.ai");
+    subscription["subscriptionType"] = json!("max");
+    assert_eq!(paid(&subscription), Paid::Plan);
+    // claude.ai with no plan was never seen: not known, not guessed
+    subscription["subscriptionType"] = serde_json::Value::Null;
+    assert_eq!(paid(&subscription), Paid::Unknown);
     // anything else is not known: signed out, another method or provider,
     // an odd plan, no JSON
     for (field, value) in [("loggedIn", json!(false)), ("authMethod", json!("api_key")), ("apiProvider", json!("bedrock")), ("subscriptionType", json!(""))] {

@@ -10,7 +10,12 @@ run "sleep 3" done
 close
 settle 1
 shot stream
-# the $ seg in the composer's bar
-click 480 648
-settle 2
+type "/spend"
+settle 1
+key Return
+# real time for collab to draw the sheet: settle's waits are app time
+split down
+run "sleep 2" done
+close
+settle 1
 shot spend

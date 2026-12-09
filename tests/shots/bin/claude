@@ -12,7 +12,7 @@ case " $* " in
     if [ -n "${SHOTS_PLAYS:-}" ] && [ -f "$SHOTS_PLAYS/$COLLAB_MEMBER.auth.json" ]; then
       cat "$SHOTS_PLAYS/$COLLAB_MEMBER.auth.json"
     else
-      printf '%s\n' '{"loggedIn":true,"authMethod":"oauth_token","apiProvider":"firstParty","subscriptionType":"max"}'
+      printf '%s\n' '{"loggedIn":true,"authMethod":"claude.ai","apiProvider":"firstParty","subscriptionType":"max"}'
     fi
     exit 0 ;;
   *" --no-session-persistence "*)
