@@ -54,6 +54,16 @@ fn a_commit_the_person_made_while_asked_stays_as_it_was() {
 }
 
 #[test]
+fn a_signing_setting_git_cannot_read_is_said_and_no_commit_is_made() {
+    let (_env, _tmp, paths) = root(NAMED);
+    git_out(&paths.root, &["init", "-q"]);
+    git_out(&paths.root, &["config", "commit.gpgSign", "typo"]);
+    let error = make(&paths, Missing::Commit).unwrap_err();
+    assert!(error.contains("commit.gpgsign"), "{error}");
+    assert_eq!(needed(&paths), Some(Missing::Commit));
+}
+
+#[test]
 fn a_git_that_writes_much_and_fails_says_why_without_esc() {
     let (_env, _tmp, paths) = root(NAMED);
     // more than a pipe holds, as a loud hook or signer may write

@@ -163,7 +163,8 @@ fn first_commit(root: &Path, missing: Missing, stop: &AtomicBool) -> Result<(), 
     }
     let tree = git(root, &["mktree"], stop)?;
     // commit-tree signs only when told to, unlike commit
-    let sign = git(root, &["config", "--type=bool", "commit.gpgSign"], stop).is_ok_and(|s| s == "true");
+    // a setting git cannot read is said, not taken as no signature
+    let sign = git(root, &["config", "--type=bool", "--default=false", "--get", "commit.gpgSign"], stop)? == "true";
     let commit = git(root, &[&["commit-tree", &tree, "-m", "Initial commit"][..], if sign { &["-S"] } else { &[] }].concat(), stop)?;
     // the empty old value: written only while HEAD has no commit
     match git(root, &["update-ref", "HEAD", &commit, ""], stop) {
