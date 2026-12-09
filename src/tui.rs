@@ -36,12 +36,12 @@ use unicode_width::UnicodeWidthChar;
 
 use crate::harness;
 use crate::platform::paths::Paths;
-use crate::prompt::Prompt;
 use crate::runtime::agents::{self, Agent, AgentEvent, Options, Status};
 use crate::runtime::hub::{self, About, Hub, Posted, Role, SYSTEM, cut, elapsed, for_each_mention, valid_name};
 use crate::runtime::server;
 use crate::store::{self, HeldKind, Paid, Refusal};
 use crate::text::md;
+use prompt::Prompt;
 
 mod ci;
 mod commands;
@@ -58,6 +58,7 @@ mod members;
 mod model_picker;
 mod panels;
 mod preview;
+pub mod prompt;
 mod refs;
 mod render;
 mod secrets;

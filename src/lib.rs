@@ -16,7 +16,6 @@ pub mod cli;
 pub mod harness;
 mod move_lines;
 pub mod platform;
-pub mod prompt;
 pub mod rules;
 pub mod runtime;
 pub mod store;
