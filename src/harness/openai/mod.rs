@@ -31,6 +31,7 @@ pub mod member;
 pub mod models;
 pub mod patch;
 pub mod permit;
+pub mod pricing;
 pub mod responses;
 pub mod rollout;
 pub mod shell;

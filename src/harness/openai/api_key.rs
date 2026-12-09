@@ -43,6 +43,34 @@ impl ApiKey {
         }
         Ok(Self(if value.len() == key.len() { key } else { value.to_owned() }))
     }
+
+    pub fn with_epoch(self, epoch: u64) -> Box<dyn Login> {
+        Box::new(SelectedKey(self, epoch))
+    }
+}
+
+struct SelectedKey(ApiKey, u64);
+
+impl Login for SelectedKey {
+    fn route(&self) -> super::auth::Route {
+        self.0.route()
+    }
+
+    fn api_epoch(&self) -> Option<u64> {
+        Some(self.1)
+    }
+
+    fn access(&mut self, stop: &AtomicBool) -> Result<String, Failure> {
+        self.0.access(stop)
+    }
+
+    fn refused(&mut self, token: &str, stop: &AtomicBool) -> Result<bool, Failure> {
+        self.0.refused(token, stop)
+    }
+
+    fn sign_in(&self) -> Option<String> {
+        None
+    }
 }
 
 impl TryFrom<String> for ApiKey {

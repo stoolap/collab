@@ -6,7 +6,8 @@
 # ($THEME=light for the light one). Builds the release binary first.
 # $UI=terminal shoots the terminal UI in tern's terminal instead; $REPO
 # (acme/parser) puts the repo at /tmp/$REPO, which tern's footer shows
-# without the temp directory's random name. $MODEL puts the group on that
+# without the temp directory's random name. $PREPARE=1 runs NAME.sh before
+# startup instead of in the background. $MODEL puts the group on that
 # model (collab up --model).
 #
 # A scenario is tests/shots/NAME.txt: tern scenario commands that start once
@@ -19,7 +20,7 @@
 #              MEMBER.next.jsonl, its reply to the next message it is sent
 # `settle N` in a scenario gives collab N rounds of 3 s to catch up: headless
 # waits are app time, and the screen follows the hub only between inputs.
-# Shots are 1200x700: a scenario's clicks are at points of that size. They
+# Shots are 1200x700 unless $SIZE overrides it: clicks use that size. They
 # are taken at scale 1, a quarter of the pixels (and of the tokens a member
 # reading one spends) of 2; $SCALE=2 sharpens a done shot for the person.
 # $COLLAB can name a prebuilt binary for a before/after comparison.
@@ -51,7 +52,13 @@ for scenario in "$@"; do
   # tern's run gives the command a bare environment: what it needs goes in by name
   # the shot's data and socket stay in its own collab home, removed with it
   home="COLLAB_HOME='$tmp/home'"
-  [ -f "$dir/$name.sh" ] && setup="(SHOTS='$SHOTS' COLLAB='$COLLAB' $home sh '$dir/$name.sh' &); "
+  if [ -f "$dir/$name.sh" ]; then
+    if [ "${PREPARE:-0}" = 1 ]; then
+      (cd "$repo" && SHOTS="$SHOTS" COLLAB="$COLLAB" COLLAB_HOME="$tmp/home" STOOLAP="${STOOLAP:-stoolap}" sh "$dir/$name.sh")
+    else
+      setup="(SHOTS='$SHOTS' COLLAB='$COLLAB' $home sh '$dir/$name.sh' &); "
+    fi
+  fi
   plays=
   [ -d "$dir/$name" ] && plays="SHOTS_PLAYS='$dir/$name' SHOTS_DELAY='${SHOTS_DELAY:-0.3}' "
   # NAME.py: a fake Responses service on 127.0.0.1, which writes its port
@@ -87,7 +94,7 @@ for scenario in "$@"; do
       esac
     done < "$dir/$name.txt"
   } > "$tmp/$name.txt"
-  tern shot "$tmp/$name.txt" --out "$out" --size 1200x700 --scale "${SCALE:-1}" --theme "${THEME:-dark}"
+  tern shot "$tmp/$name.txt" --out "$out" --size "${SIZE:-1200x700}" --scale "${SCALE:-1}" --theme "${THEME:-dark}"
   [ -n "$native" ] && kill $serve
   rm -rf "$tmp" "$repo"
 done

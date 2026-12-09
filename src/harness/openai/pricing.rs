@@ -1,0 +1,219 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+// https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Standard text token list prices, not an invoice or a cost limit.
+
+use std::collections::BTreeMap;
+use std::sync::{Mutex, PoisonError};
+
+use super::responses::ApiLimits;
+
+/// Paid requests that have been recorded for the group. The app loads the
+/// historical totals before starting its members; writers add only new rows.
+#[derive(Default)]
+pub struct Ledger {
+    totals: Mutex<BTreeMap<String, Total>>,
+    limits: Mutex<Limits>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Total {
+    pub plan_requests: u64,
+    pub api: Estimate,
+}
+
+#[derive(Default)]
+struct Limits {
+    epoch: u64,
+    api: bool,
+    members: BTreeMap<String, MemberLimits>,
+}
+
+#[derive(Default)]
+struct MemberLimits {
+    revision: u64,
+    report: Option<(String, ApiLimits)>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Attempt {
+    epoch: u64,
+    revision: u64,
+}
+
+impl Ledger {
+    pub(crate) fn replace(&self, totals: BTreeMap<String, Total>) {
+        *self.totals.lock().unwrap_or_else(PoisonError::into_inner) = totals;
+    }
+
+    pub(crate) fn record(&self, name: &str, amount: Total) {
+        let mut totals = self.totals.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(member) = totals.get_mut(name) {
+            member.plan_requests = member.plan_requests.saturating_add(amount.plan_requests);
+            member.api.add(amount.api);
+        } else {
+            totals.insert(name.to_owned(), amount);
+        }
+    }
+
+    pub(crate) fn member(&self, name: &str) -> Total {
+        self.totals.lock().unwrap_or_else(PoisonError::into_inner).get(name).copied().unwrap_or_default()
+    }
+
+    /// Called only when the effective credential changes. Attach the new
+    /// epoch to the selected API login, never to an older login or reply.
+    pub fn select_api(&self, api: bool) -> Option<u64> {
+        let mut l = self.limits.lock().unwrap_or_else(PoisonError::into_inner);
+        l.epoch += 1;
+        l.api = api;
+        l.members.clear();
+        api.then_some(l.epoch)
+    }
+
+    pub fn is_api(&self) -> bool {
+        self.limits.lock().unwrap_or_else(PoisonError::into_inner).api
+    }
+
+    pub(crate) fn capture(&self, epoch: Option<u64>, name: &str) -> Option<Attempt> {
+        let epoch = epoch?;
+        let l = self.limits.lock().unwrap_or_else(PoisonError::into_inner);
+        (l.api && l.epoch == epoch).then(|| Attempt { epoch, revision: l.members.get(name).map_or(0, |m| m.revision) })
+    }
+
+    pub(crate) fn report(&self, attempt: Attempt, name: &str, model: &str, limits: ApiLimits) {
+        let mut l = self.limits.lock().unwrap_or_else(PoisonError::into_inner);
+        if !l.api || l.epoch != attempt.epoch || l.members.get(name).map_or(0, |m| m.revision) != attempt.revision {
+            return;
+        }
+        let member = if let Some(m) = l.members.get_mut(name) { m } else { l.members.entry(name.to_owned()).or_default() };
+        if let Some((_, held)) = member.report.as_mut().filter(|(current, _)| current == model) {
+            *held = limits;
+        } else {
+            member.report = Some((model.to_owned(), limits));
+        }
+    }
+
+    pub(crate) fn model_changed(&self, name: &str) {
+        let mut l = self.limits.lock().unwrap_or_else(PoisonError::into_inner);
+        if l.api {
+            let member = if let Some(m) = l.members.get_mut(name) { m } else { l.members.entry(name.to_owned()).or_default() };
+            member.revision += 1;
+            member.report = None;
+        }
+    }
+
+    pub(crate) fn limits(&self, name: &str, model: &str) -> Option<ApiLimits> {
+        let l = self.limits.lock().unwrap_or_else(PoisonError::into_inner);
+        let (current, held) = l.members.get(name)?.report.as_ref()?;
+        (current == model).then_some(*held)
+    }
+}
+
+/// A member's paid API usage. Nano-dollars keep even the smallest known
+/// token charge exact across a restart, without rounding each response.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Estimate {
+    pub requests: u64,
+    pub unpriced: u64,
+    pub long_context: bool,
+    nanos: u128,
+}
+
+impl Estimate {
+    /// `usage` contains summed input, cached input, and output. Reasoning
+    /// is already included in output. `largest` is the largest input of
+    /// one request, not the sum of input across requests.
+    pub fn count(model: &str, requests: u64, [input, cached, output]: [u64; 3], largest: u64) -> Self {
+        // Standard text prices, verified December 9, 2026:
+        // https://developers.openai.com/api/docs/pricing
+        // https://developers.openai.com/api/docs/models/gpt-5.4
+        // https://developers.openai.com/api/docs/models/gpt-5.4-mini
+        // The figures are nano-dollars per token, in the order above.
+        let (rates, long_context) = match model {
+            "gpt-5.4" | "gpt-5.4-2026-03-05" => ([2500, 250, 15_000], largest > 272_000),
+            "gpt-5.4-mini" | "gpt-5.4-mini-2026-03-17" => ([750, 75, 4500], false),
+            _ => return Self { requests, unpriced: requests, ..Self::default() },
+        };
+        let [fresh_rate, cached_rate, output_rate] = rates;
+        let cached = cached.min(input);
+        let nanos = u128::from(input - cached) * fresh_rate + u128::from(cached) * cached_rate + u128::from(output) * output_rate;
+        // For GPT-5.4 the long-context surcharge can apply to the full
+        // session. The base estimate intentionally excludes the surcharge.
+        Self { requests, nanos, long_context, unpriced: 0 }
+    }
+
+    pub fn add(&mut self, other: Self) {
+        self.requests = self.requests.saturating_add(other.requests);
+        self.unpriced = self.unpriced.saturating_add(other.unpriced);
+        self.long_context |= other.long_context;
+        self.nanos = self.nanos.saturating_add(other.nanos);
+    }
+
+    pub fn dollars(self) -> f64 {
+        self.nanos as f64 / 1e9
+    }
+
+    pub(crate) fn whole_cents(self) -> u128 {
+        self.nanos / 10_000_000
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ApiLimits, Estimate, Ledger};
+
+    #[test]
+    fn input_cache_and_output_have_separate_prices_and_long_context_is_partial() {
+        let usage = [1_000_000, 980_000, 1_000_000];
+        let base = Estimate::count("gpt-5.4", 4, usage, 272_000);
+        assert_eq!(base.dollars(), 15.295);
+        assert!(!base.long_context);
+        assert!(Estimate::count("gpt-5.4", 4, usage, 272_001).long_context);
+        let mut sum = Estimate::count("gpt-5.4-mini", 1, usage, 399_000);
+        assert_eq!(sum.dollars(), 4.5885);
+        sum.add(base);
+        sum.add(Estimate::count("gpt-other", 2, [100, 10, 20], 100));
+        assert_eq!((sum.requests, sum.unpriced, sum.dollars()), (7, 2, 19.8835));
+    }
+
+    #[test]
+    fn a_report_cannot_cross_a_credential_or_model_change() {
+        let ledger = Ledger::default();
+        let first = Some(ledger.select_api(true).unwrap());
+        let mut report = ApiLimits::default();
+        report.requests.remaining = Some(23);
+        let sent = ledger.capture(first, "ann").unwrap();
+        ledger.report(sent, "ann", "model-a", report);
+        assert_eq!(ledger.limits("ann", "model-a"), Some(report));
+        assert_eq!(ledger.limits("ann", "model-b"), None);
+        ledger.model_changed("ann");
+        ledger.report(sent, "ann", "model-a", report);
+        assert_eq!(ledger.limits("ann", "model-a"), None);
+        let sent = ledger.capture(first, "ann").unwrap();
+        ledger.report(sent, "ann", "model-b", report);
+        assert_eq!(ledger.limits("ann", "model-b"), Some(report));
+
+        let next = Some(ledger.select_api(true).unwrap());
+        assert_eq!(ledger.limits("ann", "model-b"), None);
+        assert!(ledger.capture(first, "ann").is_none());
+        ledger.report(sent, "ann", "model-b", report);
+        assert_eq!(ledger.limits("ann", "model-b"), None);
+        let sent = ledger.capture(next, "ann").unwrap();
+        ledger.report(sent, "ann", "model-b", report);
+        assert_eq!(ledger.limits("ann", "model-b"), Some(report));
+        ledger.select_api(false);
+        ledger.report(sent, "ann", "model-b", report);
+        assert_eq!(ledger.limits("ann", "model-b"), None);
+    }
+}

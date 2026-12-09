@@ -1049,6 +1049,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
     opts.name = std::fs::read_to_string(paths.data.join(NAME_FILE)).ok().map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
     crate::log::to_file(&paths.data.join("collab.log"))?;
     let (hub, _accept) = crate::server::start(&paths)?;
+    hub.load_api_spend().map_err(io::Error::other)?;
     opts.hub = Some(hub.clone());
     let (tx, rx) = mpsc::channel::<Ev>();
 
@@ -1482,6 +1483,21 @@ fn spend_context(a: &Agent) -> String {
     if a.window == 0 { "context unknown".into() } else { format!("{} tokens", of_window(a)) }
 }
 
+fn api_estimate(estimate: harness::openai::pricing::Estimate) -> String {
+    if estimate.requests == 0 {
+        return "no recorded requests".into();
+    } else if estimate.unpriced == estimate.requests {
+        return "price unknown".into();
+    }
+    let cents = estimate.whole_cents();
+    let amount =
+        if cents == 0 && estimate.dollars() > 0.0 { "less than $0.01 recorded".into() } else { format!("at least ${}.{:02}", cents / 100, cents % 100) };
+    if estimate.unpriced > 0 { format!("{amount} · {} unpriced", estimate.unpriced) } else { amount }
+}
+
+const API_EXCLUSIONS: &str = "List-price estimate excludes unpriced models, web search fees, and image charges.";
+const API_LONG_CONTEXT: &str = "The estimate also excludes the long-context surcharge.";
+
 /// An OpenAI member's session's tokens and requests, as its card and the
 /// Spend sheet say them; none before its first request (task 966).
 fn requests(a: &Agent) -> Option<String> {
@@ -1627,6 +1643,62 @@ fn set_title(t: &str) {
 }
 
 impl App {
+    fn uses_api(&self, a: &Agent) -> bool {
+        a.harness == harness::Kind::OpenAi && self.hub.api_spend.is_api()
+    }
+
+    fn openai_limits(&self, a: &Agent) -> Option<String> {
+        use std::fmt::Write as _;
+        if !self.uses_api(a) {
+            return plan_words(a, &self.limits);
+        }
+        let model = a.model.as_deref().or(self.opts.model.as_deref()).or(a.init.as_ref().map(|i| i.model.as_str()))?;
+        let model = model.strip_prefix("openai/").unwrap_or(model);
+        let limits = self.hub.api_spend.limits(&a.name, model)?;
+        let mut words = String::new();
+        for (name, l) in [("requests", limits.requests), ("tokens", limits.tokens), ("project tokens", limits.project_tokens)] {
+            let before = words.len();
+            match (l.remaining, l.limit) {
+                (Some(left), Some(limit)) => write!(words, " · {name} {left}/{limit} left").ok(),
+                (Some(left), None) => write!(words, " · {name} {left} left").ok(),
+                (None, Some(limit)) => write!(words, " · {name} limit {limit}").ok(),
+                _ => None,
+            };
+            if let Some(reset) = l.reset {
+                if words.len() == before {
+                    let _ = write!(words, " · {name} reset window {reset:?}");
+                } else {
+                    let _ = write!(words, " · reset window {reset:?}");
+                }
+            }
+        }
+        (!words.is_empty()).then(|| format!("API limits{words}"))
+    }
+
+    fn spend_member_value(&self, a: &Agent) -> String {
+        if self.uses_api(a) && self.hub.api_spend.member(&a.name).plan_requests == 0 {
+            if a.cost() >= 0.005 { format!("${:.2} legacy", a.cost()) } else { "API".into() }
+        } else {
+            spend_value(a)
+        }
+    }
+
+    fn spend_api(&self, a: &Agent) -> Option<String> {
+        let estimate = self.hub.api_spend.member(&a.name).api;
+        (estimate.requests > 0 || self.uses_api(a)).then(|| api_estimate(estimate))
+    }
+
+    fn spend_api_total<'a>(&self, members: impl Iterator<Item = &'a Agent>) -> (bool, harness::openai::pricing::Estimate) {
+        let mut total = harness::openai::pricing::Estimate::default();
+        let mut has_plan = false;
+        for a in members {
+            let t = self.hub.api_spend.member(&a.name);
+            total.add(t.api);
+            has_plan |= a.harness == harness::Kind::OpenAi && (!self.uses_api(a) || t.plan_requests > 0);
+        }
+        (has_plan, total)
+    }
+
     fn spend_members(&self) -> Vec<(usize, &Agent)> {
         let mut members: Vec<_> = self.agents.iter().enumerate().filter(|(_, a)| !a.removed).collect();
         members.sort_unstable_by(|(_, a), (_, b)| {
@@ -4967,7 +5039,12 @@ impl App {
             }
         }
         let a = &mut self.agents[i];
-        match a.set_model(own.map(str::to_owned), default) {
+        let different = a.model.as_deref().or(default) != own.or(default);
+        let changed = a.set_model(own.map(str::to_owned), default);
+        if changed.is_ok() && different {
+            self.hub.api_spend.model_changed(&name);
+        }
+        match changed {
             Ok(()) if thread && to == harness::Kind::OpenAi => self.info(format!("@{name} now runs on {}; it goes on with its codex thread", shown(m))),
             Ok(()) if thread => self.info(format!(
                 "@{name} now runs on {}; it goes on with its codex thread. Its turns run in collab stay saved, but the codex thread does not have them",
@@ -5228,7 +5305,7 @@ impl App {
     /// background (semih #7431, #11117); at most once a minute. With no
     /// codex, or no plan member in the group, there is none to show.
     fn read_codex_limits(&mut self) {
-        if !self.agents.iter().any(|a| !a.removed && a.harness.features().plan_price.is_some()) {
+        if self.hub.api_spend.is_api() || !self.agents.iter().any(|a| !a.removed && a.harness.features().plan_price.is_some()) {
             return;
         }
         if self.codex_missing || self.codex_read.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {
@@ -6509,8 +6586,25 @@ impl App {
                         stats.push(Span::styled(format!(" (mean of {})", v.len()), dim));
                     }
                     lines.push(Line::from(stats));
+                    let api_active = self.hub.api_spend.is_api();
+                    let (has_plan, api_total) = self.spend_api_total(members.iter().copied());
+                    if api_active || api_total.requests > 0 {
+                        if has_plan {
+                            lines.push(Line::raw("ChatGPT plan · subscription"));
+                        }
+                        lines.push(Line::raw(format!("OpenAI API · {}", api_estimate(api_total))));
+                        for line in wrap(API_EXCLUSIONS, w.max(1)) {
+                            lines.push(Line::styled(line, dim));
+                        }
+                        if api_total.long_context {
+                            lines.push(Line::styled(API_LONG_CONTEXT, dim));
+                        }
+                    }
                     // the account's limits as the last call left them
                     for l in shown_limits(&self.limits) {
+                        if api_active && limit_window(&l.name).0 == "OpenAI" {
+                            continue;
+                        }
                         let color = if l.used >= 0.9 {
                             Color::Red
                         } else if l.used >= 0.75 {
@@ -6581,7 +6675,7 @@ impl App {
                         } else {
                             "  "
                         };
-                        let value = Span::raw(spend_value(a));
+                        let value = Span::raw(self.spend_member_value(a));
                         let left = format!("{mark}@{} · {}", a.name, spend_context(a));
                         let mut room = w.saturating_sub(value.width() + 1);
                         let mut cut = left.len();
@@ -6600,8 +6694,20 @@ impl App {
                                 spend_hits.push(None);
                             }
                         }
+                        if let Some(api) = self.spend_api(a) {
+                            lines.push(Line::styled(format!("    OpenAI API · {api}"), dim));
+                            spend_hits.push(None);
+                        }
+                        if self.uses_api(a)
+                            && let Some(limits) = self.openai_limits(a)
+                        {
+                            for line in wrap(&limits, w.saturating_sub(4).max(1)) {
+                                lines.push(Line::styled(format!("    {line}"), dim));
+                                spend_hits.push(None);
+                            }
+                        }
                     }
-                    if members.iter().any(|a| a.harness == harness::Kind::OpenAi) {
+                    if has_plan && !api_active {
                         let link = format!("{}: {}", harness::openai::MANAGE_USAGE_LABEL, harness::openai::MANAGE_USAGE);
                         if link.len() <= w {
                             lines.push(Line::raw(link));
@@ -7712,9 +7818,18 @@ impl App {
         } else if compacted(a) {
             facts.push(vec![Span::styled("context compacted", dim)]);
         }
-        facts.push(vec![Span::styled(format!("spent {}", spent(a)), dim)]);
-        if a.harness == harness::Kind::OpenAi {
-            facts.push(vec![Span::styled(format!("{}: {}", harness::openai::MANAGE_USAGE_LABEL, harness::openai::MANAGE_USAGE), dim)]);
+        if self.uses_api(a) {
+            if let Some(cost) = self.spend_api(a) {
+                facts.push(vec![Span::styled(format!("API · {cost}"), dim)]);
+            }
+            if let Some(limits) = self.openai_limits(a) {
+                facts.push(vec![Span::styled(limits, dim)]);
+            }
+        } else {
+            facts.push(vec![Span::styled(format!("spent {}", spent(a)), dim)]);
+            if a.harness == harness::Kind::OpenAi {
+                facts.push(vec![Span::styled(format!("{}: {}", harness::openai::MANAGE_USAGE_LABEL, harness::openai::MANAGE_USAGE), dim)]);
+            }
         }
         if let Some(&(ahead, behind)) = self.branches.get(&a.name) {
             facts.push(vec![Span::styled(format!("collab/{}", a.name), dim), Span::styled(format!(" {}", ahead_behind(ahead, behind)), dim)]);
@@ -7806,7 +7921,7 @@ impl App {
                 facts.push(format!("${:.2}", a.cost()));
             }
             facts.extend(requests(a));
-            facts.extend(plan_words(a, &self.limits));
+            facts.extend(self.openai_limits(a));
             if !calls.is_empty() {
                 facts.push(format!("{} tool call{}", calls.len(), if calls.len() == 1 { "" } else { "s" }));
             }
@@ -8000,9 +8115,16 @@ impl App {
         let Some(&(i, a)) = members.get(picked) else { return };
         let model = a.model.as_deref().unwrap_or("default");
         let effort = a.effort.as_deref().unwrap_or("default");
+        let route = if a.harness != harness::Kind::OpenAi {
+            ""
+        } else if self.uses_api(a) {
+            " · API"
+        } else {
+            " · plan"
+        };
         let block = Block::default()
             .borders(Borders::ALL)
-            .title(hint(&format!(" Members · @{} runs on {} at {effort} effort ", a.name, self.model_of(i)), area.width))
+            .title(hint(&format!(" Members · @{} runs on {} at {effort} effort{route} ", a.name, self.model_of(i)), area.width))
             .title_bottom(Line::styled(hint(" Tab member · ↑↓ model · Enter switches it · ←→ effort · r role · Esc closes ", area.width), dim));
         let names: Vec<Line> = members
             .iter()

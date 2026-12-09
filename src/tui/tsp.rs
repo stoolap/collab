@@ -1668,7 +1668,7 @@ impl App {
             .role("omp.tray")
             .hidden(members.is_empty())
             .prop("quiet", quiet)
-            .children(members.into_iter().map(|a| tray_card(a, self.hub.role(&a.name), board)))
+            .children(members.into_iter().map(|a| tray_card_with_billing(a, self.hub.role(&a.name), board, self.uses_api(a))))
             .children(jobs.into_iter().map(|(a, j)| job_card(a, j, run(a, j))))
             .children(self.subs().map(|(id, e)| sub_card(&self.agents[e.agent.unwrap_or_default()], id, e)));
         if let Some(peek) = peek {
@@ -1779,7 +1779,7 @@ impl App {
             facts.push(format!("${:.2}", a.cost()));
         }
         facts.extend(super::requests(a));
-        facts.extend(super::plan_words(a, &self.limits));
+        facts.extend(self.openai_limits(a));
         if !all.is_empty() {
             facts.push(format!("{} tool call{}", all.len(), if all.len() == 1 { "" } else { "s" }));
         }
@@ -2189,9 +2189,24 @@ impl App {
             stats.push(stat("task", "Task", format!("${:.2}", mean(&tasks)), format!("mean of {}", tasks.len())));
         }
         let mut rows: Vec<Node<Msg>> = vec![ui::row().key("stats").role("omp.usage.stats").children(stats).into()];
+        let api_active = self.hub.api_spend.is_api();
+        let (has_plan, api_total) = self.spend_api_total(members.iter().copied());
+        if api_active || api_total.requests > 0 {
+            if has_plan {
+                rows.push(ui::text("ChatGPT plan · subscription").key("plan-usage").into());
+            }
+            rows.push(ui::text(format!("OpenAI API · {}", super::api_estimate(api_total))).key("api-usage").into());
+            rows.push(ui::text(super::API_EXCLUSIONS).key("api-exclusions").into());
+            if api_total.long_context {
+                rows.push(ui::text(super::API_LONG_CONTEXT).key("api-long-context").into());
+            }
+        }
         // the account's usage limits, as the last call left them: a bar
         // each, warning past 75% and bad past 90%
         for company in ["Claude", "OpenAI"] {
+            if company == "OpenAI" && api_active {
+                continue;
+            }
             let mut group = ui::col().key(format!("limits-{company}")).gap("sm").child(ui::text(company).role("omp.usage.stat.label"));
             let mut populated = false;
             for l in super::shown_limits(&self.limits) {
@@ -2272,13 +2287,21 @@ impl App {
                 ""
             };
             let context = format!("· {}{mark}", super::spend_context(a));
-            list = list.child(ui::item(label).key(i).detail(context).value(super::spend_value(a)));
+            list = list.child(ui::item(label).key(i).detail(context).value(self.spend_member_value(a)));
             if shown && let Some(text) = super::requests(a) {
                 list = list.child(ui::item(text).key("counts").disabled(true));
             }
+            if let Some(api) = self.spend_api(a) {
+                list = list.child(ui::item("OpenAI API").key(format!("api-{i}")).value(api).disabled(true));
+            }
+            if self.uses_api(a)
+                && let Some(limits) = self.openai_limits(a)
+            {
+                list = list.child(ui::item(limits).key(format!("api-limits-{i}")).disabled(true));
+            }
         }
         rows.push(list.into());
-        if members.iter().any(|a| a.harness == crate::harness::Kind::OpenAi) {
+        if has_plan && !api_active {
             rows.push(ui::text(ui::span(crate::harness::openai::MANAGE_USAGE_LABEL).href(crate::harness::openai::MANAGE_USAGE)).key("manage-usage").into());
         }
         rows
@@ -2589,7 +2612,7 @@ impl App {
             facts.push(super::context_words(a));
         }
         facts.extend(super::requests(a));
-        facts.extend(super::plan_words(a, &self.limits));
+        facts.extend(self.openai_limits(a));
         if let Some(&(ahead, behind)) = self.branches.get(&a.name) {
             facts.push(format!("collab/{} {}", a.name, super::ahead_behind(ahead, behind)));
         }
@@ -3580,9 +3603,16 @@ impl App {
             .child(ui::col().key("role-group").child(role_head).child(roles));
         let mut board = String::new();
         let _ = self.hub.board(&mut board);
+        let route = if a.harness != crate::harness::Kind::OpenAi {
+            ""
+        } else if self.uses_api(a) {
+            " · API"
+        } else {
+            " · plan"
+        };
         picker = picker
             .scope(a.name.clone())
-            .subtitle(format!("@{} runs on {} at {effort} effort; a click switches it", a.name, self.model_of(i)))
+            .subtitle(format!("@{} runs on {} at {effort} effort{route}; a click switches it", a.name, self.model_of(i)))
             .items(items)
             .current(vec![model.to_owned()])
             .selected(model.to_owned())

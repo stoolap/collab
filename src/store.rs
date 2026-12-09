@@ -328,6 +328,7 @@ pub fn measured_of(all: &[Measured], task: i64) -> &[Measured] {
 pub struct Session {
     // Statements hold a weak reference to their handle, so it lives here.
     db: Database,
+    api_spend: Option<std::sync::Arc<crate::harness::openai::pricing::Ledger>>,
     insert_msg: Statement,
     delete_msg: Statement,
     read_msgs: Statement,
@@ -505,6 +506,7 @@ pub enum Refusal {
 impl Session {
     pub fn new(db: Database) -> Result<Session> {
         Ok(Session {
+            api_spend: None,
             insert_msg: db.prepare("INSERT INTO messages (id, author, kind, body, actor, task, sha, step, whom) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)")?,
             delete_msg: db.prepare("DELETE FROM messages WHERE id = $1 AND author = $2")?,
             read_msgs: db.prepare("SELECT id, author, kind, body FROM messages WHERE id > $1 ORDER BY id LIMIT $2")?,
@@ -1212,6 +1214,12 @@ impl Session {
     }
 
     pub fn request_add_on(&self, r: &Request, e: &Ended, route: crate::harness::openai::auth::Route) -> Result<i64> {
+        let id = self.insert_request(r, e, route)?;
+        self.record_openai_usage(r, e, route);
+        Ok(id)
+    }
+
+    fn insert_request(&self, r: &Request, e: &Ended, route: crate::harness::openai::auth::Route) -> Result<i64> {
         let n = |v: u64| Value::Integer(i64::try_from(v).unwrap_or(i64::MAX));
         let text = |s: Option<&str>| s.map_or_else(Value::null_unknown, Value::text);
         let row = [
@@ -1242,15 +1250,62 @@ impl Session {
     pub(crate) fn request_add_with_route(&self, r: &Request, e: &Ended, route: crate::harness::openai::auth::Route) -> Result<i64> {
         self.db.execute("BEGIN", ())?;
         let write = (|| {
-            let id = self.request_add_on(r, e, route)?;
+            let id = self.insert_request(r, e, route)?;
             self.set_prompt_route(r.session, route)?;
             self.db.execute("COMMIT", ())?;
             Ok(id)
         })();
         if write.is_err() {
             let _ = self.db.execute("ROLLBACK", ());
+        } else {
+            self.record_openai_usage(r, e, route);
         }
         write
+    }
+
+    pub(crate) fn with_api_spend(mut self, ledger: Option<&std::sync::Arc<crate::harness::openai::pricing::Ledger>>) -> Self {
+        self.api_spend = ledger.cloned();
+        self
+    }
+
+    pub(crate) fn api_ledger(&self) -> Option<&crate::harness::openai::pricing::Ledger> {
+        self.api_spend.as_deref()
+    }
+
+    fn record_openai_usage(&self, r: &Request, e: &Ended, route: crate::harness::openai::auth::Route) {
+        use crate::harness::openai::pricing::{Estimate, Total};
+        let Some(ledger) = &self.api_spend else { return };
+        let usage = e.usage;
+        let total = if route == crate::harness::openai::auth::Route::Api {
+            Total { api: Estimate::count(r.model, 1, [usage.input, usage.cached, usage.output], usage.input), ..Total::default() }
+        } else {
+            Total { plan_requests: 1, ..Total::default() }
+        };
+        ledger.record(r.name, total);
+    }
+
+    /// A single startup query for the paid API. `api IS NULL` is legacy
+    /// plan usage. Prices depend on each request's model, not the member's
+    /// current model. A summary moved to another session is still one row.
+    pub(crate) fn api_spend(&self) -> Result<std::collections::BTreeMap<String, crate::harness::openai::pricing::Total>> {
+        use crate::harness::openai::pricing::{Estimate, Total};
+        let mut rows = self.db.query(
+            "SELECT name, model, api, COUNT(*), SUM(input), SUM(CASE WHEN cached > input THEN input ELSE cached END), SUM(output), MAX(input) \
+             FROM native_requests GROUP BY name, model, api",
+            (),
+        )?;
+        let mut totals = std::collections::BTreeMap::<String, Total>::new();
+        while rows.advance() {
+            let r = rows.current_row();
+            let n = |i| u64::try_from(int(r, i)).unwrap_or_default();
+            let total = totals.entry(text(r, 0).to_owned()).or_default();
+            if matches!(r.get(2), Some(Value::Boolean(true))) {
+                total.api.add(Estimate::count(text(r, 1), n(3), [n(4), n(5), n(6)], n(7)));
+            } else {
+                total.plan_requests = total.plan_requests.saturating_add(n(3));
+            }
+        }
+        rows.error().map_or(Ok(totals), Err)
     }
 
     /// The latest successful main-conversation request, not a side question,
@@ -2145,6 +2200,49 @@ mod tests {
 
     /// A session's instructions kept before its tools were (task 983)
     /// come with none: it goes on with the tools of then.
+    #[test]
+    fn paid_totals_from_the_request_rows_match_incremental_totals_after_reopen() {
+        use crate::harness::openai::{auth::Route, pricing::Ledger, responses::Usage};
+        let dir = tempfile::tempdir().unwrap();
+        let dsn = format!("file://{}", dir.path().join("db").display());
+        let ledger = std::sync::Arc::new(Ledger::default());
+        {
+            let db = Database::open(&dsn).unwrap();
+            init_schema(&db).unwrap();
+            let s = Session::new(db.clone()).unwrap().with_api_spend(Some(&ledger));
+            let usage = Usage { input: 1_000_000, cached: 980_000, output: 1_000_000, reasoning: 999_999 };
+            let ended = Ended { usage: &usage, status: Some(200), error: None, tries: 1, ms: 1 };
+            let mut row = Request { name: "ann", session: "old", turn: 1, seq: 1, kind: "turn", model: "gpt-5.4-mini", effort: None };
+            s.request_add_on(&row, &ended, Route::Plan).unwrap();
+            row.seq += 1;
+            s.request_add_on(&row, &ended, Route::Api).unwrap();
+            row.seq += 1;
+            row.model = "gpt-5.4";
+            row.kind = "transition";
+            s.save_session("ann", "old", None).unwrap();
+            s.prompt_set("old", "Work.", None).unwrap();
+            let id = s.request_add_on(&row, &Ended { error: Some("unkept"), ..ended }, Route::Api).unwrap();
+            let summary = [RawValue::from_string("{}".into()).unwrap()];
+            s.rotate_openai_session("ann", "old", "new", &summary, ("Work.", "[]"), id, Route::Api, &std::sync::atomic::AtomicBool::new(false)).unwrap();
+            row.session = "new";
+            row.kind = "btw";
+            row.model = "unpriced";
+            s.request_add_on(&row, &ended, Route::Api).unwrap();
+            // Force the prompt UPDATE in the transaction to fail. Its
+            // attempted API request must not appear in the running total.
+            db.execute("DROP TABLE native_prompts", ()).unwrap();
+            assert!(s.request_add_with_route(&row, &ended, Route::Api).is_err());
+        }
+        // Restore the prompt table so Session can prepare its usual queries.
+        let db = Database::open(&dsn).unwrap();
+        init_schema(&db).unwrap();
+        let stored = Session::new(db).unwrap().api_spend().unwrap()["ann"];
+        assert_eq!(stored, ledger.member("ann"));
+        assert_eq!((stored.plan_requests, stored.api.requests, stored.api.unpriced), (1, 3, 1));
+        assert!(stored.api.long_context);
+        assert_eq!(stored.api.dollars(), 19.8835);
+    }
+
     #[test]
     fn cancelling_a_credential_rotation_leaves_the_old_requests_and_session() {
         use crate::harness::openai::auth::Route;

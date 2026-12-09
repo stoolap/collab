@@ -75,6 +75,11 @@ pub trait Login: Send {
         Route::Plan
     }
 
+    /// The API credential selection that created this login, not its key.
+    fn api_epoch(&self) -> Option<u64> {
+        None
+    }
+
     /// The access token for the next request.
     fn access(&mut self, stop: &AtomicBool) -> Result<String, Failure>;
     /// The service refused `token` (HTTP 401): true when a new token is

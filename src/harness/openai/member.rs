@@ -275,6 +275,10 @@ impl Login for SignIn {
         self.login.as_ref().map_or(auth::Route::Plan, |login| login.route())
     }
 
+    fn api_epoch(&self) -> Option<u64> {
+        self.login.as_ref().ok()?.api_epoch()
+    }
+
     fn access(&mut self, stop: &AtomicBool) -> Result<String, Failure> {
         let got = match &mut self.login {
             Ok(login) => login.access(stop),
@@ -351,7 +355,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     };
     let home = rollout::home().ok_or_else(|| io::Error::other("no home directory for codex's threads"))?;
     let db = stoolap::Database::open(&l.paths.dsn).map_err(io::Error::other)?;
-    let store = Session::new(db).map_err(io::Error::other)?;
+    let store = Session::new(db).map_err(io::Error::other)?.with_api_spend(l.hub.map(|h| &h.api_spend));
     let (session, items, gone) = match (l.session, l.rewind_at) {
         (Some(s), Some(at)) => fork(&store, s, at, new_session)?,
         _ => resume(&store, &home, l.session, new_session)?,
@@ -569,7 +573,8 @@ pub(super) fn estimated_item(raw: &RawValue) -> u64 {
 fn btw(l: &Launch, side: SideQuestion) -> io::Result<SideRun> {
     let model = l.model.map(|m| slug(m).to_owned()).ok_or_else(|| io::Error::other("no model: pick openai/<model>"))?;
     let (url, mut login) = auth::login().map_err(io::Error::other)?;
-    let store = Session::new(stoolap::Database::open(&l.paths.dsn).map_err(io::Error::other)?).map_err(io::Error::other)?;
+    let store =
+        Session::new(stoolap::Database::open(&l.paths.dsn).map_err(io::Error::other)?).map_err(io::Error::other)?.with_api_spend(l.hub.map(|h| &h.api_spend));
     let mut items = Vec::new();
     store.items_of(side.session, &mut items).map_err(io::Error::other)?;
     if side.active {

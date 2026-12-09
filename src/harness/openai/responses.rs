@@ -49,14 +49,14 @@ pub enum Event<'a> {
     ApiLimits(ApiLimits),
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ApiLimits {
     pub requests: ApiLimit,
     pub tokens: ApiLimit,
     pub project_tokens: ApiLimit,
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ApiLimit {
     pub limit: Option<u64>,
     pub remaining: Option<u64>,

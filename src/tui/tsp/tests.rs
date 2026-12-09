@@ -447,6 +447,7 @@ fn tray_cost() {
         let db = stoolap::Database::open(&dsn).unwrap();
         crate::store::init_schema(&db).unwrap();
         app.hub = std::sync::Arc::new(crate::hub::Hub::new(crate::store::Session::new(db).unwrap()).unwrap());
+        app.hub.load_api_spend().unwrap();
     }
     let openai = std::env::var("OPENAI").as_deref() == Ok("1");
     if openai {
@@ -1653,6 +1654,38 @@ fn the_spend_sheet_charts_the_days_once_a_turn_spent() {
     for want in ["spent each day, the last 14; today $0.75", &format!("{today}: $0.75")] {
         assert!(s.contains(want), "{want} missing: {s}");
     }
+}
+
+#[test]
+fn the_api_view_has_no_plan_limit_or_plan_link() {
+    use crate::harness::openai::{
+        pricing::{Estimate, Total},
+        responses::ApiLimits,
+    };
+    let mut app = app();
+    app.agents[0].harness = crate::harness::Kind::OpenAi;
+    app.agents[0].model = Some("openai/gpt-5.4".into());
+    let name = &app.agents[0].name;
+    let ledger = &app.hub.api_spend;
+    let epoch = ledger.select_api(true);
+    ledger.record(name, Total { api: Estimate::count("unknown", 1, [100, 0, 10], 100), plan_requests: 1 });
+    let mut report = ApiLimits::default();
+    report.requests.remaining = Some(17);
+    let attempt = ledger.capture(epoch, name).unwrap();
+    ledger.report(attempt, name, "gpt-5.4", report);
+    app.limits.push(crate::agents::Limit { name: format!("{}five_hour", super::super::OPENAI_LIMIT), used: 0.91, resets: 0, status: "allowed".into() });
+    let view = |app: &App| app.spend().iter().map(|n| n.to_json().to_string()).collect::<String>();
+    let api = view(&app);
+    for want in ["ChatGPT plan · subscription", "OpenAI API", "price unknown", "17 left"] {
+        assert!(api.contains(want), "{want}: {api}");
+    }
+    assert!(!api.contains("Manage ChatGPT usage") && !api.contains("91%"), "{api}");
+    let members = app.members_picker().to_json().to_string();
+    assert!(members.contains("· API") && members.contains("17 left"), "{members}");
+    ledger.select_api(false);
+    ledger.report(attempt, name, "gpt-5.4", report);
+    let plan = view(&app);
+    assert!(plan.contains("Manage ChatGPT usage") && plan.contains("91%") && !plan.contains("17 left"), "{plan}");
 }
 
 #[test]

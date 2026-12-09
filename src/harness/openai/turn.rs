@@ -506,6 +506,7 @@ pub fn aside(
     // a timer sets stop after `limit`; the stream's end wakes it at once
     let (done, wait) = std::sync::mpsc::channel::<()>();
     let (start, mut tried) = (Instant::now(), Tried::default());
+    let scope = store.api_ledger().and_then(|ledger| ledger.capture(login.api_epoch(), name).map(|attempt| (ledger, attempt)));
     let got = std::thread::scope(|s| {
         s.spawn(move || {
             if wait.recv_timeout(limit) == Err(RecvTimeoutError::Timeout) {
@@ -525,6 +526,9 @@ pub fn aside(
     if tried.tries > 0 {
         let row = store::Request { name, session, turn: now_ms(), seq: 0, kind, model, effort };
         keep(store, &row, &got, &tried, start);
+    }
+    if let (Some((ledger, attempt)), Some(limits)) = (scope, tried.api_limits) {
+        ledger.report(attempt, name, model, limits);
     }
     match got {
         Ok(usage) => Ok((text, usage, tried.limits)),
@@ -800,7 +804,11 @@ impl Member<'_> {
         let (store, session, turn) = (self.store, self.session.as_ref(), self.turn);
         let held = || store.side_refused(session, super::USAGE_LIMIT, turn).unwrap_or(false);
         let (start, mut tried) = (Instant::now(), Tried::default());
+        let scope = store.api_ledger().and_then(|ledger| ledger.capture(self.login.api_epoch(), self.name).map(|attempt| (ledger, attempt)));
         let got = send(self.url, self.login, session, body, self.stop, &held, kind != "transition", &mut tried, on);
+        if let (Some((ledger, attempt)), Some(limits)) = (scope, tried.api_limits) {
+            ledger.report(attempt, self.name, set.model, limits);
+        }
         // A hold or a failed sign-in before the first try sent no request.
         if tried.tries == 0 {
             return (got, None, tried.limits);
@@ -1841,7 +1849,8 @@ pub(super) mod tests {
     fn keep_plan_request_cost() {
         use std::sync::atomic::Ordering::Relaxed;
         let n: u32 = std::env::var("N").ok().and_then(|n| n.parse().ok()).unwrap_or(2000);
-        let store = db();
+        let ledger = std::sync::Arc::new(crate::harness::openai::pricing::Ledger::default());
+        let store = db().with_api_spend((std::env::var("LEDGER").as_deref() != Ok("0")).then_some(&ledger));
         let mut row = store::Request { name: "ann", session: "s1", turn: 1, seq: 0, kind: "turn", model: "gpt-test", effort: Some("low") };
         let got = Ok(responses::Usage { input: 100, cached: 80, output: 10, reasoning: 4 });
         let tried = Tried { tries: 1, status: Some(200), ..Tried::default() };

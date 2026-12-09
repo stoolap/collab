@@ -238,7 +238,12 @@ pub(super) fn tray_status(a: &Agent) -> (&'static str, &'static str) {
 /// A member's card in the tray: its state as tern's shape, its name, the
 /// turn's time, what it does now, the task it holds and its context; Stop
 /// turn in its menu while it works.
+#[cfg(test)]
 pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str) -> Node<Msg> {
+    tray_card_with_billing(a, role, board, false)
+}
+
+pub(super) fn tray_card_with_billing(a: &Agent, role: Option<Role>, board: &str, api: bool) -> Node<Msg> {
     let (status, tone) = tray_status(a);
     let me = format!("@{}", a.name);
     // the task it holds: its own, not one it reviews ("@bob, in review by @alice")
@@ -337,7 +342,9 @@ pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str) -> Node<Msg>
         card = card.child(ui::row().key("plan").role("omp.tray.doing").child(line(plan.clone(), "plan", "omp.tray.call")));
     }
     let mut card = card.child(meta);
-    if a.harness == crate::harness::Kind::OpenAi {
+    if api {
+        card = card.child(ui::text("OpenAI API").key("openai-api").role("omp.tray.doing"));
+    } else if a.harness == crate::harness::Kind::OpenAi {
         card = card.child(
             ui::text(vec![
                 ui::span("Using ChatGPT plan · ").style(ui::Token::Dim),

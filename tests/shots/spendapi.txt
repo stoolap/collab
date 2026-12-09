@@ -1,0 +1,11 @@
+# Run with PREPARE=1 so the history exists before the app opens it.
+settle 1
+type "/spend"
+key Return
+settle 1
+shot spend
+key Escape
+settle 1
+click 635 647
+settle 1
+shot members

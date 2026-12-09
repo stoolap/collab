@@ -1621,6 +1621,43 @@ fn spend_places_the_chatgpt_link_after_members_without_moving_their_click_target
 }
 
 #[test]
+fn spend_and_members_keep_api_estimates_and_limits_away_from_plan_usage() {
+    use crate::harness::openai::{
+        pricing::{Estimate, Total},
+        responses::ApiLimits,
+    };
+    let mut app = App::offline(&["ann", "bob"]);
+    for a in &mut app.agents {
+        a.harness = harness::Kind::OpenAi;
+        a.model = Some("openai/gpt-5.4".into());
+    }
+    app.crew = Some("ann".into());
+    app.agents[0].carry(&[(90.29, 10_000)], None);
+    let ledger = &app.hub.api_spend;
+    ledger.record("ann", Total { api: Estimate::count("gpt-5.4", 1, [300_000, 290_000, 1000], 300_000), plan_requests: 1 });
+    ledger.record("bob", Total { api: Estimate::count("unknown", 1, [100, 0, 10], 100), plan_requests: 0 });
+    let epoch = ledger.select_api(true);
+    let mut report = ApiLimits::default();
+    report.requests.remaining = Some(17);
+    ledger.report(ledger.capture(epoch, "ann").unwrap(), "ann", "gpt-5.4", report);
+    app.limits.push(agents::Limit { name: format!("{OPENAI_LIMIT}five_hour"), used: 0.91, resets: 0, status: "allowed".into() });
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 40)).unwrap();
+    let mut draw = |app: &App| {
+        term.draw(|f| app.draw(f)).unwrap();
+        buffer_text(term.backend().buffer(), false)
+    };
+    app.panel = Some((Panel::Members, 0));
+    let members = draw(&app);
+    assert!(members.contains("· API") && !members.contains("ChatGPT usage"), "{members}");
+    app.panel = Some((Panel::Spend, 0));
+    let text = draw(&app);
+    for want in ["ChatGPT plan · subscription", "OpenAI API · at least $0.11", "price unknown", "$90.29", "17 left", "long-context surcharge"] {
+        assert!(text.contains(want), "{want}: {text}");
+    }
+    assert!(!text.contains("Manage ChatGPT usage") && !text.contains("91%"), "{text}");
+}
+
+#[test]
 fn spend_sorts_all_members_and_the_arrow_keys_open_their_counts() {
     let mut app = App::offline(&["astra", "sol", "opus", "claude", "luna", "fable"]);
     for (i, a) in app.agents.iter_mut().enumerate() {
