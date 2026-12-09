@@ -537,6 +537,12 @@ type Commit = [String; 4];
 /// member, address, when.
 type Pr = [String; 4];
 
+struct SideWork {
+    name: String,
+    stop: Arc<AtomicBool>,
+    thread: thread::JoinHandle<()>,
+}
+
 #[cfg(test)]
 pub(crate) fn stream_cost_sink(data: &Path) -> impl FnMut(Vec<AgentEvent>) + use<> {
     let mut app = App::offline(&["ann"]);
@@ -562,7 +568,7 @@ struct App {
     /// from `tools` so /stop $ finds one whose card the stream dropped.
     shells: Vec<u32>,
     /// The /btw threads that may still run: the close waits for them.
-    side_runs: Vec<thread::JoinHandle<()>>,
+    side_runs: Vec<SideWork>,
     /// Those /stop $ ended, by their `tools` id: on Windows taskkill leaves
     /// an exit code, not a signal, so their end alone does not say it.
     stopped: HashSet<String>,

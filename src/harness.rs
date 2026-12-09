@@ -200,21 +200,23 @@ pub struct SideChat {
     pub prepare: fn(&Launch, SideQuestion) -> io::Result<SideRun>,
 }
 
+type SideExchange = Box<dyn FnOnce(&(dyn Fn() -> bool + Sync)) -> io::Result<SideAnswer> + Send>;
+
 pub enum SideRun {
     Command(Command, fn(&[u8]) -> Option<SideAnswer>),
-    Exchange(Box<dyn FnOnce() -> io::Result<SideAnswer> + Send>),
+    Exchange(SideExchange),
 }
 
 impl SideRun {
-    /// Runs it to its answer. A command runs in a group of its own: when
-    /// `stop` is set (collab closes), the group is killed and waited for.
-    pub fn run(self, stop: &AtomicBool) -> io::Result<SideAnswer> {
-        let closing = || io::Error::new(io::ErrorKind::Interrupted, "collab is closing");
+    /// Run until an answer, member interruption or group shutdown.
+    pub fn run(self, closing: &AtomicBool, stop: &AtomicBool) -> io::Result<SideAnswer> {
+        let cancelled = || closing.load(Ordering::Acquire) || stop.load(Ordering::Acquire);
+        let interrupted = || io::Error::new(io::ErrorKind::Interrupted, "the side question was stopped");
+        if cancelled() {
+            return Err(interrupted());
+        }
         match self {
             Self::Command(mut cmd, parse) => {
-                if stop.load(Ordering::Acquire) {
-                    return Err(closing());
-                }
                 let mut child = crate::platform::proc::spawn_group(cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()))?;
                 let mut stdout = child.stdout.take().ok_or_else(|| io::Error::other("no stdout"))?;
                 let read = std::thread::Builder::new().name("btw-out".into()).spawn(move || {
@@ -231,7 +233,7 @@ impl SideRun {
                     if status.is_some() && read.is_finished() {
                         break status;
                     }
-                    if stop.load(Ordering::Acquire) {
+                    if cancelled() {
                         let _ = crate::platform::proc::kill_group(child.id());
                         let _ = child.wait();
                         break None;
@@ -244,10 +246,10 @@ impl SideRun {
                 }
                 crate::platform::proc::ended(child.id());
                 let out = read.join().map_err(|_| io::Error::other("reading the answer panicked"))??;
-                let status = status.ok_or_else(closing)?;
+                let status = status.ok_or_else(interrupted)?;
                 parse(&out).ok_or_else(|| io::Error::other(format!("{} ended with {status}", cmd.get_program().to_string_lossy())))
             }
-            Self::Exchange(run) => run(),
+            Self::Exchange(run) => run(&cancelled),
         }
     }
 }

@@ -403,6 +403,115 @@ fn asked(got: &std::sync::Mutex<Vec<Value>>, n: usize) {
     }
 }
 
+#[test]
+fn a_side_timeout_leaves_the_group_accepting_connections_turns_and_checks() {
+    use super::super::turn::{
+        aside,
+        tests::{answer, server as responses},
+    };
+    use crate::platform::paths::Paths;
+    use crate::runtime::server;
+
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::new(dir.path().into(), dir.path().join("group.sock"));
+    let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(&paths.root).args(args).output().unwrap().status.success());
+    git(&["init", "-q", "-b", "main"]);
+    git(&["-c", "user.name=Test", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base"]);
+    git(&["branch", "collab/ann"]);
+    let (hub, group) = server::start(&paths).unwrap();
+    let db = stoolap::Database::open(&paths.dsn).unwrap();
+    let store = Session::new(db.clone()).unwrap();
+    let (url, got) = responses(vec![None, Some(answer("next turn"))]);
+    let error = aside(
+        &url,
+        &mut auth::Token("sk-test".into()),
+        &store,
+        "ann",
+        "btw",
+        "gpt-test",
+        None,
+        BASE,
+        &[],
+        &tools(true, false),
+        "s1",
+        &|| hub.is_stopping(),
+        Duration::from_millis(300),
+    )
+    .unwrap_err();
+    assert!(error.to_string().contains("in time"), "{error}");
+    assert_eq!(got.lock().unwrap().len(), 1);
+    let status = crate::cli::shim::ask(&paths, "person", "status", "", "").unwrap();
+    assert!(!status.is_empty());
+
+    let mut local = server::Local::join(hub.clone(), &paths, "ann").unwrap();
+    let stop = AtomicBool::new(false);
+    let mut call = |name, args: Value| {
+        let (text, failed) = local.call(name, Some(&item(&args)), "call", &stop);
+        assert!(!failed, "{name}: {text}");
+    };
+    call("task", serde_json::json!({"title": "check", "accept": ["$ true"]}));
+    call("claim", serde_json::json!({"id": 1}));
+    call("done", serde_json::json!({"id": 1, "note": "check result", "no_commit": true}));
+    let (mut member, events, _worktree, go) = member_at(&url, Some("openai/gpt-test"), db);
+    drop(go);
+    member.send("go on", &NO_MODEL).unwrap();
+    assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
+
+    let start = Instant::now();
+    while !store.passed_since_done(1).unwrap() {
+        assert!(start.elapsed() < Duration::from_secs(5), "the group did not process the check result");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    drop((member, local, store));
+    group.close().unwrap();
+}
+
+#[test]
+fn a_side_stop_before_or_during_the_stream_does_not_close_the_group() {
+    use super::super::turn::{aside, tests::server};
+
+    for (before, shutdown) in [(true, false), (false, false), (false, true)] {
+        let (url, got) = server(vec![None]);
+        let db = stoolap::Database::open_in_memory().unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let store = Session::new(db).unwrap();
+        let closing = AtomicBool::new(false);
+        let stop = AtomicBool::new(before);
+        let run = SideRun::Exchange(Box::new(move |cancelled| {
+            aside(
+                &url,
+                &mut auth::Token("sk-test".into()),
+                &store,
+                "ann",
+                "btw",
+                "gpt-test",
+                None,
+                BASE,
+                &[],
+                &tools(true, false),
+                "s1",
+                cancelled,
+                Duration::from_secs(10),
+            )
+            .map(|(text, _, limits)| SideAnswer::Text { text, cost: None, cached: 0, limits })
+            .map_err(|e| io::Error::other(e.to_string()))
+        }));
+        let start = Instant::now();
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| run.run(&closing, &stop));
+            if !before {
+                asked(&got, 1);
+                let flag = if shutdown { &closing } else { &stop };
+                flag.store(true, Ordering::Release);
+            }
+            assert!(worker.join().unwrap().unwrap_err().to_string().contains("stopped"));
+        });
+        assert_eq!(got.lock().unwrap().len(), usize::from(!before));
+        assert_eq!(closing.load(Ordering::Acquire), shutdown);
+        assert!(start.elapsed() < Duration::from_secs(3));
+    }
+}
+
 /// A new send cuts a guess still asked: no suggestion comes, and the
 /// next turn runs at once; so does /stop.
 #[test]

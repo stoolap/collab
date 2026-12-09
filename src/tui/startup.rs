@@ -152,8 +152,8 @@ impl App {
                 p.wait();
             }
             // the hub stops: each /btw kills its process and ends
-            for t in side_runs {
-                let _ = t.join();
+            for run in side_runs {
+                let _ = run.thread.join();
             }
             let close = server.close_if(|| worker.compare_exchange(DRAINING, CHECKPOINT, Ordering::AcqRel, Ordering::Acquire).is_ok());
             let _ = tx.send(stop.and(close));

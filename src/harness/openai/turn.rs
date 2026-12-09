@@ -151,8 +151,8 @@ pub struct Settings<'a> {
 /// and the plan's usage its head said.
 /// The tools and `session` stay the member's, so the prompt cache serves it.
 /// The request is kept in `store` as member `name`'s, of `kind` (btw, or
-/// suggest for a guess at the person's next message). It ends at `stop`,
-/// which it sets itself after `limit`.
+/// suggest for a guess at the person's next message). It ends when cancelled
+/// or after `limit`. The timer stops only this request.
 #[allow(clippy::too_many_arguments)]
 pub fn aside(
     url: &str,
@@ -166,9 +166,12 @@ pub fn aside(
     input: &[Box<RawValue>],
     tools: &RawValue,
     session: &str,
-    stop: &AtomicBool,
+    cancelled: &(dyn Fn() -> bool + Sync),
     limit: Duration,
 ) -> Result<(String, responses::Usage, Vec<crate::runtime::agents::Limit>), Error> {
+    if cancelled() {
+        return Err(Error::Stopped);
+    }
     if kind == "btw"
         && input.iter().any(|i| encrypted_reasoning(i))
         && store
@@ -192,18 +195,29 @@ pub fn aside(
     };
     let body = serde_json::to_vec(&req).map_err(|_| Error::Bad("the side question's request is not JSON"))?;
     let mut text = String::new();
-    // a timer sets stop after `limit`; the stream's end wakes it at once
+    let stop = AtomicBool::new(cancelled());
+    // The stream's end wakes the timer at once. The timer reads external
+    // cancellation and writes only the stop flag for this request.
     let (done, wait) = std::sync::mpsc::channel::<()>();
     let (start, mut tried) = (Instant::now(), Tried::default());
+    let deadline = start + limit;
     let scope = store.api_ledger().and_then(|ledger| ledger.capture(login.api_epoch(), name).map(|attempt| (ledger, attempt)));
     let mut got = std::thread::scope(|s| {
+        let stop = &stop;
         s.spawn(move || {
-            if wait.recv_timeout(limit) == Err(RecvTimeoutError::Timeout) {
-                stop.store(true, Ordering::Relaxed);
+            loop {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() || cancelled() {
+                    stop.store(true, Ordering::Relaxed);
+                    break;
+                }
+                if wait.recv_timeout(left.min(Duration::from_millis(10))) != Err(RecvTimeoutError::Timeout) {
+                    break;
+                }
             }
         });
         // a guess is of no use late: it is sent once, never again
-        let api = (login.route() == Route::Api).then(|| ApiRetry { name, deadline: Some(start + limit), ledger: store.api_ledger(), epoch: login.api_epoch() });
+        let api = (login.route() == Route::Api).then(|| ApiRetry { name, deadline: Some(deadline), ledger: store.api_ledger(), epoch: login.api_epoch() });
         let got = send_on(url, login, session, &body, stop, &|| false, kind != "suggest", &mut tried, api, |e| match e {
             Event::Text(d) => text.push_str(d),
             Event::ApiAttempt(ApiAttempt::Discard(_)) => text.clear(),
@@ -222,7 +236,7 @@ pub fn aside(
     }
     match got {
         Ok(usage) => Ok((text, usage, tried.limits)),
-        Err(Error::Stopped) => Err(Error::Bad("the side question got no answer in time")),
+        Err(Error::Stopped) if Instant::now() >= deadline && !cancelled() => Err(Error::Bad("the side question got no answer in time")),
         Err(e) => Err(e),
     }
 }

@@ -77,6 +77,22 @@ fn cancelling_a_stalled_close_does_not_checkpoint() {
     assert!(!app.paths.data.join(RESTARTED_FILE).exists());
 }
 
+#[test]
+fn stop_interrupts_only_the_named_side_questions_until_stop_all() {
+    let mut app = app();
+    let mut stop = Vec::new();
+    for name in ["alice", "bob", "alice"] {
+        let flag = Arc::new(AtomicBool::new(false));
+        app.side_runs.push(SideWork { name: name.into(), stop: flag.clone(), thread: thread::spawn(|| ()) });
+        stop.push(flag);
+    }
+    app.interrupt(&["alice".into()]);
+    assert_eq!(stop.iter().map(|s| s.load(Ordering::Acquire)).collect::<Vec<_>>(), [true, false, true]);
+    app.interrupt(&["all".into()]);
+    assert!(stop.iter().all(|s| s.load(Ordering::Acquire)));
+    assert!(!app.hub.is_stopping());
+}
+
 #[cfg(unix)]
 #[test]
 fn a_side_question_running_at_close_ends_with_its_processes() {
@@ -94,7 +110,10 @@ fn a_side_question_running_at_close_ends_with_its_processes() {
             harness::SideRun::Command(cmd, |_| None)
         };
         let (run, stop) = (side(&pid), hub.clone());
-        app.side_runs.push(thread::spawn(move || assert_eq!(run.run(stop.stop_flag()).unwrap_err().kind(), io::ErrorKind::Interrupted)));
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let worker_stop = cancelled.clone();
+        let thread = thread::spawn(move || assert_eq!(run.run(stop.stop_flag(), &worker_stop).unwrap_err().kind(), io::ErrorKind::Interrupted));
+        app.side_runs.push(SideWork { name: "ann".into(), stop: cancelled, thread });
         let started = Instant::now();
         while !pid.exists() {
             assert!(started.elapsed() < Duration::from_secs(5), "the side question did not start");
@@ -117,7 +136,7 @@ fn a_side_question_running_at_close_ends_with_its_processes() {
         assert!(!alive(grandchild), "the side question's sleep {grandchild} outlived the close ({wait:?})");
         // one asked as collab closes does not start
         let late = app.paths.data.join("late.pid");
-        assert_eq!(side(&late).run(hub.stop_flag()).unwrap_err().kind(), io::ErrorKind::Interrupted);
+        assert_eq!(side(&late).run(hub.stop_flag(), &AtomicBool::new(false)).unwrap_err().kind(), io::ErrorKind::Interrupted);
         assert!(!late.exists());
     }
 }

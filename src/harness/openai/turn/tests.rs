@@ -252,7 +252,21 @@ fn a_credential_transition_keeps_the_old_session_and_rotates_after_the_summary()
         let stop = AtomicBool::new(false);
         let mode = "auto";
         let specs = specs(&[], true, false);
-        let side = aside(&url, &mut *login, &store, "ann", "btw", "gpt-test", None, "Work.", &items, &specs, "s1", &stop, Duration::from_secs(1));
+        let side = aside(
+            &url,
+            &mut *login,
+            &store,
+            "ann",
+            "btw",
+            "gpt-test",
+            None,
+            "Work.",
+            &items,
+            &specs,
+            "s1",
+            &|| stop.load(Ordering::Relaxed),
+            Duration::from_secs(1),
+        );
         assert!(matches!(side, Err(Error::Bad(why)) if why.contains("credential changed")));
         assert!(got.lock().unwrap().is_empty());
         let run = turn_with_login("s1", items, true, &url, dir.path(), &store, mode, &stop, &Live::default(), &mut *login, |_| {});
@@ -869,9 +883,22 @@ fn a_side_question_calls_no_tool_and_keeps_nothing() {
     let input = vec![item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "does it build?"}]}))];
     let login = &mut super::super::auth::Token("t".into());
     let stop = AtomicBool::new(false);
-    let (text, _, _) =
-        aside(&url, login, &store, "ann", "btw", "gpt-test", Some("low"), "Work.", &input, &specs(&[], true, true), "s1", &stop, Duration::from_secs(10))
-            .unwrap();
+    let (text, _, _) = aside(
+        &url,
+        login,
+        &store,
+        "ann",
+        "btw",
+        "gpt-test",
+        Some("low"),
+        "Work.",
+        &input,
+        &specs(&[], true, true),
+        "s1",
+        &|| stop.load(Ordering::Relaxed),
+        Duration::from_secs(10),
+    )
+    .unwrap();
     assert_eq!(text, "it builds");
     let req = &got.lock().unwrap()[0];
     // the member's tools and cache key, so the prompt cache serves it;
@@ -906,29 +933,81 @@ fn a_refused_guess_is_not_sent_again() {
     let refused = "HTTP/1.1 401 No\r\ncontent-length: 0\r\nconnection: close\r\n\r\n".to_owned();
     let (url, got) = server(vec![Some(refused.clone()), Some(refused), Some(answer("x"))]);
     let stop = AtomicBool::new(false);
-    let r = aside(&url, &mut Renews, &store, "ann", "suggest", "gpt-test", None, "Work.", &[], &specs(&[], true, false), "s1", &stop, Duration::from_secs(5));
+    let r = aside(
+        &url,
+        &mut Renews,
+        &store,
+        "ann",
+        "suggest",
+        "gpt-test",
+        None,
+        "Work.",
+        &[],
+        &specs(&[], true, false),
+        "s1",
+        &|| stop.load(Ordering::Relaxed),
+        Duration::from_secs(5),
+    );
     assert!(matches!(r, Err(Error::Status(401, _))));
     assert_eq!(got.lock().unwrap().len(), 1);
     // a side question renews it and asks again
-    let r = aside(&url, &mut Renews, &store, "ann", "btw", "gpt-test", None, "Work.", &[], &specs(&[], true, false), "s1", &stop, Duration::from_secs(5));
+    let r = aside(
+        &url,
+        &mut Renews,
+        &store,
+        "ann",
+        "btw",
+        "gpt-test",
+        None,
+        "Work.",
+        &[],
+        &specs(&[], true, false),
+        "s1",
+        &|| stop.load(Ordering::Relaxed),
+        Duration::from_secs(5),
+    );
     assert_eq!(r.unwrap().0, "x");
     assert_eq!(got.lock().unwrap().len(), 3);
 }
 
 #[test]
-fn a_side_question_with_no_answer_in_time_ends() {
+fn a_side_request_with_no_answer_in_time_ends_without_cancelling_its_caller() {
     // the server sends a first delta and then holds the stream
-    let (url, _got) = server(vec![None]);
+    let (url, got) = server(vec![None, None]);
     let input = vec![item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "does it build?"}]}))];
     let start = Instant::now();
     let store = db();
     let login = &mut super::super::auth::Token("t".into());
     let stop = AtomicBool::new(false);
-    let r = aside(&url, login, &store, "ann", "btw", "gpt-test", None, "Work.", &input, &specs(&[], true, false), "s1", &stop, Duration::from_millis(300));
-    assert!(matches!(r, Err(Error::Bad(why)) if why.contains("in time")));
+    for kind in ["btw", "suggest"] {
+        let r = aside(
+            &url,
+            login,
+            &store,
+            "ann",
+            kind,
+            "gpt-test",
+            None,
+            "Work.",
+            &input,
+            &specs(&[], true, false),
+            "s1",
+            &|| stop.load(Ordering::Relaxed),
+            Duration::from_millis(300),
+        );
+        assert!(matches!(r, Err(Error::Bad(why)) if why.contains("in time")), "{kind}: {r:?}");
+        assert!(!stop.load(Ordering::Relaxed), "{kind} cancelled its caller");
+    }
     assert!(start.elapsed() < Duration::from_secs(3), "{:?}", start.elapsed());
-    // the answer began: its status is kept, and the stop that cut it
-    assert_eq!(requests(&store), ["ann | s1 | 0 | btw | gpt-test | NULL | 0 | 0 | 0 | 0 | 200 | stopped | 1"]);
+    assert_eq!(got.lock().unwrap().len(), 2);
+    // The status and the stop are kept for each request.
+    assert_eq!(
+        requests(&store),
+        [
+            "ann | s1 | 0 | btw | gpt-test | NULL | 0 | 0 | 0 | 0 | 200 | stopped | 1",
+            "ann | s1 | 0 | suggest | gpt-test | NULL | 0 | 0 | 0 | 0 | 200 | stopped | 1",
+        ]
+    );
 }
 
 #[test]
@@ -1025,21 +1104,7 @@ fn a_compaction_s_and_a_side_question_s_plan_usage_is_told_too() {
     assert_eq!(told, [&week(0.81)], "only the compaction's answer has them");
     let (url, _) = server(vec![Some(format!("{}{}", head(90), answer("aside")))]);
     let login = &mut super::super::auth::Token("t".into());
-    let got = aside(
-        &url,
-        login,
-        &db(),
-        "ann",
-        "btw",
-        "gpt-test",
-        None,
-        "Work.",
-        &[],
-        &specs(&[], true, false),
-        "s1",
-        &AtomicBool::new(false),
-        Duration::from_secs(5),
-    );
+    let got = aside(&url, login, &db(), "ann", "btw", "gpt-test", None, "Work.", &[], &specs(&[], true, false), "s1", &|| false, Duration::from_secs(5));
     assert_eq!(got.unwrap().2, week(0.9));
 }
 
@@ -2227,8 +2292,7 @@ fn a_side_question_the_usage_limit_refuses_in_a_503_s_wait_holds_the_next_try() 
         let store = Session::new(db).unwrap();
         let tools = RawValue::from_string("[]".into()).unwrap();
         let mut login = super::super::auth::Token("t".into());
-        aside(&side, &mut login, &store, "ann", "btw", "gpt-test", None, "Work.", &[], &tools, "s1", &AtomicBool::new(false), Duration::from_secs(5))
-            .unwrap_err()
+        aside(&side, &mut login, &store, "ann", "btw", "gpt-test", None, "Work.", &[], &tools, "s1", &|| false, Duration::from_secs(5)).unwrap_err()
     });
     let r = turn(&url, dir.path(), &store, "auto", &AtomicBool::new(false), |_| {});
     refused.join().unwrap();
@@ -2264,8 +2328,7 @@ fn a_side_question_the_usage_limit_refuses_holds_the_turn_s_next_request() {
                 let store = Session::new(db).unwrap();
                 let tools = RawValue::from_string("[]".into()).unwrap();
                 let mut login = super::super::auth::Token("t".into());
-                aside(&side, &mut login, &store, "ann", "btw", "gpt-test", None, "Work.", &[], &tools, "s1", &AtomicBool::new(false), Duration::from_secs(5))
-                    .unwrap_err()
+                aside(&side, &mut login, &store, "ann", "btw", "gpt-test", None, "Work.", &[], &tools, "s1", &|| false, Duration::from_secs(5)).unwrap_err()
             })
             .join()
             .unwrap();
@@ -2305,7 +2368,7 @@ fn a_side_refusal_while_login_waits_prevents_the_main_post() {
         let tools = RawValue::from_string("[]".into()).unwrap();
         let mut token = super::super::auth::Token("side-token".into());
         assert!(matches!(
-            aside(&side, &mut token, &store, "ann", "btw", "gpt-test", None, "Work.", &[], &tools, "s1", &AtomicBool::new(false), Duration::from_secs(5)),
+            aside(&side, &mut token, &store, "ann", "btw", "gpt-test", None, "Work.", &[], &tools, "s1", &|| false, Duration::from_secs(5)),
             Err(Error::Status(429, _))
         ));
     }));

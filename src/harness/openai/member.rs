@@ -641,11 +641,9 @@ fn btw(l: &Launch, side: SideQuestion) -> io::Result<SideRun> {
     let (session, effort, name) = (side.session.to_owned(), effort.map(str::to_owned), l.name.to_owned());
     let url = format!("{url}/responses");
     let hub = l.hub.cloned();
-    Ok(SideRun::Exchange(Box::new(move || {
+    Ok(SideRun::Exchange(Box::new(move |cancelled| {
         let _work = hub.as_ref().map(|h| h.admit().ok_or_else(|| io::Error::other("collab is closing"))).transpose()?;
         // the codex wrapper's side question ends after 90 s too
-        let alone = AtomicBool::new(false);
-        let stop = hub.as_deref().map_or(&alone, crate::runtime::hub::Hub::stop_flag);
         match super::turn::aside(
             &url,
             &mut *login,
@@ -658,7 +656,7 @@ fn btw(l: &Launch, side: SideQuestion) -> io::Result<SideRun> {
             &items,
             &tools,
             &session,
-            stop,
+            cancelled,
             Duration::from_secs(90),
         ) {
             // an empty one too: its plan's usage is told; the tui says
@@ -958,7 +956,7 @@ fn guess(own: &mut Own, human: &str, set: &Settings, items: &mut Vec<Box<RawValu
         items,
         &own.specs,
         &own.session,
-        hint,
+        &|| hint.load(Ordering::Relaxed),
         GUESS_TIME,
     );
     items.pop();

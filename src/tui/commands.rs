@@ -382,12 +382,14 @@ impl App {
         let question = question.to_owned();
         let hub = self.hub.clone();
         // the close waits for it: its process ends with collab
-        self.side_runs.retain(|t| !t.is_finished());
-        if let Ok(t) = thread::Builder::new().name("btw".into()).spawn(move || {
-            let answer = side.run(hub.stop_flag()).map_err(|e| e.to_string());
-            let _ = tx.send(Ev::Btw(name, question, answer));
+        self.side_runs.retain(|run| !run.thread.is_finished());
+        let stop = Arc::new(AtomicBool::new(false));
+        let (worker_stop, worker_name) = (stop.clone(), name.clone());
+        if let Ok(thread) = thread::Builder::new().name("btw".into()).spawn(move || {
+            let answer = side.run(hub.stop_flag(), &worker_stop).map_err(|e| e.to_string());
+            let _ = tx.send(Ev::Btw(worker_name, question, answer));
         }) {
-            self.side_runs.push(t);
+            self.side_runs.push(SideWork { name, stop, thread });
         }
     }
 
@@ -531,6 +533,11 @@ impl App {
 
     pub(super) fn interrupt(&mut self, named: &[String]) {
         let all = named.iter().any(|n| n == "all");
+        for run in &self.side_runs {
+            if all || named.contains(&run.name) {
+                run.stop.store(true, Ordering::Release);
+            }
+        }
         if all {
             self.sign_in = None;
             self.logout_stop.store(true, Ordering::Relaxed);

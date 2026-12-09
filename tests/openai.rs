@@ -385,7 +385,7 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     fake.then(Reply::Sse(answer("PONG, said before")));
     let n = fake.requests();
     let side = a.side_question(&paths, &opts, "What word did you say first?").unwrap().unwrap();
-    match side.run(&Default::default()).unwrap() {
+    match side.run(&Default::default(), &Default::default()).unwrap() {
         SideAnswer::Text { text, .. } => assert!(text.contains("PONG"), "{text}"),
         other => panic!("side answer: {other:?}"),
     }
