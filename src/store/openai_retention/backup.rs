@@ -9,7 +9,12 @@ const DAILY: &str = "SELECT name, DATE_TRUNC('day', at), model, COALESCE(api, fa
     SUM(input), SUM(cached), SUM(output), SUM(CASE WHEN cached > input THEN input ELSE cached END) FROM openai_requests \
     GROUP BY name, DATE_TRUNC('day', at), model, COALESCE(api, false), input > 272000";
 
-pub(super) fn verified(db: &Database, data: &Path, free_space: impl FnOnce(&Path) -> io::Result<u64>) -> io::Result<(PathBuf, u64)> {
+pub(super) fn verified(
+    db: &Database,
+    data: &Path,
+    free_space: impl FnOnce(&Path) -> io::Result<u64>,
+    check_data: impl FnOnce(&Database, &Database) -> Result<()>,
+) -> io::Result<(PathBuf, u64)> {
     // Space for the engine's snapshot, the independent backup, and its
     // verification copy. If any copy still runs out of space, no delete runs.
     let needed = size(&data.join("db"))?.saturating_mul(3);
@@ -18,12 +23,12 @@ pub(super) fn verified(db: &Database, data: &Path, free_space: impl FnOnce(&Path
         return Err(io::Error::other(format!("retention backup needs {needed} free bytes; only {free} are available")));
     }
     let backup = super::super::openai_migration::backup::backup(db, data, &[], PREFIX)?;
-    verify_copy(db, data, &backup).map_err(|e| io::Error::other(format!("Could not verify backup {}: {e}", backup.display())))?;
+    verify_copy(db, data, &backup, check_data).map_err(|e| io::Error::other(format!("Could not verify backup {}: {e}", backup.display())))?;
     let bytes = size(&backup)?;
     Ok((backup, bytes))
 }
 
-fn verify_copy(db: &Database, data: &Path, backup: &Path) -> io::Result<()> {
+fn verify_copy(db: &Database, data: &Path, backup: &Path, check_data: impl FnOnce(&Database, &Database) -> Result<()>) -> io::Result<()> {
     let mut builder = tempfile::Builder::new();
     builder.prefix(".retention-verify-");
     #[cfg(unix)]
@@ -36,6 +41,7 @@ fn verify_copy(db: &Database, data: &Path, backup: &Path) -> io::Result<()> {
     let restored = Database::open(&format!("file://{}?query_timeout=120000", verify.path().display())).map_err(io::Error::other)?;
     restored.restore_snapshot(None).map_err(io::Error::other)?;
     compare(db, &restored).map_err(io::Error::other)?;
+    check_data(db, &restored).map_err(io::Error::other)?;
     restored.close().map_err(io::Error::other)
 }
 

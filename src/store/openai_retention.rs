@@ -11,6 +11,7 @@ use stoolap::ApiTransaction;
 mod backup;
 #[cfg(test)]
 mod run_tests;
+pub mod sessions;
 
 // The one-column UNIQUE index is required by ON CONFLICT. Stoolap uses
 // INTEGER only for primary keys, so the text bucket has a separate index.
@@ -238,10 +239,7 @@ fn run_with_space(
     }
 
     let spend = store.api_spend().map_err(io::Error::other)?;
-    let (path, bytes) = backup::verified(db, &paths.data, free_space)?;
-    writeln!(out, "Verified backup: {} ({bytes} bytes).", path.display())?;
-    writeln!(out, "The private backup holds full request and conversation content. Only you decide when to remove it.")?;
-    writeln!(out, "Restore to a separate directory first. Do not use the restore if its next request ID does not exceed its summary watermark.")?;
+    let path = verified_backup(db, paths, out, free_space, |_, _| Ok(()))?;
     if !confirm(out)? {
         writeln!(out, "No detail removed. The backup remains.")?;
         return Ok(());
@@ -265,6 +263,20 @@ fn run_with_space(
         return Err(io::Error::other(format!("retention check failed after {removed} committed deletions; backup: {}", path.display())));
     }
     writeln!(out, "Removed {removed} detail rows. OpenAI Spend totals match.")
+}
+
+fn verified_backup(
+    db: &Database,
+    paths: &Paths,
+    out: &mut dyn Write,
+    free_space: impl FnOnce(&Path) -> io::Result<u64>,
+    compare: impl FnOnce(&Database, &Database) -> Result<()>,
+) -> io::Result<std::path::PathBuf> {
+    let (path, bytes) = backup::verified(db, &paths.data, free_space, compare)?;
+    writeln!(out, "Verified backup: {} ({bytes} bytes).", path.display())?;
+    writeln!(out, "The private backup holds full request and conversation content. Only you decide when to remove it.")?;
+    writeln!(out, "Restore to a separate directory first. Do not use the restore if its next request ID does not exceed its summary watermark.")?;
+    Ok(path)
 }
 
 /// Whether a span from `from` reads only rows still there: a fold took

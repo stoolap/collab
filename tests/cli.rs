@@ -57,10 +57,11 @@ fn help_lists_the_commands_and_shows_each() {
 fn retention_apply_refuses_a_pipe_before_opening_the_database() {
     let home = tempfile::tempdir().unwrap();
     let repo = tempfile::tempdir().unwrap();
-    let out =
-        Command::new(env!("CARGO_BIN_EXE_collab")).env("COLLAB_HOME", home.path()).current_dir(repo.path()).args(["retention", "--apply"]).output().unwrap();
-    assert_eq!(out.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&out.stderr).contains("requires an interactive terminal"), "{out:?}");
+    for args in [&["retention", "--apply"][..], &["retention", "--sessions", "--apply"][..]] {
+        let out = Command::new(env!("CARGO_BIN_EXE_collab")).env("COLLAB_HOME", home.path()).current_dir(repo.path()).args(args).output().unwrap();
+        assert_eq!(out.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&out.stderr).contains("requires an interactive terminal"), "{out:?}");
+    }
     assert!(std::fs::read_dir(home.path()).unwrap().next().is_none());
 }
 
