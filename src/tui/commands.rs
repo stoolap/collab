@@ -103,22 +103,18 @@ impl App {
                 // welcome says it all
                 if named.is_empty() {
                     self.drop_oldest(self.entries.len());
-                    let mut text = format!(
+                    let text = format!(
                         "Cleared: every member starts a new conversation, after its turn if it is in one. \
-                         Dropped {} unfinished task{}; the tasks table keeps them. Tasks in review, finished tasks, branches, worktrees and spend stay.",
+                         Dropped {} unfinished task{}; the tasks table keeps them. Tasks in review, finished tasks, branches, worktrees and spend stay. \
+                         /clear @name clears one member and keeps the stream and the board.",
                         dropped.len(),
                         if dropped.len() == 1 { "" } else { "s" }
                     );
-                    // read now, not the last 15 s poll: a commit since counts
-                    let names: Vec<String> = self.agents.iter().filter(|a| !a.removed).map(|a| a.name.clone()).collect();
-                    self.branches = branches(&self.paths.root, &names);
-                    for name in &names {
-                        if let Some(&(ahead, _)) = self.branches.get(name).filter(|b| b.0 > 0) {
-                            text.push_str(&format!(" @{name}'s branch keeps {ahead} unmerged commit{}.", if ahead == 1 { "" } else { "s" }));
-                        }
-                    }
-                    text.push_str(" /clear @name clears one member and keeps the stream and the board.");
                     self.update_notice("cleared", text, String::new());
+                    // the branches as git has them now, not at the last 15 s
+                    // read: read off the screen, then said under the notice
+                    self.clear_reads = Some(false);
+                    self.refresh_git();
                 }
             }
             "$" if !rest.is_empty() => self.shell(rest),

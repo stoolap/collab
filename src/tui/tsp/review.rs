@@ -51,12 +51,31 @@ impl App {
         match self.tx.clone() {
             Some(tx) if !self.reading_git => {
                 self.reading_git = true;
+                self.clear_reads = self.clear_reads.map(|_| true);
                 let _ = thread::Builder::new().name("git".into()).spawn(move || {
                     let _ = tx.send(read());
                 });
             }
             Some(_) => {}
-            None => self.handle(read()),
+            None => {
+                self.clear_reads = self.clear_reads.map(|_| true);
+                self.handle(read());
+            }
+        }
+    }
+
+    /// A git read that started after a /clear ended: its notice names each
+    /// member branch that keeps unmerged commits.
+    pub(in crate::tui) fn cleared_branches(&mut self) {
+        self.clear_reads = None;
+        let mut text = String::new();
+        for a in self.agents.iter().filter(|a| !a.removed) {
+            if let Some(&(ahead, _)) = self.branches.get(&a.name).filter(|b| b.0 > 0) {
+                text.push_str(&format!(" @{}'s branch keeps {ahead} unmerged commit{}.", a.name, if ahead == 1 { "" } else { "s" }));
+            }
+        }
+        if let Some(e) = self.entries.iter_mut().rev().find(|e| e.topic == "cleared") {
+            e.text.push_str(&text);
         }
     }
 

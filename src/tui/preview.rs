@@ -133,6 +133,7 @@ impl App {
             spent_merged: 0.0,
             checked: None,
             reading_git: false,
+            clear_reads: None,
             unread: Vec::new(),
             opened: Vec::new(),
             quiet: true,

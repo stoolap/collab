@@ -208,6 +208,12 @@ impl App {
             Ev::Git(stale, branches, reviews) => {
                 self.reading_git = false;
                 (self.stale, self.branches, self.reviews) = (stale, branches, reviews);
+                match self.clear_reads {
+                    Some(true) => self.cleared_branches(),
+                    // it started before the /clear: one more
+                    Some(false) => self.refresh_git(),
+                    None => {}
+                }
             }
         }
     }

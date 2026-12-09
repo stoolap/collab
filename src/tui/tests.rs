@@ -7703,6 +7703,60 @@ fn clear_starts_the_members_on_new_conversations() {
     assert_eq!((app.agents[0].session.clone(), session(&app, "alice")), (None, None));
 }
 
+/// A /clear says its notice at once while git hangs; the branch with
+/// unmerged commits is named under it once a read started after the clear
+/// ends, not from one that began before.
+#[test]
+fn a_clear_names_unmerged_branches_without_waiting_on_git() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    let real = std::process::Command::new("sh").args(["-c", "command -v git"]).output().unwrap();
+    let real = String::from_utf8(real.stdout).unwrap().trim().to_owned();
+    let git = |args: &[&str]| assert!(std::process::Command::new(&real).arg("-C").arg(&repo).args(args).output().unwrap().status.success(), "{args:?}");
+    let commit = |m: &str| git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", m]);
+    git(&["init", "-q", "-b", "main"]);
+    commit("base");
+    git(&["branch", "collab/alice"]);
+    git(&["checkout", "-q", "collab/alice"]);
+    commit("one");
+    git(&["checkout", "-q", "main"]);
+    // a git that waits for the go file; nextest runs each test in a
+    // process of its own, so PATH is this test's
+    let bin = dir.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let go = dir.path().join("go");
+    std::fs::write(bin.join("git"), format!("#!/bin/sh\nwhile [ ! -e '{}' ]; do sleep 0.02; done\nexec '{real}' \"$@\"\n", go.display())).unwrap();
+    std::fs::set_permissions(bin.join("git"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+    // SAFETY: set before any thread of this test's process reads it
+    unsafe { std::env::set_var("PATH", path) };
+    let mut app = App::offline(&["alice"]);
+    app.paths = Paths::new(repo.clone(), dir.path().join("sock"));
+    let (tx, rx) = mpsc::channel();
+    app.tx = Some(tx);
+    // a 15 s read under way since before the clear
+    app.reading_git = true;
+    let start = Instant::now();
+    app.submit("/clear");
+    assert!(start.elapsed() < Duration::from_secs(1), "{:?}", start.elapsed());
+    let said = |app: &App| app.entries.iter().find(|e| e.topic == "cleared").unwrap().text.clone();
+    assert!(said(&app).starts_with("Cleared:") && !said(&app).contains("@alice's"), "{}", said(&app));
+    // the earlier read ends, having seen nothing ahead: a new one starts
+    app.handle(Ev::Git(None, HashMap::new(), Vec::new()));
+    assert!(!said(&app).contains("@alice's") && app.reading_git);
+    // git still held, the screen takes keys
+    assert!(rx.recv_timeout(Duration::from_millis(300)).is_err(), "git is held");
+    app.submit("/task later");
+    std::fs::write(&go, "").unwrap();
+    let ev = rx.recv_timeout(Duration::from_secs(30)).expect("the git read");
+    app.handle(ev);
+    assert!(said(&app).ends_with(" @alice's branch keeps 1 unmerged commit."), "{}", said(&app));
+    // said once: the next 15 s read adds nothing
+    app.handle(Ev::Git(None, app.branches.clone(), Vec::new()));
+    assert_eq!(said(&app).matches("@alice's").count(), 1);
+}
+
 /// A /clear whose drop of the tasks fails clears nothing: the members keep
 /// their conversations and the stream its posts, with the error last.
 #[test]

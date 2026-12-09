@@ -796,6 +796,9 @@ struct App {
     checked: Option<std::time::Instant>,
     /// The 15 s git read runs on its thread: the next waits for it.
     reading_git: bool,
+    /// A /clear's notice waits for the branches: false till a git read
+    /// that starts after it runs, true while that one runs.
+    clear_reads: Option<bool>,
     /// Posts that mention the user and that the user has not looked at yet,
     /// oldest first: Ctrl+G goes to the first.
     unread: Vec<usize>,
@@ -1401,6 +1404,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         spent_merged,
         checked: None,
         reading_git: false,
+        clear_reads: None,
         unread: Vec::new(),
         opened: Vec::new(),
         quiet: false,
