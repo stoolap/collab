@@ -1161,6 +1161,10 @@ impl Agent {
             p.kill();
         }
     }
+
+    pub(crate) fn take_process(&mut self) -> Option<Box<dyn Harness>> {
+        self.proc.take()
+    }
 }
 
 /// Where member `name`'s session's system prompt and tool list are kept.

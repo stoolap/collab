@@ -96,7 +96,11 @@ impl Server {
         Ok(())
     }
 
-    pub fn close(mut self) -> io::Result<()> {
+    pub fn close(self) -> io::Result<()> {
+        self.close_if(|| true)
+    }
+
+    pub(crate) fn close_if(mut self, checkpoint: impl FnOnce() -> bool) -> io::Result<()> {
         let wake = self.stop();
         // A missing socket path can leave accept blocked. Its closed gate
         // prevents DB access even if the listener cannot be joined.
@@ -112,6 +116,9 @@ impl Server {
         });
         let due = self.due.join();
         self.hub.drain_work();
+        if !checkpoint() {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "database checkpoint cancelled"));
+        }
         self.db.close().map_err(other)?;
         accept?;
         due.map_err(|_| other("scheduler panicked during shutdown"))

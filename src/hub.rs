@@ -668,6 +668,10 @@ impl Hub {
         self.stopping.load(Ordering::Acquire)
     }
 
+    pub(crate) fn stop_flag(&self) -> &AtomicBool {
+        &self.stopping
+    }
+
     pub(crate) fn admit(&self) -> Option<Work<'_>> {
         let mut state = self.work.lock().unwrap_or_else(|e| e.into_inner());
         if state.closed {

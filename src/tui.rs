@@ -20,7 +20,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{self, Write as _};
 use std::path::Path;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -1074,7 +1074,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
     }
     opts.name = std::fs::read_to_string(paths.data.join(NAME_FILE)).ok().map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
     crate::log::to_file(&paths.data.join("collab.log"))?;
-    let (hub, _accept) = crate::server::start(&paths)?;
+    let (hub, server) = crate::server::start(&paths)?;
     hub.load_api_spend().map_err(io::Error::other)?;
     // the kept credential's route, so a restored card has its model's
     // window on that route before its first turn (astra on task 1068)
@@ -1333,8 +1333,10 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
 
     // the terminal's own title comes back on leaving, in tern too
     let _ = io::stdout().write_all(b"\x1b[22;0t");
+    let mut server = Some(server);
+    let mut forced = false;
     let result = if let Some(session) = tsp {
-        app.run_tsp(session, rx)
+        app.run_tsp(session, rx, &mut server, &mut forced)
     } else {
         let mut term = ratatui::init();
         // a paste arrives whole, not as keys that would send each line; a
@@ -1345,7 +1347,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         if mouse {
             let _ = crossterm::execute!(io::stdout(), crossterm::event::EnableMouseCapture);
         }
-        let result = app.run(&mut term, rx);
+        let result = app.run(&mut term, &rx).and_then(|()| app.close_term(&mut term, &rx, &mut server, &mut forced));
         if mouse {
             let _ = crossterm::execute!(io::stdout(), crossterm::event::DisableMouseCapture);
         }
@@ -1355,33 +1357,121 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
     };
     let _ = io::stdout().write_all(b"\x1b[23;0t");
     let _ = io::stdout().flush();
-    // what members hold stays theirs, to go on with when collab starts again
-    app.sign_in = None;
-    app.hub.stop();
-    for a in &mut app.agents {
-        a.kill();
+    // An input or rendering error may leave through a different path.
+    let result = match server.take() {
+        Some(server) => result.and(app.begin_close(server)?.wait()),
+        None => result,
+    };
+    if forced {
+        eprintln!("collab: exited without a final checkpoint; the next start uses WAL recovery");
+        // Dropping the last Stoolap handle would also attempt a checkpoint.
+        // The terminal is already restored and the restart marker is not set.
+        std::process::exit(0);
     }
-    // and nothing it started runs on: a check, the person's $ commands
-    crate::server::stop_check();
-    let _ = crate::proc::kill_groups(&app.shells, false);
-    if app.restart && !app.input.is_empty() {
-        let _ = std::fs::write(app.paths.data.join(DRAFT_FILE), app.input.text());
-    }
-    if app.restart {
+    if result.is_ok() && app.restart {
         let _ = std::fs::write(app.paths.data.join(RESTARTED_FILE), app.asked.as_deref().unwrap_or_default());
-        // no member builds now: one grown too big goes
         crate::agents::clean_builds(&app.paths, crate::agents::BUILD_LIMIT);
     }
-    // the stream too, also on /quit: the next start shows it again
-    if let Err(e) = app.keep() {
-        crate::log!("collab: keeping the stream: {e}");
-    }
-    // also on /quit: the next start delivers them
-    if !app.held.is_empty() {
-        let lines: Vec<String> = app.held.iter().filter_map(|h| serde_json::to_string(h).ok()).collect();
-        let _ = std::fs::write(app.paths.data.join(WAKES_FILE), lines.join("\n"));
-    }
     result.map(|()| app.restart)
+}
+
+const DRAINING: u8 = 0;
+const CHECKPOINT: u8 = 1;
+const ABANDONED: u8 = 2;
+
+struct Closing {
+    phase: Arc<AtomicU8>,
+    result: Receiver<io::Result<()>>,
+}
+
+impl Closing {
+    fn line(&self) -> &'static str {
+        if self.phase.load(Ordering::Acquire) == CHECKPOINT {
+            "Closing database: writing the final checkpoint…"
+        } else {
+            "Closing: waiting for started work to finish. Ctrl+C to exit without a checkpoint."
+        }
+    }
+
+    fn abort(&self) -> bool {
+        self.phase.compare_exchange(DRAINING, ABANDONED, Ordering::AcqRel, Ordering::Acquire).is_ok()
+    }
+
+    fn wait(self) -> io::Result<()> {
+        self.result.recv().map_err(io::Error::other)?
+    }
+
+    fn poll(&self) -> Option<io::Result<()>> {
+        match self.result.try_recv() {
+            Ok(result) => Some(result),
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(e) => Some(Err(io::Error::other(e))),
+        }
+    }
+}
+
+fn closing_abort(k: KeyEvent) -> bool {
+    k.code == KeyCode::Char('c') && k.modifiers.contains(KeyModifiers::CONTROL)
+}
+
+impl App {
+    fn begin_close(&mut self, mut server: server::Server) -> io::Result<Closing> {
+        // what members hold stays theirs, to go on with when collab starts again
+        self.sign_in = None;
+        self.hub.stop();
+        self.logout_stop.store(true, Ordering::Relaxed);
+        let processes: Vec<_> = self.agents.iter_mut().filter_map(Agent::take_process).collect();
+        let shells = std::mem::take(&mut self.shells);
+        if self.restart && !self.input.is_empty() {
+            let _ = std::fs::write(self.paths.data.join(DRAFT_FILE), self.input.text());
+        }
+        // the stream too, also on /quit: the next start shows it again
+        if let Err(e) = self.keep() {
+            crate::log!("collab: keeping the stream: {e}");
+        }
+        // also on /quit: the next start delivers them
+        if !self.held.is_empty() {
+            let lines: Vec<String> = self.held.iter().filter_map(|h| serde_json::to_string(h).ok()).collect();
+            let _ = std::fs::write(self.paths.data.join(WAKES_FILE), lines.join("\n"));
+        }
+        let (tx, result) = mpsc::channel();
+        let phase = Arc::new(AtomicU8::new(DRAINING));
+        let worker = phase.clone();
+        thread::Builder::new().name("close".into()).spawn(move || {
+            let stop = server.stop();
+            let mut processes = processes;
+            for p in &mut processes {
+                p.kill();
+            }
+            let _ = crate::proc::kill_groups(&shells, false);
+            for p in &mut processes {
+                p.wait();
+            }
+            let close = server.close_if(|| worker.compare_exchange(DRAINING, CHECKPOINT, Ordering::AcqRel, Ordering::Acquire).is_ok());
+            let _ = tx.send(stop.and(close));
+        })?;
+        Ok(Closing { phase, result })
+    }
+
+    fn close_term(&mut self, term: &mut ratatui::DefaultTerminal, rx: &Receiver<Ev>, server: &mut Option<server::Server>, forced: &mut bool) -> io::Result<()> {
+        let closing = self.begin_close(server.take().ok_or_else(|| io::Error::other("missing server"))?)?;
+        loop {
+            if let Some(result) = closing.poll() {
+                return result;
+            }
+            if let Err(e) = term.draw(|f| f.render_widget(Paragraph::new(closing.line()).wrap(Wrap { trim: true }), f.area())) {
+                return closing.wait().and(Err(e));
+            }
+            match rx.recv_timeout(Duration::from_millis(100)) {
+                Ok(Ev::Key(k)) if closing_abort(k) && closing.abort() => {
+                    *forced = true;
+                    return Ok(());
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => return closing.wait(),
+                _ => {}
+            }
+        }
+    }
 }
 
 /// The terminal's keys, pastes, clicks and wheel as events, on a thread.
@@ -1895,7 +1985,7 @@ impl App {
         }
     }
 
-    fn run(&mut self, term: &mut ratatui::DefaultTerminal, rx: Receiver<Ev>) -> io::Result<()> {
+    fn run(&mut self, term: &mut ratatui::DefaultTerminal, rx: &Receiver<Ev>) -> io::Result<()> {
         // in tern, what collab waits on shows in its tab, inbox and Agents widget
         let tern = std::env::var_os("TERM_PROGRAM").is_some_and(|t| t == "tern");
         let (mut reported, mut status, mut scratch) = (String::new(), String::new(), String::new());

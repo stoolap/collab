@@ -849,7 +849,7 @@ impl App {
         fx
     }
 
-    pub(super) fn run_tsp(&mut self, mut s: Session<Msg>, rx: Receiver<Ev>) -> io::Result<()> {
+    pub(super) fn run_tsp(&mut self, mut s: Session<Msg>, rx: Receiver<Ev>, server: &mut Option<crate::server::Server>, forced: &mut bool) -> io::Result<()> {
         self.tern = true;
         let sf =
             s.open(SurfaceOptions::inline().title(self.opts.name.clone().unwrap_or_else(|| "collab".into())).role("omp.session")).map_err(io::Error::other)?;
@@ -1019,11 +1019,34 @@ impl App {
                 self.checked = Some(Instant::now());
             }
         }
+        let closing = self.begin_close(server.take().ok_or_else(|| io::Error::other("missing server"))?)?;
+        let mut shown = "";
+        let closed = loop {
+            if let Some(result) = closing.poll() {
+                break result;
+            }
+            let line = closing.line();
+            if line != shown {
+                if let Err(e) = s.render(sf, View::new().main(ui::col().child(ui::text(line)))) {
+                    break closing.wait().and(Err(io::Error::other(e)));
+                }
+                shown = line;
+            }
+            match s.next(Some(Duration::from_millis(100))) {
+                Ok(Some(Input::Key(k))) if key_event(&k).is_some_and(super::closing_abort) && closing.abort() => {
+                    *forced = true;
+                    break Ok(());
+                }
+                Err(tern_sdk::Error::InputClosed) => break closing.wait(),
+                Err(e) => break closing.wait().and(Err(io::Error::other(e))),
+                _ => {}
+            }
+        };
         let _ = s.write_raw(b"\x1b]7501;state=idle:app=collab\x1b\\");
         // tern acks the last frames late over ssh, after close's 50 ms
         // drain, and the shell prints them: read them here
         let _ = s.pump(Duration::from_millis(300));
-        s.close().map_err(io::Error::other)
+        closed.and(s.close().map_err(io::Error::other))
     }
 
     /// The transcript in `main`; the permission ask, the composer and the

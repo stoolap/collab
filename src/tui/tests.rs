@@ -5,6 +5,54 @@ pub(super) fn app() -> App {
 }
 
 #[test]
+fn close_releases_the_disk_lock_before_the_process_exits() {
+    const PROBE: &str = "COLLAB_TEST_SHUTDOWN_DSN";
+    if let Ok(dsn) = std::env::var(PROBE) {
+        let db = stoolap::Database::open(&dsn).unwrap();
+        assert_eq!(db.query_one::<i64, _>("SELECT COUNT(*) FROM shutdown_probe", ()).unwrap(), 1);
+        db.close().unwrap();
+        return;
+    }
+
+    let mut app = app();
+    let (hub, server) = server::start(&app.paths).unwrap();
+    let db = stoolap::Database::open(&app.paths.dsn).unwrap();
+    app.hub = hub.clone();
+    let write = hub.admit().unwrap();
+    db.execute("CREATE TABLE shutdown_probe (id INTEGER PRIMARY KEY)", ()).unwrap();
+    let mut tx = db.begin().unwrap();
+    tx.execute("INSERT INTO shutdown_probe VALUES (1)", ()).unwrap();
+    let closing = app.begin_close(server).unwrap();
+    assert!(matches!(closing.result.recv_timeout(Duration::from_millis(100)), Err(mpsc::RecvTimeoutError::Timeout)));
+    tx.commit().unwrap();
+    drop(write);
+    closing.result.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+    assert!(!closing.abort(), "a finished checkpoint cannot be abandoned");
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "tui::tests::close_releases_the_disk_lock_before_the_process_exits"])
+        .env(PROBE, &app.paths.dsn)
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn cancelling_a_stalled_close_does_not_checkpoint() {
+    let mut app = app();
+    let (hub, server) = server::start(&app.paths).unwrap();
+    app.hub = hub.clone();
+    let work = hub.admit().unwrap();
+    app.restart = true;
+    let closing = app.begin_close(server).unwrap();
+    assert!(closing_abort(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)));
+    assert!(closing.abort());
+    drop(work);
+    let err = closing.result.recv_timeout(Duration::from_secs(5)).unwrap().unwrap_err();
+    assert_eq!(err.kind(), io::ErrorKind::Interrupted);
+    assert!(!app.paths.data.join(RESTARTED_FILE).exists());
+}
+
+#[test]
 fn offline_apps_keep_picks_in_separate_temporary_roots() {
     let first = app();
     let second = app();

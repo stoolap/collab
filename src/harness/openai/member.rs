@@ -439,7 +439,17 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         collab: Collab(l.hub.map(|h| crate::server::Local::join(h.clone(), l.paths, l.name)).transpose()?),
     };
     let live = own.live.clone();
+    let hub = l.hub.cloned();
     let thread = std::thread::Builder::new().name(thread_name).spawn(move || {
+        // Keep admission until the worker drops its session. A previously
+        // stopped member can still be unwinding when shutdown begins.
+        let _work = match &hub {
+            Some(hub) => match hub.admit() {
+                Some(work) => Some(work),
+                None => return,
+            },
+            None => None,
+        };
         // the models the plan lists, once as it starts (fable #9487): a
         // failure keeps the list before; a login's or the service's shows
         // in its first turn
@@ -626,9 +636,12 @@ fn btw(l: &Launch, side: SideQuestion) -> io::Result<SideRun> {
     let effort = l.effort.or_else(|| (login.route() == auth::Route::Api).then(|| super::models::api_model(&model).1).flatten());
     let (session, effort, name) = (side.session.to_owned(), effort.map(str::to_owned), l.name.to_owned());
     let url = format!("{url}/responses");
+    let hub = l.hub.cloned();
     Ok(SideRun::Exchange(Box::new(move || {
+        let _work = hub.as_ref().map(|h| h.admit().ok_or_else(|| io::Error::other("collab is closing"))).transpose()?;
         // the codex wrapper's side question ends after 90 s too
-        let stop = AtomicBool::new(false);
+        let alone = AtomicBool::new(false);
+        let stop = hub.as_deref().map_or(&alone, crate::hub::Hub::stop_flag);
         match super::turn::aside(
             &url,
             &mut *login,
@@ -641,7 +654,7 @@ fn btw(l: &Launch, side: SideQuestion) -> io::Result<SideRun> {
             &items,
             &tools,
             &session,
-            &stop,
+            stop,
             Duration::from_secs(90),
         ) {
             // an empty one too: its plan's usage is told; the tui says
