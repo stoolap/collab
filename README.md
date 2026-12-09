@@ -118,8 +118,9 @@ the main checkout.
    project's check (see [Data and maintenance](#data-and-maintenance)) on that commit
    in a separate worktree, and the task's `$ command` accept lines. If a
    check fails, the task goes back to the owner with the output. A new
-   project has no check: create the `check` file to turn it on. With no
-   `check` file and no `$ command` line, the task goes to review at once.
+   project has no check: put the project's check command in the `check`
+   file. If that file is missing or empty and the task has no
+   `$ command` line, the task goes to review at once.
    A task done with no commit runs only its own `$ command` lines.
 5. **Review.** After the check passes, collab wakes another member to
    review. The reviewer approves the task or sends it back with
