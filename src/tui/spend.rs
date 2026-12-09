@@ -1,0 +1,393 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Spend: what each member spent, the plans' limits, the request counts and their words.
+
+use super::*;
+
+/// What member `a` spent: dollars, or for a Codex member its plan, whose
+/// share /spend's Codex limits show; before it, the dollars of one moved
+/// there from another company's model, which the total counts.
+pub(super) fn spent(a: &Agent) -> String {
+    let mut s = match a.harness.features().plan_price {
+        Some(plan) if a.cost() >= 0.005 => format!("${:.2} + {plan}", a.cost()),
+        // An OpenAI member's tokens and plan both appear in the Spend sheet.
+        Some(plan) => plan.to_owned(),
+        None => format!("${:.2}", a.cost()),
+    };
+    if let Some(used) = requests(a) {
+        if !s.is_empty() {
+            s.push_str(" · ");
+        }
+        s.push_str(&used);
+    }
+    s
+}
+
+/// An API key's limits as a response's head said them: "tokens 963k of
+/// 1M left · resets in 2s · requests 4,999 of 5,000 left". A reset under
+/// half a second is left out (task 1058).
+pub(super) fn api_limit_words(limits: &harness::openai::responses::ApiLimits) -> String {
+    use std::fmt::Write as _;
+    let mut words = String::new();
+    let tokens = [("tokens", limits.tokens), ("project tokens", limits.project_tokens)].map(|(name, l)| (name, l, short_count as fn(u64) -> String));
+    for (name, l, n) in tokens.into_iter().chain([("requests", limits.requests, grouped as fn(u64) -> String)]) {
+        let sep = if words.is_empty() { "" } else { " · " };
+        let _ = match (l.remaining, l.limit) {
+            (Some(left), Some(limit)) => write!(words, "{sep}{name} {} of {} left", n(left), n(limit)),
+            (Some(left), None) => write!(words, "{sep}{name} {} left", n(left)),
+            (None, Some(limit)) => write!(words, "{sep}{name} limit {}", n(limit)),
+            _ => continue,
+        };
+        let secs = l.reset.map_or(0, |r| r.as_secs_f64().round() as u64);
+        let _ = match secs {
+            0 => Ok(()),
+            1..60 => write!(words, " · resets in {secs}s"),
+            60..3600 => write!(words, " · resets in {}m {}s", secs / 60, secs % 60),
+            _ => write!(words, " · resets in {}h {}m", secs / 3600, secs % 3600 / 60),
+        };
+    }
+    words
+}
+
+/// Fewer than a tenth of the key's tokens are left.
+pub(super) fn api_tokens_low(limits: &harness::openai::responses::ApiLimits) -> bool {
+    matches!((limits.tokens.remaining, limits.tokens.limit), (Some(left), Some(limit)) if left.saturating_mul(10) < limit)
+}
+
+/// A count of tokens, short: "950", "962k", "1M", "1.5M".
+fn short_count(n: u64) -> String {
+    match n {
+        0..1_000 => n.to_string(),
+        1_000..1_000_000 => format!("{}k", n / 1000),
+        _ => {
+            let m = format!("{:.1}", n as f64 / 1e6);
+            format!("{}M", m.strip_suffix(".0").unwrap_or(&m))
+        }
+    }
+}
+
+/// A count with a comma each three digits: "4,999".
+fn grouped(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (i, d) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(d);
+    }
+    out
+}
+
+/// A member's context on Spend's Members row: "2% · 23k of 1.1m tokens"
+/// once its window and tokens are known, the share first (task 1068).
+pub(super) fn spend_context(a: &Agent) -> String {
+    match context_span(a.context, a.window) {
+        _ if a.window == 0 => "context unknown".into(),
+        Some((share, _)) => format!("{share} · {} tokens", of_window(a)),
+        None => format!("{} tokens", of_window(a)),
+    }
+}
+
+pub(super) fn api_estimate(estimate: harness::openai::pricing::Estimate) -> String {
+    if estimate.requests == 0 {
+        return "no recorded requests".into();
+    } else if estimate.unpriced == estimate.requests {
+        return "price unknown".into();
+    }
+    let cents = estimate.whole_cents();
+    let amount =
+        if cents == 0 && estimate.dollars() > 0.0 { "less than $0.01 recorded".into() } else { format!("at least ${}.{:02}", cents / 100, cents % 100) };
+    if estimate.unpriced > 0 { format!("{amount} · {} unpriced", estimate.unpriced) } else { amount }
+}
+
+pub(super) const API_EXCLUSIONS: &str = "List-price estimate excludes unpriced models, web search fees, and image charges.";
+pub(super) const API_LONG_CONTEXT: &str = "The estimate also excludes the long-context surcharge.";
+/// Spend's OpenAI line while a member is on the ChatGPT plan now; an
+/// earlier plan request does not keep it (task 1100).
+pub(super) const PLAN_USAGE: &str = "ChatGPT plan · subscription";
+
+/// An OpenAI member's session's tokens and requests, as its card and the
+/// Spend sheet say them; none before its first request (task 966).
+pub(super) fn requests(a: &Agent) -> Option<String> {
+    let [requests, input, cached, output] = a.tokens;
+    // the count last: a narrow line cuts it before the tokens
+    let calls = if requests == 1 { "request" } else { "requests" };
+    (requests > 0).then(|| format!("{} in, {} cached, {} out in {} {calls}", count(input), count(cached), count(output), count(requests)))
+}
+
+/// How an OpenAI member's usage limit's name starts (task 980).
+pub(super) const OPENAI_LIMIT: &str = crate::harness::openai::responses::LIMIT;
+
+/// How a limit the codex program read starts (semih #7493).
+const CODEX_LIMIT: &str = "codex_";
+
+/// The usage limits Spend shows: a window the codex program read only when
+/// no OpenAI answer said the same window, as both are the ChatGPT plan's
+/// (task 1039; astra: the other windows stay).
+pub(super) fn shown_limits(limits: &[agents::Limit]) -> impl Iterator<Item = &agents::Limit> {
+    limits.iter().filter(|l| {
+        let Some(window) = l.name.strip_prefix(CODEX_LIMIT) else { return true };
+        !limits.iter().any(|n| n.name.strip_prefix(OPENAI_LIMIT) == Some(window))
+    })
+}
+
+/// The ChatGPT plan's usage on an OpenAI member's card, "plan 5-hour 12% ·
+/// 7-day 40% · resets at 14:30" (the reset of the window used most), as
+/// a OpenAI answer's head said it (task 980); none until one says it. A
+/// Codex member's limits are not its: they can be another account's
+/// (astra #10149).
+pub(super) fn plan_words(a: &Agent, limits: &[agents::Limit]) -> Option<String> {
+    if a.harness != harness::Kind::OpenAi {
+        return None;
+    }
+    let mut words = String::new();
+    let mut most: Option<&agents::Limit> = None;
+    for l in limits.iter().filter(|l| l.name.starts_with(OPENAI_LIMIT)) {
+        words.push_str(&format!("{} {} {:.0}%", if words.is_empty() { "plan" } else { " ·" }, limit_window(&l.name).1, l.used * 100.0));
+        most = most.filter(|m| m.used >= l.used).or(Some(l));
+    }
+    let most = most?;
+    if most.resets > 0 {
+        words.push_str(&format!(" · resets {}", resets_at(most.resets)));
+    }
+    Some(words)
+}
+
+/// An OpenAI member's card as it was before a restart, until its first turn
+/// after it: its session's context after its last answered request of the
+/// conversation, of its model's window, and its session's requests (task
+/// 966). Others' come with their turns. The window is its model's on
+/// `route`, the kept credential's.
+pub(super) fn openai_card(a: &mut Agent, hub: &Hub, default: Option<&str>, route: harness::openai::auth::Route) {
+    let Some(session) = a.session.clone().filter(|_| a.harness == harness::Kind::OpenAi) else { return };
+    a.window = harness::openai::member::window(a.model.as_deref().or(default).unwrap_or_default(), route);
+    let after = counted_to(a, &session);
+    let (new, last) = hub.write(|s| stoolap::Result::Ok((s.requests_in(&session, after)?, s.last_in(&session)?))).unwrap_or_default();
+    add_requests(a, &session, new);
+    (a.last_compact, a.last, a.last_at) = (last.compact, last.tokens, last.at);
+    a.context = crate::store::context_of(last);
+    kept_prompt(a, hub, &session);
+}
+
+/// Reads `session`'s kept prompt into `a.prompt_tokens`, its size: once a
+/// session, and again after a compaction, when the prompt may change
+/// (fable #10612).
+pub(super) fn kept_prompt(a: &mut Agent, hub: &Hub, session: &str) {
+    if !a.last_compact && a.prompt_tokens.as_ref().is_some_and(|p| p.0 == session) {
+        return;
+    }
+    // a session from before prompts were kept (950) has none: read once too
+    if let Ok(kept) = hub.write(|s| s.prompt_of(session)) {
+        let parts = kept.map_or([0; 4], |(text, tools)| harness::openai::member::prompt_tokens(&text, tools));
+        a.prompt_tokens = Some((session.to_owned(), parts));
+    }
+}
+
+/// The id of the last request of `session` that `a`'s tokens count: 0 for
+/// none or another session's (task 1004).
+pub(super) fn counted_to(a: &Agent, session: &str) -> i64 {
+    a.tokens_to.as_ref().filter(|t| t.0 == session).map_or(0, |t| t.1)
+}
+
+/// Adds `session`'s requests after counted_to, up to request `to`, to
+/// `a`'s tokens.
+pub(super) fn add_requests(a: &mut Agent, session: &str, (to, new): (i64, [u64; 4])) {
+    match &mut a.tokens_to {
+        Some((s, last)) if s == session => {
+            *last = to;
+            for (t, n) in a.tokens.iter_mut().zip(new) {
+                *t += n;
+            }
+        }
+        _ => (a.tokens_to, a.tokens) = (Some((session.to_owned(), to)), new),
+    }
+}
+
+/// A count of tokens, short: "950", "12K", "3.4M".
+pub(super) fn count(n: u64) -> String {
+    match n {
+        0..1_000 => n.to_string(),
+        1_000..1_000_000 => format!("{}K", n / 1000),
+        _ => format!("{:.1}M", n as f64 / 1e6),
+    }
+}
+
+/// A usage limit's window as said, by its company: "five_hour" is "Claude
+/// 5-hour"; the ChatGPT plan's, an OpenAI member's "openai_five_hour"
+/// (task 980) and the codex program's "codex_five_hour" (semih #7493),
+/// "OpenAI 5-hour" (task 1039).
+pub(super) fn limit_name(name: &str) -> String {
+    let (company, window) = limit_window(name);
+    format!("{company} {window}")
+}
+
+pub(super) fn limit_window(name: &str) -> (&'static str, String) {
+    let (company, name) = match name.strip_prefix(CODEX_LIMIT).or_else(|| name.strip_prefix(OPENAI_LIMIT)) {
+        Some(n) => ("OpenAI", n),
+        None => ("Claude", name),
+    };
+    let window = match name {
+        "five_hour" => "5-hour".into(),
+        "seven_day" => "7-day".into(),
+        "seven_day_overage_included" => "7-day included overage".into(),
+        _ => name.replace('_', " "),
+    };
+    (company, window)
+}
+
+/// When a usage limit resets (unix seconds), local time: its time within a
+/// day, its weekday and time after.
+pub(super) fn resets_at(secs: i64) -> String {
+    let Some(at) = chrono::DateTime::from_timestamp(secs, 0) else { return "later".into() };
+    let at = at.with_timezone(&chrono::Local);
+    let fmt = if at - chrono::Local::now() < chrono::TimeDelta::hours(24) { "at %H:%M" } else { "%a %H:%M" };
+    at.format(fmt).to_string()
+}
+
+/// Whether a Claude Code member pays by an API key, as its process said
+/// at its start; a member not started yet is not (task 1072).
+fn claude_on_api_key(a: &Agent) -> bool {
+    a.harness == harness::Kind::Claude && a.init.as_ref().is_some_and(agents::Init::on_api_key)
+}
+
+/// Spend's line where the Claude limits would be, when every started
+/// Claude member pays by an API key: Claude Code sends its limits
+/// (`rate_limit_event`) only on a subscription (task 1072).
+/// It sits under the Claude heading (task 1100).
+pub(super) const CLAUDE_NO_LIMITS: &str = "API key: Claude Code sends no limit data on this route";
+
+/// Whether Spend says CLAUDE_NO_LIMITS in place of the Claude limit rows.
+pub(super) fn claude_limits_unknown(members: &[&Agent]) -> bool {
+    let mut started = members.iter().filter(|a| a.harness == harness::Kind::Claude && a.init.is_some()).peekable();
+    started.peek().is_some() && started.all(|a| claude_on_api_key(a))
+}
+
+impl App {
+    pub(super) fn uses_api(&self, a: &Agent) -> bool {
+        a.harness == harness::Kind::OpenAi && self.hub.api_spend.is_api()
+    }
+
+    pub(super) fn route(&self, a: &Agent) -> harness::openai::auth::Route {
+        if self.uses_api(a) { harness::openai::auth::Route::Api } else { harness::openai::auth::Route::Plan }
+    }
+
+    pub(super) fn openai_limits(&self, a: &Agent) -> Option<String> {
+        if !self.uses_api(a) {
+            return plan_words(a, &self.limits);
+        }
+        let model = a.model.as_deref().or(self.opts.model.as_deref()).or(a.init.as_ref().map(|i| i.model.as_str()))?;
+        let model = model.strip_prefix("openai/").unwrap_or(model);
+        let words = api_limit_words(&self.hub.api_spend.limits(&a.name, model)?);
+        (!words.is_empty()).then(|| format!("API limits · {words}"))
+    }
+
+    /// Spend's one line of the key's limits, from the newest response of
+    /// any member, and whether its tokens run low.
+    pub(super) fn api_limits_line(&self) -> Option<(String, bool)> {
+        let limits = self.hub.api_spend.latest()?;
+        let mut held = self.api_limits_line.borrow_mut();
+        if held.as_ref().is_none_or(|(l, _)| *l != limits) {
+            *held = Some((limits, api_limit_words(&limits)));
+        }
+        let words = &held.as_ref()?.1;
+        (!words.is_empty()).then(|| (words.clone(), api_tokens_low(&limits)))
+    }
+
+    /// A member's one Spend value: what it spent, then how it paid, as
+    /// "$90.29 · on API key", "$90.29 + plan", "$1.20 API + plan", "API · price unknown",
+    /// "at least $1.20 API + plan · 1 unpriced" or "ChatGPT plan" (task 1058).
+    pub(super) fn spend_member_value(&self, a: &Agent) -> String {
+        if a.harness != harness::Kind::OpenAi {
+            // Claude Code's own dollars, sessions before included: their
+            // route is not kept, so the key shows as the route now
+            let api = if claude_on_api_key(a) { " · on API key" } else { "" };
+            return format!("${:.2}{api}", a.cost());
+        }
+        let total = self.hub.api_spend.member(&a.name);
+        let mut parts = Vec::new();
+        if a.cost() >= 0.005 {
+            parts.push(format!("${:.2}", a.cost()));
+        }
+        let api = total.api;
+        if api.requests > 0 || self.uses_api(a) {
+            let cents = api.whole_cents();
+            // with unpriced requests the dollars are a lower bound, never the whole cost
+            let least = if api.unpriced > 0 { "at least " } else { "" };
+            parts.push(if api.requests == api.unpriced || (cents == 0 && api.unpriced > 0) {
+                "API".into()
+            } else if cents == 0 {
+                "<$0.01 API".into()
+            } else {
+                format!("{least}${}.{:02} API", cents / 100, cents % 100)
+            });
+        }
+        // a member with no request yet is on the login it would use
+        if total.plan_requests > 0 || (api.requests == 0 && !self.uses_api(a)) {
+            parts.push("plan".into());
+        }
+        let value = match parts.as_slice() {
+            [only] if only == "plan" => "ChatGPT plan".into(),
+            _ => parts.join(" + "),
+        };
+        match api.unpriced {
+            0 => value,
+            n if n == api.requests => format!("{value} · price unknown"),
+            n => format!("{value} · {n} unpriced"),
+        }
+    }
+
+    pub(super) fn spend_api(&self, a: &Agent) -> Option<String> {
+        let estimate = self.hub.api_spend.member(&a.name).api;
+        (estimate.requests > 0 || self.uses_api(a)).then(|| api_estimate(estimate))
+    }
+
+    pub(super) fn spend_plan_active(members: &[&Agent], api_active: bool) -> bool {
+        !api_active && members.iter().any(|a| a.harness == harness::Kind::OpenAi)
+    }
+
+    pub(super) fn spend_members(&self) -> Vec<(usize, &Agent)> {
+        let mut members: Vec<_> = self.agents.iter().enumerate().filter(|(_, a)| !a.removed).collect();
+        members.sort_unstable_by(|(_, a), (_, b)| {
+            a.harness
+                .features()
+                .plan_price
+                .is_some()
+                .cmp(&b.harness.features().plan_price.is_some())
+                .then_with(|| b.cost().total_cmp(&a.cost()))
+                .then_with(|| a.name.cmp(&b.name))
+        });
+        members
+    }
+
+    pub(super) fn toggle_spend_detail(&mut self, i: usize) {
+        if matches!(self.panel, Some((Panel::Spend, _))) && self.agents.get(i).is_some_and(|a| !a.removed && a.tokens[0] > 0) {
+            self.spend_detail = (self.spend_detail != Some(i)).then_some(i);
+        }
+    }
+
+    pub(super) fn next_spend_detail(&mut self, back: bool) {
+        let mut rows: Vec<_> = self.spend_members().into_iter().enumerate().filter_map(|(n, (i, a))| (a.tokens[0] > 0).then_some((n, i))).collect();
+        if back {
+            rows.reverse();
+        }
+        if !rows.is_empty() {
+            let at = rows.iter().position(|&(_, i)| Some(i) == self.spend_detail);
+            let (line, i) = rows[at.map_or(0, |n| (n + 1) % rows.len())];
+            self.spend_detail = Some(i);
+            self.panel = Some((Panel::Spend, self.spend_list_top.get().saturating_add(line as u16)));
+        }
+    }
+}
