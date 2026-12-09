@@ -1090,21 +1090,22 @@ fn looped(data: &Path, name: &str, tool: &str, input: &serde_json::Value) -> Opt
     })
 }
 
-/// The edit permission for this call, as reported by Claude Code's hook.
-/// The socket server must separately bind the decision to the running member.
-fn move_hook_mode(event: &serde_json::Value) -> Result<bool, &'static str> {
+/// Why Claude Code's PreToolUse event for a Move Lines call is refused
+/// before any rule: it is not a main turn's call, or its mode is plan or
+/// unknown (Claude Code 2.1.340 sends `permission_mode` and `tool_use_id`
+/// with each event, and `agent_id` in a subagent's).
+fn move_refusal(event: &serde_json::Value) -> Option<&'static str> {
     let present = |key: &str| event[key].as_str().is_some_and(|v| !v.is_empty());
     if event["hook_event_name"] != "PreToolUse" || !present("session_id") || !present("tool_use_id") {
-        return Err("Move Lines requires a verified main turn.");
+        return Some("Move Lines requires a verified main turn.");
     }
     if !event["agent_id"].is_null() || !event["agent_type"].is_null() {
-        return Err("Use Move Lines in the main turn, not in a subagent.");
+        return Some("Use Move Lines in the main turn, not in a subagent.");
     }
     match event["permission_mode"].as_str() {
-        Some("default") => Ok(true),
-        Some("acceptEdits" | "auto") => Ok(false),
-        Some("plan") => Err("Move Lines cannot edit files in plan mode."),
-        _ => Err("Move Lines cannot verify the edit permission mode."),
+        Some("default" | "acceptEdits" | "auto") => None,
+        Some("plan") => Some("Move Lines cannot edit files in plan mode."),
+        _ => Some("Move Lines cannot verify the edit permission mode."),
     }
 }
 
@@ -1112,18 +1113,26 @@ fn move_hook_mode(event: &serde_json::Value) -> Result<bool, &'static str> {
 /// is broken, a file of collab's is edited by member `name`, or `name`
 /// makes the call it loops on once more; nothing (the
 /// call goes on) otherwise, also when the rules or the event cannot be
-/// read: a rule never stops the work by failing.
+/// read: a rule never stops the work by failing. A Move Lines call that
+/// passes is asked of collab, which answers it as the member's mode says
+/// and keeps the answer for that one call (`move_lines::grant`); with no
+/// answer kept, the server refuses the call.
 pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
     let e: serde_json::Value = serde_json::from_str(event).ok()?;
     let tool = e["tool_name"].as_str()?;
     let cwd = Path::new(e["cwd"].as_str().unwrap_or(""));
-    let move_refusal = (tool == "mcp__collab__move_lines").then(|| move_hook_mode(&e).err()).flatten();
-    let message = move_refusal.map(str::to_owned).or_else(|| refusal(data, name, tool, &e["tool_input"], cwd, false, false))?;
+    let moving = tool == "mcp__collab__move_lines";
+    let refused = moving.then(|| move_refusal(&e)).flatten().map(str::to_owned);
+    let (decision, reason) = match refused.or_else(|| refusal(data, name, tool, &e["tool_input"], cwd, false, false)) {
+        Some(message) => ("deny", format!("collab's rule: {message}")),
+        None if moving => ("ask", "collab answers each Move Lines call".to_owned()),
+        None => return None,
+    };
     Some(
         serde_json::json!({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
-            "permissionDecision": "deny",
-            "permissionDecisionReason": format!("collab's rule: {message}"),
+            "permissionDecision": decision,
+            "permissionDecisionReason": reason,
         }})
         .to_string(),
     )
@@ -1328,22 +1337,43 @@ mod tests {
 
     #[test]
     fn move_lines_reads_the_mode_and_caller_from_each_hook_event() {
+        let data = tempfile::tempdir().unwrap();
+        let cwd = data.path().join("worktrees/alice");
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::write(data.path().join(FILE), "Edit | locked.rs | frozen file").unwrap();
+        // the event as Claude Code 2.1.340 sent it (task 1098's probe)
         let mut event = serde_json::json!({
-            "hook_event_name": "PreToolUse", "session_id": "s", "tool_use_id": "t",
-            "tool_name": "mcp__collab__move_lines", "permission_mode": "default",
+            "session_id": "e9006f37", "prompt_id": "4597bd5a", "permission_mode": "default", "effort": {"level": "medium"},
+            "hook_event_name": "PreToolUse", "tool_name": "mcp__collab__move_lines", "tool_use_id": "toolu_01Fo",
+            "mcp_server": {"name": "collab", "source": "dynamic"}, "cwd": cwd.to_str().unwrap(),
+            "tool_input": {"source": "a.rs", "target": "b.rs"},
         });
-        assert_eq!(move_hook_mode(&event), Ok(true));
-        event["permission_mode"] = "acceptEdits".into();
-        assert_eq!(move_hook_mode(&event), Ok(false));
+        let decide = |e: &serde_json::Value| {
+            let out: serde_json::Value = serde_json::from_str(&hook(data.path(), Some("alice"), &e.to_string()).unwrap()).unwrap();
+            let o = &out["hookSpecificOutput"];
+            (o["permissionDecision"].as_str().unwrap().to_owned(), o["permissionDecisionReason"].as_str().unwrap().to_owned())
+        };
+        // each mode that edits asks collab; the mode can change between calls
+        for mode in ["default", "acceptEdits", "auto"] {
+            event["permission_mode"] = mode.into();
+            assert_eq!(decide(&event).0, "ask", "{mode}");
+        }
+        // a rule refuses it as it refuses an Edit of the same path
+        event["tool_input"]["target"] = "locked.rs".into();
+        let edit = serde_json::json!({"tool_name": "Edit", "cwd": cwd.to_str().unwrap(), "tool_input": {"file_path": "locked.rs"}});
+        assert_eq!(decide(&event), decide(&edit));
+        assert!(decide(&event).1.contains("frozen file"));
+        event["tool_input"]["target"] = "b.rs".into();
         event["permission_mode"] = "plan".into();
-        assert!(move_hook_mode(&event).unwrap_err().contains("plan mode"));
+        assert_eq!(decide(&event), ("deny".into(), "collab's rule: Move Lines cannot edit files in plan mode.".into()));
         event["permission_mode"] = serde_json::Value::Null;
-        assert!(move_hook_mode(&event).unwrap_err().contains("verify"));
+        assert!(decide(&event).1.contains("verify"));
         event["permission_mode"] = "auto".into();
-        event["agent_id"] = "sub-1".into();
-        assert!(move_hook_mode(&event).unwrap_err().contains("subagent"));
+        event["agent_id"] = "a64d6358".into();
+        event["agent_type"] = "general-purpose".into();
+        assert!(decide(&event).1.contains("subagent"));
         event["session_id"] = serde_json::Value::Null;
-        assert!(move_hook_mode(&event).unwrap_err().contains("verified main turn"));
+        assert!(decide(&event).1.contains("verified main turn"));
     }
 
     #[test]

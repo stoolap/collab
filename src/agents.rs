@@ -854,7 +854,7 @@ impl Agent {
     /// Its permission mode: plan while its plan waits, else auto, where
     /// Claude Code's classifier allows what is safe and the user answers
     /// only the rest, or the one collab was started with.
-    fn mode<'a>(&self, opts: &'a Options) -> &'a str {
+    pub(crate) fn mode<'a>(&self, opts: &'a Options) -> &'a str {
         if self.planning { "plan" } else { opts.permission_mode.as_deref().unwrap_or("auto") }
     }
 
@@ -2477,7 +2477,7 @@ mod tests {
         let mut a = Agent::new("ann", PathBuf::from("/w"), None, None);
         let mut child = cat();
         let stdin = child.stdin.take().unwrap();
-        a.proc = Some(Box::new(claude::Claude::new(child, stdin)));
+        a.proc = Some(Box::new(claude::Claude::new(child, stdin, "ann")));
         let at = Instant::now();
         for _ in 0..rounds {
             a.send_user(text, None).unwrap();

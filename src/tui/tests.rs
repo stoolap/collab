@@ -1797,6 +1797,47 @@ fn review_answers_a_plan_waiting_for_the_person_and_its_notice_opens_it() {
 }
 
 #[test]
+fn a_claude_member_s_move_lines_call_is_allowed_once_as_its_mode_says() {
+    use std::process::{Command, Stdio};
+    let mut app = app();
+    let mut child = Command::new("cat").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+    let stdin = child.stdin.take().unwrap();
+    app.agents[0].run_on(Box::new(crate::harness::claude::Claude::new(child, stdin, "alice")));
+    let input = serde_json::json!({"source": "a.rs", "target": "b.rs"});
+    // Claude Code 2.1.340's request, as task 1098's probe got it
+    let ask = |app: &mut App, request: &str, call: &str| {
+        let m = serde_json::json!({"type": "control_request", "request_id": request, "request": {
+            "subtype": "can_use_tool", "tool_name": "mcp__collab__move_lines", "mcp_server": {"name": "collab", "source": "dynamic"},
+            "display_name": "Move Lines", "input": input, "decision_reason": "collab answers each Move Lines call",
+            "decision_reason_type": "hook", "decision_reason_hook_event": "PreToolUse", "tool_use_id": call}});
+        for e in crate::harness::claude::events(m) {
+            app.agent_event(0, e);
+        }
+    };
+    let allowed = |call: &str, input: &serde_json::Value| crate::move_lines::take_allowed("alice", call, input);
+    // auto: no card, allowed once, for that input only
+    ask(&mut app, "q1", "toolu_tui_1");
+    assert!(app.asks.is_empty());
+    assert!(!allowed("toolu_tui_1", &serde_json::json!({"source": "a.rs", "target": "c.rs"})));
+    ask(&mut app, "q2", "toolu_tui_2");
+    assert!(allowed("toolu_tui_2", &input) && !allowed("toolu_tui_2", &input));
+    // plan: refused, nothing kept
+    app.agents[0].planning = true;
+    ask(&mut app, "q3", "toolu_tui_3");
+    assert!(app.asks.is_empty() && !allowed("toolu_tui_3", &input));
+    // default: the card, and the person's answer
+    app.agents[0].planning = false;
+    app.opts.permission_mode = Some("default".into());
+    ask(&mut app, "q4", "toolu_tui_4");
+    assert_eq!(app.asks.len(), 1);
+    assert!(!allowed("toolu_tui_4", &input));
+    ask(&mut app, "q5", "toolu_tui_5");
+    app.answer(false, false);
+    app.answer(true, false);
+    assert!(!allowed("toolu_tui_4", &input) && allowed("toolu_tui_5", &input));
+}
+
+#[test]
 fn a_permission_request_is_not_repeated_in_the_stream() {
     let mut app = app();
     tool(&mut app, "1", "rm x");

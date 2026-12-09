@@ -136,7 +136,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     let (child, stdin, stdout) = super::spawn(cmd, l, "claude")?;
     let tx = tx.clone();
     thread::Builder::new().name(format!("read-{}", l.name)).spawn(move || read(stdout, ix, tx, events))?;
-    Ok(Started { proc: Box::new(Claude::new(child, stdin)), prompt: Some(prompt), resuming: l.session.is_some() })
+    Ok(Started { proc: Box::new(Claude::new(child, stdin, l.name)), prompt: Some(prompt), resuming: l.session.is_some() })
 }
 
 /// A side question's process (/btw) on `l.session`: a fork of it that is
@@ -219,11 +219,13 @@ pub struct Claude {
     child: Child,
     /// Closed first as it is killed.
     stdin: Option<ChildStdin>,
+    /// The member's name: its Move Lines answers are kept as its own.
+    name: String,
 }
 
 impl Claude {
-    pub fn new(child: Child, stdin: ChildStdin) -> Claude {
-        Claude { child, stdin: Some(stdin) }
+    pub fn new(child: Child, stdin: ChildStdin, name: &str) -> Claude {
+        Claude { child, stdin: Some(stdin), name: name.to_owned() }
     }
 
     fn write(&mut self, msg: &Value) -> io::Result<()> {
@@ -349,6 +351,12 @@ pub(crate) fn events(m: Value) -> Vec<AgentEvent> {
         }
         Some("control_request") if m["request"]["subtype"] == "can_use_tool" => {
             let r = &m["request"];
+            // its answer is kept for this one call, which the server checks
+            if r["tool_name"] == "mcp__collab__move_lines"
+                && let Some(call) = r["tool_use_id"].as_str()
+            {
+                crate::move_lines::asked(&s(&m["request_id"]), call);
+            }
             out.push(AgentEvent::Ask {
                 request_id: s(&m["request_id"]),
                 tool: s(&r["tool_name"]),
@@ -473,6 +481,11 @@ impl Harness for Claude {
     }
 
     fn answer(&mut self, request_id: &str, a: Answer) -> io::Result<()> {
+        let input = match &a {
+            Answer::Allow { input, .. } => Some(*input),
+            Answer::Deny(_) => None,
+        };
+        crate::move_lines::answered(&self.name, request_id, input);
         self.write(&answer(request_id, &a))
     }
 

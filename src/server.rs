@@ -450,7 +450,7 @@ impl Local {
         let Some(_work) = self.conn.hub.admit() else { return ("Collab is closing.".into(), true) };
         let b = &mut self.b;
         b.text.clear();
-        let ok = match self.conn.tool(Call { name, arguments: args }, id, None, Some(stop), b) {
+        let ok = match self.conn.tool(Call { name, arguments: args, meta: None }, id, None, Some(stop), b) {
             Ok(ok) => ok.unwrap_or(false),
             Err(e) => {
                 b.text.clear();
@@ -673,6 +673,15 @@ struct Call<'a> {
     name: &'a str,
     #[serde(borrow, default)]
     arguments: Option<&'a RawValue>,
+    /// What Claude Code says of the call: its `tool_use_id`.
+    #[serde(borrow, default, rename = "_meta")]
+    meta: Option<CallMeta<'a>>,
+}
+
+#[derive(Deserialize)]
+struct CallMeta<'a> {
+    #[serde(borrow, default, rename = "claudecode/toolUseId")]
+    tool_use_id: Option<&'a str>,
 }
 
 #[derive(Deserialize)]
@@ -1180,7 +1189,7 @@ impl Conn {
                 let done = if a.claim && due.is_none() {
                     b.text.push_str("; ");
                     let id_arg = RawValue::from_string(format!("{{\"id\":{n}}}")).map_err(bad)?;
-                    self.tool(Call { name: "claim", arguments: Some(&id_arg) }, id, jobs, stop, b)?
+                    self.tool(Call { name: "claim", arguments: Some(&id_arg), meta: None }, id, jobs, stop, b)?
                 } else {
                     Some(true)
                 };
@@ -1707,8 +1716,25 @@ impl Conn {
                 Ok(Some(true))
             }
             // a Codex member's turn checks its permission before the call
-            // (permit::decide); a Claude member's call has no such check yet
-            "move_lines" if self.codex => {
+            // (permit::decide); a Claude member's call runs only as collab
+            // allowed it, once, with the input the person saw
+            // (rules::hook asks collab of each)
+            "move_lines" => {
+                let input: serde_json::Value = args(call.arguments).map_err(bad)?;
+                let refused = if !self.managed {
+                    Some("Move Lines works only for a member collab runs, in its main turn.".to_owned())
+                } else if self.codex {
+                    None
+                } else if !call.meta.and_then(|m| m.tool_use_id).is_some_and(|id| crate::move_lines::take_allowed(&self.name, id, &input)) {
+                    Some("collab did not allow this call. No file changed.".to_owned())
+                } else {
+                    let tree = self.data.join("worktrees").join(&self.name);
+                    crate::rules::refusal(&self.data, Some(&self.name), "mcp__collab__move_lines", &input, &tree, false, false)
+                };
+                if let Some(why) = refused {
+                    let _ = write!(b.text, "move_lines refused: {why}");
+                    return Ok(Some(false));
+                }
                 let never = AtomicBool::new(false);
                 match crate::move_lines::call(&self.data, &self.name, call.arguments.map_or("{}", RawValue::get), stop.unwrap_or(&never)) {
                     Ok(said) => b.text.push_str(&said),
@@ -3269,6 +3295,55 @@ mod tests {
         assert_eq!(reopened.query_one::<i64, _>("SELECT COUNT(*) FROM close_probe", ()).unwrap(), 1);
         reopened.close().unwrap();
         drop(idle);
+    }
+
+    #[test]
+    fn a_claude_member_s_move_lines_runs_only_as_collab_allowed_that_call() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path().to_owned(), dir.path().join("s.sock"));
+        let (_hub, _server) = start(&paths).unwrap();
+        let tree = paths.data.join("worktrees/carl");
+        std::fs::create_dir_all(&tree).unwrap();
+        std::fs::write(tree.join("a.rs"), "one\ntwo\n").unwrap();
+        std::fs::write(tree.join("b.rs"), "zero\n").unwrap();
+        let connect = |hello: &str| {
+            let mut w = ipc::connect(&paths.sock).unwrap();
+            ipc::read_timeout(&w, Some(Duration::from_secs(10))).unwrap();
+            let r = BufReader::new(ipc::clone(&w).unwrap());
+            writeln!(w, "collab-hello {hello}").unwrap();
+            (w, r)
+        };
+        let call = |(w, r): &mut (Stream, BufReader<Stream>), meta: serde_json::Value| {
+            let args = serde_json::json!({"source": "a.rs", "target": "b.rs", "first": 2, "last": 2, "first_text": "two", "last_text": "two", "at": "end"});
+            let msg =
+                serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "move_lines", "arguments": args, "_meta": meta}});
+            writeln!(w, "{msg}").unwrap();
+            let mut line = String::new();
+            r.read_line(&mut line).unwrap();
+            let v: serde_json::Value = serde_json::from_str(&line).unwrap();
+            (v["result"]["content"][0]["text"].as_str().unwrap().to_owned(), v["result"]["isError"] == true, args)
+        };
+        // one that joined on its own: never
+        let mut joined = connect("dora");
+        let (text, err, args) = call(&mut joined, serde_json::json!({}));
+        assert!(err && text.contains("only for a member collab runs"), "{text}");
+        let mut carl = connect("carl managed");
+        // no answer kept for the call, or one for another call or input
+        let (text, err, _) = call(&mut carl, serde_json::json!({"claudecode/toolUseId": "toolu_s1"}));
+        assert!(err && text.contains("did not allow"), "{text}");
+        crate::move_lines::asked("rq_s1", "toolu_s1");
+        crate::move_lines::answered("carl", "rq_s1", Some(&serde_json::json!({"source": "a.rs", "target": "x.rs"})));
+        let (text, err, _) = call(&mut carl, serde_json::json!({"claudecode/toolUseId": "toolu_s1"}));
+        assert!(err && text.contains("did not allow"), "{text}");
+        assert_eq!(std::fs::read_to_string(tree.join("a.rs")).unwrap(), "one\ntwo\n");
+        // allowed with this input: it runs once
+        crate::move_lines::asked("rq_s2", "toolu_s2");
+        crate::move_lines::answered("carl", "rq_s2", Some(&args));
+        let (text, err, _) = call(&mut carl, serde_json::json!({"claudecode/toolUseId": "toolu_s2"}));
+        assert!(!err && text == "Moved 1 lines from a.rs to b.rs:2–2.", "{text}");
+        assert_eq!(std::fs::read_to_string(tree.join("b.rs")).unwrap(), "zero\ntwo\n");
+        let (text, err, _) = call(&mut carl, serde_json::json!({"claudecode/toolUseId": "toolu_s2"}));
+        assert!(err && text.contains("did not allow"), "{text}");
     }
 
     #[cfg(unix)]

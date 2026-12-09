@@ -272,6 +272,57 @@ pub(crate) fn lock(stop: &AtomicBool) -> io::Result<MutexGuard<'static, ()>> {
     }
 }
 
+/// What collab keeps of a Claude member's Move Lines calls between
+/// Claude Code's permission request and its MCP call, a few at most: a
+/// call Claude Code dropped leaves its entry until it falls out.
+struct Calls {
+    /// Asked: the request id and the call's `tool_use_id`.
+    asked: Vec<(String, String)>,
+    /// Allowed: the member, the call's `tool_use_id` and its input.
+    allowed: Vec<(String, String, serde_json::Value)>,
+}
+
+const KEPT_CALLS: usize = 16;
+
+static CALLS: Mutex<Calls> = Mutex::new(Calls { asked: Vec::new(), allowed: Vec::new() });
+
+fn calls() -> MutexGuard<'static, Calls> {
+    CALLS.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn keep<T>(list: &mut Vec<T>, item: T) {
+    if list.len() == KEPT_CALLS {
+        list.remove(0);
+    }
+    list.push(item);
+}
+
+/// Claude Code asks collab about Move Lines call `call` (its
+/// `tool_use_id`) with permission request `request_id`.
+pub(crate) fn asked(request_id: &str, call: &str) {
+    keep(&mut calls().asked, (request_id.to_owned(), call.to_owned()));
+}
+
+/// Member `name`'s answer to permission request `request_id`: allowed
+/// with `input`, the call may run once with that input.
+pub(crate) fn answered(name: &str, request_id: &str, input: Option<&serde_json::Value>) {
+    let mut c = calls();
+    let Some(at) = c.asked.iter().position(|(r, _)| r == request_id) else { return };
+    let (_, call) = c.asked.remove(at);
+    if let Some(input) = input {
+        keep(&mut c.allowed, (name.to_owned(), call, input.clone()));
+    }
+}
+
+/// Whether member `name`'s call `call` with `input` was allowed; the
+/// allowance is used up.
+pub(crate) fn take_allowed(name: &str, call: &str, input: &serde_json::Value) -> bool {
+    let mut c = calls();
+    let Some(at) = c.allowed.iter().position(|(n, id, _)| n == name && id == call) else { return false };
+    let (.., allowed) = c.allowed.remove(at);
+    allowed == *input
+}
+
 /// Finishes or discards member `name`'s interrupted move before it runs
 /// again. A conflict keeps the record and both files: the next move
 /// reports it and changes nothing.

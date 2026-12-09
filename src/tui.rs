@@ -4053,6 +4053,21 @@ impl App {
                     self.error(format!("could not answer @{name}: {e}"));
                 }
             }
+            // Claude Code asks of each Move Lines call (rules::hook): the
+            // member's mode answers it as it answers an Edit, a card only in
+            // default; collab keeps the answer for that call
+            AgentEvent::Ask { request_id, tool, input, suggestions }
+                if tool == "mcp__collab__move_lines" && self.agents[i].harness == harness::Kind::Claude && self.agents[i].mode(&self.opts) != "default" =>
+            {
+                let a = &mut self.agents[i];
+                let answered = match a.mode(&self.opts) {
+                    "plan" => a.refuse(&request_id, "Move Lines cannot edit files in plan mode."),
+                    _ => a.answer(&request_id, &input, &suggestions, true, false),
+                };
+                if let Err(e) = answered {
+                    self.error(format!("could not answer @{name}: {e}"));
+                }
+            }
             AgentEvent::Ask { request_id, tool, input, suggestions } => {
                 let s = secrets::mask(&agents::summary(&tool, &input, &self.agents[i].dir));
                 let detail = if tool == "mcp__collab__post" && input["body"].as_str().is_some() {
