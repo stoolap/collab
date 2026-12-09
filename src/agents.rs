@@ -2245,6 +2245,40 @@ mod tests {
         println!("flush: {} allocations, {} bytes, {:?} per call", allocs / n as u64, bytes / n as u64, took / n as u32);
     }
 
+    /// What a tool call's stream line costs: `is_quiet_tool` and
+    /// `summary` for a Move Lines call, a post, an Edit and a Bash call.
+    /// CALLS=0 and CALLS=n under `perf stat -e instructions:u` give a
+    /// call's instructions. Run alone:
+    /// cargo test --release tool_line_cost -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn tool_line_cost() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let dir = Path::new("/w/ann");
+        let calls = [
+            (
+                "mcp__collab__move_lines",
+                serde_json::json!({"source": "src/tui.rs", "target": "src/tui/stream.rs", "first": 120, "last": 480, "first_text": "fn draw(&self) {", "last_text": "}", "at": "end"}),
+            ),
+            ("mcp__collab__post", serde_json::json!({"kind": "finding", "body": "the parser drops a trailing comma"})),
+            ("Edit", serde_json::json!({"file_path": "/w/ann/src/tui.rs", "old_string": "a", "new_string": "b"})),
+            ("Bash", serde_json::json!({"command": "cargo test -q --lib move_lines"})),
+        ];
+        let n: u32 = std::env::var("CALLS").ok().and_then(|n| n.parse().ok()).unwrap_or(100_000);
+        for (name, input) in &calls {
+            let (mut allocs, mut bytes, mut took) = (0, 0, Duration::ZERO);
+            for _ in 0..n {
+                let (c, b, t) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed), Instant::now());
+                let line = (!is_quiet_tool(std::hint::black_box(name))).then(|| summary(name, std::hint::black_box(input), dir));
+                std::hint::black_box(line);
+                took += t.elapsed();
+                (allocs, bytes) = (allocs + crate::ALLOCS.load(Relaxed) - c, bytes + crate::ALLOC_BYTES.load(Relaxed) - b);
+            }
+            let n = n.max(1);
+            println!("{name}: {} allocations, {} bytes, {:?} per call", allocs / u64::from(n), bytes / u64::from(n), took / n);
+        }
+    }
+
     #[test]
     fn a_process_that_ends_on_its_own_crashed_and_one_stopped_did_not() {
         let mut a = Agent::new("bob", std::env::temp_dir(), None, None);
