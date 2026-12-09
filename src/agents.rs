@@ -333,6 +333,8 @@ pub struct Agent {
     /// An OpenAI member's last answered request of its conversation: input,
     /// cached, output and reasoning tokens (task 992).
     pub last: [u64; 4],
+    /// When that request ended, in Unix milliseconds.
+    pub last_at: Option<i64>,
     /// Whether that request was a compaction (task 992).
     pub last_compact: bool,
     /// An OpenAI session's kept prompt in estimated tokens: its system
@@ -490,6 +492,7 @@ impl Agent {
             tokens: [0; 4],
             tokens_to: None,
             last: [0; 4],
+            last_at: None,
             last_compact: false,
             prompt_tokens: None,
             used: [0; 4],
@@ -774,7 +777,7 @@ impl Agent {
         self.status = if ending { Status::Working } else { Status::Exited };
         self.session = None;
         (self.tokens, self.tokens_to) = ([0; 4], None);
-        (self.last_compact, self.last) = (false, [0; 4]);
+        (self.last_compact, self.last, self.last_at) = (false, [0; 4], None);
         self.origin = None;
         self.rewind_at = None;
         self.cache = None;

@@ -5689,6 +5689,8 @@ fn an_openai_member_s_card_has_its_context_share_and_requests_and_keeps_them_pas
     app.agent_event(0, AgentEvent::Context(173_000, None));
     app.hub.write(request(173_500, 500));
     app.agent_event(0, AgentEvent::Context(174_000, None));
+    let at = app.agents[0].last_at.expect("the last request has an end time");
+    assert!(at > 0 && at <= harness::openai::turn::now_ms());
     let card = |app: &App| (context_span(app.agents[0].context, app.agents[0].window).unwrap().0, spent(&app.agents[0]));
     let now = ("63%".to_owned(), "Using ChatGPT plan · 343K in, 341K cached, 3K out in 2 requests".to_owned());
     assert_eq!(card(&app), now);
@@ -5712,6 +5714,7 @@ fn an_openai_member_s_card_has_its_context_share_and_requests_and_keeps_them_pas
     (after.agents[0].harness, after.agents[0].session) = (harness::Kind::OpenAi, Some("s1".into()));
     openai_card(&mut after.agents[0], &app.hub, Some("openai/gpt-6-sol"));
     assert_eq!(after.agents[0].last, [173_500, 172_500, 500, 0]);
+    assert_eq!(after.agents[0].last_at, Some(at));
     // not started yet: its panel shows them, not "no context"
     after.submit("/context");
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
@@ -5724,7 +5727,9 @@ fn an_openai_member_s_card_has_its_context_share_and_requests_and_keeps_them_pas
     app.hub.write(sent("compact", 174_000, 2_000, Some("unkept")));
     assert_eq!(restarted(&app).0, now.0);
     app.hub.write(sent("compact", 174_000, 2_000, None));
-    assert_eq!(app.hub.write(|s| s.last_in("s1")).unwrap(), (true, [174_000, 173_000, 2_000, 0]));
+    let last = app.hub.write(|s| s.last_in("s1")).unwrap();
+    assert_eq!((last.compact, last.tokens), (true, [174_000, 173_000, 2_000, 0]));
+    assert!(last.at.is_some_and(|t| t >= at));
     // after a restart its card says so, not "?" (fable #10222)
     let mut after = App::offline(&["test"]);
     (after.agents[0].harness, after.agents[0].session) = (harness::Kind::OpenAi, Some("s1".into()));
@@ -5735,6 +5740,7 @@ fn an_openai_member_s_card_has_its_context_share_and_requests_and_keeps_them_pas
     let mut b = Agent::new("bob", std::env::temp_dir(), None, Some("s1".into()));
     openai_card(&mut b, &app.hub, None);
     assert_eq!((b.window, b.context, b.tokens), (0, 0, [0; 4]));
+    assert_eq!(b.last_at, None);
     models::HOME.set(None);
 }
 

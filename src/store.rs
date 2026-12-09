@@ -442,6 +442,15 @@ pub struct Request<'a> {
     pub effort: Option<&'a str>,
 }
 
+/// The last successful request of the main conversation.
+#[derive(Default)]
+pub struct LastRequest {
+    pub compact: bool,
+    pub tokens: [u64; 4],
+    /// When the request ended, in Unix milliseconds.
+    pub at: Option<i64>,
+}
+
 /// How an OpenAI member's request ended.
 pub struct Ended<'a> {
     pub usage: &'a crate::harness::openai::responses::Usage,
@@ -624,7 +633,7 @@ impl Session {
                 "SELECT COUNT(*), SUM(input), SUM(cached), SUM(output), MAX(id) FROM native_requests WHERE id > $2 AND session = $1",
             )?,
             last_in: db.prepare(
-                "SELECT kind, input, cached, output, reasoning FROM native_requests \
+                "SELECT kind, input, cached, output, reasoning, at FROM native_requests \
                  WHERE session = $1 AND kind IN ('turn', 'compact') AND error IS NULL ORDER BY id DESC LIMIT 1",
             )?,
             set_done_at: db.prepare("UPDATE tasks SET done_at = $1, no_commit = false WHERE id = $2")?,
@@ -1288,15 +1297,16 @@ impl Session {
     /// The last answered request of `session`'s main conversation (a side
     /// question's is not the conversation's): whether it was a compaction,
     /// and its input, cached, output and reasoning tokens (tasks 966, 992).
-    pub fn last_in(&self, session: &str) -> Result<(bool, [u64; 4])> {
+    pub fn last_in(&self, session: &str) -> Result<LastRequest> {
         let mut rows = self.last_in.query((session,))?;
-        let mut last = (false, [0; 4]);
+        let mut last = LastRequest::default();
         if rows.advance() {
             let r = rows.current_row();
-            last.0 = text(r, 0) == "compact";
-            for (i, n) in last.1.iter_mut().enumerate() {
+            last.compact = text(r, 0) == "compact";
+            for (i, n) in last.tokens.iter_mut().enumerate() {
                 *n = u64::try_from(int(r, i + 1)).unwrap_or(0);
             }
+            last.at = r.get(5).and_then(Value::as_timestamp).map(|t| t.timestamp_millis());
         }
         rows.error().map_or(Ok(last), Err)
     }
@@ -1948,7 +1958,7 @@ fn msgs(mut rows: Rows, out: &mut Vec<Msg>) -> Result<()> {
 
 /// The context a last request (`Session::last_in`) leaves: its input and
 /// output, none after a compaction.
-pub fn context_of((compact, [input, _, output, _]): (bool, [u64; 4])) -> u64 {
+pub fn context_of(LastRequest { compact, tokens: [input, _, output, _], .. }: LastRequest) -> u64 {
     if compact { 0 } else { input + output }
 }
 

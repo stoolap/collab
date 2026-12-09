@@ -1539,7 +1539,8 @@ fn openai_card(a: &mut Agent, hub: &Hub, default: Option<&str>) {
     let after = counted_to(a, &session);
     let (new, last) = hub.write(|s| stoolap::Result::Ok((s.requests_in(&session, after)?, s.last_in(&session)?))).unwrap_or_default();
     add_requests(a, &session, new);
-    (a.context, (a.last_compact, a.last)) = (crate::store::context_of(last), last);
+    (a.last_compact, a.last, a.last_at) = (last.compact, last.tokens, last.at);
+    a.context = crate::store::context_of(last);
     kept_prompt(a, hub, &session);
 }
 
@@ -2586,10 +2587,10 @@ impl App {
         }
         let Some(session) = a.session.clone() else { return };
         let after = counted_to(a, &session);
-        if let Ok((new, (compact, last))) = self.hub.write(|s| stoolap::Result::Ok((s.requests_in(&session, after)?, s.last_in(&session)?))) {
+        if let Ok((new, last)) = self.hub.write(|s| stoolap::Result::Ok((s.requests_in(&session, after)?, s.last_in(&session)?))) {
             let a = &mut self.agents[i];
             add_requests(a, &session, new);
-            (a.last_compact, a.last) = (compact, last);
+            (a.last_compact, a.last, a.last_at) = (last.compact, last.tokens, last.at);
             if a.harness == harness::Kind::OpenAi {
                 kept_prompt(a, &self.hub, &session);
             }
