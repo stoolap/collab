@@ -214,6 +214,7 @@ struct SignIn {
     reply: Reply,
     starting: bool,
     login: auth::Loaded,
+    managed: Option<Option<Arc<crate::hub::Hub>>>,
 }
 
 enum Reply {
@@ -225,6 +226,36 @@ enum Reply {
 const SIGN_IN_TIME: Duration = Duration::from_secs(600);
 
 impl SignIn {
+    fn load(&self) -> auth::Loaded {
+        match &self.managed {
+            Some(hub) => auth::effective(hub.as_ref()).map_err(Failure::from)?.1,
+            None => auth::signed_in(),
+        }
+    }
+
+    fn prepare(&mut self) -> Result<(), Failure> {
+        if self.managed.is_some() {
+            self.login = self.load();
+        }
+        match &self.login {
+            Err(why @ Failure::Other(_)) => Err(why.clone()),
+            // The turn saves the user's message before access can wait for sign-in.
+            Err(Failure::SignIn(_)) | Ok(_) => Ok(()),
+        }
+    }
+
+    fn reload(&mut self) -> Result<(), Failure> {
+        let next = self.load()?;
+        // A turn that waited for sign-in already has its model and body.
+        // A newly saved API key can start the next turn, not this plan turn.
+        if self.route() != next.route() {
+            return Err("The OpenAI credential changed. Send the request again.".into());
+        }
+        self.login = Ok(next);
+        self.reply = Reply::NotAsked;
+        Ok(())
+    }
+
     fn ask(&mut self, why: &Failure) {
         if matches!(self.reply, Reply::NotAsked) {
             let (reply, rx) = mpsc::channel();
@@ -242,10 +273,7 @@ impl SignIn {
         if matches!(self.reply, Reply::Cancelled) {
             // A new wake must not open a window again after cancellation.
             // A separate sign-in can still give it a usable login.
-            self.login = auth::signed_in();
-            self.login.as_ref().map_err(Clone::clone)?;
-            self.reply = Reply::NotAsked;
-            return Ok(());
+            return self.reload();
         }
         self.ask(why);
         if let Reply::Waiting(rx, end) = std::mem::replace(&mut self.reply, Reply::Cancelled) {
@@ -253,10 +281,7 @@ impl SignIn {
                 let left = end.saturating_duration_since(Instant::now());
                 match rx.recv_timeout(left.min(Duration::from_millis(50))) {
                     Ok(()) if !stop.load(Ordering::Acquire) => {
-                        self.login = auth::signed_in();
-                        self.login.as_ref().map_err(Clone::clone)?;
-                        self.reply = Reply::NotAsked;
-                        return Ok(());
+                        return self.reload();
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) if left.is_zero() => {
                         return Err(Failure::SignIn("OpenAI: sign-in timed out; run `collab login codex`".into()));
@@ -348,7 +373,7 @@ fn doc_start(path: &Path) -> Option<String> {
 /// `ix`'s. It goes on with the conversation kept for its session, or a
 /// codex thread's from its rollout; else it begins a new one.
 pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<Started> {
-    let (url, login) = auth::locate().map_err(io::Error::other)?;
+    let (url, login) = auth::effective(l.hub).map_err(io::Error::other)?;
     let login = match login {
         Err(Failure::Other(error)) => return Err(io::Error::other(error)),
         login => login,
@@ -398,7 +423,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         mode: l.mode.to_owned(),
         // started while its plan waits: plan until collab sets a mode
         live: Arc::new(Live { planning: AtomicBool::new(l.mode == "plan"), ..Live::default() }),
-        login: SignIn { ix, events: tx.clone(), reply: Reply::NotAsked, starting: true, login },
+        login: SignIn { ix, events: tx.clone(), reply: Reply::NotAsked, starting: true, login, managed: Some(l.hub.cloned()) },
         store,
         context: 0,
         estimate,
@@ -411,7 +436,9 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         // the models the plan lists, once as it starts (fable #9487): a
         // failure keeps the list before; a login's or the service's shows
         // in its first turn
-        let _ = super::models::refresh(&url, &mut own.login, &flag);
+        if own.login.route() == auth::Route::Plan {
+            let _ = super::models::refresh(&url, &mut own.login, &flag);
+        }
         own.login.starting = false;
         let _ = tx.send((ix, AgentEvent::Session(own.session.clone())));
         if let (Err(why), false) = (&own.login.login, flag.load(Ordering::Acquire)) {
@@ -572,7 +599,8 @@ pub(super) fn estimated_item(raw: &RawValue) -> u64 {
 /// runs, the copy ends at its last reply, as no call in it is open there.
 fn btw(l: &Launch, side: SideQuestion) -> io::Result<SideRun> {
     let model = l.model.map(|m| slug(m).to_owned()).ok_or_else(|| io::Error::other("no model: pick openai/<model>"))?;
-    let (url, mut login) = auth::login().map_err(io::Error::other)?;
+    let (url, login) = auth::effective(l.hub).map_err(io::Error::other)?;
+    let mut login = login.map_err(|e| io::Error::other(e.to_string()))?;
     let store =
         Session::new(stoolap::Database::open(&l.paths.dsn).map_err(io::Error::other)?).map_err(io::Error::other)?.with_api_spend(l.hub.map(|h| &h.api_spend));
     let mut items = Vec::new();
@@ -588,7 +616,8 @@ fn btw(l: &Launch, side: SideQuestion) -> io::Result<SideRun> {
         Some((kept, tools)) => (kept, kept_tools(tools)),
         None => (instructions(l.name, l.place, l.dir, &l.paths.root, false), tools(true, false)),
     };
-    let (session, effort, name) = (side.session.to_owned(), l.effort.map(str::to_owned), l.name.to_owned());
+    let effort = l.effort.or_else(|| (login.route() == auth::Route::Api).then(|| super::models::api_model(&model).1).flatten());
+    let (session, effort, name) = (side.session.to_owned(), effort.map(str::to_owned), l.name.to_owned());
     let url = format!("{url}/responses");
     Ok(SideRun::Exchange(Box::new(move || {
         // the codex wrapper's side question ends after 90 s too
@@ -738,8 +767,13 @@ fn run(
             emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: "no model: pick openai/<model>".into() });
             continue;
         };
-        // the window comes with the model list (task 941)
-        let set = Settings { model, effort: effort.as_deref(), mode: &mode, window: super::models::window(model) };
+        if let Err(error) = own.login.prepare() {
+            emit(AgentEvent::TurnEnd { is_error: !stop.load(Ordering::Acquire), cost: 0.0, window: 0, error: error.to_string() });
+            continue;
+        }
+        let (window, default_effort) =
+            if own.login.route() == auth::Route::Api { super::models::api_model(model) } else { (super::models::window(model), None) };
+        let set = Settings { model, effort: effort.as_deref().or(default_effort), mode: &mode, window };
         let done = catch_unwind(AssertUnwindSafe(|| {
             let ended = turn(&mut own, text.as_deref(), &set, &mut items, answers, stop, emit);
             if let Some(human) = suggest.as_deref().filter(|_| ended) {
@@ -1088,7 +1122,7 @@ mod tests {
             effort: None,
             mode: "auto".into(),
             live: Arc::new(Live::default()),
-            login: SignIn { ix: 0, events: tx.clone(), reply: Reply::NotAsked, starting: false, login: Ok(login) },
+            login: SignIn { ix: 0, events: tx.clone(), reply: Reply::NotAsked, starting: false, login: Ok(login), managed: None },
             store,
             context: 0,
             estimate,
@@ -1464,6 +1498,32 @@ mod tests {
         }
     }
 
+    #[test]
+    fn signing_in_with_an_api_key_does_not_resume_a_waiting_plan_request() {
+        let home = tempfile::tempdir().unwrap();
+        let db = stoolap::Database::open("memory://").unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let hub = Arc::new(crate::hub::Hub::new(Session::new(db).unwrap()).unwrap());
+        let stop = AtomicBool::new(false);
+        let (tx, _) = mpsc::channel();
+        let (reply, rx) = mpsc::channel();
+        let mut pending = SignIn {
+            ix: 0,
+            events: tx,
+            reply: Reply::Waiting(rx, Instant::now() + Duration::from_secs(1)),
+            starting: false,
+            login: Err(Failure::SignIn(auth::NOT_SIGNED_IN.into())),
+            managed: Some(Some(hub.clone())),
+        };
+        hub.openai_selection.lock().unwrap().test_api =
+            Some(auth::TestApi { url: "http://127.0.0.1:1/v1".into(), home: home.path().to_owned(), env: Some("test-api-key".into()) });
+        reply.send(()).unwrap();
+        assert!(matches!(pending.access(&stop), Err(Failure::Other(message)) if message.contains("Send the request again")));
+        assert_eq!(pending.route(), auth::Route::Plan);
+        pending.prepare().unwrap();
+        assert_eq!(pending.route(), auth::Route::Api);
+    }
+
     /// astra, task 1006: a member's sign-in request says why, as its
     /// login failed: none kept, or one that can no longer be used (a
     /// refused refresh: login's tests give its failure that need).
@@ -1482,7 +1542,7 @@ mod tests {
         for (failure, need) in [(auth::NOT_SIGNED_IN, Need::Missing), ("signed out", Need::Ended)] {
             let (tx, events) = mpsc::channel();
             let login: Box<dyn Login> = Box::new(Fails(Failure::SignIn(failure.into())));
-            let mut s = SignIn { ix: 0, events: tx, reply: Reply::NotAsked, starting: false, login: Ok(login) };
+            let mut s = SignIn { ix: 0, events: tx, reply: Reply::NotAsked, starting: false, login: Ok(login), managed: None };
             let asked = std::thread::spawn(move || s.access(&AtomicBool::new(false)));
             let Ok((0, AgentEvent::LoginNeeded(Provider::Codex, got, reply))) = events.recv_timeout(Duration::from_secs(5)) else { panic!("no sign-in asked") };
             assert_eq!(got, need, "{failure}");

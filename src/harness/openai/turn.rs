@@ -1701,14 +1701,15 @@ pub(super) mod tests {
     fn a_credential_transition_keeps_the_old_session_and_rotates_after_the_summary() {
         for prior in [Route::Plan, Route::Api] {
             let dir = tempfile::tempdir().unwrap();
-            let store = db();
+            let ledger = Arc::new(super::super::pricing::Ledger::default());
+            let store = db().with_api_spend(Some(&ledger));
             store.save_session("ann", "s1", Some("origin")).unwrap();
             let row = store::Request { name: "ann", session: "s1", turn: 0, seq: 0, kind: "turn", model: "gpt-test", effort: None };
             let usage = responses::Usage::default();
             store.prompt_set("s1", "Work.", Some("[]")).unwrap();
             store.request_add_with_route(&row, &store::Ended { usage: &usage, status: Some(200), tries: 1, error: None, ms: 1 }, prior).unwrap();
             let mut login: Box<dyn Login> = if prior == Route::Plan {
-                Box::new(super::super::api_key::ApiKey::parse("sk-test".into()).unwrap())
+                super::super::api_key::ApiKey::parse("sk-test".into()).unwrap().with_epoch(ledger.select_api(true).unwrap())
             } else {
                 Box::new(super::super::auth::Token("t".into()))
             };
@@ -1722,7 +1723,12 @@ pub(super) mod tests {
             // tool pair are assumptions to check in an approved live trial.
             let body = r#"{"error":{"code":"invalid_encrypted_content"}}"#;
             let refusal = format!("HTTP/1.1 400 No\r\ncontent-length: {}\r\n\r\n{body}", body.len());
-            let (url, got) = server(vec![Some(refusal), Some(answer("summary")), Some(answer("continue"))]);
+            let summary = answer("summary");
+            let summary = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nx-ratelimit-remaining-requests: 13\r\n\r\n{summary}",
+                summary.len()
+            );
+            let (url, got) = server(vec![Some(refusal), Some(summary), Some(answer("continue"))]);
             let stop = AtomicBool::new(false);
             let mode = "auto";
             let specs = specs(&[], true, false);
@@ -1731,6 +1737,11 @@ pub(super) mod tests {
             assert!(got.lock().unwrap().is_empty());
             let run = turn_with_login("s1", items, true, &url, dir.path(), &store, mode, &stop, &Live::default(), &mut *login, |_| {});
             assert_eq!(end(&run.events), (false, ""));
+            if prior == Route::Plan {
+                assert_eq!(ledger.limits("ann", "gpt-test").unwrap().requests.remaining, Some(13));
+            } else {
+                assert!(ledger.limits("ann", "gpt-test").is_none());
+            }
             assert!(run.ran.is_empty());
             let (session, origin) = store.saved_session("ann").unwrap().unwrap();
             assert_ne!(session, "s1");

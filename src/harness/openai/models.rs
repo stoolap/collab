@@ -81,6 +81,10 @@ pub fn api_models(ids: Option<&[String]>) -> Vec<ApiModel<'_>> {
     known.chain(unknown).collect()
 }
 
+pub(crate) fn api_model(slug: &str) -> (Option<u64>, Option<&'static str>) {
+    API_MODELS.iter().find(|(id, _)| *id == slug).map_or((None, None), |&(_, window)| (Some(window), Some("medium")))
+}
+
 /// A model as the service lists it: the fields read, the rest ignored.
 #[derive(Deserialize)]
 struct Listed {

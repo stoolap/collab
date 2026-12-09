@@ -32,6 +32,7 @@ use crate::store::{Measured, Poll, Session};
 pub struct Hub {
     state: Mutex<State>,
     pub(crate) api_spend: std::sync::Arc<crate::harness::openai::pricing::Ledger>,
+    pub(crate) openai_selection: Mutex<crate::harness::openai::auth::Selection>,
     wake: Condvar,
     /// Gets every message posted (the TUI and the agent manager).
     listener: Mutex<Option<Sender<Posted>>>,
@@ -200,6 +201,7 @@ impl Hub {
         session.commits(&mut approved, &mut done_at)?;
         Ok(Hub {
             api_spend: Default::default(),
+            openai_selection: Default::default(),
             state: Mutex::new(State {
                 session,
                 agents: Vec::new(),

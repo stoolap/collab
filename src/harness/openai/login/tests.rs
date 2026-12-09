@@ -177,6 +177,37 @@ fn signed(end: i64) -> Record {
     }
 }
 
+/// The old kept plan login versus the new per-turn selection and
+/// pre-request identity check. Both use a local record with a fake token.
+#[test]
+#[ignore]
+fn plan_request_start_cost() {
+    use super::super::auth::CurrentPlan;
+    use std::hint::black_box;
+    use std::sync::atomic::Ordering::Relaxed;
+
+    let home = tempfile::tempdir().unwrap();
+    let store = || Store { dir: home.path().to_owned(), issuer: ISSUER.to_owned() };
+    store().write(&signed(now() + 3600)).unwrap();
+    let plan = || Signed::before_api_at(store()).unwrap().unwrap();
+    let mut kept = plan();
+    let stop = AtomicBool::new(false);
+    let after = std::env::var("AFTER").as_deref() == Ok("1");
+    let n: u64 = std::env::var("N").ok().and_then(|n| n.parse().ok()).unwrap_or(10000);
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let start = Instant::now();
+    for _ in 0..n {
+        let token = if after { CurrentPlan(Box::new(plan())).access(&stop) } else { kept.access(&stop) };
+        black_box(token.unwrap());
+    }
+    if n > 0 {
+        let elapsed = start.elapsed() / n as u32;
+        let allocs = (crate::ALLOCS.load(Relaxed) - allocs) / n;
+        let bytes = (crate::ALLOC_BYTES.load(Relaxed) - bytes) / n;
+        println!("plan request start: {allocs} allocations, {bytes} bytes, {elapsed:?}");
+    }
+}
+
 fn granted(access: &str, refresh: &str) -> Value {
     json!({"access_token": access, "refresh_token": refresh, "token_type": "Bearer", "expires_in": 3600, "scope": SCOPE})
 }

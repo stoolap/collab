@@ -731,7 +731,7 @@ impl App {
                     return fx;
                 }
                 if let Some((Panel::Model(i), _)) = self.panel
-                    && super::known_model(&m)
+                    && self.knows_model(&m)
                 {
                     self.panel = None;
                     self.set_model(i, &m);
@@ -759,7 +759,7 @@ impl App {
                     self.open_sign_in(provider);
                     return fx;
                 }
-                if i < self.agents.len() && super::known_model(&m) && self.agents[i].model.as_deref().unwrap_or("default") != m {
+                if i < self.agents.len() && self.knows_model(&m) && self.agents[i].model.as_deref().unwrap_or("default") != m {
                     self.set_model(i, &m);
                 }
                 if let (Some((Panel::Members, _)), false) = (&self.panel, self.tern) {

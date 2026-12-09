@@ -2450,6 +2450,30 @@ fn model_switches_a_members_model_from_a_picker() {
 }
 
 #[test]
+fn both_model_pickers_save_models_from_the_active_api_catalog() {
+    let mut app = app();
+    app.tern = true;
+    let api = crate::harness::login::Provider::Codex;
+    assert!(crate::harness::openai::models::kept().is_empty());
+    app.sign_stamp = (Some(api.changed_at()), false, true);
+    app.api_stamp = crate::harness::openai::api_key::changed_at();
+    app.api_catalog = Some(vec!["gpt-api-picker-test".into(), "gpt-api-members-test".into()]);
+
+    for (panel, id, action) in [
+        (Panel::Model(0), "openai/gpt-api-picker-test", Msg::Model("openai/gpt-api-picker-test".into())),
+        (Panel::Members, "openai/gpt-api-members-test", Msg::SetModel(0, "openai/gpt-api-members-test".into())),
+    ] {
+        app.panel = Some((panel, 0));
+        let view = app.view();
+        let items = view.regions()[2].unwrap().child_nodes()[0].props()["items"].as_array().unwrap();
+        assert!(items.iter().any(|item| item["id"] == id), "{items:?}");
+        app.on_msg(action);
+        assert_eq!(app.agents[0].model.as_deref(), Some(id));
+        assert_eq!(app.paths.picks("alice").0.as_deref(), Some(id));
+    }
+}
+
+#[test]
 fn effort_sets_how_hard_a_member_thinks_from_a_picker() {
     let mut app = app();
     app.tern = true;

@@ -752,6 +752,8 @@ struct App {
     /// and its size, whether the person signed out in it, and whether it
     /// lets an OpenAI member run (`ready` of Provider).
     sign_stamp: (Option<Option<(std::time::SystemTime, u64)>>, bool, bool),
+    api_stamp: Option<(std::time::SystemTime, u64)>,
+    api_catalog: Option<Vec<String>>,
     /// Whose the kept sign-in was as last read (`account` of Provider).
     sign_who: Option<String>,
     /// /logout asked to confirm: for which provider, until when a second
@@ -1065,7 +1067,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         LIGHT.store(light_ground(), std::sync::atomic::Ordering::Relaxed);
         read_keys(tx.clone())?;
     }
-    watch_sign_in(tx.clone(), SIGN_EVERY, || harness::login::Provider::Codex.changed_at())?;
+    watch_sign_in(tx.clone(), SIGN_EVERY, || (harness::login::Provider::Codex.changed_at(), harness::openai::api_key::changed_at()))?;
     // a newer release, installed in the background, hourly till one is:
     // the restart seg then offers it
     if crate::update::automatic() {
@@ -1229,6 +1231,8 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         paused: false,
         signed_out: false,
         sign_stamp: (None, false, false),
+        api_stamp: None,
+        api_catalog: None,
         sign_who: None,
         logout_ask: None,
         logout_stop: Arc::new(AtomicBool::new(false)),
@@ -1379,7 +1383,7 @@ const SIGN_EVERY: Duration = Duration::from_secs(1);
 /// after the screen has gone. The first stamp is read here, before it
 /// returns: a change made after that is seen, however late the thread
 /// starts (astra #10914).
-fn watch_sign_in(tx: Sender<Ev>, every: Duration, stamp: impl Fn() -> Option<(std::time::SystemTime, u64)> + Send + 'static) -> io::Result<()> {
+fn watch_sign_in<T: PartialEq + Send + 'static>(tx: Sender<Ev>, every: Duration, stamp: impl Fn() -> T + Send + 'static) -> io::Result<()> {
     let mut last = stamp();
     thread::Builder::new().name("sign-in".into()).spawn(move || {
         loop {
@@ -4890,6 +4894,7 @@ impl App {
     /// Adds a member while the group runs, on its own model if given (an
     /// "openai/…" one runs codex); it starts on its first message.
     fn spawn(&mut self, rest: &str) {
+        self.sign_read();
         let mut words = rest.split_whitespace();
         let name = words.next().unwrap_or_default().trim_start_matches('@');
         let model = words.next();
@@ -4898,12 +4903,13 @@ impl App {
             return;
         }
         if let Some(provider) = model.and_then(harness::login::Provider::for_model)
+            && self.api_catalog.is_none()
             && matches!(provider.ready(), Ok(false))
         {
             self.open_sign_in(provider);
             return;
         }
-        if !valid_name(name) || name == self.opts.human || words.next().is_some() || model.is_some_and(|m| m == "default" || !known_model(m)) {
+        if !valid_name(name) || name == self.opts.human || words.next().is_some() || model.is_some_and(|m| m == "default" || !self.knows_model(m)) {
             // its sign-in buttons: those needed now, a provider's id each
             self.sign_read();
             let ids = self.sign_in_rows().map(|p| p.id()).collect::<Vec<_>>().join(" ");
@@ -4939,6 +4945,7 @@ impl App {
         }
         self.sync_roster();
         self.info(format!("@{name} is a member; it starts on its first message"));
+        self.warn_api_window(model);
     }
 
     /// Takes a member out: its process stops and its claimed tasks reopen.
@@ -4949,6 +4956,7 @@ impl App {
     /// next turn on it) and kept for its next process; none: tern's picker,
     /// or what it runs on and the choices.
     fn model(&mut self, rest: &str) {
+        self.sign_read();
         let mut words = rest.split_whitespace();
         let name = words.next().unwrap_or_default().trim_start_matches('@');
         let Some(i) = agents::find(&self.agents, name).filter(|&i| !self.agents[i].removed) else {
@@ -4962,7 +4970,7 @@ impl App {
                 let at = if self.tern { 0 } else { self.picker_at(on) };
                 self.panel = Some((Panel::Model(i), at));
             }
-            Some(m) if known_model(m) => self.set_model(i, m),
+            Some(m) if self.knows_model(m) => self.set_model(i, m),
             Some(m) if let Some(provider) = sign_in_choice(m) => self.open_sign_in(provider),
             Some(m) => {
                 // Signed-out catalogs have no OpenAI rows, but an explicit
@@ -4996,7 +5004,7 @@ impl App {
             self.error(format!("@{} stays on the Codex wrapper. {reason} Run `collab login codex`.", a.name));
             return false;
         }
-        if matches!(ready, Ok(false)) {
+        if self.api_catalog.is_none() && matches!(ready, Ok(false)) {
             self.open_sign_in(provider);
             return false;
         }
@@ -5005,6 +5013,7 @@ impl App {
 
     /// Member `i` switches to `m`; "default" follows the group's model.
     pub(crate) fn set_model(&mut self, i: usize, m: &str) {
+        self.sign_read();
         let m = typed(m);
         let m = m.as_str();
         let own = (m != "default").then_some(m);
@@ -5037,6 +5046,7 @@ impl App {
         if changed.is_ok() && different {
             self.hub.api_spend.model_changed(&name);
         }
+        let api_model = (changed.is_ok() && self.api_catalog.is_some()).then(|| own.or(default).map(str::to_owned)).flatten();
         match changed {
             Ok(()) if thread && to == harness::Kind::OpenAi => self.info(format!("@{name} now runs on {}; it goes on with its codex thread", shown(m))),
             Ok(()) if thread => self.info(format!(
@@ -5057,6 +5067,7 @@ impl App {
         if let Err(e) = self.paths.keep_picks(picks) {
             self.error(format!("could not keep @{name}'s model for the next start: {e}"));
         }
+        self.warn_api_window(api_model.as_deref());
         // off a signed-out provider it may work, and be picked, again
         self.sign_state();
     }
@@ -5156,7 +5167,7 @@ impl App {
     /// the start, a sign-in here or outside, an OpenAI member's start. With
     /// no list, or one with no order, none changes and they wait on.
     fn fit_openai(&mut self) {
-        if self.openai_fit.is_empty() {
+        if self.openai_fit.is_empty() || harness::openai::auth::api_catalog().is_some() {
             return;
         }
         let provider = harness::login::Provider::Codex;
@@ -5660,8 +5671,13 @@ impl App {
     fn sign_read(&mut self) {
         let p = harness::login::Provider::Codex;
         let stamp = Some(p.changed_at());
-        if stamp != self.sign_stamp.0 {
-            self.sign_stamp = (stamp, p.signed_out(), matches!(p.ready(), Ok(true)));
+        let api_stamp = harness::openai::api_key::changed_at();
+        if stamp != self.sign_stamp.0 || self.api_stamp != api_stamp {
+            self.api_stamp = api_stamp;
+            self.api_catalog = harness::openai::auth::api_catalog();
+            let api = self.api_catalog.is_some();
+            self.sign_stamp = (stamp, !api && p.signed_out(), api || matches!(p.ready(), Ok(true)));
+            let _ = harness::openai::auth::effective(Some(&self.hub));
             // another account's sign-in, with no sign-out seen between:
             // the plan's usage was the one before's (astra #10848)
             let who = p.account();
@@ -5669,6 +5685,24 @@ impl App {
                 self.limits.retain(|l| !l.name.starts_with(OPENAI_LIMIT));
                 self.sign_who = who;
             }
+        }
+    }
+
+    fn knows_model(&self, model: &str) -> bool {
+        let model = harness::openai_of(model);
+        match (&self.api_catalog, model.strip_prefix(harness::openai::member::FEATURES.prefix)) {
+            (Some(_), Some(id)) => !id.is_empty() && id.bytes().all(|b| b.is_ascii_graphic()),
+            _ => known_model(&model),
+        }
+    }
+
+    fn warn_api_window(&mut self, model: Option<&str>) {
+        if self.api_catalog.is_some()
+            && let Some(model) = model.map(harness::openai_of)
+            && let Some(id) = model.strip_prefix(harness::openai::member::FEATURES.prefix)
+            && harness::openai::models::api_model(id).0.is_none()
+        {
+            self.info(format!("Collab does not know the context window for {model}."));
         }
     }
 
@@ -5683,8 +5717,12 @@ impl App {
     /// sign-in left out, then a sign-in that is needed (fable #10793).
     fn picker_models(&self) -> impl Iterator<Item = (String, String)> + use<> {
         let ready = self.sign_stamp.2;
+        let api = self.api_catalog.as_ref();
+        let catalog: Vec<_> = api.into_iter().flatten().map(|m| (format!("openai/{m}"), String::new())).collect();
+        let use_plan = ready && api.is_none();
         model_rows()
-            .filter(move |(m, _)| ready || harness::login::Provider::for_model(m).is_none())
+            .filter(move |(m, _)| use_plan || harness::login::Provider::for_model(m).is_none())
+            .chain(catalog)
             .chain(self.sign_in_rows().map(|p| (format!("login:{}", p.id()), p.button().to_owned())))
     }
 
@@ -5759,7 +5797,10 @@ impl App {
             "openai --api-key" => {
                 self.logout_ask = None;
                 return match harness::openai::api_key::remove_here() {
-                    Ok(note) => self.info(note),
+                    Ok(note) => {
+                        self.sign_state();
+                        self.info(note);
+                    }
                     Err(error) => self.error(error),
                 };
             }
@@ -9660,6 +9701,8 @@ impl App {
             paused: false,
             signed_out: false,
             sign_stamp: (None, false, false),
+            api_stamp: None,
+            api_catalog: None,
             sign_who: None,
             logout_ask: None,
             logout_stop: Arc::new(AtomicBool::new(false)),

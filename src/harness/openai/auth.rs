@@ -16,6 +16,7 @@
 //! token, which its requests carry to the Responses API at api.openai.com.
 //! `collab login codex` (task 932, login.rs) gives the token.
 
+use std::ffi::OsString;
 use std::sync::atomic::AtomicBool;
 
 use super::http;
@@ -162,6 +163,16 @@ pub(super) fn credential_in(
 const URL_VAR: &str = "COLLAB_NATIVE_URL";
 const TOKEN_VAR: &str = "COLLAB_NATIVE_TOKEN";
 
+pub(crate) fn api_catalog() -> Option<Vec<String>> {
+    if std::env::var_os(URL_VAR).is_some() {
+        return None;
+    }
+    match credential().ok()? {
+        Credential::Plan(_) => None,
+        Credential::Api { models, .. } => Some(super::models::api_models(models.as_deref()).into_iter().map(|m| m.slug.to_owned()).collect()),
+    }
+}
+
 /// Where a member's requests go, and the login they carry: SERVICE, or
 /// URL_VAR for a test's fake service or the pilot's proxy; the signed-in
 /// login, or TOKEN_VAR for a fake service. That url is on this machine
@@ -175,15 +186,170 @@ pub fn login() -> Result<(String, Box<dyn Login>), String> {
 /// member can start without a login, but never with an invalid service URL.
 pub(super) fn locate() -> Result<(String, Loaded), String> {
     let Some(url) = std::env::var_os(URL_VAR) else { return Ok((SERVICE.to_owned(), signed_in())) };
+    plan_proxy(url, std::env::var(TOKEN_VAR).ok())
+}
+
+fn plan_proxy(url: OsString, token: Option<String>) -> Result<(String, Loaded), String> {
     let url = local(URL_VAR, url.to_str().ok_or_else(|| format!("{URL_VAR} is not UTF-8"))?)?;
-    let login = match std::env::var(TOKEN_VAR) {
-        Ok(token) => Ok(Box::new(Token(token)) as Box<dyn Login>),
-        Err(_) => signed_in(),
+    let login = match token {
+        Some(token) => Ok(Box::new(Token(token)) as Box<dyn Login>),
+        None => signed_in(),
     };
     Ok((url, login))
 }
 
 pub(super) type Loaded = Result<Box<dyn Login>, Failure>;
+
+/// The effective API identity for one run. Keep only its fingerprint.
+#[derive(Default)]
+pub(crate) struct Selection {
+    api: Option<([u8; 32], u64)>,
+    warned: bool,
+    #[cfg(test)]
+    pub(crate) test_api: Option<TestApi>,
+}
+
+#[cfg(test)]
+pub(crate) struct TestApi {
+    pub(crate) url: String,
+    pub(crate) home: std::path::PathBuf,
+    pub(crate) env: Option<String>,
+}
+
+pub(crate) const API_NOTICE: &str = "OpenAI charges for API requests that use OPENAI_API_KEY.";
+
+/// Select the endpoint before a request. The plan override is never an API endpoint.
+pub(crate) fn effective(hub: Option<&std::sync::Arc<crate::hub::Hub>>) -> Result<(String, Loaded), String> {
+    effective_at(hub, std::env::var_os(URL_VAR).map(|url| (url, std::env::var(TOKEN_VAR).ok())))
+}
+
+fn effective_at(hub: Option<&std::sync::Arc<crate::hub::Hub>>, proxy: Option<(OsString, Option<String>)>) -> Result<(String, Loaded), String> {
+    if let Some((url, token)) = proxy {
+        if let Some(hub) = hub {
+            hub.openai_selection.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear(&hub.api_spend);
+        }
+        return plan_proxy(url, token);
+    }
+    if let Some(hub) = hub {
+        let mut selected = hub.openai_selection.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        #[cfg(test)]
+        let url = selected.test_api.as_ref().map_or(SERVICE, |test| test.url.as_str()).to_owned();
+        #[cfg(not(test))]
+        let url = SERVICE.to_owned();
+        let login = match selected.credential() {
+            Ok(Credential::Api { key, from_env, .. }) => {
+                let id = key.fingerprint();
+                let epoch = selected.api.filter(|(old, _)| *old == id).map(|(_, epoch)| epoch).or_else(|| hub.api_spend.select_api(true));
+                selected.api = epoch.map(|epoch| (id, epoch));
+                Ok(Box::new(ApiLogin { key, id, epoch, from_env, hub: std::sync::Arc::downgrade(hub) }) as Box<dyn Login>)
+            }
+            other => {
+                selected.clear(&hub.api_spend);
+                untracked(other)
+            }
+        };
+        Ok((url, login))
+    } else {
+        Ok((SERVICE.to_owned(), untracked(credential())))
+    }
+}
+
+fn untracked(credential: Result<Credential, Failure>) -> Loaded {
+    Ok(match credential? {
+        Credential::Plan(plan) => Box::new(CurrentPlan(plan)),
+        Credential::Api { key, .. } => Box::new(key),
+    })
+}
+
+pub(super) struct CurrentPlan(pub(super) Box<super::login::Signed>);
+
+impl Login for CurrentPlan {
+    fn access(&mut self, stop: &AtomicBool) -> Result<String, Failure> {
+        self.current()?;
+        self.0.access(stop)
+    }
+
+    fn refused(&mut self, token: &str, stop: &AtomicBool) -> Result<bool, Failure> {
+        self.current()?;
+        self.0.refused(token, stop)
+    }
+
+    fn keep(&mut self, stop: &AtomicBool, write: &mut dyn FnMut() -> Result<(), String>) -> Result<(), String> {
+        self.0.keep(stop, write)
+    }
+
+    fn sign_in(&self) -> Option<String> {
+        self.0.sign_in()
+    }
+}
+
+impl CurrentPlan {
+    fn current(&self) -> Result<(), Failure> {
+        if self.0.still_current()? { Ok(()) } else { Err("The OpenAI credential changed. Send the request again.".into()) }
+    }
+}
+
+impl Selection {
+    fn credential(&self) -> Result<Credential, Failure> {
+        #[cfg(test)]
+        if let Some(test) = &self.test_api {
+            return credential_in(&test.home, Ok(None), || test.env.clone().ok_or(std::env::VarError::NotPresent));
+        }
+        credential()
+    }
+
+    fn clear(&mut self, ledger: &super::pricing::Ledger) {
+        if self.api.take().is_some() {
+            ledger.select_api(false);
+        }
+    }
+}
+
+struct ApiLogin {
+    key: super::api_key::ApiKey,
+    id: [u8; 32],
+    epoch: Option<u64>,
+    from_env: bool,
+    hub: std::sync::Weak<crate::hub::Hub>,
+}
+
+impl Login for ApiLogin {
+    fn route(&self) -> Route {
+        Route::Api
+    }
+
+    fn api_epoch(&self) -> Option<u64> {
+        self.epoch
+    }
+
+    fn access(&mut self, stop: &AtomicBool) -> Result<String, Failure> {
+        use std::sync::atomic::Ordering;
+        let changed = || Failure::Other("The OpenAI credential changed. Send the request again.".into());
+        if stop.load(Ordering::Acquire) {
+            return Err("stopped".into());
+        }
+        let hub = self.hub.upgrade().ok_or_else(changed)?;
+        let mut selected = hub.openai_selection.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if selected.api.map(|(_, epoch)| epoch) != self.epoch
+            || !matches!(selected.credential(), Ok(Credential::Api { key, .. }) if key.fingerprint() == self.id)
+        {
+            return Err(changed());
+        }
+        if self.from_env && !selected.warned {
+            hub.notice_to("notice", API_NOTICE, None, crate::hub::About::default()).map_err(|_| "Collab cannot show the OpenAI API charge notice.")?;
+            selected.warned = true;
+        }
+        self.key.access(stop)
+    }
+
+    fn refused(&mut self, _: &str, _: &AtomicBool) -> Result<bool, Failure> {
+        Ok(false)
+    }
+
+    fn sign_in(&self) -> Option<String> {
+        None
+    }
+}
 
 /// `url`, environment variable `var`'s, when it is on this machine:
 /// 127.0.0.1, ::1 or localhost.
@@ -216,5 +382,147 @@ mod tests {
         ] {
             assert!(local(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn a_local_api_login_accounts_for_requests_and_stops_after_logout() {
+        use std::io::{BufRead, BufReader, Read, Write};
+        use std::sync::Arc;
+
+        use super::super::{api_key, member, turn};
+        use crate::agents::AgentEvent;
+        use crate::harness::{Launch, Turn};
+        use crate::store::Session;
+
+        let home = tempfile::tempdir().unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            for (index, path) in ["GET /v1/models ", "POST /v1/responses ", "POST /v1/responses ", "POST /v1/responses "].into_iter().enumerate() {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut first = String::new();
+                reader.read_line(&mut first).unwrap();
+                assert!(first.starts_with(path));
+                let headers = reader.by_ref().lines().map(Result::unwrap).take_while(|line| !line.is_empty()).collect::<Vec<_>>();
+                assert!(headers.iter().any(|line| line == "Authorization: Bearer test-only-key"));
+                assert!(!headers.iter().any(|line| line.to_ascii_lowercase().starts_with("session-id:")));
+                if let Some(n) = headers.iter().find_map(|h| h.to_ascii_lowercase().strip_prefix("content-length: ")?.parse::<usize>().ok()) {
+                    let mut body = vec![0; n];
+                    reader.read_exact(&mut body).unwrap();
+                    let body: serde_json::Value = serde_json::from_slice(&body).unwrap();
+                    assert_eq!(body["model"], "gpt-5.4");
+                }
+                let (status, kind, body) = if path.starts_with("GET") {
+                    ("200 OK", "application/json", r#"{"data":[{"id":"gpt-5.4"}]}"#.to_owned())
+                } else {
+                    ("200 OK", "text/event-stream", turn::tests::answer("local answer"))
+                };
+                let remaining = if index == 3 { 13 } else { 17 };
+                write!(stream, "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nx-ratelimit-remaining-requests: {remaining}\r\nx-ratelimit-remaining-tokens: 42000\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            }
+        });
+        let paths = crate::paths::Paths::new(home.path().to_owned(), home.path().join("sock"));
+        paths.make_data().unwrap();
+        let db = stoolap::Database::open(&paths.dsn).unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let hub = Arc::new(crate::hub::Hub::new(Session::new(db.clone()).unwrap()).unwrap());
+        let stop = AtomicBool::new(false);
+        let key = || api_key::ApiKey::parse("test-only-key".into()).unwrap();
+        assert_eq!(api_key::check_and_save_at(home.path(), key(), &url, &stop).unwrap(), api_key::Checked::Listed);
+        hub.openai_selection.lock().unwrap().test_api = Some(TestApi { url: url.clone(), home: home.path().to_owned(), env: None });
+        let (_, login) = effective(Some(&hub)).unwrap();
+        let mut login = login.unwrap();
+        let epoch = login.api_epoch();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let launch = Launch {
+            name: "ann",
+            dir: home.path(),
+            paths: &paths,
+            model: Some("openai/gpt-5.4"),
+            effort: None,
+            session: None,
+            origin: None,
+            rewind_at: None,
+            place: "Test.",
+            mode: "",
+            group: None,
+            hub: Some(&hub),
+        };
+        let mut member = member::start(&launch, 0, &tx).unwrap().proc;
+        member.send("Test the regular member path.", &Turn { model: None, effort: None, planning: false, suggest: None }).unwrap();
+        let mut session = String::new();
+        loop {
+            match rx.recv_timeout(std::time::Duration::from_secs(3)).unwrap().1 {
+                AgentEvent::Session(found) => session = found,
+                AgentEvent::TurnEnd { is_error, error, .. } => {
+                    assert!(!is_error, "{error}");
+                    break;
+                }
+                _ => (),
+            }
+        }
+        assert_eq!(effective(Some(&hub)).unwrap().1.unwrap().api_epoch(), epoch);
+        let side =
+            crate::harness::SideQuestion { session: &session, last_reply: "", active: false, human: "tester", history: &[], question: "Test the side path." };
+        let answer = (member::FEATURES.side_chat.unwrap().prepare)(&launch, side).unwrap().run().unwrap();
+        assert!(matches!(answer, crate::harness::SideAnswer::Text { text, limits, .. } if text == "local answer" && limits.is_empty()));
+        assert_eq!(hub.api_spend.limits("ann", "gpt-5.4").unwrap().requests.remaining, Some(17));
+        member.compact().unwrap();
+        let mut compacted = false;
+        loop {
+            match rx.recv_timeout(std::time::Duration::from_secs(3)).unwrap().1 {
+                AgentEvent::Compacted { .. } => compacted = true,
+                AgentEvent::TurnEnd { is_error, error, .. } => {
+                    assert!(compacted && !is_error, "{error}");
+                    break;
+                }
+                _ => (),
+            }
+        }
+        member.kill();
+        member.wait();
+        let limits = hub.api_spend.limits("ann", "gpt-5.4").unwrap();
+        assert_eq!(limits.requests.remaining, Some(13));
+        assert_eq!(limits.tokens.remaining, Some(42_000));
+        server.join().unwrap();
+        assert_eq!(hub.api_spend.group().api.requests, 3);
+        assert!(api_key::Saved::remove(home.path()).unwrap());
+        assert!(login.access(&stop).is_err());
+        assert!(effective(Some(&hub)).unwrap().1.is_err());
+        assert!(!hub.api_spend.is_api());
+        assert_eq!(hub.api_spend.group().api.requests, 3);
+
+        hub.openai_selection.lock().unwrap().test_api.as_mut().unwrap().env = Some("fake-environment-key".into());
+        let mut first = effective(Some(&hub)).unwrap().1.unwrap();
+        let mut second = effective(Some(&hub)).unwrap().1.unwrap();
+        let mut posts = Vec::new();
+        hub.read(|s| s.recent(10, &mut posts)).unwrap();
+        assert!(posts.is_empty(), "selecting a key alone must not show the charge notice");
+        stop.store(true, std::sync::atomic::Ordering::Release);
+        assert!(first.access(&stop).is_err());
+        stop.store(false, std::sync::atomic::Ordering::Release);
+        assert!(first.access(&stop).is_ok());
+        assert!(second.access(&stop).is_ok());
+        hub.read(|s| s.recent(10, &mut posts)).unwrap();
+        assert_eq!(posts.len(), 1);
+        assert_eq!(posts[0].body, API_NOTICE);
+
+        hub.openai_selection.lock().unwrap().test_api.as_mut().unwrap().env = Some("fake-replacement-key".into());
+        let mut replacement = effective(Some(&hub)).unwrap().1.unwrap();
+        assert_ne!(first.api_epoch(), replacement.api_epoch());
+        assert!(second.access(&stop).is_err());
+        assert!(replacement.access(&stop).is_ok());
+        posts.clear();
+        hub.read(|s| s.recent(10, &mut posts)).unwrap();
+        assert_eq!(posts.len(), 1, "one charge notice per run, even after a key change");
+
+        let (url, proxy_login) = effective_at(Some(&hub), Some(("http://127.0.0.1:1/v1".into(), Some("fake-plan-proxy-token".into())))).unwrap();
+        let mut proxy_login = proxy_login.unwrap();
+        assert_eq!(url, "http://127.0.0.1:1/v1");
+        assert_eq!(proxy_login.route(), Route::Plan);
+        assert_eq!(proxy_login.access(&stop).unwrap(), "fake-plan-proxy-token");
+        assert!(!hub.api_spend.is_api());
+        assert!(replacement.access(&stop).is_err(), "the old API login must not start a request");
     }
 }

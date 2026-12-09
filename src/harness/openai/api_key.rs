@@ -29,6 +29,11 @@ const MAX_MODELS: usize = 8 << 20;
 const IDLE: Duration = Duration::from_secs(30);
 pub const ENV: &str = "OPENAI_API_KEY";
 
+pub(crate) fn changed_at() -> Option<(std::time::SystemTime, u64)> {
+    let meta = std::fs::metadata(crate::paths::collab_home().ok()?.join(FILE)).ok()?;
+    Some((meta.modified().ok()?, meta.len()))
+}
+
 /// A secret. Do not include it in errors or debug output.
 #[derive(Deserialize, Serialize)]
 #[serde(try_from = "String")]
@@ -46,6 +51,11 @@ impl ApiKey {
 
     pub fn with_epoch(self, epoch: u64) -> Box<dyn Login> {
         Box::new(SelectedKey(self, epoch))
+    }
+
+    pub(super) fn fingerprint(&self) -> [u8; 32] {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(self.0.as_bytes()).into()
     }
 }
 
@@ -175,7 +185,7 @@ pub fn check_and_save(home: &Path, key: ApiKey, stop: &AtomicBool) -> Result<Che
     check_and_save_at(home, key, SERVICE, stop)
 }
 
-fn check_and_save_at(home: &Path, mut key: ApiKey, url: &str, stop: &AtomicBool) -> Result<Checked, String> {
+pub(crate) fn check_and_save_at(home: &Path, mut key: ApiKey, url: &str, stop: &AtomicBool) -> Result<Checked, String> {
     // developers.openai.com/api/reference/python/resources/models/methods/list
     #[derive(Deserialize)]
     struct Listed {

@@ -855,6 +855,10 @@ impl Signed {
         self.rec.scopes.iter().any(|scope| scope == DIRECT)
     }
 
+    pub(super) fn still_current(&self) -> Result<bool, Failure> {
+        Ok(self.store.read()?.is_some_and(|r| r.access_token.is_some() && r.subject == self.rec.subject && r.signed_in_at == self.rec.signed_in_at))
+    }
+
     fn before_api_at(store: Store) -> Result<Option<Self>, Failure> {
         match store.read()? {
             Some(rec) if rec.access_token.is_some() => Ok(Some(Self { store, rec })),
