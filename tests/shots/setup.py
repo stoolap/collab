@@ -225,12 +225,12 @@ def shot(binary, out, front, choices_only):
             ctl(f"type {json.dumps(attempt['redirect_uri'][0] + '?' + query)}")
             ctl("key Return")
 
-        sign_in = ["key Return", *expect("Sign in ·"), "shot signin", "key Return", *pause()]
+        sign_in = ["key o", *expect("Sign in ·"), "shot signin", "key Return", *pause()]
         if not terminal:
             sign_in += [browse, *pause()]
         try:
             if choices_only:
-                home = run("cancel", [*expect("Not installed"), "shot choices", "key Return", *expect("Sign in ·"), "shot signin",
+                home = run("cancel", [*expect("Not installed"), "shot choices", "key o", *expect("Sign in ·"), "shot signin",
                                       "key Escape", *expect("Not installed"), "key Escape"])
                 pristine(home)
                 home.mkdir(exist_ok=True)
@@ -246,7 +246,7 @@ def shot(binary, out, front, choices_only):
                 assert not server.paths, server.paths
                 return
 
-            home = run("cancel", [*expect("Not installed"), "shot choices", "key Return", *expect("Sign in ·"), "key Escape",
+            home = run("cancel", [*expect("Not installed"), "shot choices", "key o", *expect("Sign in ·"), "key Escape",
                                   *expect("Not installed"), "shot back"])
             pristine(home)
             assert not server.paths, server.paths

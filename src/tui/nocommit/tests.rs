@@ -173,7 +173,7 @@ fn the_keys_and_both_front_ends_say_the_choice() {
     let text: Vec<String> = terminal_lines(&shown).iter().map(|l| l.to_string()).collect();
     let text = text.join("\n");
     assert!(text.contains("/w/p is not a git repository.") && text.contains(UNTRACKED), "{text}");
-    assert!(text.contains("Enter  Create a git repository and the first commit") && text.contains("S  Work in the shared directory"), "{text}");
+    assert!(text.contains("Enter  Create a git repository and the first commit") && text.contains("(S) Work in the shared directory    Esc  Exit"), "{text}");
     let shown = Shown { missing: Missing::Commit, untracked: false, ..shown };
     let text: Vec<String> = terminal_lines(&shown).iter().map(|l| l.to_string()).collect();
     assert!(!text.iter().any(|l| l == UNTRACKED) && text.iter().any(|l| l == "Enter  Create the first commit"));

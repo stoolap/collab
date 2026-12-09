@@ -314,7 +314,7 @@ fn terminal_lines(shown: &Shown) -> Vec<Line<'static>> {
         lines.extend(["Creating the first commit…".into(), "Esc  Cancel".into()]);
     } else {
         lines.push(Line::styled(format!("Enter  {}", shown.missing.create()), Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)));
-        lines.push(format!("S  {SHARE}    Esc  Exit").into());
+        lines.push(format!("(S) {SHARE}    Esc  Exit").into());
         lines.push(Line::default());
         lines.push(Line::styled(SHARED_NOTE, Style::default().add_modifier(Modifier::DIM)));
     }

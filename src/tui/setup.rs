@@ -114,10 +114,12 @@ impl Route {
         }
     }
 
-    fn start(&self) -> Option<(&'static str, Action)> {
+    /// The route's key, label and action, when it can start. Neither is the
+    /// default: Enter rechecks.
+    fn start(&self) -> Option<(char, &'static str, Action)> {
         match self {
-            Self::Claude(ClaudeStatus::Ready) => Some(("Start with Claude Code", Action::Claude)),
-            Self::Provider(p, _) => Some(("Continue with OpenAI", Action::Provider(*p))),
+            Self::Claude(ClaudeStatus::Ready) => Some(('C', "Start with Claude Code", Action::Claude)),
+            Self::Provider(p, _) => Some(('O', "Continue with OpenAI", Action::Provider(*p))),
             _ => None,
         }
     }
@@ -363,13 +365,7 @@ fn terminal_body(routes: &[Route], checking: bool, step: &Step, area: Rect) -> (
             if checking {
                 lines.push("Checking…".into());
             } else {
-                let mut choices = routes.iter().filter_map(Route::start).map(|(label, action)| {
-                    if matches!(action, Action::Claude) {
-                        Span::raw(format!("C  {label}"))
-                    } else {
-                        Span::styled(format!("Enter  {label}"), Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD))
-                    }
-                });
+                let mut choices = routes.iter().filter_map(Route::start).map(|(key, label, _)| Span::raw(format!("({key}) {label}")));
                 if let Some(first) = choices.next() {
                     if let Some(second) = choices.next() {
                         if first.width() + 4 + second.width() <= usize::from(area.width) {
@@ -382,11 +378,13 @@ fn terminal_body(routes: &[Route], checking: bool, step: &Step, area: Rect) -> (
                     }
                 }
             }
-            lines.push("R  Recheck    Esc  Exit".into());
+            // the default, what Enter does
+            lines
+                .push(Line::from(vec![Span::styled("(R) Recheck", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)), Span::raw("    Esc  Exit")]));
         }
         Step::SignIn(_) => {}
         Step::Loading(..) => lines.extend(["Checking models…".into(), "Esc  Back".into()]),
-        Step::Error(_, error) => lines.extend([error.clone().into(), "R  Retry    Esc  Back".into()]),
+        Step::Error(_, error) => lines.extend([error.clone().into(), "(R) Retry    Esc  Back".into()]),
         Step::Models(models, i) => lines.extend([
             "Choose a model for your first member.".into(),
             format!("{} ({}/{})", models[*i].display_name, *i + 1, models.len()).into(),
@@ -479,8 +477,9 @@ fn key_action(step: &mut Step, key: event::KeyEvent, copy: impl FnOnce(&str)) ->
         KeyCode::Esc => Some(Action::Back),
         KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => Some(Action::Exit),
         KeyCode::Char('c' | 'C') if matches!(step, Step::Routes) => Some(Action::Claude),
+        KeyCode::Char('o' | 'O') if matches!(step, Step::Routes) => Provider::ALL.first().copied().map(Action::Provider),
         KeyCode::Char('r' | 'R') => Some(if matches!(step, Step::Error(..)) { Action::Retry } else { Action::Recheck }),
-        KeyCode::Enter if matches!(step, Step::Routes) => Provider::ALL.first().copied().map(Action::Provider),
+        KeyCode::Enter if matches!(step, Step::Routes) => Some(Action::Recheck),
         KeyCode::Enter => Some(Action::Confirm),
         KeyCode::Up => Some(Action::Move(false)),
         KeyCode::Down => Some(Action::Move(true)),
@@ -524,12 +523,11 @@ fn tern(session: &mut Session<Msg>) -> io::Result<Start> {
                         if checking {
                             body = body.child(ui::text("Checking…").key("checking"));
                         } else {
-                            for (i, (label, action)) in routes.iter().filter_map(Route::start).enumerate() {
-                                let button = ui::button(label).key(format!("start-{i}")).on_click(Msg::Setup(action));
-                                buttons =
-                                    buttons.child(if matches!(action, Action::Provider(_)) { button.variant(ui::ButtonVariant::Primary) } else { button });
+                            for (i, (_, label, action)) in routes.iter().filter_map(Route::start).enumerate() {
+                                buttons = buttons.child(ui::button(label).key(format!("start-{i}")).on_click(Msg::Setup(action)));
                             }
-                            buttons = buttons.child(ui::button("Recheck").key("recheck").on_click(Msg::Setup(Action::Recheck)));
+                            buttons =
+                                buttons.child(ui::button("Recheck").key("recheck").variant(ui::ButtonVariant::Primary).on_click(Msg::Setup(Action::Recheck)));
                         }
                     }
                     Step::Loading(..) => body = body.child(ui::text("Checking models…").key("loading")),
@@ -604,14 +602,34 @@ mod tests {
             let rows: Vec<String> = frame.buffer.content.as_chunks::<80>().0.iter().map(|row| row.iter().map(|cell| cell.symbol()).collect()).collect();
             let version = concat!("v", env!("CARGO_PKG_VERSION"));
             let v = rows.iter().position(|row| row.trim() == version).unwrap();
-            let keys = rows.iter().position(|row| row.contains("R  Recheck    Esc  Exit")).unwrap();
+            let keys = rows.iter().position(|row| row.contains("(R) Recheck    Esc  Exit")).unwrap();
             assert!(frame.buffer.content[..80 * v].iter().any(|cell| matches!(cell.fg, Color::Rgb(..))));
             assert!(rows[v + 1..keys].iter().any(|row| row.contains(installed)));
             assert!(rows[v + 1..keys].iter().any(|row| row.contains(ready)));
-            assert!(rows[v + 1..keys].iter().any(|row| row.contains("Enter  Continue with OpenAI")));
+            assert!(rows[v + 1..keys].iter().any(|row| row.contains("(O) Continue with OpenAI")));
+            let claude = rows[v + 1..keys].iter().any(|row| row.contains("(C) Start with Claude Code    (O) Continue with OpenAI"));
+            assert_eq!(claude, matches!(routes[0], Route::Claude(ClaudeStatus::Ready)), "{rows:#?}");
+            // no route is the default: only Recheck, what Enter does, stands out
+            let cyan: String = frame.buffer.content.iter().filter(|cell| cell.fg == Color::Cyan).map(|cell| cell.symbol()).collect();
+            assert_eq!(cyan, "(R) Recheck");
             assert_eq!(rows[v].find(version), Some((80 - version.len()) / 2));
             let first = rows.iter().position(|row| !row.trim().is_empty()).unwrap();
             assert!(first.abs_diff(23 - keys) <= 1, "{rows:#?}");
+        }
+    }
+
+    #[test]
+    fn c_starts_claude_code_o_openai_and_enter_rechecks() {
+        let key = |c| event::KeyEvent::new(c, KeyModifiers::NONE);
+        let mut step = Step::Routes;
+        for code in [KeyCode::Char('c'), KeyCode::Char('C')] {
+            assert!(matches!(key_action(&mut step, key(code), |_| {}), Some(Action::Claude)));
+        }
+        for code in [KeyCode::Char('o'), KeyCode::Char('O')] {
+            assert!(matches!(key_action(&mut step, key(code), |_| {}), Some(Action::Provider(Provider::Codex))));
+        }
+        for code in [KeyCode::Enter, KeyCode::Char('r'), KeyCode::Char('R')] {
+            assert!(matches!(key_action(&mut step, key(code), |_| {}), Some(Action::Recheck)));
         }
     }
 
