@@ -578,7 +578,7 @@ impl Login for EndsAfterOne {
 #[test]
 fn signing_in_with_an_api_key_does_not_resume_a_waiting_plan_request() {
     let home = tempfile::tempdir().unwrap();
-    let db = stoolap::Database::open("memory://").unwrap();
+    let db = stoolap::Database::open_in_memory().unwrap();
     crate::store::init_schema(&db).unwrap();
     let hub = Arc::new(crate::runtime::hub::Hub::new(Session::new(db).unwrap()).unwrap());
     let stop = AtomicBool::new(false);

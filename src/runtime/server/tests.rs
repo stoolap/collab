@@ -290,7 +290,7 @@ fn a_git_whose_group_cannot_be_ended_is_left_with_its_group_named() {
 
 #[test]
 fn a_job_goes_to_its_role_first_and_the_others_without_one() {
-    let db = Database::open("memory://").unwrap();
+    let db = Database::open_in_memory().unwrap();
     store::init_schema(&db).unwrap();
     let s = Session::new(db).unwrap();
     let names = ["ann", "bob", "cy", "dee"].map(String::from).to_vec();
@@ -320,7 +320,7 @@ fn a_job_goes_to_its_role_first_and_the_others_without_one() {
 
 #[test]
 fn at_equal_load_a_warm_openai_writer_precedes_a_cold_claude_writer() {
-    let db = Database::open("memory://").unwrap();
+    let db = Database::open_in_memory().unwrap();
     store::init_schema(&db).unwrap();
     let hub = Hub::new(Session::new(db.clone()).unwrap()).unwrap();
     let s = Session::new(db).unwrap();

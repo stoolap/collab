@@ -539,7 +539,7 @@ fn an_interrupted_fold_does_not_advance_totals_or_watermark() {
 /// request is known, though it starts before the cut.
 #[test]
 fn a_span_is_known_past_its_member_s_newest_folded_request() {
-    let db = Database::open("memory://").unwrap();
+    let db = Database::open_in_memory().unwrap();
     init_schema(&db).unwrap();
     init(&db).unwrap();
     let t = chrono::Utc::now();

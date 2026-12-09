@@ -250,7 +250,7 @@ fn names() {
 
 #[test]
 fn online_shows_what_each_member_does() {
-    let db = stoolap::Database::open("memory://").unwrap();
+    let db = stoolap::Database::open_in_memory().unwrap();
     crate::store::init_schema(&db).unwrap();
     let hub = Hub::new(Session::new(db).unwrap()).unwrap();
     hub.join("alice");
@@ -282,7 +282,7 @@ fn online_shows_what_each_member_does() {
 #[test]
 #[ignore]
 fn online_cost() {
-    let db = stoolap::Database::open("memory://").unwrap();
+    let db = stoolap::Database::open_in_memory().unwrap();
     crate::store::init_schema(&db).unwrap();
     let hub = Hub::new(Session::new(db).unwrap()).unwrap();
     for (name, doing, role) in [("alice", "Bash cargo test", Some(Role::Writer)), ("bob", "idle", Some(Role::Reviewer)), ("carol", "", None)] {
@@ -305,7 +305,7 @@ fn online_cost() {
 
 #[test]
 fn approvals_outlive_a_restart() {
-    let db = stoolap::Database::open("memory://").unwrap();
+    let db = stoolap::Database::open_in_memory().unwrap();
     crate::store::init_schema(&db).unwrap();
     let hub = Hub::new(Session::new(db.clone()).unwrap()).unwrap();
     hub.write(|s| s.add_task(1, "t", "alice", None, None)).unwrap();
@@ -459,7 +459,7 @@ fn a_change_is_read_once_due_and_never_once_reviewed() {
 
 #[test]
 fn a_pause_keeps_a_mentioned_wait_blocked_until_resume() {
-    let db = stoolap::Database::open("memory://").unwrap();
+    let db = stoolap::Database::open_in_memory().unwrap();
     crate::store::init_schema(&db).unwrap();
     let hub = std::sync::Arc::new(Hub::new(Session::new(db).unwrap()).unwrap());
     let slot = hub.join("alice").unwrap();
