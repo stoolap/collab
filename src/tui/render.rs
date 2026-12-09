@@ -527,14 +527,14 @@ pub(crate) fn k(n: u64) -> String {
 /// sign's two columns in it), the text in the normal colour, or in a
 /// language collab knows (`lang`) in its colours; a line around the change
 /// grey.
-pub(super) fn diff_line(mark: Mark, l: String, w: usize, lang: Option<crate::syntax::Lang>) -> Line<'static> {
+pub(super) fn diff_line(mark: Mark, l: String, w: usize, lang: Option<crate::text::syntax::Lang>) -> Line<'static> {
     let (sign, sign_fg, bg) = match mark {
         Mark::At => return Line::styled(l, Style::default().fg(Color::Cyan)),
         // a context line of known code in its colours, as Claude Code's, on no ground
         Mark::Same => {
             let mut spans = vec![Span::raw("  ")];
             match lang {
-                Some(lang) => spans.extend(crate::syntax::highlight(lang, &l, Style::default())),
+                Some(lang) => spans.extend(crate::text::syntax::highlight(lang, &l, Style::default())),
                 None => spans.push(Span::styled(l, Style::default().fg(Color::Gray))),
             }
             return Line::from(spans);
@@ -545,7 +545,7 @@ pub(super) fn diff_line(mark: Mark, l: String, w: usize, lang: Option<crate::syn
     let ground = Style::default().bg(bg);
     let mut spans = vec![Span::styled(sign, ground.fg(sign_fg))];
     match lang {
-        Some(lang) => spans.extend(crate::syntax::highlight(lang, &l, ground)),
+        Some(lang) => spans.extend(crate::text::syntax::highlight(lang, &l, ground)),
         None => spans.push(Span::styled(l, ground)),
     }
     // padded by cells, not chars: a wide character takes two

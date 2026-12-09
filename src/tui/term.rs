@@ -41,7 +41,7 @@ impl App {
         let dim = Style::default().fg(Color::DarkGray);
         let open = self.opened.contains(&i);
         let ToolLine { name, target, size, why } = tool_line(&e.text);
-        let lang = crate::syntax::lang(target);
+        let lang = crate::text::syntax::lang(target);
         let out = output(&e.detail);
         // a failure's last lines show in its body: its head does not say
         // the error again
@@ -723,7 +723,7 @@ fn numbered(h: &tern_sdk::ui::Hunk) -> Vec<(Option<u64>, Mark, &str)> {
 /// An edit's lines numbered as in its file, `w` wide, the first `n` of
 /// them, a long one cut or, `whole`, its rest on the rows under its text;
 /// and how many it has. Its card and its box both draw them.
-pub(super) fn edit_lines(diff: &[(Mark, String)], w: usize, lang: Option<crate::syntax::Lang>, n: usize, whole: bool) -> (Vec<Line<'static>>, usize) {
+pub(super) fn edit_lines(diff: &[(Mark, String)], w: usize, lang: Option<crate::text::syntax::Lang>, n: usize, whole: bool) -> (Vec<Line<'static>>, usize) {
     let dim = Style::default().fg(Color::DarkGray);
     let hunks = diff_hunks(diff);
     // the numbers' column as wide as the largest of them, as Claude Code's
@@ -807,7 +807,7 @@ fn native_lines(e: &Entry, w: usize) -> Option<Vec<Vec<Span<'static>>>> {
                 }
                 for (num, mark, text) in numbered(h) {
                     let mut spans =
-                        super::diff_line(mark, cut(text, w.saturating_sub(digits + 3)), w.saturating_sub(digits + 1), crate::syntax::lang(&f.path)).spans;
+                        super::diff_line(mark, cut(text, w.saturating_sub(digits + 3)), w.saturating_sub(digits + 1), crate::text::syntax::lang(&f.path)).spans;
                     spans.insert(0, Span::styled(num.map_or(" ".repeat(digits + 1), |n| format!("{n:>digits$} ")), dim));
                     out.push(spans);
                 }

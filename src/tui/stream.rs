@@ -371,7 +371,7 @@ impl App {
         }
         // an edit shows its first changed lines; Enter opens them all
         let indent = " ".repeat(6 + who_w + 3);
-        let lang = crate::syntax::lang(tsp::tool_line(&e.text).target);
+        let lang = crate::text::syntax::lang(tsp::tool_line(&e.text).target);
         for (mark, l) in e.diff.iter().take(DIFF_LINES) {
             let l: String = l.chars().take(body_w.saturating_sub(2)).collect();
             let mut line = diff_line(*mark, l, body_w, lang);

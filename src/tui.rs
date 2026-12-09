@@ -39,8 +39,9 @@ use crate::harness;
 use crate::hub::{self, About, Hub, Posted, Role, SYSTEM, cut, elapsed, for_each_mention, valid_name};
 use crate::paths::Paths;
 use crate::prompt::Prompt;
+use crate::server;
 use crate::store::{self, HeldKind, Paid, Refusal};
-use crate::{md, server};
+use crate::text::md;
 
 mod ci;
 mod commands;

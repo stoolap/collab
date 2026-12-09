@@ -475,7 +475,7 @@ fn a_long_edit_line_goes_on_by_cells_in_its_colours() {
     assert!(lines.len() == 4 && lines.iter().all(|l| l.width() == 30), "{lines:?}");
     // a string a row break cuts keeps its colour on the next row
     let diff = vec![(Mark::Add, format!("let s = \"{}\";", "word ".repeat(10)))];
-    let lang = crate::syntax::lang("a.rs");
+    let lang = crate::text::syntax::lang("a.rs");
     let (lines, _) = term::edit_lines(&diff, 30, lang, usize::MAX, true);
     let fg = |l: &Line, word: &str| l.spans.iter().find(|s| s.content.contains(word)).and_then(|s| s.style.fg);
     assert!(fg(&lines[0], "word").is_some() && fg(&lines[1], "word") == fg(&lines[0], "word"), "{lines:?}");
@@ -2144,13 +2144,13 @@ fn an_edit_shows_only_the_lines_it_changes() {
     assert_eq!((s.len(), s[0].content.as_ref(), s[0].style.fg), (1, " +3", Some(Color::Green)));
     assert_eq!(stat_spans("+0 −2")[0].style.fg, Some(Color::Red));
     // a context line of known code in its colours too, on no ground
-    let l = diff_line(Mark::of(' '), "let x".into(), 20, crate::syntax::lang("a.rs"));
+    let l = diff_line(Mark::of(' '), "let x".into(), 20, crate::text::syntax::lang("a.rs"));
     let word = l.spans.iter().find(|s| s.content == "let").unwrap_or_else(|| panic!("{l:?}"));
     assert_eq!((word.style.fg, word.style.bg), (Some(Color::LightMagenta), None));
     // a wide character takes two cells: the ground still ends at the width
     assert_eq!(diff_line(Mark::of('+'), "日本".into(), 20, None).width(), 20);
     // in a language collab knows, its colours on the same ground, as wide
-    let l = diff_line(Mark::of('+'), "let x".into(), 20, crate::syntax::lang("a.rs"));
+    let l = diff_line(Mark::of('+'), "let x".into(), 20, crate::text::syntax::lang("a.rs"));
     let word = l.spans.iter().find(|s| s.content == "let").unwrap();
     assert_eq!((l.width(), word.style.fg, word.style.bg), (20, Some(Color::LightMagenta), Some(ADD_BG)));
 }

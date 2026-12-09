@@ -19,7 +19,6 @@ pub mod hub;
 pub mod ipc;
 pub mod log;
 pub mod mcp;
-pub mod md;
 mod move_lines;
 pub mod paths;
 pub mod proc;
@@ -29,7 +28,7 @@ pub mod server;
 pub mod shell;
 pub mod shim;
 pub mod store;
-pub mod syntax;
+pub mod text;
 pub mod tui;
 pub mod update;
 

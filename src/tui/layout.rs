@@ -179,7 +179,7 @@ impl App {
                 Kind::Mine | Kind::Post { .. } | Kind::Text => md::render(body, w, Style::default()).into_iter().map(Line::from).collect::<Vec<_>>().into(),
                 _ => {
                     // an edit numbered and whole, as its card opened
-                    let lang = crate::syntax::lang(tsp::tool_line(&e.text).target);
+                    let lang = crate::text::syntax::lang(tsp::tool_line(&e.text).target);
                     let mut lines = term::edit_lines(&e.diff, w, lang, usize::MAX, true).0;
                     lines.extend(body.lines().map(|l| Line::raw(l.to_owned())));
                     lines.into()

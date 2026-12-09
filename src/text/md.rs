@@ -45,7 +45,7 @@ pub fn render(text: &str, width: usize, base: Style) -> Vec<MdLine> {
                 None => Some(line.len() - trimmed.len()),
             };
             // its first word: ```rust,ignore and ```rust title=x are Rust
-            lang = word.split([' ', ',']).next().and_then(crate::syntax::lang);
+            lang = word.split([' ', ',']).next().and_then(super::syntax::lang);
             continue;
         }
         if let Some(indent) = fence {
@@ -54,7 +54,7 @@ pub fn render(text: &str, width: usize, base: Style) -> Vec<MdLine> {
             for piece in split_width(code, width - 2) {
                 let mut row = vec![bar.clone()];
                 match lang {
-                    Some(lang) => row.extend(crate::syntax::highlight(lang, &piece, base)),
+                    Some(lang) => row.extend(super::syntax::highlight(lang, &piece, base)),
                     None => row.push(Span::styled(piece, base.fg(CODE))),
                 }
                 out.push(row);

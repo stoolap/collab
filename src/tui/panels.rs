@@ -271,7 +271,7 @@ impl App {
             let mut line = match num {
                 None => hunk_head(&text),
                 Some(num) => {
-                    let mut line = diff_line(Mark::of(mark), text, (right.width as usize).saturating_sub(2 + digits + 1), crate::syntax::lang(path));
+                    let mut line = diff_line(Mark::of(mark), text, (right.width as usize).saturating_sub(2 + digits + 1), crate::text::syntax::lang(path));
                     line.spans.insert(0, Span::styled(format!("{num:>digits$} "), dim));
                     line
                 }
@@ -584,7 +584,7 @@ impl App {
                     lines.push(match num {
                         None => hunk_head(&text),
                         Some(n) => {
-                            let mut line = diff_line(Mark::of(mark), text, (right.width as usize).saturating_sub(digits + 3), crate::syntax::lang(path));
+                            let mut line = diff_line(Mark::of(mark), text, (right.width as usize).saturating_sub(digits + 3), crate::text::syntax::lang(path));
                             line.spans.insert(0, Span::styled(format!("{n:>digits$} "), dim));
                             line
                         }
