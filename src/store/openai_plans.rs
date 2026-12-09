@@ -18,7 +18,7 @@ fn openai_store_plans_keep_their_indexes_on_disk() {
     let dsn = format!("file://{}", dir.path().join("db").display());
     {
         let db = Database::open(&dsn).unwrap();
-        openai_rename::old_schema(&db);
+        openai_migration::old_schema(&db);
         for sql in [
             "INSERT INTO calls (session, call, tool, status) VALUES ('s1', 'c1', 'shell', 'started')",
             "INSERT INTO native_items (session, item) VALUES ('s1', '{}')",
@@ -29,7 +29,7 @@ fn openai_store_plans_keep_their_indexes_on_disk() {
         ] {
             db.execute(sql, ()).unwrap();
         }
-        openai_rename::init(&db, dir.path()).unwrap();
+        openai_migration::init(&db, dir.path()).unwrap();
         db.close().unwrap();
     }
     let db = Database::open(&dsn).unwrap();

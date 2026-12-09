@@ -1146,11 +1146,11 @@ fn a_migrated_disk_session_replays_its_raw_items_and_cache_key() {
         return;
     }
     use super::super::turn::tests::{answer, server_on};
-    use crate::store::openai_rename;
+    use crate::store::openai_migration;
     let disk = tempfile::tempdir().unwrap();
     let dsn = format!("file://{}", disk.path().join("db").display());
     let legacy = stoolap::Database::open(&dsn).unwrap();
-    openai_rename::old_schema(&legacy);
+    openai_migration::old_schema(&legacy);
     let session = "native-saved";
     let item = r#"{ "type":"reasoning", "id":"rs_test", "encrypted_content":"unchanged", "summary":[] }"#;
     legacy.execute("INSERT INTO sessions (name, session) VALUES ('ann', $1)", (session,)).unwrap();
@@ -1159,7 +1159,7 @@ fn a_migrated_disk_session_replays_its_raw_items_and_cache_key() {
     drop(legacy);
 
     let db = stoolap::Database::open(&dsn).unwrap();
-    openai_rename::init(&db, disk.path()).unwrap();
+    openai_migration::init(&db, disk.path()).unwrap();
     let saved = Session::new(db.clone()).unwrap().saved_session("ann").unwrap().unwrap().0;
     assert_eq!(saved, session);
     let (url, got) = server_on(vec![Some(answer("continued"))], true);

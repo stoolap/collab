@@ -63,7 +63,7 @@ pub(crate) const FEATURES: Features = Features {
 /// "openai/", or its old alias: a session begun on either goes on
 /// with the same bytes (task 1039).
 fn slug(model: &str) -> &str {
-    model.strip_prefix(FEATURES.prefix).or_else(|| model.strip_prefix(crate::store::openai_rename::OLD_MODEL)).unwrap_or(model)
+    model.strip_prefix(FEATURES.prefix).or_else(|| model.strip_prefix(crate::store::openai_migration::OLD_MODEL)).unwrap_or(model)
 }
 
 /// How a session begun here is named. It keeps the old name: OpenAI gets

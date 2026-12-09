@@ -30,9 +30,9 @@ use serde_json::value::RawValue;
 use stoolap::{Database, Result, Row, Rows, Statement, Value};
 
 mod openai;
+pub(crate) mod openai_migration;
 #[cfg(test)]
 mod openai_plans;
-pub(crate) mod openai_rename;
 pub mod openai_retention;
 mod query;
 mod rename_backup;

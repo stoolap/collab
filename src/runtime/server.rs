@@ -152,7 +152,7 @@ pub fn start(paths: &Paths) -> io::Result<(Arc<Hub>, Server)> {
     // which project the data is of, read as `ls ~/.collab/*/*/root`
     std::fs::write(paths.data.join("root"), format!("{}\n", paths.root.display()))?;
     let db = open(paths)?;
-    store::openai_rename::init(&db, &paths.data)?;
+    store::openai_migration::init(&db, &paths.data)?;
     let session = Session::new(db.clone()).map_err(other)?;
     // the OpenAI members' commands collab died under, before any resumes
     if let Err(e) = crate::harness::openai::group::sweep(&session) {

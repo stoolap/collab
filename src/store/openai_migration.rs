@@ -258,7 +258,7 @@ mod tests {
         drop(db);
 
         let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "store::openai_rename::tests::interrupt_after_index_drop"])
+            .args(["--exact", "store::openai_migration::tests::interrupt_after_index_drop"])
             .env("COLLAB_TEST_RENAME_INTERRUPT", data.path())
             .status()
             .unwrap();

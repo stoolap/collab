@@ -115,7 +115,7 @@ impl Kind {
     /// other, "anthropic/…" or a bare "opus", Claude Code (semih #7321).
     pub fn of(model: Option<&str>) -> Kind {
         match model {
-            Some(m) if m.starts_with(crate::store::openai_rename::OLD_MODEL) => Kind::OpenAi,
+            Some(m) if m.starts_with(crate::store::openai_migration::OLD_MODEL) => Kind::OpenAi,
             Some(m) => Self::ALL.into_iter().find(|k| m.starts_with(k.features().prefix)).unwrap_or_default(),
             None => Kind::Claude,
         }
@@ -125,7 +125,7 @@ impl Kind {
 /// A model as collab runs it for OpenAI: the wrapper's "codex/X" (task
 /// 1030) and the old OpenAI alias are "openai/X"; any other is itself.
 pub fn openai_of(model: &str) -> std::borrow::Cow<'_, str> {
-    match model.strip_prefix(WRAPPER.prefix).or_else(|| model.strip_prefix(crate::store::openai_rename::OLD_MODEL)) {
+    match model.strip_prefix(WRAPPER.prefix).or_else(|| model.strip_prefix(crate::store::openai_migration::OLD_MODEL)) {
         Some(name) => format!("{}{name}", openai::member::FEATURES.prefix).into(),
         None => model.into(),
     }
