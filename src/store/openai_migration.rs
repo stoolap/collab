@@ -214,9 +214,13 @@ impl Settings {
 }
 
 /// Puts `path`'s bytes on the disk. Windows flushes a file only through
-/// a handle that may write it.
+/// a handle that may write it; elsewhere a read-only file flushes too.
 fn sync_file(path: &Path) -> io::Result<()> {
-    fs::OpenOptions::new().write(true).open(path)?.sync_all()
+    let mut open = fs::OpenOptions::new();
+    open.read(true);
+    #[cfg(windows)]
+    open.write(true);
+    open.open(path)?.sync_all()
 }
 
 #[cfg(test)]
@@ -365,6 +369,22 @@ mod tests {
         assert!(unrelated.is_dir() && empty.is_dir());
         assert_eq!(backups(data.path()).len(), 3);
         assert!(!data.path().join(PENDING).exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_read_only_models_file_still_lets_the_old_picks_go() {
+        use std::os::unix::fs::PermissionsExt;
+        let data = tempfile::tempdir().unwrap();
+        let models = data.path().join(PICKS);
+        fs::write(&models, "ann openai/test -\n").unwrap();
+        fs::set_permissions(&models, fs::Permissions::from_mode(0o444)).unwrap();
+        fs::write(data.path().join(OLD_PICKS), "ann native/test -\n").unwrap();
+        let settings = Settings::read(data.path()).unwrap();
+        assert!(settings.models.is_none() && settings.remove_picks);
+        settings.apply(data.path()).unwrap();
+        assert!(!data.path().join(OLD_PICKS).exists());
+        assert_eq!(fs::read_to_string(&models).unwrap(), "ann openai/test -\n");
     }
 
     #[test]

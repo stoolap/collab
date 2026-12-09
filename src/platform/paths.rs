@@ -259,10 +259,16 @@ pub fn collab_home() -> io::Result<PathBuf> {
     }
 }
 
-/// The user's home: HOME, else Windows' USERPROFILE. `std::env::home_dir`
-/// reads no HOME on Windows, so collab finds the home here only.
+/// The user's home: HOME, else Windows' USERPROFILE, else the account's
+/// home from `std::env::home_dir` (on Unix, the passwd entry).
+/// `std::env::home_dir` reads no HOME on Windows, so collab finds the home
+/// here only.
 pub fn user_home() -> Option<PathBuf> {
-    std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from)
+    home_of(|v| std::env::var_os(v), std::env::home_dir)
+}
+
+fn home_of(var: impl Fn(&str) -> Option<std::ffi::OsString>, account: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
+    var("HOME").or_else(|| var("USERPROFILE")).map(PathBuf::from).or_else(account)
 }
 
 /// Claude Code's program: claude when it is on PATH, as before; else
@@ -377,6 +383,23 @@ mod tests {
             assert!(p.data.join("db").exists());
         }
         unsafe { std::env::remove_var("COLLAB_HOME") };
+    }
+
+    #[test]
+    fn the_home_is_home_else_userprofile_else_the_account() {
+        let account = || Some(PathBuf::from("/account"));
+        let vars = |home: Option<&'static str>, profile: Option<&'static str>| {
+            move |v: &str| match v {
+                "HOME" => home.map(Into::into),
+                "USERPROFILE" => profile.map(Into::into),
+                _ => None,
+            }
+        };
+        assert_eq!(home_of(vars(Some("/h"), Some("/p")), account), Some("/h".into()));
+        assert_eq!(home_of(vars(None, Some("/p")), account), Some("/p".into()));
+        // no HOME on Unix: the passwd entry, as `std::env::home_dir` found it
+        assert_eq!(home_of(vars(None, None), account), Some("/account".into()));
+        assert_eq!(home_of(vars(None, None), || None), None);
     }
 
     #[test]
