@@ -423,11 +423,12 @@ fn recorded(data: &Path, name: &str, call: &str) -> io::Result<Option<Option<Rep
     Ok(found)
 }
 
-/// Adds a line for `call`, synced. A last line a crash cut is dropped
-/// first: it was never whole, and the start line of its call before it
-/// still says the call was running.
 /// One record write at a time: each reads the end it writes at.
 static RECORDING: Mutex<()> = Mutex::new(());
+
+/// The lines a member's record keeps when it has twice as many: the last
+/// calls only, as Claude Code asks again only for a call of its turn.
+const KEPT_LINES: usize = 64;
 
 /// Keep `call`'s start (`reply` None) or reply; `stop` ends the wait for
 /// the turn to write, and then no line is written. A start is not kept
@@ -440,6 +441,11 @@ fn record(data: &Path, name: &str, call: &str, reply: Option<&Reply>, stop: &Ato
     write_record(data, name, call, reply)
 }
 
+/// Adds a line for `call`, synced. A last line a crash cut is dropped
+/// first: it was never whole, and the start line of its call before it
+/// still says the call was running. A record of 2 × KEPT_LINES lines is
+/// written again with its last KEPT_LINES and the new one, then renamed
+/// over the old.
 fn write_record(data: &Path, name: &str, call: &str, reply: Option<&Reply>) -> io::Result<()> {
     use std::io::{Seek, SeekFrom};
     let path = calls_file(data, name);
@@ -453,12 +459,26 @@ fn write_record(data: &Path, name: &str, call: &str, reply: Option<&Reply>) -> i
     let mut text = Vec::new();
     f.read_to_end(&mut text)?;
     let whole = text.iter().rposition(|&c| c == b'\n').map_or(0, |end| end + 1);
+    let mut line = serde_json::to_vec(&Ran { call: call.to_owned(), reply: reply.cloned() })?;
+    line.push(b'\n');
+    let mut ends = text[..whole].iter().enumerate().rev().filter(|(_, c)| **c == b'\n').map(|(at, _)| at);
+    // the end of the line before the last KEPT_LINES, once there are 2 × KEPT_LINES
+    if let Some(end) = ends.nth(KEPT_LINES).filter(|_| ends.nth(KEPT_LINES - 2).is_some()) {
+        drop(f);
+        text.truncate(whole);
+        text.drain(..=end);
+        text.extend_from_slice(&line);
+        let next = path.with_extension("calls.next");
+        let mut n = fs::File::create(&next)?;
+        n.write_all(&text)?;
+        n.sync_all()?;
+        fs::rename(&next, &path)?;
+        return sync_parent(&path);
+    }
     if whole < text.len() {
         f.set_len(whole as u64)?;
     }
     f.seek(SeekFrom::Start(whole as u64))?;
-    let mut line = serde_json::to_vec(&Ran { call: call.to_owned(), reply: reply.cloned() })?;
-    line.push(b'\n');
     f.write_all(&line)?;
     f.sync_all()
 }

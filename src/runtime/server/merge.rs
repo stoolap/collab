@@ -126,7 +126,6 @@ pub fn merge_on_ready(hub: Arc<Hub>, paths: Paths) -> io::Result<thread::JoinHan
     })
 }
 
-/// Runs git in `dir`; its trimmed output when it succeeds.
 /// The most a fetch of a pull request's head may take: a member's call
 /// waits on it, and an OpenAI member's turn too.
 pub(super) const FETCH_TIME: Duration = Duration::from_secs(60);
@@ -201,6 +200,7 @@ pub(super) fn git_killed_by(dir: &Path, args: &[&str], limit: Duration, stop: Op
     ran
 }
 
+/// Runs git in `dir`; its trimmed output when it succeeds.
 pub(crate) fn git(dir: &Path, args: &[&str]) -> Option<String> {
     // a fetch that wants credentials fails, never waits on a prompt
     let o = std::process::Command::new("git").arg("-C").arg(dir).args(args).env("GIT_TERMINAL_PROMPT", "0").output().ok()?;

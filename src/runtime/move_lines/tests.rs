@@ -1,6 +1,45 @@
 use super::*;
 use serde_json::{Value, json};
 
+/// What the record of one call costs with KEPT earlier calls on file: the
+/// look-up, the start and the reply, each synced.
+#[test]
+#[ignore]
+fn record_cost() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let kept: usize = std::env::var("KEPT").ok().and_then(|n| n.parse().ok()).unwrap_or(1000);
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path();
+    let file = calls_file(data, "kim");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let mut text = String::new();
+    for n in 0..kept {
+        text.push_str(&format!("{{\"call\":\"toolu_01Old{n:020}\",\"reply\":null}}\n"));
+        text.push_str(&format!(
+            "{{\"call\":\"toolu_01Old{n:020}\",\"reply\":{{\"Ok\":\"Moved lines 120-180 of src/a.rs to src/b.rs, now lines 40-100.\"}}}}\n"
+        ));
+    }
+    fs::write(&file, text).unwrap();
+    let stop = AtomicBool::new(false);
+    let runs: u32 = 20;
+    // the first write after a long record: it cuts the record once
+    let start = std::time::Instant::now();
+    record(data, "kim", "toolu_01First", None, &stop).unwrap();
+    let first = start.elapsed();
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let start = std::time::Instant::now();
+    for n in 0..runs {
+        let call = format!("toolu_01New{n:020}");
+        assert_eq!(recorded(data, "kim", &call).unwrap(), None);
+        record(data, "kim", &call, None, &stop).unwrap();
+        record(data, "kim", &call, Some(&Ok("Moved lines 120-180 of src/a.rs to src/b.rs, now lines 40-100.".into())), &stop).unwrap();
+    }
+    let took = start.elapsed() / runs;
+    let (allocs, bytes) = ((crate::ALLOCS.load(Relaxed) - allocs) / u64::from(runs), (crate::ALLOC_BYTES.load(Relaxed) - bytes) / u64::from(runs));
+    let size = fs::metadata(&file).unwrap().len();
+    println!("record: {kept} calls kept, file {size} B, {allocs} allocations, {bytes} bytes, {took:?} per call; first write {first:?}");
+}
+
 struct Tree {
     _temp: tempfile::TempDir,
     root: PathBuf,
@@ -343,11 +382,13 @@ fn an_interrupted_move_recovers_once_and_preserves_a_conflicting_edit() {
 fn records_written_at_once_all_stay() {
     let temp = tempfile::tempdir().unwrap();
     let data = temp.path();
-    // one call's reply and others' starts, at the same time
+    // one call's reply and others' starts, at the same time; fewer lines
+    // than a record keeps
+    let each = 2 * KEPT_LINES / 8 - 1;
     std::thread::scope(|s| {
         for t in 0..8 {
             s.spawn(move || {
-                for n in 0..50 {
+                for n in 0..each {
                     let reply = (n % 2 == 0).then(|| Ok(format!("moved {t}-{n}")));
                     record(data, "kim", &format!("toolu_{t}_{n}"), reply.as_ref(), &AtomicBool::new(false)).unwrap();
                 }
@@ -355,11 +396,47 @@ fn records_written_at_once_all_stay() {
         }
     });
     for t in 0..8 {
-        for n in 0..50 {
+        for n in 0..each {
             let want = (n % 2 == 0).then(|| Ok(format!("moved {t}-{n}")));
             assert_eq!(recorded(data, "kim", &format!("toolu_{t}_{n}")).unwrap(), Some(want), "{t}-{n}");
         }
     }
+}
+
+#[test]
+fn a_long_record_keeps_its_last_calls() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path();
+    let stop = AtomicBool::new(false);
+    let lines = || fs::read_to_string(calls_file(data, "kim")).unwrap().lines().count();
+    let kept = |call: &str| recorded(data, "kim", call).unwrap();
+    let moved = |n: usize| Some(Some(Ok(format!("moved {n}"))));
+    // a call collab stopped in, 2 lines each of ended calls, one running
+    record(data, "kim", "toolu_stopped", None, &stop).unwrap();
+    for n in 1..KEPT_LINES {
+        record(data, "kim", &format!("toolu_{n}"), None, &stop).unwrap();
+        record(data, "kim", &format!("toolu_{n}"), Some(&Ok(format!("moved {n}"))), &stop).unwrap();
+    }
+    record(data, "kim", "toolu_running", None, &stop).unwrap();
+    assert_eq!(lines(), 2 * KEPT_LINES);
+    assert_eq!(kept("toolu_stopped"), Some(None));
+    // the next line: the last KEPT_LINES and it stay, the rest go
+    record(data, "kim", "toolu_new", None, &stop).unwrap();
+    assert_eq!(lines(), KEPT_LINES + 1);
+    assert!(!calls_file(data, "kim").with_extension("calls.next").exists());
+    assert_eq!(kept("toolu_new"), Some(None));
+    assert_eq!(kept("toolu_running"), Some(None));
+    assert_eq!(kept(&format!("toolu_{}", KEPT_LINES - 1)), moved(KEPT_LINES - 1));
+    // the first kept line is a reply: its call's start went, its reply stays
+    let half = KEPT_LINES / 2;
+    assert_eq!(kept(&format!("toolu_{half}")), moved(half));
+    assert_eq!(kept(&format!("toolu_{}", half - 1)), None);
+    assert_eq!(kept("toolu_stopped"), None);
+    // a cut last line is dropped the same way when the record is written again
+    let mut f = fs::OpenOptions::new().append(true).open(calls_file(data, "kim")).unwrap();
+    f.write_all(b"{\"call\":\"toolu_cut\",\"rep").unwrap();
+    record(data, "kim", "toolu_after", None, &stop).unwrap();
+    assert_eq!(recorded(data, "kim", "toolu_after").unwrap(), Some(None));
 }
 
 #[test]
