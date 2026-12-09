@@ -617,31 +617,39 @@ mod tests {
     }
 
     /// A fake `claude`: `auth status` answers `json` after `wait` seconds.
+    #[cfg(unix)]
     fn status(wait: &str, json: &str) -> Command {
         let mut cmd = Command::new("sh");
         cmd.args(["-c", &format!("sleep {wait}; printf '%s' '{json}'"), "sh"]);
         cmd
     }
 
+    #[cfg(unix)]
     const PLAN: &str = r#"{"loggedIn":true,"authMethod":"oauth_token","apiProvider":"firstParty","subscriptionType":"max"}"#;
+    #[cfg(unix)]
     const API: &str = r#"{"loggedIn":true,"authMethod":"oauth_token","apiProvider":"firstParty"}"#;
 
     /// A restarted member: the old process's slow Plan answer, its process
     /// killed while it runs, sends nothing; the new process's Api comes.
-    /// A process stopped before its check starts sends nothing either.
+    /// A process stopped before its check starts runs no command and sends
+    /// nothing either. The fake command is sh, sleep and touch: Unix only.
+    #[cfg(unix)]
     #[test]
     fn a_login_check_ends_with_its_process() {
         let (tx, rx) = std::sync::mpsc::channel();
+        let dir = tempfile::tempdir().unwrap();
         let old = Arc::new(AtomicBool::new(false));
         // it touches `ran` past its wait: the stop ends it before that
-        let ran = tempfile::tempdir().unwrap().keep().join("ran");
+        let ran = dir.path().join("ran");
         ask_login(status(&format!("1 && touch {}", ran.display()), PLAN), "ann", 0, &tx, old.clone()).unwrap();
         std::thread::sleep(Duration::from_millis(100));
         old.store(true, Ordering::Relaxed);
         let new = Arc::new(AtomicBool::new(false));
         ask_login(status("0.3", API), "ann", 0, &tx, new).unwrap();
+        // it would touch `begun` at once: stopped first, it never starts
+        let begun = dir.path().join("begun");
         let stopped = Arc::new(AtomicBool::new(true));
-        ask_login(status("0", PLAN), "bob", 1, &tx, stopped).unwrap();
+        ask_login(status(&format!("0; touch {}", begun.display()), PLAN), "bob", 1, &tx, stopped).unwrap();
         let started = std::time::Instant::now();
         let mut got = Vec::new();
         while let Ok((ix, e)) = rx.recv_timeout(Duration::from_millis(2500).saturating_sub(started.elapsed())) {
@@ -650,6 +658,6 @@ mod tests {
         }
         assert_eq!(got, [(0, Paid::Api, false)]);
         assert!(!ran.exists(), "the old check ran on after its process ended");
-        let _ = std::fs::remove_dir(ran.parent().unwrap());
+        assert!(!begun.exists(), "a check stopped before it started ran its command");
     }
 }

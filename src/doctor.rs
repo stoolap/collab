@@ -138,6 +138,10 @@ fn probe(exe: &Path, key: bool, timeout: Duration, stop: &AtomicBool) -> ClaudeS
 /// directory and environment set), at most 8 KB of it; None when the
 /// program is not there. Past `deadline` or on `stop` it is ended.
 pub(crate) fn auth_status(mut cmd: Command, deadline: Instant, stop: &AtomicBool) -> io::Result<Option<String>> {
+    // stopped before it starts: no command runs
+    if stop.load(Ordering::Relaxed) {
+        return Err(io::Error::new(io::ErrorKind::Interrupted, "Claude status check stopped"));
+    }
     // A file cannot block waiting for an inherited stdout pipe to close.
     let mut stdout = tempfile::tempfile()?;
     cmd.args(["auth", "status"]).stdin(Stdio::null()).stderr(Stdio::null()).stdout(stdout.try_clone()?);
