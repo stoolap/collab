@@ -509,9 +509,8 @@ impl App {
             // it is billed, not that they stop
             let mut said = match harness::openai::auth::key_after_sign_out() {
                 Some(source) => format!(
-                    "{n} OpenAI {} with {source} after the sign-out. OpenAI charges for {} next requests. Nothing is removed.",
-                    if n == 1 { "member goes on" } else { "members go on" },
-                    if n == 1 { "its" } else { "their" }
+                    "{n} OpenAI {} may go on with {source} after the sign-out. OpenAI charges for API requests. Nothing is removed.",
+                    if n == 1 { "member" } else { "members" }
                 ),
                 None => format!("{n} OpenAI {} until you sign in again. Nothing is removed.", if n == 1 { "member stops" } else { "members stop" }),
             };

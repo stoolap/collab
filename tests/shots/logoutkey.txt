@@ -1,6 +1,6 @@
 # /logout openai --chatgpt asks first, with MODEL=openai/gpt-6.2-sol and
-# PREPARE=1: with a saved API key, the question says the OpenAI members go
-# on with it and OpenAI charges for their next requests
+# PREPARE=1: with a saved API key, the question says the OpenAI members may
+# go on with it and OpenAI charges for API requests
 type "/logout openai --chatgpt"
 key Return
 settle 1

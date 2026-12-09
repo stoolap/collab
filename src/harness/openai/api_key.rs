@@ -52,6 +52,19 @@ pub(super) fn env() -> Result<String, std::env::VarError> {
     std::env::var(ENV)
 }
 
+/// The API key's source, by name, in credential order: OPENAI_API_KEY, then
+/// the saved key. Only presence is checked: no value is read.
+pub(crate) fn source() -> Option<&'static str> {
+    #[cfg(test)]
+    let env = TEST_ENV.with_borrow(Option::is_some);
+    #[cfg(not(test))]
+    let env = std::env::var_os(ENV).is_some();
+    if env {
+        return Some(ENV);
+    }
+    home().ok()?.join(FILE).is_file().then_some("the saved API key")
+}
+
 pub(crate) fn changed_at() -> Option<(std::time::SystemTime, u64)> {
     let meta = std::fs::metadata(home().ok()?.join(FILE)).ok()?;
     Some((meta.modified().ok()?, meta.len()))
