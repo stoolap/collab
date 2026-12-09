@@ -3759,6 +3759,11 @@ fn a_done_waiting_on_review_opens_its_diff_to_note_and_answer() {
     };
     let s = draw(&mut app);
     assert!(s.contains("lex.rs +2 −1 ·   Diff    Approve    Send back"), "{s}");
+    // its owner works in the root: approving merges nothing, and the card says so
+    assert!(s.contains("Its change is already in this directory: Approve closes the task, nothing merges."), "{s}");
+    // in a worktree of its own it does not
+    app.agents[0].dir = app.paths.data.join("worktrees/alice");
+    assert!(!draw(&mut app).contains("already in this directory"));
     // Enter on the notice opens the Diff panel, not its detail
     app.sel = Some(ix);
     app.key(KeyEvent::from(KeyCode::Enter));

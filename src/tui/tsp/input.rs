@@ -36,7 +36,7 @@ impl App {
             return fx;
         }
         match m {
-            Msg::Setup(_) => {}
+            Msg::Setup(_) | Msg::NoCommit(_) => {}
             Msg::SignIn(provider) => self.open_sign_in(provider),
             Msg::SignInAction(super::super::signin::Action::Cancel) => {
                 self.cancel_sign_in();

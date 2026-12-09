@@ -1,0 +1,383 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! A directory with no git commit: each member works in it, and its commits
+//! reach the branch before a review. Asked before the first member starts:
+//! collab makes an empty first commit, or the members share the directory.
+
+use std::io::{self, Read as _};
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
+use ratatui::layout::Margin;
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::Line;
+use tern_sdk::{Input, Session, SurfaceOptions, ui};
+
+use super::tsp::Msg;
+use crate::platform::paths::Paths;
+use crate::platform::proc;
+
+const TICK: Duration = Duration::from_millis(50);
+/// The file in the data directory that says the members share the root:
+/// the question is not asked again.
+pub(crate) const SHARED: &str = "shared";
+const CANCELLED: &str = "Cancelled.";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Action {
+    Create,
+    Shared,
+    /// Esc: stops the commit, or exits when none is made.
+    Cancel,
+    Exit,
+    Redraw,
+}
+
+/// What the root lacks for the members' worktrees.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Missing {
+    Repository,
+    Commit,
+}
+
+impl Missing {
+    fn said(self, root: &Path) -> String {
+        match self {
+            Self::Repository => format!("{} is not a git repository.", root.display()),
+            Self::Commit => format!("{} has no git commit yet.", root.display()),
+        }
+    }
+
+    fn create(self) -> &'static str {
+        match self {
+            Self::Repository => "Create a git repository and the first commit",
+            Self::Commit => "Create the first commit",
+        }
+    }
+}
+
+const WHY: &str = "Without a commit, every member works in this directory and its commits reach your branch before you review them.";
+const EMPTY: &str = "The first commit is empty and uses your git name and email. Then each member works on a branch of its own.";
+const UNTRACKED: &str = "Members see only committed files: commit yours, or work in the shared directory.";
+const SHARE: &str = "Work in the shared directory";
+
+/// What the root lacks, when the person was not asked yet; none with git
+/// missing, as no choice makes a worktree then.
+pub fn needed(paths: &Paths) -> Option<Missing> {
+    if paths.data.join(SHARED).exists() {
+        return None;
+    }
+    let git =
+        |args: &[&str]| Command::new("git").arg("-C").arg(&paths.root).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+    match git(&["rev-parse", "--verify", "HEAD"]) {
+        Ok(s) if !s.success() => Some(if git(&["rev-parse", "--git-dir"]).is_ok_and(|s| s.success()) { Missing::Commit } else { Missing::Repository }),
+        _ => None,
+    }
+}
+
+/// Whether the root has files the first commit leaves out.
+fn untracked(root: &Path, missing: Missing) -> bool {
+    match missing {
+        Missing::Repository => std::fs::read_dir(root).is_ok_and(|mut d| d.next().is_some()),
+        Missing::Commit => Command::new("git")
+            .arg("-C")
+            .arg(root)
+            .args(["status", "--porcelain", "--untracked-files=normal"])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .is_ok_and(|o| !o.stdout.is_empty()),
+    }
+}
+
+/// git `args` in `root`, its stdin closed, in a process group of its own
+/// that `stop` kills. Its error is what git wrote.
+fn git(root: &Path, args: &[&str], index: Option<&Path>, stop: &AtomicBool) -> Result<(), String> {
+    let mut cmd = Command::new("git");
+    cmd.arg("-C").arg(root).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+    if let Some(index) = index {
+        cmd.env("GIT_INDEX_FILE", index);
+    }
+    let mut child = proc::spawn_group(&mut cmd).map_err(|e| format!("git: {e}"))?;
+    let pid = child.id();
+    let status = loop {
+        if stop.load(Ordering::Relaxed) {
+            let _ = proc::kill_group(pid);
+            let _ = child.wait();
+            proc::ended(pid);
+            return Err(CANCELLED.into());
+        }
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) => thread::sleep(Duration::from_millis(20)),
+            Err(e) => return Err(format!("git: {e}")),
+        }
+    };
+    proc::ended(pid);
+    if status.success() {
+        return Ok(());
+    }
+    let mut said = String::new();
+    if let Some(mut err) = child.stderr.take() {
+        let _ = err.read_to_string(&mut said);
+    }
+    let said = said.trim();
+    Err(if said.is_empty() { format!("git {} failed.", args.join(" ")) } else { said.to_owned() })
+}
+
+/// The repository when `missing` says so, then an empty first commit. It
+/// commits an empty index of its own, so what the person staged stays out
+/// of it and staged (`index`, a file it removes); git signs it as the
+/// person set.
+fn first_commit(root: &Path, index: &Path, missing: Missing, stop: &AtomicBool) -> Result<(), String> {
+    if missing == Missing::Repository {
+        git(root, &["init", "-q"], None, stop)?;
+    }
+    let _ = std::fs::remove_file(index);
+    let made = git(root, &["commit", "-q", "--allow-empty", "-m", "Initial commit"], Some(index), stop);
+    let _ = std::fs::remove_file(index);
+    made
+}
+
+/// The first commit, made on a thread: dropped, it stops git and waits.
+struct Making {
+    stop: Arc<AtomicBool>,
+    worker: Option<JoinHandle<()>>,
+    result: Receiver<Result<(), String>>,
+}
+
+impl Making {
+    fn start(paths: &Paths, missing: Missing) -> io::Result<Self> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let (send, result) = std::sync::mpsc::channel();
+        let (root, index, check) = (paths.root.clone(), paths.data.join("first-commit.index"), Arc::clone(&stop));
+        let worker = thread::Builder::new().name("first-commit".into()).spawn(move || {
+            let _ = send.send(first_commit(&root, &index, missing, &check));
+        })?;
+        Ok(Self { stop, worker: Some(worker), result })
+    }
+}
+
+impl Drop for Making {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+/// What the screen shows.
+struct Shown<'a> {
+    root: &'a Path,
+    missing: Missing,
+    untracked: bool,
+    making: bool,
+    error: Option<&'a str>,
+}
+
+impl Shown<'_> {
+    fn lines(&self) -> Vec<&str> {
+        let mut lines = vec![WHY];
+        if self.untracked {
+            lines.push(UNTRACKED);
+        }
+        lines.push(EMPTY);
+        lines
+    }
+}
+
+/// The front ends share the choice: true to go on, false to exit.
+fn choose(
+    paths: &Paths,
+    mut missing: Missing,
+    mut show: impl FnMut(&Shown) -> io::Result<()>,
+    mut input: impl FnMut() -> io::Result<Option<Action>>,
+) -> io::Result<bool> {
+    let mut making: Option<Making> = None;
+    let mut error: Option<String> = None;
+    let mut has_files = untracked(&paths.root, missing);
+    let mut dirty = true;
+    loop {
+        if let Some(m) = &making {
+            let done = match m.result.try_recv() {
+                Ok(r) => Some(r),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => Some(Err("The commit stopped.".into())),
+            };
+            match done {
+                Some(Ok(())) => return Ok(true),
+                Some(Err(e)) => {
+                    making = None;
+                    error = Some(e);
+                    // a repository git init made stays: the commit is what is missing
+                    missing = needed(paths).unwrap_or(missing);
+                    has_files = untracked(&paths.root, missing);
+                    dirty = true;
+                }
+                None => {}
+            }
+        }
+        if dirty {
+            let root = paths.root.as_path();
+            show(&Shown { root, missing, untracked: has_files, making: making.is_some(), error: error.as_deref() })?;
+            dirty = false;
+        }
+        let Some(action) = input()? else { continue };
+        dirty = true;
+        match action {
+            Action::Exit => return Ok(false),
+            Action::Cancel if making.is_some() => {
+                making = None;
+                error = Some(CANCELLED.into());
+                missing = needed(paths).unwrap_or(missing);
+            }
+            Action::Cancel => return Ok(false),
+            Action::Create if making.is_none() => {
+                error = None;
+                making = Some(Making::start(paths, missing)?);
+            }
+            Action::Shared if making.is_none() => {
+                std::fs::write(paths.data.join(SHARED), "")?;
+                return Ok(true);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn key_action(key: event::KeyEvent) -> Option<Action> {
+    match key.code {
+        KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => Some(Action::Exit),
+        KeyCode::Esc => Some(Action::Cancel),
+        KeyCode::Enter => Some(Action::Create),
+        KeyCode::Char('s' | 'S') => Some(Action::Shared),
+        _ => None,
+    }
+}
+
+fn terminal_lines(shown: &Shown) -> Vec<Line<'static>> {
+    let bold = Style::default().add_modifier(Modifier::BOLD);
+    let mut lines = vec![Line::styled(shown.missing.said(shown.root), bold), Line::default()];
+    lines.extend(shown.lines().into_iter().map(|l| Line::from(l.to_owned())));
+    lines.push(Line::default());
+    if let Some(error) = shown.error {
+        lines.extend(error.lines().map(|l| Line::styled(l.to_owned(), Style::default().fg(Color::Red))));
+        lines.push(Line::default());
+    }
+    if shown.making {
+        lines.extend(["Creating the first commit…".into(), "Esc  Cancel".into()]);
+    } else {
+        lines.push(Line::styled(format!("Enter  {}", shown.missing.create()), Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)));
+        lines.push(format!("S  {SHARE}    Esc  Exit").into());
+    }
+    lines
+}
+
+/// Asks, before the first member starts, when the root has no commit.
+/// True to go on: the commit is made, or the members share the root.
+pub(super) fn ask(paths: &Paths, missing: Missing, session: Option<&mut Session<Msg>>) -> io::Result<bool> {
+    if let Some(session) = session {
+        return tern(paths, missing, session);
+    }
+    let mut term = ratatui::try_init()?;
+    let result = choose(
+        paths,
+        missing,
+        |shown| {
+            term.draw(|f| {
+                let (body, area) = super::setup::branded(terminal_lines(shown), f.area().inner(Margin::new(2, 0)));
+                f.render_widget(body, area);
+            })?;
+            Ok(())
+        },
+        || {
+            if !event::poll(TICK)? {
+                return Ok(None);
+            }
+            match event::read()? {
+                Event::Key(key) if key.kind != KeyEventKind::Release => Ok(key_action(key)),
+                Event::Resize(..) => Ok(Some(Action::Redraw)),
+                _ => Ok(None),
+            }
+        },
+    );
+    let restored = ratatui::try_restore();
+    result.and_then(|go| restored.map(|()| go))
+}
+
+fn tern(paths: &Paths, missing: Missing, session: &mut Session<Msg>) -> io::Result<bool> {
+    use super::tsp::{SHEET, brand, logo_blob};
+    let logo = logo_blob(session);
+    let session = std::cell::RefCell::new(session);
+    let surface = std::cell::Cell::new(None);
+    let result = choose(
+        paths,
+        missing,
+        |shown| {
+            let mut session = session.borrow_mut();
+            let sf = match surface.get() {
+                Some(sf) => sf,
+                None => {
+                    let sf = session.open(SurfaceOptions::screen().title("collab").role("omp.session")).map_err(io::Error::other)?;
+                    surface.set(Some(sf));
+                    session.stylesheet(sf, "collab", Some(SHEET)).map_err(io::Error::other)?;
+                    sf
+                }
+            };
+            let mut body = brand(ui::col().key("nocommit").role("collab.setup"), logo.as_ref())
+                .child(ui::text(shown.missing.said(shown.root)).key("title").role("collab.setup.title"));
+            for (i, line) in shown.lines().into_iter().enumerate() {
+                body = body.child(ui::text(line).key(format!("line-{i}")));
+            }
+            if let Some(error) = shown.error {
+                body = body.child(ui::text(error).key("error"));
+            }
+            let mut buttons = ui::row().key("actions").role("collab.setup.actions");
+            if shown.making {
+                body = body.child(ui::text("Creating the first commit…").key("making"));
+                buttons = buttons.child(ui::button("Cancel").key("cancel").on_click(Msg::NoCommit(Action::Cancel)));
+            } else {
+                buttons = buttons
+                    .child(ui::button(shown.missing.create()).key("create").variant(ui::ButtonVariant::Primary).on_click(Msg::NoCommit(Action::Create)))
+                    .child(ui::button(SHARE).key("shared").on_click(Msg::NoCommit(Action::Shared)))
+                    .child(ui::button("Exit").key("exit").on_click(Msg::NoCommit(Action::Exit)));
+            }
+            let view = ui::View::new().main(ui::col().child(body.child(buttons)));
+            session.render(sf, view).map_err(io::Error::other)
+        },
+        || match session.borrow_mut().next(Some(TICK)) {
+            Ok(Some(Input::Msg(Msg::NoCommit(action), _))) => Ok(Some(action)),
+            Ok(Some(Input::Key(key))) => Ok(super::tsp::key_event(&key).and_then(key_action)),
+            Ok(_) => Ok(None),
+            Err(tern_sdk::Error::InputClosed) => Ok(Some(Action::Exit)),
+            Err(e) => Err(io::Error::other(e)),
+        },
+    );
+    if let Some(sf) = surface.get() {
+        let closed = session.into_inner().close_surface(sf, false).map_err(io::Error::other);
+        return result.and_then(|go| closed.map(|()| go));
+    }
+    result
+}
+
+#[cfg(test)]
+mod tests;

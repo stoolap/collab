@@ -393,6 +393,11 @@ fn terminal_body(routes: &[Route], checking: bool, step: &Step, area: Rect) -> (
             "↑↓  Change model    Enter  Start    Esc  Back".into(),
         ]),
     }
+    branded(lines, area)
+}
+
+/// `lines` centered under the brand, as much of the mark as fits above them.
+pub(super) fn branded(lines: Vec<Line<'static>>, area: Rect) -> (Paragraph<'static>, Rect) {
     // Leave five rows for the name and version, plus a gap below them.
     let rows = Paragraph::new(lines.clone()).wrap(Wrap { trim: false }).line_count(area.width);
     let mut body = super::render::brand_lines(usize::MAX, usize::from(area.height).saturating_sub(rows + 6));

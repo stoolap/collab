@@ -20,6 +20,9 @@ use super::*;
 /// The tasks in review, each with what its commit (the one done, else the
 /// owner's branch) changes against the main checkout. Runs git: read with
 /// `stale`, not on every frame.
+/// Said on the done card of a member that works in the root.
+pub(in crate::tui) const IN_ROOT: &str = "Its change is already in this directory: Approve closes the task, nothing merges.";
+
 pub(super) fn in_review(hub: &crate::runtime::hub::Hub, root: &std::path::Path) -> Vec<(i64, String, String)> {
     let mut board = String::new();
     let _ = hub.board(&mut board);
@@ -785,6 +788,14 @@ impl App {
         Some(review)
     }
 
+    /// Whether the owner of done notice `e` works in the root, with no
+    /// branch of its own: its change is in the directory, and an approval
+    /// merges nothing.
+    pub(in crate::tui) fn in_root(&self, e: &super::super::Entry) -> bool {
+        let owner = e.about.actor.as_deref().or_else(|| e.text.split_once(" finished task ").map(|(who, _)| who.trim_start_matches('@')));
+        owner.is_some_and(|o| self.agents.iter().any(|a| a.name == o && a.dir == self.paths.root))
+    }
+
     /// A done notice of a task still in review: its card's head gets the
     /// files its commit changes and Approve and Send back, which write
     /// /review in the composer for the note. In the stream, where the
@@ -792,6 +803,7 @@ impl App {
     pub(super) fn with_review(&self, e: &super::super::Entry, card: ui::Card<Msg>) -> ui::Card<Msg> {
         let Some((id, _, stat)) = self.review_of(e) else { return card };
         let card = if stat.is_empty() { card } else { card.meta(stat.clone()) };
+        let card = if self.in_root(e) { card.child(ui::text(IN_ROOT).key("in-root").role("collab.tip")) } else { card };
         card.end(self.review_buttons(*id))
     }
 

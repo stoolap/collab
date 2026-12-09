@@ -1,0 +1,4 @@
+# Run with PREPARE=1 (nogit.sh): the notice of a directory with no git,
+# which offers the repository and its first commit
+wait 3000
+shot ask

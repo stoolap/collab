@@ -289,6 +289,9 @@ impl App {
                         buttons.push(b);
                     }
                     lines.push(line);
+                    if self.in_root(e) {
+                        lines.push(Line::from(vec![pad(), Span::styled(cut(super::tsp::IN_ROOT, body_w), dim)]));
+                    }
                 }
             }
             Kind::Info if e.topic == "compacted" || e.topic == "restarted" => {

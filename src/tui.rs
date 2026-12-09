@@ -56,6 +56,7 @@ mod layout;
 mod matches;
 mod members;
 mod model_picker;
+pub mod nocommit;
 mod panels;
 mod preview;
 pub mod prompt;
@@ -1198,13 +1199,14 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
     let mut tsp = tsp::connect();
     signin::in_tern(tsp.is_some());
     let start = if setup { setup::run(tsp.as_mut())? } else { setup::Start::Claude };
-    let first_model = match start {
-        setup::Start::Exit => {
-            if let Some(session) = tsp {
-                session.close().map_err(io::Error::other)?;
-            }
-            return Ok(false);
+    let exit = |tsp: Option<tern_sdk::Session<tsp::Msg>>| {
+        if let Some(session) = tsp {
+            session.close().map_err(io::Error::other)?;
         }
+        Ok(false)
+    };
+    let first_model = match start {
+        setup::Start::Exit => return exit(tsp),
         setup::Start::Claude => None,
         setup::Start::OpenAi(model) => {
             names.truncate(1);
@@ -1212,6 +1214,12 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         }
     };
     paths.make_data()?;
+    // before workdir places the first member
+    if let Some(missing) = nocommit::needed(&paths)
+        && !nocommit::ask(&paths, missing, tsp.as_mut())?
+    {
+        return exit(tsp);
+    }
     if let Some(model) = first_model.as_deref() {
         paths.keep_picks(names.iter().map(|name| (name.as_str(), Some(model), None)))?;
     }

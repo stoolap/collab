@@ -2247,6 +2247,12 @@ fn a_task_in_review_is_a_card_the_person_approves_or_sends_back() {
     assert!(!view.regions()[1].unwrap().child_nodes().iter().any(|n| n.kind() == "questions"));
     let c = card(&app);
     assert!(c.contains(r#""text":"Approve""#) && c.contains(r#""text":"Send back""#) && !c.contains(r#""on":true"#), "{c}");
+    // its owner works in the root: approving merges nothing, and the card says so
+    assert!(c.contains(IN_ROOT), "{c}");
+    // in a worktree of its own it does not
+    let root = std::mem::replace(&mut app.agents[0].dir, app.paths.data.join("worktrees/alice"));
+    assert!(!card(&app).contains("already in this directory"));
+    app.agents[0].dir = root;
     assert!(app.boxed(&app.entries[ix]));
     app.input.set("/review 1 back ".into());
     assert!(card(&app).contains(r#""on":true"#));

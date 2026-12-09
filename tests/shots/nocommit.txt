@@ -1,0 +1,13 @@
+# Run with PREPARE=1 (nocommit.sh): the notice of a repository with no
+# commit and files it leaves out; s takes the shared directory, and ann's
+# done card says its change is already in it
+wait 3000
+shot ask
+key s
+# headless, the screen after the notice shows once the pane is resized
+wait 2000
+split down
+run "sleep 8" done
+close
+settle 4
+shot done

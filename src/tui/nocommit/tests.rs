@@ -1,0 +1,156 @@
+use super::*;
+
+/// A root and its data, git reading only `config` (nextest runs each test
+/// in a process of its own).
+fn root(config: &str) -> (tempfile::TempDir, Paths) {
+    let tmp = tempfile::tempdir().unwrap();
+    let global = tmp.path().join("gitconfig");
+    std::fs::write(&global, config).unwrap();
+    // SAFETY: this test's process only
+    unsafe {
+        std::env::set_var("GIT_CONFIG_GLOBAL", &global);
+        std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
+        for v in ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"] {
+            std::env::remove_var(v);
+        }
+    }
+    let dir = tmp.path().join("project");
+    std::fs::create_dir(&dir).unwrap();
+    // the data outside the root, as in collab's home
+    let paths = Paths { data: tmp.path().join("data"), ..Paths::new(dir, tmp.path().join("sock")) };
+    paths.make_data().unwrap();
+    (tmp, paths)
+}
+
+const NAMED: &str = "[user]\n\tname = T\n\temail = t@t\n[init]\n\tdefaultBranch = main\n";
+
+fn git_out(root: &Path, args: &[&str]) -> String {
+    let o = Command::new("git").arg("-C").arg(root).args(args).output().unwrap();
+    assert!(o.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&o.stderr));
+    String::from_utf8_lossy(&o.stdout).trim().to_owned()
+}
+
+fn make(paths: &Paths, missing: Missing) -> Result<(), String> {
+    first_commit(&paths.root, &paths.data.join("first-commit.index"), missing, &AtomicBool::new(false))
+}
+
+#[test]
+fn it_is_asked_only_where_there_is_no_commit_and_no_choice_yet() {
+    let (_tmp, paths) = root(NAMED);
+    assert_eq!(needed(&paths), Some(Missing::Repository));
+    git_out(&paths.root, &["init", "-q"]);
+    assert_eq!(needed(&paths), Some(Missing::Commit));
+    std::fs::write(paths.data.join(SHARED), "").unwrap();
+    assert_eq!(needed(&paths), None);
+    std::fs::remove_file(paths.data.join(SHARED)).unwrap();
+    git_out(&paths.root, &["commit", "-q", "--allow-empty", "-m", "one"]);
+    assert_eq!(needed(&paths), None);
+}
+
+#[test]
+fn the_first_commit_is_empty_and_main_waits_for_the_review() {
+    let (_tmp, paths) = root(NAMED);
+    std::fs::write(paths.root.join("notes.txt"), "mine").unwrap();
+    std::fs::write(paths.root.join("staged.txt"), "mine").unwrap();
+    // a directory with no git: the repository too, its files left out
+    assert!(untracked(&paths.root, Missing::Repository));
+    git_out(&paths.root, &["init", "-q"]);
+    git_out(&paths.root, &["add", "staged.txt"]);
+    assert!(untracked(&paths.root, Missing::Commit));
+    make(&paths, Missing::Commit).unwrap();
+    assert_eq!(git_out(&paths.root, &["ls-tree", "HEAD"]), "");
+    assert_eq!(git_out(&paths.root, &["log", "--format=%s"]), "Initial commit");
+    // what the person staged is still staged, and nothing else changed
+    assert_eq!(git_out(&paths.root, &["status", "--porcelain"]), "A  staged.txt\n?? notes.txt".to_owned());
+    assert!(!paths.data.join("first-commit.index").exists());
+    assert_eq!(needed(&paths), None);
+    // each member on a branch of its own: its commit leaves main as it was
+    let ann = crate::runtime::agents::workdir(&paths, "ann");
+    assert_eq!(ann, paths.data.join("worktrees").join("ann"));
+    std::fs::write(ann.join("lexer.rs"), "fn main() {}").unwrap();
+    git_out(&ann, &["add", "lexer.rs"]);
+    git_out(&ann, &["commit", "-q", "-m", "Lexer"]);
+    assert_eq!(git_out(&paths.root, &["log", "--format=%s", "main"]), "Initial commit");
+}
+
+#[test]
+fn a_directory_with_no_git_gets_a_repository_and_its_first_commit() {
+    let (_tmp, paths) = root(NAMED);
+    make(&paths, Missing::Repository).unwrap();
+    assert_eq!(git_out(&paths.root, &["log", "--format=%s"]), "Initial commit");
+    assert_eq!(crate::runtime::agents::workdir(&paths, "ann"), paths.data.join("worktrees").join("ann"));
+}
+
+#[test]
+fn with_no_git_identity_git_says_why_and_the_command() {
+    let (_tmp, paths) = root("[user]\n\tuseConfigOnly = true\n");
+    let error = make(&paths, Missing::Repository).unwrap_err();
+    assert!(error.contains("git config --global user.email"), "{error}");
+    // the repository stays; the commit is what is asked for next
+    assert_eq!(needed(&paths), Some(Missing::Commit));
+}
+
+#[cfg(unix)]
+#[test]
+fn esc_stops_a_commit_that_waits_on_its_signature() {
+    let (tmp, paths) = root(NAMED);
+    // a signing program that waits, as one for a key's PIN does
+    let gpg = tmp.path().join("gpg");
+    let pid = tmp.path().join("gpg.pid");
+    std::fs::write(&gpg, format!("#!/bin/sh\necho $$ > {}\nexec sleep 30\n", pid.display())).unwrap();
+    Command::new("chmod").arg("755").arg(&gpg).status().unwrap();
+    git_out(&paths.root, &["init", "-q"]);
+    git_out(&paths.root, &["config", "commit.gpgsign", "true"]);
+    git_out(&paths.root, &["config", "gpg.program", &gpg.to_string_lossy()]);
+    let making = Making::start(&paths, Missing::Commit).unwrap();
+    let started = std::time::Instant::now();
+    while !pid.exists() {
+        assert!(started.elapsed() < Duration::from_secs(10), "git did not sign");
+        thread::sleep(Duration::from_millis(20));
+    }
+    let signer: u32 = std::fs::read_to_string(&pid).unwrap().trim().parse().unwrap();
+    drop(making);
+    assert!(started.elapsed() < Duration::from_secs(10));
+    assert_eq!(needed(&paths), Some(Missing::Commit));
+    // SAFETY: signal 0 only asks whether the process is there
+    let gone = |p: u32| unsafe { libc::kill(p as i32, 0) } != 0;
+    let waited = std::time::Instant::now();
+    while !gone(signer) {
+        assert!(waited.elapsed() < Duration::from_secs(5), "the signing program still runs");
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn the_keys_and_both_front_ends_say_the_choice() {
+    let key = |code| event::KeyEvent::new(code, KeyModifiers::NONE);
+    assert_eq!(key_action(key(KeyCode::Enter)), Some(Action::Create));
+    assert_eq!(key_action(key(KeyCode::Char('s'))), Some(Action::Shared));
+    assert_eq!(key_action(key(KeyCode::Esc)), Some(Action::Cancel));
+    assert_eq!(key_action(event::KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)), Some(Action::Exit));
+    let root = Path::new("/w/p");
+    let shown = Shown { root, missing: Missing::Repository, untracked: true, making: false, error: None };
+    let text: Vec<String> = terminal_lines(&shown).iter().map(|l| l.to_string()).collect();
+    let text = text.join("\n");
+    assert!(text.contains("/w/p is not a git repository.") && text.contains(UNTRACKED), "{text}");
+    assert!(text.contains("Enter  Create a git repository and the first commit") && text.contains("S  Work in the shared directory"), "{text}");
+    let shown = Shown { missing: Missing::Commit, untracked: false, ..shown };
+    let text: Vec<String> = terminal_lines(&shown).iter().map(|l| l.to_string()).collect();
+    assert!(!text.iter().any(|l| l == UNTRACKED) && text.iter().any(|l| l == "Enter  Create the first commit"));
+}
+
+#[test]
+fn the_shared_choice_is_kept_and_not_asked_again() {
+    let (_tmp, paths) = root(NAMED);
+    let mut keys = vec![Action::Shared].into_iter();
+    assert!(choose(&paths, Missing::Repository, |_| Ok(()), || Ok(keys.next())).unwrap());
+    assert_eq!(needed(&paths), None);
+    // the root stays as it was, and the members share it
+    assert!(!paths.root.join(".git").exists());
+    assert_eq!(crate::runtime::agents::workdir(&paths, "ann"), paths.root);
+    // Esc on the question exits, and nothing is kept
+    let (_tmp, paths) = root(NAMED);
+    let mut keys = vec![Action::Cancel].into_iter();
+    assert!(!choose(&paths, Missing::Repository, |_| Ok(()), || Ok(keys.next())).unwrap());
+    assert_eq!(needed(&paths), Some(Missing::Repository));
+}

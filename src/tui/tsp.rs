@@ -43,6 +43,8 @@ use cards::*;
 use tape::Slots;
 // the TUI keeps the Tape's flow lanes
 pub(super) use tape::TaskLane;
+// the terminal's done card says it too
+pub(super) use review::IN_ROOT;
 use text::*;
 // the terminal's Help panel lists tern's keys, its tool cards read calls as tern's
 pub(super) use cards::{EDIT_LINES, KEYS, ToolLine, diff_hunks, input, loud, notice_note, notice_parts, output, tool_line};
@@ -142,6 +144,8 @@ const TAPE_TASKS: usize = 12;
 pub(super) enum Msg {
     /// First-run actions, before the group is open.
     Setup(setup::Action),
+    /// The choice for a directory with no git commit, before the group opens.
+    NoCommit(super::nocommit::Action),
     SignIn(crate::harness::sign_in::Provider),
     SignInAction(super::signin::Action),
     /// tern submits text into the composer.
