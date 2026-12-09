@@ -60,16 +60,16 @@ pub(crate) const FEATURES: Features = Features {
 };
 
 /// The name a request's `model` field carries: a kept model without its
-/// "openai/", or the old "native/": a session begun on either goes on
+/// "openai/", or its old alias: a session begun on either goes on
 /// with the same bytes (task 1039).
 fn slug(model: &str) -> &str {
-    model.strip_prefix(FEATURES.prefix).or_else(|| model.strip_prefix(crate::harness::OLD_NATIVE)).unwrap_or(model)
+    model.strip_prefix(FEATURES.prefix).or_else(|| model.strip_prefix(crate::store::openai_rename::OLD_MODEL)).unwrap_or(model)
 }
 
 /// How a session begun here is named. It keeps the old name: OpenAI gets
 /// it as the session id and the prompt cache key, and Stoolap keeps it,
 /// so a new name would start every session's cache cold.
-pub(crate) const SESSION: &str = "native-";
+pub(crate) const SESSION: &str = "openai-";
 
 pub(super) fn new_session() -> String {
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
@@ -1377,7 +1377,7 @@ mod tests {
         assert_eq!(asked, conversation);
         assert!(texts(next).iter().all(|t| !t.contains("will probably send")), "the ask was kept");
         let mut out = String::new();
-        Session::new(db).unwrap().query("SELECT kind FROM native_requests ORDER BY id", 4096, &mut out).unwrap();
+        Session::new(db).unwrap().query("SELECT kind FROM openai_requests ORDER BY id", 4096, &mut out).unwrap();
         let kinds: Vec<&str> = out.lines().skip(1).filter(|l| !l.starts_with('(')).map(str::trim).collect();
         assert_eq!(kinds, ["turn", "suggest", "turn"]);
     }
@@ -1472,7 +1472,7 @@ mod tests {
         let end = Instant::now() + Duration::from_secs(3);
         loop {
             let mut out = String::new();
-            store.query("SELECT error FROM native_requests WHERE kind = 'suggest' AND error = 'stopped'", 4096, &mut out).unwrap();
+            store.query("SELECT error FROM openai_requests WHERE kind = 'suggest' AND error = 'stopped'", 4096, &mut out).unwrap();
             if out.lines().skip(1).filter(|l| !l.starts_with('(')).count() == 2 {
                 break;
             }
@@ -1575,7 +1575,7 @@ mod tests {
         assert!(next.is_none(), "{next:?}");
         assert_eq!(got.lock().unwrap().len(), 1);
         let mut out = String::new();
-        Session::new(db).unwrap().query("SELECT kind FROM native_requests", 4096, &mut out).unwrap();
+        Session::new(db).unwrap().query("SELECT kind FROM openai_requests", 4096, &mut out).unwrap();
         let kinds: Vec<&str> = out.lines().skip(1).filter(|l| !l.starts_with('(')).map(str::trim).collect();
         assert_eq!(kinds, ["turn"]);
     }
@@ -1855,7 +1855,7 @@ mod tests {
     /// The kinds of the requests kept in `db`, in order.
     fn kinds(db: &stoolap::Database) -> Vec<String> {
         let mut out = String::new();
-        Session::new(db.clone()).unwrap().query("SELECT kind FROM native_requests ORDER BY id", 4096, &mut out).unwrap();
+        Session::new(db.clone()).unwrap().query("SELECT kind FROM openai_requests ORDER BY id", 4096, &mut out).unwrap();
         out.lines().skip(1).filter(|l| !l.starts_with('(')).map(|l| l.trim().to_owned()).collect()
     }
 
@@ -2091,9 +2091,9 @@ mod tests {
         assert_eq!(gone.as_deref(), Some("thread t3 holds no message"));
         // back on codex, the OpenAI rows move to a name of their own: the
         // next move reads the thread again, with what codex added (task 964)
-        store.openai_move("t1", "t1~native-1").unwrap();
+        store.openai_move("t1", "t1~openai-1").unwrap();
         let mut moved = Vec::new();
-        store.items_of("t1~native-1", &mut moved).unwrap();
+        store.items_of("t1~openai-1", &mut moved).unwrap();
         assert_eq!(moved.len(), 2);
         // a call codex ended before its output is not read: only messages
         // are, so no call is left open
@@ -2146,14 +2146,14 @@ mod tests {
         assert_eq!(texts(&got[0]), ["on codex", "codex says", "on openai"]);
         assert_eq!(texts(&got[1]), ["on codex", "codex says", "on openai", "openai says", "after a restart"]);
         // moved back and to OpenAI again: the thread with codex's turn after it
-        store.openai_move("s1", "s1~native-1").unwrap();
+        store.openai_move("s1", "s1~openai-1").unwrap();
         let more = [lines[0].clone(), lines[1].clone(), lines[2].clone(), say(3, "user", "input_text", "back on codex")];
         std::fs::write(&rollout, more.join("\n")).unwrap();
         let (_, items, _) = resume(&store, home.path(), Some("s1"), || "new".into()).unwrap();
         let text = |i: &RawValue| serde_json::from_str::<Value>(i.get()).unwrap()["content"][0]["text"].as_str().unwrap().to_owned();
         assert_eq!(items.iter().map(|i| text(i)).collect::<Vec<_>>(), ["on codex", "codex says", "back on codex"]);
         let mut kept = Vec::new();
-        store.items_of("s1~native-1", &mut kept).unwrap();
+        store.items_of("s1~openai-1", &mut kept).unwrap();
         assert_eq!(kept.len(), 6, "the OpenAI turns stay saved");
     }
 
@@ -2178,6 +2178,36 @@ mod tests {
         }
         assert_eq!(got[1]["model"], "gpt-test");
         assert_eq!(texts(&got[1]), ["first", "one", "after the rename"]);
+    }
+
+    #[test]
+    fn a_migrated_disk_session_replays_its_raw_items_and_cache_key() {
+        use super::super::turn::tests::{answer, server_on};
+        use crate::store::openai_rename;
+        let disk = tempfile::tempdir().unwrap();
+        let dsn = format!("file://{}", disk.path().join("db").display());
+        let legacy = stoolap::Database::open(&dsn).unwrap();
+        openai_rename::old_schema(&legacy);
+        let session = "native-saved";
+        let item = r#"{ "type":"reasoning", "id":"rs_test", "encrypted_content":"unchanged", "summary":[] }"#;
+        legacy.execute("INSERT INTO sessions (name, session) VALUES ('ann', $1)", (session,)).unwrap();
+        legacy.execute("INSERT INTO native_items (session, item) VALUES ($1, $2)", (session, item)).unwrap();
+        legacy.execute("INSERT INTO native_prompts (session, instructions) VALUES ($1, 'the kept instructions')", (session,)).unwrap();
+        drop(legacy);
+
+        let db = stoolap::Database::open(&dsn).unwrap();
+        openai_rename::init(&db, disk.path()).unwrap();
+        let saved = Session::new(db.clone()).unwrap().saved_session("ann").unwrap().unwrap().0;
+        assert_eq!(saved, session);
+        let (url, got) = server_on(vec![Some(answer("continued"))], true);
+        let (mut n, events, _dir, go) = member_on_session(&url, Some("openai/gpt-test"), db, Box::new(auth::Token("sk-test".into())), &saved);
+        drop(go);
+        n.send("go on", &NO_MODEL).unwrap();
+        assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
+        let got = got.lock().unwrap();
+        assert_eq!(got[0]["prompt_cache_key"], session);
+        assert_eq!(got[0]["instructions"], "the kept instructions");
+        assert!(got[0]["_raw"].as_str().unwrap().contains(item));
     }
 
     #[test]

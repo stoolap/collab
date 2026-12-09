@@ -176,7 +176,7 @@ pub enum AgentEvent {
     Window(u64),
     /// What its requests used, since the last of these: how many, and
     /// their input (cache reads and writes in it), cached and output
-    /// tokens, as an OpenAI member's native_requests rows count them (task
+    /// tokens, as an OpenAI member's openai_requests rows count them (task
     /// 952). Its turn's end keeps the sum with the turn.
     Used([u64; 4]),
     /// `window`: the model's context size in tokens, 0 if not given;
@@ -342,7 +342,7 @@ pub struct Agent {
     /// The tasks it holds that are over their budget, with what each cost.
     pub over: Vec<(i64, f64)>,
     /// An OpenAI member's requests and their tokens in its session: how
-    /// many, input, cached and output, as native_requests holds them after
+    /// many, input, cached and output, as openai_requests holds them after
     /// its last request (tasks 943, 966).
     pub tokens: [u64; 4],
     /// The session `tokens` count and its last request's id: a request
@@ -777,10 +777,9 @@ impl Agent {
 
     /// Whether its session, a codex thread, goes on when it moves to `to`:
     /// the wrapper's to OpenAI, which reads it once from its rollout (task
-    /// 964). An OpenAI session begun here ("native-…") is no codex thread.
+    /// 964). An OpenAI session begun here is no codex thread.
     pub fn thread_moves(&self, to: Kind) -> bool {
-        use crate::harness::openai::member::SESSION;
-        (self.harness, to) == (Kind::Wrapper, Kind::OpenAi) && self.session.as_deref().is_some_and(|s| !s.starts_with(SESSION))
+        (self.harness, to) == (Kind::Wrapper, Kind::OpenAi) && self.session.as_deref().is_some_and(|s| !crate::store::openai_rename::is_openai_session(s))
     }
 
     /// Starts it over on a new conversation (/clear): now if it is not in a

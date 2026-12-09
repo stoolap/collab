@@ -77,7 +77,7 @@ pub fn start(paths: &Paths) -> io::Result<(Arc<Hub>, thread::JoinHandle<()>)> {
         stoolap::Error::DatabaseLocked => running(paths),
         e => other(e),
     })?;
-    store::init_schema(&db).map_err(other)?;
+    store::openai_rename::init(&db, &paths.data)?;
     let session = Session::new(db.clone()).map_err(other)?;
     // the OpenAI members' commands collab died under, before any resumes
     if let Err(e) = crate::harness::openai::group::sweep(&session) {

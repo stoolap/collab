@@ -273,7 +273,7 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     // decisions collab cannot keep end the turn before any request, and
     // the next turn puts them first again
     let db = stoolap::Database::open(&paths.dsn).unwrap();
-    db.execute("DROP TABLE native_items", ()).unwrap();
+    db.execute("DROP TABLE openai_items", ()).unwrap();
     let (_, failed) = tell(&mut a, "Reply with PONG.", &paths, &opts, &tx, &rx);
     assert!(failed.as_deref().is_some_and(|f| f.contains("collab cannot keep the conversation")), "{failed:?}");
     assert_eq!(fake.requests(), 0);

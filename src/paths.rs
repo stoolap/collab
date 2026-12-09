@@ -221,7 +221,7 @@ pub fn planning_file(data: &Path, name: &str) -> PathBuf {
 
 /// Writes `text` to `path` whole or not at all: a stop mid-write leaves
 /// the old file, not a cut one (Alice #8271).
-fn whole(path: &Path, text: &str) -> io::Result<()> {
+pub(crate) fn whole(path: &Path, text: &str) -> io::Result<()> {
     let tmp = path.with_extension("new");
     std::fs::write(&tmp, text)?;
     std::fs::rename(&tmp, path)
@@ -234,13 +234,12 @@ const RENAME: &str = "rename";
 const MEMBERS: &str = "members";
 
 /// The file in a project's data that holds the members' models and efforts.
-const PICKS: &str = "models";
+pub(crate) const PICKS: &str = "models";
 /// The file that held them before task 1039, its models with the old
 /// prefixes: read while `PICKS` is not there.
-const OLD_PICKS: &str = "picks";
-/// The file in a project's data that holds `Paths::openai_fit`'s names. It
-/// keeps its name from before task 1040: a group may hold one yet.
-const OPENAI_FIT: &str = "native-fit";
+pub(crate) const OLD_PICKS: &str = "picks";
+/// The file in a project's data that holds `Paths::openai_fit`'s names.
+pub(crate) const OPENAI_FIT: &str = "openai-fit";
 
 /// The file in a project's data that holds the members' roles.
 const ROLES: &str = "roles";

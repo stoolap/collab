@@ -907,7 +907,7 @@ fn shown(m: &str) -> String {
 }
 
 /// A typed model as it is kept: anthropic/opus is Claude Code's opus, and
-/// the old native/X and the wrapper's codex/X are openai/X (tasks 1030, 1039).
+/// the old OpenAI alias and the wrapper's codex/X are openai/X (tasks 1030, 1039).
 fn typed(m: &str) -> String {
     let m = harness::openai_of(m);
     harness::Kind::of(Some(&m)).features().typed(&m).to_owned()
@@ -1692,7 +1692,7 @@ fn count(n: u64) -> String {
 }
 
 /// A usage limit's window as said, by its company: "five_hour" is "Claude
-/// 5-hour"; the ChatGPT plan's, an OpenAI member's "native_five_hour"
+/// 5-hour"; the ChatGPT plan's, an OpenAI member's "openai_five_hour"
 /// (task 980) and the codex program's "codex_five_hour" (semih #7493),
 /// "OpenAI 5-hour" (task 1039).
 fn limit_name(name: &str) -> String {
@@ -2771,7 +2771,7 @@ impl App {
         }
     }
 
-    /// A plan's member `i`: what native_requests holds of its session, its
+    /// A plan's member `i`: what openai_requests holds of its session, its
     /// card's tokens (task 943).
     fn tokens(&mut self, i: usize) {
         let a = &self.agents[i];
@@ -5280,7 +5280,8 @@ impl App {
     /// OpenAI start reads the thread again (task 964). With none, nothing.
     fn openai_aside(&self, from: &str) -> stoolap::Result<()> {
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-        self.hub.write(|s| s.openai_move(from, &format!("{from}~native-{nanos:x}")))
+        let prefix = crate::harness::openai::member::SESSION;
+        self.hub.write(|s| s.openai_move(from, &format!("{from}~{prefix}{nanos:x}")))
     }
 
     /// Moves each member on the codex wrapper to OpenAI, with its thread,

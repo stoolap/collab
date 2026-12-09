@@ -300,7 +300,7 @@ pub struct Tried {
     pub api_failures: Vec<responses::ApiFailure>,
 }
 
-/// Keeps the request that `got` as a row of native_requests: its id; a row
+/// Keeps the request that `got` as a row of openai_requests: its id; a row
 /// that cannot be kept is lost, and the turn goes on.
 pub fn keep(store: &Session, row: &store::Request, got: &mut Result<responses::Usage, Error>, tried: &Tried, start: Instant) -> Option<i64> {
     keep_on(store, row, got, tried, start, false)
@@ -355,7 +355,7 @@ fn keep_row(store: &Session, row: &store::Request, got: &Result<responses::Usage
     if change_route { store.request_add_with_route(row, &end, tried.route) } else { store.request_add_on(row, &end, tried.route) }.ok()
 }
 
-/// Now, in unix ms: a turn's key in native_requests.
+/// Now, in unix ms: a turn's key in openai_requests.
 pub fn now_ms() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
 }
@@ -462,7 +462,7 @@ pub struct Member<'a> {
     /// /compact succeeds, so no turn sends that request again (fable #9487).
     pub auto: bool,
     /// The turn's start, unix ms, and the requests it sent: the key of
-    /// the next one's row in native_requests.
+    /// the next one's row in openai_requests.
     pub turn: i64,
     pub seq: i64,
 }
@@ -952,7 +952,7 @@ impl Member<'_> {
     }
 
     /// Sends `body`, a request of `kind` (turn or compact), as `send`, and
-    /// keeps it in native_requests: its row's id, none when not kept, and
+    /// keeps it in openai_requests: its row's id, none when not kept, and
     /// the plan's usage its answer said.
     fn request(
         &mut self,
@@ -1699,7 +1699,7 @@ pub(super) mod tests {
         server_on(answers, false)
     }
 
-    fn server_on(answers: Vec<Option<String>>, raw: bool) -> (String, Arc<Mutex<Vec<Value>>>) {
+    pub(in super::super) fn server_on(answers: Vec<Option<String>>, raw: bool) -> (String, Arc<Mutex<Vec<Value>>>) {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/v1/responses", l.local_addr().unwrap());
         let got = Arc::new(Mutex::new(Vec::new()));
@@ -2114,11 +2114,11 @@ pub(super) mod tests {
         items.iter().map(|i| i.get().to_owned()).collect()
     }
 
-    /// The requests kept, each a row of native_requests from name to
+    /// The requests kept, each a row of openai_requests from name to
     /// tries, in their order.
     fn requests(store: &Session) -> Vec<String> {
         let mut out = String::new();
-        let sql = "SELECT name, session, seq, kind, model, effort, input, cached, output, reasoning, status, error, tries FROM native_requests ORDER BY id";
+        let sql = "SELECT name, session, seq, kind, model, effort, input, cached, output, reasoning, status, error, tries FROM openai_requests ORDER BY id";
         store.query(sql, 64 << 10, &mut out).unwrap();
         out.lines().skip(1).filter(|l| !l.starts_with('(')).map(str::to_owned).collect()
     }
@@ -2245,7 +2245,7 @@ pub(super) mod tests {
         // member goes on as it was; its answered request stays unkept, as
         // after a crash before items_set, and a restart reads the context
         // the conversation still has (astra #10080)
-        db.execute("DROP TABLE native_prompts", ()).unwrap();
+        db.execute("DROP TABLE openai_prompts", ()).unwrap();
         let mut items = old.clone();
         let failed = m.compact(&set, &mut items, false, &mut |_| {}).unwrap_err();
         assert!(failed.contains("collab cannot keep the compaction"), "{failed}");
@@ -2656,7 +2656,7 @@ pub(super) mod tests {
         let (url, _) = server(vec![Some(first), Some(answer("ok"))]);
         let r = turn(&url, dir.path(), &db(), "auto", &AtomicBool::new(false), |_| {});
         let told: Vec<&Vec<crate::agents::Limit>> = r.events.iter().filter_map(|e| if let AgentEvent::Limits(l) = e { Some(l) } else { None }).collect();
-        let five = crate::agents::Limit { name: "native_five_hour".into(), used: 0.81, resets: 0, status: "allowed".into() };
+        let five = crate::agents::Limit { name: "openai_five_hour".into(), used: 0.81, resets: 0, status: "allowed".into() };
         assert_eq!(told, [&vec![five]], "the second answer has no usage headers");
     }
 
@@ -2667,7 +2667,7 @@ pub(super) mod tests {
         let head = |used: u32| {
             format!("HTTP/1.1 200 OK\r\nx-codex-secondary-used-percent: {used}\r\nx-codex-secondary-window-minutes: 10080\r\nconnection: close\r\n\r\n")
         };
-        let week = |used: f64| vec![crate::agents::Limit { name: "native_seven_day".into(), used, resets: 0, status: "allowed".into() }];
+        let week = |used: f64| vec![crate::agents::Limit { name: "openai_seven_day".into(), used, resets: 0, status: "allowed".into() }];
         let dir = tempfile::tempdir().unwrap();
         let full = serde_json::json!({"type": "response.completed", "response": {"usage": {"input_tokens": COMPACT_AT, "output_tokens": 5}}});
         let call =

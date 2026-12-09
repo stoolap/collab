@@ -1748,7 +1748,7 @@ fn the_usage_limits_are_in_the_spend_sheet_and_a_warning_is_said_once() {
     // an OpenAI member's plan's sit beside Claude's; its row is its plan's,
     // not $0.00
     app.agents[0].harness = crate::harness::Kind::OpenAi;
-    app.agent_event(0, AgentEvent::Limits(vec![Limit { name: "native_seven_day".into(), used: 0.85, resets: 0, status: "allowed".into() }]));
+    app.agent_event(0, AgentEvent::Limits(vec![Limit { name: "openai_seven_day".into(), used: 0.85, resets: 0, status: "allowed".into() }]));
     let s = app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string();
     for want in ["limits-Claude", "limits-OpenAI", "7-day limit · 85%", "7-day limit · 100%", "ChatGPT plan"] {
         assert!(s.contains(want), "{want} missing: {s}");

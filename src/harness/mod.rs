@@ -109,32 +109,28 @@ impl Kind {
         }
     }
 
-    /// What runs `model`, by its company: "openai/…" (or the old
-    /// "native/…") collab, "codex/…" the wrapper, which starts not; any
+    /// What runs `model`, by its company: "openai/…" (or its old alias)
+    /// collab, "codex/…" the wrapper, which starts not; any
     /// other, "anthropic/…" or a bare "opus", Claude Code (semih #7321).
     pub fn of(model: Option<&str>) -> Kind {
         match model {
-            Some(m) if m.starts_with(OLD_NATIVE) => Kind::OpenAi,
+            Some(m) if m.starts_with(crate::store::openai_rename::OLD_MODEL) => Kind::OpenAi,
             Some(m) => Self::ALL.into_iter().find(|k| m.starts_with(k.features().prefix)).unwrap_or_default(),
             None => Kind::Claude,
         }
     }
 }
 
-/// OpenAI's prefix before task 1039: still typed and kept in the old
-/// picks file, read as "openai/".
-pub(crate) const OLD_NATIVE: &str = "native/";
-
 /// A model as collab runs it for OpenAI: the wrapper's "codex/X" (task
-/// 1030) and the old "native/X" are "openai/X"; any other is itself.
+/// 1030) and the old OpenAI alias are "openai/X"; any other is itself.
 pub fn openai_of(model: &str) -> std::borrow::Cow<'_, str> {
-    match model.strip_prefix(WRAPPER.prefix).or_else(|| model.strip_prefix(OLD_NATIVE)) {
+    match model.strip_prefix(WRAPPER.prefix).or_else(|| model.strip_prefix(crate::store::openai_rename::OLD_MODEL)) {
         Some(name) => format!("{}{name}", openai::member::FEATURES.prefix).into(),
         None => model.into(),
     }
 }
 
-/// A model as the picks file before task 1039 kept it: its "native/X" is
+/// A model as the picks file before task 1039 kept it: its old alias is
 /// "openai/X", and its "openai/X" the wrapper's, "codex/X".
 pub fn of_old_picks(model: &str) -> String {
     match model.strip_prefix(openai::member::FEATURES.prefix) {

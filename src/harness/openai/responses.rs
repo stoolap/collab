@@ -337,8 +337,8 @@ fn limits(res: &http::Response) -> Vec<Limit> {
 }
 
 /// How an OpenAI member's usage limit's name starts (task 980). It keeps
-/// the old "native_": the name a limit had before task 1040.
-pub(crate) const LIMIT: &str = "native_";
+/// "openai_": the prefix of an OpenAI plan limit.
+pub(crate) const LIMIT: &str = "openai_";
 
 /// A rate limit's window by its length, as Claude Code's are named, with
 /// `LIMIT` before it: another account's, kept apart from Claude's
@@ -962,8 +962,8 @@ mod tests {
         let url = serve(move |mut s, _| write!(s, "HTTP/1.1 200 OK\r\n{usage}content-length: {}\r\n\r\n{SSE}", SSE.len()).unwrap());
         let (r, got) = collect(&url, &AtomicBool::new(false), Duration::from_secs(10));
         assert!(r.is_ok());
-        let five = Limit { name: "native_five_hour".into(), used: 0.125, resets: 1_796_750_000, status: "allowed".into() };
-        let week = Limit { name: "native_seven_day".into(), used: 1.0, resets: 0, status: "rejected".into() };
+        let five = Limit { name: "openai_five_hour".into(), used: 0.125, resets: 1_796_750_000, status: "allowed".into() };
+        let week = Limit { name: "openai_seven_day".into(), used: 1.0, resets: 0, status: "rejected".into() };
         assert_eq!(got[0], format!("limits {:?}", [five, week]));
         let zero = "x-codex-primary-used-percent: 0\r\nx-codex-secondary-used-percent: many\r\n";
         let url = serve(move |mut s, _| write!(s, "HTTP/1.1 200 OK\r\n{zero}content-length: {}\r\n\r\n{SSE}", SSE.len()).unwrap());

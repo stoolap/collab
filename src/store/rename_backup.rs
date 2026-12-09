@@ -12,12 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
+use sha2::{Digest, Sha256};
 use stoolap::Database;
+
+pub(super) const BACKUP: &str = "openai-rename-backup-";
 
 /// Save one complete Stoolap backup away from the engine's snapshot retention.
 /// Call before the first migration write, while `db` holds the group DB lock
@@ -66,7 +69,7 @@ pub fn backup_openai_rename(db: &Database, data: &Path, files: &[&str]) -> io::R
         }
     }
     sync_dir(stage.path())?;
-    let dest = data.join(format!("openai-rename-backup-{timestamp}"));
+    let dest = data.join(format!("{BACKUP}{timestamp}"));
     fs::rename(stage.path(), &dest)?;
     sync_dir(data)?;
     Ok(dest)
@@ -76,6 +79,96 @@ pub fn backup_openai_rename(db: &Database, data: &Path, files: &[&str]) -> io::R
 struct Manifest {
     timestamp: String,
     tables: BTreeSet<String>,
+}
+
+/// The exact files in a published backup, read from disk after fsync.
+#[derive(serde::Deserialize, serde::Serialize)]
+pub(super) struct BackupRecord {
+    directory: String,
+    files: BTreeMap<PathBuf, BackupFile>,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+struct BackupFile {
+    bytes: u64,
+    sha256: String,
+}
+
+impl BackupRecord {
+    pub(super) fn read(path: &Path) -> io::Result<Self> {
+        let directory = path.file_name().and_then(|n| n.to_str()).ok_or_else(|| missing("backup directory name"))?.to_owned();
+        Ok(Self { directory, files: backup_files(path)? })
+    }
+
+    pub(super) fn check(self, data: &Path) -> io::Result<PathBuf> {
+        if !self.directory.strip_prefix(BACKUP).is_some_and(valid_stamp) || self.files.is_empty() {
+            return Err(missing("valid backup directory name or file list"));
+        }
+        let path = data.join(&self.directory);
+        let found = backup_files(&path)?;
+        for (file, expected) in &self.files {
+            let mismatch = match found.get(file) {
+                None => "file is missing",
+                Some(actual) if actual.bytes != expected.bytes => "file size has changed",
+                Some(actual) if actual.sha256 != expected.sha256 => "file contents have changed",
+                Some(_) => continue,
+            };
+            return Err(io::Error::other(format!("{}: {mismatch}", file.display())));
+        }
+        if let Some(file) = found.keys().find(|p| !self.files.contains_key(*p)) {
+            return Err(io::Error::other(format!("{}: unexpected backup file", file.display())));
+        }
+        Ok(path)
+    }
+}
+
+fn backup_files(root: &Path) -> io::Result<BTreeMap<PathBuf, BackupFile>> {
+    let mut files = BTreeMap::new();
+    let mut dirs = vec![PathBuf::new()];
+    let mut buf = [0; 16384];
+    while let Some(dir) = dirs.pop() {
+        let absolute = root.join(&dir);
+        let entries = fs::symlink_metadata(&absolute)
+            .and_then(|m| {
+                if !m.is_dir() {
+                    return Err(io::Error::other("not a directory"));
+                }
+                fs::read_dir(&absolute)
+            })
+            .map_err(|e| io::Error::other(format!("{}: {e}", absolute.display())))?;
+        for entry in entries {
+            let entry = entry?;
+            let path = dir.join(entry.file_name());
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                dirs.push(path);
+            } else if kind.is_file() {
+                let mut read = || -> io::Result<BackupFile> {
+                    let mut file = fs::File::open(entry.path())?;
+                    let mut hash = Sha256::new();
+                    let mut bytes = 0;
+                    loop {
+                        let n = file.read(&mut buf)?;
+                        if n == 0 {
+                            break;
+                        }
+                        hash.update(&buf[..n]);
+                        bytes += n as u64;
+                    }
+                    Ok(BackupFile { bytes, sha256: format!("{:x}", hash.finalize()) })
+                };
+                let entry = read().map_err(|e| io::Error::other(format!("{}: {e}", path.display())))?;
+                files.insert(path, entry);
+            } else {
+                return Err(io::Error::other(format!("{}: not a regular backup file", path.display())));
+            }
+        }
+    }
+    Ok(files)
+}
+
+fn valid_stamp(stamp: &str) -> bool {
+    stamp.len() == 19 && !stamp.contains("..") && stamp.bytes().all(|b| b.is_ascii_digit() || b == b'-' || b == b'.')
 }
 
 fn manifests(dir: &Path) -> io::Result<BTreeSet<String>> {
@@ -88,8 +181,7 @@ fn manifests(dir: &Path) -> io::Result<BTreeSet<String>> {
     for entry in entries {
         let name = entry?.file_name();
         if let Some(stamp) = name.to_str().and_then(|n| n.strip_prefix("manifest-")?.strip_suffix(".json"))
-            && stamp.len() == 19
-            && stamp.bytes().all(|b| b.is_ascii_digit() || b == b'-' || b == b'.')
+            && valid_stamp(stamp)
         {
             stamps.insert(stamp.to_owned());
         }
@@ -110,7 +202,7 @@ fn copy(src: &Path, dst: &Path) -> io::Result<()> {
     dst.sync_all()
 }
 
-fn sync_dir(dir: &Path) -> io::Result<()> {
+pub(super) fn sync_dir(dir: &Path) -> io::Result<()> {
     #[cfg(unix)]
     fs::File::open(dir)?.sync_all()?;
     #[cfg(not(unix))]

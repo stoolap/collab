@@ -24,7 +24,7 @@ EOF
 "$STOOLAP" --agent -d "file://$db" >/dev/null <<'EOF'
 INSERT INTO turns (name, cost, context) VALUES ('claude', 271.88, 39200), ('fable', 207.79, 90600), ('opus', 70.35, 0), ('astra', 90.29, 122300);
 INSERT INTO sessions (name, session) VALUES ('astra', 'fixture-astra'), ('luna', 'fixture-luna'), ('sol', 'fixture-sol');
-INSERT INTO native_requests (name, session, turn, seq, kind, model, input, cached, output, reasoning, status, tries, ms) VALUES
+INSERT INTO openai_requests (name, session, turn, seq, kind, model, input, cached, output, reasoning, status, tries, ms) VALUES
 ('astra', 'fixture-astra', 1, 1, 'turn', 'gpt-6.2-astra', 96300, 87500, 26000, 0, 200, 1, 12),
 ('luna', 'fixture-luna', 1, 1, 'compact', 'gpt-6.2-sol', 85000, 84000, 1000, 0, 200, 1, 10),
 ('sol', 'fixture-sol', 1, 1, 'turn', 'gpt-6.2-sol', 41800, 40000, 500, 0, 200, 1, 10);

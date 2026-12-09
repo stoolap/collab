@@ -296,7 +296,16 @@ These variables do not redirect requests made with an OpenAI API key.
 
 ### OpenAI token usage by task
 
-The group's `native_requests` table stores token counts and request
+On the first start with an older database, Collab saves a dated
+`openai-rename-backup-*` directory in the group's data directory before
+renaming the OpenAI tables. Collab does not delete this backup. If the
+migration stops, start Collab again to finish it. If it still fails, keep
+the current database. Run `PRAGMA RESTORE` on a separate copy of the
+backup directory with Stoolap before you replace any group files. Stoolap
+0.5.2 restores the next automatic ID to `MAX(id)+1`, so a new row can reuse
+an ID that was deleted before the backup ([stoolap#1418](https://github.com/stoolap/stoolap/issues/1418)).
+
+The group's `openai_requests` table stores token counts and request
 metadata, not prompt text or credentials. Run this with the collab
 `query` tool in the group. Replace `alice`, task `123`, and message `456`
 with the task owner, task ID, and the owner's `done` message ID:
@@ -305,7 +314,7 @@ with the task owner, task ID, and the owner's `done` message ID:
 SELECT COALESCE(SUM(input), 0) AS input_tokens,
        COALESCE(SUM(cached), 0) AS cached_tokens,
        COALESCE(SUM(output), 0) AS output_tokens
-FROM native_requests
+FROM openai_requests
 WHERE name = 'alice'
   AND at >= (SELECT MIN(at) FROM messages
              WHERE kind = 'claim' AND task = 123 AND actor = 'alice')

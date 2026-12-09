@@ -29,8 +29,8 @@ use std::fmt::Write;
 use serde_json::value::RawValue;
 use stoolap::{Database, Result, Row, Rows, Statement, Value};
 
+pub(crate) mod openai_rename;
 mod rename_backup;
-pub use rename_backup::backup_openai_rename;
 
 /// How long a member's own query may run, in ms.
 const QUERY_MS: u64 = 10_000;
@@ -68,25 +68,22 @@ const SCHEMA: &[&str] = &[
     "CREATE TABLE IF NOT EXISTS calls (id INTEGER PRIMARY KEY AUTO_INCREMENT, session TEXT NOT NULL, call TEXT NOT NULL, tool TEXT NOT NULL, \
      status TEXT NOT NULL, result TEXT, is_error BOOLEAN, pgid INTEGER, started INTEGER)",
     "CREATE UNIQUE INDEX IF NOT EXISTS calls_key ON calls (session, call)",
-    // The OpenAI members' tables keep their names from before task 1040,
-    // native_*: each group's data has them, and a new name needs a
-    // migration for no gain.
     // an OpenAI member's conversation, an item a row in its order, as the
     // model's service gave it or collab sent it (task 872): resumed from
     // here, as the request's input
-    "CREATE TABLE IF NOT EXISTS native_items (id INTEGER PRIMARY KEY AUTO_INCREMENT, session TEXT NOT NULL, item TEXT NOT NULL)",
-    "CREATE INDEX IF NOT EXISTS native_items_session ON native_items (session)",
+    "CREATE TABLE IF NOT EXISTS openai_items (id INTEGER PRIMARY KEY AUTO_INCREMENT, session TEXT NOT NULL, item TEXT NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS openai_items_session ON openai_items (session)",
     // an OpenAI session's instructions, kept as its first request sent
     // them: each request after sends the same bytes, over a /rename or a
     // restart, until a compaction moves it to new ones (task 950)
-    "CREATE TABLE IF NOT EXISTS native_prompts (id INTEGER PRIMARY KEY AUTO_INCREMENT, session TEXT NOT NULL, instructions TEXT NOT NULL)",
-    "CREATE UNIQUE INDEX IF NOT EXISTS native_prompts_session ON native_prompts (session)",
+    "CREATE TABLE IF NOT EXISTS openai_prompts (id INTEGER PRIMARY KEY AUTO_INCREMENT, session TEXT NOT NULL, instructions TEXT NOT NULL)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS openai_prompts_session ON openai_prompts (session)",
     // what the service said of the web_search tool for a sign-in (task
     // 985, fable #10448): trying in `session`, the one session offered it
     // until an answer; ok; or refused, with why. No row: not tried yet.
     // A new sign-in has a new key, so only it tries again
-    "CREATE TABLE IF NOT EXISTS native_web (id INTEGER PRIMARY KEY AUTO_INCREMENT, sign_in TEXT NOT NULL, state TEXT NOT NULL, session TEXT, why TEXT)",
-    "CREATE UNIQUE INDEX IF NOT EXISTS native_web_sign_in ON native_web (sign_in)",
+    "CREATE TABLE IF NOT EXISTS openai_web (id INTEGER PRIMARY KEY AUTO_INCREMENT, sign_in TEXT NOT NULL, state TEXT NOT NULL, session TEXT, why TEXT)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS openai_web_sign_in ON openai_web (sign_in)",
     // an OpenAI member's request to the model's service, as it ended (task
     // 943): its turn (the turn's start, unix ms) and its place in it,
     // kind turn, compact or btw, the tokens, the last try's HTTP status
@@ -94,12 +91,12 @@ const SCHEMA: &[&str] = &[
     // compaction's answer whose summary did not become the conversation,
     // its status still 200), the tries and how long they took; no body,
     // text or credential
-    "CREATE TABLE IF NOT EXISTS native_requests (id INTEGER PRIMARY KEY AUTO_INCREMENT, at TIMESTAMP DEFAULT NOW(), name TEXT NOT NULL, \
+    "CREATE TABLE IF NOT EXISTS openai_requests (id INTEGER PRIMARY KEY AUTO_INCREMENT, at TIMESTAMP DEFAULT NOW(), name TEXT NOT NULL, \
      session TEXT NOT NULL, turn INTEGER NOT NULL, seq INTEGER NOT NULL, kind TEXT NOT NULL, model TEXT NOT NULL, effort TEXT, \
      input INTEGER NOT NULL, cached INTEGER NOT NULL, output INTEGER NOT NULL, reasoning INTEGER NOT NULL, status INTEGER, error TEXT, \
      tries INTEGER NOT NULL, ms INTEGER NOT NULL)",
-    "CREATE INDEX IF NOT EXISTS native_requests_name ON native_requests (name)",
-    "CREATE INDEX IF NOT EXISTS native_requests_session ON native_requests (session)",
+    "CREATE INDEX IF NOT EXISTS openai_requests_name ON openai_requests (name)",
+    "CREATE INDEX IF NOT EXISTS openai_requests_session ON openai_requests (session)",
 ];
 
 /// Creates the tables and indexes if they are missing.
@@ -138,12 +135,12 @@ pub fn init_schema(db: &Database) -> Result<()> {
         "ALTER TABLE turns ADD COLUMN output INTEGER",
         // an OpenAI session's tools' JSON, kept with its instructions (task
         // 983); none: a session from before, sent the tools of then
-        "ALTER TABLE native_prompts ADD COLUMN tools TEXT",
+        "ALTER TABLE openai_prompts ADD COLUMN tools TEXT",
         // a task done with no commit: nothing of it merges (task 988)
         "ALTER TABLE tasks ADD COLUMN no_commit BOOLEAN",
         // NULL identifies an older request made with a ChatGPT plan.
-        "ALTER TABLE native_requests ADD COLUMN api BOOLEAN",
-        "ALTER TABLE native_prompts ADD COLUMN api BOOLEAN",
+        "ALTER TABLE openai_requests ADD COLUMN api BOOLEAN",
+        "ALTER TABLE openai_prompts ADD COLUMN api BOOLEAN",
     ] {
         match db.execute(sql, ()) {
             Ok(_) | Err(stoolap::Error::DuplicateColumn) => {}
@@ -603,42 +600,42 @@ impl Session {
             call_group: db.prepare("UPDATE calls SET pgid = $3, started = $4 WHERE session = $1 AND call = $2")?,
             call_finish: db.prepare("UPDATE calls SET status = 'done', result = $3, is_error = $4 WHERE session = $1 AND call = $2 AND status = 'started'")?,
             calls_open: db.prepare("SELECT session, call, pgid, started FROM calls WHERE status = 'started' AND tool = $1")?,
-            item_add: db.prepare("INSERT INTO native_items (session, item) VALUES ($1, $2)")?,
-            items_get: db.prepare("SELECT item FROM native_items WHERE session = $1 ORDER BY id")?,
-            items_drop: db.prepare("DELETE FROM native_items WHERE session = $1")?,
-            prompt_get: db.prepare("SELECT instructions, tools FROM native_prompts WHERE session = $1")?,
-            prompt_add: db.prepare("INSERT INTO native_prompts (session, instructions, tools) VALUES ($1, $2, $3)")?,
+            item_add: db.prepare("INSERT INTO openai_items (session, item) VALUES ($1, $2)")?,
+            items_get: db.prepare("SELECT item FROM openai_items WHERE session = $1 ORDER BY id")?,
+            items_drop: db.prepare("DELETE FROM openai_items WHERE session = $1")?,
+            prompt_get: db.prepare("SELECT instructions, tools FROM openai_prompts WHERE session = $1")?,
+            prompt_add: db.prepare("INSERT INTO openai_prompts (session, instructions, tools) VALUES ($1, $2, $3)")?,
             prompt_update: db.prepare(
-                "INSERT INTO native_prompts (session, instructions, tools) VALUES ($1, $2, $3) \
+                "INSERT INTO openai_prompts (session, instructions, tools) VALUES ($1, $2, $3) \
                  ON CONFLICT (session) DO UPDATE SET instructions = $2, tools = $3",
             )?,
-            prompt_route: db.prepare("UPDATE native_prompts SET api = $2 WHERE session = $1")?,
-            prompt_drop: db.prepare("DELETE FROM native_prompts WHERE session = $1")?,
+            prompt_route: db.prepare("UPDATE openai_prompts SET api = $2 WHERE session = $1")?,
+            prompt_drop: db.prepare("DELETE FROM openai_prompts WHERE session = $1")?,
             request_add: db.prepare(
-                "INSERT INTO native_requests (name, session, turn, seq, kind, model, effort, input, cached, output, reasoning, status, error, tries, ms, api) \
+                "INSERT INTO openai_requests (name, session, turn, seq, kind, model, effort, input, cached, output, reasoning, status, error, tries, ms, api) \
                  VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING id",
             )?,
             request_route: db.prepare(
-                "SELECT api FROM native_prompts WHERE session = $1",
+                "SELECT api FROM openai_prompts WHERE session = $1",
             )?,
             request_move_summary: db.prepare(
-                "UPDATE native_requests SET session = $2, error = NULL WHERE id = $1 AND session = $3 AND kind = 'transition' AND error = 'unkept'",
+                "UPDATE openai_requests SET session = $2, error = NULL WHERE id = $1 AND session = $3 AND kind = 'transition' AND error = 'unkept'",
             )?,
-            request_kept: db.prepare("UPDATE native_requests SET error = NULL WHERE id = $1 AND kind = 'compact' AND error = 'unkept'")?,
-            side_refused: db.prepare("SELECT id FROM native_requests WHERE session = $1 AND kind = 'btw' AND error = $2 AND turn >= $3 LIMIT 1")?,
+            request_kept: db.prepare("UPDATE openai_requests SET error = NULL WHERE id = $1 AND kind = 'compact' AND error = 'unkept'")?,
+            side_refused: db.prepare("SELECT id FROM openai_requests WHERE session = $1 AND kind = 'btw' AND error = $2 AND turn >= $3 LIMIT 1")?,
             // from the member's first claim of the task to its done, as its cost
             requests_since: db.prepare(
-                "SELECT COUNT(*), SUM(input), SUM(cached), SUM(output) FROM native_requests WHERE name = $1 \
+                "SELECT COUNT(*), SUM(input), SUM(cached), SUM(output) FROM openai_requests WHERE name = $1 \
                  AND at >= (SELECT MIN(at) FROM messages WHERE kind = 'claim' AND task = $2 AND actor = $1) \
                  AND at <= (SELECT at FROM messages WHERE id = $3)",
             )?,
             // the id's range first: the session's index alone reads all its
             // rows, 374 µs at 50k (task 1004)
             requests_in: db.prepare(
-                "SELECT COUNT(*), SUM(input), SUM(cached), SUM(output), MAX(id) FROM native_requests WHERE id > $2 AND session = $1",
+                "SELECT COUNT(*), SUM(input), SUM(cached), SUM(output), MAX(id) FROM openai_requests WHERE id > $2 AND session = $1",
             )?,
             last_in: db.prepare(
-                "SELECT kind, input, cached, output, reasoning, at FROM native_requests \
+                "SELECT kind, input, cached, output, reasoning, at FROM openai_requests \
                  WHERE session = $1 AND kind IN ('turn', 'compact') AND error IS NULL ORDER BY id DESC LIMIT 1",
             )?,
             set_done_at: db.prepare("UPDATE tasks SET done_at = $1, no_commit = false WHERE id = $2")?,
@@ -1043,7 +1040,7 @@ impl Session {
     /// to session `to`, all or none: a codex thread's own name is then free
     /// for its next import (task 964). Nothing is removed.
     pub fn openai_move(&self, from: &str, to: &str) -> Result<()> {
-        const TABLES: [&str; 5] = ["native_items", "native_prompts", "native_requests", "native_web", "calls"];
+        const TABLES: [&str; 5] = ["openai_items", "openai_prompts", "openai_requests", "openai_web", "calls"];
         self.db.execute("BEGIN", ())?;
         let moved = TABLES.iter().try_for_each(|t| self.db.execute(&format!("UPDATE {t} SET session = $1 WHERE session = $2"), (to, from)).map(drop));
         match moved {
@@ -1163,13 +1160,13 @@ impl Session {
     /// `sign_in` (task 985): yes once the service took it; yes for the
     /// first session to ask, which then tries it alone; no after a refusal.
     pub fn web_offer(&self, sign_in: &str, session: &str) -> Result<bool> {
-        let add = self.db.execute("INSERT INTO native_web (sign_in, state, session) VALUES ($1, 'trying', $2)", (sign_in, session));
+        let add = self.db.execute("INSERT INTO openai_web (sign_in, state, session) VALUES ($1, 'trying', $2)", (sign_in, session));
         match add {
             Ok(_) => return Ok(true),
             Err(stoolap::Error::UniqueConstraint { .. }) => {}
             Err(e) => return Err(e),
         }
-        let mut rows = self.db.query("SELECT state, session FROM native_web WHERE sign_in = $1", (sign_in,))?;
+        let mut rows = self.db.query("SELECT state, session FROM openai_web WHERE sign_in = $1", (sign_in,))?;
         if !rows.advance() {
             return rows.error().map_or(Ok(false), Err);
         }
@@ -1184,15 +1181,15 @@ impl Session {
     /// The service took the web_search tool under `sign_in`: every new
     /// session gets it from now on.
     pub fn web_took(&self, sign_in: &str) -> Result<()> {
-        self.db.execute("UPDATE native_web SET state = 'ok' WHERE sign_in = $1 AND state = 'trying'", (sign_in,)).map(drop)
+        self.db.execute("UPDATE openai_web SET state = 'ok' WHERE sign_in = $1 AND state = 'trying'", (sign_in,)).map(drop)
     }
 
     /// The service refused the web_search tool under `sign_in` for `why`:
     /// no session gets it again until a new sign-in.
     pub fn web_refused(&self, sign_in: &str, why: &str) -> Result<()> {
-        let n = self.db.execute("UPDATE native_web SET state = 'refused', why = $2 WHERE sign_in = $1", (sign_in, why))?;
+        let n = self.db.execute("UPDATE openai_web SET state = 'refused', why = $2 WHERE sign_in = $1", (sign_in, why))?;
         if n == 0 {
-            self.db.execute("INSERT INTO native_web (sign_in, state, why) VALUES ($1, 'refused', $2)", (sign_in, why))?;
+            self.db.execute("INSERT INTO openai_web (sign_in, state, why) VALUES ($1, 'refused', $2)", (sign_in, why))?;
         }
         Ok(())
     }
@@ -1211,7 +1208,7 @@ impl Session {
     }
 
     /// Keeps an OpenAI member's request as it ended, a row of
-    /// native_requests: its id.
+    /// openai_requests: its id.
     pub fn request_add(&self, r: &Request, e: &Ended) -> Result<i64> {
         self.request_add_on(r, e, crate::harness::openai::auth::Route::Plan)
     }
@@ -1294,7 +1291,7 @@ impl Session {
         use crate::harness::openai::pricing::{Estimate, Total};
         let mut rows = self.db.query(
             "SELECT name, model, api, COUNT(*), SUM(input), SUM(CASE WHEN cached > input THEN input ELSE cached END), SUM(output), MAX(input) \
-             FROM native_requests GROUP BY name, model, api",
+             FROM openai_requests GROUP BY name, model, api",
             (),
         )?;
         let mut totals = std::collections::BTreeMap::<String, Total>::new();
@@ -2096,32 +2093,32 @@ mod tests {
             Session::new(db).unwrap()
         };
         let count = |s: &Session, session: &str| -> Vec<i64> {
-            ["native_items", "native_prompts", "native_requests", "native_web", "calls"]
+            ["openai_items", "openai_prompts", "openai_requests", "openai_web", "calls"]
                 .iter()
                 .map(|t| s.db.query_one::<i64, _>(&format!("SELECT COUNT(*) FROM {t} WHERE session = $1"), (session,)).unwrap())
                 .collect()
         };
         let raw = |j: &str| RawValue::from_string(j.to_owned()).unwrap();
         let usage = crate::harness::openai::responses::Usage::default();
-        let spent = |s: &Session| s.db.query_one::<i64, _>("SELECT COUNT(*) FROM native_requests WHERE name = 'ann'", ()).unwrap();
+        let spent = |s: &Session| s.db.query_one::<i64, _>("SELECT COUNT(*) FROM openai_requests WHERE name = 'ann'", ()).unwrap();
         {
             let s = open();
             s.items_add("t1", &[raw("{}"), raw("{}")]).unwrap();
             s.prompt_set("t1", "you are @ann", None).unwrap();
             let r = Request { name: "ann", session: "t1", turn: 1, seq: 0, kind: "turn", model: "m", effort: None };
             s.request_add(&r, &Ended { usage: &usage, status: Some(200), error: None, tries: 1, ms: 1 }).unwrap();
-            s.db.execute("INSERT INTO native_web (sign_in, state, session) VALUES ('a', 'trying', 't1')", ()).unwrap();
+            s.db.execute("INSERT INTO openai_web (sign_in, state, session) VALUES ('a', 'trying', 't1')", ()).unwrap();
             s.call_started("t1", "c1", "shell").unwrap();
             s.items_add("t2", &[raw("{}")]).unwrap();
             assert_eq!(count(&s, "t1"), [2, 1, 1, 1, 1]);
             // cut after one table: the next start finds none moved
             s.db.execute("BEGIN", ()).unwrap();
-            s.db.execute("UPDATE native_items SET session = 'x' WHERE session = 't1'", ()).unwrap();
+            s.db.execute("UPDATE openai_items SET session = 'x' WHERE session = 't1'", ()).unwrap();
         }
         let s = open();
         assert_eq!((count(&s, "t1"), count(&s, "x")), (vec![2, 1, 1, 1, 1], vec![0; 5]));
-        s.openai_move("t1", "t1~native-1").unwrap();
-        assert_eq!((count(&s, "t1"), count(&s, "t1~native-1")), (vec![0; 5], vec![2, 1, 1, 1, 1]));
+        s.openai_move("t1", "t1~openai-1").unwrap();
+        assert_eq!((count(&s, "t1"), count(&s, "t1~openai-1")), (vec![0; 5], vec![2, 1, 1, 1, 1]));
         // another session's stay; the member's requests count the same
         assert_eq!((count(&s, "t2")[0], spent(&s)), (1, 1));
     }
@@ -2140,7 +2137,7 @@ mod tests {
         s.items_add("t1", &items).unwrap();
         s.items_add("other", &items[..1000]).unwrap();
         let at = std::time::Instant::now();
-        s.openai_move("t1", "t1~native-1").unwrap();
+        s.openai_move("t1", "t1~openai-1").unwrap();
         println!("openai_move: 10000 items, 20 MB: {:?}", at.elapsed());
     }
 
@@ -2186,7 +2183,7 @@ mod tests {
         let r = Request { name: "ann", session: "s2", turn: 1, seq: 0, kind: "compact", model: "m", effort: None };
         s.request_add(&r, &Ended { usage: &usage, status: Some(200), error: Some("unkept"), tries: 1, ms: 1 }).unwrap();
         s.items_set("s2", &[raw(r#"{"n":"a"}"#), raw(r#"{"n":"b"}"#)], None, None).unwrap();
-        assert_eq!(s.db.query_one::<i64, _>("SELECT COUNT(*) FROM native_requests WHERE error = 'unkept'", ()).unwrap(), 1);
+        assert_eq!(s.db.query_one::<i64, _>("SELECT COUNT(*) FROM openai_requests WHERE error = 'unkept'", ()).unwrap(), 1);
         let mut got = Vec::new();
         s.items_of("s2", &mut got).unwrap();
         assert_eq!(got.iter().map(|i| i.get()).collect::<Vec<_>>(), [r#"{"n":"a"}"#, r#"{"n":"b"}"#]);
@@ -2194,7 +2191,7 @@ mod tests {
         // with new instructions and tools, both or neither (950, 983)
         s.items_set("s2", &[raw(r#"{"n":"c"}"#)], Some(("you are @bob", "[4]")), None).unwrap();
         assert_eq!(s.prompt_of("s2").unwrap(), kept("you are @bob", "[4]"));
-        s.db.execute("DROP TABLE native_prompts", ()).unwrap();
+        s.db.execute("DROP TABLE openai_prompts", ()).unwrap();
         assert!(s.items_set("s2", &[raw(r#"{"n":"d"}"#)], Some(("you are @cy", "[5]")), None).is_err());
         let mut got = Vec::new();
         s.items_of("s2", &mut got).unwrap();
@@ -2236,7 +2233,7 @@ mod tests {
             s.request_add_on(&row, &ended, Route::Api).unwrap();
             // Force the prompt UPDATE in the transaction to fail. Its
             // attempted API request must not appear in the running total.
-            db.execute("DROP TABLE native_prompts", ()).unwrap();
+            db.execute("DROP TABLE openai_prompts", ()).unwrap();
             assert!(s.request_add_with_route(&row, &ended, Route::Api).is_err());
         }
         // Restore the prompt table so Session can prepare its usual queries.
@@ -2277,7 +2274,7 @@ mod tests {
         let s = Session::new(db.clone()).unwrap();
         assert_eq!(s.saved_session("ann").unwrap().unwrap().0, "old");
         assert!(s.prompt_of("new").unwrap().is_none());
-        assert_eq!(db.query_one::<String, _>("SELECT error FROM native_requests WHERE id = $1", (id,)).unwrap(), "unkept");
+        assert_eq!(db.query_one::<String, _>("SELECT error FROM openai_requests WHERE id = $1", (id,)).unwrap(), "unkept");
         stop.store(false, Ordering::Relaxed);
         s.rotate_openai_session("ann", "old", "new", &summary, ("Work.", "[]"), id, Route::Api, &stop).unwrap();
         let mut old = Vec::new();
@@ -2285,14 +2282,14 @@ mod tests {
         assert_eq!(old[0].get(), r#""old item""#);
         assert_eq!(s.saved_session("ann").unwrap().unwrap().0, "new");
         assert_eq!(s.request_route("new").unwrap(), Some(Route::Api));
-        assert!(db.query_one::<bool, _>("SELECT api FROM native_requests WHERE id = $1 AND session = 'new' AND error IS NULL", (id,)).unwrap());
+        assert!(db.query_one::<bool, _>("SELECT api FROM openai_requests WHERE id = $1 AND session = 'new' AND error IS NULL", (id,)).unwrap());
     }
 
     #[test]
     fn instructions_kept_before_the_tools_column_have_no_tools() {
         let db = Database::open_in_memory().unwrap();
-        db.execute("CREATE TABLE native_prompts (id INTEGER PRIMARY KEY AUTO_INCREMENT, session TEXT NOT NULL, instructions TEXT NOT NULL)", ()).unwrap();
-        db.execute("INSERT INTO native_prompts (session, instructions) VALUES ('s1', 'you are @ann')", ()).unwrap();
+        db.execute("CREATE TABLE openai_prompts (id INTEGER PRIMARY KEY AUTO_INCREMENT, session TEXT NOT NULL, instructions TEXT NOT NULL)", ()).unwrap();
+        db.execute("INSERT INTO openai_prompts (session, instructions) VALUES ('s1', 'you are @ann')", ()).unwrap();
         init_schema(&db).unwrap();
         let s = Session::new(db).unwrap();
         assert_eq!(s.prompt_of("s1").unwrap(), Some(("you are @ann".to_owned(), None)));
