@@ -15,6 +15,7 @@
 //! A member's compaction: its summary in place of the conversation, and
 //! the move of a session to another model or route.
 
+use super::tools::unweb;
 use super::*;
 
 /// The tokens a request may hold when the model's window is not known:
