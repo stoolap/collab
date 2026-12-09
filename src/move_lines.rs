@@ -339,6 +339,9 @@ fn recorded(data: &Path, name: &str, call: &str) -> io::Result<Option<Option<Rep
 /// still says the call was running.
 fn record(data: &Path, name: &str, call: &str, reply: Option<&Reply>) -> io::Result<()> {
     use std::io::{Seek, SeekFrom};
+    // one write at a time: each reads the end it writes at
+    static RECORDING: Mutex<()> = Mutex::new(());
+    let _one = RECORDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let path = calls_file(data, name);
     path.parent().map_or(Ok(()), fs::create_dir_all)?;
     let new = !path.exists();

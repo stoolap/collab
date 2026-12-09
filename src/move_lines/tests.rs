@@ -237,6 +237,29 @@ fn an_interrupted_move_recovers_once_and_preserves_a_conflicting_edit() {
 }
 
 #[test]
+fn records_written_at_once_all_stay() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path();
+    // one call's reply and others' starts, at the same time
+    std::thread::scope(|s| {
+        for t in 0..8 {
+            s.spawn(move || {
+                for n in 0..50 {
+                    let reply = (n % 2 == 0).then(|| Ok(format!("moved {t}-{n}")));
+                    record(data, "kim", &format!("toolu_{t}_{n}"), reply.as_ref()).unwrap();
+                }
+            });
+        }
+    });
+    for t in 0..8 {
+        for n in 0..50 {
+            let want = (n % 2 == 0).then(|| Ok(format!("moved {t}-{n}")));
+            assert_eq!(recorded(data, "kim", &format!("toolu_{t}_{n}")).unwrap(), Some(want), "{t}-{n}");
+        }
+    }
+}
+
+#[test]
 fn a_call_after_a_cut_record_is_kept_and_never_moves_twice() {
     let temp = tempfile::tempdir().unwrap();
     let data = temp.path();
