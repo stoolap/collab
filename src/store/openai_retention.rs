@@ -5,6 +5,7 @@ use crate::harness::openai::pricing::{Estimate, Total};
 use crate::paths::Paths;
 use std::collections::BTreeMap;
 use std::io::{self, Write};
+use std::path::Path;
 use stoolap::ApiTransaction;
 
 mod backup;
@@ -201,6 +202,17 @@ fn fold_batch(db: &Database, after: i64, through: i64, at: At, count: i64, befor
 /// Run only with the exclusive database and maintenance locks. The CLI
 /// checks the terminal before calling this and supplies its confirmation.
 pub fn run(db: &Database, paths: &Paths, apply: bool, out: &mut dyn Write, confirm: impl FnOnce(&mut dyn Write) -> io::Result<bool>) -> io::Result<()> {
+    run_with_space(db, paths, apply, out, confirm, backup::available)
+}
+
+fn run_with_space(
+    db: &Database,
+    paths: &Paths,
+    apply: bool,
+    out: &mut dyn Write,
+    confirm: impl FnOnce(&mut dyn Write) -> io::Result<bool>,
+    free_space: impl FnOnce(&Path) -> io::Result<u64>,
+) -> io::Result<()> {
     let store = Session::new(db.clone()).map_err(io::Error::other)?;
     let (mut after, mut newest) = boundary(db).map_err(io::Error::other)?;
     let now = chrono::Utc::now();
@@ -210,6 +222,13 @@ pub fn run(db: &Database, paths: &Paths, apply: bool, out: &mut dyn Write, confi
     writeln!(out, "OpenAI request retention for {}", paths.root.display())?;
     writeln!(out, "30-day UTC cutoff: {nominal}. Effective cutoff: {cut}.")?;
     writeln!(out, "{} candidate rows ({} estimated detail bytes, not disk space freed).", p.rows, p.bytes)?;
+    if p.rows > 0 {
+        writeln!(out, "Candidate ID range: {after} < id <= {}.", p.through)?;
+        writeln!(
+            out,
+            "Cleanup removes the entire individual request rows in this range, including turn, sequence, model, timestamp, per-request tokens, status, error, tries and duration. Summaries do not preserve a request time series."
+        )?;
+    }
     if let Some((task, from)) = pin {
         writeln!(out, "Task {task}, first span {from}, holds {} rows beyond 30 days.", p.held)?;
     }
@@ -219,11 +238,10 @@ pub fn run(db: &Database, paths: &Paths, apply: bool, out: &mut dyn Write, confi
     }
 
     let spend = store.api_spend().map_err(io::Error::other)?;
-    let (path, bytes) = backup::verified(db, &paths.data)?;
+    let (path, bytes) = backup::verified(db, &paths.data, free_space)?;
     writeln!(out, "Verified backup: {} ({bytes} bytes).", path.display())?;
     writeln!(out, "The private backup holds full request and conversation content. Only you decide when to remove it.")?;
     writeln!(out, "Restore to a separate directory first. Do not use the restore if its next request ID does not exceed its summary watermark.")?;
-    writeln!(out, "Individual status, error, tries and duration are lost for these requests. Summaries do not preserve a time series.")?;
     if !confirm(out)? {
         writeln!(out, "No detail removed. The backup remains.")?;
         return Ok(());

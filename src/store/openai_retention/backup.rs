@@ -9,11 +9,11 @@ const DAILY: &str = "SELECT name, DATE_TRUNC('day', at), model, COALESCE(api, fa
     SUM(input), SUM(cached), SUM(output), SUM(CASE WHEN cached > input THEN input ELSE cached END) FROM openai_requests \
     GROUP BY name, DATE_TRUNC('day', at), model, COALESCE(api, false), input > 272000";
 
-pub(super) fn verified(db: &Database, data: &Path) -> io::Result<(PathBuf, u64)> {
+pub(super) fn verified(db: &Database, data: &Path, free_space: impl FnOnce(&Path) -> io::Result<u64>) -> io::Result<(PathBuf, u64)> {
     // Space for the engine's snapshot, the independent backup, and its
     // verification copy. If any copy still runs out of space, no delete runs.
     let needed = size(&data.join("db"))?.saturating_mul(3);
-    let free = available(data)?;
+    let free = free_space(data)?;
     if free < needed {
         return Err(io::Error::other(format!("retention backup needs {needed} free bytes; only {free} are available")));
     }
@@ -129,7 +129,7 @@ fn copy_tree(src: &Path, dst: &Path) -> io::Result<()> {
 }
 
 #[cfg(unix)]
-fn available(dir: &Path) -> io::Result<u64> {
+pub(super) fn available(dir: &Path) -> io::Result<u64> {
     let dir = std::ffi::CString::new(dir.as_os_str().as_encoded_bytes())?;
     let mut stats = std::mem::MaybeUninit::<libc::statvfs>::uninit();
     // SAFETY: dir is NUL-terminated and stats is initialized on success.
@@ -175,7 +175,7 @@ mod tests {
 }
 
 #[cfg(windows)]
-fn available(dir: &Path) -> io::Result<u64> {
+pub(super) fn available(dir: &Path) -> io::Result<u64> {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
     let dir: Vec<_> = dir.as_os_str().encode_wide().chain(std::iter::once(0)).collect();

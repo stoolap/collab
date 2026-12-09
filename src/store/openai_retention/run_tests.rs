@@ -42,15 +42,22 @@ fn offline_preview_and_confirmed_run_preserve_spend_and_leave_the_backup() {
     let mut out = Vec::new();
     run(&db, &paths, false, &mut out, |_| panic!("preview asked for confirmation")).unwrap();
     assert_eq!(count(), BATCH + 1);
-    assert!(String::from_utf8(out).unwrap().contains("501 candidate rows"));
+    let out = String::from_utf8(out).unwrap();
+    let scope = "Candidate ID range: 0 < id <= 501.";
+    assert!(out.contains("501 candidate rows") && out.contains(scope), "{out}");
 
-    let mut out = Vec::new();
-    run(&db, &paths, true, &mut out, |_| {
+    let mut report = tempfile::NamedTempFile::new().unwrap();
+    let path = report.path().to_owned();
+    run(&db, &paths, true, report.as_file_mut(), |out| {
         assert_eq!(count(), BATCH + 1);
+        out.flush().unwrap();
+        let shown = std::fs::read_to_string(&path).unwrap();
+        assert!(shown.contains(scope) && shown.contains("entire individual request rows") && shown.contains("per-request tokens"), "{shown}");
+        assert!(shown.contains("Verified backup:") && !shown.contains("Removing"), "{shown}");
         Ok(true)
     })
     .unwrap();
-    let out = String::from_utf8(out).unwrap();
+    let out = std::fs::read_to_string(path).unwrap();
     assert!(out.contains("Verified backup:") && out.contains("Removed 501 detail rows"), "{out}");
     assert_eq!(count(), 0);
     assert_eq!(boundary(&db).unwrap(), (BATCH + 1, Some(at)));
@@ -113,6 +120,24 @@ fn declining_confirmation_keeps_detail_and_earlier_backups() {
     assert_eq!(boundary(&db).unwrap(), (0, None));
     assert_eq!(db.query_one::<i64, _>("SELECT COUNT(*) FROM openai_requests", ()).unwrap(), 1);
     assert!(old.is_dir());
+}
+
+#[test]
+fn low_free_space_refuses_before_confirmation_or_any_fold() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = paths(&dir);
+    let db = Database::open(&paths.dsn).unwrap();
+    let at = seed(&db, 2);
+    fold_batch(&db, 0, 1, at, 1, |_| Ok(())).unwrap();
+    let spend = Session::new(db.clone()).unwrap().api_spend().unwrap();
+    let e = run_with_space(&db, &paths, true, &mut Vec::new(), |_| panic!("confirmation with no space"), |_| Ok(0)).unwrap_err();
+    assert!(e.to_string().contains("only 0 are available"), "{e}");
+    assert_eq!(boundary(&db).unwrap(), (1, Some(at)));
+    assert_eq!(db.query_one::<i64, _>("SELECT id FROM openai_requests", ()).unwrap(), 2);
+    assert_eq!(db.query_one::<i64, _>("SELECT requests FROM openai_spend_summary", ()).unwrap(), 1);
+    assert_eq!(db.query_one::<i64, _>("SELECT requests FROM openai_session_summary", ()).unwrap(), 1);
+    assert_eq!(Session::new(db).unwrap().api_spend().unwrap(), spend);
+    assert!(!std::fs::read_dir(&paths.data).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().starts_with("openai-retention-backup-")));
 }
 
 #[test]
