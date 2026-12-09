@@ -26,7 +26,7 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
-use ratatui::layout::Margin;
+use ratatui::layout::{Margin, Rect};
 use ratatui::style::{Color, Modifier, Style};
 use ratatui::text::Line;
 use tern_sdk::{Input, Session, SurfaceOptions, ui};
@@ -66,6 +66,14 @@ impl Missing {
         }
     }
 
+    /// What the first choice makes, in one line.
+    fn needs(self) -> &'static str {
+        match self {
+            Self::Repository => "That needs a git repository and an empty first commit.",
+            Self::Commit => "That needs an empty first commit, with your git name.",
+        }
+    }
+
     fn create(self) -> &'static str {
         match self {
             Self::Repository => "Create a git repository and the first commit",
@@ -74,10 +82,14 @@ impl Missing {
     }
 }
 
-const WHY: &str = "Without a commit, every member works in this directory and its commits reach your branch before you review them.";
-const EMPTY: &str = "The first commit is empty and uses your git name and email. Then each member works on a branch of its own.";
-const UNTRACKED: &str = "Members see only committed files: commit yours, or work in the shared directory.";
+// One short sentence a line, each at most `WIDTH` cells.
+const WHY: &str = "Each member works on a branch; you review every merge.";
+const UNTRACKED: &str = "Members see only the files you commit.";
 const SHARE: &str = "Work in the shared directory";
+/// What the shared choice gives up, said beside it.
+const SHARED_NOTE: &str = "In the shared directory, members commit unreviewed.";
+/// The terminal's column for the notice, as wide as its longest line.
+const WIDTH: u16 = 60;
 
 /// What the root lacks, when the person was not asked yet; none with git
 /// missing, as no choice makes a worktree then.
@@ -212,11 +224,10 @@ struct Shown<'a> {
 
 impl Shown<'_> {
     fn lines(&self) -> Vec<&str> {
-        let mut lines = vec![WHY];
+        let mut lines = vec![WHY, self.missing.needs()];
         if self.untracked {
             lines.push(UNTRACKED);
         }
-        lines.push(EMPTY);
         lines
     }
 }
@@ -304,8 +315,18 @@ fn terminal_lines(shown: &Shown) -> Vec<Line<'static>> {
     } else {
         lines.push(Line::styled(format!("Enter  {}", shown.missing.create()), Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)));
         lines.push(format!("S  {SHARE}    Esc  Exit").into());
+        lines.push(Line::default());
+        lines.push(Line::styled(SHARED_NOTE, Style::default().add_modifier(Modifier::DIM)));
     }
     lines
+}
+
+/// The notice's column in the terminal: `WIDTH` wide in the middle, or the
+/// screen less a margin where it is narrower.
+fn column(screen: Rect) -> Rect {
+    let area = screen.inner(Margin::new(2, 0));
+    let width = area.width.min(WIDTH);
+    Rect { x: area.x + (area.width - width) / 2, width, ..area }
 }
 
 /// Asks, before the first member starts, when the root has no commit.
@@ -320,7 +341,7 @@ pub(super) fn ask(paths: &Paths, missing: Missing, session: Option<&mut Session<
         missing,
         |shown| {
             term.draw(|f| {
-                let (body, area) = super::setup::branded(terminal_lines(shown), f.area().inner(Margin::new(2, 0)));
+                let (body, area) = super::setup::branded(terminal_lines(shown), column(f.area()));
                 f.render_widget(body, area);
             })?;
             Ok(())
@@ -379,7 +400,11 @@ fn tern(paths: &Paths, missing: Missing, session: &mut Session<Msg>) -> io::Resu
                     .child(ui::button(SHARE).key("shared").on_click(Msg::NoCommit(Action::Shared)))
                     .child(ui::button("Exit").key("exit").on_click(Msg::NoCommit(Action::Exit)));
             }
-            let view = ui::View::new().main(ui::col().child(ui::col().key("nocommit").role("collab.setup").child(brand).child(body.child(buttons))));
+            body = body.child(buttons);
+            if !shown.making {
+                body = body.child(ui::text(SHARED_NOTE).key("shared-note").role("collab.setup.note"));
+            }
+            let view = ui::View::new().main(ui::col().child(ui::col().key("nocommit").role("collab.setup").child(brand).child(body)));
             session.render(sf, view).map_err(io::Error::other)
         },
         || match session.borrow_mut().next(Some(TICK)) {

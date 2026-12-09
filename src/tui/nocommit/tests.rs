@@ -177,6 +177,37 @@ fn the_keys_and_both_front_ends_say_the_choice() {
     let shown = Shown { missing: Missing::Commit, untracked: false, ..shown };
     let text: Vec<String> = terminal_lines(&shown).iter().map(|l| l.to_string()).collect();
     assert!(!text.iter().any(|l| l == UNTRACKED) && text.iter().any(|l| l == "Enter  Create the first commit"));
+    // what the shared choice gives up is said beside it
+    assert!(text.iter().any(|l| l == SHARED_NOTE));
+}
+
+#[test]
+fn the_notice_is_a_narrow_column_of_one_sentence_a_line() {
+    for missing in [Missing::Repository, Missing::Commit] {
+        let shown = Shown { root: Path::new("/home/semih/test"), missing, untracked: true, making: false, error: None };
+        let sentences = [shown.lines(), vec![SHARED_NOTE]].concat();
+        for s in &sentences {
+            assert!(s.chars().count() <= 56, "{s}");
+        }
+        for width in [80, 200] {
+            let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 40)).unwrap();
+            term.draw(|f| {
+                let (body, area) = super::super::setup::branded(terminal_lines(&shown), column(f.area()));
+                f.render_widget(body, area);
+            })
+            .unwrap();
+            let buffer = term.backend().buffer();
+            let rows: Vec<String> = (0..40).map(|y| (0..width).map(|x| buffer[(x, y)].symbol()).collect::<String>()).collect();
+            // each sentence whole on one row, and no row wider than the column
+            for s in &sentences {
+                assert!(rows.iter().any(|r| r.contains(s)), "{width}: {s}\n{}", rows.join("\n"));
+            }
+            for r in &rows {
+                let used = r.trim();
+                assert!(used.chars().count() <= usize::from(WIDTH), "{width}: {used}");
+            }
+        }
+    }
 }
 
 #[test]
