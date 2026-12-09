@@ -1124,6 +1124,9 @@ fn handoff(how: Handoff, restart: u8) -> (String, Vec<f64>, usize) {
     for id in 1..=5 {
         app.hub.add_metric(id, SYSTEM, "cost", 1.0, Some("$"), None, None).unwrap();
     }
+    // a member's own measurement of the name collab keeps parts by: no
+    // part of the task's cost, at a start either
+    app.hub.add_metric(6, "alice", "cost_part", 50.0, Some("$"), None, None).unwrap();
     if how == Handoff::Plan {
         app.agents[0].harness = harness::Kind::OpenAi;
     }
@@ -1258,10 +1261,15 @@ fn a_part_given_back_is_kept_but_is_no_measurement() {
     let app = App::offline(&["alice"]);
     app.hub.add_task("t", "carol", None, &[], i64::MAX, &mut String::new()).unwrap();
     app.hub.add_metric(1, SYSTEM, "cost", 1.0, Some("$"), None, None).unwrap();
-    app.hub.add_cost_part(1, "alice", 50.0).unwrap();
-    // neither the measurements read nor a fresh read of the table has it
-    let names = |all: &[crate::store::Measured]| all.iter().map(|m| m.name.clone()).collect::<Vec<_>>();
-    assert_eq!(app.hub.measured(names).unwrap(), ["cost"]);
+    // a member's own measurement of the name, as one from before collab
+    // kept parts: a measurement as any, and no part of the task's cost
+    app.hub.add_metric(1, "alice", "cost_part", 7.0, Some("$"), None, None).unwrap();
+    app.hub.add_cost_part(1, 50.0).unwrap();
+    // neither the measurements read nor a fresh read of the table has
+    // collab's part
+    let names = |all: &[crate::store::Measured]| all.iter().map(|m| (m.name.clone(), m.values.clone())).collect::<Vec<_>>();
+    let said = [("cost".to_owned(), vec![1.0]), ("cost_part".to_owned(), vec![7.0])];
+    assert_eq!(app.hub.measured(names).unwrap(), said);
     let fresh = app
         .hub
         .read(|s| {
@@ -1269,10 +1277,10 @@ fn a_part_given_back_is_kept_but_is_no_measurement() {
             s.metrics(&mut all).map(|()| all)
         })
         .unwrap();
-    assert_eq!(names(&fresh), ["cost"]);
-    let mut out = String::new();
-    app.hub.read(|s| s.query("SELECT author, value FROM metrics WHERE name = 'cost_part'", 10_000, &mut out)).unwrap();
-    assert!(out.contains("alice") && out.contains("50"), "{out}");
+    assert_eq!(names(&fresh), said);
+    // a start adds up collab's part alone
+    let (_, parts) = app.hub.read(|s| s.held_claims()).unwrap();
+    assert_eq!(parts, [(1, 50.0)]);
 }
 
 #[test]

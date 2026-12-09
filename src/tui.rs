@@ -3032,7 +3032,7 @@ impl App {
             match spent.and_then(|spent| part(spent, since, on_plan)) {
                 Some(part) => {
                     c.earlier += part;
-                    let _ = self.hub.add_cost_part(id, who, part);
+                    let _ = self.hub.add_cost_part(id, part);
                 }
                 None => c.unknown = true,
             }

@@ -479,6 +479,8 @@ pub struct Request<'a> {
 
 /// The metric that keeps what an owner spent on a task it gave back: no
 /// measurement, so the views of a task's metrics leave it out (task 1093).
+/// collab writes it as its author, a name no member has: a member's own
+/// metric of that name is a measurement as any.
 pub const COST_PART: &str = "cost_part";
 
 /// COST_PART rows: each one's task and value.
@@ -704,7 +706,9 @@ impl Session {
             metric_add: db.prepare("INSERT INTO metrics (task, author, name, value, unit, sha, note) VALUES ($1, $2, $3, $4, $5, $6, $7)")?,
             metric_runs: db.prepare("SELECT value FROM metrics WHERE task = $1 AND name = $2 ORDER BY id")?,
             // a given-back part is collab's bookkeeping, no measurement
-            metric_all: db.prepare("SELECT task, name, value, unit FROM metrics WHERE name <> 'cost_part' ORDER BY task, name, id")?,
+            metric_all: db.prepare(
+                "SELECT task, name, value, unit FROM metrics WHERE NOT (name = 'cost_part' AND author = 'collab') ORDER BY task, name, id",
+            )?,
             turn_add: db.prepare(
                 "INSERT INTO turns (name, cost, base, context, requests, input, cached, output) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
             )?,
@@ -1675,7 +1679,9 @@ impl Session {
             });
         }
         rows.error().map_or(Ok(()), Err)?;
-        let mut rows = self.db.query(&format!("SELECT task, value FROM metrics WHERE name = '{COST_PART}' AND task IN ({HELD})"), ())?;
+        let mut rows = self
+            .db
+            .query(&format!("SELECT task, value FROM metrics WHERE name = '{COST_PART}' AND author = '{}' AND task IN ({HELD})", crate::hub::SYSTEM), ())?;
         let mut parts = Vec::new();
         while rows.advance() {
             let r = rows.current_row();

@@ -607,10 +607,11 @@ impl Hub {
         Ok((first, n))
     }
 
-    /// Keeps what member `who` spent on task `task` it gave back: in the
-    /// metrics table, not with the measurements read (task 1093).
-    pub fn add_cost_part(&self, task: i64, who: &str, value: f64) -> stoolap::Result<()> {
-        self.lock().session.add_metric(task, who, crate::store::COST_PART, value, Some("$"), None, None).map(drop)
+    /// Keeps what a member spent on task `task` it gave back: in the
+    /// metrics table as collab's, not with the measurements read (task
+    /// 1093).
+    pub fn add_cost_part(&self, task: i64, value: f64) -> stoolap::Result<()> {
+        self.lock().session.add_metric(task, SYSTEM, crate::store::COST_PART, value, Some("$"), None, None).map(drop)
     }
 
     /// The id the next message gets: it moves with each one written.

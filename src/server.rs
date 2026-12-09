@@ -1629,11 +1629,6 @@ impl Conn {
                 if name.is_empty() || name.contains('\n') {
                     return Err("name is empty or more than one line".into());
                 }
-                // collab's own record of a task's cost, which a start adds
-                // up again (task 1093)
-                if name == crate::store::COST_PART {
-                    return Err(format!("{name} is the name of collab's record of a task's cost: give the measurement another name"));
-                }
                 if !a.value.is_finite() {
                     return Err("value is not a number".into());
                 }
