@@ -161,6 +161,12 @@ pub(super) fn credential_in(
 const URL_VAR: &str = "COLLAB_OPENAI_URL";
 const TOKEN_VAR: &str = "COLLAB_OPENAI_TOKEN";
 
+/// A fake service with its token: the members' requests carry that token,
+/// so no sign-in is read or needed.
+pub(crate) fn token_given() -> bool {
+    std::env::var_os(URL_VAR).is_some() && std::env::var_os(TOKEN_VAR).is_some()
+}
+
 pub(crate) fn api_catalog() -> Option<Vec<String>> {
     if std::env::var_os(URL_VAR).is_some() {
         return None;

@@ -206,6 +206,7 @@ impl Provider {
     /// Read local state only. This does not refresh the sign-in.
     pub fn ready(self) -> Result<bool, String> {
         match self {
+            Self::Codex if openai::auth::token_given() => Ok(true),
             Self::Codex => openai::oauth::plan_allowed(),
         }
     }
@@ -215,7 +216,7 @@ impl Provider {
     /// Reads local state.
     pub fn signed_out(self) -> bool {
         match self {
-            Self::Codex => openai::oauth::signed_out().unwrap_or(false),
+            Self::Codex => !openai::auth::token_given() && openai::oauth::signed_out().unwrap_or(false),
         }
     }
 
