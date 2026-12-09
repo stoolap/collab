@@ -652,8 +652,7 @@ pub fn aside(
     }
     let req = Request {
         model,
-        instructions,
-        input,
+        input: Input { instructions, items: input },
         tools,
         tool_choice: "none",
         parallel_tool_calls: false,
@@ -703,8 +702,7 @@ pub fn aside(
 #[derive(Serialize)]
 struct Request<'a> {
     model: &'a str,
-    instructions: &'a str,
-    input: &'a [Box<RawValue>],
+    input: Input<'a>,
     tools: &'a RawValue,
     tool_choice: &'static str,
     parallel_tool_calls: bool,
@@ -713,6 +711,42 @@ struct Request<'a> {
     stream: bool,
     include: [&'static str; 1],
     prompt_cache_key: &'a str,
+}
+
+/// A request's input: the session's instructions as its first developer
+/// message, then the conversation's items. From GPT-6.2 the top-level
+/// `instructions` go after the input and are billed uncached on every
+/// request; the first developer message is in the cached prefix (OpenAI's
+/// prompt caching guide, task 1107). The message is in no stored list: each
+/// request writes the same bytes from the kept instructions.
+struct Input<'a> {
+    instructions: &'a str,
+    items: &'a [Box<RawValue>],
+}
+
+impl Serialize for Input<'_> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeSeq;
+        #[derive(Serialize)]
+        struct Text<'a> {
+            #[serde(rename = "type")]
+            kind: &'static str,
+            text: &'a str,
+        }
+        #[derive(Serialize)]
+        struct Developer<'a> {
+            #[serde(rename = "type")]
+            kind: &'static str,
+            role: &'static str,
+            content: [Text<'a>; 1],
+        }
+        let mut seq = s.serialize_seq(Some(self.items.len() + 1))?;
+        seq.serialize_element(&Developer { kind: "message", role: "developer", content: [Text { kind: "input_text", text: self.instructions }] })?;
+        for item in self.items {
+            seq.serialize_element(item)?;
+        }
+        seq.end()
+    }
 }
 
 #[derive(Serialize)]
@@ -1031,8 +1065,7 @@ impl Member<'_> {
             let planning = self.mode(set.mode) == "plan";
             let req = Request {
                 model: set.model,
-                instructions: self.instructions,
-                input: items,
+                input: Input { instructions: self.instructions, items },
                 tools: self.specs,
                 tool_choice: "auto",
                 parallel_tool_calls: false,
@@ -1264,8 +1297,7 @@ impl Member<'_> {
         input.push(item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": SUMMARIZE}]})));
         let req = Request {
             model: set.model,
-            instructions: self.instructions,
-            input: &input,
+            input: Input { instructions: self.instructions, items: &input },
             tools: self.specs,
             tool_choice: "none",
             parallel_tool_calls: false,
@@ -1396,8 +1428,7 @@ impl Member<'_> {
             list.push(ask.clone());
             let req = Request {
                 model: set.model,
-                instructions: self.instructions,
-                input: &list[at..],
+                input: Input { instructions: self.instructions, items: &list[at..] },
                 tools: self.specs,
                 tool_choice: "auto",
                 parallel_tool_calls: false,
@@ -1748,6 +1779,21 @@ pub(super) mod tests {
                 let mut body = vec![0; len];
                 r.read_exact(&mut body).unwrap();
                 let mut parsed: Value = serde_json::from_slice(&body).unwrap();
+                // every request (not a test's own body): no top-level
+                // instructions; they are the input's first item, a developer
+                // message of one text part (task 1107). The item goes to
+                // `_instructions`, so a test reads the input as the
+                // conversation's items.
+                if let Some(input) = parsed["input"].as_array_mut() {
+                    let first = input.remove(0);
+                    let text = first["content"][0]["text"].clone();
+                    let want = serde_json::json!({"type": "message", "role": "developer", "content": [{"type": "input_text", "text": text}]});
+                    assert!(text.is_string() && first == want, "{first}");
+                    // request-only: no kept or compacted item repeats it
+                    assert!(!input.iter().any(|i| i["role"] == "developer" && i["content"][0]["text"] == text), "{text}");
+                    assert!(parsed.get("instructions").is_none(), "{parsed}");
+                    parsed["_instructions"] = text;
+                }
                 if raw {
                     parsed["_raw"] = String::from_utf8(body).unwrap().into();
                 }
@@ -2197,7 +2243,7 @@ pub(super) mod tests {
         let input = reqs[1]["input"].as_array().unwrap();
         assert_eq!(input.last().unwrap()["content"][0]["text"], SUMMARIZE);
         assert_eq!(output(&reqs[1], "c1"), "exit code: 0\nhi\n");
-        for key in ["instructions", "tools", "prompt_cache_key"] {
+        for key in ["_instructions", "tools", "prompt_cache_key"] {
             assert_eq!(reqs[1][key], reqs[0][key], "{key}");
         }
         // each request, the compaction's too, names the session as codex does
@@ -2283,7 +2329,7 @@ pub(super) mod tests {
         let new = Some(("You are @ann.".to_owned(), Some(specs(&[], true, false).get().to_owned())));
         assert_eq!(store.prompt_of("s1").unwrap(), new);
         let old_tools: Value = serde_json::from_str(specs(&[], false, false).get()).unwrap();
-        assert!(got.lock().unwrap().iter().all(|r| r["instructions"] == "You are @alice." && r["tools"] == old_tools));
+        assert!(got.lock().unwrap().iter().all(|r| r["_instructions"] == "You are @alice." && r["tools"] == old_tools));
         // kept with its summary: the context is new, and only that
         // request's row is marked kept, the failed one stays unkept
         assert_eq!(store.context_in("s1").unwrap(), 0);
@@ -2306,10 +2352,10 @@ pub(super) mod tests {
     /// only the fields it takes, store off and a stream, no system message,
     /// and function tools in a namespace only.
     fn the_route_takes(req: &Value) {
-        const TAKES: [&str; 11] =
-            ["model", "instructions", "input", "tools", "tool_choice", "parallel_tool_calls", "reasoning", "store", "stream", "include", "prompt_cache_key"];
-        // _head is the fake server's copy of the headers
-        let keys: Vec<&str> = req.as_object().unwrap().keys().map(String::as_str).filter(|k| *k != "_head").collect();
+        const TAKES: [&str; 10] =
+            ["model", "input", "tools", "tool_choice", "parallel_tool_calls", "reasoning", "store", "stream", "include", "prompt_cache_key"];
+        // _head and _instructions are the fake server's
+        let keys: Vec<&str> = req.as_object().unwrap().keys().map(String::as_str).filter(|k| !k.starts_with('_')).collect();
         assert!(keys.iter().all(|k| TAKES.contains(k)), "{keys:?}");
         assert_eq!((req["store"].as_bool(), req["stream"].as_bool()), (Some(false), Some(true)));
         assert!(req["input"].as_array().unwrap().iter().all(|i| i["role"] != "system"), "{}", req["input"]);
@@ -3054,7 +3100,7 @@ pub(super) mod tests {
         let (events, ..) = web_turn(&url, &store, "s1", 0);
         assert_eq!(end(&events), (false, ""));
         let req = &got.lock().unwrap()[0];
-        assert_eq!((req["instructions"].as_str(), req["tools"].as_array().unwrap().len()), (Some("Work."), 1));
+        assert_eq!((req["_instructions"].as_str(), req["tools"].as_array().unwrap().len()), (Some("Work."), 1));
     }
 
     /// astra #10498: a member that stays open sees a refusal another
@@ -3066,7 +3112,7 @@ pub(super) mod tests {
         let web = (format!("Work.{WEB}"), specs(&[], true, true));
         assert!(web_offer(&store, Some(""), "s1"));
         store.prompt_set("s2", &web.0, Some(web.1.get())).unwrap();
-        let (url, got) = server(vec![Some(summed(&[], "sum")), Some(answer("ok")), Some(answer("ok"))]);
+        let (url, got) = server(vec![Some(summed(&[], "sum")), Some(answer("ok")), Some(answer("ok")), Some(answer("ok"))]);
         let (dir, (_tx, rx)) = (tempfile::tempdir().unwrap(), channel::<Answered>());
         let (mut instructions, mut tools, mut ok) = (web.0.clone(), web.1.clone(), false);
         let mut login = super::super::auth::Token("t".into());
@@ -3106,10 +3152,14 @@ pub(super) mod tests {
         assert!(*m.web_ok, "taken");
         store.web_refused("", "HTTP 400: no").unwrap();
         m.turn("two", &set, &mut items, &mut |_| {});
+        m.turn("three", &set, &mut items, &mut |_| {});
         let got = got.lock().unwrap();
         let sent: Vec<usize> = got.iter().map(|r| r["tools"].as_array().unwrap().len()).collect();
-        assert_eq!(sent, [1, 2, 1]);
-        assert_eq!(got[2]["instructions"], "Work.");
+        assert_eq!(sent, [1, 2, 1, 1]);
+        // the input's first item changes with the instructions once, then
+        // stays the same (task 1107)
+        let told: Vec<&str> = got[1..].iter().map(|r| r["_instructions"].as_str().unwrap()).collect();
+        assert_eq!(told, [web.0.as_str(), "Work.", "Work."]);
     }
 
     /// astra #10483: a kept prefix with the web search goes without it when

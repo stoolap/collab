@@ -180,10 +180,23 @@ fn fields(body: &str) -> HashMap<String, &RawValue> {
     serde_json::from_str(body).unwrap()
 }
 
-/// A request's input items, each as its bytes were sent.
+/// A request's input items after its instructions, each as its bytes were
+/// sent.
 fn input(body: &str) -> Vec<String> {
     let items: Vec<&RawValue> = serde_json::from_str(fields(body)["input"].get()).unwrap();
-    items.iter().map(|i| i.get().to_owned()).collect()
+    items[1..].iter().map(|i| i.get().to_owned()).collect()
+}
+
+/// A request's instructions, its input's first item, as its bytes were sent:
+/// a developer message, never the top-level field GPT-6.2 bills uncached
+/// (task 1107).
+fn instructions(body: &str) -> String {
+    let f = fields(body);
+    assert!(!f.contains_key("instructions"), "{body}");
+    let items: Vec<&RawValue> = serde_json::from_str(f["input"].get()).unwrap();
+    let first: Value = serde_json::from_str(items[0].get()).unwrap();
+    assert_eq!((&first["type"], &first["role"], &first["content"][0]["type"]), (&"message".into(), &"developer".into(), &"input_text".into()), "{first}");
+    items[0].get().to_owned()
 }
 
 /// A turn's events until it ends: its text, and the error it ended on.
@@ -298,8 +311,9 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     let said = input(&first);
     assert!(said.len() == 2 && said[0].contains("Standing decisions") && said[0].contains("no sed in the worktree"), "{said:?}");
     assert!(said[1].contains(r#"Reply with PONG.""#) && !said[1].contains("Standing decisions"), "{said:?}");
-    assert!(!f["instructions"].get().contains("no sed in the worktree"));
-    assert!(f["instructions"].get().ends_with(r#"CLAUDE.md):\n\nFake user rule.""#), "{}", f["instructions"].get());
+    let told = instructions(&first);
+    assert!(!told.contains("no sed in the worktree"));
+    assert!(told.ends_with(r#"CLAUDE.md):\n\nFake user rule."}]}"#), "{told}");
     assert_eq!(f["model"].get(), r#""gpt-test""#);
     assert_eq!(f["prompt_cache_key"].get(), format!("\"{session}\""));
     assert_eq!((f["store"].get(), f["stream"].get()), ("false", "true"));
@@ -308,7 +322,7 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     let tools: Value = serde_json::from_str(f["tools"].get()).unwrap();
     assert_eq!((tools.as_array().unwrap().len(), &tools[0]["type"], &tools[0]["name"]), (2, &Value::from("namespace"), &Value::from("functions")));
     assert_eq!(tools[1]["type"], "web_search");
-    assert!(f["instructions"].get().contains("Use the web_search tool"));
+    assert!(told.contains("Use the web_search tool"));
     let inner = tools[0]["tools"].as_array().unwrap();
     assert!(inner.iter().all(|t| t["type"] == "function"), "{tools}");
     let named: Vec<&str> = inner.iter().filter_map(|t| t["name"].as_str()).collect();
@@ -357,9 +371,10 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     assert!(output.contains("collab's rule") && output.contains("sed"), "{output}");
     // the turn's first request starts with the bytes of the turn before's last, so the prompt cache serves it
     let (last, first) = (fake.body(n - 1), fake.body(n));
-    for field in ["model", "instructions", "tools", "prompt_cache_key", "reasoning", "store", "include"] {
+    for field in ["model", "tools", "prompt_cache_key", "reasoning", "store", "include"] {
         assert_eq!(fields(&last).get(field).map(|v| v.get()), fields(&first).get(field).map(|v| v.get()), "{field} changed between turns");
     }
+    assert_eq!(instructions(&last), instructions(&first), "the instructions changed between turns");
     let (old, new) = (input(&last), input(&first));
     assert!(new.len() > old.len() && new[..old.len()] == old[..], "the next turn's request does not start as the last one:\n{old:?}\n{new:?}");
     assert!(first.starts_with(&last[..last.find(r#""input""#).unwrap()]), "the request's bytes before input changed between turns");
@@ -377,6 +392,7 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     }
     let aside = input(&fake.body(n));
     assert_eq!(aside[..kept.len()], kept[..], "the side question does not see the conversation");
+    assert_eq!(instructions(&fake.body(n)), instructions(&fake.body(n - 1)), "the side question's first item is not the turn's");
     let mut after = Vec::new();
     hub.read(|s| s.items_of(&session, &mut after)).unwrap();
     assert_eq!(after.iter().map(|i| i.get().to_owned()).collect::<Vec<_>>(), kept, "the side question kept something");
@@ -396,9 +412,10 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     let resumed = fake.body(n);
     let (old, new) = (input(&before), input(&resumed));
     assert!(new.len() > old.len() && new[..old.len()] == old[..], "the resumed request does not start as the last one:\n{old:?}\n{new:?}");
-    for field in ["instructions", "tools", "prompt_cache_key"] {
+    for field in ["tools", "prompt_cache_key"] {
         assert_eq!(fields(&before)[field].get(), fields(&resumed)[field].get(), "{field} changed over the restart");
     }
+    assert_eq!(instructions(&before), instructions(&resumed), "the instructions changed over the restart");
     assert!(fake.head(n).contains(&named), "the session's headers changed over the restart: {}", fake.head(n));
 
     // /clear starts a fresh conversation, without any of the old items.
@@ -536,9 +553,10 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     let (old, new) = (input(&before), input(&renamed));
     assert!(new.len() > old.len() && new[..old.len()] == old[..], "the renamed request does not start as the last one:\n{old:?}\n{new:?}");
     assert!(new[old.len()..].iter().any(|i| i.contains("you were @alice, from now on you are @ann")), "{:?}", &new[old.len()..]);
-    for field in ["instructions", "tools", "prompt_cache_key"] {
+    for field in ["tools", "prompt_cache_key"] {
         assert_eq!(fields(&before)[field].get(), fields(&renamed)[field].get(), "{field} changed over the rename");
     }
+    assert_eq!(instructions(&before), instructions(&renamed), "the instructions changed over the rename");
     let header = format!("\r\nsession-id: {fresh}\r\nthread-id: {fresh}\r\n");
     assert!(fake.head(n).contains(&header), "the session's headers changed over the rename: {}", fake.head(n));
     let mut online = String::new();
@@ -556,7 +574,7 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     a.compact().unwrap();
     let (_, failed) = turn(&mut a, &rx, |_, _| {});
     assert!(failed.is_none(), "compact: {failed:?}");
-    assert_eq!(fields(&fake.body(n))["instructions"].get(), fields(&renamed)["instructions"].get());
+    assert_eq!(instructions(&fake.body(n)), instructions(&renamed));
     let n = fake.requests();
     let (_, failed) = tell(&mut a, "Go on.", &paths, &opts, &tx, &rx);
     assert!(failed.is_none(), "after compact: {failed:?}");
@@ -567,16 +585,16 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     let standing = after.iter().position(|i| i.contains("Standing decisions")).unwrap();
     assert!(after[standing].contains("no sed in the worktree") && after[standing].contains("commit with -F"), "{}", after[standing]);
     assert!(after[standing + 1].contains("the work so far"), "{after:?}");
-    let renewed = fields(&fake.body(n))["instructions"].get().to_owned();
+    let renewed = instructions(&fake.body(n));
     assert!(renewed.contains("You are @ann") && renewed.contains("Run the check first."), "{renewed}");
-    assert!(!fields(&renamed)["instructions"].get().contains("You are @ann"));
+    assert!(!instructions(&renamed).contains("You are @ann"));
     // and a restart after it keeps the new ones
     a.kill();
     a.on_exit();
     let n = fake.requests();
     let (_, failed) = tell(&mut a, "Still there?", &paths, &opts, &tx, &rx);
     assert!(failed.is_none(), "after restart: {failed:?}");
-    assert_eq!(fields(&fake.body(n))["instructions"].get(), renewed);
+    assert_eq!(instructions(&fake.body(n)), renewed);
 
     // a plan sent back: ann is in plan mode still, and calls plan_mode
     // again. collab says so, and she writes the plan in the same turn: no

@@ -1377,7 +1377,7 @@ mod tests {
         let got = got.lock().unwrap();
         assert_eq!(got.len(), 3);
         let (main, guess, next) = (&got[0], &got[1], &got[2]);
-        for key in ["instructions", "tools", "prompt_cache_key", "model"] {
+        for key in ["_instructions", "tools", "prompt_cache_key", "model"] {
             assert_eq!(main[key], guess[key], "{key}");
         }
         assert_eq!(guess["tool_choice"], "none");
@@ -1927,7 +1927,7 @@ mod tests {
     fn first_request(got: &std::sync::Mutex<Vec<serde_json::Value>>) -> (u64, Vec<serde_json::Value>) {
         let sent = got.lock().unwrap()[0].clone();
         let input: Vec<Box<RawValue>> = sent["input"].as_array().unwrap().iter().map(|i| RawValue::from_string(i.to_string()).unwrap()).collect();
-        let size = estimated_context(sent["instructions"].as_str().unwrap(), &RawValue::from_string(sent["tools"].to_string()).unwrap(), &input);
+        let size = estimated_context(sent["_instructions"].as_str().unwrap(), &RawValue::from_string(sent["tools"].to_string()).unwrap(), &input);
         (size, sent["input"].as_array().unwrap().clone())
     }
 
@@ -2186,7 +2186,7 @@ mod tests {
             assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
         }
         let got = got.lock().unwrap();
-        for key in ["model", "instructions", "tools", "prompt_cache_key"] {
+        for key in ["model", "_instructions", "tools", "prompt_cache_key"] {
             assert_eq!(got[0][key], got[1][key], "{key}");
         }
         assert_eq!(got[1]["model"], "gpt-test");
@@ -2219,7 +2219,7 @@ mod tests {
         assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
         let got = got.lock().unwrap();
         assert_eq!(got[0]["prompt_cache_key"], session);
-        assert_eq!(got[0]["instructions"], "the kept instructions");
+        assert_eq!(got[0]["_instructions"], "the kept instructions");
         assert!(got[0]["_raw"].as_str().unwrap().contains(item));
     }
 
@@ -2260,7 +2260,7 @@ mod tests {
         let sent: Value = serde_json::from_str(got[0]["_raw"].as_str().unwrap()).unwrap();
         assert_eq!(sent["tools"].to_string(), old, "the tools it was sent with");
         assert!(!sent["tools"].to_string().contains("move_lines"));
-        assert_eq!(sent["instructions"], "the kept instructions");
+        assert_eq!((sent["input"][0]["role"].as_str(), sent["input"][0]["content"][0]["text"].as_str()), (Some("developer"), Some("the kept instructions")));
         let body = got[0]["_raw"].as_str().unwrap();
         assert!(items.iter().all(|i| body.contains(i)), "{body}");
         let input = sent["input"].as_array().unwrap();
