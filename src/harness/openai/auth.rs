@@ -463,7 +463,7 @@ mod tests {
         assert_eq!(effective(Some(&hub)).unwrap().1.unwrap().api_epoch(), epoch);
         let side =
             crate::harness::SideQuestion { session: &session, last_reply: "", active: false, human: "tester", history: &[], question: "Test the side path." };
-        let answer = (member::FEATURES.side_chat.unwrap().prepare)(&launch, side).unwrap().run().unwrap();
+        let answer = (member::FEATURES.side_chat.unwrap().prepare)(&launch, side).unwrap().run(&Default::default()).unwrap();
         assert!(matches!(answer, crate::harness::SideAnswer::Text { text, limits, .. } if text == "local answer" && limits.is_empty()));
         assert_eq!(hub.api_spend.limits("ann", "gpt-5.4").unwrap().requests.remaining, Some(17));
         member.compact().unwrap();

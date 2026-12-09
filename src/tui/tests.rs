@@ -37,6 +37,31 @@ fn close_releases_the_disk_lock_before_the_process_exits() {
 }
 
 #[test]
+fn a_failed_start_closes_the_database_while_the_hub_lives() {
+    const PROBE: &str = "COLLAB_TEST_FAILED_START_DSN";
+    if let Ok(dsn) = std::env::var(PROBE) {
+        let db = stoolap::Database::open(&dsn).unwrap();
+        assert_eq!(db.query_one::<i64, _>("SELECT COUNT(*) FROM messages WHERE body = 'before the failure'", ()).unwrap(), 1);
+        db.close().unwrap();
+        return;
+    }
+    let app = app();
+    let (hub, server) = server::start(&app.paths).unwrap();
+    let starting = Starting(Some(server));
+    hub.post("alice", "finding", "before the failure").unwrap();
+    // a step of the start fails: the guard drops; the hub lives on in
+    // this process, as in the threads that hold it
+    drop(starting);
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "tui::tests::a_failed_start_closes_the_database_while_the_hub_lives"])
+        .env(PROBE, &app.paths.dsn)
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert!(hub.is_stopping());
+}
+
+#[test]
 fn cancelling_a_stalled_close_does_not_checkpoint() {
     let mut app = app();
     let (hub, server) = server::start(&app.paths).unwrap();
@@ -50,6 +75,38 @@ fn cancelling_a_stalled_close_does_not_checkpoint() {
     let err = closing.result.recv_timeout(Duration::from_secs(5)).unwrap().unwrap_err();
     assert_eq!(err.kind(), io::ErrorKind::Interrupted);
     assert!(!app.paths.data.join(RESTARTED_FILE).exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_side_question_running_at_close_ends_with_its_processes() {
+    let mut app = app();
+    let (hub, server) = server::start(&app.paths).unwrap();
+    app.hub = hub.clone();
+    let pid = app.paths.data.join("btw.pid");
+    let side = |file: &std::path::Path| {
+        let mut cmd = std::process::Command::new("sh");
+        cmd.arg("-c").arg(format!("sleep 30 & echo $! > {}; wait", file.display()));
+        harness::SideRun::Command(cmd, |_| None)
+    };
+    let (run, stop) = (side(&pid), hub.clone());
+    app.side_runs.push(thread::spawn(move || assert_eq!(run.run(stop.stop_flag()).unwrap_err().kind(), io::ErrorKind::Interrupted)));
+    let started = Instant::now();
+    while std::fs::read_to_string(&pid).map_or(true, |p| p.trim().is_empty()) {
+        assert!(started.elapsed() < Duration::from_secs(5), "the side question did not start");
+        thread::sleep(Duration::from_millis(10));
+    }
+    let grandchild = std::fs::read_to_string(&pid).unwrap().trim().to_owned();
+    let closing = app.begin_close(server).unwrap();
+    closing.result.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+    // its process and what that started are gone when the close is done
+    assert!(app.side_runs.is_empty());
+    let alive = std::process::Command::new("kill").args(["-0", &grandchild]).stderr(std::process::Stdio::null()).status().unwrap();
+    assert!(!alive.success(), "the side question's sleep {grandchild} outlived the close");
+    // one asked as collab closes does not start
+    let late = app.paths.data.join("late.pid");
+    assert_eq!(side(&late).run(hub.stop_flag()).unwrap_err().kind(), io::ErrorKind::Interrupted);
+    assert!(!late.exists());
 }
 
 #[test]

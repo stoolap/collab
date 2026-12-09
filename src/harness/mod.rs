@@ -24,6 +24,7 @@ pub mod openai;
 use std::io::{self, BufRead, BufReader};
 use std::path::Path;
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 
 use serde_json::Value;
@@ -205,11 +206,37 @@ pub enum SideRun {
 }
 
 impl SideRun {
-    pub fn run(self) -> io::Result<SideAnswer> {
+    /// Runs it to its answer. A command runs in a group of its own: when
+    /// `stop` is set (collab closes), the group is killed and waited for
+    /// (astra on task 1092).
+    pub fn run(self, stop: &AtomicBool) -> io::Result<SideAnswer> {
+        let closing = || io::Error::new(io::ErrorKind::Interrupted, "collab is closing");
         match self {
             Self::Command(mut cmd, parse) => {
-                let output = cmd.stdin(Stdio::null()).stderr(Stdio::null()).output()?;
-                parse(&output.stdout).ok_or_else(|| io::Error::other(format!("{} ended with {}", cmd.get_program().to_string_lossy(), output.status)))
+                if stop.load(Ordering::Acquire) {
+                    return Err(closing());
+                }
+                let mut child = crate::proc::spawn_group(cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()))?;
+                let mut stdout = child.stdout.take().ok_or_else(|| io::Error::other("no stdout"))?;
+                let read = std::thread::Builder::new().name("btw-out".into()).spawn(move || {
+                    let mut out = Vec::new();
+                    io::Read::read_to_end(&mut stdout, &mut out).map(|_| out)
+                })?;
+                let status = loop {
+                    if let Some(s) = child.try_wait()? {
+                        break Some(s);
+                    }
+                    if stop.load(Ordering::Acquire) {
+                        let _ = crate::proc::kill_groups(&[child.id()], false);
+                        let _ = child.wait();
+                        break None;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                };
+                crate::proc::ended(child.id());
+                let out = read.join().map_err(|_| io::Error::other("reading the answer panicked"))??;
+                let status = status.ok_or_else(closing)?;
+                parse(&out).ok_or_else(|| io::Error::other(format!("{} ended with {status}", cmd.get_program().to_string_lossy())))
             }
             Self::Exchange(run) => run(),
         }

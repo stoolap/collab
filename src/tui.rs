@@ -537,6 +537,8 @@ struct App {
     /// The person's `$` commands that run, by process group, kept apart
     /// from `tools` so /stop $ finds one whose card the stream dropped.
     shells: Vec<u32>,
+    /// The /btw threads that may still run: the close waits for them.
+    side_runs: Vec<thread::JoinHandle<()>>,
     /// Those /stop $ ended, by their `tools` id: on Windows taskkill leaves
     /// an exit code, not a signal, so their end alone does not say it.
     stopped: HashSet<String>,
@@ -1075,6 +1077,8 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
     opts.name = std::fs::read_to_string(paths.data.join(NAME_FILE)).ok().map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
     crate::log::to_file(&paths.data.join("collab.log"))?;
     let (hub, server) = crate::server::start(&paths)?;
+    // a start that fails from here closes the database too
+    let mut starting = Starting(Some(server));
     hub.load_api_spend().map_err(io::Error::other)?;
     // the kept credential's route, so a restored card has its model's
     // window on that route before its first turn (astra on task 1068)
@@ -1166,6 +1170,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         entries: Vec::new(),
         tools: HashMap::new(),
         shells: Vec::new(),
+        side_runs: Vec::new(),
         stopped: HashSet::new(),
         asks: VecDeque::new(),
         sign_in: None,
@@ -1333,7 +1338,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
 
     // the terminal's own title comes back on leaving, in tern too
     let _ = io::stdout().write_all(b"\x1b[22;0t");
-    let mut server = Some(server);
+    let mut server = starting.0.take();
     let mut forced = false;
     let result = if let Some(session) = tsp {
         app.run_tsp(session, rx, &mut server, &mut forced)
@@ -1373,6 +1378,22 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         crate::agents::clean_builds(&app.paths, crate::agents::BUILD_LIMIT);
     }
     result.map(|()| app.restart)
+}
+
+/// The server while collab starts: a start that fails or panics before
+/// the screen takes it stops, drains and closes it, so the database's
+/// lock and checkpoint do not wait on the threads that hold the hub
+/// (astra on task 1092).
+struct Starting(Option<server::Server>);
+
+impl Drop for Starting {
+    fn drop(&mut self) {
+        if let Some(server) = self.0.take()
+            && let Err(e) = server.close()
+        {
+            crate::log!("collab: closing the database after a failed start: {e}");
+        }
+    }
 }
 
 const DRAINING: u8 = 0;
@@ -1422,6 +1443,7 @@ impl App {
         self.logout_stop.store(true, Ordering::Relaxed);
         let processes: Vec<_> = self.agents.iter_mut().filter_map(Agent::take_process).collect();
         let shells = std::mem::take(&mut self.shells);
+        let side_runs = std::mem::take(&mut self.side_runs);
         if self.restart && !self.input.is_empty() {
             let _ = std::fs::write(self.paths.data.join(DRAFT_FILE), self.input.text());
         }
@@ -1446,6 +1468,10 @@ impl App {
             let _ = crate::proc::kill_groups(&shells, false);
             for p in &mut processes {
                 p.wait();
+            }
+            // the hub stops: each /btw kills its process and ends
+            for t in side_runs {
+                let _ = t.join();
             }
             let close = server.close_if(|| worker.compare_exchange(DRAINING, CHECKPOINT, Ordering::AcqRel, Ordering::Acquire).is_ok());
             let _ = tx.send(stop.and(close));
@@ -5605,10 +5631,15 @@ impl App {
         let name = self.agents[i].name.clone();
         self.info(format!("asking @{name} aside: {question}"));
         let question = question.to_owned();
-        let _ = thread::Builder::new().name("btw".into()).spawn(move || {
-            let answer = side.run().map_err(|e| e.to_string());
+        let hub = self.hub.clone();
+        // the close waits for it: its process ends with collab
+        self.side_runs.retain(|t| !t.is_finished());
+        if let Ok(t) = thread::Builder::new().name("btw".into()).spawn(move || {
+            let answer = side.run(hub.stop_flag()).map_err(|e| e.to_string());
             let _ = tx.send(Ev::Btw(name, question, answer));
-        });
+        }) {
+            self.side_runs.push(t);
+        }
     }
 
     /// The account's usage limits as a call left them, each kept by its
@@ -9936,6 +9967,7 @@ impl App {
             entries: Vec::new(),
             tools: HashMap::new(),
             shells: Vec::new(),
+            side_runs: Vec::new(),
             stopped: HashSet::new(),
             asks: VecDeque::new(),
             sign_in: None,
