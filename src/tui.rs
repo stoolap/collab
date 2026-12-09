@@ -39,7 +39,7 @@ use crate::harness;
 use crate::hub::{self, About, Hub, Posted, Role, SYSTEM, cut, elapsed, for_each_mention, valid_name};
 use crate::paths::Paths;
 use crate::prompt::Prompt;
-use crate::store::Refusal;
+use crate::store::{Paid, Refusal};
 use crate::{md, server};
 
 mod ci;
@@ -739,11 +739,15 @@ struct App {
     /// task, the done's card and its post.
     unpriced: Vec<(String, i64, usize, i64)>,
     /// Parts given back whose member's turn has not ended, when their
-    /// spend is known: the member, the task, its spend at its claim.
-    given: Vec<(String, i64, f64)>,
+    /// spend is known: the task and the part.
+    given: Vec<(i64, Part)>,
     /// Dones priced but for a part in `given`: the task, the done's card
-    /// and post, and its owner's part (none: no price).
-    due: Vec<(i64, usize, i64, Option<f64>)>,
+    /// and post, and its owner's part and how it was paid (none: no
+    /// price).
+    due: Vec<(i64, usize, i64, Option<Priced>)>,
+    /// Each member's way to pay at its last look and how many times it
+    /// changed (App::paid_now, task 1094).
+    paying: HashMap<String, (Paid, u32)>,
     /// What all the members had spent at the last merge: the next one
     /// keeps what the group spent since.
     spent_merged: f64,
@@ -827,15 +831,36 @@ const BUDGET_KNOWN: usize = 5;
 struct Claim {
     /// Its first claim; none when that is not known.
     at: Option<Instant>,
-    /// Who holds it now and what it had spent at its claim; none once
-    /// given back.
-    owner: Option<(String, f64)>,
+    /// Who holds it now, from its claim; none once given back.
+    owner: Option<Part>,
     /// What the owners before spent on it, in the parts ended (App::given
     /// has those not yet).
     earlier: f64,
+    /// How those parts were paid; none before the first ends (task 1094).
+    paid: Option<Paid>,
     /// A part of an owner before has no price: the task's cost is not
     /// known.
     unknown: bool,
+}
+
+/// A part's dollars and how they were paid.
+type Priced = (f64, Paid);
+
+/// An owner's hold of a task, from its claim.
+struct Part {
+    who: String,
+    /// What it had spent in all at its claim.
+    since: f64,
+    /// How it paid then, and how many times its way to pay had changed
+    /// (App::paid_now): a change since makes the part Mixed (task 1094).
+    paid: (Paid, u32),
+}
+
+impl Part {
+    /// How it was paid, with its member paying as `now` (App::paid_now).
+    fn paid(&self, now: (Paid, u32)) -> Paid {
+        if self.paid.1 == now.1 { self.paid.0 } else { self.paid.0.and(now.0).and(Paid::Mixed) }
+    }
 }
 
 /// What a member spent from `since` to `spent`: none on a plan with no
@@ -1284,6 +1309,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         unpriced: Vec::new(),
         given: Vec::new(),
         due: Vec::new(),
+        paying: HashMap::new(),
         spent_merged,
         checked: None,
         reading_git: false,
@@ -2932,8 +2958,8 @@ impl App {
         if p.kind == "drop" {
             // given back: its owner's part ends with its turn, when its
             // spend is known
-            if let Some((_, since)) = self.claims.get_mut(&id).and_then(|c| c.owner.take_if(|(owner, _)| owner == who)) {
-                self.given.push((who.to_owned(), id, since));
+            if let Some(part) = self.claims.get_mut(&id).and_then(|c| c.owner.take_if(|o| o.who == who)) {
+                self.given.push((id, part));
                 // one removed left no turn end: its part is not known
                 if idle {
                     self.end_parts(who, (!removed).then_some(spent), on_plan);
@@ -2944,12 +2970,13 @@ impl App {
         if p.kind == "claim" {
             // a task sent back and claimed again keeps its first clock;
             // a new owner's spend counts from its own claim
+            let paid = self.paid_now(who);
             let c = self.claims.entry(id).or_insert_with(|| Claim { at: Some(Instant::now()), ..Claim::default() });
-            if c.owner.as_ref().is_none_or(|(owner, _)| owner != who)
-                && let Some((before, since)) = c.owner.replace((who.to_owned(), spent))
+            if c.owner.as_ref().is_none_or(|o| o.who != who)
+                && let Some(before) = c.owner.replace(Part { who: who.to_owned(), since: spent, paid })
             {
                 // a give-back not seen: its part ends with its turn
-                self.given.push((before, id, since));
+                self.given.push((id, before));
             }
             return;
         }
@@ -2996,16 +3023,19 @@ impl App {
                 .entry(h.task)
                 .or_insert_with(|| Claim { at: h.at.and_then(|at| now.0.checked_sub((now.1 - at).to_std().ok()?)), ..Claim::default() });
             let gave = if h.claim {
-                // a member with no turn before its claim had spent nothing
-                c.owner.as_ref().is_none_or(|(owner, _)| *owner != h.who) && c.owner.replace((h.who, h.spent.unwrap_or(0.0))).is_some()
+                // a member with no turn before its claim had spent nothing;
+                // how it paid then is not kept (task 1094)
+                c.owner.as_ref().is_none_or(|o| o.who != h.who)
+                    && c.owner.replace(Part { who: h.who, since: h.spent.unwrap_or(0.0), paid: (Paid::Unknown, 0) }).is_some()
             } else {
-                c.owner.take_if(|(owner, _)| *owner == h.who).is_some()
+                c.owner.take_if(|o| o.who == h.who).is_some()
             };
             *open.entry(h.task).or_default() += i64::from(gave);
         }
-        for (task, value) in parts {
+        for (task, value, paid) in parts {
             if let Some(c) = self.claims.get_mut(&task) {
                 c.earlier += value;
+                c.paid = Some(c.paid.map_or(paid, |p| p.and(paid)));
                 *open.entry(task).or_default() -= 1;
             }
         }
@@ -3022,23 +3052,49 @@ impl App {
     /// out (task 1093).
     fn end_parts(&mut self, who: &str, spent: Option<f64>, on_plan: bool) {
         // the common case: none given back
-        if !self.given.iter().any(|g| g.0 == who) {
+        if !self.given.iter().any(|g| g.1.who == who) {
             return;
         }
-        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.given).into_iter().partition(|g| g.0 == who);
+        let now = self.paid_now(who);
+        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.given).into_iter().partition(|g| g.1.who == who);
         self.given = rest;
-        for (_, id, since) in mine {
+        for (id, given) in mine {
             let c = self.claims.entry(id).or_default();
-            match spent.and_then(|spent| part(spent, since, on_plan)) {
+            match spent.and_then(|spent| part(spent, given.since, on_plan)) {
                 Some(part) => {
+                    let paid = given.paid(now);
                     c.earlier += part;
-                    let _ = self.hub.add_cost_part(id, part);
+                    c.paid = Some(c.paid.map_or(paid, |p| p.and(paid)));
+                    let _ = self.hub.add_cost_part(id, part, paid);
                 }
                 None => c.unknown = true,
             }
-            if !self.given.iter().any(|g| g.1 == id) {
+            if !self.given.iter().any(|g| g.0 == id) {
                 self.priced(id);
             }
+        }
+    }
+
+    /// How member `who` pays now (task 1094), and how many times that
+    /// changed since collab started: a part that sees a change is Mixed.
+    /// An OpenAI member by the key or the plan collab uses; a Claude
+    /// member by its init's `apiKeySource`, not known before it.
+    fn paid_now(&mut self, who: &str) -> (Paid, u32) {
+        let Some(a) = self.agents.iter().find(|a| a.name == who) else { return (Paid::Unknown, 0) };
+        let now = match a.harness {
+            harness::Kind::OpenAi if self.uses_api(a) => Paid::Api,
+            harness::Kind::OpenAi => Paid::Plan,
+            harness::Kind::Claude => a.init.as_ref().map_or(Paid::Unknown, |i| if i.on_api_key() { Paid::Api } else { Paid::Plan }),
+            harness::Kind::Wrapper => Paid::Unknown,
+        };
+        match self.paying.get_mut(who) {
+            Some(seen) => {
+                if seen.0 != now {
+                    *seen = (now, seen.1 + 1);
+                }
+                *seen
+            }
+            None => *self.paying.entry(who.to_owned()).or_insert((now, 0)),
         }
     }
 
@@ -3053,12 +3109,19 @@ impl App {
         self.due = rest;
         let Some(c) = self.claims.get(&id).filter(|c| !c.unknown) else { return };
         for (_, ix, post, own) in mine {
-            let Some(cost) = own.map(|own| c.earlier + own) else { continue };
-            // kept with the task too, to weigh a change to what members spend
-            let _ = self.hub.add_metric(id, SYSTEM, "cost", cost, Some("$"), None, None);
-            // its card, unless dropped from the stream since
+            let Some((own, paid)) = own else { continue };
+            let (cost, paid) = (c.earlier + own, c.paid.map_or(paid, |p| p.and(paid)));
+            // kept with the task too, to weigh a change to what members
+            // spend, with how it was paid: a budget weighs a member's
+            // spend by the tasks paid as it pays (task 1094)
+            let _ = self.hub.add_metric(id, SYSTEM, "cost", cost, Some("$"), None, paid.note());
+            // its card, unless dropped from the stream since; one paid
+            // both ways in the words Spend uses
             if let Some(e) = self.entries.get_mut(ix).filter(|e| e.post == post) {
                 let _ = write!(e.text, " · ${cost:.2}");
+                if paid == Paid::Mixed {
+                    e.text.push_str(" · plan + API key");
+                }
             }
         }
     }
@@ -3068,10 +3131,10 @@ impl App {
     /// another holds it or a part is not known.
     fn task_cost(&self, id: i64, who: &str) -> Option<f64> {
         let c = self.claims.get(&id).filter(|c| !c.unknown)?;
-        let (_, since) = c.owner.as_ref().filter(|(owner, _)| owner == who)?;
-        let mut cost = c.earlier + spent_by(&self.agents, who)? - since;
-        for (w, _, since) in self.given.iter().filter(|g| g.1 == id) {
-            cost += spent_by(&self.agents, w)? - since;
+        let owner = c.owner.as_ref().filter(|o| o.who == who)?;
+        let mut cost = c.earlier + spent_by(&self.agents, who)? - owner.since;
+        for (_, given) in self.given.iter().filter(|g| g.0 == id) {
+            cost += spent_by(&self.agents, &given.who)? - given.since;
         }
         Some(cost)
     }
@@ -3129,6 +3192,8 @@ impl App {
     fn costed(&mut self, who: &str) {
         let Some(a) = self.agents.iter().find(|a| a.name == who) else { return };
         let (spent, on_plan) = (a.cost(), a.harness.features().plan_price.is_some());
+        // how it pays, at each turn end: a part over a change is Mixed
+        let now = self.paid_now(who);
         // a part it gave back ends with this turn
         self.end_parts(who, Some(spent), on_plan);
         let (mine, rest) = std::mem::take(&mut self.unpriced).into_iter().partition(|u| u.0 == who);
@@ -3144,9 +3209,10 @@ impl App {
             // may end later; a claim before collab started has none known.
             // What one moved to a plan spent on the task before the move
             // is its part still.
-            let Some(&(_, since)) = self.claims.get(&id).and_then(|c| c.owner.as_ref()).filter(|(owner, _)| owner == who) else { continue };
-            self.due.push((id, ix, post, part(spent, since, on_plan)));
-            if !self.given.iter().any(|g| g.1 == id) {
+            let Some(owner) = self.claims.get(&id).and_then(|c| c.owner.as_ref()).filter(|o| o.who == who) else { continue };
+            let own = part(spent, owner.since, on_plan).map(|own| (own, owner.paid(now)));
+            self.due.push((id, ix, post, own));
+            if !self.given.iter().any(|g| g.0 == id) {
                 self.priced(id);
             }
         }
@@ -3157,7 +3223,19 @@ impl App {
     /// finished tasks (once BUDGET_KNOWN of them have one) has its owner
     /// told, once, to wrap it up.
     fn over_budget(&mut self, i: usize) {
-        let mut costs: Vec<f64> = self.hub.measured(|all| all.iter().filter(|m| m.name == "cost").map(|m| m.last).collect()).unwrap_or_default();
+        // weighed by the tasks paid as it pays now: a plan's estimates and
+        // a key's dollars are not one scale; a mixed task, one from before
+        // collab kept how it was paid and a member's own `cost` metric are
+        // in no median (task 1094)
+        let name = self.agents[i].name.clone();
+        let paid = match self.paid_now(&name).0 {
+            paid @ (Paid::Api | Paid::Plan) => paid,
+            Paid::Mixed | Paid::Unknown => return,
+        };
+        let mut costs: Vec<f64> = self
+            .hub
+            .measured(|all| all.iter().filter(|m| m.name == "cost").filter_map(|m| m.paid.filter(|p| p.0 == paid).map(|p| p.1)).collect())
+            .unwrap_or_default();
         if costs.len() < BUDGET_KNOWN {
             return;
         }
@@ -3165,7 +3243,6 @@ impl App {
         let line = BUDGET * *costs.select_nth_unstable_by(half, f64::total_cmp).1;
         let mut board = String::new();
         let _ = self.hub.board(&mut board);
-        let name = self.agents[i].name.clone();
         let me = format!("@{name}");
         // its own claim, not one in review
         let held = board.lines().filter_map(board_item).filter(|(_, state, _)| *state == me).filter_map(|(id, ..)| id.parse::<i64>().ok());
@@ -10222,6 +10299,7 @@ impl App {
             unpriced: Vec::new(),
             given: Vec::new(),
             due: Vec::new(),
+            paying: HashMap::new(),
             spent_merged: 0.0,
             checked: None,
             reading_git: false,

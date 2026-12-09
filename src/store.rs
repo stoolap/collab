@@ -350,6 +350,64 @@ pub struct Measured {
     pub n: i64,
     /// Every value, first to last, for a chart.
     pub values: Vec<f64>,
+    /// A `cost`'s last row by collab with a route in its note: the route
+    /// and the value, for the budget's median (task 1094).
+    pub paid: Option<(Paid, f64)>,
+}
+
+/// How a member pays for what a task cost (task 1094), kept in the note
+/// of collab's `cost` and COST_PART rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Paid {
+    /// A plan: its dollars are the harness's estimate.
+    Plan,
+    /// An API key: real dollars.
+    Api,
+    /// Both, in one task or one part.
+    Mixed,
+    /// Not known: a Claude member before its init, a claim before a start.
+    /// Its rows have no note.
+    Unknown,
+}
+
+impl Paid {
+    /// The note of a row it paid; none when not known.
+    pub fn note(self) -> Option<&'static str> {
+        match self {
+            Paid::Plan => Some("plan"),
+            Paid::Api => Some("api"),
+            Paid::Mixed => Some("mixed"),
+            Paid::Unknown => None,
+        }
+    }
+
+    /// A row's note read back; Unknown for any other note.
+    pub fn of(note: &str) -> Paid {
+        match note {
+            "plan" => Paid::Plan,
+            "api" => Paid::Api,
+            "mixed" => Paid::Mixed,
+            _ => Paid::Unknown,
+        }
+    }
+
+    /// Two spans of spend paid as `self` and `other`, as one.
+    pub fn and(self, other: Paid) -> Paid {
+        match (self, other) {
+            (a, b) if a == b => a,
+            (Paid::Unknown, _) | (_, Paid::Unknown) => Paid::Unknown,
+            _ => Paid::Mixed,
+        }
+    }
+}
+
+/// What collab's `cost` row with `note` by `author` says of its route.
+pub fn paid_of(name: &str, author: &str, note: &str, value: f64) -> Option<(Paid, f64)> {
+    if name != "cost" || author != crate::hub::SYSTEM {
+        return None;
+    }
+    let paid = Paid::of(note);
+    (paid != Paid::Unknown).then_some((paid, value))
 }
 
 /// Task `task`'s measurements in `all`, which is in task order.
@@ -483,8 +541,8 @@ pub struct Request<'a> {
 /// metric of that name is a measurement as any.
 pub const COST_PART: &str = "cost_part";
 
-/// COST_PART rows: each one's task and value.
-pub type CostParts = Vec<(i64, f64)>;
+/// COST_PART rows: each one's task, value and route.
+pub type CostParts = Vec<(i64, f64, Paid)>;
 
 /// A claim or a give-back of a task not finished (Session::held_claims).
 pub struct HeldClaim {
@@ -709,8 +767,11 @@ impl Session {
             metric_runs: db.prepare(
                 "SELECT value FROM metrics WHERE task = $1 AND name = $2 AND NOT (name = 'cost_part' AND author = 'collab') ORDER BY id",
             )?,
+            // a cost's author and note: its route, for the budget (task
+            // 1094); plain columns, as a CASE for each row cost 25% more
             metric_all: db.prepare(
-                "SELECT task, name, value, unit FROM metrics WHERE NOT (name = 'cost_part' AND author = 'collab') ORDER BY task, name, id",
+                "SELECT task, name, value, unit, author, note FROM metrics WHERE NOT (name = 'cost_part' AND author = 'collab') \
+                 ORDER BY task, name, id",
             )?,
             turn_add: db.prepare(
                 "INSERT INTO turns (name, cost, base, context, requests, input, cached, output) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
@@ -1682,13 +1743,14 @@ impl Session {
             });
         }
         rows.error().map_or(Ok(()), Err)?;
-        let mut rows = self
-            .db
-            .query(&format!("SELECT task, value FROM metrics WHERE name = '{COST_PART}' AND author = '{}' AND task IN ({HELD})", crate::hub::SYSTEM), ())?;
+        let mut rows = self.db.query(
+            &format!("SELECT task, value, note FROM metrics WHERE name = '{COST_PART}' AND author = '{}' AND task IN ({HELD})", crate::hub::SYSTEM),
+            (),
+        )?;
         let mut parts = Vec::new();
         while rows.advance() {
             let r = rows.current_row();
-            parts.push((int(r, 0), r.get(1).and_then(Value::as_float64).unwrap_or(0.0)));
+            parts.push((int(r, 0), r.get(1).and_then(Value::as_float64).unwrap_or(0.0), Paid::of(text(r, 2))));
         }
         rows.error().map_or(Ok((held, parts)), Err)
     }
@@ -1767,14 +1829,18 @@ impl Session {
         while rows.advance() {
             let r = rows.current_row();
             let (task, name, value) = (int(r, 0), text(r, 1), r.get(2).and_then(Value::as_float64).unwrap_or(0.0));
+            let paid = paid_of(name, text(r, 4), text(r, 5), value);
             match out.last_mut() {
                 Some(m) if m.task == task && m.name == name => {
                     m.last = value;
                     m.unit = text(r, 3).to_owned();
                     m.n += 1;
                     m.values.push(value);
+                    m.paid = paid.or(m.paid);
                 }
-                _ => out.push(Measured { task, name: name.to_owned(), first: value, last: value, unit: text(r, 3).to_owned(), n: 1, values: vec![value] }),
+                _ => {
+                    out.push(Measured { task, name: name.to_owned(), first: value, last: value, unit: text(r, 3).to_owned(), n: 1, values: vec![value], paid })
+                }
             }
         }
         rows.error().map_or(Ok(()), Err)

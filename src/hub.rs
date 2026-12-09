@@ -595,23 +595,25 @@ impl Hub {
         let (first, n) = st.session.add_metric(task, author, name, value, unit, sha, note).inspect_err(|_| st.measured = None)?;
         if let Some(all) = &mut st.measured {
             let unit = unit.unwrap_or_default().to_owned();
+            let paid = crate::store::paid_of(name, author, note.unwrap_or_default(), value);
             match all.binary_search_by(|m| (m.task, m.name.as_str()).cmp(&(task, name))) {
                 Ok(i) => {
                     let m = &mut all[i];
                     (m.last, m.unit, m.n) = (value, unit, n);
                     m.values.push(value);
+                    m.paid = paid.or(m.paid);
                 }
-                Err(i) => all.insert(i, Measured { task, name: name.to_owned(), first, last: value, unit, n, values: vec![value] }),
+                Err(i) => all.insert(i, Measured { task, name: name.to_owned(), first, last: value, unit, n, values: vec![value], paid }),
             }
         }
         Ok((first, n))
     }
 
-    /// Keeps what a member spent on task `task` it gave back: in the
-    /// metrics table as collab's, not with the measurements read (task
-    /// 1093).
-    pub fn add_cost_part(&self, task: i64, value: f64) -> stoolap::Result<()> {
-        self.lock().session.add_metric(task, SYSTEM, crate::store::COST_PART, value, Some("$"), None, None).map(drop)
+    /// Keeps what a member spent on task `task` it gave back, and how it
+    /// paid: in the metrics table as collab's, not with the measurements
+    /// read (tasks 1093, 1094).
+    pub fn add_cost_part(&self, task: i64, value: f64, paid: crate::store::Paid) -> stoolap::Result<()> {
+        self.lock().session.add_metric(task, SYSTEM, crate::store::COST_PART, value, Some("$"), None, paid.note()).map(drop)
     }
 
     /// The id the next message gets: it moves with each one written.

@@ -1066,7 +1066,9 @@ fn a_held_task_past_three_times_the_median_cost_tells_its_owner_once() {
         app.hub.add_task(&format!("t{n}"), "bob", None, &[], i64::MAX, &mut String::new()).unwrap();
     }
     app.hub.write(|s| s.claim(6, "alice", &mut String::new())).unwrap();
-    app.claims.insert(6, Claim { owner: Some(("alice".into(), 0.5)), ..Claim::default() });
+    // on a plan, as the tasks weighed
+    app.agents[0].init = Some(agents::Init { key_source: "none".into(), ..Default::default() });
+    app.claims.insert(6, Claim { owner: Some(Part { who: "alice".into(), since: 0.5, paid: (Paid::Plan, 0) }), ..Claim::default() });
     let end = |app: &mut App, cost| app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost, window: 0, error: String::new() });
     let told = |app: &App| {
         let mut out = String::new();
@@ -1075,11 +1077,11 @@ fn a_held_task_past_three_times_the_median_cost_tells_its_owner_once() {
     };
     // four finished tasks are too few to know a median
     for id in 1..=4 {
-        app.hub.add_metric(id, SYSTEM, "cost", 1.0, Some("$"), None, None).unwrap();
+        app.hub.add_metric(id, SYSTEM, "cost", 1.0, Some("$"), None, Some("plan")).unwrap();
     }
     end(&mut app, 9.0);
     assert!(told(&app).is_empty());
-    app.hub.add_metric(5, SYSTEM, "cost", 2.0, Some("$"), None, None).unwrap();
+    app.hub.add_metric(5, SYSTEM, "cost", 2.0, Some("$"), None, Some("plan")).unwrap();
     // $2.50 since the claim is under 3 × $1
     end(&mut app, 3.0);
     assert!(told(&app).is_empty() && app.agents[0].over.is_empty());
@@ -1090,6 +1092,83 @@ fn a_held_task_past_three_times_the_median_cost_tells_its_owner_once() {
     assert!(told[0].starts_with("@alice: task 6 has cost $3.50, more than 3 times a finished task's median ($1.00)"), "{told:?}");
     // what the tray card says: its last cost
     assert_eq!(app.agents[0].over, [(6, 4.5)]);
+}
+
+/// A task's cost row and card say how its owner paid, as at its claim
+/// and at each turn end after (task 1094): a change on the way is mixed.
+#[test]
+fn a_task_s_cost_says_how_it_was_paid() {
+    let (plan, key) = (Some("none"), Some("ANTHROPIC_API_KEY"));
+    for (ways, note, words) in [
+        (&[plan, plan][..], "plan", false),
+        (&[key, key], "api", false),
+        (&[plan, key], "mixed", true),
+        (&[plan, key, plan], "mixed", true),
+        // a Claude member before its init: not known, no note
+        (&[None, plan], "NULL", false),
+    ] {
+        let mut app = App::offline(&["alice"]);
+        app.hub.add_task("t", "carol", None, &[], i64::MAX, &mut String::new()).unwrap();
+        let pays = |app: &mut App, way: Option<&str>| app.agents[0].init = way.map(|s| agents::Init { key_source: s.into(), ..Default::default() });
+        let end = |app: &mut App, cost| app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost, window: 0, error: String::new() });
+        let notice = |app: &mut App, kind: &str| {
+            let body = format!("@alice {kind} task 1");
+            let id = app.hub.notice_to(kind, &body, None, About::of("alice", Some(1), None)).unwrap();
+            app.posted(Posted { id, author: SYSTEM.into(), kind: kind.into(), body, mentions: Vec::new(), about: About::of("alice", Some(1), None) });
+        };
+        pays(&mut app, ways[0]);
+        end(&mut app, 1.0);
+        notice(&mut app, "claim");
+        for (n, &way) in ways[1..].iter().enumerate() {
+            pays(&mut app, way);
+            end(&mut app, 2.0 + n as f64);
+        }
+        notice(&mut app, "done");
+        let mut out = String::new();
+        app.hub.read(|s| s.query("SELECT note FROM metrics WHERE name = 'cost'", 10_000, &mut out)).unwrap();
+        assert_eq!(out.lines().nth(1).unwrap_or_default().trim(), note, "{ways:?}: {out}");
+        let card = &app.entries.last().unwrap().text;
+        assert_eq!(card.ends_with(" · plan + API key"), words, "{ways:?}: {card}");
+        assert!(!card.contains("mixed"), "{card}");
+    }
+}
+
+/// A member's spend is weighed by the median of the tasks paid as it
+/// pays now: not the rows from before collab kept that, not a member's
+/// own `cost` metric, and nothing while how it pays is not known (task
+/// 1094).
+#[test]
+fn a_budget_weighs_a_member_by_the_tasks_paid_as_it_pays() {
+    let mut app = App::offline(&["alice"]);
+    for n in 1..=21 {
+        app.hub.add_task(&format!("t{n}"), "carol", None, &[], i64::MAX, &mut String::new()).unwrap();
+    }
+    for id in 1..=5 {
+        app.hub.add_metric(id, SYSTEM, "cost", 1.0, Some("$"), None, None).unwrap();
+        app.hub.add_metric(id + 5, SYSTEM, "cost", 1.0, Some("$"), None, Some("plan")).unwrap();
+        app.hub.add_metric(id + 10, "bob", "cost", 1.0, Some("$"), None, Some("api")).unwrap();
+    }
+    for id in 16..=19 {
+        app.hub.add_metric(id, SYSTEM, "cost", 1.0, Some("$"), None, Some("api")).unwrap();
+    }
+    app.hub.write(|s| s.claim(21, "alice", &mut String::new())).unwrap();
+    app.claims.insert(21, Claim { owner: Some(Part { who: "alice".into(), since: 0.0, paid: (Paid::Api, 0) }), ..Claim::default() });
+    let end = |app: &mut App, cost| app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost, window: 0, error: String::new() });
+    let told = |app: &App| {
+        let mut out = String::new();
+        app.hub.read(|s| s.query("SELECT body FROM messages WHERE kind = 'budget'", 10_000, &mut out)).unwrap();
+        out.lines().count() - 1
+    };
+    // not known how it pays: no median
+    end(&mut app, 10.0);
+    assert_eq!(told(&app), 0);
+    // on a key: four of collab's rows paid so are too few
+    app.agents[0].init = Some(agents::Init { key_source: "ANTHROPIC_API_KEY".into(), ..Default::default() });
+    end(&mut app, 10.5);
+    assert_eq!(told(&app), 0);
+    app.hub.add_metric(20, SYSTEM, "cost", 1.0, Some("$"), None, Some("api")).unwrap();
+    end(&mut app, 11.0);
+    assert_eq!(told(&app), 1);
 }
 
 /// When a task's earlier owner's part ends, in a_task_given_back_* .
@@ -1256,6 +1335,50 @@ fn costed_cost() {
     println!("costed: {allocs} allocations, {bytes} bytes, {took:?} per turn end");
 }
 
+/// What the metrics table costs the budget (task 1094): ROWS rows, a
+/// fifth of them collab's `cost` with a route; a read of them all, and
+/// a turn end's budget check of a member holding a task. N=0 gives the
+/// setup alone, for `perf stat`; PART picks `load` or `budget`.
+#[test]
+#[ignore]
+fn budget_cost() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let env = |k: &str, d: u64| std::env::var(k).ok().and_then(|n| n.parse().ok()).unwrap_or(d);
+    let mut app = App::offline(&["alice"]);
+    let rows = env("ROWS", 100_000) as i64;
+    app.hub
+        .write(|s| {
+            (0..rows).try_for_each(|r| {
+                let (name, note) = match r % 5 {
+                    0 => ("cost", Some(if r % 10 == 0 { "api" } else { "plan" })),
+                    n => (["", "q6", "rows", "size", "ms"][n as usize], None),
+                };
+                s.add_metric(r / 5 + 1, SYSTEM, name, 1.0, Some("$"), None, note).map(drop)
+            })
+        })
+        .unwrap();
+    app.hub.add_task("t", "carol", None, &[], i64::MAX, &mut String::new()).unwrap();
+    app.hub.write(|s| s.claim(1, "alice", &mut String::new())).unwrap();
+    app.agents[0].init = Some(agents::Init { key_source: "none".into(), ..Default::default() });
+    app.claims.insert(1, Claim { owner: Some(Part { who: "alice".into(), since: 0.0, paid: (Paid::Plan, 0) }), ..Claim::default() });
+    let n = env("N", 20);
+    let load = std::env::var("PART").as_deref() == Ok("load");
+    let mut all = Vec::new();
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let start = std::time::Instant::now();
+    for _ in 0..n {
+        if load {
+            all.clear();
+            app.hub.read(|s| s.metrics(&mut all)).unwrap();
+        } else {
+            app.over_budget(0);
+        }
+    }
+    let took = start.elapsed() / n.max(1) as u32;
+    let (allocs, bytes) = ((crate::ALLOCS.load(Relaxed) - allocs) / n.max(1), (crate::ALLOC_BYTES.load(Relaxed) - bytes) / n.max(1));
+    println!("{}: {allocs} allocations, {bytes} bytes, {took:?} per call", if load { "load" } else { "budget" });
+}
+
 #[test]
 fn a_part_given_back_is_kept_but_is_no_measurement() {
     let app = App::offline(&["alice"]);
@@ -1264,7 +1387,7 @@ fn a_part_given_back_is_kept_but_is_no_measurement() {
     let names = |all: &[crate::store::Measured]| all.iter().map(|m| (m.name.clone(), m.first, m.n, m.values.clone())).collect::<Vec<_>>();
     // the measurements read, kept warm through the writes
     app.hub.measured(names).unwrap();
-    app.hub.add_cost_part(1, 50.0).unwrap();
+    app.hub.add_cost_part(1, 50.0, Paid::Api).unwrap();
     // a member's own measurement of the name, as one from before collab
     // kept parts: a measurement as any, its first and count its own, and
     // no part of the task's cost
@@ -1284,7 +1407,7 @@ fn a_part_given_back_is_kept_but_is_no_measurement() {
     assert_eq!(names(&fresh), said);
     // a start adds up collab's part alone
     let (_, parts) = app.hub.read(|s| s.held_claims()).unwrap();
-    assert_eq!(parts, [(1, 50.0)]);
+    assert_eq!(parts, [(1, 50.0, Paid::Api)]);
 }
 
 #[test]

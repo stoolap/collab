@@ -106,6 +106,7 @@ fn a_task_s_cost_is_said_to_the_cent() {
         unit: unit.into(),
         n: values.len() as i64,
         values: values.to_vec(),
+        paid: None,
     };
     // semih #8281: "cost 1.4029721999999936 $"
     assert_eq!(measure(&m("$", &[1.4029721999999936])), "cost $1.40");
@@ -906,7 +907,7 @@ fn the_spend_seg_opens_what_the_group_spent() {
         app.hub.add_metric(task, "collab", name, v, Some("$"), None, None).unwrap();
     }
     // a part a member gave back is no task's cost (task 1093)
-    app.hub.add_cost_part(8, 50.0).unwrap();
+    app.hub.add_cost_part(8, 50.0, crate::store::Paid::Api).unwrap();
     let o = sheet(&app);
     let tiles = o["c"][0]["c"].as_array().unwrap();
     let said: Vec<_> = tiles.iter().map(|t| (t["c"][0]["p"]["text"].clone(), t["c"][1]["p"]["text"].clone(), t["c"][2]["p"]["text"].clone())).collect();
