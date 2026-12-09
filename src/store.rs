@@ -540,7 +540,7 @@ impl Session {
             )?,
             drop_unfinished: db.prepare(
                 "UPDATE tasks SET status = 'dropped', note = $1 \
-                 WHERE status = 'open' OR status = 'claimed' OR status = 'review' OR status = 'scheduled' RETURNING id",
+                 WHERE status = 'open' OR status = 'claimed' OR status = 'scheduled' RETURNING id",
             )?,
             hand_off: db.prepare(
                 "UPDATE tasks SET status = 'open', owner = NULL, handoff = $1 WHERE id = $2 AND status = 'claimed' AND owner = $3",

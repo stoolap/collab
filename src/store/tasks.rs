@@ -436,8 +436,9 @@ impl Session {
         Ok(Some(Refusal::Held { status, owner: r.get(1).and_then(Value::as_str).map(str::to_owned), why }))
     }
 
-    /// Drops every task not finished (open, claimed, in review or
-    /// scheduled) with `note`; appends their ids to `ids`. The rows stay.
+    /// Drops every task not started or half done (open, claimed or
+    /// scheduled) with `note`; appends their ids to `ids`. The rows stay;
+    /// one in review is finished work and stays on the board.
     pub fn drop_unfinished(&self, note: &str, ids: &mut Vec<i64>) -> Result<()> {
         let mut rows = self.drop_unfinished.query((note,))?;
         while rows.advance() {

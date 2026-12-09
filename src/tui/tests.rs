@@ -7665,14 +7665,15 @@ fn clear_starts_the_members_on_new_conversations() {
     assert!(!app.entries.iter().any(|e| e.text == "before"));
     assert_eq!(app.entries.len(), 1, "/clear says what it did, alone");
     let said = &app.entries[0].text;
-    assert!(said.contains("Dropped 4 unfinished tasks") && said.contains("@alice's branch keeps 2 unmerged commits.") && !said.contains("@bob's"), "{said}");
-    // the unfinished ones dropped with why, the done one as it was
+    assert!(said.contains("Dropped 3 unfinished tasks") && said.contains("@alice's branch keeps 2 unmerged commits.") && !said.contains("@bob's"), "{said}");
+    // open, claimed and scheduled dropped with why; the one in review and
+    // the done one as they were
     let after = statuses(&app);
-    assert_eq!(after.matches("dropped | @semih cleared the board with /clear").count(), 4, "{after}");
-    assert!(after.contains("done | n"), "{after}");
+    assert_eq!(after.matches("dropped | @semih cleared the board with /clear").count(), 3, "{after}");
+    assert!(after.contains("review | n") && after.contains("done | n"), "{after}");
     let mut board = String::new();
     app.hub.board(&mut board).unwrap();
-    assert!(!board.contains("task "), "{board}");
+    assert!(board.contains("task 3 ") && !board.contains("task 1 ") && !board.contains("task 2 ") && !board.contains("task 4 "), "{board}");
     assert!(app.agents[0].clear_due && session(&app, "alice").is_some());
     app.agents[0].status = Status::Idle;
     app.flush_member(0);

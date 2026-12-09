@@ -76,15 +76,16 @@ impl App {
                 let Some(named) = named else {
                     return self.info("/clear: the stream, the board and every member; /clear @name or @all: members only".into());
                 };
-                // no new conversation remembers a task the old one held
+                // no new conversation remembers a task the old one held; one
+                // in review is finished work and stays (semih #13299)
                 let mut dropped = Vec::new();
                 if named.is_empty() {
                     let note = format!("@{human} cleared the board with /clear");
                     if let Err(e) = self.hub.write(|s| s.drop_unfinished(&note, &mut dropped)) {
                         self.error(format!("database error: {e}"));
                     }
+                    // a task sent back keeps the commit it was done at
                     for &id in &dropped {
-                        self.hub.forget_change(id);
                         self.hub.forget_done_at(id);
                     }
                 }
@@ -100,7 +101,7 @@ impl App {
                     self.drop_oldest(self.entries.len());
                     let mut text = format!(
                         "Cleared: every member starts a new conversation, after its turn if it is in one. \
-                         Dropped {} unfinished task{}; the tasks table keeps them. Finished tasks, branches, worktrees and spend stay.",
+                         Dropped {} unfinished task{}; the tasks table keeps them. Tasks in review, finished tasks, branches, worktrees and spend stay.",
                         dropped.len(),
                         if dropped.len() == 1 { "" } else { "s" }
                     );
