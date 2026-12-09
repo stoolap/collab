@@ -7705,9 +7705,15 @@ fn clear_starts_the_members_on_new_conversations() {
 
 /// A /clear says its notice at once while git hangs; the branch with
 /// unmerged commits is named under it once a read started after the clear
-/// ends, not from one that began before.
+/// ends, not from one that began before. The held git is on the PATH of a
+/// child process that runs this test again, not of this one.
+#[cfg(unix)]
 #[test]
 fn a_clear_names_unmerged_branches_without_waiting_on_git() {
+    const PROBE: &str = "COLLAB_TEST_CLEAR_DIR";
+    if let Ok(dir) = std::env::var(PROBE) {
+        return clear_with_git_held(Path::new(&dir));
+    }
     let dir = tempfile::tempdir().unwrap();
     let repo = dir.path().join("repo");
     std::fs::create_dir(&repo).unwrap();
@@ -7721,18 +7727,28 @@ fn a_clear_names_unmerged_branches_without_waiting_on_git() {
     git(&["checkout", "-q", "collab/alice"]);
     commit("one");
     git(&["checkout", "-q", "main"]);
-    // a git that waits for the go file; nextest runs each test in a
-    // process of its own, so PATH is this test's
+    // a git that waits for the go file
     let bin = dir.path().join("bin");
     std::fs::create_dir(&bin).unwrap();
     let go = dir.path().join("go");
     std::fs::write(bin.join("git"), format!("#!/bin/sh\nwhile [ ! -e '{}' ]; do sleep 0.02; done\nexec '{real}' \"$@\"\n", go.display())).unwrap();
     std::fs::set_permissions(bin.join("git"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
-    // SAFETY: set before any thread of this test's process reads it
-    unsafe { std::env::set_var("PATH", path) };
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "tui::tests::a_clear_names_unmerged_branches_without_waiting_on_git"])
+        .env(PROBE, dir.path())
+        .env("PATH", path)
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+/// The child's part: `dir` has the repository and the go file's place.
+#[cfg(unix)]
+fn clear_with_git_held(dir: &Path) {
+    let go = dir.join("go");
     let mut app = App::offline(&["alice"]);
-    app.paths = Paths::new(repo.clone(), dir.path().join("sock"));
+    app.paths = Paths::new(dir.join("repo"), dir.join("sock"));
     let (tx, rx) = mpsc::channel();
     app.tx = Some(tx);
     // a 15 s read under way since before the clear
