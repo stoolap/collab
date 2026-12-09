@@ -30,7 +30,7 @@ use std::sync::mpsc::Sender;
 use serde_json::Value;
 
 use crate::agents::AgentEvent;
-use crate::paths::Paths;
+use crate::platform::paths::Paths;
 
 /// What a member's program starts with: who and where it is, and how it
 /// goes on.
@@ -216,7 +216,7 @@ impl SideRun {
                 if stop.load(Ordering::Acquire) {
                     return Err(closing());
                 }
-                let mut child = crate::proc::spawn_group(cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()))?;
+                let mut child = crate::platform::proc::spawn_group(cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()))?;
                 let mut stdout = child.stdout.take().ok_or_else(|| io::Error::other("no stdout"))?;
                 let read = std::thread::Builder::new().name("btw-out".into()).spawn(move || {
                     let mut out = Vec::new();
@@ -233,17 +233,17 @@ impl SideRun {
                         break status;
                     }
                     if stop.load(Ordering::Acquire) {
-                        let _ = crate::proc::kill_group(child.id());
+                        let _ = crate::platform::proc::kill_group(child.id());
                         let _ = child.wait();
                         break None;
                     }
                     std::thread::sleep(std::time::Duration::from_millis(50));
                 };
                 // What it left behind ends with it, before its job is closed.
-                if crate::proc::group_left(child.id()) {
-                    let _ = crate::proc::kill_group(child.id());
+                if crate::platform::proc::group_left(child.id()) {
+                    let _ = crate::platform::proc::kill_group(child.id());
                 }
-                crate::proc::ended(child.id());
+                crate::platform::proc::ended(child.id());
                 let out = read.join().map_err(|_| io::Error::other("reading the answer panicked"))??;
                 let status = status.ok_or_else(closing)?;
                 parse(&out).ok_or_else(|| io::Error::other(format!("{} ended with {status}", cmd.get_program().to_string_lossy())))

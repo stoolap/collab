@@ -165,7 +165,7 @@ mod live {
     use collab::agents::{Agent, AgentEvent, Options};
     use collab::harness::Kind;
     use collab::harness::openai::{auth, http};
-    use collab::paths::Paths;
+    use collab::platform::paths::Paths;
     use collab::server;
 
     /// The smallest model, as real_codex runs.

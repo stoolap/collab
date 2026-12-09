@@ -85,7 +85,7 @@ fn run(cmd: &mut Command) -> Result<(), String> {
 /// Release `v`'s build for this platform, downloaded and put in place of
 /// the running file (a rename, so the running collab is not touched).
 pub fn install(v: Version) -> Result<(), String> {
-    let exe = crate::paths::exe().map_err(|e| format!("this collab's file: {e}"))?;
+    let exe = crate::platform::paths::exe().map_err(|e| format!("this collab's file: {e}"))?;
     let dir = exe.parent().ok_or("this collab's file has no directory")?;
     // beside it, so the rename stays on one file system
     let tmp = dir.join(format!(".collab-update-{}", std::process::id()));
@@ -148,7 +148,7 @@ fn put(new: &std::path::Path, exe: &std::path::Path) -> std::io::Result<()> {
 /// Whether collab updates itself in the background: COLLAB_NO_UPDATE is not
 /// set and it is installed, not a build in a checkout's `target`.
 pub fn automatic() -> bool {
-    std::env::var_os("COLLAB_NO_UPDATE").is_none() && crate::paths::exe().is_ok_and(|e| !e.components().any(|c| c.as_os_str() == "target"))
+    std::env::var_os("COLLAB_NO_UPDATE").is_none() && crate::platform::paths::exe().is_ok_and(|e| !e.components().any(|c| c.as_os_str() == "target"))
 }
 
 /// Installs a newer release than this one, if there is one: the release

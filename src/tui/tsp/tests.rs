@@ -278,7 +278,7 @@ fn the_context_list_its_table_and_the_card_say_one_size() {
         let dir = tempfile::tempdir().unwrap();
         let mut app = app();
         app.tern = true;
-        app.paths = crate::paths::Paths::new(dir.path().into(), dir.path().join("unused.sock"));
+        app.paths = crate::platform::paths::Paths::new(dir.path().into(), dir.path().join("unused.sock"));
         app.agent_event(0, AgentEvent::Init(crate::agents::Init { model: model.into(), ..Default::default() }));
         app.agents[0].context_asked = true;
         app.agent_event(0, AgentEvent::Text(crate::tui::tests::context_table(model, said)));

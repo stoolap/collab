@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use collab::agents::{Agent, AgentEvent, Options};
 use collab::cli::shim;
-use collab::paths::Paths;
+use collab::platform::paths::Paths;
 use collab::server;
 use serde_json::Value;
 

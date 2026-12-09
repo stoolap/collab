@@ -305,7 +305,7 @@ mod windows_tests {
         let dir = tempfile::tempdir().unwrap();
         let f = dir.path().join("pid");
         let mut owner = Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "proc::windows_tests::tied_owner", "--ignored", "--nocapture"])
+            .args(["--exact", "platform::proc::windows_tests::tied_owner", "--ignored", "--nocapture"])
             .env("COLLAB_TIED_PIDS", &f)
             .stdout(Stdio::null())
             .spawn()

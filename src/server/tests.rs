@@ -276,13 +276,13 @@ fn a_git_whose_group_cannot_be_ended_is_left_with_its_group_named() {
     // Windows git_within closed its tied job, which ended it
     #[cfg(unix)]
     {
-        assert!(crate::proc::group_left(pgid), "its group still runs");
-        crate::proc::kill_group(pgid).unwrap();
+        assert!(crate::platform::proc::group_left(pgid), "its group still runs");
+        crate::platform::proc::kill_group(pgid).unwrap();
         let end = std::time::Instant::now() + Duration::from_secs(5);
-        while crate::proc::group_left(pgid) && std::time::Instant::now() < end {
+        while crate::platform::proc::group_left(pgid) && std::time::Instant::now() < end {
             thread::sleep(Duration::from_millis(20));
         }
-        assert!(!crate::proc::group_left(pgid), "a group kill ends it");
+        assert!(!crate::platform::proc::group_left(pgid), "a group kill ends it");
     }
     #[cfg(windows)]
     let _ = pgid;

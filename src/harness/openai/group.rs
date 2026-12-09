@@ -167,7 +167,7 @@ mod tests {
         let f = dir.join("pids");
         let mut c = Command::new("sh");
         c.arg("-c").arg(format!("sleep 300 & echo $$ $! > {}; wait", f.display()));
-        let mut child = crate::proc::spawn_group(&mut c).unwrap();
+        let mut child = crate::platform::proc::spawn_group(&mut c).unwrap();
         std::thread::spawn(move || child.wait());
         let deadline = Instant::now() + Duration::from_secs(5);
         loop {

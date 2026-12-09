@@ -23,7 +23,7 @@ use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use crate::proc;
+use crate::platform::proc;
 
 /// The output a call keeps; the rest is counted.
 const KEEP: usize = 64 << 10;
@@ -54,7 +54,7 @@ pub fn run(cmd: &str, dir: &Path, timeout: Duration, stop: &AtomicBool, started:
     if stop.load(Ordering::Relaxed) {
         return Ok(Ran { output: String::new(), end: End::Stopped });
     }
-    let mut c = crate::shell::merged(cmd);
+    let mut c = crate::platform::command_shell::merged(cmd);
     c.current_dir(dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     let mut child = proc::spawn_tied(&mut c)?;
     let pid = child.id();

@@ -21,7 +21,7 @@ use std::io::{self, Write};
 use std::thread;
 
 use crate::ipc::{self, Stream};
-use crate::paths::Paths;
+use crate::platform::paths::Paths;
 #[cfg(windows)]
 use interprocess::TryClone;
 

@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 use stoolap::Database;
 
-use crate::paths::{OLD_PICKS, OPENAI_FIT, PICKS, whole};
+use crate::platform::paths::{OLD_PICKS, OPENAI_FIT, PICKS, whole};
 
 use super::rename_backup::{BackupRecord, backup_openai_rename, sync_dir};
 

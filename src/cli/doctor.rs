@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use super::update;
-use crate::paths::Paths;
+use crate::platform::paths::Paths;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Mark {
@@ -52,7 +52,7 @@ pub fn run(dir: &Path) -> std::io::Result<bool> {
     let root = paths.root.as_path();
     let key = std::env::var_os("ANTHROPIC_API_KEY").is_some_and(|k| !k.is_empty());
     // found off PATH, its version line says where
-    let exe = crate::paths::claude();
+    let exe = crate::platform::paths::claude();
     let off_path = exe.as_os_str() != "claude";
     let v = output(&exe, &["--version"], None).map(|(ok, v)| if off_path { (ok, format!("{} at {}", first(&v), exe.display())) } else { (ok, v) });
     let mut lines = claude(v, output(&exe, &["auth", "status"], None), key);
@@ -116,7 +116,7 @@ pub enum ClaudeStatus {
 /// and join the worker when leaving setup so no child is left behind.
 pub fn probe_claude(stop: &AtomicBool) -> ClaudeStatus {
     let key = std::env::var_os("ANTHROPIC_API_KEY").is_some_and(|k| !k.is_empty());
-    probe(&crate::paths::claude(), key, Duration::from_secs(2), stop)
+    probe(&crate::platform::paths::claude(), key, Duration::from_secs(2), stop)
 }
 
 fn probe(exe: &Path, key: bool, timeout: Duration, stop: &AtomicBool) -> ClaudeStatus {
@@ -145,7 +145,7 @@ pub(crate) fn auth_status(mut cmd: Command, deadline: Instant, stop: &AtomicBool
     // A file cannot block waiting for an inherited stdout pipe to close.
     let mut stdout = tempfile::tempfile()?;
     cmd.args(["auth", "status"]).stdin(Stdio::null()).stderr(Stdio::null()).stdout(stdout.try_clone()?);
-    let mut child = match crate::proc::spawn_tied(&mut cmd) {
+    let mut child = match crate::platform::proc::spawn_tied(&mut cmd) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         result => result?,
     };
@@ -162,9 +162,9 @@ pub(crate) fn auth_status(mut cmd: Command, deadline: Instant, stop: &AtomicBool
             Err(e) => break Err(e),
         }
     };
-    let _ = crate::proc::kill_group(pid);
+    let _ = crate::platform::proc::kill_group(pid);
     let _ = child.wait();
-    crate::proc::ended(pid);
+    crate::platform::proc::ended(pid);
     result?;
     stdout.rewind()?;
     let mut text = String::new();
@@ -398,7 +398,7 @@ mod tests {
         stop.store(false, Ordering::Relaxed);
         let assert_gone = || {
             let pid = std::fs::read_to_string(&pid_file).unwrap().parse().unwrap();
-            assert!(!crate::proc::group_left(pid));
+            assert!(!crate::platform::proc::group_left(pid));
         };
         let start = Instant::now();
         assert_eq!(probe(&exe, false, Duration::from_millis(500), &stop), ClaudeStatus::Unknown);

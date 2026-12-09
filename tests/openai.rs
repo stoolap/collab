@@ -26,7 +26,7 @@ use std::time::{Duration, Instant};
 
 use collab::agents::{Agent, AgentEvent, Options, Status};
 use collab::harness::{Kind, SideAnswer};
-use collab::paths::Paths;
+use collab::platform::paths::Paths;
 use collab::server;
 use serde_json::Value;
 use serde_json::value::RawValue;
@@ -620,7 +620,7 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     };
     // her plan_mode keeps the marker, and her next turn is in plan mode,
     // as the TUI starts it
-    let marker = collab::paths::planning_file(&paths.data, "ann");
+    let marker = collab::platform::paths::planning_file(&paths.data, "ann");
     fake.then(Reply::Sse(call("pm0", "plan_mode", serde_json::json!({}))));
     fake.then(Reply::Sse(answer("Ending the turn.")));
     let n = fake.requests();

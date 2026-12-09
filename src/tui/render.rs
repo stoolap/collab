@@ -100,7 +100,7 @@ pub(super) fn edit_diff(tool: &str, input: &Value) -> Vec<(Mark, String)> {
 /// The running collab's file, when it is this project's own build
 /// (`root/target/...`, with a Cargo.toml): /restart builds it first.
 pub(super) fn own_build(root: &Path) -> Option<std::path::PathBuf> {
-    let exe = crate::paths::exe().ok()?;
+    let exe = crate::platform::paths::exe().ok()?;
     (exe.starts_with(root.join("target")) && root.join("Cargo.toml").is_file()).then_some(exe)
 }
 
@@ -448,7 +448,7 @@ pub(super) fn ahead_behind(ahead: u32, behind: u32) -> String {
 pub(super) fn stale(root: &Path) -> Option<&'static str> {
     static FIRST: std::sync::OnceLock<Option<std::time::SystemTime>> = std::sync::OnceLock::new();
     let running = std::env::current_exe().ok()?;
-    let modified = std::fs::metadata(crate::paths::exe().ok()?).and_then(|m| m.modified()).ok();
+    let modified = std::fs::metadata(crate::platform::paths::exe().ok()?).and_then(|m| m.modified()).ok();
     let replaced = matches!((*FIRST.get_or_init(|| modified), modified), (Some(first), Some(now)) if first < now);
     if running.to_string_lossy().ends_with(" (deleted)") || replaced {
         // a release the update installed says which

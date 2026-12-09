@@ -55,7 +55,7 @@ pub(crate) fn tools(set: Option<&str>) -> Option<&str> {
 /// so a side question (/btw) reads the same cache. `server` is its
 /// server's mode: --managed, or --btw, which joins nothing.
 pub(crate) fn command(l: &Launch, server: &str) -> io::Result<Command> {
-    let exe = crate::paths::exe()?;
+    let exe = crate::platform::paths::exe()?;
     // its tools in the prompt from the start, not deferred behind tool
     // search: every wake would cost a ToolSearch first
     let mcp = json!({"mcpServers": {"collab": {
@@ -75,7 +75,7 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<Command> {
     // the server's instructions, which Claude Code cuts at 4096 chars
     // (16 KB came whole, alice task 698)
     let brief = crate::mcp::BRIEF.replace("{name}", l.name).replace("{idle}", crate::mcp::IDLE_MANAGED);
-    let mut cmd = Command::new(crate::paths::claude());
+    let mut cmd = Command::new(crate::platform::paths::claude());
     cmd.arg("--mcp-config").arg(mcp.to_string()).arg("--settings").arg(hooks.to_string()).arg("--append-system-prompt").arg(format!("{brief}\n\n{}", l.place));
     if let Some(t) = tools(std::env::var("COLLAB_TOOLS").ok().as_deref()) {
         cmd.args(["--tools", t]);
@@ -184,7 +184,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
     let (cmd, prompt) = member(l)?;
     let (child, stdin, stdout) = super::spawn(cmd, l, "claude")?;
     let proc = Claude::new(child, stdin, l.name);
-    let mut status = Command::new(crate::paths::claude());
+    let mut status = Command::new(crate::platform::paths::claude());
     place(&mut status, l);
     // without its answer the member's route is Unknown, as before it came
     let _ = ask_login(status, l.name, ix, tx, proc.ended.clone());
@@ -578,7 +578,7 @@ impl Harness for Claude {
         self.ended.store(true, Ordering::Relaxed);
         crate::move_lines::revoke(&self.name);
         self.stdin = None;
-        crate::proc::kill_tree(&mut self.child);
+        crate::platform::proc::kill_tree(&mut self.child);
     }
 
     fn wait(&mut self) {

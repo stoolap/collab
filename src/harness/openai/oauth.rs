@@ -172,7 +172,7 @@ impl Store {
     /// collab's home, with OpenAI's server; or, for a test's fake one,
     /// COLLAB_AUTH_URL, which is on this machine only.
     fn here() -> Result<Store, String> {
-        let dir = crate::paths::collab_home().map_err(|e| e.to_string())?;
+        let dir = crate::platform::paths::collab_home().map_err(|e| e.to_string())?;
         let issuer = match std::env::var("COLLAB_AUTH_URL") {
             Ok(url) => local("COLLAB_AUTH_URL", &url)?,
             Err(_) => ISSUER.to_owned(),

@@ -379,7 +379,7 @@ pub(super) static CHECK_GROUP: Mutex<Option<u32>> = Mutex::new(None);
 /// else it runs on after collab is gone. It runs again when collab starts.
 pub fn stop_check() {
     if let Some(pid) = *CHECK_GROUP.lock().unwrap_or_else(|e| e.into_inner()) {
-        let _ = crate::proc::kill_groups(&[pid], false);
+        let _ = crate::platform::proc::kill_groups(&[pid], false);
     }
 }
 
@@ -398,8 +398,13 @@ pub(super) fn run_limited(dir: &Path, cmd: &str, target: &Path, limit: Duration,
         if hub.is_some_and(Hub::is_stopping) {
             return Err(io::Error::new(io::ErrorKind::Interrupted, "collab is closing"));
         }
-        let child = crate::proc::spawn_group(
-            crate::shell::command(cmd).current_dir(dir).env("CARGO_TARGET_DIR", target).stdin(std::process::Stdio::null()).stdout(out.try_clone()?).stderr(out),
+        let child = crate::platform::proc::spawn_group(
+            crate::platform::command_shell::command(cmd)
+                .current_dir(dir)
+                .env("CARGO_TARGET_DIR", target)
+                .stdin(std::process::Stdio::null())
+                .stdout(out.try_clone()?)
+                .stderr(out),
         )?;
         *group = Some(child.id());
         child
@@ -410,14 +415,14 @@ pub(super) fn run_limited(dir: &Path, cmd: &str, target: &Path, limit: Duration,
             break Some(s);
         }
         if start.elapsed() >= limit || hub.is_some_and(Hub::is_stopping) {
-            let _ = crate::proc::kill_groups(&[child.id()], false);
+            let _ = crate::platform::proc::kill_groups(&[child.id()], false);
             let _ = child.wait();
             break None;
         }
         thread::sleep(Duration::from_millis(200));
     };
     *CHECK_GROUP.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    crate::proc::ended(child.id());
+    crate::platform::proc::ended(child.id());
     let text = String::from_utf8_lossy(&std::fs::read(&log).unwrap_or_default()).into_owned();
     let _ = std::fs::remove_file(&log);
     Ok((status, text))

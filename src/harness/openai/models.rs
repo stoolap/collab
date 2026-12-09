@@ -138,7 +138,7 @@ fn parse(text: &str) -> Result<Vec<Model>, String> {
 /// Reads the list from the service at `url` with `login`'s token, once,
 /// and keeps it. A failure keeps the old list: no request is tried again.
 pub fn refresh(url: &str, login: &mut dyn Login, stop: &AtomicBool) -> Result<Arc<[Model]>, String> {
-    let home = crate::paths::collab_home().map_err(|e| format!("OpenAI: no home for collab: {e}"))?;
+    let home = crate::platform::paths::collab_home().map_err(|e| format!("OpenAI: no home for collab: {e}"))?;
     refresh_in(&home, url, login, stop)
 }
 
@@ -193,7 +193,7 @@ pub fn kept() -> Arc<[Model]> {
     #[cfg(test)]
     let home = HOME.with_borrow(Clone::clone);
     #[cfg(not(test))]
-    let home = crate::paths::collab_home().ok();
+    let home = crate::platform::paths::collab_home().ok();
     home.map_or_else(|| Arc::from([]), |h| kept_at(&h.join(FILE)))
 }
 

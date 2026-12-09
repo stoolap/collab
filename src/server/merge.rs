@@ -152,7 +152,7 @@ pub(super) enum Ran {
 /// set; one stopped is stopped with what it started (a fetch's remote
 /// helper).
 pub(super) fn git_within(dir: &Path, args: &[&str], limit: Duration, stop: Option<&AtomicBool>) -> Ran {
-    git_killed_by(dir, args, limit, stop, crate::proc::kill_group)
+    git_killed_by(dir, args, limit, stop, crate::platform::proc::kill_group)
 }
 
 /// git_within, its group ended with `kill`: a test's fails.
@@ -161,12 +161,12 @@ pub(super) fn git_killed_by(dir: &Path, args: &[&str], limit: Duration, stop: Op
     cmd.arg("-C").arg(dir).args(args).env("GIT_TERMINAL_PROMPT", "0");
     cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     // tied: on Windows closing its job ends what is left of it
-    let Ok(mut child) = crate::proc::spawn_tied(&mut cmd) else { return Ran::Failed };
+    let Ok(mut child) = crate::platform::proc::spawn_tied(&mut cmd) else { return Ran::Failed };
     let end = std::time::Instant::now() + limit;
     let ran = loop {
         match child.try_wait() {
             Ok(Some(status)) => {
-                crate::proc::ended(child.id());
+                crate::platform::proc::ended(child.id());
                 return if status.success() { Ran::Ok } else { Ran::Failed };
             }
             Ok(None) if stop.is_some_and(|s| s.load(Ordering::Relaxed)) => break Ran::Stopped,
@@ -187,7 +187,7 @@ pub(super) fn git_killed_by(dir: &Path, args: &[&str], limit: Duration, stop: Op
         if !reaped {
             reaped = matches!(child.try_wait(), Ok(Some(_)));
         }
-        if reaped && !crate::proc::group_left(pid) {
+        if reaped && !crate::platform::proc::group_left(pid) {
             break ran;
         }
         if std::time::Instant::now() >= end {
@@ -197,7 +197,7 @@ pub(super) fn git_killed_by(dir: &Path, args: &[&str], limit: Duration, stop: Op
     };
     // its job's record freed on every return, so a pid used again names no
     // old job; a job closed ends what is left of it
-    crate::proc::ended(pid);
+    crate::platform::proc::ended(pid);
     ran
 }
 

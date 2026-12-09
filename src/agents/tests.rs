@@ -326,7 +326,7 @@ fn members_start_with_the_commands_they_did_before_the_split() {
     let opts = Options { model: Some("opus".into()), permission_mode: None, human: "semih".into(), resume: Vec::new(), name: Some("g".into()), hub: None };
     let mut a = Agent::new("ann", PathBuf::from("/w"), None, None);
     a.effort = Some("high".into());
-    let exe = crate::paths::exe().unwrap().to_string_lossy().into_owned();
+    let exe = crate::platform::paths::exe().unwrap().to_string_lossy().into_owned();
     let shown = |cmd: &Command| {
         let mut args: Vec<String> = cmd.get_args().map(|s| s.to_string_lossy().replace(&exe, "<exe>")).collect();
         if let Some(i) = args.iter().position(|s| s == "--tools") {

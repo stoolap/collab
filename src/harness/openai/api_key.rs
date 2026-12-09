@@ -41,7 +41,7 @@ pub(super) fn home() -> Result<std::path::PathBuf, &'static str> {
     #[cfg(test)]
     return super::models::HOME.with_borrow(Clone::clone).ok_or("A test sets no collab home.");
     #[cfg(not(test))]
-    crate::paths::collab_home().map_err(|_| "Collab cannot find its credential files.")
+    crate::platform::paths::collab_home().map_err(|_| "Collab cannot find its credential files.")
 }
 
 /// OPENAI_API_KEY: in a test, only the value the test set (task 1061).

@@ -38,5 +38,5 @@ pub fn line(args: std::fmt::Arguments) {
 
 #[macro_export]
 macro_rules! log {
-    ($($t:tt)*) => { $crate::log::line(format_args!($($t)*)) };
+    ($($t:tt)*) => { $crate::platform::log::line(format_args!($($t)*)) };
 }

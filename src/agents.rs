@@ -33,7 +33,7 @@ use serde_json::{Value, json};
 pub use crate::harness::claude::btw_result;
 use crate::harness::{self, Answer, Harness, Kind};
 use crate::hub::Hub;
-use crate::paths::Paths;
+use crate::platform::paths::Paths;
 
 /// The permission rules the person allowed always, in the group's data
 /// directory, one a line as `--allowedTools` takes them ("Bash(cargo

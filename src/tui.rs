@@ -37,7 +37,7 @@ use unicode_width::UnicodeWidthChar;
 use crate::agents::{self, Agent, AgentEvent, Options, Status};
 use crate::harness;
 use crate::hub::{self, About, Hub, Posted, Role, SYSTEM, cut, elapsed, for_each_mention, valid_name};
-use crate::paths::Paths;
+use crate::platform::paths::Paths;
 use crate::prompt::Prompt;
 use crate::server;
 use crate::store::{self, HeldKind, Paid, Refusal};
@@ -1184,7 +1184,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         paths.keep_picks(names.iter().map(|name| (name.as_str(), Some(model), None)))?;
     }
     opts.name = std::fs::read_to_string(paths.data.join(NAME_FILE)).ok().map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
-    crate::log::to_file(&paths.data.join("collab.log"))?;
+    crate::platform::log::to_file(&paths.data.join("collab.log"))?;
     let (hub, server) = crate::server::start(&paths)?;
     // a start that fails from here closes the database too
     let mut starting = Starting(Some(server));

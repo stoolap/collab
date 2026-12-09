@@ -45,7 +45,7 @@ pub(super) fn kept_planning(paths: &Paths, hub: &Hub, n: &str) -> bool {
         crate::log!("collab: @{n}'s plan: {e}");
         false
     });
-    waits || crate::paths::planning_file(&paths.data, n).exists()
+    waits || crate::platform::paths::planning_file(&paths.data, n).exists()
 }
 
 /// Runs the screen until the user quits. Returns whether the user asked
@@ -148,7 +148,7 @@ impl App {
             for p in &mut processes {
                 p.kill();
             }
-            let _ = crate::proc::kill_groups(&shells, false);
+            let _ = crate::platform::proc::kill_groups(&shells, false);
             for p in &mut processes {
                 p.wait();
             }

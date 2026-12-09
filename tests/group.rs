@@ -21,7 +21,7 @@ use std::time::{Duration, Instant};
 use collab::cli::shim;
 use collab::hub::Hub;
 use collab::ipc::{self, Stream};
-use collab::paths::Paths;
+use collab::platform::paths::Paths;
 use collab::server;
 use serde_json::{Value, json};
 
@@ -2829,7 +2829,7 @@ impl Served {
     fn new() -> Served {
         let home = tempfile::tempdir().unwrap();
         let repo = tempfile::tempdir().unwrap();
-        let root = collab::paths::canonical(repo.path()).unwrap();
+        let root = collab::platform::paths::canonical(repo.path()).unwrap();
         let mut s = Served { _home: home, _repo: repo, root, data: PathBuf::new(), sock: PathBuf::new(), child: None };
         s.git(&["init", "-q", "-b", "main"]);
         s.commit("base");
@@ -2930,7 +2930,7 @@ fn a_check_a_restart_kills_runs_again_at_the_next_start() {
     // the killed collab's check outlives it: no sleep left after the test;
     // through the check's shell, as Windows has no kill on PATH, and its
     // pid is Git bash's
-    collab::shell::command(&format!("kill {pid}")).status().unwrap();
+    collab::platform::command_shell::command(&format!("kill {pid}")).status().unwrap();
     s.start();
     // bob, back, is woken by its pass and reviews it; alice's claim stays
     let mut b = s.join("bob");

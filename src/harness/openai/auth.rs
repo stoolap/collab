@@ -420,7 +420,7 @@ mod tests {
                 write!(stream, "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nx-ratelimit-remaining-requests: {remaining}\r\nx-ratelimit-remaining-tokens: 42000\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
             }
         });
-        let paths = crate::paths::Paths::new(home.path().to_owned(), home.path().join("sock"));
+        let paths = crate::platform::paths::Paths::new(home.path().to_owned(), home.path().join("sock"));
         paths.make_data().unwrap();
         let db = stoolap::Database::open(&paths.dsn).unwrap();
         crate::store::init_schema(&db).unwrap();

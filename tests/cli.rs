@@ -111,7 +111,7 @@ fn a_second_collab_for_a_project_says_one_already_runs() {
     use std::io::BufRead;
     let home = tempfile::tempdir().unwrap();
     let repo = tempfile::tempdir().unwrap();
-    let root = collab::paths::canonical(repo.path()).unwrap();
+    let root = collab::platform::paths::canonical(repo.path()).unwrap();
     let run = || {
         let mut c = Command::new(env!("CARGO_BIN_EXE_collab"));
         c.env("COLLAB_HOME", home.path()).arg("serve").arg(&root);

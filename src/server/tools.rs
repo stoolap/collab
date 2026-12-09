@@ -760,7 +760,7 @@ impl Conn {
             // next turn in plan mode; the marker keeps the mode across a
             // restart before the plan is posted
             "plan_mode" if self.codex => {
-                let file = crate::paths::planning_file(&self.data, &self.name);
+                let file = crate::platform::paths::planning_file(&self.data, &self.name);
                 // in plan mode already (a plan sent back): no next turn
                 // comes, so this one writes the plan (task 954)
                 if file.exists() {

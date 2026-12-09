@@ -33,7 +33,7 @@ use stoolap::Database;
 use crate::hub::{self, About, Hub, Role, SYSTEM, Woke};
 use crate::ipc::{self, Listener, Stream};
 use crate::mcp;
-use crate::paths::Paths;
+use crate::platform::paths::Paths;
 use crate::store::{self, Msg, Refusal, Session};
 #[cfg(windows)]
 use interprocess::{TryClone, local_socket::prelude::*};
@@ -147,7 +147,7 @@ impl Server {
 /// Opens the database, binds the socket and serves connections on a
 /// background thread. Returns once the socket accepts connections.
 pub fn start(paths: &Paths) -> io::Result<(Arc<Hub>, Server)> {
-    crate::proc::raise_file_limit();
+    crate::platform::proc::raise_file_limit();
     paths.make_data()?;
     // which project the data is of, read as `ls ~/.collab/*/*/root`
     std::fs::write(paths.data.join("root"), format!("{}\n", paths.root.display()))?;

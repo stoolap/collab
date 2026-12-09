@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::harness::openai::pricing::{Estimate, Total};
-use crate::paths::Paths;
+use crate::platform::paths::Paths;
 use std::collections::BTreeMap;
 use std::io::{self, Write};
 use std::path::Path;

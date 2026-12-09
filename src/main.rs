@@ -18,7 +18,7 @@ use std::process::ExitCode;
 use collab::agents::Options;
 use collab::cli::shim;
 use collab::hub::valid_name;
-use collab::paths::Paths;
+use collab::platform::paths::Paths;
 use collab::{server, tui};
 
 fn login_api_key() -> std::io::Result<()> {
@@ -491,7 +491,7 @@ fn up(args: &[String]) -> std::io::Result<()> {
         #[cfg(unix)]
         {
             use std::os::unix::process::CommandExt;
-            let err = std::process::Command::new(collab::paths::exe()?).args(std::env::args_os().skip(1)).exec();
+            let err = std::process::Command::new(collab::platform::paths::exe()?).args(std::env::args_os().skip(1)).exec();
             return Err(bad(format!("restart: {err}")));
         }
         // Windows has no exec: this one ends, freeing the database and the
@@ -516,7 +516,7 @@ fn windows_restarts() -> std::io::Result<()> {
         return Ok(());
     }
     loop {
-        let status = std::process::Command::new(collab::paths::exe()?).args(std::env::args_os().skip(1)).env(CHILD, "1").status()?;
+        let status = std::process::Command::new(collab::platform::paths::exe()?).args(std::env::args_os().skip(1)).env(CHILD, "1").status()?;
         if status.code() != Some(RESTART) {
             std::process::exit(status.code().unwrap_or(1));
         }
@@ -564,7 +564,7 @@ fn group(cmd: &str, args: &[String]) -> std::io::Result<()> {
     }
     let paths = Paths::near(Path::new("."))?;
     // a group above here: say whose, so a say never lands there unseen
-    if paths.root != collab::paths::canonical(Path::new("."))? {
+    if paths.root != collab::platform::paths::canonical(Path::new("."))? {
         eprintln!("collab: the group of {}", paths.root.display());
     }
     let out = shim::ask(&paths, &person(), cmd, &arg, &body)?;

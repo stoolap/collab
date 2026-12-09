@@ -909,7 +909,7 @@ impl App {
         // marker goes before the approval is kept: a stop between them
         // finds the plan waiting, and the person approves it again.
         if ok
-            && let Err(e) = std::fs::remove_file(crate::paths::planning_file(&self.paths.data, &author))
+            && let Err(e) = std::fs::remove_file(crate::platform::paths::planning_file(&self.paths.data, &author))
             && e.kind() != std::io::ErrorKind::NotFound
         {
             self.error(format!("could not settle plan #{post}: its plan mode marker: {e}"));

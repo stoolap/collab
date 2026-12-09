@@ -2301,7 +2301,7 @@ fn a_restart_between_the_plan_mode_call_and_the_plan_post_keeps_plan_mode() {
     let id = (1..=last).rev().find(|&id| app.hub.write(|s| s.plan(id)).unwrap().is_some()).expect("no plan posted");
     // a marker that cannot be removed keeps the plan waiting: no approval
     // is kept that the next start would not see
-    let marker = crate::paths::planning_file(&app.paths.data, "bea");
+    let marker = crate::platform::paths::planning_file(&app.paths.data, "bea");
     std::fs::remove_file(&marker).unwrap();
     std::fs::remove_dir(marker.parent().unwrap()).unwrap();
     std::fs::write(marker.parent().unwrap(), "").unwrap();
@@ -7505,13 +7505,13 @@ fn a_renamed_member_keeps_its_task_and_conversation_under_its_new_name() {
     std::fs::write(&table, "a table").unwrap();
     app.usages.insert("alice".into(), Usage { model: "m".into(), used: 1, window: 2, rows: Vec::new(), request_cache: None });
     app.set_role(0, Some(Role::Reviewer));
-    let marker = crate::paths::planning_file(&app.paths.data, "alice");
+    let marker = crate::platform::paths::planning_file(&app.paths.data, "alice");
     std::fs::create_dir_all(marker.parent().unwrap()).unwrap();
     std::fs::write(&marker, "").unwrap();
     app.submit("/rename @alice ann");
     assert_eq!(app.agents[0].name, "ann");
     // its plan mode marker goes with it
-    assert!(!marker.exists() && crate::paths::planning_file(&app.paths.data, "ann").exists());
+    assert!(!marker.exists() && crate::platform::paths::planning_file(&app.paths.data, "ann").exists());
     // its role goes with it, here and for the next start
     assert_eq!((app.hub.role("ann"), app.hub.role("alice")), (Some(Role::Reviewer), None));
     assert_eq!(app.paths.roles(), [("ann".into(), "reviewer".into())]);
