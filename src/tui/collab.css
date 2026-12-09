@@ -25,8 +25,8 @@
    apart from them, did not read as whose was which (semih #9151, fable #9155) */
 .sf-col.sf-tray .sf-tray-scrub { display: none; }
 .sf-col.sf-tray .sf-tray-card { position: relative; }
-/* Leave a pixel above the 3px status edge without moving the card or its cue. */
-.sf-col.sf-tray .sf-tray-card[data-item='agent'] > :is(.sf-row, .sf-text) { position: relative; top: -1px; }
+/* Leave two pixels above the 3px status edge without moving the card or its cue. */
+.sf-col.sf-tray .sf-tray-card[data-item='agent'] > :is(.sf-row, .sf-text) { position: relative; top: -2px; }
 /* A plan adds a line to the same fixed-height strip. Remove the row gaps
    and tighten its line boxes so the last line stays above the edge. */
 .sf-col.sf-tray .sf-tray-card[data-item='agent']:has(> :nth-child(4 of :is(.sf-row, .sf-text))) { gap: 0; padding-top: 4px; }

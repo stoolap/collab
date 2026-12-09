@@ -46,14 +46,19 @@ fn a_compacting_card_is_timed_from_the_compaction() {
 }
 
 #[test]
-fn an_openai_member_shows_the_chatgpt_plan_and_usage_link() {
+fn the_chatgpt_plan_and_usage_link_appear_in_spend_not_on_the_card() {
     let mut app = app();
     app.tern = true;
     app.agents[0].harness = crate::harness::Kind::OpenAi;
     app.agents[0].model = Some("openai/gpt-6-sol".into());
     app.agents[0].tokens = [1, 16_000, 15_000, 324];
-    let card = super::cards::tray_card(&app.agents[0], None, "").to_json().to_string();
-    assert!(card.contains("Using ChatGPT plan") && card.contains(crate::harness::openai::MANAGE_USAGE), "{card}");
+    for status in [Status::Idle, Status::NotStarted] {
+        app.agents[0].status = status;
+        let card = tray_card(&app.agents[0], None, "").to_json();
+        assert_eq!(card["c"].as_array().unwrap().len(), 3, "{card}");
+        let card = card.to_string();
+        assert!(!card.contains("ChatGPT plan") && !card.contains(crate::harness::openai::MANAGE_USAGE), "{card}");
+    }
     app.panel = Some((Panel::Spend, 0));
     let view = |app: &App| app.spend().iter().map(|n| n.to_json().to_string()).collect::<String>();
     let label = "Manage ChatGPT usage";
