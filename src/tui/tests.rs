@@ -3015,6 +3015,7 @@ fn a_click_on_a_member_in_the_status_line_peeks_and_open_opens_its_sheet() {
         version: "2.1".into(),
         mode: "auto".into(),
         servers: vec![("collab".into(), "connected".into()), ("docs".into(), "failed".into())],
+        ..agents::Init::default()
     });
     for n in 0..30 {
         app.entry("bob", Some(1), Kind::Text, format!("bob says {n}"), String::new());

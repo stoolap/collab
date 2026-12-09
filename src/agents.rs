@@ -250,13 +250,24 @@ pub enum AgentEvent {
 
 /// What a process says of itself as it starts: its model, Claude Code's
 /// version, its permission mode and its MCP servers with their status
-/// ("connected", "failed", …).
+/// ("connected", "failed", …); and how Claude Code pays, its
+/// `apiKeySource`: "none" on a subscription, else the key's source
+/// ("ANTHROPIC_API_KEY", …), its name alone (task 1072).
 #[derive(Clone, Default)]
 pub struct Init {
     pub model: String,
     pub version: String,
     pub mode: String,
     pub servers: Vec<(String, String)>,
+    pub key_source: String,
+}
+
+impl Init {
+    /// Whether the process pays by an API key, not a subscription; not
+    /// known ("") is not.
+    pub fn on_api_key(&self) -> bool {
+        !self.key_source.is_empty() && self.key_source != "none"
+    }
 }
 
 /// One usage limit's window ("five_hour", "seven_day", …): the share of it
@@ -2269,6 +2280,25 @@ mod tests {
         assert!(matches!(&ev[..], [AgentEvent::Session(s), AgentEvent::Init(i)] if s == "s"
             && (i.model.as_str(), i.version.as_str(), i.mode.as_str()) == ("claude-opus-5-5", "2.1.3", "acceptEdits")
             && i.servers == [("collab".to_owned(), "failed".to_owned())]));
+    }
+
+    #[test]
+    fn reads_how_claude_code_pays_from_its_recorded_init() {
+        // Claude Code 2.1.340's init on a subscription, recorded with a
+        // local /cost (no model request); lists and paths cut (task 1072)
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/claude_init.json");
+        let mut m: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        let init = |m: &serde_json::Value| match &events(m.clone())[..] {
+            [AgentEvent::Session(_), AgentEvent::Init(i)] => i.clone(),
+            _ => panic!("no init"),
+        };
+        let i = init(&m);
+        assert_eq!((i.key_source.as_str(), i.on_api_key()), ("none", false));
+        // any other source is a key; its name alone is kept
+        m["apiKeySource"] = json!("ANTHROPIC_API_KEY");
+        assert!(init(&m).on_api_key());
+        m.as_object_mut().unwrap().remove("apiKeySource");
+        assert!(!init(&m).on_api_key());
     }
 
     #[test]

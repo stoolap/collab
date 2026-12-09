@@ -2215,6 +2215,10 @@ impl App {
             if company == "OpenAI" && api_active {
                 continue;
             }
+            if company == "Claude" && super::claude_limits_unknown(&members) {
+                rows.push(ui::text(super::CLAUDE_NO_LIMITS).key("limits-Claude").into());
+                continue;
+            }
             let mut group = ui::col().key(format!("limits-{company}")).gap("sm").child(ui::text(company).role("omp.usage.stat.label"));
             let mut populated = false;
             for l in super::shown_limits(&self.limits) {

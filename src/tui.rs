@@ -1723,6 +1723,23 @@ fn resets_at(secs: i64) -> String {
     at.format(fmt).to_string()
 }
 
+/// Whether a Claude Code member pays by an API key, as its process said
+/// at its start; a member not started yet is not (task 1072).
+fn claude_on_api_key(a: &Agent) -> bool {
+    a.harness == harness::Kind::Claude && a.init.as_ref().is_some_and(agents::Init::on_api_key)
+}
+
+/// Spend's line where the Claude limits would be, when every started
+/// Claude member pays by an API key: Claude Code sends its limits
+/// (`rate_limit_event`) only on a subscription (task 1072).
+const CLAUDE_NO_LIMITS: &str = "Claude · API key: Claude Code sends no limit data on this route";
+
+/// Whether Spend says CLAUDE_NO_LIMITS in place of the Claude limit rows.
+fn claude_limits_unknown(members: &[&Agent]) -> bool {
+    let mut started = members.iter().filter(|a| a.harness == harness::Kind::Claude && a.init.is_some()).peekable();
+    started.peek().is_some() && started.all(|a| claude_on_api_key(a))
+}
+
 /// Sets the terminal's title; not from tests, which run in someone's terminal.
 fn set_title(t: &str) {
     if !cfg!(test) {
@@ -1766,7 +1783,9 @@ impl App {
     /// "at least $1.20 API + plan · 1 unpriced" or "ChatGPT plan" (task 1058).
     fn spend_member_value(&self, a: &Agent) -> String {
         if a.harness != harness::Kind::OpenAi {
-            return format!("${:.2}", a.cost());
+            // Claude Code's own dollars: on a key the bill, on a subscription an estimate
+            let api = if claude_on_api_key(a) { " API" } else { "" };
+            return format!("${:.2}{api}", a.cost());
         }
         let total = self.hub.api_spend.member(&a.name);
         let mut parts = Vec::new();
@@ -6848,8 +6867,14 @@ impl App {
                         }
                     }
                     // the account's limits as the last call left them
+                    let claude_unknown = claude_limits_unknown(&members);
+                    if claude_unknown {
+                        lines.push(Line::raw(""));
+                        lines.push(Line::styled(CLAUDE_NO_LIMITS, dim));
+                    }
                     for l in shown_limits(&self.limits) {
-                        if api_active && limit_window(&l.name).0 == "OpenAI" {
+                        let company = limit_window(&l.name).0;
+                        if (api_active && company == "OpenAI") || (claude_unknown && company == "Claude") {
                             continue;
                         }
                         let color = if l.used >= 0.9 {

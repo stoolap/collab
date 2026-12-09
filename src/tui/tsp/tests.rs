@@ -1564,6 +1564,7 @@ fn session_info_heads_the_member_sheet_and_a_failed_collab_server_is_said_once()
             version: "2.1.3".into(),
             mode: "acceptEdits".into(),
             servers: vec![("collab".into(), collab.into()), ("docs".into(), "needs-auth".into())],
+            ..Init::default()
         })
     };
     let errors = |app: &App| app.entries.iter().filter(|e| e.kind == Kind::Error).count();
@@ -4395,6 +4396,39 @@ fn steps_cost() {
     let took = start.elapsed() / n.max(1) as u32;
     let (allocs, bytes) = ((crate::ALLOCS.load(Relaxed) - allocs) / n.max(1), (crate::ALLOC_BYTES.load(Relaxed) - bytes) / n.max(1));
     println!("view: {allocs} allocations, {bytes} bytes, {took:?} per frame");
+}
+
+#[test]
+fn spend_says_a_claude_member_on_an_api_key_and_that_its_limits_do_not_come() {
+    use super::super::{CLAUDE_NO_LIMITS, buffer_text, staged};
+    // claude and bob are Claude Code members, alice an OpenAI one; "" is
+    // a member with no init yet (task 1072)
+    let draw = |sources: [&str; 2]| {
+        let mut app = staged("spend").unwrap();
+        for (i, source) in [0, 2].into_iter().zip(sources) {
+            app.agents[i].init = (!source.is_empty()).then(|| crate::agents::Init { key_source: source.into(), ..Default::default() });
+        }
+        let Ok(mut term) = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 48));
+        term.draw(|f| app.draw(f)).unwrap();
+        let tern = app.spend().iter().map(|n| n.to_json().to_string()).collect::<String>();
+        (buffer_text(term.backend().buffer(), false), tern)
+    };
+    let row = |text: &str, name: &str| text.lines().find(|r| r.contains(name)).unwrap().to_owned();
+    // both on a key: the bill, and one line for the limits Claude Code does not send
+    let (text, tern) = draw(["ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY"]);
+    assert!(row(&text, "@claude ·").contains("$6.40 API") && row(&text, "@bob ·").contains("$2.20 API"), "{text}");
+    assert!(text.contains(CLAUDE_NO_LIMITS) && !text.contains("5-hour limit"), "{text}");
+    assert!(tern.contains(CLAUDE_NO_LIMITS) && !tern.contains("5-hour limit"), "{tern}");
+    assert!(tern.contains("$6.40 API") && tern.contains("$2.20 API"), "{tern}");
+    // one on the subscription: the limits, as today; its value with no route
+    let (text, tern) = draw(["ANTHROPIC_API_KEY", "none"]);
+    let bob = row(&text, "@bob ·");
+    assert!(row(&text, "@claude ·").contains("$6.40 API") && bob.contains("$2.20") && !bob.contains("API"), "{text}");
+    assert!(!text.contains(CLAUDE_NO_LIMITS) && text.contains("5-hour limit"), "{text}");
+    assert!(!tern.contains(CLAUDE_NO_LIMITS) && tern.contains("5-hour limit"), "{tern}");
+    // not started: no route, the limits as today
+    let (text, _) = draw(["", ""]);
+    assert!(!text.contains(" API") && text.contains("5-hour limit"), "{text}");
 }
 
 /// What Tern's Spend sheet costs a frame for a group of plan and API

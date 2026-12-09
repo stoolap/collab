@@ -363,6 +363,7 @@ pub(crate) fn events(m: Value) -> Vec<AgentEvent> {
                 version: s(&m["claude_code_version"]),
                 mode: s(&m["permissionMode"]),
                 servers: m["mcp_servers"].as_array().into_iter().flatten().map(|v| (s(&v["name"]), s(&v["status"]))).collect(),
+                key_source: s(&m["apiKeySource"]),
             }));
         }
         Some("rate_limit_event") => {
