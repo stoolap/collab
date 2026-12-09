@@ -263,6 +263,17 @@ pub(super) fn claude_paid(a: &Agent) -> Paid {
     a.paid()
 }
 
+/// Whether a subscription plan pays `a`'s turns, as Spend says its route
+/// (`api`: the OpenAI members use an API key). A Claude member before its
+/// init, and a wrapper member, are not (task 1122).
+pub(super) fn on_plan(a: &Agent, api: bool) -> bool {
+    match a.harness {
+        harness::Kind::Claude => claude_paid(a) == Paid::Plan,
+        harness::Kind::OpenAi => !api,
+        harness::Kind::Wrapper => false,
+    }
+}
+
 /// Spend's line where the Claude limits would be, when every started
 /// Claude member pays the API: Claude Code sends its limits
 /// (`rate_limit_event`) only on a subscription (task 1072).

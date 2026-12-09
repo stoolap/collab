@@ -7035,6 +7035,30 @@ fn an_openai_main_response_warms_its_hub_member_until_the_deadline() {
     assert!(app.hub.warm().is_empty());
 }
 
+/// The hub learns which members a plan pays from the route Spend shows: a
+/// Claude member once its init said a subscription, the OpenAI members
+/// while no API key is selected; not a wrapper member, nor a Claude
+/// member before its init (task 1122).
+#[test]
+fn publish_tells_the_hub_which_members_a_plan_pays() {
+    let mut app = App::offline(&["ann", "bob", "cy", "dee"]);
+    for n in ["ann", "bob", "cy", "dee"] {
+        app.hub.join(n).unwrap();
+    }
+    app.agents[1].harness = harness::Kind::OpenAi;
+    app.agents[2].harness = harness::Kind::Wrapper;
+    app.agents[3].login = Paid::Plan;
+    app.publish();
+    assert_eq!(app.hub.on_plan(), ["bob"]);
+    app.agents[3].init = Some(agents::Init { key_source: "none".into(), ..Default::default() });
+    app.publish();
+    assert_eq!(app.hub.on_plan(), ["bob", "dee"]);
+    app.hub.api_spend.select_api(true);
+    app.agents[3].init = Some(agents::Init { key_source: "ANTHROPIC_API_KEY".into(), ..Default::default() });
+    app.publish();
+    assert!(app.hub.on_plan().is_empty());
+}
+
 /// What an OpenAI request's Context costs the screen (task 966): its card's
 /// tokens read again from openai_requests, ROWS of its session (250: a
 /// day of `test`'s). TTL=300 includes the warmth signal. N=0 gives the setup

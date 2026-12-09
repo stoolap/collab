@@ -622,9 +622,10 @@ impl App {
 
     /// Tells the hub what each member is doing, for the others' `read`.
     pub(super) fn publish(&self) {
+        let api = self.hub.api_spend.is_api();
         for a in self.agents.iter().filter(|a| !a.removed) {
             self.hub.set_doing(&a.name, &activity(a), a.doing_for());
-            self.hub.set_warm(&a.name, a.cache.map(|(t, ttl)| t + ttl));
+            self.hub.set_cost(&a.name, a.cache.map(|(t, ttl)| t + ttl), spend::on_plan(a, api));
         }
         let unread: Vec<i64> = self.unread.iter().map(|&i| self.entries[i].post).collect();
         self.hub.set_unread(&unread);

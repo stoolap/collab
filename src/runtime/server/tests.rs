@@ -294,7 +294,7 @@ fn a_job_goes_to_its_role_first_and_the_others_without_one() {
     store::init_schema(&db).unwrap();
     let s = Session::new(db).unwrap();
     let names = ["ann", "bob", "cy", "dee"].map(String::from).to_vec();
-    let mut crew = Crew { names, warm: Vec::new(), roles: Vec::new() };
+    let mut crew = Crew { names, warm: Vec::new(), plan: Vec::new(), roles: Vec::new() };
     let pick = |crew: &Crew, job, owner| pick_reviewer(&s, crew, job, owner, "").unwrap().unwrap_or_default();
     // no roles: as before, the least in hand, then by name
     assert_eq!(pick(&crew, Role::Reviewer, "ann"), "bob");
@@ -331,10 +331,46 @@ fn at_equal_load_a_warm_openai_writer_precedes_a_cold_claude_writer() {
     let pick = || pick_reviewer(&s, &Crew::of(&hub), Role::Writer, "owner", "").unwrap().unwrap();
     assert_eq!(pick(), "claude");
     let until = std::time::Instant::now() + Duration::from_secs(300);
-    hub.set_warm("openai", Some(until));
+    hub.set_cost("openai", Some(until), false);
     assert_eq!(pick(), "openai");
-    hub.set_warm("claude", Some(until));
+    hub.set_cost("claude", Some(until), false);
     assert_eq!(pick(), "claude");
+}
+
+/// At equal load a member on a plan goes first, then a warm one, then by
+/// name; the load still comes first. The same rule picks a reviewer and a
+/// taker (task 1122).
+#[test]
+fn at_equal_load_a_member_on_a_plan_precedes_a_warm_one_on_the_api() {
+    let db = Database::open("memory://").unwrap();
+    store::init_schema(&db).unwrap();
+    let hub = Hub::new(Session::new(db.clone()).unwrap()).unwrap();
+    let s = Session::new(db).unwrap();
+    hub.set_roster(["ann", "bob", "cy"].map(String::from).to_vec());
+    for n in ["ann", "bob", "cy"] {
+        hub.join(n).unwrap();
+    }
+    let pick = |job| pick_reviewer(&s, &Crew::of(&hub), job, "owner", "").unwrap().unwrap();
+    let warm = Some(std::time::Instant::now() + Duration::from_secs(300));
+    // ann warm on the API, cy cold on a plan: cy, for a review and a take
+    hub.set_cost("ann", warm, false);
+    hub.set_cost("cy", None, true);
+    assert_eq!(pick(Role::Reviewer), "cy");
+    assert_eq!(pick(Role::Writer), "cy");
+    // two on a plan: the warm one, then by name
+    hub.set_cost("bob", warm, true);
+    assert_eq!(pick(Role::Reviewer), "bob");
+    hub.set_cost("bob", None, true);
+    assert_eq!(pick(Role::Reviewer), "bob");
+    // a route not known counts as the API: as the cache and the name say
+    hub.set_cost("bob", None, false);
+    hub.set_cost("cy", None, false);
+    assert_eq!(pick(Role::Reviewer), "ann");
+    // the load comes first: cy on a plan with a task in hand loses to ann
+    hub.set_cost("cy", None, true);
+    s.add_task(1, "cy's", "cy", None, None).unwrap();
+    s.claim(1, "cy", &mut String::new()).unwrap();
+    assert_eq!(pick(Role::Reviewer), "ann");
 }
 
 #[test]

@@ -45,6 +45,7 @@ pub fn give_back(hub: &Hub, gone: &str, left: &str) {
 pub(super) struct Crew {
     pub(super) names: Vec<String>,
     pub(super) warm: Vec<String>,
+    pub(super) plan: Vec<String>,
     pub(super) roles: Vec<(String, Role)>,
 }
 
@@ -54,7 +55,7 @@ impl Crew {
         let mut names = hub.members();
         let out = hub.signed_out();
         names.retain(|n| !out.contains(n));
-        Crew { names, warm: hub.warm(), roles: hub.roles() }
+        Crew { names, warm: hub.warm(), plan: hub.on_plan(), roles: hub.roles() }
     }
 }
 
@@ -64,7 +65,8 @@ impl Crew {
 /// those with no role kept from it: a writer and an advisor review code
 /// only when no one else can, an advisor takes a task only then. Among
 /// them the one with the least in hand (tasks it works on or reviews);
-/// among equals one in `warm`, whose prompt cache it need not write again,
+/// among equals one in `plan`, whose turns cost no API dollars (task
+/// 1122), then one in `warm`, whose prompt cache it need not write again,
 /// then by name. None when there is no one.
 pub(super) fn pick_reviewer(s: &Session, crew: &Crew, job: Role, owner: &str, not: &str) -> stoolap::Result<Option<String>> {
     let mut names = crew.names.clone();
@@ -80,14 +82,14 @@ pub(super) fn pick_reviewer(s: &Session, crew: &Crew, job: Role, owner: &str, no
     } else if names.iter().any(|n| role(n).is_none_or(|r| !kept.contains(&r))) {
         names.retain(|n| role(n).is_none_or(|r| !kept.contains(&r)));
     }
-    let warm = &crew.warm;
     if names.len() < 2 {
         return Ok(names.pop());
     }
     names.sort();
     let mut load = vec![0; names.len()];
     s.load(&names, &mut load)?;
-    let best = (0..names.len()).min_by_key(|&i| (load[i], !warm.contains(&names[i]))).expect("two or more");
+    let key = |i: usize| (load[i], !crew.plan.contains(&names[i]), !crew.warm.contains(&names[i]));
+    let best = (0..names.len()).min_by_key(|&i| key(i)).expect("two or more");
     Ok(Some(names.swap_remove(best)))
 }
 

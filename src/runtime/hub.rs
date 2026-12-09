@@ -145,6 +145,9 @@ struct Slot {
     since: Option<Instant>,
     /// Until when its prompt cache stays warm, as the TUI saw it last.
     warm: Option<Instant>,
+    /// Whether a subscription plan pays its turns, as the TUI saw it last;
+    /// false while its route is not known (task 1122).
+    plan: bool,
     /// The board as its last read gave it whole: the next read says only
     /// that it is unchanged.
     board: String,
@@ -291,6 +294,7 @@ impl Hub {
             doing: String::new(),
             since: None,
             warm: None,
+            plan: false,
             board: String::new(),
         });
         Some(st.agents.len() - 1)
@@ -973,6 +977,7 @@ impl Hub {
                     doing: String::new(),
                     since: None,
                     warm: None,
+                    plan: false,
                     board: String::new(),
                 });
                 st.agents.len() - 1
@@ -1141,12 +1146,20 @@ impl Hub {
         }
     }
 
-    /// Records until when member `name`'s prompt cache stays warm: a
-    /// review goes to a warm member rather than an as free cold one.
-    pub fn set_warm(&self, name: &str, until: Option<Instant>) {
+    /// Records until when member `name`'s prompt cache stays warm, and
+    /// whether a subscription plan pays its turns: a review goes to a
+    /// member on a plan, then to a warm one, rather than to an as free
+    /// other (task 1122). The TUI sets both each frame, under one lock.
+    pub fn set_cost(&self, name: &str, warm: Option<Instant>, plan: bool) {
         if let Some(s) = self.lock().agents.iter_mut().find(|s| s.name == name) {
-            s.warm = until;
+            s.warm = warm;
+            s.plan = plan;
         }
+    }
+
+    /// The members a subscription plan pays, as the TUI saw it last.
+    pub fn on_plan(&self) -> Vec<String> {
+        self.lock().agents.iter().filter(|s| s.plan).map(|s| s.name.clone()).collect()
     }
 
     /// The members whose prompt cache is warm now.
