@@ -167,6 +167,7 @@ fn spend_skips_a_missing_codex_after_the_retry_interval() {
     let (tx, _rx) = mpsc::channel();
     app.tx = Some(tx);
     app.agents[0].harness = harness::Kind::OpenAi;
+    app.sign_stamp.2 = true;
     let last = Instant::now() - Duration::from_secs(61);
     app.codex_read = Some(last);
     app.handle(Ev::CodexMissing);
@@ -185,6 +186,11 @@ fn spend_asks_the_codex_program_only_for_a_plan_member() {
     app.submit("/spend");
     assert_eq!(app.codex_read, None);
     app.agents[0].harness = harness::Kind::OpenAi;
+    // a plan member with no plan sign-in: codex is not started, so no
+    // request goes to its own account
+    app.submit("/spend");
+    assert_eq!(app.codex_read, None);
+    app.sign_stamp.2 = true;
     app.codex_missing = true;
     app.submit("/spend");
     assert_eq!(app.codex_read, None);
@@ -2883,6 +2889,7 @@ fn spend_places_the_chatgpt_link_after_members_without_moving_their_click_target
     };
     let label = "Manage ChatGPT usage";
     assert!(!draw(&app).contains(label));
+    app.sign_stamp.2 = true;
     for a in &mut app.agents[2..] {
         a.harness = harness::Kind::OpenAi;
     }
@@ -2931,6 +2938,7 @@ fn spend_and_members_keep_api_estimates_and_limits_away_from_plan_usage() {
         a.harness = harness::Kind::OpenAi;
         a.model = Some("openai/gpt-5.4".into());
     }
+    app.sign_stamp.2 = true;
     app.crew = Some("ann".into());
     app.agents[0].carry(&[(90.29, 10_000)], None);
     let ledger = &app.hub.api_spend;
@@ -3001,6 +3009,19 @@ fn spend_and_members_keep_api_estimates_and_limits_away_from_plan_usage() {
     for not in ["OpenAI API", "API ·", "List-price", "long-context", "$0.11"] {
         assert!(!plan.contains(not), "{not}: {plan}");
     }
+    // signed out, or a sign-in not read yet: no plan, no limits, one line
+    // that says so
+    for (read, out) in [(false, false), (true, true)] {
+        (app.sign_stamp.2, app.signed_out) = (read, out);
+        let none = draw(&app);
+        for not in ["ChatGPT plan", "91%", "Manage ChatGPT usage"] {
+            assert!(!none.contains(not), "{not}: {none}");
+        }
+        assert!(none.contains(OPENAI_SIGNED_OUT), "{none}");
+        assert_eq!(app.spend_member_value(&app.agents[0]), SPEND_SIGNED_OUT);
+        assert_eq!(app.openai_limits(&app.agents[0]), None);
+    }
+    (app.sign_stamp.2, app.signed_out) = (true, false);
     // on the key again: the kept dollars come back
     app.hub.api_spend.select_api(true);
     assert!(draw(&app).contains("OpenAI API · at least $0.11 · 2 unpriced"));
@@ -3028,6 +3049,7 @@ fn spend_sorts_all_members_and_the_arrow_keys_open_their_counts() {
     for (i, a) in app.agents.iter_mut().enumerate() {
         a.harness = if matches!(i, 0 | 1 | 4) { harness::Kind::OpenAi } else { harness::Kind::Claude };
     }
+    app.sign_stamp.2 = true;
     app.agents[0].carry(&[(90.29, 122_300)], None);
     app.agents[3].carry(&[(70.35, 32_000)], None);
     app.agents[5].carry(&[(42.00, 32_000)], None);

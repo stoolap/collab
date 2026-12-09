@@ -118,6 +118,10 @@ pub(super) const API_LONG_CONTEXT: &str = "The estimate also excludes the long-c
 /// Spend's OpenAI line while a member is on the ChatGPT plan now; an
 /// earlier plan request does not keep it.
 pub(super) const PLAN_USAGE: &str = "ChatGPT plan · subscription";
+/// Spend's OpenAI line with no sign-in: no plan and no limits show.
+pub(super) const OPENAI_SIGNED_OUT: &str = "Not signed in. /login openai signs in.";
+/// An OpenAI member's Spend value with no sign-in.
+pub(super) const SPEND_SIGNED_OUT: &str = "not signed in";
 
 /// An OpenAI member's session's tokens and requests, as its card and the
 /// Spend sheet say them; none before its first request.
@@ -321,9 +325,15 @@ impl App {
         if self.uses_api(a) { harness::openai::auth::Route::Api } else { harness::openai::auth::Route::Plan }
     }
 
+    /// Whether the ChatGPT plan is signed in now, as last read. Spend shows
+    /// the plan and its limits only then: a sign-in not read yet is not one.
+    pub(super) fn plan_signed_in(&self) -> bool {
+        self.sign_stamp.2 && !self.signed_out && !self.hub.api_spend.is_api()
+    }
+
     pub(super) fn openai_limits(&self, a: &Agent) -> Option<String> {
         if !self.uses_api(a) {
-            return plan_words(a, &self.limits);
+            return plan_words(a, &self.limits).filter(|_| self.plan_signed_in());
         }
         let model = a.model.as_deref().or(self.opts.model.as_deref()).or(a.init.as_ref().map(|i| i.model.as_str()))?;
         let model = model.strip_prefix("openai/").unwrap_or(model);
@@ -364,6 +374,8 @@ impl App {
         } else if self.spend_plan_active(members) {
             openai.push(text("plan-usage", PLAN_USAGE.into(), false));
             openai.extend(limits("OpenAI"));
+        } else if members.iter().any(|a| a.harness == harness::Kind::OpenAi) {
+            openai.push(text("signed-out", OPENAI_SIGNED_OUT.into(), true));
         }
         let mut claude = Vec::new();
         match claude_route(members) {
@@ -397,7 +409,9 @@ impl App {
                 };
             }
             harness::Kind::Wrapper => return SPEND_ROUTE_UNKNOWN.into(),
-            harness::Kind::OpenAi if !self.uses_api(a) => return "ChatGPT plan".into(),
+            harness::Kind::OpenAi if !self.uses_api(a) => {
+                return if self.plan_signed_in() { "ChatGPT plan" } else { SPEND_SIGNED_OUT }.into();
+            }
             harness::Kind::OpenAi => {}
         }
         let api = self.hub.api_spend.member(&a.name).api;
@@ -425,9 +439,9 @@ impl App {
         (estimate.requests > 0 || self.uses_api(a)).then(|| api_estimate(estimate))
     }
 
-    /// Whether an OpenAI member is on the ChatGPT plan now.
+    /// Whether an OpenAI member is on the ChatGPT plan now, signed in.
     pub(super) fn spend_plan_active(&self, members: &[&Agent]) -> bool {
-        !self.hub.api_spend.is_api() && members.iter().any(|a| a.harness == harness::Kind::OpenAi)
+        self.plan_signed_in() && members.iter().any(|a| a.harness == harness::Kind::OpenAi)
     }
 
     pub(super) fn spend_members(&self) -> Vec<(usize, &Agent)> {

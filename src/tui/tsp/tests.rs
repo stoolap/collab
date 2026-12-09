@@ -54,6 +54,7 @@ fn the_chatgpt_plan_and_usage_link_appear_in_spend_not_on_the_card() {
     app.agents[0].harness = crate::harness::Kind::OpenAi;
     app.agents[0].model = Some("openai/gpt-6-sol".into());
     app.agents[0].tokens = [1, 16_000, 15_000, 324];
+    app.sign_stamp.2 = true;
     for status in [Status::Idle, Status::NotStarted] {
         app.agents[0].status = status;
         let card = tray_card(&app.agents[0], None, "").to_json();
@@ -1691,6 +1692,7 @@ fn the_api_view_has_no_plan_limit_or_plan_link() {
     let mut app = app();
     app.agents[0].harness = crate::harness::Kind::OpenAi;
     app.agents[0].model = Some("openai/gpt-5.4".into());
+    app.sign_stamp.2 = true;
     let name = &app.agents[0].name;
     let ledger = &app.hub.api_spend;
     let epoch = ledger.select_api(true);
@@ -1723,6 +1725,11 @@ fn the_api_view_has_no_plan_limit_or_plan_link() {
     assert!(plan.contains("Manage ChatGPT usage") && plan.contains("91%") && !plan.contains("17 left"), "{plan}");
     // on the plan no API dollars, though some are kept
     assert!(plan.contains("\"ChatGPT plan\"") && !plan.contains("OpenAI API") && !plan.contains("api-exclusions"), "{plan}");
+    // signed out: no plan, no limits, one line that says so
+    app.sign_stamp.2 = false;
+    let out = view(&app);
+    assert!(!out.contains("ChatGPT plan") && !out.contains("91%") && !out.contains("Manage ChatGPT usage"), "{out}");
+    assert!(out.contains("\"signed-out\"") && out.contains("\"not signed in\""), "{out}");
 
     // no OpenAI member and no key: no OpenAI section
     app.limits.clear();
@@ -1776,6 +1783,7 @@ fn the_usage_limits_are_in_the_spend_sheet_and_a_warning_is_said_once() {
     // an OpenAI member's plan's are under OpenAI; its row is its plan's,
     // not $0.00; with no Claude member no Claude limits
     app.agents[0].harness = crate::harness::Kind::OpenAi;
+    app.sign_stamp.2 = true;
     app.agent_event(0, AgentEvent::Limits(vec![Limit { name: "openai_seven_day".into(), used: 0.85, resets: 0, status: "allowed".into() }]));
     let s = app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string();
     for want in ["limits-OpenAI", "7-day limit · 85%", "ChatGPT plan"] {

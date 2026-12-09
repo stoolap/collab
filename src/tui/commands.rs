@@ -415,10 +415,10 @@ impl App {
     }
 
     /// /spend opened: the plan's limits, asked of the codex program in the
-    /// background; at most once a minute. With no
-    /// codex, or no plan member in the group, there is none to show.
+    /// background; at most once a minute. With no codex, no plan member in
+    /// the group or no plan sign-in, there is none to show.
     pub(super) fn read_codex_limits(&mut self) {
-        if self.hub.api_spend.is_api() || !self.agents.iter().any(|a| !a.removed && a.harness.features().plan_price.is_some()) {
+        if !self.plan_signed_in() || !self.agents.iter().any(|a| !a.removed && a.harness.features().plan_price.is_some()) {
             return;
         }
         if self.codex_missing || self.codex_read.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {

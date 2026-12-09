@@ -253,8 +253,9 @@ pub(super) fn staged(scene: &str) -> io::Result<App> {
                     a.init = Some(agents::Init { key_source: "none".into(), ..Default::default() });
                     a.login = crate::store::Paid::Plan;
                 }
-                // alice moved to a OpenAI model on the plan: its tokens
+                // alice moved to a OpenAI model on the plan, signed in: its tokens
                 app.agents[1].harness = crate::harness::Kind::OpenAi;
+                app.sign_stamp.2 = true;
                 app.agents[1].tokens = [225, 3_412_000, 2_900_000, 41_500];
                 app.panel = Some((Panel::Spend, 0));
             }
