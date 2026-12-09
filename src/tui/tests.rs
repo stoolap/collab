@@ -6395,3 +6395,11 @@ fn a_member_not_running_moved_to_another_company_leaves_its_session() {
     assert!(app.agents[0].read_due && app.agents[0].queue.iter().any(|(_, t)| t == agents::NEWCOMER));
     models::HOME.set(None);
 }
+
+#[test]
+fn a_start_says_a_large_history_once_and_that_nothing_is_deleted() {
+    // the line is the person's alone, an entry, never a group message (task 1078)
+    assert_eq!(many_messages(crate::store::MESSAGES_WARN), None);
+    let line = many_messages(crate::store::MESSAGES_WARN + 1).unwrap();
+    assert_eq!(line, "The group has 100001 messages. collab deletes none of them; `collab doctor` shows the size of the database.");
+}

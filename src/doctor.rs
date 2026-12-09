@@ -62,7 +62,12 @@ pub fn run(dir: &Path) -> std::io::Result<bool> {
     lines.extend(gh(output("gh", &["--version"], None), output("gh", &["auth", "status"], None).is_some_and(|o| o.0)));
     lines.push(version(update::latest(), update::automatic()));
     lines.push(data(&paths.data));
-    lines.push(running(&paths.sock, crate::ipc::connect(&paths.sock).is_ok()));
+    let runs = crate::ipc::connect(&paths.sock).is_ok();
+    if paths.data.join("db").exists() {
+        lines.push(size(&paths.data));
+        lines.push(rows(table_rows(&paths, runs)));
+    }
+    lines.push(running(&paths.sock, runs));
     for l in &lines {
         println!("{}", shown(l));
     }
@@ -260,6 +265,67 @@ fn data(dir: &Path) -> Line {
     }
 }
 
+/// The bytes on disk under `path`, its files and its directories' files.
+fn bytes(path: &Path) -> u64 {
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if m.is_dir() => std::fs::read_dir(path).map_or(0, |d| d.flatten().map(|e| bytes(&e.path())).sum()),
+        Ok(m) => m.len(),
+        Err(_) => 0,
+    }
+}
+
+/// "11.2 MB", "64 KB", "512 B".
+fn sized(n: u64) -> String {
+    match n {
+        n if n >= 1 << 30 => format!("{:.1} GB", n as f64 / (1u64 << 30) as f64),
+        n if n >= 1 << 20 => format!("{:.1} MB", n as f64 / (1u64 << 20) as f64),
+        n if n >= 1 << 10 => format!("{} KB", n >> 10),
+        n => format!("{n} B"),
+    }
+}
+
+/// The database's size on disk, its tables, WAL and snapshots apart, and
+/// each backup of the OpenAI rename beside it (task 1078). Stoolap names
+/// no table's files in its API, so the tables' bytes are one sum.
+fn size(data: &Path) -> Line {
+    let db = data.join("db");
+    let part = |name: &str| sized(bytes(&db.join(name)));
+    let mut what = format!("database: {} on disk: tables {}, WAL {}, snapshots {}", sized(bytes(&db)), part("volumes"), part("wal"), part("snapshots"));
+    let mut backups: Vec<_> = std::fs::read_dir(data)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with(crate::store::BACKUP)))
+        .map(|e| (e.file_name().to_string_lossy().into_owned(), bytes(&e.path())))
+        .collect();
+    backups.sort();
+    for (name, n) in backups {
+        what.push_str(&format!("; backup {name}: {}", sized(n)));
+    }
+    line(Mark::Ok, what, "")
+}
+
+/// Each table's rows: from the collab that runs here, which holds the
+/// database, or from the database itself.
+fn table_rows(paths: &Paths, runs: bool) -> Result<Vec<(String, i64)>, String> {
+    if !runs {
+        let db = stoolap::Database::open(&paths.dsn).map_err(|e| e.to_string())?;
+        return crate::store::table_rows(&db).map_err(|e| e.to_string());
+    }
+    let out = crate::shim::ask(paths, "doctor", "tables", "", "").map_err(|e| e.to_string())?;
+    Ok(out.lines().filter_map(|l| l.rsplit_once(' ')).filter_map(|(t, n)| Some((t.to_owned(), n.parse().ok()?))).collect())
+}
+
+/// "rows: agents 6, messages 11632, …"; a collab from before `tables`
+/// says "no command".
+fn rows(tables: Result<Vec<(String, i64)>, String>) -> Line {
+    match tables {
+        Ok(t) => line(Mark::Ok, format!("rows: {}", t.iter().map(|(name, n)| format!("{name} {n}")).collect::<Vec<_>>().join(", ")), ""),
+        Err(e) if e.contains("no command") => line(Mark::Ok, "rows: the collab that runs here is older and does not count them", ""),
+        Err(e) => line(Mark::Warn, format!("rows: not counted ({e})"), ""),
+    }
+}
+
 /// Whether a collab runs for the project: its socket answers.
 fn running(sock: &Path, answers: bool) -> Line {
     match answers {
@@ -388,5 +454,30 @@ mod tests {
         assert_eq!(data(&d).mark, Mark::Warn);
         std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700)).unwrap();
         assert_eq!(data(&d).mark, Mark::Ok);
+    }
+
+    #[test]
+    fn the_database_says_its_size_and_each_tables_rows() {
+        // collab does not run: doctor counts on the database itself (task 1078)
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path().into(), dir.path().join("sock"));
+        {
+            let db = stoolap::Database::open(&paths.dsn).unwrap();
+            crate::store::init_schema(&db).unwrap();
+            db.execute("INSERT INTO messages (id, author, kind, body) VALUES (1, 'semih', 'say', 'hi')", ()).unwrap();
+        }
+        let r = rows(table_rows(&paths, false));
+        assert_eq!(r.mark, Mark::Ok);
+        assert!(r.what.starts_with("rows: ") && r.what.contains("messages 1") && r.what.contains("tasks 0"), "{}", r.what);
+        // a backup of the rename is named apart; no word says a size frees
+        std::fs::create_dir(paths.data.join("openai-rename-backup-1")).unwrap();
+        std::fs::write(paths.data.join("openai-rename-backup-1/f"), [0; 2048]).unwrap();
+        let s = size(&paths.data).what;
+        assert!(s.starts_with("database: ") && s.contains(" on disk: tables ") && s.contains(", WAL ") && s.contains(", snapshots "), "{s}");
+        assert!(s.ends_with("; backup openai-rename-backup-1: 2 KB") && !s.contains("free"), "{s}");
+        // a collab from before the command, and one that fails
+        assert_eq!(rows(Err("no command \"tables\"".into())).what, "rows: the collab that runs here is older and does not count them");
+        assert_eq!(rows(Err("locked".into())).mark, Mark::Warn);
+        assert_eq!((sized(512), sized(64 << 10), sized(11 << 20)), ("512 B".into(), "64 KB".into(), "11.0 MB".into()));
     }
 }

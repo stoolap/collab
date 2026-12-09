@@ -33,6 +33,7 @@ use stoolap::{Database, Result, Row, Rows, Statement, Value};
 mod openai_plans;
 pub(crate) mod openai_rename;
 mod rename_backup;
+pub(crate) use rename_backup::BACKUP;
 
 const MOVED_OPENAI_TABLES: [&str; 5] = ["openai_items", "openai_prompts", "openai_requests", "openai_web", "calls"];
 const WEB_OFFER: &str = "INSERT INTO openai_web (sign_in, state, session) VALUES ($1, 'trying', $2)";
@@ -169,6 +170,24 @@ pub fn init_schema(db: &Database) -> Result<()> {
         Err(stoolap::Error::DuplicateColumn) => Ok(()),
         Err(e) => Err(e),
     }
+}
+
+/// Above this many messages collab says so once a start; it deletes none
+/// (task 1078).
+pub const MESSAGES_WARN: i64 = 100_000;
+
+/// Each table of the database with its rows, by name. Stoolap answers a
+/// bare COUNT(*) from its row counts, not a scan (task 1078).
+pub fn table_rows(db: &Database) -> Result<Vec<(String, i64)>> {
+    let mut tables = db.query("SHOW TABLES", ())?.map(|row| row?.get::<String>(0)).collect::<Result<Vec<_>>>()?;
+    tables.sort();
+    tables
+        .into_iter()
+        .map(|t| {
+            let n = db.query_one::<i64, _>(&format!("SELECT COUNT(*) FROM {t}"), ())?;
+            Ok((t, n))
+        })
+        .collect()
 }
 
 /// A turn that adds this much is no turn's spend: before turns kept a base,
@@ -1523,6 +1542,11 @@ impl Session {
     pub fn messages_after(&self, since: i64, limit: i64, out: &mut Vec<Msg>) -> Result<()> {
         let rows = self.read_msgs.query((since, limit))?;
         msgs(rows, out)
+    }
+
+    /// How many messages the group has, from Stoolap's row count.
+    pub fn message_count(&self) -> Result<i64> {
+        self.db.query_one("SELECT COUNT(*) FROM messages", ())
     }
 
     /// Appends the last `limit` messages before `before`, oldest first, to `out`.

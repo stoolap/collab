@@ -2669,6 +2669,10 @@ fn the_person_works_with_the_group_from_the_shell() {
     assert_eq!(shim::ask(&g.paths, "semih", "read", "1", "").unwrap(), "#3 collab [task] @alice added task 1: Fix the parser\n");
     assert!(shim::ask(&g.paths, "semih", "read", "", "").unwrap().starts_with("#1 collab [join] @alice joined\n#2 semih [say]"));
     assert!(shim::ask(&g.paths, "semih", "tasks", "", "").unwrap().contains("task 1 (open) Fix the parser"));
+    // `collab doctor`'s rows: a name and a count a line, nothing else (task 1078)
+    let tables = shim::ask(&g.paths, "doctor", "tables", "", "").unwrap();
+    assert!(tables.lines().any(|l| l == "messages 3") && tables.lines().any(|l| l == "tasks 1"), "{tables}");
+    assert!(tables.lines().all(|l| l.split(' ').count() == 2 && l.rsplit_once(' ').unwrap().1.parse::<i64>().is_ok()), "{tables}");
     // the person is never a member: no join, not online
     g.hub.set_unread(&[2]);
     let s = shim::ask(&g.paths, "semih", "status", "", "").unwrap();

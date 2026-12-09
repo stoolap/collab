@@ -505,6 +505,9 @@ fn cli(hub: &Hub, db: Database, root: &Path, cmd: &str, mut reader: BufReader<St
         }),
         "tasks" => hub.board(&mut out).map_err(|e| e.to_string()),
         "status" => status(hub, db, root, &person, &mut out).map_err(|e| e.to_string()),
+        // `collab doctor` while collab holds the database: "NAME ROWS" a
+        // table, on this connection's handle, not the hub's lock (task 1078)
+        "tables" => store::table_rows(&db).map(|t| t.iter().for_each(|(name, n)| _ = writeln!(out, "{name} {n}"))).map_err(|e| e.to_string()),
         c => Err(format!("no command {c:?}")),
     };
     if let Err(e) = done {

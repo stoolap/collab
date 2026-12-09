@@ -1301,6 +1301,12 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
     }
     let _ = std::fs::write(&version, env!("CARGO_PKG_VERSION"));
     app.read_days();
+    // a large group history: said once a start, to the person alone, not
+    // to the members (task 1078)
+    match app.hub.read(|s| s.message_count()) {
+        Ok(n) => many_messages(n).into_iter().for_each(|l| app.info(l)),
+        Err(e) => crate::log!("collab: the messages' count: {e}"),
+    }
     // the codex wrapper's members run on OpenAI, before any starts
     app.move_to_openai();
     // a poll waits on the person's vote too
@@ -1738,6 +1744,13 @@ const CLAUDE_NO_LIMITS: &str = "Claude · API key: Claude Code sends no limit da
 fn claude_limits_unknown(members: &[&Agent]) -> bool {
     let mut started = members.iter().filter(|a| a.harness == harness::Kind::Claude && a.init.is_some()).peekable();
     started.peek().is_some() && started.all(|a| claude_on_api_key(a))
+}
+
+/// The start's line when the group has more than store::MESSAGES_WARN
+/// messages (task 1078).
+fn many_messages(n: i64) -> Option<String> {
+    (n > crate::store::MESSAGES_WARN)
+        .then(|| format!("The group has {n} messages. collab deletes none of them; `collab doctor` shows the size of the database."))
 }
 
 /// Sets the terminal's title; not from tests, which run in someone's terminal.

@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 use stoolap::Database;
 
-pub(super) const BACKUP: &str = "openai-rename-backup-";
+pub(crate) const BACKUP: &str = "openai-rename-backup-";
 
 /// Save one complete Stoolap backup away from the engine's snapshot retention.
 /// Call before the first migration write, while `db` holds the group DB lock
