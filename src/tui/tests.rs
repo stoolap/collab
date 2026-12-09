@@ -1940,6 +1940,8 @@ fn a_move_lines_call_shows_in_the_stream_with_its_paths_and_range_not_its_guards
     let line = "Move 7 lines: src/a.rs:3–9 to src/b.rs";
     let call = app.entries.iter().find(|e| matches!(e.kind, Kind::Tool(_))).expect("a Move Lines call is no quiet collab call");
     assert_eq!((call.text.as_str(), call.detail.as_str()), (line, ""));
+    // the hook saw default too (claude::events keeps it so)
+    crate::move_lines::asked("m1", "toolu_card_1", Some("default"));
     app.agent_event(0, AgentEvent::Ask { request_id: "m1".into(), tool: "mcp__collab__move_lines".into(), input, suggestions: Value::Null });
     let ask = &app.entries[*app.asks.front().unwrap()];
     assert_eq!((ask.text.as_str(), ask.detail.as_str()), (line, line));
@@ -1947,6 +1949,12 @@ fn a_move_lines_call_shows_in_the_stream_with_its_paths_and_range_not_its_guards
     term.draw(|f| app.draw(f)).unwrap();
     let terminal = buffer_text(term.backend().buffer(), false);
     assert!(terminal.contains(line) && !terminal.contains("secret_guard"), "{terminal}");
+    // a range out of bounds or reversed draws, as no lines
+    let dir = std::path::Path::new(".");
+    let huge = serde_json::json!({"source": "a", "first": 1, "last": u64::MAX, "target": "b"});
+    assert_eq!(agents::summary("mcp__collab__move_lines", &huge, dir), format!("Move {} lines: a:1–{} to b", u64::MAX - 1, u64::MAX));
+    let back = serde_json::json!({"source": "a", "first": 9, "last": 3, "target": "b", "at": "end"});
+    assert_eq!(agents::summary("mcp__collab__move_lines", &back, dir), "Move 0 lines: a:9–3 to b");
 }
 
 #[test]

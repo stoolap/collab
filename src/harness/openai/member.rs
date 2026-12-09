@@ -2223,6 +2223,53 @@ mod tests {
         assert!(got[0]["_raw"].as_str().unwrap().contains(item));
     }
 
+    /// Task 1099: a session saved before move_lines was listed goes on with
+    /// the tools and instructions it was sent with, its items and its
+    /// call/output pairs byte for byte; move_lines comes with a new session.
+    #[test]
+    fn a_session_saved_before_move_lines_goes_on_with_its_own_tools() {
+        use super::super::turn::tests::{answer, server_on};
+        let db = stoolap::Database::open_in_memory().unwrap();
+        crate::store::init_schema(&db).unwrap();
+        let store = Session::new(db.clone()).unwrap();
+        let mut old: Value = serde_json::from_str(tools(false, false).get()).unwrap();
+        // collab's tools sit in a namespace among the others
+        for spec in old.as_array_mut().unwrap() {
+            if let Some(inner) = spec["tools"].as_array_mut() {
+                inner.retain(|t| t["name"] != "move_lines");
+            }
+        }
+        let old = old.to_string();
+        let items = [
+            r#"{"type":"message","role":"user","content":[{"type":"input_text","text":"split it"}]}"#,
+            r#"{"type":"function_call","call_id":"c1","name":"apply_patch","arguments":"{\"patch\":\"x\"}"}"#,
+            r#"{"type":"function_call_output","call_id":"c1","output":"Success."}"#,
+        ];
+        let raw: Vec<Box<RawValue>> = items.iter().map(|s| RawValue::from_string((*s).into()).unwrap()).collect();
+        store.items_add("before-1099", &raw).unwrap();
+        store.prompt_set("before-1099", "the kept instructions", Some(&old)).unwrap();
+        store.call_started("before-1099", "c1", "apply_patch").unwrap();
+        store.call_done("before-1099", "c1", "Success.", false).unwrap();
+        db.execute("INSERT INTO sessions (name, session) VALUES ('ann', 'before-1099')", ()).unwrap();
+        let (url, got) = server_on(vec![Some(answer("went on"))], true);
+        let (mut n, events, _dir, go) = member_on_session(&url, Some("openai/gpt-test"), db, Box::new(auth::Token("sk-test".into())), "before-1099");
+        drop(go);
+        n.send("go on", &NO_MODEL).unwrap();
+        assert_eq!(turn_and_next(&events, Duration::ZERO).0.last().map(String::as_str), Some("end: false "));
+        let got = got.lock().unwrap();
+        let sent: Value = serde_json::from_str(got[0]["_raw"].as_str().unwrap()).unwrap();
+        assert_eq!(sent["tools"].to_string(), old, "the tools it was sent with");
+        assert!(!sent["tools"].to_string().contains("move_lines"));
+        assert_eq!(sent["instructions"], "the kept instructions");
+        let body = got[0]["_raw"].as_str().unwrap();
+        assert!(items.iter().all(|i| body.contains(i)), "{body}");
+        let input = sent["input"].as_array().unwrap();
+        let pairs = |kind: &str| input.iter().filter(|i| i["type"] == kind && i["call_id"] == "c1").count();
+        assert_eq!((pairs("function_call"), pairs("function_call_output")), (1, 1));
+        // a new session gets move_lines
+        assert!(tools(false, false).get().contains(r#""name":"move_lines""#));
+    }
+
     #[test]
     fn a_rewind_forks_the_conversation_at_a_reply_and_keeps_the_old_one() {
         let db = stoolap::Database::open_in_memory().unwrap();

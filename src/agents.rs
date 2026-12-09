@@ -1505,7 +1505,8 @@ fn collab_summary(name: &str, input: &Value) -> String {
         // the paths and the range, not the guard lines
         "move_lines" => {
             let (first, last) = (input["first"].as_u64().unwrap_or_default(), input["last"].as_u64().unwrap_or_default());
-            let count = (last + 1).saturating_sub(first);
+            // a range the model got wrong still draws; the engine refuses it
+            let count = last.saturating_add(1).saturating_sub(first);
             // " → " starts a refusal's reason on a tool line (tool_line)
             format!("Move {count} lines: {}:{first}–{last} to {}", one("source"), one("target"))
         }
