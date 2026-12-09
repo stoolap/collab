@@ -196,14 +196,17 @@ const LOCK_WAIT: Duration = Duration::from_secs(2);
 /// Opens the database; a second collab here finds the lock the first
 /// holds. A child process that another thread forks keeps the lock file
 /// open until it execs, so the lock can stay a moment after a close (task
-/// 1101): `/restart` execs in place and opens again at once. While no
-/// collab answers on the socket, a held lock is tried again for at most
-/// `LOCK_WAIT`.
+/// 1101): `/restart` execs in place, with the same pid, and opens again at
+/// once. Stoolap writes its holder's pid in the lock file: a lock this
+/// process took last is tried again for at most `LOCK_WAIT`; another
+/// process's lock fails at once.
 pub fn open(paths: &Paths) -> io::Result<Database> {
     let deadline = std::time::Instant::now() + LOCK_WAIT;
+    let lock = paths.data.join("db").join("db.lock");
+    let ours = || std::fs::read_to_string(&lock).is_ok_and(|pid| pid.trim() == std::process::id().to_string());
     loop {
         match Database::open(&paths.dsn) {
-            Err(stoolap::Error::DatabaseLocked) if std::time::Instant::now() < deadline && ipc::connect(&paths.sock).is_err() => {
+            Err(stoolap::Error::DatabaseLocked) if std::time::Instant::now() < deadline && ours() => {
                 thread::sleep(Duration::from_millis(10));
             }
             Err(stoolap::Error::DatabaseLocked) => return Err(running(paths)),
@@ -3271,35 +3274,50 @@ mod tests {
     }
 
     /// A forked child keeps the lock a moment after a close (task 1101):
-    /// with no collab on the socket, `open` waits it out; with one, it
-    /// says collab runs at once.
+    /// a lock this process took last, `open` waits out; another process's
+    /// lock says collab runs, at once.
     #[cfg(target_os = "linux")]
     #[test]
     fn open_waits_out_a_lock_no_collab_holds() {
+        use std::io::Read;
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::new(dir.path().to_owned(), dir.path().join("s.sock"));
         paths.make_data().unwrap();
         open(&paths).unwrap().close().unwrap();
-        let hold = |secs: &str| {
-            let lock = paths.data.join("db").join("db.lock");
-            let child = std::process::Command::new("flock").arg(&lock).args(["sleep", secs]).spawn().unwrap();
-            while Database::open(&paths.dsn).map(|db| db.close()).is_ok() {
-                thread::sleep(Duration::from_millis(1));
-            }
+        let lock = paths.data.join("db").join("db.lock");
+        // holds the lock from its "held" line until its stdin closes
+        let hold = || {
+            let mut child = std::process::Command::new("flock")
+                .arg(&lock)
+                .args(["sh", "-c", "echo held; read x"])
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::piped())
+                .spawn()
+                .unwrap();
+            let mut held = [0; 5];
+            child.stdout.as_mut().unwrap().read_exact(&mut held).unwrap();
+            assert_eq!(&held, b"held\n");
             child
         };
-        let mut child = hold("0.3");
+        let mut child = hold();
+        let release = child.stdin.take().unwrap();
+        let releasing = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(300));
+            drop(release);
+        });
         let t = std::time::Instant::now();
         open(&paths).unwrap().close().unwrap();
-        assert!(t.elapsed() < LOCK_WAIT, "{:?}", t.elapsed());
+        assert!(t.elapsed() >= Duration::from_millis(300) && t.elapsed() < LOCK_WAIT, "{:?}", t.elapsed());
+        releasing.join().unwrap();
         child.wait().unwrap();
 
-        let mut child = hold("5");
-        let _listener = ipc::bind(&paths.sock).unwrap();
+        // another collab's lock: its pid in the file
+        std::fs::write(&lock, "1").unwrap();
+        let mut child = hold();
         let t = std::time::Instant::now();
-        let Err(err) = open(&paths) else { panic!("opened a database collab runs on") };
+        let Err(err) = open(&paths) else { panic!("opened a database another collab holds") };
         assert!(err.to_string().contains("already running") && t.elapsed() < Duration::from_millis(500), "{err} {:?}", t.elapsed());
-        child.kill().unwrap();
+        drop(child.stdin.take());
         child.wait().unwrap();
     }
 
