@@ -51,7 +51,7 @@ pub(in crate::tui) const KEYS: &[KeyGroup] = &[
             (&["ctrl+p"], "My Messages, the posts to you, opened or closed"),
             (&["ctrl+g"], "the oldest message for you in the stream; with something written, tern's draft editor"),
             (&["ctrl+f"], "show everything, only the group, or one member"),
-            (&["ctrl+d"], "ask to close (with nothing written); ctrl+d again closes, esc goes back"),
+            (&["ctrl+d"], "ask to close (with nothing written); again closes, esc goes back"),
         ],
     ),
     ("A member asks", &[(&["ctrl+y"], "allow"), (&["ctrl+a"], "always allow, for every member"), (&["ctrl+n"], "deny")]),

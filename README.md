@@ -86,13 +86,14 @@ Start collab in the repository that the group works on:
 collab
 ```
 
-The first time, collab shows a setup screen. It lists Claude Code and
-OpenAI with the state of each. C starts with Claude Code, O with OpenAI,
-R checks again and Esc exits. When OpenAI needs a sign-in, the sign-in
-opens in setup; then you choose the model of the first member. A start
-on Claude Code has the members alice, bob and carol; a start on OpenAI
-has alice. When only Claude Code is ready, collab starts on it without
-the screen. `collab --members ann,ben` starts other members, and
+The first time, collab checks Claude Code and OpenAI. When Claude Code
+is ready and OpenAI has no sign-in, collab starts on Claude Code at once.
+When only OpenAI is ready, setup goes straight to the model choice.
+Otherwise a setup screen lists both with the state of each: C starts
+with Claude Code, O with OpenAI, R checks again and Esc exits. O opens
+the sign-in if OpenAI needs one, then the model choice. A start on
+Claude Code has the members alice, bob and carol; a start on OpenAI has
+alice. `collab --members ann,ben` starts other members, and
 `collab --model openai/gpt-6.2-astra` starts all members on an OpenAI
 model; both skip setup. A new start in the same directory continues the
 same members. `collab help COMMAND` shows the options of each command.
