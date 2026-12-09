@@ -133,6 +133,13 @@ pub fn send(
         if !tried.limits.is_empty() {
             super::mark_used(url, login.sign_in(), &tried.limits);
         }
+        if got.is_err() && tried.api_failures.last().is_some_and(|f| f.try_no == tried.tries && f.refusal() == responses::ApiRefusal::Quota) {
+            let message = "The OpenAI API quota is exhausted. Check the project's credit and spending limit".into();
+            return Err(match got {
+                Err(Error::Status(status, _)) => Error::Status(status, message),
+                _ => Error::Failed(message),
+            });
+        }
         match &got {
             Err(Error::Status(401, _)) if !renewed && route == Route::Plan => {
                 renewed = true;
@@ -3304,6 +3311,39 @@ pub(super) mod tests {
         let set = Settings { model: "gpt-test", effort: None, mode: "auto", window: None };
         assert!(m.request("turn", &set, b"{}", |_| {}).0.is_ok());
         assert_eq!(requests(&store), ["ann | s1 | 0 | turn | gpt-test | NULL | 100 | 0 | 5 | 0 | 200 | NULL | 2"]);
+    }
+
+    #[test]
+    fn an_api_quota_failure_says_what_to_check_without_retrying() {
+        for status in [200, 429, 503] {
+            let quota = r#"{"code":"insufficient_quota","message":"private service text"}"#;
+            let body = if status == 200 { format!("data: {{\"type\":\"error\",\"error\":{quota}}}\n\n") } else { format!(r#"{{"error":{quota}}}"#) };
+            let refusal = format!("HTTP/1.1 {status} Test\r\nretry-after: 1\r\ncontent-length: {}\r\n\r\n{body}", body.len());
+            let (url, seen) = server(vec![Some(refusal), Some(answer("unexpected retry"))]);
+            let mut login = super::super::api_key::ApiKey::parse("sk-test".into()).unwrap();
+            let mut tried = Tried::default();
+            let error = send(&url, &mut login, "s1", b"{}", &AtomicBool::new(false), &|| true, true, &mut tried, |_| {}).unwrap_err();
+            assert!(error.to_string().contains("quota is exhausted"));
+            assert!(!error.to_string().contains("private service text"));
+            assert_eq!((seen.lock().unwrap().len(), tried.tries), (1, 1));
+        }
+    }
+
+    #[test]
+    fn an_api_key_refusal_takes_precedence_over_quota_and_rate_codes() {
+        for (status, message) in [(401, "rejected the API key"), (403, "does not have access")] {
+            for code in ["rate_limit_exceeded", "insufficient_quota"] {
+                let body = format!(r#"{{"error":{{"code":"{code}"}}}}"#);
+                let refusal = format!("HTTP/1.1 {status} No\r\nretry-after: 1\r\ncontent-length: {}\r\n\r\n{body}", body.len());
+                let (url, seen) = server(vec![Some(refusal), Some(answer("unexpected retry"))]);
+                let mut login = super::super::api_key::ApiKey::parse("sk-test".into()).unwrap();
+                let mut tried = Tried::default();
+                let error = send(&url, &mut login, "s1", b"{}", &AtomicBool::new(false), &|| true, true, &mut tried, |_| {}).unwrap_err();
+                assert!(matches!(error, Error::Status(s, ref text) if s == status && text.contains(message)), "{code}: {error}");
+                assert_eq!(tried.api_failures[0].refusal(), responses::ApiRefusal::Other, "{status}: {code}");
+                assert_eq!((seen.lock().unwrap().len(), tried.tries), (1, 1));
+            }
+        }
     }
 
     #[test]

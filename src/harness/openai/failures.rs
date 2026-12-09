@@ -142,6 +142,7 @@ mod tests {
             reason: Some(long.clone()),
             request_id: Some(long),
             limits: super::super::responses::ApiLimits { requests: limit, tokens: limit, project_tokens: limit },
+            retry_after: None,
             try_no: u32::MAX,
             retried: true,
             // each field is dropped once at most, as not plain or echoed

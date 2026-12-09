@@ -65,6 +65,7 @@ pub struct ApiFailure {
     pub reason: Option<String>,
     pub request_id: Option<String>,
     pub limits: ApiLimits,
+    pub retry_after: Option<Duration>,
     /// Which try of its request, from 1, and whether one more followed:
     /// turn::send sets them.
     pub try_no: u32,
@@ -74,6 +75,13 @@ pub struct ApiFailure {
     pub dropped: Vec<&'static str>,
     /// How long the service's message was; its text is not kept.
     pub message_bytes: usize,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApiRefusal {
+    Other,
+    Quota,
+    RateLimit(Option<Duration>),
 }
 
 impl ApiFailure {
@@ -88,10 +96,37 @@ impl ApiFailure {
     }
 
     /// The answer's head: its status, request id and limits.
-    fn with_head(mut self, status: u16, request_id: Option<&str>, limits: ApiLimits) -> Self {
-        (self.status, self.limits) = (status, limits);
-        self.request_id = request_id.and_then(|id| self.plain("request_id", id));
+    fn with_head(mut self, res: &http::Response, limits: ApiLimits) -> Self {
+        (self.status, self.limits) = (res.status, limits);
+        self.request_id = res.header(REQUEST_ID).and_then(|id| self.plain("request_id", id));
+        self.retry_after = res.header("retry-after").and_then(retry_after);
         self
+    }
+
+    /// Classify only after `drop_echoes`. A 429 with an unknown or removed
+    /// code is not the same as a 429 that had no code.
+    pub fn refusal(&self) -> ApiRefusal {
+        // A key or access refusal takes precedence over the body's code.
+        if matches!(self.status, 401 | 403) {
+            return ApiRefusal::Other;
+        }
+        let code = self.code.as_deref();
+        if code == Some("insufficient_quota") || self.kind.as_deref() == Some("insufficient_quota") {
+            return ApiRefusal::Quota;
+        }
+        if code != Some("rate_limit_exceeded") && !(self.status == 429 && code.is_none() && !self.dropped.contains(&"code")) {
+            return ApiRefusal::Other;
+        }
+        let ApiLimits { requests, tokens, project_tokens } = self.limits;
+        let reset = match self.kind.as_deref() {
+            Some("requests") => requests.reset,
+            Some("tokens") => tokens.reset.max(project_tokens.reset),
+            _ => {
+                let limits = [requests, tokens, project_tokens];
+                limits.into_iter().filter(|l| l.remaining == Some(0)).filter_map(|l| l.reset).max().or_else(|| limits.into_iter().filter_map(|l| l.reset).max())
+            }
+        };
+        ApiRefusal::RateLimit(self.retry_after.max(reset))
     }
 
     /// `text` when it is short and plain, `[A-Za-z0-9_.-]{1,64}`, as a
@@ -174,8 +209,8 @@ pub struct ApiLimit {
 
 // OpenAI API guide, Rate limits in headers. Keep only these fields and
 // parse values before they can reach logs, storage, or the front ends.
-// The request's id last: a failure's log line names it (task 1062).
-const API_KEEP: [&str; 10] = [
+// The last two fields are read only on failure.
+const API_KEEP: [&str; 11] = [
     "x-ratelimit-limit-requests",
     "x-ratelimit-remaining-requests",
     "x-ratelimit-reset-requests",
@@ -186,6 +221,7 @@ const API_KEEP: [&str; 10] = [
     "x-ratelimit-remaining-project-tokens",
     "x-ratelimit-reset-project-tokens",
     REQUEST_ID,
+    "retry-after",
 ];
 
 fn api_limits(res: &http::Response) -> ApiLimits {
@@ -221,6 +257,15 @@ fn reset_duration(mut value: &str) -> Option<Duration> {
         value = rest;
     }
     Some(total)
+}
+
+fn retry_after(value: &str) -> Option<Duration> {
+    if !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()) {
+        return value.parse::<u64>().ok().map(Duration::from_secs);
+    }
+    // HTTP-date (IMF-fixdate) or a nonnegative integer count of seconds.
+    let date = chrono::NaiveDateTime::parse_from_str(value, "%a, %d %b %Y %H:%M:%S GMT").ok()?.and_utc();
+    (date - chrono::Utc::now()).to_std().ok()
 }
 
 /// The header that names a request: a refused login's report gives it.
@@ -501,7 +546,7 @@ fn stream_upto(
             // a body not JSON says nothing kept: it may quote the request
             let r: Refusal = serde_json::from_str(&text).unwrap_or_default();
             let said = r.error.as_ref().map_or(text.len(), |e| e.message.len());
-            let failure = ApiFailure::new("http", r.error, None, said).with_head(res.status, res.header(REQUEST_ID), api);
+            let failure = ApiFailure::new("http", r.error, None, said).with_head(&res, api);
             // only a 400's code changes the error (astra #11498)
             let error = match (res.status, failure.code.as_deref()) {
                 (400, Some(ENCRYPTED)) => Error::EncryptedReasoning,
@@ -536,7 +581,7 @@ fn stream_upto(
                     Ok(Some(usage)) => return Ok(usage),
                     Ok(None) => {}
                     Err(Failed::Api(failure)) => {
-                        let failure = Box::new((*failure).with_head(res.status, res.header(REQUEST_ID), api));
+                        let failure = Box::new((*failure).with_head(&res, api));
                         let error = api_error(failure.code.as_deref()).unwrap_or_else(|| Error::Failed("The OpenAI API did not complete the response".into()));
                         on(Event::ApiFailure(failure));
                         return Err(error);
@@ -560,7 +605,7 @@ fn stream_upto(
     // failure of the service (astra #11498)
     if route == Route::Api && !matches!(ended, Error::Stopped) {
         let event = if matches!(ended, Error::Bad(ENDED)) { "eof" } else { "cut" };
-        let failure = ApiFailure::new(event, None, None, 0).with_head(res.status, res.header(REQUEST_ID), api);
+        let failure = ApiFailure::new(event, None, None, 0).with_head(&res, api);
         on(Event::ApiFailure(Box::new(failure)));
     }
     Err(ended)
@@ -773,13 +818,65 @@ mod tests {
     }
 
     #[test]
+    fn api_refusals_classify_sanitized_events_and_http_headers() {
+        use ApiRefusal::{Other, Quota, RateLimit};
+        // openai-python/src/openai/types/responses/{response_failed_event,
+        // response_incomplete_event,response_error_event,response}.py
+        let rate = r#"{"type":"error","sequence_number":1,"code":"rate_limit_exceeded","message":"Private service text","param":null}"#;
+        let failed = r#"{"type":"response.failed","sequence_number":1,"response":{"error":{"code":"rate_limit_exceeded","message":"Private service text"}}}"#;
+        let incomplete = r#"{"type":"response.incomplete","sequence_number":1,"response":{"incomplete_details":{"reason":"max_output_tokens"}}}"#;
+        let nested = r#"{"type":"error","error":{"code":"rate_limit_exceeded","type":"tokens"}}"#;
+        let seconds = |n| Some(Duration::from_secs(n));
+        for (status, json, headers, expected, suffix) in [
+            (200, rate, "", RateLimit(None), " (rate_limit_exceeded)."),
+            (200, failed, "retry-after: 60\r\n", RateLimit(seconds(60)), " (rate_limit_exceeded)."),
+            (200, incomplete, "", Other, " (max_output_tokens)."),
+            (200, nested, "x-ratelimit-reset-tokens: 59s\r\nx-ratelimit-reset-requests: 2m\r\n", RateLimit(seconds(59)), " (rate_limit_exceeded)."),
+            (429, r#"{"error":{"code":"insufficient_quota","message":"Private service text"}}"#, "retry-after: 60\r\n", Quota, " (insufficient_quota)."),
+            (429, r#"{"error":{"code":"rate_limit_exceeded"}}"#, "retry-after: 60\r\n", RateLimit(seconds(60)), " (rate_limit_exceeded)."),
+            (429, "{}", "retry-after: -3\r\nx-ratelimit-reset-tokens: not-a-duration\r\n", RateLimit(None), "."),
+            (429, r#"{"error":{"code":"echoed-prompt"}}"#, "", Other, "."),
+            (429, r#"{"error":{"code":"echoed prompt"}}"#, "", Other, "."),
+        ] {
+            let url = serve(move |mut s, _| {
+                let body = if status == 200 { format!("data: {json}\n\n") } else { json.into() };
+                write!(s, "HTTP/1.1 {status} Test\r\n{headers}content-length: {}\r\n\r\n{body}", body.len()).unwrap();
+            });
+            let mut failure = None;
+            let error = stream(Route::Api, &url, &[], br#"{"input":"echoed-prompt"}"#, &AtomicBool::new(false), Duration::from_secs(3), |e| {
+                if let Event::ApiFailure(mut f) = e {
+                    f.drop_echoes("sk-test", br#"{"input":"echoed-prompt"}"#);
+                    failure = Some(f);
+                }
+            })
+            .unwrap_err();
+            let failure = failure.unwrap();
+            assert_eq!(failure.refusal(), expected, "{json}");
+            assert_eq!(failure.note(), suffix);
+            assert!(!error.to_string().contains("Private service text"));
+        }
+    }
+
+    #[test]
+    fn retry_after_accepts_seconds_and_http_date() {
+        assert_eq!(retry_after("0"), Some(Duration::ZERO));
+        assert_eq!(retry_after("65"), Some(Duration::from_secs(65)));
+        let future = (chrono::Utc::now() + chrono::TimeDelta::seconds(60)).format("%a, %d %b %Y %H:%M:%S GMT").to_string();
+        assert!(matches!(retry_after(&future), Some(d) if d <= Duration::from_secs(60) && d > Duration::from_secs(55)));
+        for value in ["", "-1", "1.5", "6s", "18446744073709551616", "Sun, 06 Nov 1994 08:49:37 GMT"] {
+            assert_eq!(retry_after(value), None, "{value}");
+        }
+    }
+
+    #[test]
     fn a_failure_keeps_only_short_plain_text() {
         let error = |code: &str, kind: &str| Some(Failure { code: code.into(), kind: kind.into(), message: "m".into(), param: None });
         // each text dropped is named; the message only by its length
         let failure = ApiFailure::new("error", error(&"a".repeat(65), "the prompt"), Some("ğ".into()), 5);
         assert_eq!((failure.code, failure.kind, failure.reason), (None, None, None));
         assert_eq!((failure.dropped, failure.message_bytes), (vec!["code", "type", "reason"], 5));
-        let failure = ApiFailure::new("eof", None, None, 0).with_head(200, Some("req id"), ApiLimits::default());
+        let mut failure = ApiFailure::new("eof", None, None, 0);
+        failure.request_id = failure.plain("request_id", "req id");
         assert_eq!((failure.request_id, failure.dropped), (None, vec!["request_id"]));
         let mut failure = ApiFailure::new("error", error(&"a".repeat(64), "sk-key-part"), Some("max_output_tokens".into()), 1);
         assert_eq!((failure.code.as_deref(), failure.dropped.len()), (Some(&*"a".repeat(64)), 0));
@@ -800,8 +897,8 @@ mod tests {
         let n: u32 = std::env::var("N").ok().and_then(|n| n.parse().ok()).unwrap_or(2000);
         let request = format!(r#"{{"input":"{}"}}"#, "plain words of a long conversation ".repeat(120 << 10 >> 5));
         let error = Failure { code: "rate_limit_exceeded".into(), kind: "an_unknown_type".into(), message: "m".into(), param: None };
-        let failure =
-            ApiFailure::new("http", Some(error), Some("an_unknown_reason".into()), 1).with_head(429, Some("req_6b8f0c2a9e4d4f1b"), ApiLimits::default());
+        let mut failure = ApiFailure::new("http", Some(error), Some("an_unknown_reason".into()), 1);
+        failure.request_id = Some("req_6b8f0c2a9e4d4f1b".into());
         let start = Instant::now();
         for _ in 0..n {
             let mut f = ApiFailure {
