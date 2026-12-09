@@ -47,6 +47,59 @@ pub enum Event<'a> {
     Limits(Vec<Limit>),
     /// API limits are separate from ChatGPT plan usage.
     ApiLimits(ApiLimits),
+    /// Why an API response failed, for the local log only (task 1062).
+    ApiFailure(Box<ApiFailure>),
+}
+
+/// What the service said of a failed API response: the local log keeps it
+/// (task 1062). It holds no key, header value but these, or request body.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct ApiFailure {
+    /// "http" for a refusal before the stream, else the event's type.
+    pub event: &'static str,
+    pub status: u16,
+    pub code: Option<String>,
+    pub kind: Option<String>,
+    pub reason: Option<String>,
+    pub request_id: Option<String>,
+    pub limits: ApiLimits,
+    /// The service's message, at most MESSAGE_MAX bytes.
+    pub message: String,
+    /// Which try of its request, from 1, and whether one more followed:
+    /// turn::send sets them.
+    pub try_no: u32,
+    pub retried: bool,
+}
+
+const MESSAGE_MAX: usize = 300;
+
+impl ApiFailure {
+    fn new(event: &'static str, error: Option<Failure>, reason: Option<String>, message: Option<&str>) -> Self {
+        let (code, kind, said) = match error {
+            Some(e) => (Some(e.code), Some(e.kind), e.message),
+            None => (None, None, String::new()),
+        };
+        let mut message = if said.is_empty() { message.unwrap_or_default().to_owned() } else { said };
+        if message.len() > MESSAGE_MAX {
+            message.truncate(message.floor_char_boundary(MESSAGE_MAX));
+        }
+        let some = |s: Option<String>| s.filter(|s| !s.is_empty());
+        ApiFailure { event, code: some(code), kind: some(kind), reason: some(reason), message, ..ApiFailure::default() }
+    }
+
+    /// The code or reason, as the error line shows it: only when it is
+    /// short and plain, so no free text of the service reaches the screen.
+    fn shown(&self) -> Option<&str> {
+        let plain = |c: &&str| (1..=64).contains(&c.len()) && c.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'));
+        self.code.as_deref().or(self.reason.as_deref()).filter(plain)
+    }
+
+    /// The error line's end: the code. turn::keep adds where the log is.
+    fn note(&self) -> String {
+        let mut note = self.shown().map_or_else(String::new, |c| format!(" ({c})"));
+        note.push('.');
+        note
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -65,7 +118,8 @@ pub struct ApiLimit {
 
 // OpenAI API guide, Rate limits in headers. Keep only these fields and
 // parse values before they can reach logs, storage, or the front ends.
-const API_KEEP: [&str; 9] = [
+// The request's id last: a failure's log line names it (task 1062).
+const API_KEEP: [&str; 10] = [
     "x-ratelimit-limit-requests",
     "x-ratelimit-remaining-requests",
     "x-ratelimit-reset-requests",
@@ -75,6 +129,7 @@ const API_KEEP: [&str; 9] = [
     "x-ratelimit-limit-project-tokens",
     "x-ratelimit-remaining-project-tokens",
     "x-ratelimit-reset-project-tokens",
+    REQUEST_ID,
 ];
 
 fn api_limits(res: &http::Response) -> ApiLimits {
@@ -285,6 +340,11 @@ struct Data<'a> {
     response: Option<Done>,
     #[serde(borrow, default)]
     message: Option<Cow<'a, str>>,
+    /// An `error` event's, at its top or in its `error` (task 1062).
+    #[serde(borrow, default)]
+    code: Option<Cow<'a, str>>,
+    #[serde(default)]
+    error: Option<Failure>,
 }
 
 #[derive(Deserialize)]
@@ -299,12 +359,20 @@ struct Done {
 
 #[derive(Deserialize)]
 struct Failure {
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     message: String,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     code: String,
+    #[serde(rename = "type", default, deserialize_with = "text")]
+    kind: String,
     #[serde(default)]
     param: Option<String>,
+}
+
+/// A text field the service may send as null: the API's errors have
+/// `"code": null` (task 1062).
+fn text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.unwrap_or_default())
 }
 
 /// The code a request longer than the model's context window is refused
@@ -354,10 +422,11 @@ fn stream_upto(
     };
     let mut res = http::post(url, headers, body, keep, stop, idle)?;
     on(Event::Status(res.status));
+    let mut api = ApiLimits::default();
     if route == Route::Api {
-        let limits = api_limits(&res);
-        if limits != ApiLimits::default() {
-            on(Event::ApiLimits(limits));
+        api = api_limits(&res);
+        if api != ApiLimits::default() {
+            on(Event::ApiLimits(api));
         }
     } else if (200..300).contains(&res.status) {
         // none collects into no allocation
@@ -367,20 +436,24 @@ fn stream_upto(
         }
     }
     if !(200..300).contains(&res.status) {
-        if route == Route::Api && res.status != 400 {
-            return Err(api_status(res.status));
-        }
         // the status is the answer; a body cut short still has it
         let text = match res.text(16 << 10) {
             Err(Error::Stopped) => return Err(Error::Stopped),
             r => r.unwrap_or_default(),
         };
+        if route == Route::Api {
+            let r: Refusal = serde_json::from_str(&text).unwrap_or_default();
+            let failure = ApiFailure::new("http", r.error, None, Some(&text));
+            let failure = ApiFailure { status: res.status, request_id: res.header(REQUEST_ID).map(str::to_owned), limits: api, ..failure };
+            let error = match failure.code.as_deref() {
+                Some(ENCRYPTED) if res.status == 400 => Error::EncryptedReasoning,
+                code => api_error(code).unwrap_or_else(|| api_status(res.status, &failure.note())),
+            };
+            on(Event::ApiFailure(Box::new(failure)));
+            return Err(error);
+        }
         if res.status == 400 && serde_json::from_str::<Refusal>(&text).ok().and_then(|r| r.error).is_some_and(|e| e.code == ENCRYPTED) {
             return Err(Error::EncryptedReasoning);
-        }
-        if route == Route::Api {
-            let code = serde_json::from_str::<Refusal>(&text).ok().and_then(|r| r.error).map(|e| e.code);
-            return Err(api_error(code.as_deref()).unwrap_or_else(|| api_status(res.status)));
         }
         if res.status == 400 && text.contains(FULL) {
             on(Event::Code(FULL));
@@ -392,14 +465,33 @@ fn stream_upto(
     loop {
         line.clear();
         if !res.line(&mut line)? {
+            if route == Route::Api {
+                let failure = ApiFailure {
+                    event: "eof",
+                    status: res.status,
+                    request_id: res.header(REQUEST_ID).map(str::to_owned),
+                    limits: api,
+                    ..ApiFailure::default()
+                };
+                on(Event::ApiFailure(Box::new(failure)));
+            }
             return Err(Error::Bad("the stream ended before the response completed"));
         }
         let l = line.strip_suffix(b"\n").unwrap_or(&line);
         let l = l.strip_suffix(b"\r").unwrap_or(l);
         if l.is_empty() {
             if !data.is_empty() {
-                if let Some(usage) = event(route, &data, &mut on)? {
-                    return Ok(usage);
+                match event(route, &data, &mut on) {
+                    Ok(Some(usage)) => return Ok(usage),
+                    Ok(None) => {}
+                    Err(Failed::Api(mut failure)) => {
+                        (failure.status, failure.request_id, failure.limits) = (res.status, res.header(REQUEST_ID).map(str::to_owned), api);
+                        let error = api_error(failure.code.as_deref())
+                            .unwrap_or_else(|| Error::Failed(format!("The OpenAI API did not complete the response{}", failure.note())));
+                        on(Event::ApiFailure(failure));
+                        return Err(error);
+                    }
+                    Err(Failed::Plan(e)) => return Err(e),
                 }
                 data.clear();
             }
@@ -416,8 +508,21 @@ fn stream_upto(
     }
 }
 
+/// How an event ended the stream: an API failure is told and logged by
+/// the caller, which has the answer's head (task 1062).
+enum Failed {
+    Api(Box<ApiFailure>),
+    Plan(Error),
+}
+
+impl From<Error> for Failed {
+    fn from(e: Error) -> Self {
+        Failed::Plan(e)
+    }
+}
+
 /// One event's data told to `on`; the usage once the response completed.
-fn event(route: Route, data: &[u8], on: &mut impl FnMut(Event<'_>)) -> Result<Option<Usage>, Error> {
+fn event(route: Route, data: &[u8], on: &mut impl FnMut(Event<'_>)) -> Result<Option<Usage>, Failed> {
     let d: Data = serde_json::from_slice(data).map_err(|_| Error::Bad("an event that is not JSON as the Responses API sends it"))?;
     match &*d.kind {
         "response.output_text.delta" => on(Event::Text(d.delta.as_deref().unwrap_or_default())),
@@ -428,9 +533,19 @@ fn event(route: Route, data: &[u8], on: &mut impl FnMut(Event<'_>)) -> Result<Op
             }
         }
         "response.completed" => return Ok(Some(d.response.and_then(|r| r.usage).unwrap_or_default())),
-        "response.failed" | "response.incomplete" | "error" if route == Route::Api => {
-            let code = d.response.and_then(|r| r.error).map(|e| e.code);
-            return Err(api_error(code.as_deref()).unwrap_or_else(|| Error::Failed("The OpenAI API did not complete the response.".into())));
+        // developers.openai.com/api/reference/resources/responses/streaming-events:
+        // response.failed and response.incomplete carry the response, with
+        // its error or incomplete_details; an error event has code and
+        // message at its top, or in an error object
+        "response.failed" | "response.incomplete" if route == Route::Api => {
+            let (error, reason) = d.response.map_or((None, None), |r| (r.error, r.incomplete_details.map(|i| i.reason)));
+            let kind = if d.kind == "response.failed" { "response.failed" } else { "response.incomplete" };
+            return Err(Failed::Api(Box::new(ApiFailure::new(kind, error, reason, None))));
+        }
+        "error" if route == Route::Api => {
+            let error =
+                d.error.or_else(|| d.code.as_ref().map(|code| Failure { code: code.to_string(), kind: String::new(), message: String::new(), param: None }));
+            return Err(Failed::Api(Box::new(ApiFailure::new("error", error, None, d.message.as_deref()))));
         }
         "response.failed" => {
             let error = d.response.and_then(|r| r.error);
@@ -441,26 +556,28 @@ fn event(route: Route, data: &[u8], on: &mut impl FnMut(Event<'_>)) -> Result<Op
                 Some(e) if e.code == FULL => Error::Full,
                 Some(e) => Error::Failed(meaning(&e.code, e.param.as_deref()).unwrap_or(e.message)),
                 None => Error::Failed("the response failed".into()),
-            });
+            }
+            .into());
         }
         "response.incomplete" => {
             let why = d.response.and_then(|r| r.incomplete_details).map(|i| i.reason);
-            return Err(Error::Failed(format!("the response is incomplete: {}", why.as_deref().unwrap_or("no reason given"))));
+            return Err(Error::Failed(format!("the response is incomplete: {}", why.as_deref().unwrap_or("no reason given"))).into());
         }
-        "error" => return Err(Error::Failed(d.message.map_or_else(|| "the stream sent an error".into(), Cow::into_owned))),
+        "error" => return Err(Error::Failed(d.message.map_or_else(|| "the stream sent an error".into(), Cow::into_owned)).into()),
         _ => {}
     }
     Ok(None)
 }
 
-fn api_status(status: u16) -> Error {
+/// The error line of a refused API request; `note` ends it (ApiFailure::note).
+fn api_status(status: u16, note: &str) -> Error {
     let message = match status {
-        401 => "OpenAI rejected the API key. Check the key or sign in with ChatGPT.",
-        403 => "The OpenAI API key does not have access to this request.",
-        429 => "The OpenAI API rate limit or quota blocked this request.",
-        _ => "The OpenAI API rejected the request.",
+        401 => "OpenAI rejected the API key. Check the key or sign in with ChatGPT",
+        403 => "The OpenAI API key does not have access to this request",
+        429 => "The OpenAI API rate limit or quota blocked this request",
+        _ => "The OpenAI API rejected the request",
     };
-    Error::Status(status, message.into())
+    Error::Status(status, format!("{message}{note}"))
 }
 
 fn api_error(code: Option<&str>) -> Option<Error> {
@@ -538,7 +655,7 @@ mod tests {
                 Event::Summary(t) => format!("summary {t}"),
                 Event::Item(i) => format!("item {}", i.get()),
                 Event::Limits(l) => format!("limits {l:?}"),
-                Event::Status(_) | Event::Code(_) | Event::ApiLimits(_) => return,
+                Event::Status(_) | Event::Code(_) | Event::ApiLimits(_) | Event::ApiFailure(_) => return,
             })
         });
         (r, got)
@@ -551,13 +668,32 @@ mod tests {
             write!(s, "HTTP/1.1 400 No\r\ncontent-length: {}\r\n\r\n{refused}", refused.len()).unwrap();
         });
         let stop = AtomicBool::new(false);
-        let call = |url: &str| stream(Route::Api, url, &[], b"{}", &stop, Duration::from_secs(3), |e| assert!(matches!(e, Event::Status(_))));
+        let call =
+            |url: &str| stream(Route::Api, url, &[], b"{}", &stop, Duration::from_secs(3), |e| assert!(matches!(e, Event::Status(_) | Event::ApiFailure(_))));
         assert!(matches!(call(&url), Err(Error::EncryptedReasoning)));
 
+        // a code that is not plain is not shown; a plain one is (task 1062)
         let url = serve(move |s, _| {
-            chunked(s, "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"secret-part\",\"message\":\"secret-part\"}}}\n\n", 128);
+            chunked(s, "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"secret part\",\"message\":\"secret-part\"}}}\n\n", 128);
         });
         assert!(matches!(call(&url), Err(Error::Failed(message)) if message == "The OpenAI API did not complete the response."));
+        // an error event, its code null in an error object or at its top
+        for (event, said) in [
+            (r#"{"type":"error","error":{"type":"server_error","code":null,"message":"m"}}"#, "The OpenAI API did not complete the response."),
+            (r#"{"type":"error","code":"server_error","message":"m","param":null}"#, "The OpenAI API did not complete the response (server_error)."),
+        ] {
+            let url = serve(move |s, _| chunked(s, &format!("data: {event}\n\n"), 128));
+            assert!(matches!(call(&url), Err(Error::Failed(message)) if message == said), "{event}");
+        }
+    }
+
+    #[test]
+    fn a_failure_keeps_at_most_300_bytes_of_its_message_on_a_char_boundary() {
+        let error = Failure { code: "c".into(), kind: String::new(), message: "ğ".repeat(200), param: None };
+        let failure = ApiFailure::new("error", Some(error), None, None);
+        assert_eq!(failure.message, "ğ".repeat(150));
+        let failure = ApiFailure::new("error", None, Some("max_output_tokens".into()), Some("m"));
+        assert_eq!((failure.shown(), failure.message.as_str()), (Some("max_output_tokens"), "m"));
     }
 
     #[test]
@@ -782,7 +918,8 @@ mod tests {
 
     /// What reading an answer's head costs a request (task 980): N calls to
     /// a local server whose head has 20 headers, the plan's usage ones with
-    /// LIMITS=1. `cargo test --lib head_cost -- --ignored --nocapture`
+    /// LIMITS=1, an API request's with API=1.
+    /// `cargo test --lib head_cost -- --ignored --nocapture`
     #[test]
     #[ignore]
     fn head_cost() {
@@ -798,6 +935,13 @@ mod tests {
         if std::env::var_os("LIMITS").is_some() {
             head.push_str("x-codex-primary-used-percent: 12.5\r\nx-codex-primary-window-minutes: 300\r\nx-codex-primary-reset-at: 1796750000\r\n");
             head.push_str("x-codex-secondary-used-percent: 40\r\nx-codex-secondary-window-minutes: 10080\r\nx-codex-secondary-reset-at: 1797000000\r\n");
+        }
+        // API=1: an API request's, with its rate limit headers (task 1062)
+        let route = if std::env::var_os("API").is_some() { Route::Api } else { Route::Plan };
+        if route == Route::Api {
+            for h in &API_KEEP[..9] {
+                head.push_str(&format!("{h}: 12ms\r\n"));
+            }
         }
         let done = "data: {\"type\":\"response.completed\",\"response\":{\"usage\":{\"input_tokens\":12,\"output_tokens\":3}}}\n\n";
         let answer = format!("{head}content-length: {}\r\n\r\n{done}", done.len());
@@ -820,7 +964,7 @@ mod tests {
             }
         });
         let stop = AtomicBool::new(false);
-        let call = || stream(Route::Plan, &url, &[], b"{}", &stop, Duration::from_secs(10), |_| {}).unwrap();
+        let call = || stream(route, &url, &[], b"{}", &stop, Duration::from_secs(10), |_| {}).unwrap();
         call();
         let (allocs, bytes, start) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed), Instant::now());
         for _ in 0..n {

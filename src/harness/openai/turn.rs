@@ -121,6 +121,14 @@ pub fn send(
             Event::Code(c) => tried.code = Some(c.to_owned()),
             Event::Limits(l) => tried.limits = l,
             Event::ApiLimits(l) => tried.api_limits = Some(l),
+            Event::ApiFailure(mut f) => {
+                // a refusal of the key may quote it
+                if !token.is_empty() {
+                    f.message = f.message.replace(token.as_str(), "[key]");
+                }
+                f.try_no = tried.tries;
+                tried.api_failures.push(*f);
+            }
             e => on(e),
         });
         super::mark_low(url, tried.code.as_deref());
@@ -136,6 +144,10 @@ pub fn send(
             }
             Err(Error::Status(503, _)) => {
                 if let Some(wait) = busy.next() {
+                    // its log line says another try followed (task 1062)
+                    if let Some(f) = tried.api_failures.last_mut().filter(|f| f.try_no == tried.tries) {
+                        f.retried = true;
+                    }
                     pause(*wait, stop)?;
                     continue;
                 }
@@ -163,21 +175,38 @@ pub struct Tried {
     /// tells it (task 980, astra #10149).
     pub limits: Vec<crate::agents::Limit>,
     pub api_limits: Option<responses::ApiLimits>,
+    /// What the service said of each API try that failed, for the local
+    /// log (task 1062); none when every try completed.
+    pub api_failures: Vec<responses::ApiFailure>,
 }
 
 /// Keeps the request that `got` as a row of native_requests: its id; a row
 /// that cannot be kept is lost, and the turn goes on.
-pub fn keep(store: &Session, row: &store::Request, got: &Result<responses::Usage, Error>, tried: &Tried, start: Instant) -> Option<i64> {
+pub fn keep(store: &Session, row: &store::Request, got: &mut Result<responses::Usage, Error>, tried: &Tried, start: Instant) -> Option<i64> {
     keep_on(store, row, got, tried, start, false)
 }
 
-fn keep_on(store: &Session, row: &store::Request, got: &Result<responses::Usage, Error>, tried: &Tried, start: Instant, change_route: bool) -> Option<i64> {
+/// Keeps the request as `keep`, and logs its failed API tries: the error
+/// line of the last says where the log is, or that it could not be
+/// written (task 1062, fable #11485).
+fn keep_on(store: &Session, row: &store::Request, got: &mut Result<responses::Usage, Error>, tried: &Tried, start: Instant, change_route: bool) -> Option<i64> {
+    if !tried.api_failures.is_empty() {
+        let note = match super::failures::write(row, &tried.api_failures) {
+            Some(path) => format!(" Details: {}", path.display()),
+            None => " Collab cannot write the OpenAI API error log.".to_owned(),
+        };
+        if tried.api_failures.last().is_some_and(|f| !f.retried)
+            && let Err(Error::Failed(said) | Error::Status(_, said)) = got
+        {
+            said.push_str(&note);
+        }
+    }
     let none = responses::Usage::default();
     // a /stop in the wait after a refusal is why it ended, not the
     // refusal's code; the refusal's status stays
     // a compaction's answer is unkept until its summary is the
     // conversation (items_set): a restart before that keeps the context
-    let error = match (got, tried.code.as_deref()) {
+    let error = match (&*got, tried.code.as_deref()) {
         (Ok(_), _) if matches!(row.kind, "compact" | "transition") => Some("unkept"),
         (Ok(_), _) => None,
         (Err(Error::Stopped), _) => Some("stopped"),
@@ -507,7 +536,7 @@ pub fn aside(
     let (done, wait) = std::sync::mpsc::channel::<()>();
     let (start, mut tried) = (Instant::now(), Tried::default());
     let scope = store.api_ledger().and_then(|ledger| ledger.capture(login.api_epoch(), name).map(|attempt| (ledger, attempt)));
-    let got = std::thread::scope(|s| {
+    let mut got = std::thread::scope(|s| {
         s.spawn(move || {
             if wait.recv_timeout(limit) == Err(RecvTimeoutError::Timeout) {
                 stop.store(true, Ordering::Relaxed);
@@ -525,7 +554,7 @@ pub fn aside(
     // a failed sign-in before the first try sent no request: none is kept
     if tried.tries > 0 {
         let row = store::Request { name, session, turn: now_ms(), seq: 0, kind, model, effort };
-        keep(store, &row, &got, &tried, start);
+        keep(store, &row, &mut got, &tried, start);
     }
     if let (Some((ledger, attempt)), Some(limits)) = (scope, tried.api_limits) {
         ledger.report(attempt, name, model, limits);
@@ -805,7 +834,7 @@ impl Member<'_> {
         let held = || store.side_refused(session, super::USAGE_LIMIT, turn).unwrap_or(false);
         let (start, mut tried) = (Instant::now(), Tried::default());
         let scope = store.api_ledger().and_then(|ledger| ledger.capture(self.login.api_epoch(), self.name).map(|attempt| (ledger, attempt)));
-        let got = send(self.url, self.login, session, body, self.stop, &held, kind != "transition", &mut tried, on);
+        let mut got = send(self.url, self.login, session, body, self.stop, &held, kind != "transition", &mut tried, on);
         if let (Some((ledger, attempt)), Some(limits)) = (scope, tried.api_limits) {
             ledger.report(attempt, self.name, set.model, limits);
         }
@@ -815,7 +844,7 @@ impl Member<'_> {
         }
         let row = store::Request { name: self.name, session, turn: self.turn, seq: self.seq, kind, model: set.model, effort: set.effort };
         let changed = kind == "turn" && got.is_ok() && self.history_route != tried.route;
-        let id = keep_on(self.store, &row, &got, &tried, start, changed);
+        let id = keep_on(self.store, &row, &mut got, &tried, start, changed);
         if changed && id.is_some() {
             self.history_route = tried.route;
         }
@@ -910,7 +939,7 @@ impl Member<'_> {
                     items.push(raw.to_owned());
                 }
                 // send takes them
-                Event::Status(_) | Event::Code(_) | Event::Limits(_) | Event::ApiLimits(_) => {}
+                Event::Status(_) | Event::Code(_) | Event::Limits(_) | Event::ApiLimits(_) | Event::ApiFailure(_) => {}
             });
             if !limits.is_empty() {
                 emit(AgentEvent::Limits(limits));
@@ -1863,13 +1892,13 @@ pub(super) mod tests {
         let ledger = std::sync::Arc::new(crate::harness::openai::pricing::Ledger::default());
         let store = db().with_api_spend((std::env::var("LEDGER").as_deref() != Ok("0")).then_some(&ledger));
         let mut row = store::Request { name: "ann", session: "s1", turn: 1, seq: 0, kind: "turn", model: "gpt-test", effort: Some("low") };
-        let got = Ok(responses::Usage { input: 100, cached: 80, output: 10, reasoning: 4 });
+        let mut got = Ok(responses::Usage { input: 100, cached: 80, output: 10, reasoning: 4 });
         let tried = Tried { tries: 1, status: Some(200), ..Tried::default() };
-        keep(&store, &row, &got, &tried, Instant::now()).unwrap();
+        keep(&store, &row, &mut got, &tried, Instant::now()).unwrap();
         let (allocs, bytes, start) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed), Instant::now());
         for seq in 1..=n {
             row.seq = seq as i64;
-            std::hint::black_box(keep(&store, &row, &got, &tried, Instant::now()).unwrap());
+            std::hint::black_box(keep(&store, &row, &mut got, &tried, Instant::now()).unwrap());
         }
         let elapsed = start.elapsed();
         if let Some(n) = std::num::NonZeroU32::new(n) {
@@ -3274,7 +3303,8 @@ pub(super) mod tests {
     #[test]
     fn api_refusal_stops_without_a_plan_hold_or_a_credential_retry() {
         let secret = "sk-test-never-print";
-        let echoed = "never-print";
+        // not a plain code: the error line shows it not (task 1062)
+        let echoed = "never print";
         let body = format!(r#"{{"error":{{"code":"{echoed}","message":"{secret}"}}}}"#);
         let refusal = format!(
             "HTTP/1.1 401 No\r\ncontent-length: {}\r\nx-request-id: {echoed}\r\nx-codex-primary-used-percent: 100\r\nx-ratelimit-remaining-requests: 0\r\nx-ratelimit-reset-requests: 1m2.5s\r\n\r\n{body}",
@@ -3291,6 +3321,92 @@ pub(super) mod tests {
         let limits = tried.api_limits.unwrap();
         assert_eq!(limits.requests.remaining, Some(0));
         assert_eq!(limits.requests.reset, Some(Duration::from_millis(62_500)));
+    }
+
+    /// Task 1062: a failed API response is a line of the local log, with
+    /// what the service said of it and no key, prompt or item; its error
+    /// line names its code and the log.
+    #[test]
+    fn a_failed_api_response_is_logged_without_the_key_or_the_prompt() {
+        let (key, prompt) = ("sk-test-marker-key", "marker-prompt-text");
+        let home = tempfile::tempdir().unwrap();
+        super::super::models::HOME.set(Some(home.path().to_owned()));
+        let log = super::super::failures::path().unwrap();
+        let failed = serde_json::json!({"type": "response.failed", "response": {"error": {"code": "rate_limit_exceeded", "message": format!("Rate limit reached; key {key}")}}});
+        let incomplete = serde_json::json!({"type": "response.incomplete", "response": {"incomplete_details": {"reason": "max_output_tokens"}}});
+        let refused =
+            serde_json::json!({"error": {"code": "rate_limit_exceeded", "type": "tokens", "message": "Rate limit reached", "param": null}}).to_string();
+        let sse = |e: serde_json::Value| format!("HTTP/1.1 200 OK\r\nx-request-id: req-1\r\ncontent-length: {0}\r\n\r\ndata: {e}\n\n", e.to_string().len() + 8);
+        let head = "x-request-id: req-3\r\nx-ratelimit-remaining-tokens: 12\r\nx-ratelimit-reset-tokens: 59s\r\n";
+        let busy = r#"{"error":{"code":"server_is_overloaded","type":"server_error","message":"Rate limit reached","param":null}}"#;
+        // the connection closes before response.completed
+        let cut = "HTTP/1.1 200 OK\r\nx-request-id: req-5\r\n\r\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"a\"}\n\n";
+        let (url, seen) = server(vec![
+            Some(sse(failed)),
+            Some(sse(incomplete)),
+            Some(format!("HTTP/1.1 429 Too Many\r\n{head}content-length: {}\r\n\r\n{refused}", refused.len())),
+            Some(answer("ok")),
+            Some(format!("HTTP/1.1 503 Busy\r\ncontent-length: {}\r\n\r\n{busy}", busy.len())),
+            Some(cut.into()),
+            Some(sse(serde_json::json!({"type": "error", "code": "server_error", "message": "Rate limit reached"}))),
+        ]);
+        let store = db();
+        let body = serde_json::json!({"input": prompt}).to_string();
+        let row = store::Request { name: "ann", session: "s1", turn: 1, seq: 0, kind: "turn", model: "gpt-test", effort: None };
+        let (mut said, mut told) = (Vec::new(), Vec::new());
+        let blocked = tempfile::tempdir().unwrap();
+        std::fs::create_dir(blocked.path().join("openai-api-errors.log")).unwrap();
+        for (i, retry) in [false, false, false, false, true, false].into_iter().enumerate() {
+            if i == 5 {
+                super::super::models::HOME.set(Some(blocked.path().to_owned()));
+            }
+            let mut login = super::super::api_key::ApiKey::parse(key.into()).unwrap();
+            let mut tried = Tried::default();
+            let mut got = send(&url, &mut login, "s1", body.as_bytes(), &AtomicBool::new(false), &|| false, retry, &mut tried, |e| told.push(format!("{e:?}")));
+            keep(&store, &row, &mut got, &tried, Instant::now());
+            said.push(got.as_ref().map_or_else(ToString::to_string, |_| "ok".into()));
+        }
+        let shown = format!(" Details: {}", log.display());
+        assert!(said[0].ends_with(&format!("did not complete the response (rate_limit_exceeded).{shown}")), "{}", said[0]);
+        assert!(said[1].ends_with(&format!("did not complete the response (max_output_tokens).{shown}")), "{}", said[1]);
+        assert!(said[2].ends_with(&format!("blocked this request (rate_limit_exceeded).{shown}")), "{}", said[2]);
+        assert_eq!(said[3], "ok");
+        assert!(said[4].contains("ended before the response completed"), "{}", said[4]);
+        assert!(seen.lock().unwrap().iter().all(|r| r["input"] == prompt), "the requests carried the prompt");
+        // the service's message goes to the log only: not to the error
+        // line, the events the turn is told, or Stoolap (fable #11485)
+        let mut rows = requests(&store).join("\n");
+        rows.push_str(&told.join("\n"));
+        rows.push_str(&said.join("\n"));
+        assert!(!rows.contains("Rate limit reached") && !rows.contains("ApiFailure"), "{rows}");
+        let text = std::fs::read_to_string(&log).unwrap();
+        assert!(!text.contains(key) && !text.contains(prompt) && !text.contains("Bearer"), "{text}");
+        let lines: Vec<serde_json::Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert_eq!(lines.len(), 5, "a completed response writes nothing: {text}");
+        let field = |i: usize, f: &str| lines[i][f].clone();
+        // each try a line: the 503 was tried again, and its stream cut
+        assert_eq!((field(3, "event"), field(3, "status"), field(3, "try"), field(3, "retried")), ("http".into(), 503.into(), 1.into(), true.into()));
+        assert_eq!((field(4, "event"), field(4, "request_id"), field(4, "try"), field(4, "retried")), ("eof".into(), "req-5".into(), 2.into(), false.into()));
+        // a log that cannot be written says so on the error line
+        assert!(said[5].ends_with("(server_error). Collab cannot write the OpenAI API error log."), "{}", said[5]);
+        assert_eq!(
+            (field(0, "event"), field(0, "code"), field(0, "status"), field(0, "request_id")),
+            ("response.failed".into(), "rate_limit_exceeded".into(), 200.into(), "req-1".into())
+        );
+        assert_eq!(field(0, "message"), "Rate limit reached; key [key]");
+        assert_eq!((field(1, "event"), field(1, "reason")), ("response.incomplete".into(), "max_output_tokens".into()));
+        assert_eq!(
+            (field(2, "event"), field(2, "status"), field(2, "type"), field(2, "request_id")),
+            ("http".into(), 429.into(), "tokens".into(), "req-3".into())
+        );
+        assert_eq!(field(2, "tokens"), serde_json::json!({"remaining": 12, "reset_ms": 59000}));
+        assert_eq!((field(2, "member"), field(2, "model"), field(2, "kind")), ("ann".into(), "gpt-test".into(), "turn".into()));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&log).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        super::super::models::HOME.set(None);
     }
 
     #[test]
