@@ -75,7 +75,11 @@ for scenario in "$@"; do
   # COLLAB_TSP=0 keeps collab off tern's own screen, in its terminal
   ui=
   [ "$UI" = terminal ] && ui="COLLAB_TSP=0 "
-  up="PATH='$SHOTS/bin':\$PATH ${plays}$openai$ui$home '$COLLAB' up --members $members${MODEL:+ --model $MODEL}${MODE:+ --permission-mode $MODE}"
+  # $PERSON names the person in place of the login name (the README's shots:
+  # PERSON=you); scenes that write to @semih leave it unset
+  person=
+  [ -n "$PERSON" ] && person="USER='$PERSON' "
+  up="PATH='$SHOTS/bin':\$PATH ${person}${plays}$openai$ui$home '$COLLAB' up --members $members${MODEL:+ --model $MODEL}${MODE:+ --permission-mode $MODE}"
   {
     echo ready
     echo "run \"cd '$repo' && $setup$up\""
