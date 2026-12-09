@@ -266,11 +266,15 @@ fn data(dir: &Path) -> Line {
 }
 
 /// The bytes on disk under `path`, its files and its directories' files.
-fn bytes(path: &Path) -> u64 {
+/// A path that is not there has none; one that cannot be read is an error
+/// that names it, so a part of the sum is never counted as empty.
+fn bytes(path: &Path) -> Result<u64, String> {
+    let err = |e: std::io::Error| format!("{}: {e}", path.display());
     match std::fs::symlink_metadata(path) {
-        Ok(m) if m.is_dir() => std::fs::read_dir(path).map_or(0, |d| d.flatten().map(|e| bytes(&e.path())).sum()),
-        Ok(m) => m.len(),
-        Err(_) => 0,
+        Ok(m) if m.is_dir() => std::fs::read_dir(path).map_err(err)?.map(|e| bytes(&e.map_err(err)?.path())).sum(),
+        Ok(m) => Ok(m.len()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(0),
+        Err(e) => Err(err(e)),
     }
 }
 
@@ -288,21 +292,27 @@ fn sized(n: u64) -> String {
 /// each backup of the OpenAI rename beside it (task 1078). Stoolap names
 /// no table's files in its API, so the tables' bytes are one sum.
 fn size(data: &Path) -> Line {
-    let db = data.join("db");
-    let part = |name: &str| sized(bytes(&db.join(name)));
-    let mut what = format!("database: {} on disk: tables {}, WAL {}, snapshots {}", sized(bytes(&db)), part("volumes"), part("wal"), part("snapshots"));
-    let mut backups: Vec<_> = std::fs::read_dir(data)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.file_name().to_str().is_some_and(|n| n.starts_with(crate::store::BACKUP)))
-        .map(|e| (e.file_name().to_string_lossy().into_owned(), bytes(&e.path())))
-        .collect();
-    backups.sort();
-    for (name, n) in backups {
-        what.push_str(&format!("; backup {name}: {}", sized(n)));
+    let measure = || -> Result<String, String> {
+        let db = data.join("db");
+        let part = |name: &str| bytes(&db.join(name)).map(sized);
+        let mut what = format!("database: {} on disk: tables {}, WAL {}, snapshots {}", sized(bytes(&db)?), part("volumes")?, part("wal")?, part("snapshots")?);
+        let mut backups = Vec::new();
+        for e in std::fs::read_dir(data).map_err(|e| format!("{}: {e}", data.display()))? {
+            let e = e.map_err(|e| format!("{}: {e}", data.display()))?;
+            if e.file_name().to_str().is_some_and(|n| n.starts_with(crate::store::BACKUP)) {
+                backups.push((e.file_name().to_string_lossy().into_owned(), bytes(&e.path())?));
+            }
+        }
+        backups.sort();
+        for (name, n) in backups {
+            what.push_str(&format!("; backup {name}: {}", sized(n)));
+        }
+        Ok(what)
+    };
+    match measure() {
+        Ok(what) => line(Mark::Ok, what, ""),
+        Err(e) => line(Mark::Warn, format!("database: size not measured: {e}"), ""),
     }
-    line(Mark::Ok, what, "")
 }
 
 /// Each table's rows: from the collab that runs here, which holds the
@@ -479,5 +489,28 @@ mod tests {
         assert_eq!(rows(Err("no command \"tables\"".into())).what, "rows: the collab that runs here is older and does not count them");
         assert_eq!(rows(Err("locked".into())).mark, Mark::Warn);
         assert_eq!((sized(512), sized(64 << 10), sized(11 << 20)), ("512 B".into(), "64 KB".into(), "11.0 MB".into()));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_part_it_cannot_read_is_a_warning_not_zero_bytes() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("db/volumes")).unwrap();
+        let backup = dir.path().join("openai-rename-backup-1");
+        std::fs::create_dir(&backup).unwrap();
+        std::fs::write(backup.join("f"), [0; 2048]).unwrap();
+        std::fs::set_permissions(&backup, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let unreadable = std::fs::read_dir(&backup).is_err(); // root reads it anyway
+        let s = size(dir.path());
+        std::fs::set_permissions(&backup, std::fs::Permissions::from_mode(0o700)).unwrap();
+        if unreadable {
+            assert_eq!(s.mark, Mark::Warn, "{}", s.what);
+            assert!(s.what.starts_with("database: size not measured: ") && s.what.contains("openai-rename-backup-1"), "{}", s.what);
+        }
+        // a WAL or snapshots directory that is not there has no bytes
+        let s = size(dir.path());
+        assert_eq!(s.mark, Mark::Ok, "{}", s.what);
+        assert!(s.what.contains("WAL 0 B, snapshots 0 B"), "{}", s.what);
     }
 }
