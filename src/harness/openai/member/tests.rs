@@ -93,8 +93,29 @@ fn member_on_session(
     (OpenAi { cmds: Some(cmds), answers, stop, hint, cut, live, sent: 0, thread: Some(thread) }, events, dir, go)
 }
 
+/// In the child process it starts, true; else runs `test` there alone and
+/// false. A closed engine's file lock lives on in a child another test
+/// thread forks until it execs, so a test that closes its file database
+/// and opens it on a new engine runs where no other test forks (task 1116).
+fn alone(test: &str) -> bool {
+    const CHILD: &str = "COLLAB_TEST_ALONE";
+    if std::env::var_os(CHILD).is_some() {
+        return true;
+    }
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", &format!("harness::openai::member::tests::{test}")])
+        .env(CHILD, "1")
+        .status()
+        .unwrap();
+    assert!(status.success(), "{test} failed in its own process");
+    false
+}
+
 #[test]
 fn a_credential_transition_retries_after_reopen_and_after_rewind() {
+    if !alone("a_credential_transition_retries_after_reopen_and_after_rewind") {
+        return;
+    }
     use super::super::turn::tests::{answer, calls, output, server};
     let dir = tempfile::tempdir().unwrap();
     let dsn = format!("file://{}", dir.path().join("db").display());
@@ -1121,6 +1142,9 @@ fn a_session_begun_on_the_old_prefix_goes_on_with_the_same_bytes() {
 
 #[test]
 fn a_migrated_disk_session_replays_its_raw_items_and_cache_key() {
+    if !alone("a_migrated_disk_session_replays_its_raw_items_and_cache_key") {
+        return;
+    }
     use super::super::turn::tests::{answer, server_on};
     use crate::store::openai_rename;
     let disk = tempfile::tempdir().unwrap();
