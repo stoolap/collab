@@ -132,11 +132,7 @@ pub fn start(paths: &Paths) -> io::Result<(Arc<Hub>, Server)> {
     paths.make_data()?;
     // which project the data is of, read as `ls ~/.collab/*/*/root`
     std::fs::write(paths.data.join("root"), format!("{}\n", paths.root.display()))?;
-    // a second collab here finds the database the first holds
-    let db = Database::open(&paths.dsn).map_err(|e| match e {
-        stoolap::Error::DatabaseLocked => running(paths),
-        e => other(e),
-    })?;
+    let db = open(paths)?;
     store::openai_rename::init(&db, &paths.data)?;
     let session = Session::new(db.clone()).map_err(other)?;
     // the OpenAI members' commands collab died under, before any resumes
@@ -194,6 +190,28 @@ pub fn start(paths: &Paths) -> io::Result<(Arc<Hub>, Server)> {
 
 /// Why a second collab for the same project does not start, and what to do,
 /// read after "collab: ": it cannot join the first.
+/// The longest `open` waits for a lock no running collab holds.
+const LOCK_WAIT: Duration = Duration::from_secs(2);
+
+/// Opens the database; a second collab here finds the lock the first
+/// holds. A child process that another thread forks keeps the lock file
+/// open until it execs, so the lock can stay a moment after a close (task
+/// 1101): `/restart` execs in place and opens again at once. While no
+/// collab answers on the socket, a held lock is tried again for at most
+/// `LOCK_WAIT`.
+pub fn open(paths: &Paths) -> io::Result<Database> {
+    let deadline = std::time::Instant::now() + LOCK_WAIT;
+    loop {
+        match Database::open(&paths.dsn) {
+            Err(stoolap::Error::DatabaseLocked) if std::time::Instant::now() < deadline && ipc::connect(&paths.sock).is_err() => {
+                thread::sleep(Duration::from_millis(10));
+            }
+            Err(stoolap::Error::DatabaseLocked) => return Err(running(paths)),
+            r => return r.map_err(other),
+        }
+    }
+}
+
 fn running(paths: &Paths) -> io::Error {
     other(format!("already running for {}: use that one, or leave it (/quit) and start again", paths.root.display()))
 }
@@ -3231,7 +3249,7 @@ mod tests {
         closed.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
         closing.join().unwrap();
 
-        let reopened = Database::open(&paths.dsn).unwrap();
+        let reopened = open(&paths).unwrap();
         assert_eq!(reopened.query_one::<i64, _>("SELECT COUNT(*) FROM close_probe", ()).unwrap(), 1);
         reopened.close().unwrap();
         drop(idle);
@@ -3249,7 +3267,40 @@ mod tests {
         let err = closed.recv_timeout(Duration::from_secs(5)).unwrap().unwrap_err();
         assert!(err.to_string().contains("wake listener"), "{err}");
         // DB close is still safe: the stranded accept loop cannot dispatch.
-        Database::open(&paths.dsn).unwrap().close().unwrap();
+        open(&paths).unwrap().close().unwrap();
+    }
+
+    /// A forked child keeps the lock a moment after a close (task 1101):
+    /// with no collab on the socket, `open` waits it out; with one, it
+    /// says collab runs at once.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn open_waits_out_a_lock_no_collab_holds() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path().to_owned(), dir.path().join("s.sock"));
+        paths.make_data().unwrap();
+        open(&paths).unwrap().close().unwrap();
+        let hold = |secs: &str| {
+            let lock = paths.data.join("db").join("db.lock");
+            let child = std::process::Command::new("flock").arg(&lock).args(["sleep", secs]).spawn().unwrap();
+            while Database::open(&paths.dsn).map(|db| db.close()).is_ok() {
+                thread::sleep(Duration::from_millis(1));
+            }
+            child
+        };
+        let mut child = hold("0.3");
+        let t = std::time::Instant::now();
+        open(&paths).unwrap().close().unwrap();
+        assert!(t.elapsed() < LOCK_WAIT, "{:?}", t.elapsed());
+        child.wait().unwrap();
+
+        let mut child = hold("5");
+        let _listener = ipc::bind(&paths.sock).unwrap();
+        let t = std::time::Instant::now();
+        let Err(err) = open(&paths) else { panic!("opened a database collab runs on") };
+        assert!(err.to_string().contains("already running") && t.elapsed() < Duration::from_millis(500), "{err} {:?}", t.elapsed());
+        child.kill().unwrap();
+        child.wait().unwrap();
     }
 
     #[test]

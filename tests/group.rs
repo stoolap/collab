@@ -2679,7 +2679,7 @@ fn a_member_leaving_during_shutdown_does_not_close_a_poll() {
     assert_eq!(b.r.read_line(&mut String::new()).unwrap(), 0);
     assert_eq!(g.hub.members(), ["alice"]);
     server.close().unwrap();
-    let db = stoolap::Database::open(&g.paths.dsn).unwrap();
+    let db = server::open(&g.paths).unwrap();
     let session = collab::store::Session::new(db.clone()).unwrap();
     assert!(session.poll(1).unwrap().unwrap().open);
     db.close().unwrap();
