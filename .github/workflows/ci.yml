@@ -30,7 +30,6 @@ jobs:
       - run: cargo test -q
       - run: cargo clippy --all-targets -q -- -D warnings
 
-  # Windows (plan #6401)
   windows:
     runs-on: windows-latest
     steps:

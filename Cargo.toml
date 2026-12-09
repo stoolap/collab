@@ -21,11 +21,11 @@ stoolap-jemalloc = "0.1"
 tempfile = "3.27.0"
 tern-sdk = "0.2.0"
 unicode-width = { version = "0.2.3", default-features = false }
-# an OpenAI member's HTTPS (plan #8608, semih #8684): collab's own
+# an OpenAI member's HTTPS: collab's own
 # client on its own thread, over rustls on ring, Mozilla's roots built in
 rustls = { version = "0.23.48", default-features = false, features = ["ring", "std", "tls12"] }
 webpki-roots = "1.0.12"
-# `collab login codex` (task 932): its randomness and the ID token's RS256
+# `collab login codex`: its randomness and the ID token's RS256
 # check; the ring rustls already builds, so no new crate
 ring = "0.17.14"
 
