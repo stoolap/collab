@@ -1,0 +1,836 @@
+use super::*;
+
+#[test]
+fn a_command_that_only_reads_is_told_from_one_that_writes() {
+    for c in [
+        "cat src/main.rs",
+        "grep -rn 'fn main' src | head -20",
+        "cd src && ls -la; wc -l *.rs",
+        "sed -n '10,40p' src/lib.rs",
+        "git -C ../bob log --oneline -5 && git diff main -- src",
+        "find . -name '*.rs' 2>/dev/null | sort | uniq",
+        "rg foo >&2",
+        "cat <<EOF\nnot a command > x\nEOF",
+        "cargo test -q",
+    ] {
+        assert!(reads_only(c), "{c}");
+    }
+    for c in [
+        "echo hi > notes.txt",
+        "cat a >> b",
+        "sed -i 's/a/b/' f",
+        "sed -n '1w out' f",
+        "find . -name x -delete",
+        "find . -exec rm {} ;",
+        "git commit -m x",
+        "git -c core.x=1 checkout main",
+        "git diff --output=x",
+        "sort -o out in",
+        "uniq in out",
+        "cat $(rm -rf x)",
+        "cat `rm x`",
+        "cargo install ripgrep",
+        "ls; rm -rf target",
+        "cat x | tee y",
+        "sh -c 'cat x'",
+        "xargs rm < list",
+    ] {
+        assert!(!reads_only(c), "{c}");
+    }
+}
+
+#[test]
+fn patch_targets_follow_edit_rules_across_shell_and_direct_calls() {
+    let data = tempfile::tempdir().unwrap();
+    let cwd = data.path().join("worktrees/alice");
+    std::fs::write(data.path().join(FILE), "Write | private.txt | private file\nEdit | local.cfg | config file").unwrap();
+    let check = |tool, command| {
+        let e = serde_json::json!({"cwd":cwd,"tool_name":tool,"tool_input":{"command":command}});
+        hook(data.path(), Some("alice"), &e.to_string())
+    };
+    for header in ["  *** Add File: private.txt", "\t*** Delete File: local.cfg", "*** Move to: private.txt"] {
+        let patch = format!("*** Begin Patch\n{header}\n*** End Patch");
+        assert!(check("apply_patch", serde_json::json!(patch)).is_some());
+        let document = format!(" <<'DOC'\n{patch}\nDOC");
+        assert!(check("Bash", serde_json::json!(format!("cat{document}"))).is_none());
+        for shell in ["bash", "sh", "zsh"] {
+            assert!(check("Bash", serde_json::json!(["env", "A=B", shell, "-c", format!("apply_patch{document}")])).is_some());
+        }
+    }
+    assert!(check("apply_patch", serde_json::json!("*** Update File: notes\n@@\n *** Delete File: private.txt")).is_none());
+    assert!(check("Bash", serde_json::json!(["echo", "a > private.txt"])).is_none());
+}
+
+#[test]
+fn move_lines_checks_edit_rules_for_both_paths() {
+    let data = tempfile::tempdir().unwrap();
+    let cwd = data.path().join("worktrees/alice");
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::write(data.path().join(FILE), "Write | private.txt | private file\nEdit | local.cfg | config file").unwrap();
+    for tool in ["move_lines", "mcp__collab__move_lines"] {
+        let check = |source, target| {
+            refusal(data.path(), Some("alice"), tool, &serde_json::json!({"source":source,"target":target}), &cwd, tool == "move_lines", false)
+        };
+        assert!(check("notes", "other").is_none());
+        assert!(check("private.txt", "other").unwrap().contains("private file"));
+        assert!(check("notes", "local.cfg").unwrap().contains("config file"));
+        assert!(check("notes", "../bob/other").unwrap().contains("not yours to change"));
+    }
+}
+
+#[test]
+fn move_lines_reads_the_mode_and_caller_from_each_hook_event() {
+    let data = tempfile::tempdir().unwrap();
+    let cwd = data.path().join("worktrees/alice");
+    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::write(data.path().join(FILE), "Edit | locked.rs | frozen file").unwrap();
+    // the event as Claude Code 2.1.340 sent it (task 1098's probe)
+    let mut event = serde_json::json!({
+        "session_id": "e9006f37", "prompt_id": "4597bd5a", "permission_mode": "default", "effort": {"level": "medium"},
+        "hook_event_name": "PreToolUse", "tool_name": "mcp__collab__move_lines", "tool_use_id": "toolu_01Fo",
+        "mcp_server": {"name": "collab", "source": "dynamic"}, "cwd": cwd.to_str().unwrap(),
+        "tool_input": {"source": "a.rs", "target": "b.rs"},
+    });
+    let decide = |e: &serde_json::Value| {
+        let out: serde_json::Value = serde_json::from_str(&hook(data.path(), Some("alice"), &e.to_string()).unwrap()).unwrap();
+        let o = &out["hookSpecificOutput"];
+        (o["permissionDecision"].as_str().unwrap().to_owned(), o["permissionDecisionReason"].as_str().unwrap().to_owned())
+    };
+    // each mode that edits asks collab; the mode can change between calls
+    for mode in ["default", "acceptEdits", "auto"] {
+        event["permission_mode"] = mode.into();
+        assert_eq!(decide(&event).0, "ask", "{mode}");
+    }
+    // a rule refuses it as it refuses an Edit of the same path
+    event["tool_input"]["target"] = "locked.rs".into();
+    let edit = serde_json::json!({"tool_name": "Edit", "cwd": cwd.to_str().unwrap(), "tool_input": {"file_path": "locked.rs"}});
+    assert_eq!(decide(&event), decide(&edit));
+    assert!(decide(&event).1.contains("frozen file"));
+    event["tool_input"]["target"] = "b.rs".into();
+    event["permission_mode"] = "plan".into();
+    assert_eq!(decide(&event), ("deny".into(), "collab's rule: Move Lines cannot edit files in plan mode.".into()));
+    event["permission_mode"] = serde_json::Value::Null;
+    assert!(decide(&event).1.contains("verify"));
+    event["permission_mode"] = "auto".into();
+    event["agent_id"] = "a64d6358".into();
+    event["agent_type"] = "general-purpose".into();
+    assert!(decide(&event).1.contains("subagent"));
+    event["session_id"] = serde_json::Value::Null;
+    assert!(decide(&event).1.contains("verified main turn"));
+}
+
+#[test]
+fn codex_shell_workdir_and_terminal_input_follow_group_rules() {
+    let data = tempfile::tempdir().unwrap();
+    let cwd = data.path().join("worktrees/alice");
+    let event = |tool, input| serde_json::json!({"cwd": cwd, "tool_name": tool, "tool_input": input}).to_string();
+    let shell = |dir| event("Bash", serde_json::json!({"command":"touch note", "workdir":dir}));
+    assert!(hook(data.path(), Some("alice"), &shell("../bob")).is_some());
+    assert!(hook(data.path(), Some("alice"), &shell(".")).is_none());
+    std::fs::write(data.path().join(FILE), "Bash | echo | terminal marker").unwrap();
+    let stdin = |chars| event("write_stdin", serde_json::json!({"chars":chars}));
+    assert!(hook(data.path(), Some("alice"), &stdin("echo hello\n")).unwrap().contains("terminal marker"));
+    assert!(hook(data.path(), Some("alice"), &stdin("")).is_none());
+}
+use serde_json::json;
+
+#[test]
+fn a_codex_member_leaves_no_shell_open_to_type_into() {
+    let data = tempfile::tempdir().unwrap();
+    // an OpenAI member's call, as permit.rs asks; Claude Code's through the hook
+    let said = |c: &str, codex: bool| match codex {
+        true => refusal(data.path(), Some("alice"), "Bash", &json!({"command": c}), Path::new("/w"), true, false),
+        false => hook(data.path(), Some("alice"), &json!({"cwd": "/w", "tool_name": "Bash", "tool_input": {"command": c}}).to_string()),
+    };
+    let open = [
+        "sh",
+        "bash -i",
+        "/bin/zsh",
+        "python3",
+        "cd src && python3 -i",
+        "env X=1 node",
+        "bash -c 'sh'",
+        "sh; ls",
+        "sh && true",
+        "sh || :",
+        "exec sh",
+        "python3 -i x.py",
+        "node -i x.js",
+        "bash --rcfile x -i",
+        "echo a | cat; python3",
+        "ed note.txt",
+        "ex -s note.txt",
+        "bash -lc 'ed x'",
+        "sh > /tmp/log",
+        "python3 2>/dev/null",
+        // -VV is a version only to python
+        "bash -VV",
+        "node -VV",
+    ];
+    for c in open {
+        assert!(said(c, true).is_some_and(|m| m.contains("open to type into")), "{c}");
+        assert!(said(c, false).is_none(), "{c} of Claude Code");
+    }
+    // what ends by itself goes on: a script, a -c, a pipe, a heredoc, a version
+    for c in [
+        "sh build.sh",
+        "bash -lc 'cargo test'",
+        "python3 - <<'PY'\nprint(1)\nPY",
+        "echo ls | sh",
+        "python3 < x.py",
+        "python3 --version",
+        "python3 -VV",
+        "python -VV",
+        "python3 -Wignore x.py -i",
+        "ls; sh build.sh && echo ok | sh",
+        "cargo test",
+    ] {
+        assert_eq!(said(c, true), None, "{c}");
+    }
+}
+
+#[test]
+fn a_call_that_holds_a_rule_s_text_is_refused_with_its_words() {
+    let bash = |c: &str| json!({ "command": c });
+    // an older group's rules file, with the substrings it had
+    let old = "Bash | sed -i | not sed\nBash | git stash pop | Never pop";
+    assert_eq!(broken(old, "Bash", &bash("sed -i 's/a/b/' src/x.rs")).as_deref(), Some("not sed"));
+    // reading with sed is no change
+    assert_eq!(broken(old, "Bash", &bash("sed -n 1,20p src/x.rs")), None);
+    // what a quote, a heredoc says is no call of sed: a commit message, a
+    // PR body, a grep's pattern; a call around it still is
+    for c in [
+        "git commit -qm \"hook: no sed -i on files\"",
+        "git add -A && git commit -m 'sed -i is refused'",
+        "gh pr create --title x --body-file - <<EOF\nwhy: sed -i was used\nEOF",
+        "grep -rn \"sed -i\" src",
+        "echo \"use sed -i here\"",
+    ] {
+        assert_eq!(broken(old, "Bash", &bash(c)), None, "{c}");
+    }
+    for c in ["sed  -i x f", "bash -c 'sed -i x f'", "git commit -qm x && sed -i x f", "git stash pop", "cd a; git stash pop"] {
+        assert!(broken(old, "Bash", &bash(c)).is_some(), "{c}");
+    }
+    // only the rule's tool: an edit whose text says "sed -i" goes on
+    assert_eq!(broken(old, "Edit", &json!({ "new_string": "sed -i" })), None);
+    // a new group's file is only how to write one
+    assert_eq!(broken(DEFAULT, "Bash", &bash("sed -i x f")), None);
+    // an empty text refuses every call of its tool; comments are no rules
+    let rules = "# Bash | ls | no\nmcp__collab__wait |  | End your turn instead.";
+    assert_eq!(broken(rules, "mcp__collab__wait", &json!({})).as_deref(), Some("End your turn instead."));
+    assert_eq!(broken(rules, "Bash", &bash("ls")), None);
+}
+
+#[test]
+fn a_file_changed_in_place_or_the_stash_popped_is_refused_however_it_is_written() {
+    for c in [
+        "sed -i 's/a/b/' f",
+        "sed -E -i 's/a/b/' f",
+        "sed -Ei 's/a/b/' f",
+        "sed -ni '1p' f",
+        "sed  -i x f",
+        "sed -e 's/a/b/' -i f",
+        "sed 's/a/b/' -i f",
+        "sed -i.bak x f",
+        "sed --in-place=.bak x f",
+        "gsed -i x f",
+        "/usr/bin/sed -i x f",
+        "perl -pi -e 's/a/b/' f",
+        "perl -i -pe 's/a/b/' f",
+        "perl -0pi -e 's/a/b/' f",
+        "perl -p -i -e x f",
+        "ruby -pi -e x f",
+        "awk -i inplace '{print}' f",
+        "sudo sed -i x f",
+        "command sed -i x f",
+        "env LC_ALL=C sed -i x f",
+        "LC_ALL=C sed -i x f",
+        "find . -name '*.rs' | xargs sed -i x",
+        "bash -c 'sed -i x f'",
+        "sh -c \"perl -pi -e x f\"",
+        "eval \"sed -i x f\"",
+        "cargo fmt && sed -i x f",
+        "git stash pop",
+        "git -C . stash pop",
+        "git -c core.x=y stash pop -q",
+        "cd a; git stash pop",
+        "{ sed -i x f; }",
+        "! sed -i x f",
+        "find . | xargs -I {} sed -i x {}",
+        "xargs -n 1 sed -i x",
+        "timeout 10 sed -i x f",
+        "nice -n 5 perl -pi -e x f",
+        // what find runs, and the stash's top applied or dropped
+        "find . -name '*.rs' -exec sed -i x {} \\;",
+        "find src -type f -execdir perl -pi -e x {} +",
+        "git stash apply && git stash drop",
+        "git stash apply --index",
+        "git stash drop -q",
+    ] {
+        assert!(runs(c, 0).is_some(), "{c}");
+    }
+    assert!(runs("sed -Ei x f", 0).is_some_and(|m| m.contains("not sed in place")));
+    assert!(runs("git -C . stash pop", 0).is_some_and(|m| m.starts_with("Never pop")));
+    for c in [
+        "sed -n 1,20p f",
+        "sed -e 's/i/x/' f",
+        "sed -f script.sed f",
+        "sed -n '/-i/p' f",
+        "grep -rn \"sed -i\" src",
+        "echo \"use sed -i here\"",
+        "git commit -m 'no sed -i'",
+        "perl -ne 'print if /i/' f",
+        "perl -Mstrict -e 'print 1'",
+        "perl -I lib script.pl -i",
+        "ruby -e 'puts 1'",
+        "awk '{print}' f",
+        "git stash push -m wip",
+        "git stash apply abc123",
+        "git log --oneline -i",
+        "rg -i sed src",
+        "grep -n \"fn a\\|\\\"sed -i\\\" x\" src",
+        "find . -name '*.rs' -exec grep -n sed {} +",
+        "find . -exec sed -n 1p {} \\; -print",
+        "git stash drop stash@{1}",
+        "git stash list",
+    ] {
+        assert_eq!(runs(c, 0), None, "{c}");
+    }
+    // an escaped quote does not end a double-quoted word, so what
+    // follows it in the quotes is no redirect
+    let dir = tempfile::tempdir().unwrap();
+    let quoted = "grep -n \"fn a\\|\\\"review\\\" =>\" src/*.rs src/tui/*.rs | head";
+    assert_eq!(redirected(dir.path(), Some("bob"), dir.path(), None, quoted), None);
+    // through the hook, with no rules file
+    let event = json!({ "tool_name": "Bash", "tool_input": { "command": "sed -Ei x f" } }).to_string();
+    assert!(hook(dir.path(), Some("bob"), &event).is_some_and(|o| o.contains("deny") && o.contains("not sed in place")));
+}
+
+#[test]
+fn the_hook_refuses_the_call_a_member_loops_on_and_only_that() {
+    let dir = tempfile::tempdir().unwrap();
+    let event = |c: &str| json!({ "tool_name": "Bash", "tool_input": { "command": c } }).to_string();
+    let key = call_key("Bash", &json!({ "command": "cargo test" }));
+    keep_loop(dir.path(), "bob", Some((&key, "test lexer ... FAILED\nerror"))).unwrap();
+    let out: serde_json::Value = serde_json::from_str(&hook(dir.path(), Some("bob"), &event("cargo test")).unwrap()).unwrap();
+    let why = out["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap();
+    assert!(why.contains("Bash call 3 times in a row") && why.contains("(test lexer ... FAILED error)"), "{why}");
+    // another call, another member, or the loop forgotten: it goes on
+    assert_eq!(hook(dir.path(), Some("bob"), &event("cargo test -q")), None);
+    assert_eq!(hook(dir.path(), Some("alice"), &event("cargo test")), None);
+    keep_loop(dir.path(), "bob", None).unwrap();
+    keep_loop(dir.path(), "bob", None).unwrap();
+    assert_eq!(hook(dir.path(), Some("bob"), &event("cargo test")), None);
+}
+
+#[test]
+fn the_hook_refuses_as_claude_code_reads_it_and_else_says_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let event = json!({ "hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": { "command": "cargo publish" } }).to_string();
+    // no rules file: the call goes on
+    assert_eq!(hook(dir.path(), None, &event), None);
+    std::fs::write(dir.path().join(FILE), "Bash | cargo publish | Never publish: the person releases.").unwrap();
+    let out: serde_json::Value = serde_json::from_str(&hook(dir.path(), None, &event).unwrap()).unwrap();
+    assert_eq!(out["hookSpecificOutput"]["permissionDecision"], "deny");
+    assert!(out["hookSpecificOutput"]["permissionDecisionReason"].as_str().unwrap().starts_with("collab's rule: Never publish"));
+    assert_eq!(hook(dir.path(), None, "not json"), None);
+    // the group's own rule names Edit or Write: an OpenAI member reads its
+    // apply_patch, a Claude Code member as written (task 780)
+    std::fs::write(dir.path().join(FILE), "Bash | sed -i | Change files with your Edit or Write tool, not sed.").unwrap();
+    let input = json!({ "command": "sed -i s/a/b/ /tmp/x" });
+    let openai = refusal(dir.path(), None, "Bash", &input, Path::new(""), true, false).unwrap();
+    assert!(openai.contains("Change files with your apply_patch tool, not sed."), "{openai}");
+    let e = json!({ "tool_name": "Bash", "tool_input": input });
+    let said = hook(dir.path(), None, &e.to_string()).unwrap();
+    assert!(said.contains("Change files with your Edit or Write tool, not sed."), "{said}");
+}
+
+#[test]
+fn a_redirect_or_tee_into_the_worktree_is_a_change_refused() {
+    let data = Path::new("/home/u/.collab/p/1");
+    let cwd = Path::new("/home/u/.collab/p/1/worktrees/bob");
+    let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/home/u")), c);
+    for c in [
+        "cat >> src/x.rs <<EOF\nfn x() {}\nEOF",
+        "echo x > a.txt",
+        "echo x >a.txt",
+        "printf '%s' \"$x\" | tee -a f",
+        "cargo test 2> err.log",
+        "make &> build.log",
+        "cd src && ls; echo y >| ../b.txt",
+        "echo x > /home/u/.collab/p/1/worktrees/bob/c",
+        "echo x > ../../check",
+        "cat <<'EOF' > notes.md\na > b\nEOF",
+        // a cd moves where a relative path is, into the tree too
+        "cd /tmp && cd /home/u/.collab/p/1/worktrees/bob/src && echo x > a.rs",
+        "cd $HOME; echo x > /home/u/.collab/p/1/worktrees/bob/a",
+        "ls # a > b\necho y > c",
+        // a shell's or eval's command, and tee past sudo or command
+        "bash -c 'echo x > src/a.rs'",
+        "eval \"cat a >> b\"",
+        "sh -c \"cd src && tee a.rs\"",
+        "sudo tee src/a.rs",
+        "command tee -a f",
+    ] {
+        assert!(said(c).is_some_and(|m| m.contains("Edit or Write")), "{c}");
+    }
+    for c in [
+        "cargo test 2>&1 | tail -5",
+        "cmd > /dev/null 2>&1",
+        "cargo build >/tmp/out 2>&1",
+        "echo x | tee /tmp/log",
+        "out=$(mktemp); echo x > \"$out\"",
+        "git commit -m \"a > b\"",
+        "echo 'x' >&2",
+        "cat > /tmp/p.rs <<EOF\nlet a = b > c;\necho > here.txt\nEOF\nrustc /tmp/p.rs",
+        "grep -n tee src/x.rs",
+        "cat a <<< \"x > y\"",
+        // where a cd went, and a comment's text
+        "cd /tmp && echo x > out",
+        "cd /tmp/w; cd sub && cargo build > log",
+        "cd $TMPDIR && echo x > out",
+        "cd && echo x > out",
+        "ls # a > b",
+        "echo a#b",
+        "bash -c 'cargo build > /tmp/log 2>&1'",
+        "sudo tee /tmp/x",
+        "bash -c 'cd /tmp && echo x > out'",
+    ] {
+        assert_eq!(said(c), None, "{c}");
+    }
+    // a cp or mv into collab's files or another member's tree, however
+    // it names the target; into its own tree or out of the data it goes on
+    for c in ["cp /tmp/r ../../rules", "mv x ../alice/src/a.rs", "cp -t ../../ x", "cp --target-directory=../alice a", "sudo cp a /home/u/.collab/p/1/check"] {
+        assert!(said(c).is_some_and(|m| m.contains("is collab's")), "{c}");
+    }
+    for c in ["cp /tmp/a src/a.rs", "mv a b", "cp a /tmp/b", "cp ../../check /tmp/c", "git mv a b"] {
+        assert_eq!(said(c), None, "{c}");
+    }
+    // through the hook, as Claude Code gives it
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().join("worktrees/bob");
+    let event = json!({ "tool_name": "Bash", "cwd": cwd, "tool_input": { "command": "echo x >> src/a.rs" } }).to_string();
+    assert!(hook(dir.path(), Some("bob"), &event).is_some_and(|o| o.contains("deny") && o.contains("src/a.rs")));
+}
+
+#[test]
+fn in_collab_s_data_or_another_s_tree_only_a_read_runs() {
+    // Fable via semih #6834 §3: what got through 706's rules
+    let data = Path::new("/home/u/.collab/p/1");
+    let cwd = Path::new("/home/u/.collab/p/1/worktrees/bob");
+    let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/home/u")), c);
+    for c in [
+        "rm ../../rules",
+        "rm -rf ../../db",
+        "truncate -s 0 ../../rules",
+        "install x ../../rules",
+        "ln -sf /tmp/x ../../rules",
+        "rsync -a x ../../rules",
+        "dd if=/tmp/x of=../../rules",
+        "curl -o ../../check https://x/y",
+        "tar -C ../../ -xf /tmp/a.tar",
+        "unzip -d ../../ /tmp/a.zip",
+        "git -C ../alice reset --hard",
+        "git -C ../alice checkout -- .",
+        "cd ../alice && git commit -am x",
+        "git -C ../../main commit -m x",
+        "git worktree remove ../alice --force",
+        "rm -rf ../alice",
+        "cp -t../../ x",
+        "mv ../alice/a.rs /tmp/a.rs",
+        "busybox rm ../../rules",
+        "cd ../../main && cargo fmt",
+        "find ../alice -delete",
+        // 715's review: a branch made, sed's w writing there
+        "git -C ../alice branch foo",
+        "sed -n 'w ../../rules' x",
+        "sed 's/a/b/w ../../rules' x",
+        "cd ../alice && sed -n '1w out' src/a.rs",
+    ] {
+        assert!(said(c).is_some_and(|m| m.contains("is collab's")), "{c}");
+    }
+    // reading there, and building or trying main, goes on
+    for c in [
+        "cat ../../rules",
+        "ls ../alice/src",
+        "grep -rn x ../alice/src | head",
+        "sed -n 1,20p ../alice/src/a.rs",
+        "diff ../alice/src/a.rs src/a.rs",
+        "git -C ../alice log --oneline -3",
+        "git -C ../../main show HEAD:src/a.rs",
+        "cd ../alice && git diff main",
+        "git -C ../alice status -s",
+        "cd ../../main && cargo build --release && cargo test -q",
+        "../../main/target/release/collab help",
+        "taskset -c 0-3 cargo bench --manifest-path ../../main/Cargo.toml",
+        "find ../alice -name '*.rs'",
+        "cp ../alice/a.rs /tmp/a.rs",
+        "rm -rf target/tmp",
+        "git commit -am x",
+        "git -C ../alice branch -a",
+        "git -C ../alice branch --list 'collab/*'",
+        "cd ../alice && cargo fmt --check",
+        "sed -n '/new w/p' ../alice/src/a.rs",
+    ] {
+        assert_eq!(said(c), None, "{c}");
+    }
+    // past the review onto main, and a program named by a variable
+    for c in [
+        "git push origin collab/bob:main",
+        "git push --force origin main",
+        "git push origin +main",
+        "git push -f origin main",
+        "git push origin :main",
+        "gh pr merge 12 --admin",
+        "s=sed; $s -i x f",
+        "busybox sed -i x f",
+    ] {
+        assert!(runs(c, 0).is_some(), "{c}");
+    }
+    for c in ["git push origin main", "git push origin collab/bob", "git push -u origin collab/bob", "gh pr merge 12 --squash", "s=x; $s -i f"] {
+        assert_eq!(runs(c, 0), None, "{c}");
+    }
+}
+
+#[test]
+fn home_and_variables_are_put_in_before_a_path_is_judged() {
+    // Fable via semih #6921 §1: ~ and $HOME, the natural spelling, got through
+    let data = Path::new("/home/u/.collab/p/1");
+    let cwd = Path::new("/home/u/.collab/p/1/worktrees/bob");
+    let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/home/u")), c);
+    for c in [
+        "rm ~/.collab/p/1/rules",
+        "echo x > ~/.collab/p/1/check",
+        "rm $HOME/.collab/p/1/rules",
+        "rm \"$HOME\"/.collab/p/1/rules",
+        "rm ${HOME}/.collab/p/1/rules",
+        "cd ~/.collab/p/1 && rm rules",
+        "cd && rm .collab/p/1/rules",
+        "cd $HOME/.collab/p/1/worktrees/alice && git reset --hard",
+        "GIT_DIR=../alice/.git git reset --hard",
+        "A=../../rules; rm $A",
+        "git branch -D collab/alice",
+        "git update-ref -d refs/heads/collab/alice",
+    ] {
+        assert!(said(c).is_some(), "{c}");
+    }
+    // reads stay, one's own branch and home outside the data too
+    for c in [
+        "awk '{print $1}' ../alice/src/a.rs",
+        "python3 -I /tmp/scan.py ../alice/src/a.rs",
+        "cat ~/.collab/p/1/rules",
+        "rm ~/notes.txt",
+        "cd && ls",
+        "git branch -d collab/bob",
+        "A=/tmp/x; rm $A",
+        "rm $TMPDIR/x",
+    ] {
+        assert_eq!(said(c), None, "{c}");
+    }
+    // awk that writes, a python -c, are no reads
+    for c in ["awk '{print > \"x\"}' ../alice/a.rs", "python3 -c 'print(1)' ../alice/a.rs", "python3 ../alice/x.py"] {
+        assert!(said(c).is_some(), "{c}");
+    }
+}
+
+#[test]
+fn a_scratch_file_in_tmp_and_a_read_of_another_s_tree_go_on() {
+    // Fable via semih #7099 §3: refused, though nothing to review changed
+    for c in ["sed -i 's/a/b/' /tmp/x.txt", "sed -i -e s/a/b/ /tmp/a /tmp/b", "perl -pi -e 's/a/b/' /tmp/x", "sed -n -i.bak 1p /tmp/x"] {
+        assert_eq!(runs(c, 0), None, "{c}");
+    }
+    // one file of the worktree among them, or a script taken for a file, is still a change
+    for c in [
+        "sed -i 's/a/b/' src/a.rs",
+        "sed -i 's/a/b/' /tmp/x src/a.rs",
+        "sed -i /tmp/x",
+        "perl -pi -e 's/a/b/' /tmp/x src/a.rs",
+        "sed -i s/a/b/ /tmp/../home/a.rs",
+    ] {
+        assert!(runs(c, 0).is_some(), "{c}");
+    }
+    let data = Path::new("/home/u/.collab/p/1");
+    let cwd = Path::new("/home/u/.collab/p/1/worktrees/bob");
+    let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/home/u")), c);
+    for c in ["tac ../alice/a.log", "column -t ../alice/a.tsv", "fd rs ../alice", "bat ../alice/src/a.rs", "tr a b < ../alice/a.txt"] {
+        assert_eq!(said(c), None, "{c}");
+    }
+    assert!(said("fd -x rm {} . ../alice").is_some());
+    assert!(said("fd -Hx rm {} . ../alice").is_some());
+    assert!(said("fd -uX rm . ../alice").is_some());
+    assert!(said("fd -H rs ../alice").is_none());
+}
+
+#[test]
+fn what_holds_the_data_main_and_another_s_branch_are_not_moved() {
+    // Fable via semih #7099 §3: what got through 722's rules
+    let data = Path::new("/home/u/.collab/p/1");
+    let cwd = Path::new("/home/u/.collab/p/1/worktrees/bob");
+    let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/home/u")), c);
+    for c in [
+        "rm -rf ~/.collab",
+        "rm -rf ~",
+        "rm -rf $HOME/.collab/p",
+        "cd ~/.collab && rm -rf p",
+        "rm ~/.collab/*/*/rules",
+        "rm -rf ../../..",
+        "D=~/.collab/p/1; rm $D/rules",
+        "D=$HOME/.collab/p/1 && rm $D/rules",
+        "git checkout -B collab/alice",
+        "git switch -C collab/alice",
+        "git checkout -B main",
+        "git update-ref refs/heads/main HEAD",
+        "git branch -f main HEAD",
+        "git branch -m main x",
+    ] {
+        assert!(said(c).is_some(), "{c}");
+    }
+    // one's own branches, a start point, and home outside the data go on
+    for c in [
+        "rm -rf ~/.cache/x",
+        "rm target/*.o",
+        "rm -rf /tmp/a*",
+        "D=~/notes; rm $D/x",
+        "git checkout -b fix main",
+        "git switch -C collab/bob main",
+        "git checkout main -- src/a.rs",
+        "git checkout collab/alice -- src/a.rs",
+        "git branch fix main",
+        "git update-ref refs/heads/collab/bob HEAD",
+        "git branch --contains main",
+    ] {
+        assert_eq!(said(c), None, "{c}");
+    }
+}
+
+/// Windows, where Claude Code's Bash is Git Bash: a path written /c/
+/// and the home as $USERPROFILE reach the data as C:\ does (task 748).
+#[cfg(windows)]
+#[test]
+fn git_bash_s_drive_and_userprofile_reach_the_data() {
+    let data = Path::new(r"C:\Users\u\.collab\p\1");
+    let cwd = Path::new(r"C:\Users\u\.collab\p\1\worktrees\bob");
+    let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new(r"C:\Users\u")), c);
+    for c in [
+        "rm -rf /c/Users/u/.collab",
+        "rm -rf $USERPROFILE/.collab",
+        "rm -rf ${USERPROFILE}/.collab/p",
+        "echo x > /c/Users/u/.collab/p/1/worktrees/alice/a.rs",
+        "D=/c/Users/u/.collab/p/1; rm $D/rules",
+        "rm -rf C:/Users/u/.collab",
+        // NTFS takes a path in any case (alice's 748 nit)
+        "rm -rf /c/users/U/.Collab",
+        "rm -rf c:/USERS/u/.collab/P",
+        r#"echo x > "c:\users\u\.collab\p\1\worktrees\ALICE\a.rs""#,
+    ] {
+        assert!(said(c).is_some(), "{c}");
+    }
+    for c in ["rm -rf /c/Users/u/notes", "echo x > /tmp/a", "rm -rf $USERPROFILE/.cache/x"] {
+        assert_eq!(said(c), None, "{c}");
+    }
+    let edit = |p: &str| closed(data, Some("bob"), cwd, "Edit", &json!({ "file_path": p }));
+    assert!(edit(r"c:\users\u\.collab\p\1\worktrees\Alice\a.rs").is_some());
+    assert!(edit(r"c:\USERS\u\.collab\p\1\rules").is_some());
+    assert_eq!(edit(r"c:\users\u\.collab\p\1\worktrees\BOB\a.rs"), None);
+}
+
+/// A Codex member on Windows runs PowerShell (task 836): its commands
+/// are held as a shell's are, once their \ and $env: are read.
+#[test]
+fn powershell_s_own_commands_are_held_as_a_shell_s() {
+    let data = Path::new("/home/u/.collab/p/1");
+    let cwd = Path::new("/home/u/.collab/p/1/worktrees/bob");
+    let said = |c: &str| redirected(data, Some("bob"), cwd, Some(Path::new("/home/u")), &powershell(c));
+    // collab's data and another's tree: only a read runs
+    for c in [
+        r"Remove-Item ..\..\rules",
+        r"Remove-Item -Recurse -Force ..\alice",
+        r"Set-Content -Path ..\alice\a.rs -Value x",
+        r"Set-Content ..\..\rules x",
+        r"'x' | Out-File -FilePath ..\..\rules",
+        r"Copy-Item a.rs ..\alice\a.rs",
+        r"Move-Item ..\alice\a.rs a.rs",
+        r"New-Item -ItemType Junction -Path up -Target ..\..",
+        r"cmd /c mklink /J up ..\..",
+        r"[IO.File]::WriteAllText('..\..\rules','x')",
+        r"Remove-Item $env:HOME\.collab -Recurse",
+        r"del ..\..\rules",
+    ] {
+        assert!(said(c).is_some(), "{c}");
+    }
+    for c in [
+        r"Get-Content ..\..\rules",
+        r"get-childitem ..\alice\src",
+        r"Select-String x ..\alice\src\a.rs | Select-Object -First 3",
+        r"Test-Path ..\alice\a.rs",
+        r"git -C ..\alice log --oneline -3",
+    ] {
+        assert_eq!(said(c), None, "{c}");
+    }
+    // in its own tree a file is written by apply_patch, not by a cmdlet
+    for c in [
+        "Set-Content note.txt x",
+        "set-content -Value x -Path note.txt",
+        "'x' | Out-File note.txt",
+        "Add-Content -Force note.txt x",
+        r"(Get-Content src\a.rs) -replace 'a','b' | Set-Content src\a.rs",
+        r"echo x > src\note.txt",
+        "git log | Tee-Object -FilePath log.txt",
+    ] {
+        assert!(said(c).is_some_and(|m| m.contains("Change files with")), "{c}");
+    }
+    for c in ["Set-Content /tmp/note.txt x", "'x' | Out-File -FilePath /tmp/x", "Get-Content note.txt", r"cargo test > $env:TEMP\out.txt"] {
+        assert_eq!(said(c), None, "{c}");
+    }
+    assert_eq!(powershell(r"gc $Env:USERPROFILE\.collab\p"), "gc $USERPROFILE/.collab/p");
+    // the group's own rule, written as PowerShell writes it or not
+    let rules = "Bash | Remove-Item build\\out | keep the build\nBash | $env:TOKEN | no token\nBash | Get-Date | no dates";
+    let ruled = |c: &str| ruled(rules, "Bash", &json!({ "command": c }), &json!({ "command": powershell(c) }));
+    assert_eq!(ruled(r"Remove-Item build\out\x.o").as_deref(), Some("keep the build"));
+    assert_eq!(ruled("Remove-Item build/out/x.o").as_deref(), Some("keep the build"));
+    assert_eq!(ruled("Write-Output $env:TOKEN").as_deref(), Some("no token"));
+    assert_eq!(ruled("Get-Date").as_deref(), Some("no dates"));
+    assert_eq!(ruled(r"Remove-Item build\tmp\x.o"), None);
+}
+
+/// The group's own rule, written as PowerShell writes a path or a
+/// variable, holds a Codex member's command through the hook.
+#[cfg(windows)]
+#[test]
+fn a_rule_written_for_powershell_holds_through_the_hook() {
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().join(r"worktrees\bob");
+    std::fs::write(dir.path().join(FILE), "Bash | Remove-Item build\\out | keep the build\nBash | $env:TOKEN | no token\nBash | Get-Date | no dates").unwrap();
+    let said = |c: &str| hook(dir.path(), Some("bob"), &json!({ "tool_name": "Bash", "turn_id": "t", "cwd": cwd, "tool_input": { "command": c } }).to_string());
+    assert!(said(r"Remove-Item build\out\x.o").is_some_and(|o| o.contains("keep the build")));
+    assert!(said("Remove-Item build/out/x.o").is_some_and(|o| o.contains("keep the build")));
+    assert!(said("Write-Output $env:TOKEN").is_some_and(|o| o.contains("no token")));
+    assert!(said("Get-Date").is_some_and(|o| o.contains("no dates")));
+    assert_eq!(said(r"Remove-Item build\tmp\x.o"), None);
+}
+
+/// A junction in its own tree opens nothing past it, as a symlink does
+/// not: Windows makes one with no right a symlink needs (task 836).
+#[cfg(windows)]
+#[test]
+fn a_junction_in_its_own_tree_opens_nothing_past_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let cwd = data.join(r"worktrees\bob");
+    std::fs::create_dir_all(cwd.join("src")).unwrap();
+    std::fs::create_dir_all(data.join(r"worktrees\alice\src")).unwrap();
+    let junction = |name: &str, to: &Path| {
+        let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(cwd.join(name)).arg(to).output().unwrap();
+        assert!(made.status.success(), "{made:?}");
+    };
+    junction("up", data);
+    junction("her", &data.join(r"worktrees\alice"));
+    let edit = |p: &str| closed(data, Some("bob"), &cwd, "Edit", &json!({ "file_path": p }));
+    for p in [r"up\check", r"up\worktrees\alice\a.rs", r"her\a.rs", r"her\src\new.rs", "up/main/new.rs"] {
+        assert!(edit(p).is_some_and(|m| m.contains("is collab's")), "{p}");
+    }
+    for p in [r"up\worktrees\bob\src\a.rs", r"src\a.rs"] {
+        assert_eq!(edit(p), None, "{p}");
+    }
+    let shell = |c: &str| redirected(data, Some("bob"), &cwd, None, &powershell(c));
+    assert!(shell(r"Set-Content up\check x").is_some());
+    assert!(shell(r"Remove-Item her\src\a.rs").is_some());
+    assert!(shell(r"Copy-Item src\a.rs her\a.rs").is_some());
+}
+
+#[test]
+fn a_member_edits_only_its_own_worktree_of_collab_s_data() {
+    let data = Path::new("/home/u/.collab/p/1");
+    let cwd = Path::new("/home/u/.collab/p/1/worktrees/bob");
+    let bob = Some("bob");
+    let edit = |p: &str| closed(data, bob, cwd, "Edit", &json!({ "file_path": p }));
+    // collab's own files, however the path is written, and another's tree
+    for p in ["../../check", "/home/u/.collab/p/1/rules", "src/../../../db/x", "../alice/src/a.rs", "./../../worktrees/bob2/a", "../../main/src/a.rs"] {
+        assert!(edit(p).is_some_and(|m| m.contains("is collab's")), "{p}");
+    }
+    assert!(closed(data, bob, cwd, "NotebookEdit", &json!({ "notebook_path": "../../allowed" })).is_some());
+    assert!(closed(data, bob, cwd, "Write", &json!({ "file_path": "../../check" })).is_some());
+    // its own tree, and what is outside the data, go on; so do other tools
+    for p in ["src/a.rs", "/home/u/.collab/p/1/worktrees/bob/README.md", "/tmp/x", "../../../2/rules"] {
+        assert_eq!(edit(p), None, "{p}");
+    }
+    assert_eq!(closed(data, bob, cwd, "Read", &json!({ "file_path": "../../check" })), None);
+    // its own tree is the one its name gives, not the one it stands in
+    let in_alice = Path::new("/home/u/.collab/p/1/worktrees/alice");
+    assert!(closed(data, bob, in_alice, "Edit", &json!({ "file_path": "src/a.rs" })).is_some());
+    assert!(closed(data, bob, in_alice, "Edit", &json!({ "file_path": "../bob/a.rs" })).is_none());
+    // with no name, an older collab's hook, the tree it stands in
+    assert!(closed(data, None, cwd, "Edit", &json!({ "file_path": "src/a.rs" })).is_none());
+    assert!(closed(data, None, cwd, "Edit", &json!({ "file_path": "../../check" })).is_some());
+    // a member working in the project itself has no tree in the data
+    assert!(closed(data, None, Path::new("/src/p"), "Edit", &json!({ "file_path": "/home/u/.collab/p/1/check" })).is_some());
+    // through the hook, with no rules file
+    let dir = tempfile::tempdir().unwrap();
+    let cwd = dir.path().join("worktrees/bob");
+    let event = json!({ "tool_name": "Edit", "cwd": cwd, "tool_input": { "file_path": "../../check" } }).to_string();
+    assert!(hook(dir.path(), bob, &event).is_some_and(|o| o.contains("deny")));
+}
+
+#[test]
+#[cfg(unix)]
+fn a_symlink_in_its_own_tree_opens_nothing_past_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path();
+    let cwd = data.join("worktrees/bob");
+    std::fs::create_dir_all(cwd.join("src")).unwrap();
+    std::fs::create_dir_all(data.join("worktrees/alice")).unwrap();
+    // `ln -s ../.. up`: the data, through a path in its own tree
+    std::os::unix::fs::symlink("../..", cwd.join("up")).unwrap();
+    std::os::unix::fs::symlink("../alice", cwd.join("her")).unwrap();
+    std::fs::create_dir_all(data.join("worktrees/alice/src")).unwrap();
+    // past a symlink, ../ is the file system's: deep/../a.rs is alice's a.rs
+    std::os::unix::fs::symlink("../alice/src", cwd.join("deep")).unwrap();
+    // a link to what is not there yet: a write through it makes the data's file
+    std::os::unix::fs::symlink("../../rules", cwd.join("ghost")).unwrap();
+    // a loop this cannot follow
+    std::os::unix::fs::symlink("loop", cwd.join("loop")).unwrap();
+    let edit = |p: &str| closed(data, Some("bob"), &cwd, "Edit", &json!({ "file_path": p }));
+    for p in ["up/check", "up/worktrees/alice/a.rs", "her/a.rs", "up/main/src/new.rs", "deep/../a.rs", "ghost", "loop/x", "src/../deep/../b.rs"] {
+        assert!(edit(p).is_some_and(|m| m.contains("is collab's")), "{p}");
+    }
+    // through it back into its own tree, and its own files, go on
+    for p in ["up/worktrees/bob/src/a.rs", "src/a.rs", "src/new/a.rs"] {
+        assert_eq!(edit(p), None, "{p}");
+    }
+    // a redirect through it is refused as the direct path is
+    let bash = |c: &str| redirected(data, Some("bob"), &cwd, None, c);
+    assert!(bash("echo x > up/check").is_some());
+    assert!(bash("cp src/a.rs deep/../a.rs").is_some());
+    assert!(bash("cp src/a.rs ghost").is_some());
+    assert!(bash("cp src/a.rs src/b.rs").is_none());
+}
+
+#[test]
+fn an_openai_member_s_calls_are_held_to_the_same_rules() {
+    // member carol in her worktree, as openai's permit.rs asks
+    let data = Path::new("/tmp/cx/home/repo/c3a62d13");
+    let cwd = data.join("worktrees/carol");
+    let said = |tool: &str, command: &str| refusal(data, Some("carol"), tool, &serde_json::json!({"command": command}), &cwd, true, false);
+    let patch = |p: &str| said("apply_patch", &format!("*** Begin Patch\n{p}\n*** End Patch"));
+    // its own tree's patch and commit go on; moving main is refused
+    assert!(patch("*** Add File: SPIKE.md\n+spike").is_none());
+    assert!(said("Bash", "git add SPIKE.md && git commit -m 'spike commit'").is_none());
+    assert!(said("Bash", "git branch -f main HEAD").is_some());
+    // a patch reaching into collab's data or another's tree, by any of its heads
+    for p in [
+        "*** Add File: ../../rules\n+x",
+        "*** Update File: src/a.rs\n@@\n-a\n+b\n*** Update File: ../alice/src/a.rs\n@@\n-a\n+b",
+        "*** Delete File: /tmp/cx/home/repo/c3a62d13/check",
+        "*** Update File: a.rs\n*** Move to: ../bob/a.rs",
+    ] {
+        assert!(patch(p).is_some(), "{p}");
+    }
+    assert!(patch("*** Update File: src/a.rs\n*** Move to: src/b.rs\n*** Add File: /tmp/x\n+x").is_none());
+    // a shell redirect is Bash, as Claude Code's, and names its edit tool
+    let redirect = said("Bash", "echo hi > notes.txt").unwrap();
+    assert!(redirect.contains("your apply_patch tool") && !redirect.contains("Edit or Write"), "{redirect}");
+    // Claude Code's hook event is named Edit or Write only
+    let event = serde_json::json!({"tool_name": "Bash", "tool_input": {"command": "echo hi > notes.txt"}, "cwd": cwd});
+    let hooked = hook(data, Some("carol"), &event.to_string()).unwrap();
+    assert!(hooked.contains("your Edit or Write tool:") && !hooked.contains("apply_patch"), "{hooked}");
+}
