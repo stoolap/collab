@@ -46,6 +46,26 @@ const WEB_ADD_REFUSAL: &str = "INSERT INTO openai_web (sign_in, state, why) VALU
 const API_SPEND: &str = "SELECT name, model, api, COUNT(*), SUM(input), SUM(CASE WHEN cached > input THEN input ELSE cached END), SUM(output), MAX(input) \
                          FROM openai_requests GROUP BY name, model, api";
 
+/// The tasks not finished.
+macro_rules! held {
+    () => {
+        "SELECT id FROM tasks WHERE status IN ('open', 'claimed', 'review')"
+    };
+}
+const HELD: &str = held!();
+/// The claims, give-backs, dones and send-backs of the tasks not finished,
+/// and of their owners' other tasks since the first of those claims
+/// (Session::held_claims). One read at a start: `messages` has no index
+/// on kind or task, so it scans it.
+const HELD_EVENTS: &str = concat!(
+    "SELECT task, kind, step, actor, whom, at FROM messages WHERE (kind IN ('claim', 'drop', 'done') OR step = 'review.back') AND (task IN (",
+    held!(),
+    ") OR ((actor IN (SELECT owner FROM tasks WHERE status IN ('claimed', 'review')) OR whom IN (SELECT owner FROM tasks WHERE status IN ('claimed', 'review'))) \
+     AND id >= (SELECT MIN(id) FROM messages WHERE kind = 'claim' AND task IN (",
+    held!(),
+    ")))) ORDER BY id"
+);
+
 fn move_openai_rows(table: &str) -> String {
     format!("UPDATE {table} SET session = $1 WHERE session = $2")
 }
@@ -491,7 +511,7 @@ pub struct Session {
     request_move_summary: Statement,
     request_kept: Statement,
     side_refused: Statement,
-    requests_since: Statement,
+    requests_between: Statement,
     requests_in: Statement,
     last_in: Statement,
     set_done_at: Statement,
@@ -506,7 +526,8 @@ pub struct Session {
     metric_all: Statement,
     turn_add: Statement,
     turns_of: Statement,
-    turns_since: Statement,
+    turns_between: Statement,
+    turns_from: Statement,
     turn_base_of: Statement,
     turns_spent: Statement,
     use_add: Statement,
@@ -548,16 +569,35 @@ pub const COST_PART: &str = "cost_part";
 /// COST_PART rows: each one's task, value and route.
 pub type CostParts = Vec<(i64, f64, Paid)>;
 
-/// A claim or a give-back of a task not finished (Session::held_claims).
+/// What came of a task in a HeldClaim.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum HeldKind {
+    Claim,
+    /// Given back or dropped.
+    Drop,
+    Done,
+    /// Sent back to its owner.
+    Back,
+}
+
+pub type At = chrono::DateTime<chrono::Utc>;
+
+/// A turn end: the member's spend in all then, and when.
+pub type TurnEnd = (f64, At);
+
+/// A claim, give-back, done or send-back (Session::held_claims).
 pub struct HeldClaim {
     pub task: i64,
-    /// A claim; else a give-back.
-    pub claim: bool,
+    pub kind: HeldKind,
+    /// Its member: the owner of a task sent back.
     pub who: String,
     pub at: Option<chrono::DateTime<chrono::Utc>>,
-    /// A claim's member's spend in all at its last turn before it; none
-    /// for a give-back or a member with no turn before.
-    pub spent: Option<f64>,
+    /// Its member's last turn end at or before it; none for a member with
+    /// no turn before.
+    pub before: Option<TurnEnd>,
+    /// Its member's first turn end after it: the end of the turn it came
+    /// in; none before a restart ended it.
+    pub after: Option<TurnEnd>,
 }
 
 /// The last successful request of the main conversation.
@@ -740,11 +780,9 @@ impl Session {
             )?,
             request_kept: db.prepare("UPDATE openai_requests SET error = NULL WHERE id = $1 AND kind = 'compact' AND error = 'unkept'")?,
             side_refused: db.prepare("SELECT id FROM openai_requests WHERE session = $1 AND kind = 'btw' AND error = $2 AND turn >= $3 LIMIT 1")?,
-            // from the member's first claim of the task to its done, as its cost
-            requests_since: db.prepare(
-                "SELECT COUNT(*), SUM(input), SUM(cached), SUM(output) FROM openai_requests WHERE name = $1 \
-                 AND at >= (SELECT MIN(at) FROM messages WHERE kind = 'claim' AND task = $2 AND actor = $1) \
-                 AND at <= (SELECT at FROM messages WHERE id = $3)",
+            // a member's between two turn ends, as a task's (task 1103)
+            requests_between: db.prepare(
+                "SELECT COUNT(*), SUM(input), SUM(cached), SUM(output) FROM openai_requests WHERE name = $1 AND at > $2 AND at <= $3",
             )?,
             // the id's range first: the session's index alone reads all its
             // rows, 374 µs at 50k (task 1004)
@@ -780,10 +818,10 @@ impl Session {
             turn_add: db.prepare(
                 "INSERT INTO turns (name, cost, base, context, requests, input, cached, output) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
             )?,
-            // a member's turns from its first claim of the task to now
-            turns_since: db.prepare(
-                "SELECT SUM(requests), SUM(input), SUM(cached), SUM(output) FROM turns WHERE name = $1 \
-                 AND at >= (SELECT MIN(at) FROM messages WHERE kind = 'claim' AND task = $2 AND actor = $1)",
+            turns_between: db.prepare("SELECT SUM(requests), SUM(input), SUM(cached), SUM(output) FROM turns WHERE name = $1 AND at > $2 AND at <= $3")?,
+            // a member's turn ends from the last at or before a time on
+            turns_from: db.prepare(
+                "SELECT cost, at FROM turns WHERE name = $1 AND id >= COALESCE((SELECT MAX(id) FROM turns WHERE name = $1 AND at <= $2), 0) ORDER BY id",
             )?,
             turns_of: db.prepare("SELECT cost, context FROM turns WHERE name = $1 ORDER BY id DESC LIMIT $2")?,
             turn_base_of: db.prepare("SELECT base FROM turns WHERE name = $1 ORDER BY id DESC LIMIT 1")?,
@@ -1441,10 +1479,10 @@ impl Session {
         Ok(Some(if api { Route::Api } else { Route::Plan }))
     }
 
-    /// Member `name`'s requests from its first claim of `task` to its done
-    /// notice `done`: how many, and their input, cached and output tokens.
-    pub fn requests_since(&self, name: &str, task: i64, done: i64) -> Result<[u64; 4]> {
-        sums(self.requests_since.query((name, task, done))?)
+    /// Member `name`'s requests after `from` to `to`: how many, and their
+    /// input, cached and output tokens.
+    pub fn requests_between(&self, name: &str, from: At, to: At) -> Result<[u64; 4]> {
+        sums(self.requests_between.query((name, from, to))?)
     }
 
     /// Whether a side question of `session` from `since` (unix ms) on was
@@ -1722,31 +1760,51 @@ impl Session {
         Ok(if cost < before { 0.0 } else { cost - before })
     }
 
-    /// The claims and give-backs of the tasks not finished, oldest first,
-    /// and the parts kept of those given back (COST_PART): a start
-    /// rebuilds each task's cost from them (task 1093).
+    /// The claims, give-backs, dones and send-backs of the tasks not
+    /// finished, and of the other tasks of their owners since the first of
+    /// those claims, oldest first, each with its member's turn ends around
+    /// it; and the parts kept of those given back (COST_PART): a start
+    /// rebuilds each task's cost from them (tasks 1093, 1103).
     pub fn held_claims(&self) -> Result<(Vec<HeldClaim>, CostParts)> {
-        const HELD: &str = "SELECT id FROM tasks WHERE status IN ('open', 'claimed', 'review')";
-        let mut rows = self.db.query(
-            &format!(
-                "SELECT m.task, m.kind, m.actor, m.at, CASE WHEN m.kind = 'claim' \
-                 THEN (SELECT t.cost FROM turns t WHERE t.name = m.actor AND t.at <= m.at ORDER BY t.id DESC LIMIT 1) END \
-                 FROM messages m WHERE m.kind IN ('claim', 'drop') AND m.task IN ({HELD}) ORDER BY m.id"
-            ),
-            (),
-        )?;
+        let mut rows = self.db.query(HELD_EVENTS, ())?;
         let mut held = Vec::new();
         while rows.advance() {
             let r = rows.current_row();
-            held.push(HeldClaim {
-                task: int(r, 0),
-                claim: text(r, 1) == "claim",
-                who: text(r, 2).to_owned(),
-                at: r.get(3).and_then(Value::as_timestamp),
-                spent: r.get(4).and_then(Value::as_float64),
-            });
+            let kind = match (text(r, 1), text(r, 2)) {
+                ("claim", _) => HeldKind::Claim,
+                ("drop", _) => HeldKind::Drop,
+                ("done", _) => HeldKind::Done,
+                (_, "review.back") => HeldKind::Back,
+                _ => continue,
+            };
+            let who = if kind == HeldKind::Back { text(r, 4) } else { text(r, 3) };
+            held.push(HeldClaim { task: int(r, 0), kind, who: who.to_owned(), at: r.get(5).and_then(Value::as_timestamp), before: None, after: None });
         }
         rows.error().map_or(Ok(()), Err)?;
+        // each member's turn ends from the last before its first event on,
+        // one read each
+        let mut names: Vec<&str> = held.iter().map(|h| h.who.as_str()).collect();
+        names.sort_unstable();
+        names.dedup();
+        let mut ends: HashMap<String, Vec<TurnEnd>> = HashMap::new();
+        for name in names {
+            let Some(first) = held.iter().filter(|h| h.who == name).find_map(|h| h.at) else { continue };
+            let mut rows = self.turns_from.query((name, first))?;
+            let mut mine = Vec::new();
+            while rows.advance() {
+                let r = rows.current_row();
+                if let Some(at) = r.get(1).and_then(Value::as_timestamp) {
+                    mine.push((r.get(0).and_then(Value::as_float64).unwrap_or(0.0), at));
+                }
+            }
+            rows.error().map_or(Ok(()), Err)?;
+            ends.insert(name.to_owned(), mine);
+        }
+        for h in &mut held {
+            let (Some(at), Some(mine)) = (h.at, ends.get(&h.who)) else { continue };
+            let n = mine.partition_point(|t| t.1 <= at);
+            (h.before, h.after) = (n.checked_sub(1).map(|n| mine[n]), mine.get(n).copied());
+        }
         let mut rows = self.db.query(
             &format!("SELECT task, value, note FROM metrics WHERE name = '{COST_PART}' AND author = '{}' AND task IN ({HELD})", crate::hub::SYSTEM),
             (),
@@ -1759,10 +1817,10 @@ impl Session {
         rows.error().map_or(Ok((held, parts)), Err)
     }
 
-    /// What member `name`'s turns used from its first claim of `task` to
-    /// now, as requests_since counts an OpenAI member's requests.
-    pub fn turns_since(&self, name: &str, task: i64) -> Result<[u64; 4]> {
-        sums(self.turns_since.query((name, task))?)
+    /// What member `name`'s turns ended after `from` to `to` used, as
+    /// requests_between counts an OpenAI member's requests.
+    pub fn turns_between(&self, name: &str, from: At, to: At) -> Result<[u64; 4]> {
+        sums(self.turns_between.query((name, from, to))?)
     }
 
     /// What member `name` had spent in the sessions it left, as its last
@@ -2218,6 +2276,53 @@ fn about(r: &Row, i: usize) -> About {
 mod tests {
     use super::*;
 
+    /// What a start's read of the held tasks' history costs (task 1103):
+    /// 100,000 messages, a tenth of them claims, dones, send-backs and
+    /// give-backs of 2,000 tasks, 20 of them not finished, by 4 members
+    /// with 5,000 turns. N=0 gives the setup alone.
+    #[test]
+    #[ignore]
+    fn held_claims_cost() {
+        use std::sync::atomic::Ordering::Relaxed;
+        let n = std::env::var("N").ok().and_then(|n| n.parse().ok()).unwrap_or(20u64);
+        let db = Database::open_in_memory().unwrap();
+        init_schema(&db).unwrap();
+        let s = Session::new(db.clone()).unwrap();
+        let who = ["ann", "bob", "cid", "dee"];
+        db.execute("BEGIN", ()).unwrap();
+        for id in 1..=2000_i64 {
+            let status = if id > 1980 { "claimed" } else { "done" };
+            db.execute("INSERT INTO tasks (id, title, status, owner, author) VALUES ($1, 't', $2, $3, 'eve')", (id, status, who[id as usize % 4])).unwrap();
+        }
+        let insert = db.prepare("INSERT INTO messages (id, author, kind, body, actor, task, step, whom) VALUES ($1, $2, $3, 'b', $4, $5, $6, $7)").unwrap();
+        for id in 1..=100_000_i64 {
+            let task = id / 50 + 1;
+            let member = who[task as usize % 4];
+            let (kind, step, actor, whom) = match id % 50 {
+                0 => ("claim", None, member, None),
+                10 => ("done", Some("done.review"), member, None),
+                20 => ("review", Some("review.back"), "eve", Some(member)),
+                30 => ("done", Some("done.review"), member, None),
+                40 if id % 7 == 0 => ("drop", Some("drop.give"), member, None),
+                _ => ("say", None, "eve", None),
+            };
+            insert.execute((id, "collab", kind, actor, task, step, whom)).unwrap();
+        }
+        for t in 0..5000 {
+            s.add_turn(who[t % 4], t as f64, 0.0, 0, [1, 1, 1, 1]).unwrap();
+        }
+        db.execute("COMMIT", ()).unwrap();
+        let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+        let start = std::time::Instant::now();
+        let mut events = 0;
+        for _ in 0..n {
+            events = s.held_claims().unwrap().0.len();
+        }
+        let took = start.elapsed() / n.max(1) as u32;
+        let (allocs, bytes) = ((crate::ALLOCS.load(Relaxed) - allocs) / n.max(1), (crate::ALLOC_BYTES.load(Relaxed) - bytes) / n.max(1));
+        println!("held_claims: {events} events, {allocs} allocations, {bytes} bytes, {took:?} per start");
+    }
+
     #[test]
     fn an_openai_call_is_kept_from_its_start_to_its_result() {
         let db = Database::open_in_memory().unwrap();
@@ -2515,10 +2620,10 @@ mod tests {
         assert_eq!(read("SELECT value FROM metrics_uncorrected ORDER BY id"), [4.0, 1.5, 2.5, 6.75, 99.0]);
         // the turns kept before their tokens were count none, a new one its
         // own (task 952)
-        db.execute("INSERT INTO messages (id, author, kind, body, actor, task) VALUES (3, 'collab', 'claim', 'c', 'alice', 8)", ()).unwrap();
         let s = Session::new(db.clone()).unwrap();
         s.add_turn("alice", 13.0, 0.0, 0, [2, 300, 200, 30]).unwrap();
-        assert_eq!(s.turns_since("alice", 8).unwrap(), [2, 300, 200, 30]);
+        let day = chrono::Duration::days(1);
+        assert_eq!(s.turns_between("alice", chrono::Utc::now() - day, chrono::Utc::now() + day).unwrap(), [2, 300, 200, 30]);
         // a database new to collab has nothing to correct
         let db = Database::open_in_memory().unwrap();
         init_schema(&db).unwrap();

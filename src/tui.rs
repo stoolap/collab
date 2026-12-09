@@ -39,7 +39,7 @@ use crate::harness;
 use crate::hub::{self, About, Hub, Posted, Role, SYSTEM, cut, elapsed, for_each_mention, valid_name};
 use crate::paths::Paths;
 use crate::prompt::Prompt;
-use crate::store::{Paid, Refusal};
+use crate::store::{self, HeldKind, Paid, Refusal};
 use crate::{md, server};
 
 mod ci;
@@ -748,6 +748,13 @@ struct App {
     /// Each member's way to pay at its last look and how many times it
     /// changed (App::paid_now, task 1094).
     paying: HashMap<String, (Paid, u32)>,
+    /// Counts the times a part became its member's work (Part::order).
+    works: u64,
+    /// Members whose turn has a done or a give-back: what they work on
+    /// next starts at that turn's end (App::work_on).
+    leaving: Vec<String>,
+    /// Each member's last turn end in this run.
+    ended: HashMap<String, store::At>,
     /// What all the members had spent at the last merge: the next one
     /// keeps what the group spent since.
     spent_merged: f64,
@@ -846,27 +853,77 @@ struct Claim {
 /// A part's dollars and how they were paid.
 type Priced = (f64, Paid);
 
-/// An owner's hold of a task, from its claim.
+/// An owner's hold of a task, from its claim. A member's turn goes to one
+/// task: the one it works on, which it claimed or had sent back last of
+/// those it holds not in review; the others wait (task 1103).
 struct Part {
     who: String,
-    /// What it had spent in all at its claim.
+    /// What it had spent in all at its claim, less what it spent while the
+    /// part waited.
     since: f64,
     /// How it paid then, and how many times its way to pay had changed
     /// (App::paid_now): a change since makes the part Mixed (task 1094).
     paid: (Paid, u32),
+    /// What its member had spent in all when the part began to wait; none
+    /// while its member works on it.
+    waits: Option<f64>,
+    /// Done and in review: it waits until sent back.
+    done: bool,
+    /// When it last became its member's work, of App::works: the last one
+    /// held not in review is.
+    order: u64,
+    /// The turn ends between which its member worked on it, the last open
+    /// while it does: its tokens (task 1103).
+    spans: Vec<(store::At, Option<store::At>)>,
 }
 
 impl Part {
+    /// A part from a claim at `spent`, waiting until App::work_on.
+    fn new(who: &str, spent: f64, paid: (Paid, u32), order: u64) -> Self {
+        Part { who: who.to_owned(), since: spent, paid, waits: Some(spent), done: false, order, spans: Vec::new() }
+    }
+
     /// How it was paid, with its member paying as `now` (App::paid_now).
     fn paid(&self, now: (Paid, u32)) -> Paid {
-        if self.paid.1 == now.1 { self.paid.0 } else { self.paid.0.and(now.0).and(Paid::Mixed) }
+        paid_as(self.paid, now)
+    }
+
+    /// What its member spent on it, with its member's spend in all at
+    /// `spent`.
+    fn spent(&self, spent: f64) -> f64 {
+        self.waits.unwrap_or(spent) - self.since
+    }
+
+    /// It waits from the turn end at `spent`, `at`.
+    fn wait(&mut self, (spent, at): store::TurnEnd) {
+        if self.waits.is_none() {
+            self.waits = Some(spent);
+            if let Some(span) = self.spans.last_mut() {
+                span.1 = Some(at);
+            }
+        }
+    }
+
+    /// Its member works on it from the turn end at `spent`, `at`.
+    fn go_on(&mut self, (spent, at): store::TurnEnd) {
+        if let Some(waited) = self.waits.take() {
+            self.since += spent - waited;
+            self.spans.push((at, None));
+        }
     }
 }
 
-/// What a member spent from `since` to `spent`: none on a plan with no
-/// dollars for it, as a $0 would pull the budget's median down.
-fn part(spent: f64, since: f64, on_plan: bool) -> Option<f64> {
-    let part = (spent - since).max(0.0);
+/// How a part was paid that began paying as `was`, its member paying as
+/// `now` (App::paid_now): a change between makes it Mixed (task 1094).
+fn paid_as(was: (Paid, u32), now: (Paid, u32)) -> Paid {
+    if was.1 == now.1 { was.0 } else { was.0.and(now.0).and(Paid::Mixed) }
+}
+
+/// What a member spent on a part, its spend in all at `spent`: none on a
+/// plan with no dollars for it, as a $0 would pull the budget's median
+/// down.
+fn part(p: &Part, spent: f64, on_plan: bool) -> Option<f64> {
+    let part = p.spent(spent).max(0.0);
     (!on_plan || part >= 0.005).then_some(part)
 }
 
@@ -1310,6 +1367,9 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         given: Vec::new(),
         due: Vec::new(),
         paying: HashMap::new(),
+        works: 0,
+        leaving: Vec::new(),
+        ended: HashMap::new(),
         spent_merged,
         checked: None,
         reading_git: false,
@@ -2941,6 +3001,14 @@ impl App {
     /// 14m · $1.20").
     fn receipt(&mut self, ix: usize, p: &Posted) {
         use std::fmt::Write as _;
+        if p.kind == "review" {
+            if p.about.step.as_deref() == Some("review.back")
+                && let (Some(owner), Some(id)) = (p.about.whom.as_deref(), p.about.task)
+            {
+                self.sent_back(owner, id);
+            }
+            return;
+        }
         let Some(who) = actor(p) else { return };
         let verb = match p.kind.as_str() {
             "claim" => "claimed task ",
@@ -2963,6 +3031,12 @@ impl App {
                 // one removed left no turn end: its part is not known
                 if idle {
                     self.end_parts(who, (!removed).then_some(spent), on_plan);
+                    let end = self.turn_end(who, spent);
+                    self.work_on(who, end);
+                } else if !self.leaving.iter().any(|w| w == who) {
+                    // its turn is the task's: what it works on next
+                    // starts at its end
+                    self.leaving.push(who.to_owned());
                 }
             }
             return;
@@ -2971,14 +3045,39 @@ impl App {
             // a task sent back and claimed again keeps its first clock;
             // a new owner's spend counts from its own claim
             let paid = self.paid_now(who);
+            self.works += 1;
+            let order = self.works;
             let c = self.claims.entry(id).or_insert_with(|| Claim { at: Some(Instant::now()), ..Claim::default() });
-            if c.owner.as_ref().is_none_or(|o| o.who != who)
-                && let Some(before) = c.owner.replace(Part { who: who.to_owned(), since: spent, paid })
-            {
-                // a give-back not seen: its part ends with its turn
-                self.given.push((id, before));
+            match c.owner.as_mut() {
+                Some(o) if o.who == who => (o.order, o.done) = (order, false),
+                _ => {
+                    if let Some(before) = c.owner.replace(Part::new(who, spent, paid, order)) {
+                        // a give-back not seen: its part ends with its turn
+                        self.given.push((id, before));
+                    }
+                }
+            }
+            // a turn with a done or a give-back is theirs
+            if !self.leaving.iter().any(|w| w == who) {
+                let end = self.turn_end(who, spent);
+                self.work_on(who, end);
             }
             return;
+        }
+        // the turn it is done in is the task's, and what it works on next
+        // starts at that turn's end
+        if !self.leaving.iter().any(|w| w == who) {
+            if let Some(o) = self.claims.get_mut(&id).and_then(|c| c.owner.as_mut()).filter(|o| o.who == who) {
+                self.works += 1;
+                o.order = self.works;
+            }
+            let end = self.turn_end(who, spent);
+            self.work_on(who, end);
+            self.leaving.push(who.to_owned());
+        }
+        // in review: it waits from that turn's end, unless sent back
+        if let Some(o) = self.claims.get_mut(&id).and_then(|c| c.owner.as_mut()).filter(|o| o.who == who) {
+            o.done = true;
         }
         let mut line = String::new();
         // the change from where it parts from the checkout
@@ -3017,20 +3116,67 @@ impl App {
         let now = (Instant::now(), chrono::Utc::now());
         // each task's give-backs less its parts kept
         let mut open: HashMap<i64, i64> = HashMap::new();
+        // as receipt does: a member whose turn had a done or a give-back
+        // works on what is next from that turn's end, if one was kept
+        let mut leaving: HashMap<String, Option<store::TurnEnd>> = HashMap::new();
         for h in held {
+            // a member with no turn before had spent nothing
+            let before = h.before.unwrap_or((0.0, h.at.unwrap_or(now.1)));
+            if let Some(end) = leaving.get(&h.who).copied()
+                && end.is_none_or(|e| e.1 <= before.1)
+            {
+                leaving.remove(&h.who);
+                self.work_on(&h.who, end.unwrap_or(before));
+            }
+            let leaves = leaving.contains_key(&h.who);
+            self.works += 1;
+            let order = self.works;
             let c = self
                 .claims
                 .entry(h.task)
                 .or_insert_with(|| Claim { at: h.at.and_then(|at| now.0.checked_sub((now.1 - at).to_std().ok()?)), ..Claim::default() });
-            let gave = if h.claim {
-                // a member with no turn before its claim had spent nothing;
-                // how it paid then is not kept (task 1094)
-                c.owner.as_ref().is_none_or(|o| o.who != h.who)
-                    && c.owner.replace(Part { who: h.who, since: h.spent.unwrap_or(0.0), paid: (Paid::Unknown, 0) }).is_some()
-            } else {
-                c.owner.take_if(|o| o.who == h.who).is_some()
-            };
+            let mine = c.owner.as_mut().filter(|o| o.who == h.who);
+            let mut gave = false;
+            match h.kind {
+                HeldKind::Claim => match mine {
+                    Some(o) => (o.order, o.done) = (order, false),
+                    // how it paid then is not kept (task 1094)
+                    None => gave = c.owner.replace(Part::new(&h.who, before.0, (Paid::Unknown, 0), order)).is_some(),
+                },
+                HeldKind::Back => {
+                    if let Some(o) = mine {
+                        (o.order, o.done) = (order, false);
+                    }
+                }
+                HeldKind::Done => {
+                    if let Some(o) = mine
+                        && !leaves
+                    {
+                        o.order = order;
+                    }
+                }
+                HeldKind::Drop => gave = c.owner.take_if(|o| o.who == h.who).is_some(),
+            }
             *open.entry(h.task).or_default() += i64::from(gave);
+            // a give-back's turn goes on as it was until its end
+            if !leaves && h.kind != HeldKind::Drop {
+                self.work_on(&h.who, before);
+            }
+            if h.kind == HeldKind::Done
+                && let Some(o) = self.claims.get_mut(&h.task).and_then(|c| c.owner.as_mut()).filter(|o| o.who == h.who)
+            {
+                o.done = true;
+            }
+            if matches!(h.kind, HeldKind::Done | HeldKind::Drop) && !leaves {
+                leaving.insert(h.who, h.after);
+            }
+        }
+        for (who, end) in leaving {
+            match end {
+                Some(end) => self.work_on(&who, end),
+                // its turn ends in this run
+                None => self.leaving.push(who),
+            }
         }
         for (task, value, paid) in parts {
             if let Some(c) = self.claims.get_mut(&task) {
@@ -3060,7 +3206,7 @@ impl App {
         self.given = rest;
         for (id, given) in mine {
             let c = self.claims.entry(id).or_default();
-            match spent.and_then(|spent| part(spent, given.since, on_plan)) {
+            match spent.and_then(|spent| part(&given, spent, on_plan)) {
                 Some(part) => {
                     let paid = given.paid(now);
                     c.earlier += part;
@@ -3133,19 +3279,50 @@ impl App {
     fn task_cost(&mut self, id: i64, who: &str) -> Option<Priced> {
         let mut gave = Vec::new();
         for (_, given) in self.given.iter().filter(|g| g.0 == id) {
-            gave.push((given.who.clone(), given.since, given.paid));
+            gave.push((given.who.clone(), given.spent(spent_by(&self.agents, &given.who)?), given.paid));
         }
         let now = self.paid_now(who);
         let c = self.claims.get(&id).filter(|c| !c.unknown)?;
         let owner = c.owner.as_ref().filter(|o| o.who == who)?;
-        let mut cost = c.earlier + spent_by(&self.agents, who)? - owner.since;
+        let mut cost = c.earlier + owner.spent(spent_by(&self.agents, who)?);
         let mut paid = c.paid.map_or(owner.paid(now), |p| p.and(owner.paid(now)));
-        for (giver, since, was) in gave {
-            cost += spent_by(&self.agents, &giver)? - since;
-            let part = Part { who: giver, since, paid: was };
-            paid = paid.and(part.paid(self.paid_now(&part.who)));
+        for (giver, spent, was) in gave {
+            cost += spent;
+            paid = paid.and(paid_as(was, self.paid_now(&giver)));
         }
         Some((cost, paid))
+    }
+
+    /// Member `who`'s last turn end in this run, at its spend in all
+    /// `spent`: now, when none.
+    fn turn_end(&self, who: &str, spent: f64) -> store::TurnEnd {
+        (spent, self.ended.get(who).copied().unwrap_or_else(chrono::Utc::now))
+    }
+
+    /// Member `who` works on the part it holds not in review that it
+    /// claimed or had sent back last, from the turn end `end`; its other
+    /// parts wait from there (task 1103).
+    fn work_on(&mut self, who: &str, end: store::TurnEnd) {
+        let mine = || self.claims.values().filter_map(|c| c.owner.as_ref()).filter(|o| o.who == who);
+        let work = mine().filter(|o| !o.done).map(|o| o.order).max();
+        for o in self.claims.values_mut().filter_map(|c| c.owner.as_mut()).filter(|o| o.who == who) {
+            if Some(o.order) == work { o.go_on(end) } else { o.wait(end) }
+        }
+    }
+
+    /// Task `id` sent back to its owner `who`: it works on it again, from
+    /// its last turn end or, in a turn with a done or a give-back, from
+    /// that turn's end (task 1103).
+    fn sent_back(&mut self, who: &str, id: i64) {
+        let Some(o) = self.claims.get_mut(&id).and_then(|c| c.owner.as_mut()).filter(|o| o.who == who) else { return };
+        self.works += 1;
+        (o.order, o.done) = (self.works, false);
+        if !self.leaving.iter().any(|w| w == who)
+            && let Some(spent) = spent_by(&self.agents, who)
+        {
+            let end = self.turn_end(who, spent);
+            self.work_on(who, end);
+        }
     }
 
     /// A plan's member `i`: what openai_requests holds of its session, its
@@ -3179,6 +3356,9 @@ impl App {
         let name = &a.name;
         match self.hub.write(|s| s.add_turn(name, spent, base, context, used)) {
             Ok(turn) => {
+                // after the turn's own time: a task's tokens are the turns
+                // after one of its member's turn ends (task 1103)
+                self.ended.insert(name.clone(), chrono::Utc::now());
                 // a new day: the window moves on in memory, the days
                 // skipped at $0
                 let today = chrono::Local::now().date_naive();
@@ -3207,23 +3387,45 @@ impl App {
         self.end_parts(who, Some(spent), on_plan);
         let (mine, rest) = std::mem::take(&mut self.unpriced).into_iter().partition(|u| u.0 == who);
         self.unpriced = rest;
+        // now, read once and only when used, as most turn ends have no
+        // done: a process that ended keeps no turn end
+        let mut now_at = None;
+        let mut at = || *now_at.get_or_insert_with(chrono::Utc::now);
         for (_, id, ix, post) in mine {
-            // its tokens: an OpenAI member's requests to the done, and the
-            // turns of Claude Code and Codex, as one sum when it moved
-            // between them in the task
-            if let Ok((openai, turns)) = self.hub.read(|s| stoolap::Result::Ok((s.requests_since(who, id, post)?, s.turns_since(who, id)?))) {
-                let _ = used(&self.hub, id, [0, 1, 2, 3].map(|k| openai[k] + turns[k]));
-            }
             // its own part, fixed now: what the owners before gave back
             // may end later; a claim before collab started has none known.
             // What one moved to a plan spent on the task before the move
             // is its part still.
             let Some(owner) = self.claims.get(&id).and_then(|c| c.owner.as_ref()).filter(|o| o.who == who) else { continue };
-            let own = part(spent, owner.since, on_plan).map(|own| (own, owner.paid(now)));
+            // its tokens in the turns it worked on it, as its dollars: an
+            // OpenAI member's requests and the turns of Claude Code and
+            // Codex, as one sum when it moved between them in the task
+            let to = at();
+            let spans: Vec<_> = owner.spans.iter().map(|&(from, upto)| (from, upto.unwrap_or(to))).collect();
+            let own = part(owner, spent, on_plan).map(|own| (own, owner.paid(now)));
+            let sum = self.hub.read(|s| {
+                let mut sum = [0; 4];
+                for &(from, to) in &spans {
+                    let (openai, turns) = (s.requests_between(who, from, to)?, s.turns_between(who, from, to)?);
+                    for k in 0..4 {
+                        sum[k] += openai[k] + turns[k];
+                    }
+                }
+                stoolap::Result::Ok(sum)
+            });
+            if let Ok(sum) = sum {
+                let _ = used(&self.hub, id, sum);
+            }
             self.due.push((id, ix, post, own));
             if !self.given.iter().any(|g| g.0 == id) {
                 self.priced(id);
             }
+        }
+        // a turn with a done or a give-back was its task's: what it works
+        // on next starts at its end
+        if let Some(k) = self.leaving.iter().position(|w| w == who) {
+            self.leaving.swap_remove(k);
+            self.work_on(who, (spent, at()));
         }
     }
 
@@ -10348,6 +10550,9 @@ impl App {
             given: Vec::new(),
             due: Vec::new(),
             paying: HashMap::new(),
+            works: 0,
+            leaving: Vec::new(),
+            ended: HashMap::new(),
             spent_merged: 0.0,
             checked: None,
             reading_git: false,

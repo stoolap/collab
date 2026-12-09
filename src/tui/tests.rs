@@ -1059,6 +1059,13 @@ fn a_key_in_a_call_its_result_or_a_members_text_is_hidden_on_screen() {
     assert_eq!((app.entries[ix].text.as_str(), app.entries[ix].detail.contains(key)), ("@bob use ghp_…[secret]", true));
 }
 
+/// A part its member works on, from its spend in all at `since`.
+fn working(who: &str, since: f64, paid: (Paid, u32)) -> Part {
+    let mut part = Part::new(who, since, paid, 0);
+    part.waits = None;
+    part
+}
+
 #[test]
 fn a_held_task_past_three_times_the_median_cost_tells_its_owner_once() {
     let mut app = app();
@@ -1068,7 +1075,7 @@ fn a_held_task_past_three_times_the_median_cost_tells_its_owner_once() {
     app.hub.write(|s| s.claim(6, "alice", &mut String::new())).unwrap();
     // on a plan, as the tasks weighed
     app.agents[0].init = Some(agents::Init { key_source: "none".into(), ..Default::default() });
-    app.claims.insert(6, Claim { owner: Some(Part { who: "alice".into(), since: 0.5, paid: (Paid::Plan, 0) }), ..Claim::default() });
+    app.claims.insert(6, Claim { owner: Some(working("alice", 0.5, (Paid::Plan, 0))), ..Claim::default() });
     let end = |app: &mut App, cost| app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost, window: 0, error: String::new() });
     let told = |app: &App| {
         let mut out = String::new();
@@ -1164,7 +1171,7 @@ fn a_budget_weighs_a_member_by_the_tasks_paid_as_it_pays() {
     // on a key, as at its claim: four of collab's rows paid so are too few
     app.agents[0].init = Some(agents::Init { key_source: "ANTHROPIC_API_KEY".into(), ..Default::default() });
     let paid = app.paid_now("alice");
-    app.claims.insert(21, Claim { owner: Some(Part { who: "alice".into(), since: 0.0, paid }), ..Claim::default() });
+    app.claims.insert(21, Claim { owner: Some(working("alice", 0.0, paid)), ..Claim::default() });
     end(&mut app, 10.5);
     assert_eq!(told(&app), 0);
     app.hub.add_metric(20, SYSTEM, "cost", 1.0, Some("$"), None, Some("api")).unwrap();
@@ -1194,8 +1201,7 @@ fn a_held_task_paid_two_ways_is_over_no_budget() {
         end(&mut app, 0.0);
         let at = app.paying["alice"];
         let earlier_cost = if earlier.is_some() { 10.0 } else { 0.0 };
-        app.claims
-            .insert(6, Claim { owner: Some(Part { who: "alice".into(), since: 0.0, paid: at }), earlier: earlier_cost, paid: earlier, ..Claim::default() });
+        app.claims.insert(6, Claim { owner: Some(working("alice", 0.0, at)), earlier: earlier_cost, paid: earlier, ..Claim::default() });
         // on a key now, $10.10 in all past 3 × $1
         pays(&mut app, "ANTHROPIC_API_KEY");
         end(&mut app, if moved { 10.1 } else { 0.1 });
@@ -1419,7 +1425,7 @@ fn budget_cost() {
     app.hub.add_task("t", "carol", None, &[], i64::MAX, &mut String::new()).unwrap();
     app.hub.write(|s| s.claim(1, "alice", &mut String::new())).unwrap();
     app.agents[0].init = Some(agents::Init { key_source: "none".into(), ..Default::default() });
-    app.claims.insert(1, Claim { owner: Some(Part { who: "alice".into(), since: 0.0, paid: (Paid::Plan, 0) }), ..Claim::default() });
+    app.claims.insert(1, Claim { owner: Some(working("alice", 0.0, (Paid::Plan, 0))), ..Claim::default() });
     let n = env("N", 20);
     let load = std::env::var("PART").as_deref() == Ok("load");
     let mut all = Vec::new();
@@ -1436,6 +1442,222 @@ fn budget_cost() {
     let took = start.elapsed() / n.max(1) as u32;
     let (allocs, bytes) = ((crate::ALLOCS.load(Relaxed) - allocs) / n.max(1), (crate::ALLOC_BYTES.load(Relaxed) - bytes) / n.max(1));
     println!("{}: {allocs} allocations, {bytes} bytes, {took:?} per call", if load { "load" } else { "budget" });
+}
+
+/// One member, alice, and its tasks, for the tests of task 1103: its
+/// notices kept as the server keeps them and shown, apart in time from
+/// its turns.
+struct Works {
+    app: App,
+    /// alice's spend in all.
+    spent: f64,
+    /// Its spend at its first claim.
+    first: Option<f64>,
+}
+
+impl Works {
+    fn new(tasks: i64) -> Self {
+        let app = App::offline(&["alice"]);
+        for n in 1..=tasks {
+            app.hub.add_task(&format!("t{n}"), "carol", None, &[], i64::MAX, &mut String::new()).unwrap();
+        }
+        Works { app, spent: 0.0, first: None }
+    }
+
+    /// A notice of `kind` about task `id`; "back" is bob's send-back.
+    fn notice(&mut self, kind: &str, id: i64) {
+        thread::sleep(Duration::from_millis(3));
+        let (kind, about) = match kind {
+            "back" => ("review", About { whom: Some("alice".into()), ..About::of("bob", Some(id), Some("review.back")) }),
+            _ => (kind, About::of("alice", Some(id), None)),
+        };
+        if kind == "claim" {
+            self.first.get_or_insert(self.spent);
+        }
+        let body = format!("{kind} task {id}");
+        let id = self.app.hub.notice_to(kind, &body, None, about.clone()).unwrap();
+        self.app.posted(Posted { id, author: SYSTEM.into(), kind: kind.into(), body, mentions: Vec::new(), about });
+        thread::sleep(Duration::from_millis(3));
+    }
+
+    /// Its turn starts: notices come in it.
+    fn turn(&mut self) {
+        self.app.agents[0].status = Status::Working;
+    }
+
+    /// Its turn ends with `cost` more spent and one request.
+    fn end(&mut self, cost: f64) {
+        self.spent += cost;
+        self.app.agents[0].status = Status::Idle;
+        self.app.agent_event(0, AgentEvent::Used([1, 10, 0, 1]));
+        self.app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: self.spent, window: 0, error: String::new() });
+    }
+
+    /// collab starts again: it reads the parts back.
+    fn restart(&mut self) {
+        (self.app.claims, self.app.given, self.app.due, self.app.leaving, self.app.ended) = Default::default();
+        self.app.reclaim();
+    }
+
+    /// What each task alice holds or held has cost so far.
+    fn costs(&self) -> Vec<(i64, f64)> {
+        let given = |id| self.app.given.iter().filter(|g| g.0 == id).map(|g| g.1.spent(self.spent)).sum::<f64>();
+        let mut out: Vec<_> =
+            self.app.claims.iter().map(|(&id, c)| (id, c.earlier + c.owner.as_ref().map_or(0.0, |o| o.spent(self.spent)) + given(id))).collect();
+        out.sort_by_key(|c| c.0);
+        out
+    }
+
+    /// The sum of its tasks' costs is not more than it spent since its
+    /// first claim.
+    fn check(&self, at: &str) {
+        let sum: f64 = self.costs().iter().map(|c| c.1).sum();
+        assert!(sum <= self.spent - self.first.unwrap_or(self.spent) + 1e-9, "{at}: {sum} of {} since {:?}: {:?}", self.spent, self.first, self.costs());
+    }
+
+    /// The tasks' costs, then the same read back by a start.
+    fn read_back(&mut self) -> Vec<(i64, f64)> {
+        let live = self.costs();
+        self.restart();
+        assert_eq!(self.costs(), live.iter().copied().filter(|c| c.1 > 0.0 || self.app.claims.contains_key(&c.0)).collect::<Vec<_>>());
+        live
+    }
+
+    /// A finished task's requests, as kept with its done.
+    fn requests(&self, id: i64) -> Option<f64> {
+        self.app.hub.measured(|all| all.iter().find(|m| m.task == id && m.name == "requests").map(|m| m.last)).unwrap()
+    }
+}
+
+/// A member holding a parent and its parts: each turn goes to the one it
+/// works on, the one it claimed last not in review, and its tokens with
+/// it (task 1103).
+#[test]
+fn a_turn_goes_to_the_one_task_its_member_works_on() {
+    let mut w = Works::new(3);
+    for (id, cost) in [(1, 1.0), (2, 2.0), (3, 4.0)] {
+        w.turn();
+        w.notice("claim", id);
+        w.end(cost);
+        w.check("claim");
+    }
+    // the turn of a done is its task's; the part claimed before is next
+    w.turn();
+    w.notice("done", 3);
+    w.end(1.0);
+    w.end(3.0);
+    w.turn();
+    w.notice("done", 2);
+    w.end(1.0);
+    // then the parent
+    w.end(2.0);
+    w.check("parent");
+    assert_eq!(w.read_back(), [(1, 3.0), (2, 6.0), (3, 5.0)]);
+    // its tokens are the turns its dollars are: the claim's and the done's
+    assert_eq!((w.requests(3), w.requests(2)), (Some(2.0), Some(3.0)));
+}
+
+/// A task in review takes no turn: not one with no task, not one on
+/// another task; sent back, it is the one worked on again, the turn it
+/// comes in too (task 1103).
+#[test]
+fn a_task_in_review_takes_no_turn_until_it_is_sent_back() {
+    let mut w = Works::new(2);
+    w.turn();
+    w.notice("claim", 1);
+    w.end(1.0);
+    w.turn();
+    w.notice("done", 1);
+    w.end(2.0);
+    // an answer, with no task worked on
+    w.end(5.0);
+    assert_eq!(w.costs(), [(1, 3.0)]);
+    w.turn();
+    w.notice("claim", 2);
+    w.end(1.0);
+    // sent back in a turn on task 2: that turn is task 1's
+    w.turn();
+    w.notice("back", 1);
+    w.end(2.0);
+    assert_eq!(w.costs(), [(1, 5.0), (2, 1.0)]);
+    w.turn();
+    w.notice("done", 1);
+    w.end(1.0);
+    w.end(4.0);
+    w.check("review");
+    assert_eq!(w.read_back(), [(1, 6.0), (2, 5.0)]);
+}
+
+/// A done and a claim in one turn: the turn is the done's, the claim's
+/// task starts at its end (task 1103).
+#[test]
+fn a_claim_in_a_done_s_turn_starts_at_its_end() {
+    let mut w = Works::new(2);
+    w.turn();
+    w.notice("claim", 1);
+    w.end(1.0);
+    w.turn();
+    w.notice("done", 1);
+    w.notice("claim", 2);
+    w.end(3.0);
+    assert_eq!(w.costs(), [(1, 4.0), (2, 0.0)]);
+    w.end(2.0);
+    assert_eq!(w.read_back(), [(1, 4.0), (2, 2.0)]);
+}
+
+/// Any order of claims, dones, send-backs, give-backs and turn ends:
+/// alice's tasks never cost more than it spent, and a start reads back
+/// what each cost (task 1103).
+#[test]
+fn a_member_s_tasks_never_cost_more_than_it_spent() {
+    for seed in 1..=16u64 {
+        let mut w = Works::new(8);
+        let mut r = seed;
+        let mut next = |n: u64| {
+            r = r.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (r >> 33) % n
+        };
+        let (mut claimed, mut review, mut free): (Vec<i64>, Vec<i64>, Vec<i64>) = (Vec::new(), Vec::new(), (1..=8).collect());
+        for step in 0..40 {
+            let pick = |v: &mut Vec<i64>, k: u64| v.remove(k as usize % v.len());
+            // its own claim, done and give-back are tool calls in its
+            // turn; a send-back comes in a turn or between
+            match next(6) {
+                0 if !free.is_empty() => {
+                    let id = pick(&mut free, next(8));
+                    w.turn();
+                    w.notice("claim", id);
+                    claimed.push(id);
+                }
+                1 if !claimed.is_empty() => {
+                    let id = pick(&mut claimed, next(8));
+                    w.turn();
+                    w.notice("done", id);
+                    review.push(id);
+                }
+                2 if !review.is_empty() => {
+                    let id = pick(&mut review, next(8));
+                    if next(2) == 0 {
+                        w.turn();
+                    }
+                    w.notice("back", id);
+                    claimed.push(id);
+                }
+                3 if !claimed.is_empty() => {
+                    let id = pick(&mut claimed, next(8));
+                    w.turn();
+                    w.notice("drop", id);
+                }
+                _ => w.end(1.0 + next(4) as f64),
+            }
+            w.check(&format!("seed {seed} step {step}"));
+            if step % 10 == 9 {
+                w.end(1.0);
+                w.read_back();
+                w.check(&format!("seed {seed} step {step}, read back"));
+            }
+        }
+    }
 }
 
 #[test]
@@ -4530,20 +4752,24 @@ fn a_done_task_keeps_the_openai_requests_since_its_claim_as_tokens() {
         }
     };
     let pause = || std::thread::sleep(Duration::from_millis(5));
+    for n in 1..=7 {
+        app.hub.add_task(&format!("t{n}"), "carol", None, &[], i64::MAX, &mut String::new()).unwrap();
+    }
     // one before the claim, not the task's; two after it
     app.hub.write(row("s"));
     pause();
-    app.hub.write(|s| s.post(1, SYSTEM, "claim", "@alice claimed task 7: parser", &about)).unwrap();
+    app.hub.write(|s| s.post(101, SYSTEM, "claim", "@alice claimed task 7: parser", &about)).unwrap();
+    // collab restarted after the claim: this run saw no claim notice
+    app.reclaim();
     app.hub.write(row("s"));
     app.hub.write(row("s2"));
     pause();
-    // collab restarted after the claim: this run saw no claim notice
     let done = "@alice finished task 7 (x)";
-    app.hub.write(|s| s.post(2, SYSTEM, "done", done, &about)).unwrap();
+    app.hub.write(|s| s.post(102, SYSTEM, "done", done, &about)).unwrap();
+    app.posted(Posted { id: 102, author: SYSTEM.into(), kind: "done".into(), body: done.into(), mentions: Vec::new(), about: about.clone() });
     pause();
     // one after the done, not the task's
     app.hub.write(row("s2"));
-    app.posted(Posted { id: 2, author: SYSTEM.into(), kind: "done".into(), body: done.into(), mentions: Vec::new(), about: about.clone() });
     let kept = app.hub.measured(<[_]>::to_vec).unwrap();
     let of = |name: &str| kept.iter().find(|m| m.task == 7 && m.name == name).map(|m| m.last);
     assert_eq!([of("requests"), of("tokens_input"), of("tokens_cached"), of("tokens_output")], [Some(2.0), Some(100.0), Some(80.0), Some(14.0)]);
@@ -4587,20 +4813,24 @@ fn a_done_task_keeps_a_claude_or_codex_member_s_turns_since_its_claim_as_tokens(
     let about = About::of("alice", Some(7), None);
     let pause = || std::thread::sleep(Duration::from_millis(5));
     let end = |app: &mut App| app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
+    for n in 1..=7 {
+        app.hub.add_task(&format!("t{n}"), "carol", None, &[], i64::MAX, &mut String::new()).unwrap();
+    }
     // a turn before the claim is not the task's
     app.agent_event(0, AgentEvent::Used([1, 1000, 900, 10]));
     end(&mut app);
     pause();
     // collab restarted after the claim: this run saw no claim notice
-    app.hub.write(|s| s.post(1, SYSTEM, "claim", "@alice claimed task 7: parser", &about)).unwrap();
+    app.hub.write(|s| s.post(101, SYSTEM, "claim", "@alice claimed task 7: parser", &about)).unwrap();
+    app.reclaim();
     app.agent_event(0, AgentEvent::Used([2, 300, 200, 30]));
     end(&mut app);
     // done in a turn: its last requests come with that turn's end
     app.agents[0].status = Status::Working;
     app.agent_event(0, AgentEvent::Used([1, 100, 80, 5]));
     let done = "@alice finished task 7 (x)";
-    app.hub.write(|s| s.post(2, SYSTEM, "done", done, &about)).unwrap();
-    app.posted(Posted { id: 2, author: SYSTEM.into(), kind: "done".into(), body: done.into(), mentions: Vec::new(), about });
+    app.hub.write(|s| s.post(102, SYSTEM, "done", done, &about)).unwrap();
+    app.posted(Posted { id: 102, author: SYSTEM.into(), kind: "done".into(), body: done.into(), mentions: Vec::new(), about });
     let kept = |app: &App| app.hub.measured(<[_]>::to_vec).unwrap();
     assert!(kept(&app).is_empty());
     app.agent_event(0, AgentEvent::Used([1, 50, 40, 2]));
@@ -4608,8 +4838,8 @@ fn a_done_task_keeps_a_claude_or_codex_member_s_turns_since_its_claim_as_tokens(
     let kept = kept(&app);
     let of = |name: &str| kept.iter().find(|m| m.task == 7 && m.name == name).map(|m| m.last);
     assert_eq!([of("requests"), of("tokens_input"), of("tokens_cached"), of("tokens_output")], [Some(4.0), Some(450.0), Some(320.0), Some(37.0)]);
-    // its cost from before the restart is not known: none is kept
-    assert_eq!(of("cost"), None);
+    // its cost: the start read its claim back
+    assert_eq!(of("cost"), Some(0.0));
 }
 
 #[test]
