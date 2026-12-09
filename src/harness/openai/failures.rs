@@ -63,6 +63,8 @@ fn line(row: &store::Request, f: &ApiFailure, at: i64) -> String {
         "request_id": f.request_id,
         "requests": limit(&f.limits.requests),
         "tokens": limit(&f.limits.tokens),
+        "dropped": f.dropped,
+        "message_bytes": f.message_bytes,
     })
     .to_string()
 }
@@ -142,6 +144,9 @@ mod tests {
             limits: super::super::responses::ApiLimits { requests: limit, tokens: limit, project_tokens: limit },
             try_no: u32::MAX,
             retried: true,
+            // each field is dropped once at most, as not plain or echoed
+            dropped: vec!["request_id", "reason", "type", "code"],
+            message_bytes: usize::MAX,
         };
         let row = store::Request { name: "a-member-name", session: "s", turn: 1, seq: 0, kind: "transition", model: "a-model-name", effort: None };
         assert!(line(&row, &failure, i64::MIN).len() < 1024);

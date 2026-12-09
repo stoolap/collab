@@ -69,12 +69,42 @@ pub struct ApiFailure {
     /// turn::send sets them.
     pub try_no: u32,
     pub retried: bool,
+    /// The fields the service sent that are not kept: "had no code" and
+    /// "had one not kept" differ (fable #11506).
+    pub dropped: Vec<&'static str>,
+    /// How long the service's message was; its text is not kept.
+    pub message_bytes: usize,
 }
 
 impl ApiFailure {
-    fn new(event: &'static str, error: Option<Failure>, reason: Option<String>) -> Self {
-        let (code, kind) = error.map_or((None, None), |e| (plain(&e.code), plain(&e.kind)));
-        ApiFailure { event, code, kind, reason: reason.as_deref().and_then(plain), ..ApiFailure::default() }
+    fn new(event: &'static str, error: Option<Failure>, reason: Option<String>, message_bytes: usize) -> Self {
+        let mut f = ApiFailure { event, message_bytes, ..ApiFailure::default() };
+        if let Some(e) = error {
+            f.code = f.plain("code", &e.code);
+            f.kind = f.plain("type", &e.kind);
+        }
+        f.reason = reason.and_then(|r| f.plain("reason", &r));
+        f
+    }
+
+    /// The answer's head: its status, request id and limits.
+    fn with_head(mut self, status: u16, request_id: Option<&str>, limits: ApiLimits) -> Self {
+        (self.status, self.limits) = (status, limits);
+        self.request_id = request_id.and_then(|id| self.plain("request_id", id));
+        self
+    }
+
+    /// `text` when it is short and plain, `[A-Za-z0-9_.-]{1,64}`, as a
+    /// code, a reason or a request id is: else none, and `field` dropped.
+    fn plain(&mut self, field: &'static str, text: &str) -> Option<String> {
+        if text.is_empty() {
+            return None;
+        }
+        let plain = text.len() <= 64 && text.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'));
+        if !plain {
+            self.dropped.push(field);
+        }
+        plain.then(|| text.to_owned())
     }
 
     /// The error line's end: the code or reason, then a period.
@@ -88,12 +118,14 @@ impl ApiFailure {
     /// or is part of it, and one found in `request` unless the API names
     /// it (KNOWN). A prompt or an item is never kept (astra #11503).
     pub fn drop_echoes(&mut self, key: &str, request: &[u8]) {
-        for text in [&mut self.code, &mut self.kind, &mut self.reason, &mut self.request_id] {
+        let ApiFailure { code, kind, reason, request_id, dropped, .. } = self;
+        for (field, text) in [("code", code), ("type", kind), ("reason", reason), ("request_id", request_id)] {
             let echoed = |t: &str| {
                 (!key.is_empty() && (t.contains(key) || key.contains(t))) || (!KNOWN.contains(&t) && request.windows(t.len()).any(|w| w == t.as_bytes()))
             };
             if text.as_deref().is_some_and(echoed) {
                 *text = None;
+                dropped.push(field);
             }
         }
     }
@@ -117,13 +149,6 @@ const KNOWN: [&str; 14] = [
     "max_output_tokens",
     "content_filter",
 ];
-
-/// `text` when it is short and plain, `[A-Za-z0-9_.-]{1,64}`, as a code,
-/// a reason or a request id is: else none.
-fn plain(text: &str) -> Option<String> {
-    let plain = (1..=64).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'));
-    plain.then(|| text.to_owned())
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ApiLimits {
@@ -467,8 +492,8 @@ fn stream_upto(
         if route == Route::Api {
             // a body not JSON says nothing kept: it may quote the request
             let r: Refusal = serde_json::from_str(&text).unwrap_or_default();
-            let failure = ApiFailure::new("http", r.error, None);
-            let failure = ApiFailure { status: res.status, request_id: res.header(REQUEST_ID).and_then(plain), limits: api, ..failure };
+            let said = r.error.as_ref().map_or(text.len(), |e| e.message.len());
+            let failure = ApiFailure::new("http", r.error, None, said).with_head(res.status, res.header(REQUEST_ID), api);
             // only a 400's code changes the error (astra #11498)
             let error = match (res.status, failure.code.as_deref()) {
                 (400, Some(ENCRYPTED)) => Error::EncryptedReasoning,
@@ -502,8 +527,8 @@ fn stream_upto(
                 match event(route, &data, &mut on) {
                     Ok(Some(usage)) => return Ok(usage),
                     Ok(None) => {}
-                    Err(Failed::Api(mut failure)) => {
-                        (failure.status, failure.request_id, failure.limits) = (res.status, res.header(REQUEST_ID).and_then(plain), api);
+                    Err(Failed::Api(failure)) => {
+                        let failure = Box::new((*failure).with_head(res.status, res.header(REQUEST_ID), api));
                         let error = api_error(failure.code.as_deref()).unwrap_or_else(|| Error::Failed("The OpenAI API did not complete the response".into()));
                         on(Event::ApiFailure(failure));
                         return Err(error);
@@ -527,7 +552,7 @@ fn stream_upto(
     // failure of the service (astra #11498)
     if route == Route::Api && !matches!(ended, Error::Stopped) {
         let event = if matches!(ended, Error::Bad(ENDED)) { "eof" } else { "cut" };
-        let failure = ApiFailure { event, status: res.status, request_id: res.header(REQUEST_ID).and_then(plain), limits: api, ..ApiFailure::default() };
+        let failure = ApiFailure::new(event, None, None, 0).with_head(res.status, res.header(REQUEST_ID), api);
         on(Event::ApiFailure(Box::new(failure)));
     }
     Err(ended)
@@ -567,12 +592,14 @@ fn event(route: Route, data: &[u8], on: &mut impl FnMut(Event<'_>)) -> Result<Op
         "response.failed" | "response.incomplete" if route == Route::Api => {
             let (error, reason) = d.response.map_or((None, None), |r| (r.error, r.incomplete_details.map(|i| i.reason)));
             let kind = if d.kind == "response.failed" { "response.failed" } else { "response.incomplete" };
-            return Err(Failed::Api(Box::new(ApiFailure::new(kind, error, reason))));
+            let said = error.as_ref().map_or(0, |e| e.message.len());
+            return Err(Failed::Api(Box::new(ApiFailure::new(kind, error, reason, said))));
         }
         "error" if route == Route::Api => {
+            let said = d.error.as_ref().map_or(0, |e| e.message.len()).max(d.message.as_ref().map_or(0, |m| m.len()));
             let error =
                 d.error.or_else(|| d.code.as_ref().map(|code| Failure { code: code.to_string(), kind: String::new(), message: String::new(), param: None }));
-            return Err(Failed::Api(Box::new(ApiFailure::new("error", error, None))));
+            return Err(Failed::Api(Box::new(ApiFailure::new("error", error, None, said))));
         }
         "response.failed" => {
             let error = d.response.and_then(|r| r.error);
@@ -740,16 +767,46 @@ mod tests {
     #[test]
     fn a_failure_keeps_only_short_plain_text() {
         let error = |code: &str, kind: &str| Some(Failure { code: code.into(), kind: kind.into(), message: "m".into(), param: None });
-        let failure = ApiFailure::new("error", error(&"a".repeat(65), "the prompt"), Some("ğ".into()));
+        // each text dropped is named; the message only by its length
+        let failure = ApiFailure::new("error", error(&"a".repeat(65), "the prompt"), Some("ğ".into()), 5);
         assert_eq!((failure.code, failure.kind, failure.reason), (None, None, None));
-        let mut failure = ApiFailure::new("error", error(&"a".repeat(64), "sk-key-part"), Some("max_output_tokens".into()));
-        assert_eq!(failure.code.as_deref(), Some(&*"a".repeat(64)));
+        assert_eq!((failure.dropped, failure.message_bytes), (vec!["code", "type", "reason"], 5));
+        let failure = ApiFailure::new("eof", None, None, 0).with_head(200, Some("req id"), ApiLimits::default());
+        assert_eq!((failure.request_id, failure.dropped), (None, vec!["request_id"]));
+        let mut failure = ApiFailure::new("error", error(&"a".repeat(64), "sk-key-part"), Some("max_output_tokens".into()), 1);
+        assert_eq!((failure.code.as_deref(), failure.dropped.len()), (Some(&*"a".repeat(64)), 0));
         failure.drop_echoes("sk-key-part-and-more", b"");
         assert_eq!((failure.kind.as_deref(), failure.reason.as_deref()), (None, Some("max_output_tokens")));
         // a text the request holds goes, unless the API names it
         let request = format!(r#"{{"input":"{}","max_output_tokens":9}}"#, "a".repeat(64));
         failure.drop_echoes("", request.as_bytes());
         assert_eq!((failure.code, failure.reason.as_deref()), (None, Some("max_output_tokens")));
+        assert_eq!(failure.dropped, ["type", "code"]);
+    }
+
+    /// The error branch's search of the request: a 120 KB one, four texts.
+    /// `cargo test --release --lib echo_cost -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn echo_cost() {
+        let n: u32 = std::env::var("N").ok().and_then(|n| n.parse().ok()).unwrap_or(2000);
+        let request = format!(r#"{{"input":"{}"}}"#, "plain words of a long conversation ".repeat(120 << 10 >> 5));
+        let error = Failure { code: "rate_limit_exceeded".into(), kind: "an_unknown_type".into(), message: "m".into(), param: None };
+        let failure =
+            ApiFailure::new("http", Some(error), Some("an_unknown_reason".into()), 1).with_head(429, Some("req_6b8f0c2a9e4d4f1b"), ApiLimits::default());
+        let start = Instant::now();
+        for _ in 0..n {
+            let mut f = ApiFailure {
+                code: failure.code.clone(),
+                kind: failure.kind.clone(),
+                reason: failure.reason.clone(),
+                request_id: failure.request_id.clone(),
+                ..ApiFailure::default()
+            };
+            f.drop_echoes("sk-test-key", std::hint::black_box(request.as_bytes()));
+            std::hint::black_box(f);
+        }
+        println!("{} bytes searched for 4 texts: {:?}", request.len(), start.elapsed() / n);
     }
 
     #[test]

@@ -3419,6 +3419,10 @@ pub(super) mod tests {
         assert_eq!((field(4, "event"), field(4, "request_id"), field(4, "try"), field(4, "retried")), ("eof".into(), "req-5".into(), 2.into(), false.into()));
         let none = serde_json::Value::Null;
         assert_eq!((field(5, "event"), field(5, "status"), field(5, "code"), field(5, "request_id")), ("http".into(), 400.into(), none.clone(), none.clone()));
+        // a line names each text not kept, and the message only by length
+        assert_eq!((field(5, "dropped"), field(5, "message_bytes")), (serde_json::json!(["request_id"]), echoed.len().into()));
+        assert_eq!((field(6, "dropped"), field(6, "message_bytes")), (serde_json::json!(["code", "type", "request_id"]), echo.len().into()));
+        assert_eq!((field(2, "dropped"), field(4, "dropped")), (serde_json::json!([]), serde_json::json!([])));
         // the prompt as each text, apart: gone; a code of the API stays
         assert_eq!((field(6, "code"), field(6, "type"), field(6, "request_id")), (none.clone(), none.clone(), none.clone()));
         assert_eq!((field(7, "code"), field(7, "type")), (none.clone(), "invalid_request_error".into()));
