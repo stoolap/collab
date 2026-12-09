@@ -2601,9 +2601,31 @@ fn a_plan_is_noted_line_by_line_and_answered_in_one_post() {
     app.input.set("my draft".into());
     app.open_plan(plan);
     assert!(app.panel == Some((Panel::Plan, 0)));
-    // nothing to send back yet
+    // the props of the panel's node keyed `key`, and its step line
+    fn find(n: &serde_json::Value, key: &str) -> Option<serde_json::Value> {
+        if n["p"]["key"] == key {
+            return Some(n["p"].clone());
+        }
+        n["c"].as_array()?.iter().find_map(|c| find(c, key))
+    }
+    let panel = |app: &App| app.plan_panel().unwrap().to_json();
+    let back = |app: &App| find(&panel(app), "back").unwrap()["disabled"].clone();
+    assert!(panel(&app).to_string().contains("Approve to go on · Send back to say why not · a click on a line notes it (optional)"));
+    assert_eq!(back(&app), serde_json::json!(false));
+    // Send back: one field under the plan, no line picked; empty, its
+    // button is off and it sends nothing
     app.plan_verdict(false);
-    assert!(app.plan.is_some() && app.panel.is_some());
+    let p = panel(&app).to_string();
+    assert!(p.contains(r#""placeholder":"Why it goes back: Enter sends it back, Esc cancels""#) && !p.contains(r#""selected""#), "{p}");
+    assert!(p.contains("Write why it goes back, then Send back · Esc cancels"), "{p}");
+    assert_eq!((back(&app), app.input.text()), (serde_json::json!(true), ""));
+    app.key(KeyEvent::from(KeyCode::Enter));
+    assert!(app.plan.is_some() && app.noting.is_some());
+    // text in it turns the button on; Esc gives up, the draft back
+    app.input.set("smaller".into());
+    assert_eq!(back(&app), serde_json::json!(false));
+    app.key(KeyEvent::from(KeyCode::Esc));
+    assert_eq!((app.input.text(), app.noting.is_none(), app.panel.is_some()), ("my draft", true, true));
     // a row clicked: its field, Enter adds the note; in row order
     app.note_at(3);
     assert_eq!(app.input.text(), "");
@@ -2620,12 +2642,33 @@ fn a_plan_is_noted_line_by_line_and_answered_in_one_post() {
     assert_eq!((app.input.text(), app.panel.is_some()), ("my draft", true));
     let p = app.plan_panel().unwrap().to_json().to_string();
     assert!(p.contains("keep it small") && p.contains(r#""text":"Send back · 2 notes""#), "{p}");
-    // one post to its author, each noted row quoted above its note
+    // Send back with the lines' notes: on with the field empty; a line
+    // clicked meanwhile keeps the field's text, shown first, and Send
+    // back brings it into the field again
     app.plan_verdict(false);
+    assert_eq!(back(&app), serde_json::json!(false));
+    app.input.set("split it".into());
+    app.note_at(1);
+    assert!(panel(&app).to_string().contains("split it"));
+    app.key(KeyEvent::from(KeyCode::Esc));
+    app.plan_verdict(false);
+    assert_eq!(app.input.text(), "split it");
+    // Enter sends one post to its author: the field's text, then each
+    // noted row quoted above its note
+    app.key(KeyEvent::from(KeyCode::Enter));
     let mut recent = Vec::new();
     app.hub.write(|s| s.recent(1, &mut recent)).unwrap();
-    assert_eq!(recent[0].body, "@bob re://7\n\n> ```\n> fn lex()\n> \n> ```\nkeep it small\n\n> 2. the parser\nafter the lexer's tests");
+    assert_eq!(recent[0].body, "@bob re://7\n\nsplit it\n\n> ```\n> fn lex()\n> \n> ```\nkeep it small\n\n> 2. the parser\nafter the lexer's tests");
     assert!(app.plan.is_none() && app.panel.is_none() && app.input.text() == "my draft");
+    // the field's text alone sends it back, no line noted
+    app.open_plan(plan);
+    app.plan_verdict(false);
+    app.input.set("too big".into());
+    app.plan_verdict(false);
+    recent.clear();
+    app.hub.write(|s| s.recent(1, &mut recent)).unwrap();
+    assert_eq!(recent[0].body, "@bob re://7\n\ntoo big");
+    assert_eq!(app.input.text(), "my draft");
     // Approve with none
     app.open_plan(plan);
     app.plan_verdict(true);
@@ -2743,7 +2786,7 @@ fn only_a_plan_for_the_person_has_approve_and_review() {
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
     let s = crate::tui::buffer_text(term.backend().buffer(), false);
-    assert!(s.contains("fix 921 first") && s.contains("in the test") && s.matches(" Review   its rows to note").count() == 3, "{s}");
+    assert!(s.contains("fix 921 first") && s.contains("in the test") && s.matches(" Review   approve it, or send it back").count() == 3, "{s}");
 }
 
 #[test]
@@ -2794,6 +2837,10 @@ fn a_plan_waiting_for_the_person_is_tern_s_approval_card_and_status() {
     let c = ask(&app);
     assert!(c.contains(r#""status":"ask""#) && c.contains(r#""allow":"Approve""#) && c.contains(r#""deny":"Send back""#), "{c}");
     assert!(c.contains(r#""text":"Review""#), "{c}");
+    // its Send back opens the plan with the field for why, the keys in it
+    let fx = app.on_msg(Msg::PlanBack(plan));
+    assert!(app.panel == Some((Panel::Plan, 0)) && app.noting.as_ref().is_some_and(|n| n.0 == App::PLAN_BACK) && fx.caret == Some(PLAN_NOTE));
+    app.on_msg(Msg::ClosePanel);
     // and tern is told an approval waits, not one more message
     app.unread.push(plan);
     let (mut out, mut msg) = (String::new(), String::new());

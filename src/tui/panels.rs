@@ -399,14 +399,18 @@ impl App {
         let foot_lines = match self.noting {
             Some((noted, _)) => {
                 let (before, after) = self.input.text().split_at(self.input.cursor());
+                let (label, keys) = match noted == Self::PLAN_BACK {
+                    true => ("✎ why it goes back: ".to_owned(), "Enter sends it back · Esc cancels"),
+                    false => (format!("✎ line {}: ", noted + 1), "Enter adds the note · Esc drops it"),
+                };
                 vec![
                     Line::from(vec![
-                        Span::styled(format!("✎ line {}: ", noted + 1), Style::default().fg(Color::Yellow)),
+                        Span::styled(label, Style::default().fg(Color::Yellow)),
                         Span::raw(before.to_owned()),
                         Span::styled("▏", Style::default().fg(Color::Yellow)),
                         Span::raw(after.to_owned()),
                     ]),
-                    Line::styled("Enter adds the note · Esc drops it", dim),
+                    Line::styled(keys, dim),
                 ]
             }
             None => {
@@ -416,13 +420,13 @@ impl App {
                     n => format!(" · {n} notes"),
                 };
                 let key = Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD);
-                // sending back needs a note
-                let back = if notes.is_empty() { dim } else { Style::default() };
                 vec![Line::from(vec![
                     Span::styled("a", key),
                     Span::raw(format!(" Approve{with}   ")),
-                    Span::styled("b", if notes.is_empty() { dim } else { key }),
-                    Span::styled(format!(" Send back{with}"), back),
+                    Span::styled("b", key),
+                    Span::raw(format!(" Send back{with} (asks why)   ")),
+                    Span::styled("Enter", key),
+                    Span::styled(" notes a line (optional)", dim),
                 ])]
             }
         };

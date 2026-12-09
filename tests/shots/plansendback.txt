@@ -1,0 +1,13 @@
+# ann's plan opened from its Review: Send back opens one field under the
+# plan for why, its button off while the field is empty, on once it has
+# text; no line needs picking
+settle 10
+click 308 398
+settle 1
+shot open
+click 150 656
+settle 1
+shot empty
+type "Split it: the lexer first, the parser once it is merged"
+settle 1
+shot typed

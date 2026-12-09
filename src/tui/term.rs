@@ -444,7 +444,7 @@ impl App {
             let line = Line::from(vec![
                 Span::raw(" ".repeat(indent)),
                 Span::styled(label, Style::default().fg(Color::Cyan).add_modifier(Modifier::REVERSED)),
-                Span::styled(cut("  its rows to note, then approve or send back", body_w.saturating_sub(label.len())), Style::default().fg(Color::DarkGray)),
+                Span::styled(cut("  approve it, or send it back and say why", body_w.saturating_sub(label.len())), Style::default().fg(Color::DarkGray)),
             ]);
             return (Some(line), vec![(lines.len(), indent as u16, label.len() as u16, Msg::Plan(p))]);
         }

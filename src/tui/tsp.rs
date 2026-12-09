@@ -259,6 +259,9 @@ pub(super) enum Msg {
     Plan(usize),
     /// Approve on a plan post (its entry): approved as it is, unopened.
     PlanApprove(usize),
+    /// Send back on a plan post (its entry): the Plan panel opens with
+    /// its Send back field.
+    PlanBack(usize),
     /// A row of the Plan panel clicked: a note is written on it.
     PlanLine(usize),
     /// The Plan panel's Approve (true) or Send back: its notes go to the

@@ -282,7 +282,18 @@ impl App {
                 self.note_at(row);
                 fx.caret = Some(PLAN_NOTE);
             }
-            Msg::PlanVerdict(ok) => self.plan_verdict(ok),
+            Msg::PlanBack(i) => {
+                self.open_plan(i);
+                self.plan_verdict(false);
+                fx.caret = Some(PLAN_NOTE);
+            }
+            Msg::PlanVerdict(ok) => {
+                self.plan_verdict(ok);
+                // Send back's field opened: the keys go to it
+                if self.noting.is_some() {
+                    fx.caret = Some(PLAN_NOTE);
+                }
+            }
             Msg::Branch => self.open_branch(),
             // the terminal's change from its top, as ↑↓ leave it
             Msg::BranchPick(id) => {

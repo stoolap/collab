@@ -2459,7 +2459,7 @@ fn review_answers_a_plan_waiting_for_the_person_and_its_notice_opens_it() {
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
     term.draw(|f| app.draw(f)).unwrap();
     let s = buffer_text(term.backend().buffer(), false);
-    assert_eq!(s.matches(" Review   its rows to note").count(), 2, "{s}");
+    assert_eq!(s.matches(" Review   approve it, or send it back").count(), 2, "{s}");
     app.sel = Some(notice);
     app.key(KeyEvent::from(KeyCode::Enter));
     assert!(app.panel == Some((Panel::Plan, 0)) && app.plan.as_ref().is_some_and(|p| p.0 == plan));
@@ -3829,17 +3829,25 @@ fn a_plan_post_opens_to_note_its_rows_and_answer_in_one_post() {
         term.draw(|f| app.draw(f)).unwrap();
         buffer_text(term.backend().buffer(), false)
     };
-    assert!(draw(&mut app).contains(" Review   its rows to note, then approve or send back"));
+    assert!(draw(&mut app).contains(" Review   approve it, or send it back and say why"));
     app.sel = Some(plan);
     app.key(KeyEvent::from(KeyCode::Enter));
     assert!(app.panel == Some((Panel::Plan, 0)) && app.detail.is_none());
     // a draft written meanwhile comes back after the note
     app.input.set("my draft".into());
     let s = draw(&mut app);
-    assert!(s.contains("Plan · @bob · #7") && s.contains("1. the lexer") && s.contains("a Approve   b Send back"), "{s}");
-    // with no note, b sends nothing back
+    assert!(
+        s.contains("Plan · @bob · #7") && s.contains("1. the lexer") && s.contains("a Approve   b Send back (asks why)   Enter notes a line (optional)"),
+        "{s}"
+    );
+    // b opens the field for why; empty, Enter sends nothing; Esc gives up
     app.key(KeyEvent::from(KeyCode::Char('b')));
-    assert!(app.panel.is_some() && app.plan.is_some());
+    let s = draw(&mut app);
+    assert!(s.contains("✎ why it goes back: ▏") && s.contains("Enter sends it back · Esc cancels"), "{s}");
+    app.key(KeyEvent::from(KeyCode::Enter));
+    assert!(app.panel.is_some() && app.plan.is_some() && app.noting.is_some());
+    app.key(KeyEvent::from(KeyCode::Esc));
+    assert_eq!((app.input.text(), app.noting.is_none()), ("my draft", true));
     // ↓ to a row, Enter writes a note on it, Enter adds it
     app.key(KeyEvent::from(KeyCode::Down));
     app.key(KeyEvent::from(KeyCode::Down));
@@ -3851,10 +3859,15 @@ fn a_plan_post_opens_to_note_its_rows_and_answer_in_one_post() {
     app.key(KeyEvent::from(KeyCode::Enter));
     let s = draw(&mut app);
     assert!(s.contains("✎ tests first") && s.contains("b Send back · 1 note"), "{s}");
+    // b, why typed, Enter: one post, the why before the lines' notes
     app.key(KeyEvent::from(KeyCode::Char('b')));
+    for c in "smaller".chars() {
+        app.key(KeyEvent::from(KeyCode::Char(c)));
+    }
+    app.key(KeyEvent::from(KeyCode::Enter));
     let mut recent = Vec::new();
     app.hub.write(|s| s.recent(1, &mut recent)).unwrap();
-    assert_eq!(recent[0].body, "@bob re://7\n\n> 2. the parser\ntests first");
+    assert_eq!(recent[0].body, "@bob re://7\n\nsmaller\n\n> 2. the parser\ntests first");
     assert!(app.panel.is_none() && app.input.text() == "my draft");
     // rows that wrap: the picked one is still on screen, whole
     let long = (1..=12).map(|n| format!("{n}. {}", "word ".repeat(40))).collect::<Vec<_>>().join("\n");

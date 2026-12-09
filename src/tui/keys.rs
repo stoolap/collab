@@ -93,9 +93,11 @@ impl App {
             }
         }
         // a note on a line of the Diff panel takes the keys: Enter adds it,
-        // Esc drops it, and either gives the draft back
+        // Esc drops it, and either gives the draft back; Enter in the Plan
+        // panel's Send back field sends the plan back
         if self.noting.is_some() {
             match k.code {
+                KeyCode::Enter if k.modifiers.is_empty() && self.noting.as_ref().is_some_and(|n| n.0 == Self::PLAN_BACK) => return self.plan_verdict(false),
                 KeyCode::Enter if k.modifiers.is_empty() => return self.add_note(),
                 KeyCode::Esc => return self.drop_note(),
                 _ => {}
@@ -144,7 +146,7 @@ impl App {
             return;
         }
         // the Plan panel's: ↑↓ a row, Enter a note on it, a approves, b
-        // sends back (with a note), in one post to its author
+        // opens the field for why it goes back, in one post to its author
         if !self.tern
             && self.noting.is_none()
             && let (Some((Panel::Plan, row)), Some((i, _))) = (self.panel, &self.plan)

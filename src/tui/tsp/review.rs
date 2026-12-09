@@ -85,6 +85,10 @@ impl App {
     /// A note on row `row` is written in the open panel's field, the
     /// composer's draft put aside meanwhile.
     pub(in crate::tui) fn note_at(&mut self, row: usize) {
+        // the Send back field's text is kept, as a note on the whole plan
+        if self.noting.as_ref().is_some_and(|n| n.0 == Self::PLAN_BACK) {
+            self.add_note();
+        }
         let draft = match self.noting.take() {
             Some((_, draft)) => draft,
             None => self.input.text().to_owned(),
@@ -92,6 +96,10 @@ impl App {
         self.input.clear();
         self.noting = Some((row, draft));
     }
+
+    /// The Send back field's row in `App::noting` and the plan's notes: a
+    /// note on the whole plan, not on one of its lines.
+    pub(in crate::tui) const PLAN_BACK: usize = usize::MAX;
 
     /// Enter in the note's field: the note goes on its line, for the
     /// task's next /review; the draft comes back.
@@ -134,7 +142,8 @@ impl App {
         let row = buttons_row("plan");
         if self.plan_waiting(p) {
             // tern's own approval card, as a member's permission ask has
-            // (tern docs elements/work): Send back opens the plan for a note
+            // (tern docs elements/work): Send back opens the plan with its
+            // field for why
             let e = &self.entries[p];
             let ask = ui::node("tool")
                 .key("approve")
@@ -144,7 +153,7 @@ impl App {
                 .prop("confirm", "card")
                 .prop("ask", serde_json::json!({ "allow": "Approve", "deny": "Send back", "always": false }))
                 .on_action("allow", Msg::PlanApprove(p))
-                .on_action("deny", Msg::Plan(p));
+                .on_action("deny", Msg::PlanBack(p));
             return ui::col().key("plan").child(ask).child(row.child(review)).into();
         }
         let answered = self.entries.iter().any(|x| x.kind == Kind::Mine && answers(&x.detail) == Some(self.entries[p].post));
@@ -180,11 +189,30 @@ impl App {
     /// The Plan panel's verdict: one post to the plan's author answering
     /// it, each noted row quoted with its note; Send back needs a note.
     pub(in crate::tui) fn plan_verdict(&mut self, ok: bool) {
+        // Send back first opens its field under the plan, with the note on
+        // the whole plan written before; a line's note being written is kept
+        let back = self.noting.as_ref().is_some_and(|n| n.0 == Self::PLAN_BACK);
+        if !ok && !back {
+            let Some((_, notes)) = &mut self.plan else { return };
+            let before = notes.iter().position(|n| n.0 == Self::PLAN_BACK).map(|k| notes.remove(k).1);
+            if self.noting.is_some() {
+                self.add_note();
+            }
+            self.note_at(Self::PLAN_BACK);
+            self.input.set(before.unwrap_or_default());
+            return;
+        }
+        // an empty field sends nothing back without a line's note
+        if !ok && self.input.text().trim().is_empty() && self.plan.as_ref().is_none_or(|p| p.1.is_empty()) {
+            return;
+        }
         // a note written but not yet added goes with them
         if self.noting.is_some() {
             self.add_note();
         }
-        let Some((i, notes)) = self.plan.take_if(|p| ok || !p.1.is_empty()) else { return };
+        let Some((i, mut notes)) = self.plan.take_if(|p| ok || !p.1.is_empty()) else { return };
+        // the note on the whole plan first, then the lines' in their order
+        notes.sort_by_key(|n| n.0 != Self::PLAN_BACK);
         // one from plan mode approved already, whose author went on with
         // it: not approved again
         let post = self.entries[i].post;
@@ -215,7 +243,12 @@ impl App {
     pub(super) fn plan_panel(&self) -> Option<Node<Msg>> {
         let (i, notes) = self.plan.as_ref()?;
         let e = &self.entries[*i];
+        let back = self.noting.as_ref().is_some_and(|n| n.0 == Self::PLAN_BACK);
         let mut items: Vec<Node<Msg>> = Vec::new();
+        // the note on the whole plan, kept when a line was clicked meanwhile
+        for (k, (_, note)) in notes.iter().filter(|x| x.0 == Self::PLAN_BACK).enumerate() {
+            items.push(ui::item(note.clone()).key(format!("back{k}")).disabled(true).prop("icon", "pen").prop("tone", "warning").into());
+        }
         for (n, row) in plan_rows(&e.detail).into_iter().enumerate() {
             let label = match row.trim_start().starts_with("```") {
                 // a code block's lines, not its fences
@@ -228,16 +261,22 @@ impl App {
             }
         }
         let mut lines = ui::list().key("lines").prop("grow", 1).children(items);
-        if let Some((row, _)) = self.noting {
+        if let Some((row, _)) = self.noting
+            && !back
+        {
             lines = lines.selected(format!("layer.plan.body.lines.l{row}"));
         }
         let mut body = ui::col().key("body").prop("grow", 1).gap(ui::Gap::Md).child(lines);
         if let Some((row, _)) = self.noting {
+            let placeholder = match back {
+                true => "Why it goes back: Enter sends it back, Esc cancels".to_owned(),
+                false => format!("A note on line {}: Enter adds it, Esc drops it", row + 1),
+            };
             let field = ui::editor()
                 .key("note")
                 .text(self.input.text().to_owned())
                 .cursor(self.input.text()[..self.input.cursor()].encode_utf16().count())
-                .placeholder(format!("A note on line {}: Enter adds it, Esc drops it", row + 1))
+                .placeholder(placeholder)
                 .variant(ui::InputVariant::Field)
                 .max_lines(4u32)
                 .sendable(true)
@@ -250,9 +289,18 @@ impl App {
             1 => " · 1 note".to_owned(),
             n => format!(" · {n} notes"),
         };
+        // what to do now, in one line
+        let step = match &self.noting {
+            Some(_) if back => "Write why it goes back, then Send back · Esc cancels",
+            Some(_) => "Enter adds the note to its line · Esc drops it",
+            None => "Approve to go on · Send back to say why not · a click on a line notes it (optional)",
+        };
+        // in the Send back field, sending needs its text or a line's note
+        let empty = back && self.input.text().trim().is_empty() && notes.is_empty();
         let acts = buttons_row("acts")
             .child(ui::button(format!("Approve{with}")).key("ok").on_click(Msg::PlanVerdict(true)))
-            .child(ui::button(format!("Send back{with}")).key("back").disabled(notes.is_empty()).on_click(Msg::PlanVerdict(false)));
+            .child(ui::button(format!("Send back{with}")).key("back").disabled(empty).on_click(Msg::PlanVerdict(false)));
+        let body = body.child(ui::text(ui::span(step).style(ui::Token::Dim)).key("step"));
         Some(
             ui::overlay()
                 .key("plan")
