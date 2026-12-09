@@ -627,8 +627,12 @@ impl App {
         let a = &mut self.agents[i];
         let (spent, base, context, used) = (a.cost(), a.base(), a.context, std::mem::take(&mut a.used));
         let name = &a.name;
+        let paid_api = api == Some(true);
         match self.hub.write(|s| s.add_turn(name, spent, base, context, used, api)) {
             Ok((turn, api)) => {
+                if paid_api {
+                    self.close_screen.claude_api += turn;
+                }
                 if let Some(api) = api {
                     self.agents[i].api_spent = api;
                 }

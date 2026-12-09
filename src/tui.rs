@@ -45,6 +45,7 @@ use crate::text::md;
 use prompt::Prompt;
 
 mod ci;
+mod close_screen;
 mod commands;
 mod context;
 mod delivery;
@@ -628,6 +629,7 @@ struct App {
     pick: usize,
     filter: Filter,
     quit: bool,
+    close_screen: close_screen::State,
     restart: bool,
     /// Images and long texts pasted into the message line: the mark shown
     /// there, what it stands for in the message sent.
@@ -1314,6 +1316,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
     let usages = kept_usages(&paths, &resumed);
     // what they spent before a restart is no merge's after it
     let spent_merged = agents.iter().map(Agent::cost).sum();
+    let close_screen = close_screen::State { openai_before: hub.api_spend.group().api, ..Default::default() };
     let mut app = App {
         hub,
         paths,
@@ -1350,6 +1353,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         pick: 0,
         filter: Filter::All,
         quit: false,
+        close_screen,
         restart: false,
         pasted: Vec::new(),
         sent: Vec::new(),
@@ -1521,6 +1525,28 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         }
         let _ = crossterm::execute!(io::stdout(), crossterm::event::DisableBracketedPaste);
         ratatui::restore();
+        if app.close_screen.confirmed {
+            let mut out = io::stdout().lock();
+            let _ = writeln!(
+                out,
+                "{}",
+                if forced {
+                    "Collab exited without waiting."
+                } else if result.is_ok() {
+                    "Collab closed."
+                } else {
+                    "Collab could not close cleanly."
+                }
+            );
+            for line in app.close_summary().usage {
+                let _ = writeln!(out, "  {line}");
+            }
+            if let Some(steps) = app.close_screen.steps {
+                for step in steps {
+                    let _ = writeln!(out, "  {step}");
+                }
+            }
+        }
         result
     };
     let _ = io::stdout().write_all(b"\x1b[23;0t");

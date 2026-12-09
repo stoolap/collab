@@ -28,12 +28,21 @@ impl App {
             }
             return;
         }
+        if self.close_key(k) {
+            return;
+        }
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         // Ctrl+D leaves, as a shell's end of input: only with nothing being
         // written, so a slip loses no message; Ctrl+C no longer
         // does, so a copy's habit does not stop the group
         if ctrl && k.code == KeyCode::Char('d') {
-            self.quit = self.input.text().is_empty();
+            if self.input.is_empty() {
+                if self.tern {
+                    self.quit = true;
+                } else {
+                    self.ask_to_close();
+                }
+            }
             return;
         }
         // the tape is modal, as tern's: Esc closes it, ↑↓ and PgUp/PgDn

@@ -68,6 +68,7 @@ impl App {
             pick: 0,
             filter: Filter::All,
             quit: false,
+            close_screen: Default::default(),
             restart: false,
             pasted: Vec::new(),
             sent: Vec::new(),

@@ -400,9 +400,13 @@ fn terminal_body(routes: &[Route], checking: bool, step: &Step, area: Rect) -> (
 
 /// `lines` centered under the brand, as much of the mark as fits above them.
 pub(super) fn branded(lines: Vec<Line<'static>>, area: Rect) -> (Paragraph<'static>, Rect) {
+    branded_mark(lines, area, super::logo(usize::MAX))
+}
+
+pub(super) fn branded_mark(lines: Vec<Line<'static>>, area: Rect, mark: Vec<Line<'static>>) -> (Paragraph<'static>, Rect) {
     // Leave five rows for the name and version; the gap below them goes before the mark does.
     let rows = Paragraph::new(lines.clone()).wrap(Wrap { trim: false }).line_count(area.width);
-    let mut body = super::render::brand_lines(usize::MAX, usize::from(area.height).saturating_sub(rows + 5));
+    let mut body = super::render::brand_mark(mark, usize::from(area.height).saturating_sub(rows + 5));
     if body.len() + rows < usize::from(area.height) {
         body.push(Line::default());
     }

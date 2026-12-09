@@ -207,6 +207,15 @@ impl Estimate {
         self.nanos = self.nanos.saturating_add(other.nanos);
     }
 
+    pub(crate) fn since(self, before: Self) -> Self {
+        Self {
+            requests: self.requests.saturating_sub(before.requests),
+            unpriced: self.unpriced.saturating_sub(before.unpriced),
+            long_context: self.long_context,
+            nanos: self.nanos.saturating_sub(before.nanos),
+        }
+    }
+
     pub fn dollars(self) -> f64 {
         self.nanos as f64 / 1e9
     }

@@ -246,8 +246,16 @@ pub(super) const LOGO_BLUE: Color = Color::Rgb(0x00, 0xb4, 0xff);
 /// spiral reads as one shape; in blues paler at the centre, only the first
 /// `shown` from the centre out, so it blooms. 25 columns by 13 rows.
 pub(super) fn logo(shown: usize) -> Vec<Line<'static>> {
+    logo_where(shown, |_| true)
+}
+
+pub(super) fn logo_mask(lit: u32) -> Vec<Line<'static>> {
+    logo_where(usize::MAX, |i| lit & (1 << i) != 0)
+}
+
+fn logo_where(shown: usize, visible: impl Fn(usize) -> bool) -> Vec<Line<'static>> {
     let num = |s: &str, key: &str| -> Option<f64> { s.split(key).nth(1)?.split('"').nth(1)?.parse().ok() };
-    let dots: Vec<(f64, f64, f64)> = include_str!("logo.svg").lines().filter_map(|l| Some((num(l, "cx=")?, num(l, "cy=")?, num(l, " r=")?))).collect();
+    let dots: Vec<(f64, f64, f64)> = super::close_screen::LOGO_SVG.lines().filter_map(|l| Some((num(l, "cx=")?, num(l, "cy=")?, num(l, " r=")?))).collect();
     // a pixel is 2.5 of the svg's units, a cell two of them high: square
     const PX: f64 = 2.5;
     let left = dots.iter().map(|d| d.0 - d.2).fold(f64::MAX, f64::min);
@@ -258,7 +266,7 @@ pub(super) fn logo(shown: usize) -> Vec<Line<'static>> {
     // the colour of the pixel at column x, row y: its disc's, if shown
     let pixel = |x: usize, y: usize| {
         let (px, py) = (left + (x as f64 + 0.5) * PX, top + (y as f64 + 0.5) * PX);
-        let i = dots.iter().take(shown).position(|&(cx, cy, r)| (px - cx).powi(2) + (py - cy).powi(2) <= r * r)?;
+        let i = dots.iter().take(shown).enumerate().position(|(i, &(cx, cy, r))| visible(i) && (px - cx).powi(2) + (py - cy).powi(2) <= r * r)?;
         // pale at the centre, a deeper blue at the edge
         let t = i as f64 / last;
         let mix = |a: u8, b: u8| (a as f64 + (b as f64 - a as f64) * t).round() as u8;
@@ -280,7 +288,10 @@ pub(super) fn logo(shown: usize) -> Vec<Line<'static>> {
 
 /// The welcome and setup header: the logo when it fits, the name, and the version.
 pub(super) fn brand_lines(shown: usize, room_for_logo: usize) -> Vec<Line<'static>> {
-    let mark = logo(shown);
+    brand_mark(logo(shown), room_for_logo)
+}
+
+pub(super) fn brand_mark(mark: Vec<Line<'static>>, room_for_logo: usize) -> Vec<Line<'static>> {
     let mut lines = if mark.len() < room_for_logo { mark } else { Vec::new() };
     if !lines.is_empty() {
         lines.push(Line::default());

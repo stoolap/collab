@@ -91,6 +91,17 @@ pub(super) struct Closing {
 }
 
 impl Closing {
+    const FORCE: &str = " Ctrl+C to exit without waiting.";
+
+    pub(super) fn steps(&self) -> [&'static str; 4] {
+        [
+            if self.members & CLAUDE != 0 { "Claude Code: closed" } else { "Claude Code: not running" },
+            if self.members & OPENAI != 0 { "OpenAI members: closed" } else { "OpenAI members: not running" },
+            "MCP server: closed",
+            "Database: closed",
+        ]
+    }
+
     pub(super) fn line(&self) -> &'static str {
         let phase = self.phase.load(Ordering::Acquire);
         match (phase & DATABASE != 0, self.members & !phase) {
@@ -101,9 +112,13 @@ impl Closing {
         }
     }
 
+    pub(super) fn stage(&self) -> &'static str {
+        let line = self.line();
+        line.strip_suffix(Self::FORCE).unwrap_or(line)
+    }
+
     pub(super) fn abort(&self, k: KeyEvent) -> bool {
-        k.code == KeyCode::Char('c')
-            && k.modifiers.contains(KeyModifiers::CONTROL)
+        close_screen::force_key(k)
             && self.phase.try_update(Ordering::AcqRel, Ordering::Acquire, |p| (p & (FINISHED | ABANDONED) == 0).then_some(p | ABANDONED)).is_ok()
     }
 
@@ -198,20 +213,55 @@ impl App {
         server: &mut Option<server::Server>,
         forced: &mut bool,
     ) -> io::Result<()> {
+        let start = Instant::now();
         let closing = self.begin_close(server.take().ok_or_else(|| io::Error::other("missing server"))?)?;
+        let mut animate = self.close_screen.confirmed;
+        let mut closed = false;
+        let mut last = None;
         loop {
-            if let Some(result) = closing.poll() {
-                return result;
+            if !closed && let Some(result) = closing.poll() {
+                result?;
+                self.close_screen.steps = Some(closing.steps());
+                closed = true;
             }
-            if let Err(e) = term.draw(|f| f.render_widget(Paragraph::new(closing.line()).wrap(Wrap { trim: true }), f.area())) {
-                return closing.wait().and(Err(e));
+            let elapsed = start.elapsed();
+            let (lit, next) = if animate { close_screen::Dissolve::frame(elapsed) } else { (0, None) };
+            if closed && next.is_none() {
+                return Ok(());
             }
-            match rx.recv_timeout(Duration::from_millis(100)) {
-                Ok(Ev::Key(k)) if closing.abort(k) => {
-                    *forced = true;
-                    return Ok(());
+            let line = if closed || (animate && elapsed < Duration::from_millis(300)) {
+                "Closing Collab…"
+            } else if animate {
+                closing.stage()
+            } else {
+                closing.line()
+            };
+            if last != Some((lit, line)) {
+                let draw = term.draw(|f| {
+                    if animate {
+                        close_screen::draw(f, vec![line.into(), "Ctrl+C  Exit without waiting".into()], lit);
+                    } else {
+                        f.render_widget(Paragraph::new(line).wrap(Wrap { trim: true }), f.area());
+                    }
+                });
+                if let Err(e) = draw {
+                    return if closed { Err(e) } else { closing.wait().and(Err(e)) };
                 }
-                Err(mpsc::RecvTimeoutError::Disconnected) => return closing.wait(),
+                last = Some((lit, line));
+            }
+            let wait = next.map_or(Duration::from_millis(100), |at| at.saturating_sub(start.elapsed()));
+            match rx.recv_timeout(wait) {
+                Ok(Ev::Key(k)) if close_screen::force_key(k) => {
+                    if closing.abort(k) {
+                        *forced = true;
+                        return Ok(());
+                    }
+                    // The workers are done. Do not wait out the animation.
+                    animate = false;
+                }
+                Ok(Ev::Redraw) => last = None,
+                Err(mpsc::RecvTimeoutError::Disconnected) if !closed => return closing.wait(),
+                Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
                 _ => {}
             }
         }
@@ -347,7 +397,13 @@ impl App {
             if !matches!(self.panel, Some((Panel::Diff | Panel::Plan, _))) {
                 self.drop_note();
             }
-            term.draw(|f| self.draw(f))?;
+            term.draw(|f| {
+                if self.close_screen.confirming {
+                    self.draw_close_prompt(f);
+                } else {
+                    self.draw(f);
+                }
+            })?;
             // a working member's spinner and turn time move on their own,
             // and a check's bar
             // the welcome's logo blooms in frames of 34ms

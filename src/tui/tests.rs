@@ -543,7 +543,7 @@ fn a_side_question_answers_as_the_member_marked_btw() {
 }
 
 #[test]
-fn ctrl_d_leaves_and_ctrl_c_does_not() {
+fn ctrl_d_confirms_before_closing_and_escape_goes_back() {
     let mut app = app();
     app.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL));
     assert!(!app.quit);
@@ -552,6 +552,11 @@ fn ctrl_d_leaves_and_ctrl_c_does_not() {
     app.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
     assert!(!app.quit);
     app.input.set(String::new());
+    app.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
+    assert!(!app.quit && !app.hub.is_stopping() && app.close_screen.confirming);
+    app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
+    assert!(!app.quit && !app.close_screen.confirming);
+    app.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
     app.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
     assert!(app.quit);
 }
