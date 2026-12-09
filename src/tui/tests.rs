@@ -6295,9 +6295,8 @@ fn a_codex_thread_moves_to_openai_and_back() {
     left.clear();
     app.hub.read(|s| s.items_of("t1", &mut left)).unwrap();
     assert!(left.is_empty() && app.hub.read(|s| s.prompt_of("t1")).unwrap().is_none());
-    let mut moved = String::new();
-    app.hub.read(|s| s.query("SELECT session, COUNT(*) FROM openai_items GROUP BY session", 1000, &mut moved)).unwrap();
-    assert!(moved.contains("t1~openai-") && moved.contains("| 2"), "{moved}");
+    let moved = app.hub.read(|s| s.archived_items("t1")).unwrap();
+    assert!(matches!(moved.as_slice(), [(name, 2)] if name.starts_with("t1~openai-")), "{moved:?}");
     assert_eq!(app.paths.picks("ann").0.as_deref(), Some("openai/gpt-6.2-sol"));
     // a model it cannot keep for the next start is said, not hidden
     let picks = app.paths.data.join("models");
@@ -6357,12 +6356,7 @@ fn a_wrapper_member_moves_to_openai_at_a_start_once() {
     // ann's OpenAI turns from before it went back to codex
     let item = serde_json::value::RawValue::from_string(r#"{"type":"message","role":"user"}"#.into()).unwrap();
     hub.write(|s| s.items_add("t1", &[item.clone(), item.clone()])).unwrap();
-    let archives = |thread: &str| {
-        let mut out = String::new();
-        hub.read(|s| s.query(&format!("SELECT session, COUNT(*) FROM openai_items WHERE session LIKE '{thread}~openai-%' GROUP BY session"), 1000, &mut out))
-            .unwrap();
-        out.lines().filter(|l| l.contains("~openai-")).map(str::to_owned).collect::<Vec<_>>()
-    };
+    let archives = |thread: &str| hub.read(|s| s.archived_items(thread)).unwrap();
     let items = |thread: &str| {
         let mut out = Vec::new();
         hub.read(|s| s.items_of(thread, &mut out)).unwrap();
@@ -6384,7 +6378,7 @@ fn a_wrapper_member_moves_to_openai_at_a_start_once() {
         );
         assert_eq!(items("t1"), 0);
         let aside = archives("t1");
-        assert!(aside.len() == 1 && aside[0].ends_with("| 2"), "{aside:?}");
+        assert!(matches!(aside.as_slice(), [(_, 2)]), "{aside:?}");
     };
     let wrapper_lines = |app: &App| app.entries.iter().filter(|e| e.text.contains("ran on the codex wrapper. It now runs")).count();
 

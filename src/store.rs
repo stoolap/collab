@@ -34,6 +34,7 @@ mod openai_plans;
 pub(crate) mod openai_rename;
 #[cfg(test)]
 mod openai_retention;
+mod query;
 mod rename_backup;
 pub(crate) use rename_backup::BACKUP;
 
@@ -861,34 +862,14 @@ impl Session {
     /// A member's own SELECT on the group's history, as rows
     /// of " | "-joined values under the column names, up to `max` bytes; a
     /// value's line ends show as ⏎. It runs in a transaction rolled back,
-    /// one statement, and keeps out of the votes, which stay hidden while a
-    /// poll is open, and the sessions; Err(text) is a refusal or the
-    /// engine's error.
+    /// one statement, with only the listed history and usage tables open.
+    /// Err(text) is a refusal or the engine's error.
     pub fn query(&self, sql: &str, max: usize, out: &mut String) -> std::result::Result<(), String> {
-        use stoolap::parser::{Lexer, Statement, TokenType, parse_sql};
         let sql = sql.trim().trim_end_matches(';');
-        // read by the engine's own parser and lexer, as it runs it: its
-        // quotes, escapes and comments are the engine's, so a search for
-        // '%votes;%' is no second statement and a '\'' hides no SQL
-        match parse_sql(sql) {
-            Ok(s) if s.len() == 1 && matches!(s[0], Statement::Select(_)) => {}
-            Ok(_) => return Err("only one SELECT (or WITH … SELECT) is run".into()),
-            Err(e) => return Err(e.to_string()),
-        }
-        let mut lexer = Lexer::new(sql);
-        loop {
-            let t = lexer.next_token();
-            match t.token_type {
-                TokenType::Eof => break,
-                TokenType::Identifier if ["votes", "sessions"].iter().any(|w| t.literal.eq_ignore_ascii_case(w)) => {
-                    return Err("votes and sessions are not open to queries: a closed poll's votes are in its message".into());
-                }
-                _ => {}
-            }
-        }
         // its own handle: its own executor, apart from this
         // session's statements, and a time limit for a query that runs away
         let db = self.db.clone();
+        query::check(sql, &db)?;
         db.execute("BEGIN", ()).map_err(|e| e.to_string())?;
         let rows = db.query_with_timeout(sql, (), QUERY_MS).map_err(|e| e.to_string());
         let done = rows.and_then(|mut rows| {
@@ -922,6 +903,14 @@ impl Session {
         });
         let _ = db.execute("ROLLBACK", ());
         done
+    }
+
+    #[cfg(test)]
+    pub(crate) fn archived_items(&self, thread: &str) -> Result<Vec<(String, i64)>> {
+        self.db
+            .query("SELECT session, COUNT(*) FROM openai_items WHERE session LIKE $1 GROUP BY session", (format!("{thread}~openai-%"),))?
+            .map(|row| row.and_then(|r| Ok((r.get(0)?, r.get(1)?))))
+            .collect()
     }
 
     pub fn post(&self, id: i64, author: &str, kind: &str, body: &str, about: &About) -> Result<()> {
