@@ -543,7 +543,7 @@ struct SideWork {
     thread: thread::JoinHandle<()>,
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn stream_cost_sink(data: &Path) -> impl FnMut(Vec<AgentEvent>) + use<> {
     let mut app = App::offline(&["ann"]);
     app.paths.data = data.to_owned();

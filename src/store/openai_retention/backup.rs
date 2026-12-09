@@ -146,6 +146,19 @@ pub(super) fn available(dir: &Path) -> io::Result<u64> {
     Ok(u64::try_from(u128::from(stats.f_bavail) * u128::from(stats.f_frsize)).unwrap_or(u64::MAX))
 }
 
+#[cfg(windows)]
+pub(super) fn available(dir: &Path) -> io::Result<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let dir: Vec<_> = dir.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+    let mut bytes = 0;
+    // SAFETY: dir is NUL-terminated, and the call may omit both totals.
+    if unsafe { GetDiskFreeSpaceExW(dir.as_ptr(), &mut bytes, std::ptr::null_mut(), std::ptr::null_mut()) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -178,17 +191,4 @@ mod tests {
         }
         assert!(compare(&source, &restored).unwrap_err().to_string().contains("reuse a request ID"));
     }
-}
-
-#[cfg(windows)]
-pub(super) fn available(dir: &Path) -> io::Result<u64> {
-    use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
-    let dir: Vec<_> = dir.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
-    let mut bytes = 0;
-    // SAFETY: dir is NUL-terminated, and the call may omit both totals.
-    if unsafe { GetDiskFreeSpaceExW(dir.as_ptr(), &mut bytes, std::ptr::null_mut(), std::ptr::null_mut()) } == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(bytes)
 }

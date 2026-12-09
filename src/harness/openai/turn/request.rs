@@ -68,7 +68,7 @@ impl ApiRetry<'_> {
 /// `tried` gets the tries and the last one's status and error code.
 /// `held` is asked before each try: true, the plan's usage limit holds
 /// the session, and nothing more is sent.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn send(
     url: &str,
