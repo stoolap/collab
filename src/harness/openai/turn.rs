@@ -1692,6 +1692,11 @@ impl Member<'_> {
 
     fn patch(&self, args: &Value) -> Output {
         let Some(text) = args["patch"].as_str() else { return error("apply_patch refused: the call has no patch.".into()) };
+        // a Move Lines call of this member cannot land in its check
+        let _held = match crate::move_lines::lock(self.stop) {
+            Ok(held) => held,
+            Err(_) => return error("apply_patch not run: the person stopped the turn.".into()),
+        };
         match patch::apply(text, self.dir) {
             Ok(said) => Output { text: said, is_error: false },
             Err(why) => error(format!("apply_patch refused: {why}")),

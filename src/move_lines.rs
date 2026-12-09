@@ -12,14 +12,17 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-//! Byte-only part of Move Lines. Its caller holds the worktree edit lock,
-//! checks permissions, and gives it a private marker path outside the tree.
+//! Move Lines: a block of lines goes from one file to another byte for
+//! byte. `call` runs it in the member's worktree under collab's edit lock,
+//! its pending move kept in the data; its caller checks the permission.
 
 use std::fs::{self, File, Permissions};
 use std::io::{self, Read, Write};
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, MutexGuard, TryLockError};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -236,6 +239,57 @@ fn finish(root: &Path, marker: &Path, installed: bool) -> io::Result<()> {
 
 pub(crate) fn run(root: &Path, marker: &Path, m: &Move, stop: &AtomicBool) -> io::Result<String> {
     move_on(root, marker, m, stop, |_| {})
+}
+
+/// Member `name`'s worktree, when it has one: Move Lines works only there.
+fn tree(data: &Path, name: &str) -> Option<PathBuf> {
+    let dir = data.join("worktrees").join(name);
+    fs::symlink_metadata(&dir).is_ok_and(|m| m.is_dir()).then_some(dir)
+}
+
+/// Member `name`'s pending move, in collab's data outside the worktree.
+fn marker(data: &Path, name: &str) -> PathBuf {
+    data.join("moves").join(format!("{name}.json"))
+}
+
+static EDITING: Mutex<()> = Mutex::new(());
+
+/// collab's own edits (Move Lines, a Codex member's apply_patch) take
+/// this lock, so one cannot land between another's check and its write.
+/// Claude Code's Edit and a shell do not take it: the fingerprint check
+/// just before each rename is the guard against them. The wait ends when
+/// `stop` is set.
+pub(crate) fn lock(stop: &AtomicBool) -> io::Result<MutexGuard<'static, ()>> {
+    loop {
+        match EDITING.try_lock() {
+            Ok(held) => return Ok(held),
+            Err(TryLockError::Poisoned(p)) => return Ok(p.into_inner()),
+            Err(TryLockError::WouldBlock) => {
+                stopped(stop)?;
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+    }
+}
+
+/// Finishes or discards member `name`'s interrupted move before it runs
+/// again. A conflict keeps the record and both files: the next move
+/// reports it and changes nothing.
+pub(crate) fn recover_member(data: &Path, name: &str) -> io::Result<()> {
+    let Some(root) = tree(data, name) else { return Ok(()) };
+    let _held = lock(&AtomicBool::new(false))?;
+    recover(&root, &marker(data, name))
+}
+
+/// The `move_lines` call of member `name`, whose permission is checked:
+/// its reply, or why no file changed.
+pub(crate) fn call(data: &Path, name: &str, args: &str, stop: &AtomicBool) -> Result<String, String> {
+    let m: Move = serde_json::from_str(args).map_err(|e| format!("Bad arguments for move_lines: {e}."))?;
+    let root = tree(data, name).ok_or("Move Lines works only in your own worktree.")?;
+    let marker = marker(data, name);
+    let in_data = marker.parent().map_or(Ok(()), fs::create_dir_all);
+    let held = in_data.and_then(|()| lock(stop));
+    held.and_then(|_held| run(&root, &marker, &m, stop)).map_err(|e| e.to_string())
 }
 
 enum Point {

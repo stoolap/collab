@@ -1706,6 +1706,19 @@ impl Conn {
                 b.text.push_str("collab starts your next turn in plan mode: end this turn now");
                 Ok(Some(true))
             }
+            // a Codex member's turn checks its permission before the call
+            // (permit::decide); a Claude member's call has no such check yet
+            "move_lines" if self.codex => {
+                let never = AtomicBool::new(false);
+                match crate::move_lines::call(&self.data, &self.name, call.arguments.map_or("{}", RawValue::get), stop.unwrap_or(&never)) {
+                    Ok(said) => b.text.push_str(&said),
+                    Err(why) => {
+                        let _ = write!(b.text, "move_lines refused: {why}");
+                        return Ok(Some(false));
+                    }
+                }
+                Ok(Some(true))
+            }
             "query" => {
                 let a: QueryArgs = args(call.arguments).map_err(bad)?;
                 match self.session.query(&a.sql, READ_BYTES, &mut b.text) {
@@ -3423,6 +3436,43 @@ mod tests {
         let sql = RawValue::from_string(r#"{"sql":"SELECT status FROM tasks WHERE id = 1"}"#.into()).unwrap();
         let (text, err) = ann.call("query", Some(&sql), "c3", &go);
         assert!(!err && text.contains("claimed"), "{text}");
+    }
+
+    #[test]
+    fn a_local_member_moves_lines_in_its_own_worktree_and_a_stop_ends_the_lock_wait() {
+        let tmp = tempfile::tempdir().unwrap();
+        let paths = Paths::new(tmp.path().to_owned(), tmp.path().join("sock"));
+        paths.make_data().unwrap();
+        let db = Database::open(&paths.dsn).unwrap();
+        store::init_schema(&db).unwrap();
+        let hub = Arc::new(Hub::new(Session::new(db).unwrap()).unwrap());
+        let mut ann = Local::join(hub, &paths, "ann").unwrap();
+        let go = AtomicBool::new(false);
+        let args =
+            RawValue::from_string(r#"{"source":"a.rs","target":"b.rs","first":2,"last":2,"first_text":"two","last_text":"two","at":"end"}"#.into()).unwrap();
+        let (text, err) = ann.call("move_lines", Some(&args), "c1", &go);
+        assert!(err && text.contains("only in your own worktree"), "{text}");
+        let tree = paths.data.join("worktrees/ann");
+        std::fs::create_dir_all(&tree).unwrap();
+        std::fs::write(tree.join("a.rs"), "one\ntwo\n").unwrap();
+        std::fs::write(tree.join("b.rs"), "zero\n").unwrap();
+        let held = crate::move_lines::lock(&go).unwrap();
+        let stop = AtomicBool::new(false);
+        let (text, err) = thread::scope(|s| {
+            s.spawn(|| {
+                thread::sleep(Duration::from_millis(100));
+                stop.store(true, Ordering::Relaxed);
+            });
+            ann.call("move_lines", Some(&args), "c2", &stop)
+        });
+        drop(held);
+        assert!(err && text.contains("stopped"), "{text}");
+        assert_eq!(std::fs::read_to_string(tree.join("a.rs")).unwrap(), "one\ntwo\n");
+        let (text, err) = ann.call("move_lines", Some(&args), "c3", &go);
+        assert!(!err && text == "Moved 1 lines from a.rs to b.rs:2–2.", "{text}");
+        assert_eq!(std::fs::read_to_string(tree.join("a.rs")).unwrap(), "one\n");
+        assert_eq!(std::fs::read_to_string(tree.join("b.rs")).unwrap(), "zero\ntwo\n");
+        assert!(paths.data.join("moves").is_dir() && !paths.data.join("moves/ann.json").exists());
     }
 
     #[test]
