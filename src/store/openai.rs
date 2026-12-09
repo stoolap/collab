@@ -417,10 +417,17 @@ impl Session {
         Ok(())
     }
 
-    /// Whether member `name`'s requests from `from` on are all still
-    /// there: a member with none folded, a Claude member's, always is.
-    pub(crate) fn request_span_known(&self, name: &str, from: At) -> bool {
-        !self.folded.iter().any(|n| n == name) || openai_retention::span_known(self.retained.1, from)
+    /// Whether member `name`'s requests from `from` to `to` are all still
+    /// there: yes for a member with none folded, and for a span whose
+    /// turns all ran on Claude. A turn from before `api` was kept counts
+    /// as not on Claude: unknown, never a smaller number.
+    pub(crate) fn request_span_known(&self, name: &str, from: At, to: At) -> Result<bool> {
+        if !self.folded.iter().any(|n| n == name) || openai_retention::span_known(self.retained.1, from) {
+            return Ok(true);
+        }
+        let mut rows = self.other_turn_between.query((name, from, to))?;
+        let other = rows.advance();
+        rows.error().map_or(Ok(!other), Err)
     }
 
     /// Returns the cursor, usage, and whether usage replaces the live total.

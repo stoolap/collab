@@ -505,9 +505,15 @@ fn an_interrupted_fold_does_not_advance_totals_or_watermark() {
     assert_eq!(db.query_one::<i64, _>(WATERMARK_READ, ()).unwrap(), 1);
     // the row gone, and a span from before it is known to miss it
     assert_eq!(time(&db, WATERMARK_AT), Some(at));
-    assert!(!store.request_span_known("ann", at - chrono::Duration::seconds(1)) && store.request_span_known("ann", at));
+    let s = chrono::Duration::seconds(1);
+    // ann's OpenAI turn ends at the request; a Claude turn of hers before
+    db.execute("INSERT INTO turns (name, cost, context, at) VALUES ('ann', 0.0, 0, $1)", (at,)).unwrap();
+    db.execute("INSERT INTO turns (name, cost, context, at, api) VALUES ('ann', 0.0, 0, $1, 0.0)", (at - s * 3,)).unwrap();
+    assert!(!store.request_span_known("ann", at - s, at).unwrap() && store.request_span_known("ann", at, at + s).unwrap());
+    // a span from before the cut with only her Claude turn in it reads all
+    assert!(store.request_span_known("ann", at - s * 4, at - s * 2).unwrap());
     // a member with no request folded, as a Claude member, reads all
-    assert!(store.request_span_known("bob", at - chrono::Duration::seconds(1)));
+    assert!(store.request_span_known("bob", at - s, at).unwrap());
     assert_eq!(store.api_spend().unwrap()["ann"].api, expected["ann"].api);
     assert_eq!(store.request_usage("s1", 0).unwrap().1, [1, 40, 3, 7]);
     db.close().unwrap();
