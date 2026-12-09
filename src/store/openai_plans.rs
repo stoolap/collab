@@ -1,6 +1,6 @@
 use super::*;
 
-fn check(db: &Database, name: &str, sql: &str, params: impl stoolap::Params, expected: &str, scan: bool) {
+pub(super) fn check(db: &Database, name: &str, sql: &str, params: impl stoolap::Params, expected: &str, scan: bool) {
     let mut rows = db.query(&format!("EXPLAIN {sql}"), params).unwrap_or_else(|e| panic!("{name}: {e}"));
     let mut plan = String::new();
     while rows.advance() {

@@ -34,6 +34,11 @@ const SESSION_MAIN: &str = "UPDATE openai_session_summary SET main_id = $2, main
     main_output = $6, main_reasoning = $7, main_at = $8, main_api = $9 WHERE session = $1";
 const SESSION_READ: &str = "SELECT through, requests, input, cached, output, main_id, main_kind, main_input, main_cached, main_output, \
     main_reasoning, main_at FROM openai_session_summary WHERE session = $1";
+// `openai_move` gives a codex thread's rows a new, unused session name; the
+// summary row moves with them, in the same transaction, or the new name's
+// counter misses what was folded. It joins MOVED_OPENAI_TABLES when the
+// table is created in production.
+const SESSION_MOVE: &str = "UPDATE openai_session_summary SET session = $1 WHERE session = $2";
 const DETAIL_MAIN_ID: &str = "SELECT id FROM openai_requests WHERE session = $1 AND kind IN ('turn', 'compact') AND error IS NULL \
     ORDER BY id DESC LIMIT 1";
 const WATERMARK_SCHEMA: &str = "CREATE TABLE openai_retention_state (id INTEGER PRIMARY KEY, through INTEGER NOT NULL)";
@@ -158,6 +163,9 @@ fn openai_spend_survives_every_detail_cut() {
         let session = Session::new(db.clone()).unwrap();
         db.execute(SPEND_SCHEMA, ()).unwrap();
         db.execute(SPEND_INDEX, ()).unwrap();
+        // Each paid request priced alone: the price of the summed tokens
+        // must equal it, as the price has no per-request term.
+        let mut per_row = Estimate::default();
         for (model, api, input, cached) in [
             ("gpt-5.4", Value::Boolean(true), 272_000_i64, 272_001_i64),
             ("gpt-5.4", Value::Boolean(true), 272_001, 1),
@@ -166,6 +174,9 @@ fn openai_spend_survives_every_detail_cut() {
             ("gpt-5.4", Value::Boolean(false), 8, 3),
             ("gpt-5.4", Value::Null(stoolap::DataType::Boolean), 10, 4),
         ] {
+            if api == Value::Boolean(true) {
+                per_row.add(Estimate::count(model, 1, [input as u64, cached as u64, 8], input as u64));
+            }
             db.execute(
                 "INSERT INTO openai_requests (name, session, turn, seq, kind, model, api, input, cached, output, reasoning, tries, ms) \
                 VALUES ('ann', 's1', 1, 1, 'turn', $1, $2, $3, $4, 8, 2, 1, 3)",
@@ -174,6 +185,7 @@ fn openai_spend_survives_every_detail_cut() {
             .unwrap();
         }
         let before = session.api_spend().unwrap();
+        assert_eq!(before["ann"].api, per_row);
         assert_eq!(before["ann"].plan_requests, 2);
         assert_eq!(before["ann"].api.unpriced, 1);
         assert!(before["ann"].api.long_context);
@@ -210,6 +222,8 @@ fn openai_session_survives_every_detail_cut_and_rebases_a_live_cursor() {
             )
             .unwrap();
         }
+        session.prompt_set("s1", "be brief", Some("[]")).unwrap();
+        session.items_set("s1", &[RawValue::from_string("{\"n\":1}".into()).unwrap()], None, None).unwrap();
         let before = session.last_in("s1").unwrap();
         assert!(before.compact);
         let expected: Vec<_> = (0..=5_i64).map(|after| session.requests_in("s1", after).unwrap()).collect();
@@ -225,6 +239,21 @@ fn openai_session_survives_every_detail_cut_and_rebases_a_live_cursor() {
             assert_eq!((got.through, got.usage), expected[if got.reset { 0 } else { after as usize }], "cut {cut}, cursor {after}");
             assert_eq!((got.last.compact, got.last.tokens, got.last.at), (before.compact, before.tokens, before.at), "cut {cut}");
         }
+        // The conversation, its instructions and its name (the request's
+        // prompt_cache_key) are not the fold's to change.
+        let mut items = Vec::new();
+        session.items_of("s1", &mut items).unwrap();
+        assert_eq!(items.iter().map(|i| i.get()).collect::<Vec<_>>(), ["{\"n\":1}"]);
+        assert_eq!(session.prompt_of("s1").unwrap(), Some(("be brief".into(), Some("[]".into()))));
+        // A moved codex thread keeps what was folded under its new name.
+        db.execute("BEGIN", ()).unwrap();
+        db.execute(&move_openai_rows("openai_requests"), ("s2", "s1")).unwrap();
+        db.execute(SESSION_MOVE, ("s2", "s1")).unwrap();
+        db.execute("COMMIT", ()).unwrap();
+        let moved = session_usage(&db, &session, "s2", 0).unwrap();
+        assert_eq!((moved.through, moved.usage), expected[0], "cut {cut}, moved");
+        assert_eq!((moved.last.compact, moved.last.tokens, moved.last.at), (before.compact, before.tokens, before.at), "cut {cut}, moved");
+        assert_eq!(session_usage(&db, &session, "s1", 0).unwrap().usage, [0; 4], "cut {cut}, moved");
         db.close().unwrap();
     }
 }
@@ -284,4 +313,41 @@ fn an_interrupted_fold_does_not_advance_totals_or_watermark() {
     assert_eq!(spend(&db, &store).unwrap()["ann"].api, expected["ann"].api);
     assert_eq!(session_usage(&db, &store, "s1", 0).unwrap().usage, [1, 40, 3, 7]);
     db.close().unwrap();
+}
+
+/// Every statement of the summaries, planned on disk as the 1066 list
+/// plans the others. The folds and the delete read an id range; the reads
+/// run at start and per counter read, not per message or frame.
+#[test]
+fn retention_statements_keep_their_indexes_on_disk() {
+    use super::openai_plans::check;
+    let dir = tempfile::tempdir().unwrap();
+    let dsn = format!("file://{}", dir.path().join("db").display());
+    {
+        let db = Database::open(&dsn).unwrap();
+        init_schema(&db).unwrap();
+        for sql in [SPEND_SCHEMA, SPEND_INDEX, SESSION_SCHEMA, SESSION_INDEX, WATERMARK_SCHEMA, "INSERT INTO openai_retention_state VALUES (1, 0)"] {
+            db.execute(sql, ()).unwrap();
+        }
+        db.close().unwrap();
+    }
+    let db = Database::open(&dsn).unwrap();
+    let now = Value::Timestamp(chrono::Utc::now());
+    let range = "Index __pk_openai_requests_id (id range)";
+    check(&db, "spend_fold", SPEND_FOLD, (0_i64, 1_i64), range, false);
+    let spend = vec!["k".into(), "ann".into(), "m".into(), true.into(), false.into(), 1_i64.into(), 1_i64.into(), 0_i64.into(), 1_i64.into()];
+    check(&db, "spend_upsert", SPEND_UPSERT, spend, "Values: 1 row(s)", false);
+    // Deliberate: one row per member, model, route and tier, read once at start.
+    check(&db, "spend_read", SPEND_READ, (), "SeqScan openai_spend_summary", true);
+    check(&db, "session_fold", SESSION_FOLD, (0_i64, 1_i64), range, false);
+    let session = vec!["s1".into(), 1_i64.into(), 1_i64.into(), 0_i64.into(), 1_i64.into(), now.clone()];
+    check(&db, "session_upsert", SESSION_UPSERT, session, "Values: 1 row(s)", false);
+    let main = vec!["s1".into(), 1_i64.into(), "turn".into(), 1_i64.into(), 0_i64.into(), 1_i64.into(), 0_i64.into(), now, true.into()];
+    check(&db, "session_main", SESSION_MAIN, main, "Index openai_session_summary_session", false);
+    check(&db, "session_read", SESSION_READ, ("s1",), "Index openai_session_summary_session", false);
+    check(&db, "session_move", SESSION_MOVE, ("s2", "s1"), "Index openai_session_summary_session", false);
+    check(&db, "detail_main_id", DETAIL_MAIN_ID, ("s1",), "Index openai_requests_session", false);
+    check(&db, "watermark_read", WATERMARK_READ, (), "PkGet openai_retention_state", false);
+    check(&db, "watermark_set", WATERMARK_SET, (1_i64,), "PkGet openai_retention_state", false);
+    check(&db, "drop_folded", DROP_FOLDED, (0_i64, 1_i64), range, false);
 }
