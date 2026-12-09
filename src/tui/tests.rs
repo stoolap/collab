@@ -27,7 +27,7 @@ fn close_releases_the_disk_lock_before_the_process_exits() {
     tx.commit().unwrap();
     drop(write);
     closing.result.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
-    assert!(!closing.abort(), "a finished checkpoint cannot be abandoned");
+    assert!(!closing.abort(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)), "a finished checkpoint cannot be abandoned");
     let status = std::process::Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "tui::tests::close_releases_the_disk_lock_before_the_process_exits"])
         .env(PROBE, &app.paths.dsn)
@@ -69,12 +69,172 @@ fn cancelling_a_stalled_close_does_not_checkpoint() {
     let work = hub.admit().unwrap();
     app.restart = true;
     let closing = app.begin_close(server).unwrap();
-    assert!(closing_abort(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)));
-    assert!(closing.abort());
+    assert!(!closing.abort(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE)));
+    assert!(closing.abort(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)));
     drop(work);
     let err = closing.result.recv_timeout(Duration::from_secs(5)).unwrap().unwrap_err();
     assert_eq!(err.kind(), io::ErrorKind::Interrupted);
     assert!(!app.paths.data.join(RESTARTED_FILE).exists());
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn force_exit_kills_children_and_recovers_commits() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::{Command, Stdio};
+
+    const TEST: &str = "tui::tests::force_exit_kills_children_and_recovers_commits";
+    const ROOT: &str = "COLLAB_TEST_FORCE_ROOT";
+    const STAGE: &str = "COLLAB_TEST_FORCE_STAGE";
+
+    if let Some(root) = std::env::var_os(ROOT) {
+        let root = std::path::PathBuf::from(root);
+        let mut app = app();
+        app.paths = Paths::new(root.clone(), root.join("sock"));
+        app.paths.dsn.push_str("?sync=full");
+        let (hub, server) = server::start(&app.paths).unwrap();
+        app.hub = hub.clone();
+        hub.post("alice", "finding", "committed before forced exit").unwrap();
+
+        let child_with_grandchild = |name| {
+            let file = root.join(name);
+            let mut cmd = Command::new("sh");
+            cmd.args(["-c", "sleep 60 & printf '%s %s\n' \"$$\" \"$!\" > \"$1\"; wait", "sh"]).arg(&file).stdin(Stdio::piped()).stdout(Stdio::null());
+            (file, cmd)
+        };
+        let (group_pids, mut group) = child_with_grandchild("group");
+        let mut group = crate::platform::proc::spawn_group(&mut group).unwrap();
+        thread::spawn(move || {
+            let _ = group.wait();
+            crate::platform::proc::ended(group.id());
+        });
+        let (claude_pids, mut claude) = child_with_grandchild("claude");
+        let mut claude = claude.spawn().unwrap();
+        let stdin = claude.stdin.take().unwrap();
+        app.agents[0].run_on(Box::new(harness::claude::Claude::new(claude, stdin, "alice")));
+        let start = Instant::now();
+        while ![&group_pids, &claude_pids].into_iter().all(|file| std::fs::read_to_string(file).is_ok_and(|s| s.split_whitespace().count() == 2)) {
+            assert!(start.elapsed() < Duration::from_secs(5));
+            thread::sleep(Duration::from_millis(5));
+        }
+
+        let stage = std::env::var(STAGE).unwrap();
+        let work = matches!(stage.as_str(), "drain" | "spawn").then(|| hub.admit().unwrap());
+        let (inside, reached) = mpsc::channel();
+        let closing = app
+            .begin_close_with(server, move || {
+                stoolap::test_failpoints::after_close_began(move || {
+                    inside.send(()).unwrap();
+                    loop {
+                        thread::park();
+                    }
+                });
+            })
+            .unwrap();
+        if stage == "database" {
+            reached.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert!(closing.line().starts_with("Closing the database"));
+        } else if stage == "signal" {
+            let start = Instant::now();
+            while !root.join("helper").exists() {
+                assert!(start.elapsed() < Duration::from_secs(5), "the slow ps did not start");
+                thread::sleep(Duration::from_millis(5));
+            }
+            assert!(closing.line().starts_with("Closing Claude Code"));
+        } else if stage == "spawn" {
+            use std::io::Read as _;
+            use std::os::fd::AsRawFd as _;
+            use std::os::unix::net::UnixStream;
+            use std::os::unix::process::CommandExt as _;
+
+            let (mut from_child, to_parent) = UnixStream::pair().unwrap();
+            from_child.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            thread::spawn(move || {
+                let mut cmd = Command::new("/bin/sleep");
+                cmd.arg("60");
+                let fd = to_parent.as_raw_fd();
+                // SAFETY: the forked child only writes its PID and waits for a signal.
+                unsafe {
+                    cmd.pre_exec(move || {
+                        let pid = libc::getpid().to_ne_bytes();
+                        libc::write(fd, pid.as_ptr().cast(), pid.len());
+                        loop {
+                            libc::pause();
+                        }
+                    });
+                }
+                if let Ok(mut child) = crate::platform::proc::spawn_group(&mut cmd) {
+                    let _ = child.wait();
+                    crate::platform::proc::ended(child.id());
+                }
+            });
+            let mut pid = [0; 4];
+            from_child.read_exact(&mut pid).unwrap();
+            std::fs::write(root.join("spawn"), i32::from_ne_bytes(pid).to_string()).unwrap();
+            assert!(work.is_some());
+        } else {
+            assert!(work.is_some());
+            assert!(matches!(closing.result.recv_timeout(Duration::from_millis(100)), Err(mpsc::RecvTimeoutError::Timeout)));
+        }
+        assert!(closing.abort(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)));
+        exit_without_waiting();
+    }
+
+    for stage in ["signal", "spawn", "drain", "database"] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut child = Command::new(std::env::current_exe().unwrap());
+        child.args(["--exact", TEST]).env(ROOT, dir.path()).env(STAGE, stage);
+        if stage == "signal" {
+            let ps = dir.path().join("ps");
+            std::fs::write(&ps, format!("#!/bin/sh\nprintf '%s\\n' \"$$\" > \"${{{ROOT}}}/helper\"\nexec /bin/sleep 60\n")).unwrap();
+            std::fs::set_permissions(ps, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let path = std::env::join_paths([dir.path(), Path::new("/usr/bin"), Path::new("/bin")]).unwrap();
+            child.env("PATH", path);
+        }
+        let mut child = child.spawn().unwrap();
+        let start = Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait().unwrap() {
+                break status;
+            }
+            if start.elapsed() >= Duration::from_secs(10) {
+                let _ = child.kill();
+                let _ = child.wait();
+                if let Ok(pid) = std::fs::read_to_string(dir.path().join("spawn")) {
+                    let _ = Command::new("kill").args(["-KILL", &pid]).status();
+                }
+                panic!("forced exit waited for {stage}");
+            }
+            thread::sleep(Duration::from_millis(10));
+        };
+        let extra = match stage {
+            "signal" => Some("helper"),
+            "spawn" => Some("spawn"),
+            _ => None,
+        };
+        for file in ["group", "claude"].into_iter().chain(extra) {
+            let pids = std::fs::read_to_string(dir.path().join(file)).unwrap();
+            for pid in pids.split_whitespace() {
+                let gone = (0..50).any(|_| {
+                    let state = Command::new("ps").args(["-o", "stat=", "-p", pid]).output().unwrap();
+                    if state.stdout.is_empty() || state.stdout.starts_with(b"Z") {
+                        return true;
+                    }
+                    thread::sleep(Duration::from_millis(20));
+                    false
+                });
+                if !gone {
+                    let _ = Command::new("kill").args(["-KILL", pid]).status();
+                }
+                assert!(gone, "{file} PID {pid} outlived exit during {stage}");
+            }
+        }
+        assert!(status.success(), "forced exit during {stage}: {status}");
+        let dsn = format!("file://{}/.collab/db?sync=full", dir.path().display());
+        let db = stoolap::Database::open(&dsn).unwrap();
+        assert_eq!(db.query_one::<i64, _>("SELECT COUNT(*) FROM messages WHERE body = 'committed before forced exit'", ()).unwrap(), 1);
+        db.close().unwrap();
+    }
 }
 
 #[test]

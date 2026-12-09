@@ -36,6 +36,7 @@ use unicode_width::UnicodeWidthChar;
 
 use crate::harness;
 use crate::platform::paths::Paths;
+use crate::platform::proc::exit_without_waiting;
 use crate::runtime::agents::{self, Agent, AgentEvent, Options, Status};
 use crate::runtime::hub::{self, About, Hub, Posted, Role, SYSTEM, cut, elapsed, for_each_mention, valid_name};
 use crate::runtime::server;
@@ -1213,6 +1214,8 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
             Some(model)
         }
     };
+    #[cfg(windows)]
+    crate::platform::proc::own_ui_children().map_err(|e| io::Error::other(format!("could not set up Collab's child process cleanup: {e}")))?;
     paths.make_data()?;
     // before workdir places the first member
     if let Some(missing) = nocommit::needed(&paths)
@@ -1528,10 +1531,8 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         None => result,
     };
     if forced {
-        eprintln!("collab: exited without a final checkpoint; the next start uses WAL recovery");
-        // Dropping the last Stoolap handle would also attempt a checkpoint.
         // The terminal is already restored and the restart marker is not set.
-        std::process::exit(0);
+        exit_without_waiting();
     }
     if result.is_ok() && app.restart {
         let _ = std::fs::write(app.paths.data.join(RESTARTED_FILE), app.asked.as_deref().unwrap_or_default());

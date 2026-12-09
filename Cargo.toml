@@ -29,6 +29,9 @@ webpki-roots = "1.0.12"
 # check; the ring rustls already builds, so no new crate
 ring = "0.17.14"
 
+[dev-dependencies]
+stoolap = { version = "0.5.2", default-features = false, features = ["test-failpoints"] }
+
 # the terminal's background asked on Unix only (src/tui.rs light_ground)
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"

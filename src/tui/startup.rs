@@ -78,26 +78,33 @@ impl Drop for Starting {
     }
 }
 
-const DRAINING: u8 = 0;
-const CHECKPOINT: u8 = 1;
-const ABANDONED: u8 = 2;
+const CLAUDE: u8 = 1 << 0;
+const OPENAI: u8 = 1 << 1;
+const DATABASE: u8 = 1 << 2;
+const FINISHED: u8 = 1 << 3;
+const ABANDONED: u8 = 1 << 4;
 
 pub(super) struct Closing {
     phase: Arc<AtomicU8>,
+    members: u8,
     pub(super) result: Receiver<io::Result<()>>,
 }
 
 impl Closing {
     pub(super) fn line(&self) -> &'static str {
-        if self.phase.load(Ordering::Acquire) == CHECKPOINT {
-            "Closing database: writing the final checkpoint…"
-        } else {
-            "Closing: waiting for started work to finish. Ctrl+C to exit without a checkpoint."
+        let phase = self.phase.load(Ordering::Acquire);
+        match (phase & DATABASE != 0, self.members & !phase) {
+            (true, _) => "Closing the database. Ctrl+C to exit without waiting.",
+            (false, pending) if pending & CLAUDE != 0 => "Closing Claude Code. Ctrl+C to exit without waiting.",
+            (false, pending) if pending & OPENAI != 0 => "Closing OpenAI members. Ctrl+C to exit without waiting.",
+            _ => "Closing the MCP server. Ctrl+C to exit without waiting.",
         }
     }
 
-    pub(super) fn abort(&self) -> bool {
-        self.phase.compare_exchange(DRAINING, ABANDONED, Ordering::AcqRel, Ordering::Acquire).is_ok()
+    pub(super) fn abort(&self, k: KeyEvent) -> bool {
+        k.code == KeyCode::Char('c')
+            && k.modifiers.contains(KeyModifiers::CONTROL)
+            && self.phase.try_update(Ordering::AcqRel, Ordering::Acquire, |p| (p & (FINISHED | ABANDONED) == 0).then_some(p | ABANDONED)).is_ok()
     }
 
     pub(super) fn wait(self) -> io::Result<()> {
@@ -113,17 +120,27 @@ impl Closing {
     }
 }
 
-pub(super) fn closing_abort(k: KeyEvent) -> bool {
-    k.code == KeyCode::Char('c') && k.modifiers.contains(KeyModifiers::CONTROL)
-}
-
 impl App {
-    pub(super) fn begin_close(&mut self, mut server: server::Server) -> io::Result<Closing> {
+    pub(super) fn begin_close(&mut self, server: server::Server) -> io::Result<Closing> {
+        self.begin_close_with(server, || ())
+    }
+
+    pub(super) fn begin_close_with(&mut self, mut server: server::Server, at_database: impl FnOnce() + Send + 'static) -> io::Result<Closing> {
         // what members hold stays theirs, to go on with when collab starts again
         self.sign_in = None;
         self.hub.stop();
         self.logout_stop.store(true, Ordering::Relaxed);
-        let processes: Vec<_> = self.agents.iter_mut().filter_map(Agent::take_process).collect();
+        let mut members = 0;
+        let mut processes: Vec<_> = self
+            .agents
+            .iter_mut()
+            .filter_map(|a| {
+                let kind = if a.harness == harness::Kind::Claude { CLAUDE } else { OPENAI };
+                let process = a.take_process()?;
+                members |= kind;
+                Some((kind, process))
+            })
+            .collect();
         let shells = std::mem::take(&mut self.shells);
         let side_runs = std::mem::take(&mut self.side_runs);
         if self.restart && !self.input.is_empty() {
@@ -139,26 +156,39 @@ impl App {
             let _ = std::fs::write(self.paths.data.join(WAKES_FILE), lines.join("\n"));
         }
         let (tx, result) = mpsc::channel();
-        let phase = Arc::new(AtomicU8::new(DRAINING));
+        let phase = Arc::new(AtomicU8::new(0));
         let worker = phase.clone();
+        let events = self.tx.clone();
         thread::Builder::new().name("close".into()).spawn(move || {
             let stop = server.stop();
-            let mut processes = processes;
-            for p in &mut processes {
-                p.kill();
+            for (_, process) in &mut processes {
+                process.kill();
             }
             let _ = crate::platform::proc::kill_groups(&shells, false);
-            for p in &mut processes {
-                p.wait();
+            for kind in [CLAUDE, OPENAI] {
+                for (_, process) in processes.iter_mut().filter(|(k, _)| *k == kind) {
+                    process.wait();
+                }
+                worker.fetch_or(kind, Ordering::Release);
             }
             // the hub stops: each /btw kills its process and ends
             for run in side_runs {
                 let _ = run.thread.join();
             }
-            let close = server.close_if(|| worker.compare_exchange(DRAINING, CHECKPOINT, Ordering::AcqRel, Ordering::Acquire).is_ok());
+            let close = server.close_if(|| {
+                if worker.fetch_or(DATABASE, Ordering::AcqRel) & ABANDONED != 0 {
+                    return false;
+                }
+                at_database();
+                true
+            });
+            worker.fetch_or(FINISHED, Ordering::Release);
             let _ = tx.send(stop.and(close));
+            if let Some(events) = events {
+                let _ = events.send(Ev::Redraw);
+            }
         })?;
-        Ok(Closing { phase, result })
+        Ok(Closing { phase, members, result })
     }
 
     pub(super) fn close_term(
@@ -177,7 +207,7 @@ impl App {
                 return closing.wait().and(Err(e));
             }
             match rx.recv_timeout(Duration::from_millis(100)) {
-                Ok(Ev::Key(k)) if closing_abort(k) && closing.abort() => {
+                Ok(Ev::Key(k)) if closing.abort(k) => {
                     *forced = true;
                     return Ok(());
                 }

@@ -7,36 +7,138 @@
 //! member's tree is ended with `taskkill /T`.
 
 use std::process::{Child, Command, Stdio};
+#[cfg(unix)]
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+// Keep the group until its owner calls ended, even if its leader exits first.
+#[cfg(unix)]
+static GROUPS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+static EXITING: AtomicBool = AtomicBool::new(false);
 
 /// Starts `cmd` in a group of its own, for `kill_groups`; `ended` once it
 /// is waited for.
 pub fn spawn_group(cmd: &mut Command) -> std::io::Result<Child> {
+    start_group(cmd, false)
+}
+
+fn start_group(cmd: &mut Command, tied: bool) -> std::io::Result<Child> {
+    let interrupted = || std::io::Error::new(std::io::ErrorKind::Interrupted, "collab is closing");
+    if EXITING.load(Ordering::Acquire) {
+        return Err(interrupted());
+    }
+    #[cfg(windows)]
+    return job::spawn(cmd, tied);
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
-        cmd.process_group(0).spawn()
+        let _ = tied;
+        let owner = std::process::id() as i32;
+        // A late fork sees EXITING in its copy. The exit walk covers children
+        // already forked. SAFETY: only an atomic load and getppid in the child.
+        unsafe {
+            cmd.pre_exec(move || {
+                if EXITING.load(Ordering::Acquire) || libc::getppid() != owner {
+                    return Err(std::io::Error::from_raw_os_error(libc::EINTR));
+                }
+                Ok(())
+            });
+        }
+        let mut child = cmd.process_group(0).spawn()?;
+        // No registry lock covers spawn or exec.
+        {
+            let mut groups = GROUPS.lock().unwrap_or_else(|e| e.into_inner());
+            if !EXITING.load(Ordering::Acquire) {
+                groups.push(child.id());
+                return Ok(child);
+            }
+        }
+        let _ = kill_group(child.id());
+        let _ = child.wait();
+        Err(interrupted())
     }
-    #[cfg(windows)]
-    job::spawn(cmd, false)
 }
 
 /// `spawn_group`, but on Windows its job also ends when collab does, however
 /// collab ends: an OpenAI member's command. On Unix collab's
 /// start looks for what is left (`harness::openai::group`).
 pub fn spawn_tied(cmd: &mut Command) -> std::io::Result<Child> {
-    #[cfg(unix)]
-    return spawn_group(cmd);
-    #[cfg(windows)]
-    job::spawn(cmd, true)
+    start_group(cmd, true)
 }
 
 /// The group `spawn_group` started as `pid` is waited for: on Windows its
 /// job's handle is closed.
 pub fn ended(pid: u32) {
     #[cfg(unix)]
-    let _ = pid;
+    GROUPS.lock().unwrap_or_else(|e| e.into_inner()).retain(|&p| p != pid);
     #[cfg(windows)]
     job::close(pid);
+}
+
+/// Forbid new groups and signal all groups already started. Do not wait for
+/// a child or run destructors: a database destructor would try to close it.
+pub(crate) fn exit_without_waiting() -> ! {
+    EXITING.store(true, Ordering::Release);
+    // On Unix this includes a child still in exec and Claude commands in their
+    // own sessions. Neither descendant discovery nor signaling waits for PS.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    for pid in exit_descendants().into_iter().rev() {
+        signal_pid(pid);
+    }
+    #[cfg(unix)]
+    {
+        let groups = std::mem::take(&mut *GROUPS.lock().unwrap_or_else(|e| e.into_inner()));
+        for pid in groups {
+            let _ = kill_group(pid);
+        }
+    }
+    // Windows closes the UI's job handle when the process exits.
+    std::process::exit(0);
+}
+
+/// Hold a Windows job for the UI's lifetime. Windows puts new children in
+/// this job at creation, before a worker can put one in a command-specific job.
+#[cfg(windows)]
+pub(crate) fn own_ui_children() -> std::io::Result<()> {
+    job::own_ui_children()
+}
+
+#[cfg(target_os = "linux")]
+fn exit_descendants() -> Vec<i32> {
+    let Ok(procs) = std::fs::read_dir("/proc") else { return Vec::new() };
+    let pairs = procs.filter_map(|entry| {
+        let entry = entry.ok()?;
+        let pid: i32 = entry.file_name().to_str()?.parse().ok()?;
+        let stat = std::fs::read(entry.path().join("stat")).ok()?;
+        let comm_end = stat.iter().rposition(|&b| b == b')')?;
+        let fields = std::str::from_utf8(&stat[comm_end + 1..]).ok()?;
+        let parent: i32 = fields.split_whitespace().nth(1)?.parse().ok()?;
+        Some((pid, parent))
+    });
+    tree(std::process::id() as i32, &pairs.collect::<Vec<_>>())
+}
+
+#[cfg(target_os = "macos")]
+fn exit_descendants() -> Vec<i32> {
+    let mut out = vec![std::process::id() as i32];
+    let mut children = vec![0; 32];
+    let mut i = 0;
+    while i < out.len() {
+        let pid = out[i];
+        i += 1;
+        loop {
+            // SAFETY: children points to bytes of writable pid storage.
+            let bytes = std::mem::size_of_val(children.as_slice()) as i32;
+            let n = unsafe { libc::proc_listchildpids(pid, children.as_mut_ptr().cast(), bytes) }.max(0) as usize;
+            if n < children.len() {
+                out.extend(children[..n].iter().copied().filter(|&pid| pid > 0));
+                break;
+            }
+            children.resize(children.len() * 2, 0);
+        }
+    }
+    out.remove(0);
+    out
 }
 
 /// Ends the groups `spawn_group` started, led by `pids`: with SIGTERM when
@@ -93,17 +195,18 @@ pub fn group_left(pid: u32) -> bool {
 #[cfg(windows)]
 mod job {
     use std::io;
-    use std::os::windows::io::AsRawHandle;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use std::os::windows::process::CommandExt;
     use std::process::{Child, Command};
-    use std::sync::Mutex;
+    use std::sync::atomic::Ordering;
+    use std::sync::{Mutex, OnceLock};
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::System::JobObjects::{
         AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOBOBJECT_BASIC_ACCOUNTING_INFORMATION,
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicAccountingInformation, JobObjectExtendedLimitInformation, QueryInformationJobObject,
         SetInformationJobObject, TerminateJobObject,
     };
-    use windows_sys::Win32::System::Threading::CREATE_SUSPENDED;
+    use windows_sys::Win32::System::Threading::{CREATE_SUSPENDED, GetCurrentProcess};
 
     #[link(name = "ntdll")]
     unsafe extern "system" {
@@ -114,20 +217,46 @@ mod job {
     /// Each running group's job by its pid; a handle as usize, to be Send.
     static JOBS: Mutex<Vec<(u32, usize)>> = Mutex::new(Vec::new());
 
+    fn tie(job: HANDLE) -> bool {
+        // SAFETY: a zeroed limit is no limit; job is a live job handle.
+        let mut limit: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
+        limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let size = std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32;
+        unsafe { SetInformationJobObject(job, JobObjectExtendedLimitInformation, (&raw const limit).cast(), size) != 0 }
+    }
+
+    pub(super) fn own_ui_children() -> io::Result<()> {
+        // Keep the handle until the kernel closes it at UI process exit.
+        static OWNER_JOB: OnceLock<Result<OwnedHandle, i32>> = OnceLock::new();
+        let owned = OWNER_JOB.get_or_init(|| {
+            let last = || io::Error::last_os_error().raw_os_error().unwrap_or(1);
+            // SAFETY: null asks for a private job with a non-inheritable handle.
+            let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+            if raw.is_null() {
+                return Err(last());
+            }
+            // SAFETY: ownership of a live handle returned by CreateJobObjectW.
+            let job = unsafe { OwnedHandle::from_raw_handle(raw) };
+            if !tie(raw) || unsafe { AssignProcessToJobObject(raw, GetCurrentProcess()) } == 0 {
+                return Err(last());
+            }
+            Ok(job)
+        });
+        owned.as_ref().map(|_| ()).map_err(|&e| io::Error::from_raw_os_error(e))
+    }
+
     /// `tied`: the job's processes end when its last handle, collab's, is
     /// closed, as when collab ends.
     pub fn spawn(cmd: &mut Command, tied: bool) -> io::Result<Child> {
+        spawn_with(cmd, tied, |_| ())
+    }
+
+    pub(super) fn spawn_with(cmd: &mut Command, tied: bool, after_create: impl FnOnce(&Child)) -> io::Result<Child> {
         let mut child = cmd.creation_flags(CREATE_SUSPENDED).spawn()?;
+        after_create(&child);
         let process = child.as_raw_handle() as HANDLE;
         // SAFETY: process is the child's live handle; job is checked before use
         let job = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
-        let tie = |job: HANDLE| {
-            // SAFETY: a zeroed limit is no limit; job is a live job handle
-            let mut limit: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
-            limit.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-            let size = std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32;
-            unsafe { SetInformationJobObject(job, JobObjectExtendedLimitInformation, (&raw const limit).cast(), size) != 0 }
-        };
         if job.is_null() || (tied && !tie(job)) || unsafe { AssignProcessToJobObject(job, process) } == 0 {
             let e = io::Error::last_os_error();
             if !job.is_null() {
@@ -137,7 +266,20 @@ mod job {
             let _ = child.wait();
             return Err(e);
         }
-        JOBS.lock().unwrap_or_else(|e| e.into_inner()).push((child.id(), job as usize));
+        {
+            let mut jobs = JOBS.lock().unwrap_or_else(|e| e.into_inner());
+            if super::EXITING.load(Ordering::Acquire) {
+                drop(jobs);
+                // SAFETY: the suspended child is in this job and the handle is open.
+                unsafe {
+                    TerminateJobObject(job, 1);
+                    CloseHandle(job);
+                }
+                let _ = child.wait();
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            jobs.push((child.id(), job as usize));
+        }
         // SAFETY: as above
         unsafe { NtResumeProcess(process) };
         Ok(child)
@@ -201,34 +343,45 @@ pub fn kill_tree(child: &mut Child) {
     #[cfg(unix)]
     {
         let under = descendants(child.id());
-        let _ = child.kill();
-        let _ = child.wait();
-        if !under.is_empty() {
-            let _ = Command::new("kill").arg("-KILL").arg("--").args(under.iter().map(u32::to_string)).stderr(Stdio::null()).status();
+        for pid in under.into_iter().rev() {
+            signal_pid(pid);
         }
     }
     #[cfg(windows)]
     {
         let _ = taskkill(&[child.id()]);
-        let _ = child.kill();
-        let _ = child.wait();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+#[cfg(unix)]
+fn signal_pid(pid: i32) {
+    if pid > 0 {
+        // SAFETY: a signal to one process in the descendant list.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
     }
 }
 
 /// The processes under `pid`, from ps's parent of each.
 #[cfg(unix)]
-fn descendants(pid: u32) -> Vec<u32> {
+fn descendants(pid: u32) -> Vec<i32> {
     let Ok(o) = Command::new("ps").args(["-A", "-o", "pid=", "-o", "ppid="]).output() else {
         return Vec::new();
     };
     let text = String::from_utf8_lossy(&o.stdout);
-    let pairs: Vec<(u32, u32)> = text
+    let pairs: Vec<(i32, i32)> = text
         .lines()
         .filter_map(|l| {
             let mut it = l.split_whitespace();
             Some((it.next()?.parse().ok()?, it.next()?.parse().ok()?))
         })
         .collect();
+    tree(pid as i32, &pairs)
+}
+
+#[cfg(unix)]
+fn tree(pid: i32, pairs: &[(i32, i32)]) -> Vec<i32> {
     let mut out = vec![pid];
     let mut i = 0;
     while i < out.len() {
@@ -298,6 +451,85 @@ mod windows_tests {
     fn running(pid: &str) -> bool {
         let out = Command::new("tasklist").args(["/FI", &format!("PID eq {pid}"), "/NH"]).output().unwrap();
         String::from_utf8_lossy(&out.stdout).contains(pid)
+    }
+
+    #[test]
+    fn a_child_not_yet_registered_ends_on_forced_exit() {
+        use std::io;
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+        use std::thread;
+        use windows_sys::Win32::Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT};
+        use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE, TerminateProcess, WaitForSingleObject};
+
+        const ROOT: &str = "COLLAB_TEST_WINDOWS_EXIT_ROOT";
+        if let Some(dir) = std::env::var_os(ROOT) {
+            let dir = std::path::PathBuf::from(dir);
+            own_ui_children().unwrap();
+            let mut normal = spawn_group(Command::new("cmd.exe").args(["/C", "exit 0"])).unwrap();
+            assert!(normal.wait().unwrap().success());
+            ended(normal.id());
+
+            let pid = dir.join("pid");
+            thread::spawn(move || {
+                let mut cmd = Command::new("cmd.exe");
+                cmd.args(["/C", "exit 0"]);
+                let _ = job::spawn_with(&mut cmd, false, move |child| {
+                    std::fs::write(pid, child.id().to_string()).unwrap();
+                    loop {
+                        thread::park();
+                    }
+                });
+            });
+            let start = Instant::now();
+            while !dir.join("force").exists() {
+                assert!(start.elapsed() < Duration::from_secs(20));
+                thread::sleep(Duration::from_millis(10));
+            }
+            exit_without_waiting();
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut owner = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "platform::proc::windows_tests::a_child_not_yet_registered_ends_on_forced_exit"])
+            .env(ROOT, dir.path())
+            .spawn()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let pid: u32 = loop {
+            if let Ok(pid) = std::fs::read_to_string(dir.path().join("pid")).and_then(|s| s.parse().map_err(io::Error::other)) {
+                break pid;
+            }
+            if Instant::now() >= deadline {
+                let _ = owner.kill();
+                let _ = owner.wait();
+                panic!("the suspended child never started");
+            }
+            thread::sleep(Duration::from_millis(10));
+        };
+        // SAFETY: a successful open returns a live process handle for this PID.
+        let raw = unsafe { OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, 0, pid) };
+        assert!(!raw.is_null());
+        let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
+        assert_eq!(unsafe { WaitForSingleObject(handle.as_raw_handle(), 0) }, WAIT_TIMEOUT);
+        std::fs::write(dir.path().join("force"), "").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let status = loop {
+            if let Some(status) = owner.try_wait().unwrap() {
+                break Some(status);
+            }
+            if Instant::now() >= deadline {
+                let _ = owner.kill();
+                let _ = owner.wait();
+                break None;
+            }
+            thread::sleep(Duration::from_millis(10));
+        };
+        let ended = unsafe { WaitForSingleObject(handle.as_raw_handle(), 3000) } == WAIT_OBJECT_0;
+        if !ended {
+            unsafe { TerminateProcess(handle.as_raw_handle(), 1) };
+        }
+        assert!(status.is_some_and(|s| s.success()), "forced exit waited for process creation: {status:?}");
+        assert!(ended, "the suspended child outlived its owner");
     }
 
     #[test]

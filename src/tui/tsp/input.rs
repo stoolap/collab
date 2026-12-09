@@ -545,7 +545,7 @@ impl App {
                 shown = line;
             }
             match s.next(Some(Duration::from_millis(100))) {
-                Ok(Some(Input::Key(k))) if key_event(&k).is_some_and(super::super::closing_abort) && closing.abort() => {
+                Ok(Some(Input::Key(k))) if key_event(&k).is_some_and(|k| closing.abort(k)) => {
                     *forced = true;
                     break Ok(());
                 }
@@ -557,7 +557,9 @@ impl App {
         let _ = s.write_raw(b"\x1b]7501;state=idle:app=collab\x1b\\");
         // tern acks the last frames late over ssh, after close's 50 ms
         // drain, and the shell prints them: read them here
-        let _ = s.pump(Duration::from_millis(300));
+        if !*forced {
+            let _ = s.pump(Duration::from_millis(300));
+        }
         closed.and(s.close().map_err(io::Error::other))
     }
 
