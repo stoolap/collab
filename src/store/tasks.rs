@@ -71,6 +71,20 @@ impl Session {
         rows.error().map_or(Ok(any), Err)
     }
 
+    /// Whether a done of task `id` gave a shot.
+    pub fn shot_given(&self, id: i64) -> Result<bool> {
+        let mut rows = self.shot_given.query((id, "%\nshot: %"))?;
+        let any = rows.advance();
+        rows.error().map_or(Ok(any), Err)
+    }
+
+    /// Whether `author` measured anything on task `id`.
+    pub fn measured(&self, id: i64, author: &str) -> Result<bool> {
+        let mut rows = self.measured.query((id, author))?;
+        let any = rows.advance();
+        rows.error().map_or(Ok(any), Err)
+    }
+
     /// Appends the open and claimed tasks to `out`; returns how many.
     pub fn board(&self, out: &mut String) -> Result<usize> {
         let mut rows = self.board.query(())?;

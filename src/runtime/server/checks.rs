@@ -34,6 +34,27 @@ pub(super) fn task_checks(hub: &Hub, data: &Path, id: i64, project: bool) -> Opt
     (project.is_some() || own).then_some(project)
 }
 
+/// Why `owner`'s done of task `id` goes back before its check and review
+/// spend a round on it, with what to do; None to go on. An accept line
+/// written "shot: …" wants a shot on this done or an earlier one, one
+/// written "metric: …" a metric of `owner`'s on the task. Lines without
+/// either prefix ask for nothing here.
+pub(super) fn refusal(hub: &Hub, id: i64, owner: &str, shot: bool) -> stoolap::Result<Option<String>> {
+    let accept = hub.write(|s| s.accept(id))?;
+    if let Some(l) = accept.lines().find(|l| l.starts_with("shot:"))
+        && !shot
+        && !hub.write(|s| s.shot_given(id))?
+    {
+        return Ok(Some(format!("task {id}'s accept asks for a shot (\"{l}\"). Call done again with shot, a png in your worktree.")));
+    }
+    if let Some(l) = accept.lines().find(|l| l.starts_with("metric:"))
+        && !hub.write(|s| s.measured(id, owner))?
+    {
+        return Ok(Some(format!("task {id}'s accept asks for a measurement (\"{l}\"). Record it with metric on task {id}, then call done again.")));
+    }
+    Ok(None)
+}
+
 /// Runs again the checks a restart cut short: a task in review whose done
 /// commit has no pass yet, for its pass is its reviewer's one wake.
 pub fn resume_checks(hub: &Arc<Hub>, root: &Arc<Path>, data: &Arc<Path>) {

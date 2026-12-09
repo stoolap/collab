@@ -305,6 +305,8 @@ pub struct Session {
     approved: Statement,
     done_ats: Statement,
     passed: Statement,
+    shot_given: Statement,
+    measured: Statement,
     metric_add: Statement,
     metric_runs: Statement,
     metric_all: Statement,
@@ -594,6 +596,9 @@ impl Session {
                 "SELECT id FROM messages WHERE kind = 'check' AND task = $1 AND step IN ('check.pass', 'check.alone') \
                  AND id > (SELECT MAX(id) FROM messages WHERE kind = 'done' AND task = $1) LIMIT 1",
             )?,
+            // a done notice names its shot on a line of its own
+            shot_given: db.prepare("SELECT id FROM messages WHERE kind = 'done' AND task = $1 AND body LIKE $2 LIMIT 1")?,
+            measured: db.prepare("SELECT id FROM metrics WHERE task = $1 AND author = $2 LIMIT 1")?,
             metric_add: db.prepare("INSERT INTO metrics (task, author, name, value, unit, sha, note) VALUES ($1, $2, $3, $4, $5, $6, $7)")?,
             // a given-back part is collab's bookkeeping, no measurement:
             // neither the first nor the count of a member's own of the name

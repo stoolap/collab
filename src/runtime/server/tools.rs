@@ -461,6 +461,14 @@ impl Conn {
                         (changed, keep) = (read, Some(back.by));
                     }
                 }
+                // what its accept asks for is missing: back before a check or
+                // a review spends a round on it
+                if !claim && let Some(why) = refusal(&self.hub, a.id, &self.name, shot.is_some()).map_err(db)? {
+                    let about = About::of(&self.name, Some(a.id), Some("done.refused"));
+                    self.hub.notice_to("refused", &format!("@{}'s done of task {} was refused: {why}", self.name, a.id), None, about).map_err(db)?;
+                    b.text.push_str(&why);
+                    return Ok(Some(false));
+                }
                 b.scratch.clear();
                 let title = &mut b.scratch;
                 let mut reviewer = None;

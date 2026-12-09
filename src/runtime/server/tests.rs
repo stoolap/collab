@@ -668,6 +668,66 @@ fn a_claim_and_a_done_name_the_files_others_unmerged_branches_change() {
 }
 
 #[test]
+fn a_done_missing_its_marked_shot_or_metric_goes_back_and_an_unmarked_one_goes_on() {
+    let db = Database::open_in_memory().unwrap();
+    store::init_schema(&db).unwrap();
+    let hub = Hub::new(Session::new(db).unwrap()).unwrap();
+    hub.write(|s| {
+        s.add_task(1, "x", "fable", None, Some("shot: the card in both front ends\nmetric: frame time before and after"))?;
+        s.claim(1, "ann", &mut String::new())?;
+        // what reads as a shot or a measurement but has no marker
+        s.add_task(2, "y", "fable", None, Some("Done'da iki ön yüzün çekimi\nmeasure the frame time"))?;
+        s.claim(2, "ann", &mut String::new()).map(|_| ())
+    })
+    .unwrap();
+    let why = |id, shot| refusal(&hub, id, "ann", shot).unwrap();
+    assert_eq!(
+        why(1, false).unwrap(),
+        "task 1's accept asks for a shot (\"shot: the card in both front ends\"). Call done again with shot, a png in your worktree."
+    );
+    assert_eq!(
+        why(1, true).unwrap(),
+        "task 1's accept asks for a measurement (\"metric: frame time before and after\"). Record it with metric on task 1, then call done again."
+    );
+    // another member's metric is not its owner's
+    hub.write(|s| s.add_metric(1, "bob", "frame_ms", 1.0, None, None, None).map(|_| ())).unwrap();
+    assert!(why(1, true).is_some());
+    hub.write(|s| s.add_metric(1, "ann", "frame_ms", 1.0, None, None, None).map(|_| ())).unwrap();
+    assert_eq!(why(1, true), None);
+    // a shot given on an earlier done of the task counts
+    assert!(why(1, false).is_some());
+    hub.notice_to("done", "@ann finished task 1 at 1a2b3c4 (n)\nshot: /d/shots/task-1-1.png", None, About::of("ann", Some(1), Some("done.check"))).unwrap();
+    assert_eq!(why(1, false), None);
+    assert_eq!(why(2, false), None);
+}
+
+#[test]
+fn a_refused_done_says_why_records_done_refused_and_wakes_no_reviewer() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    assert!(git(root, &["init", "-q", "-b", "main"]).is_some());
+    let paths = Paths::new(root.to_owned(), root.join("sock"));
+    paths.make_data().unwrap();
+    let db = Database::open(&paths.dsn).unwrap();
+    store::init_schema(&db).unwrap();
+    let hub = Arc::new(Hub::new(Session::new(db).unwrap()).unwrap());
+    let mut ann = Local::join(hub, &paths, "ann").unwrap();
+    let go = AtomicBool::new(false);
+    let task = RawValue::from_string(r#"{"title":"x","claim":true,"accept":["metric: frame time"]}"#.into()).unwrap();
+    let (text, err) = ann.call("task", Some(&task), "c1", &go);
+    assert!(!err, "{text}");
+    let done = RawValue::from_string(r#"{"id":1,"note":"n"}"#.into()).unwrap();
+    let (text, err) = ann.call("done", Some(&done), "c2", &go);
+    assert!(err && text.starts_with("task 1's accept asks for a measurement"), "{text}");
+    let sql = RawValue::from_string(r#"{"sql":"SELECT kind, step FROM messages WHERE task = 1 ORDER BY id"}"#.into()).unwrap();
+    let (text, _) = ann.call("query", Some(&sql), "c3", &go);
+    assert!(text.contains("refused | done.refused") && text.matches("| done.").count() == 1 && !text.contains("review"), "{text}");
+    let sql = RawValue::from_string(r#"{"sql":"SELECT status, reviewer FROM tasks WHERE id = 1"}"#.into()).unwrap();
+    let (text, _) = ann.call("query", Some(&sql), "c4", &go);
+    assert!(text.contains("claimed | NULL"), "{text}");
+}
+
+#[test]
 fn a_check_past_its_limit_is_killed_with_what_it_started() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path().join("c");
