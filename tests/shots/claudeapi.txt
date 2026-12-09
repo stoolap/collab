@@ -1,0 +1,19 @@
+# A Claude member's API dollars apart from the rest (task 1112): ann
+# spends on its plan, moves to an API key and spends on it; bob is on a
+# key throughout. A turn over the change and a member's first turn add
+# none, so Spend says ann "$3.40 · $1.80 API", bob "$1.40 · $1.20 API" and
+# "Claude API · $3.00" under Claude.
+type "@ann go"
+key Return
+type "@bob go"
+key Return
+settle 1
+# real time for their servers to join (JOIN_WAIT) and for their plays
+split down
+run "sleep 15" done
+close
+settle 2
+type "/spend"
+key Return
+settle 2
+shot claudeapi

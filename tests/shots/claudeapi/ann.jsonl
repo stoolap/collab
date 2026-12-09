@@ -1,0 +1,6 @@
+{"type":"system","subtype":"init","session_id":"shot-ann","apiKeySource":"none"}
+{"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.5,"result":"Ready."}
+{"type":"result","subtype":"success","is_error":false,"total_cost_usd":1.1,"result":"On the plan."}
+{"type":"system","subtype":"init","session_id":"shot-ann","apiKeySource":"ANTHROPIC_API_KEY"}
+{"type":"result","subtype":"success","is_error":false,"total_cost_usd":1.6,"result":"On the key."}
+{"type":"result","subtype":"success","is_error":false,"total_cost_usd":3.4,"result":"Still on the key."}
