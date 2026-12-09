@@ -422,23 +422,28 @@ impl Member<'_> {
     }
 
     /// Runs the turn for `text` on `items`, the conversation, which it adds
-    /// to; tells `emit` what happens, the turn's end last.
-    pub fn turn(&mut self, text: &str, set: &Settings, items: &mut Vec<Box<RawValue>>, emit: &mut dyn FnMut(AgentEvent)) {
+    /// to; tells `emit` what happens, the turn's end last. False: a write
+    /// to the store failed, and `items` holds items the store does not.
+    /// Read them again from the store before the next request.
+    pub fn turn(&mut self, text: &str, set: &Settings, items: &mut Vec<Box<RawValue>>, emit: &mut dyn FnMut(AgentEvent)) -> bool {
         let text = attachment_hint(text, self.specs);
         let user = item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}));
         // Authentication can stop before the first request. Keep the user
         // item before that wait, including when a compaction comes first.
         if let Err(e) = self.store.items_add(&self.session, std::slice::from_ref(&user)) {
-            return emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: format!("collab cannot keep the conversation: {e}") });
+            emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: format!("collab cannot keep the conversation: {e}") });
+            return true;
         }
         if let Err(e) = self.web_check() {
             items.push(user);
-            return emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: e });
+            emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: e });
+            return true;
         }
         if self.auto && self.history_route == self.login.route() && self.context.max(self.estimate) >= compact_at(set.window, self.login.route()) {
             if let Err(error) = self.compact_before(set, items, true, Some(&user), emit) {
                 items.push(user);
-                return emit(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: 0.0, window: 0, error });
+                emit(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: 0.0, window: 0, error });
+                return true;
             }
         } else {
             items.push(user);
@@ -563,7 +568,8 @@ impl Member<'_> {
                 if got.is_ok() {
                     *self.no_images = Some(format!("the model's service refused an image in this session ({why})"));
                     if let Err(e) = self.store.items_set(&self.session, &items[..kept], None, None) {
-                        return self.end(format!("collab cannot keep the conversation: {e}"), &[], emit);
+                        self.end(format!("collab cannot keep the conversation: {e}"), &[], emit);
+                        return false;
                     }
                 } else {
                     // unseen kept the length: what follows is the retry's
@@ -661,29 +667,34 @@ impl Member<'_> {
             if let Some(error) = failed.or_else(|| (!called || self.stop.load(Ordering::Relaxed)).then(String::new)) {
                 return self.end(error, &items[kept..], emit);
             }
+            // the calls ran: their kept results answer them on a read again
             if let Err(e) = self.store.items_add(&self.session, &items[kept..]) {
-                return emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: format!("collab cannot keep the conversation: {e}") });
+                emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: format!("collab cannot keep the conversation: {e}") });
+                return false;
             }
             if self.auto
                 && self.context >= compact_at(set.window, self.login.route())
                 && let Err(error) = self.compact(set, items, true, emit)
             {
-                return emit(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: 0.0, window: 0, error });
+                emit(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: 0.0, window: 0, error });
+                return true;
             }
             kept = items.len();
         }
     }
 
     /// Ends the turn with `error` (none: it went well or was stopped), the
-    /// items it has not kept yet written first.
-    fn end(&self, mut error: String, new: &[Box<RawValue>], emit: &mut dyn FnMut(AgentEvent)) {
-        if let Err(e) = self.store.items_add(&self.session, new) {
+    /// items it has not kept yet written first; false if they are not.
+    fn end(&self, mut error: String, new: &[Box<RawValue>], emit: &mut dyn FnMut(AgentEvent)) -> bool {
+        let kept = self.store.items_add(&self.session, new);
+        if let Err(e) = &kept {
             if !error.is_empty() {
                 error.push('\n');
             }
             error.push_str(&format!("collab cannot keep the conversation: {e}"));
         }
         emit(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: 0.0, window: 0, error });
+        kept.is_ok()
     }
 }
 

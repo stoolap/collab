@@ -210,6 +210,9 @@ struct Own {
     estimate: u64,
     /// A full context compacts itself: turn::Member's `auto`.
     auto: bool,
+    /// A write to the store failed: the conversation is read again from
+    /// the store before the next request.
+    unkept: bool,
     collab: Collab,
 }
 
@@ -435,6 +438,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         context: 0,
         estimate,
         auto: true,
+        unkept: false,
         // it joins the group here: one already connected is the start's error
         collab: Collab(l.hub.map(|h| crate::runtime::server::Local::join(h.clone(), l.paths, l.name)).transpose()?),
     };
@@ -818,6 +822,12 @@ fn turn(
     stop: &AtomicBool,
     emit: &mut dyn FnMut(AgentEvent),
 ) -> bool {
+    if own.unkept
+        && let Err(e) = reread(own, items)
+    {
+        emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: format!("collab cannot keep the conversation: {e}") });
+        return false;
+    }
     let mut m = Member {
         url: &own.url,
         login: &mut own.login,
@@ -861,6 +871,7 @@ fn turn(
     // later comes as its notice in a read
     // one not kept ends the turn before any request: the next goes again
     let mut kept = Ok(());
+    let mut synced = true;
     if text.is_some() && items.is_empty() {
         let standing = crate::runtime::server::standing_decisions(&own.store);
         if !standing.is_empty() {
@@ -873,7 +884,7 @@ fn turn(
     }
     match (text, kept) {
         (Some(_), Err(error)) => hold(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error }),
-        (Some(text), Ok(())) => m.turn(text, set, items, &mut hold),
+        (Some(text), Ok(())) => synced = m.turn(text, set, items, &mut hold),
         (None, _) => {
             let error = m.compact(set, items, false, &mut hold).err().unwrap_or_default();
             hold(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: 0.0, window: 0, error });
@@ -885,7 +896,16 @@ fn turn(
     if let std::borrow::Cow::Owned(session) = m.session {
         own.session = session;
     }
-    if let Some(id) = reply_id(items) {
+    // memory goes back to what the store keeps; one that fails is read
+    // again at the next turn's start
+    own.unkept |= !synced;
+    if own.unkept {
+        let _ = reread(own, items);
+    }
+    // /rewind finds a reply in the store: none it lacks is told
+    if !own.unkept
+        && let Some(id) = reply_id(items)
+    {
         emit(AgentEvent::Reply(id));
     }
     let ended = matches!(end, Some(AgentEvent::TurnEnd { is_error: false, .. }));
@@ -893,6 +913,18 @@ fn turn(
         emit(e);
     }
     ended
+}
+
+/// Puts in `items` the conversation the store keeps, after a failed write
+/// left them ahead of it. Each open call gets the output a resume gives it:
+/// a call that ran gives its kept result, and no call runs again.
+fn reread(own: &mut Own, items: &mut Vec<Box<RawValue>>) -> io::Result<()> {
+    let mut kept = Vec::new();
+    own.store.items_of(&own.session, &mut kept).map_err(io::Error::other)?;
+    answer_open(&own.store, &own.session, &mut kept)?;
+    *items = kept;
+    own.unkept = false;
+    Ok(())
 }
 
 /// How long a guess at the person's next message may take.

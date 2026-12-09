@@ -74,6 +74,7 @@ fn member_on_session(
         context: 0,
         estimate,
         auto: true,
+        unkept: false,
         collab: Collab(None),
     };
     let live = own.live.clone();
@@ -1304,6 +1305,76 @@ fn a_call_cut_by_collab_s_end_gets_its_output_on_resume() {
     // the outputs are kept: a second resume adds none
     let (_, again, _) = resume(&store, home.path(), Some("s1"), || "new".into()).unwrap();
     assert_eq!(again.iter().map(|i| i.get()).collect::<Vec<_>>(), items.iter().map(|i| i.get()).collect::<Vec<_>>());
+}
+
+/// A call's output the store refuses: the member reads its conversation
+/// again from the store, the call answered by its kept result, and runs
+/// no call again; the next request holds what the store holds.
+#[test]
+fn a_failed_write_after_a_call_sends_only_what_the_store_keeps() {
+    use super::super::turn::tests::{answer, calls, server};
+    let db = stoolap::Database::open_in_memory().unwrap();
+    crate::store::init_schema(&db).unwrap();
+    // the call's output, kept in another session first: a unique item
+    // refuses it for s1
+    let refused = "post refused: collab's tools are not here.";
+    let output = item(&serde_json::json!({"type": "function_call_output", "call_id": "c1", "output": refused}));
+    let store = Session::new(db.clone()).unwrap();
+    store.items_add("other", std::slice::from_ref(&output)).unwrap();
+    db.execute("CREATE UNIQUE INDEX one_item ON openai_items (item)", ()).unwrap();
+    let (url, got) = server(vec![Some(calls("c1", "post", serde_json::json!({"body": "x"}))), Some(answer("ok"))]);
+    let (mut n, events, _dir, go) = member_at(&url, Some("openai/gpt-test"), db.clone());
+    drop(go);
+    // a turn's end, and the reply ids it told for /rewind
+    let ends = || {
+        let mut replies = Vec::new();
+        loop {
+            match events.recv_timeout(Duration::from_secs(5)).unwrap().1 {
+                AgentEvent::Reply(id) => replies.push(id),
+                e @ AgentEvent::TurnEnd { .. } => return (label(&e), replies),
+                _ => {}
+            }
+        }
+    };
+    n.send("one", &NO_MODEL).unwrap();
+    let (end, replies) = ends();
+    assert!(end.starts_with("end: true collab cannot keep the conversation"), "{end}");
+    // its id would name an output the store lacks
+    assert_eq!(replies, Vec::<String>::new());
+    // the store still refuses: no request goes
+    n.send("two", &NO_MODEL).unwrap();
+    let (end, replies) = ends();
+    assert!(end.starts_with("end: true collab cannot keep the conversation"), "{end}");
+    assert_eq!(replies, Vec::<String>::new());
+    assert_eq!(got.lock().unwrap().len(), 1);
+    db.execute("DROP INDEX one_item ON openai_items", ()).unwrap();
+    n.send("three", &NO_MODEL).unwrap();
+    let (end, replies) = ends();
+    assert_eq!(end, "end: false ");
+    let kept = || {
+        let mut items = Vec::new();
+        store.items_of("s1", &mut items).unwrap();
+        items.iter().map(|i| serde_json::from_str::<Value>(i.get()).unwrap()).collect::<Vec<_>>()
+    };
+    let sent = got.lock().unwrap()[1]["input"].as_array().unwrap().clone();
+    let all = kept();
+    // the request is the store's items before the answer to it
+    assert_eq!(sent, all[..all.len() - 1]);
+    // the reply told is one the store holds: /rewind forks at it
+    let mut held = Vec::new();
+    store.items_of("s1", &mut held).unwrap();
+    assert_eq!(replies, [reply_id(&held).unwrap()]);
+    assert_eq!(reply_at(&held, &replies[0]), Some(held.len()));
+    let outputs: Vec<_> = sent.iter().filter(|i| i["type"] == "function_call_output").collect();
+    assert_eq!(outputs.len(), 1, "{sent:?}");
+    assert_eq!((&outputs[0]["call_id"], &outputs[0]["output"]), (&Value::from("c1"), &Value::from(refused)));
+    let users: Vec<_> = texts(&got.lock().unwrap()[1]).into_iter().filter(|t| ["one", "two", "three"].contains(&t.as_str())).collect();
+    // "two" ended before the store took it
+    assert_eq!(users, ["one", "three"]);
+    // a restart goes on with the same items
+    let home = tempfile::tempdir().unwrap();
+    let (_, again, _) = resume(&store, home.path(), Some("s1"), || "new".into()).unwrap();
+    assert_eq!(again.iter().map(|i| serde_json::from_str::<Value>(i.get()).unwrap()).collect::<Vec<_>>(), all);
 }
 
 #[test]
