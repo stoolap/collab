@@ -377,18 +377,39 @@ fn is_user(raw: &RawValue) -> bool {
 fn proposed(text: &str) -> Option<&str> {
     // the last block: each one opened puts the one before aside, as
     // extract_proposed_plan_text there does
-    let (mut open, mut last) = (None, None);
+    let (mut open, mut start, mut last) = (false, 0, None);
     let mut at = 0;
     for line in text.split_inclusive('\n') {
-        let tag = line.trim();
-        match open {
-            None if tag == "<proposed_plan>" => open = Some(at + line.len()),
-            Some(s) if tag == "</proposed_plan>" => last = open.take().map(|_| &text[s..at]),
+        let was = open;
+        plan_line(&mut open, line);
+        match (was, open) {
+            (false, true) => start = at + line.len(),
+            (true, false) => last = Some(&text[start..at]),
             _ => {}
         }
         at += line.len();
     }
-    open.map(|s| &text[s..]).or(last).map(str::trim).filter(|p| !p.is_empty())
+    open.then(|| &text[start..]).or(last).map(str::trim).filter(|p| !p.is_empty())
+}
+
+/// Reads one line of a message: a tag line opens or closes a plan block.
+/// True if the line shows in the stream: not a tag line, not in a block.
+fn plan_line(open: &mut bool, line: &str) -> bool {
+    let tag = line.trim();
+    if *open {
+        *open = tag != "</proposed_plan>";
+        false
+    } else {
+        *open = tag == "<proposed_plan>";
+        !*open
+    }
+}
+
+/// `text` without its plan blocks and their tag lines: the plan shows on
+/// its card only.
+fn unplanned(text: &str) -> String {
+    let mut open = false;
+    text.split_inclusive('\n').filter(|line| plan_line(&mut open, line)).collect()
 }
 
 impl Member<'_> {
@@ -483,6 +504,9 @@ impl Member<'_> {
         let mut tried: Option<(Vec<Box<RawValue>>, String)> = None;
         loop {
             last.clear();
+            // in plan mode, the bytes of `said` read line by line for the
+            // stream, and whether they end in a plan block
+            let (mut scanned, mut open) = (0, false);
             // in plan mode, the last message: its plan block goes to the
             // group; a plan approved during the turn ends it
             let planning = self.mode(set.mode) == "plan";
@@ -511,8 +535,24 @@ impl Member<'_> {
                         said.clear();
                         thought.clear();
                         last.clear();
+                        (scanned, open) = (0, false);
                     }
                     emit(AgentEvent::ApiAttempt(attempt));
+                }
+                Event::Text(d) if planning => {
+                    // whole lines only: a tag line shows nothing once whole
+                    said.push_str(d);
+                    let mut shown = String::new();
+                    while let Some(n) = said[scanned..].find('\n') {
+                        let line = &said[scanned..=scanned + n];
+                        if plan_line(&mut open, line) {
+                            shown.push_str(line);
+                        }
+                        scanned += n + 1;
+                    }
+                    if !shown.is_empty() {
+                        emit(AgentEvent::Delta(shown));
+                    }
                 }
                 Event::Text(d) => {
                     said.push_str(d);
@@ -522,12 +562,16 @@ impl Member<'_> {
                 Event::Item(raw) => {
                     let Ok(it) = serde_json::from_str::<Item>(raw.get()) else { return };
                     match &*it.kind {
-                        "message" if !said.is_empty() => {
-                            if planning {
-                                last.clone_from(&said);
+                        "message" if !said.is_empty() && planning => {
+                            // the plan goes on its card; the rest shows
+                            last = std::mem::take(&mut said);
+                            (scanned, open) = (0, false);
+                            let shown = unplanned(&last);
+                            if !shown.trim().is_empty() {
+                                emit(AgentEvent::Text(shown));
                             }
-                            emit(AgentEvent::Text(std::mem::take(&mut said)));
                         }
+                        "message" if !said.is_empty() => emit(AgentEvent::Text(std::mem::take(&mut said))),
                         "reasoning" if !thought.is_empty() => emit(AgentEvent::Thinking(std::mem::take(&mut thought))),
                         "function_call" => pending.push(Pending {
                             id: it.call_id.map(Cow::into_owned).unwrap_or_default(),

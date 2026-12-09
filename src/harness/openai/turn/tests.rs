@@ -1670,6 +1670,51 @@ fn a_plan_block_stands_between_its_tag_lines() {
     let two = "<proposed_plan>\ndraft\n</proposed_plan>\nBetter:\n<proposed_plan>\nfixed\n</proposed_plan>\n";
     assert_eq!(proposed(two), Some("fixed"));
     assert_eq!(proposed("<proposed_plan>\ndraft\n</proposed_plan>\n<proposed_plan>\nfixed"), Some("fixed"));
+    // the stream shows what stands outside every block, by the same rule
+    assert_eq!(unplanned("a\n  <proposed_plan>\nplan\n</proposed_plan>  \nb"), "a\nb");
+    assert_eq!(unplanned("a\n<proposed_plan>\nplan\nmore"), "a\n");
+    assert_eq!(unplanned("see <proposed_plan>\nplan\n</proposed_plan>"), "see <proposed_plan>\nplan\n</proposed_plan>");
+    assert_eq!(unplanned(two), "Better:\n");
+}
+
+#[test]
+fn a_plan_block_shows_on_its_card_only_and_is_kept_whole() {
+    // Astra's 1162 walk: the plan showed twice, the first time with its
+    // tags. The deltas split a tag line, as the service may
+    let dir = tempfile::tempdir().unwrap();
+    let text = "Here it is.\n<proposed_plan>\n# Add x\n1. the lexer\n</proposed_plan>\nAsk me.";
+    let parts = ["Here it", " is.\n<propo", "sed_plan>\n# Add", " x\n1. the lexer\n</proposed_", "plan>\nAsk me."];
+    let mut events: Vec<Value> = parts.iter().map(|d| serde_json::json!({"type": "response.output_text.delta", "delta": d})).collect();
+    events.push(serde_json::json!({"type": "response.output_item.done", "item": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": text}]}}));
+    events.push(done(100));
+    let shown = |r: &Run, delta: bool| -> String {
+        r.events
+            .iter()
+            .filter_map(|e| match e {
+                AgentEvent::Delta(t) if delta => Some(t.as_str()),
+                AgentEvent::Text(t) if !delta => Some(t.as_str()),
+                _ => None,
+            })
+            .collect()
+    };
+    let store = db();
+    let (url, _) = server(vec![Some(sse(&events))]);
+    let r = turn(&url, dir.path(), &store, "plan", &AtomicBool::new(false), |_| {});
+    assert_eq!(shown(&r, true), "Here it is.\n", "whole lines outside the block, the last one at its end");
+    assert_eq!(shown(&r, false), "Here it is.\nAsk me.");
+    assert!(r.events.iter().any(|e| matches!(e, AgentEvent::Ask { input, .. } if input["plan"] == "# Add x\n1. the lexer")));
+    // the item kept and replayed is the service's, tags and all
+    let mut items = Vec::new();
+    store.items_of("s1", &mut items).unwrap();
+    assert_eq!(text_of(items.last().unwrap(), "assistant", "output_text").as_deref(), Some(text));
+    // a message that is only a plan shows nothing but its card
+    let (url, _) = server(vec![Some(answer("<proposed_plan>\n# Add x\n</proposed_plan>\n"))]);
+    let r = turn(&url, dir.path(), &db(), "plan", &AtomicBool::new(false), |_| {});
+    assert_eq!((shown(&r, true), shown(&r, false)), (String::new(), String::new()));
+    // out of plan mode, the text shows as it came
+    let (url, _) = server(vec![Some(sse(&events))]);
+    let r = turn(&url, dir.path(), &db(), "auto", &AtomicBool::new(false), |_| {});
+    assert_eq!((shown(&r, true), shown(&r, false)), (text.to_owned(), text.to_owned()));
 }
 
 #[test]
