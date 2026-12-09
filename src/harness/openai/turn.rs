@@ -937,18 +937,23 @@ fn shown(name: &str, args: &Value, dir: &Path) -> (String, Value) {
         "apply_patch" => patch::shown(args["patch"].as_str().unwrap_or_default(), dir),
         // Claude Code reads an image with Read
         "view_image" => ("Read".into(), serde_json::json!({ "file_path": args["path"] })),
+        "move_lines" => crate::harness::mcp(
+            "collab",
+            name,
+            serde_json::json!({ "source": args["source"], "target": args["target"], "first": args["first"], "last": args["last"] }),
+        ),
         _ => crate::harness::mcp("collab", name, args.clone()),
     }
 }
 
 impl Member<'_> {
     /// Its permission mode now, as [`Live`] says.
-    fn mode(&self, set: &Settings) -> String {
+    fn mode(&self, fallback: &str) -> String {
         if self.live.planning.load(Ordering::SeqCst) {
             return "plan".into();
         }
         let set_now = self.live.mode.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
-        set_now.unwrap_or_else(|| set.mode.to_owned())
+        set_now.unwrap_or_else(|| fallback.to_owned())
     }
 
     /// Sends `body`, a request of `kind` (turn or compact), as `send`, and
@@ -1023,7 +1028,7 @@ impl Member<'_> {
             last.clear();
             // in plan mode, the last message: its plan block goes to the
             // group; a plan approved during the turn ends it (task 993)
-            let planning = self.mode(set) == "plan";
+            let planning = self.mode(set.mode) == "plan";
             let req = Request {
                 model: set.model,
                 instructions: self.instructions,
@@ -1206,7 +1211,7 @@ impl Member<'_> {
                 let (out, image) = if failed.is_some() || self.stop.load(Ordering::Relaxed) {
                     (error(format!("{} not run: the turn stopped before the call.", p.name)), None)
                 } else {
-                    let mode = self.mode(set);
+                    let mode = self.mode(set.mode);
                     self.run(&p, &mode, emit)
                 };
                 // an image goes as codex's view_image gives it: the output's content
@@ -1220,7 +1225,7 @@ impl Member<'_> {
             // for, so the turn ends while the plan waits for its approval
             if failed.is_none()
                 && !called
-                && self.mode(set) == "plan"
+                && self.mode(set.mode) == "plan"
                 && let Some(plan) = proposed(&last)
             {
                 let request_id = format!("{PLAN_ASK}{}", items.len());
@@ -1602,7 +1607,8 @@ impl Member<'_> {
         if collab && UNKEPT.contains(&&*p.name) {
             return self.tools.call(&Call { session: &self.session, id: &p.id, name: &p.name, args }, self.stop);
         }
-        if !collab {
+        let mut approved = false;
+        if !collab || p.name == "move_lines" {
             match permit::decide(self.data, self.name, self.dir, mode, &p.name, args) {
                 Decision::Allow => {}
                 Decision::Deny(why) => return error(format!("{} refused: {why}", p.name)),
@@ -1610,7 +1616,18 @@ impl Member<'_> {
                     if let Some(why) = self.ask(p, args, emit) {
                         return error(format!("{} refused: {why}", p.name));
                     }
+                    approved = true;
                 }
+            }
+        }
+        if p.name == "move_lines" {
+            match permit::decide(self.data, self.name, self.dir, &self.mode(mode), &p.name, args) {
+                Decision::Deny(why) => return error(format!("move_lines refused: {why}")),
+                Decision::Ask if !approved => return error("Move Lines requires approval. Call it again.".into()),
+                _ => {}
+            }
+            if self.stop.load(Ordering::SeqCst) {
+                return error("Move Lines stopped before the files changed.".into());
             }
         }
         if let Err(e) = self.store.call_started(&self.session, &p.id, &p.name) {

@@ -30,8 +30,9 @@ pub enum Decision {
 }
 
 /// What member `name`'s call runs to, in permission mode `mode`: `shell`
-/// with `{"command", "workdir"?}` or `apply_patch` with `{"patch"}`, in
-/// `cwd`; `data` holds the group's rules.
+/// with `{"command", "workdir"?}`, `apply_patch` with `{"patch"}`, or
+/// `move_lines` with `{"source", "target", ...}`, in `cwd`; `data` holds
+/// the group's rules.
 /// - a rule refuses it: Deny, with the rule's reason;
 /// - plan (`plan`): a command that only reads runs, anything else is Deny;
 /// - ask (`default`): a command that only reads runs, anything else Asks;
@@ -45,6 +46,7 @@ pub fn decide(data: &Path, name: &str, cwd: &Path, mode: &str, tool: &str, input
     let refused = match tool {
         "shell" => crate::rules::refusal(data, Some(name), "Bash", input, cwd, true, false),
         "apply_patch" => crate::rules::refusal(data, Some(name), "apply_patch", &json!({"command": input["patch"]}), cwd, true, false),
+        "move_lines" => crate::rules::refusal(data, Some(name), tool, input, cwd, true, false),
         "view_image" => crate::rules::refusal(data, Some(name), "Read", &json!({"file_path": input["path"]}), cwd, true, false),
         _ => return Decision::Deny(format!("no tool {tool}")),
     };
@@ -60,6 +62,7 @@ pub fn decide(data: &Path, name: &str, cwd: &Path, mode: &str, tool: &str, input
         "plan" => Decision::Deny("you are planning: only a command that reads runs until your plan is approved".into()),
         "default" => Decision::Ask,
         "acceptEdits" if tool == "shell" => Decision::Ask,
+        mode if tool == "move_lines" && !matches!(mode, "acceptEdits" | "auto") => Decision::Deny("the edit permission mode is not known".into()),
         _ => Decision::Allow,
     }
 }
@@ -67,6 +70,22 @@ pub fn decide(data: &Path, name: &str, cwd: &Path, mode: &str, tool: &str, input
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn move_lines_and_patch_have_the_same_edit_permissions() {
+        let data = tempfile::tempdir().unwrap();
+        let cwd = data.path().join("worktrees/ann");
+        let patch = json!({"patch": "*** Begin Patch\n*** Update File: a.txt\n@@\n-old\n+new\n*** End Patch\n"});
+        let moved = json!({"source": "a.txt", "target": "b.txt"});
+        let d = |mode, tool, input| decide(data.path(), "ann", &cwd, mode, tool, input);
+        for mode in ["plan", "default", "acceptEdits", "auto"] {
+            assert_eq!(d(mode, "apply_patch", &patch), d(mode, "move_lines", &moved));
+        }
+        assert!(matches!(d("", "move_lines", &moved), Decision::Deny(_)));
+        std::fs::write(data.path().join(crate::rules::FILE), "Edit | a.txt | protected source\n").unwrap();
+        assert_eq!(d("auto", "apply_patch", &patch), d("auto", "move_lines", &moved));
+        assert!(matches!(d("auto", "move_lines", &moved), Decision::Deny(why) if why.contains("protected source")));
+    }
 
     #[test]
     fn a_call_runs_as_its_rules_and_its_mode_say() {

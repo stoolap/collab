@@ -428,6 +428,7 @@ fn closed(data: &Path, name: Option<&str>, cwd: &Path, tool: &str, input: &serde
         "Edit" | "Write" | "MultiEdit" => vec![input["file_path"].as_str()?],
         "NotebookEdit" => vec![input["notebook_path"].as_str()?],
         "apply_patch" => patched(input["command"].as_str()?),
+        "move_lines" | "mcp__collab__move_lines" => vec![input["source"].as_str()?, input["target"].as_str()?],
         _ => return None,
     };
     let own = own_tree(data, name, cwd);
@@ -1089,6 +1090,24 @@ fn looped(data: &Path, name: &str, tool: &str, input: &serde_json::Value) -> Opt
     })
 }
 
+/// The edit permission for this call, as reported by Claude Code's hook.
+/// The socket server must separately bind the decision to the running member.
+fn move_hook_mode(event: &serde_json::Value) -> Result<bool, &'static str> {
+    let present = |key: &str| event[key].as_str().is_some_and(|v| !v.is_empty());
+    if event["hook_event_name"] != "PreToolUse" || !present("session_id") || !present("tool_use_id") {
+        return Err("Move Lines requires a verified main turn.");
+    }
+    if !event["agent_id"].is_null() || !event["agent_type"].is_null() {
+        return Err("Use Move Lines in the main turn, not in a subagent.");
+    }
+    match event["permission_mode"].as_str() {
+        Some("default") => Ok(true),
+        Some("acceptEdits" | "auto") => Ok(false),
+        Some("plan") => Err("Move Lines cannot edit files in plan mode."),
+        _ => Err("Move Lines cannot verify the edit permission mode."),
+    }
+}
+
 /// The hook: Claude Code's PreToolUse event in, a refusal out when a rule
 /// is broken, a file of collab's is edited by member `name`, or `name`
 /// makes the call it loops on once more; nothing (the
@@ -1098,7 +1117,8 @@ pub fn hook(data: &Path, name: Option<&str>, event: &str) -> Option<String> {
     let e: serde_json::Value = serde_json::from_str(event).ok()?;
     let tool = e["tool_name"].as_str()?;
     let cwd = Path::new(e["cwd"].as_str().unwrap_or(""));
-    let message = refusal(data, name, tool, &e["tool_input"], cwd, false, false)?;
+    let move_refusal = (tool == "mcp__collab__move_lines").then(|| move_hook_mode(&e).err()).flatten();
+    let message = move_refusal.map(str::to_owned).or_else(|| refusal(data, name, tool, &e["tool_input"], cwd, false, false))?;
     Some(
         serde_json::json!({"hookSpecificOutput": {
             "hookEventName": "PreToolUse",
@@ -1181,15 +1201,19 @@ pub fn refusal(data: &Path, name: Option<&str>, original_tool: &str, input: &ser
         .or_else(|| looped(data, name?, original_tool, tool_input))
         .or_else(|| {
             let rules = std::fs::read_to_string(data.join(FILE)).unwrap_or_default();
-            let check_patch = |patch: &str| {
-                closed(data, name, cwd, "apply_patch", &serde_json::json!({"command":patch})).or_else(|| {
-                    patched(patch).into_iter().find_map(|path| {
-                        let target = serde_json::json!({"file_path":path});
-                        let resolved = serde_json::json!({"file_path":resolve(cwd,path)});
-                        ["Edit", "Write"].into_iter().find_map(|edit| broken(&rules, edit, &target).or_else(|| broken(&rules, edit, &resolved)))
-                    })
-                })
+            let edit_rule = |path: &str| {
+                let target = serde_json::json!({"file_path":path});
+                let resolved = serde_json::json!({"file_path":resolve(cwd,path)});
+                ["Edit", "Write"].into_iter().find_map(|edit| broken(&rules, edit, &target).or_else(|| broken(&rules, edit, &resolved)))
             };
+            let check_patch = |patch: &str| {
+                closed(data, name, cwd, "apply_patch", &serde_json::json!({"command":patch})).or_else(|| patched(patch).into_iter().find_map(edit_rule))
+            };
+            if matches!(tool, "move_lines" | "mcp__collab__move_lines")
+                && let Some(reason) = ["source", "target"].into_iter().filter_map(|key| input[key].as_str()).find_map(edit_rule)
+            {
+                return Some(reason);
+            }
             if tool == "apply_patch" {
                 if let Some(reason) = input["command"].as_str().and_then(check_patch) {
                     return Some(reason);
@@ -1283,6 +1307,43 @@ mod tests {
         }
         assert!(check("apply_patch", serde_json::json!("*** Update File: notes\n@@\n *** Delete File: private.txt")).is_none());
         assert!(check("Bash", serde_json::json!(["echo", "a > private.txt"])).is_none());
+    }
+
+    #[test]
+    fn move_lines_checks_edit_rules_for_both_paths() {
+        let data = tempfile::tempdir().unwrap();
+        let cwd = data.path().join("worktrees/alice");
+        std::fs::create_dir_all(&cwd).unwrap();
+        std::fs::write(data.path().join(FILE), "Write | private.txt | private file\nEdit | local.cfg | config file").unwrap();
+        for tool in ["move_lines", "mcp__collab__move_lines"] {
+            let check = |source, target| {
+                refusal(data.path(), Some("alice"), tool, &serde_json::json!({"source":source,"target":target}), &cwd, tool == "move_lines", false)
+            };
+            assert!(check("notes", "other").is_none());
+            assert!(check("private.txt", "other").unwrap().contains("private file"));
+            assert!(check("notes", "local.cfg").unwrap().contains("config file"));
+            assert!(check("notes", "../bob/other").unwrap().contains("not yours to change"));
+        }
+    }
+
+    #[test]
+    fn move_lines_reads_the_mode_and_caller_from_each_hook_event() {
+        let mut event = serde_json::json!({
+            "hook_event_name": "PreToolUse", "session_id": "s", "tool_use_id": "t",
+            "tool_name": "mcp__collab__move_lines", "permission_mode": "default",
+        });
+        assert_eq!(move_hook_mode(&event), Ok(true));
+        event["permission_mode"] = "acceptEdits".into();
+        assert_eq!(move_hook_mode(&event), Ok(false));
+        event["permission_mode"] = "plan".into();
+        assert!(move_hook_mode(&event).unwrap_err().contains("plan mode"));
+        event["permission_mode"] = serde_json::Value::Null;
+        assert!(move_hook_mode(&event).unwrap_err().contains("verify"));
+        event["permission_mode"] = "auto".into();
+        event["agent_id"] = "sub-1".into();
+        assert!(move_hook_mode(&event).unwrap_err().contains("subagent"));
+        event["session_id"] = serde_json::Value::Null;
+        assert!(move_hook_mode(&event).unwrap_err().contains("verified main turn"));
     }
 
     #[test]
