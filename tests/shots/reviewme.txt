@@ -1,0 +1,31 @@
+# MEMBERS=ann: ann finishes task 1 and the person reviews it. Once the
+# done notice's toast is gone, the row over the composer keeps Review task 1,
+# which opens its Diff with Approve and Send back
+# real time for reviewme.sh and collab's git read: waits are app time
+split down
+run "sleep 18" done
+run "sleep 10" done
+close
+settle 3
+shot main
+click 913 532
+# real time for collab to open it: waits are app time
+split down
+run "sleep 2" done
+close
+settle 1
+shot diff
+# Approve: the composer holds /review 1 ok, the person writes only the note
+click 66 656
+split down
+run "sleep 2" done
+close
+type "Verified greeting"
+shot note
+key Return
+# real time for the merge
+split down
+run "sleep 3" done
+close
+settle 1
+shot merged

@@ -2315,6 +2315,41 @@ fn a_task_only_the_person_can_review_waits_in_my_messages_with_its_buttons() {
 }
 
 #[test]
+fn a_task_in_the_persons_review_keeps_a_button_to_its_diff_over_the_composer() {
+    let mut app = app();
+    app.tern = true;
+    let human = app.opts.human.clone();
+    app.submit("/task Lexer");
+    app.submit("/task Parser");
+    let mut t = String::new();
+    app.hub.write(|s| s.claim(1, "alice", &mut t)).unwrap();
+    app.hub.write(|s| s.done(1, "alice", Some("x"), Some(&human), &mut t)).unwrap();
+    app.hub.write(|s| s.claim(2, "alice", &mut t)).unwrap();
+    app.hub.write(|s| s.done(2, "alice", Some("y"), Some("bob"), &mut t)).unwrap();
+    let dock = |app: &App| app.view().regions()[1].unwrap().to_json().to_string();
+    // read before git has: no button that opens nothing
+    assert!(!dock(&app).contains("Review task"));
+    app.reviews = in_review(&app.hub, &app.paths.root);
+    // with no done notice in view: only the person's task, not bob's
+    let d = dock(&app);
+    assert!(d.contains(r#""text":"Review task 1""#) && !d.contains("Review task 2"), "{d}");
+    // one click: its Diff, with Approve and Send back
+    app.on_msg(Msg::Diff(1));
+    assert!(matches!(app.panel, Some((Panel::Diff, _))));
+    assert!(app.diff_panel().unwrap().to_json().to_string().contains(r#""text":"Approve""#));
+    // Approve there: the composer holds the verdict, the person writes
+    // only the note
+    app.on_msg(Msg::Review(1, "ok".into()));
+    assert!(app.panel.is_none() && app.input.text() == "/review 1 ok ");
+    let sent = format!("{}good", app.input.text());
+    app.submit(&sent);
+    assert_eq!(app.hub.write(|s| s.task(1)).unwrap().map(|t| t.0), Some("done".into()));
+    // reviewed, the button goes
+    app.reviews = in_review(&app.hub, &app.paths.root);
+    assert!(!dock(&app).contains("Review task"));
+}
+
+#[test]
 fn a_branch_row_says_how_long_ago_short_and_a_title_without_whose() {
     let ages: Vec<_> = [-5, 30, 300, 7200, 3 * 86_400, 30 * 86_400].into_iter().map(short_age).collect();
     assert_eq!(ages, ["now", "now", "5m", "2h", "3d", "4w"]);

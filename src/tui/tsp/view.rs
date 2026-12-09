@@ -435,6 +435,25 @@ impl App {
             });
             dock.push(ui::col().key("checks").role("collab.checks").children(rows).into());
         }
+        // a task that waits for the person's review: its done notice can be
+        // out of view, so a row over the activity keeps the way to its Diff
+        if self.panel.is_none() {
+            let me = format!("in review by @{}", self.opts.human);
+            let mut reviews = buttons_row("reviews").role("collab.reviews").prop("justify", "end");
+            let mut any = false;
+            for (id, ..) in board.lines().filter_map(board_item).filter(|(_, state, _)| state.ends_with(&me)) {
+                let Ok(id) = id.parse::<i64>() else { continue };
+                if self.reviews.iter().any(|r| r.0 == id) {
+                    let review =
+                        ui::button(format!("Review task {id}")).key(format!("review{id}")).size(ui::ButtonSize::Sm).variant(ui::ButtonVariant::Primary);
+                    reviews = reviews.child(review.title(format!("Task {id} waits for your review: open its Diff")).on_click(Msg::Diff(id)));
+                    any = true;
+                }
+            }
+            if any {
+                dock.push(reviews.into());
+            }
+        }
         // the members as tern's tray joined to the composer, under its
         // status row
         dock.push(activity.into());
