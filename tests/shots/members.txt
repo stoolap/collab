@@ -13,7 +13,7 @@ type "/effort @ann high"
 key Return
 settle 1
 shot bar
-click 510 648
+click 566 648
 settle 1
 shot window
 # bob picked in the rail, then opus and max for him: he switches at once

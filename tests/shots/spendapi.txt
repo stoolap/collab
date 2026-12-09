@@ -11,6 +11,6 @@ settle 1
 shot spend-members
 key Escape
 settle 1
-click 635 647
+click 520 647
 settle 1
 shot members

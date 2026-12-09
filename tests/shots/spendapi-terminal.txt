@@ -6,6 +6,7 @@ shot members
 click 595 57
 settle 1
 type "/spend"
-key Return
 settle 1
+key Return
+settle 2
 shot spend

@@ -1,5 +1,4 @@
-# the Spend sheet, as omp's /usage: the $ seg in the composer's bar opens
-# what the group spent, per merge, per task, per day and per member
+# the Spend sheet, as omp's /usage: what the group spent, per merge, per task, per day and per member
 type "@ann go"
 key Return
 settle 1
@@ -8,7 +7,8 @@ split down
 run "sleep 14" done
 close
 settle 2
-# the $ seg in the composer's bar
-click 667 648
+# /spend, not the $ seg: the bar's segs move with the run's state
+type "/spend"
+key Return
 settle 2
 shot spend
