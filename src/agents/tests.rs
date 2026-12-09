@@ -817,7 +817,7 @@ fn reads_how_claude_code_pays_from_its_recorded_init() {
     assert_eq!(init(&m).paid(Paid::Plan), Paid::Unknown);
     // an init comes at each turn's start: the parser asks no login
     for _ in 0..2 {
-        assert!(!events(read("claude_init.json")).iter().any(|e| matches!(e, AgentEvent::Login(_))));
+        assert!(!events(read("claude_init.json")).iter().any(|e| matches!(e, AgentEvent::Login(..))));
     }
 }
 

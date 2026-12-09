@@ -200,8 +200,9 @@ pub enum AgentEvent {
     /// What the process said of itself as it started.
     Init(Init),
     /// How a Claude Code process's login pays, as `claude auth status`
-    /// said beside it (task 1114).
-    Login(crate::store::Paid),
+    /// said beside it (task 1114), and that process's end flag: set, the
+    /// answer is an ended process's and changes nothing.
+    Login(crate::store::Paid, std::sync::Arc<std::sync::atomic::AtomicBool>),
     /// The uuid of a message of its own, the last of which a rewind goes
     /// back to.
     Reply(String),

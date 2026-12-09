@@ -1066,6 +1066,20 @@ fn working(who: &str, since: f64, paid: (Paid, u32)) -> Part {
     part
 }
 
+/// A login answer queued before its process ended (stopped, killed,
+/// replaced) does not change the member's route; its live process's does.
+#[test]
+fn an_ended_process_s_login_answer_changes_nothing() {
+    use std::sync::{Arc, atomic::AtomicBool};
+    let mut app = app();
+    app.agent_event(0, AgentEvent::Login(Paid::Plan, Arc::new(AtomicBool::new(true))));
+    assert_eq!(app.agents[0].login, Paid::Unknown);
+    app.agent_event(0, AgentEvent::Login(Paid::Api, Arc::new(AtomicBool::new(false))));
+    assert_eq!(app.agents[0].login, Paid::Api);
+    app.agent_event(0, AgentEvent::Login(Paid::Plan, Arc::new(AtomicBool::new(true))));
+    assert_eq!(app.agents[0].login, Paid::Api);
+}
+
 #[test]
 fn a_held_task_past_three_times_the_median_cost_tells_its_owner_once() {
     let mut app = app();

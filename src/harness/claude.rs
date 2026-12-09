@@ -17,6 +17,8 @@
 
 use std::io::{self, Write};
 use std::process::{Child, ChildStdin, Command};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::Duration;
@@ -129,19 +131,21 @@ pub(crate) fn login(out: &[u8]) -> Paid {
     }
 }
 
-/// Asks `claude auth status` beside member `l`'s new process, once for the
-/// process: its answer comes on `tx` as AgentEvent::Login. The member's
-/// stream does not wait for it; it is Unknown until then, and after
-/// LOGIN_WAIT the command is ended.
-fn ask_login(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<()> {
-    let mut cmd = Command::new(crate::paths::claude());
-    place(&mut cmd, l);
+/// Runs `cmd auth status` beside a member's new process, once for the
+/// process: its answer comes on `tx` as AgentEvent::Login with `ended`, the
+/// process's flag. The member's stream does not wait for it; it is Unknown
+/// until then. After LOGIN_WAIT, or once `ended` is set (the process is
+/// stopped or killed), the command is ended and nothing is sent.
+fn ask_login(cmd: Command, name: &str, ix: usize, tx: &Sender<(usize, AgentEvent)>, ended: Arc<AtomicBool>) -> io::Result<()> {
     let tx = tx.clone();
-    thread::Builder::new().name(format!("login-{}", l.name)).spawn(move || {
+    thread::Builder::new().name(format!("login-{name}")).spawn(move || {
         let deadline = std::time::Instant::now() + LOGIN_WAIT;
-        let out = crate::doctor::auth_status(cmd, deadline, &std::sync::atomic::AtomicBool::new(false));
+        let out = crate::doctor::auth_status(cmd, deadline, &ended);
+        if ended.load(Ordering::Relaxed) {
+            return;
+        }
         let paid = out.ok().flatten().map_or(Paid::Unknown, |o| login(o.as_bytes()));
-        let _ = tx.send((ix, AgentEvent::Login(paid)));
+        let _ = tx.send((ix, AgentEvent::Login(paid, ended)));
     })?;
     Ok(())
 }
@@ -179,11 +183,14 @@ pub(crate) fn member(l: &Launch) -> io::Result<(Command, String)> {
 pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Result<Started> {
     let (cmd, prompt) = member(l)?;
     let (child, stdin, stdout) = super::spawn(cmd, l, "claude")?;
+    let proc = Claude::new(child, stdin, l.name);
+    let mut status = Command::new(crate::paths::claude());
+    place(&mut status, l);
     // without its answer the member's route is Unknown, as before it came
-    let _ = ask_login(l, ix, tx);
+    let _ = ask_login(status, l.name, ix, tx, proc.ended.clone());
     let tx = tx.clone();
     thread::Builder::new().name(format!("read-{}", l.name)).spawn(move || read(stdout, ix, tx, events))?;
-    Ok(Started { proc: Box::new(Claude::new(child, stdin, l.name)), prompt: Some(prompt), resuming: l.session.is_some() })
+    Ok(Started { proc: Box::new(proc), prompt: Some(prompt), resuming: l.session.is_some() })
 }
 
 /// A side question's process (/btw) on `l.session`: a fork of it that is
@@ -268,11 +275,14 @@ pub struct Claude {
     stdin: Option<ChildStdin>,
     /// The member's name: its Move Lines answers are kept as its own.
     name: String,
+    /// Set as the process is stopped, killed or dropped: its login check
+    /// ends, and an answer of it still queued changes nothing.
+    ended: Arc<AtomicBool>,
 }
 
 impl Claude {
     pub fn new(child: Child, stdin: ChildStdin, name: &str) -> Claude {
-        Claude { child, stdin: Some(stdin), name: name.to_owned() }
+        Claude { child, stdin: Some(stdin), name: name.to_owned(), ended: Arc::default() }
     }
 
     fn write(&mut self, msg: &Value) -> io::Result<()> {
@@ -281,6 +291,13 @@ impl Claude {
         line.push(b'\n');
         stdin.write_all(&line)?;
         stdin.flush()
+    }
+}
+
+/// A process replaced without kill (it ended by itself) ends its check too.
+impl Drop for Claude {
+    fn drop(&mut self) {
+        self.ended.store(true, Ordering::Relaxed);
     }
 }
 
@@ -512,7 +529,9 @@ impl Harness for Claude {
         self.write(&user(COMPACT))
     }
 
+    /// /stop ends its login check too: its route stays Unknown.
     fn interrupt(&mut self) -> io::Result<()> {
+        self.ended.store(true, Ordering::Relaxed);
         crate::move_lines::revoke(&self.name);
         self.write(&interrupt())
     }
@@ -556,6 +575,7 @@ impl Harness for Claude {
     }
 
     fn kill(&mut self) {
+        self.ended.store(true, Ordering::Relaxed);
         crate::move_lines::revoke(&self.name);
         self.stdin = None;
         crate::proc::kill_tree(&mut self.child);
@@ -594,5 +614,42 @@ mod tests {
             line(answer("r1", &Answer::Deny("The user denied this in collab."))),
             r#"{"type":"control_response","response":{"subtype":"success","request_id":"r1","response":{"behavior":"deny","message":"The user denied this in collab."}}}"#
         );
+    }
+
+    /// A fake `claude`: `auth status` answers `json` after `wait` seconds.
+    fn status(wait: &str, json: &str) -> Command {
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", &format!("sleep {wait}; printf '%s' '{json}'"), "sh"]);
+        cmd
+    }
+
+    const PLAN: &str = r#"{"loggedIn":true,"authMethod":"oauth_token","apiProvider":"firstParty","subscriptionType":"max"}"#;
+    const API: &str = r#"{"loggedIn":true,"authMethod":"oauth_token","apiProvider":"firstParty"}"#;
+
+    /// A restarted member: the old process's slow Plan answer, its process
+    /// killed while it runs, sends nothing; the new process's Api comes.
+    /// A process stopped before its check starts sends nothing either.
+    #[test]
+    fn a_login_check_ends_with_its_process() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let old = Arc::new(AtomicBool::new(false));
+        // it touches `ran` past its wait: the stop ends it before that
+        let ran = tempfile::tempdir().unwrap().keep().join("ran");
+        ask_login(status(&format!("1 && touch {}", ran.display()), PLAN), "ann", 0, &tx, old.clone()).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        old.store(true, Ordering::Relaxed);
+        let new = Arc::new(AtomicBool::new(false));
+        ask_login(status("0.3", API), "ann", 0, &tx, new).unwrap();
+        let stopped = Arc::new(AtomicBool::new(true));
+        ask_login(status("0", PLAN), "bob", 1, &tx, stopped).unwrap();
+        let started = std::time::Instant::now();
+        let mut got = Vec::new();
+        while let Ok((ix, e)) = rx.recv_timeout(Duration::from_millis(2500).saturating_sub(started.elapsed())) {
+            let AgentEvent::Login(paid, ended) = e else { panic!("not a login") };
+            got.push((ix, paid, ended.load(Ordering::Relaxed)));
+        }
+        assert_eq!(got, [(0, Paid::Api, false)]);
+        assert!(!ran.exists(), "the old check ran on after its process ended");
+        let _ = std::fs::remove_dir(ran.parent().unwrap());
     }
 }
