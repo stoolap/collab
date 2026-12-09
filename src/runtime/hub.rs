@@ -145,9 +145,8 @@ struct Slot {
     since: Option<Instant>,
     /// Until when its prompt cache stays warm, as the TUI saw it last.
     warm: Option<Instant>,
-    /// Whether a subscription plan pays its turns, as the TUI saw it last;
-    /// false while its route is not known (task 1122).
-    plan: bool,
+    /// How its turns are paid, as the TUI saw it last (task 1122).
+    pays: Pays,
     /// The board as its last read gave it whole: the next read says only
     /// that it is unchanged.
     board: String,
@@ -197,6 +196,20 @@ fn behind(st: &State, author: &str, seen: i64, re: Option<i64>, tasks: &[i64]) -
     st.said.iter().rev().take_while(|m| m.id > seen).any(|m| {
         m.by != author && (m.names.iter().any(|n| n == author || n == "all") || re.is_some() && m.re == re || m.tasks.iter().any(|t| tasks.contains(t)))
     })
+}
+
+/// How a member's turns are paid, for who goes first among the as free
+/// (task 1122).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Pays {
+    /// A subscription plan.
+    Plan,
+    /// The API, or a route not known yet (a Claude member before its init,
+    /// a wrapper member).
+    Other,
+    /// An OpenAI member: the plan or the API, as the group's OpenAI login
+    /// is now.
+    OpenAi,
 }
 
 pub enum Woke {
@@ -294,7 +307,7 @@ impl Hub {
             doing: String::new(),
             since: None,
             warm: None,
-            plan: false,
+            pays: Pays::Other,
             board: String::new(),
         });
         Some(st.agents.len() - 1)
@@ -977,7 +990,7 @@ impl Hub {
                     doing: String::new(),
                     since: None,
                     warm: None,
-                    plan: false,
+                    pays: Pays::Other,
                     board: String::new(),
                 });
                 st.agents.len() - 1
@@ -1146,20 +1159,24 @@ impl Hub {
         }
     }
 
-    /// Records until when member `name`'s prompt cache stays warm, and
-    /// whether a subscription plan pays its turns: a review goes to a
-    /// member on a plan, then to a warm one, rather than to an as free
-    /// other (task 1122). The TUI sets both each frame, under one lock.
-    pub fn set_cost(&self, name: &str, warm: Option<Instant>, plan: bool) {
+    /// Records until when member `name`'s prompt cache stays warm, and how
+    /// its turns are paid: a review goes to a member on a plan, then to a
+    /// warm one, rather than to an as free other (task 1122). The TUI sets
+    /// both each frame, under one lock.
+    pub fn set_cost(&self, name: &str, warm: Option<Instant>, pays: Pays) {
         if let Some(s) = self.lock().agents.iter_mut().find(|s| s.name == name) {
             s.warm = warm;
-            s.plan = plan;
+            s.pays = pays;
         }
     }
 
-    /// The members a subscription plan pays, as the TUI saw it last.
+    /// The members a subscription plan pays now: the OpenAI ones only while
+    /// no API key is selected, read here, when a member is picked, not each
+    /// frame.
     pub fn on_plan(&self) -> Vec<String> {
-        self.lock().agents.iter().filter(|s| s.plan).map(|s| s.name.clone()).collect()
+        let openai = !self.api_spend.is_api();
+        let plan = |p: Pays| p == Pays::Plan || p == Pays::OpenAi && openai;
+        self.lock().agents.iter().filter(|s| plan(s.pays)).map(|s| s.name.clone()).collect()
     }
 
     /// The members whose prompt cache is warm now.

@@ -7053,7 +7053,9 @@ fn publish_tells_the_hub_which_members_a_plan_pays() {
     app.agents[3].init = Some(agents::Init { key_source: "none".into(), ..Default::default() });
     app.publish();
     assert_eq!(app.hub.on_plan(), ["bob", "dee"]);
+    // the OpenAI login is read when asked, with no frame in between
     app.hub.api_spend.select_api(true);
+    assert_eq!(app.hub.on_plan(), ["dee"]);
     app.agents[3].init = Some(agents::Init { key_source: "ANTHROPIC_API_KEY".into(), ..Default::default() });
     app.publish();
     assert!(app.hub.on_plan().is_empty());

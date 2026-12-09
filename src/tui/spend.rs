@@ -263,14 +263,14 @@ pub(super) fn claude_paid(a: &Agent) -> Paid {
     a.paid()
 }
 
-/// Whether a subscription plan pays `a`'s turns, as Spend says its route
-/// (`api`: the OpenAI members use an API key). A Claude member before its
-/// init, and a wrapper member, are not (task 1122).
-pub(super) fn on_plan(a: &Agent, api: bool) -> bool {
+/// How `a`'s turns are paid, as Spend says its route; the hub reads the
+/// OpenAI login only when it picks a member. A Claude member before its
+/// init, and a wrapper member, are not on a plan (task 1122).
+pub(super) fn pays(a: &Agent) -> hub::Pays {
     match a.harness {
-        harness::Kind::Claude => claude_paid(a) == Paid::Plan,
-        harness::Kind::OpenAi => !api,
-        harness::Kind::Wrapper => false,
+        harness::Kind::Claude if claude_paid(a) == Paid::Plan => hub::Pays::Plan,
+        harness::Kind::OpenAi => hub::Pays::OpenAi,
+        harness::Kind::Claude | harness::Kind::Wrapper => hub::Pays::Other,
     }
 }
 

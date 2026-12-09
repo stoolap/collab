@@ -1,4 +1,5 @@
 use super::*;
+use crate::runtime::hub::Pays;
 
 #[test]
 fn shutdown_drains_a_write_without_waiting_for_an_idle_client() {
@@ -331,9 +332,9 @@ fn at_equal_load_a_warm_openai_writer_precedes_a_cold_claude_writer() {
     let pick = || pick_reviewer(&s, &Crew::of(&hub), Role::Writer, "owner", "").unwrap().unwrap();
     assert_eq!(pick(), "claude");
     let until = std::time::Instant::now() + Duration::from_secs(300);
-    hub.set_cost("openai", Some(until), false);
+    hub.set_cost("openai", Some(until), Pays::Other);
     assert_eq!(pick(), "openai");
-    hub.set_cost("claude", Some(until), false);
+    hub.set_cost("claude", Some(until), Pays::Other);
     assert_eq!(pick(), "claude");
 }
 
@@ -355,21 +356,27 @@ fn at_equal_load_a_member_on_a_plan_precedes_a_warm_one_on_the_api() {
     let pick = |job| pick_reviewer(&s, &Crew::of(&hub), job, "owner", "").unwrap().unwrap();
     let warm = Some(std::time::Instant::now() + Duration::from_secs(300));
     // ann warm on the API, cy cold on a plan: cy, for a review and a take
-    hub.set_cost("ann", warm, false);
-    hub.set_cost("cy", None, true);
+    hub.set_cost("ann", warm, Pays::Other);
+    hub.set_cost("cy", None, Pays::Plan);
     assert_eq!(pick(Role::Reviewer), "cy");
     assert_eq!(pick(Role::Writer), "cy");
     // two on a plan: the warm one, then by name
-    hub.set_cost("bob", warm, true);
+    hub.set_cost("bob", warm, Pays::Plan);
     assert_eq!(pick(Role::Reviewer), "bob");
-    hub.set_cost("bob", None, true);
+    hub.set_cost("bob", None, Pays::Plan);
     assert_eq!(pick(Role::Reviewer), "bob");
     // a route not known counts as the API: as the cache and the name say
-    hub.set_cost("bob", None, false);
-    hub.set_cost("cy", None, false);
+    hub.set_cost("bob", None, Pays::Other);
+    hub.set_cost("cy", None, Pays::Other);
     assert_eq!(pick(Role::Reviewer), "ann");
+    // an OpenAI member is on a plan while no API key is selected, as the
+    // pick reads it, not as a frame last saw it
+    hub.set_cost("cy", None, Pays::OpenAi);
+    assert_eq!(pick(Role::Reviewer), "cy");
+    hub.api_spend.select_api(true);
+    assert_eq!(pick(Role::Reviewer), "ann");
+    hub.api_spend.select_api(false);
     // the load comes first: cy on a plan with a task in hand loses to ann
-    hub.set_cost("cy", None, true);
     s.add_task(1, "cy's", "cy", None, None).unwrap();
     s.claim(1, "cy", &mut String::new()).unwrap();
     assert_eq!(pick(Role::Reviewer), "ann");
