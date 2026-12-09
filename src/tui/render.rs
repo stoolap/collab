@@ -1,0 +1,887 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Shared formatting and the terminal's drawing helpers: diffs, bars, the logo, colours, pickers and text.
+
+use super::*;
+
+/// How many changed lines an edit shows in the stream.
+pub(super) const DIFF_LINES: usize = 10;
+
+/// Unchanged lines of the file shown on each side of a change.
+const CONTEXT: usize = 2;
+
+/// What a line of an edit's diff is.
+#[derive(Clone, Copy, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+pub(super) enum Mark {
+    /// Where the change is in the file: "@@ line N".
+    At,
+    /// An unchanged line around the change.
+    Same,
+    Del,
+    Add,
+}
+
+impl Mark {
+    /// A patch row's mark ('-', '+', else context).
+    pub(super) fn of(c: char) -> Mark {
+        match c {
+            '-' => Mark::Del,
+            '+' => Mark::Add,
+            _ => Mark::Same,
+        }
+    }
+}
+
+/// The lines an Edit, MultiEdit or Write call removes and adds. The lines
+/// its old and new text share at the start and the end are left out: they
+/// are context, not change. When the file holds the change's text, the
+/// change starts with its line number and has a few of the file's lines
+/// around it.
+pub(super) fn edit_diff(tool: &str, input: &Value) -> Vec<(Mark, String)> {
+    // only an edit is placed in its file: any other call reads nothing here
+    let file = match tool {
+        "Edit" | "MultiEdit" => input["file_path"].as_str().and_then(|p| std::fs::read_to_string(p).ok()).unwrap_or_default(),
+        _ => String::new(),
+    };
+    let lines: Vec<&str> = file.lines().collect();
+    let mut out = Vec::new();
+    let mut add = |old: &str, new: &str| {
+        let (o, n): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
+        let head = o.iter().zip(&n).take_while(|(a, b)| a == b).count();
+        let tail = o[head..].iter().rev().zip(n[head..].iter().rev()).take_while(|(a, b)| a == b).count();
+        let (del, ins) = (&o[head..o.len() - tail], &n[head..n.len() - tail]);
+        // the file holds the old text, or the new one if the edit ran before
+        // its call reached us: the changed lines start `head` lines into it
+        let at = [(old, del.len()), (new, ins.len())]
+            .into_iter()
+            .filter(|(s, _)| !s.is_empty())
+            .find_map(|(s, len)| file.find(s).map(|b| (file[..b].matches('\n').count() + head, len)));
+        let ctx = |from: usize, to: usize| lines[from.min(lines.len())..to.min(lines.len())].iter().map(|l| (Mark::Same, (*l).to_owned()));
+        if let Some((start, _)) = at {
+            out.push((Mark::At, format!("@@ line {}", start + 1)));
+            out.extend(ctx(start.saturating_sub(CONTEXT), start));
+        }
+        out.extend(del.iter().map(|l| (Mark::Del, (*l).to_owned())));
+        out.extend(ins.iter().map(|l| (Mark::Add, (*l).to_owned())));
+        if let Some((start, len)) = at {
+            out.extend(ctx(start + len, start + len + CONTEXT));
+        }
+    };
+    let text = |v: &Value, k: &str| v[k].as_str().unwrap_or_default().to_owned();
+    match tool {
+        "Edit" => add(&text(input, "old_string"), &text(input, "new_string")),
+        "MultiEdit" => {
+            for e in input["edits"].as_array().into_iter().flatten() {
+                add(&text(e, "old_string"), &text(e, "new_string"));
+            }
+        }
+        // the file is the content: its lines are numbered from 1
+        "Write" => {
+            add("", &text(input, "content"));
+            out.insert(0, (Mark::At, "@@ line 1".into()));
+        }
+        _ => {}
+    }
+    out
+}
+
+/// The running collab's file, when it is this project's own build
+/// (`root/target/...`, with a Cargo.toml): /restart builds it first.
+pub(super) fn own_build(root: &Path) -> Option<std::path::PathBuf> {
+    let exe = crate::paths::exe().ok()?;
+    (exe.starts_with(root.join("target")) && root.join("Cargo.toml").is_file()).then_some(exe)
+}
+
+/// What member `name` has spent in all.
+pub(super) fn spent_by(agents: &[Agent], name: &str) -> Option<f64> {
+    agents.iter().find(|a| a.name == name).map(Agent::cost)
+}
+
+/// The member a notice of collab's is about: its actor, or the @name it
+/// starts with in a notice from before collab kept that.
+pub(super) fn actor(p: &Posted) -> Option<&str> {
+    p.about.actor.as_deref().or_else(|| p.body.strip_prefix('@')?.split_once(' ').map(|(who, _)| who))
+}
+
+/// Keeps what a task's requests used, one metric each, the same for every
+/// harness; none when it made no request (task 952).
+pub(super) fn used(hub: &Hub, task: i64, [n, input, cached, output]: [u64; 4]) -> stoolap::Result<()> {
+    if n == 0 {
+        return Ok(());
+    }
+    let input = (input, Some("cache reads and writes in it"));
+    for (name, (v, note)) in [("requests", (n, None)), ("tokens_input", input), ("tokens_cached", (cached, None)), ("tokens_output", (output, None))] {
+        hub.add_metric(task, SYSTEM, name, v as f64, None, None, note)?;
+    }
+    Ok(())
+}
+
+/// `git diff --shortstat`'s "3 files changed, 184 insertions(+), 41
+/// deletions(-)" as "+184 −41"; None for no change.
+pub(super) fn shortstat(s: &str) -> Option<String> {
+    let count = |what: &str| s.split(", ").find(|p| p.contains(what)).and_then(|p| p.trim().split(' ').next()?.parse::<u64>().ok()).unwrap_or(0);
+    let (add, del) = (count("insertion"), count("deletion"));
+    (add + del > 0).then(|| format!("+{add} −{del}"))
+}
+
+/// A line of the task board ("task 4 (@bob, in review by @carol) title"):
+/// its id, who has it ("open", "@bob", "@bob, in review by @carol") and its title.
+pub(super) fn board_item(line: &str) -> Option<(&str, &str, &str)> {
+    let (id, rest) = line.strip_prefix("task ")?.split_once(" (")?;
+    let (state, title) = rest.split_once(") ")?;
+    Some((id, state, title))
+}
+
+/// A board title's "[part of 44] " taken off: the task it is part of, and the title.
+pub(super) fn part_of(title: &str) -> (Option<&str>, &str) {
+    title.strip_prefix("[part of ").and_then(|t| t.split_once("] ")).map_or((None, title), |(p, t)| (Some(p), t))
+}
+
+/// A line of the board for an open poll ("poll 3 (open, 1 of 3 voted)
+/// question"): its id, "1/3" and its question.
+pub(super) fn poll_item(line: &str) -> Option<(&str, String, &str)> {
+    let (id, rest) = line.strip_prefix("poll ")?.split_once(" (open, ")?;
+    let (voted, question) = rest.split_once(" voted) ")?;
+    let (n, of) = voted.split_once(" of ")?;
+    Some((id, format!("{n}/{of}"), question))
+}
+
+/// A task's state in a few characters: "open", "@bob", "@bob→@carol" for a review.
+pub(super) fn short_state(state: &str) -> String {
+    match state.split_once(", in review") {
+        Some((owner, by)) => format!("{owner}→{}", by.strip_prefix(" by ").unwrap_or("review")),
+        None => state.to_owned(),
+    }
+}
+
+pub(super) fn state_style(state: &str) -> Style {
+    if state == "open" {
+        Style::default().fg(Color::Yellow)
+    } else if state.contains("in review") {
+        Style::default().fg(Color::Magenta)
+    } else {
+        Style::default().fg(Color::Cyan)
+    }
+}
+
+/// A line with its buttons: where each starts in it, how wide, what its
+/// click does.
+pub(super) type Buttoned = (Line<'static>, Vec<(u16, u16, tsp::Msg)>);
+
+/// How many rows of the / or @ list show over the composer.
+pub(super) const LIST_ROWS: usize = 8;
+
+/// The selected entry's background: a dark grey that every 256-colour
+/// terminal has.
+pub(super) const SELECTED: Color = Color::Indexed(236);
+
+/// A seg of a bar: its text, and what a click on it sends.
+pub(super) type Seg = (Span<'static>, Option<tsp::Msg>);
+
+/// A bar `width` wide as tern's: its left segs, `fill` up to its right
+/// ones, each two apart; a seg that does something is a button.
+pub(super) fn bar(left: Vec<Seg>, fill: &str, right: Vec<Seg>, width: usize) -> Buttoned {
+    let dim = Style::default().fg(Color::DarkGray);
+    let mut line: Buttoned = (Line::default(), Vec::new());
+    let push = |line: &mut Buttoned, (span, m): Seg| {
+        let (x, w) = (line.0.width() as u16, span.width() as u16);
+        line.0.spans.push(span);
+        line.1.extend(m.map(|m| (x, w, m)));
+    };
+    let sep = format!(" {fill} ");
+    // the right segs and the space before each
+    let right_w: usize = right.iter().map(|(s, _)| s.width() + sep.chars().count()).sum::<usize>().saturating_sub(2);
+    // a narrow bar drops the last left segs, so the right ones stay on it
+    let mut left = left;
+    while !left.is_empty() && left.iter().map(|(s, _)| s.width() + sep.chars().count()).sum::<usize>() + right_w > width {
+        left.pop();
+    }
+    for (n, seg) in left.into_iter().enumerate() {
+        push(&mut line, (Span::styled(if n == 0 { format!("{fill} ") } else { sep.clone() }, dim), None));
+        push(&mut line, seg);
+    }
+    let gap = width.saturating_sub(line.0.width() + 1 + right_w);
+    // with no left segs the fill starts the bar, not a space
+    let lead = if line.0.width() == 0 { fill } else { " " };
+    push(&mut line, (Span::styled(format!("{lead}{}", fill.repeat(gap)), dim), None));
+    for (n, seg) in right.into_iter().enumerate() {
+        push(&mut line, (Span::styled(if n == 0 { " ".to_owned() } else { sep.clone() }, dim), None));
+        push(&mut line, seg);
+    }
+    line
+}
+
+/// The colour of a reference picked, from its tern style ("strong
+/// warning"): a task yellow, a post's blue, an open pull request green, a
+/// merged one magenta, a closed one red, the rest a link's cyan.
+pub(super) fn ref_style(style: &str) -> Style {
+    let color = match style.trim_start_matches("strong ") {
+        "warning" => Color::Yellow,
+        "info" => Color::Blue,
+        "success" => Color::Green,
+        "accent" => Color::Magenta,
+        "error" => Color::Red,
+        _ => Color::Cyan,
+    };
+    Style::default().fg(color).add_modifier(Modifier::BOLD)
+}
+
+/// The blue tern's dark theme gives the welcome's logo (#00b4ff).
+pub(super) const LOGO_BLUE: Color = Color::Rgb(0x00, 0xb4, 0xff);
+
+/// collab's mark, the bloom of logo.svg (semih #5668, #5698): each of its
+/// dots a filled disc as big as the svg draws it, in half blocks, so the
+/// spiral reads as one shape; in blues paler at the centre, only the first
+/// `shown` from the centre out, so it blooms. 25 columns by 13 rows.
+pub(super) fn logo(shown: usize) -> Vec<Line<'static>> {
+    let num = |s: &str, key: &str| -> Option<f64> { s.split(key).nth(1)?.split('"').nth(1)?.parse().ok() };
+    let dots: Vec<(f64, f64, f64)> = include_str!("logo.svg").lines().filter_map(|l| Some((num(l, "cx=")?, num(l, "cy=")?, num(l, " r=")?))).collect();
+    // a pixel is 2.5 of the svg's units, a cell two of them high: square
+    const PX: f64 = 2.5;
+    let left = dots.iter().map(|d| d.0 - d.2).fold(f64::MAX, f64::min);
+    let top = dots.iter().map(|d| d.1 - d.2).fold(f64::MAX, f64::min);
+    let w = ((dots.iter().map(|d| d.0 + d.2).fold(0.0, f64::max) - left) / PX).ceil() as usize;
+    let h = ((dots.iter().map(|d| d.1 + d.2).fold(0.0, f64::max) - top) / PX).ceil() as usize;
+    let last = dots.len().saturating_sub(1).max(1) as f64;
+    // the colour of the pixel at column x, row y: its disc's, if shown
+    let pixel = |x: usize, y: usize| {
+        let (px, py) = (left + (x as f64 + 0.5) * PX, top + (y as f64 + 0.5) * PX);
+        let i = dots.iter().take(shown).position(|&(cx, cy, r)| (px - cx).powi(2) + (py - cy).powi(2) <= r * r)?;
+        // pale at the centre, a deeper blue at the edge
+        let t = i as f64 / last;
+        let mix = |a: u8, b: u8| (a as f64 + (b as f64 - a as f64) * t).round() as u8;
+        Some(Color::Rgb(mix(0x9d, 0x1e), mix(0xe4, 0x6e), mix(0xff, 0xf0)))
+    };
+    (0..h.div_ceil(2))
+        .map(|row| {
+            let cells = (0..w).map(|x| match (pixel(x, row * 2), pixel(x, row * 2 + 1)) {
+                (Some(a), Some(b)) if a == b => Span::styled("█", Style::default().fg(a)),
+                (Some(a), Some(b)) => Span::styled("▀", Style::default().fg(a).bg(b)),
+                (Some(a), None) => Span::styled("▀", Style::default().fg(a)),
+                (None, Some(b)) => Span::styled("▄", Style::default().fg(b)),
+                (None, None) => Span::raw(" "),
+            });
+            Line::from(cells.collect::<Vec<_>>())
+        })
+        .collect()
+}
+
+/// "collab" in letters four rows tall, under the welcome's logo (semih
+/// #5774): each letter eight pixels high, two to a cell in half blocks.
+pub(super) fn big_name() -> Vec<Line<'static>> {
+    const C: [&str; 8] = ["....", "....", "....", ".###", "#...", "#...", "#...", ".###"];
+    const O: [&str; 8] = ["....", "....", "....", ".##.", "#..#", "#..#", "#..#", ".##."];
+    const L: [&str; 8] = ["#"; 8];
+    const A: [&str; 8] = ["....", "....", "....", ".###", "#..#", "#..#", "#..#", ".###"];
+    const B: [&str; 8] = ["#...", "#...", "#...", "###.", "#..#", "#..#", "#..#", "###."];
+    let word = [C, O, L, L, A, B];
+    // a pixel row: the letters' rows with a pixel between them
+    let row = |y: usize| -> Vec<bool> { word.iter().map(|g| g[y]).collect::<Vec<_>>().join(".").chars().map(|c| c == '#').collect() };
+    (0..4)
+        .map(|r| {
+            let (top, bottom) = (row(r * 2), row(r * 2 + 1));
+            let cells: String = top
+                .iter()
+                .zip(&bottom)
+                .map(|p| match p {
+                    (true, true) => '█',
+                    (true, false) => '▀',
+                    (false, true) => '▄',
+                    (false, false) => ' ',
+                })
+                .collect();
+            Line::styled(cells, Style::default().add_modifier(Modifier::BOLD))
+        })
+        .collect()
+}
+
+/// How many of the logo's dots show `ms` after the welcome came: one more
+/// every 34ms from the centre out, all of them by about a second.
+pub(super) fn logo_shown(ms: u128) -> usize {
+    (ms / 34) as usize + 1
+}
+
+/// The working spinner, as tern's (semih #5783): the logo's bloom on a
+/// round disc of braille dots. They light one by one from the centre out in
+/// the golden-angle spiral's order, then go out in the same order, a round
+/// each 1.6s; each is lit 0.88s, longer than the lighting takes to reach
+/// the edge, so the disc is never empty. `wide`, it is two cells across,
+/// four dots by four without the corners; else one cell's eight dots, as a
+/// member's mark beside the others' one-cell dots.
+pub(super) fn spin(ms: u128, wide: bool) -> String {
+    // each dot's bit in its cell (U+2800's order)
+    const BITS: [[u32; 2]; 4] = [[0x01, 0x08], [0x02, 0x10], [0x04, 0x20], [0x40, 0x80]];
+    const ROUND: u128 = 1600;
+    const LIT: u128 = 880;
+    let cols = if wide { 4 } else { 2 };
+    let (cx, cy) = ((cols - 1) as f64 / 2.0, 1.5);
+    let mut free: Vec<(usize, usize)> = (0..4).flat_map(|r| (0..cols).map(move |c| (r, c))).filter(|&(r, c)| !wide || (r % 3 != 0 || c % 3 != 0)).collect();
+    // the spiral's k-th point at radius √k, turning the golden angle each
+    // step, takes the free dot nearest it: the order they light in
+    let reach = free.iter().map(|&(r, c)| (r as f64 - cy).hypot(c as f64 - cx)).fold(0.0, f64::max);
+    let n = free.len();
+    let mut order = Vec::with_capacity(n);
+    for k in 0..n {
+        let (rad, turn) = (reach * ((k as f64 + 0.5) / n as f64).sqrt(), k as f64 * 137.508_f64.to_radians());
+        let (x, y) = (cx + rad * turn.cos(), cy + rad * turn.sin());
+        let near = |&(r, c): &(usize, usize)| (r as f64 - y).hypot(c as f64 - x);
+        let at = (0..free.len()).min_by(|&a, &b| near(&free[a]).total_cmp(&near(&free[b]))).unwrap_or(0);
+        order.push(free.swap_remove(at));
+    }
+    // the last lights by the time the first has been lit 0.75s, as tern's
+    let step = 750 / (n as u128 - 1);
+    let mut cells = vec![0x2800; cols / 2];
+    for (i, (r, c)) in order.into_iter().enumerate() {
+        if (ms + ROUND - i as u128 * step) % ROUND < LIT {
+            cells[c / 2] += BITS[r][c % 2];
+        }
+    }
+    cells.into_iter().filter_map(char::from_u32).collect()
+}
+
+/// A share from 0 to 1 as a bar `w` cells wide.
+pub(super) fn meter(share: f64, w: usize) -> String {
+    let full = ((share.clamp(0.0, 1.0) * w as f64).round() as usize).min(w);
+    format!("{}{}", "█".repeat(full), "░".repeat(w - full))
+}
+
+/// Values as bars of block heights in `w` columns, the last that fit, a
+/// full block at `top` or the highest; up to two columns a bar, apart.
+pub(super) fn spark(values: &[f64], top: f64, w: usize) -> String {
+    const BARS: [char; 8] = ['▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
+    let per = (w / values.len().max(1)).clamp(1, 3);
+    let values = &values[values.len().saturating_sub(w / per)..];
+    let top = values.iter().copied().fold(top, f64::max);
+    let mut out = String::new();
+    for &v in values {
+        let bar = if top > 0.0 { BARS[((v / top) * 7.0).round().clamp(0.0, 7.0) as usize] } else { BARS[0] };
+        out.extend(std::iter::repeat_n(bar, per.saturating_sub(1).max(1)));
+        if per > 1 {
+            out.push(' ');
+        }
+    }
+    out
+}
+
+/// A heatmap's cell, two columns wide: how many of the `most` calls.
+pub(super) fn shade(n: u32, most: u32) -> &'static str {
+    match n * 4 / most.max(1) {
+        _ if n == 0 => "· ",
+        0 => "░░",
+        1 => "▒▒",
+        2 => "▓▓",
+        _ => "██",
+    }
+}
+
+/// A panel's title or key hint, " a · b · c ", on a border `w` cells wide:
+/// its last parts go whole till it fits between the corners, so it is not
+/// cut mid-word nor run into one (Fable #12).
+pub(super) fn hint(s: &str, w: u16) -> String {
+    let mut s = s.trim().to_owned();
+    while Span::raw(&s).width() + 4 > w as usize
+        && let Some(i) = s.rfind(" · ")
+    {
+        s.truncate(i);
+    }
+    format!(" {s} ")
+}
+
+/// Appends `s` to `out` in base64 (standard alphabet, padded).
+pub(crate) fn base64(s: impl AsRef<[u8]>, out: &mut String) {
+    const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    for c in s.as_ref().chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        for k in 0..4 {
+            if k <= c.len() {
+                out.push(A[(n >> (18 - 6 * k) & 63) as usize] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+}
+
+/// Each member's branch against the main checkout's HEAD: commits ahead
+/// and behind. A member without a branch is left out.
+pub(super) fn branches(root: &Path, names: &[String]) -> HashMap<String, (u32, u32)> {
+    let mut out = HashMap::new();
+    for name in names {
+        let range = format!("HEAD...collab/{name}");
+        let Ok(o) = std::process::Command::new("git").arg("-C").arg(root).args(["rev-list", "--left-right", "--count", &range]).output() else { continue };
+        let text = String::from_utf8_lossy(&o.stdout);
+        if let (true, Some((behind, ahead))) = (o.status.success(), text.trim().split_once('\t'))
+            && let (Ok(behind), Ok(ahead)) = (behind.parse(), ahead.parse())
+        {
+            out.insert(name.clone(), (ahead, behind));
+        }
+    }
+    out
+}
+
+/// "2 ahead, 1 behind"; "even" when neither.
+pub(super) fn ahead_behind(ahead: u32, behind: u32) -> String {
+    match (ahead, behind) {
+        (0, 0) => "even with the main checkout".into(),
+        (a, 0) => format!("{a} ahead"),
+        (0, b) => format!("{b} behind"),
+        (a, b) => format!("{a} ahead, {b} behind"),
+    }
+}
+
+/// Whether there is a newer collab to restart into: the running file was
+/// replaced by a new build or release (Linux says it is deleted; macOS
+/// does not, the file is newer than when collab first looked), or this
+/// project's code changed after it was built.
+pub(super) fn stale(root: &Path) -> Option<&'static str> {
+    static FIRST: std::sync::OnceLock<Option<std::time::SystemTime>> = std::sync::OnceLock::new();
+    let running = std::env::current_exe().ok()?;
+    let modified = std::fs::metadata(crate::paths::exe().ok()?).and_then(|m| m.modified()).ok();
+    let replaced = matches!((*FIRST.get_or_init(|| modified), modified), (Some(first), Some(now)) if first < now);
+    if running.to_string_lossy().ends_with(" (deleted)") || replaced {
+        // a release the update installed says which
+        static RELEASE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        return Some(match crate::update::INSTALLED.get() {
+            Some(&v) => RELEASE.get_or_init(|| format!("collab {} installed: /restart", crate::update::shown(v))),
+            None => "New build: /restart",
+        });
+    }
+    let built = std::fs::metadata(own_build(root)?).ok()?.modified().ok()?;
+    let out = std::process::Command::new("git").args(["log", "-1", "--format=%ct", "--", "src", "Cargo.toml", "Cargo.lock"]).current_dir(root).output().ok()?;
+    let changed: u64 = String::from_utf8_lossy(&out.stdout).trim().parse().ok()?;
+    let built = built.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    (changed > built).then_some("Code is newer: /restart builds it")
+}
+
+/// The first `n` lines of `text`.
+pub(super) fn head_lines(text: &str, n: usize) -> &str {
+    match text.match_indices('\n').nth(n.saturating_sub(1)) {
+        Some((i, _)) => &text[..i],
+        None => text,
+    }
+}
+
+/// A member's mark: a spinner while it works, else a dot colored by its state.
+pub(super) fn dot(a: &Agent) -> (String, Color) {
+    let (mark, color) = match a.status {
+        Status::NotStarted => ("◌", Color::DarkGray),
+        Status::Idle => ("●", Color::Green),
+        Status::Working => match a.since {
+            Some(t) => return (spin(t.elapsed().as_millis(), false), Color::Yellow),
+            None => ("●", Color::Yellow),
+        },
+        Status::Asking => ("●", Color::Magenta),
+        Status::Exited if a.crashed => ("○", Color::Red),
+        Status::Exited => ("○", Color::DarkGray),
+    };
+    (mark.to_owned(), color)
+}
+
+/// What a member is doing, in a few words.
+pub(super) fn activity(a: &Agent) -> String {
+    if let Some((_, _, text)) = &a.api_wait {
+        return text.clone();
+    }
+    match a.status {
+        Status::NotStarted | Status::Idle | Status::Exited if a.signed_out => "signed out".to_owned(),
+        Status::NotStarted => "not started".to_owned(),
+        // a compaction before its turn's first request too (task 1019)
+        Status::Idle | Status::Working if a.doing_since.is_some() => a.doing.clone().unwrap_or_default(),
+        Status::Idle => "idle".to_owned(),
+        Status::Working => a.doing.clone().unwrap_or_else(|| "thinking".into()),
+        Status::Asking => "asks you".to_owned(),
+        Status::Exited if a.crashed => "crashed".to_owned(),
+        Status::Exited => "stopped".to_owned(),
+    }
+}
+
+/// Tokens as Claude Code's /context writes them, "823", "14.6k", "1m": the
+/// Context list, a card and a /context table say a size alike (task 1011).
+pub(crate) fn k(n: u64) -> String {
+    // in tenths of its unit, rounded: one string, no float
+    let (tenths, unit) = match n {
+        0..1000 => return n.to_string(),
+        1000..1_000_000 => ((n + 50) / 100, 'k'),
+        _ => ((n + 50_000) / 100_000, 'm'),
+    };
+    match tenths % 10 {
+        0 => format!("{}{unit}", tenths / 10),
+        d => format!("{}.{d}{unit}", tenths / 10),
+    }
+}
+
+/// A diff's line `l` as Claude Code draws it: a removed or added one its
+/// sign in red or green and on a dark red or green ground `w` wide (the
+/// sign's two columns in it), the text in the normal colour, or in a
+/// language collab knows (`lang`) in its colours; a line around the change
+/// grey.
+pub(super) fn diff_line(mark: Mark, l: String, w: usize, lang: Option<crate::syntax::Lang>) -> Line<'static> {
+    let (sign, sign_fg, bg) = match mark {
+        Mark::At => return Line::styled(l, Style::default().fg(Color::Cyan)),
+        // a context line of known code in its colours, as Claude Code's, on no ground
+        Mark::Same => {
+            let mut spans = vec![Span::raw("  ")];
+            match lang {
+                Some(lang) => spans.extend(crate::syntax::highlight(lang, &l, Style::default())),
+                None => spans.push(Span::styled(l, Style::default().fg(Color::Gray))),
+            }
+            return Line::from(spans);
+        }
+        Mark::Del => ("- ", Color::Red, grounds().1),
+        Mark::Add => ("+ ", Color::Green, grounds().0),
+    };
+    let ground = Style::default().bg(bg);
+    let mut spans = vec![Span::styled(sign, ground.fg(sign_fg))];
+    match lang {
+        Some(lang) => spans.extend(crate::syntax::highlight(lang, &l, ground)),
+        None => spans.push(Span::styled(l, ground)),
+    }
+    // padded by cells, not chars: a wide character takes two
+    let pad = w.saturating_sub(spans.iter().map(Span::width).sum());
+    spans.push(Span::styled(" ".repeat(pad), ground));
+    Line::from(spans)
+}
+
+/// A hunk's "@@ -10,6 +10,7 @@ fn lex()" as Claude Code marks a gap: a dim
+/// "⋯ fn lex()", the numbers beside the lines saying where they are.
+pub(super) fn hunk_head(text: &str) -> Line<'static> {
+    let at = text.strip_prefix("@@").and_then(|r| r.split_once("@@")).map_or(text, |(_, c)| c).trim();
+    Line::styled(if at.is_empty() { "⋯".to_owned() } else { format!("⋯ {at}") }, Style::default().fg(Color::DarkGray))
+}
+
+/// A file's "+3 −0" as its green and red counts, a side with none left out.
+pub(super) fn stat_spans(stat: &str) -> Vec<Span<'static>> {
+    stat.split_whitespace()
+        .filter(|s| s.get(s.chars().next().map_or(0, char::len_utf8)..) != Some("0"))
+        .map(|s| Span::styled(format!(" {s}"), Style::default().fg(if s.starts_with('+') { Color::Green } else { Color::Red })))
+        .collect()
+}
+
+/// The grounds of a diff's added and removed lines, under their colours.
+pub(super) const ADD_BG: Color = Color::Rgb(22, 62, 34);
+pub(super) const DEL_BG: Color = Color::Rgb(72, 24, 28);
+/// The same on a light terminal, where the text is dark (bob, task 672).
+pub(super) const LIGHT_ADD_BG: Color = Color::Rgb(214, 244, 220);
+pub(super) const LIGHT_DEL_BG: Color = Color::Rgb(252, 222, 224);
+
+/// Whether the terminal's background is light, asked as the screen starts.
+pub(super) static LIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A diff's added and removed grounds for the terminal's background.
+fn grounds() -> (Color, Color) {
+    grounds_for(LIGHT.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+pub(super) fn grounds_for(light: bool) -> (Color, Color) {
+    if light { (LIGHT_ADD_BG, LIGHT_DEL_BG) } else { (ADD_BG, DEL_BG) }
+}
+
+/// Whether the terminal's background is light: asks it with OSC 11 and
+/// waits up to 200 ms for its answer; dark when it gives none.
+#[cfg(unix)]
+pub(super) fn light_ground() -> bool {
+    use std::io::IsTerminal;
+    if !io::stdin().is_terminal() || !io::stdout().is_terminal() || crossterm::terminal::enable_raw_mode().is_err() {
+        return false;
+    }
+    let mut out = io::stdout();
+    let _ = out.write_all(b"\x1b]11;?\x07").and_then(|()| out.flush());
+    let (mut got, end) = (Vec::new(), Instant::now() + Duration::from_millis(200));
+    while !got.ends_with(b"\x07") && !got.ends_with(b"\x1b\\") {
+        let left = end.saturating_duration_since(Instant::now()).as_millis() as i32;
+        let mut fd = libc::pollfd { fd: 0, events: libc::POLLIN, revents: 0 };
+        // SAFETY: one pollfd for stdin, a buffer it reads into within its length
+        if left == 0 || unsafe { libc::poll(&mut fd, 1, left) } <= 0 {
+            break;
+        }
+        let mut buf = [0u8; 64];
+        let n = unsafe { libc::read(0, buf.as_mut_ptr().cast(), buf.len()) };
+        if n <= 0 {
+            break;
+        }
+        got.extend_from_slice(&buf[..n as usize]);
+    }
+    let _ = crossterm::terminal::disable_raw_mode();
+    is_light(&String::from_utf8_lossy(&got))
+}
+
+/// On Windows the terminal is not asked: its answer would come in as keys.
+#[cfg(windows)]
+pub(super) fn light_ground() -> bool {
+    false
+}
+
+/// Whether an OSC 11 answer ("…rgb:ffff/ffff/ffff…") names a light colour.
+#[cfg(any(unix, test))]
+pub(super) fn is_light(answer: &str) -> bool {
+    let Some(rgb) = answer.split("rgb:").nth(1) else { return false };
+    let parts: Vec<f64> = rgb
+        .split('/')
+        .take(3)
+        .filter_map(|p| {
+            let hex: String = p.chars().take_while(char::is_ascii_hexdigit).take(4).collect();
+            let v = u32::from_str_radix(&hex, 16).ok()?;
+            Some(v as f64 / ((1u64 << (4 * hex.len())) - 1) as f64)
+        })
+        .collect();
+    matches!(parts[..], [r, g, b] if 0.299 * r + 0.587 * g + 0.114 * b > 0.5)
+}
+
+/// How long a call took, for its line: none under a second.
+pub(super) fn took(d: std::time::Duration) -> Option<String> {
+    let s = d.as_secs_f64();
+    match s {
+        s if s < 1.0 => None,
+        s if s < 60.0 => Some(format!("{s:.1}s")),
+        s => Some(format!("{}m{:02}s", s as u64 / 60, s as u64 % 60)),
+    }
+}
+
+/// A shell call's output, in its entry's detail, for the screen to read
+/// as a test run or a diff.
+pub(super) fn shell_output<'a>(text: &str, detail: &'a str) -> Option<&'a str> {
+    let (_, out) = detail.split_once("\n\n── result ──\n")?;
+    text.starts_with("Bash ").then_some(out)
+}
+
+/// The address of the pull request `gh pr create` printed, as
+/// https://github.com/owner/repo/pull/12.
+pub(super) fn pr_url(text: &str) -> Option<&str> {
+    text.split_whitespace()
+        .find(|w| w.starts_with("https://") && w.rsplit_once("/pull/").is_some_and(|(_, n)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())))
+}
+
+/// What a failed call's line says after its summary: a Bash call's exit
+/// code and the line of its output that most looks like the error, any
+/// other call's first line.
+pub(super) fn failure(text: &str) -> String {
+    let first = |t: &str| t.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or_default().to_owned();
+    let Some((code, rest)) = text.strip_prefix("Exit code ").and_then(|t| t.split_once('\n').or(Some((t, "")))) else {
+        return first(text);
+    };
+    let mut lines = rest.lines().map(str::trim).filter(|l| !l.is_empty());
+    let errorish = |l: &&str| {
+        let l = l.to_lowercase();
+        ["error", "failed", "panicked", "not found", "no such"].iter().any(|w| l.contains(w))
+    };
+    let line = lines.clone().find(errorish).or_else(|| lines.next_back()).unwrap_or_default();
+    if line.is_empty() { format!("exit {code}") } else { format!("exit {code}: {line}") }
+}
+
+/// A steady color per name.
+pub(super) fn name_color(name: &str) -> Color {
+    const COLORS: [Color; 6] = [Color::Green, Color::Blue, Color::Magenta, Color::Cyan, Color::LightRed, Color::LightGreen];
+    if name == SYSTEM {
+        return Color::DarkGray;
+    }
+    let h = name.bytes().fold(0usize, |h, b| h.wrapping_mul(31).wrapping_add(b as usize));
+    COLORS[h % COLORS.len()]
+}
+
+/// A permission ask's answers over the composer, in order: each its
+/// label, and whether it allows and allows always.
+pub(super) const ANSWERS: [(&str, bool, bool); 3] = [("Allow", true, false), ("Always allow, every member", true, true), ("Deny", false, false)];
+
+/// A question's card as Claude Code's, a poll's or a permission ask's: a
+/// rule, its head, its text, each option numbered and written
+/// whole, wrapped under its number, ❯ on the one at `at`, and its keys;
+/// each row with the option it is of (from 1), for its click.
+pub(super) fn picker(head: Line<'static>, text: &str, options: &[impl AsRef<str>], at: usize, keys: String, width: u16) -> Vec<(Line<'static>, Option<usize>)> {
+    let dim = Style::default().fg(Color::DarkGray);
+    let width = (width as usize).max(12);
+    // a rule over it, in the composer's room, and blank rows setting the
+    // options apart, as Claude Code's
+    let mut lines = vec![(Line::styled("─".repeat(width), dim), None), (head, None)];
+    for row in wrap(text, width - 2) {
+        lines.push((Line::styled(format!(" {row}"), Style::default().add_modifier(Modifier::BOLD)), None));
+    }
+    lines.push((Line::default(), None));
+    for (n, o) in options.iter().map(AsRef::as_ref).enumerate() {
+        let style = if n == at {
+            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)
+        } else if o == crate::hub::NONE {
+            dim
+        } else {
+            Style::default()
+        };
+        // as Claude Code's: the ❯ in the accent, the number dim
+        let mark = Span::styled(if n == at { " ❯ " } else { "   " }, Style::default().fg(Color::Cyan));
+        for (r, row) in wrap(o, width - 6).into_iter().enumerate() {
+            let head = if r == 0 { vec![mark.clone(), Span::styled(format!("{}. ", n + 1), dim)] } else { vec![Span::raw("      ")] };
+            lines.push((Line::from([head, vec![Span::styled(row, style)]].concat()), Some(n + 1)));
+        }
+    }
+    lines.push((Line::default(), None));
+    lines.push((Line::styled(keys, dim), None));
+    lines
+}
+
+/// A picker's lines in `h` rows: past them, the options' rows are cut to
+/// those around the ❯ and a "… N more" row, so its head and its keys stay
+/// (on a short terminal the keys were cut, semih #5997). Its blank rows go
+/// first, and where even one option and its "… more" do not fit, the
+/// question's later rows, then the rule (Fable #3).
+pub(super) fn fit(mut lines: Vec<(Line<'static>, Option<usize>)>, h: usize) -> Vec<(Line<'static>, Option<usize>)> {
+    while lines.len() > h
+        && let Some(b) = lines.iter().rposition(|l| l.1.is_none() && l.0.width() == 0)
+    {
+        lines.remove(b);
+    }
+    let (Some(mut first), Some(mut last)) = (lines.iter().position(|l| l.1.is_some()), lines.iter().rposition(|l| l.1.is_some())) else { return lines };
+    let opts = last + 1 - first;
+    // the head stays, the first of the question's rows under it, the ❯'s
+    // option, its "… more" and the keys
+    while lines.len() > h && lines.len() - opts + 2 > h && first > 2 {
+        lines.remove(if first > 3 { first - 1 } else { 0 });
+        first -= 1;
+        last -= 1;
+    }
+    // the rows the options may have, one of them the "… N more"
+    let room = h.saturating_sub(lines.len() - opts + 1);
+    if lines.len() <= h || room == 0 {
+        return lines;
+    }
+    let at = lines[first..=last].iter().position(|l| l.0.spans.first().is_some_and(|s| s.content.contains('❯'))).unwrap_or(0);
+    // from the ❯'s option, or as far up as the room lets, at an option's
+    // first row
+    let mut start = at.min(opts - room);
+    while start < at && lines[first + start].1 == lines[first + start - 1].1 {
+        start += 1;
+    }
+    let rest: Vec<_> = lines.split_off(last + 1);
+    let shown: Vec<_> = lines.drain(first..).skip(start).take(room).collect();
+    // the row says where the cut rows are, and stands above the window when
+    // they all are (alice's nit on 636)
+    let below = opts - start - shown.len();
+    let more = match (start, below) {
+        (0, b) => format!("   … {b} more rows below, ↑↓ to see them"),
+        (a, 0) => format!("   … {a} more rows above, ↑↓ to see them"),
+        (a, b) => format!("   … {a} more rows above, {b} below, ↑↓ to see them"),
+    };
+    let more = (Line::styled(more, Style::default().fg(Color::DarkGray)), None);
+    if below == 0 {
+        lines.push(more);
+        lines.extend(shown);
+    } else {
+        lines.extend(shown);
+        lines.push(more);
+    }
+    lines.extend(rest);
+    lines
+}
+
+/// Splits `text` into lines at most `width` columns wide, breaking at
+/// spaces where it can.
+pub(super) fn wrap(text: &str, width: usize) -> Vec<String> {
+    let mut out = Vec::new();
+    for para in text.lines() {
+        let mut line = String::new();
+        let mut w = 0;
+        for word in para.split(' ') {
+            let ww: usize = word.chars().map(|c| c.width().unwrap_or(0)).sum();
+            if w > 0 && w + 1 + ww > width {
+                out.push(std::mem::take(&mut line));
+                w = 0;
+            }
+            if w > 0 {
+                line.push(' ');
+                w += 1;
+            }
+            for c in word.chars() {
+                let cw = c.width().unwrap_or(0);
+                if w + cw > width {
+                    out.push(std::mem::take(&mut line));
+                    w = 0;
+                }
+                line.push(c);
+                w += cw;
+            }
+        }
+        out.push(line);
+    }
+    if out.is_empty() {
+        out.push(String::new());
+    }
+    out
+}
+
+/// The image file a paste names, if it is one: a terminal pastes a dropped or
+/// saved screenshot as its path, often quoted.
+pub(super) fn image_path(paste: &str) -> Option<String> {
+    let p = paste.trim();
+    let p = p.strip_prefix('\'').and_then(|p| p.strip_suffix('\'')).or_else(|| p.strip_prefix('"').and_then(|p| p.strip_suffix('"'))).unwrap_or(p);
+    let ext = Path::new(p).extension()?.to_str()?.to_ascii_lowercase();
+    let image = matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp");
+    (image && !p.contains('\n') && Path::new(p).is_file()).then(|| p.to_owned())
+}
+
+/// Whether `body` names task `id`: "task 12" or task://12, not "task 123".
+pub(super) fn names_task(body: &str, id: i64) -> bool {
+    let lower = body.to_lowercase();
+    ["task ", "task://"].iter().any(|p| {
+        let at = format!("{p}{id}");
+        lower
+            .match_indices(&at)
+            .any(|(i, m)| !lower[i + m.len()..].starts_with(|c: char| c.is_ascii_digit()) && !lower[..i].ends_with(|c: char| c.is_alphanumeric()))
+    })
+}
+
+/// The markdown /export writes: a head, then each message (of task
+/// `task`'s thread only, when given) with its number, author, kind and
+/// time; and how many messages it holds.
+pub(super) fn export_md(all: &[crate::store::Recent], task: Option<(i64, &str)>, root: &str, now: &str) -> (String, usize) {
+    let mut md = match task {
+        Some((id, title)) => format!("# Task {id}: {title}\n\ncollab for {root}, exported {now}\n"),
+        None => format!("# collab for {root}\n\nexported {now}\n"),
+    };
+    let mut n = 0;
+    for m in all.iter().filter(|m| task.is_none_or(|(id, _)| m.about.task == Some(id) || names_task(&m.body, id))) {
+        let at = m.at.map(|t| t.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M").to_string()).unwrap_or_default();
+        md.push_str(&format!("\n## #{} · {} · {} · {at}\n\n{}\n", m.id, m.author, m.kind, m.body.trim_end()));
+        n += 1;
+    }
+    // an export is for sharing: no key in it
+    (secrets::mask(&md), n)
+}
+
+/// `text` with each image path in it (tern's attachment, its spaces
+/// escaped as `\ `) as an image a member opens with Read.
+pub(super) fn attachments(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('/') {
+        let (before, from) = rest.split_at(at);
+        out.push_str(before);
+        // a path starts a word and runs to a space that is not escaped
+        let mut end = from.len();
+        let mut it = from.char_indices().peekable();
+        while let Some((i, c)) = it.next() {
+            if c == '\\' && it.peek().is_some_and(|&(_, n)| n == ' ') {
+                it.next();
+            } else if c.is_whitespace() {
+                end = i;
+                break;
+            }
+        }
+        let word = &from[..end];
+        match image_path(&word.replace("\\ ", " ")) {
+            Some(path) if before.is_empty() || before.ends_with(char::is_whitespace) => out.push_str(&format!("[image: {path} (open it with Read)]")),
+            _ => out.push_str(word),
+        }
+        rest = &from[end..];
+    }
+    out.push_str(rest);
+    out
+}

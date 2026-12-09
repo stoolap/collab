@@ -250,6 +250,20 @@ pub(super) fn forward<T: Send + 'static>(rx: Receiver<T>, tx: Sender<Ev>, f: imp
     });
 }
 
+/// The start's line when the group has more than store::MESSAGES_WARN
+/// messages (task 1078).
+pub(super) fn many_messages(n: i64) -> Option<String> {
+    (n > crate::store::MESSAGES_WARN)
+        .then(|| format!("The group has {n} messages. collab deletes none of them; `collab doctor` shows the size of the database."))
+}
+
+/// Sets the terminal's title; not from tests, which run in someone's terminal.
+pub(super) fn set_title(t: &str) {
+    if !cfg!(test) {
+        let _ = crossterm::execute!(io::stdout(), crossterm::terminal::SetTitle(t));
+    }
+}
+
 impl App {
     /// The tab shows the terminal's title, else the command line: the
     /// person's /rename name, else what a member's `title` named the
