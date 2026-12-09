@@ -36,6 +36,8 @@ use crate::harness::sign_in::{Model, Provider};
 
 const TICK: Duration = Duration::from_millis(50);
 const TITLE: &str = "Set up collab";
+/// Under the routes: the choice is not final, a group can use both.
+const BOTH: &str = "For the first member. /login and /spawn add the other.";
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Action {
@@ -119,7 +121,7 @@ impl Route {
     fn start(&self) -> Option<(char, &'static str, Action)> {
         match self {
             Self::Claude(ClaudeStatus::Ready) => Some(('C', "Start with Claude Code", Action::Claude)),
-            Self::Provider(p, _) => Some(('O', "Continue with OpenAI", Action::Provider(*p))),
+            Self::Provider(p, _) => Some(('O', "Start with OpenAI", Action::Provider(*p))),
             _ => None,
         }
     }
@@ -381,6 +383,7 @@ fn terminal_body(routes: &[Route], checking: bool, step: &Step, area: Rect) -> (
             // the default, what Enter does
             lines
                 .push(Line::from(vec![Span::styled("(R) Recheck", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)), Span::raw("    Esc  Exit")]));
+            lines.push(Line::styled(BOTH, Style::default().add_modifier(Modifier::DIM)));
         }
         Step::SignIn(_) => {}
         Step::Loading(..) => lines.extend(["Checking models…".into(), "Esc  Back".into()]),
@@ -396,10 +399,12 @@ fn terminal_body(routes: &[Route], checking: bool, step: &Step, area: Rect) -> (
 
 /// `lines` centered under the brand, as much of the mark as fits above them.
 pub(super) fn branded(lines: Vec<Line<'static>>, area: Rect) -> (Paragraph<'static>, Rect) {
-    // Leave five rows for the name and version, plus a gap below them.
+    // Leave five rows for the name and version; the gap below them goes before the mark does.
     let rows = Paragraph::new(lines.clone()).wrap(Wrap { trim: false }).line_count(area.width);
-    let mut body = super::render::brand_lines(usize::MAX, usize::from(area.height).saturating_sub(rows + 6));
-    body.push(Line::default());
+    let mut body = super::render::brand_lines(usize::MAX, usize::from(area.height).saturating_sub(rows + 5));
+    if body.len() + rows < usize::from(area.height) {
+        body.push(Line::default());
+    }
     body.extend(lines);
     let paragraph = Paragraph::new(body).centered().wrap(Wrap { trim: false });
     let pad = usize::from(area.height).saturating_sub(paragraph.line_count(area.width)) as u16 / 2;
@@ -545,7 +550,8 @@ fn tern(session: &mut Session<Msg>) -> io::Result<Start> {
                     }
                 }
                 let label = if matches!(step, Step::Routes) { "Exit" } else { "Back" };
-                body.child(buttons.child(ui::button(label).key("back").on_click(Msg::Setup(Action::Back))))
+                let body = body.child(buttons.child(ui::button(label).key("back").on_click(Msg::Setup(Action::Back))));
+                if matches!(step, Step::Routes) { body.child(ui::text(BOTH).key("both").role("collab.setup.note")) } else { body }
             };
             // Tern flattens the main column. Keep the styled setup block inside it.
             let view = ui::View::new().main(ui::col().child(ui::col().key("setup").role("collab.setup").child(brand).child(body)));
@@ -606,15 +612,21 @@ mod tests {
             assert!(frame.buffer.content[..80 * v].iter().any(|cell| matches!(cell.fg, Color::Rgb(..))));
             assert!(rows[v + 1..keys].iter().any(|row| row.contains(installed)));
             assert!(rows[v + 1..keys].iter().any(|row| row.contains(ready)));
-            assert!(rows[v + 1..keys].iter().any(|row| row.contains("(O) Continue with OpenAI")));
-            let claude = rows[v + 1..keys].iter().any(|row| row.contains("(C) Start with Claude Code    (O) Continue with OpenAI"));
+            // both routes alike and in alphabetical order, neither first by choice
+            let named = |name: &str| rows.iter().position(|row| row.contains(&format!("{name}: "))).unwrap();
+            assert!(named("Claude Code") < named("OpenAI"));
+            assert!(rows[v + 1..keys].iter().any(|row| row.contains("(O) Start with OpenAI")));
+            let claude = rows[v + 1..keys].iter().any(|row| row.contains("(C) Start with Claude Code    (O) Start with OpenAI"));
             assert_eq!(claude, matches!(routes[0], Route::Claude(ClaudeStatus::Ready)), "{rows:#?}");
             // no route is the default: only Recheck, what Enter does, stands out
             let cyan: String = frame.buffer.content.iter().filter(|cell| cell.fg == Color::Cyan).map(|cell| cell.symbol()).collect();
             assert_eq!(cyan, "(R) Recheck");
             assert_eq!(rows[v].find(version), Some((80 - version.len()) / 2));
             let first = rows.iter().position(|row| !row.trim().is_empty()).unwrap();
-            assert!(first.abs_diff(23 - keys) <= 1, "{rows:#?}");
+            // the other platform can follow: said in one short line under the keys
+            assert!(BOTH.chars().count() <= 56);
+            assert_eq!(rows[keys + 1].trim(), BOTH, "{rows:#?}");
+            assert!(first.abs_diff(22 - keys) <= 1, "{rows:#?}");
         }
     }
 

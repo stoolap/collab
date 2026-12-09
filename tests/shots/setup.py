@@ -211,7 +211,7 @@ def shot(binary, out, front, choices_only):
             # it: load it as the browser would, then paste the return
             # address into collab's field, as signin.py does.
             tree = click_node(ctl, "Open sign-in page")
-            assert all(node.get("text") not in {"Continue with OpenAI", "Recheck", "Back"} for node in nodes(tree)), "Setup controls remain in sign-in"
+            assert all(node.get("text") not in {"Start with OpenAI", "Recheck", "Back"} for node in nodes(tree)), "Setup controls remain in sign-in"
             deadline, link = time.monotonic() + 8, None
             while not link and time.monotonic() < deadline:
                 link = re.search(r'http://127\.0\.0\.1:\d+/api/accounts/authorize\?[^"\s]+', ctl("tree"))
