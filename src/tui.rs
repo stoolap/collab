@@ -1726,8 +1726,8 @@ impl App {
     }
 
     /// A member's one Spend value: what it spent, then how it paid, as
-    /// "$90.29 + plan", "$1.20 API + plan", "API · price unknown" or
-    /// "ChatGPT plan" (task 1058).
+    /// "$90.29 + plan", "$1.20 API + plan", "API · price unknown",
+    /// "at least $1.20 API + plan · 1 unpriced" or "ChatGPT plan" (task 1058).
     fn spend_member_value(&self, a: &Agent) -> String {
         if a.harness != harness::Kind::OpenAi {
             return format!("${:.2}", a.cost());
@@ -1740,22 +1740,28 @@ impl App {
         let api = total.api;
         if api.requests > 0 || self.uses_api(a) {
             let cents = api.whole_cents();
-            parts.push(if api.requests == api.unpriced {
+            // with unpriced requests the dollars are a lower bound, never the whole cost
+            let least = if api.unpriced > 0 { "at least " } else { "" };
+            parts.push(if api.requests == api.unpriced || (cents == 0 && api.unpriced > 0) {
                 "API".into()
             } else if cents == 0 {
                 "<$0.01 API".into()
             } else {
-                format!("${}.{:02} API", cents / 100, cents % 100)
+                format!("{least}${}.{:02} API", cents / 100, cents % 100)
             });
         }
         // a member with no request yet is on the login it would use
         if total.plan_requests > 0 || (api.requests == 0 && !self.uses_api(a)) {
             parts.push("plan".into());
         }
-        match parts.as_slice() {
+        let value = match parts.as_slice() {
             [only] if only == "plan" => "ChatGPT plan".into(),
-            [only] if only == "API" && api.requests > 0 => "API · price unknown".into(),
             _ => parts.join(" + "),
+        };
+        match api.unpriced {
+            0 => value,
+            n if n == api.requests => format!("{value} · price unknown"),
+            n => format!("{value} · {n} unpriced"),
         }
     }
 

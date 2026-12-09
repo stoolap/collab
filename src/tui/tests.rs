@@ -1679,6 +1679,11 @@ fn spend_and_members_keep_api_estimates_and_limits_away_from_plan_usage() {
     );
     assert!(api_tokens_low(&ApiLimits { tokens: ApiLimit { limit: Some(1_000_000), remaining: Some(99_999), reset: None }, ..ApiLimits::default() }));
     assert!(!api_tokens_low(&newer));
+    // an unpriced request never lets a member's value read as its whole cost
+    ledger.record("bob", Total { api: Estimate::default(), plan_requests: 1 });
+    assert_eq!(app.spend_member_value(&app.agents[1]), "API + plan · price unknown");
+    ledger.record("ann", Total { api: Estimate::count("unknown", 1, [100, 0, 10], 100), plan_requests: 0 });
+    assert_eq!(app.spend_member_value(&app.agents[0]), "$90.29 + at least $0.11 API + plan · 1 unpriced");
 
     app.hub.api_spend.select_api(false);
     app.limits.clear();
@@ -1687,7 +1692,7 @@ fn spend_and_members_keep_api_estimates_and_limits_away_from_plan_usage() {
     for removed in [false, true] {
         app.agents[0].removed = removed;
         let history = draw(&app);
-        for want in ["ChatGPT plan · subscription", "OpenAI API · at least $0.11 · 1 unpriced"] {
+        for want in ["ChatGPT plan · subscription", "OpenAI API · at least $0.11 · 2 unpriced"] {
             assert!(history.contains(want), "{want}: {history}");
         }
         assert!(!history.contains("@bob") && !history.contains("Manage ChatGPT usage"), "{history}");
