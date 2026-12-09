@@ -112,9 +112,10 @@ fn open_dir(parent: &File, name: &std::ffi::CStr) -> io::Result<File> {
 /// Makes the missing directories of the target `rel`. Each step opens the
 /// next directory from the handle of the one before it and follows no
 /// link, so a directory changed since `check_path` makes nothing outside
-/// the worktree. Each new entry is synced before the source is cut.
+/// the worktree. Each new entry is synced with `sync` (`File::sync_all`
+/// but in a test) before the source is cut.
 #[cfg(unix)]
-fn make_parents(root: &Path, rel: &Path) -> io::Result<Made> {
+fn make_parents(root: &Path, rel: &Path, sync: fn(&File) -> io::Result<()>) -> io::Result<Made> {
     use std::os::fd::AsRawFd;
     use std::os::unix::ffi::OsStrExt;
     let refused = || io::Error::other(format!("Not a regular worktree path: {}.", rel.display()));
@@ -129,10 +130,10 @@ fn make_parents(root: &Path, rel: &Path) -> io::Result<Made> {
                 if unsafe { libc::mkdirat(dir.as_raw_fd(), name.as_ptr(), 0o777) } != 0 {
                     return Err(io::Error::last_os_error());
                 }
-                dir.sync_all()?;
-                let next = open_dir(&dir, &name).map_err(|_| refused())?;
+                let next = sync(&dir).and_then(|()| open_dir(&dir, &name).map_err(|_| refused()));
+                // Kept before any return, so a failure removes it too.
                 made.0.push((dir, name));
-                next
+                next?
             }
             Err(_) => return Err(refused()),
         };
@@ -141,36 +142,19 @@ fn make_parents(root: &Path, rel: &Path) -> io::Result<Made> {
     Ok(made)
 }
 
+/// Nothing: other systems make no directory for a move.
 #[cfg(not(unix))]
-struct Made(Vec<PathBuf>);
+struct Made(Vec<()>);
 
+/// Refuses a missing directory: without a handle-relative remove, a
+/// cleanup by path could reach a junction put in a made directory's place.
 #[cfg(not(unix))]
-impl Drop for Made {
-    fn drop(&mut self) {
-        for dir in self.0.iter().rev() {
-            let _ = fs::remove_dir(dir);
-        }
+fn make_parents(root: &Path, rel: &Path, _: fn(&File) -> io::Result<()>) -> io::Result<Made> {
+    let dir = root.join(parent(rel).unwrap_or(Path::new("")));
+    if !dir.is_dir() {
+        return Err(io::Error::other(format!("Make the directory of {} first.", rel.display())));
     }
-}
-
-/// Makes the missing directories of the target `rel`, checking each part
-/// again: `create_dir` fails on anything already there, a link included.
-#[cfg(not(unix))]
-fn make_parents(root: &Path, rel: &Path) -> io::Result<Made> {
-    let mut made = Made(Vec::new());
-    let mut dir = root.to_path_buf();
-    for part in parent(rel).map_or_else(|_| Path::new("").components(), Path::components) {
-        dir.push(part);
-        match fs::symlink_metadata(&dir) {
-            Ok(m) if !link(&m) && m.is_dir() => {}
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {
-                fs::create_dir(&dir)?;
-                made.0.push(dir.clone());
-            }
-            _ => return Err(io::Error::other(format!("Not a regular worktree path: {}.", rel.display()))),
-        }
-    }
-    Ok(made)
+    Ok(Made(Vec::new()))
 }
 
 fn link(m: &fs::Metadata) -> bool {
@@ -660,7 +644,7 @@ fn move_on(root: &Path, marker: &Path, m: &Move, stop: &AtomicBool, mut at: impl
     }
     let mode = if same { Some(&source.permissions) } else { target.as_ref().map(|t| &t.permissions) };
     at(Point::Checked);
-    let mut made = make_parents(root, &m.target)?;
+    let mut made = make_parents(root, &m.target, File::sync_all)?;
     let temp = stage(&path, &output, mode)?;
     let source_before = hash(&source.bytes);
     let target_before = fingerprint(&target);

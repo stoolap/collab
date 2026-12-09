@@ -133,6 +133,18 @@ fn paths_cannot_leave_the_worktree_or_enter_a_link() {
     assert_eq!(fs::read(outside).unwrap(), b"outside\n");
 }
 
+#[cfg(not(unix))]
+#[test]
+fn a_target_under_missing_directories_is_refused_off_unix() {
+    let t = Tree::new(b"first\nsecond\n", None);
+    let mut m = move_to(2, 2, "second", "second", json!("end"));
+    m.target = "a/b/dst".into();
+    assert!(t.run(&m).unwrap_err().to_string().contains("Make the directory"));
+    assert!(!t.root.join("a").exists());
+    assert_eq!(t.bytes("src"), b"first\nsecond\n");
+}
+
+#[cfg(unix)]
 #[test]
 fn a_target_under_missing_directories_makes_them_in_the_worktree() {
     let t = Tree::new(b"first\nsecond\n", None);
@@ -144,6 +156,23 @@ fn a_target_under_missing_directories_makes_them_in_the_worktree() {
     assert!(!t.marker.exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn a_failed_sync_of_a_new_directory_removes_it() {
+    let t = Tree::new(b"first\nsecond\n", None);
+    fs::create_dir(t.root.join("a")).unwrap();
+    let Err(e) = make_parents(&t.root, Path::new("a/b/c/dst"), |_| Err(io::Error::other("no sync"))) else { panic!("the sync failed") };
+    assert_eq!(e.to_string(), "no sync");
+    assert!(t.root.join("a").is_dir(), "a directory the move did not make stays");
+    assert!(!t.root.join("a/b").exists());
+    let made = make_parents(&t.root, Path::new("a/b/c/dst"), File::sync_all).unwrap();
+    assert!(t.root.join("a/b/c").is_dir());
+    drop(made);
+    assert!(!t.root.join("a/b").exists());
+    assert_eq!(t.bytes("src"), b"first\nsecond\n");
+}
+
+#[cfg(unix)]
 #[test]
 fn a_failed_move_leaves_no_new_directory_and_links_stay_refused() {
     let t = Tree::new(b"first\nsecond\n", None);
