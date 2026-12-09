@@ -3394,7 +3394,7 @@ impl App {
         let mut preview: Vec<Node<Msg>> = Vec::new();
         if let Some(a) = picked {
             // an OpenAI member's: its last request's tokens (task 992)
-            let requested = super::requested(a);
+            let requested = super::requested(a, self.route(a));
             let saved = self.usages.get(&a.name).filter(|_| a.harness.features().context).or(requested.as_ref());
             let wait = match a.status {
                 // an OpenAI member's context is its session's, kept across a restart

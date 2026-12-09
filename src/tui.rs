@@ -374,8 +374,9 @@ impl Usage {
 /// (its request held the context before it) or with no window known. Its
 /// rows are as Claude Code's /context's: its kept prompt's parts, estimated
 /// from their size ("~"), then its conversation, the service's input less
-/// them, its answer, and the room left (task 1012).
-fn requested(a: &Agent) -> Option<Usage> {
+/// them, its answer, and the room left (task 1012), the buffer as `route`
+/// compacts.
+fn requested(a: &Agent, route: harness::openai::auth::Route) -> Option<Usage> {
     let [input, cached, output, reasoning] = a.last;
     if a.harness != harness::Kind::OpenAi || a.window == 0 || a.context == 0 || input == 0 || a.last_compact {
         return None;
@@ -390,7 +391,7 @@ fn requested(a: &Agent) -> Option<Usage> {
     }
     // past the compaction point the buffer holds part of the request: that
     // part is counted once, in its rows
-    let buffer = (a.window - harness::openai::turn::compact_at(Some(a.window))).min(a.window.saturating_sub(input + output));
+    let buffer = (a.window - harness::openai::turn::compact_at(Some(a.window), route)).min(a.window.saturating_sub(input + output));
     let parts = ["System prompt ~", "AGENTS.md ~", "Skills ~", "Tools ~"].into_iter().zip(kept).filter(|p| p.1 > 0);
     let rows = parts.chain([
         ("Messages", input - kept.iter().sum::<u64>()),
@@ -1721,6 +1722,10 @@ fn set_title(t: &str) {
 impl App {
     fn uses_api(&self, a: &Agent) -> bool {
         a.harness == harness::Kind::OpenAi && self.hub.api_spend.is_api()
+    }
+
+    fn route(&self, a: &Agent) -> harness::openai::auth::Route {
+        if self.uses_api(a) { harness::openai::auth::Route::Api } else { harness::openai::auth::Route::Plan }
     }
 
     fn openai_limits(&self, a: &Agent) -> Option<String> {
@@ -8616,7 +8621,7 @@ impl App {
         f.render_widget(Paragraph::new(rows).block(Block::default().borders(Borders::RIGHT).border_style(dim)), left);
         let Some(a) = members.get(picked) else { return };
         // an OpenAI member's: its last request's tokens (task 992)
-        let requested = requested(a);
+        let requested = requested(a, self.route(a));
         let saved = self.usages.get(&a.name).or(requested.as_ref());
         let mut lines = Vec::new();
         let wait = match a.status {

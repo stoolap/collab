@@ -64,25 +64,29 @@ pub struct ApiModel<'a> {
 // developers.openai.com/api/docs/models/gpt-5.4.md for the context windows
 // and supported efforts. The order and medium effort are Collab defaults;
 // the API defaults to none for both. The window is not the input limit.
+// developers.openai.com/api/docs/models/gpt-6.2-astra.md and
+// developers.openai.com/api/docs/models/gpt-6.2-sol.md give the window but
+// list no efforts, so these send none and the service picks (task 1068).
 // Do not use metadata from the ChatGPT catalog for the billed API.
-const API_MODELS: [(&str, u64); 2] = [("gpt-5.4-mini", 400_000), ("gpt-5.4", 1_050_000)];
+const API_MODELS: [(&str, u64, Option<&str>); 4] =
+    [("gpt-5.4-mini", 400_000, Some("medium")), ("gpt-5.4", 1_050_000, Some("medium")), ("gpt-6.2-astra", 1_050_000, None), ("gpt-6.2-sol", 1_050_000, None)];
 
 /// Give known models priority without dropping IDs that have no metadata.
 /// With no API listing (for example after a 403), suggest the local
 /// defaults. The API key might not have access to them.
 pub fn api_models(ids: Option<&[String]>) -> Vec<ApiModel<'_>> {
-    let known = API_MODELS.iter().filter(|(slug, _)| ids.is_none_or(|ids| ids.iter().any(|id| id == slug))).map(|&(slug, window)| ApiModel {
+    let known = API_MODELS.iter().filter(|(slug, ..)| ids.is_none_or(|ids| ids.iter().any(|id| id == slug))).map(|&(slug, window, effort)| ApiModel {
         slug,
         window: Some(window),
-        effort: Some("medium"),
+        effort,
     });
     let unknown =
-        ids.unwrap_or_default().iter().filter(|id| !API_MODELS.iter().any(|(slug, _)| id == slug)).map(|slug| ApiModel { slug, window: None, effort: None });
+        ids.unwrap_or_default().iter().filter(|id| !API_MODELS.iter().any(|(slug, ..)| id == slug)).map(|slug| ApiModel { slug, window: None, effort: None });
     known.chain(unknown).collect()
 }
 
 pub(crate) fn api_model(slug: &str) -> (Option<u64>, Option<&'static str>) {
-    API_MODELS.iter().find(|(id, _)| *id == slug).map_or((None, None), |&(_, window)| (Some(window), Some("medium")))
+    API_MODELS.iter().find(|(id, ..)| *id == slug).map_or((None, None), |&(_, window, effort)| (Some(window), effort))
 }
 
 /// A model as the service lists it: the fields read, the rest ignored.
@@ -226,13 +230,17 @@ mod tests {
 
     #[test]
     fn api_model_list_uses_known_metadata_without_hiding_unknown_ids() {
-        let ids = ["another-model".to_owned(), "gpt-5.4".to_owned(), "gpt-5.4-mini".to_owned()];
+        let ids = ["another-model".to_owned(), "gpt-6.2-sol".to_owned(), "gpt-5.4".to_owned(), "gpt-5.4-mini".to_owned()];
         let list = api_models(Some(&ids));
-        assert_eq!(list.iter().map(|m| m.slug).collect::<Vec<_>>(), ["gpt-5.4-mini", "gpt-5.4", "another-model"]);
+        assert_eq!(list.iter().map(|m| m.slug).collect::<Vec<_>>(), ["gpt-5.4-mini", "gpt-5.4", "gpt-6.2-sol", "another-model"]);
         assert_eq!((list[0].window, list[0].effort), (Some(400_000), Some("medium")));
         assert_eq!((list[1].window, list[1].effort), (Some(1_050_000), Some("medium")));
-        assert_eq!((list[2].window, list[2].effort), (None, None));
-        assert_eq!(api_models(None), list[..2]);
+        // its page lists no effort: none is sent, as before its window was known
+        assert_eq!((list[2].window, list[2].effort), (Some(1_050_000), None));
+        assert_eq!((list[3].window, list[3].effort), (None, None));
+        assert_eq!(api_models(None).iter().map(|m| m.slug).collect::<Vec<_>>(), ["gpt-5.4-mini", "gpt-5.4", "gpt-6.2-astra", "gpt-6.2-sol"]);
+        assert_eq!(api_model("gpt-6.2-astra"), (Some(1_050_000), None));
+        assert_eq!(api_model("gpt-6.2"), (None, None));
         assert!(api_models(Some(&[])).is_empty());
     }
 

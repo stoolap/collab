@@ -5936,7 +5936,7 @@ fn an_openai_member_s_context_rows_split_its_kept_prompt() {
     app.hub.write(|s| s.prompt_set("s1", "other", Some(TOOLS))).unwrap();
     kept_prompt(&mut app.agents[0], &app.hub, "s1");
     assert_eq!(app.agents[0].prompt_tokens.as_ref().unwrap().1, kept);
-    let rows = |app: &App| requested(&app.agents[0]).unwrap().rows.into_iter().map(|r| (r.0, r.1)).collect::<Vec<_>>();
+    let rows = |app: &App| requested(&app.agents[0], app.route(&app.agents[0])).unwrap().rows.into_iter().map(|r| (r.0, r.1)).collect::<Vec<_>>();
     let sum = |rows: &[(String, u64)], upto: &str| rows.iter().take_while(|r| r.0 != upto).map(|r| r.1).sum::<u64>();
     // a long conversation (images, encrypted reasoning): its parts stay
     (app.agents[0].context, app.agents[0].last) = (200_900, [200_000, 0, 900, 300]);
@@ -6048,7 +6048,7 @@ fn openai_context_cost() {
     });
     measure("tokens (after: + last_in)", &mut |app| app.tokens(0));
     // the rows the Context sheet adds each frame
-    measure("requested (a frame's rows)", &mut |app| drop(requested(&app.agents[0])));
+    measure("requested (a frame's rows)", &mut |app| drop(requested(&app.agents[0], app.route(&app.agents[0]))));
     // a request of its session before each, as a turn's Context event
     // follows one (task 1004): the count goes on by one each time
     let mut seq = 0;

@@ -389,9 +389,11 @@ const COMPACT_AT: u64 = WINDOW * 9 / 10;
 
 /// The tokens a context holds when it is compacted: 90% of the model's
 /// `window`, as codex's auto_compact_token_limit (openai_models.rs), else
-/// COMPACT_AT.
-pub fn compact_at(window: Option<u64>) -> u64 {
-    window.map_or(COMPACT_AT, |w| w * 9 / 10)
+/// COMPACT_AT. On the billed API, never past COMPACT_AT: a request stays
+/// under the 272K long-context price step (task 1068).
+pub fn compact_at(window: Option<u64>, route: Route) -> u64 {
+    let at = window.map_or(COMPACT_AT, |w| w * 9 / 10);
+    if route == Route::Api { at.min(COMPACT_AT) } else { at }
 }
 
 /// How much of the user's latest messages a compaction keeps before its
@@ -1000,7 +1002,7 @@ impl Member<'_> {
             items.push(user);
             return emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: e });
         }
-        if self.auto && self.history_route == self.login.route() && self.context.max(self.estimate) >= compact_at(set.window) {
+        if self.auto && self.history_route == self.login.route() && self.context.max(self.estimate) >= compact_at(set.window, self.login.route()) {
             if let Err(error) = self.compact_before(set, items, true, Some(&user), emit) {
                 items.push(user);
                 return emit(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: 0.0, window: 0, error });
@@ -1231,7 +1233,7 @@ impl Member<'_> {
                 return emit(AgentEvent::TurnEnd { is_error: true, cost: 0.0, window: 0, error: format!("collab cannot keep the conversation: {e}") });
             }
             if self.auto
-                && self.context >= compact_at(set.window)
+                && self.context >= compact_at(set.window, self.login.route())
                 && let Err(error) = self.compact(set, items, true, emit)
             {
                 return emit(AgentEvent::TurnEnd { is_error: !error.is_empty(), cost: 0.0, window: 0, error });
@@ -1355,7 +1357,7 @@ impl Member<'_> {
         // outputs are cut (codex cuts the newest)
         // and how many it cuts
         let mut short: Option<(Vec<Box<RawValue>>, usize)> = None;
-        let limit = compact_at(set.window);
+        let limit = compact_at(set.window, self.login.route());
         let ask = item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": SUMMARIZE}]}));
         // unmeasured (a thread imported, a session after a restart): the
         // first request, with its ask, is estimated to fit the window; the
@@ -2362,8 +2364,17 @@ pub(super) mod tests {
 
     #[test]
     fn a_member_with_a_known_window_compacts_at_90_percent_of_it() {
-        assert_eq!(compact_at(None), COMPACT_AT);
-        assert_eq!(compact_at(Some(500_000)), 450_000);
+        assert_eq!(compact_at(None, Route::Plan), COMPACT_AT);
+        assert_eq!(compact_at(Some(500_000), Route::Plan), 450_000);
+        // the billed API stays under the long-context price step (task 1068)
+        for model in ["gpt-6.2-astra", "gpt-6.2-sol", "gpt-5.4"] {
+            let window = super::super::models::api_model(model).0;
+            assert_eq!(window, Some(1_050_000), "{model}");
+            assert_eq!(compact_at(window, Route::Api), COMPACT_AT);
+        }
+        assert_eq!(compact_at(None, Route::Api), COMPACT_AT);
+        assert_eq!(compact_at(Some(200_000), Route::Api), 180_000);
+        assert_eq!(COMPACT_AT, 232_560);
     }
 
     #[test]
