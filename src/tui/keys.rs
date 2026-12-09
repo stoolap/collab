@@ -37,11 +37,7 @@ impl App {
         // does, so a copy's habit does not stop the group
         if ctrl && k.code == KeyCode::Char('d') {
             if self.input.is_empty() {
-                if self.tern {
-                    self.quit = true;
-                } else {
-                    self.ask_to_close();
-                }
+                self.ask_to_close();
             }
             return;
         }

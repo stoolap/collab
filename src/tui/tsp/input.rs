@@ -22,6 +22,16 @@ impl App {
     /// state changes, and what the screen must do comes back.
     pub(in crate::tui) fn on_msg(&mut self, m: Msg) -> Effect {
         let mut fx = Effect::default();
+        if self.close_screen.confirming {
+            if let Msg::ExitDecision(confirm) = m {
+                let (code, modifiers) = if confirm { (KeyCode::Char('d'), KeyModifiers::CONTROL) } else { (KeyCode::Esc, KeyModifiers::NONE) };
+                self.close_key(KeyEvent::new(code, modifiers));
+                if !confirm {
+                    fx.caret = Some(EDITOR);
+                }
+            }
+            return fx;
+        }
         if self.sign_in.is_some() && matches!(&m, Msg::Edit(..) | Msg::WhyEdit(..) | Msg::Send(_) | Msg::Focus | Msg::Submit) {
             if let Msg::Send(text) = &m
                 && (text == "/stop" || text.starts_with("/stop "))
@@ -36,7 +46,8 @@ impl App {
             return fx;
         }
         match m {
-            Msg::Setup(_) | Msg::NoCommit(_) => {}
+            Msg::Setup(_) | Msg::NoCommit(_) | Msg::ExitDecision(_) => {}
+            Msg::Exit => self.ask_to_close(),
             Msg::SignIn(provider) => self.open_sign_in(provider),
             Msg::SignInAction(super::super::signin::Action::Cancel) => {
                 self.cancel_sign_in();
@@ -395,6 +406,7 @@ impl App {
         let mut caret: Option<&str> = None;
         // how many entries were looked at for a done's png
         let mut scanned = 0;
+        let mut gone = false;
         while !self.quit {
             let was_signing_in = self.sign_in.is_some();
             self.poll_sign_in();
@@ -450,11 +462,13 @@ impl App {
                 }
             }
             s.render(sf, self.view()).map_err(io::Error::other)?;
-            if let Some(i) = reveal.take() {
-                s.reveal(sf, &format!("main.{i}"), RevealAt::Start).map_err(io::Error::other)?;
-            }
-            if let Some(id) = caret.take() {
-                s.focus(sf, Some(id)).map_err(io::Error::other)?;
+            if !self.close_screen.confirming {
+                if let Some(i) = reveal.take() {
+                    s.reveal(sf, &format!("main.{i}"), RevealAt::Start).map_err(io::Error::other)?;
+                }
+                if let Some(id) = caret.take() {
+                    s.focus(sf, Some(id)).map_err(io::Error::other)?;
+                }
             }
             let input = s.next(if self.sign_in.is_some() { Some(Duration::from_millis(100)) } else { wait });
             // a button of the person's, counted; typing and sending are not
@@ -464,6 +478,18 @@ impl App {
                 self.used(&name);
             }
             match input {
+                Ok(Some(Input::Event(tern_sdk::wire::Event::Gone(_)))) if !s.is_open(sf) => {
+                    gone = true;
+                    break;
+                }
+                Ok(Some(Input::Key(k))) if self.close_screen.confirming => {
+                    if let Some(k) = key_event(&k) {
+                        self.close_key(k);
+                        if !self.close_screen.confirming && !self.quit {
+                            caret = Some(EDITOR);
+                        }
+                    }
+                }
                 // Cmd+A selects the composer's text: tern leaves selecting
                 // to the app, as stoolap-tern does it; not the
                 // reply's or a vote's why, which show only part of the text
@@ -515,7 +541,10 @@ impl App {
                     caret = fx.caret.or(caret);
                 }
                 Ok(_) => {}
-                Err(tern_sdk::Error::InputClosed) => break,
+                Err(tern_sdk::Error::InputClosed) => {
+                    gone = true;
+                    break;
+                }
                 Err(e) => return Err(io::Error::other(e)),
             }
             while let Ok(ev) = events.try_recv() {
@@ -531,34 +560,22 @@ impl App {
                 self.checked = Some(Instant::now());
             }
         }
+        if gone {
+            self.restart = false;
+        }
         let closing = self.begin_close(server.take().ok_or_else(|| io::Error::other("missing server"))?)?;
-        let mut shown = "";
-        let closed = loop {
-            if let Some(result) = closing.poll() {
-                break result;
-            }
-            let line = closing.line();
-            if line != shown {
-                if let Err(e) = s.render(sf, View::new().main(ui::col().child(ui::text(line)))) {
-                    break closing.wait().and(Err(io::Error::other(e)));
-                }
-                shown = line;
-            }
-            match s.next(Some(Duration::from_millis(100))) {
-                Ok(Some(Input::Key(k))) if key_event(&k).is_some_and(|k| closing.abort(k)) => {
-                    *forced = true;
-                    break Ok(());
-                }
-                Err(tern_sdk::Error::InputClosed) => break closing.wait(),
-                Err(e) => break closing.wait().and(Err(io::Error::other(e))),
-                _ => {}
-            }
-        };
+        if gone {
+            return closing.wait();
+        }
+        let closed = self.close_tern(&mut s, sf, closing, forced);
         let _ = s.write_raw(b"\x1b]7501;state=idle:app=collab\x1b\\");
         // tern acks the last frames late over ssh, after close's 50 ms
         // drain, and the shell prints them: read them here
-        if !*forced {
+        if !*forced && s.is_open(sf) {
             let _ = s.pump(Duration::from_millis(300));
+        }
+        if !s.is_open(sf) {
+            self.restart = false;
         }
         closed.and(s.close().map_err(io::Error::other))
     }

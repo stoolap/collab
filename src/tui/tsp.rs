@@ -30,6 +30,7 @@ use crate::runtime::agents::{Agent, Job, Status};
 
 mod board;
 mod cards;
+mod close;
 mod inbox;
 mod input;
 mod members;
@@ -109,12 +110,10 @@ const FOR_ME: &str = "collab.for-me";
 /// pane's width, not the window's, which @media reads. A rule a line, in
 /// collab.css.
 pub(super) const SHEET: &str = include_str!("collab.css");
-/// collab's mark on the first screen: three members, overlapping; its
-/// classes are the ones tern animates on omp's welcome.
-const LOGO: &str = include_str!("logo.svg");
+use super::close_screen::LOGO_SVG;
 
 pub(super) fn logo_blob(session: &mut Session<Msg>) -> Option<String> {
-    session.blob(LOGO.as_bytes().to_vec(), Some("image/svg+xml")).ok()
+    session.blob(LOGO_SVG.as_bytes().to_vec(), Some("image/svg+xml")).ok()
 }
 
 pub(super) fn brand(mut body: ui::Col<Msg>, logo: Option<&String>) -> ui::Col<Msg> {
@@ -192,6 +191,9 @@ pub(super) enum Msg {
     Pick(usize),
     /// A click on the restart seg of a new build: /restart.
     Restart,
+    /// Open the close confirmation, or answer it.
+    Exit,
+    ExitDecision(bool),
     /// A click on the Paused seg: /resume.
     Resume,
     /// Retry on a member's failed turn (its entry): it is told to go on.

@@ -1,0 +1,281 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! The close confirmation and result on Tern's Collab surface.
+
+use super::*;
+use crate::tui::{close_screen::Dissolve, startup::Closing};
+use tern_sdk::{Surface, wire::Event};
+
+fn logo_frame(mask: u32) -> Vec<u8> {
+    let mut svg = Vec::with_capacity(LOGO_SVG.len());
+    let mut dot = 0;
+    for line in LOGO_SVG.lines() {
+        if line.trim_start().starts_with("<circle ") {
+            let visible = mask & (1 << dot) != 0;
+            dot += 1;
+            if !visible {
+                continue;
+            }
+        }
+        svg.extend_from_slice(line.as_bytes());
+        svg.push(b'\n');
+    }
+    svg
+}
+
+fn body(logo: Option<&String>, title: &str) -> ui::Col<Msg> {
+    brand(ui::col().key("close").role("collab.close"), logo).child(ui::text(title.to_owned()).key("title").role("collab.setup.title"))
+}
+
+impl App {
+    pub(super) fn close_prompt(&self) -> View<Msg> {
+        let summary = self.close_summary();
+        let card = body(self.logo.as_ref(), "Close Collab?")
+            .child(ui::text(summary.working_line()).key("working"))
+            .children(summary.usage.into_iter().enumerate().map(|(i, line)| ui::text(line).key(format!("usage{i}"))))
+            .child(
+                buttons_row("actions")
+                    .role("collab.setup.actions")
+                    .child(ui::button("Back").key("back").title("Esc").on_click(Msg::ExitDecision(false)))
+                    .child(ui::button("Close").key("confirm").title("Ctrl+D").variant(ui::ButtonVariant::Primary).on_click(Msg::ExitDecision(true))),
+            )
+            .child(ui::text("Ctrl+D: close · Esc: back").key("keys").tone(Tone::Muted));
+        View::new().main(ui::col().child(card))
+    }
+
+    pub(super) fn close_tern(&mut self, s: &mut Session<Msg>, sf: Surface, closing: Closing, forced: &mut bool) -> io::Result<()> {
+        let start = Instant::now();
+        let mut animate = self.close_screen.confirmed;
+        let mut result = None;
+        let mut usage = Vec::new();
+        let mut shown = None;
+        let mut logo = None;
+        loop {
+            if result.is_none() {
+                result = closing.poll();
+                if result.is_some() {
+                    usage = self.close_summary().usage;
+                }
+            }
+            let elapsed = start.elapsed();
+            let (mask, next) = if animate { Dissolve::frame(elapsed) } else { (0, None) };
+            let done = result.is_some() && (next.is_none() || result.as_ref().is_some_and(Result::is_err));
+            let line = match &result {
+                Some(Ok(())) => "Collab closed.",
+                Some(Err(_)) => "Collab could not close cleanly.",
+                None if animate && elapsed < Duration::from_millis(300) => "Closing Collab…",
+                None => closing.stage(),
+            };
+            if shown != Some((mask, line)) {
+                let render = (|| {
+                    if shown.is_none_or(|(old, _)| old != mask) {
+                        logo = match mask {
+                            Dissolve::ALL => self.logo.clone(),
+                            0 if !animate => None,
+                            _ => Some(s.blob(logo_frame(mask), Some("image/svg+xml"))?),
+                        };
+                    }
+                    let mut card = body(logo.as_ref(), line);
+                    if result.is_some() {
+                        card = card.children(usage.iter().enumerate().map(|(i, line)| ui::text(line.clone()).key(format!("usage{i}"))));
+                        if result.as_ref().is_some_and(Result::is_ok) {
+                            card = card.children(closing.steps().into_iter().enumerate().map(|(i, line)| ui::text(line).key(format!("step{i}"))));
+                        }
+                    } else {
+                        card = card.child(ui::text("Ctrl+C  Exit without waiting").key("force"));
+                    }
+                    s.render(sf, View::new().main(ui::col().child(card)))
+                })();
+                if let Err(e) = render {
+                    return result.unwrap_or_else(|| closing.wait()).and(Err(io::Error::other(e)));
+                }
+                shown = Some((mask, line));
+            }
+            if done {
+                return result.unwrap_or(Ok(()));
+            }
+            let wait = next.map_or(Duration::from_millis(100), |at| at.saturating_sub(start.elapsed()));
+            match s.next(Some(wait)) {
+                Ok(Some(Input::Key(k))) => {
+                    if let Some(k) = key_event(&k).filter(|&k| crate::tui::close_screen::force_key(k)) {
+                        if closing.abort(k) {
+                            *forced = true;
+                            return Ok(());
+                        }
+                        // The workers finished. Skip the remaining frames.
+                        animate = false;
+                    }
+                }
+                Ok(Some(Input::Event(Event::Gone(_)))) if !s.is_open(sf) => {
+                    self.restart = false;
+                    return result.unwrap_or_else(|| closing.wait());
+                }
+                Err(tern_sdk::Error::InputClosed) => {
+                    self.restart = false;
+                    return result.unwrap_or_else(|| closing.wait());
+                }
+                Err(e) => return result.unwrap_or_else(|| closing.wait()).and(Err(io::Error::other(e))),
+                _ => {}
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exit_and_ctrl_d_use_one_confirmation_and_back_keeps_the_draft() {
+        let mut app = crate::tui::tests::app();
+        app.tern = true;
+        app.agents[0].status = Status::Working;
+        app.input.set("draft".into());
+        let ctrl_d = KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL);
+        app.key(ctrl_d);
+        assert!(!app.close_screen.confirming && !app.quit);
+        let view = |app: &App| app.view().regions().iter().flatten().map(|n| n.to_json().to_string()).collect::<String>();
+        assert!(view(&app).contains("Close Collab · Ctrl+D"));
+        app.on_msg(Msg::Exit);
+        let prompt = view(&app);
+        assert!(prompt.contains("Close Collab?") && prompt.contains("1 member is working.") && !prompt.contains("draft"), "{prompt}");
+        app.on_msg(Msg::Send("stale composer event".into()));
+        app.on_msg(Msg::ExitDecision(false));
+        assert!(!app.close_screen.confirming && !app.quit);
+        assert_eq!(app.input.text(), "draft");
+        assert!(app.agents[0].status == Status::Working);
+        app.input.clear();
+        app.key(ctrl_d);
+        assert!(app.close_screen.confirming && !app.quit);
+        app.on_msg(Msg::ExitDecision(true));
+        assert!(app.close_screen.confirmed && app.quit);
+    }
+
+    #[test]
+    fn close_logo_uses_the_shared_mask_at_each_deadline() {
+        let circles: Vec<_> = LOGO_SVG.lines().filter(|l| l.trim_start().starts_with("<circle ")).collect();
+        let (mask, _) = Dissolve::frame(Duration::from_millis(80));
+        assert_eq!(mask, Dissolve::ALL ^ (1 << 17) ^ (1 << 3));
+        let svg = String::from_utf8(logo_frame(mask)).unwrap();
+        assert_eq!(svg.lines().filter(|l| l.trim_start().starts_with("<circle ")).count(), 27);
+        for (i, circle) in circles.into_iter().enumerate() {
+            assert_eq!(svg.contains(circle), mask & (1 << i) != 0, "circle {i}");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn gone_closes_a_working_group_and_releases_the_database() {
+        use std::{
+            cell::RefCell,
+            collections::VecDeque,
+            process::{Command, Stdio},
+            rc::Rc,
+        };
+        use tern_sdk::term::Terminal;
+
+        const TEST: &str = "tui::tsp::close::tests::gone_closes_a_working_group_and_releases_the_database";
+        const PROBE: &str = "COLLAB_TEST_TERN_GONE_DSN";
+        if let Ok(dsn) = std::env::var(PROBE) {
+            let db = stoolap::Database::open(&dsn).unwrap();
+            assert_eq!(db.query_one::<i64, _>("SELECT COUNT(*) FROM messages WHERE body = 'saved before gone'", ()).unwrap(), 1);
+            db.close().unwrap();
+            return;
+        }
+
+        #[derive(Default)]
+        struct Peer {
+            input: VecDeque<&'static [u8]>,
+            output: Vec<u8>,
+            read_gone: bool,
+        }
+        struct Tern(Rc<RefCell<Peer>>);
+        impl Terminal for Tern {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<()> {
+                const GONE: &[u8] = b"\x1b_tsp;e;{\"ev\":\"gone\",\"sf\":\"s1\",\"ids\":[\"s1\"]}\x1b\\";
+                let mut peer = self.0.borrow_mut();
+                if peer.output.is_empty() {
+                    peer.input.push_back(b"\x1b_tsp;r;{\"r\":\"hello\",\"v\":1,\"term\":\"tern\",\"apc\":65536,\"credits\":32,\"cols\":100}\x1b\\");
+                }
+                if bytes.starts_with(b"\x1b_tsp;f;") && !peer.read_gone && !peer.input.contains(&GONE) {
+                    peer.input.push_back(GONE);
+                }
+                peer.output.extend_from_slice(bytes);
+                Ok(())
+            }
+
+            fn read(&mut self, buf: &mut [u8], _: Option<Duration>) -> io::Result<Option<usize>> {
+                let mut peer = self.0.borrow_mut();
+                if let Some(next) = peer.input.pop_front() {
+                    peer.read_gone |= next.windows(4).any(|w| w == b"gone");
+                    buf[..next.len()].copy_from_slice(next);
+                    return Ok(Some(next.len()));
+                }
+                // Do not send EOF to bail out of a missed gone event.
+                Err(io::Error::other("unexpected read from the scripted peer"))
+            }
+        }
+        let peer = Rc::new(RefCell::new(Peer::default()));
+        let session = Session::with_terminal(Tern(peer.clone()), Options::new().app("collab").record(None)).unwrap().unwrap();
+        let mut app = crate::tui::tests::app();
+        let (hub, server) = crate::runtime::server::start(&app.paths).unwrap();
+        app.hub = hub.clone();
+        hub.post("alice", "finding", "saved before gone").unwrap();
+        let pids = app.paths.root.join("pids");
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "sleep 60 & echo $! > \"$1\"; wait", "sh"]).arg(&pids);
+        let mut shell = crate::platform::proc::spawn_group(&mut cmd).unwrap();
+        app.shells.push(shell.id());
+        let mut member = Command::new("sleep").arg("60").stdin(Stdio::piped()).spawn().unwrap();
+        let member_pid = member.id();
+        let stdin = member.stdin.take().unwrap();
+        app.agents[0].run_on(Box::new(crate::harness::claude::Claude::new(member, stdin, "alice")));
+        let until = Instant::now() + Duration::from_secs(5);
+        let child = loop {
+            if let Ok(pid) = std::fs::read_to_string(&pids)
+                && !pid.trim().is_empty()
+            {
+                break pid;
+            }
+            assert!(Instant::now() < until);
+            thread::sleep(Duration::from_millis(5));
+        };
+        app.checked = Some(Instant::now());
+        let (_tx, rx) = mpsc::channel();
+        let mut server = Some(server);
+        let mut forced = false;
+        let result = app.run_tsp(session, rx, &mut server, &mut forced);
+        if result.is_err() {
+            let _ = crate::platform::proc::kill_group(shell.id());
+        }
+        result.unwrap();
+        assert!(server.is_none() && hub.is_stopping() && !forced);
+        assert!(peer.borrow().read_gone);
+        assert!(!String::from_utf8_lossy(&peer.borrow().output).contains("Closing Collab"));
+        let until = Instant::now() + Duration::from_secs(5);
+        while shell.try_wait().unwrap().is_none() {
+            assert!(Instant::now() < until, "shell group did not stop");
+            thread::sleep(Duration::from_millis(5));
+        }
+        crate::platform::proc::ended(shell.id());
+        for pid in [child.trim(), &member_pid.to_string()] {
+            let status = Command::new("ps").args(["-o", "stat=", "-p", pid]).output().unwrap();
+            let status = String::from_utf8_lossy(&status.stdout);
+            assert!(status.trim().is_empty() || status.trim().starts_with('Z'), "process {pid} is still alive: {status}");
+        }
+        let probe = Command::new(std::env::current_exe().unwrap()).args(["--exact", TEST]).env(PROBE, &app.paths.dsn).output().unwrap();
+        assert!(probe.status.success(), "{}", String::from_utf8_lossy(&probe.stdout));
+    }
+}

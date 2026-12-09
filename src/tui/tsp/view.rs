@@ -41,6 +41,9 @@ impl App {
     /// The transcript in `main`; the permission ask, the composer and the
     /// members' state in `dock`.
     pub(super) fn view(&self) -> View<Msg> {
+        if self.close_screen.confirming {
+            return self.close_prompt();
+        }
         let shown: Vec<usize> = (0..self.entries.len()).rev().filter(|&i| self.visible(&self.entries[i])).take(SHOWN).collect();
         // a message right after another of the same author's continues it
         let said = |i: usize| matches!(self.entries[i].kind, Kind::Mine | Kind::Post { .. } | Kind::Text);
@@ -622,6 +625,7 @@ impl App {
             // the keys and commands, a click away, so none has to be known first
             bar = bar.child(ui::seg("Help").key("keys").side(Side::Right).prop("icon", "keyboard").on_click(Msg::Keys));
         }
+        bar = bar.child(ui::seg("Exit").key("exit").side(Side::Right).prop("title", "Close Collab · Ctrl+D").on_click(Msg::Exit));
         dock.push(bar.into());
         if self.tape {
             layer.push(self.tape());
