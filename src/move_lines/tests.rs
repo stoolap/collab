@@ -292,3 +292,41 @@ fn a_call_after_a_cut_record_is_kept_and_never_moves_twice() {
     assert!(said.contains("damaged line"), "{said}");
     assert_eq!(moved(), ("one\ntwo\n".into(), "zero\ntwo\n".into()));
 }
+
+#[test]
+fn a_stop_returns_while_a_call_waits_for_the_record() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path();
+    let tree = data.join("worktrees/lea");
+    fs::create_dir_all(&tree).unwrap();
+    fs::write(tree.join("a.rs"), "one\ntwo\n").unwrap();
+    fs::write(tree.join("b.rs"), "zero\n").unwrap();
+    let args = json!({"source": "a.rs", "target": "b.rs", "first": 2, "last": 2, "first_text": "two", "last_text": "two", "at": "end"});
+    asked("rq_wait", "toolu_wait", Some("auto"));
+    answered("lea", "rq_wait", Some(&args));
+    // another member's record write is slow on disk
+    let slow = RECORDING.lock().unwrap();
+    let said = std::thread::scope(|s| {
+        let waiting = s.spawn(|| call_allowed(data, "lea", "toolu_wait", &args, &args.to_string()));
+        // the call is running before its record waits; `calls()` is not held there
+        let start = std::time::Instant::now();
+        while !CALLS.try_lock().is_ok_and(|c| c.running.iter().any(|(n, ..)| n == "lea")) {
+            assert!(start.elapsed() < Duration::from_secs(1), "the call held collab's call list while it waited for the record");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        // the stop does not wait for the record lock
+        let (tx, rx) = std::sync::mpsc::channel();
+        s.spawn(move || {
+            revoke("lea");
+            tx.send(()).unwrap();
+        });
+        rx.recv_timeout(Duration::from_secs(1)).expect("revoke waited for the record lock");
+        drop(slow);
+        waiting.join().unwrap()
+    });
+    let said = said.unwrap_err();
+    assert!(said.contains("stopped the move"), "{said}");
+    assert_eq!(fs::read_to_string(tree.join("a.rs")).unwrap(), "one\ntwo\n");
+    assert_eq!(fs::read_to_string(tree.join("b.rs")).unwrap(), "zero\n");
+    assert_eq!(recorded(data, "lea", "toolu_wait").unwrap(), None);
+}

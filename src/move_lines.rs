@@ -260,8 +260,13 @@ static EDITING: Mutex<()> = Mutex::new(());
 /// just before each rename is the guard against them. The wait ends when
 /// `stop` is set.
 pub(crate) fn lock(stop: &AtomicBool) -> io::Result<MutexGuard<'static, ()>> {
+    wait(&EDITING, stop)
+}
+
+/// `lock`'s wait for `held`, which `stop` ends.
+fn wait(held: &'static Mutex<()>, stop: &AtomicBool) -> io::Result<MutexGuard<'static, ()>> {
     loop {
-        match EDITING.try_lock() {
+        match held.try_lock() {
             Ok(held) => return Ok(held),
             Err(TryLockError::Poisoned(p)) => return Ok(p.into_inner()),
             Err(TryLockError::WouldBlock) => {
@@ -337,11 +342,23 @@ fn recorded(data: &Path, name: &str, call: &str) -> io::Result<Option<Option<Rep
 /// Adds a line for `call`, synced. A last line a crash cut is dropped
 /// first: it was never whole, and the start line of its call before it
 /// still says the call was running.
+/// One record write at a time: each reads the end it writes at.
+static RECORDING: Mutex<()> = Mutex::new(());
+
+/// `record`, its wait for its turn ended by `stop`: no line is written.
+fn record_unless(data: &Path, name: &str, call: &str, reply: Option<&Reply>, stop: &AtomicBool) -> io::Result<()> {
+    let _one = wait(&RECORDING, stop)?;
+    stopped(stop)?;
+    write_record(data, name, call, reply)
+}
+
 fn record(data: &Path, name: &str, call: &str, reply: Option<&Reply>) -> io::Result<()> {
-    use std::io::{Seek, SeekFrom};
-    // one write at a time: each reads the end it writes at
-    static RECORDING: Mutex<()> = Mutex::new(());
     let _one = RECORDING.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    write_record(data, name, call, reply)
+}
+
+fn write_record(data: &Path, name: &str, call: &str, reply: Option<&Reply>) -> io::Result<()> {
+    use std::io::{Seek, SeekFrom};
     let path = calls_file(data, name);
     path.parent().map_or(Ok(()), fs::create_dir_all)?;
     let new = !path.exists();
@@ -436,32 +453,37 @@ pub(crate) fn revoke(name: &str) {
 /// a restart, gets the reply it got, or the word that its effect is not
 /// known: it was running when collab stopped.
 pub(crate) fn call_allowed(data: &Path, name: &str, call: &str, input: &serde_json::Value, args: &str) -> Result<String, String> {
-    let stop = {
+    // In memory only, under `calls()`: the call is running from here on, so a
+    // `revoke` sets its stop while it waits for the disk below.
+    let (allowed, stop) = {
         let mut c = calls();
         if c.running.iter().any(|(n, id, _)| n == name && id == call) {
             return Err("This call is running already. Read both files before you move again.".into());
         }
-        match recorded(data, name, call).map_err(|e| format!("collab cannot read its record of Move Lines calls: {e}. No file changed."))? {
-            Some(Some(Ok(said))) => return Ok(format!("This call ran already: {said}")),
-            Some(Some(Err(why))) => return Err(format!("This call ran already: {why}")),
-            Some(None) => return Err("This call was running when collab stopped: its effect is not known. Read both files before you move again.".into()),
-            None => {}
-        }
-        let Some(at) = c.allowed.iter().position(|(n, id, ..)| n == name && id == call) else {
-            return Err("collab did not allow this call. No file changed.".into());
-        };
-        let (.., allowed, stop) = c.allowed.remove(at);
-        if allowed != *input {
-            return Err("collab did not allow this call. No file changed.".into());
-        }
-        record(data, name, call, None).map_err(|e| format!("collab cannot keep a record of this call: {e}. No file changed."))?;
+        let allowed = c.allowed.iter().position(|(n, id, ..)| n == name && id == call).map(|at| c.allowed.remove(at));
+        let allowed = allowed.filter(|(.., given, _)| given == input).map(|(.., stop)| stop);
+        let stop = allowed.clone().unwrap_or_default();
         c.running.push((name.to_owned(), call.to_owned(), stop.clone()));
-        stop
+        (allowed.is_some(), stop)
     };
-    let said = self::call(data, name, args, &stop);
-    let kept = record(data, name, call, Some(&said));
+    let said = run_allowed(data, name, call, allowed, args, &stop);
     calls().running.retain(|(n, id, _)| !(n == name && id == call));
-    match kept {
+    said
+}
+
+fn run_allowed(data: &Path, name: &str, call: &str, allowed: bool, args: &str, stop: &AtomicBool) -> Result<String, String> {
+    match recorded(data, name, call).map_err(|e| format!("collab cannot read its record of Move Lines calls: {e}. No file changed."))? {
+        Some(Some(Ok(said))) => return Ok(format!("This call ran already: {said}")),
+        Some(Some(Err(why))) => return Err(format!("This call ran already: {why}")),
+        Some(None) => return Err("This call was running when collab stopped: its effect is not known. Read both files before you move again.".into()),
+        None => {}
+    }
+    if !allowed {
+        return Err("collab did not allow this call. No file changed.".into());
+    }
+    record_unless(data, name, call, None, stop).map_err(|e| format!("collab cannot keep a record of this call: {e} No file changed."))?;
+    let said = self::call(data, name, args, stop);
+    match record(data, name, call, Some(&said)) {
         Ok(()) => said,
         Err(e) => said.map(|s| format!("{s} (collab could not keep this reply: {e})")),
     }
