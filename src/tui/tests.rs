@@ -2287,10 +2287,12 @@ fn review_answers_a_plan_waiting_for_the_person_and_its_notice_opens_it() {
 #[test]
 fn a_claude_member_s_move_lines_call_is_allowed_once_as_its_mode_says() {
     use std::process::{Command, Stdio};
-    let mut app = app();
+    // allowed calls are kept per member name in the process: a name of
+    // its own, so a parallel test's turn end for alice revokes none here
+    let mut app = App::offline(&["mover"]);
     let mut child = Command::new("cat").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
     let stdin = child.stdin.take().unwrap();
-    app.agents[0].run_on(Box::new(crate::harness::claude::Claude::new(child, stdin, "alice")));
+    app.agents[0].run_on(Box::new(crate::harness::claude::Claude::new(child, stdin, "mover")));
     let input = serde_json::json!({"source": "a.rs", "target": "b.rs"});
     // Claude Code 2.1.340's request, as task 1098's probe got it
     // the hook's mode comes in decision_reason (rules::MOVE_ASK)
@@ -2306,7 +2308,7 @@ fn a_claude_member_s_move_lines_call_is_allowed_once_as_its_mode_says() {
     // an allowed call goes on to its arguments, which are short here
     let data = tempfile::tempdir().unwrap();
     let allowed = |call: &str, input: &serde_json::Value| {
-        let said = crate::move_lines::call_allowed(data.path(), "alice", call, input, &input.to_string()).unwrap_err();
+        let said = crate::move_lines::call_allowed(data.path(), "mover", call, input, &input.to_string()).unwrap_err();
         said.starts_with("Bad arguments for move_lines")
     };
     // auto: no card, allowed once, for that input only
@@ -2360,7 +2362,7 @@ fn a_claude_member_s_move_lines_call_is_allowed_once_as_its_mode_says() {
     let mut gone = Command::new("true").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
     let stdin = gone.stdin.take().unwrap();
     gone.wait().unwrap();
-    app.agents[0].run_on(Box::new(crate::harness::claude::Claude::new(gone, stdin, "alice")));
+    app.agents[0].run_on(Box::new(crate::harness::claude::Claude::new(gone, stdin, "mover")));
     ask(&mut app, "q10", "toolu_tui_10", "auto");
     assert!(!allowed("toolu_tui_10", &input));
 }
