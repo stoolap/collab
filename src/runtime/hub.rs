@@ -1128,6 +1128,12 @@ impl Hub {
         at.map(|i| st.checking.remove(i)).is_some()
     }
 
+    /// Task `id` was dropped: a check of it still running ends as a stale
+    /// one, waking no one.
+    pub fn forget_check(&self, id: i64) {
+        self.lock().checking.retain(|(t, ..)| *t != id);
+    }
+
     /// Whether task `id`'s check still runs.
     pub fn checking(&self, id: i64) -> bool {
         self.lock().checking.iter().any(|(t, ..)| *t == id)

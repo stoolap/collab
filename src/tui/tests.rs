@@ -7657,15 +7657,38 @@ fn clear_starts_the_members_on_new_conversations() {
     assert!(app.entries.iter().any(|e| e.text == "before"));
     assert_eq!((app.agents[1].session.clone(), session(&app, "bob")), (None, None));
     assert!(session(&app, "alice").is_some());
+    // the root a repository: alice's branch gets two commits after the
+    // last 15 s poll, which saw none; bob's is even
+    let git = |args: &[&str]| {
+        let o = std::process::Command::new("git").arg("-C").arg(dir.path()).args(args).output().unwrap();
+        assert!(o.status.success(), "{args:?}");
+        String::from_utf8(o.stdout).unwrap()
+    };
+    let commit = |m: &str| git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", m]);
+    git(&["init", "-q", "-b", "main"]);
+    commit("base");
+    git(&["branch", "collab/alice"]);
+    git(&["branch", "collab/bob"]);
+    app.branches.insert("alice".into(), (0, 0));
+    git(&["checkout", "-q", "collab/alice"]);
+    commit("one");
+    commit("two");
+    git(&["checkout", "-q", "main"]);
+    let tip = git(&["rev-parse", "collab/alice"]);
+    // task 2, held again, while its earlier commit's check runs; task 3's
+    // in review runs too
+    app.hub.check_start(2, "c2");
+    app.hub.check_start(3, "c3");
     // all, with alice in a turn: hers goes once it ends
     app.agents[0].status = Status::Working;
-    app.branches.insert("alice".into(), (2, 1));
-    app.branches.insert("bob".into(), (0, 3));
     app.submit("/clear");
+    assert!(!app.hub.check_end(2, "c2"), "a dropped task's check ends stale, waking no one");
+    assert!(app.hub.check_end(3, "c3"), "the one in review goes on");
     assert!(!app.entries.iter().any(|e| e.text == "before"));
     assert_eq!(app.entries.len(), 1, "/clear says what it did, alone");
     let said = &app.entries[0].text;
     assert!(said.contains("Dropped 3 unfinished tasks") && said.contains("@alice's branch keeps 2 unmerged commits.") && !said.contains("@bob's"), "{said}");
+    assert_eq!(git(&["rev-parse", "collab/alice"]), tip, "the branch and its commits stay");
     // open, claimed and scheduled dropped with why; the one in review and
     // the done one as they were
     let after = statuses(&app);
@@ -7678,6 +7701,26 @@ fn clear_starts_the_members_on_new_conversations() {
     app.agents[0].status = Status::Idle;
     app.flush_member(0);
     assert_eq!((app.agents[0].session.clone(), session(&app, "alice")), (None, None));
+}
+
+/// A /clear whose drop of the tasks fails clears nothing: the members keep
+/// their conversations and the stream its posts, with the error last.
+#[test]
+fn a_clear_that_cannot_drop_the_tasks_clears_nothing() {
+    let mut app = App::offline(&["alice"]);
+    app.agents[0].session = Some("s-alice".into());
+    app.hub.write(|s| s.save_session("alice", "s-alice", None)).unwrap();
+    app.info("before".into());
+    app.hub.write(|s| s.exec("DROP TABLE tasks")).unwrap();
+    app.submit("/clear");
+    assert!(app.entries.iter().any(|e| e.text == "before"));
+    assert!(
+        app.entries.last().unwrap().text.starts_with("/clear cleared nothing: dropping the unfinished tasks failed"),
+        "{}",
+        app.entries.last().unwrap().text
+    );
+    assert_eq!(app.agents[0].session.as_deref(), Some("s-alice"));
+    assert!(app.hub.read(|s| s.saved_session("alice")).unwrap().is_some());
 }
 
 #[test]

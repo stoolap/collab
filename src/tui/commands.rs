@@ -81,12 +81,16 @@ impl App {
                 let mut dropped = Vec::new();
                 if named.is_empty() {
                     let note = format!("@{human} cleared the board with /clear");
+                    // the tasks stay: so do the conversations and the stream
                     if let Err(e) = self.hub.write(|s| s.drop_unfinished(&note, &mut dropped)) {
-                        self.error(format!("database error: {e}"));
+                        return self.error(format!("/clear cleared nothing: dropping the unfinished tasks failed: {e}"));
                     }
-                    // a task sent back keeps the commit it was done at
+                    // a task held again keeps the commit it was done at, and
+                    // that commit's check may still run: its end wakes no one
                     for &id in &dropped {
                         self.hub.forget_done_at(id);
+                        self.hub.forget_change(id);
+                        self.hub.forget_check(id);
                     }
                 }
                 for i in 0..self.agents.len() {
@@ -105,14 +109,16 @@ impl App {
                         dropped.len(),
                         if dropped.len() == 1 { "" } else { "s" }
                     );
-                    for a in self.agents.iter().filter(|a| !a.removed) {
-                        if let Some(&(ahead, _)) = self.branches.get(&a.name).filter(|b| b.0 > 0) {
-                            text.push_str(&format!(" @{}'s branch keeps {ahead} unmerged commit{}.", a.name, if ahead == 1 { "" } else { "s" }));
+                    // read now, not the last 15 s poll: a commit since counts
+                    let names: Vec<String> = self.agents.iter().filter(|a| !a.removed).map(|a| a.name.clone()).collect();
+                    self.branches = branches(&self.paths.root, &names);
+                    for name in &names {
+                        if let Some(&(ahead, _)) = self.branches.get(name).filter(|b| b.0 > 0) {
+                            text.push_str(&format!(" @{name}'s branch keeps {ahead} unmerged commit{}.", if ahead == 1 { "" } else { "s" }));
                         }
                     }
                     text.push_str(" /clear @name clears one member and keeps the stream and the board.");
                     self.update_notice("cleared", text, String::new());
-                    self.refresh_git();
                 }
             }
             "$" if !rest.is_empty() => self.shell(rest),
