@@ -359,8 +359,10 @@ fn tern(paths: &Paths, missing: Missing, session: &mut Session<Msg>) -> io::Resu
                     sf
                 }
             };
-            let mut body = brand(ui::col().key("nocommit").role("collab.setup"), logo.as_ref())
-                .child(ui::text(shown.missing.said(shown.root)).key("title").role("collab.setup.title"));
+            // as the setup screen: the brand above the middle, the body below it
+            let brand = brand(ui::col().key("brand").role("collab.setup.brand"), logo.as_ref());
+            let mut body =
+                ui::col().key("body").role("collab.setup.body").child(ui::text(shown.missing.said(shown.root)).key("title").role("collab.setup.title"));
             for (i, line) in shown.lines().into_iter().enumerate() {
                 body = body.child(ui::text(line).key(format!("line-{i}")));
             }
@@ -377,7 +379,7 @@ fn tern(paths: &Paths, missing: Missing, session: &mut Session<Msg>) -> io::Resu
                     .child(ui::button(SHARE).key("shared").on_click(Msg::NoCommit(Action::Shared)))
                     .child(ui::button("Exit").key("exit").on_click(Msg::NoCommit(Action::Exit)));
             }
-            let view = ui::View::new().main(ui::col().child(body.child(buttons)));
+            let view = ui::View::new().main(ui::col().child(ui::col().key("nocommit").role("collab.setup").child(brand).child(body.child(buttons))));
             session.render(sf, view).map_err(io::Error::other)
         },
         || match session.borrow_mut().next(Some(TICK)) {
