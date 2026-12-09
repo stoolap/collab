@@ -342,7 +342,9 @@ fn at_equal_load_a_warm_openai_writer_precedes_a_cold_claude_writer() {
 /// taker (task 1122).
 #[test]
 fn at_equal_load_a_member_on_a_plan_precedes_a_warm_one_on_the_api() {
-    let db = Database::open("memory://").unwrap();
+    // its own database: "memory://" is one the process shares, and other
+    // tests add task 1 to it
+    let db = Database::open_in_memory().unwrap();
     store::init_schema(&db).unwrap();
     let hub = Hub::new(Session::new(db.clone()).unwrap()).unwrap();
     let s = Session::new(db).unwrap();
