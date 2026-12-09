@@ -1,0 +1,453 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! A session's OpenAI rows: an OpenAI member's tool calls, conversation
+//! items, instructions, web_search state and requests.
+
+use super::*;
+
+impl Session {
+    /// OpenAI call `call` of `session` as it was kept, if it was.
+    pub fn call_of(&self, session: &str, call: &str) -> Result<Option<Call>> {
+        let mut rows = self.call_get.query((session, call))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(None), Err);
+        }
+        let r = rows.current_row();
+        let group = r.get(2).and_then(Value::as_int64).map(|pgid| (pgid, int(r, 3)));
+        Ok(Some(match text(r, 0) {
+            "done" => Call::Done { text: text(r, 1).to_owned(), is_error: r.get(4).and_then(Value::as_boolean).unwrap_or(false) },
+            _ => Call::Started(group),
+        }))
+    }
+
+    /// OpenAI call `call` of `session`, a `tool`'s, is about to take
+    /// effect: kept before it does. A call kept already is an error, and
+    /// stays as it was: of two deliveries at once, one is kept.
+    pub fn call_started(&self, session: &str, call: &str, tool: &str) -> Result<()> {
+        self.call_start.execute((session, call, tool))?;
+        Ok(())
+    }
+
+    /// The group its command runs in: `pgid`, and when its leader started.
+    pub fn call_group(&self, session: &str, call: &str, pgid: i64, started: i64) -> Result<()> {
+        self.call_group.execute((session, call, pgid, started))?;
+        Ok(())
+    }
+
+    /// Keeps a started call's result; whether it did: a call never started,
+    /// or done already, keeps the result it had (the first stays).
+    pub fn call_done(&self, session: &str, call: &str, result: &str, is_error: bool) -> Result<bool> {
+        Ok(self.call_finish.execute((session, call, result, is_error))? == 1)
+    }
+
+    /// The `tool` calls kept as started and never done: (session, call,
+    /// group), for collab's start to look at before members resume.
+    pub fn calls_started(&self, tool: &str, out: &mut Vec<OpenCall>) -> Result<()> {
+        let mut rows = self.calls_open.query((tool,))?;
+        while rows.advance() {
+            let r = rows.current_row();
+            let group = r.get(2).and_then(Value::as_int64).map(|pgid| (pgid, int(r, 3)));
+            out.push((text(r, 0).to_owned(), text(r, 1).to_owned(), group));
+        }
+        rows.error().map_or(Ok(()), Err)
+    }
+
+    /// Adds `items` to `session`'s conversation, all or none.
+    pub fn items_add(&self, session: &str, items: &[Box<RawValue>]) -> Result<()> {
+        if items.is_empty() {
+            return Ok(());
+        }
+        self.db.execute("BEGIN", ())?;
+        let added = items.iter().try_for_each(|i| self.item_add.execute((session, i.get())).map(drop));
+        match added {
+            Ok(()) => self.db.execute("COMMIT", ()).map(drop),
+            Err(e) => {
+                let _ = self.db.execute("ROLLBACK", ());
+                Err(e)
+            }
+        }
+    }
+
+    /// `session`'s conversation, in its order, added to `out`; an item
+    /// kept that is not JSON is an error, not skipped.
+    pub fn items_of(&self, session: &str, out: &mut Vec<Box<RawValue>>) -> Result<()> {
+        let mut rows = self.items_get.query((session,))?;
+        while rows.advance() {
+            let item = RawValue::from_string(text(rows.current_row(), 0).to_owned())
+                .map_err(|e| stoolap::Error::internal(format!("a kept item of {session} is not JSON: {e}")))?;
+            out.push(item);
+        }
+        rows.error().map_or(Ok(()), Err)
+    }
+
+    /// Moves OpenAI session `from`'s rows, in each table that keeps them,
+    /// to session `to`, all or none: a codex thread's own name is then free
+    /// for its next import (task 964). Nothing is removed.
+    pub fn openai_move(&self, from: &str, to: &str) -> Result<()> {
+        self.db.execute("BEGIN", ())?;
+        let moved = MOVED_OPENAI_TABLES.iter().try_for_each(|t| self.db.execute(&move_openai_rows(t), (to, from)).map(drop));
+        match moved {
+            Ok(()) => self.db.execute("COMMIT", ()).map(drop),
+            Err(e) => {
+                let _ = self.db.execute("ROLLBACK", ());
+                Err(e)
+            }
+        }
+    }
+
+    /// Runs `sql` as it is: a test breaks or mends the store with it.
+    #[cfg(test)]
+    pub fn exec(&self, sql: &str) -> Result<()> {
+        self.db.execute(sql, ()).map(drop)
+    }
+
+    /// Puts `items` in place of `session`'s conversation (a compaction),
+    /// and `prefix`, its instructions and tools, if any, in place of its
+    /// own, and marks the compaction's request `from` (its row's id), if
+    /// any, kept: all or none.
+    pub fn items_set(&self, session: &str, items: &[Box<RawValue>], prefix: Option<(&str, &str)>, from: Option<i64>) -> Result<()> {
+        self.items_set_on(session, items, prefix, from, None)
+    }
+
+    pub(crate) fn items_set_on(
+        &self,
+        session: &str,
+        items: &[Box<RawValue>],
+        prefix: Option<(&str, &str)>,
+        from: Option<i64>,
+        route: Option<crate::harness::openai::auth::Route>,
+    ) -> Result<()> {
+        self.db.execute("BEGIN", ())?;
+        let set = self
+            .items_drop
+            .execute((session,))
+            .map(drop)
+            .and_then(|()| from.map_or(Ok(()), |id| self.request_kept.execute((id,)).map(drop)))
+            .and_then(|()| items.iter().try_for_each(|i| self.item_add.execute((session, i.get())).map(drop)))
+            .and_then(|()| match prefix {
+                Some((text, tools)) => self.prompt_update.execute((session, text, tools)).map(drop),
+                None => Ok(()),
+            })
+            .and_then(|()| route.map_or(Ok(()), |route| self.set_prompt_route(session, route)));
+        match set {
+            Ok(()) => self.db.execute("COMMIT", ()).map(drop),
+            Err(e) => {
+                let _ = self.db.execute("ROLLBACK", ());
+                Err(e)
+            }
+        }
+    }
+
+    /// Installs the summary of a credential transition without editing the
+    /// previous conversation or its tools. A rewind can still use that session.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn rotate_openai_session(
+        &self,
+        name: &str,
+        old: &str,
+        new: &str,
+        items: &[Box<RawValue>],
+        prefix: (&str, &str),
+        row: i64,
+        route: crate::harness::openai::auth::Route,
+        stop: &std::sync::atomic::AtomicBool,
+    ) -> Result<()> {
+        self.db.execute("BEGIN", ())?;
+        let write = (|| {
+            let Some((current, origin)) = self.saved_session(name)? else {
+                return Err(stoolap::Error::internal("the member has no saved session"));
+            };
+            if current != old || new == old {
+                return Err(stoolap::Error::internal("the member's session changed"));
+            }
+            if self.request_move_summary.execute((row, new, old))? != 1 {
+                return Err(stoolap::Error::internal("the summary's request was not saved"));
+            }
+            self.prompt_add.execute((new, prefix.0, prefix.1))?;
+            self.set_prompt_route(new, route)?;
+            for item in items {
+                self.item_add.execute((new, item.get()))?;
+            }
+            self.save_session(name, new, origin.as_deref())?;
+            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(stoolap::Error::internal("stopped"));
+            }
+            self.db.execute("COMMIT", ()).map(drop)
+        })();
+        if write.is_err() {
+            let _ = self.db.execute("ROLLBACK", ());
+        }
+        write
+    }
+
+    /// Forgets `session`'s conversation (/clear, or its end), its
+    /// instructions too.
+    pub fn items_drop(&self, session: &str) -> Result<()> {
+        self.items_drop.execute((session,))?;
+        self.prompt_drop.execute((session,))?;
+        Ok(())
+    }
+
+    /// The instructions and tools `session` keeps sending; none before its
+    /// first. Its tools are none if it kept none (before task 983).
+    pub fn prompt_of(&self, session: &str) -> Result<Option<(String, Option<String>)>> {
+        let mut rows = self.prompt_get.query((session,))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(None), Err);
+        }
+        let r = rows.current_row();
+        Ok(Some((text(r, 0).to_owned(), r.get(1).and_then(Value::as_str).map(str::to_owned))))
+    }
+
+    /// Whether a new prefix of `session` gets the web_search tool under
+    /// `sign_in` (task 985): yes once the service took it; yes for the
+    /// first session to ask, which then tries it alone; no after a refusal.
+    pub fn web_offer(&self, sign_in: &str, session: &str) -> Result<bool> {
+        let add = self.db.execute(WEB_OFFER, (sign_in, session));
+        match add {
+            Ok(_) => return Ok(true),
+            Err(stoolap::Error::UniqueConstraint { .. }) => {}
+            Err(e) => return Err(e),
+        }
+        let mut rows = self.db.query(WEB_STATE, (sign_in,))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(false), Err);
+        }
+        let r = rows.current_row();
+        Ok(match text(r, 0) {
+            "ok" => true,
+            "trying" => r.get(1).and_then(Value::as_str) == Some(session),
+            _ => false,
+        })
+    }
+
+    /// The service took the web_search tool under `sign_in`: every new
+    /// session gets it from now on.
+    pub fn web_took(&self, sign_in: &str) -> Result<()> {
+        self.db.execute(WEB_TOOK, (sign_in,)).map(drop)
+    }
+
+    /// The service refused the web_search tool under `sign_in` for `why`:
+    /// no session gets it again until a new sign-in.
+    pub fn web_refused(&self, sign_in: &str, why: &str) -> Result<()> {
+        let n = self.db.execute(WEB_REFUSE, (sign_in, why))?;
+        if n == 0 {
+            self.db.execute(WEB_ADD_REFUSAL, (sign_in, why))?;
+        }
+        Ok(())
+    }
+
+    /// Keeps `text` as `session`'s instructions and `tools` as its tools
+    /// (none: the tools of before task 983), in place of any before.
+    pub fn prompt_set(&self, session: &str, text: &str, tools: Option<&str>) -> Result<()> {
+        self.prompt_update.execute((session, text, tools)).map(drop)
+    }
+
+    pub(crate) fn set_prompt_route(&self, session: &str, route: crate::harness::openai::auth::Route) -> Result<()> {
+        if self.prompt_route.execute((session, route == crate::harness::openai::auth::Route::Api))? != 1 {
+            return Err(stoolap::Error::internal("the session's prompt was not saved"));
+        }
+        Ok(())
+    }
+
+    /// Keeps an OpenAI member's request as it ended, a row of
+    /// openai_requests: its id.
+    pub fn request_add(&self, r: &Request, e: &Ended) -> Result<i64> {
+        self.request_add_on(r, e, crate::harness::openai::auth::Route::Plan)
+    }
+
+    pub fn request_add_on(&self, r: &Request, e: &Ended, route: crate::harness::openai::auth::Route) -> Result<i64> {
+        let id = self.insert_request(r, e, route)?;
+        self.record_openai_usage(r, e, route);
+        Ok(id)
+    }
+
+    fn insert_request(&self, r: &Request, e: &Ended, route: crate::harness::openai::auth::Route) -> Result<i64> {
+        let n = |v: u64| Value::Integer(i64::try_from(v).unwrap_or(i64::MAX));
+        let text = |s: Option<&str>| s.map_or_else(Value::null_unknown, Value::text);
+        let row = [
+            Value::text(r.name),
+            Value::text(r.session),
+            Value::Integer(r.turn),
+            Value::Integer(r.seq),
+            Value::text(r.kind),
+            Value::text(r.model),
+            text(r.effort),
+            n(e.usage.input),
+            n(e.usage.cached),
+            n(e.usage.output),
+            n(e.usage.reasoning),
+            e.status.map_or_else(Value::null_unknown, |s| Value::Integer(s.into())),
+            text(e.error),
+            Value::Integer(e.tries.into()),
+            n(e.ms),
+            Value::Boolean(route == crate::harness::openai::auth::Route::Api),
+        ];
+        let mut rows = self.request_add.query(row)?;
+        if rows.advance() {
+            return Ok(int(rows.current_row(), 0));
+        }
+        Err(rows.error().unwrap_or_else(|| stoolap::Error::internal("the request's row has no id")))
+    }
+
+    pub(crate) fn request_add_with_route(&self, r: &Request, e: &Ended, route: crate::harness::openai::auth::Route) -> Result<i64> {
+        self.db.execute("BEGIN", ())?;
+        let write = (|| {
+            let id = self.insert_request(r, e, route)?;
+            self.set_prompt_route(r.session, route)?;
+            self.db.execute("COMMIT", ())?;
+            Ok(id)
+        })();
+        if write.is_err() {
+            let _ = self.db.execute("ROLLBACK", ());
+        } else {
+            self.record_openai_usage(r, e, route);
+        }
+        write
+    }
+
+    pub(crate) fn with_api_spend(mut self, ledger: Option<&std::sync::Arc<crate::harness::openai::pricing::Ledger>>) -> Self {
+        self.api_spend = ledger.cloned();
+        self
+    }
+
+    pub(crate) fn api_ledger(&self) -> Option<&crate::harness::openai::pricing::Ledger> {
+        self.api_spend.as_deref()
+    }
+
+    fn record_openai_usage(&self, r: &Request, e: &Ended, route: crate::harness::openai::auth::Route) {
+        use crate::harness::openai::pricing::{Estimate, Total};
+        let Some(ledger) = &self.api_spend else { return };
+        let usage = e.usage;
+        let total = if route == crate::harness::openai::auth::Route::Api {
+            Total { api: Estimate::count(r.model, 1, [usage.input, usage.cached, usage.output], usage.input), ..Total::default() }
+        } else {
+            Total { plan_requests: 1, ..Total::default() }
+        };
+        ledger.record(r.name, total);
+    }
+
+    /// Startup totals for the paid API. `api IS NULL` is legacy
+    /// plan usage. Prices depend on each request's model, not the member's
+    /// current model. A summary moved to another session is still one row.
+    pub(crate) fn api_spend(&self) -> Result<std::collections::BTreeMap<String, crate::harness::openai::pricing::Total>> {
+        let mut totals = self.api_spend_detail()?;
+        openai_retention::add_spend(&self.db, &mut totals)?;
+        Ok(totals)
+    }
+
+    pub(super) fn api_spend_detail(&self) -> Result<std::collections::BTreeMap<String, crate::harness::openai::pricing::Total>> {
+        use crate::harness::openai::pricing::{Estimate, Total};
+        let mut rows = self.db.query(API_SPEND, ())?;
+        let mut totals = std::collections::BTreeMap::<String, Total>::new();
+        while rows.advance() {
+            let r = rows.current_row();
+            let n = |i| u64::try_from(int(r, i)).unwrap_or_default();
+            let total = totals.entry(text(r, 0).to_owned()).or_default();
+            if matches!(r.get(2), Some(Value::Boolean(true))) {
+                total.api.add(Estimate::count(text(r, 1), n(3), [n(4), n(5), n(6)], n(7)));
+            } else {
+                total.plan_requests = total.plan_requests.saturating_add(n(3));
+            }
+        }
+        rows.error().map_or(Ok(totals), Err)
+    }
+
+    /// The latest successful main-conversation request, not a side question,
+    /// refusal, or compaction whose summary was never installed.
+    pub fn request_route(&self, session: &str) -> Result<Option<crate::harness::openai::auth::Route>> {
+        use crate::harness::openai::auth::Route;
+        let mut rows = self.request_route.query((session,))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(None), Err);
+        }
+        let api = rows.current_row().get(0).and_then(Value::as_boolean).unwrap_or(false);
+        Ok(Some(if api { Route::Api } else { Route::Plan }))
+    }
+
+    /// Member `name`'s requests after `from` to `to`: how many, and their
+    /// input, cached and output tokens.
+    pub fn requests_between(&self, name: &str, from: At, to: At) -> Result<[u64; 4]> {
+        sums(self.requests_between.query((name, from, to))?)
+    }
+
+    /// Refresh the reader boundary after startup and after a committed fold.
+    pub(crate) fn refresh_retention(&mut self) -> Result<()> {
+        self.retained = openai_retention::boundary(&self.db)?;
+        Ok(())
+    }
+
+    pub(crate) fn request_span_known(&self, from: At) -> bool {
+        openai_retention::span_known(self.retained.1, from)
+    }
+
+    /// Returns the cursor, usage, and whether usage replaces the live total.
+    /// A cursor beyond the folded prefix needs only the existing detail read.
+    pub(crate) fn request_usage(&self, session: &str, after: i64) -> Result<(i64, [u64; 4], bool)> {
+        if after < self.retained.0
+            && let Some((through, mut usage)) = openai_retention::session_totals(&self.db, session)?
+            && after < through
+        {
+            let (last, detail) = self.requests_in(session, through)?;
+            for (sum, new) in usage.iter_mut().zip(detail) {
+                *sum = sum.saturating_add(new);
+            }
+            return Ok((last, usage, true));
+        }
+        let (last, detail) = self.requests_in(session, after)?;
+        Ok((last, detail, false))
+    }
+
+    /// Whether a side question of `session` from `since` (unix ms) on was
+    /// refused with `code`: a turn that began before it sends no more.
+    pub fn side_refused(&self, session: &str, code: &str, since: i64) -> Result<bool> {
+        let mut rows = self.side_refused.query((session, code, since))?;
+        let any = rows.advance();
+        rows.error().map_or(Ok(any), Err)
+    }
+
+    /// The requests of `session` after its request `after` (0: all), as
+    /// requests_since, and the last one's id (`after` when none).
+    pub fn requests_in(&self, session: &str, after: i64) -> Result<(i64, [u64; 4])> {
+        let mut rows = self.requests_in.query((session, after))?;
+        let mut sums = (after, [0; 4]);
+        if rows.advance() {
+            let r = rows.current_row();
+            for (i, s) in sums.1.iter_mut().enumerate() {
+                *s = u64::try_from(int(r, i)).unwrap_or(0);
+            }
+            sums.0 = int(r, 4).max(after);
+        }
+        rows.error().map_or(Ok(sums), Err)
+    }
+
+    /// The last answered request of `session`'s main conversation (a side
+    /// question's is not the conversation's): whether it was a compaction,
+    /// and its input, cached, output and reasoning tokens (tasks 966, 992).
+    pub fn last_in(&self, session: &str) -> Result<LastRequest> {
+        if let Some(last) = last_request(self.last_in.query((session,))?)? {
+            // Detail is newer by id than the folded prefix.
+            return Ok(last);
+        }
+        Ok(openai_retention::last(&self.db, session)?.unwrap_or_default())
+    }
+
+    /// The context of `session` after its last answered request of the main
+    /// conversation, as the turn says it live: 0 after a kept compaction (its
+    /// request held the context before it) or before any.
+    pub fn context_in(&self, session: &str) -> Result<u64> {
+        self.last_in(session).map(context_of)
+    }
+}

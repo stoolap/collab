@@ -1,0 +1,437 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! A session's task, plan and review queries: the board, claims, dones,
+//! reviews and the commits and checks kept for them.
+
+use super::*;
+
+impl Session {
+    pub fn set_done_at(&self, id: i64, commit: &str) -> Result<()> {
+        self.set_done_at.execute((commit, id))?;
+        Ok(())
+    }
+
+    /// Whether task `id` was last done with no commit.
+    pub fn no_commit(&self, id: i64) -> Result<bool> {
+        let mut rows = self.no_commit.query((id,))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(false), Err);
+        }
+        Ok(rows.current_row().get(0).and_then(Value::as_boolean).unwrap_or(false))
+    }
+
+    pub fn set_approved(&self, name: &str, commit: &str) -> Result<()> {
+        self.set_approved.execute((name, commit))?;
+        Ok(())
+    }
+
+    /// The commits kept across restarts: each member's last approved one
+    /// and each task's done one.
+    pub fn commits(&self, approved: &mut Vec<(String, String)>, done_at: &mut Vec<(i64, String)>) -> Result<()> {
+        let mut rows = self.approved.query(())?;
+        while rows.advance() {
+            let r = rows.current_row();
+            approved.push((text(r, 0).to_owned(), text(r, 1).to_owned()));
+        }
+        if let Some(e) = rows.error() {
+            return Err(e);
+        }
+        let mut rows = self.done_ats.query(())?;
+        while rows.advance() {
+            let r = rows.current_row();
+            done_at.push((int(r, 0), text(r, 1).to_owned()));
+        }
+        rows.error().map_or(Ok(()), Err)
+    }
+
+    /// Whether task `id`'s check passed at the commit starting `short`.
+    /// Whether task `id`'s check passed since its last done: one done with
+    /// no commit checks main, which a pass of an earlier done may name too
+    /// (task 988).
+    pub fn passed_since_done(&self, id: i64) -> Result<bool> {
+        let mut rows = self.passed_since_done.query((id,))?;
+        let any = rows.advance();
+        rows.error().map_or(Ok(any), Err)
+    }
+
+    pub fn passed(&self, id: i64, short: &str) -> Result<bool> {
+        let mut rows = self.passed.query((format!("✓ task {id}'s check passed at {short}%"),))?;
+        let any = rows.advance();
+        rows.error().map_or(Ok(any), Err)
+    }
+
+    /// Appends the open and claimed tasks to `out`; returns how many.
+    pub fn board(&self, out: &mut String) -> Result<usize> {
+        let mut rows = self.board.query(())?;
+        let mut n = 0;
+        while rows.advance() {
+            let r = rows.current_row();
+            n += 1;
+            let _ = write!(out, "task {} ", int(r, 0));
+            if text(r, 1) == "scheduled" {
+                let at = r.get(7).and_then(Value::as_int64).map(crate::hub::local_time).unwrap_or_default();
+                let _ = write!(out, "(scheduled for {at}");
+                if let Some(owner) = r.get(2).and_then(Value::as_str) {
+                    let _ = write!(out, ", @{owner}");
+                }
+                let _ = writeln!(out, ") {}", text(r, 3));
+                continue;
+            }
+            match (r.get(2).and_then(Value::as_str), text(r, 1) == "review") {
+                (Some(owner), false) => {
+                    let _ = write!(out, "(@{owner})");
+                }
+                (Some(owner), true) => {
+                    let _ = write!(out, "(@{owner}, in review");
+                    if let Some(rv) = r.get(4).and_then(Value::as_str) {
+                        let _ = write!(out, " by @{rv}");
+                    }
+                    out.push(')');
+                }
+                (None, _) => out.push_str("(open)"),
+            }
+            if let Some(p) = r.get(5).and_then(Value::as_int64) {
+                let _ = write!(out, " [part of {p}]");
+            }
+            if let Some(n) = r.get(6).and_then(Value::as_int64) {
+                let _ = write!(out, " [PR #{n}]");
+            }
+            let _ = writeln!(out, " {}", text(r, 3));
+        }
+        if let Some(e) = rows.error() {
+            return Err(e);
+        }
+        Ok(n)
+    }
+
+    pub fn add_task(&self, id: i64, title: &str, author: &str, parent: Option<i64>, accept: Option<&str>) -> Result<()> {
+        self.task_add.execute((id, title, author, parent, accept))?;
+        Ok(())
+    }
+
+    /// Task `id`'s acceptance criteria, one per line; empty without any.
+    pub fn accept(&self, id: i64) -> Result<String> {
+        let mut rows = self.task_accept.query((id,))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(String::new()), Err);
+        }
+        Ok(text(rows.current_row(), 0).to_owned())
+    }
+
+    /// Who added task `id`; empty without it.
+    pub fn author(&self, id: i64) -> Result<String> {
+        let mut rows = self.task_author.query((id,))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(String::new()), Err);
+        }
+        Ok(text(rows.current_row(), 0).to_owned())
+    }
+
+    /// The pull request task `id` was done as, if any.
+    pub fn pr(&self, id: i64) -> Result<Option<i64>> {
+        let mut rows = self.task_pr.query((id,))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(None), Err);
+        }
+        Ok(rows.current_row().get(0).and_then(Value::as_int64))
+    }
+
+    /// `owner`'s last task done as a pull request: its id and the PR's.
+    pub fn last_pr(&self, owner: &str) -> Result<Option<(i64, i64)>> {
+        let mut rows = self.last_pr.query((owner,))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(None), Err);
+        }
+        let r = rows.current_row();
+        Ok(Some((int(r, 0), int(r, 1))))
+    }
+
+    pub fn set_pr(&self, id: i64, pr: i64) -> Result<()> {
+        self.set_pr.execute((id, pr))?;
+        Ok(())
+    }
+
+    /// Adds `line`'s first line to task `id`'s acceptance criteria, once:
+    /// true if it was not there.
+    pub fn add_accept(&self, id: i64, line: &str) -> Result<bool> {
+        let line = line.lines().next().unwrap_or_default();
+        let accept = self.accept(id)?;
+        if accept.lines().any(|l| l == line) {
+            return Ok(false);
+        }
+        let joined = if accept.is_empty() { line.to_owned() } else { format!("{accept}\n{line}") };
+        self.set_accept.execute((id, joined))?;
+        Ok(true)
+    }
+
+    /// What task `id`'s last owner left for the next one; empty without it.
+    pub fn handoff(&self, id: i64) -> Result<String> {
+        let mut rows = self.task_handoff.query((id,))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(String::new()), Err);
+        }
+        Ok(text(rows.current_row(), 0).to_owned())
+    }
+
+    /// Takes an open task. The UPDATE's own condition decides between
+    /// concurrent claimers: exactly one of them changes the row.
+    pub fn claim(&self, id: i64, owner: &str, title: &mut String) -> Result<Option<Refusal>> {
+        let changed = self.claim.execute((owner, id))?;
+        self.describe(id, title, changed == 1)
+    }
+
+    /// Finishes a claimed task, or a done one again: it waits for
+    /// `reviewer`'s review, or is done when there is no reviewer.
+    pub fn done(&self, id: i64, owner: &str, note: Option<&str>, reviewer: Option<&str>, title: &mut String) -> Result<Option<Refusal>> {
+        self.done_as(id, owner, note, reviewer, false, title)
+    }
+
+    /// [`Self::done`], with `no_commit`: the task made no commit, so it
+    /// keeps no done commit (task 988).
+    pub fn done_as(&self, id: i64, owner: &str, note: Option<&str>, reviewer: Option<&str>, no_commit: bool, title: &mut String) -> Result<Option<Refusal>> {
+        let status = if reviewer.is_some() { "review" } else { "done" };
+        let changed = self.done.execute((note, id, owner, status, reviewer, no_commit))?;
+        self.describe(id, title, changed == 1)
+    }
+
+    /// Task `id`'s subtasks still on the board, appended to `out`.
+    pub fn parts(&self, id: i64, out: &mut Vec<i64>) -> Result<()> {
+        let mut rows = self.parts.query((id,))?;
+        while rows.advance() {
+            out.push(int(rows.current_row(), 0));
+        }
+        rows.error().map_or(Ok(()), Err)
+    }
+
+    /// Task `id`'s subtasks off the board (done, dropped, closed), appended
+    /// to `out`: id, status, title.
+    pub fn settled_parts(&self, id: i64, out: &mut Vec<(i64, String, String)>) -> Result<()> {
+        let mut rows = self.settled_parts.query((id,))?;
+        while rows.advance() {
+            let r = rows.current_row();
+            out.push((int(r, 0), text(r, 1).to_owned(), text(r, 2).to_owned()));
+        }
+        rows.error().map_or(Ok(()), Err)
+    }
+
+    /// The last `n` tasks done that are no task's part, newest first,
+    /// appended to `out`: id, title, owner.
+    pub fn finished(&self, n: usize, out: &mut Vec<(i64, String, Option<String>)>) -> Result<()> {
+        let mut rows = self.finished.query((n as i64,))?;
+        while rows.advance() {
+            let r = rows.current_row();
+            out.push((int(r, 0), text(r, 1).to_owned(), r.get(2).and_then(Value::as_str).map(str::to_owned)));
+        }
+        rows.error().map_or(Ok(()), Err)
+    }
+
+    /// Puts task `id` off the board until `due` (unix seconds), held for
+    /// `owner` if one is given.
+    pub fn schedule(&self, id: i64, due: i64, owner: Option<&str>) -> Result<()> {
+        self.schedule.execute((due, owner, id))?;
+        Ok(())
+    }
+
+    /// The scheduled tasks due by `now` (unix seconds), appended to `out`:
+    /// id, title, owner, author.
+    pub fn due_tasks(&self, now: i64, out: &mut Vec<(i64, String, Option<String>, String)>) -> Result<()> {
+        let mut rows = self.due_tasks.query((now,))?;
+        while rows.advance() {
+            let r = rows.current_row();
+            out.push((int(r, 0), text(r, 1).to_owned(), r.get(2).and_then(Value::as_str).map(str::to_owned), text(r, 3).to_owned()));
+        }
+        rows.error().map_or(Ok(()), Err)
+    }
+
+    /// Gives done task `id` back to its owner, held as a sent-back one is:
+    /// a rebase of it whose check failed. False when it was not done.
+    pub fn undone(&self, id: i64) -> Result<bool> {
+        Ok(self.undone.execute((id,))? == 1)
+    }
+
+    /// Brings scheduled task `id` on the board: claimed with an owner,
+    /// else open. False when it was not scheduled.
+    pub fn open_due(&self, id: i64, owned: bool) -> Result<bool> {
+        Ok(self.open_due.execute((if owned { "claimed" } else { "open" }, id))? == 1)
+    }
+
+    /// The members scheduled tasks wait for, appended to `out`, once each.
+    pub fn scheduled_for(&self, out: &mut Vec<String>) -> Result<()> {
+        let mut rows = self.scheduled_for.query(())?;
+        while rows.advance() {
+            let o = text(rows.current_row(), 0);
+            if !out.iter().any(|n| n == o) {
+                out.push(o.to_owned());
+            }
+        }
+        rows.error().map_or(Ok(()), Err)
+    }
+
+    /// The tasks being worked on or reviewed.
+    pub fn held(&self, out: &mut Vec<Held>) -> Result<()> {
+        let mut rows = self.held.query(())?;
+        while rows.advance() {
+            let r = rows.current_row();
+            out.push(Held {
+                id: int(r, 0),
+                review: text(r, 1) == "review",
+                owner: text(r, 2).to_owned(),
+                reviewer: r.get(3).and_then(Value::as_str).map(str::to_owned),
+                title: text(r, 4).to_owned(),
+                no_commit: r.get(5).and_then(Value::as_boolean).unwrap_or(false),
+            });
+        }
+        rows.error().map_or(Ok(()), Err)
+    }
+
+    /// Adds to `load[i]` how many tasks `names[i]` has in hand: claimed, or
+    /// to review. Reads the rows in place.
+    pub fn load(&self, names: &[String], load: &mut [usize]) -> Result<()> {
+        let mut rows = self.held.query(())?;
+        while rows.advance() {
+            let r = rows.current_row();
+            let who = match text(r, 1) {
+                "review" => r.get(3).and_then(Value::as_str),
+                _ => r.get(2).and_then(Value::as_str),
+            };
+            if let Some(i) = who.and_then(|w| names.iter().position(|n| n == w)) {
+                load[i] += 1;
+            }
+        }
+        rows.error().map_or(Ok(()), Err)
+    }
+
+    /// Drops task `id`: `who` holds it, or wrote it and no one took it.
+    pub fn drop_task(&self, id: i64, who: &str, reason: &str, title: &mut String) -> Result<Option<Refusal>> {
+        let changed = self.drop_task.execute((reason, id, who))?;
+        self.describe(id, title, changed == 1)
+    }
+
+    /// Gives task `id`, which `who` holds, back to the board with `note`
+    /// for whoever claims it next.
+    pub fn hand_off(&self, id: i64, who: &str, note: &str, title: &mut String) -> Result<Option<Refusal>> {
+        let changed = self.hand_off.execute((note, id, who))?;
+        self.describe(id, title, changed == 1)
+    }
+
+    /// The tasks `reviewer` is to review: id, owner and the commit done, if any.
+    pub fn reviews_of(&self, reviewer: &str, out: &mut Vec<(i64, String, Option<String>)>) -> Result<()> {
+        let mut rows = self.reviews_of.query((reviewer,))?;
+        while rows.advance() {
+            let r = rows.current_row();
+            out.push((int(r, 0), text(r, 1).to_owned(), r.get(2).and_then(Value::as_str).map(str::to_owned)));
+        }
+        rows.error().map_or(Ok(()), Err)
+    }
+
+    pub fn set_reviewer(&self, id: i64, reviewer: Option<&str>) -> Result<()> {
+        self.set_reviewer.execute((reviewer, id))?;
+        Ok(())
+    }
+
+    /// Plan `id` from plan mode: its author, step (plan.review, plan.user,
+    /// plan.back, plan.approved) and reviewer. None for any other message.
+    pub fn plan(&self, id: i64) -> Result<Option<(String, String, Option<String>)>> {
+        let mut rows = self.plan_get.query((id,))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(None), Err);
+        }
+        let r = rows.current_row();
+        Ok(Some((text(r, 0).to_owned(), text(r, 1).to_owned(), r.get(2).and_then(Value::as_str).map(str::to_owned))))
+    }
+
+    pub fn set_plan(&self, id: i64, step: &str) -> Result<()> {
+        self.plan_set.execute((id, step))?;
+        Ok(())
+    }
+
+    /// Whether `author` waits in plan mode: its last plan from plan mode is
+    /// not approved yet.
+    pub fn planning(&self, author: &str) -> Result<bool> {
+        Ok(self.plan_last.query_opt::<String, _>((author,))?.is_some_and(|s| s != "plan.approved"))
+    }
+
+    /// The task `owner` finished last, if any: its newest done one (done_at
+    /// is a commit, no time to order by).
+    pub fn last_done(&self, owner: &str) -> Result<Option<i64>> {
+        let mut rows = self.last_done.query((owner,))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(None), Err);
+        }
+        Ok(rows.current_row().get(0).and_then(Value::as_int64))
+    }
+
+    /// Who sent task `id` back, when its last member's review did: that
+    /// reviewer read its change, so a fix shows it only what changed since.
+    /// With the commit it sent back and the review's message.
+    pub fn sent_back_by(&self, id: i64) -> Result<Option<SentBack>> {
+        let mut rows = self.last_review.query((id, crate::hub::SYSTEM))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(None), Err);
+        }
+        let r = rows.current_row();
+        if text(r, 1) != "review.back" {
+            return Ok(None);
+        }
+        let sha = r.get(2).and_then(Value::as_str).map(str::to_owned);
+        Ok(Some(SentBack { by: text(r, 0).to_owned(), sha, msg: int(r, 3) }))
+    }
+
+    /// Task `id`'s status, owner, title and the task it is part of, if it exists.
+    pub fn task(&self, id: i64) -> Result<Option<TaskRow>> {
+        let mut rows = self.task_get.query((id,))?;
+        if !rows.advance() {
+            return rows.error().map_or(Ok(None), Err);
+        }
+        let r = rows.current_row();
+        Ok(Some((text(r, 0).to_owned(), r.get(1).and_then(Value::as_str).map(str::to_owned), text(r, 2).to_owned(), r.get(4).and_then(Value::as_int64))))
+    }
+
+    /// Ends the review of task `id`: approved it is done, else it goes back
+    /// to its owner. False when it was not in review.
+    pub fn review(&self, id: i64, approved: bool, note: &str) -> Result<bool> {
+        let status = if approved { "done" } else { "claimed" };
+        Ok(self.review.execute((status, note, id))? == 1)
+    }
+
+    /// Puts the title of task `id` in `title`; when `ok` is false, also says
+    /// why the change was refused.
+    fn describe(&self, id: i64, title: &mut String, ok: bool) -> Result<Option<Refusal>> {
+        let mut rows = self.task_get.query((id,))?;
+        if !rows.advance() {
+            return Ok(Some(Refusal::NoSuchTask));
+        }
+        let r = rows.current_row();
+        title.push_str(text(r, 2));
+        if ok {
+            return Ok(None);
+        }
+        Ok(Some(Refusal::Held { status: text(r, 0).to_owned(), owner: r.get(1).and_then(Value::as_str).map(str::to_owned) }))
+    }
+
+    /// Reopens every task `owner` holds; appends their ids to `ids`. One
+    /// scheduled for it is no one's: it comes on open when due.
+    pub fn release(&self, owner: &str, ids: &mut Vec<i64>) -> Result<()> {
+        self.release_scheduled.execute((owner,))?;
+        let mut rows = self.release.query((owner,))?;
+        while rows.advance() {
+            ids.push(int(rows.current_row(), 0));
+        }
+        match rows.error() {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
+    }
+}
