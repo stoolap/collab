@@ -258,6 +258,9 @@ pub(super) fn tray_card_with_billing(a: &Agent, role: Option<Role>, board: &str,
     if let Some(r) = role.map(Role::name) {
         head = head.child(ui::text(r).role("omp.tray.role"));
     }
+    if api {
+        head = head.child(ui::text("API").key("api").role("omp.tray.api").title("OpenAI API · paid"));
+    }
     // a compaction before its turn's first request is timed while idle too
     if let Some(t) = a.doing_for().filter(|_| status == "running" || a.doing_since.is_some()) {
         head = head.child(ui::node("elapsed").key("time").role("omp.tray.time").prop("age", t.elapsed().as_millis() as u64));
@@ -342,9 +345,6 @@ pub(super) fn tray_card_with_billing(a: &Agent, role: Option<Role>, board: &str,
         card = card.child(ui::row().key("plan").role("omp.tray.doing").child(line(plan.clone(), "plan", "omp.tray.call")));
     }
     let mut card = card.child(meta);
-    if api {
-        card = card.child(ui::text("OpenAI API").key("openai-api").role("omp.tray.doing"));
-    }
     if a.status == Status::Asking {
         card = card.prop("waiting", true);
     }

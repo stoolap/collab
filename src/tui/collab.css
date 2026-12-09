@@ -19,6 +19,9 @@
 /* the counts and Tape on a line of their own, at the right: clear of the cards over them and of the composer under them
    (semih #9069) */
 .sf-col.sf-tray .sf-tray-cards { height: 86px; }
+/* A fourth member row gets a full line instead of compressed text. */
+.sf-col.sf-tray .sf-tray-cards:has(.sf-tray-card[data-item='agent'] > .sf-row:nth-child(4 of .sf-row)) { --collab-tall-card: 86px; height: calc(var(--collab-tall-card) + 22px); }
+.sf-col.sf-tray .sf-tray-strip, .sf-col.sf-tray .sf-tray-strip > .sf-tray-card { height: var(--collab-tall-card, 64px); }
 .sf-col.sf-tray .sf-tray-lane { height: 22px; left: 0; right: 0; justify-content: flex-end; }
 .sf-col.sf-tray :is(.sf-tray-counts, .sf-tray-tape) { margin-top: 2px; }
 /* each member's state is its own card's bottom edge, and scrolls with it: tern's map of every member under the cards,
@@ -26,12 +29,7 @@
 .sf-col.sf-tray .sf-tray-scrub { display: none; }
 .sf-col.sf-tray .sf-tray-card { position: relative; }
 /* Leave two pixels above the 3px status edge without moving the card or its cue. */
-.sf-col.sf-tray .sf-tray-card[data-item='agent'] > :is(.sf-row, .sf-text) { position: relative; top: -2px; }
-/* A plan adds a line to the same fixed-height strip. Remove the row gaps
-   and tighten its line boxes so the last line stays above the edge. */
-.sf-col.sf-tray .sf-tray-card[data-item='agent']:has(> :nth-child(4 of :is(.sf-row, .sf-text))) { gap: 0; padding-top: 4px; }
-.sf-col.sf-tray .sf-tray-card[data-item='agent']:has(> :nth-child(4 of :is(.sf-row, .sf-text))) > :is(.sf-row, .sf-text) { flex: 0 0 14px; min-height: 0; line-height: 14px; }
-.sf-col.sf-tray .sf-tray-card[data-item='agent'] > .sf-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sf-col.sf-tray .sf-tray-card[data-item='agent'] > .sf-row { position: relative; top: -2px; }
 .sf-col.sf-tray .sf-tray-card::after { content: ''; position: absolute; left: 1px; right: 1px; bottom: 0; height: 3px; border-radius: 2px; background: var(--sf-c-muted); opacity: 0.5; }
 .sf-col.sf-tray .sf-tray-card[data-tone='accent']::after { background: var(--sf-c-accent); opacity: 1; }
 .sf-col.sf-tray .sf-tray-card[data-tone='success']::after { background: var(--sf-c-success); opacity: 1; }
@@ -69,7 +67,10 @@
 .sf-col.sf-tray .sf-tray-tape { margin-right: 8px; }
 /* a member's role after its name, quiet as tern's dim token (semih #9056): a plain node, as a styled span costs a map per frame */
 .sf-tray-card [data-role='omp.tray.role'] { color: var(--sf-c-dim); white-space: nowrap; flex-shrink: 1000; overflow: hidden; text-overflow: ellipsis; }
-.sf-tray-card > .sf-row:has(> [data-role='omp.tray.role']) > [data-role='omp.tray.name'] { flex-shrink: 0; }
+.sf-tray-card > .sf-row:has(> :is([data-role='omp.tray.role'], [data-role='omp.tray.api'])) > [data-role='omp.tray.name'] { flex-shrink: 0; }
+/* The role gives up its width before the API label. */
+.sf-tray-card > .sf-row:has(> [data-role='omp.tray.api']) > [data-role='omp.tray.role'] { flex: 0 1000 auto; min-width: 0; }
+.sf-tray-card [data-role='omp.tray.api'] { color: var(--sf-c-dim); white-space: nowrap; flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* tern's own state word ("queued") goes after the name: the role stays beside the name, the word at the right */
 .sf-tray-card > .sf-row:has(> [data-role='omp.tray.role']) > .sf-tray-word { order: 1; }
 .sf-row[data-role='omp.hud.activity'] > [data-role='omp.hud.todo'] { margin-right: 0; }

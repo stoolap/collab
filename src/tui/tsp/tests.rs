@@ -460,6 +460,9 @@ fn tray_cost() {
         app.agents[0].model = Some("openai/gpt-6-sol".into());
         app.agents[0].tokens = [1, 16_000, 15_000, 324];
     }
+    if std::env::var("API").as_deref() == Ok("1") {
+        app.hub.api_spend.select_api(true);
+    }
     if std::env::var("PART").as_deref() == Ok("cache") {
         let a = &mut app.agents[0];
         a.status = crate::agents::Status::Idle;
@@ -3149,6 +3152,40 @@ fn tray_model_names_shot() {
     std::thread::sleep(Duration::from_secs(8));
 }
 
+// Run in Tern to capture the real tray without starting any members.
+#[test]
+#[ignore]
+fn tray_billing_shot() {
+    let plan = std::env::var_os("PLAN").is_some();
+    let narrow = std::env::var_os("NARROW").is_some();
+    let mut app = App::offline(&["astra", "bob"]);
+    app.tern = true;
+    app.entry("semih", None, Kind::Mine, "Check the member card.".into(), String::new());
+    let a = &mut app.agents[0];
+    a.harness = crate::harness::Kind::OpenAi;
+    a.model = Some("openai/gpt-6.2-astra".into());
+    a.effort = Some("high".into());
+    a.context = 65_000;
+    a.window = 500_000;
+    a.status = if plan { Status::Working } else { Status::Idle };
+    if plan {
+        a.plan = Some("2/5 · Running the tests".into());
+        a.doing = Some("Bash cargo test".into());
+    }
+    // Keep the tray open without changing the first member's idle state.
+    app.agents[1].status = Status::Working;
+    app.hub.set_roles(vec![("astra".into(), crate::hub::Role::Reviewer)]);
+    app.hub.api_spend.select_api(std::env::var_os("API").is_some());
+    let mut s = connect().expect("run in a Tern pane");
+    let sf = s.open(SurfaceOptions::inline().title("Member card").role("omp.session")).unwrap();
+    s.stylesheet(sf, "collab", Some(SHEET)).unwrap();
+    if narrow {
+        s.stylesheet(sf, "fixture", Some(".sf-tray-strip .sf-tray-card { flex: 0 0 117px !important; }")).unwrap();
+    }
+    s.render(sf, app.view()).unwrap();
+    std::thread::sleep(Duration::from_secs(12));
+}
+
 // Run the exact test in a Tern pane. No turns, account, or service.
 #[test]
 #[ignore]
@@ -3196,6 +3233,26 @@ fn a_tray_card_passes_the_role_to_tern_at_any_pane_width() {
         app.cols = cols;
         assert_eq!(head(&app), writer);
     }
+}
+
+#[test]
+fn the_openai_tray_card_puts_api_identity_after_the_role() {
+    let mut app = app();
+    app.agents[0].harness = crate::harness::Kind::OpenAi;
+    app.agents[0].status = Status::Idle;
+    app.hub.set_roles(vec![("alice".into(), crate::hub::Role::Writer)]);
+    app.hub.api_spend.select_api(true);
+    let tray = app.tray("").to_json();
+    let rows = tray["c"][0]["c"].as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    let head = rows[0]["c"].as_array().unwrap();
+    assert_eq!(head[1]["p"]["text"], "@alice");
+    assert_eq!(head[2]["p"]["text"], "writer");
+    assert_eq!(head[3]["p"]["text"], "API");
+    assert_eq!(head[3]["p"]["title"], "OpenAI API · paid");
+    app.hub.api_spend.select_api(false);
+    let tray = app.tray("").to_json();
+    assert_eq!(tray["c"][0]["c"][0]["c"].as_array().unwrap().len(), 3);
 }
 
 #[test]
