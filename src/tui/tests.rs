@@ -80,33 +80,46 @@ fn cancelling_a_stalled_close_does_not_checkpoint() {
 #[cfg(unix)]
 #[test]
 fn a_side_question_running_at_close_ends_with_its_processes() {
-    let mut app = app();
-    let (hub, server) = server::start(&app.paths).unwrap();
-    app.hub = hub.clone();
-    let pid = app.paths.data.join("btw.pid");
-    let side = |file: &std::path::Path| {
-        let mut cmd = std::process::Command::new("sh");
-        cmd.arg("-c").arg(format!("sleep 30 & echo $! > {}; wait", file.display()));
-        harness::SideRun::Command(cmd, |_| None)
-    };
-    let (run, stop) = (side(&pid), hub.clone());
-    app.side_runs.push(thread::spawn(move || assert_eq!(run.run(stop.stop_flag()).unwrap_err().kind(), io::ErrorKind::Interrupted)));
-    let started = Instant::now();
-    while std::fs::read_to_string(&pid).map_or(true, |p| p.trim().is_empty()) {
-        assert!(started.elapsed() < Duration::from_secs(5), "the side question did not start");
-        thread::sleep(Duration::from_millis(10));
+    let alive = |pid: &str| std::process::Command::new("kill").args(["-0", pid]).stderr(std::process::Stdio::null()).status().unwrap().success();
+    // its command waits for its sleep; or it ends first and the sleep keeps
+    // its stdout open (astra on task 1092)
+    for wait in ["wait", ""] {
+        let mut app = app();
+        let (hub, server) = server::start(&app.paths).unwrap();
+        app.hub = hub.clone();
+        let pid = app.paths.data.join("btw.pid");
+        let side = |file: &std::path::Path| {
+            let mut cmd = std::process::Command::new("sh");
+            cmd.arg("-c").arg(format!("sleep 30 & echo $$ $! > {0}.tmp; mv {0}.tmp {0}; {wait}", file.display()));
+            harness::SideRun::Command(cmd, |_| None)
+        };
+        let (run, stop) = (side(&pid), hub.clone());
+        app.side_runs.push(thread::spawn(move || assert_eq!(run.run(stop.stop_flag()).unwrap_err().kind(), io::ErrorKind::Interrupted)));
+        let started = Instant::now();
+        while !pid.exists() {
+            assert!(started.elapsed() < Duration::from_secs(5), "the side question did not start");
+            thread::sleep(Duration::from_millis(10));
+        }
+        let pids = std::fs::read_to_string(&pid).unwrap();
+        let (parent, grandchild) = pids.trim().split_once(' ').unwrap();
+        if wait.is_empty() {
+            // the command has ended and is reaped before the close
+            while alive(parent) {
+                assert!(started.elapsed() < Duration::from_secs(5), "the side question's command did not end");
+                thread::sleep(Duration::from_millis(10));
+            }
+            assert!(alive(grandchild));
+        }
+        let closing = app.begin_close(server).unwrap();
+        closing.result.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        // its process and what that started are gone when the close is done
+        assert!(app.side_runs.is_empty());
+        assert!(!alive(grandchild), "the side question's sleep {grandchild} outlived the close ({wait:?})");
+        // one asked as collab closes does not start
+        let late = app.paths.data.join("late.pid");
+        assert_eq!(side(&late).run(hub.stop_flag()).unwrap_err().kind(), io::ErrorKind::Interrupted);
+        assert!(!late.exists());
     }
-    let grandchild = std::fs::read_to_string(&pid).unwrap().trim().to_owned();
-    let closing = app.begin_close(server).unwrap();
-    closing.result.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
-    // its process and what that started are gone when the close is done
-    assert!(app.side_runs.is_empty());
-    let alive = std::process::Command::new("kill").args(["-0", &grandchild]).stderr(std::process::Stdio::null()).status().unwrap();
-    assert!(!alive.success(), "the side question's sleep {grandchild} outlived the close");
-    // one asked as collab closes does not start
-    let late = app.paths.data.join("late.pid");
-    assert_eq!(side(&late).run(hub.stop_flag()).unwrap_err().kind(), io::ErrorKind::Interrupted);
-    assert!(!late.exists());
 }
 
 #[test]

@@ -222,17 +222,27 @@ impl SideRun {
                     let mut out = Vec::new();
                     io::Read::read_to_end(&mut stdout, &mut out).map(|_| out)
                 })?;
+                // The command and its stdout both end, or the stop comes: a
+                // process it left behind can hold the pipe after it exits.
+                let mut status = None;
                 let status = loop {
-                    if let Some(s) = child.try_wait()? {
-                        break Some(s);
+                    if status.is_none() {
+                        status = child.try_wait()?;
+                    }
+                    if status.is_some() && read.is_finished() {
+                        break status;
                     }
                     if stop.load(Ordering::Acquire) {
-                        let _ = crate::proc::kill_groups(&[child.id()], false);
+                        let _ = crate::proc::kill_group(child.id());
                         let _ = child.wait();
                         break None;
                     }
                     std::thread::sleep(std::time::Duration::from_millis(50));
                 };
+                // What it left behind ends with it, before its job is closed.
+                if crate::proc::group_left(child.id()) {
+                    let _ = crate::proc::kill_group(child.id());
+                }
                 crate::proc::ended(child.id());
                 let out = read.join().map_err(|_| io::Error::other("reading the answer panicked"))??;
                 let status = status.ok_or_else(closing)?;
