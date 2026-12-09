@@ -59,9 +59,9 @@ const HELD: &str = held!();
 /// (Session::held_claims). One read at a start: `messages` has no index
 /// on kind or task, so it scans it.
 const HELD_EVENTS: &str = concat!(
-    "SELECT task, kind, step, actor, whom, at FROM messages WHERE (kind IN ('claim', 'drop', 'done') OR step IN ('review.back', 'check.back')) AND (task IN (",
+    "SELECT task, kind, step, actor, whom, at FROM messages WHERE (kind IN ('claim', 'assign', 'drop', 'done') OR step IN ('review.back', 'check.back')) AND (task IN (",
     held!(),
-    ") OR id >= (SELECT MIN(id) FROM messages WHERE kind = 'claim' AND task IN (",
+    ") OR id >= (SELECT MIN(id) FROM messages WHERE kind IN ('claim', 'assign') AND task IN (",
     held!(),
     "))) ORDER BY id"
 );
@@ -325,7 +325,8 @@ pub struct About {
     /// check.carry (an approval carries over a rebase), check.alone
     /// (approved, as no one reviews it), check.fail (its task's state is
     /// as it was), check.back (a rebase's fail gives its task back to its
-    /// owner, task 1103); review.approve,
+    /// owner, task 1103); assign.busy (the user's /assign came in its
+    /// member's turn, task 1105); review.approve,
     /// review.back, review.hand (a review handed to another member);
     /// merge.ok, merge.fail; drop.drop, drop.give; restart.ask,
     /// restart.failed (its build), restart.giveup (it waited too long).
@@ -574,7 +575,12 @@ pub type CostParts = Vec<(i64, f64, Paid)>;
 /// What came of a task in a HeldClaim.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum HeldKind {
+    /// A claim, or the user's /assign to a member between turns.
     Claim,
+    /// The user's /assign to a member in a turn (assign.busy): its part
+    /// opens as a claim's, and that turn stays with the task it had
+    /// (task 1105).
+    Busy,
     /// Given back or dropped.
     Drop,
     Done,
@@ -1773,16 +1779,19 @@ impl Session {
         while rows.advance() {
             let r = rows.current_row();
             let kind = match (text(r, 1), text(r, 2)) {
-                ("claim", _) => HeldKind::Claim,
+                ("assign", "assign.busy") => HeldKind::Busy,
+                ("claim" | "assign", _) => HeldKind::Claim,
                 ("drop", _) => HeldKind::Drop,
                 ("done", _) => HeldKind::Done,
                 // a rebase's failed check gives a task back as a review does
                 (_, "review.back" | "check.back") => HeldKind::Back,
                 _ => continue,
             };
+            // an /assign from before it kept its task (task 1105)
+            let Some(task) = r.get(0).and_then(Value::as_int64) else { continue };
             // a review's goes to its owner; a check's is about its owner
             let who = if text(r, 1) == "review" { text(r, 4) } else { text(r, 3) };
-            held.push(HeldClaim { task: int(r, 0), kind, who: who.to_owned(), at: r.get(5).and_then(Value::as_timestamp), before: None, after: None });
+            held.push(HeldClaim { task, kind, who: who.to_owned(), at: r.get(5).and_then(Value::as_timestamp), before: None, after: None });
         }
         rows.error().map_or(Ok(()), Err)?;
         // each member's turn ends from the last before its first event on,

@@ -1499,6 +1499,28 @@ impl Works {
         self.app.posted(p);
     }
 
+    /// The user's /assign of task `id` to the one acting, kept and shown
+    /// (task 1105); `false` when it was refused and nothing was posted.
+    fn assign(&mut self, id: i64) -> bool {
+        thread::sleep(Duration::from_millis(3));
+        let me = self.app.agents[self.me].name.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.app.hub.set_listener(tx);
+        self.app.assign(&format!("{id} @{me}"));
+        let Ok(p) = rx.try_recv() else { return false };
+        if self.me == 0 {
+            self.first.get_or_insert(self.spent);
+        }
+        thread::sleep(Duration::from_millis(3));
+        self.show(p);
+        true
+    }
+
+    /// The `cost` kept with task `id` at its done.
+    fn cost(&self, id: i64) -> Option<f64> {
+        self.app.hub.measured(|all| all.iter().find(|m| m.task == id && m.name == "cost").map(|m| m.last)).unwrap()
+    }
+
     /// Its turn starts: notices come in it.
     fn turn(&mut self) {
         self.app.agents[self.me].status = Status::Working;
@@ -1743,6 +1765,75 @@ fn a_failed_check_that_gave_nothing_back_changes_no_task() {
     w.end(8.0);
     assert_eq!(w.costs(), [(1, 3.0), (2, 12.0)]);
     assert_eq!(w.read_back(), [(1, 3.0), (2, 12.0)]);
+}
+
+/// A task the user gives a member with /assign costs as one it claimed:
+/// its done card has its dollars and its `cost` is kept, also when
+/// collab started again in between (task 1105).
+#[test]
+fn an_assigned_task_costs_as_a_claimed_one() {
+    for restart in [false, true] {
+        let mut w = Works::new(1);
+        w.end(1.0);
+        // between turns: its next turn is the task's
+        assert!(w.assign(1));
+        w.turn();
+        w.end(2.0);
+        if restart {
+            w.restart();
+        }
+        w.turn();
+        w.notice("done", 1);
+        w.end(3.0);
+        assert_eq!(w.cost(1), Some(5.0), "restart: {restart}");
+        let card = w.app.entries.iter().rev().find(|e| e.topic == "done").unwrap();
+        assert!(card.text.contains("$5.00"), "restart: {restart}: {}", card.text);
+        assert_eq!(w.read_back(), [(1, 5.0)]);
+    }
+}
+
+/// An /assign that comes in a member's turn: that turn stays with the
+/// task it had, and the one assigned is the one it works on from its
+/// next turn, the same after a start (task 1105).
+#[test]
+fn an_assign_in_a_turn_leaves_that_turn_to_the_task_it_had() {
+    let mut w = Works::new(2);
+    w.turn();
+    w.notice("claim", 1);
+    w.end(1.0);
+    w.turn();
+    assert!(w.assign(2));
+    w.end(4.0);
+    assert_eq!(w.costs(), [(1, 5.0), (2, 0.0)]);
+    w.turn();
+    w.end(2.0);
+    assert_eq!(w.read_back(), [(1, 5.0), (2, 2.0)]);
+}
+
+/// /assign of a task held already, by another or by the member itself,
+/// is refused: no part opens, and the owner's part stays (task 1105).
+#[test]
+fn an_assign_of_a_held_task_opens_no_part() {
+    let mut w = Works::new(2);
+    let claim = |w: &mut Works, id: i64, who: &str| {
+        w.app.hub.write(|s| s.claim(id, who, &mut String::new())).unwrap();
+        w.notice("claim", id);
+    };
+    w.turn();
+    claim(&mut w, 1, "alice");
+    w.end(1.0);
+    w.me = 1;
+    w.turn();
+    claim(&mut w, 2, "bob");
+    w.end(2.0);
+    // alice is given bob's task, and bob its own
+    w.me = 0;
+    assert!(!w.assign(2));
+    w.me = 1;
+    assert!(!w.assign(2));
+    w.turn();
+    w.end(4.0);
+    assert_eq!(w.read_back(), [(1, 1.0), (2, 6.0)]);
 }
 
 /// Any order of claims, dones, send-backs, give-backs and turn ends:

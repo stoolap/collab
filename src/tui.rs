@@ -2896,6 +2896,9 @@ impl App {
             {
                 self.titles.insert(id, title.to_owned());
             }
+        } else if p.kind == "assign" {
+            // the user's /assign: its member's part opens as with a claim
+            self.receipt(ix, &p);
         }
         // one in the conversation open in My messages is read as it comes
         let open = matches!(self.panel, Some((Panel::Inbox, _))) && self.reading.is_some_and(|r| self.thread(r).contains(&ix));
@@ -3036,7 +3039,7 @@ impl App {
         }
         let Some(who) = actor(p) else { return };
         let verb = match p.kind.as_str() {
-            "claim" => "claimed task ",
+            "claim" | "assign" => "claimed task ",
             "done" => "finished task ",
             "drop" => "",
             _ => return,
@@ -3066,7 +3069,7 @@ impl App {
             }
             return;
         }
-        if p.kind == "claim" {
+        if matches!(p.kind.as_str(), "claim" | "assign") {
             // a task sent back and claimed again keeps its first clock;
             // a new owner's spend counts from its own claim
             let paid = self.paid_now(who);
@@ -3082,10 +3085,15 @@ impl App {
                     }
                 }
             }
-            // a turn with a done or a give-back is theirs
+            // a turn with a done or a give-back is theirs; one an /assign
+            // came in is the task's it had, and the one assigned is next
             if !self.leaving.iter().any(|w| w == who) {
-                let end = self.turn_end(who, spent);
-                self.work_on(who, end);
+                if p.about.step.as_deref() == Some("assign.busy") {
+                    self.leaving.push(who.to_owned());
+                } else {
+                    let end = self.turn_end(who, spent);
+                    self.work_on(who, end);
+                }
             }
             return;
         }
@@ -3164,7 +3172,7 @@ impl App {
             // a part given back ends with its turn: its tokens with it
             let mut gave = None;
             match h.kind {
-                HeldKind::Claim => match mine {
+                HeldKind::Claim | HeldKind::Busy => match mine {
                     Some(o) => (o.order, o.done) = (order, false),
                     // how it paid then is not kept (task 1094); a give-back
                     // not seen ends at this claim
@@ -3190,7 +3198,7 @@ impl App {
                 *open.entry(h.task).or_default() += 1;
             }
             // a give-back's turn goes on as it was until its end
-            if !leaves && h.kind != HeldKind::Drop {
+            if !leaves && !matches!(h.kind, HeldKind::Drop | HeldKind::Busy) {
                 self.work_on(&h.who, before);
             }
             if h.kind == HeldKind::Done
@@ -3198,7 +3206,8 @@ impl App {
             {
                 o.done = true;
             }
-            if matches!(h.kind, HeldKind::Done | HeldKind::Drop) && !leaves {
+            // an /assign in a turn: that turn stays with the task it had
+            if matches!(h.kind, HeldKind::Done | HeldKind::Drop | HeldKind::Busy) && !leaves {
                 leaving.insert(h.who, h.after);
             }
         }
@@ -6981,14 +6990,19 @@ impl App {
         let (Some(id), Some(who)) = (parts.next().and_then(|s| s.parse::<i64>().ok()), parts.next().and_then(|s| s.strip_prefix('@'))) else {
             return self.info("/assign <task id> @name".into());
         };
-        if agents::find(&self.agents, who).is_none() {
+        let Some(a) = agents::find(&self.agents, who) else {
             return self.info(format!("@{who} is not a member"));
-        }
+        };
+        // in a turn: that turn stays with the task it had (task 1105)
+        let busy = matches!(self.agents[a].status, Status::Working | Status::Asking).then_some("assign.busy");
         let mut title = String::new();
         match self.hub.write(|s| s.claim(id, who, &mut title)) {
             Ok(None) => {
                 let human = self.opts.human.clone();
-                let _ = self.hub.post(&human, "assign", &format!("@{who} task {id} is yours: {title}"));
+                // its actor and task: the assigned member's part opens as
+                // with a claim, live and at a start (task 1105)
+                let about = About::of(who, Some(id), busy);
+                let _ = self.hub.post_about(&human, "assign", &format!("@{who} task {id} is yours: {title}"), &about);
             }
             Ok(Some(Refusal::NoSuchTask)) => self.info(format!("there is no task {id}")),
             Ok(Some(Refusal::Held { status, owner })) => self.info(format!("task {id} is {status}{}", owner.map(|o| format!(" by @{o}")).unwrap_or_default())),
