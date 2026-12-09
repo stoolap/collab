@@ -29,6 +29,9 @@ use std::fmt::Write;
 use serde_json::value::RawValue;
 use stoolap::{Database, Result, Row, Rows, Statement, Value};
 
+mod rename_backup;
+pub use rename_backup::backup_openai_rename;
+
 /// How long a member's own query may run, in ms.
 const QUERY_MS: u64 = 10_000;
 
