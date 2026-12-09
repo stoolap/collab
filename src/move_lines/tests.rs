@@ -159,6 +159,42 @@ fn a_marker_write_failure_does_not_touch_the_files() {
     assert_eq!(t.bytes("dst"), b"target\n");
 }
 
+fn record_cut(t: &Tree) -> Vec<u8> {
+    let record = serde_json::to_vec(&Pending {
+        source: "src".into(),
+        target: "dst".into(),
+        cut: 6..13,
+        source_before: hash(b"first\nsecond\n"),
+        source_after: hash(b"first\n"),
+        target_before: Some(hash(b"target\n")),
+        target_after: hash(b"target\nsecond\n"),
+    })
+    .unwrap();
+    fs::write(&t.marker, &record).unwrap();
+    record
+}
+
+#[test]
+fn recovery_discards_the_record_if_both_files_still_have_the_old_bytes() {
+    let t = Tree::new(b"first\nsecond\n", Some(b"target\n"));
+    record_cut(&t);
+    recover(&t.root, &t.marker).unwrap();
+    assert!(!t.marker.exists());
+    assert_eq!(t.bytes("src"), b"first\nsecond\n");
+    assert_eq!(t.bytes("dst"), b"target\n");
+}
+
+#[test]
+fn recovery_keeps_the_record_if_the_source_was_cut_but_the_target_is_old() {
+    let t = Tree::new(b"first\n", Some(b"target\n"));
+    let record = record_cut(&t);
+    let error = recover(&t.root, &t.marker).unwrap_err().to_string();
+    assert!(error.contains("src changed and dst has its old contents"), "{error}");
+    assert_eq!(fs::read(&t.marker).unwrap(), record);
+    assert_eq!(t.bytes("src"), b"first\n");
+    assert_eq!(t.bytes("dst"), b"target\n");
+}
+
 #[test]
 #[ignore = "Run in a child process with a temporary worktree"]
 fn crash_after_target() {

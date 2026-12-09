@@ -200,6 +200,13 @@ fn finish(root: &Path, marker: &Path, installed: bool) -> io::Result<()> {
     let p: Pending = serde_json::from_slice(&record)?;
     let target = fingerprint(&read(root, &p.target)?);
     if !installed && target == p.target_before {
+        if fingerprint(&read(root, &p.source)?) != Some(p.source_before) {
+            return Err(io::Error::other(format!(
+                "Cannot finish the move: {} changed and {} has its old contents. The move record remains.",
+                p.source.display(),
+                p.target.display()
+            )));
+        }
         return clear(marker);
     }
     if target != Some(p.target_after) {
