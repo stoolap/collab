@@ -755,6 +755,36 @@ fn a_send_stopped_before_the_thread_takes_it_never_runs() {
     assert!(is_error && error.contains("no model"), "the send after /stop runs: {error}");
 }
 
+/// A /compact still in the channel at a /stop never starts; one /stop
+/// cuts while its request runs ends at once.
+#[test]
+fn a_compact_stopped_before_or_while_it_runs_ends_with_no_request_after() {
+    use super::super::turn::tests::{answer, server};
+    let db = stoolap::Database::open_in_memory().unwrap();
+    crate::store::init_schema(&db).unwrap();
+    kept_session(&db, 20_000, 2);
+    let (url, got) = server(vec![None, Some(answer("sum"))]);
+    let (mut n, events, _dir, go) = member_at(&url, Some("openai/gpt-test"), db);
+    n.compact().unwrap();
+    n.interrupt().unwrap();
+    go.send(()).unwrap();
+    assert_eq!(ended(&events), (false, String::new()));
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(got.lock().unwrap().is_empty(), "the compact cut ran");
+    // while its request waits on the server
+    n.compact().unwrap();
+    let start = Instant::now();
+    while got.lock().unwrap().is_empty() && start.elapsed() < Duration::from_secs(5) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let start = Instant::now();
+    n.interrupt().unwrap();
+    let (ended, _) = turn_and_next(&events, Duration::ZERO);
+    assert!(ended.last().is_some_and(|e| e.starts_with("end: ")), "{ended:?}");
+    assert!(start.elapsed() < Duration::from_secs(5), "/stop cut the wait");
+    assert_eq!(got.lock().unwrap().len(), 1);
+}
+
 #[test]
 fn kill_with_sends_queued_runs_none_and_ends() {
     let (mut n, events, _dir, go) = member();

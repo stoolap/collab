@@ -100,7 +100,8 @@ const BASE: &str = "You are a coding agent in a terminal. You work in a git work
 
 /// What the thread is told.
 enum Cmd {
-    /// `seq` counts the sends: /stop cuts each one sent before it.
+    /// `seq` counts the sends and compacts: /stop cuts each one sent
+    /// before it.
     Send {
         seq: u64,
         text: String,
@@ -112,7 +113,9 @@ enum Cmd {
     Model(Option<String>),
     Effort(Option<String>),
     Mode(String),
-    Compact,
+    Compact {
+        seq: u64,
+    },
 }
 
 /// collab's own tools, called in its process; none with no hub (a test).
@@ -751,22 +754,12 @@ fn run(
             return;
         }
         // a send's text, or none for /compact
-        let (text, model, effort, suggest) = match cmd {
+        let (seq, text, model, effort, suggest) = match cmd {
             Cmd::Send { seq, text, model, effort, suggest } => {
-                // a /stop of the turn before is spent; one that comes after
-                // this sees `cut` here, or sets `stop` after it
-                stop.store(false, Ordering::SeqCst);
                 hint.store(false, Ordering::SeqCst);
-                if seq <= cut.load(Ordering::SeqCst) {
-                    emit(AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
-                    continue;
-                }
-                (Some(text), model, effort, suggest)
+                (seq, Some(text), model, effort, suggest)
             }
-            Cmd::Compact => {
-                stop.store(false, Ordering::SeqCst);
-                (None, None, None, None)
-            }
+            Cmd::Compact { seq } => (seq, None, None, None, None),
             Cmd::Model(m) => {
                 own.model = m;
                 continue;
@@ -780,6 +773,13 @@ fn run(
                 continue;
             }
         };
+        // a /stop of the turn before is spent; one that comes after this
+        // sees `cut` here, or sets `stop` after it
+        stop.store(false, Ordering::SeqCst);
+        if seq <= cut.load(Ordering::SeqCst) {
+            emit(AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
+            continue;
+        }
         let model = model.or_else(|| own.model.clone());
         let effort = effort.or_else(|| own.effort.clone());
         // the turn borrows `own` whole: the mode is its own; plan mode over
@@ -1026,8 +1026,9 @@ impl Harness for OpenAi {
     }
 
     fn compact(&mut self) -> io::Result<()> {
+        self.sent += 1;
         self.hint.store(true, Ordering::SeqCst);
-        self.tell(Cmd::Compact)
+        self.tell(Cmd::Compact { seq: self.sent })
     }
 
     /// Stops the running turn and a guess after it, and cuts each send
