@@ -256,12 +256,13 @@ pub struct Tried {
 /// Keeps the request that `got` as a row of openai_requests: its id; a row
 /// that cannot be kept is lost, and the turn goes on.
 pub fn keep(store: &Session, row: &store::Request, got: &mut Result<responses::Usage, Error>, tried: &Tried, start: Instant) -> Option<i64> {
-    keep_on(store, row, got, tried, start, false)
+    keep_on(store, row, got, tried, start, false).ok()
 }
 
 /// Keeps the request as `keep`, and logs its failed API tries: the error
 /// line of the last names its code, and where the log is or that it could
-/// not be written. The row keeps the error's kind.
+/// not be written. The row keeps the error's kind. Why the row could not
+/// be kept, when it could not.
 pub(super) fn keep_on(
     store: &Session,
     row: &store::Request,
@@ -269,7 +270,7 @@ pub(super) fn keep_on(
     tried: &Tried,
     start: Instant,
     change_route: bool,
-) -> Option<i64> {
+) -> stoolap::Result<i64> {
     let id = keep_row(store, row, got, tried, start, change_route);
     if !tried.api_failures.is_empty() {
         let log = match super::super::failures::write(row, &tried.api_failures) {
@@ -288,7 +289,14 @@ pub(super) fn keep_on(
     id
 }
 
-fn keep_row(store: &Session, row: &store::Request, got: &Result<responses::Usage, Error>, tried: &Tried, start: Instant, change_route: bool) -> Option<i64> {
+fn keep_row(
+    store: &Session,
+    row: &store::Request,
+    got: &Result<responses::Usage, Error>,
+    tried: &Tried,
+    start: Instant,
+    change_route: bool,
+) -> stoolap::Result<i64> {
     let none = responses::Usage::default();
     // a /stop in the wait after a refusal is why it ended, not the
     // refusal's code; the refusal's status stays
@@ -312,7 +320,7 @@ fn keep_row(store: &Session, row: &store::Request, got: &Result<responses::Usage
     };
     let ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(u64::MAX);
     let end = store::Ended { usage: got.as_ref().unwrap_or(&none), status: tried.status, error, tries: tried.tries, ms };
-    if change_route { store.request_add_with_route(row, &end, tried.route) } else { store.request_add_on(row, &end, tried.route) }.ok()
+    if change_route { store.request_add_with_route(row, &end, tried.route) } else { store.request_add_on(row, &end, tried.route) }
 }
 
 /// Now, in unix ms: a turn's key in openai_requests.

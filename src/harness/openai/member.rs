@@ -849,6 +849,7 @@ fn turn(
         auto: own.auto,
         turn: super::turn::now_ms(),
         seq: 0,
+        unrecorded: (0, String::new()),
     };
     // the turn's end waits for its reply's id: collab takes a turn's
     // rewind point at its end; it gives the screen the model's window
@@ -891,6 +892,7 @@ fn turn(
     (own.context, own.estimate) = (m.context, m.estimate);
     own.auto = m.auto;
     own.history_route = m.history_route;
+    let unrecorded = std::mem::take(&mut m.unrecorded);
     if let std::borrow::Cow::Owned(session) = m.session {
         own.session = session;
     }
@@ -907,6 +909,10 @@ fn turn(
         emit(AgentEvent::Reply(id));
     }
     let ended = matches!(end, Some(AgentEvent::TurnEnd { is_error: false, .. }));
+    // once a turn, before its end: its requests Spend does not count
+    if unrecorded.0 > 0 {
+        emit(AgentEvent::Unrecorded(unrecorded.0, unrecorded.1));
+    }
     if let Some(e) = end {
         emit(e);
     }

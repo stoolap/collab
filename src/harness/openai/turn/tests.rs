@@ -204,6 +204,7 @@ fn turn_with_login(
         auto,
         turn: 1,
         seq: 0,
+        unrecorded: (0, String::new()),
     };
     let mut events = Vec::new();
     m.turn("hi", &Settings { model: "gpt-test", effort: Some("low"), mode, window: None }, &mut items, &mut |e| {
@@ -573,6 +574,7 @@ fn a_compaction_moves_to_the_instructions_as_they_are_now_kept_with_its_items_or
         auto: true,
         turn: 7,
         seq: 0,
+        unrecorded: (0, String::new()),
     };
     let set = Settings { model: "gpt-test", effort: None, mode: "auto", window: None };
     // the turn before had a context of 1500 tokens
@@ -1314,6 +1316,7 @@ fn web_turn(url: &str, store: &Session, session: &str, context: u64) -> (Vec<Age
         auto: true,
         turn: 1,
         seq: 0,
+        unrecorded: (0, String::new()),
     };
     let mut events = Vec::new();
     m.turn("find it", &Settings { model: "gpt-test", effort: None, mode: "auto", window: None }, &mut items, &mut |e| events.push(e));
@@ -1474,6 +1477,7 @@ fn an_open_member_and_a_compact_see_the_kept_web_search_state() {
         auto: true,
         turn: 1,
         seq: 0,
+        unrecorded: (0, String::new()),
     };
     let set = Settings { model: "gpt-test", effort: None, mode: "auto", window: None };
     let mut items = Vec::new();
@@ -1901,6 +1905,7 @@ fn a_refusal_tried_again_is_one_row_with_its_tries() {
         auto: true,
         turn: 7,
         seq: 0,
+        unrecorded: (0, String::new()),
     };
     let set = Settings { model: "gpt-test", effort: None, mode: "auto", window: None };
     assert!(m.request("turn", &set, b"{}", |_| {}).0.is_ok());
@@ -2423,6 +2428,7 @@ fn a_stop_after_a_post_is_kept_but_a_failed_sign_in_before_a_post_is_not() {
         auto: true,
         turn: 7,
         seq: 0,
+        unrecorded: (0, String::new()),
     };
     let set = Settings { model: "gpt-test", effort: None, mode: "auto", window: None };
     // /stop while it waits to try the 503 again: one POST, its status, stopped

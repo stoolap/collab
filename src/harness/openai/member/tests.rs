@@ -785,6 +785,31 @@ fn a_compact_stopped_before_or_while_it_runs_ends_with_no_request_after() {
     assert_eq!(got.lock().unwrap().len(), 1);
 }
 
+/// A request whose openai_requests row cannot be kept is not sent again
+/// and the turn ends well; one line before its end says why.
+#[test]
+fn a_request_not_recorded_is_told_once_and_the_turn_goes_on() {
+    use super::super::turn::tests::{answer, server};
+    let db = stoolap::Database::open_in_memory().unwrap();
+    crate::store::init_schema(&db).unwrap();
+    let (url, got) = server(vec![Some(answer("ok")), Some(answer("again"))]);
+    let (mut n, events, _dir, go) = member_at(&url, Some("openai/gpt-test"), db.clone());
+    drop(go);
+    db.execute("DROP TABLE openai_requests", ()).unwrap();
+    n.send("hi", &NO_MODEL).unwrap();
+    let mut told = Vec::new();
+    let end = loop {
+        match events.recv_timeout(Duration::from_secs(5)).unwrap().1 {
+            AgentEvent::Unrecorded(count, why) => told.push((count, why)),
+            AgentEvent::TurnEnd { is_error, error, .. } => break (is_error, error),
+            _ => {}
+        }
+    };
+    assert_eq!(end, (false, String::new()));
+    assert_eq!(got.lock().unwrap().len(), 1, "sent once");
+    assert!(matches!(&told[..], [(1, why)] if why.contains("openai_requests")), "{told:?}");
+}
+
 #[test]
 fn kill_with_sends_queued_runs_none_and_ends() {
     let (mut n, events, _dir, go) = member();

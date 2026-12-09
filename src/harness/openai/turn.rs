@@ -123,6 +123,9 @@ pub struct Member<'a> {
     /// the next one's row in openai_requests.
     pub turn: i64,
     pub seq: i64,
+    /// The requests sent whose openai_requests row could not be kept: how
+    /// many, and why the last could not.
+    pub unrecorded: (u32, String),
 }
 
 /// A member's mode as collab sets it, which collab's thread writes and
@@ -427,7 +430,14 @@ impl Member<'_> {
         }
         let row = store::Request { name: self.name, session, turn: self.turn, seq: self.seq, kind, model: set.model, effort: set.effort };
         let changed = kind == "turn" && got.is_ok() && self.history_route != tried.route;
-        let id = keep_on(self.store, &row, &mut got, &tried, start, changed);
+        // a row not kept: the request is not sent again, and the turn goes
+        // on; its end says Spend and task cost miss it
+        let id = keep_on(self.store, &row, &mut got, &tried, start, changed)
+            .inspect_err(|e| {
+                self.unrecorded.0 += 1;
+                self.unrecorded.1 = e.to_string();
+            })
+            .ok();
         if changed && id.is_some() {
             self.history_route = tried.route;
         }

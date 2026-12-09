@@ -897,6 +897,10 @@ impl App {
                 self.its_model(i);
             }
             AgentEvent::StopRefused(why) => self.error(format!("@{name} could not stop a background task: {why}")),
+            AgentEvent::Unrecorded(n, why) => {
+                let (s, them) = if n == 1 { ("", "it") } else { ("s", "them") };
+                self.error(format!("collab could not record {n} OpenAI request{s} of @{name}: {why}. Spend and task cost do not include {them}."));
+            }
             AgentEvent::Limits(limits) => self.take_limits(limits),
             // what the person might write next, to the member that thought
             // of it: the empty composer offers it, Tab takes it;
