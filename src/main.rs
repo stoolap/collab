@@ -628,11 +628,10 @@ fn serve(dir: &str) -> std::io::Result<()> {
     warn_renamed_openai_env();
     let paths = Paths::for_dir(Path::new(dir))?;
     let (hub, accept) = server::start(&paths)?;
-    eprintln!("collab: serving {} on {}", paths.root.display(), paths.sock.display());
-    // no screen to ask on: tui::nocommit asks where there is one
-    if tui::nocommit::needed(&paths).is_some() {
-        eprintln!("collab: {} has no git commit: the members all work in this one directory", paths.root.display());
-    }
+    // no screen to ask on: tui::nocommit asks where there is one. One line:
+    // a reader of the first line may close the pipe after it.
+    let shared = if tui::nocommit::needed(&paths).is_some() { " (no git commit: the members all work in this directory)" } else { "" };
+    eprintln!("collab: serving {} on {}{shared}", paths.root.display(), paths.sock.display());
     // no screen merges what is marked ready: this does
     server::merge_on_ready(hub, paths)?;
     let _ = accept.join();
