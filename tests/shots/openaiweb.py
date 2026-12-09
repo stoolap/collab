@@ -1,5 +1,5 @@
-# nativeweb.py PORTFILE: a fake Responses service on 127.0.0.1 for the
-# nativeweb scenario (task 985). Each POST gets the service's web search
+# openaiweb.py PORTFILE: a fake Responses service on 127.0.0.1 for the
+# openaiweb scenario (task 985). Each POST gets the service's web search
 # items (a search, a page opened), then a text answer; it writes its port
 # to PORTFILE once it listens. No request leaves this machine.
 import http.server

@@ -1,5 +1,5 @@
-# /logout asks first (task 1007), with MODEL=native/gpt-6.2-sol: the
-# question says how many native members stop and that nothing is removed
+# /logout asks first (task 1007), with MODEL=openai/gpt-6.2-sol: the
+# question says how many OpenAI members stop and that nothing is removed
 type "/logout codex"
 key Return
 settle 1

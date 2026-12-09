@@ -425,7 +425,15 @@ fn bad(msg: String) -> std::io::Error {
     std::io::Error::other(msg)
 }
 
+fn warn_renamed_openai_env() {
+    let renamed = ["COLLAB_NATIVE_URL", "COLLAB_NATIVE_TOKEN"];
+    if renamed.iter().any(|name| std::env::var_os(name).is_some()) {
+        eprintln!("collab: Use COLLAB_OPENAI_URL and COLLAB_OPENAI_TOKEN. Collab ignores the old names.");
+    }
+}
+
 fn up(args: &[String]) -> std::io::Result<()> {
+    warn_renamed_openai_env();
     let mut dir = ".";
     let mut members = None;
     let mut opts = Options { model: None, permission_mode: None, human: String::new(), resume: Vec::new(), name: None, hub: None };
@@ -562,6 +570,7 @@ fn status(args: &[String]) -> std::io::Result<()> {
 }
 
 fn serve(dir: &str) -> std::io::Result<()> {
+    warn_renamed_openai_env();
     let paths = Paths::for_dir(Path::new(dir))?;
     let (hub, accept) = server::start(&paths)?;
     eprintln!("collab: serving {} on {}", paths.root.display(), paths.sock.display());

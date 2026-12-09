@@ -302,10 +302,10 @@ def shot(binary, out, terminal, no_url_quotes=False):
             for opener, side in ((root / "xdg-open", "collab"), (root / "tern-bin" / "xdg-open", "tern")):
                 opener.write_text(f'#!/bin/sh\necho {side} >> "{root}/opened"\ncurl -fsS "$1" >/dev/null\nexit 1\n')
                 opener.chmod(0o700)
-            cmd = ["env", "-u", "COLLAB_NATIVE_TOKEN", f"PATH={root}:{env['PATH']}", f"HOME={root}",
+            cmd = ["env", "-u", "COLLAB_OPENAI_TOKEN", f"PATH={root}:{env['PATH']}", f"HOME={root}",
                    f"COLLAB_HOME={root / 'collab'}", "DISPLAY=:fake", "COLLAB_NO_UPDATE=1",
-                   f"COLLAB_AUTH_URL={server.url}", f"COLLAB_NATIVE_URL={server.url}/v1",
-                   "COLLAB_TSP=0" if terminal else "COLLAB_TSP=1", str(binary), "up", "--members", "ann,bob", "--model", "native/gpt-test"]
+                   f"COLLAB_AUTH_URL={server.url}", f"COLLAB_OPENAI_URL={server.url}/v1",
+                   "COLLAB_TSP=0" if terminal else "COLLAB_TSP=1", str(binary), "up", "--members", "ann,bob", "--model", "openai/gpt-test"]
             command = f"cd {shlex.quote(str(root))} && {shlex.join(cmd)}"
             profile = "terminal" if terminal else "tern-no-url-quotes" if no_url_quotes else "tern"
             clipboard_flow(root, out / profile, command, server, terminal, no_url_quotes)

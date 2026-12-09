@@ -1,5 +1,5 @@
 # The Context sheet after a restart (task 992), with
-# MODEL=native/gpt-6.2-sol: ann's turn goes to tokens.py's fake service;
+# MODEL=openai/gpt-6.2-sol: ann's turn goes to tokens.py's fake service;
 # collab starts again, and ann's row shows her saved last request before
 # she sends a new one. Plain waits once the sheet is open: settle's typing
 # would go to it

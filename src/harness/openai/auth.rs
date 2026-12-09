@@ -157,10 +157,9 @@ pub(super) fn credential_in(
     Ok(Credential::Api { key: saved.key, models: saved.models, from_env: false })
 }
 
-/// The environment variables for a fake service. They keep their names
-/// from before task 1040: the shot scripts and the pilot's proxy set them.
-const URL_VAR: &str = "COLLAB_NATIVE_URL";
-const TOKEN_VAR: &str = "COLLAB_NATIVE_TOKEN";
+/// The plan's loopback proxy and the fake service used in tests.
+const URL_VAR: &str = "COLLAB_OPENAI_URL";
+const TOKEN_VAR: &str = "COLLAB_OPENAI_TOKEN";
 
 pub(crate) fn api_catalog() -> Option<Vec<String>> {
     if std::env::var_os(URL_VAR).is_some() {

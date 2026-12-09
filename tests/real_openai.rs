@@ -429,13 +429,13 @@ mod live {
         let models = tmp.path().join("openai_models.json");
         let proxy = Proxy::start(service, 2, models.clone());
         let stop = AtomicBool::new(false);
-        // the member's start: GET COLLAB_NATIVE_URL/models, as models.rs
+        // the member's start: GET COLLAB_OPENAI_URL/models, as models.rs
         let mut res = http::get(&format!("{}/models", proxy.url), &[("Authorization", "Bearer secret")], &stop, Duration::from_secs(5)).unwrap();
         assert_eq!(res.status, 200);
         assert!(res.text(1 << 20).unwrap().contains("long prompt"), "the member has the answer whole");
         let record = std::fs::read_to_string(&models).unwrap();
         assert!(record.contains(r#""slug": "gpt-x""#) && record.contains(r#""context_window": 9"#) && !record.contains("long prompt"), "{record}");
-        // the member's URL: COLLAB_NATIVE_URL, then /responses
+        // the member's URL: COLLAB_OPENAI_URL, then /responses
         let url = format!("{}/responses", proxy.url);
         let mut res = http::post(&url, &[("Authorization", "Bearer secret")], b"{}", &[], &stop, Duration::from_secs(5)).unwrap();
         assert_eq!(res.status, 200);
@@ -572,7 +572,7 @@ mod live {
         // the one test here that reads the environment
         unsafe {
             std::env::set_var("CODEX_HOME", &codex);
-            std::env::set_var("COLLAB_NATIVE_URL", &proxy.url);
+            std::env::set_var("COLLAB_OPENAI_URL", &proxy.url);
         }
         let root = tmp.path().join("repo");
         std::fs::create_dir(&root).unwrap();

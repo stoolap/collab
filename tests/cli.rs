@@ -75,6 +75,26 @@ fn a_mistake_says_so_briefly() {
 }
 
 #[test]
+fn a_renamed_openai_environment_variable_warns_once_without_its_value() {
+    let renamed = ["COLLAB_NATIVE_URL", "COLLAB_NATIVE_TOKEN"];
+    for mask in 0..4 {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_collab"));
+        cmd.args(["up", "--not-an-option"]);
+        for (i, (name, value)) in renamed.iter().zip(["http://secret-test-url.invalid", "secret-test-token"]).enumerate() {
+            cmd.env_remove(name);
+            if mask & (1 << i) != 0 {
+                cmd.env(name, value);
+            }
+        }
+        let out = cmd.output().unwrap();
+        let err = String::from_utf8(out.stderr).unwrap();
+        let warning = "collab: Use COLLAB_OPENAI_URL and COLLAB_OPENAI_TOKEN. Collab ignores the old names.";
+        assert_eq!(err.lines().filter(|line| *line == warning).count(), usize::from(mask != 0), "{err}");
+        assert!(!err.contains("secret-test"));
+    }
+}
+
+#[test]
 fn a_second_collab_for_a_project_says_one_already_runs() {
     use std::io::BufRead;
     let home = tempfile::tempdir().unwrap();

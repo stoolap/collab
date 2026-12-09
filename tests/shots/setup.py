@@ -97,9 +97,9 @@ def shot(binary, out, front):
 
         def launch(group, args):
             home = root / group
-            cmd = ["env", "-u", "COLLAB_NATIVE_TOKEN", f"PATH={exe}", f"HOME={root}", f"COLLAB_HOME={home}",
+            cmd = ["env", "-u", "COLLAB_OPENAI_TOKEN", f"PATH={exe}", f"HOME={root}", f"COLLAB_HOME={home}",
                    "DISPLAY=:fake", "USER=person", "COLLAB_NO_UPDATE=1", f"COLLAB_AUTH_URL={server.url}",
-                   f"COLLAB_NATIVE_URL={server.url}/v1", f"COLLAB_TSP={int(front == 'tern')}", str(binary), *args]
+                   f"COLLAB_OPENAI_URL={server.url}/v1", f"COLLAB_TSP={int(front == 'tern')}", str(binary), *args]
             return home, cmd
 
         def run(case, actions, group="collab", args=()):

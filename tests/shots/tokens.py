@@ -1,5 +1,5 @@
 # tokens.py PORTFILE: a fake Responses service on 127.0.0.1 for the tokens
-# scenario. Each POST gets an answer whose usage the native member keeps;
+# scenario. Each POST gets an answer whose usage the OpenAI member keeps;
 # it writes its port to PORTFILE once it listens. No request leaves this
 # machine.
 import http.server

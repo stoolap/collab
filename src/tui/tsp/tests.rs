@@ -575,7 +575,7 @@ fn context_panel_cost() {
             measure("tern Context picker", &mut || drop(app.context_picker()));
             measure("tern tray", &mut || drop(app.tray("")));
             // two members on a task each: the card's task line (task 1034)
-            let held = "task 1030 (@alice) [part of 867] Wrapper'ı kaldırma 1/2 (874): Codex üyeleri yalnız native çalışsın\n\
+            let held = "task 1030 (@alice) [part of 867] Wrapper'ı kaldırma 1/2 (874): Codex üyeleri yalnız OpenAI ile çalışsın\n\
                 task 1034 (@bob) Tern üye kartı: görevli üyede yalnız görev numarası yazılsın, başlık yazılmasın";
             measure("tern tray, tasks held", &mut || drop(app.tray(held)));
         }

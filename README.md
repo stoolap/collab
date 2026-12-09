@@ -290,6 +290,10 @@ does not unset `OPENAI_API_KEY`. The same options work with `/logout` in
 collab. `collab login codex` and `collab logout codex` remain aliases for
 the ChatGPT commands.
 
+For local testing, `COLLAB_OPENAI_URL` sets a loopback proxy for the
+ChatGPT plan. `COLLAB_OPENAI_TOKEN` can set a test token for that proxy.
+These variables do not redirect requests made with an OpenAI API key.
+
 ### OpenAI token usage by task
 
 The group's `native_requests` table stores token counts and request

@@ -1,4 +1,4 @@
-# tonative.py PORTFILE: tokens.py's fake Responses service, so the native
+# toopenai.py PORTFILE: tokens.py's fake Responses service, so the OpenAI
 # member is signed in with a fake token
 import os
 import runpy

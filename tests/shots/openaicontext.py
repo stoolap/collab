@@ -1,4 +1,4 @@
-# nativerestart.py PORTFILE: tokens.py's fake Responses service
+# openaicontext.py PORTFILE: tokens.py's fake Responses service
 import os
 import runpy
 

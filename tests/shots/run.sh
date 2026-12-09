@@ -62,20 +62,20 @@ for scenario in "$@"; do
   plays=
   [ -d "$dir/$name" ] && plays="SHOTS_PLAYS='$dir/$name' SHOTS_DELAY='${SHOTS_DELAY:-0.3}' "
   # NAME.py: a fake Responses service on 127.0.0.1, which writes its port
-  # to a file; native members' requests go there with a fake token
-  native=
+  # to a file; OpenAI members' requests go there with a fake token
+  openai=
   if [ -f "$dir/$name.py" ]; then
     python3 -I "$dir/$name.py" "$tmp/port" &
     serve=$!
     # the loop's end kills it first: set -e must not end the trap there (task 969)
     trap 'kill $serve 2>/dev/null || :; rm -rf "$tmp" "$repo"' EXIT
     while [ ! -s "$tmp/port" ]; do sleep 0.1; done
-    native="COLLAB_NATIVE_URL=http://127.0.0.1:$(cat "$tmp/port")/v1 COLLAB_NATIVE_TOKEN=fake "
+    openai="COLLAB_OPENAI_URL=http://127.0.0.1:$(cat "$tmp/port")/v1 COLLAB_OPENAI_TOKEN=fake "
   fi
   # COLLAB_TSP=0 keeps collab off tern's own screen, in its terminal
   ui=
   [ "$UI" = terminal ] && ui="COLLAB_TSP=0 "
-  up="PATH='$SHOTS/bin':\$PATH ${plays}$native$ui$home '$COLLAB' up --members $members${MODEL:+ --model $MODEL}"
+  up="PATH='$SHOTS/bin':\$PATH ${plays}$openai$ui$home '$COLLAB' up --members $members${MODEL:+ --model $MODEL}"
   {
     echo ready
     echo "run \"cd '$repo' && $setup$up\""
@@ -95,6 +95,6 @@ for scenario in "$@"; do
     done < "$dir/$name.txt"
   } > "$tmp/$name.txt"
   tern shot "$tmp/$name.txt" --out "$out" --size "${SIZE:-1200x700}" --scale "${SCALE:-1}" --theme "${THEME:-dark}"
-  [ -n "$native" ] && kill $serve
+  [ -n "$openai" ] && kill $serve
   rm -rf "$tmp" "$repo"
 done

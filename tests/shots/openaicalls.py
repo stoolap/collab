@@ -1,5 +1,5 @@
-# nativecalls.py PORTFILE: a fake Responses service on 127.0.0.1 for the
-# nativecalls scenario (task 948). Its POSTs, in order, get a shell call, an
+# openaicalls.py PORTFILE: a fake Responses service on 127.0.0.1 for the
+# openaicalls scenario (task 948). Its POSTs, in order, get a shell call, an
 # apply_patch call, a collab post call, then a text answer; it writes its
 # port to PORTFILE once it listens. No request leaves this machine.
 import http.server

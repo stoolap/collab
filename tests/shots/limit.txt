@@ -1,4 +1,4 @@
-# The ChatGPT plan's usage limit (task 958), with MODEL=native/gpt-6.2-sol:
+# The ChatGPT plan's usage limit (task 958), with MODEL=openai/gpt-6.2-sol:
 # limit.py refuses ann's request with subscription_sharing_usage_limit_exceeded;
 # its failed line names the code and Manage usage, with Retry and no time
 # collab tries again at

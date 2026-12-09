@@ -3777,7 +3777,7 @@ fn a_post_has_no_line_of_whom_it_reached_and_a_done_task_says_what_it_took() {
 }
 
 #[test]
-fn a_done_task_keeps_the_native_requests_since_its_claim_as_tokens() {
+fn a_done_task_keeps_the_openai_requests_since_its_claim_as_tokens() {
     use crate::harness::openai::responses::Usage;
     use crate::store::{Ended, Request};
     let mut app = App::offline(&["alice"]);

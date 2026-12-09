@@ -2192,7 +2192,7 @@ fn a_codex_reviewers_read_names_the_changes_command_not_its_diff() {
     git(&["checkout", "-q", "main"]);
     let mut a = Client::join(&g, "alice");
     // Codex's compaction keeps a wake's text whole (Fable #7819 2.1): a
-    // native member's wake reads it as `read_for` makes it
+    // OpenAI member's wake reads it as `read_for` makes it
     let _b = Client::join(&g, "bob");
     a.call("task", json!({"title": "lexer"}));
     a.call("claim", json!({"id": 1}));

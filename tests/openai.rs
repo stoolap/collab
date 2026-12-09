@@ -236,14 +236,21 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     std::fs::create_dir_all(user.join(".claude")).unwrap();
     std::fs::write(user.join(".claude/CLAUDE.md"), "Fake user rule.").unwrap();
     unsafe { std::env::set_var("HOME", &user) };
+    let renamed = ["COLLAB_NATIVE_URL", "COLLAB_NATIVE_TOKEN"];
+    unsafe {
+        std::env::remove_var("COLLAB_OPENAI_URL");
+        std::env::remove_var("COLLAB_OPENAI_TOKEN");
+        std::env::set_var(renamed[0], "http://ignored.invalid/v1");
+        std::env::set_var(renamed[1], "ignored-fake-token");
+    }
     let not = collab::harness::openai::auth::login().err();
     assert_eq!(not.as_deref(), Some(collab::harness::openai::auth::NOT_SIGNED_IN));
     // a local url with no token (the pilot's proxy) takes the login too
-    unsafe { std::env::set_var("COLLAB_NATIVE_URL", &fake.url) };
+    unsafe { std::env::set_var("COLLAB_OPENAI_URL", &fake.url) };
     let not = collab::harness::openai::auth::login().err();
     assert_eq!(not.as_deref(), Some(collab::harness::openai::auth::NOT_SIGNED_IN));
     // a fake token whose requests go to the fake service
-    unsafe { std::env::set_var("COLLAB_NATIVE_TOKEN", "fake-token") };
+    unsafe { std::env::set_var("COLLAB_OPENAI_TOKEN", "fake-token") };
     let root = tmp.path().join("repo");
     std::fs::create_dir(&root).unwrap();
     let paths = Paths::new(root.clone(), tmp.path().join("sock"));
@@ -667,7 +674,7 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     // All earlier workers have stopped. The login and Responses routes
     // below are fake and use the same temporary home as the rest of the test.
     unsafe {
-        std::env::remove_var("COLLAB_NATIVE_TOKEN");
+        std::env::remove_var("COLLAB_OPENAI_TOKEN");
         std::env::set_var("COLLAB_AUTH_URL", fake.url.strip_suffix("/v1").unwrap());
     }
     relogin(&paths, &opts, &fake, &tmp.path().join("home"));

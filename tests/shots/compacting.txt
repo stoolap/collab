@@ -1,4 +1,4 @@
-# A native member compacting (task 1019), with MODEL=native/gpt-6.2-sol:
+# An OpenAI member compacting (task 1019), with MODEL=openai/gpt-6.2-sol:
 # ann's turn goes to compacting.py's fake service, then /compact @ann,
 # which the service holds 20 s: her card says compacting meanwhile
 type "@ann run the tests"
