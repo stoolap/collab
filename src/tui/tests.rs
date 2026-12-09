@@ -1444,53 +1444,72 @@ fn budget_cost() {
     println!("{}: {allocs} allocations, {bytes} bytes, {took:?} per call", if load { "load" } else { "budget" });
 }
 
-/// One member, alice, and its tasks, for the tests of task 1103: its
-/// notices kept as the server keeps them and shown, apart in time from
-/// its turns.
+/// Two members, alice and bob, and their tasks, for the tests of task
+/// 1103: the notices of the one acting (`me`, alice at first) kept as the
+/// server keeps them and shown, apart in time from its turns.
 struct Works {
     app: App,
+    /// The member acting: 0 alice, 1 bob.
+    me: usize,
     /// alice's spend in all.
     spent: f64,
-    /// Its spend at its first claim.
+    /// bob's.
+    bob: f64,
+    /// alice's spend at its first claim.
     first: Option<f64>,
 }
 
 impl Works {
     fn new(tasks: i64) -> Self {
-        let app = App::offline(&["alice"]);
+        let app = App::offline(&["alice", "bob"]);
         for n in 1..=tasks {
             app.hub.add_task(&format!("t{n}"), "carol", None, &[], i64::MAX, &mut String::new()).unwrap();
         }
-        Works { app, spent: 0.0, first: None }
+        Works { app, me: 0, spent: 0.0, bob: 0.0, first: None }
     }
 
-    /// A notice of `kind` about task `id`; "back" is bob's send-back.
+    /// A notice of `kind` about task `id` of the one acting, kept and
+    /// shown; "back" is carol's send-back, "fail" a rebase's failed check.
     fn notice(&mut self, kind: &str, id: i64) {
+        let p = self.keep(kind, id);
+        self.show(p);
+    }
+
+    /// The notice kept, not shown yet: it is shown after its turn ends.
+    fn keep(&mut self, kind: &str, id: i64) -> Posted {
         thread::sleep(Duration::from_millis(3));
+        let me = self.app.agents[self.me].name.clone();
         let (kind, about) = match kind {
-            "back" => ("review", About { whom: Some("alice".into()), ..About::of("bob", Some(id), Some("review.back")) }),
-            _ => (kind, About::of("alice", Some(id), None)),
+            "back" => ("review", About { whom: Some(me.clone()), ..About::of("carol", Some(id), Some("review.back")) }),
+            "fail" => ("check", About::of(&me, Some(id), Some("check.fail"))),
+            _ => (kind, About::of(&me, Some(id), None)),
         };
-        if kind == "claim" {
+        if kind == "claim" && self.me == 0 {
             self.first.get_or_insert(self.spent);
         }
         let body = format!("{kind} task {id}");
         let id = self.app.hub.notice_to(kind, &body, None, about.clone()).unwrap();
-        self.app.posted(Posted { id, author: SYSTEM.into(), kind: kind.into(), body, mentions: Vec::new(), about });
         thread::sleep(Duration::from_millis(3));
+        Posted { id, author: SYSTEM.into(), kind: kind.into(), body, mentions: Vec::new(), about }
+    }
+
+    fn show(&mut self, p: Posted) {
+        self.app.posted(p);
     }
 
     /// Its turn starts: notices come in it.
     fn turn(&mut self) {
-        self.app.agents[0].status = Status::Working;
+        self.app.agents[self.me].status = Status::Working;
     }
 
     /// Its turn ends with `cost` more spent and one request.
     fn end(&mut self, cost: f64) {
-        self.spent += cost;
-        self.app.agents[0].status = Status::Idle;
-        self.app.agent_event(0, AgentEvent::Used([1, 10, 0, 1]));
-        self.app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: self.spent, window: 0, error: String::new() });
+        let spent = if self.me == 0 { &mut self.spent } else { &mut self.bob };
+        *spent += cost;
+        let spent = *spent;
+        self.app.agents[self.me].status = Status::Idle;
+        self.app.agent_event(self.me, AgentEvent::Used([1, 10, 0, 1]));
+        self.app.agent_event(self.me, AgentEvent::TurnEnd { is_error: false, cost: spent, window: 0, error: String::new() });
     }
 
     /// collab starts again: it reads the parts back.
@@ -1499,11 +1518,11 @@ impl Works {
         self.app.reclaim();
     }
 
-    /// What each task alice holds or held has cost so far.
+    /// What each task alice or bob holds or held has cost so far.
     fn costs(&self) -> Vec<(i64, f64)> {
-        let given = |id| self.app.given.iter().filter(|g| g.0 == id).map(|g| g.1.spent(self.spent)).sum::<f64>();
-        let mut out: Vec<_> =
-            self.app.claims.iter().map(|(&id, c)| (id, c.earlier + c.owner.as_ref().map_or(0.0, |o| o.spent(self.spent)) + given(id))).collect();
+        let spent = |p: &Part| p.spent(if p.who == "alice" { self.spent } else { self.bob });
+        let given = |id| self.app.given.iter().filter(|g| g.0 == id).map(|g| spent(&g.1)).sum::<f64>();
+        let mut out: Vec<_> = self.app.claims.iter().map(|(&id, c)| (id, c.earlier + c.owner.as_ref().map_or(0.0, spent) + given(id))).collect();
         out.sort_by_key(|c| c.0);
         out
     }
@@ -1515,11 +1534,31 @@ impl Works {
         assert!(sum <= self.spent - self.first.unwrap_or(self.spent) + 1e-9, "{at}: {sum} of {} since {:?}: {:?}", self.spent, self.first, self.costs());
     }
 
-    /// The tasks' costs, then the same read back by a start.
+    /// The requests in the turns each task was worked on so far.
+    fn spans(&self) -> Vec<(i64, u64)> {
+        let now = chrono::Utc::now();
+        let mut out: Vec<_> = self
+            .app
+            .claims
+            .iter()
+            .map(|(&id, c)| {
+                let given = self.app.given.iter().filter(|g| g.0 == id).flat_map(|g| g.1.spans_to(now));
+                let all = c.spans.iter().cloned().chain(c.owner.iter().flat_map(|o| o.spans_to(now))).chain(given);
+                let n = all.map(|(who, from, to)| self.app.hub.read(|s| s.turns_between(&who, from, to)).unwrap()[0]).sum::<u64>();
+                (id, n)
+            })
+            .collect();
+        out.sort_by_key(|c| c.0);
+        out
+    }
+
+    /// The tasks' costs, then the same read back by a start, and the
+    /// same turns of each.
     fn read_back(&mut self) -> Vec<(i64, f64)> {
-        let live = self.costs();
+        let (live, turns) = (self.costs(), self.spans());
         self.restart();
         assert_eq!(self.costs(), live.iter().copied().filter(|c| c.1 > 0.0 || self.app.claims.contains_key(&c.0)).collect::<Vec<_>>());
+        assert_eq!(self.spans(), turns.iter().copied().filter(|c| c.1 > 0 || self.app.claims.contains_key(&c.0)).collect::<Vec<_>>());
         live
     }
 
@@ -1605,6 +1644,86 @@ fn a_claim_in_a_done_s_turn_starts_at_its_end() {
     assert_eq!(w.read_back(), [(1, 4.0), (2, 2.0)]);
 }
 
+/// A task given back and taken by another: its tokens are both owners'
+/// turns on it, as its dollars are; read back by a start, and with the
+/// new owner done before the give-back's turn ends (task 1103).
+#[test]
+fn a_task_handed_over_keeps_each_owner_s_tokens() {
+    for (restart, early) in [(false, false), (true, false), (false, true)] {
+        let mut w = Works::new(1);
+        w.turn();
+        w.notice("claim", 1);
+        w.end(1.0);
+        w.turn();
+        w.notice("drop", 1);
+        if !early {
+            w.end(2.0);
+        }
+        w.me = 1;
+        w.turn();
+        w.notice("claim", 1);
+        w.end(4.0);
+        if restart {
+            assert_eq!(w.read_back(), [(1, 7.0)]);
+        }
+        w.turn();
+        w.notice("done", 1);
+        w.end(1.0);
+        if early {
+            // alice's part is not ended: no cost and no tokens yet
+            assert_eq!(w.requests(1), None);
+            w.me = 0;
+            w.end(2.0);
+        }
+        // alice's claim and give-back turns, bob's claim and done turns
+        assert_eq!(w.requests(1), Some(4.0), "restart {restart}, early {early}");
+        let cost = w.app.hub.measured(|all| all.iter().find(|m| m.task == 1 && m.name == "cost").map(|m| m.last)).unwrap();
+        assert_eq!(cost, Some(8.0));
+    }
+}
+
+/// A give-back shown after its turn ended, as when the turn end comes
+/// first: the task it worked on before goes on from that turn's end,
+/// live and read back by a start alike (task 1103).
+#[test]
+fn a_give_back_shown_after_its_turn_is_that_turn_s() {
+    let mut w = Works::new(2);
+    w.turn();
+    w.notice("claim", 1);
+    w.end(1.0);
+    w.turn();
+    w.notice("claim", 2);
+    w.end(2.0);
+    w.turn();
+    let drop = w.keep("drop", 2);
+    w.end(4.0);
+    w.show(drop);
+    w.turn();
+    w.end(8.0);
+    assert_eq!(w.costs(), [(1, 9.0), (2, 6.0)]);
+    assert_eq!(w.read_back(), [(1, 9.0), (2, 6.0)]);
+}
+
+/// A rebase's failed check gives a finished task back to its owner as a
+/// send-back does: the one worked on, read back by a start alike (task
+/// 1103).
+#[test]
+fn a_failed_check_makes_its_task_the_one_worked_on() {
+    let mut w = Works::new(2);
+    w.turn();
+    w.notice("claim", 1);
+    w.end(1.0);
+    w.turn();
+    w.notice("done", 1);
+    w.notice("claim", 2);
+    w.end(2.0);
+    w.end(4.0);
+    w.notice("fail", 1);
+    w.end(8.0);
+    assert_eq!(w.costs(), [(1, 11.0), (2, 4.0)]);
+    assert_eq!(w.read_back(), [(1, 11.0), (2, 4.0)]);
+}
+
 /// Any order of claims, dones, send-backs, give-backs and turn ends:
 /// alice's tasks never cost more than it spent, and a start reads back
 /// what each cost (task 1103).
@@ -1621,8 +1740,9 @@ fn a_member_s_tasks_never_cost_more_than_it_spent() {
         for step in 0..40 {
             let pick = |v: &mut Vec<i64>, k: u64| v.remove(k as usize % v.len());
             // its own claim, done and give-back are tool calls in its
-            // turn; a send-back comes in a turn or between
-            match next(6) {
+            // turn, a give-back's notice shown in it or after its end; a
+            // send-back or a failed check comes in a turn or between
+            match next(8) {
                 0 if !free.is_empty() => {
                     let id = pick(&mut free, next(8));
                     w.turn();
@@ -1635,18 +1755,25 @@ fn a_member_s_tasks_never_cost_more_than_it_spent() {
                     w.notice("done", id);
                     review.push(id);
                 }
-                2 if !review.is_empty() => {
+                k @ (2 | 4) if !review.is_empty() => {
                     let id = pick(&mut review, next(8));
                     if next(2) == 0 {
                         w.turn();
                     }
-                    w.notice("back", id);
+                    w.notice(if k == 2 { "back" } else { "fail" }, id);
                     claimed.push(id);
                 }
                 3 if !claimed.is_empty() => {
                     let id = pick(&mut claimed, next(8));
                     w.turn();
                     w.notice("drop", id);
+                }
+                5 if !claimed.is_empty() => {
+                    let id = pick(&mut claimed, next(8));
+                    w.turn();
+                    let drop = w.keep("drop", id);
+                    w.end(1.0 + next(4) as f64);
+                    w.show(drop);
                 }
                 _ => w.end(1.0 + next(4) as f64),
             }

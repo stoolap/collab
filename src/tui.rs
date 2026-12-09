@@ -742,9 +742,9 @@ struct App {
     /// spend is known: the task and the part.
     given: Vec<(i64, Part)>,
     /// Dones priced but for a part in `given`: the task, the done's card
-    /// and post, and its owner's part and how it was paid (none: no
-    /// price).
-    due: Vec<(i64, usize, i64, Option<Priced>)>,
+    /// and post, its owner's part and how it was paid (none: no price),
+    /// and its owner's spans.
+    due: Vec<Due>,
     /// Each member's way to pay at its last look and how many times it
     /// changed (App::paid_now, task 1094).
     paying: HashMap<String, (Paid, u32)>,
@@ -845,10 +845,20 @@ struct Claim {
     earlier: f64,
     /// How those parts were paid; none before the first ends (task 1094).
     paid: Option<Paid>,
+    /// The turn ends between which the owners before worked on it, in
+    /// those parts: their tokens, as `earlier` is their dollars.
+    spans: Vec<Worked>,
     /// A part of an owner before has no price: the task's cost is not
     /// known.
     unknown: bool,
 }
+
+/// A member and two of its turn ends: what it used between them went to
+/// a task (task 1103).
+type Worked = (String, store::At, store::At);
+
+/// A done waiting on a part given back (App::due).
+type Due = (i64, usize, i64, Option<Priced>, Vec<Worked>);
 
 /// A part's dollars and how they were paid.
 type Priced = (f64, Paid);
@@ -910,6 +920,11 @@ impl Part {
             self.since += spent - waited;
             self.spans.push((at, None));
         }
+    }
+
+    /// Its spans, the one open to `to`.
+    fn spans_to(&self, to: store::At) -> impl Iterator<Item = Worked> + '_ {
+        self.spans.iter().map(move |&(from, upto)| (self.who.clone(), from, upto.unwrap_or(to)))
     }
 }
 
@@ -3009,6 +3024,16 @@ impl App {
             }
             return;
         }
+        // a failed check gives the task back to its owner, a rebase's too,
+        // which no review sends back
+        if p.kind == "check" {
+            if p.about.step.as_deref() == Some("check.fail")
+                && let (Some(owner), Some(id)) = (p.about.actor.as_deref(), p.about.task)
+            {
+                self.sent_back(owner, id);
+            }
+            return;
+        }
         let Some(who) = actor(p) else { return };
         let verb = match p.kind.as_str() {
             "claim" => "claimed task ",
@@ -3136,12 +3161,14 @@ impl App {
                 .entry(h.task)
                 .or_insert_with(|| Claim { at: h.at.and_then(|at| now.0.checked_sub((now.1 - at).to_std().ok()?)), ..Claim::default() });
             let mine = c.owner.as_mut().filter(|o| o.who == h.who);
-            let mut gave = false;
+            // a part given back ends with its turn: its tokens with it
+            let mut gave = None;
             match h.kind {
                 HeldKind::Claim => match mine {
                     Some(o) => (o.order, o.done) = (order, false),
-                    // how it paid then is not kept (task 1094)
-                    None => gave = c.owner.replace(Part::new(&h.who, before.0, (Paid::Unknown, 0), order)).is_some(),
+                    // how it paid then is not kept (task 1094); a give-back
+                    // not seen ends at this claim
+                    None => gave = c.owner.replace(Part::new(&h.who, before.0, (Paid::Unknown, 0), order)).zip(h.at),
                 },
                 HeldKind::Back => {
                     if let Some(o) = mine {
@@ -3155,9 +3182,13 @@ impl App {
                         o.order = order;
                     }
                 }
-                HeldKind::Drop => gave = c.owner.take_if(|o| o.who == h.who).is_some(),
+                // a turn not ended before this start: its part has no price
+                HeldKind::Drop => gave = c.owner.take_if(|o| o.who == h.who).map(|p| (p, h.after.map_or(now.1, |e| e.1))),
             }
-            *open.entry(h.task).or_default() += i64::from(gave);
+            if let Some((part, end)) = gave {
+                c.spans.extend(part.spans_to(end));
+                *open.entry(h.task).or_default() += 1;
+            }
             // a give-back's turn goes on as it was until its end
             if !leaves && h.kind != HeldKind::Drop {
                 self.work_on(&h.who, before);
@@ -3202,6 +3233,8 @@ impl App {
             return;
         }
         let now = self.paid_now(who);
+        // the turn end it ends at: its tokens to there
+        let at = self.turn_end(who, 0.0).1;
         let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.given).into_iter().partition(|g| g.1.who == who);
         self.given = rest;
         for (id, given) in mine {
@@ -3211,6 +3244,7 @@ impl App {
                     let paid = given.paid(now);
                     c.earlier += part;
                     c.paid = Some(c.paid.map_or(paid, |p| p.and(paid)));
+                    c.spans.extend(given.spans_to(at));
                     let _ = self.hub.add_cost_part(id, part, paid);
                 }
                 None => c.unknown = true,
@@ -3254,7 +3288,23 @@ impl App {
         let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.due).into_iter().partition(|w| w.0 == id);
         self.due = rest;
         let Some(c) = self.claims.get(&id).filter(|c| !c.unknown) else { return };
-        for (_, ix, post, own) in mine {
+        for (_, ix, post, own, spans) in mine {
+            // its tokens in the turns its owners worked on it, as its
+            // dollars: an OpenAI member's requests and the turns of Claude
+            // Code and Codex, as one sum when one moved between them
+            let sum = self.hub.read(|s| {
+                let mut sum = [0; 4];
+                for (who, from, to) in c.spans.iter().chain(&spans) {
+                    let (openai, turns) = (s.requests_between(who, *from, *to)?, s.turns_between(who, *from, *to)?);
+                    for k in 0..4 {
+                        sum[k] += openai[k] + turns[k];
+                    }
+                }
+                stoolap::Result::Ok(sum)
+            });
+            if let Ok(sum) = sum {
+                let _ = used(&self.hub, id, sum);
+            }
             let Some((own, paid)) = own else { continue };
             let (cost, paid) = (c.earlier + own, c.paid.map_or(paid, |p| p.and(paid)));
             // kept with the task too, to weigh a change to what members
@@ -3397,26 +3447,11 @@ impl App {
             // What one moved to a plan spent on the task before the move
             // is its part still.
             let Some(owner) = self.claims.get(&id).and_then(|c| c.owner.as_ref()).filter(|o| o.who == who) else { continue };
-            // its tokens in the turns it worked on it, as its dollars: an
-            // OpenAI member's requests and the turns of Claude Code and
-            // Codex, as one sum when it moved between them in the task
-            let to = at();
-            let spans: Vec<_> = owner.spans.iter().map(|&(from, upto)| (from, upto.unwrap_or(to))).collect();
+            // its turns on it so far: its tokens, kept with its dollars
+            // once the parts given back end
+            let spans = owner.spans_to(at()).collect();
             let own = part(owner, spent, on_plan).map(|own| (own, owner.paid(now)));
-            let sum = self.hub.read(|s| {
-                let mut sum = [0; 4];
-                for &(from, to) in &spans {
-                    let (openai, turns) = (s.requests_between(who, from, to)?, s.turns_between(who, from, to)?);
-                    for k in 0..4 {
-                        sum[k] += openai[k] + turns[k];
-                    }
-                }
-                stoolap::Result::Ok(sum)
-            });
-            if let Ok(sum) = sum {
-                let _ = used(&self.hub, id, sum);
-            }
-            self.due.push((id, ix, post, own));
+            self.due.push((id, ix, post, own, spans));
             if !self.given.iter().any(|g| g.0 == id) {
                 self.priced(id);
             }

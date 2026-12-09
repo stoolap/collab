@@ -54,16 +54,16 @@ macro_rules! held {
 }
 const HELD: &str = held!();
 /// The claims, give-backs, dones and send-backs of the tasks not finished,
-/// and of their owners' other tasks since the first of those claims
+/// and of every other task since the first of those claims: what each of
+/// their owners, now and before, worked on meanwhile
 /// (Session::held_claims). One read at a start: `messages` has no index
 /// on kind or task, so it scans it.
 const HELD_EVENTS: &str = concat!(
-    "SELECT task, kind, step, actor, whom, at FROM messages WHERE (kind IN ('claim', 'drop', 'done') OR step = 'review.back') AND (task IN (",
+    "SELECT task, kind, step, actor, whom, at FROM messages WHERE (kind IN ('claim', 'drop', 'done') OR step IN ('review.back', 'check.fail')) AND (task IN (",
     held!(),
-    ") OR ((actor IN (SELECT owner FROM tasks WHERE status IN ('claimed', 'review')) OR whom IN (SELECT owner FROM tasks WHERE status IN ('claimed', 'review'))) \
-     AND id >= (SELECT MIN(id) FROM messages WHERE kind = 'claim' AND task IN (",
+    ") OR id >= (SELECT MIN(id) FROM messages WHERE kind = 'claim' AND task IN (",
     held!(),
-    ")))) ORDER BY id"
+    "))) ORDER BY id"
 );
 
 fn move_openai_rows(table: &str) -> String {
@@ -1774,10 +1774,12 @@ impl Session {
                 ("claim", _) => HeldKind::Claim,
                 ("drop", _) => HeldKind::Drop,
                 ("done", _) => HeldKind::Done,
-                (_, "review.back") => HeldKind::Back,
+                // a failed check gives a task back as a review does
+                (_, "review.back" | "check.fail") => HeldKind::Back,
                 _ => continue,
             };
-            let who = if kind == HeldKind::Back { text(r, 4) } else { text(r, 3) };
+            // a review's goes to its owner; a check's is about its owner
+            let who = if text(r, 1) == "review" { text(r, 4) } else { text(r, 3) };
             held.push(HeldClaim { task: int(r, 0), kind, who: who.to_owned(), at: r.get(5).and_then(Value::as_timestamp), before: None, after: None });
         }
         rows.error().map_or(Ok(()), Err)?;
