@@ -21,8 +21,8 @@ impl App {
         if text.is_empty() {
             return;
         }
-        if harness::login::Provider::is_return_address(text) {
-            self.error(harness::login::CLOSED_ADDRESS.into());
+        if harness::sign_in::Provider::is_return_address(text) {
+            self.error(harness::sign_in::CLOSED_ADDRESS.into());
             return;
         }
         self.recall = None;
@@ -51,7 +51,7 @@ impl App {
                 self.logout_stop.store(true, Ordering::Relaxed);
                 self.quit = true;
             }
-            "/login" => match harness::login::Provider::named(rest) {
+            "/login" => match harness::sign_in::Provider::named(rest) {
                 Some(provider) => self.open_sign_in(provider),
                 None => self.info("Use /login openai to sign in with ChatGPT or save an API key.".into()),
             },
@@ -288,7 +288,7 @@ impl App {
             self.open_sign_in(provider);
             return;
         }
-        if let Some(provider) = model.and_then(harness::login::Provider::for_model)
+        if let Some(provider) = model.and_then(harness::sign_in::Provider::for_model)
             && self.api_catalog.is_none()
             && matches!(provider.ready(), Ok(false))
         {

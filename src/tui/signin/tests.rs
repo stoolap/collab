@@ -159,7 +159,7 @@ fn one_window_masks_paste_and_only_a_success_wakes_both_members() {
     assert_eq!(app.input.text(), "keep the draft");
     assert!(app.sign_in.is_none());
     assert!(app.sent.is_empty() && app.pasted.is_empty());
-    assert!(app.entries.iter().any(|e| e.text == crate::harness::login::CLOSED_ADDRESS));
+    assert!(app.entries.iter().any(|e| e.text == crate::harness::sign_in::CLOSED_ADDRESS));
     assert!(!app.entries.iter().any(|e| e.text.contains("HIDDEN") || e.detail.contains("HIDDEN")));
 }
 
@@ -178,7 +178,7 @@ fn a_late_multiline_return_address_does_not_reach_the_composer_or_history() {
         app.submit(paste);
         assert_eq!(app.input.text(), "keep the draft");
         assert!(app.sent.is_empty() && app.pasted.is_empty() && app.sign_in.is_none());
-        assert!(app.entries.iter().any(|e| e.text == crate::harness::login::CLOSED_ADDRESS));
+        assert!(app.entries.iter().any(|e| e.text == crate::harness::sign_in::CLOSED_ADDRESS));
         assert!(app.entries.iter().all(|e| !e.text.contains("HIDDEN") && !e.detail.contains("HIDDEN")));
     }
 }

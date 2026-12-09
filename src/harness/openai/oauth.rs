@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::harness::login::{AUTHORIZE, BadAddress, CALLBACK, PastedAddress, SignInEvent};
+use crate::harness::sign_in::{AUTHORIZE, BadAddress, CALLBACK, PastedAddress, SignInEvent};
 
 use super::auth::{Failure, Login, NOT_SIGNED_IN, local};
 use super::http;

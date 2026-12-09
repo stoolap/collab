@@ -129,7 +129,7 @@ const TAPE_TASKS: usize = 12;
 pub(super) enum Msg {
     /// First-run actions, before the group is open.
     Setup(setup::Action),
-    SignIn(crate::harness::login::Provider),
+    SignIn(crate::harness::sign_in::Provider),
     SignInAction(super::signin::Action),
     /// tern submits text into the composer.
     Send(String),

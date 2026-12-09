@@ -56,7 +56,7 @@ pub fn run(dir: &Path) -> std::io::Result<bool> {
     let off_path = exe.as_os_str() != "claude";
     let v = output(&exe, &["--version"], None).map(|(ok, v)| if off_path { (ok, format!("{} at {}", first(&v), exe.display())) } else { (ok, v) });
     let mut lines = claude(v, output(&exe, &["auth", "status"], None), key);
-    lines.push(chatgpt(crate::harness::login::Provider::Codex.ready()));
+    lines.push(chatgpt(crate::harness::sign_in::Provider::Codex.ready()));
     lines.push(openai_key(crate::harness::openai::api_key::configured()));
     lines.extend(git(output("git", &["--version"], None), output("git", &["rev-parse", "--verify", "HEAD"], Some(root)).is_some_and(|o| o.0), root));
     lines.extend(gh(output("gh", &["--version"], None), output("gh", &["auth", "status"], None).is_some_and(|o| o.0)));

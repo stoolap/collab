@@ -14,7 +14,7 @@
 
 //! An OpenAI member's login (task 933, semih #9295): a Sign in with ChatGPT
 //! token, which its requests carry to the Responses API at api.openai.com.
-//! `collab login codex` (task 932, login.rs) gives the token.
+//! `collab login codex` (task 932, oauth.rs) gives the token.
 
 use std::ffi::OsString;
 use std::sync::atomic::AtomicBool;
@@ -36,8 +36,8 @@ pub enum Failure {
 
 impl Failure {
     /// Why a member that failed so asks the user to sign in.
-    pub fn need(&self) -> crate::harness::login::Need {
-        use crate::harness::login::Need;
+    pub fn need(&self) -> crate::harness::sign_in::Need {
+        use crate::harness::sign_in::Need;
         if matches!(self, Self::SignIn(m) if m == NOT_SIGNED_IN) { Need::Missing } else { Need::Ended }
     }
 }
@@ -123,25 +123,25 @@ impl Login for Token {
 
 /// The login `collab login codex` keeps.
 pub fn signed_in() -> Result<Box<dyn Login>, Failure> {
-    Ok(Box::new(super::login::Signed::load()?))
+    Ok(Box::new(super::oauth::Signed::load()?))
 }
 
 /// The credential for billed API use or for the existing ChatGPT plan.
 /// Resolve this at the boundary, not again after a request fails.
 pub enum Credential {
-    Plan(Box<super::login::Signed>),
+    Plan(Box<super::oauth::Signed>),
     Api { key: super::api_key::ApiKey, models: Option<Vec<String>>, from_env: bool },
 }
 
 /// Find a credential for the official endpoint. This must not be used on
 /// the plan's proxy or test endpoint.
 pub fn credential() -> Result<Credential, Failure> {
-    credential_in(&super::api_key::home()?, super::login::Signed::before_api(), super::api_key::env)
+    credential_in(&super::api_key::home()?, super::oauth::Signed::before_api(), super::api_key::env)
 }
 
 pub(super) fn credential_in(
     home: &std::path::Path,
-    plan: Result<Option<super::login::Signed>, Failure>,
+    plan: Result<Option<super::oauth::Signed>, Failure>,
     env: impl FnOnce() -> Result<String, std::env::VarError>,
 ) -> Result<Credential, Failure> {
     if let Some(plan) = plan? {
@@ -259,7 +259,7 @@ fn untracked(credential: Result<Credential, Failure>) -> Loaded {
     })
 }
 
-pub(super) struct CurrentPlan(pub(super) Box<super::login::Signed>);
+pub(super) struct CurrentPlan(pub(super) Box<super::oauth::Signed>);
 
 impl Login for CurrentPlan {
     fn access(&mut self, stop: &AtomicBool) -> Result<String, Failure> {

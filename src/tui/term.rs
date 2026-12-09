@@ -348,7 +348,7 @@ impl App {
             Kind::Info if e.topic == "spawn models" => {
                 lines.push(Line::from(vec![pad(), Span::raw(e.text.clone())]));
                 // the sign-ins needed when it was said (task 1017)
-                for provider in e.detail.split(' ').filter_map(crate::harness::login::Provider::named) {
+                for provider in e.detail.split(' ').filter_map(crate::harness::sign_in::Provider::named) {
                     let mut line = Line::from(pad());
                     let (label, hit) = button(&line, provider.button(), Msg::SignIn(provider), lines.len());
                     line.spans.push(label);
@@ -363,7 +363,7 @@ impl App {
                 let said = if side { format!("@{}'s side answer failed", e.who) } else { format!("@{}'s turn failed", e.who) };
                 let at = e.text.split_once("; collab retries at ").filter(|_| e.topic == "failed").map(|(_, at)| format!(" · retries at {at}"));
                 // why gives way, so Retry stays on the line
-                let sign_in = (e.topic == "failed").then(|| crate::harness::login::Provider::in_error(&e.detail)).flatten();
+                let sign_in = (e.topic == "failed").then(|| crate::harness::sign_in::Provider::in_error(&e.detail)).flatten();
                 let room = body_w.saturating_sub(said.chars().count() + at.as_ref().map_or(0, |a| a.chars().count()) + 12);
                 first.push(Span::styled(said, Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)));
                 first.push(Span::styled(format!(" · {}", cut(&e.detail, room.saturating_sub(1))), dim));

@@ -22,7 +22,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 
 use super::auth::{Failure, Login, SERVICE};
-use super::{http, login};
+use super::{http, oauth};
 
 const FILE: &str = "openai-api-key.json";
 const MAX_MODELS: usize = 8 << 20;
@@ -145,7 +145,7 @@ pub struct Saved {
 
 impl Saved {
     pub(super) fn write(&self, home: &Path) -> Result<(), String> {
-        login::write_secret(home, FILE, self).map_err(|_| "Collab cannot save the OpenAI API key.".to_owned())
+        oauth::write_secret(home, FILE, self).map_err(|_| "Collab cannot save the OpenAI API key.".to_owned())
     }
 
     pub fn read(home: &Path) -> Result<Option<Self>, String> {

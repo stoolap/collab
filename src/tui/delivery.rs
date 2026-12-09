@@ -964,7 +964,7 @@ impl App {
             if about != 0 && self.agents[i].asked.iter().any(|(id, _)| *id == about) {
                 self.open_sign_in(provider);
                 if let Some(group) = self.sign_in.as_mut().filter(|g| g.window.provider == provider) {
-                    group.window.need = harness::login::Need::Missing;
+                    group.window.need = harness::sign_in::Need::Missing;
                 }
             }
             self.held.push((self.agents[i].name.clone(), about, text));

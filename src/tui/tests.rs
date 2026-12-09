@@ -6333,7 +6333,7 @@ fn a_member_spawned_on_a_model_is_kept_on_it() {
     let home = tempfile::tempdir().unwrap();
     let astra = Model { slug: "gpt-6.2-astra".into(), display_name: "GPT-6.2 Astra".into(), window: None, priority: None };
     // signed in first: a sign-in drops the list kept before it
-    harness::openai::login::sign_in_fake(home.path());
+    harness::openai::oauth::sign_in_fake(home.path());
     std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&[astra]).unwrap()).unwrap();
     models::HOME.set(Some(home.path().to_owned()));
     app.submit("/spawn carol openai/gpt-6.2-astra");
@@ -6367,7 +6367,7 @@ fn a_listed_openai_model_moves_a_member_to_openai_and_keeps_it_there() {
     let home = tempfile::tempdir().unwrap();
     let sol = Model { slug: "gpt-6.2-sol".into(), display_name: "GPT-6.2 Sol".into(), window: Some(500_000), priority: None };
     // signed in here, whatever this machine's sign-in is (task 1005)
-    harness::openai::login::sign_in_fake(home.path());
+    harness::openai::oauth::sign_in_fake(home.path());
     std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&[sol]).unwrap()).unwrap();
     models::HOME.set(Some(home.path().to_owned()));
     let dir = tempfile::tempdir().unwrap();
@@ -6409,7 +6409,7 @@ fn a_codex_thread_moves_to_openai_and_back() {
     use harness::openai::models::{self, Model};
     let home = tempfile::tempdir().unwrap();
     let sol = Model { slug: "gpt-6.2-sol".into(), display_name: "GPT-6.2 Sol".into(), window: Some(500_000), priority: None };
-    harness::openai::login::sign_in_fake(home.path());
+    harness::openai::oauth::sign_in_fake(home.path());
     std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&[sol]).unwrap()).unwrap();
     models::HOME.set(Some(home.path().to_owned()));
     let dir = tempfile::tempdir().unwrap();
@@ -6628,7 +6628,7 @@ fn a_wrapper_member_moves_to_openai_at_a_start_once() {
 /// wake opens no window; the first sign-in sends what waited, once.
 #[test]
 fn a_moved_member_waits_signed_out_for_the_first_sign_in() {
-    use harness::openai::{login::sign_in_fake, models};
+    use harness::openai::{models, oauth::sign_in_fake};
     let home = tempfile::tempdir().unwrap();
     models::HOME.set(Some(home.path().to_owned()));
     let mut app = App::offline(&["ann", "bob"]);
@@ -6692,7 +6692,7 @@ fn a_moved_member_off_the_plans_list_goes_on_its_default_once() {
     assert_eq!((models_of(&app), paths().openai_fit()), (terra.map(String::from).to_vec(), vec!["ann".to_owned()]));
     // a sign-in outside brings the plan's list: its default, not its
     // first, the slug sorted after
-    harness::openai::login::sign_in_fake(home.path());
+    harness::openai::oauth::sign_in_fake(home.path());
     write(&[model("gpt-6.2-sol", Some(2)), model("gpt-6-luna", Some(1)), model("gpt-6-astra", Some(1))]);
     // the picks cannot be kept: ann runs on the default, and waits on the
     // list (astra #11066)
@@ -6749,14 +6749,14 @@ fn wrapper_migration_requires_a_usable_sign_in() {
     };
     app.submit(switch); // typed command, without a catalog
     refused(&app, "No usable ChatGPT sign-in.");
-    harness::openai::login::sign_out_fake(home.path(), false); // permanently refused refresh
+    harness::openai::oauth::sign_out_fake(home.path(), false); // permanently refused refresh
     app.submit(switch);
     refused(&app, "No usable ChatGPT sign-in.");
     std::fs::write(home.path().join("codex-login.json"), b"malformed").unwrap();
     app.set_model(0, "openai/gpt-6.2-sol"); // stale picker selection
     refused(&app, "Cannot read the ChatGPT sign-in.");
 
-    harness::openai::login::sign_in_fake(home.path());
+    harness::openai::oauth::sign_in_fake(home.path());
     let sol = Model { slug: "gpt-6.2-sol".into(), display_name: "GPT-6.2 Sol".into(), window: Some(500_000), priority: None };
     std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&[sol]).unwrap()).unwrap();
     app.submit(switch);
@@ -6772,8 +6772,8 @@ fn wrapper_migration_requires_a_usable_sign_in() {
 /// window; signed in again, here or outside, each goes once.
 #[test]
 fn a_sign_out_stops_the_openai_members_and_keeps_what_comes_for_them() {
-    use harness::openai::login::{sign_in_fake, sign_out_fake};
     use harness::openai::models;
+    use harness::openai::oauth::{sign_in_fake, sign_out_fake};
     let home = tempfile::tempdir().unwrap();
     sign_in_fake(home.path());
     models::HOME.set(Some(home.path().to_owned()));
@@ -6820,7 +6820,7 @@ fn a_sign_out_stops_the_openai_members_and_keeps_what_comes_for_them() {
     // #10582; no process here, so the stop says it reached none)
     app.tell(0, 5, "[collab] #5 @bob wrote to you".into());
     assert_eq!(last(&app), "could not interrupt @ann: not running");
-    app.handle(Ev::SignedOut(harness::login::Provider::Codex, Ok("Signed out.".into())));
+    app.handle(Ev::SignedOut(harness::sign_in::Provider::Codex, Ok("Signed out.".into())));
     assert_eq!(last(&app), "codex: Signed out.");
     app.tell(1, 6, "[collab] #6 @ann wrote to you".into());
     assert!(app.sign_in.is_none());
@@ -6834,7 +6834,7 @@ fn a_sign_out_stops_the_openai_members_and_keeps_what_comes_for_them() {
     app.agents[0].status = Status::Working;
     // a wake's turn that asks for the sign-in opens none either
     let (reply, _rx) = mpsc::channel();
-    app.agent_event(0, AgentEvent::LoginNeeded(harness::login::Provider::Codex, harness::login::Need::Missing, reply));
+    app.agent_event(0, AgentEvent::LoginNeeded(harness::sign_in::Provider::Codex, harness::sign_in::Need::Missing, reply));
     assert!(app.sign_in.is_none());
     app.submit("/logout codex");
     assert_eq!(last(&app), "codex: not signed in.");
@@ -6853,7 +6853,7 @@ fn a_sign_out_stops_the_openai_members_and_keeps_what_comes_for_them() {
     // a sign-in that ended on its own is not the person's: 970's window
     sign_out_fake(home.path(), false);
     let (reply, _rx) = mpsc::channel();
-    app.agent_event(0, AgentEvent::LoginNeeded(harness::login::Provider::Codex, harness::login::Need::Ended, reply));
+    app.agent_event(0, AgentEvent::LoginNeeded(harness::sign_in::Provider::Codex, harness::sign_in::Need::Ended, reply));
     assert!(app.sign_in.is_some() && !app.agents[0].signed_out);
     models::HOME.set(None);
 }
@@ -6863,8 +6863,8 @@ fn a_sign_out_stops_the_openai_members_and_keeps_what_comes_for_them() {
 /// them: its watch on the record wakes it, and what waited goes once.
 #[test]
 fn a_sign_in_kept_outside_moves_the_members_with_no_message() {
-    use harness::openai::login::{sign_in_fake, sign_out_fake};
     use harness::openai::models;
+    use harness::openai::oauth::{sign_in_fake, sign_out_fake};
     let home = tempfile::tempdir().unwrap();
     sign_in_fake(home.path());
     models::HOME.set(Some(home.path().to_owned()));
@@ -6900,7 +6900,7 @@ fn a_sign_in_kept_outside_moves_the_members_with_no_message() {
             go.recv().unwrap();
         }
         models::HOME.set(Some(dir.clone()));
-        harness::login::Provider::Codex.changed_at()
+        harness::sign_in::Provider::Codex.changed_at()
     })
     .unwrap();
     let next = |app: &mut App| {
@@ -6933,8 +6933,8 @@ fn a_sign_in_kept_outside_moves_the_members_with_no_message() {
 /// and /stop @all ends its sign-out, the next one on a stop of its own.
 #[test]
 fn a_logout_reads_any_token_and_a_moved_member_works_again() {
-    use harness::openai::login::{sign_in_fake, sign_out_fake};
     use harness::openai::models;
+    use harness::openai::oauth::{sign_in_fake, sign_out_fake};
     let home = tempfile::tempdir().unwrap();
     models::HOME.set(Some(home.path().to_owned()));
     let mut app = App::offline(&["ann", "bob"]);
@@ -6991,7 +6991,7 @@ fn a_logout_reads_any_token_and_a_moved_member_works_again() {
 fn sign_state_cost() {
     use std::sync::atomic::Ordering::Relaxed;
     let home = tempfile::tempdir().unwrap();
-    harness::openai::login::sign_in_fake(home.path());
+    harness::openai::oauth::sign_in_fake(home.path());
     harness::openai::models::HOME.set(Some(home.path().to_owned()));
     let mut app = App::offline(&["ann"]);
     app.agents[0].model = Some("openai/gpt-6.2-sol".into());
@@ -7119,7 +7119,7 @@ fn an_openai_answer_s_plan_usage_is_on_the_card_and_in_spend() {
 /// account's refresh keeps it (astra #10848).
 #[test]
 fn another_account_s_sign_in_takes_the_plan_usage_a_refresh_keeps_it() {
-    use harness::openai::login::sign_in_fake_as;
+    use harness::openai::oauth::sign_in_fake_as;
     let home = tempfile::tempdir().unwrap();
     harness::openai::models::HOME.set(Some(home.path().to_owned()));
     sign_in_fake_as(home.path(), "acct-a");
@@ -7664,7 +7664,7 @@ fn a_member_not_running_moved_to_another_company_leaves_its_session() {
     use harness::openai::models::{self, Model};
     let home = tempfile::tempdir().unwrap();
     let listed = ["gpt-6.2-astra", "gpt-6-luna"].map(|m| Model { slug: m.into(), display_name: m.into(), window: None, priority: None });
-    harness::openai::login::sign_in_fake(home.path());
+    harness::openai::oauth::sign_in_fake(home.path());
     std::fs::write(home.path().join(models::FILE), serde_json::to_vec(&listed).unwrap()).unwrap();
     models::HOME.set(Some(home.path().to_owned()));
     app.submit("/model @alice openai/gpt-6.2-astra");

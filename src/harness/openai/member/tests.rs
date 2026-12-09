@@ -497,7 +497,7 @@ fn signing_in_with_an_api_key_does_not_resume_a_waiting_plan_request() {
 /// refused refresh: login's tests give its failure that need).
 #[test]
 fn a_sign_in_request_says_why() {
-    use crate::harness::login::Need;
+    use crate::harness::sign_in::Need;
     struct Fails(Failure);
     impl Login for Fails {
         fn access(&mut self, _: &AtomicBool) -> Result<String, Failure> {

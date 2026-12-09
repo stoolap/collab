@@ -44,7 +44,7 @@ impl App {
             Some(m) => {
                 // Signed-out catalogs have no OpenAI rows, but an explicit
                 // request still needs the sign-in refusal, not "unknown model".
-                if self.check_model_sign_in(i, harness::login::Provider::for_model(m)) {
+                if self.check_model_sign_in(i, harness::sign_in::Provider::for_model(m)) {
                     self.info(format!("/model @{name} {m}: not one of {}", models_shown(true)));
                 }
             }
@@ -64,7 +64,7 @@ impl App {
     }
 
     /// Check local sign-in state before changing a model or moving its thread.
-    fn check_model_sign_in(&mut self, i: usize, provider: Option<harness::login::Provider>) -> bool {
+    fn check_model_sign_in(&mut self, i: usize, provider: Option<harness::sign_in::Provider>) -> bool {
         let Some(provider) = provider else { return true };
         let ready = provider.ready();
         let a = &self.agents[i];
@@ -87,7 +87,7 @@ impl App {
         let m = m.as_str();
         let own = (m != "default").then_some(m);
         // The sign-in check must precede even the archival of older OpenAI turns.
-        let provider = own.or(self.opts.model.as_deref()).and_then(harness::login::Provider::for_model);
+        let provider = own.or(self.opts.model.as_deref()).and_then(harness::sign_in::Provider::for_model);
         if !self.check_model_sign_in(i, provider) {
             return;
         }
@@ -240,7 +240,7 @@ impl App {
         if self.openai_fit.is_empty() || harness::openai::auth::api_catalog().is_some() {
             return;
         }
-        let provider = harness::login::Provider::Codex;
+        let provider = harness::sign_in::Provider::Codex;
         let list = provider.models();
         let Some(default) = provider.default_of(&list) else { return };
         let prefix = harness::openai::member::FEATURES.prefix;
@@ -328,15 +328,15 @@ impl App {
     }
 
     /// The provider whose sign-in member `i` runs on: an OpenAI member's.
-    pub(super) fn provider_of(&self, i: usize) -> Option<harness::login::Provider> {
+    pub(super) fn provider_of(&self, i: usize) -> Option<harness::sign_in::Provider> {
         let a = &self.agents[i];
-        a.model.as_deref().or(self.opts.model.as_deref()).and_then(harness::login::Provider::for_model)
+        a.model.as_deref().or(self.opts.model.as_deref()).and_then(harness::sign_in::Provider::for_model)
     }
 
     /// Reads the kept sign-in into `sign_stamp`: the file read again only
     /// when it changed (fable #10529).
     pub(super) fn sign_read(&mut self) {
-        let p = harness::login::Provider::Codex;
+        let p = harness::sign_in::Provider::Codex;
         let stamp = Some(p.changed_at());
         let api_stamp = harness::openai::api_key::changed_at();
         if stamp != self.sign_stamp.0 || self.api_stamp != api_stamp {
@@ -375,9 +375,9 @@ impl App {
 
     /// The providers whose sign-in a picker and /spawn's usage offer: those
     /// with none that lets a member run, as last read (task 1017).
-    pub(super) fn sign_in_rows(&self) -> impl Iterator<Item = harness::login::Provider> + use<> {
+    pub(super) fn sign_in_rows(&self) -> impl Iterator<Item = harness::sign_in::Provider> + use<> {
         let ready = self.sign_stamp.2;
-        harness::login::Provider::ALL.into_iter().filter(move |_| !ready)
+        harness::sign_in::Provider::ALL.into_iter().filter(move |_| !ready)
     }
 
     /// The model pickers' rows: `model_rows`, those of a provider with no
@@ -388,7 +388,7 @@ impl App {
         let catalog: Vec<_> = api.into_iter().flatten().map(|m| (format!("openai/{m}"), String::new())).collect();
         let use_plan = ready && api.is_none();
         model_rows()
-            .filter(move |(m, _)| use_plan || harness::login::Provider::for_model(m).is_none())
+            .filter(move |(m, _)| use_plan || harness::sign_in::Provider::for_model(m).is_none())
             .chain(catalog)
             .chain(self.sign_in_rows().map(|p| (format!("login:{}", p.id()), p.button().to_owned())))
     }
@@ -477,7 +477,7 @@ impl App {
             }
             _ => {}
         }
-        let Some(provider) = harness::login::Provider::named(if rest == "openai --chatgpt" { "openai" } else { rest }) else {
+        let Some(provider) = harness::sign_in::Provider::named(if rest == "openai --chatgpt" { "openai" } else { rest }) else {
             return self.info("Use /logout openai to choose which credential to remove.".into());
         };
         // one at a time: a second would take the stop /stop @all gives the
@@ -528,7 +528,7 @@ impl App {
 
     /// /logout's sign-out ended: said, and the members move with what
     /// the sign-in is now (a failed one leaves it as it was).
-    pub(super) fn signed_out_ended(&mut self, provider: harness::login::Provider, got: Result<String, String>) {
+    pub(super) fn signed_out_ended(&mut self, provider: harness::sign_in::Provider, got: Result<String, String>) {
         self.logging_out = false;
         match got {
             Ok(said) => self.info(format!("{}: {said}", provider.id())),

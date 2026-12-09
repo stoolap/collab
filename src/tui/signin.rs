@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 
-use crate::harness::login::{BadAddress, Need, PastedAddress, Provider, SignInEvent, unwrapped};
+use crate::harness::sign_in::{BadAddress, Need, PastedAddress, Provider, SignInEvent, unwrapped};
 
 const WAIT: Duration = Duration::from_secs(600);
 const MAX_ADDRESS: usize = 16 * 1024;

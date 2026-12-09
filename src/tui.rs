@@ -132,7 +132,7 @@ enum Ev {
     /// /restart's build ended: its error output if it failed.
     Built(Result<(), String>),
     /// /logout's sign-out ended: what came of it, or why it failed.
-    SignedOut(harness::login::Provider, Result<String, String>),
+    SignedOut(harness::sign_in::Provider, Result<String, String>),
     /// The kept sign-in changed on disk, as another session or the CLI
     /// signed in or out: `watch_sign_in` saw it.
     SignChanged,
@@ -826,7 +826,7 @@ struct App {
     sign_who: Option<String>,
     /// /logout asked to confirm: for which provider, until when a second
     /// /logout of it signs out.
-    logout_ask: Option<(harness::login::Provider, Instant)>,
+    logout_ask: Option<(harness::sign_in::Provider, Instant)>,
     /// A sign-out under way stops when collab quits.
     logout_stop: Arc<AtomicBool>,
     /// A sign-out is under way: the OpenAI members count as signed out
@@ -1040,8 +1040,8 @@ fn model_ids() -> impl Iterator<Item = String> {
     model_rows().map(|(m, _)| m)
 }
 
-fn sign_in_choice(id: &str) -> Option<harness::login::Provider> {
-    harness::login::Provider::named(id.strip_prefix("login:")?)
+fn sign_in_choice(id: &str) -> Option<harness::sign_in::Provider> {
+    harness::sign_in::Provider::named(id.strip_prefix("login:")?)
 }
 
 /// Why no OpenAI model is listed, when none is: the plan's list comes
@@ -1207,7 +1207,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         LIGHT.store(light_ground(), std::sync::atomic::Ordering::Relaxed);
         read_keys(tx.clone())?;
     }
-    watch_sign_in(tx.clone(), SIGN_EVERY, || (harness::login::Provider::Codex.changed_at(), harness::openai::api_key::changed_at()))?;
+    watch_sign_in(tx.clone(), SIGN_EVERY, || (harness::sign_in::Provider::Codex.changed_at(), harness::openai::api_key::changed_at()))?;
     // a newer release, installed in the background, hourly till one is:
     // the restart seg then offers it
     if crate::update::automatic() {

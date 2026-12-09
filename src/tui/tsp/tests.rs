@@ -644,8 +644,8 @@ fn model_pickers_cost() {
 /// "Continue with ChatGPT"; with none kept, or signed out, all of them do.
 #[test]
 fn a_sign_in_is_offered_only_when_none_lets_a_member_run() {
-    use crate::harness::openai::login::{sign_in_fake, sign_out_fake};
     use crate::harness::openai::models;
+    use crate::harness::openai::oauth::{sign_in_fake, sign_out_fake};
     let home = tempfile::tempdir().unwrap();
     models::HOME.set(Some(home.path().to_owned()));
     let mut app = app();
@@ -655,7 +655,7 @@ fn a_sign_in_is_offered_only_when_none_lets_a_member_run() {
     // /spawn usage in tern's stream and in the terminal's; then whether the
     // four pickers list the plan's model (astra #10783)
     let mut offered = |app: &mut App| {
-        let button = crate::harness::login::Provider::Codex.button();
+        let button = crate::harness::sign_in::Provider::Codex.button();
         let row = "openai/gpt-6.2-sol";
         (app.panel, app.tern) = (None, false);
         app.key(KeyEvent::new(KeyCode::Char('o'), KeyModifiers::CONTROL));
@@ -2475,7 +2475,7 @@ fn model_switches_a_members_model_from_a_picker() {
 fn both_model_pickers_save_models_from_the_active_api_catalog() {
     let mut app = app();
     app.tern = true;
-    let api = crate::harness::login::Provider::Codex;
+    let api = crate::harness::sign_in::Provider::Codex;
     assert!(crate::harness::openai::models::kept().is_empty());
     app.sign_stamp = (Some(api.changed_at()), false, true);
     app.api_stamp = crate::harness::openai::api_key::changed_at();

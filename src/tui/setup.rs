@@ -30,8 +30,8 @@ use tern_sdk::{Input, Session, SurfaceOptions, ui};
 use super::signin;
 use super::tsp::Msg;
 use crate::doctor::{ClaudeStatus, probe_claude};
-use crate::harness::login::{Model, Provider};
 use crate::harness::openai::auth::{self, Credential};
+use crate::harness::sign_in::{Model, Provider};
 
 const TICK: Duration = Duration::from_millis(50);
 const TITLE: &str = "Set up collab";
@@ -75,7 +75,7 @@ impl OpenAi {
         match auth::credential() {
             Ok(Credential::Plan(plan)) if plan.allows_plan() => Self::Plan,
             Ok(Credential::Api { models, .. }) => Self::Api(models),
-            Err(error) if error.need() == crate::harness::login::Need::Missing => Self::Missing,
+            Err(error) if error.need() == crate::harness::sign_in::Need::Missing => Self::Missing,
             _ => Self::Unavailable,
         }
     }
@@ -580,7 +580,7 @@ mod tests {
 
     #[test]
     fn setup_selects_the_catalog_of_the_local_credential() {
-        use crate::harness::openai::{api_key::TEST_ENV, login::sign_in_fake, login::sign_out_fake, models::HOME};
+        use crate::harness::openai::{api_key::TEST_ENV, models::HOME, oauth::sign_in_fake, oauth::sign_out_fake};
         let home = tempfile::tempdir().unwrap();
         HOME.set(Some(home.path().to_owned()));
         assert!(matches!(OpenAi::here(), OpenAi::Missing), "the user's own key never reaches a test");

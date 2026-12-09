@@ -35,7 +35,7 @@ use super::rollout;
 use super::turn::{Answered, Live, Member, Settings, WEB, item};
 use super::{Call, Output, Tools};
 use crate::agents::AgentEvent;
-use crate::harness::login::Provider;
+use crate::harness::sign_in::Provider;
 use crate::harness::{Answer, Features, Harness, Launch, SideAnswer, SideQuestion, SideRun, Started, Turn};
 use crate::store::{self, Session};
 

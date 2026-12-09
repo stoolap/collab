@@ -18,8 +18,8 @@
 //! collab reads alone.
 
 pub mod claude;
-pub mod login;
 pub mod openai;
+pub mod sign_in;
 
 use std::io::{self, BufRead, BufReader};
 use std::path::Path;

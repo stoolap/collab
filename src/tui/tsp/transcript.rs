@@ -395,7 +395,7 @@ impl App {
                     .child(ui::icon("x-circle").key("icon"))
                     .child(ui::text(head).key("head").prop("grow", 1));
                 row = match e.topic.as_str() {
-                    "failed" if let Some(provider) = crate::harness::login::Provider::in_error(&e.detail) => row
+                    "failed" if let Some(provider) = crate::harness::sign_in::Provider::in_error(&e.detail) => row
                         .child(ui::button(provider.button()).key("sign-in").on_click(Msg::SignIn(provider)))
                         .child(ui::button("Retry").key("retry").on_click(Msg::Retry(i))),
                     "failed" | "btw failed" => row.child(ui::button("Retry").key("retry").on_click(Msg::Retry(i))),
@@ -407,7 +407,10 @@ impl App {
                 .key(i)
                 .child(ui::text(e.text.clone()).key("usage"))
                 .children(
-                    e.detail.split(' ').filter_map(crate::harness::login::Provider::named).map(|p| ui::button(p.button()).key(p.id()).on_click(Msg::SignIn(p))),
+                    e.detail
+                        .split(' ')
+                        .filter_map(crate::harness::sign_in::Provider::named)
+                        .map(|p| ui::button(p.button()).key(p.id()).on_click(Msg::SignIn(p))),
                 )
                 .into(),
             // the color is the span's: tern draws no text's tone in the stream;

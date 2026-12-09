@@ -363,14 +363,14 @@ fn main() -> ExitCode {
         Some("login") if matches!(args.get(1).map(String::as_str), Some("codex" | "openai"))
             && (args.len() == 2 || args[2..] == ["--no-browser"]) => {
             let stop = std::sync::atomic::AtomicBool::new(false);
-            collab::harness::openai::login::sign_in(&mut std::io::stdout(), args.len() == 2, &stop).map_err(bad)
+            collab::harness::openai::oauth::sign_in(&mut std::io::stdout(), args.len() == 2, &stop).map_err(bad)
         }
         Some("logout") if args[1..] == ["openai", "--api-key"] => {
             collab::harness::openai::api_key::remove_here().map(|note| println!("{note}")).map_err(bad)
         }
         Some("logout") if args[1..] == ["codex"] || args[1..] == ["openai", "--chatgpt"] => {
             let stop = std::sync::atomic::AtomicBool::new(false);
-            collab::harness::openai::login::sign_out(&mut std::io::stdout(), &stop).map_err(bad)
+            collab::harness::openai::oauth::sign_out(&mut std::io::stdout(), &stop).map_err(bad)
         }
         Some("doctor") if args.len() <= 2 => doctor(args.get(1).map_or(".", String::as_str)),
         Some("retention") => retention(&args[1..]),

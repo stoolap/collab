@@ -99,8 +99,8 @@ impl App {
                 self.cast();
             }
             Msg::Send(text) => {
-                if crate::harness::login::Provider::is_return_address(&text) {
-                    self.error(crate::harness::login::CLOSED_ADDRESS.into());
+                if crate::harness::sign_in::Provider::is_return_address(&text) {
+                    self.error(crate::harness::sign_in::CLOSED_ADDRESS.into());
                     return fx;
                 }
                 self.input.set(text);
@@ -109,8 +109,8 @@ impl App {
             // a click placing the caret, or a selection typed over; one
             // measured on text that has changed since is stale
             Msg::Edit(from, to, text, cursor, len) => {
-                if crate::harness::login::Provider::is_return_address(&text) {
-                    self.error(crate::harness::login::CLOSED_ADDRESS.into());
+                if crate::harness::sign_in::Provider::is_return_address(&text) {
+                    self.error(crate::harness::sign_in::CLOSED_ADDRESS.into());
                     return fx;
                 }
                 if len == self.input.text().encode_utf16().count() {
