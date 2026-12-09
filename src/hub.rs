@@ -38,6 +38,28 @@ pub struct Hub {
     listener: Mutex<Option<Sender<Posted>>>,
     /// collab is shutting down: members that leave keep what they hold.
     stopping: AtomicBool,
+    /// Admission for work that can run after the screen stops.
+    work: Mutex<WorkState>,
+    drained: Condvar,
+}
+
+#[derive(Default)]
+struct WorkState {
+    closed: bool,
+    active: usize,
+}
+
+/// Held across an admitted job, but never across an idle socket read.
+pub(crate) struct Work<'a>(&'a Hub);
+
+impl Drop for Work<'_> {
+    fn drop(&mut self) {
+        let mut state = self.0.work.lock().unwrap_or_else(|e| e.into_inner());
+        state.active -= 1;
+        if state.closed && state.active == 0 {
+            self.0.drained.notify_all();
+        }
+    }
 }
 
 /// A message as it was posted, for the listener.
@@ -230,6 +252,8 @@ impl Hub {
             wake: Condvar::new(),
             listener: Mutex::new(None),
             stopping: AtomicBool::new(false),
+            work: Mutex::new(WorkState::default()),
+            drained: Condvar::new(),
         })
     }
 
@@ -280,7 +304,7 @@ impl Hub {
         let counted = st.roster.is_none();
         drop(st);
         self.wake.notify_all();
-        if counted {
+        if counted && let Some(_work) = self.admit() {
             let _ = self.settle_polls();
         }
     }
@@ -644,6 +668,43 @@ impl Hub {
         self.stopping.load(Ordering::Acquire)
     }
 
+    pub(crate) fn admit(&self) -> Option<Work<'_>> {
+        let mut state = self.work.lock().unwrap_or_else(|e| e.into_inner());
+        if state.closed {
+            return None;
+        }
+        state.active += 1;
+        Some(Work(self))
+    }
+
+    pub(crate) fn stop_work(&self) {
+        {
+            let mut state = self.work.lock().unwrap_or_else(|e| e.into_inner());
+            if state.closed {
+                return;
+            }
+            state.closed = true;
+            self.stop();
+        }
+        self.drained.notify_all();
+        self.listener.lock().unwrap_or_else(|e| e.into_inner()).take();
+        // Synchronize with the waiter checking its predicate before it sleeps.
+        let _state = self.lock();
+        self.wake.notify_all();
+    }
+
+    /// False when shutdown interrupted the timer.
+    pub(crate) fn work_delay(&self, timeout: Duration) -> bool {
+        let state = self.work.lock().unwrap_or_else(|e| e.into_inner());
+        let (state, _) = self.drained.wait_timeout_while(state, timeout, |s| !s.closed).unwrap_or_else(|e| e.into_inner());
+        !state.closed
+    }
+
+    pub(crate) fn drain_work(&self) {
+        let state = self.work.lock().unwrap_or_else(|e| e.into_inner());
+        drop(self.drained.wait_while(state, |s| s.active != 0).unwrap_or_else(|e| e.into_inner()));
+    }
+
     /// Inserts a message, records whom it mentions and wakes them.
     pub fn post(&self, author: &str, kind: &str, body: &str) -> stoolap::Result<i64> {
         Ok(self.insert(author, kind, body, i64::MAX, None, None, &About::default())?.expect("never behind"))
@@ -767,7 +828,7 @@ impl Hub {
         let mut pause = st.restarting.then(|| Instant::now() + RESTART_PAUSE.min(timeout));
         loop {
             let s = &st.agents[slot];
-            if s.cancelled >= nr {
+            if s.cancelled >= nr || self.is_stopping() {
                 return Woke::Cancelled;
             }
             if st.restarting {

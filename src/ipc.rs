@@ -20,6 +20,18 @@ pub fn connect(path: &Path) -> io::Result<Stream> {
     return Stream::connect(pipe(path).to_ns_name::<GenericNamespaced>()?);
 }
 
+/// Interrupts a blocking accept. Do not wait indefinitely for a pipe instance.
+pub(crate) fn wake_accept(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    return connect(path).map(drop);
+    #[cfg(windows)]
+    return interprocess::local_socket::ConnectOptions::new()
+        .name(pipe(path).to_ns_name::<GenericNamespaced>()?)
+        .wait_mode(interprocess::ConnectWaitMode::Timeout(std::time::Duration::from_secs(1)))
+        .connect_sync()
+        .map(drop);
+}
+
 /// Listens at `path`; on Unix an `AddrInUse` error when its file is there.
 pub fn bind(path: &Path) -> io::Result<Listener> {
     #[cfg(unix)]

@@ -65,9 +65,62 @@ fn other(e: impl std::fmt::Display) -> io::Error {
     io::Error::other(e.to_string())
 }
 
+/// Owns the listener, scheduler and database close. Idle client threads
+/// are not joined: they must acquire admission again before using the DB.
+pub struct Server {
+    hub: Arc<Hub>,
+    db: Database,
+    socket: std::path::PathBuf,
+    accept: thread::JoinHandle<()>,
+    due: thread::JoinHandle<()>,
+    accept_woken: bool,
+}
+
+impl Server {
+    pub fn join(self) -> thread::Result<()> {
+        self.accept.join()
+    }
+
+    /// Stops server work. In-process DB users outside the server must
+    /// also stop before the owner calls `close`.
+    pub fn stop(&mut self) -> io::Result<()> {
+        self.hub.stop_work();
+        if !self.accept_woken && !self.accept.is_finished() {
+            if let Err(e) = ipc::wake_accept(&self.socket)
+                && !self.accept.is_finished()
+            {
+                return Err(other(format!("wake listener at {}: {e}", self.socket.display())));
+            }
+            self.accept_woken = true;
+        }
+        Ok(())
+    }
+
+    pub fn close(mut self) -> io::Result<()> {
+        let wake = self.stop();
+        // A missing socket path can leave accept blocked. Its closed gate
+        // prevents DB access even if the listener cannot be joined.
+        let accept = wake.and_then(|()| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(1);
+            while !self.accept.is_finished() {
+                if std::time::Instant::now() >= deadline {
+                    return Err(other("listener did not stop after wake"));
+                }
+                thread::sleep(Duration::from_millis(1));
+            }
+            self.accept.join().map_err(|_| other("listener panicked during shutdown"))
+        });
+        let due = self.due.join();
+        self.hub.drain_work();
+        self.db.close().map_err(other)?;
+        accept?;
+        due.map_err(|_| other("scheduler panicked during shutdown"))
+    }
+}
+
 /// Opens the database, binds the socket and serves connections on a
 /// background thread. Returns once the socket accepts connections.
-pub fn start(paths: &Paths) -> io::Result<(Arc<Hub>, thread::JoinHandle<()>)> {
+pub fn start(paths: &Paths) -> io::Result<(Arc<Hub>, Server)> {
     crate::proc::raise_file_limit();
     paths.make_data()?;
     // which project the data is of, read as `ls ~/.collab/*/*/root`
@@ -91,28 +144,45 @@ pub fn start(paths: &Paths) -> io::Result<(Arc<Hub>, thread::JoinHandle<()>)> {
     // a scheduled task comes on the board at its time; one whose time
     // passed while collab was not running, at once
     let due = hub.clone();
-    thread::Builder::new().name("due".into()).spawn(move || {
+    let due = thread::Builder::new().name("due".into()).spawn(move || {
         loop {
-            if let Err(e) = due.fire_due(chrono::Local::now().timestamp()) {
-                crate::log!("collab: scheduled tasks: {e}");
+            {
+                let Some(_work) = due.admit() else { break };
+                if let Err(e) = due.fire_due(chrono::Local::now().timestamp()) {
+                    crate::log!("collab: scheduled tasks: {e}");
+                }
             }
-            thread::sleep(Duration::from_secs(15));
+            if !due.work_delay(Duration::from_secs(15)) {
+                break;
+            }
         }
     })?;
     let served = hub.clone();
-    let accept = thread::Builder::new().name("accept".into()).spawn(move || {
+    let served_db = db.clone();
+    let accept = match thread::Builder::new().name("accept".into()).spawn(move || {
         let hub = served;
         for stream in listener.incoming() {
+            if hub.is_stopping() {
+                break;
+            }
             let Ok(stream) = stream else { continue };
-            let (hub, db, root, data) = (hub.clone(), db.clone(), root.clone(), data.clone());
+            let (hub, db, root, data) = (hub.clone(), served_db.clone(), root.clone(), data.clone());
             let _ = thread::Builder::new().name("conn".into()).spawn(move || {
                 if let Err(e) = serve(hub, db, root, data, stream) {
                     crate::log!("collab: connection: {e}");
                 }
             });
         }
-    })?;
-    Ok((hub, accept))
+    }) {
+        Ok(accept) => accept,
+        Err(e) => {
+            hub.stop_work();
+            let _ = due.join();
+            hub.drain_work();
+            return Err(e);
+        }
+    };
+    Ok((hub.clone(), Server { hub, db, socket: paths.sock.clone(), accept, due, accept_woken: false }))
 }
 
 /// Why a second collab for the same project does not start, and what to do,
@@ -232,9 +302,11 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
     if !hub.may_join(name) {
         return Err(other(format!("@{name} is not one of the members")));
     }
+    let Some(joining) = hub.admit() else { return Ok(()) };
     let session = Session::new(db).map_err(other)?;
     if mode == "btw" {
-        return serve_btw(&session, name, reader, stream);
+        drop(joining);
+        return serve_btw(&hub, &session, name, reader, stream);
     }
     let (_, seen) = session.join(name).map_err(other)?;
     let Some(slot) = hub.join(name) else {
@@ -242,7 +314,7 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
     };
     let seen = hub.start_seen(slot, seen);
     let conn = Arc::new(Conn {
-        hub,
+        hub: hub.clone(),
         session,
         root,
         data,
@@ -264,6 +336,7 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
             crate::log!("collab: announcing @{name}: {e}");
         }
     }
+    drop(joining);
 
     let (jobs, rx) = mpsc::channel::<WaitJob>();
     let waiter = {
@@ -287,7 +360,10 @@ fn serve(hub: Arc<Hub>, db: Database, root: Arc<Path>, data: Arc<Path>, stream: 
             continue;
         }
         b.out.clear();
-        conn.handle(&line, &jobs, &mut b);
+        {
+            let Some(_work) = hub.admit() else { break Ok(()) };
+            conn.handle(&line, &jobs, &mut b);
+        }
         if !b.out.is_empty() {
             conn.write(&b.out);
         }
@@ -312,6 +388,7 @@ impl Local {
     /// Member `name` joins. Its read is a Codex member's: a change to
     /// review comes as its git command, as compaction keeps no tool output.
     pub fn join(hub: Arc<Hub>, paths: &Paths, name: &str) -> io::Result<Local> {
+        let _work = hub.admit().ok_or_else(|| other("collab is closing"))?;
         if !hub.may_join(name) {
             return Err(other(format!("@{name} is not one of the members")));
         }
@@ -322,7 +399,7 @@ impl Local {
         };
         let seen = hub.start_seen(slot, seen);
         let conn = Conn {
-            hub,
+            hub: hub.clone(),
             session,
             root: paths.root.clone().into(),
             data: paths.data.clone().into(),
@@ -342,6 +419,7 @@ impl Local {
     /// whether it is an error. It waits for nothing: `wait` is refused.
     /// `stop` set (the member's /stop) stops a fetch it waits on.
     pub fn call(&mut self, name: &str, args: Option<&RawValue>, id: &str, stop: &AtomicBool) -> (String, bool) {
+        let Some(_work) = self.conn.hub.admit() else { return ("Collab is closing.".into(), true) };
         let b = &mut self.b;
         b.text.clear();
         let ok = match self.conn.tool(Call { name, arguments: args }, id, None, Some(stop), b) {
@@ -443,7 +521,7 @@ fn standing(session: &Session, out: &mut String, room: usize) {
 /// fork joins nothing: no slot, no join or leave, so the member's tasks,
 /// reviews and read position stay; a tool call is refused, the fork runs
 /// none.
-fn serve_btw(session: &Session, name: &str, mut reader: BufReader<Stream>, mut stream: Stream) -> io::Result<()> {
+fn serve_btw(hub: &Hub, session: &Session, name: &str, mut reader: BufReader<Stream>, mut stream: Stream) -> io::Result<()> {
     let mut line = Vec::new();
     let mut b = Bufs::new();
     loop {
@@ -455,7 +533,10 @@ fn serve_btw(session: &Session, name: &str, mut reader: BufReader<Stream>, mut s
         let Some(method) = msg.method else { continue };
         b.out.clear();
         match method {
-            "initialize" => initialize(session, name, true, msg.id, msg.params, &mut b),
+            "initialize" => {
+                let Some(_work) = hub.admit() else { return Ok(()) };
+                initialize(session, name, true, msg.id, msg.params, &mut b);
+            }
             "ping" => mcp::result(&mut b.out, msg.id, "{}"),
             "tools/list" => mcp::result(&mut b.out, msg.id, &mcp::tools(true, false)),
             "tools/call" => mcp::tool_text(&mut b.out, msg.id.map_or("null", RawValue::get), "a side question runs no tool", true),
@@ -476,21 +557,21 @@ fn cli(hub: &Hub, db: Database, root: &Path, cmd: &str, mut reader: BufReader<St
     let (name, cmd, arg) = (it.next().unwrap_or(""), it.next().unwrap_or(""), it.next().unwrap_or(""));
     let person = hub.person().unwrap_or_else(|| name.to_owned());
     let mut out = String::new();
+    let mut body = String::new();
+    if cmd == "say" && hub::valid_name(&person) {
+        // Read outside admission. An incomplete body must not hold the DB open.
+        match arg.parse::<u64>() {
+            Ok(n) => _ = io::Read::read_to_string(&mut io::Read::take(&mut reader, n), &mut body)?,
+            Err(_) => _ = io::Read::read_to_string(&mut reader, &mut body)?,
+        }
+    }
+    let Some(work) = hub.admit() else { return stream.write_all(b"error: collab is closing") };
     let done = match cmd {
         _ if !hub::valid_name(&person) => Err(format!("{person:?} is not a name: use 1 to 32 of a-z 0-9 _ -")),
-        "say" => {
-            // its length in arg (a named pipe has no end of writing); an
-            // older collab's say goes to the end of the stream
-            let mut body = String::new();
-            match arg.parse::<u64>() {
-                Ok(n) => _ = io::Read::read_to_string(&mut io::Read::take(&mut reader, n), &mut body)?,
-                Err(_) => _ = io::Read::read_to_string(&mut reader, &mut body)?,
-            }
-            match body.trim() {
-                "" => Err("nothing to say".into()),
-                body => hub.post(&person, "say", body).map(|id| _ = write!(out, "#{id}")).map_err(|e| e.to_string()),
-            }
-        }
+        "say" => match body.trim() {
+            "" => Err("nothing to say".into()),
+            body => hub.post(&person, "say", body).map(|id| _ = write!(out, "#{id}")).map_err(|e| e.to_string()),
+        },
         "read" => match arg {
             "" => Ok(READ_DEFAULT),
             n => n.parse::<i64>().ok().filter(|n| *n > 0).ok_or_else(|| format!("{n:?} is not a count")),
@@ -513,6 +594,7 @@ fn cli(hub: &Hub, db: Database, root: &Path, cmd: &str, mut reader: BufReader<St
     if let Err(e) = done {
         out = format!("error: {e}");
     }
+    drop(work);
     stream.write_all(out.as_bytes())
 }
 
@@ -2075,12 +2157,15 @@ impl Conn {
             }
             _ => {}
         }
-        let ok = match self.digest(&mut b.text) {
-            Ok(()) => true,
-            Err(e) => {
-                b.text.clear();
-                let _ = write!(b.text, "database error: {e}");
-                false
+        let ok = {
+            let Some(_work) = self.hub.admit() else { return };
+            match self.digest(&mut b.text) {
+                Ok(()) => true,
+                Err(e) => {
+                    b.text.clear();
+                    let _ = write!(b.text, "database error: {e}");
+                    false
+                }
             }
         };
         b.out.clear();
@@ -2094,6 +2179,7 @@ impl Conn {
     /// connection drops on a /rewind or a crash and it comes back: only
     /// the person's /kill takes it (`give_back`).
     fn leave(&self, b: &mut Bufs) {
+        let Some(_work) = self.hub.admit() else { return };
         if let Err(e) = self.session.set_seen(&self.name, self.seen()) {
             crate::log!("collab: storing @{}'s read position: {e}", self.name);
         }
@@ -2616,6 +2702,7 @@ fn run_check(
     hub.check_start(id, &commit);
     thread::spawn(move || {
         let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(_work) = hub.admit() else { return };
         let short = &commit[..commit.len().min(7)];
         let dir = data.join("checks").join(format!("{id}-{short}"));
         let d = dir.to_string_lossy().into_owned();
@@ -2632,13 +2719,13 @@ fn run_check(
         let run = match git(&root, &["worktree", "add", "--detach", "--force", &d, &commit]) {
             None => Err(format!("git worktree add {d} {short} failed")),
             Some(_) => {
-                let mut run = run_limited(&dir, cmd, &data.join("check-target"), CHECK_LIMIT);
+                let mut run = run_limited(&dir, cmd, &data.join("check-target"), CHECK_LIMIT, Some(&hub));
                 for c in cmds {
                     if !matches!(&run, Ok((Some(s), _)) if s.success()) {
                         break;
                     }
                     cmd = c;
-                    run = run_limited(&dir, cmd, &data.join("check-target"), CHECK_LIMIT);
+                    run = run_limited(&dir, cmd, &data.join("check-target"), CHECK_LIMIT, Some(&hub));
                 }
                 run.map_err(|e| format!("sh: {e}"))
             }
@@ -2883,20 +2970,30 @@ pub fn stop_check() {
 /// Runs `cmd` in `dir` with cargo's target dir at `target`, its stdout and
 /// stderr together: how it exited and what it wrote. Past `limit` it is
 /// killed with every process it started, and the status is None.
-fn run_limited(dir: &Path, cmd: &str, target: &Path, limit: Duration) -> io::Result<(Option<std::process::ExitStatus>, String)> {
+fn run_limited(dir: &Path, cmd: &str, target: &Path, limit: Duration, hub: Option<&Hub>) -> io::Result<(Option<std::process::ExitStatus>, String)> {
     // a file, not a pipe: a full pipe would stall the check while it waits
     let log = dir.with_extension("log");
     let out = std::fs::File::create(&log)?;
-    let mut child = crate::proc::spawn_group(
-        crate::shell::command(cmd).current_dir(dir).env("CARGO_TARGET_DIR", target).stdin(std::process::Stdio::null()).stdout(out.try_clone()?).stderr(out),
-    )?;
-    *CHECK_GROUP.lock().unwrap_or_else(|e| e.into_inner()) = Some(child.id());
+    let mut child = {
+        // Pair the stop check and registration with stop_check. Once the
+        // owner has stopped admission and stopped the child, no later
+        // command in this check can spawn.
+        let mut group = CHECK_GROUP.lock().unwrap_or_else(|e| e.into_inner());
+        if hub.is_some_and(Hub::is_stopping) {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "collab is closing"));
+        }
+        let child = crate::proc::spawn_group(
+            crate::shell::command(cmd).current_dir(dir).env("CARGO_TARGET_DIR", target).stdin(std::process::Stdio::null()).stdout(out.try_clone()?).stderr(out),
+        )?;
+        *group = Some(child.id());
+        child
+    };
     let start = std::time::Instant::now();
     let status = loop {
         if let Some(s) = child.try_wait()? {
             break Some(s);
         }
-        if start.elapsed() >= limit {
+        if start.elapsed() >= limit || hub.is_some_and(Hub::is_stopping) {
             let _ = crate::proc::kill_groups(&[child.id()], false);
             let _ = child.wait();
             break None;
@@ -3009,6 +3106,7 @@ pub fn merge_on_ready(hub: Arc<Hub>, paths: Paths) -> io::Result<thread::JoinHan
                 && p.kind == "ready"
                 && let Some(who) = p.about.actor.as_deref()
             {
+                let Some(_work) = hub.admit() else { break };
                 match merge(&hub, &paths, who) {
                     Merged::Not(why) | Merged::Failed(why) if !why.is_empty() => crate::log!("collab: merge @{who}: {why}"),
                     _ => {}
@@ -3102,6 +3200,50 @@ pub(crate) fn git(dir: &Path, args: &[&str]) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shutdown_drains_a_write_without_waiting_for_an_idle_client() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path().to_owned(), dir.path().join("s.sock"));
+        let (hub, mut server) = start(&paths).unwrap();
+        let mut idle = ipc::connect(&paths.sock).unwrap();
+        // Complete the CLI header but not the body. No DB work is admitted yet.
+        idle.write_all(b"collab-cli alice say 4\n").unwrap();
+        let work = hub.admit().unwrap();
+        server.db.execute("CREATE TABLE close_probe (id INTEGER PRIMARY KEY)", ()).unwrap();
+        let mut tx = server.db.begin().unwrap();
+        tx.execute("INSERT INTO close_probe VALUES (1)", ()).unwrap();
+
+        server.stop().unwrap();
+        assert!(hub.admit().is_none());
+        let (result, closed) = mpsc::channel();
+        let closing = thread::spawn(move || result.send(server.close()).unwrap());
+        assert!(matches!(closed.recv_timeout(Duration::from_millis(100)), Err(mpsc::RecvTimeoutError::Timeout)));
+        tx.commit().unwrap();
+        drop(work);
+        closed.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+        closing.join().unwrap();
+
+        let reopened = Database::open(&paths.dsn).unwrap();
+        assert_eq!(reopened.query_one::<i64, _>("SELECT COUNT(*) FROM close_probe", ()).unwrap(), 1);
+        reopened.close().unwrap();
+        drop(idle);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn close_reports_a_missing_listener_path_without_hanging() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::new(dir.path().to_owned(), dir.path().join("s.sock"));
+        let (_, server) = start(&paths).unwrap();
+        std::fs::remove_file(&paths.sock).unwrap();
+        let (result, closed) = mpsc::channel();
+        thread::spawn(move || result.send(server.close()).unwrap());
+        let err = closed.recv_timeout(Duration::from_secs(5)).unwrap().unwrap_err();
+        assert!(err.to_string().contains("wake listener"), "{err}");
+        // DB close is still safe: the stranded accept loop cannot dispatch.
+        Database::open(&paths.dsn).unwrap().close().unwrap();
+    }
 
     #[test]
     fn a_git_call_past_its_limit_is_stopped() {
@@ -3399,16 +3541,16 @@ mod tests {
         let dir = tmp.path().join("c");
         std::fs::create_dir(&dir).unwrap();
         let target = tmp.path().join("t");
-        let (status, text) = run_limited(&dir, "echo ok; echo err >&2; exit 2", &target, Duration::from_secs(5)).unwrap();
+        let (status, text) = run_limited(&dir, "echo ok; echo err >&2; exit 2", &target, Duration::from_secs(5), None).unwrap();
         assert_eq!((status.and_then(|s| s.code()), text.as_str()), (Some(2), "ok\nerr\n"));
         // a hung test and what it left running in the background
         let start = std::time::Instant::now();
-        let (status, text) = run_limited(&dir, "echo started; sleep 30 & sleep 30", &target, Duration::from_secs(1)).unwrap();
+        let (status, text) = run_limited(&dir, "echo started; sleep 30 & sleep 30", &target, Duration::from_secs(1), None).unwrap();
         assert!(status.is_none() && text == "started\n" && start.elapsed() < Duration::from_secs(5), "{status:?} {text:?}");
         // collab stopping ends it before its limit
         let start = std::time::Instant::now();
         let (d, t) = (dir.clone(), target.clone());
-        let running = thread::spawn(move || run_limited(&d, "sleep 30 & sleep 30", &t, Duration::from_secs(60)).unwrap());
+        let running = thread::spawn(move || run_limited(&d, "sleep 30 & sleep 30", &t, Duration::from_secs(60), None).unwrap());
         while CHECK_GROUP.lock().unwrap().is_none() {
             thread::sleep(Duration::from_millis(10));
         }

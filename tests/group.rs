@@ -2658,6 +2658,34 @@ fn a_poll_is_voted_blind_and_closes_with_every_reason() {
 }
 
 #[test]
+fn a_member_leaving_during_shutdown_does_not_close_a_poll() {
+    let dir = tempfile::tempdir().unwrap();
+    let paths = Paths::new(dir.path().to_owned(), dir.path().join("s.sock"));
+    let (hub, mut server) = server::start(&paths).unwrap();
+    let g = Group { _dir: dir, paths, hub };
+    // No roster: without the shutdown gate, dropping Bob closes a poll
+    // that only Alice has voted on.
+    let mut a = Client::join(&g, "alice");
+    let mut b = Client::join(&g, "bob");
+    let (opened, error) = a.call("poll", json!({"question": "Keep this open?", "options": ["yes", "no"]}));
+    assert!(!error && opened.starts_with("opened poll 1"), "{opened}");
+    let (voted, error) = a.call("vote", json!({"id": 1, "option": "yes", "reason": "wait for Bob"}));
+    assert!(!error && voted.contains("1 of 2 voters"), "{voted}");
+
+    server.stop().unwrap();
+    b.send("ping", json!({}));
+    // EOF means the server ran the leave path, not just that it marked
+    // Bob offline before settling polls.
+    assert_eq!(b.r.read_line(&mut String::new()).unwrap(), 0);
+    assert_eq!(g.hub.members(), ["alice"]);
+    server.close().unwrap();
+    let db = stoolap::Database::open(&g.paths.dsn).unwrap();
+    let session = collab::store::Session::new(db.clone()).unwrap();
+    assert!(session.poll(1).unwrap().unwrap().open);
+    db.close().unwrap();
+}
+
+#[test]
 fn the_person_works_with_the_group_from_the_shell() {
     let g = group();
     let mut a = Client::join(&g, "alice");
