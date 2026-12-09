@@ -2217,45 +2217,46 @@ impl App {
         let plan_active = Self::spend_plan_active(&members, api_active);
         let total = self.hub.api_spend.group();
         let api_total = total.api;
+        // a section per provider under its heading, OpenAI then Claude; one
+        // with nothing to show has none (task 1100)
+        let mut openai: Vec<Node<Msg>> = Vec::new();
+        if plan_active {
+            openai.push(ui::text(super::PLAN_USAGE).key("plan-usage").into());
+        }
         if api_active || api_total.requests > 0 {
-            if plan_active || total.plan_requests > 0 {
-                rows.push(ui::text("ChatGPT plan · subscription").key("plan-usage").into());
-            }
-            rows.push(ui::text(format!("OpenAI API · {}", super::api_estimate(api_total))).key("api-usage").into());
+            openai.push(ui::text(format!("OpenAI API · {}", super::api_estimate(api_total))).key("api-usage").into());
             // the key's limits once, from the newest response
             if let Some((words, low)) = self.api_limits_line().filter(|_| api_active) {
                 let span = if low { ui::span(words).style(ui::Token::Warning) } else { ui::span(words) };
-                rows.push(ui::text(span).key("api-limits").into());
+                openai.push(ui::text(span).key("api-limits").into());
             }
-            rows.push(ui::text(super::API_EXCLUSIONS).key("api-exclusions").into());
+            openai.push(ui::text(super::API_EXCLUSIONS).key("api-exclusions").into());
             if api_total.long_context {
-                rows.push(ui::text(super::API_LONG_CONTEXT).key("api-long-context").into());
+                openai.push(ui::text(super::API_LONG_CONTEXT).key("api-long-context").into());
             }
+        }
+        let mut claude: Vec<Node<Msg>> = Vec::new();
+        let claude_unknown = super::claude_limits_unknown(&members);
+        if claude_unknown {
+            claude.push(ui::text(super::CLAUDE_NO_LIMITS).key("no-limits").into());
         }
         // the account's usage limits, as the last call left them: a bar
         // each, warning past 75% and bad past 90%
-        for company in ["Claude", "OpenAI"] {
-            if company == "OpenAI" && api_active {
-                continue;
-            }
-            if company == "Claude" && super::claude_limits_unknown(&members) {
-                rows.push(ui::text(super::CLAUDE_NO_LIMITS).key("limits-Claude").into());
-                continue;
-            }
-            let mut group = ui::col().key(format!("limits-{company}")).gap("sm").child(ui::text(company).role("omp.usage.stat.label"));
-            let mut populated = false;
-            for l in super::shown_limits(&self.limits) {
-                let (provider, window) = super::limit_window(&l.name);
-                if provider != company {
-                    continue;
-                }
-                populated = true;
-                let caption = format!("{window} limit · {:.0}% · resets {}", l.used * 100.0, super::resets_at(l.resets));
-                let bar = ui::meter().value(l.used).thresholds(ui::Thresholds { warn: Some(0.75), bad: Some(0.9) }).style(ui::MeterStyle::Bar);
-                group = group.child(ui::col().key(l.name.clone()).child(ui::text(caption)).child(bar));
-            }
-            if populated {
-                rows.push(group.into());
+        for l in super::shown_limits(&self.limits) {
+            let (provider, window) = super::limit_window(&l.name);
+            let section = match provider {
+                "OpenAI" if !api_active => &mut openai,
+                "Claude" if !claude_unknown => &mut claude,
+                _ => continue,
+            };
+            let caption = format!("{window} limit · {:.0}% · resets {}", l.used * 100.0, super::resets_at(l.resets));
+            let bar = ui::meter().value(l.used).thresholds(ui::Thresholds { warn: Some(0.75), bad: Some(0.9) }).style(ui::MeterStyle::Bar);
+            section.push(ui::col().key(l.name.clone()).child(ui::text(caption)).child(bar).into());
+        }
+        for (company, children) in [("OpenAI", openai), ("Claude", claude)] {
+            if !children.is_empty() {
+                let heading: Node<Msg> = ui::text(company).key("heading").role("omp.usage.stat.label").into();
+                rows.push(ui::col().key(format!("limits-{company}")).gap("sm").child(heading).children(children).into());
             }
         }
         if merges.len() > 1 {

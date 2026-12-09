@@ -1696,9 +1696,14 @@ fn spend_draws_the_costs_the_limits_and_who_worked_when() {
     let mut app = app();
     app.submit("/spend");
     assert!(matches!(app.panel, Some((Panel::Spend, 0))));
-    let text = screen("spend", 80, 48, false).unwrap();
+    // four rows taller: the OpenAI section (gap, heading, plan row) and
+    // the Claude heading
+    let text = screen("spend", 80, 52, false).unwrap();
     for said in [
         "Spent $13.50   a merge $3.15 (mean of 4)",
+        "│OpenAI   ",
+        "│ChatGPT plan · subscription   ",
+        "│Claude   ",
         "5-hour limit  ████████████████░░░░ 80%",
         "@alice   ██",
         "Manage ChatGPT usage: https://chatgpt.com/settings/usage",
@@ -1794,12 +1799,12 @@ fn spend_and_members_keep_api_estimates_and_limits_away_from_plan_usage() {
     assert!(members.contains("· API") && !members.contains("ChatGPT usage"), "{members}");
     app.panel = Some((Panel::Spend, 0));
     let text = draw(&app);
-    for want in
-        ["ChatGPT plan · subscription", "OpenAI API · at least $0.11", "$90.29 + $0.11 API + plan", "API · price unknown", "17 left", "long-context surcharge"]
-    {
+    for want in ["│OpenAI   ", "OpenAI API · at least $0.11", "$90.29 + $0.11 API + plan", "API · price unknown", "17 left", "long-context surcharge"] {
         assert!(text.contains(want), "{want}: {text}");
     }
-    assert!(!text.contains("Manage ChatGPT usage") && !text.contains("91%"), "{text}");
+    // earlier plan requests do not keep the plan row: every member is on
+    // the key now (task 1100)
+    assert!(!text.contains("ChatGPT plan") && !text.contains("Manage ChatGPT usage") && !text.contains("91%"), "{text}");
     // the key's limits once, read as words, from whichever member sent the newest
     let newer = ApiLimits {
         tokens: ApiLimit { limit: Some(1_000_000), remaining: Some(962_537), reset: Some(Duration::from_millis(2247)) },
@@ -1835,10 +1840,8 @@ fn spend_and_members_keep_api_estimates_and_limits_away_from_plan_usage() {
     for removed in [false, true] {
         app.agents[0].removed = removed;
         let history = draw(&app);
-        for want in ["ChatGPT plan · subscription", "OpenAI API · at least $0.11 · 2 unpriced"] {
-            assert!(history.contains(want), "{want}: {history}");
-        }
-        assert!(!history.contains("@bob") && !history.contains("Manage ChatGPT usage"), "{history}");
+        assert!(history.contains("OpenAI API · at least $0.11 · 2 unpriced"), "{history}");
+        assert!(!history.contains("ChatGPT plan") && !history.contains("@bob") && !history.contains("Manage ChatGPT usage"), "{history}");
     }
 }
 

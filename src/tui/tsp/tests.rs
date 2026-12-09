@@ -1685,9 +1685,11 @@ fn the_api_view_has_no_plan_limit_or_plan_link() {
     app.limits.push(crate::agents::Limit { name: format!("{}five_hour", super::super::OPENAI_LIMIT), used: 0.91, resets: 0, status: "allowed".into() });
     let view = |app: &App| app.spend().iter().map(|n| n.to_json().to_string()).collect::<String>();
     let api = view(&app);
-    for want in ["ChatGPT plan · subscription", "OpenAI API", "price unknown", "\"requests 17 left\"", "API + plan"] {
+    for want in ["limits-OpenAI", "OpenAI API", "price unknown", "\"requests 17 left\"", "API + plan"] {
         assert!(api.contains(want), "{want}: {api}");
     }
+    // an earlier plan request does not keep the plan row (task 1100)
+    assert!(!api.contains("ChatGPT plan · subscription"), "{api}");
     // the key's limits are one line, not one under each member (task 1058)
     assert!(!api.contains("api-limits-0") && !api.contains("\"api-0\"") && api.matches("17 left").count() == 1, "{api}");
     assert!(!api.contains("Manage ChatGPT usage") && !api.contains("91%"), "{api}");
@@ -1703,10 +1705,8 @@ fn the_api_view_has_no_plan_limit_or_plan_link() {
     for removed in [false, true] {
         app.agents[0].removed = removed;
         let history = view(&app);
-        for want in ["ChatGPT plan · subscription", "OpenAI API · price unknown"] {
-            assert!(history.contains(want), "{want}: {history}");
-        }
-        assert!(!history.contains("Manage ChatGPT usage"), "{history}");
+        assert!(history.contains("OpenAI API · price unknown"), "{history}");
+        assert!(!history.contains("ChatGPT plan · subscription") && !history.contains("Manage ChatGPT usage"), "{history}");
     }
 }
 
@@ -4408,7 +4408,7 @@ fn spend_says_a_claude_member_on_an_api_key_and_that_its_limits_do_not_come() {
         for (i, source) in [0, 2].into_iter().zip(sources) {
             app.agents[i].init = (!source.is_empty()).then(|| crate::agents::Init { key_source: source.into(), ..Default::default() });
         }
-        let Ok(mut term) = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 48));
+        let Ok(mut term) = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 50));
         term.draw(|f| app.draw(f)).unwrap();
         let tern = app.spend().iter().map(|n| n.to_json().to_string()).collect::<String>();
         (buffer_text(term.backend().buffer(), false), tern)
@@ -4430,6 +4430,52 @@ fn spend_says_a_claude_member_on_an_api_key_and_that_its_limits_do_not_come() {
     // not started: no route, the limits as today
     let (text, _) = draw(["", ""]);
     assert!(!text.contains(" API") && text.contains("5-hour limit"), "{text}");
+}
+
+/// Spend has a section per provider under its heading, OpenAI then
+/// Claude; the ChatGPT plan row only while a member is on the plan now
+/// (task 1100).
+#[test]
+fn spend_puts_each_provider_under_its_heading() {
+    use super::super::{CLAUDE_NO_LIMITS, PLAN_USAGE, buffer_text, staged};
+    use crate::harness::openai::pricing::{Estimate, Total};
+    // claude and bob are Claude Code members, alice an OpenAI one
+    let draw = |api: bool, claude_key: bool, alice: crate::harness::Kind| {
+        let mut app = staged("spend").unwrap();
+        app.agents[1].harness = alice;
+        let source = if claude_key { "ANTHROPIC_API_KEY" } else { "none" };
+        for i in [0, 2] {
+            app.agents[i].init = Some(crate::agents::Init { key_source: source.into(), ..Default::default() });
+        }
+        if alice == crate::harness::Kind::OpenAi {
+            // a plan request and an API one, both earlier
+            app.hub.api_spend.record("alice", Total { api: Estimate::count("gpt-5.4", 1, [100, 0, 10], 100), plan_requests: 1 });
+            app.hub.api_spend.select_api(api);
+        }
+        let Ok(mut term) = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 50));
+        term.draw(|f| app.draw(f)).unwrap();
+        let tern = app.spend().iter().map(|n| n.to_json().to_string()).collect::<String>();
+        (buffer_text(term.backend().buffer(), false), tern)
+    };
+    let at = |s: &str, want: &str| s.find(want).unwrap_or_else(|| panic!("{want} missing: {s}"));
+    // every member on an API key: no plan row, OpenAI's section first
+    let (text, tern) = draw(true, true, crate::harness::Kind::OpenAi);
+    assert!(at(&text, "│OpenAI ") < at(&text, "│OpenAI API · ") && at(&text, "OpenAI API") < at(&text, "│Claude "), "{text}");
+    assert!(at(&text, "│Claude ") < at(&text, CLAUDE_NO_LIMITS) && !text.contains(PLAN_USAGE), "{text}");
+    assert!(at(&tern, "limits-OpenAI") < at(&tern, "api-usage") && at(&tern, "api-exclusions") < at(&tern, "limits-Claude"), "{tern}");
+    assert!(at(&tern, "limits-Claude") < at(&tern, CLAUDE_NO_LIMITS) && !tern.contains(PLAN_USAGE), "{tern}");
+    // on the plan now, with API spend from before: both rows, under OpenAI
+    let (text, tern) = draw(false, false, crate::harness::Kind::OpenAi);
+    assert!(
+        at(&text, "│OpenAI ") < at(&text, PLAN_USAGE) && at(&text, PLAN_USAGE) < at(&text, "OpenAI API") && at(&text, "OpenAI API") < at(&text, "│Claude "),
+        "{text}"
+    );
+    assert!(at(&text, "│Claude ") < at(&text, "5-hour limit") && !text.contains(CLAUDE_NO_LIMITS), "{text}");
+    assert!(at(&tern, "limits-OpenAI") < at(&tern, PLAN_USAGE) && at(&tern, "api-usage") < at(&tern, "limits-Claude"), "{tern}");
+    // Claude members only: no OpenAI heading
+    let (text, tern) = draw(false, false, crate::harness::Kind::Claude);
+    assert!(!text.contains("│OpenAI") && !text.contains(PLAN_USAGE) && at(&text, "│Claude ") < at(&text, "5-hour limit"), "{text}");
+    assert!(!tern.contains("limits-OpenAI") && at(&tern, "limits-Claude") < at(&tern, "5-hour limit"), "{tern}");
 }
 
 #[test]
