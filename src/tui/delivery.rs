@@ -439,7 +439,8 @@ impl App {
         self.given = rest;
         for (id, given) in mine {
             let c = self.claims.entry(id).or_default();
-            match spent.and_then(|spent| part(&given, spent, on_plan)) {
+            let known = self.hub.read(|s| given.spans.iter().all(|(from, _)| s.request_span_known(*from)));
+            match spent.filter(|_| known).and_then(|spent| part(&given, spent, on_plan)) {
                 Some(part) => {
                     let paid = given.paid(now);
                     c.earlier += part;
@@ -496,16 +497,18 @@ impl App {
             let sum = self.hub.read(|s| {
                 let mut sum = [0; 4];
                 for (who, from, to) in c.spans.iter().chain(&spans) {
+                    if !s.request_span_known(*from) {
+                        return Ok(None);
+                    }
                     let (openai, turns) = (s.requests_between(who, *from, *to)?, s.turns_between(who, *from, *to)?);
                     for k in 0..4 {
                         sum[k] += openai[k] + turns[k];
                     }
                 }
-                stoolap::Result::Ok(sum)
+                stoolap::Result::Ok(Some(sum))
             });
-            if let Ok(sum) = sum {
-                let _ = used(&self.hub, id, sum);
-            }
+            let Ok(Some(sum)) = sum else { continue };
+            let _ = used(&self.hub, id, sum);
             let Some((own, paid)) = own else { continue };
             let (cost, paid) = (c.earlier + own, c.paid.map_or(paid, |p| p.and(paid)));
             // kept with the task too, to weigh a change to what members
@@ -585,7 +588,7 @@ impl App {
         }
         let Some(session) = a.session.clone() else { return };
         let after = counted_to(a, &session);
-        if let Ok((new, last)) = self.hub.write(|s| stoolap::Result::Ok((s.requests_in(&session, after)?, s.last_in(&session)?))) {
+        if let Ok((new, last)) = self.hub.write(|s| stoolap::Result::Ok((s.request_usage(&session, after)?, s.last_in(&session)?))) {
             let a = &mut self.agents[i];
             add_requests(a, &session, new);
             (a.last_compact, a.last, a.last_at) = (last.compact, last.tokens, last.at);

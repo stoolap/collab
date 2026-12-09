@@ -36,13 +36,13 @@ const SESSION_UPSERT: &str = "INSERT INTO openai_session_summary (session, throu
 #[cfg(test)]
 const SESSION_MAIN: &str = "UPDATE openai_session_summary SET main_id = $2, main_kind = $3, main_input = $4, main_cached = $5, \
     main_output = $6, main_reasoning = $7, main_at = $8, main_api = $9 WHERE session = $1";
-#[cfg(test)]
 const SESSION_READ: &str = "SELECT through, requests, input, cached, output FROM openai_session_summary WHERE session = $1";
 const SESSION_LAST: &str = "SELECT main_kind, main_input, main_cached, main_output, main_reasoning, main_at \
     FROM openai_session_summary WHERE session = $1 AND main_id IS NOT NULL";
 // `through_at` is the newest `at` of the rows folded: a task's span that
 // starts before it reads rows that are gone (`span_known`).
 const WATERMARK_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS openai_retention_state (id INTEGER PRIMARY KEY, through INTEGER NOT NULL, through_at TIMESTAMP)";
+const BOUNDARY: &str = "SELECT through, through_at FROM openai_retention_state WHERE id = 1";
 #[cfg(test)]
 const WATERMARK_READ: &str = "SELECT through FROM openai_retention_state WHERE id = 1";
 #[cfg(test)]
@@ -65,6 +65,24 @@ pub(super) fn init(db: &Database) -> Result<()> {
 
 pub(super) fn last(db: &Database, session: &str) -> Result<Option<LastRequest>> {
     last_request(db.query(SESSION_LAST, (session,))?)
+}
+
+pub(super) fn boundary(db: &Database) -> Result<(i64, Option<At>)> {
+    let mut rows = db.query(BOUNDARY, ())?;
+    if rows.advance() {
+        let r = rows.current_row();
+        return Ok((int(r, 0), r.get(1).and_then(Value::as_timestamp)));
+    }
+    rows.error().map_or(Ok((0, None)), Err)
+}
+
+pub(super) fn session_totals(db: &Database, session: &str) -> Result<Option<(i64, [u64; 4])>> {
+    let mut rows = db.query(SESSION_READ, (session,))?;
+    if rows.advance() {
+        let r = rows.current_row();
+        return Ok(Some((int(r, 0), std::array::from_fn(|i| u64::try_from(int(r, i + 1)).unwrap_or_default()))));
+    }
+    rows.error().map_or(Ok(None), Err)
 }
 
 /// Request detail is kept this long.
@@ -133,8 +151,7 @@ fn fold_through(db: &Database, after: i64, cut: At, limit: i64) -> Result<(i64, 
 /// none after `through_at`, and the span leaves out rows at `from`. A
 /// span that is not makes its task's tokens, and the dollars of an OpenAI
 /// member's requests, unknown, never a smaller number.
-#[cfg(test)]
-fn span_known(through_at: Option<At>, from: At) -> bool {
+pub(super) fn span_known(through_at: Option<At>, from: At) -> bool {
     through_at.is_none_or(|t| from >= t)
 }
 
@@ -155,40 +172,6 @@ fn fold_sessions(db: &Database, after: i64, through: i64) -> Result<()> {
         }
     }
     rows.error().map_or(Ok(()), Err)
-}
-
-#[cfg(test)]
-struct SessionUsage {
-    reset: bool,
-    through: i64,
-    usage: [u64; 4],
-    last: LastRequest,
-}
-
-#[cfg(test)]
-fn session_usage(db: &Database, store: &Session, session: &str, after: i64) -> Result<SessionUsage> {
-    let mut summary = db.query(SESSION_READ, (session,))?;
-    let mut kept = [0_u64; 4];
-    let mut folded = 0;
-    if summary.advance() {
-        let r = summary.current_row();
-        let n = |i| u64::try_from(int(r, i)).unwrap_or_default();
-        folded = int(r, 0);
-        kept = [n(1), n(2), n(3), n(4)];
-    }
-    if let Some(e) = summary.error() {
-        return Err(e);
-    }
-    // If the cursor is inside the folded prefix, return the entire total
-    // instead of treating the entire summary as new usage.
-    let reset = after < folded;
-    let (through, mut usage) = store.requests_in(session, if reset { 0 } else { after })?;
-    if reset {
-        for (sum, old) in usage.iter_mut().zip(kept) {
-            *sum = sum.saturating_add(old);
-        }
-    }
-    Ok(SessionUsage { reset, through: through.max(folded), usage, last: store.last_in(session)? })
 }
 
 #[cfg(test)]
@@ -284,9 +267,8 @@ fn openai_session_survives_every_detail_cut_and_rebases_a_live_cursor() {
     for cut in 0..=5_i64 {
         let db = Database::open(&format!("file://{}", dir.path().join(cut.to_string()).display())).unwrap();
         init_schema(&db).unwrap();
-        let session = Session::new(db.clone()).unwrap();
-        db.execute(SESSION_SCHEMA, ()).unwrap();
-        db.execute(SESSION_INDEX, ()).unwrap();
+        let mut session = Session::new(db.clone()).unwrap();
+        db.execute("INSERT INTO openai_retention_state VALUES (1, 0, NULL)", ()).unwrap();
         for (seq, (kind, error)) in
             [("turn", None), ("compact", Some("unkept")), ("compact", None), ("btw", None), ("turn", Some("refused"))].into_iter().enumerate()
         {
@@ -305,15 +287,19 @@ fn openai_session_survives_every_detail_cut_and_rebases_a_live_cursor() {
         for id in 1..=cut {
             db.execute("BEGIN", ()).unwrap();
             fold_sessions(&db, id - 1, id).unwrap();
+            let at = time(&db, &format!("SELECT at FROM openai_requests WHERE id = {id}")).unwrap();
+            db.execute(WATERMARK_SET, (id, at)).unwrap();
             db.execute("DELETE FROM openai_requests WHERE id = $1", (id,)).unwrap();
             db.execute("COMMIT", ()).unwrap();
         }
+        session.refresh_retention().unwrap();
         for after in 0..=5_i64 {
-            let got = session_usage(&db, &session, "s1", after).unwrap();
-            assert_eq!(got.reset, after < cut);
-            assert_eq!((got.through, got.usage), expected[if got.reset { 0 } else { after as usize }], "cut {cut}, cursor {after}");
-            assert_eq!((got.last.compact, got.last.tokens, got.last.at), (before.compact, before.tokens, before.at), "cut {cut}");
+            let (through, usage, reset) = session.request_usage("s1", after).unwrap();
+            assert_eq!(reset, after < cut);
+            assert_eq!((through, usage), expected[if reset { 0 } else { after as usize }], "cut {cut}, cursor {after}");
         }
+        let last = session.last_in("s1").unwrap();
+        assert_eq!((last.compact, last.tokens, last.at), (before.compact, before.tokens, before.at), "cut {cut}");
         // The conversation, its instructions and its name (the request's
         // prompt_cache_key) are not the fold's to change.
         let mut items = Vec::new();
@@ -322,10 +308,11 @@ fn openai_session_survives_every_detail_cut_and_rebases_a_live_cursor() {
         assert_eq!(session.prompt_of("s1").unwrap(), Some(("be brief".into(), Some("[]".into()))));
         // A moved codex thread keeps what was folded under its new name.
         session.openai_move("s1", "s2").unwrap();
-        let moved = session_usage(&db, &session, "s2", 0).unwrap();
-        assert_eq!((moved.through, moved.usage), expected[0], "cut {cut}, moved");
-        assert_eq!((moved.last.compact, moved.last.tokens, moved.last.at), (before.compact, before.tokens, before.at), "cut {cut}, moved");
-        assert_eq!(session_usage(&db, &session, "s1", 0).unwrap().usage, [0; 4], "cut {cut}, moved");
+        let (through, usage, _) = session.request_usage("s2", 0).unwrap();
+        assert_eq!((through, usage), expected[0], "cut {cut}, moved");
+        let last = session.last_in("s2").unwrap();
+        assert_eq!((last.compact, last.tokens, last.at), (before.compact, before.tokens, before.at), "cut {cut}, moved");
+        assert_eq!(session.request_usage("s1", 0).unwrap().1, [0; 4], "cut {cut}, moved");
         db.close().unwrap();
     }
 }
@@ -388,13 +375,14 @@ fn an_interrupted_fold_does_not_advance_totals_or_watermark() {
     db.close().unwrap();
 
     let db = Database::open(&dsn).unwrap();
-    let store = Session::new(db.clone()).unwrap();
+    let mut store = Session::new(db.clone()).unwrap();
+    store.refresh_retention().unwrap();
     assert_eq!(db.query_one::<i64, _>(WATERMARK_READ, ()).unwrap(), 1);
     // the row gone, and a span from before it is known to miss it
     assert_eq!(time(&db, WATERMARK_AT), Some(at));
-    assert!(!span_known(Some(at), at - chrono::Duration::seconds(1)) && span_known(Some(at), at));
+    assert!(!store.request_span_known(at - chrono::Duration::seconds(1)) && store.request_span_known(at));
     assert_eq!(store.api_spend().unwrap()["ann"].api, expected["ann"].api);
-    assert_eq!(session_usage(&db, &store, "s1", 0).unwrap().usage, [1, 40, 3, 7]);
+    assert_eq!(store.request_usage("s1", 0).unwrap().1, [1, 40, 3, 7]);
     db.close().unwrap();
 }
 
@@ -431,6 +419,7 @@ fn retention_statements_keep_their_indexes_on_disk() {
     check(&db, "session_read", SESSION_READ, ("s1",), "Index openai_session_summary_session", false);
     check(&db, "session_move", &move_openai_rows("openai_session_summary"), ("s2", "s1"), "Index openai_session_summary_session", false);
     check(&db, "session_last", SESSION_LAST, ("s1",), "Index openai_session_summary_session", false);
+    check(&db, "retention_boundary", BOUNDARY, (), "PkGet openai_retention_state", false);
     check(&db, "watermark_read", WATERMARK_READ, (), "PkGet openai_retention_state", false);
     check(&db, "watermark_set", WATERMARK_SET, (1_i64, now_at), "PkGet openai_retention_state", false);
     check(&db, "watermark_at", WATERMARK_AT, (), "PkGet openai_retention_state", false);

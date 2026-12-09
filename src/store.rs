@@ -452,6 +452,7 @@ pub struct Session {
     // Statements hold a weak reference to their handle, so it lives here.
     db: Database,
     api_spend: Option<std::sync::Arc<crate::harness::openai::pricing::Ledger>>,
+    retained: (i64, Option<At>),
     insert_msg: Statement,
     delete_msg: Statement,
     read_msgs: Statement,
@@ -677,6 +678,7 @@ impl Session {
     pub fn new(db: Database) -> Result<Session> {
         Ok(Session {
             api_spend: None,
+            retained: (0, None),
             insert_msg: db.prepare("INSERT INTO messages (id, author, kind, body, actor, task, sha, step, whom) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)")?,
             delete_msg: db.prepare("DELETE FROM messages WHERE id = $1 AND author = $2")?,
             read_msgs: db.prepare("SELECT id, author, kind, body FROM messages WHERE id > $1 ORDER BY id LIMIT $2")?,
@@ -1493,6 +1495,33 @@ impl Session {
     /// input, cached and output tokens.
     pub fn requests_between(&self, name: &str, from: At, to: At) -> Result<[u64; 4]> {
         sums(self.requests_between.query((name, from, to))?)
+    }
+
+    /// Refresh the reader boundary after startup and after a committed fold.
+    pub(crate) fn refresh_retention(&mut self) -> Result<()> {
+        self.retained = openai_retention::boundary(&self.db)?;
+        Ok(())
+    }
+
+    pub(crate) fn request_span_known(&self, from: At) -> bool {
+        openai_retention::span_known(self.retained.1, from)
+    }
+
+    /// Returns the cursor, usage, and whether usage replaces the live total.
+    /// A cursor beyond the folded prefix needs only the existing detail read.
+    pub(crate) fn request_usage(&self, session: &str, after: i64) -> Result<(i64, [u64; 4], bool)> {
+        if after < self.retained.0
+            && let Some((through, mut usage)) = openai_retention::session_totals(&self.db, session)?
+            && after < through
+        {
+            let (last, detail) = self.requests_in(session, through)?;
+            for (sum, new) in usage.iter_mut().zip(detail) {
+                *sum = sum.saturating_add(new);
+            }
+            return Ok((last, usage, true));
+        }
+        let (last, detail) = self.requests_in(session, after)?;
+        Ok((last, detail, false))
     }
 
     /// Whether a side question of `session` from `since` (unix ms) on was

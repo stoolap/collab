@@ -1121,13 +1121,17 @@ fn a_held_task_past_three_times_the_median_cost_tells_its_owner_once() {
 #[test]
 fn a_task_s_cost_says_how_it_was_paid() {
     let (plan, key) = (Some("none"), Some("ANTHROPIC_API_KEY"));
-    for (ways, note, words) in [
-        (&[plan, plan][..], "plan", false),
-        (&[key, key], "api", false),
-        (&[plan, key], "mixed", true),
-        (&[plan, key, plan], "mixed", true),
+    for (ways, note, words, expired) in [
+        (&[plan, plan][..], "plan", false, false),
+        (&[key, key], "api", false, false),
+        (&[plan, key], "mixed", true, false),
+        (&[plan, key, plan], "mixed", true, false),
         // a Claude member before its init: not known, no note
-        (&[None, plan], "NULL", false),
+        (&[None, plan], "NULL", false, false),
+        // An expired request span must not add an amount to any median.
+        (&[plan, plan], "", false, true),
+        (&[key, key], "", false, true),
+        (&[plan, key], "", false, true),
     ] {
         let mut app = App::offline(&["alice"]);
         app.hub.add_task("t", "carol", None, &[], i64::MAX, &mut String::new()).unwrap();
@@ -1149,6 +1153,10 @@ fn a_task_s_cost_says_how_it_was_paid() {
             pays(&mut app, way);
             end(&mut app, 2.0 + n as f64);
         }
+        if expired {
+            app.hub.write(|s| s.exec("INSERT INTO openai_retention_state VALUES (1, 1, NOW())")).unwrap();
+            app.hub.load_api_spend().unwrap();
+        }
         notice(&mut app, "done");
         let mut out = String::new();
         app.hub.read(|s| s.query("SELECT note FROM metrics WHERE name = 'cost'", 10_000, &mut out)).unwrap();
@@ -1156,6 +1164,9 @@ fn a_task_s_cost_says_how_it_was_paid() {
         let card = &app.entries.last().unwrap().text;
         assert_eq!(card.ends_with(" · plan + API"), words, "{ways:?}: {card}");
         assert!(!card.contains("mixed"), "{card}");
+        if expired {
+            assert!(!card.contains('$'), "{card}");
+        }
     }
 }
 

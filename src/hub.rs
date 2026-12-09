@@ -322,7 +322,9 @@ impl Hub {
 
     /// Read before starting any OpenAI members in this app.
     pub(crate) fn load_api_spend(&self) -> stoolap::Result<()> {
-        self.api_spend.replace(self.lock().session.api_spend()?);
+        let mut st = self.lock();
+        st.session.refresh_retention()?;
+        self.api_spend.replace(st.session.api_spend()?);
         Ok(())
     }
 

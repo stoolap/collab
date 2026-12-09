@@ -175,7 +175,7 @@ pub(super) fn openai_card(a: &mut Agent, hub: &Hub, default: Option<&str>, route
     let Some(session) = a.session.clone().filter(|_| a.harness == harness::Kind::OpenAi) else { return };
     a.window = harness::openai::member::window(a.model.as_deref().or(default).unwrap_or_default(), route);
     let after = counted_to(a, &session);
-    let (new, last) = hub.write(|s| stoolap::Result::Ok((s.requests_in(&session, after)?, s.last_in(&session)?))).unwrap_or_default();
+    let (new, last) = hub.write(|s| stoolap::Result::Ok((s.request_usage(&session, after)?, s.last_in(&session)?))).unwrap_or_default();
     add_requests(a, &session, new);
     (a.last_compact, a.last, a.last_at) = (last.compact, last.tokens, last.at);
     a.context = crate::store::context_of(last);
@@ -204,9 +204,9 @@ pub(super) fn counted_to(a: &Agent, session: &str) -> i64 {
 
 /// Adds `session`'s requests after counted_to, up to request `to`, to
 /// `a`'s tokens.
-pub(super) fn add_requests(a: &mut Agent, session: &str, (to, new): (i64, [u64; 4])) {
+pub(super) fn add_requests(a: &mut Agent, session: &str, (to, new, reset): (i64, [u64; 4], bool)) {
     match &mut a.tokens_to {
-        Some((s, last)) if s == session => {
+        Some((s, last)) if s == session && !reset => {
             *last = to;
             for (t, n) in a.tokens.iter_mut().zip(new) {
                 *t += n;
