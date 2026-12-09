@@ -842,14 +842,23 @@ fn reads_how_an_oauth_login_pays_from_claude_auth_status() {
     null["subscriptionType"] = serde_json::Value::Null;
     assert_eq!(paid(&null), Paid::Api);
     // a subscription's own login (`claude auth login`, claude.ai), as
-    // recorded on 2.1.340 (#13271): the plan, not "not known yet"
-    let mut subscription = console.clone();
-    subscription["authMethod"] = json!("claude.ai");
-    subscription["subscriptionType"] = json!("max");
+    // recorded on 2.1.340 (#13275), only the fields read: the plan, not
+    // "not known yet"
+    let mut subscription = json!({"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "max"});
     assert_eq!(paid(&subscription), Paid::Plan);
     // claude.ai with no plan was never seen: not known, not guessed
-    subscription["subscriptionType"] = serde_json::Value::Null;
+    subscription.as_object_mut().unwrap().remove("subscriptionType");
     assert_eq!(paid(&subscription), Paid::Unknown);
+    // a Console login by /login, as recorded (#13281), only the fields
+    // read: its status says no plan, and its init's key source pays the API
+    let managed = json!({"loggedIn": true, "authMethod": "api_key", "apiProvider": "firstParty"});
+    assert_eq!(paid(&managed), Paid::Unknown);
+    let init = |source: &str| Init { model: String::new(), version: String::new(), mode: String::new(), servers: Vec::new(), key_source: source.into() };
+    assert_eq!(init("/login managed key").paid(paid(&managed)), Paid::Api);
+    assert_eq!(
+        init("none").paid(paid(&json!({"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty", "subscriptionType": "max"}))),
+        Paid::Plan
+    );
     // anything else is not known: signed out, another method or provider,
     // an odd plan, no JSON
     for (field, value) in [("loggedIn", json!(false)), ("authMethod", json!("api_key")), ("apiProvider", json!("bedrock")), ("subscriptionType", json!(""))] {
