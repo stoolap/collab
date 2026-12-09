@@ -170,6 +170,37 @@ fn a_failed_move_leaves_no_new_directory_and_links_stay_refused() {
         assert!(t.run(&m).unwrap_err().to_string().contains("Not a regular worktree path"));
         assert!(!outside.join("new").exists());
     }
+    #[cfg(unix)]
+    {
+        // A missing directory turns into a link after check_path.
+        let outside = t.root.parent().unwrap().join("outside");
+        m.target = "b/c/dst".into();
+        let e = move_on(&t.root, &t.marker, &m, &stop, |p| {
+            if matches!(p, Point::Checked) {
+                std::os::unix::fs::symlink(&outside, t.root.join("b")).unwrap();
+            }
+        })
+        .unwrap_err();
+        assert!(e.to_string().contains("Not a regular worktree path"), "{e}");
+        assert!(!outside.join("c").exists());
+        // A made directory moved away and a link put in its place: the
+        // cleanup goes through the made directory, never the link.
+        fs::create_dir(outside.join("c")).unwrap();
+        m.target = "d/c/dst".into();
+        let e = move_on(&t.root, &t.marker, &m, &stop, |p| {
+            if matches!(p, Point::Staged) {
+                fs::rename(t.root.join("d"), t.root.join("away")).unwrap();
+                std::os::unix::fs::symlink(&outside, t.root.join("d")).unwrap();
+                stop.store(true, Ordering::Relaxed);
+            }
+        })
+        .unwrap_err();
+        assert!(e.to_string().contains("stopped"), "{e}");
+        assert!(outside.join("c").is_dir());
+        stop.store(false, Ordering::Relaxed);
+    }
+    assert_eq!(t.bytes("src"), b"first\nsecond\n");
+    assert!(!t.marker.exists());
     m.target = "../escape/dst".into();
     assert!(t.run(&m).is_err());
     assert!(!t.root.parent().unwrap().join("escape").exists());

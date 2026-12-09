@@ -78,10 +78,73 @@ fn check_path(root: &Path, rel: &Path) -> io::Result<PathBuf> {
     Ok(path)
 }
 
-/// The directories a move made for its target, outermost first. Dropping
-/// it removes those still empty, so a failed move leaves none behind.
+/// The directories a move made for its target, outermost first, each as
+/// its parent's handle and its name. Dropping it removes those still
+/// empty, through the same handles, so a failed move leaves none behind
+/// and removes nothing outside the worktree.
+#[cfg(unix)]
+struct Made(Vec<(File, std::ffi::CString)>);
+
+#[cfg(unix)]
+impl Drop for Made {
+    fn drop(&mut self) {
+        use std::os::fd::AsRawFd;
+        for (parent, name) in self.0.iter().rev() {
+            // SAFETY: both are valid for the call; a failure leaves the directory.
+            unsafe { libc::unlinkat(parent.as_raw_fd(), name.as_ptr(), libc::AT_REMOVEDIR) };
+        }
+    }
+}
+
+#[cfg(unix)]
+fn open_dir(parent: &File, name: &std::ffi::CStr) -> io::Result<File> {
+    use std::os::fd::{AsRawFd, FromRawFd};
+    let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    // SAFETY: a valid directory handle and a NUL-terminated name.
+    let fd = unsafe { libc::openat(parent.as_raw_fd(), name.as_ptr(), flags) };
+    if fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: openat returned this handle to us alone.
+    Ok(unsafe { File::from_raw_fd(fd) })
+}
+
+/// Makes the missing directories of the target `rel`. Each step opens the
+/// next directory from the handle of the one before it and follows no
+/// link, so a directory changed since `check_path` makes nothing outside
+/// the worktree. Each new entry is synced before the source is cut.
+#[cfg(unix)]
+fn make_parents(root: &Path, rel: &Path) -> io::Result<Made> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::ffi::OsStrExt;
+    let refused = || io::Error::other(format!("Not a regular worktree path: {}.", rel.display()));
+    let mut made = Made(Vec::new());
+    let mut dir = File::open(root)?;
+    for part in parent(rel).map_or_else(|_| Path::new("").components(), Path::components) {
+        let name = std::ffi::CString::new(part.as_os_str().as_bytes()).map_err(|_| refused())?;
+        let next = match open_dir(&dir, &name) {
+            Ok(next) => next,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                // SAFETY: a valid directory handle and a NUL-terminated name.
+                if unsafe { libc::mkdirat(dir.as_raw_fd(), name.as_ptr(), 0o777) } != 0 {
+                    return Err(io::Error::last_os_error());
+                }
+                dir.sync_all()?;
+                let next = open_dir(&dir, &name).map_err(|_| refused())?;
+                made.0.push((dir, name));
+                next
+            }
+            Err(_) => return Err(refused()),
+        };
+        dir = next;
+    }
+    Ok(made)
+}
+
+#[cfg(not(unix))]
 struct Made(Vec<PathBuf>);
 
+#[cfg(not(unix))]
 impl Drop for Made {
     fn drop(&mut self) {
         for dir in self.0.iter().rev() {
@@ -90,15 +153,22 @@ impl Drop for Made {
     }
 }
 
-/// Makes the missing directories above `path`, a path `check_path` gave.
-/// `create_dir` fails on anything already there, a link included.
-fn make_parents(root: &Path, path: &Path) -> io::Result<Made> {
-    let missing: Vec<&Path> =
-        parent(path)?.ancestors().take_while(|d| *d != root && fs::symlink_metadata(d).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)).collect();
-    let mut made = Made(Vec::with_capacity(missing.len()));
-    for dir in missing.into_iter().rev() {
-        fs::create_dir(dir)?;
-        made.0.push(dir.to_path_buf());
+/// Makes the missing directories of the target `rel`, checking each part
+/// again: `create_dir` fails on anything already there, a link included.
+#[cfg(not(unix))]
+fn make_parents(root: &Path, rel: &Path) -> io::Result<Made> {
+    let mut made = Made(Vec::new());
+    let mut dir = root.to_path_buf();
+    for part in parent(rel).map_or_else(|_| Path::new("").components(), Path::components) {
+        dir.push(part);
+        match fs::symlink_metadata(&dir) {
+            Ok(m) if !link(&m) && m.is_dir() => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                fs::create_dir(&dir)?;
+                made.0.push(dir.clone());
+            }
+            _ => return Err(io::Error::other(format!("Not a regular worktree path: {}.", rel.display()))),
+        }
     }
     Ok(made)
 }
@@ -542,6 +612,7 @@ pub(crate) fn call(data: &Path, name: &str, args: &str, stop: &AtomicBool) -> Re
 }
 
 enum Point {
+    Checked,
     Staged,
     TargetInstalled,
 }
@@ -588,7 +659,8 @@ fn move_on(root: &Path, marker: &Path, m: &Move, stop: &AtomicBool, mut at: impl
         return Err(io::Error::other("The target would be larger than 16 MiB."));
     }
     let mode = if same { Some(&source.permissions) } else { target.as_ref().map(|t| &t.permissions) };
-    let mut made = make_parents(root, &path)?;
+    at(Point::Checked);
+    let mut made = make_parents(root, &m.target)?;
     let temp = stage(&path, &output, mode)?;
     let source_before = hash(&source.bytes);
     let target_before = fingerprint(&target);
