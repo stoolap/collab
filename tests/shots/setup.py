@@ -19,13 +19,24 @@ import tempfile
 import termios
 import threading
 import time
+import urllib.parse
+import urllib.request
 
-from signin import Fake, KEY, b64
+from signin import CLIENT, Fake, KEY, b64
 
 
 class Setup(Fake):
     def do_GET(self):
-        if self.path.split("?", 1)[0] != "/v1/models":
+        path, _, code = self.path.partition("?")
+        if path == "/finish" and self.server.attempt:
+            # The browser finishes the waiting attempt: collab's loopback
+            # callback receives the code.
+            attempt, self.server.attempt = self.server.attempt, None
+            self.server.nonce = attempt["nonce"][0]
+            query = urllib.parse.urlencode({"state": attempt["state"][0], "code": code, "client_id": CLIENT})
+            with urllib.request.urlopen(f"{attempt['redirect_uri'][0]}?{query}", timeout=3):
+                return self.reply(b"ok")
+        if path != "/v1/models":
             return super().do_GET()
         self.server.paths.append("/v1/models")
         mode = self.server.models.popleft() if self.server.models else "ok"
