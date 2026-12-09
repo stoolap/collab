@@ -317,7 +317,7 @@ fn an_interrupted_move_recovers_once_and_preserves_a_conflicting_edit() {
     for edit in [false, true] {
         let t = Tree::new(b"first\nsecond\n", Some(b"target\n"));
         let out = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "move_lines::tests::crash_after_target", "--ignored"])
+            .args(["--exact", "runtime::move_lines::tests::crash_after_target", "--ignored"])
             .env("MOVE_LINES_TEST_TREE", &t.root)
             .output()
             .unwrap();

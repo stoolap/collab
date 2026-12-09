@@ -786,12 +786,12 @@ impl Conn {
                     Err("Move Lines works only for a member collab runs, in its main turn.".to_owned())
                 } else if self.codex {
                     let never = AtomicBool::new(false);
-                    crate::move_lines::call(&self.data, &self.name, raw, stop.unwrap_or(&never))
+                    crate::runtime::move_lines::call(&self.data, &self.name, raw, stop.unwrap_or(&never))
                 } else if let Some(why) = crate::rules::refusal(&self.data, Some(&self.name), "mcp__collab__move_lines", &input, &tree, false, false) {
                     Err(why)
                 } else {
                     let id = call.meta.and_then(|m| m.tool_use_id).unwrap_or_default();
-                    crate::move_lines::call_allowed(&self.data, &self.name, id, &input, raw)
+                    crate::runtime::move_lines::call_allowed(&self.data, &self.name, id, &input, raw)
                 };
                 match said {
                     Ok(said) => b.text.push_str(&said),

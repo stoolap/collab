@@ -420,7 +420,7 @@ pub(crate) fn events(m: Value) -> Vec<AgentEvent> {
                 && let Some(call) = r["tool_use_id"].as_str()
             {
                 let mode = r["decision_reason"].as_str().and_then(|w| w.strip_prefix(crate::rules::MOVE_ASK));
-                crate::move_lines::asked(&s(&m["request_id"]), call, mode);
+                crate::runtime::move_lines::asked(&s(&m["request_id"]), call, mode);
             }
             out.push(AgentEvent::Ask {
                 request_id: s(&m["request_id"]),
@@ -532,7 +532,7 @@ impl Harness for Claude {
     /// /stop ends its login check too: its route stays Unknown.
     fn interrupt(&mut self) -> io::Result<()> {
         self.ended.store(true, Ordering::Relaxed);
-        crate::move_lines::revoke(&self.name);
+        crate::runtime::move_lines::revoke(&self.name);
         self.write(&interrupt())
     }
 
@@ -545,7 +545,7 @@ impl Harness for Claude {
     }
 
     fn set_mode(&mut self, mode: &str) -> io::Result<()> {
-        crate::move_lines::revoke(&self.name);
+        crate::runtime::move_lines::revoke(&self.name);
         self.write(&set_mode(mode))
     }
 
@@ -555,12 +555,12 @@ impl Harness for Claude {
             Answer::Deny(_) => None,
         };
         // kept before the answer goes: Claude Code calls as soon as it reads it
-        let allowed = crate::move_lines::answered(&self.name, request_id, input);
+        let allowed = crate::runtime::move_lines::answered(&self.name, request_id, input);
         let wrote = self.write(&answer(request_id, &a));
         if wrote.is_err()
             && let Some(call) = allowed
         {
-            crate::move_lines::withdraw(&self.name, &call);
+            crate::runtime::move_lines::withdraw(&self.name, &call);
         }
         wrote
     }
@@ -576,7 +576,7 @@ impl Harness for Claude {
 
     fn kill(&mut self) {
         self.ended.store(true, Ordering::Relaxed);
-        crate::move_lines::revoke(&self.name);
+        crate::runtime::move_lines::revoke(&self.name);
         self.stdin = None;
         crate::platform::proc::kill_tree(&mut self.child);
     }

@@ -2437,7 +2437,7 @@ fn a_claude_member_s_move_lines_call_is_allowed_once_as_its_mode_says() {
     // an allowed call goes on to its arguments, which are short here
     let data = tempfile::tempdir().unwrap();
     let allowed = |call: &str, input: &serde_json::Value| {
-        let said = crate::move_lines::call_allowed(data.path(), "mover", call, input, &input.to_string()).unwrap_err();
+        let said = crate::runtime::move_lines::call_allowed(data.path(), "mover", call, input, &input.to_string()).unwrap_err();
         said.starts_with("Bad arguments for move_lines")
     };
     // auto: no card, allowed once, for that input only
@@ -2572,7 +2572,7 @@ fn a_move_lines_call_shows_in_the_stream_with_its_paths_and_range_not_its_guards
     let call = app.entries.iter().find(|e| matches!(e.kind, Kind::Tool(_))).expect("a Move Lines call is no quiet collab call");
     assert_eq!((call.text.as_str(), call.detail.as_str()), (line, ""));
     // the hook saw default too (claude::events keeps it so)
-    crate::move_lines::asked("m1", "toolu_card_1", Some("default"));
+    crate::runtime::move_lines::asked("m1", "toolu_card_1", Some("default"));
     app.agent_event(0, AgentEvent::Ask { request_id: "m1".into(), tool: "mcp__collab__move_lines".into(), input, suggestions: Value::Null });
     let ask = &app.entries[*app.asks.front().unwrap()];
     assert_eq!((ask.text.as_str(), ask.detail.as_str()), (line, line));

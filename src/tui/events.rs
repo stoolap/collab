@@ -496,7 +496,7 @@ impl App {
                     Some(Ok(a)) => {
                         self.agents[i].planning = true;
                         // in plan mode no move allowed before runs
-                        crate::move_lines::revoke(&name);
+                        crate::runtime::move_lines::revoke(&name);
                         a
                     }
                     Some(Err(e)) => {
@@ -581,7 +581,7 @@ impl App {
                 // starts its next turn (task 1112)
                 let api = self.turn_paid_api(i);
                 // a Move Lines allowance is its turn's only
-                crate::move_lines::revoke(&name);
+                crate::runtime::move_lines::revoke(&name);
                 // what it was told meanwhile goes now: after this turn's
                 // last reply, and what it read in it
                 let a = &mut self.agents[i];

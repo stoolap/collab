@@ -189,7 +189,7 @@ impl App {
     /// answered in: the stricter of the one its hook saw and collab's own
     /// for it; "unknown" when either is not one collab knows.
     pub(super) fn move_mode(&self, i: usize, request_id: &str) -> &'static str {
-        let hook = crate::move_lines::hook_mode(request_id);
+        let hook = crate::runtime::move_lines::hook_mode(request_id);
         let rank = |m: Option<&str>| match m {
             Some("acceptEdits") => (2, "acceptEdits"),
             Some("auto") => (2, "auto"),

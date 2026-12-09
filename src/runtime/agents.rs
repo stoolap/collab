@@ -1299,7 +1299,7 @@ pub fn workdir(paths: &Paths, name: &str) -> PathBuf {
     let dir = paths.data.join("worktrees").join(name);
     if dir.exists() {
         // a move the last run left half done, before the member runs
-        if let Err(e) = crate::move_lines::recover_member(&paths.data, name) {
+        if let Err(e) = crate::runtime::move_lines::recover_member(&paths.data, name) {
             crate::log!("collab: @{name}'s interrupted move_lines: {e}");
         }
         return dir;

@@ -19,4 +19,5 @@ pub mod agents;
 pub mod hub;
 pub mod ipc;
 pub mod mcp;
+pub(crate) mod move_lines;
 pub mod server;

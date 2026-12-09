@@ -71,8 +71,8 @@ fn a_claude_member_s_move_lines_runs_only_as_collab_allowed_that_call() {
     std::fs::write(tree.join("a.rs"), "one\ntwo\ntwo\n").unwrap();
     std::fs::write(tree.join("b.rs"), "zero\n").unwrap();
     let allow = |request: &str, call: &str, input: &serde_json::Value| {
-        crate::move_lines::asked(request, call, Some("auto"));
-        crate::move_lines::answered("carl", request, Some(input));
+        crate::runtime::move_lines::asked(request, call, Some("auto"));
+        crate::runtime::move_lines::answered("carl", request, Some(input));
     };
     let connect = |hello: &str| {
         let mut w = ipc::connect(&paths.sock).unwrap();
@@ -109,11 +109,11 @@ fn a_claude_member_s_move_lines_runs_only_as_collab_allowed_that_call() {
     // allowed, then /stop while it waits on the lock: no file changes,
     // and an allowance revoked before its call never runs
     allow("rq_s3", "toolu_s3", &args);
-    let held = crate::move_lines::lock(&AtomicBool::new(false)).unwrap();
+    let held = crate::runtime::move_lines::lock(&AtomicBool::new(false)).unwrap();
     let (text, err, _) = thread::scope(|s| {
         s.spawn(|| {
             thread::sleep(Duration::from_millis(100));
-            crate::move_lines::revoke("carl");
+            crate::runtime::move_lines::revoke("carl");
         });
         call(&mut carl, serde_json::json!({"claudecode/toolUseId": "toolu_s3"}))
     });
@@ -121,7 +121,7 @@ fn a_claude_member_s_move_lines_runs_only_as_collab_allowed_that_call() {
     assert!(err && text.contains("stopped"), "{text}");
     untouched(&tree);
     allow("rq_s4", "toolu_s4", &args);
-    crate::move_lines::revoke("carl");
+    crate::runtime::move_lines::revoke("carl");
     let (text, err, _) = call(&mut carl, serde_json::json!({"claudecode/toolUseId": "toolu_s4"}));
     assert!(err && text.contains("did not allow"), "{text}");
     untouched(&tree);
@@ -417,7 +417,7 @@ fn a_local_member_moves_lines_in_its_own_worktree_and_a_stop_ends_the_lock_wait(
     std::fs::create_dir_all(&tree).unwrap();
     std::fs::write(tree.join("a.rs"), "one\ntwo\n").unwrap();
     std::fs::write(tree.join("b.rs"), "zero\n").unwrap();
-    let held = crate::move_lines::lock(&go).unwrap();
+    let held = crate::runtime::move_lines::lock(&go).unwrap();
     let stop = AtomicBool::new(false);
     let (text, err) = thread::scope(|s| {
         s.spawn(|| {
