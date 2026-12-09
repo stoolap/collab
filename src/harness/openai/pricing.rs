@@ -23,14 +23,27 @@ use super::responses::ApiLimits;
 /// historical totals before starting its members; writers add only new rows.
 #[derive(Default)]
 pub struct Ledger {
-    totals: Mutex<BTreeMap<String, Total>>,
+    totals: Mutex<Totals>,
     limits: Mutex<Limits>,
+}
+
+#[derive(Default)]
+struct Totals {
+    members: BTreeMap<String, Total>,
+    group: Total,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Total {
     pub plan_requests: u64,
     pub api: Estimate,
+}
+
+impl Total {
+    fn add(&mut self, other: Self) {
+        self.plan_requests = self.plan_requests.saturating_add(other.plan_requests);
+        self.api.add(other.api);
+    }
 }
 
 #[derive(Default)]
@@ -53,22 +66,30 @@ pub(crate) struct Attempt {
 }
 
 impl Ledger {
-    pub(crate) fn replace(&self, totals: BTreeMap<String, Total>) {
-        *self.totals.lock().unwrap_or_else(PoisonError::into_inner) = totals;
+    pub(crate) fn replace(&self, members: BTreeMap<String, Total>) {
+        let mut group = Total::default();
+        for &member in members.values() {
+            group.add(member);
+        }
+        *self.totals.lock().unwrap_or_else(PoisonError::into_inner) = Totals { members, group };
     }
 
     pub(crate) fn record(&self, name: &str, amount: Total) {
         let mut totals = self.totals.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(member) = totals.get_mut(name) {
-            member.plan_requests = member.plan_requests.saturating_add(amount.plan_requests);
-            member.api.add(amount.api);
+        totals.group.add(amount);
+        if let Some(member) = totals.members.get_mut(name) {
+            member.add(amount);
         } else {
-            totals.insert(name.to_owned(), amount);
+            totals.members.insert(name.to_owned(), amount);
         }
     }
 
     pub(crate) fn member(&self, name: &str) -> Total {
-        self.totals.lock().unwrap_or_else(PoisonError::into_inner).get(name).copied().unwrap_or_default()
+        self.totals.lock().unwrap_or_else(PoisonError::into_inner).members.get(name).copied().unwrap_or_default()
+    }
+
+    pub(crate) fn group(&self) -> Total {
+        self.totals.lock().unwrap_or_else(PoisonError::into_inner).group
     }
 
     /// Called only when the effective credential changes. Attach the new

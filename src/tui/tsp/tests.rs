@@ -1686,6 +1686,17 @@ fn the_api_view_has_no_plan_limit_or_plan_link() {
     ledger.report(attempt, name, "gpt-5.4", report);
     let plan = view(&app);
     assert!(plan.contains("Manage ChatGPT usage") && plan.contains("91%") && !plan.contains("17 left"), "{plan}");
+
+    app.limits.clear();
+    app.agents[0].harness = crate::harness::Kind::Claude;
+    for removed in [false, true] {
+        app.agents[0].removed = removed;
+        let history = view(&app);
+        for want in ["ChatGPT plan · subscription", "OpenAI API · price unknown"] {
+            assert!(history.contains(want), "{want}: {history}");
+        }
+        assert!(!history.contains("Manage ChatGPT usage"), "{history}");
+    }
 }
 
 #[test]

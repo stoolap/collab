@@ -1688,15 +1688,8 @@ impl App {
         (estimate.requests > 0 || self.uses_api(a)).then(|| api_estimate(estimate))
     }
 
-    fn spend_api_total<'a>(&self, members: impl Iterator<Item = &'a Agent>) -> (bool, harness::openai::pricing::Estimate) {
-        let mut total = harness::openai::pricing::Estimate::default();
-        let mut has_plan = false;
-        for a in members {
-            let t = self.hub.api_spend.member(&a.name);
-            total.add(t.api);
-            has_plan |= a.harness == harness::Kind::OpenAi && (!self.uses_api(a) || t.plan_requests > 0);
-        }
-        (has_plan, total)
+    fn spend_plan_active(members: &[&Agent], api_active: bool) -> bool {
+        !api_active && members.iter().any(|a| a.harness == harness::Kind::OpenAi)
     }
 
     fn spend_members(&self) -> Vec<(usize, &Agent)> {
@@ -6587,9 +6580,11 @@ impl App {
                     }
                     lines.push(Line::from(stats));
                     let api_active = self.hub.api_spend.is_api();
-                    let (has_plan, api_total) = self.spend_api_total(members.iter().copied());
+                    let plan_active = Self::spend_plan_active(&members, api_active);
+                    let total = self.hub.api_spend.group();
+                    let api_total = total.api;
                     if api_active || api_total.requests > 0 {
-                        if has_plan {
+                        if plan_active || total.plan_requests > 0 {
                             lines.push(Line::raw("ChatGPT plan · subscription"));
                         }
                         lines.push(Line::raw(format!("OpenAI API · {}", api_estimate(api_total))));
@@ -6707,7 +6702,7 @@ impl App {
                             }
                         }
                     }
-                    if has_plan && !api_active {
+                    if plan_active {
                         let link = format!("{}: {}", harness::openai::MANAGE_USAGE_LABEL, harness::openai::MANAGE_USAGE);
                         if link.len() <= w {
                             lines.push(Line::raw(link));

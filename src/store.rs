@@ -2228,6 +2228,9 @@ mod tests {
             row.kind = "btw";
             row.model = "unpriced";
             s.request_add_on(&row, &ended, Route::Api).unwrap();
+            row.name = "departed";
+            row.session = "previous";
+            s.request_add_on(&row, &ended, Route::Api).unwrap();
             // Force the prompt UPDATE in the transaction to fail. Its
             // attempted API request must not appear in the running total.
             db.execute("DROP TABLE native_prompts", ()).unwrap();
@@ -2236,11 +2239,17 @@ mod tests {
         // Restore the prompt table so Session can prepare its usual queries.
         let db = Database::open(&dsn).unwrap();
         init_schema(&db).unwrap();
-        let stored = Session::new(db).unwrap().api_spend().unwrap()["ann"];
+        let restored = Ledger::default();
+        restored.replace(Session::new(db).unwrap().api_spend().unwrap());
+        let stored = restored.member("ann");
         assert_eq!(stored, ledger.member("ann"));
         assert_eq!((stored.plan_requests, stored.api.requests, stored.api.unpriced), (1, 3, 1));
         assert!(stored.api.long_context);
         assert_eq!(stored.api.dollars(), 19.8835);
+        let group = restored.group();
+        assert_eq!(group, ledger.group());
+        assert_eq!((group.plan_requests, group.api.requests, group.api.unpriced), (1, 4, 2));
+        assert_eq!(group.api.dollars(), 19.8835);
     }
 
     #[test]

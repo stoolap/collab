@@ -2190,9 +2190,11 @@ impl App {
         }
         let mut rows: Vec<Node<Msg>> = vec![ui::row().key("stats").role("omp.usage.stats").children(stats).into()];
         let api_active = self.hub.api_spend.is_api();
-        let (has_plan, api_total) = self.spend_api_total(members.iter().copied());
+        let plan_active = Self::spend_plan_active(&members, api_active);
+        let total = self.hub.api_spend.group();
+        let api_total = total.api;
         if api_active || api_total.requests > 0 {
-            if has_plan {
+            if plan_active || total.plan_requests > 0 {
                 rows.push(ui::text("ChatGPT plan · subscription").key("plan-usage").into());
             }
             rows.push(ui::text(format!("OpenAI API · {}", super::api_estimate(api_total))).key("api-usage").into());
@@ -2301,7 +2303,7 @@ impl App {
             }
         }
         rows.push(list.into());
-        if has_plan && !api_active {
+        if plan_active {
             rows.push(ui::text(ui::span(crate::harness::openai::MANAGE_USAGE_LABEL).href(crate::harness::openai::MANAGE_USAGE)).key("manage-usage").into());
         }
         rows

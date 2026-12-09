@@ -1655,6 +1655,19 @@ fn spend_and_members_keep_api_estimates_and_limits_away_from_plan_usage() {
         assert!(text.contains(want), "{want}: {text}");
     }
     assert!(!text.contains("Manage ChatGPT usage") && !text.contains("91%"), "{text}");
+
+    app.hub.api_spend.select_api(false);
+    app.limits.clear();
+    app.agents[0].harness = harness::Kind::Claude;
+    app.agents[1].removed = true;
+    for removed in [false, true] {
+        app.agents[0].removed = removed;
+        let history = draw(&app);
+        for want in ["ChatGPT plan · subscription", "OpenAI API · at least $0.11 · 1 unpriced"] {
+            assert!(history.contains(want), "{want}: {history}");
+        }
+        assert!(!history.contains("@bob") && !history.contains("Manage ChatGPT usage"), "{history}");
+    }
 }
 
 #[test]
