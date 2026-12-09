@@ -42,10 +42,14 @@ impl Session {
 
     /// Keeps `calls` of `session`, a `tool`'s, all or none: each not kept
     /// yet as started, then each with a reply as done. A call kept done
-    /// already keeps its result; one kept as started gets its reply.
-    pub fn calls_import(&self, session: &str, tool: &str, calls: &[(String, Option<(String, bool)>)]) -> Result<()> {
+    /// already keeps its result; one kept as started gets its reply. A
+    /// `stop` set on the way rolls all of it back.
+    pub fn calls_import(&self, session: &str, tool: &str, calls: &[(String, Option<(String, bool)>)], stop: &std::sync::atomic::AtomicBool) -> Result<()> {
         self.db.execute("BEGIN", ())?;
         let kept = calls.iter().try_for_each(|(call, reply)| {
+            if stop.load(std::sync::atomic::Ordering::Relaxed) {
+                return Err(stoolap::Error::internal("The person stopped the import. Nothing of it was kept."));
+            }
             if self.call_of(session, call)?.is_none() {
                 self.call_started(session, call, tool)?;
             }

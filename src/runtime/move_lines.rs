@@ -435,17 +435,21 @@ fn import_old_calls(store: &Session, data: &Path, name: &str, stop: &AtomicBool)
         return Ok(());
     }
     let _one = wait(&IMPORTING, stop)?;
-    let text = match fs::read_to_string(&path) {
+    let bytes = match fs::read(&path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
         read => read?,
     };
-    let whole = text.rfind('\n').map_or("", |end| &text[..=end]);
+    // the whole lines only: a crash may cut the last in a character
+    let whole = &bytes[..bytes.iter().rposition(|&c| c == b'\n').map_or(0, |end| end + 1)];
+    let damaged = |e: &dyn std::fmt::Display| io::Error::other(format!("{} has a damaged line: {e}", path.display()));
     let mut calls = Vec::new();
-    for line in whole.lines() {
-        let r: Ran = serde_json::from_str(line).map_err(|e| io::Error::other(format!("{} has a damaged line: {e}", path.display())))?;
+    for line in whole.split(|&c| c == b'\n').filter(|l| !l.is_empty()) {
+        stopped(stop)?;
+        let r: Ran = serde_json::from_slice(line).map_err(|e| damaged(&e))?;
         calls.push((r.call, r.reply.map(|reply| reply.map_or_else(|t| (t, true), |t| (t, false)))));
     }
-    store.calls_import(&session(name), TOOL, &calls).map_err(|e| io::Error::other(e.to_string()))?;
+    // a stop in it ends it with nothing kept: the file stays for the next
+    store.calls_import(&session(name), TOOL, &calls, stop).map_err(|e| io::Error::other(e.to_string()))?;
     match fs::remove_file(&path) {
         Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
         _ => {}

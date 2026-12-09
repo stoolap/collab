@@ -467,12 +467,21 @@ fn an_old_record_file_goes_to_the_table_once() {
                {\"call\":\"toolu_cut\",\"rep";
     let file = old_calls_file(data, "kim");
     fs::create_dir_all(file.parent().unwrap()).unwrap();
-    fs::write(&file, old).unwrap();
-    // a stop ends the wait for another import, and keeps nothing
+    // a crash cut its last line inside a character (ş is C5 9F)
+    fs::write(&file, [old.as_bytes(), b"ly\":{\"Ok\":\"\xC5"].concat()).unwrap();
+    // a stop ends the wait for another import, the reading of the file
+    // and the transaction under way; each keeps nothing, the file stays
+    let stop = AtomicBool::new(true);
     let other = IMPORTING.lock().unwrap();
-    let said = import_old_calls(&store, data, "kim", &AtomicBool::new(true)).unwrap_err();
+    let said = import_old_calls(&store, data, "kim", &stop).unwrap_err();
     assert!(said.to_string().contains("stopped"), "{said}");
     drop(other);
+    let said = import_old_calls(&store, data, "kim", &stop).unwrap_err();
+    assert!(said.to_string().contains("stopped"), "{said}");
+    let some = [("toolu_failed".to_owned(), Some(("stale guard".to_owned(), true)))];
+    let said = store.calls_import(&s, TOOL, &some, &stop).unwrap_err();
+    assert!(said.to_string().contains("stopped the import"), "{said}");
+    assert!(file.exists());
     assert_eq!(recorded(&store, "kim", "toolu_failed").unwrap(), None);
     // an import cut after its start of toolu_done
     store.call_started(&s, "toolu_old", TOOL).unwrap();
