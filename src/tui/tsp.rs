@@ -1669,7 +1669,7 @@ impl App {
             .role("omp.tray")
             .hidden(members.is_empty())
             .prop("quiet", quiet)
-            .children(members.into_iter().map(|a| tray_card_with_billing(a, self.hub.role(&a.name), board, self.uses_api(a))))
+            .children(members.into_iter().map(|a| tray_card(a, self.hub.role(&a.name), board)))
             .children(jobs.into_iter().map(|(a, j)| job_card(a, j, run(a, j))))
             .children(self.subs().map(|(id, e)| sub_card(&self.agents[e.agent.unwrap_or_default()], id, e)));
         if let Some(peek) = peek {

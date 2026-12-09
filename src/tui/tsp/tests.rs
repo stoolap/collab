@@ -3257,7 +3257,8 @@ fn a_tray_card_passes_the_role_to_tern_at_any_pane_width() {
 }
 
 #[test]
-fn the_openai_tray_card_puts_api_identity_after_the_role() {
+fn an_api_member_s_tray_card_head_shows_its_role_alone() {
+    // the paid route shows in Spend and the member sheet, not on the card (semih #11701)
     let mut app = app();
     app.agents[0].harness = crate::harness::Kind::OpenAi;
     app.agents[0].status = Status::Idle;
@@ -3267,13 +3268,8 @@ fn the_openai_tray_card_puts_api_identity_after_the_role() {
     let rows = tray["c"][0]["c"].as_array().unwrap();
     assert_eq!(rows.len(), 3);
     let head = rows[0]["c"].as_array().unwrap();
-    assert_eq!(head[1]["p"]["text"], "@alice");
-    assert_eq!(head[2]["p"]["text"], "writer");
-    assert_eq!(head[3]["p"]["text"], "API");
-    assert_eq!(head[3]["p"]["title"], "OpenAI API · paid");
-    app.hub.api_spend.select_api(false);
-    let tray = app.tray("").to_json();
-    assert_eq!(tray["c"][0]["c"][0]["c"].as_array().unwrap().len(), 3);
+    assert_eq!(head.len(), 3);
+    assert_eq!((&head[1]["p"]["text"], &head[2]["p"]["text"]), (&serde_json::json!("@alice"), &serde_json::json!("writer")));
 }
 
 #[test]

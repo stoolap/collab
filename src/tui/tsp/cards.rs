@@ -238,12 +238,7 @@ pub(super) fn tray_status(a: &Agent) -> (&'static str, &'static str) {
 /// A member's card in the tray: its state as tern's shape, its name, the
 /// turn's time, what it does now, the task it holds and its context; Stop
 /// turn in its menu while it works.
-#[cfg(test)]
 pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str) -> Node<Msg> {
-    tray_card_with_billing(a, role, board, false)
-}
-
-pub(super) fn tray_card_with_billing(a: &Agent, role: Option<Role>, board: &str, api: bool) -> Node<Msg> {
     let (status, tone) = tray_status(a);
     let me = format!("@{}", a.name);
     // the task it holds: its own, not one it reviews ("@bob, in review by @alice")
@@ -257,9 +252,6 @@ pub(super) fn tray_card_with_billing(a: &Agent, role: Option<Role>, board: &str,
     // collab.css dims the role and lets it give up room before the name.
     if let Some(r) = role.map(Role::name) {
         head = head.child(ui::text(r).role("omp.tray.role"));
-    }
-    if api {
-        head = head.child(ui::text("API").key("api").role("omp.tray.api").title("OpenAI API · paid"));
     }
     // a compaction before its turn's first request is timed while idle too
     if let Some(t) = a.doing_for().filter(|_| status == "running" || a.doing_since.is_some()) {
