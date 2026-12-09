@@ -498,7 +498,7 @@ impl App {
             let sum = self.hub.read(|s| {
                 let mut sum = [0; 4];
                 for (who, from, to) in c.spans.iter().chain(&spans) {
-                    if !s.request_span_known(who, *from, *to)? {
+                    if !s.request_span_known(who, *from) {
                         return Ok(None);
                     }
                     let (openai, turns) = (s.requests_between(who, *from, *to)?, s.turns_between(who, *from, *to)?);

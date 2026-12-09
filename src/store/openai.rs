@@ -418,16 +418,17 @@ impl Session {
     }
 
     /// Whether member `name`'s requests from `from` to `to` are all still
-    /// there: yes for a member with none folded, and for a span whose
-    /// turns all ran on Claude. A turn from before `api` was kept counts
-    /// as not on Claude: unknown, never a smaller number.
-    pub(crate) fn request_span_known(&self, name: &str, from: At, to: At) -> Result<bool> {
-        if !self.folded.iter().any(|n| n == name) || openai_retention::span_known(self.retained.1, from) {
-            return Ok(true);
+    /// there: yes for a member with none folded, and for a span that starts
+    /// at or after the newest request of theirs a fold took. A member whose
+    /// newest folded request is not kept has spans known only past the cut:
+    /// unknown, never a smaller number. Retention applies offline, so the
+    /// load at start (`refresh_retention`) is current.
+    pub(crate) fn request_span_known(&self, name: &str, from: At) -> bool {
+        match self.folded.iter().find(|n| n.0 == name) {
+            None => true,
+            Some((_, Some(last))) => from >= *last,
+            Some((_, None)) => openai_retention::span_known(self.retained.1, from),
         }
-        let mut rows = self.other_turn_between.query((name, from, to))?;
-        let other = rows.advance();
-        rows.error().map_or(Ok(!other), Err)
     }
 
     /// Returns the cursor, usage, and whether usage replaces the live total.

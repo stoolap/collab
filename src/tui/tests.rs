@@ -1141,9 +1141,9 @@ fn a_held_task_past_three_times_the_median_cost_tells_its_owner_once() {
 fn a_task_s_cost_says_how_it_was_paid() {
     let (plan, key) = (Some("none"), Some("ANTHROPIC_API_KEY"));
     // a retention cut after the claim: none, one that folded no request of
-    // alice's, one that folded hers from before while she worked on Claude
-    // only, one with an OpenAI turn of hers in the span; only the last
-    // takes the tokens, never the dollars, which are the turns' spend
+    // alice's, one that folded hers from before the claim, one that folded
+    // a request of hers in the span; only the last takes the tokens, never
+    // the dollars, which are the turns' spend
     let (none, others, hers, openai) = (0, 1, 2, 3);
     for (ways, note, words, cut) in [
         (&[plan, plan][..], "plan", false, none),
@@ -1182,13 +1182,9 @@ fn a_task_s_cost_says_how_it_was_paid() {
         if cut != none {
             app.hub.write(|s| s.exec("INSERT INTO openai_retention_state VALUES (1, 1, NOW())")).unwrap();
             let name = if cut == others { "bob" } else { "alice" };
-            let row = format!("INSERT INTO openai_spend_summary VALUES ('b', '{name}', 'm', false, false, 1, 1, 1, 1)");
+            let last = if cut == openai { "NOW()" } else { "NOW() - INTERVAL '1 day'" };
+            let row = format!("INSERT INTO openai_spend_summary VALUES ('b', '{name}', 'm', false, false, 1, 1, 1, 1, {last})");
             app.hub.write(|s| s.exec(&row)).unwrap();
-            if cut == openai {
-                // her last turn in the span not on Claude, as an OpenAI turn
-                let other = "UPDATE turns SET api = NULL WHERE id = (SELECT MAX(id) FROM turns WHERE name = 'alice')";
-                app.hub.write(|s| s.exec(other)).unwrap();
-            }
             app.hub.load_api_spend().unwrap();
         }
         notice(&mut app, "done");

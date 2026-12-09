@@ -16,16 +16,22 @@ pub mod sessions;
 // The one-column UNIQUE index is required by ON CONFLICT. Stoolap uses
 // INTEGER only for primary keys, so the text bucket has a separate index.
 const SPEND_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS openai_spend_summary (bucket TEXT NOT NULL, name TEXT NOT NULL, model TEXT NOT NULL, \
-    api BOOLEAN NOT NULL, long_context BOOLEAN NOT NULL, requests INTEGER NOT NULL, input INTEGER NOT NULL, cached INTEGER NOT NULL, output INTEGER NOT NULL)";
+    api BOOLEAN NOT NULL, long_context BOOLEAN NOT NULL, requests INTEGER NOT NULL, input INTEGER NOT NULL, cached INTEGER NOT NULL, output INTEGER NOT NULL, \
+    last_at TIMESTAMP)";
+// The newest `at` a row folded: a span of its member that starts at or
+// after it reads no row that is gone. NULL in a row folded before it was
+// kept, and it stays NULL: that member's spans are known only past the cut.
+const SPEND_LAST_AT: &str = "ALTER TABLE openai_spend_summary ADD COLUMN last_at TIMESTAMP";
 const SPEND_INDEX: &str = "CREATE UNIQUE INDEX IF NOT EXISTS openai_spend_summary_bucket ON openai_spend_summary (bucket)";
 const SPEND_FOLD: &str = "SELECT name, model, COALESCE(api, false), input > 272000, COUNT(*), SUM(input), \
-    SUM(CASE WHEN cached > input THEN input ELSE cached END), SUM(output) FROM openai_requests WHERE id > $1 AND id <= $2 \
+    SUM(CASE WHEN cached > input THEN input ELSE cached END), SUM(output), MAX(at) FROM openai_requests WHERE id > $1 AND id <= $2 \
     GROUP BY name, model, COALESCE(api, false), input > 272000";
 const SPEND_READ: &str = "SELECT name, model, api, long_context, requests, input, cached, output FROM openai_spend_summary";
-const SPEND_NAMES: &str = "SELECT DISTINCT name FROM openai_spend_summary";
-const SPEND_UPSERT: &str = "INSERT INTO openai_spend_summary (bucket, name, model, api, long_context, requests, input, cached, output) \
-    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (bucket) DO UPDATE SET requests = openai_spend_summary.requests + excluded.requests, \
-    input = openai_spend_summary.input + excluded.input, cached = openai_spend_summary.cached + excluded.cached, output = openai_spend_summary.output + excluded.output";
+const SPEND_NAMES: &str = "SELECT name, last_at FROM openai_spend_summary";
+const SPEND_UPSERT: &str = "INSERT INTO openai_spend_summary (bucket, name, model, api, long_context, requests, input, cached, output, last_at) \
+    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (bucket) DO UPDATE SET requests = openai_spend_summary.requests + excluded.requests, \
+    input = openai_spend_summary.input + excluded.input, cached = openai_spend_summary.cached + excluded.cached, output = openai_spend_summary.output + excluded.output, \
+    last_at = CASE WHEN excluded.last_at > openai_spend_summary.last_at THEN excluded.last_at ELSE openai_spend_summary.last_at END";
 
 const SESSION_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS openai_session_summary (session TEXT NOT NULL, through INTEGER NOT NULL, requests INTEGER NOT NULL, \
     input INTEGER NOT NULL, cached INTEGER NOT NULL, output INTEGER NOT NULL, last_at TIMESTAMP NOT NULL, main_id INTEGER, main_kind TEXT, \
@@ -65,7 +71,10 @@ pub(super) fn init(db: &Database) -> Result<()> {
     for sql in [SPEND_SCHEMA, SPEND_INDEX, SESSION_SCHEMA, SESSION_INDEX, WATERMARK_SCHEMA] {
         db.execute(sql, ())?;
     }
-    Ok(())
+    match db.execute(SPEND_LAST_AT, ()) {
+        Ok(_) | Err(stoolap::Error::DuplicateColumn) => Ok(()),
+        Err(e) => Err(e),
+    }
 }
 
 pub(super) fn last(db: &Database, session: &str) -> Result<Option<LastRequest>> {
@@ -81,13 +90,19 @@ pub(super) fn boundary(db: &Database) -> Result<(i64, Option<At>)> {
     rows.error().map_or(Ok((0, None)), Err)
 }
 
-/// The members whose requests a fold took: only their spans can read rows
-/// that are gone.
-pub(super) fn folded_names(db: &Database) -> Result<Vec<String>> {
+/// The members whose requests a fold took, each with the newest `at` it
+/// took of theirs: only a span of theirs that starts before it can read
+/// rows that are gone. None when one of their rows has no `last_at`.
+pub(super) fn folded_names(db: &Database) -> Result<Vec<(String, Option<At>)>> {
     let mut rows = db.query(SPEND_NAMES, ())?;
-    let mut names = Vec::new();
+    let mut names: Vec<(String, Option<At>)> = Vec::new();
     while rows.advance() {
-        names.push(text(rows.current_row(), 0).to_owned());
+        let r = rows.current_row();
+        let (name, at) = (text(r, 0), r.get(1).and_then(Value::as_timestamp));
+        match names.iter_mut().find(|n| n.0 == name) {
+            Some(n) => n.1 = n.1.zip(at).map(|(a, b)| a.max(b)),
+            None => names.push((name.to_owned(), at)),
+        }
     }
     rows.error().map_or(Ok(names), Err)
 }
@@ -327,8 +342,9 @@ fn fold_spend(tx: &mut ApiTransaction, after: i64, through: i64) -> Result<()> {
         // JSON encodes string boundaries and escapes delimiters, so no two
         // distinct tuples share a key, even if a model has punctuation.
         let key = serde_json::to_string(&(name, model, api, long)).map_err(|e| stoolap::Error::internal(e.to_string()))?;
+        let last = r.get(8).cloned().unwrap_or(Value::null_unknown());
         let params =
-            vec![key.into(), name.into(), model.into(), api.into(), long.into(), int(r, 4).into(), int(r, 5).into(), int(r, 6).into(), int(r, 7).into()];
+            vec![key.into(), name.into(), model.into(), api.into(), long.into(), int(r, 4).into(), int(r, 5).into(), int(r, 6).into(), int(r, 7).into(), last];
         tx.execute(SPEND_UPSERT, params)?;
     }
     rows.error().map_or(Ok(()), Err)
@@ -494,6 +510,7 @@ fn an_interrupted_fold_does_not_advance_totals_or_watermark() {
     assert_eq!(db.query_one::<i64, _>("SELECT COUNT(*) FROM openai_requests", ()).unwrap(), 1);
     assert!(time(&db, WATERMARK_AT).is_none());
     assert_eq!(db.query_one::<i64, _>("SELECT COUNT(*) FROM openai_session_summary", ()).unwrap(), 0);
+    assert!(folded_names(&db).unwrap().is_empty());
     assert_eq!(store.api_spend().unwrap()["ann"].api, expected["ann"].api);
     let at = time(&db, "SELECT at FROM openai_requests WHERE id = 1").unwrap();
     fold_batch(&db, 0, 1, at, 1, |_| Ok(())).unwrap();
@@ -505,18 +522,59 @@ fn an_interrupted_fold_does_not_advance_totals_or_watermark() {
     assert_eq!(db.query_one::<i64, _>(WATERMARK_READ, ()).unwrap(), 1);
     // the row gone, and a span from before it is known to miss it
     assert_eq!(time(&db, WATERMARK_AT), Some(at));
+    // ann's newest folded request commits with the sums
+    assert_eq!(folded_names(&db).unwrap(), [("ann".to_owned(), Some(at))]);
     let s = chrono::Duration::seconds(1);
-    // ann's OpenAI turn ends at the request; a Claude turn of hers before
-    db.execute("INSERT INTO turns (name, cost, context, at) VALUES ('ann', 0.0, 0, $1)", (at,)).unwrap();
-    db.execute("INSERT INTO turns (name, cost, context, at, api) VALUES ('ann', 0.0, 0, $1, 0.0)", (at - s * 3,)).unwrap();
-    assert!(!store.request_span_known("ann", at - s, at).unwrap() && store.request_span_known("ann", at, at + s).unwrap());
-    // a span from before the cut with only her Claude turn in it reads all
-    assert!(store.request_span_known("ann", at - s * 4, at - s * 2).unwrap());
+    assert!(!store.request_span_known("ann", at - s) && store.request_span_known("ann", at));
     // a member with no request folded, as a Claude member, reads all
-    assert!(store.request_span_known("bob", at - s, at).unwrap());
+    assert!(store.request_span_known("bob", at - s));
     assert_eq!(store.api_spend().unwrap()["ann"].api, expected["ann"].api);
     assert_eq!(store.request_usage("s1", 0).unwrap().1, [1, 40, 3, 7]);
     db.close().unwrap();
+}
+
+/// A fold keeps each member's newest request it took, of every kind: a
+/// side question has no turn row, and still makes the span over it
+/// unknown once it is gone. A member's span past their own newest folded
+/// request is known, though it starts before the cut.
+#[test]
+fn a_span_is_known_past_its_member_s_newest_folded_request() {
+    let db = Database::open("memory://").unwrap();
+    init_schema(&db).unwrap();
+    init(&db).unwrap();
+    let t = chrono::Utc::now();
+    let s = chrono::Duration::seconds(1);
+    for (name, kind, at) in [("bob", "turn", t - s * 10), ("ann", "btw", t), ("ann", "turn", t + s * 10)] {
+        db.execute(
+            "INSERT INTO openai_requests (name, session, turn, seq, kind, model, input, cached, output, reasoning, tries, ms, api, at) \
+            VALUES ($1, $1, 1, 1, $2, 'gpt-5.4', 40, 3, 7, 0, 1, 3, true, $3)",
+            (name, kind, at),
+        )
+        .unwrap();
+    }
+    let session = |db: &Database| {
+        let mut store = Session::new(db.clone()).unwrap();
+        store.refresh_retention().unwrap();
+        store
+    };
+    let store = session(&db);
+    assert!(store.request_span_known("ann", t - s));
+    assert_eq!(store.requests_between("ann", t - s, t + s).unwrap(), [1, 40, 3, 7]);
+
+    fold_batch(&db, 0, 2, t, 2, |_| Ok(())).unwrap();
+    let store = session(&db);
+    assert_eq!(store.requests_between("ann", t - s, t + s).unwrap(), [0; 4]);
+    assert!(!store.request_span_known("ann", t - s) && store.request_span_known("ann", t));
+    // bob's newest folded request is before the cut
+    assert!(store.request_span_known("bob", t - s * 5) && !store.request_span_known("bob", t - s * 11));
+
+    // a row folded before last_at was kept: known only past the cut, and
+    // a later fold of that member leaves it so
+    db.execute("UPDATE openai_spend_summary SET last_at = NULL", ()).unwrap();
+    fold_batch(&db, 2, 3, t + s * 10, 1, |_| Ok(())).unwrap();
+    assert_eq!(folded_names(&db).unwrap(), [("bob".to_owned(), None), ("ann".to_owned(), None)]);
+    let store = session(&db);
+    assert!(!store.request_span_known("bob", t - s * 5) && store.request_span_known("bob", t + s * 10));
 }
 
 /// Every statement of the summaries, planned on disk as the 1066 list
@@ -540,10 +598,11 @@ fn retention_statements_keep_their_indexes_on_disk() {
     let now = Value::Timestamp(now_at);
     let range = "Index __pk_openai_requests_id (id range)";
     check(&db, "spend_fold", SPEND_FOLD, (0_i64, 1_i64), range, false);
-    let spend = vec!["k".into(), "ann".into(), "m".into(), true.into(), false.into(), 1_i64.into(), 1_i64.into(), 0_i64.into(), 1_i64.into()];
+    let spend = vec!["k".into(), "ann".into(), "m".into(), true.into(), false.into(), 1_i64.into(), 1_i64.into(), 0_i64.into(), 1_i64.into(), now.clone()];
     check(&db, "spend_upsert", SPEND_UPSERT, spend, "Values: 1 row(s)", false);
     // Deliberate: one row per member, model, route and tier, read once at start.
     check(&db, "spend_read", SPEND_READ, (), "SeqScan openai_spend_summary", true);
+    check(&db, "spend_names", SPEND_NAMES, (), "SeqScan openai_spend_summary", true);
     check(&db, "session_fold", SESSION_FOLD, (0_i64, 1_i64), range, false);
     let session = vec!["s1".into(), 1_i64.into(), 1_i64.into(), 0_i64.into(), 1_i64.into(), now.clone()];
     check(&db, "session_upsert", SESSION_UPSERT, session, "Values: 1 row(s)", false);

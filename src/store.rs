@@ -228,7 +228,7 @@ pub struct Session {
     db: Database,
     api_spend: Option<std::sync::Arc<crate::harness::openai::pricing::Ledger>>,
     retained: (i64, Option<At>),
-    folded: Vec<String>,
+    folded: Vec<(String, Option<At>)>,
     insert_msg: Statement,
     delete_msg: Statement,
     read_msgs: Statement,
@@ -311,7 +311,6 @@ pub struct Session {
     turn_add: Statement,
     turns_of: Statement,
     turns_between: Statement,
-    other_turn_between: Statement,
     turns_from: Statement,
     turn_base_of: Statement,
     turn_api_of: Statement,
@@ -611,8 +610,6 @@ impl Session {
                 "INSERT INTO turns (name, cost, base, context, requests, input, cached, output, api) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
             )?,
             turns_between: db.prepare("SELECT SUM(requests), SUM(input), SUM(cached), SUM(output) FROM turns WHERE name = $1 AND at > $2 AND at <= $3")?,
-            // a turn not on Claude in a span: its api is NULL
-            other_turn_between: db.prepare("SELECT id FROM turns WHERE name = $1 AND api IS NULL AND at > $2 AND at <= $3 LIMIT 1")?,
             // a member's turn ends from the last at or before a time on
             turns_from: db.prepare(
                 "SELECT cost, at FROM turns WHERE name = $1 AND id >= COALESCE((SELECT MAX(id) FROM turns WHERE name = $1 AND at <= $2), 0) ORDER BY id",
