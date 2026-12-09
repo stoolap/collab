@@ -820,7 +820,8 @@ impl Conn {
                 }
                 let question = a.question.trim();
                 // None of these is added anyway: two others at least
-                let options: Vec<&str> = a.options.iter().map(|o| o.trim()).filter(|o| !o.is_empty() && !o.eq_ignore_ascii_case(crate::hub::NONE)).collect();
+                let options: Vec<&str> =
+                    a.options.iter().map(|o| o.trim()).filter(|o| !o.is_empty() && !o.eq_ignore_ascii_case(crate::runtime::hub::NONE)).collect();
                 if question.is_empty() || options.len() < 2 || options.iter().any(|o| o.contains('\n')) {
                     return Err("a poll needs a question and at least two options, each on one line".into());
                 }

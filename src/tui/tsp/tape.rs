@@ -79,9 +79,9 @@ impl TaskLane {
 /// its merge). A failed check or a send-back fails its stage. Whose, which
 /// task and which step each is, is read from what it is about; from its
 /// text when it is from before collab kept that.
-pub(super) fn task_lanes(flow: &[(String, String, i64, crate::hub::About)]) -> Vec<TaskLane> {
+pub(super) fn task_lanes(flow: &[(String, String, i64, crate::runtime::hub::About)]) -> Vec<TaskLane> {
     let mut lanes: Vec<TaskLane> = Vec::new();
-    let first = |body: &str, about: &crate::hub::About| {
+    let first = |body: &str, about: &crate::runtime::hub::About| {
         about.actor.clone().unwrap_or_else(|| body.split_whitespace().next().unwrap_or_default().trim_start_matches('@').to_owned())
     };
     for (kind, body, at, about) in flow {
@@ -162,7 +162,7 @@ pub(super) fn task_lanes(flow: &[(String, String, i64, crate::hub::About)]) -> V
             "review.back" => {
                 // collab sends back a failed check
                 let by = first(body, about);
-                let label = if by == crate::hub::SYSTEM { "check failed".to_owned() } else { format!("@{by} sent it back") };
+                let label = if by == crate::runtime::hub::SYSTEM { "check failed".to_owned() } else { format!("@{by} sent it back") };
                 l.end(at, true, Some(label));
                 l.begin(format!("@{} fixes it", l.owner), at);
             }

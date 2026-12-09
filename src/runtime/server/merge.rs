@@ -84,7 +84,7 @@ pub fn merge(hub: &Hub, paths: &Paths, who: &str) -> Merged {
                 .zip(head(git(&["rev-list", "--count", "@{upstream}..HEAD"])))
                 .map_or(String::new(), |(up, n)| format!("; {base} is {n} commit{} ahead of {up}", if n == "1" { "" } else { "s" }));
             let _ = hub.notice_to("merge", &format!("merged {branch} into {base} ({range}): {stat}{ahead}"), None, about);
-            crate::agents::main_tree(paths);
+            crate::runtime::agents::main_tree(paths);
             Merged::Done { task, left: marked.is_some() && head(git(&["rev-parse", &branch])) != marked }
         }
         Ok(o) => {

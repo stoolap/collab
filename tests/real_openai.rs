@@ -162,11 +162,11 @@ mod live {
     use std::sync::{Arc, Mutex};
     use std::time::Instant;
 
-    use collab::agents::{Agent, AgentEvent, Options};
     use collab::harness::Kind;
     use collab::harness::openai::{auth, http};
     use collab::platform::paths::Paths;
-    use collab::server;
+    use collab::runtime::agents::{Agent, AgentEvent, Options};
+    use collab::runtime::server;
 
     /// The smallest model, as real_codex runs.
     const MODEL: &str = "openai/gpt-6-luna";

@@ -26,7 +26,7 @@ use tern_sdk::ui::{self, Side, Span, Tone, View};
 use tern_sdk::{Input, Key, Node, Options, Session, SurfaceOptions, wire::RevealAt, wire::feature};
 
 use super::{App, AskState, Ev, Filter, Kind, Mark, Panel, ToolState, activity, board_item, cut, part_of, poll_item, setup, stale};
-use crate::agents::{Agent, Job, Status};
+use crate::runtime::agents::{Agent, Job, Status};
 
 mod board;
 mod cards;
@@ -254,7 +254,7 @@ pub(super) enum Msg {
     SetEffort(usize, String),
     /// A role chip picked in the Members window, for the member at the
     /// index; none takes its role away.
-    SetRole(usize, Option<crate::hub::Role>),
+    SetRole(usize, Option<crate::runtime::hub::Role>),
     /// Review on a plan post (its entry): the Plan panel opens on it.
     Plan(usize),
     /// Approve on a plan post (its entry): approved as it is, unopened.

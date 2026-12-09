@@ -57,7 +57,7 @@ impl App {
     /// subagent's with its report.
     pub(super) fn stop(&mut self, r: String) {
         let Some((name, id)) = r.split_once('/') else { return self.interrupt(&[r]) };
-        let Some(i) = crate::agents::find(&self.agents, name) else { return };
+        let Some(i) = crate::runtime::agents::find(&self.agents, name) else { return };
         let job = self.agents[i].jobs.iter().find(|j| j.id == id).map(|j| (j.id.clone(), j.what.clone()));
         let sub = || {
             let e = &self.entries[*self.tools.get(id)?];
@@ -135,7 +135,7 @@ impl App {
             );
         }
         // its last calls, newest first: the one at work shows unscrolled
-        let i = crate::agents::find(&self.agents, &a.name);
+        let i = crate::runtime::agents::find(&self.agents, &a.name);
         let all: Vec<usize> = (0..self.entries.len()).rev().filter(|&n| self.entries[n].agent == i && matches!(self.entries[n].kind, Kind::Tool(_))).collect();
         // what it has cost so far, as an inspector would say it (poll 11):
         // its tokens of its window, its spend, its calls in the stream, its
@@ -204,7 +204,7 @@ impl App {
             self.panel = (!open).then_some((Panel::Steps, 0));
             return;
         }
-        if let Some(i) = crate::agents::find(&self.agents, name) {
+        if let Some(i) = crate::runtime::agents::find(&self.agents, name) {
             self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Member(i))).then_some((Panel::Member(i), 0));
         }
     }
@@ -509,12 +509,14 @@ impl App {
         let roles = super::super::ROLES.into_iter().fold(
             ui::buttons().key("role").variant(ui::ButtonsVariant::Joined).size(ui::ButtonSize::Sm).label("Role"),
             |b, r| {
-                let label = r.map_or("none", crate::hub::Role::name);
+                let label = r.map_or("none", crate::runtime::hub::Role::name);
                 b.child(ui::button(label).key(label).variant(ui::ButtonVariant::Quiet).size(ui::ButtonSize::Sm).on(r == role).on_click(Msg::SetRole(i, r)))
             },
         );
-        let role_head =
-            ui::text(vec![ui::span("Role · ").style(ui::Token::Muted), ui::span(role.map_or("none", crate::hub::Role::name)).style(ui::Token::Strong)]);
+        let role_head = ui::text(vec![
+            ui::span("Role · ").style(ui::Token::Muted),
+            ui::span(role.map_or("none", crate::runtime::hub::Role::name)).style(ui::Token::Strong),
+        ]);
         // two groups, apart as the member row is from them (semih #9041)
         let pick = ui::col()
             .key("effort-pick")

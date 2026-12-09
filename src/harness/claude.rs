@@ -26,7 +26,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use super::{Answer, Harness, Launch, Started, Turn, hook_command, own_env, read};
-use crate::agents::{AgentEvent, Init, Limit, allowed, with_rule, workdir};
+use crate::runtime::agents::{AgentEvent, Init, Limit, allowed, with_rule, workdir};
 use crate::store::Paid;
 
 /// Claude Code's switch for the claude.ai connectors (Claude Docs, Gmail...),
@@ -74,7 +74,7 @@ pub(crate) fn command(l: &Launch, server: &str) -> io::Result<Command> {
     // the brief in the system prompt, where nothing cuts it, and not in
     // the server's instructions, which Claude Code cuts at 4096 chars
     // (16 KB came whole, alice task 698)
-    let brief = crate::mcp::BRIEF.replace("{name}", l.name).replace("{idle}", crate::mcp::IDLE_MANAGED);
+    let brief = crate::runtime::mcp::BRIEF.replace("{name}", l.name).replace("{idle}", crate::runtime::mcp::IDLE_MANAGED);
     let mut cmd = Command::new(crate::platform::paths::claude());
     cmd.arg("--mcp-config").arg(mcp.to_string()).arg("--settings").arg(hooks.to_string()).arg("--append-system-prompt").arg(format!("{brief}\n\n{}", l.place));
     if let Some(t) = tools(std::env::var("COLLAB_TOOLS").ok().as_deref()) {

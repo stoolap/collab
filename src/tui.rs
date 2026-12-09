@@ -34,12 +34,12 @@ use ratatui::widgets::{Block, Borders, Clear, Paragraph, Wrap};
 use serde_json::Value;
 use unicode_width::UnicodeWidthChar;
 
-use crate::agents::{self, Agent, AgentEvent, Options, Status};
 use crate::harness;
-use crate::hub::{self, About, Hub, Posted, Role, SYSTEM, cut, elapsed, for_each_mention, valid_name};
 use crate::platform::paths::Paths;
 use crate::prompt::Prompt;
-use crate::server;
+use crate::runtime::agents::{self, Agent, AgentEvent, Options, Status};
+use crate::runtime::hub::{self, About, Hub, Posted, Role, SYSTEM, cut, elapsed, for_each_mention, valid_name};
+use crate::runtime::server;
 use crate::store::{self, HeldKind, Paid, Refusal};
 use crate::text::md;
 
@@ -1185,7 +1185,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
     }
     opts.name = std::fs::read_to_string(paths.data.join(NAME_FILE)).ok().map(|n| n.trim().to_owned()).filter(|n| !n.is_empty());
     crate::platform::log::to_file(&paths.data.join("collab.log"))?;
-    let (hub, server) = crate::server::start(&paths)?;
+    let (hub, server) = crate::runtime::server::start(&paths)?;
     // a start that fails from here closes the database too
     let mut starting = Starting(Some(server));
     hub.load_api_spend().map_err(io::Error::other)?;
@@ -1493,7 +1493,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
     }
     if result.is_ok() && app.restart {
         let _ = std::fs::write(app.paths.data.join(RESTARTED_FILE), app.asked.as_deref().unwrap_or_default());
-        crate::agents::clean_builds(&app.paths, crate::agents::BUILD_LIMIT);
+        crate::runtime::agents::clean_builds(&app.paths, crate::runtime::agents::BUILD_LIMIT);
     }
     result.map(|()| app.restart)
 }

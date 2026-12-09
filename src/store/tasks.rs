@@ -81,7 +81,7 @@ impl Session {
             n += 1;
             let _ = write!(out, "task {} ", int(r, 0));
             if text(r, 1) == "scheduled" {
-                let at = r.get(7).and_then(Value::as_int64).map(crate::hub::local_time).unwrap_or_default();
+                let at = r.get(7).and_then(Value::as_int64).map(crate::runtime::hub::local_time).unwrap_or_default();
                 let _ = write!(out, "(scheduled for {at}");
                 if let Some(owner) = r.get(2).and_then(Value::as_str) {
                     let _ = write!(out, ", @{owner}");
@@ -377,7 +377,7 @@ impl Session {
     /// reviewer read its change, so a fix shows it only what changed since.
     /// With the commit it sent back and the review's message.
     pub fn sent_back_by(&self, id: i64) -> Result<Option<SentBack>> {
-        let mut rows = self.last_review.query((id, crate::hub::SYSTEM))?;
+        let mut rows = self.last_review.query((id, crate::runtime::hub::SYSTEM))?;
         if !rows.advance() {
             return rows.error().map_or(Ok(None), Err);
         }

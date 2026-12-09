@@ -60,7 +60,7 @@ pub(super) fn retained(store: &Session, items: &[Box<RawValue>], summary: Box<Ra
     for raw in items.iter().rev() {
         let size = raw.get().len();
         // nor the kept decisions: the compaction adds them as they are now
-        let earlier = |t: String| t.starts_with(SUMMARY) || t.starts_with(crate::server::STANDING);
+        let earlier = |t: String| t.starts_with(SUMMARY) || t.starts_with(crate::runtime::server::STANDING);
         if size <= left && is_user(raw) && !text_of(raw, "user", "input_text").is_some_and(earlier) {
             left -= size;
             kept.push(raw);
@@ -68,7 +68,7 @@ pub(super) fn retained(store: &Session, items: &[Box<RawValue>], summary: Box<Ra
     }
     let mut new: Vec<Box<RawValue>> = kept.into_iter().rev().map(|r| r.to_owned()).collect();
     // The first message that carried the decisions may be gone (945).
-    let standing = crate::server::standing_decisions(store);
+    let standing = crate::runtime::server::standing_decisions(store);
     if !standing.is_empty() {
         new.push(item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": standing}]})));
     }

@@ -242,7 +242,7 @@ fn a_start_names_the_retention_run_that_holds_the_database() {
     std::fs::create_dir(paths.data.join("db")).unwrap();
     let (db, _lock) = open_for_retention(&paths).unwrap();
     let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "server::tests::a_start_names_the_retention_run_that_holds_the_database"])
+        .args(["--exact", "runtime::server::tests::a_start_names_the_retention_run_that_holds_the_database"])
         .env(CHILD, dir.path())
         .output()
         .unwrap();

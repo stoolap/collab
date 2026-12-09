@@ -649,7 +649,7 @@ fn a_held_task_s_tokens_are_the_same_at_every_cut_or_unknown() {
     // task 1's claim follows ann's turn end at day 1, 9:00: it holds the cut
     assert_eq!(cut(&store, now).unwrap(), (d(1, 9), Some((1, d(1, 9)))));
     // task 909 reads a done task's output tokens from its metric
-    store.add_metric(4, crate::hub::SYSTEM, "tokens_output", 123.0, None, None, None).unwrap();
+    store.add_metric(4, crate::runtime::hub::SYSTEM, "tokens_output", 123.0, None, None, None).unwrap();
     let spans = held_spans(&db, &store, now);
     assert!(spans.len() > 40, "{}", spans.len());
     let whole: Vec<_> = spans.iter().map(|(who, from, to)| store.requests_between(who, *from, *to).unwrap()).collect();

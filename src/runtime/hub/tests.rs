@@ -360,7 +360,7 @@ fn a_members_spend_and_contexts_outlive_a_restart() {
     let db = stoolap::Database::open_in_memory().unwrap();
     crate::store::init_schema(&db).unwrap();
     let hub = Hub::new(Session::new(db.clone()).unwrap()).unwrap();
-    let mut a = crate::agents::Agent::new("alice", std::env::temp_dir(), None, None);
+    let mut a = crate::runtime::agents::Agent::new("alice", std::env::temp_dir(), None, None);
     a.context = 40_000;
     a.on_turn_end(1.5, 0);
     hub.write(|s| s.add_turn("alice", a.cost(), a.base(), a.context, [0; 4], None)).unwrap();
@@ -371,9 +371,9 @@ fn a_members_spend_and_contexts_outlive_a_restart() {
     hub.write(|s| s.add_turn("bob", 9.0, 0.0, 5_000, [0; 4], None)).unwrap();
     drop(hub);
     let hub = Hub::new(Session::new(db.clone()).unwrap()).unwrap();
-    let mut a = crate::agents::Agent::new("alice", std::env::temp_dir(), None, None);
+    let mut a = crate::runtime::agents::Agent::new("alice", std::env::temp_dir(), None, None);
     let base = hub.write(|s| s.turn_base("alice")).unwrap();
-    a.carry(&hub.write(|s| s.turns("alice", crate::agents::CONTEXTS)).unwrap(), base);
+    a.carry(&hub.write(|s| s.turns("alice", crate::runtime::agents::CONTEXTS)).unwrap(), base);
     assert_eq!((a.cost(), a.base(), a.contexts.clone()), (2.25, 0.0, vec![40_000]));
     // its resumed session reports its spend from the session's start,
     // the $2.25 before the restart included: not added again (#6834)
@@ -383,7 +383,7 @@ fn a_members_spend_and_contexts_outlive_a_restart() {
     // sessions left
     db.execute("INSERT INTO turns (name, cost, context) VALUES ('carol', 4.0, 0)", ()).unwrap();
     assert_eq!(hub.write(|s| s.turn_base("carol")).unwrap(), None);
-    let mut c = crate::agents::Agent::new("carol", std::env::temp_dir(), None, None);
+    let mut c = crate::runtime::agents::Agent::new("carol", std::env::temp_dir(), None, None);
     c.carry(&[(4.0, 0)], None);
     assert_eq!((c.cost(), c.base()), (4.0, 4.0));
     // its session's first report holds that $4 again, and adds nothing

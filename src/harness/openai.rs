@@ -86,7 +86,7 @@ struct Used {
 /// Keeps what `url`'s answer under `sign_in` told of the plan's usage, each
 /// window apart: a window it did not tell keeps its last value. Another
 /// sign-in's values go (astra #10862).
-pub(crate) fn mark_used(url: &str, sign_in: Option<String>, limits: &[crate::agents::Limit]) {
+pub(crate) fn mark_used(url: &str, sign_in: Option<String>, limits: &[crate::runtime::agents::Limit]) {
     let mut used = USED.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let i = match used.iter().position(|u| u.url == url) {
         Some(i) => i,

@@ -245,7 +245,7 @@ pub struct Tried {
     pub code: Option<String>,
     /// The plan's usage its answer's head said; every kind of request
     /// tells it (task 980, astra #10149).
-    pub limits: Vec<crate::agents::Limit>,
+    pub limits: Vec<crate::runtime::agents::Limit>,
     pub api_limits: Option<responses::ApiLimits>,
     pub(super) api_observed: Option<Instant>,
     /// What the service said of each API try that failed, for the local

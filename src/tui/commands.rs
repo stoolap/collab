@@ -165,7 +165,19 @@ impl App {
                 let noted: Vec<&str> = noted.iter().map(String::as_str).collect();
                 let (findings, nits) = if verdict == "ok" { (&[][..], &noted[..]) } else { (&noted[..], &[][..]) };
                 let mut out = String::new();
-                match crate::server::review(&self.hub, &self.paths.root, &self.paths.data, &human, id, verdict == "ok", note, findings, &[], nits, &mut out) {
+                match crate::runtime::server::review(
+                    &self.hub,
+                    &self.paths.root,
+                    &self.paths.data,
+                    &human,
+                    id,
+                    verdict == "ok",
+                    note,
+                    findings,
+                    &[],
+                    nits,
+                    &mut out,
+                ) {
                     Ok(sent) => {
                         if sent {
                             self.notes.retain(|x| x.task != id);
@@ -476,7 +488,7 @@ impl App {
         let gone = self.agents[i].name.clone();
         // a part it gave back in its last turn has no end now
         self.end_parts(&gone, None, false);
-        crate::server::give_back(&self.hub, &gone, &format!("@{gone} is not a member"));
+        crate::runtime::server::give_back(&self.hub, &gone, &format!("@{gone} is not a member"));
         if let Filter::Agent(f) = self.filter
             && f == i
         {
@@ -752,7 +764,7 @@ impl App {
             self.hub.close_poll(id, &human, true, &mut out).map(|_| ())
         } else {
             // None of these is added anyway: two others at least
-            let parts: Vec<&str> = rest.split('|').map(str::trim).filter(|p| !p.is_empty() && !p.eq_ignore_ascii_case(crate::hub::NONE)).collect();
+            let parts: Vec<&str> = rest.split('|').map(str::trim).filter(|p| !p.is_empty() && !p.eq_ignore_ascii_case(crate::runtime::hub::NONE)).collect();
             let [question, options @ ..] = parts.as_slice() else { return self.info("/poll question | option | option".into()) };
             if options.len() < 2 {
                 return self.info("/poll question | option | option: two options at least".into());
@@ -788,7 +800,7 @@ impl App {
                 }
                 // its work is in: a big context is compacted, so each later
                 // call reads less
-                if let Some(i) = crate::agents::find(&self.agents, who)
+                if let Some(i) = crate::runtime::agents::find(&self.agents, who)
                     && compacts(self.agents[i].context, self.agents[i].window, COMPACT_AT)
                     && let Err(e) = self.agents[i].compact()
                 {

@@ -20,7 +20,7 @@ use super::*;
 /// The tasks in review, each with what its commit (the one done, else the
 /// owner's branch) changes against the main checkout. Runs git: read with
 /// `stale`, not on every frame.
-pub(super) fn in_review(hub: &crate::hub::Hub, root: &std::path::Path) -> Vec<(i64, String, String)> {
+pub(super) fn in_review(hub: &crate::runtime::hub::Hub, root: &std::path::Path) -> Vec<(i64, String, String)> {
     let mut board = String::new();
     let _ = hub.board(&mut board);
     let mut out = Vec::new();
@@ -32,7 +32,7 @@ pub(super) fn in_review(hub: &crate::hub::Hub, root: &std::path::Path) -> Vec<(i
             continue;
         }
         let commit = hub.done_at(id).unwrap_or_else(|| format!("collab/{}", owner.trim_start_matches('@')));
-        let stat = crate::server::git(root, &["diff", "--numstat", &format!("HEAD...{commit}")]).map(|o| numstat(&o)).unwrap_or_default();
+        let stat = crate::runtime::server::git(root, &["diff", "--numstat", &format!("HEAD...{commit}")]).map(|o| numstat(&o)).unwrap_or_default();
         out.push((id, commit, stat));
     }
     out
@@ -64,7 +64,7 @@ impl App {
     /// git once, as it opens.
     pub(in crate::tui) fn open_diff(&mut self, id: i64) {
         let Some((_, commit, _)) = self.reviews.iter().find(|r| r.0 == id) else { return };
-        let out = crate::server::git(&self.paths.root, &["diff", &format!("HEAD...{commit}")]).unwrap_or_default();
+        let out = crate::runtime::server::git(&self.paths.root, &["diff", &format!("HEAD...{commit}")]).unwrap_or_default();
         // notes on an earlier done of it: its lines are others now
         self.notes.retain(|x| x.task != id || x.commit == *commit);
         self.diff = Some((Some(id), format!("task {id}"), split_diff(&out), 0));
@@ -163,7 +163,7 @@ impl App {
         let e = &self.entries[p];
         let mut named = false;
         // as the hub addresses: a name in a quote or code is an example
-        crate::hub::for_each_addressed(&e.text, |m| named |= m == self.opts.human);
+        crate::runtime::hub::for_each_addressed(&e.text, |m| named |= m == self.opts.human);
         self.waiting_plans.contains(&e.post) || named || self.answers_mine(&e.text)
     }
 
@@ -281,7 +281,7 @@ impl App {
             self.panel = None;
             return;
         }
-        let out = crate::server::git(&self.paths.root, &["log", "-20", "--format=%H%x1f%h%x1f%an%x1f%ct%x1f%s"]).unwrap_or_default();
+        let out = crate::runtime::server::git(&self.paths.root, &["log", "-20", "--format=%H%x1f%h%x1f%an%x1f%ct%x1f%s"]).unwrap_or_default();
         let mut full = Vec::new();
         let mut commits: Vec<super::super::Commit> = out
             .lines()
@@ -308,7 +308,7 @@ impl App {
             else {
                 continue;
             };
-            let brought = crate::server::git(&self.paths.root, &["rev-list", range]).unwrap_or_default();
+            let brought = crate::runtime::server::git(&self.paths.root, &["rev-list", range]).unwrap_or_default();
             let mut listed = false;
             for h in brought.lines() {
                 if let Some(i) = full.iter().position(|f| f == h) {
@@ -330,10 +330,10 @@ impl App {
             .agents
             .iter()
             .filter(|a| !a.removed)
-            .filter_map(|a| Some((a.name.clone(), crate::server::git(&a.dir, &["status", "--porcelain"])?.lines().count())))
+            .filter_map(|a| Some((a.name.clone(), crate::runtime::server::git(&a.dir, &["status", "--porcelain"])?.lines().count())))
             .collect();
         // the main checkout's own state in the head
-        let status = crate::server::git(&self.paths.root, &["status", "--porcelain=v2", "--branch"]).unwrap_or_default();
+        let status = crate::runtime::server::git(&self.paths.root, &["status", "--porcelain=v2", "--branch"]).unwrap_or_default();
         self.log = Some((commits, dirty, checkout_state(&self.head, &status)));
         // whose each pull request is: on GitHub every one is the person's
         let mut said = Vec::new();
@@ -392,14 +392,16 @@ impl App {
         self.branch_pick = id.to_owned();
         let out = if let Some(name) = id.strip_prefix("m:") {
             let Some(a) = self.agents.iter().find(|a| a.name == name && !a.removed) else { return };
-            let main = crate::server::git(&self.paths.root, &["rev-parse", "HEAD"]).unwrap_or_default();
-            let base = crate::server::git(&a.dir, &["merge-base", &main, "HEAD"]).unwrap_or(main);
-            let mut out = crate::server::git(&a.dir, &["diff", &base]).unwrap_or_default();
+            let main = crate::runtime::server::git(&self.paths.root, &["rev-parse", "HEAD"]).unwrap_or_default();
+            let base = crate::runtime::server::git(&a.dir, &["merge-base", &main, "HEAD"]).unwrap_or(main);
+            let mut out = crate::runtime::server::git(&a.dir, &["diff", &base]).unwrap_or_default();
             // its new files not added yet too, as its row counts them;
             // --no-index exits 1 on a difference, so git() would drop it;
             // -z: a name as it is, not quoted
-            for path in
-                crate::server::git(&a.dir, &["ls-files", "-z", "--others", "--exclude-standard"]).unwrap_or_default().split('\0').filter(|p| !p.is_empty())
+            for path in crate::runtime::server::git(&a.dir, &["ls-files", "-z", "--others", "--exclude-standard"])
+                .unwrap_or_default()
+                .split('\0')
+                .filter(|p| !p.is_empty())
             {
                 if let Ok(o) = std::process::Command::new("git").arg("-C").arg(&a.dir).args(["diff", "--no-index", "--", "/dev/null", path]).output() {
                     out.push('\n');
@@ -408,7 +410,7 @@ impl App {
             }
             out
         } else if let Some(hash) = id.strip_prefix("c:") {
-            crate::server::git(&self.paths.root, &["show", "--format=", hash]).unwrap_or_default()
+            crate::runtime::server::git(&self.paths.root, &["show", "--format=", hash]).unwrap_or_default()
         } else {
             String::new()
         };

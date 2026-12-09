@@ -15,11 +15,12 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use collab::agents::Options;
 use collab::cli::shim;
-use collab::hub::valid_name;
 use collab::platform::paths::Paths;
-use collab::{server, tui};
+use collab::runtime::agents::Options;
+use collab::runtime::hub::valid_name;
+use collab::runtime::server;
+use collab::tui;
 
 fn login_api_key() -> std::io::Result<()> {
     use crossterm::{event, terminal};

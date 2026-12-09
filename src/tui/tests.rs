@@ -907,7 +907,7 @@ pub(super) fn context_table(model: &str, window: &str) -> String {
 /// tern's in tsp's tests.
 #[test]
 fn a_members_context_size_is_its_own_context_tables_for_the_model_it_runs() {
-    let init = |model: &str| AgentEvent::Init(crate::agents::Init { model: model.into(), ..Default::default() });
+    let init = |model: &str| AgentEvent::Init(crate::runtime::agents::Init { model: model.into(), ..Default::default() });
     let end = |app: &mut App, window| app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window, error: String::new() });
     let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(140, 24)).unwrap();
     let mut draw = |app: &mut App| {
@@ -2281,7 +2281,7 @@ fn a_restart_between_the_plan_mode_call_and_the_plan_post_keeps_plan_mode() {
     let db = stoolap::Database::open(&paths.dsn).unwrap();
     crate::store::init_schema(&db).unwrap();
     let hub = Arc::new(Hub::new(crate::store::Session::new(db).unwrap()).unwrap());
-    let mut ann = crate::server::Local::join(hub.clone(), &paths, "ann").unwrap();
+    let mut ann = crate::runtime::server::Local::join(hub.clone(), &paths, "ann").unwrap();
     let (text, err) = ann.call("plan_mode", None, "c1", &std::sync::atomic::AtomicBool::new(false));
     assert!(!err, "{text}");
     drop(ann);
@@ -2296,7 +2296,7 @@ fn a_restart_between_the_plan_mode_call_and_the_plan_post_keeps_plan_mode() {
     let mut app = App::offline(&["bea"]);
     app.hub = hub.clone();
     app.paths = paths;
-    crate::server::plan(&app.hub, "bea", "1. split the parser").unwrap();
+    crate::runtime::server::plan(&app.hub, "bea", "1. split the parser").unwrap();
     let last = app.hub.write(|s| s.last_ids()).unwrap().0;
     let id = (1..=last).rev().find(|&id| app.hub.write(|s| s.plan(id)).unwrap().is_some()).expect("no plan posted");
     // a marker that cannot be removed keeps the plan waiting: no approval
@@ -2347,7 +2347,7 @@ fn a_plan_mode_exit_is_a_plan_post_and_the_persons_approval_ends_plan_mode() {
     assert!(app.entries[plan].kind == Kind::Post { to_me: true } && !app.unread.contains(&plan));
     assert!(app.inbox().iter().any(|r| r.0 == plan));
     app.entries[plan].kind = Kind::Post { to_me: false };
-    let posted = crate::hub::Posted { id: id + 1, author: SYSTEM.into(), kind: "review".into(), body, mentions: Vec::new(), about };
+    let posted = crate::runtime::hub::Posted { id: id + 1, author: SYSTEM.into(), kind: "review".into(), body, mentions: Vec::new(), about };
     app.posted(posted);
     assert!(app.entries[plan].kind == Kind::Post { to_me: true } && app.unread.contains(&plan));
     // a reviewer's approval of it does the same; its send-back does not
@@ -5001,7 +5001,7 @@ fn the_chatgpt_plan_s_usage_limit_holds_the_member_until_retry() {
 
 #[test]
 fn a_restart_keeps_a_subagents_type() {
-    use crate::agents::AgentEvent;
+    use crate::runtime::agents::AgentEvent;
     let dir = tempfile::tempdir().unwrap();
     let mut app = App::offline(&["alice"]);
     app.paths.data = dir.path().to_path_buf();
@@ -5020,7 +5020,7 @@ fn a_restart_keeps_a_subagents_type() {
 
 #[test]
 fn a_subagents_long_report_gives_way_to_what_it_was_sent_for() {
-    use crate::agents::AgentEvent;
+    use crate::runtime::agents::AgentEvent;
     let mut app = App::offline(&["alice"]);
     let input = serde_json::json!({ "description": "Find where the plan reads a key row", "subagent_type": "general-purpose", "prompt": "Look" });
     app.agent_event(0, AgentEvent::ToolUse { id: "t1".into(), name: "Agent".into(), input });
@@ -7368,7 +7368,7 @@ fn openai_context_cost() {
     let rows: u64 = std::env::var("ROWS").ok().and_then(|n| n.parse().ok()).unwrap_or(2_000);
     if let Ok(dsn) = std::env::var("DB") {
         let db = stoolap::Database::open(&dsn).unwrap();
-        app.hub = std::sync::Arc::new(crate::hub::Hub::new(crate::store::Session::new(db).unwrap()).unwrap());
+        app.hub = std::sync::Arc::new(crate::runtime::hub::Hub::new(crate::store::Session::new(db).unwrap()).unwrap());
         app.agents[0].session = std::env::var("SESSION").ok();
     }
     for seq in (0..rows).filter(|_| std::env::var("DB").is_err()) {

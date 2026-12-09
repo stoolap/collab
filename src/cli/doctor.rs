@@ -62,7 +62,7 @@ pub fn run(dir: &Path) -> std::io::Result<bool> {
     lines.extend(gh(output("gh", &["--version"], None), output("gh", &["auth", "status"], None).is_some_and(|o| o.0)));
     lines.push(version(update::latest(), update::automatic()));
     lines.push(data(&paths.data));
-    let runs = crate::ipc::connect(&paths.sock).is_ok();
+    let runs = crate::runtime::ipc::connect(&paths.sock).is_ok();
     if paths.data.join("db").exists() {
         lines.push(size(&paths.data));
         lines.push(rows(table_rows(&paths, runs)));

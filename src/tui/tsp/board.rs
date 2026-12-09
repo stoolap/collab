@@ -211,7 +211,8 @@ impl App {
             if let Some(n) = picked {
                 card = card.prop("answers", serde_json::json!({ id.to_string(): n }));
             }
-            let none = picked.and_then(|n| n.parse::<usize>().ok()).and_then(|n| options.get(n.wrapping_sub(1))).is_some_and(|o| o == crate::hub::NONE);
+            let none =
+                picked.and_then(|n| n.parse::<usize>().ok()).and_then(|n| options.get(n.wrapping_sub(1))).is_some_and(|o| o == crate::runtime::hub::NONE);
             cards.push((id, card.into(), none));
         }
         cards

@@ -516,7 +516,7 @@ fn a_full_context_is_compacted_before_the_next_request() {
     let after: Vec<&str> = reqs[2]["input"].as_array().unwrap().iter().map(|i| i["type"].as_str().unwrap()).collect();
     assert_eq!(after, ["message", "message", "message"]);
     assert_eq!(reqs[2]["input"][0]["content"][0]["text"], "hi");
-    assert_eq!(reqs[2]["input"][1]["content"][0]["text"], format!("{}#90001 semih [say] no sed\n\n", crate::server::STANDING));
+    assert_eq!(reqs[2]["input"][1]["content"][0]["text"], format!("{}#90001 semih [say] no sed\n\n", crate::runtime::server::STANDING));
     assert_eq!(reqs[2]["input"][2]["role"], "user");
     assert_eq!(reqs[2]["input"][2]["content"][0]["text"], format!("{SUMMARY}\nthe work so far"));
     assert_eq!(kept(&store), texts(&r.items));
@@ -941,7 +941,7 @@ fn a_compaction_keeps_the_latest_user_messages_that_fit() {
         // an earlier summary: the new one holds what it said
         user(&format!("{SUMMARY}\nold")),
         // the kept decisions: the compaction adds them anew
-        user(&format!("{}#1 semih [say] old rule\n", crate::server::STANDING)),
+        user(&format!("{}#1 semih [say] old rule\n", crate::runtime::server::STANDING)),
         raw(r#"{"type":"message","role":"assistant","content":[]}"#.into()),
         user(&big),
         raw(r#"{"type":"function_call_output","call_id":"c","output":"o"}"#.into()),
@@ -997,8 +997,8 @@ fn an_answer_s_plan_usage_is_told_as_limits_and_none_without_it() {
     let first = format!("{head}{}", sse(&[serde_json::json!({"type": "response.output_item.done", "item": call}), done(100)]));
     let (url, _) = server(vec![Some(first), Some(answer("ok"))]);
     let r = turn(&url, dir.path(), &db(), "auto", &AtomicBool::new(false), |_| {});
-    let told: Vec<&Vec<crate::agents::Limit>> = r.events.iter().filter_map(|e| if let AgentEvent::Limits(l) = e { Some(l) } else { None }).collect();
-    let five = crate::agents::Limit { name: "openai_five_hour".into(), used: 0.81, resets: 0, status: "allowed".into() };
+    let told: Vec<&Vec<crate::runtime::agents::Limit>> = r.events.iter().filter_map(|e| if let AgentEvent::Limits(l) = e { Some(l) } else { None }).collect();
+    let five = crate::runtime::agents::Limit { name: "openai_five_hour".into(), used: 0.81, resets: 0, status: "allowed".into() };
     assert_eq!(told, [&vec![five]], "the second answer has no usage headers");
 }
 
@@ -1009,7 +1009,7 @@ fn a_compaction_s_and_a_side_question_s_plan_usage_is_told_too() {
     let head = |used: u32| {
         format!("HTTP/1.1 200 OK\r\nx-codex-secondary-used-percent: {used}\r\nx-codex-secondary-window-minutes: 10080\r\nconnection: close\r\n\r\n")
     };
-    let week = |used: f64| vec![crate::agents::Limit { name: "openai_seven_day".into(), used, resets: 0, status: "allowed".into() }];
+    let week = |used: f64| vec![crate::runtime::agents::Limit { name: "openai_seven_day".into(), used, resets: 0, status: "allowed".into() }];
     let dir = tempfile::tempdir().unwrap();
     let full = serde_json::json!({"type": "response.completed", "response": {"usage": {"input_tokens": COMPACT_AT, "output_tokens": 5}}});
     let call =
@@ -1021,7 +1021,7 @@ fn a_compaction_s_and_a_side_question_s_plan_usage_is_told_too() {
     ]);
     let r = turn(&url, dir.path(), &db(), "auto", &AtomicBool::new(false), |_| {});
     assert_eq!(end(&r.events), (false, ""));
-    let told: Vec<&Vec<crate::agents::Limit>> = r.events.iter().filter_map(|e| if let AgentEvent::Limits(l) = e { Some(l) } else { None }).collect();
+    let told: Vec<&Vec<crate::runtime::agents::Limit>> = r.events.iter().filter_map(|e| if let AgentEvent::Limits(l) = e { Some(l) } else { None }).collect();
     assert_eq!(told, [&week(0.81)], "only the compaction's answer has them");
     let (url, _) = server(vec![Some(format!("{}{}", head(90), answer("aside")))]);
     let login = &mut super::super::auth::Token("t".into());
@@ -1678,7 +1678,7 @@ fn a_patch_asked_shows_each_file_it_changes() {
     assert_eq!(input["changes"], serde_json::json!(["move a.txt to c.txt", "add b.txt"]));
     assert_eq!(input["patch"], patch);
     // the card's line, the one both screens show, names them all
-    let line = crate::agents::summary(tool, input, dir.path());
+    let line = crate::runtime::agents::summary(tool, input, dir.path());
     assert_eq!(line, "Edit move a.txt to c.txt, add b.txt");
     // refused: nothing changed
     assert!(!dir.path().join("b.txt").exists() && !dir.path().join("c.txt").exists());
@@ -1947,7 +1947,7 @@ fn api_rate_retry_revalidates_the_saved_key_before_sending() {
     api_key::Saved { key, models: None }.write(home.path()).unwrap();
     let refusal = "HTTP/1.1 429 Limited\r\nretry-after: 0\r\ncontent-length: 2\r\n\r\n{}";
     let (url, seen) = server(vec![Some(refusal.into()), Some(answer("unexpected retry"))]);
-    let hub = std::sync::Arc::new(crate::hub::Hub::new(db()).unwrap());
+    let hub = std::sync::Arc::new(crate::runtime::hub::Hub::new(db()).unwrap());
     hub.openai_selection.lock().unwrap().test_api = Some(auth::TestApi { url: url.clone(), home: home.path().to_owned(), env: None });
     let mut login = auth::effective(Some(&hub)).unwrap().1.unwrap();
     let api = ApiRetry { name: "", deadline: None, ledger: Some(&hub.api_spend), epoch: login.api_epoch() };

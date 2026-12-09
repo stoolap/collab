@@ -18,7 +18,7 @@
 use std::fmt::Write as _;
 
 use super::*;
-use crate::hub::About;
+use crate::runtime::hub::About;
 use crate::tui::{DiffFile, Entry};
 
 /// The task and its title of a notice of one added or claimed: "@ann

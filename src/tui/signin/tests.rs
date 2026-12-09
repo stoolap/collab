@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    agents::AgentEvent,
+    runtime::agents::AgentEvent,
     tui::{App, Ev, tsp::Msg},
 };
 

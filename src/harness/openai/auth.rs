@@ -217,11 +217,11 @@ pub(crate) struct TestApi {
 pub(crate) const API_NOTICE: &str = "OpenAI charges for API requests that use OPENAI_API_KEY.";
 
 /// Select the endpoint before a request. The plan override is never an API endpoint.
-pub(crate) fn effective(hub: Option<&std::sync::Arc<crate::hub::Hub>>) -> Result<(String, Loaded), String> {
+pub(crate) fn effective(hub: Option<&std::sync::Arc<crate::runtime::hub::Hub>>) -> Result<(String, Loaded), String> {
     effective_at(hub, std::env::var_os(URL_VAR).map(|url| (url, std::env::var(TOKEN_VAR).ok())))
 }
 
-fn effective_at(hub: Option<&std::sync::Arc<crate::hub::Hub>>, proxy: Option<(OsString, Option<String>)>) -> Result<(String, Loaded), String> {
+fn effective_at(hub: Option<&std::sync::Arc<crate::runtime::hub::Hub>>, proxy: Option<(OsString, Option<String>)>) -> Result<(String, Loaded), String> {
     if let Some((url, token)) = proxy {
         if let Some(hub) = hub {
             hub.openai_selection.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clear(&hub.api_spend);
@@ -308,7 +308,7 @@ struct ApiLogin {
     id: [u8; 32],
     epoch: Option<u64>,
     from_env: bool,
-    hub: std::sync::Weak<crate::hub::Hub>,
+    hub: std::sync::Weak<crate::runtime::hub::Hub>,
 }
 
 impl Login for ApiLogin {
@@ -334,7 +334,7 @@ impl Login for ApiLogin {
             return Err(changed());
         }
         if self.from_env && !selected.warned {
-            hub.notice_to("notice", API_NOTICE, None, crate::hub::About::default()).map_err(|_| "Collab cannot show the OpenAI API charge notice.")?;
+            hub.notice_to("notice", API_NOTICE, None, crate::runtime::hub::About::default()).map_err(|_| "Collab cannot show the OpenAI API charge notice.")?;
             selected.warned = true;
         }
         self.key.access(stop)
@@ -388,8 +388,8 @@ mod tests {
         use std::sync::Arc;
 
         use super::super::{api_key, member, turn};
-        use crate::agents::AgentEvent;
         use crate::harness::{Launch, Turn};
+        use crate::runtime::agents::AgentEvent;
         use crate::store::Session;
 
         let home = tempfile::tempdir().unwrap();
@@ -424,7 +424,7 @@ mod tests {
         paths.make_data().unwrap();
         let db = stoolap::Database::open(&paths.dsn).unwrap();
         crate::store::init_schema(&db).unwrap();
-        let hub = Arc::new(crate::hub::Hub::new(Session::new(db.clone()).unwrap()).unwrap());
+        let hub = Arc::new(crate::runtime::hub::Hub::new(Session::new(db.clone()).unwrap()).unwrap());
         let stop = AtomicBool::new(false);
         let key = || api_key::ApiKey::parse("test-only-key".into()).unwrap();
         assert_eq!(api_key::check_and_save_at(home.path(), key(), &url, &stop).unwrap(), api_key::Checked::Listed);

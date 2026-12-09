@@ -306,7 +306,7 @@ impl App {
             }
             Some((Panel::Keys, _)) => layer.push(keys_panel(
                 self.paths.data.join(crate::rules::FILE).display().to_string(),
-                self.paths.data.join(crate::agents::ALLOWED).display().to_string(),
+                self.paths.data.join(crate::runtime::agents::ALLOWED).display().to_string(),
             )),
             Some((Panel::Diff, _)) => layer.extend(self.diff_panel()),
             Some((Panel::Branch, _)) => layer.push(self.branch_picker()),

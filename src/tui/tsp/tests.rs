@@ -10,7 +10,7 @@ fn a_collab_permission_uses_the_same_plain_action_in_tern() {
     let input = serde_json::json!({"id": 952, "reopen": true, "note": "A different writer takes it"});
     app.agent_event(
         0,
-        crate::agents::AgentEvent::Ask { request_id: "c1".into(), tool: "mcp__collab__drop".into(), input, suggestions: serde_json::Value::Null },
+        crate::runtime::agents::AgentEvent::Ask { request_id: "c1".into(), tool: "mcp__collab__drop".into(), input, suggestions: serde_json::Value::Null },
     );
     let screen = app.view().regions().iter().flatten().map(|n| n.to_json().to_string()).collect::<String>();
     assert!(
@@ -34,16 +34,16 @@ fn a_compacting_card_is_timed_from_the_compaction() {
     // idle, before its turn's first request: timed only while it compacts
     app.agents[0].status = Status::Idle;
     assert_eq!(time(&app), None);
-    app.agent_event(0, crate::agents::AgentEvent::Compacting(true));
+    app.agent_event(0, crate::runtime::agents::AgentEvent::Compacting(true));
     assert!(age(&app) < 60_000, "{}", age(&app));
-    app.agent_event(0, crate::agents::AgentEvent::Compacting(false));
+    app.agent_event(0, crate::runtime::agents::AgentEvent::Compacting(false));
     assert_eq!(time(&app), None);
     app.agents[0].status = Status::Working;
     app.agents[0].since = Some(std::time::Instant::now() - std::time::Duration::from_secs(360));
     assert!(age(&app) >= 360_000);
-    app.agent_event(0, crate::agents::AgentEvent::Compacting(true));
+    app.agent_event(0, crate::runtime::agents::AgentEvent::Compacting(true));
     assert!(age(&app) < 60_000, "{}", age(&app));
-    app.agent_event(0, crate::agents::AgentEvent::Compacting(false));
+    app.agent_event(0, crate::runtime::agents::AgentEvent::Compacting(false));
     assert!(age(&app) >= 360_000);
 }
 
@@ -87,7 +87,7 @@ fn a_multiline_collab_post_permission_shows_the_whole_message_in_tern() {
     app.tern = true;
     app.agent_event(
         0,
-        crate::agents::AgentEvent::Ask {
+        crate::runtime::agents::AgentEvent::Ask {
             request_id: "p1".into(),
             tool: "mcp__collab__post".into(),
             input: serde_json::json!({"kind": "finding", "body": "First line\nSecond line with the reason"}),
@@ -197,7 +197,7 @@ fn a_rewind_row_opened_asks_before_it_goes_back() {
     let mut app = app();
     app.tern = true;
     for t in ["first ask", "second ask", "third ask"] {
-        app.agents[0].turns.push(crate::agents::Turn { at: "12:00".into(), text: t.into(), seen: 0, uuid: String::new() });
+        app.agents[0].turns.push(crate::runtime::agents::Turn { at: "12:00".into(), text: t.into(), seen: 0, uuid: String::new() });
     }
     app.submit("/rewind @alice");
     let picker = |app: &App| app.rewind_picker(0).to_json();
@@ -223,7 +223,7 @@ fn a_rewind_row_opened_asks_before_it_goes_back() {
     assert!(picker(&app)["p"].get("confirm").is_none());
     // a message after the question: Rewind asks again with the new count
     app.on_msg(Msg::RewindAsk("2".into()));
-    app.agents[0].turns.push(crate::agents::Turn { at: "12:01".into(), text: "fourth ask".into(), seen: 0, uuid: String::new() });
+    app.agents[0].turns.push(crate::runtime::agents::Turn { at: "12:01".into(), text: "fourth ask".into(), seen: 0, uuid: String::new() });
     app.on_msg(Msg::Rewind("2".into()));
     assert!(app.panel.is_some() && app.agents[0].turns.len() == 4);
     assert_eq!(
@@ -273,13 +273,13 @@ fn the_context_picker_says_a_member_in_a_turn_answers_after_it() {
 /// turn's end says 1m for each.
 #[test]
 fn the_context_list_its_table_and_the_card_say_one_size() {
-    use crate::agents::AgentEvent;
+    use crate::runtime::agents::AgentEvent;
     for (model, window, said) in [("claude-fable-5-2", 1_000_000, "1m"), ("claude-opus-5-5", 400_000, "400k"), ("claude-sonnet-5-5", 200_000, "200k")] {
         let dir = tempfile::tempdir().unwrap();
         let mut app = app();
         app.tern = true;
         app.paths = crate::platform::paths::Paths::new(dir.path().into(), dir.path().join("unused.sock"));
-        app.agent_event(0, AgentEvent::Init(crate::agents::Init { model: model.into(), ..Default::default() }));
+        app.agent_event(0, AgentEvent::Init(crate::runtime::agents::Init { model: model.into(), ..Default::default() }));
         app.agents[0].context_asked = true;
         app.agent_event(0, AgentEvent::Text(crate::tui::tests::context_table(model, said)));
         app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 1_000_000, error: String::new() });
@@ -351,7 +351,7 @@ fn the_context_picker_shows_an_openai_members_last_request() {
     let card = tray_card(&app.agents[0], None, "").to_json().to_string();
     assert!(card.contains(r#""compacted""#) && !card.contains("\"meter\""), "{card}");
     // its next request counts it: the word goes
-    app.agent_event(0, crate::agents::AgentEvent::Context(30_000, None));
+    app.agent_event(0, crate::runtime::agents::AgentEvent::Context(30_000, None));
     let card = tray_card(&app.agents[0], None, "").to_json().to_string();
     assert!(!card.contains(r#""compacted""#) && card.contains("\"meter\""), "{card}");
     assert!(picker(&app).contains("30k of 272k tokens"));
@@ -386,7 +386,7 @@ fn a_saved_context_table_is_brought_to_the_count_now() {
 #[test]
 #[ignore]
 fn view_cost() {
-    use crate::agents::AgentEvent;
+    use crate::runtime::agents::AgentEvent;
     use tern_sdk::reconcile::Doc;
     let mut app = app();
     let edit = serde_json::json!({ "file_path": "/r/src/tui.rs", "old_string": "a\nb\nc", "new_string": "a\nB\nc\nd" });
@@ -454,7 +454,7 @@ fn tray_cost() {
     if let Ok(dsn) = std::env::var("DB") {
         let db = stoolap::Database::open(&dsn).unwrap();
         crate::store::init_schema(&db).unwrap();
-        app.hub = std::sync::Arc::new(crate::hub::Hub::new(crate::store::Session::new(db).unwrap()).unwrap());
+        app.hub = std::sync::Arc::new(crate::runtime::hub::Hub::new(crate::store::Session::new(db).unwrap()).unwrap());
         app.hub.load_api_spend().unwrap();
     }
     let openai = std::env::var("OPENAI").as_deref() == Ok("1");
@@ -468,7 +468,7 @@ fn tray_cost() {
     }
     if std::env::var("PART").as_deref() == Ok("cache") {
         let a = &mut app.agents[0];
-        a.status = crate::agents::Status::Idle;
+        a.status = crate::runtime::agents::Status::Idle;
         a.last = [16_000, 15_000, 324, 0];
         a.last_at = Some(crate::harness::openai::turn::now_ms() - 180_000);
         app.peek = Some(a.name.clone());
@@ -477,7 +477,7 @@ fn tray_cost() {
         app.agents.push(Agent::new(name, std::env::temp_dir(), None, None));
     }
     // ROLES=0: none has a role
-    let roles = [crate::hub::Role::Writer, crate::hub::Role::Reviewer, crate::hub::Role::Advisor];
+    let roles = [crate::runtime::hub::Role::Writer, crate::runtime::hub::Role::Reviewer, crate::runtime::hub::Role::Advisor];
     if std::env::var("ROLES").as_deref() != Ok("0") {
         app.hub.set_roles(app.agents.iter().zip(roles).map(|(a, r)| (a.name.clone(), r)).collect());
     }
@@ -704,7 +704,7 @@ fn a_sign_in_is_offered_only_when_none_lets_a_member_run() {
 
 #[test]
 fn what_members_think_comes_next_are_chips_over_the_composer() {
-    use crate::agents::AgentEvent;
+    use crate::runtime::agents::AgentEvent;
     let chips = |app: &App| {
         let dock = app.view().regions()[1].unwrap().to_json();
         let next = dock["c"].as_array().unwrap().iter().find(|n| n["k"] == "suggestions").cloned();
@@ -725,7 +725,7 @@ fn what_members_think_comes_next_are_chips_over_the_composer() {
 
 #[test]
 fn a_todo_list_shows_as_a_checklist() {
-    use crate::agents::AgentEvent;
+    use crate::runtime::agents::AgentEvent;
     let mut app = app();
     let todos = serde_json::json!({ "todos": [
         { "content": "Read the code", "activeForm": "Reading the code", "status": "completed" },
@@ -767,7 +767,7 @@ fn a_todo_list_shows_as_a_checklist() {
 
 #[test]
 fn a_turn_ends_with_a_receipt() {
-    use crate::agents::AgentEvent;
+    use crate::runtime::agents::AgentEvent;
     let mut app = app();
     // a turn without a tool call leaves none
     app.agents[0].since = Some(Instant::now());
@@ -867,7 +867,7 @@ fn help_opens_the_keys_panel() {
     // what a rule is, in plain words, and where the rules and the always allowed are, for the person to edit
     // as JSON strings, so Windows' backslashes are escaped as in r
     let rules = serde_json::Value::from(app.paths.data.join(crate::rules::FILE).display().to_string()).to_string();
-    let allowed = serde_json::Value::from(app.paths.data.join(crate::agents::ALLOWED).display().to_string()).to_string();
+    let allowed = serde_json::Value::from(app.paths.data.join(crate::runtime::agents::ALLOWED).display().to_string()).to_string();
     let r = groups[3].to_string();
     assert!(r.contains(&rules) && r.contains(&allowed) && r.contains("refuses a member's tool call") && r.contains("Bash | git stash pop"), "{r}");
     let s = o.to_string();
@@ -999,7 +999,7 @@ fn the_persons_posts_a_member_has_not_got_wait_in_the_queue() {
     assert!(queue(&app).is_none());
     app.agents[0].status = Status::Working;
     app.agents[1].status = Status::Working;
-    let post = |id: i64, author: &str, body: &str| crate::hub::Posted {
+    let post = |id: i64, author: &str, body: &str| crate::runtime::hub::Posted {
         id,
         author: author.into(),
         kind: "say".into(),
@@ -1009,7 +1009,7 @@ fn the_persons_posts_a_member_has_not_got_wait_in_the_queue() {
     };
     app.posted(post(7, "semih", "hello all\nsecond line"));
     // a member's post is no queue of the person's
-    app.posted(crate::hub::Posted { mentions: vec!["alice".into()], ..post(8, "bob", "@alice look") });
+    app.posted(crate::runtime::hub::Posted { mentions: vec!["alice".into()], ..post(8, "bob", "@alice look") });
     let q = queue(&app).expect("the queue");
     let items = q["c"].as_array().unwrap();
     assert_eq!(items.len(), 1, "{q}");
@@ -1044,7 +1044,7 @@ fn a_queued_post_cancelled_reaches_no_one_and_leaves_the_group() {
     let mut app = App::offline(&["alice", "bob"]);
     app.agents[0].status = Status::Working;
     let id = app.hub.post("semih", "say", "@alice wait, not that").unwrap();
-    app.posted(crate::hub::Posted {
+    app.posted(crate::runtime::hub::Posted {
         id,
         author: "semih".into(),
         kind: "say".into(),
@@ -1080,7 +1080,7 @@ fn a_queued_post_cancelled_reaches_no_one_and_leaves_the_group() {
     assert_eq!(app.input.text(), "@alice wait, not that");
     // Edit's click with a draft written meanwhile: back over it, nothing lost
     let again = app.hub.post("semih", "say", "@alice once more").unwrap();
-    app.posted(crate::hub::Posted {
+    app.posted(crate::runtime::hub::Posted {
         id: again,
         author: "semih".into(),
         kind: "say".into(),
@@ -1096,7 +1096,7 @@ fn a_queued_post_cancelled_reaches_no_one_and_leaves_the_group() {
     // Cancel and stays
     let cancel = |app: &App| app.view().regions()[1].unwrap().to_json().to_string().contains(r#""key":"edit""#);
     let to_all = app.hub.post("semih", "say", "both of you").unwrap();
-    app.posted(crate::hub::Posted {
+    app.posted(crate::runtime::hub::Posted {
         id: to_all,
         author: "semih".into(),
         kind: "say".into(),
@@ -1110,7 +1110,7 @@ fn a_queued_post_cancelled_reaches_no_one_and_leaves_the_group() {
     assert_eq!(app.agents[0].queue.len(), 1);
     app.agents[0].queue.clear();
     let read = app.hub.post("semih", "say", "@alice and this").unwrap();
-    app.posted(crate::hub::Posted {
+    app.posted(crate::runtime::hub::Posted {
         id: read,
         author: "semih".into(),
         kind: "say".into(),
@@ -1233,7 +1233,7 @@ fn the_ask_card_counts_the_asks_behind_it() {
 #[test]
 fn a_message_for_the_person_stands_out() {
     let mut app = app();
-    let post = |id: i64, to: &str, body: &str| crate::hub::Posted {
+    let post = |id: i64, to: &str, body: &str| crate::runtime::hub::Posted {
         id,
         author: "bob".into(),
         kind: "question".into(),
@@ -1380,7 +1380,7 @@ fn a_message_for_the_person_stands_out() {
     // sent, the conversation stays open: the reply joins it, and so
     // does bob's answer to that, read as it comes; the draft still aside
     assert!(app.reading == Some(newest) && app.input.is_empty());
-    app.posted(crate::hub::Posted { author: "semih".into(), kind: "say".into(), ..post(4, "bob", &sent[0]) });
+    app.posted(crate::runtime::hub::Posted { author: "semih".into(), kind: "say".into(), ..post(4, "bob", &sent[0]) });
     app.posted(post(5, "semih", "@semih re #4 carol agrees"));
     assert_eq!(app.thread(newest), [newest, newest + 1, newest + 2]);
     assert!(!app.unread.contains(&(newest + 2)));
@@ -1426,7 +1426,14 @@ fn my_messages_in_tern_opens_on_its_first_row_and_keys_walk_the_list() {
     app.tern = true;
     for id in 1..=12 {
         let body = format!("@semih question {id}?");
-        app.posted(crate::hub::Posted { id, author: "bob".into(), kind: "question".into(), body, mentions: vec!["semih".into()], about: Default::default() });
+        app.posted(crate::runtime::hub::Posted {
+            id,
+            author: "bob".into(),
+            kind: "question".into(),
+            body,
+            mentions: vec!["semih".into()],
+            about: Default::default(),
+        });
     }
     let picked = |app: &App| app.view().regions()[2].unwrap().child_nodes()[0].to_json()["c"][0]["p"]["selected"].clone();
     let row = |app: &App, n: usize| serde_json::json!(format!("layer.inbox.posts.{}", app.inbox()[n].0));
@@ -1453,7 +1460,7 @@ fn my_messages_in_tern_opens_on_its_first_row_and_keys_walk_the_list() {
 
 #[test]
 fn a_members_thoughts_are_lines_on_a_rail_its_calls_one_run() {
-    use crate::agents::AgentEvent;
+    use crate::runtime::agents::AgentEvent;
     let mut app = app();
     let call = |id: &str, cmd: &str| AgentEvent::ToolUse { id: id.into(), name: "Bash".into(), input: serde_json::json!({ "command": cmd }) };
     app.agent_event(0, AgentEvent::Thinking("Checking the guard.\n\nIt holds the stripe.".into()));
@@ -1483,7 +1490,7 @@ fn a_members_thoughts_are_lines_on_a_rail_its_calls_one_run() {
 
 #[test]
 fn a_failed_turn_offers_retry_once() {
-    use crate::agents::{AgentEvent, Status};
+    use crate::runtime::agents::{AgentEvent, Status};
     let mut app = app();
     let failed = |app: &mut App| {
         app.agents[0].status = Status::Working;
@@ -1521,7 +1528,7 @@ fn a_failed_turn_offers_retry_once() {
 
 #[test]
 fn a_turn_failed_on_a_passing_error_is_retried_on_its_own() {
-    use crate::agents::{AgentEvent, Status};
+    use crate::runtime::agents::{AgentEvent, Status};
     let mut app = app();
     let (tx, _rx) = std::sync::mpsc::channel();
     app.tx = Some(tx);
@@ -1566,7 +1573,7 @@ fn a_turn_failed_on_a_passing_error_is_retried_on_its_own() {
 
 #[test]
 fn session_info_heads_the_member_sheet_and_a_failed_collab_server_is_said_once() {
-    use crate::agents::{AgentEvent, Init};
+    use crate::runtime::agents::{AgentEvent, Init};
     let mut app = app();
     let init = |collab: &str| {
         AgentEvent::Init(Init {
@@ -1594,7 +1601,7 @@ fn session_info_heads_the_member_sheet_and_a_failed_collab_server_is_said_once()
 
 #[test]
 fn rewind_goes_back_to_before_a_message_with_a_note_and_the_read_then() {
-    use crate::agents::{AgentEvent, Status};
+    use crate::runtime::agents::{AgentEvent, Status};
     let mut app = app();
     app.tern = true;
     // its read: up to 5 when it was told "first", 7 when that went, 9 since
@@ -1662,7 +1669,7 @@ fn the_spend_sheet_charts_the_days_once_a_turn_spent() {
     assert!(!sheet(&app).contains("spent each day"));
     // a member's first turn counts none: its cost may be from before
     let end = |app: &mut App, cost: f64| {
-        app.agent_event(0, crate::agents::AgentEvent::TurnEnd { is_error: false, cost, window: 0, error: String::new() });
+        app.agent_event(0, crate::runtime::agents::AgentEvent::TurnEnd { is_error: false, cost, window: 0, error: String::new() });
     };
     end(&mut app, 1.0);
     assert!(!sheet(&app).contains("spent each day"));
@@ -1692,7 +1699,12 @@ fn the_api_view_has_no_plan_limit_or_plan_link() {
     report.requests.remaining = Some(17);
     let attempt = ledger.capture(epoch, name).unwrap();
     ledger.report(attempt, name, "gpt-5.4", report);
-    app.limits.push(crate::agents::Limit { name: format!("{}five_hour", super::super::OPENAI_LIMIT), used: 0.91, resets: 0, status: "allowed".into() });
+    app.limits.push(crate::runtime::agents::Limit {
+        name: format!("{}five_hour", super::super::OPENAI_LIMIT),
+        used: 0.91,
+        resets: 0,
+        status: "allowed".into(),
+    });
     let view = |app: &App| app.spend().iter().map(|n| n.to_json().to_string()).collect::<String>();
     let api = view(&app);
     for want in ["limits-OpenAI", "OpenAI API", "price unknown", "\"requests 17 left\"", "\"API · price unknown\""] {
@@ -1724,14 +1736,14 @@ fn the_api_view_has_no_plan_limit_or_plan_link() {
 
 #[test]
 fn the_usage_limits_are_in_the_spend_sheet_and_a_warning_is_said_once() {
-    use crate::agents::{AgentEvent, Limit};
+    use crate::runtime::agents::{AgentEvent, Limit};
     let mut app = app();
     let limits = |used: f64, status: &str| {
         AgentEvent::Limits(vec![Limit { name: "seven_day".into(), used, resets: chrono::Local::now().timestamp() + 3600, status: status.into() }])
     };
     let cards = |app: &App| app.entries.iter().filter(|e| e.topic == "limit").count();
     // on a subscription: Spend shows its limits (task 1119)
-    app.agents[0].init = Some(crate::agents::Init { key_source: "none".into(), ..Default::default() });
+    app.agents[0].init = Some(crate::runtime::agents::Init { key_source: "none".into(), ..Default::default() });
     app.agents[0].login = crate::store::Paid::Plan;
     let card = |app: &App| app.node(app.entries.iter().rposition(|e| e.topic == "limit").unwrap(), false, false).to_json().to_string();
     app.agent_event(0, limits(0.75, "allowed"));
@@ -1774,7 +1786,7 @@ fn the_usage_limits_are_in_the_spend_sheet_and_a_warning_is_said_once() {
 
 #[test]
 fn a_subagents_steps_are_in_its_sheet_not_the_stream() {
-    use crate::agents::AgentEvent;
+    use crate::runtime::agents::AgentEvent;
     let mut app = app();
     let step = |app: &mut App, event: AgentEvent| app.agent_event(0, AgentEvent::Step { parent: "t1".into(), event: Box::new(event) });
     let input = serde_json::json!({ "description": "Find the parser", "subagent_type": "Explore", "prompt": "Where is usage parsed?" });
@@ -1817,7 +1829,7 @@ fn a_subagents_steps_are_in_its_sheet_not_the_stream() {
 
 #[test]
 fn tool_cards_keep_their_fold_state_when_a_step_ends_or_starts() {
-    use crate::agents::AgentEvent;
+    use crate::runtime::agents::AgentEvent;
     let mut app = App::offline(&["alice", "bob"]);
     let edit = |app: &mut App, who: usize, id: &str| {
         let input = serde_json::json!({ "file_path": format!("/x/{id}.rs"), "old_string": "a", "new_string": "b\nc" });
@@ -1863,7 +1875,7 @@ fn tool_cards_keep_their_fold_state_when_a_step_ends_or_starts() {
 #[test]
 #[ignore]
 fn tool_cards_shot() {
-    use crate::agents::AgentEvent;
+    use crate::runtime::agents::AgentEvent;
     let mut app = App::offline(&["alice", "bob"]);
     app.tern = true;
     app.entry("semih", None, Kind::Mine, "Check both files.".into(), String::new());
@@ -1890,7 +1902,7 @@ fn tool_cards_shot() {
 
 #[test]
 fn a_background_subagent_runs_on_its_call_until_its_report() {
-    use crate::agents::AgentEvent;
+    use crate::runtime::agents::AgentEvent;
     let mut app = app();
     let card = |app: &App| {
         let view = app.view();
@@ -1934,7 +1946,7 @@ fn a_background_subagent_runs_on_its_call_until_its_report() {
 
 #[test]
 fn a_run_and_folded_words_show_as_on_the_screen() {
-    use crate::agents::AgentEvent;
+    use crate::runtime::agents::AgentEvent;
     let mut app = app();
     let call = |id: &str, cmd: &str| AgentEvent::ToolUse { id: id.into(), name: "Bash".into(), input: serde_json::json!({ "command": cmd }) };
     app.agent_event(0, call("1", "ls"));
@@ -2024,7 +2036,7 @@ fn an_open_poll_is_an_ask_box_until_the_person_votes() {
     app.put_off.insert(7);
     // over the composer, as omp's ask, not in the stream where later
     // posts bury it
-    let opened = crate::hub::Posted {
+    let opened = crate::runtime::hub::Posted {
         id: 5,
         author: "semih".into(),
         kind: "poll".into(),
@@ -2033,7 +2045,14 @@ fn an_open_poll_is_an_ask_box_until_the_person_votes() {
         about: Default::default(),
     };
     app.posted(opened);
-    app.posted(crate::hub::Posted { id: 6, author: "alice".into(), kind: "say".into(), body: "later".into(), mentions: Vec::new(), about: Default::default() });
+    app.posted(crate::runtime::hub::Posted {
+        id: 6,
+        author: "alice".into(),
+        kind: "say".into(),
+        body: "later".into(),
+        mentions: Vec::new(),
+        about: Default::default(),
+    });
     let view = app.view();
     assert!(!view.regions()[0].unwrap().to_json().to_string().contains("\"questions\""));
     let first = view.regions()[1].unwrap().child_nodes()[0].props().get("role").cloned();
@@ -2069,7 +2088,7 @@ fn an_open_poll_is_an_ask_box_until_the_person_votes() {
     // a post past the last SHOWN is not drawn: its card, and the click,
     // go to the stream's end
     for n in 0..SHOWN {
-        app.posted(crate::hub::Posted {
+        app.posted(crate::runtime::hub::Posted {
             id: 7 + n as i64,
             author: "alice".into(),
             kind: "say".into(),
@@ -2138,7 +2157,7 @@ fn a_tasks_way_to_master_is_a_line_each_on_one_rail() {
         {
             if topic == "task" {
                 // as collab posts it: the task's title is kept
-                app.posted(super::super::Posted { id: 1, author: crate::hub::SYSTEM.into(), kind: topic.into(), body: text.into(), mentions: Vec::new(), about: Default::default() });
+                app.posted(super::super::Posted { id: 1, author: crate::runtime::hub::SYSTEM.into(), kind: topic.into(), body: text.into(), mentions: Vec::new(), about: Default::default() });
                 continue;
             }
             let n = app.entry("collab", None, Kind::Notice, text.into(), String::new());
@@ -2187,11 +2206,11 @@ fn a_tasks_way_to_master_is_a_line_each_on_one_rail() {
     let view = app.view();
     let lines = &view.regions()[0].unwrap().child_nodes()[0].props()["lines"];
     assert_eq!(lines[5].get("status"), None);
-    let none = crate::hub::About::default();
+    let none = crate::runtime::hub::About::default();
     assert_eq!(subject("poll", "poll 4 closed: x", &none), None);
     assert_eq!(subject("merge", "@ann collab/ann does not fast-forward master", &none), Some("collab/ann".into()));
     // what a notice is about comes before its text
-    let about = crate::hub::About::of("cy", Some(12), None);
+    let about = crate::runtime::hub::About::of("cy", Some(12), None);
     assert_eq!(subject("merge", "@ann collab/ann does not fast-forward master", &about), Some("collab/cy".into()));
     assert_eq!(subject("review", "@bob approved task 165 by @alice", &about), Some("task 12".into()));
 }
@@ -2206,7 +2225,7 @@ fn a_task_in_review_is_a_card_the_person_approves_or_sends_back() {
     let body = "@alice finished task 1 (x); @bob reviews it: look at the change, then call review with task 1 to approve it or send it back";
     app.posted(super::super::Posted {
         id: 9,
-        author: crate::hub::SYSTEM.into(),
+        author: crate::runtime::hub::SYSTEM.into(),
         kind: "done".into(),
         body: body.into(),
         mentions: Vec::new(),
@@ -2226,7 +2245,7 @@ fn a_task_in_review_is_a_card_the_person_approves_or_sends_back() {
     // done again after it was sent back: the buttons move to the new notice
     app.posted(super::super::Posted {
         id: 10,
-        author: crate::hub::SYSTEM.into(),
+        author: crate::runtime::hub::SYSTEM.into(),
         kind: "done".into(),
         body: body.into(),
         mentions: Vec::new(),
@@ -2260,10 +2279,10 @@ fn a_task_only_the_person_can_review_waits_in_my_messages_with_its_buttons() {
     let mut t = String::new();
     app.hub.write(|s| s.claim(1, "alice", &mut t)).unwrap();
     app.hub.write(|s| s.done(1, "alice", Some("x"), Some(&human), &mut t)).unwrap();
-    let about = |step: &str| crate::hub::About { whom: Some(human.clone()), ..crate::hub::About::of("alice", Some(1), Some(step)) };
+    let about = |step: &str| crate::runtime::hub::About { whom: Some(human.clone()), ..crate::runtime::hub::About::of("alice", Some(1), Some(step)) };
     let notice = |id: i64, kind: &str, body: &str, step: &str| super::super::Posted {
         id,
-        author: crate::hub::SYSTEM.into(),
+        author: crate::runtime::hub::SYSTEM.into(),
         kind: kind.into(),
         body: body.into(),
         mentions: vec![human.clone()],
@@ -2386,7 +2405,7 @@ fn notes_on_a_tasks_lines_go_with_its_review() {
 
 #[test]
 fn model_switches_a_members_model_from_a_picker() {
-    use crate::agents::{AgentEvent, Init};
+    use crate::runtime::agents::{AgentEvent, Init};
     let mut app = app();
     app.tern = true;
     let last = |app: &App| app.entries.last().unwrap().text.clone();
@@ -2738,7 +2757,7 @@ fn a_plan_approved_already_is_not_approved_again() {
     // out, took a second approval from its card
     let mut app = app();
     app.tern = true;
-    crate::server::plan(&app.hub, "alice", "1. the lexer").unwrap();
+    crate::runtime::server::plan(&app.hub, "alice", "1. the lexer").unwrap();
     let last = app.hub.write(|s| s.last_ids()).unwrap().0;
     let id = (1..=last).rev().find(|&id| app.hub.write(|s| s.plan(id)).unwrap().is_some()).unwrap();
     assert_eq!(app.plan_settled(id, true), Some(true));
@@ -2839,7 +2858,7 @@ fn a_folded_tray_still_says_a_context_near_its_compaction() {
 fn the_composer_bar_shows_what_the_group_has_spent() {
     let mut app = app();
     assert!(!app.composer_bar().to_json().to_string().contains(r#""key":"spend""#));
-    app.agent_event(0, crate::agents::AgentEvent::TurnEnd { is_error: false, cost: 1.754, window: 200_000, error: String::new() });
+    app.agent_event(0, crate::runtime::agents::AgentEvent::TurnEnd { is_error: false, cost: 1.754, window: 200_000, error: String::new() });
     let bar = app.composer_bar().to_json().to_string();
     assert!(bar.contains(r#""key":"spend""#) && bar.contains("$1.75"), "{bar}");
 }
@@ -2847,7 +2866,7 @@ fn the_composer_bar_shows_what_the_group_has_spent() {
 #[test]
 fn ctrl_g_keeps_no_pick_an_empty_enter_would_open_unseen() {
     let mut app = app();
-    app.posted(crate::hub::Posted {
+    app.posted(crate::runtime::hub::Posted {
         id: 1,
         author: "bob".into(),
         kind: "question".into(),
@@ -3046,17 +3065,17 @@ fn the_branch_seg_opens_the_commits_and_the_members_branches() {
 #[test]
 fn a_compaction_is_a_rule_across_the_stream() {
     let mut app = app();
-    app.agent_event(0, crate::agents::AgentEvent::Compacted { auto: true, before: 370_110, after: 0 });
+    app.agent_event(0, crate::runtime::agents::AgentEvent::Compacted { auto: true, before: 370_110, after: 0 });
     let e = app.entries.last().unwrap();
     assert_eq!((e.topic.as_str(), e.text.as_str()), ("compacted", "@alice's context was compacted (it was full; 370K tokens before)"));
     let r = app.node(app.entries.len() - 1, false, false).to_json();
     assert_eq!((&r["k"], &r["p"]["label"]), (&serde_json::json!("rule"), &serde_json::json!(e.text)));
     // no count given: none shown
-    app.agent_event(0, crate::agents::AgentEvent::Compacted { auto: false, before: 0, after: 0 });
+    app.agent_event(0, crate::runtime::agents::AgentEvent::Compacted { auto: false, before: 0, after: 0 });
     assert_eq!(app.entries.last().unwrap().text, "@alice's context was compacted (asked)");
     let metrics = |app: &App| app.hub.measured(|m| m.iter().map(|m| (m.task, m.name.clone(), m.values.clone())).collect::<Vec<_>>()).unwrap();
     // one collab asked for: its numbers on the member's last finished task
-    app.agent_event(0, crate::agents::AgentEvent::Compacted { auto: false, before: 180_000, after: 40_000 });
+    app.agent_event(0, crate::runtime::agents::AgentEvent::Compacted { auto: false, before: 180_000, after: 40_000 });
     assert_eq!(app.entries.last().unwrap().text, "@alice's context was compacted (asked; 180K → 40K tokens)");
     assert!(metrics(&app).is_empty(), "no finished task: nothing kept");
     app.hub
@@ -3066,11 +3085,11 @@ fn a_compaction_is_a_rule_across_the_stream() {
             s.done(1, "alice", None, None, &mut String::new())
         })
         .unwrap();
-    app.agent_event(0, crate::agents::AgentEvent::Compacted { auto: false, before: 180_000, after: 40_000 });
+    app.agent_event(0, crate::runtime::agents::AgentEvent::Compacted { auto: false, before: 180_000, after: 40_000 });
     let kept = [(1, "context after".to_owned(), vec![40_000.0]), (1, "context before".to_owned(), vec![180_000.0])];
     assert_eq!(metrics(&app), kept);
     // one Claude Code did on its own is not collab's to weigh
-    app.agent_event(0, crate::agents::AgentEvent::Compacted { auto: true, before: 300_000, after: 50_000 });
+    app.agent_event(0, crate::runtime::agents::AgentEvent::Compacted { auto: true, before: 300_000, after: 50_000 });
     assert_eq!(metrics(&app), kept);
 }
 
@@ -3139,11 +3158,11 @@ fn tray_model_names_shot() {
         a.harness = crate::harness::Kind::of(Some(model));
         a.model = Some(model.into());
         a.effort = Some("high".into());
-        a.status = crate::agents::Status::Working;
+        a.status = crate::runtime::agents::Status::Working;
         a.context = context;
         a.window = window;
     }
-    app.agent_event(0, crate::agents::AgentEvent::Text("These cards use fixed sample values.".into()));
+    app.agent_event(0, crate::runtime::agents::AgentEvent::Text("These cards use fixed sample values.".into()));
     if std::env::var_os("TERMINAL").is_some() {
         app.tern = false;
         app.peek = Some("astra".into());
@@ -3194,12 +3213,15 @@ fn tray_billing_shot() {
     }
     // Keep the tray open without changing the first member's idle state.
     app.agents[1].status = Status::Working;
-    app.hub.set_roles(vec![("astra".into(), crate::hub::Role::Reviewer)]);
+    app.hub.set_roles(vec![("astra".into(), crate::runtime::hub::Role::Reviewer)]);
     app.hub.api_spend.select_api(std::env::var_os("API").is_some());
     if waiting {
         app.agents[0].status = Status::Working;
         app.agents[0].since = Some(Instant::now());
-        app.agent_event(0, crate::agents::AgentEvent::ApiAttempt(crate::agents::ApiAttempt::Discard(Some(Instant::now() + Duration::from_secs(59)))));
+        app.agent_event(
+            0,
+            crate::runtime::agents::AgentEvent::ApiAttempt(crate::runtime::agents::ApiAttempt::Discard(Some(Instant::now() + Duration::from_secs(59)))),
+        );
     }
     if std::env::var_os("TERMINAL").is_some() {
         app.tern = false;
@@ -3256,7 +3278,7 @@ fn tray_model_motion_shot() {
 
 #[test]
 fn a_tray_card_passes_the_role_to_tern_at_any_pane_width() {
-    use crate::hub::Role;
+    use crate::runtime::hub::Role;
     let mut app = app();
     let head = |app: &App| {
         let tray = app.tray("").to_json();
@@ -3279,7 +3301,7 @@ fn an_api_member_s_tray_card_head_shows_its_role_alone() {
     let mut app = app();
     app.agents[0].harness = crate::harness::Kind::OpenAi;
     app.agents[0].status = Status::Idle;
-    app.hub.set_roles(vec![("alice".into(), crate::hub::Role::Writer)]);
+    app.hub.set_roles(vec![("alice".into(), crate::runtime::hub::Role::Writer)]);
     app.hub.api_spend.select_api(true);
     let tray = app.tray("").to_json();
     let rows = tray["c"][0]["c"].as_array().unwrap();
@@ -3291,7 +3313,7 @@ fn an_api_member_s_tray_card_head_shows_its_role_alone() {
 
 #[test]
 fn an_idle_tray_card_says_how_long_its_prompt_cache_stays_warm() {
-    use crate::agents::{AgentEvent, Status};
+    use crate::runtime::agents::{AgentEvent, Status};
     let mut app = app();
     let card = |app: &App| tray_card(&app.agents[0], None, "").to_json().to_string();
     let hour = Duration::from_secs(3600);
@@ -3320,8 +3342,8 @@ fn an_idle_tray_card_says_how_long_its_prompt_cache_stays_warm() {
 
 #[test]
 fn an_idle_openai_member_shows_its_measured_cache_read() {
-    use crate::agents::Status;
     use crate::harness::openai::turn::now_ms;
+    use crate::runtime::agents::Status;
     let mut a = Agent::new("alice", std::env::temp_dir(), None, None);
     (a.harness, a.status) = (crate::harness::Kind::OpenAi, Status::Idle);
     let card = |a: &Agent| tray_card(a, None, "").to_json().to_string();
@@ -3345,7 +3367,7 @@ fn an_idle_openai_member_shows_its_measured_cache_read() {
 
 #[test]
 fn a_background_shell_is_a_job_card_in_the_tray() {
-    use crate::agents::AgentEvent;
+    use crate::runtime::agents::AgentEvent;
     let mut app = app();
     // past the welcome, which has no tray
     app.entry("semih", None, Kind::Mine, "hi".into(), String::new());
@@ -3398,7 +3420,7 @@ fn a_background_shell_is_a_job_card_in_the_tray() {
 
 #[test]
 fn a_background_subagent_is_a_job_card_in_the_tray() {
-    use crate::agents::AgentEvent;
+    use crate::runtime::agents::AgentEvent;
     let mut app = app();
     app.entry("semih", None, Kind::Mine, "hi".into(), String::new());
     let tray = |app: &App| {
@@ -3442,7 +3464,7 @@ fn a_background_subagent_is_a_job_card_in_the_tray() {
 
 #[test]
 fn a_command_of_several_lines_shows_whole_in_its_card() {
-    use crate::agents::AgentEvent;
+    use crate::runtime::agents::AgentEvent;
     let mut app = app();
     let commit = "git commit -m \"$(cat <<'EOF'\nIndex: one read\nEOF\n)\"";
     app.agent_event(0, AgentEvent::ToolUse { id: "x".into(), name: "Bash".into(), input: serde_json::json!({ "command": commit }) });
@@ -3459,7 +3481,7 @@ fn a_command_of_several_lines_shows_whole_in_its_card() {
 
 #[test]
 fn a_shell_waiting_on_a_ci_run_shows_its_jobs() {
-    use crate::agents::AgentEvent;
+    use crate::runtime::agents::AgentEvent;
     use crate::tui::ci::{Job as CiJob, State};
     let mut app = app();
     app.entry("semih", None, Kind::Mine, "hi".into(), String::new());
@@ -3498,7 +3520,7 @@ fn a_shell_waiting_on_a_ci_run_shows_its_jobs() {
 
 #[test]
 fn the_members_are_tern_tray_over_the_composer() {
-    use crate::agents::AgentEvent;
+    use crate::runtime::agents::AgentEvent;
     let mut app = app();
     // past the welcome, which has no tray
     app.entry("semih", None, Kind::Mine, "hi".into(), String::new());
@@ -3514,7 +3536,7 @@ fn the_members_are_tern_tray_over_the_composer() {
     let idle = tray(&app);
     assert_eq!(idle.props()["quiet"], true);
     assert_eq!(idle.child_nodes()[0].props()["status"], "queued");
-    app.agents[0].status = crate::agents::Status::Working;
+    app.agents[0].status = crate::runtime::agents::Status::Working;
     app.agents[0].since = Some(Instant::now());
     app.agent_event(0, AgentEvent::ToolUse { id: "1".into(), name: "Bash".into(), input: serde_json::json!({ "command": "cargo build --release" }) });
     let working = tray(&app);
@@ -3539,12 +3561,12 @@ fn the_members_are_tern_tray_over_the_composer() {
     // person is there by name, its card perhaps out of view (plan #8014)
     assert!(!r.contains("@alice Bash cargo build"), "{r}");
     let mut bob = crate::tui::Agent::new("bob", std::env::temp_dir(), None, None);
-    (bob.status, bob.since) = (crate::agents::Status::Asking, Some(Instant::now()));
+    (bob.status, bob.since) = (crate::runtime::agents::Status::Asking, Some(Instant::now()));
     app.agents.push(bob);
     assert!(row(&app).contains(r#""text":"1 working · @bob waits for you""#), "{}", row(&app));
-    app.agents[0].status = crate::agents::Status::Idle;
+    app.agents[0].status = crate::runtime::agents::Status::Idle;
     assert!(row(&app).contains(r#""text":"@bob waits for you""#), "{}", row(&app));
-    app.agents[0].status = crate::agents::Status::Working;
+    app.agents[0].status = crate::runtime::agents::Status::Working;
     app.agents.pop();
     // once tern holds the spinner's svg, the spinner is the bloom in pixels, lit from the centre out (semih #4928 #4936)
     app.spin = Some("spin-blob".into());
@@ -3662,23 +3684,24 @@ fn the_members_are_tern_tray_over_the_composer() {
 fn the_tape_s_task_lanes_are_read_again_only_after_a_new_message() {
     let app = app();
     let tasks = |app: &App| app.tape_lanes().2.into_iter().filter(|l| !l.member).map(|l| l.key).collect::<Vec<_>>();
-    app.hub.post(crate::hub::SYSTEM, "claim", "@ann claimed task 7: Lexer").unwrap();
+    app.hub.post(crate::runtime::hub::SYSTEM, "claim", "@ann claimed task 7: Lexer").unwrap();
     assert_eq!(tasks(&app), ["task 7"]);
     let kept = app.flow_lanes.borrow().0;
     assert_eq!(tasks(&app), ["task 7"]);
     assert_eq!(app.flow_lanes.borrow().0, kept);
     // the next notice is on the next frame
-    app.hub.post(crate::hub::SYSTEM, "claim", "@bob claimed task 8: Parser").unwrap();
+    app.hub.post(crate::runtime::hub::SYSTEM, "claim", "@bob claimed task 8: Parser").unwrap();
     assert_eq!(tasks(&app), ["task 7", "task 8"]);
     assert!(app.flow_lanes.borrow().0 > kept);
 }
 
 #[test]
 fn a_task_is_a_lane_of_its_stages_on_the_tape() {
-    let n = |kind: &str, body: &str, at: i64| (kind.to_owned(), body.to_owned(), at, crate::hub::About::default());
+    let n = |kind: &str, body: &str, at: i64| (kind.to_owned(), body.to_owned(), at, crate::runtime::hub::About::default());
     // a notice that says whose and which task it is: those, not its text
-    let about =
-        |kind: &str, body: &str, at: i64, who: &str, step: Option<&str>| (kind.to_owned(), body.to_owned(), at, crate::hub::About::of(who, Some(13), step));
+    let about = |kind: &str, body: &str, at: i64, who: &str, step: Option<&str>| {
+        (kind.to_owned(), body.to_owned(), at, crate::runtime::hub::About::of(who, Some(13), step))
+    };
     let flow = [
         n("claim", "@ann claimed task 7: Lexer", 10),
         n("done", "@ann finished task 7 at abc (x); @bob reviews it once its check passes", 20),
@@ -3805,7 +3828,7 @@ fn the_composer_has_omps_bar_its_branch_and_send_or_stop() {
     );
     assert_eq!(b["c"][1]["p"]["role"], "omp.composer.send");
     // while a member works, Stop takes the send key's place
-    app.agents[0].status = crate::agents::Status::Working;
+    app.agents[0].status = crate::runtime::agents::Status::Working;
     assert_eq!(bar(&app)["c"][1]["p"]["role"], "omp.composer.stop");
     let dir = std::env::temp_dir().join(format!("collab-head-{}", std::process::id()));
     std::fs::create_dir_all(dir.join(".git")).unwrap();
@@ -3862,7 +3885,7 @@ fn up_and_down_walk_what_the_person_sent() {
 
 #[test]
 fn pause_holds_what_members_are_sent_until_resume() {
-    use crate::agents::{AgentEvent, Status};
+    use crate::runtime::agents::{AgentEvent, Status};
     let mut app = app();
     app.entry("semih", None, Kind::Mine, "hi".into(), String::new());
     let paused = |app: &App| {
@@ -4206,9 +4229,9 @@ fn the_stream_is_drawn_as_messages_and_tool_cards() {
     for (task, name, value, unit) in [(3, "q6", 12.5, Some("ms")), (3, "q6", 9.0, Some("ms")), (3, "q6", 7.25, Some("ms")), (6, "rows", 40.0, None)] {
         app.hub.add_metric(task, "alice", name, value, unit, None, None).unwrap();
     }
-    app.posted(crate::hub::Posted {
+    app.posted(crate::runtime::hub::Posted {
         id: 90,
-        author: crate::hub::SYSTEM.into(),
+        author: crate::runtime::hub::SYSTEM.into(),
         kind: "metric".into(),
         body: "@alice measured task 3".into(),
         mentions: vec![],
@@ -4229,9 +4252,9 @@ fn the_stream_is_drawn_as_messages_and_tool_cards() {
     for v in [3.0, 2.0] {
         app.hub.add_metric(9, "alice", "size", v, Some("MB"), None, None).unwrap();
     }
-    app.posted(crate::hub::Posted {
+    app.posted(crate::runtime::hub::Posted {
         id: 91,
-        author: crate::hub::SYSTEM.into(),
+        author: crate::runtime::hub::SYSTEM.into(),
         kind: "metric".into(),
         body: "@alice measured task 9".into(),
         mentions: vec![],
@@ -4267,7 +4290,7 @@ fn the_stream_is_drawn_as_messages_and_tool_cards() {
     assert_eq!(app.agents[0].model.as_deref(), Some("haiku"));
     app.on_msg(Msg::SetModel(0, "default".into()));
     // the picked member, the first, is a tern agent row in the preview: state, the task it holds, the tool it runs, its stats
-    app.agents[0].status = crate::agents::Status::Working;
+    app.agents[0].status = crate::runtime::agents::Status::Working;
     app.agents[0].since = Some(Instant::now());
     app.agents[0].doing = Some("Bash cargo test".into());
     (app.agents[0].context, app.agents[0].window) = (50_000, 200_000);
@@ -4293,7 +4316,7 @@ fn the_stream_is_drawn_as_messages_and_tool_cards() {
     assert!(row.contains(r#"{"t":"task 3 ⊂ 1 (@alice) Docs: the poll","s":"dim"}"#), "{row}");
     // no role, no word; its role as tern's agent type (semih #9056)
     assert!(!p.contains(r#""agent":"#), "{p}");
-    app.hub.set_roles(vec![("alice".into(), crate::hub::Role::Writer)]);
+    app.hub.set_roles(vec![("alice".into(), crate::runtime::hub::Role::Writer)]);
     let view = app.view();
     let alice = &view.regions()[2].unwrap().child_nodes()[0].child_nodes()[0].child_nodes()[1];
     assert_eq!(alice.props()["agent"], "writer");
@@ -4389,7 +4412,7 @@ impl tern_sdk::term::Terminal for Fake {
 #[test]
 #[ignore]
 fn steps_cost() {
-    use crate::agents::AgentEvent;
+    use crate::runtime::agents::AgentEvent;
     use std::sync::atomic::Ordering::Relaxed;
     let mut app = App::offline(&["alice", "bob"]);
     let call = |app: &mut App, who: usize, id: String, name: &str, input: serde_json::Value| {
@@ -4429,7 +4452,7 @@ fn spend_says_a_claude_member_on_an_api_key_and_that_its_limits_do_not_come() {
                 "none" => ("none", Paid::Plan),
                 s => (s, Paid::Unknown),
             };
-            app.agents[i].init = (!source.is_empty()).then(|| crate::agents::Init { key_source: source.into(), ..Default::default() });
+            app.agents[i].init = (!source.is_empty()).then(|| crate::runtime::agents::Init { key_source: source.into(), ..Default::default() });
             app.agents[i].login = login;
         }
         let Ok(mut term) = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 60));
@@ -4456,7 +4479,7 @@ fn spend_says_a_claude_member_on_an_api_key_and_that_its_limits_do_not_come() {
     assert!(text.contains(CLAUDE_NO_LIMITS) && tern.contains(CLAUDE_NO_LIMITS) && tern.contains(api), "{text}{tern}");
     // "none" whose login is not known yet: neither plan nor API
     let mut app = staged("spend").unwrap();
-    app.agents[0].init = Some(crate::agents::Init { key_source: "none".into(), ..Default::default() });
+    app.agents[0].init = Some(crate::runtime::agents::Init { key_source: "none".into(), ..Default::default() });
     app.agents[0].login = crate::store::Paid::Unknown;
     assert_eq!(app.spend_member_value(&app.agents[0]), "login not known");
     // both on the subscription: the plan row and its limits, no API line;
@@ -4497,7 +4520,7 @@ fn spend_puts_each_provider_under_its_heading() {
         app.agents[1].harness = alice;
         let source = if claude_key { "ANTHROPIC_API_KEY" } else { "none" };
         for i in [0, 2] {
-            app.agents[i].init = Some(crate::agents::Init { key_source: source.into(), ..Default::default() });
+            app.agents[i].init = Some(crate::runtime::agents::Init { key_source: source.into(), ..Default::default() });
         }
         if alice == crate::harness::Kind::OpenAi {
             // a plan request and an API one, both earlier
@@ -4538,7 +4561,7 @@ fn a_claude_member_moved_to_an_api_key_keeps_its_dollars_apart_from_the_route() 
     let mut app = super::super::staged("spend").unwrap();
     let a = &mut app.agents[0];
     a.carry(&[(90.0, 1000)], Some(90.0));
-    a.init = Some(crate::agents::Init { key_source: "ANTHROPIC_API_KEY".into(), ..Default::default() });
+    a.init = Some(crate::runtime::agents::Init { key_source: "ANTHROPIC_API_KEY".into(), ..Default::default() });
     assert_eq!(app.spend_member_value(&app.agents[0]), "$0.00 API");
 }
 
@@ -4587,8 +4610,8 @@ fn mixed_spend_frame() {
 #[test]
 #[ignore]
 fn frame_cost() {
-    use crate::agents::AgentEvent;
-    use crate::hub::Posted;
+    use crate::runtime::agents::AgentEvent;
+    use crate::runtime::hub::Posted;
     use std::time::Instant;
     let mut app = app();
     let post = "**Task 22** is ready for review. The commit is on master: `dbc8d22`.\n\n- `done` moves the task to **review**.\n- A new tool, `review(id, approve, note, findings)`.";

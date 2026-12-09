@@ -34,7 +34,7 @@ use super::http::{self, Error};
 use super::permit::{self, Decision};
 use super::responses::{self, Event};
 use super::{Call, Output, Tools, group, image, patch, shell};
-use crate::agents::{AgentEvent, ApiAttempt};
+use crate::runtime::agents::{AgentEvent, ApiAttempt};
 use crate::store::{self, Session};
 
 mod compact;
@@ -168,7 +168,7 @@ pub fn aside(
     session: &str,
     stop: &AtomicBool,
     limit: Duration,
-) -> Result<(String, responses::Usage, Vec<crate::agents::Limit>), Error> {
+) -> Result<(String, responses::Usage, Vec<crate::runtime::agents::Limit>), Error> {
     if kind == "btw"
         && input.iter().any(|i| encrypted_reasoning(i))
         && store
@@ -393,7 +393,7 @@ impl Member<'_> {
         set: &Settings,
         body: &[u8],
         on: impl FnMut(Event<'_>),
-    ) -> (Result<responses::Usage, Error>, Option<i64>, Vec<crate::agents::Limit>) {
+    ) -> (Result<responses::Usage, Error>, Option<i64>, Vec<crate::runtime::agents::Limit>) {
         // a side question the plan's usage limit refused in this turn holds
         // the turn too: no try goes until the person chooses Retry, a 503's
         // next one neither (astra #9902, #9956)

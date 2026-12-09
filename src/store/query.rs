@@ -190,7 +190,7 @@ mod tests {
     #[test]
     fn the_tool_lists_and_reads_the_same_tables() {
         let (db, s) = session();
-        let list: serde_json::Value = serde_json::from_str(crate::mcp::TOOLS).unwrap();
+        let list: serde_json::Value = serde_json::from_str(crate::runtime::mcp::TOOLS).unwrap();
         let desc = list["tools"].as_array().unwrap().iter().find(|t| t["name"] == "query").unwrap()["description"].as_str().unwrap();
         let documented = desc.split_once("Open tables: ").unwrap().1.split_once("). ").unwrap().0;
         let names: Vec<_> = documented.split("; ").map(|entry| entry.split_once(" (").unwrap().0).collect();

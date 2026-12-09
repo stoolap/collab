@@ -29,8 +29,8 @@ use std::sync::mpsc::Sender;
 
 use serde_json::Value;
 
-use crate::agents::AgentEvent;
 use crate::platform::paths::Paths;
+use crate::runtime::agents::AgentEvent;
 
 /// What a member's program starts with: who and where it is, and how it
 /// goes on.
@@ -54,7 +54,7 @@ pub struct Launch<'a> {
     /// The group's name, for its session's title.
     pub group: Option<&'a str>,
     /// The group's hub, for a member in collab's own process (OpenAI).
-    pub hub: Option<&'a std::sync::Arc<crate::hub::Hub>>,
+    pub hub: Option<&'a std::sync::Arc<crate::runtime::hub::Hub>>,
 }
 
 /// A member's program, started.
@@ -297,7 +297,7 @@ pub enum SideAnswer {
         text: String,
         cost: Option<f64>,
         cached: u64,
-        limits: Vec<crate::agents::Limit>,
+        limits: Vec<crate::runtime::agents::Limit>,
     },
     Empty(String),
 }

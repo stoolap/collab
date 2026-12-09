@@ -223,7 +223,10 @@ fn a_side_question_forks_the_members_session_with_no_tools() {
     // the brief whole in the system prompt, not cut at 4096 as the
     // server's instructions are (task 698)
     let system = &args[args.iter().position(|x| x == "--append-system-prompt").unwrap() + 1];
-    assert!(system.starts_with("You are @ann,") && system.contains(crate::mcp::IDLE_MANAGED) && system.contains("collab: the user is @semih"), "{system}");
+    assert!(
+        system.starts_with("You are @ann,") && system.contains(crate::runtime::mcp::IDLE_MANAGED) && system.contains("collab: the user is @semih"),
+        "{system}"
+    );
     // whose server joins nothing: the member's slot, tasks and reviews stay
     let mcp = &args[args.iter().position(|x| x == "--mcp-config").unwrap() + 1];
     assert!(mcp.contains(r#""--btw""#) && !mcp.contains("--managed"), "{mcp}");

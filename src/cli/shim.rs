@@ -20,8 +20,8 @@
 use std::io::{self, Write};
 use std::thread;
 
-use crate::ipc::{self, Stream};
 use crate::platform::paths::Paths;
+use crate::runtime::ipc::{self, Stream};
 #[cfg(windows)]
 use interprocess::TryClone;
 
@@ -34,7 +34,7 @@ fn connect(paths: &Paths) -> io::Result<Stream> {
 /// `body` follows the command (a say's text, which may have line ends).
 pub fn ask(paths: &Paths, name: &str, cmd: &str, arg: &str, body: &str) -> io::Result<String> {
     let mut sock = connect(paths)?;
-    sock.write_all(crate::server::CLI)?;
+    sock.write_all(crate::runtime::server::CLI)?;
     // a say's length for its arg: a named pipe cannot end the writing alone
     let arg = if cmd == "say" { body.len().to_string() } else { arg.to_owned() };
     sock.write_all(format!("{name} {cmd} {arg}\n").as_bytes())?;

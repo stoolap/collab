@@ -162,7 +162,7 @@ impl App {
             Msg::Peek(name) => self.peek = Some(name).filter(|n| !n.is_empty()),
             Msg::Thread(name) => {
                 self.tape = false;
-                if let Some(i) = crate::agents::find(&self.agents, &name) {
+                if let Some(i) = crate::runtime::agents::find(&self.agents, &name) {
                     self.filter = Filter::Agent(i);
                 }
             }
@@ -348,7 +348,7 @@ impl App {
         &mut self,
         mut s: Session<Msg>,
         rx: Receiver<Ev>,
-        server: &mut Option<crate::server::Server>,
+        server: &mut Option<crate::runtime::server::Server>,
         forced: &mut bool,
     ) -> io::Result<()> {
         self.tern = true;

@@ -711,7 +711,7 @@ pub(super) fn picker(head: Line<'static>, text: &str, options: &[impl AsRef<str>
     for (n, o) in options.iter().map(AsRef::as_ref).enumerate() {
         let style = if n == at {
             Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)
-        } else if o == crate::hub::NONE {
+        } else if o == crate::runtime::hub::NONE {
             dim
         } else {
             Style::default()

@@ -12,17 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-pub mod agents;
 pub mod cli;
 pub mod harness;
-pub mod hub;
-pub mod ipc;
-pub mod mcp;
 mod move_lines;
 pub mod platform;
 pub mod prompt;
 pub mod rules;
-pub mod server;
+pub mod runtime;
 pub mod store;
 pub mod text;
 pub mod tui;

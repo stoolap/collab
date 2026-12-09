@@ -371,7 +371,7 @@ impl App {
         let mut words = rest.split_whitespace();
         let old = words.next().unwrap_or_default().trim_start_matches('@');
         let new = words.next().unwrap_or_default().trim_start_matches('@');
-        if !crate::hub::valid_name(new) || new == self.opts.human || words.next().is_some() {
+        if !crate::runtime::hub::valid_name(new) || new == self.opts.human || words.next().is_some() {
             return self.info("/rename @name new: a new name of 1 to 32 of a-z 0-9 _ -, not yours".into());
         }
         let Some(i) = agents::find(&self.agents, old).filter(|&i| !self.agents[i].removed) else {

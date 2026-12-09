@@ -30,10 +30,10 @@ use serde::Deserialize;
 use serde_json::value::RawValue;
 use stoolap::Database;
 
-use crate::hub::{self, About, Hub, Role, SYSTEM, Woke};
-use crate::ipc::{self, Listener, Stream};
-use crate::mcp;
 use crate::platform::paths::Paths;
+use crate::runtime::hub::{self, About, Hub, Role, SYSTEM, Woke};
+use crate::runtime::ipc::{self, Listener, Stream};
+use crate::runtime::mcp;
 use crate::store::{self, Msg, Refusal, Session};
 #[cfg(windows)]
 use interprocess::{TryClone, local_socket::prelude::*};

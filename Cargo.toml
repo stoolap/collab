@@ -33,10 +33,10 @@ ring = "0.17.14"
 [target.'cfg(unix)'.dependencies]
 libc = "0.2.191"
 
-# collab's socket on Windows: a named pipe (src/ipc.rs)
+# collab's socket on Windows: a named pipe (src/runtime/ipc.rs)
 [target.'cfg(windows)'.dependencies]
 interprocess = "2.4.11"
-# a check's or a $ command's processes in one Job Object (src/proc.rs);
+# a check's or a $ command's processes in one Job Object (src/platform/proc.rs);
 # a file's identity by its handle (src/harness/openai/image.rs)
 windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Threading"] }
 

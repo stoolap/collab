@@ -490,7 +490,7 @@ impl App {
                 // the plan itself, or the plan file Claude Code keeps it in
                 let file = || input["planFilePath"].as_str().and_then(|p| std::fs::read_to_string(p).ok());
                 let plan = input["plan"].as_str().map(str::to_owned).or_else(file).unwrap_or_default();
-                let answer = match Some(plan.trim()).filter(|p| !p.is_empty()).map(|p| crate::server::plan(&self.hub, &name, p)) {
+                let answer = match Some(plan.trim()).filter(|p| !p.is_empty()).map(|p| crate::runtime::server::plan(&self.hub, &name, p)) {
                     None => "collab found no plan in your ExitPlanMode: call it again with the plan".into(),
                     // only a plan posted waits for an approval
                     Some(Ok(a)) => {
@@ -840,7 +840,7 @@ impl App {
             // without its collab server a member has none of the group's
             // tools: said once, as it fails, not again each turn it stays so
             AgentEvent::Init(init) => {
-                let collab = |n: &crate::agents::Init| n.servers.iter().find(|(s, _)| s == "collab").map(|(_, st)| st.clone());
+                let collab = |n: &crate::runtime::agents::Init| n.servers.iter().find(|(s, _)| s == "collab").map(|(_, st)| st.clone());
                 let now = collab(&init);
                 if now.as_deref() == Some("failed") && self.agents[i].init.as_ref().and_then(collab) != now {
                     self.error(format!("@{name}'s collab MCP server failed to connect: it cannot read, post or claim; /restart starts it again"));

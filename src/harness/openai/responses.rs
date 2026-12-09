@@ -25,7 +25,7 @@ use serde_json::value::RawValue;
 
 use super::auth::Route;
 use super::http::{self, Error};
-use crate::agents::Limit;
+use crate::runtime::agents::Limit;
 
 /// What the stream tells as it comes.
 #[derive(Debug)]
@@ -50,7 +50,7 @@ pub enum Event<'a> {
     /// Why an API response failed, for the local log only (task 1062).
     ApiFailure(Box<ApiFailure>),
     /// A boundary from the caller's retry loop, not a service event.
-    ApiAttempt(crate::agents::ApiAttempt),
+    ApiAttempt(crate::runtime::agents::ApiAttempt),
 }
 
 /// What the service said of a failed API response: the local log keeps it

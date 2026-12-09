@@ -63,7 +63,7 @@ impl App {
             return;
         }
         self.poll_at = (id, n - 1);
-        if options[n - 1] == crate::hub::NONE {
+        if options[n - 1] == crate::runtime::hub::NONE {
             return self.poll_why = Some((id, String::new()));
         }
         self.vote_now(id, n, "");
@@ -730,7 +730,7 @@ impl App {
             if let Some((id, _, title)) = board.lines().filter_map(board_item).find(|(_, state, _)| state.split([' ', ',']).next() == Some(me.as_str())) {
                 lines.push(Line::raw(format!("task {id} · {}", part_of(title).1)));
             }
-            let i = crate::agents::find(&self.agents, &a.name);
+            let i = crate::runtime::agents::find(&self.agents, &a.name);
             let calls: Vec<usize> =
                 (0..self.entries.len()).rev().filter(|&n| self.entries[n].agent == i && matches!(self.entries[n].kind, Kind::Tool(_))).collect();
             let mut facts = Vec::new();

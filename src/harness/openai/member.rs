@@ -34,9 +34,9 @@ use super::auth::{self, Failure, Login};
 use super::rollout;
 use super::turn::{Answered, Live, Member, Settings, WEB, item};
 use super::{Call, Output, Tools};
-use crate::agents::AgentEvent;
 use crate::harness::sign_in::Provider;
 use crate::harness::{Answer, Features, Harness, Launch, SideAnswer, SideQuestion, SideRun, Started, Turn};
+use crate::runtime::agents::AgentEvent;
 use crate::store::{self, Session};
 
 /// Its models are the ones the signed-in plan lists (task 941): with no
@@ -116,7 +116,7 @@ enum Cmd {
 }
 
 /// collab's own tools, called in its process; none with no hub (a test).
-struct Collab(Option<crate::server::Local>);
+struct Collab(Option<crate::runtime::server::Local>);
 
 impl Tools for Collab {
     fn call(&mut self, call: &Call, stop: &AtomicBool) -> Output {
@@ -140,7 +140,7 @@ fn kept_tools(kept: Option<String>) -> Box<RawValue> {
 /// then the service's web search if `web`. Made the same for a turn, a
 /// turn in plan mode and a side question, so the prompt cache serves all.
 fn tools(images: bool, web: bool) -> Box<RawValue> {
-    let list: Value = serde_json::from_str(crate::mcp::TOOLS).unwrap_or_default();
+    let list: Value = serde_json::from_str(crate::runtime::mcp::TOOLS).unwrap_or_default();
     let collab: Vec<Value> = list["tools"]
         .as_array()
         .map(Vec::as_slice)
@@ -221,7 +221,7 @@ struct SignIn {
     reply: Reply,
     starting: bool,
     login: auth::Loaded,
-    managed: Option<Option<Arc<crate::hub::Hub>>>,
+    managed: Option<Option<Arc<crate::runtime::hub::Hub>>>,
 }
 
 enum Reply {
@@ -436,7 +436,7 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
         estimate,
         auto: true,
         // it joins the group here: one already connected is the start's error
-        collab: Collab(l.hub.map(|h| crate::server::Local::join(h.clone(), l.paths, l.name)).transpose()?),
+        collab: Collab(l.hub.map(|h| crate::runtime::server::Local::join(h.clone(), l.paths, l.name)).transpose()?),
     };
     let live = own.live.clone();
     let hub = l.hub.cloned();
@@ -507,7 +507,7 @@ fn with_users(brief: &str, place: &str, users: Option<&str>) -> String {
 
 /// [`instructions`], with the user's skills under `home`.
 fn instructions_at(name: &str, place: &str, dir: &Path, root: &Path, web: bool, home: Option<&Path>) -> String {
-    let brief = crate::mcp::codex_brief(crate::mcp::BRIEF).replace("{name}", name).replace("{idle}", crate::mcp::IDLE_MANAGED);
+    let brief = crate::runtime::mcp::codex_brief(crate::runtime::mcp::BRIEF).replace("{name}", name).replace("{idle}", crate::runtime::mcp::IDLE_MANAGED);
     let base = if web { Cow::Owned(format!("{BASE}{WEB}")) } else { Cow::Borrowed(BASE) };
     let mut instructions = format!("{base}\n\n{}", with_users(&brief, place, users().as_deref()));
     if let Some(doc) = project_doc(dir, root) {
@@ -641,7 +641,7 @@ fn btw(l: &Launch, side: SideQuestion) -> io::Result<SideRun> {
         let _work = hub.as_ref().map(|h| h.admit().ok_or_else(|| io::Error::other("collab is closing"))).transpose()?;
         // the codex wrapper's side question ends after 90 s too
         let alone = AtomicBool::new(false);
-        let stop = hub.as_deref().map_or(&alone, crate::hub::Hub::stop_flag);
+        let stop = hub.as_deref().map_or(&alone, crate::runtime::hub::Hub::stop_flag);
         match super::turn::aside(
             &url,
             &mut *login,
@@ -862,7 +862,7 @@ fn turn(
     // one not kept ends the turn before any request: the next goes again
     let mut kept = Ok(());
     if text.is_some() && items.is_empty() {
-        let standing = crate::server::standing_decisions(&own.store);
+        let standing = crate::runtime::server::standing_decisions(&own.store);
         if !standing.is_empty() {
             let it = item(&serde_json::json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": standing}]}));
             match own.store.items_add(&own.session, std::slice::from_ref(&it)) {

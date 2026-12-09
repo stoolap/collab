@@ -24,10 +24,10 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use collab::agents::{Agent, AgentEvent, Options, Status};
 use collab::harness::{Kind, SideAnswer};
 use collab::platform::paths::Paths;
-use collab::server;
+use collab::runtime::agents::{Agent, AgentEvent, Options, Status};
+use collab::runtime::server;
 use serde_json::Value;
 use serde_json::value::RawValue;
 
@@ -629,7 +629,7 @@ fn an_openai_member_runs_with_the_hub_a_fake_service_and_a_restart() {
     assert!(marker.exists(), "no plan mode marker");
     a.planning = true;
     fake.then(Reply::Sse(answer("<proposed_plan>\n# Split the parser\n</proposed_plan>\n")));
-    let plan = planned(&mut a, collab::agents::PLAN_TURN).expect("no plan");
+    let plan = planned(&mut a, collab::runtime::agents::PLAN_TURN).expect("no plan");
     // collab posts it as the TUI does, and bob sends it back
     let posted = server::plan(&hub, "ann", &plan).unwrap();
     assert!(posted.contains("@bob reviews it"), "{posted}");

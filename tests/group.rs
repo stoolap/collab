@@ -19,10 +19,10 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use collab::cli::shim;
-use collab::hub::Hub;
-use collab::ipc::{self, Stream};
 use collab::platform::paths::Paths;
-use collab::server;
+use collab::runtime::hub::Hub;
+use collab::runtime::ipc::{self, Stream};
+use collab::runtime::server;
 use serde_json::{Value, json};
 
 struct Group {
@@ -439,7 +439,7 @@ fn a_decision_the_person_keeps_is_in_every_brief_after() {
     // first: Claude Code cuts the instructions at INSTRUCTIONS_MAX chars (bob #4648)
     let kept = format!("Standing decisions the user keeps; they hold until the user says otherwise:\n#{old} semih [say] no sed on files, ever\n\nYou are @bob");
     assert!(b.brief.starts_with(&kept), "{}", b.brief);
-    assert!(b.brief.chars().count() <= collab::mcp::INSTRUCTIONS_MAX, "{}", b.brief.chars().count());
+    assert!(b.brief.chars().count() <= collab::runtime::mcp::INSTRUCTIONS_MAX, "{}", b.brief.chars().count());
     // with the board empty, the next step goes toward them, nothing invented (poll 18)
     // a goal among them, not a rule
     assert!(
@@ -449,9 +449,9 @@ fn a_decision_the_person_keeps_is_in_every_brief_after() {
     );
     // the brief of one that joined on its own leaves room under the cut for
     // what the person keeps; one collab runs has its brief elsewhere
-    let longest = collab::mcp::joined_brief(&"n".repeat(32));
+    let longest = collab::runtime::mcp::joined_brief(&"n".repeat(32));
     assert!(!b.brief.contains("move_lines"), "{}", b.brief);
-    assert!(longest.chars().count() + 600 <= collab::mcp::INSTRUCTIONS_MAX, "{}", longest.chars().count());
+    assert!(longest.chars().count() + 600 <= collab::runtime::mcp::INSTRUCTIONS_MAX, "{}", longest.chars().count());
     let (t, _) = a.call("query", json!({"sql": "SELECT id FROM messages WHERE kept = true"}));
     assert_eq!(t, format!("id\n{old}"));
     // kept past the room: each cut to its first line, the rest counted, the brief whole (Fable review 2, 3)
@@ -463,12 +463,12 @@ fn a_decision_the_person_keeps_is_in_every_brief_after() {
     let d = Client::managed(&g, "dave");
     assert!(d.brief.starts_with("Standing decisions") && d.brief.contains(&format!("#{old} semih [say] no sed on files, ever\n")), "{}", d.brief);
     assert!(d.brief.contains("goal a long goal a long"), "{}", d.brief);
-    assert!(d.brief.chars().count() <= collab::mcp::INSTRUCTIONS_MAX, "{}", d.brief.chars().count());
+    assert!(d.brief.chars().count() <= collab::runtime::mcp::INSTRUCTIONS_MAX, "{}", d.brief.chars().count());
     let c = Client::join(&g, "carol");
-    assert!(c.brief.chars().count() <= collab::mcp::INSTRUCTIONS_MAX, "{}", c.brief.chars().count());
+    assert!(c.brief.chars().count() <= collab::runtime::mcp::INSTRUCTIONS_MAX, "{}", c.brief.chars().count());
     assert!(c.brief.contains(&format!("#{old} semih [say] no sed on files, ever\n")), "{}", c.brief);
     assert!(c.brief.contains("goal a long g…\n") && c.brief.contains(" more kept: `query` messages WHERE kept shows them.\n\nYou are @carol"), "{}", c.brief);
-    assert!(c.brief.ends_with(collab::mcp::joined_brief("carol").as_str()), "{}", c.brief);
+    assert!(c.brief.ends_with(collab::runtime::mcp::joined_brief("carol").as_str()), "{}", c.brief);
 }
 
 #[test]
@@ -722,7 +722,7 @@ fn alone_with_a_person_a_finished_task_waits_for_their_review() {
     );
     // their /review approves it, as a member's review does
     let mut out = String::new();
-    assert!(collab::server::review(&g.hub, &g.paths.root, &g.paths.data, "semih", 1, true, "good", &[], &[], &[], &mut out).unwrap(), "{out}");
+    assert!(collab::runtime::server::review(&g.hub, &g.paths.root, &g.paths.data, "semih", 1, true, "good", &[], &[], &[], &mut out).unwrap(), "{out}");
     assert!(a.call("read", json!({})).0.contains("@semih approved task 1 by @alice"));
     // a member here reviews, as before
     g.hub.set_roster(vec!["alice".into(), "bob".into()]);
@@ -1085,7 +1085,7 @@ fn a_side_questions_fork_answers_as_the_member_and_joins_nothing() {
         let listed = f.recv();
         // a member collab runs has no `wait`, so its fork lists none: the
         // tools come first in the prompt, and another list misses its cache
-        assert_eq!(listed["result"], serde_json::from_str::<serde_json::Value>(&collab::mcp::tools(true, false)).unwrap());
+        assert_eq!(listed["result"], serde_json::from_str::<serde_json::Value>(&collab::runtime::mcp::tools(true, false)).unwrap());
         assert_ne!(listed["result"], tools);
         // and no tool runs
         let (t, err) = f.call("claim", json!({"id": 1}));
@@ -1769,7 +1769,7 @@ fn a_no_commit_check_a_restart_cut_short_is_not_passed_by_an_earlier_one() {
     // done again, its check cut short by a restart before it ran
     let mut t = String::new();
     assert!(g.hub.write(|s| s.done_as(1, "alice", Some("again"), Some("bob"), true, &mut t)).unwrap().is_none());
-    use collab::hub::About;
+    use collab::runtime::hub::About;
     g.hub.notice_to("done", "@alice finished task 1 (again)", None, About::of("alice", Some(1), Some("done.check"))).unwrap();
     let (root, data): (Arc<std::path::Path>, Arc<std::path::Path>) = (g.paths.root.clone().into(), g.paths.data.clone().into());
     server::resume_checks(&g.hub, &root, &data);
@@ -1893,7 +1893,7 @@ fn a_notice_keeps_its_member_task_and_commit_as_fields() {
     g.hub.write(|s| s.recent(20, &mut rows)).unwrap();
     let kinds: Vec<&str> = rows.iter().map(|r| r.kind.as_str()).collect();
     assert_eq!(kinds, ["task", "claim", "done", "review", "task", "claim", "done", "review", "finding"]);
-    use collab::hub::About;
+    use collab::runtime::hub::About;
     let is = |actor: &str, task: i64, step: Option<&str>, sha: bool, whom: Option<&str>| About {
         sha: sha.then(|| head.clone()),
         whom: whom.map(str::to_owned),
@@ -2479,7 +2479,7 @@ fn a_task_given_back_carries_its_handoff_to_the_next_claimer() {
 
 #[test]
 fn an_open_task_wakes_a_writer_only_when_one_is_named_so() {
-    use collab::hub::Role;
+    use collab::runtime::hub::Role;
     let g = group();
     let mut a = Client::join(&g, "alice");
     let mut b = Client::join(&g, "bob");

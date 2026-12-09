@@ -206,9 +206,9 @@ fn a_credential_transition_retries_after_reopen_and_after_rewind() {
     let rewound = store.saved_session("ann").unwrap().unwrap().0;
     assert_ne!(rewound, forked);
     assert_eq!(store.request_route(&rewound).unwrap(), Some(auth::Route::Plan));
-    let only_standing = |body: &Value| texts(body).into_iter().filter(|text| text.starts_with(crate::server::STANDING)).collect::<Vec<_>>();
-    let current = format!("{}#906 semih [say] Use apply_patch for edits.\n\n", crate::server::STANDING);
-    let old = format!("{}#1 semih [say] old rule\n\n", crate::server::STANDING);
+    let only_standing = |body: &Value| texts(body).into_iter().filter(|text| text.starts_with(crate::runtime::server::STANDING)).collect::<Vec<_>>();
+    let current = format!("{}#906 semih [say] Use apply_patch for edits.\n\n", crate::runtime::server::STANDING);
+    let old = format!("{}#1 semih [say] old rule\n\n", crate::runtime::server::STANDING);
     for (session, expected) in [("s1", &old), (resumed.as_str(), &current), (rewound.as_str(), &current)] {
         let mut items = Vec::new();
         store.items_of(session, &mut items).unwrap();
@@ -471,7 +471,7 @@ fn signing_in_with_an_api_key_does_not_resume_a_waiting_plan_request() {
     let home = tempfile::tempdir().unwrap();
     let db = stoolap::Database::open("memory://").unwrap();
     crate::store::init_schema(&db).unwrap();
-    let hub = Arc::new(crate::hub::Hub::new(Session::new(db).unwrap()).unwrap());
+    let hub = Arc::new(crate::runtime::hub::Hub::new(Session::new(db).unwrap()).unwrap());
     let stop = AtomicBool::new(false);
     let (tx, _) = mpsc::channel();
     let (reply, rx) = mpsc::channel();
@@ -702,7 +702,7 @@ fn the_tools_are_the_own_then_collab_s_in_order_without_wait() {
     assert_eq!(web.as_array().unwrap().len(), 2);
     let list = all[0]["tools"].as_array().unwrap();
     let names: Vec<&str> = list.iter().map(|t| t["name"].as_str().unwrap()).collect();
-    let mcp: Value = serde_json::from_str(crate::mcp::TOOLS).unwrap();
+    let mcp: Value = serde_json::from_str(crate::runtime::mcp::TOOLS).unwrap();
     let collab: Vec<&str> = mcp["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).filter(|n| *n != "wait").collect();
     assert_eq!(names[..3], ["shell", "apply_patch", "view_image"]);
     assert_eq!(names[3..], collab[..]);

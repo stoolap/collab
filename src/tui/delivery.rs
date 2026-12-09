@@ -21,7 +21,7 @@ impl App {
     /// itself is for them from now, in My messages with its Approve, as no
     /// member posts them a second message for it (semih #6513). Its entry.
     pub(super) fn plan_waits(&mut self, body: &str, about: &crate::store::About) -> Option<usize> {
-        if about.step.as_deref() != Some(crate::server::PLAN_WAITS) {
+        if about.step.as_deref() != Some(crate::runtime::server::PLAN_WAITS) {
             return None;
         }
         let n: i64 = body.split_once("plan #")?.1.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()?;
@@ -307,7 +307,7 @@ impl App {
         // the change from where it parts from the checkout
         let at = || rest?.trim_start_matches(|c: char| c.is_ascii_digit()).strip_prefix(" at ")?.split([' ', ';']).next().filter(|s| !s.is_empty());
         if let Some(sha) = p.about.sha.as_deref().or_else(at)
-            && let Some(size) = crate::server::git(&self.paths.root, &["diff", "--shortstat", &format!("HEAD...{sha}")]).and_then(|s| shortstat(&s))
+            && let Some(size) = crate::runtime::server::git(&self.paths.root, &["diff", "--shortstat", &format!("HEAD...{sha}")]).and_then(|s| shortstat(&s))
         {
             let _ = write!(line, " · {size}");
         }
@@ -773,7 +773,7 @@ impl App {
         let mut handed = Vec::new();
         for (name, review) in gone {
             let result = if review {
-                crate::server::hand_over_reviews(&self.hub, &name).map(|ids| handed.extend(ids))
+                crate::runtime::server::hand_over_reviews(&self.hub, &name).map(|ids| handed.extend(ids))
             } else {
                 let mut ids = Vec::new();
                 self.hub.write(|s| s.release(&name, &mut ids)).and_then(|()| {
