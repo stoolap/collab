@@ -32,6 +32,8 @@ use stoolap::{Database, Result, Row, Rows, Statement, Value};
 #[cfg(test)]
 mod openai_plans;
 pub(crate) mod openai_rename;
+#[cfg(test)]
+mod openai_retention;
 mod rename_backup;
 pub(crate) use rename_backup::BACKUP;
 
