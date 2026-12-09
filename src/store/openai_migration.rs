@@ -20,7 +20,9 @@ use stoolap::Database;
 
 use crate::platform::paths::{OLD_PICKS, OPENAI_FIT, PICKS, whole};
 
-use super::rename_backup::{BackupRecord, backup_openai_rename, sync_dir};
+pub(super) mod backup;
+
+use backup::{BackupRecord, backup_openai_rename, sync_dir};
 
 pub(crate) const OLD_MODEL: &str = "native/";
 const OLD_SESSION: &str = "native-";
@@ -201,7 +203,7 @@ impl Settings {
             // A restart can see both files after the whole-file write.
             // Make the replacement durable before removing the old one.
             fs::File::open(data.join(PICKS))?.sync_all()?;
-            super::rename_backup::sync_dir(data)?;
+            backup::sync_dir(data)?;
             fs::remove_file(data.join(OLD_PICKS))?;
         }
         if self.move_fit {
@@ -224,7 +226,7 @@ pub(crate) fn old_schema(db: &Database) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::rename_backup::BACKUP;
+    use super::backup::BACKUP;
     use super::*;
 
     fn open(data: &Path) -> Database {

@@ -35,10 +35,9 @@ pub(crate) mod openai_migration;
 mod openai_plans;
 pub mod openai_retention;
 mod query;
-mod rename_backup;
 mod schema;
 mod tasks;
-pub(crate) use rename_backup::BACKUP;
+pub(crate) use openai_migration::backup::BACKUP;
 #[cfg(test)]
 use schema::SCHEMA;
 pub use schema::{MESSAGES_WARN, init_schema, table_rows};

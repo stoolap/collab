@@ -29,7 +29,7 @@ pub fn backup_openai_rename(db: &Database, data: &Path, files: &[&str]) -> io::R
     backup(db, data, files, BACKUP)
 }
 
-pub(super) fn backup(db: &Database, data: &Path, files: &[&str], prefix: &str) -> io::Result<PathBuf> {
+pub(crate) fn backup(db: &Database, data: &Path, files: &[&str], prefix: &str) -> io::Result<PathBuf> {
     let snapshots = data.join("db/snapshots");
     let before = manifests(&snapshots)?;
     let tables: BTreeSet<_> = db.query("SHOW TABLES", ()).and_then(|rows| rows.map(|row| row?.get::<String>(0)).collect()).map_err(io::Error::other)?;

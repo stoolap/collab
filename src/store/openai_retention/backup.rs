@@ -17,7 +17,7 @@ pub(super) fn verified(db: &Database, data: &Path, free_space: impl FnOnce(&Path
     if free < needed {
         return Err(io::Error::other(format!("retention backup needs {needed} free bytes; only {free} are available")));
     }
-    let backup = super::super::rename_backup::backup(db, data, &[], PREFIX)?;
+    let backup = super::super::openai_migration::backup::backup(db, data, &[], PREFIX)?;
     verify_copy(db, data, &backup).map_err(|e| io::Error::other(format!("Could not verify backup {}: {e}", backup.display())))?;
     let bytes = size(&backup)?;
     Ok((backup, bytes))
