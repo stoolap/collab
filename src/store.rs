@@ -32,13 +32,12 @@ use stoolap::{Database, Result, Row, Rows, Statement, Value};
 #[cfg(test)]
 mod openai_plans;
 pub(crate) mod openai_rename;
-#[cfg(test)]
 mod openai_retention;
 mod query;
 mod rename_backup;
 pub(crate) use rename_backup::BACKUP;
 
-const MOVED_OPENAI_TABLES: [&str; 5] = ["openai_items", "openai_prompts", "openai_requests", "openai_web", "calls"];
+const MOVED_OPENAI_TABLES: [&str; 6] = ["openai_items", "openai_prompts", "openai_requests", "openai_web", "calls", "openai_session_summary"];
 const WEB_OFFER: &str = "INSERT INTO openai_web (sign_in, state, session) VALUES ($1, 'trying', $2)";
 const WEB_STATE: &str = "SELECT state, session FROM openai_web WHERE sign_in = $1";
 const WEB_TOOK: &str = "UPDATE openai_web SET state = 'ok' WHERE sign_in = $1 AND state = 'trying'";
@@ -195,7 +194,8 @@ pub fn init_schema(db: &Database) -> Result<()> {
         Ok(_) => correct_spend(db),
         Err(stoolap::Error::DuplicateColumn) => Ok(()),
         Err(e) => Err(e),
-    }
+    }?;
+    openai_retention::init(db)
 }
 
 /// Above this many messages collab says so once a start; it deletes none
@@ -1451,10 +1451,16 @@ impl Session {
         ledger.record(r.name, total);
     }
 
-    /// A single startup query for the paid API. `api IS NULL` is legacy
+    /// Startup totals for the paid API. `api IS NULL` is legacy
     /// plan usage. Prices depend on each request's model, not the member's
     /// current model. A summary moved to another session is still one row.
     pub(crate) fn api_spend(&self) -> Result<std::collections::BTreeMap<String, crate::harness::openai::pricing::Total>> {
+        let mut totals = self.api_spend_detail()?;
+        openai_retention::add_spend(&self.db, &mut totals)?;
+        Ok(totals)
+    }
+
+    fn api_spend_detail(&self) -> Result<std::collections::BTreeMap<String, crate::harness::openai::pricing::Total>> {
         use crate::harness::openai::pricing::{Estimate, Total};
         let mut rows = self.db.query(API_SPEND, ())?;
         let mut totals = std::collections::BTreeMap::<String, Total>::new();
@@ -1516,17 +1522,11 @@ impl Session {
     /// question's is not the conversation's): whether it was a compaction,
     /// and its input, cached, output and reasoning tokens (tasks 966, 992).
     pub fn last_in(&self, session: &str) -> Result<LastRequest> {
-        let mut rows = self.last_in.query((session,))?;
-        let mut last = LastRequest::default();
-        if rows.advance() {
-            let r = rows.current_row();
-            last.compact = text(r, 0) == "compact";
-            for (i, n) in last.tokens.iter_mut().enumerate() {
-                *n = u64::try_from(int(r, i + 1)).unwrap_or(0);
-            }
-            last.at = r.get(5).and_then(Value::as_timestamp).map(|t| t.timestamp_millis());
+        if let Some(last) = last_request(self.last_in.query((session,))?)? {
+            // Detail is newer by id than the folded prefix.
+            return Ok(last);
         }
-        rows.error().map_or(Ok(last), Err)
+        Ok(openai_retention::last(&self.db, session)?.unwrap_or_default())
     }
 
     /// The context of `session` after its last answered request of the main
@@ -2269,6 +2269,18 @@ fn msgs(mut rows: Rows, out: &mut Vec<Msg>) -> Result<()> {
 /// output, none after a compaction.
 pub fn context_of(LastRequest { compact, tokens: [input, _, output, _], .. }: LastRequest) -> u64 {
     if compact { 0 } else { input + output }
+}
+
+fn last_request(mut rows: Rows) -> Result<Option<LastRequest>> {
+    if !rows.advance() {
+        return rows.error().map_or(Ok(None), Err);
+    }
+    let r = rows.current_row();
+    Ok(Some(LastRequest {
+        compact: text(r, 0) == "compact",
+        tokens: std::array::from_fn(|i| u64::try_from(int(r, i + 1)).unwrap_or_default()),
+        at: r.get(5).and_then(Value::as_timestamp).map(|t| t.timestamp_millis()),
+    }))
 }
 
 /// The one row of a COUNT and three SUMs, as counts; none summed is 0.

@@ -98,6 +98,7 @@ fn openai_store_plans_keep_their_indexes_on_disk() {
         ("Index openai_requests_session", false),
         ("SeqScan openai_web", true), // Only when an old conversation moves; web is keyed by sign-in.
         ("CompositeIndex calls_key (session =)", false),
+        ("Index openai_session_summary_session", false),
     ]) {
         check(&db, table, &move_openai_rows(table), ("s2", "s1"), expected, scan);
     }

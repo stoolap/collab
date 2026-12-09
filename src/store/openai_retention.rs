@@ -1,5 +1,4 @@
-//! Synthetic proof for the Spend and session parts of request retention. Production
-//! does not create or write these tables until the other readers are ready.
+//! OpenAI request summaries. Only tests write summaries or remove detail.
 
 use super::*;
 use crate::harness::openai::pricing::{Estimate, Total};
@@ -7,57 +6,75 @@ use std::collections::BTreeMap;
 
 // The one-column UNIQUE index is required by ON CONFLICT. Stoolap uses
 // INTEGER only for primary keys, so the text bucket has a separate index.
-const SPEND_SCHEMA: &str = "CREATE TABLE openai_spend_summary (bucket TEXT NOT NULL, name TEXT NOT NULL, model TEXT NOT NULL, \
+const SPEND_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS openai_spend_summary (bucket TEXT NOT NULL, name TEXT NOT NULL, model TEXT NOT NULL, \
     api BOOLEAN NOT NULL, long_context BOOLEAN NOT NULL, requests INTEGER NOT NULL, input INTEGER NOT NULL, cached INTEGER NOT NULL, output INTEGER NOT NULL)";
-const SPEND_INDEX: &str = "CREATE UNIQUE INDEX openai_spend_summary_bucket ON openai_spend_summary (bucket)";
+const SPEND_INDEX: &str = "CREATE UNIQUE INDEX IF NOT EXISTS openai_spend_summary_bucket ON openai_spend_summary (bucket)";
+#[cfg(test)]
 const SPEND_FOLD: &str = "SELECT name, model, COALESCE(api, false), input > 272000, COUNT(*), SUM(input), \
     SUM(CASE WHEN cached > input THEN input ELSE cached END), SUM(output) FROM openai_requests WHERE id > $1 AND id <= $2 \
     GROUP BY name, model, COALESCE(api, false), input > 272000";
 const SPEND_READ: &str = "SELECT name, model, api, long_context, requests, input, cached, output FROM openai_spend_summary";
+#[cfg(test)]
 const SPEND_UPSERT: &str = "INSERT INTO openai_spend_summary (bucket, name, model, api, long_context, requests, input, cached, output) \
     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (bucket) DO UPDATE SET requests = openai_spend_summary.requests + excluded.requests, \
     input = openai_spend_summary.input + excluded.input, cached = openai_spend_summary.cached + excluded.cached, output = openai_spend_summary.output + excluded.output";
 
-const SESSION_SCHEMA: &str = "CREATE TABLE openai_session_summary (session TEXT NOT NULL, through INTEGER NOT NULL, requests INTEGER NOT NULL, \
+const SESSION_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS openai_session_summary (session TEXT NOT NULL, through INTEGER NOT NULL, requests INTEGER NOT NULL, \
     input INTEGER NOT NULL, cached INTEGER NOT NULL, output INTEGER NOT NULL, last_at TIMESTAMP NOT NULL, main_id INTEGER, main_kind TEXT, \
     main_input INTEGER, main_cached INTEGER, main_output INTEGER, main_reasoning INTEGER, main_at TIMESTAMP, main_api BOOLEAN)";
 // Required for the session upsert and point reads.
-const SESSION_INDEX: &str = "CREATE UNIQUE INDEX openai_session_summary_session ON openai_session_summary (session)";
+const SESSION_INDEX: &str = "CREATE UNIQUE INDEX IF NOT EXISTS openai_session_summary_session ON openai_session_summary (session)";
+#[cfg(test)]
 const SESSION_FOLD: &str = "SELECT session, id, input, cached, output, at, kind, error, reasoning, api FROM openai_requests \
     WHERE id > $1 AND id <= $2 ORDER BY id";
+#[cfg(test)]
 const SESSION_UPSERT: &str = "INSERT INTO openai_session_summary (session, through, requests, input, cached, output, last_at) \
     VALUES ($1, $2, 1, $3, $4, $5, $6) ON CONFLICT (session) DO UPDATE SET through = excluded.through, \
     requests = openai_session_summary.requests + 1, input = openai_session_summary.input + excluded.input, \
     cached = openai_session_summary.cached + excluded.cached, output = openai_session_summary.output + excluded.output, \
     last_at = CASE WHEN excluded.last_at > openai_session_summary.last_at THEN excluded.last_at ELSE openai_session_summary.last_at END";
+#[cfg(test)]
 const SESSION_MAIN: &str = "UPDATE openai_session_summary SET main_id = $2, main_kind = $3, main_input = $4, main_cached = $5, \
     main_output = $6, main_reasoning = $7, main_at = $8, main_api = $9 WHERE session = $1";
-const SESSION_READ: &str = "SELECT through, requests, input, cached, output, main_id, main_kind, main_input, main_cached, main_output, \
-    main_reasoning, main_at FROM openai_session_summary WHERE session = $1";
-// `openai_move` gives a codex thread's rows a new, unused session name; the
-// summary row moves with them, in the same transaction, or the new name's
-// counter misses what was folded. It joins MOVED_OPENAI_TABLES when the
-// table is created in production.
-const SESSION_MOVE: &str = "UPDATE openai_session_summary SET session = $1 WHERE session = $2";
-const DETAIL_MAIN_ID: &str = "SELECT id FROM openai_requests WHERE session = $1 AND kind IN ('turn', 'compact') AND error IS NULL \
-    ORDER BY id DESC LIMIT 1";
+#[cfg(test)]
+const SESSION_READ: &str = "SELECT through, requests, input, cached, output FROM openai_session_summary WHERE session = $1";
+const SESSION_LAST: &str = "SELECT main_kind, main_input, main_cached, main_output, main_reasoning, main_at \
+    FROM openai_session_summary WHERE session = $1 AND main_id IS NOT NULL";
 // `through_at` is the newest `at` of the rows folded: a task's span that
 // starts before it reads rows that are gone (`span_known`).
-const WATERMARK_SCHEMA: &str = "CREATE TABLE openai_retention_state (id INTEGER PRIMARY KEY, through INTEGER NOT NULL, through_at TIMESTAMP)";
+const WATERMARK_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS openai_retention_state (id INTEGER PRIMARY KEY, through INTEGER NOT NULL, through_at TIMESTAMP)";
+#[cfg(test)]
 const WATERMARK_READ: &str = "SELECT through FROM openai_retention_state WHERE id = 1";
+#[cfg(test)]
 const WATERMARK_AT: &str = "SELECT through_at FROM openai_retention_state WHERE id = 1";
+#[cfg(test)]
 const WATERMARK_SET: &str = "UPDATE openai_retention_state SET through = $1, through_at = $2 WHERE id = 1";
+#[cfg(test)]
 const DROP_FOLDED: &str = "DELETE FROM openai_requests WHERE id > $1 AND id <= $2";
 // The next rows a fold may take, in id order: it stops at the first past
 // the cut, so a clock that stepped back folds no row a later span reads.
+#[cfg(test)]
 const CUT_BATCH: &str = "SELECT id, at FROM openai_requests WHERE id > $1 ORDER BY id LIMIT $2";
 
+pub(super) fn init(db: &Database) -> Result<()> {
+    for sql in [SPEND_SCHEMA, SPEND_INDEX, SESSION_SCHEMA, SESSION_INDEX, WATERMARK_SCHEMA] {
+        db.execute(sql, ())?;
+    }
+    Ok(())
+}
+
+pub(super) fn last(db: &Database, session: &str) -> Result<Option<LastRequest>> {
+    last_request(db.query(SESSION_LAST, (session,))?)
+}
+
 /// Request detail is kept this long.
+#[cfg(test)]
 const KEEP_DAYS: i64 = 30;
 /// An unfinished task holds the cut back for its spans this long after the
 /// turn end its first event follows. Past it the cut goes on, and that
 /// task's tokens are unknown, so one stale task does not stop retention
 /// (fable #12262/1).
+#[cfg(test)]
 const PIN_DAYS: i64 = 90;
 
 /// The newest request time a fold may take at `now`, and the task that
@@ -69,6 +86,7 @@ const PIN_DAYS: i64 = 90;
 /// Only an unfinished task pins: a finished one's tokens are in its
 /// metrics. A task pins by its first span start alone, so its own later
 /// events do not renew PIN_DAYS.
+#[cfg(test)]
 fn cut(store: &Session, now: At) -> Result<(At, Option<(i64, At)>)> {
     let (held, _) = store.held_claims()?;
     let mut unfinished = std::collections::HashSet::new();
@@ -95,6 +113,7 @@ fn cut(store: &Session, now: At) -> Result<(At, Option<(i64, At)>)> {
 
 /// The last request a fold after `after` may take with `cut`, at most
 /// `limit` rows on, and the newest `at` among them (none when none).
+#[cfg(test)]
 fn fold_through(db: &Database, after: i64, cut: At, limit: i64) -> Result<(i64, Option<At>)> {
     let mut rows = db.query(CUT_BATCH, (after, limit))?;
     let (mut through, mut newest) = (after, None);
@@ -114,10 +133,12 @@ fn fold_through(db: &Database, after: i64, cut: At, limit: i64) -> Result<(i64, 
 /// none after `through_at`, and the span leaves out rows at `from`. A
 /// span that is not makes its task's tokens, and the dollars of an OpenAI
 /// member's requests, unknown, never a smaller number.
+#[cfg(test)]
 fn span_known(through_at: Option<At>, from: At) -> bool {
     through_at.is_none_or(|t| from >= t)
 }
 
+#[cfg(test)]
 fn fold_sessions(db: &Database, after: i64, through: i64) -> Result<()> {
     let mut rows = db.query(SESSION_FOLD, (after, through))?;
     while rows.advance() {
@@ -136,6 +157,7 @@ fn fold_sessions(db: &Database, after: i64, through: i64) -> Result<()> {
     rows.error().map_or(Ok(()), Err)
 }
 
+#[cfg(test)]
 struct SessionUsage {
     reset: bool,
     through: i64,
@@ -143,21 +165,16 @@ struct SessionUsage {
     last: LastRequest,
 }
 
+#[cfg(test)]
 fn session_usage(db: &Database, store: &Session, session: &str, after: i64) -> Result<SessionUsage> {
     let mut summary = db.query(SESSION_READ, (session,))?;
     let mut kept = [0_u64; 4];
-    let (mut folded, mut main, mut last) = (0, 0, LastRequest::default());
+    let mut folded = 0;
     if summary.advance() {
         let r = summary.current_row();
         let n = |i| u64::try_from(int(r, i)).unwrap_or_default();
         folded = int(r, 0);
         kept = [n(1), n(2), n(3), n(4)];
-        main = int(r, 5);
-        last = LastRequest {
-            compact: text(r, 6) == "compact",
-            tokens: [n(7), n(8), n(9), n(10)],
-            at: r.get(11).and_then(Value::as_timestamp).map(|t| t.timestamp_millis()),
-        };
     }
     if let Some(e) = summary.error() {
         return Err(e);
@@ -171,21 +188,10 @@ fn session_usage(db: &Database, store: &Session, session: &str, after: i64) -> R
             *sum = sum.saturating_add(old);
         }
     }
-    if main == 0
-        || db
-            .query_one::<i64, _>(DETAIL_MAIN_ID, (session,))
-            .map(Some)
-            .or_else(|e| match e {
-                stoolap::Error::NoRowsReturned => Ok(None),
-                e => Err(e),
-            })?
-            .is_some_and(|id| id > main)
-    {
-        last = store.last_in(session)?;
-    }
-    Ok(SessionUsage { reset, through: through.max(folded), usage, last })
+    Ok(SessionUsage { reset, through: through.max(folded), usage, last: store.last_in(session)? })
 }
 
+#[cfg(test)]
 fn fold_spend(db: &Database, after: i64, through: i64) -> Result<()> {
     let mut rows = db.query(SPEND_FOLD, (after, through))?;
     while rows.advance() {
@@ -208,8 +214,7 @@ fn flag(r: &Row, i: usize) -> bool {
     r.get(i).and_then(Value::as_boolean).unwrap_or(false)
 }
 
-fn spend(db: &Database, session: &Session) -> Result<BTreeMap<String, Total>> {
-    let mut totals = session.api_spend()?;
+pub(super) fn add_spend(db: &Database, totals: &mut BTreeMap<String, Total>) -> Result<()> {
     let mut rows = db.query(SPEND_READ, ())?;
     while rows.advance() {
         let r = rows.current_row();
@@ -223,7 +228,7 @@ fn spend(db: &Database, session: &Session) -> Result<BTreeMap<String, Total>> {
             total.plan_requests = total.plan_requests.saturating_add(n(4));
         }
     }
-    rows.error().map_or(Ok(totals), Err)
+    rows.error().map_or(Ok(()), Err)
 }
 
 #[test]
@@ -233,8 +238,6 @@ fn openai_spend_survives_every_detail_cut() {
         let db = Database::open(&format!("file://{}", dir.path().join(cut.to_string()).display())).unwrap();
         init_schema(&db).unwrap();
         let session = Session::new(db.clone()).unwrap();
-        db.execute(SPEND_SCHEMA, ()).unwrap();
-        db.execute(SPEND_INDEX, ()).unwrap();
         // Each paid request priced alone: the price of the summed tokens
         // must equal it, as the price has no per-request term.
         let mut per_row = Estimate::default();
@@ -256,7 +259,7 @@ fn openai_spend_survives_every_detail_cut() {
             )
             .unwrap();
         }
-        let before = session.api_spend().unwrap();
+        let before = session.api_spend_detail().unwrap();
         assert_eq!(before["ann"].api, per_row);
         assert_eq!(before["ann"].plan_requests, 2);
         assert_eq!(before["ann"].api.unpriced, 1);
@@ -268,7 +271,7 @@ fn openai_spend_survives_every_detail_cut() {
             db.execute("DELETE FROM openai_requests WHERE id = $1", (id,)).unwrap();
             db.execute("COMMIT", ()).unwrap();
         }
-        let after = spend(&db, &session).unwrap();
+        let after = session.api_spend().unwrap();
         assert_eq!(before["ann"].api, after["ann"].api, "cut {cut}");
         assert_eq!(before["ann"].plan_requests, after["ann"].plan_requests, "cut {cut}");
         db.close().unwrap();
@@ -318,10 +321,7 @@ fn openai_session_survives_every_detail_cut_and_rebases_a_live_cursor() {
         assert_eq!(items.iter().map(|i| i.get()).collect::<Vec<_>>(), ["{\"n\":1}"]);
         assert_eq!(session.prompt_of("s1").unwrap(), Some(("be brief".into(), Some("[]".into()))));
         // A moved codex thread keeps what was folded under its new name.
-        db.execute("BEGIN", ()).unwrap();
-        db.execute(&move_openai_rows("openai_requests"), ("s2", "s1")).unwrap();
-        db.execute(SESSION_MOVE, ("s2", "s1")).unwrap();
-        db.execute("COMMIT", ()).unwrap();
+        session.openai_move("s1", "s2").unwrap();
         let moved = session_usage(&db, &session, "s2", 0).unwrap();
         assert_eq!((moved.through, moved.usage), expected[0], "cut {cut}, moved");
         assert_eq!((moved.last.compact, moved.last.tokens, moved.last.at), (before.compact, before.tokens, before.at), "cut {cut}, moved");
@@ -377,7 +377,7 @@ fn an_interrupted_fold_does_not_advance_totals_or_watermark() {
     assert_eq!(db.query_one::<i64, _>("SELECT COUNT(*) FROM openai_requests", ()).unwrap(), 1);
     assert!(time(&db, WATERMARK_AT).is_none());
     assert_eq!(db.query_one::<i64, _>("SELECT COUNT(*) FROM openai_session_summary", ()).unwrap(), 0);
-    assert_eq!(spend(&db, &store).unwrap()["ann"].api, expected["ann"].api);
+    assert_eq!(store.api_spend().unwrap()["ann"].api, expected["ann"].api);
     let at = time(&db, "SELECT at FROM openai_requests WHERE id = 1").unwrap();
     db.execute("BEGIN", ()).unwrap();
     fold_spend(&db, 0, 1).unwrap();
@@ -393,7 +393,7 @@ fn an_interrupted_fold_does_not_advance_totals_or_watermark() {
     // the row gone, and a span from before it is known to miss it
     assert_eq!(time(&db, WATERMARK_AT), Some(at));
     assert!(!span_known(Some(at), at - chrono::Duration::seconds(1)) && span_known(Some(at), at));
-    assert_eq!(spend(&db, &store).unwrap()["ann"].api, expected["ann"].api);
+    assert_eq!(store.api_spend().unwrap()["ann"].api, expected["ann"].api);
     assert_eq!(session_usage(&db, &store, "s1", 0).unwrap().usage, [1, 40, 3, 7]);
     db.close().unwrap();
 }
@@ -429,8 +429,8 @@ fn retention_statements_keep_their_indexes_on_disk() {
     let main = vec!["s1".into(), 1_i64.into(), "turn".into(), 1_i64.into(), 0_i64.into(), 1_i64.into(), 0_i64.into(), now, true.into()];
     check(&db, "session_main", SESSION_MAIN, main, "Index openai_session_summary_session", false);
     check(&db, "session_read", SESSION_READ, ("s1",), "Index openai_session_summary_session", false);
-    check(&db, "session_move", SESSION_MOVE, ("s2", "s1"), "Index openai_session_summary_session", false);
-    check(&db, "detail_main_id", DETAIL_MAIN_ID, ("s1",), "Index openai_requests_session", false);
+    check(&db, "session_move", &move_openai_rows("openai_session_summary"), ("s2", "s1"), "Index openai_session_summary_session", false);
+    check(&db, "session_last", SESSION_LAST, ("s1",), "Index openai_session_summary_session", false);
     check(&db, "watermark_read", WATERMARK_READ, (), "PkGet openai_retention_state", false);
     check(&db, "watermark_set", WATERMARK_SET, (1_i64, now_at), "PkGet openai_retention_state", false);
     check(&db, "watermark_at", WATERMARK_AT, (), "PkGet openai_retention_state", false);
@@ -439,6 +439,7 @@ fn retention_statements_keep_their_indexes_on_disk() {
 }
 
 /// The first column of `sql`'s first row as a time: none when NULL.
+#[cfg(test)]
 fn time(db: &Database, sql: &str) -> Option<At> {
     let mut rows = db.query(sql, ()).unwrap();
     rows.advance().then(|| rows.current_row().get(0).and_then(Value::as_timestamp)).flatten()
@@ -448,6 +449,7 @@ fn time(db: &Database, sql: &str) -> Option<At> {
 /// each every 6 hours for 40 days (and one of ann's at her turn end that
 /// pins the cut), task 1 held since day 1, task 2 handed from bob to ann,
 /// task 3 done, sent back and done again, task 4 finished before them.
+#[cfg(test)]
 fn tasks_on_disk(dir: &std::path::Path) -> (Database, Session, impl Fn(i64, u32) -> At) {
     use chrono::TimeZone;
     let base = chrono::Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
@@ -511,6 +513,7 @@ fn tasks_on_disk(dir: &std::path::Path) -> (Database, Session, impl Fn(i64, u32)
 
 /// Each held task's spans as the replay can start them: from its member's
 /// turn end before or after an event, or the event; to each later turn end.
+#[cfg(test)]
 fn held_spans(db: &Database, store: &Session, now: At) -> Vec<(String, At, At)> {
     let (held, _) = store.held_claims().unwrap();
     let mut spans = Vec::new();
@@ -534,6 +537,7 @@ fn held_spans(db: &Database, store: &Session, now: At) -> Vec<(String, At, At)> 
 
 /// Folds the detail after the watermark up to `cut`, as a batch commits:
 /// its watermark and through_at, then its delete, in one transaction.
+#[cfg(test)]
 fn fold_to(db: &Database, cut: At) -> Option<At> {
     let after = db.query_one::<i64, _>(WATERMARK_READ, ()).unwrap();
     let was = time(db, WATERMARK_AT);
