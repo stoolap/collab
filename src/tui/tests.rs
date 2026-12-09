@@ -2570,7 +2570,11 @@ fn a_claude_member_s_move_lines_call_is_allowed_once_as_its_mode_says() {
     app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
     assert!(!allowed("toolu_tui_9", &input));
     // nor one Claude Code never got
-    let mut gone = Command::new("true").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+    let mut ends = if cfg!(windows) { Command::new("cmd") } else { Command::new("true") };
+    if cfg!(windows) {
+        ends.args(["/C", "exit 0"]);
+    }
+    let mut gone = ends.stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
     let mut stdin = gone.stdin.take().unwrap();
     gone.wait().unwrap();
     // a parallel test's fork holds a copy of the pipe's read end until it
