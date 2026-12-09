@@ -1932,6 +1932,24 @@ fn a_collab_permission_and_status_name_the_action_without_json() {
 }
 
 #[test]
+fn a_move_lines_call_shows_in_the_stream_with_its_paths_and_range_not_its_guards() {
+    let mut app = app();
+    app.opts.permission_mode = Some("default".into());
+    let input = serde_json::json!({"source": "src/a.rs", "first": 3, "last": 9, "first_text": "fn secret_guard() {", "last_text": "}", "target": "src/b.rs", "at": "end"});
+    app.agent_event(0, AgentEvent::ToolUse { id: "m1".into(), name: "mcp__collab__move_lines".into(), input: input.clone() });
+    let line = "Move 7 lines: src/a.rs:3–9 to src/b.rs";
+    let call = app.entries.iter().find(|e| matches!(e.kind, Kind::Tool(_))).expect("a Move Lines call is no quiet collab call");
+    assert_eq!((call.text.as_str(), call.detail.as_str()), (line, ""));
+    app.agent_event(0, AgentEvent::Ask { request_id: "m1".into(), tool: "mcp__collab__move_lines".into(), input, suggestions: Value::Null });
+    let ask = &app.entries[*app.asks.front().unwrap()];
+    assert_eq!((ask.text.as_str(), ask.detail.as_str()), (line, line));
+    let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 20)).unwrap();
+    term.draw(|f| app.draw(f)).unwrap();
+    let terminal = buffer_text(term.backend().buffer(), false);
+    assert!(terminal.contains(line) && !terminal.contains("secret_guard"), "{terminal}");
+}
+
+#[test]
 fn collab_permissions_distinguish_opposite_verdicts_and_show_full_post() {
     let dir = std::path::Path::new(".");
     let call = |name, input| agents::summary(name, &input, dir);

@@ -1,0 +1,11 @@
+# A Move Lines call shows as one card: the paths, the line range and the
+# result, never the guard lines; its permission card in default mode says
+# the same. Run with MODE=default, and UI=terminal for the terminal.
+type "@ann split the server's tools out"
+key Return
+settle 3
+split down
+run "sleep 3" done
+close
+settle 2
+shot movelines

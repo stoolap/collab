@@ -486,7 +486,7 @@ fn initialize(session: &Session, name: &str, managed: bool, id: Option<&RawValue
     b.out.extend_from_slice(mcp::SERVER_INFO.as_bytes());
     b.out.extend_from_slice(br#","instructions":"#);
     b.text.clear();
-    let brief = if managed { String::new() } else { mcp::BRIEF.replace("{name}", name).replace("{idle}", mcp::IDLE_JOINED) };
+    let brief = if managed { String::new() } else { mcp::joined_brief(name) };
     standing(session, &mut b.text, mcp::INSTRUCTIONS_MAX.saturating_sub(brief.chars().count()));
     b.text.push_str(&brief);
     mcp::string(&mut b.out, &b.text);
@@ -3293,6 +3293,37 @@ mod tests {
         assert_eq!(reopened.query_one::<i64, _>("SELECT COUNT(*) FROM close_probe", ()).unwrap(), 1);
         reopened.close().unwrap();
         drop(idle);
+    }
+
+    /// What reading a tools/call's `_meta` costs, on Claude Code's line:
+    /// `cargo test --release --lib call_meta_cost -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn call_meta_cost() {
+        #[derive(Deserialize)]
+        struct Bare<'a> {
+            #[serde(borrow)]
+            _name: &'a str,
+            #[serde(borrow, default)]
+            _arguments: Option<&'a RawValue>,
+        }
+        let line = r#"{"name":"post","arguments":{"kind":"finding","body":"the parser drops a trailing comma"},"_meta":{"claudecode/toolUseId":"toolu_01FoX2UZezkm6vmreiDCoUvi","progressToken":2}}"#;
+        let bare = line.replace(r#""name""#, r#""_name""#).replace(r#""arguments""#, r#""_arguments""#);
+        let rounds = 1_000_000;
+        let time = |f: &dyn Fn()| {
+            let at = std::time::Instant::now();
+            for _ in 0..rounds {
+                f();
+            }
+            at.elapsed().as_nanos() as f64 / rounds as f64
+        };
+        let before = time(&|| {
+            std::hint::black_box(serde_json::from_str::<Bare>(std::hint::black_box(&bare)).unwrap());
+        });
+        let after = time(&|| {
+            std::hint::black_box(serde_json::from_str::<Call>(std::hint::black_box(line)).unwrap());
+        });
+        println!("tools/call params: {before:.0} ns without _meta read, {after:.0} ns with it");
     }
 
     #[test]

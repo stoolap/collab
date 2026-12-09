@@ -1502,6 +1502,13 @@ fn collab_summary(name: &str, input: &Value) -> String {
         "restart" => format!("Restart collab: {}", one("reason")),
         "metric" => format!("Record task {} metric {}: {} {}", input["task"], one("name"), input["value"], one("unit")),
         "title" => format!("Name session: {}", one("title")),
+        // the paths and the range, not the guard lines
+        "move_lines" => {
+            let (first, last) = (input["first"].as_u64().unwrap_or_default(), input["last"].as_u64().unwrap_or_default());
+            let count = (last + 1).saturating_sub(first);
+            // " → " starts a refusal's reason on a tool line (tool_line)
+            format!("Move {count} lines: {}:{first}–{last} to {}", one("source"), one("target"))
+        }
         "poll" => format!("Poll group: {}", one("question")),
         "vote" => {
             format!("Vote in poll {id} for {}: {}", input["option"].as_str().map(str::to_owned).unwrap_or_else(|| input["option"].to_string()), one("reason"))
@@ -1529,7 +1536,8 @@ fn heredoc_arg(cmd: &str) -> Option<String> {
 /// Calls the stream leaves out: collab's own tools, whose effect shows in
 /// the group stream already, and Claude Code loading tool definitions.
 pub fn is_quiet_tool(name: &str) -> bool {
-    name.starts_with("mcp__collab__") || name == "ToolSearch"
+    // a Move Lines call changes files: it shows as an edit does
+    (name.starts_with("mcp__collab__") && name != "mcp__collab__move_lines") || name == "ToolSearch"
 }
 
 /// Whether `name` is a member's name as the TUI handles it.

@@ -138,7 +138,11 @@ fn tools_are_listed() {
     m.send("tools/list", json!({}));
     let r = m.recv();
     let names: Vec<_> = r["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap().to_owned()).collect();
-    assert_eq!(names, ["read", "query", "post", "task", "claim", "done", "drop", "review", "ready", "restart", "title", "poll", "vote", "metric"]);
+    // and it moves lines: collab answers its calls (task 1098)
+    assert_eq!(
+        names,
+        ["read", "query", "post", "task", "claim", "done", "drop", "review", "ready", "restart", "title", "poll", "vote", "metric", "move_lines"]
+    );
 }
 
 #[test]
@@ -444,7 +448,8 @@ fn a_decision_the_person_keeps_is_in_every_brief_after() {
     );
     // the brief of one that joined on its own leaves room under the cut for
     // what the person keeps; one collab runs has its brief elsewhere
-    let longest = collab::mcp::BRIEF.replace("{name}", &"n".repeat(32)).replace("{idle}", collab::mcp::IDLE_JOINED);
+    let longest = collab::mcp::joined_brief(&"n".repeat(32));
+    assert!(!b.brief.contains("move_lines"), "{}", b.brief);
     assert!(longest.chars().count() + 600 <= collab::mcp::INSTRUCTIONS_MAX, "{}", longest.chars().count());
     let (t, _) = a.call("query", json!({"sql": "SELECT id FROM messages WHERE kept = true"}));
     assert_eq!(t, format!("id\n{old}"));
@@ -462,7 +467,7 @@ fn a_decision_the_person_keeps_is_in_every_brief_after() {
     assert!(c.brief.chars().count() <= collab::mcp::INSTRUCTIONS_MAX, "{}", c.brief.chars().count());
     assert!(c.brief.contains(&format!("#{old} semih [say] no sed on files, ever\n")), "{}", c.brief);
     assert!(c.brief.contains("goal a long g…\n") && c.brief.contains(" more kept: `query` messages WHERE kept shows them.\n\nYou are @carol"), "{}", c.brief);
-    assert!(c.brief.ends_with(collab::mcp::BRIEF.replace("{name}", "carol").replace("{idle}", collab::mcp::IDLE_JOINED).as_str()), "{}", c.brief);
+    assert!(c.brief.ends_with(collab::mcp::joined_brief("carol").as_str()), "{}", c.brief);
 }
 
 #[test]

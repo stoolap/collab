@@ -1,0 +1,8 @@
+# The terminal screen's Move Lines call and its permission card: the
+# paths and the range, never the guard lines. Run with MODE=default UI=terminal.
+type "@ann split the server's tools out"
+key Return
+settle 3
+split down
+run "sleep 3" done
+shot movelinesterm

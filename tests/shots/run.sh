@@ -8,7 +8,7 @@
 # (acme/parser) puts the repo at /tmp/$REPO, which tern's footer shows
 # without the temp directory's random name. $PREPARE=1 runs NAME.sh before
 # startup instead of in the background. $MODEL puts the group on that
-# model (collab up --model).
+# model (collab up --model), $MODE in that permission mode.
 #
 # A scenario is tests/shots/NAME.txt: tern scenario commands that start once
 # collab is up. Beside it, if present:
@@ -75,7 +75,7 @@ for scenario in "$@"; do
   # COLLAB_TSP=0 keeps collab off tern's own screen, in its terminal
   ui=
   [ "$UI" = terminal ] && ui="COLLAB_TSP=0 "
-  up="PATH='$SHOTS/bin':\$PATH ${plays}$openai$ui$home '$COLLAB' up --members $members${MODEL:+ --model $MODEL}"
+  up="PATH='$SHOTS/bin':\$PATH ${plays}$openai$ui$home '$COLLAB' up --members $members${MODEL:+ --model $MODEL}${MODE:+ --permission-mode $MODE}"
   {
     echo ready
     echo "run \"cd '$repo' && $setup$up\""

@@ -3767,7 +3767,8 @@ impl App {
                 s = format!("{s}  {}", counts.join(" "));
             }
         }
-        let detail = if diff.is_empty() { serde_json::to_string_pretty(input).unwrap_or_default() } else { String::new() };
+        // a Move Lines call's summary says all of it but the guard lines
+        let detail = if diff.is_empty() && tool != "mcp__collab__move_lines" { serde_json::to_string_pretty(input).unwrap_or_default() } else { String::new() };
         let name = self.agents[i].name.clone();
         let ix = self.entry(&name, Some(i), Kind::Tool(ToolState::Running), s, detail);
         self.entries[ix].diff = diff;
@@ -3956,7 +3957,7 @@ impl App {
                     self.runs[i] = None;
                     return;
                 }
-                if !self.entries[ix].diff.is_empty() {
+                if !self.entries[ix].diff.is_empty() || tool == "mcp__collab__move_lines" {
                     // a change to the code is what the person wants to see: it stays out of runs
                     self.runs[i] = None;
                     return;
