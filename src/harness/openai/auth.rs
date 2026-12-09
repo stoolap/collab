@@ -430,7 +430,7 @@ mod tests {
                 let (status, kind, body) = if path.starts_with("GET") {
                     ("200 OK", "application/json", r#"{"data":[{"id":"gpt-5.4"}]}"#.to_owned())
                 } else {
-                    ("200 OK", "text/event-stream", turn::tests::answer("local answer"))
+                    ("200 OK", "text/event-stream", turn::fake::answer("local answer"))
                 };
                 let remaining = if index == 3 { 13 } else { 17 };
                 write!(stream, "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nx-ratelimit-remaining-requests: {remaining}\r\nx-ratelimit-remaining-tokens: 42000\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();

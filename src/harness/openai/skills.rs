@@ -339,7 +339,7 @@ mod tests {
     }
 
     #[test]
-    fn a_missing_or_unreadable_directory_adds_nothing() {
+    fn a_missing_directory_or_a_file_adds_nothing() {
         let (home, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         assert_eq!(list(None, dir.path(), dir.path()), None);
         assert_eq!(list(Some(&home.path().join("gone")), dir.path(), dir.path()), None);
@@ -347,8 +347,14 @@ mod tests {
         std::fs::create_dir_all(home.path().join(".claude")).unwrap();
         std::fs::write(home.path().join(".claude/skills"), "x").unwrap();
         assert_eq!(list(Some(home.path()), dir.path(), dir.path()), None);
-        // a directory it may not read
+    }
+
+    /// Mode bits make a directory unreadable on Unix only.
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_directory_adds_nothing() {
         use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
         let shut = skill(dir.path(), "s", "---\nname: s\n---\n");
         let skills = shut.parent().unwrap().parent().unwrap();
         std::fs::set_permissions(skills, std::fs::Permissions::from_mode(0o000)).unwrap();

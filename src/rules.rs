@@ -1345,7 +1345,7 @@ pub fn refusal(data: &Path, name: Option<&str>, original_tool: &str, input: &ser
     };
     let message = closed(data, name, cwd, tool, input)
         .or_else(|| match (tool, input["command"].as_str()) {
-            ("Bash", Some(c)) if !cwd.as_os_str().is_empty() => redirected(data, name, cwd, std::env::home_dir().as_deref(), c),
+            ("Bash", Some(c)) if !cwd.as_os_str().is_empty() => redirected(data, name, cwd, crate::platform::paths::user_home().as_deref(), c),
             _ => None,
         })
         .or_else(|| runs(input["command"].as_str().filter(|_| tool == "Bash")?, 0))

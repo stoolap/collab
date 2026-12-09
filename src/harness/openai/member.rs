@@ -486,10 +486,10 @@ pub fn start(l: &Launch, ix: usize, tx: &Sender<(usize, AgentEvent)>) -> io::Res
 
 /// What member `name`'s model is told before its conversation, now: its
 /// place in the group, its worktree `dir`'s AGENTS.md (else `root`'s) and
-/// the skills of the user ($HOME, read here) and of the project; how to
+/// the skills of the user (their home, read here) and of the project; how to
 /// use the web if it has the web search.
 fn instructions(name: &str, place: &str, dir: &Path, root: &Path, web: bool) -> String {
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let home = crate::platform::paths::user_home();
     instructions_at(name, place, dir, root, web, home.as_deref())
 }
 
@@ -500,7 +500,7 @@ fn users() -> Option<String> {
     if cfg!(test) {
         return None;
     }
-    std::fs::read_to_string(std::env::home_dir()?.join(".claude/CLAUDE.md")).ok()
+    std::fs::read_to_string(crate::platform::paths::user_home()?.join(".claude/CLAUDE.md")).ok()
 }
 
 /// The member's brief, its place, and what the user tells every session,

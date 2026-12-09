@@ -1,4 +1,6 @@
 use super::compact::{COMPACT_AT, CUT, RETAINED, SUMMARIZE, retained, shortened};
+pub(in super::super) use super::fake::answer;
+use super::fake::{done, sse};
 use super::request::{BUSY, send};
 use super::*;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -80,22 +82,6 @@ pub(in super::super) fn server_on(answers: Vec<Option<String>>, raw: bool) -> (S
         }
     });
     (url, got)
-}
-
-fn sse(events: &[Value]) -> String {
-    events.iter().map(|e| format!("data: {e}\n\n")).collect()
-}
-
-fn done(input: u64) -> Value {
-    serde_json::json!({"type": "response.completed", "response": {"usage": {"input_tokens": input, "output_tokens": 5}}})
-}
-
-pub(in super::super) fn answer(text: &str) -> String {
-    sse(&[
-        serde_json::json!({"type": "response.output_text.delta", "delta": text}),
-        serde_json::json!({"type": "response.output_item.done", "item": {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": text}]}}),
-        done(100),
-    ])
 }
 
 pub(in super::super) fn calls(id: &str, name: &str, args: Value) -> String {

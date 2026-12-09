@@ -259,8 +259,9 @@ pub fn collab_home() -> io::Result<PathBuf> {
     }
 }
 
-/// The user's home: HOME, else Windows' USERPROFILE.
-fn user_home() -> Option<PathBuf> {
+/// The user's home: HOME, else Windows' USERPROFILE. `std::env::home_dir`
+/// reads no HOME on Windows, so collab finds the home here only.
+pub fn user_home() -> Option<PathBuf> {
     std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")).map(PathBuf::from)
 }
 

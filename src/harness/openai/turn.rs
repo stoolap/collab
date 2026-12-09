@@ -722,5 +722,7 @@ impl Member<'_> {
     }
 }
 
+#[cfg(test)]
+pub(super) mod fake;
 #[cfg(all(test, unix))]
 pub(crate) mod tests;
