@@ -1,0 +1,1015 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! The group's posts: what each one shows, wakes and delivers, a task's cost, and the plan's approval.
+
+use super::*;
+
+impl App {
+    /// collab's notice that a plan now waits for the person: the plan post
+    /// itself is for them from now, in My messages with its Approve, as no
+    /// member posts them a second message for it (semih #6513). Its entry.
+    pub(super) fn plan_waits(&mut self, body: &str, about: &crate::store::About) -> Option<usize> {
+        if about.step.as_deref() != Some(crate::server::PLAN_WAITS) {
+            return None;
+        }
+        let n: i64 = body.split_once("plan #")?.1.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()?;
+        let ix = self.entries.iter().rposition(|e| e.post == n && is_plan(e))?;
+        self.entries[ix].kind = Kind::Post { to_me: true };
+        self.waiting_plans.insert(n);
+        Some(ix)
+    }
+
+    /// Settles the notice an earlier one of the same task or branch waited
+    /// on; a restart asked or a poll closed waits on no one.
+    pub(super) fn answered(&mut self, ix: usize) {
+        let e = &self.entries[ix];
+        match tsp::subject(&e.topic, &e.text, &e.about) {
+            Some(s) => {
+                if let Some(before) = self.waits.insert(s, e.post) {
+                    self.settled.insert(before);
+                }
+            }
+            None if e.topic == "restart" || e.topic == "poll" => {
+                self.settled.insert(e.post);
+            }
+            None => {}
+        }
+    }
+
+    pub(super) fn posted(&mut self, p: Posted) {
+        // a measurement changes no board line: the Tasks panel's lines again
+        if p.kind == "metric" {
+            self.phases.borrow_mut().0.clear();
+        }
+        let human = self.opts.human.clone();
+        let kind = if p.author == human {
+            Kind::Mine
+        } else if p.author == SYSTEM {
+            Kind::Notice
+        } else {
+            let to_me = p.mentions.iter().any(|m| *m == human || m == "all") || self.answers_mine(&p.body);
+            if to_me {
+                self.bell();
+            }
+            Kind::Post { to_me }
+        };
+        let text = match kind {
+            Kind::Post { .. } => format!("[{}] {}", p.kind, p.body),
+            _ => p.body.clone(),
+        };
+        let ix = self.entry(&p.author, None, kind, text, p.body.clone());
+        self.entries[ix].post = p.id;
+        if p.author == SYSTEM {
+            self.entries[ix].topic.clone_from(&p.kind);
+            self.entries[ix].about = p.about.clone();
+            self.receipt(ix, &p);
+            self.answered(ix);
+            if (p.kind == "task" || p.kind == "claim")
+                && let Some((id, title)) = tsp::task_named(&p.body)
+            {
+                self.titles.insert(id, title.to_owned());
+            }
+        } else if p.kind == "assign" {
+            // the user's /assign: its member's part opens as with a claim
+            self.receipt(ix, &p);
+        }
+        // one in the conversation open in My messages is read as it comes
+        let open = matches!(self.panel, Some((Panel::Inbox, _))) && self.reading.is_some_and(|r| self.thread(r).contains(&ix));
+        if kind == (Kind::Post { to_me: true }) && !open {
+            self.unread.push(ix);
+        }
+        if p.author == SYSTEM
+            && let Some(plan) = self.plan_waits(&p.body, &p.about)
+        {
+            self.bell();
+            self.unread.push(plan);
+        }
+        // a task the person reviews, as no member can, is theirs once its
+        // reviewer would be woken: its done notice, unread in My messages
+        if p.author == SYSTEM
+            && p.about.whom.as_deref() == Some(human.as_str())
+            && matches!(p.about.step.as_deref(), Some("done.review" | "check.pass"))
+            && let Some(done) = self.entries.iter().rposition(|e| e.topic == "done" && tsp::done_task(e) == p.about.task)
+        {
+            self.bell();
+            self.unread.push(done);
+        }
+        if let Some(i) = self.agents.iter().position(|a| a.name == p.author) {
+            // only what the member says after its post repeats it
+            self.turns[i] = (true, None);
+            self.runs[i] = None;
+        }
+        // a task went into review or out of it: the review cards follow now
+        if p.kind == "done" || p.kind == "review" {
+            self.checked = None;
+        }
+        // a branch marked ready (its work approved) is merged at once
+        if p.author == SYSTEM
+            && p.kind == "ready"
+            && let Some(who) = actor(&p)
+        {
+            self.merge(&format!("@{who}"));
+        }
+        // an ask, not the notice of a failed build or a wait given up, also kind restart
+        if p.author == SYSTEM
+            && p.kind == "restart"
+            && let Some(who) = actor(&p)
+            && p.about
+                .step
+                .as_deref()
+                .map_or_else(|| p.body.get(1 + who.len()..).is_some_and(|r| r.starts_with(" asks collab to restart")), |s| s == "restart.ask")
+        {
+            self.restart_asked(who);
+        }
+        // collab's notices wake only the member they are for (a reviewer, an owner)
+        if p.author == SYSTEM && p.mentions.is_empty() {
+            return;
+        }
+        // wake the members mentioned, other than the author; the user's
+        // message that mentions no one is for everyone, and wakes the
+        // advisors first when one runs: they plan it and add its tasks, the
+        // others read it in their next read (semih #8973, fable #8993).
+        // The hub names such a message "all" for the waits (hub.rs post),
+        // as it names one that says @all: only the latter's body addresses
+        // someone (#9253); one with no @ is read no further
+        let to_all = |p: &Posted| p.mentions.iter().any(|m| m == "all") && (!p.body.contains('@') || !self.hub.addresses(&p.body));
+        let all = p.author == human && (p.mentions.is_empty() || to_all(&p));
+        // a member's design that mentions no one is for the advisors
+        // alone: it wakes no one when none runs, nor when its author is
+        // one, whose design is for the others to read (plan #9215)
+        let design = p.kind == "design" && p.author != human && p.mentions.is_empty();
+        let mut targets: Vec<usize> = if all || design { (0..self.agents.len()).collect() } else { Vec::new() };
+        targets.retain(|&i| !self.agents[i].removed);
+        let advisors: Vec<usize> = if design && self.hub.role(&p.author) == Some(Role::Advisor) {
+            Vec::new()
+        } else {
+            targets.iter().copied().filter(|&i| self.plans(&self.agents[i])).collect()
+        };
+        let plan = all && !advisors.is_empty();
+        if plan || design {
+            targets = advisors;
+        }
+        for m in p.mentions.iter().filter(|_| !all) {
+            for (i, a) in self.agents.iter().enumerate() {
+                if !a.removed && a.name != p.author && (m == "all" || *m == a.name) && !targets.contains(&i) {
+                    targets.push(i);
+                }
+            }
+        }
+        // a post an idle member got at once cannot be taken back; one that
+        // waits (a turn under way, a restart) the dock's queue row shows
+        let got = !self.waiting && !self.paused && targets.iter().any(|&i| !matches!(self.agents[i].status, Status::Working | Status::Asking));
+        if p.author == human && got {
+            self.reached.insert(p.id);
+        }
+        let whom = if plan {
+            agents::FOR_PLAN
+        } else if all || p.mentions.iter().any(|m| m == "all") {
+            "everyone"
+        } else {
+            "you"
+        };
+        let plan_it = if plan { agents::PLAN_IT } else { "" };
+        for i in targets {
+            // sized once: the text is built in one allocation
+            use std::fmt::Write as _;
+            let mut text = String::with_capacity(64 + p.author.len() + p.body.len() + plan_it.len() + agents::READ_FIRST.len());
+            let _ = writeln!(text, "[collab] #{} @{} wrote to {whom}:", p.id, p.author);
+            text.push_str(&p.body);
+            text.push_str(plan_it);
+            text.push_str(agents::READ_FIRST);
+            // the person's own post: a turn they may want a next message
+            // after; collab's wakes cost a guess for no one (fable #9972)
+            if p.author == human {
+                self.agents[i].asked.push((p.id, human.clone()));
+            }
+            self.tell(i, p.id, text);
+        }
+    }
+
+    /// A claim notice starts a task's clock; a done notice gets the size of
+    /// its change, how long since and what its owner spent ("· +184 −41 ·
+    /// 14m · $1.20").
+    fn receipt(&mut self, ix: usize, p: &Posted) {
+        use std::fmt::Write as _;
+        if p.kind == "review" {
+            if p.about.step.as_deref() == Some("review.back")
+                && let (Some(owner), Some(id)) = (p.about.whom.as_deref(), p.about.task)
+            {
+                self.sent_back(owner, id);
+            }
+            return;
+        }
+        // a rebase's failed check gives the task back to its owner, as no
+        // review sends it back; one that changed nothing (check.fail) is not
+        if p.kind == "check" {
+            if p.about.step.as_deref() == Some("check.back")
+                && let (Some(owner), Some(id)) = (p.about.actor.as_deref(), p.about.task)
+            {
+                self.sent_back(owner, id);
+            }
+            return;
+        }
+        let Some(who) = actor(p) else { return };
+        let verb = match p.kind.as_str() {
+            "claim" | "assign" => "claimed task ",
+            "done" => "finished task ",
+            "drop" => "",
+            _ => return,
+        };
+        // "@who finished task 7 at 1a2b3c4 …": read in a notice from before collab kept its task and sha
+        let rest = p.body.get(1 + who.len()..).and_then(|r| r.strip_prefix(' ')).and_then(|r| r.strip_prefix(verb));
+        let id = rest.and_then(|r| r.split(|c: char| !c.is_ascii_digit()).next()).and_then(|n| n.parse::<i64>().ok());
+        let Some(id) = p.about.task.or(id) else { return };
+        let Some(a) = self.agents.iter().find(|a| a.name == who) else { return };
+        let (spent, on_plan, removed) = (a.cost(), a.harness.features().plan_price.is_some(), a.removed);
+        let idle = !matches!(a.status, Status::Working | Status::Asking);
+        if p.kind == "drop" {
+            // given back: its owner's part ends with its turn, when its
+            // spend is known
+            if let Some(part) = self.claims.get_mut(&id).and_then(|c| c.owner.take_if(|o| o.who == who)) {
+                self.given.push((id, part));
+                // one removed left no turn end: its part is not known
+                if idle {
+                    self.end_parts(who, (!removed).then_some(spent), on_plan);
+                    let end = self.turn_end(who, spent);
+                    self.work_on(who, end);
+                } else if !self.leaving.iter().any(|w| w == who) {
+                    // its turn is the task's: what it works on next
+                    // starts at its end
+                    self.leaving.push(who.to_owned());
+                }
+            }
+            return;
+        }
+        if matches!(p.kind.as_str(), "claim" | "assign") {
+            // a task sent back and claimed again keeps its first clock;
+            // a new owner's spend counts from its own claim
+            let paid = self.paid_now(who);
+            self.works += 1;
+            let order = self.works;
+            let c = self.claims.entry(id).or_insert_with(|| Claim { at: Some(Instant::now()), ..Claim::default() });
+            match c.owner.as_mut() {
+                Some(o) if o.who == who => (o.order, o.done) = (order, false),
+                _ => {
+                    if let Some(before) = c.owner.replace(Part::new(who, spent, paid, order)) {
+                        // a give-back not seen: its part ends with its turn
+                        self.given.push((id, before));
+                    }
+                }
+            }
+            // a turn with a done or a give-back is theirs; one an /assign
+            // came in is the task's it had, and the one assigned is next
+            let busy = p.about.step.as_deref() == Some("assign.busy");
+            // its turn may have ended before this notice: the one assigned
+            // goes on from that end, as a start reads it
+            let ended = busy.then(|| self.assigned.iter().position(|a| a.0 == who && a.1 == id)).flatten().and_then(|k| self.assigned.swap_remove(k).2);
+            if !self.leaving.iter().any(|w| w == who) {
+                if let Some(end) = ended {
+                    self.work_on(who, end);
+                } else if busy {
+                    self.leaving.push(who.to_owned());
+                } else {
+                    let end = self.turn_end(who, spent);
+                    self.work_on(who, end);
+                }
+            }
+            return;
+        }
+        // the turn it is done in is the task's, and what it works on next
+        // starts at that turn's end
+        if !self.leaving.iter().any(|w| w == who) {
+            if let Some(o) = self.claims.get_mut(&id).and_then(|c| c.owner.as_mut()).filter(|o| o.who == who) {
+                self.works += 1;
+                o.order = self.works;
+            }
+            let end = self.turn_end(who, spent);
+            self.work_on(who, end);
+            self.leaving.push(who.to_owned());
+        }
+        // in review: it waits from that turn's end, unless sent back
+        if let Some(o) = self.claims.get_mut(&id).and_then(|c| c.owner.as_mut()).filter(|o| o.who == who) {
+            o.done = true;
+        }
+        let mut line = String::new();
+        // the change from where it parts from the checkout
+        let at = || rest?.trim_start_matches(|c: char| c.is_ascii_digit()).strip_prefix(" at ")?.split([' ', ';']).next().filter(|s| !s.is_empty());
+        if let Some(sha) = p.about.sha.as_deref().or_else(at)
+            && let Some(size) = crate::server::git(&self.paths.root, &["diff", "--shortstat", &format!("HEAD...{sha}")]).and_then(|s| shortstat(&s))
+        {
+            let _ = write!(line, " · {size}");
+        }
+        if let Some(at) = self.claims.get(&id).and_then(|c| c.at) {
+            let _ = write!(line, " · {}", elapsed(at.elapsed()));
+        }
+        if let Some(line) = line.strip_prefix(' ') {
+            let _ = write!(self.entries[ix].text, "\n{line}");
+        }
+        // what it cost and used: Claude Code and Codex count a turn's only
+        // at its end, so a done in a turn is costed when that turn ends; a
+        // start rebuilds what the claims before it cost (tasks 943, 952,
+        // 1093)
+        self.unpriced.push((who.to_owned(), id, ix, p.id));
+        if idle {
+            self.costed(who);
+        }
+    }
+
+    /// The tasks held now, their clocks and their owners' parts as the
+    /// claims, give-backs and kept parts before this start left them: a
+    /// receipt keeps them live only in memory. A give-back with no part
+    /// kept ended in the run before or never had a price: its task's cost
+    /// is not known (task 1093).
+    pub(super) fn reclaim(&mut self) {
+        let (held, parts) = match self.hub.read(|s| s.held_claims()) {
+            Ok(held) => held,
+            Err(e) => return crate::log!("collab: the claims before this start: {e}"),
+        };
+        let now = (Instant::now(), chrono::Utc::now());
+        // each task's give-backs less its parts kept
+        let mut open: HashMap<i64, i64> = HashMap::new();
+        // as receipt does: a member whose turn had a done or a give-back
+        // works on what is next from that turn's end, if one was kept
+        let mut leaving: HashMap<String, Option<store::TurnEnd>> = HashMap::new();
+        for h in held {
+            // a member with no turn before had spent nothing
+            let before = h.before.unwrap_or((0.0, h.at.unwrap_or(now.1)));
+            if let Some(end) = leaving.get(&h.who).copied()
+                && end.is_none_or(|e| e.1 <= before.1)
+            {
+                leaving.remove(&h.who);
+                self.work_on(&h.who, end.unwrap_or(before));
+            }
+            let leaves = leaving.contains_key(&h.who);
+            self.works += 1;
+            let order = self.works;
+            let c = self
+                .claims
+                .entry(h.task)
+                .or_insert_with(|| Claim { at: h.at.and_then(|at| now.0.checked_sub((now.1 - at).to_std().ok()?)), ..Claim::default() });
+            let mine = c.owner.as_mut().filter(|o| o.who == h.who);
+            // a part given back ends with its turn: its tokens with it
+            let mut gave = None;
+            match h.kind {
+                HeldKind::Claim | HeldKind::Busy => match mine {
+                    Some(o) => (o.order, o.done) = (order, false),
+                    // how it paid then is not kept (task 1094); a give-back
+                    // not seen ends at this claim
+                    None => gave = c.owner.replace(Part::new(&h.who, before.0, (Paid::Unknown, 0), order)).zip(h.at),
+                },
+                HeldKind::Back => {
+                    if let Some(o) = mine {
+                        (o.order, o.done) = (order, false);
+                    }
+                }
+                HeldKind::Done => {
+                    if let Some(o) = mine
+                        && !leaves
+                    {
+                        o.order = order;
+                    }
+                }
+                // a turn not ended before this start: its part has no price
+                HeldKind::Drop => gave = c.owner.take_if(|o| o.who == h.who).map(|p| (p, h.after.map_or(now.1, |e| e.1))),
+            }
+            if let Some((part, end)) = gave {
+                c.spans.extend(part.spans_to(end));
+                *open.entry(h.task).or_default() += 1;
+            }
+            // a give-back's turn goes on as it was until its end
+            if !leaves && !matches!(h.kind, HeldKind::Drop | HeldKind::Busy) {
+                self.work_on(&h.who, before);
+            }
+            if h.kind == HeldKind::Done
+                && let Some(o) = self.claims.get_mut(&h.task).and_then(|c| c.owner.as_mut()).filter(|o| o.who == h.who)
+            {
+                o.done = true;
+            }
+            // an /assign in a turn: that turn stays with the task it had
+            if matches!(h.kind, HeldKind::Done | HeldKind::Drop | HeldKind::Busy) && !leaves {
+                leaving.insert(h.who, h.after);
+            }
+        }
+        for (who, end) in leaving {
+            match end {
+                Some(end) => self.work_on(&who, end),
+                // its turn ends in this run
+                None => self.leaving.push(who),
+            }
+        }
+        for (task, value, paid) in parts {
+            if let Some(c) = self.claims.get_mut(&task) {
+                c.earlier += value;
+                c.paid = Some(c.paid.map_or(paid, |p| p.and(paid)));
+                *open.entry(task).or_default() -= 1;
+            }
+        }
+        for (task, n) in open {
+            if let Some(c) = self.claims.get_mut(&task) {
+                c.unknown = n > 0;
+            }
+        }
+    }
+
+    /// Member `who`'s turn ended at `spent` (none: it left or has no
+    /// price): the parts it gave back end, each kept with its task as a
+    /// COST_PART, and a done that waited for the last of its task's goes
+    /// out (task 1093).
+    pub(super) fn end_parts(&mut self, who: &str, spent: Option<f64>, on_plan: bool) {
+        // the common case: none given back
+        if !self.given.iter().any(|g| g.1.who == who) {
+            return;
+        }
+        let now = self.paid_now(who);
+        // the turn end it ends at: its tokens to there
+        let at = self.turn_end(who, 0.0).1;
+        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.given).into_iter().partition(|g| g.1.who == who);
+        self.given = rest;
+        for (id, given) in mine {
+            let c = self.claims.entry(id).or_default();
+            match spent.and_then(|spent| part(&given, spent, on_plan)) {
+                Some(part) => {
+                    let paid = given.paid(now);
+                    c.earlier += part;
+                    c.paid = Some(c.paid.map_or(paid, |p| p.and(paid)));
+                    c.spans.extend(given.spans_to(at));
+                    let _ = self.hub.add_cost_part(id, part, paid);
+                }
+                None => c.unknown = true,
+            }
+            if !self.given.iter().any(|g| g.0 == id) {
+                self.priced(id);
+            }
+        }
+    }
+
+    /// How member `who` pays now (task 1094), and how many times that
+    /// changed since collab started: a part that sees a change is Mixed.
+    /// An OpenAI member by the key or the plan collab uses; a Claude
+    /// member by its init's `apiKeySource`, not known before it.
+    pub(super) fn paid_now(&mut self, who: &str) -> (Paid, u32) {
+        let Some(a) = self.agents.iter().find(|a| a.name == who) else { return (Paid::Unknown, 0) };
+        let now = match a.harness {
+            harness::Kind::OpenAi if self.uses_api(a) => Paid::Api,
+            harness::Kind::OpenAi => Paid::Plan,
+            harness::Kind::Claude => a.init.as_ref().map_or(Paid::Unknown, |i| if i.on_api_key() { Paid::Api } else { Paid::Plan }),
+            harness::Kind::Wrapper => Paid::Unknown,
+        };
+        match self.paying.get_mut(who) {
+            Some(seen) => {
+                if seen.0 != now {
+                    *seen = (now, seen.1 + 1);
+                }
+                *seen
+            }
+            None => *self.paying.entry(who.to_owned()).or_insert((now, 0)),
+        }
+    }
+
+    /// Task `id`'s parts given back all ended: its dones that waited get
+    /// their cost, or none when a part has no price.
+    fn priced(&mut self, id: i64) {
+        use std::fmt::Write as _;
+        if !self.due.iter().any(|w| w.0 == id) {
+            return;
+        }
+        let (mine, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.due).into_iter().partition(|w| w.0 == id);
+        self.due = rest;
+        let Some(c) = self.claims.get(&id).filter(|c| !c.unknown) else { return };
+        for (_, ix, post, own, spans) in mine {
+            // its tokens in the turns its owners worked on it, as its
+            // dollars: an OpenAI member's requests and the turns of Claude
+            // Code and Codex, as one sum when one moved between them
+            let sum = self.hub.read(|s| {
+                let mut sum = [0; 4];
+                for (who, from, to) in c.spans.iter().chain(&spans) {
+                    let (openai, turns) = (s.requests_between(who, *from, *to)?, s.turns_between(who, *from, *to)?);
+                    for k in 0..4 {
+                        sum[k] += openai[k] + turns[k];
+                    }
+                }
+                stoolap::Result::Ok(sum)
+            });
+            if let Ok(sum) = sum {
+                let _ = used(&self.hub, id, sum);
+            }
+            let Some((own, paid)) = own else { continue };
+            let (cost, paid) = (c.earlier + own, c.paid.map_or(paid, |p| p.and(paid)));
+            // kept with the task too, to weigh a change to what members
+            // spend, with how it was paid: a budget weighs a member's
+            // spend by the tasks paid as it pays (task 1094)
+            let _ = self.hub.add_metric(id, SYSTEM, "cost", cost, Some("$"), None, paid.note());
+            // its card, unless dropped from the stream since; one paid
+            // both ways in the words Spend uses
+            if let Some(e) = self.entries.get_mut(ix).filter(|e| e.post == post) {
+                let _ = write!(e.text, " · ${cost:.2}");
+                if paid == Paid::Mixed {
+                    e.text.push_str(" · plan + API key");
+                }
+            }
+        }
+    }
+
+    /// What task `id` has cost while member `who` holds it: the parts
+    /// ended, the ones given back still running and its own; none when
+    /// another holds it or a part is not known. With how its parts were
+    /// paid as one (task 1094).
+    fn task_cost(&mut self, id: i64, who: &str) -> Option<Priced> {
+        let mut gave = Vec::new();
+        for (_, given) in self.given.iter().filter(|g| g.0 == id) {
+            gave.push((given.who.clone(), given.spent(spent_by(&self.agents, &given.who)?), given.paid));
+        }
+        let now = self.paid_now(who);
+        let c = self.claims.get(&id).filter(|c| !c.unknown)?;
+        let owner = c.owner.as_ref().filter(|o| o.who == who)?;
+        let mut cost = c.earlier + owner.spent(spent_by(&self.agents, who)?);
+        let mut paid = c.paid.map_or(owner.paid(now), |p| p.and(owner.paid(now)));
+        for (giver, spent, was) in gave {
+            cost += spent;
+            paid = paid.and(paid_as(was, self.paid_now(&giver)));
+        }
+        Some((cost, paid))
+    }
+
+    /// Member `who`'s last turn end in this run, at its spend in all
+    /// `spent`: now, when none.
+    fn turn_end(&self, who: &str, spent: f64) -> store::TurnEnd {
+        (spent, self.ended.get(who).copied().unwrap_or_else(chrono::Utc::now))
+    }
+
+    /// Member `who` works on the part it holds not in review that it
+    /// claimed or had sent back last, from the turn end `end`; its other
+    /// parts wait from there (task 1103).
+    fn work_on(&mut self, who: &str, end: store::TurnEnd) {
+        let mine = || self.claims.values().filter_map(|c| c.owner.as_ref()).filter(|o| o.who == who);
+        let work = mine().filter(|o| !o.done).map(|o| o.order).max();
+        for o in self.claims.values_mut().filter_map(|c| c.owner.as_mut()).filter(|o| o.who == who) {
+            if Some(o.order) == work { o.go_on(end) } else { o.wait(end) }
+        }
+    }
+
+    /// Task `id` sent back to its owner `who`: it works on it again, from
+    /// its last turn end or, in a turn with a done or a give-back, from
+    /// that turn's end (task 1103).
+    fn sent_back(&mut self, who: &str, id: i64) {
+        let Some(o) = self.claims.get_mut(&id).and_then(|c| c.owner.as_mut()).filter(|o| o.who == who) else { return };
+        self.works += 1;
+        (o.order, o.done) = (self.works, false);
+        if !self.leaving.iter().any(|w| w == who)
+            && let Some(spent) = spent_by(&self.agents, who)
+        {
+            let end = self.turn_end(who, spent);
+            self.work_on(who, end);
+        }
+    }
+
+    /// A plan's member `i`: what openai_requests holds of its session, its
+    /// card's tokens (task 943).
+    pub(super) fn tokens(&mut self, i: usize) {
+        let a = &self.agents[i];
+        if a.harness.features().plan_price.is_none() {
+            return;
+        }
+        let Some(session) = a.session.clone() else { return };
+        let after = counted_to(a, &session);
+        if let Ok((new, last)) = self.hub.write(|s| stoolap::Result::Ok((s.requests_in(&session, after)?, s.last_in(&session)?))) {
+            let a = &mut self.agents[i];
+            add_requests(a, &session, new);
+            (a.last_compact, a.last, a.last_at) = (last.compact, last.tokens, last.at);
+            if a.harness == harness::Kind::OpenAi {
+                kept_prompt(a, &self.hub, &session);
+            }
+        }
+    }
+
+    /// Member `who`'s turn ended (or it had none): each done of its that
+    /// waits on its spend gets it, on the receipt and as the task's cost.
+    /// Keeps member `i`'s turn as it ended, so a restart carries on from
+    /// it: its spend, its context and what its requests used.
+    /// Keeps member i's turn, and adds its spend to today's on the Spend
+    /// sheet: the days are read in all only as collab starts (task 1001).
+    pub(super) fn keep_turn(&mut self, i: usize) {
+        let a = &mut self.agents[i];
+        let (spent, base, context, used) = (a.cost(), a.base(), a.context, std::mem::take(&mut a.used));
+        let name = &a.name;
+        match self.hub.write(|s| s.add_turn(name, spent, base, context, used)) {
+            Ok(turn) => {
+                // after the turn's own time: a task's tokens are the turns
+                // after one of its member's turn ends (task 1103)
+                let now = chrono::Utc::now();
+                self.ended.insert(name.clone(), now);
+                // the turn an /assign came in ended before its notice
+                for a in self.assigned.iter_mut().filter(|a| a.0 == *name && a.2.is_none()) {
+                    a.2 = Some((spent, now));
+                }
+                // a new day: the window moves on in memory, the days
+                // skipped at $0
+                let today = chrono::Local::now().date_naive();
+                if self.days.last().is_none_or(|&(day, _)| day != today) {
+                    let old = std::mem::take(&mut self.days);
+                    self.days = (0..DAYS)
+                        .rev()
+                        .map(|back| today - chrono::Days::new(back as u64))
+                        .map(|day| (day, old.iter().find(|&&(d, _)| d == day).map_or(0.0, |&(_, v)| v)))
+                        .collect();
+                }
+                if let Some((_, d)) = self.days.last_mut() {
+                    *d += turn;
+                }
+            }
+            Err(e) => crate::log!("collab: @{name}'s turn: {e}"),
+        }
+    }
+
+    pub(super) fn costed(&mut self, who: &str) {
+        let Some(a) = self.agents.iter().find(|a| a.name == who) else { return };
+        let (spent, on_plan) = (a.cost(), a.harness.features().plan_price.is_some());
+        // how it pays, at each turn end: a part over a change is Mixed
+        let now = self.paid_now(who);
+        // a part it gave back ends with this turn
+        self.end_parts(who, Some(spent), on_plan);
+        let (mine, rest) = std::mem::take(&mut self.unpriced).into_iter().partition(|u| u.0 == who);
+        self.unpriced = rest;
+        // now, read once and only when used, as most turn ends have no
+        // done: a process that ended keeps no turn end
+        let mut now_at = None;
+        let mut at = || *now_at.get_or_insert_with(chrono::Utc::now);
+        for (_, id, ix, post) in mine {
+            // its own part, fixed now: what the owners before gave back
+            // may end later; a claim before collab started has none known.
+            // What one moved to a plan spent on the task before the move
+            // is its part still.
+            let Some(owner) = self.claims.get(&id).and_then(|c| c.owner.as_ref()).filter(|o| o.who == who) else { continue };
+            // its turns on it so far: its tokens, kept with its dollars
+            // once the parts given back end
+            let spans = owner.spans_to(at()).collect();
+            let own = part(owner, spent, on_plan).map(|own| (own, owner.paid(now)));
+            self.due.push((id, ix, post, own, spans));
+            if !self.given.iter().any(|g| g.0 == id) {
+                self.priced(id);
+            }
+        }
+        // a turn with a done or a give-back was its task's: what it works
+        // on next starts at its end
+        if let Some(k) = self.leaving.iter().position(|w| w == who) {
+            self.leaving.swap_remove(k);
+            self.work_on(who, (spent, at()));
+        }
+    }
+
+    /// The task budget (omp's goal budget): a task member `i` holds whose
+    /// spend since its claim passes BUDGET times the median cost of the
+    /// finished tasks (once BUDGET_KNOWN of them have one) has its owner
+    /// told, once, to wrap it up.
+    pub(super) fn over_budget(&mut self, i: usize) {
+        // weighed by the tasks paid as it pays now: a plan's estimates and
+        // a key's dollars are not one scale; a mixed task, one from before
+        // collab kept how it was paid and a member's own `cost` metric are
+        // in no median (task 1094)
+        let name = self.agents[i].name.clone();
+        let paid = match self.paid_now(&name).0 {
+            paid @ (Paid::Api | Paid::Plan) => paid,
+            Paid::Mixed | Paid::Unknown => return,
+        };
+        let mut costs: Vec<f64> = self
+            .hub
+            .measured(|all| all.iter().filter(|m| m.name == "cost").filter_map(|m| m.paid.filter(|p| p.0 == paid).map(|p| p.1)).collect())
+            .unwrap_or_default();
+        if costs.len() < BUDGET_KNOWN {
+            return;
+        }
+        let half = costs.len() / 2;
+        let line = BUDGET * *costs.select_nth_unstable_by(half, f64::total_cmp).1;
+        let mut board = String::new();
+        let _ = self.hub.board(&mut board);
+        let me = format!("@{name}");
+        // its own claim, not one in review
+        let held: Vec<i64> = board.lines().filter_map(board_item).filter(|(_, state, _)| *state == me).filter_map(|(id, ..)| id.parse::<i64>().ok()).collect();
+        // a task with a part paid another way is on no one scale
+        let over: Vec<(i64, f64)> =
+            held.into_iter().filter_map(|id| Some((id, self.task_cost(id, &name).filter(|c| c.1 == paid)?.0))).filter(|&(_, cost)| cost > line).collect();
+        for &(id, cost) in &over {
+            if self.agents[i].over.iter().any(|&(t, _)| t == id) {
+                continue;
+            }
+            let body = format!(
+                "@{name}: task {id} has cost ${cost:.2}, more than {BUDGET} times a finished task's median (${:.2}). Start nothing new on it: \
+                 commit what works and done it, split what is left into tasks, or drop it with reopen and a handoff note",
+                line / BUDGET
+            );
+            let _ = self.hub.notice_to("budget", &body, Some(&name), About::of(&name, Some(id), None));
+        }
+        self.agents[i].over = over;
+    }
+
+    /// Tells the hub who the members are, for picking reviewers, and keeps
+    /// them for the next start.
+    pub(super) fn sync_roster(&self) {
+        let names: Vec<String> = self.agents.iter().filter(|a| !a.removed).map(|a| a.name.clone()).collect();
+        // a convenience: without it `collab` alone starts the first three
+        let _ = self.paths.keep_members(&names);
+        self.hub.set_roster(names);
+    }
+
+    /// Wakes the members that hold tasks from an earlier run of collab, to
+    /// go on with them. After a restart (`asked`: who asked for it, empty
+    /// for the person) of the rest as many are woken as there are open
+    /// tasks to take, one at least, to go on with the work rather than wait
+    /// for the person; but not those `waking` already for what they were
+    /// told while it waited, nor, with no open task, one that nobody has
+    /// said anything to since its read.
+    ///
+    /// First, what members that are not in the group any more held goes
+    /// back: their tasks reopen, their reviews go to others (woken then).
+    pub(super) fn resume_held(&mut self, asked: Option<&str>, waking: &[&str]) {
+        let (mut held, mut waits) = (Vec::new(), Vec::new());
+        if let Err(e) = self.hub.write(|s| s.held(&mut held).and_then(|()| s.scheduled_for(&mut waits))) {
+            return self.error(format!("database error: {e}"));
+        }
+        let member = |n: &str| self.agents.iter().any(|a| !a.removed && a.name == n);
+        let mut gone: Vec<(String, bool)> = Vec::new();
+        // a scheduled task held for one that left is no one's either
+        let whose = held.iter().map(|h| if h.review { (h.reviewer.clone(), true) } else { (Some(h.owner.clone()), false) });
+        for (who, review) in whose.chain(waits.into_iter().map(|w| (Some(w), false))) {
+            if let Some(w) = who.filter(|w| !member(w))
+                && !gone.contains(&(w.clone(), review))
+            {
+                gone.push((w, review));
+            }
+        }
+        let mut handed = Vec::new();
+        for (name, review) in gone {
+            let result = if review {
+                crate::server::hand_over_reviews(&self.hub, &name).map(|ids| handed.extend(ids))
+            } else {
+                let mut ids = Vec::new();
+                self.hub.write(|s| s.release(&name, &mut ids)).and_then(|()| {
+                    if ids.is_empty() {
+                        return Ok(());
+                    }
+                    let ids: Vec<String> = ids.iter().map(i64::to_string).collect();
+                    self.hub.post(SYSTEM, "leave", &format!("@{name} is not a member; reopened task {}", ids.join(", "))).map(drop)
+                })
+            };
+            if let Err(e) = result {
+                self.error(format!("database error: {e}"));
+            }
+        }
+        held.clear();
+        if let Err(e) = self.hub.write(|s| s.held(&mut held)) {
+            return self.error(format!("database error: {e}"));
+        }
+        // of those holding nothing, as many go on as there are open tasks to
+        // take, one at least to find the next: not each for nothing
+        let open = self.hub.write(|s| s.open_leaves()).unwrap_or(0);
+        let mut idle = open.max(1);
+        // what the person keeps gives one with nothing its direction (poll 18)
+        let mut kept = Vec::new();
+        if let Err(e) = self.hub.read(|s| s.kept(&mut kept)) {
+            crate::log!("collab: reading the kept decisions: {e}");
+        }
+        let next = if kept.is_empty() {
+            "take open work".to_owned()
+        } else {
+            let list: String = kept.iter().map(|m| format!("\n- #{}: {}", m.id, m.body.lines().next().unwrap_or_default())).collect();
+            format!(
+                "take open work; else, if one of these the user keeps is a goal, open a task for its next step and invent no other work:{list}\n\nWith no goal among them (a rule is not one), there is nothing"
+            )
+        };
+        for i in 0..self.agents.len() {
+            let name = self.agents[i].name.clone();
+            let mut lines = String::new();
+            // a review whose check runs again wakes its reviewer by its pass, once
+            let mut checked = false;
+            for h in &held {
+                if !h.review && h.owner == name {
+                    lines.push_str(&format!("\n- task {} is yours: {}", h.id, h.title));
+                } else if h.review && h.reviewer.as_deref() == Some(&name) && !handed.contains(&h.id) {
+                    if self.hub.checking(h.id) {
+                        checked = true;
+                    } else {
+                        lines.push_str(&format!("\n- you review task {} by @{}: {}", h.id, h.owner, h.title));
+                    }
+                }
+            }
+            if !lines.is_empty() {
+                let text = format!("[collab] collab started again; what you held is still yours:{lines}\n\nGo on where you left off.");
+                // with its read, as a message's wake
+                self.agents[i].read_due = true;
+                self.tell(i, 0, text);
+            } else if let Some(who) = asked.filter(|_| !checked && !waking.contains(&name.as_str()) && !self.agents[i].removed && idle > 0)
+                // an empty board, and no goal kept or nothing said since its read: a wake would find nothing
+                && (open > 0 || (!kept.is_empty() && self.said_since_read(&name)))
+            {
+                idle -= 1;
+                let by = if who.is_empty() { String::new() } else { format!(" (@{who} asked for it)") };
+                let text = format!(
+                    "[collab] collab restarted{by} and runs what was merged since. Nothing on the board is yours.\n\nGo on: {next}. If there is nothing, end your turn."
+                );
+                self.agents[i].read_due = true;
+                self.tell(i, 0, text);
+            }
+        }
+    }
+
+    /// Whether `name` holds a claimed task: one in review is not under way.
+    pub(super) fn works_on(&self, name: &str) -> bool {
+        let mut held = Vec::new();
+        if let Err(e) = self.hub.write(|s| s.held(&mut held)) {
+            crate::log!("collab: reading what @{name} holds: {e}");
+            return true;
+        }
+        held.iter().any(|h| !h.review && h.owner == name)
+    }
+
+    /// Whether anyone but collab and `name` itself posted after the last
+    /// message `name` read.
+    fn said_since_read(&self, name: &str) -> bool {
+        let mut msgs = Vec::new();
+        let read = self.hub.read(|s| {
+            let seen = s.seen_of(name)?;
+            s.messages_after(seen, 1000, &mut msgs)
+        });
+        read.is_ok() && msgs.iter().any(|m| m.author != SYSTEM && m.author != name)
+    }
+
+    /// Of the wakes held over a restart, those about a message the member
+    /// read while the restart waited go, as a turn's end flushes none it
+    /// read: else an old review's wake comes for a task done long before.
+    pub(super) fn unread_wakes(&self, told: &mut Vec<(String, i64, String)>) {
+        told.retain(|(name, about, _)| *about == 0 || self.hub.write(|s| s.seen_of(name)).is_ok_and(|seen| *about > seen));
+    }
+
+    /// Retry on a member's failed turn: it is told to go on where it
+    /// stopped, once.
+    pub(super) fn retry(&mut self, ix: usize) {
+        let Some(e) = self.entries.get_mut(ix).filter(|e| e.topic == "failed" || e.topic == "btw failed") else { return };
+        let Some(i) = e.agent.filter(|&i| !self.agents[i].removed) else { return };
+        // a side question's: it is asked again aside, and the member's
+        // conversation is told nothing (astra #9902)
+        if e.topic == "btw failed" {
+            e.topic = "btw retried".into();
+            let ask = format!("@{} {}", self.agents[i].name, e.text);
+            self.agents[i].limited = false;
+            return self.btw(&ask);
+        }
+        e.topic = "retried".into();
+        let text = format!("[collab] Your last turn failed ({}). Go on from where you stopped.", e.detail);
+        // the person's Retry ends a usage limit's hold: what waited goes too
+        self.agents[i].limited = false;
+        self.tell(i, 0, text);
+    }
+
+    /// The person's verdict on message `post`: when it is a plan from plan
+    /// mode not yet approved, approved its author leaves plan mode, sent back
+    /// it stays. Some(ok) then; None for any other message.
+    pub(super) fn plan_settled(&mut self, post: i64, ok: bool) -> Option<bool> {
+        let author = match self.hub.write(|s| s.plan(post)) {
+            Ok(Some((author, step, _))) if step != "plan.approved" => author,
+            Ok(_) => return None,
+            Err(e) => {
+                self.error(format!("could not settle plan #{post}: {e}"));
+                return None;
+            }
+        };
+        // approved: its plan_mode call holds it in plan mode no more. The
+        // marker goes before the approval is kept: a stop between them
+        // finds the plan waiting, and the person approves it again.
+        if ok
+            && let Err(e) = std::fs::remove_file(crate::paths::planning_file(&self.paths.data, &author))
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            self.error(format!("could not settle plan #{post}: its plan mode marker: {e}"));
+            return None;
+        }
+        if let Err(e) = self.hub.write(|s| s.set_plan(post, if ok { "plan.approved" } else { "plan.back" })) {
+            self.error(format!("could not settle plan #{post}: {e}"));
+            return None;
+        }
+        if ok
+            && let Some(a) = self.agents.iter_mut().find(|a| a.name == author)
+            && let Err(e) = a.leave_plan(&self.opts)
+        {
+            self.error(format!("could not take @{author} out of plan mode: {e}"));
+        }
+        Some(ok)
+    }
+
+    /// The person's verdict `text` on plan `post`, as sent to its author:
+    /// a plan from plan mode is settled, and its author told what follows.
+    pub(super) fn plan_answer(&mut self, post: i64, ok: bool, mut text: String) -> String {
+        match self.plan_settled(post, ok) {
+            Some(true) => text.push_str("\n\ncollab took you out of plan mode: go on with it."),
+            Some(false) => text.push_str("\n\nYou stay in plan mode: change the plan, then call ExitPlanMode again."),
+            None => {}
+        }
+        text
+    }
+
+    /// The plan a "plan #N waits for your approval" notice names: its
+    /// entry, so the notice opens it as the plan's own card does.
+    pub(super) fn approval_plan(&self, e: &Entry) -> Option<usize> {
+        let (n, tail) = e.text.split_once("'s plan #")?.1.split_once(' ')?;
+        let n: i64 = n.parse().ok().filter(|_| tail.starts_with("waits for your approval"))?;
+        self.entries.iter().rposition(|p| p.post == n && p.text.starts_with("[plan] "))
+    }
+
+    pub(super) fn tell(&mut self, i: usize, about: i64, text: String) {
+        if self.agents[i].removed {
+            return;
+        }
+        // signed out on purpose, here or outside: it waits for the sign-in;
+        // only the person's own message opens the window (fable #10488);
+        // a sign-in outside sends what waits with the next message to one
+        let provider = self.provider_of(i);
+        if provider.is_some() {
+            self.sign_state();
+        }
+        if let Some(provider) = provider
+            && self.signed_out
+        {
+            if about != 0 && self.agents[i].asked.iter().any(|(id, _)| *id == about) {
+                self.open_sign_in(provider);
+                if let Some(group) = self.sign_in.as_mut().filter(|g| g.window.provider == provider) {
+                    group.window.need = harness::login::Need::Missing;
+                }
+            }
+            self.held.push((self.agents[i].name.clone(), about, text));
+            return;
+        }
+        let a = &mut self.agents[i];
+        // a waiting restart or a pause starts no new turn: it is told after
+        if (self.waiting || self.paused) && !matches!(a.status, Status::Working | Status::Asking) {
+            self.held.push((a.name.clone(), about, text));
+            return;
+        }
+        if matches!(a.status, Status::NotStarted | Status::Exited) && a.session.is_none() {
+            // a new conversation has read none of the group
+            self.hub.rewind(&a.name, REREAD);
+        }
+        // its new turn makes what it thought comes next past
+        self.ghosts.retain(|g| !g.strip_prefix('@').and_then(|g| g.strip_prefix(a.name.as_str())).is_some_and(|g| g.starts_with(' ')));
+        // a point to rewind to: its conversation and its read just before
+        // this, once it has a reply to fork at; one told mid-turn waits for
+        // that turn's end, its last reply then (no uuid till its TurnEnd)
+        if !a.last_reply.is_empty() {
+            let uuid = if matches!(a.status, Status::Working | Status::Asking) { String::new() } else { a.last_reply.clone() };
+            let turn = agents::Turn { text: text.clone(), at: now(), seen: self.hub.seen(&a.name), uuid };
+            a.turns.push(turn);
+        }
+        // an idle member's wake goes now, with its read
+        let now = a.status == Status::Idle && a.joining.is_none() && !a.limited;
+        let text = match ((about > 0 || a.read_due) && now).then(|| server::read_for(&self.hub, &a.name, a.harness.features().diff_by_command)).flatten() {
+            Some(read) => agents::woken(&[(about, text)], &read),
+            None if now && std::mem::take(&mut a.read_due) => text + agents::READ_FIRST,
+            None => text,
+        };
+        if now {
+            a.read_due = false;
+        }
+        let waited = a.joining;
+        if let Err(e) = a.tell(about, text, &self.paths, &self.opts, i, &self.agent_tx) {
+            let name = a.name.clone();
+            self.error(format!("could not reach @{name}: {e}"));
+        }
+        // just started for this wake: it goes once its collab server joins,
+        // with its read, or after JOIN_WAIT without
+        if let Some(started) = self.agents[i].joining.filter(|_| waited.is_none()) {
+            let (hub, name) = (self.hub.clone(), self.agents[i].name.clone());
+            match self.tx.clone() {
+                Some(tx) => {
+                    let _ = thread::Builder::new().name("join".into()).spawn(move || {
+                        let start = Instant::now();
+                        while hub.online_slot(&name).is_none() && start.elapsed() < JOIN_WAIT {
+                            thread::sleep(Duration::from_millis(100));
+                        }
+                        let _ = tx.send(Ev::Joined(i, started));
+                    });
+                }
+                None => self.joined(i, started),
+            }
+        }
+    }
+
+    /// Member `i`'s collab server joined, or waiting for it gave up: the
+    /// wakes that waited go, with its read when it has one.
+    pub(super) fn joined(&mut self, i: usize, started: Instant) {
+        if self.agents[i].joining != Some(started) {
+            return;
+        }
+        self.agents[i].joining = None;
+        self.flush_member(i);
+    }
+}
