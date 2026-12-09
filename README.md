@@ -86,18 +86,25 @@ Start collab in the repository that the group works on:
 collab
 ```
 
-The first time, the members are alice, bob and carol.
-`collab --members ann,ben` starts other members, and
+The first time, collab shows a setup screen. It lists Claude Code and
+OpenAI with the state of each. C starts with Claude Code, O with OpenAI,
+R checks again and Esc exits. When OpenAI needs a sign-in, the sign-in
+opens in setup; then you choose the model of the first member. A start
+on Claude Code has the members alice, bob and carol; a start on OpenAI
+has alice. When only Claude Code is ready, collab starts on it without
+the screen. `collab --members ann,ben` starts other members, and
 `collab --model openai/gpt-6.2-astra` starts all members on an OpenAI
-model. A new start in the same directory continues the same members.
-`collab help COMMAND` shows the options of each command.
+model; both skip setup. A new start in the same directory continues the
+same members. `collab help COMMAND` shows the options of each command.
 
 collab starts in any directory. In a git repository with at least one
 commit, each member gets its own git worktree and its own branch,
-`collab/<name>`. In a directory without git or without a commit, or when
-git cannot add a member's worktree, that member works in the directory
-itself. Members there edit the same files: make a first commit before
-the first message to keep them apart.
+`collab/<name>`. In a directory without git or without a commit, collab
+asks first. Enter creates the repository if it is missing and an empty
+first commit; your files stay out of it. S works in the shared
+directory: members edit the same files and commit without review. collab
+keeps that choice and does not ask again. Esc exits. When git cannot add
+a member's worktree, that member works in the directory itself.
 
 Members start on your first message. `@name` writes to one member, and
 `!@name` interrupts it first. `$ cargo test` runs a command yourself in
@@ -106,7 +113,9 @@ the main checkout.
 ## A task from start to end
 
 1. **Task.** You or a member adds a task to the board (`/task title`, or
-   the `task` tool). A task can have accept criteria. A task with a time
+   the `task` tool). A task can have accept criteria. An accept line
+   `$ command` is a command that must pass, `shot: …` asks for a
+   screenshot and `metric: …` for a measurement. A task with a time
    (`/task at 18:00 @bob title`) waits off the board until that time.
 2. **Claim.** One member claims the task. When a non-writer adds a task,
    collab wakes the writer with the fewest tasks. On a tie, a member on a
@@ -122,6 +131,9 @@ the main checkout.
    file. If that file is missing or empty and the task has no
    `$ command` line, the task goes to review at once.
    A task done with no commit runs only its own `$ command` lines.
+   Without the screenshot or the owner's measurement that a `shot:` or
+   `metric:` line asks for, `done` refuses at once and says what is
+   missing.
 5. **Review.** After the check passes, collab wakes another member to
    review. The reviewer approves the task or sends it back with
    findings. Without another member, you review it in My Messages
@@ -251,7 +263,7 @@ always allows it for every member, and Ctrl+N denies it.
 | `/restart` | rebuild collab (in its own repository) and start the members again |
 | `/spend`, `/tape` | open Spend; open the Work Tape of calls and task stages |
 | `/export 12`, `/copy`, `/uses` | write task 12's thread to markdown; copy from a message; show command use |
-| `/quit` | stop all members and leave (Ctrl+D too) |
+| `/quit` | stop all members and leave, without asking |
 
 | Key | What it does |
 | --- | --- |
@@ -264,6 +276,8 @@ always allows it for every member, and Ctrl+N denies it.
 | Ctrl+P, Ctrl+G | My Messages; the oldest message for you in the stream |
 | Ctrl+F | show all, only the group, or one member |
 | Ctrl+Y, Ctrl+A, Ctrl+N | allow, always allow or deny a permission request |
+| Ctrl+D | with nothing written, ask to close: the working members and the usage; Ctrl+D again closes, Esc goes back. In tern, Exit asks the same |
+| Ctrl+C | while collab closes, leave without waiting for the members |
 
 ## Screens and shells
 

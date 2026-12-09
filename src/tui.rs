@@ -1171,7 +1171,7 @@ const COMMANDS: &[(&str, &str)] = &[
     ("/spend", "what the group spent: in all, a merge and a task on average, the limits, each day, each member's context, who worked when"),
     ("/tape", "the Work Tape: each member's calls and each task's stages in time; a member's name opens its stream"),
     ("/help", "this list"),
-    ("/quit", "stop every member and leave (Ctrl+D too)"),
+    ("/quit", "stop every member and leave, without asking (Ctrl+D asks first)"),
 ];
 
 /// The terminal's own keys, under tern's in its Help panel: what tern
