@@ -134,6 +134,49 @@ fn paths_cannot_leave_the_worktree_or_enter_a_link() {
 }
 
 #[test]
+fn a_target_under_missing_directories_makes_them_in_the_worktree() {
+    let t = Tree::new(b"first\nsecond\n", None);
+    let mut m = move_to(2, 2, "second", "second", json!("end"));
+    m.target = "a/b/dst".into();
+    assert_eq!(t.run(&m).unwrap(), "Moved 1 lines from src to a/b/dst:1–1.");
+    assert_eq!(t.bytes("src"), b"first\n");
+    assert_eq!(t.bytes("a/b/dst"), b"second\n");
+    assert!(!t.marker.exists());
+}
+
+#[test]
+fn a_failed_move_leaves_no_new_directory_and_links_stay_refused() {
+    let t = Tree::new(b"first\nsecond\n", None);
+    let mut m = move_to(2, 2, "second", "second", json!("end"));
+    m.target = "a/b/dst".into();
+    let stop = AtomicBool::new(false);
+    assert!(move_on(&t.root, &t.marker, &m, &stop, |_| stop.store(true, Ordering::Relaxed)).is_err());
+    assert!(!t.root.join("a").exists());
+    fs::create_dir(t.root.join("a")).unwrap();
+    stop.store(false, Ordering::Relaxed);
+    let e = move_on(&t.root, &t.marker, &m, &stop, |_| fs::write(t.root.join("src"), b"edited\n").unwrap()).unwrap_err();
+    assert!(e.to_string().contains("src changed"));
+    assert!(t.root.join("a").is_dir(), "a directory the move did not make stays");
+    assert!(!t.root.join("a/b").exists());
+    fs::write(t.root.join("src"), b"first\nsecond\n").unwrap();
+    m.target = "src/b/dst".into();
+    assert!(t.run(&m).unwrap_err().to_string().contains("Not a regular worktree path"));
+    #[cfg(unix)]
+    {
+        let outside = t.root.parent().unwrap().join("outside");
+        fs::create_dir(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, t.root.join("link")).unwrap();
+        m.target = "link/new/dst".into();
+        assert!(t.run(&m).unwrap_err().to_string().contains("Not a regular worktree path"));
+        assert!(!outside.join("new").exists());
+    }
+    m.target = "../escape/dst".into();
+    assert!(t.run(&m).is_err());
+    assert!(!t.root.parent().unwrap().join("escape").exists());
+    assert_eq!(t.bytes("src"), b"first\nsecond\n");
+}
+
+#[test]
 fn cancel_before_or_during_preparation_and_do_not_overwrite_an_external_edit() {
     let t = Tree::new(b"first\nsecond\n", Some(b"target\n"));
     let m = move_to(2, 2, "second", "second", json!("end"));

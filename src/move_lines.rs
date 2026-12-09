@@ -60,17 +60,47 @@ fn check_path(root: &Path, rel: &Path) -> io::Result<PathBuf> {
     if parts.peek().is_none() || rel.is_absolute() || !root.is_dir() {
         return Err(io::Error::other("Use a file path relative to the worktree."));
     }
+    // Below a missing directory nothing exists, so nothing is a link.
+    let mut missing = false;
     while let Some(part) = parts.next() {
         let Component::Normal(part) = part else { return Err(io::Error::other("Use a file path relative to the worktree without '..'.")) };
         path.push(part);
+        if missing {
+            continue;
+        }
         let leaf = parts.peek().is_none();
         match fs::symlink_metadata(&path) {
             Ok(m) if !link(&m) && if leaf { m.is_file() } else { m.is_dir() } => {}
-            Err(e) if leaf && e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => missing = true,
             _ => return Err(io::Error::other(format!("Not a regular worktree path: {}.", rel.display()))),
         }
     }
     Ok(path)
+}
+
+/// The directories a move made for its target, outermost first. Dropping
+/// it removes those still empty, so a failed move leaves none behind.
+struct Made(Vec<PathBuf>);
+
+impl Drop for Made {
+    fn drop(&mut self) {
+        for dir in self.0.iter().rev() {
+            let _ = fs::remove_dir(dir);
+        }
+    }
+}
+
+/// Makes the missing directories above `path`, a path `check_path` gave.
+/// `create_dir` fails on anything already there, a link included.
+fn make_parents(root: &Path, path: &Path) -> io::Result<Made> {
+    let missing: Vec<&Path> =
+        parent(path)?.ancestors().take_while(|d| *d != root && fs::symlink_metadata(d).is_err_and(|e| e.kind() == io::ErrorKind::NotFound)).collect();
+    let mut made = Made(Vec::with_capacity(missing.len()));
+    for dir in missing.into_iter().rev() {
+        fs::create_dir(dir)?;
+        made.0.push(dir.to_path_buf());
+    }
+    Ok(made)
 }
 
 fn link(m: &fs::Metadata) -> bool {
@@ -558,6 +588,7 @@ fn move_on(root: &Path, marker: &Path, m: &Move, stop: &AtomicBool, mut at: impl
         return Err(io::Error::other("The target would be larger than 16 MiB."));
     }
     let mode = if same { Some(&source.permissions) } else { target.as_ref().map(|t| &t.permissions) };
+    let mut made = make_parents(root, &path)?;
     let temp = stage(&path, &output, mode)?;
     let source_before = hash(&source.bytes);
     let target_before = fingerprint(&target);
@@ -593,6 +624,7 @@ fn move_on(root: &Path, marker: &Path, m: &Move, stop: &AtomicBool, mut at: impl
         } else {
             temp.persist_noclobber(&path)?;
         }
+        made.0.clear();
         at(Point::TargetInstalled);
         finish(root, marker, true)?;
     }
