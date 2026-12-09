@@ -1,0 +1,20 @@
+# A task paid both ways (task 1094): ann claims it on its plan, moves to an
+# API key in it and finishes it; the done card's cost says
+# "plan + API key". ann's play is fake: its init says how it pays, and its
+# {} lines give the time between its turn on the plan and the one on the
+# key, where mixedpaid.sh claims the task.
+type "@ann hi"
+key Return
+settle 1
+# real time for ann's play and for its claim and done (mixedpaid.sh)
+split down
+run "sleep 15" done
+close
+split down
+run "sleep 15" done
+close
+split down
+run "sleep 15" done
+close
+settle 2
+shot mixedpaid

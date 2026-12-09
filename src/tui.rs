@@ -3128,15 +3128,24 @@ impl App {
 
     /// What task `id` has cost while member `who` holds it: the parts
     /// ended, the ones given back still running and its own; none when
-    /// another holds it or a part is not known.
-    fn task_cost(&self, id: i64, who: &str) -> Option<f64> {
+    /// another holds it or a part is not known. With how its parts were
+    /// paid as one (task 1094).
+    fn task_cost(&mut self, id: i64, who: &str) -> Option<Priced> {
+        let mut gave = Vec::new();
+        for (_, given) in self.given.iter().filter(|g| g.0 == id) {
+            gave.push((given.who.clone(), given.since, given.paid));
+        }
+        let now = self.paid_now(who);
         let c = self.claims.get(&id).filter(|c| !c.unknown)?;
         let owner = c.owner.as_ref().filter(|o| o.who == who)?;
         let mut cost = c.earlier + spent_by(&self.agents, who)? - owner.since;
-        for (_, given) in self.given.iter().filter(|g| g.0 == id) {
-            cost += spent_by(&self.agents, &given.who)? - given.since;
+        let mut paid = c.paid.map_or(owner.paid(now), |p| p.and(owner.paid(now)));
+        for (giver, since, was) in gave {
+            cost += spent_by(&self.agents, &giver)? - since;
+            let part = Part { who: giver, since, paid: was };
+            paid = paid.and(part.paid(self.paid_now(&part.who)));
         }
-        Some(cost)
+        Some((cost, paid))
     }
 
     /// A plan's member `i`: what openai_requests holds of its session, its
@@ -3245,8 +3254,10 @@ impl App {
         let _ = self.hub.board(&mut board);
         let me = format!("@{name}");
         // its own claim, not one in review
-        let held = board.lines().filter_map(board_item).filter(|(_, state, _)| *state == me).filter_map(|(id, ..)| id.parse::<i64>().ok());
-        let over: Vec<(i64, f64)> = held.filter_map(|id| Some((id, self.task_cost(id, &name)?))).filter(|&(_, cost)| cost > line).collect();
+        let held: Vec<i64> = board.lines().filter_map(board_item).filter(|(_, state, _)| *state == me).filter_map(|(id, ..)| id.parse::<i64>().ok()).collect();
+        // a task with a part paid another way is on no one scale
+        let over: Vec<(i64, f64)> =
+            held.into_iter().filter_map(|id| Some((id, self.task_cost(id, &name).filter(|c| c.1 == paid)?.0))).filter(|&(_, cost)| cost > line).collect();
         for &(id, cost) in &over {
             if self.agents[i].over.iter().any(|&(t, _)| t == id) {
                 continue;

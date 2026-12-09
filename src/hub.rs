@@ -601,9 +601,12 @@ impl Hub {
                     let m = &mut all[i];
                     (m.last, m.unit, m.n) = (value, unit, n);
                     m.values.push(value);
-                    m.paid = paid.or(m.paid);
+                    // collab's last row decides
+                    if let Some(paid) = paid {
+                        m.paid = paid;
+                    }
                 }
-                Err(i) => all.insert(i, Measured { task, name: name.to_owned(), first, last: value, unit, n, values: vec![value], paid }),
+                Err(i) => all.insert(i, Measured { task, name: name.to_owned(), first, last: value, unit, n, values: vec![value], paid: paid.flatten() }),
             }
         }
         Ok((first, n))

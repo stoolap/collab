@@ -401,13 +401,15 @@ impl Paid {
     }
 }
 
-/// What collab's `cost` row with `note` by `author` says of its route.
-pub fn paid_of(name: &str, author: &str, note: &str, value: f64) -> Option<(Paid, f64)> {
+/// What collab's `cost` row with `note` by `author` says of its route:
+/// none for a member's row, which changes nothing; Some(None) for one of
+/// collab's with no route known, which takes the task out of each median.
+pub fn paid_of(name: &str, author: &str, note: &str, value: f64) -> Option<Option<(Paid, f64)>> {
     if name != "cost" || author != crate::hub::SYSTEM {
         return None;
     }
     let paid = Paid::of(note);
-    (paid != Paid::Unknown).then_some((paid, value))
+    Some((paid != Paid::Unknown).then_some((paid, value)))
 }
 
 /// Task `task`'s measurements in `all`, which is in task order.
@@ -1836,9 +1838,13 @@ impl Session {
                     m.unit = text(r, 3).to_owned();
                     m.n += 1;
                     m.values.push(value);
-                    m.paid = paid.or(m.paid);
+                    // collab's last row decides
+                    if let Some(paid) = paid {
+                        m.paid = paid;
+                    }
                 }
                 _ => {
+                    let paid = paid.flatten();
                     out.push(Measured { task, name: name.to_owned(), first: value, last: value, unit: text(r, 3).to_owned(), n: 1, values: vec![value], paid })
                 }
             }

@@ -1152,7 +1152,6 @@ fn a_budget_weighs_a_member_by_the_tasks_paid_as_it_pays() {
         app.hub.add_metric(id, SYSTEM, "cost", 1.0, Some("$"), None, Some("api")).unwrap();
     }
     app.hub.write(|s| s.claim(21, "alice", &mut String::new())).unwrap();
-    app.claims.insert(21, Claim { owner: Some(Part { who: "alice".into(), since: 0.0, paid: (Paid::Api, 0) }), ..Claim::default() });
     let end = |app: &mut App, cost| app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost, window: 0, error: String::new() });
     let told = |app: &App| {
         let mut out = String::new();
@@ -1162,13 +1161,73 @@ fn a_budget_weighs_a_member_by_the_tasks_paid_as_it_pays() {
     // not known how it pays: no median
     end(&mut app, 10.0);
     assert_eq!(told(&app), 0);
-    // on a key: four of collab's rows paid so are too few
+    // on a key, as at its claim: four of collab's rows paid so are too few
     app.agents[0].init = Some(agents::Init { key_source: "ANTHROPIC_API_KEY".into(), ..Default::default() });
+    let paid = app.paid_now("alice");
+    app.claims.insert(21, Claim { owner: Some(Part { who: "alice".into(), since: 0.0, paid }), ..Claim::default() });
     end(&mut app, 10.5);
     assert_eq!(told(&app), 0);
     app.hub.add_metric(20, SYSTEM, "cost", 1.0, Some("$"), None, Some("api")).unwrap();
     end(&mut app, 11.0);
     assert_eq!(told(&app), 1);
+}
+
+/// A held task with a part paid another way than its owner pays now is
+/// weighed by no median: a plan's $10 estimate and a key's $0.10 are no
+/// one sum (task 1094). Its owner moved in it, or took it from one on a
+/// plan.
+#[test]
+fn a_held_task_paid_two_ways_is_over_no_budget() {
+    for (moved, earlier, told) in [(true, None, 0), (false, Some(Paid::Plan), 0), (false, Some(Paid::Api), 1)] {
+        let mut app = App::offline(&["alice"]);
+        for n in 1..=6 {
+            app.hub.add_task(&format!("t{n}"), "carol", None, &[], i64::MAX, &mut String::new()).unwrap();
+        }
+        for id in 1..=5 {
+            app.hub.add_metric(id, SYSTEM, "cost", 1.0, Some("$"), None, Some("api")).unwrap();
+        }
+        app.hub.write(|s| s.claim(6, "alice", &mut String::new())).unwrap();
+        let pays = |app: &mut App, s: &str| app.agents[0].init = Some(agents::Init { key_source: s.into(), ..Default::default() });
+        let end = |app: &mut App, cost| app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost, window: 0, error: String::new() });
+        // how it pays at its claim
+        pays(&mut app, if moved { "none" } else { "ANTHROPIC_API_KEY" });
+        end(&mut app, 0.0);
+        let at = app.paying["alice"];
+        let earlier_cost = if earlier.is_some() { 10.0 } else { 0.0 };
+        app.claims
+            .insert(6, Claim { owner: Some(Part { who: "alice".into(), since: 0.0, paid: at }), earlier: earlier_cost, paid: earlier, ..Claim::default() });
+        // on a key now, $10.10 in all past 3 × $1
+        pays(&mut app, "ANTHROPIC_API_KEY");
+        end(&mut app, if moved { 10.1 } else { 0.1 });
+        let mut out = String::new();
+        app.hub.read(|s| s.query("SELECT body FROM messages WHERE kind = 'budget'", 10_000, &mut out)).unwrap();
+        assert_eq!(out.lines().count() - 1, told, "moved {moved}, earlier {earlier:?}: {out}");
+    }
+}
+
+/// A finished task's route is collab's last cost row's, warm and read
+/// again: one with no route known after one on a key is in no median; a
+/// member's own row changes nothing (task 1094).
+#[test]
+fn a_task_s_route_is_collab_s_last_cost_row_s() {
+    let app = App::offline(&["alice"]);
+    app.hub.add_task("t", "carol", None, &[], i64::MAX, &mut String::new()).unwrap();
+    let paid = |app: &App| {
+        let warm = app.hub.measured(|all| all.iter().find(|m| m.name == "cost").and_then(|m| m.paid)).unwrap();
+        let mut all = Vec::new();
+        app.hub.read(|s| s.metrics(&mut all)).unwrap();
+        let read = all.iter().find(|m| m.name == "cost").and_then(|m| m.paid);
+        assert_eq!(warm, read);
+        warm
+    };
+    app.hub.add_metric(1, SYSTEM, "cost", 1.0, Some("$"), None, Some("api")).unwrap();
+    assert_eq!(paid(&app), Some((Paid::Api, 1.0)));
+    app.hub.add_metric(1, "bob", "cost", 9.0, Some("$"), None, Some("plan")).unwrap();
+    assert_eq!(paid(&app), Some((Paid::Api, 1.0)));
+    app.hub.add_metric(1, SYSTEM, "cost", 2.0, Some("$"), None, None).unwrap();
+    assert_eq!(paid(&app), None);
+    app.hub.add_metric(1, "bob", "cost", 9.0, Some("$"), None, Some("api")).unwrap();
+    assert_eq!(paid(&app), None);
 }
 
 /// When a task's earlier owner's part ends, in a_task_given_back_* .
