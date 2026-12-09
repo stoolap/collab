@@ -2858,10 +2858,8 @@ fn run_check(
                 // a rebase's: the task is done, so no review sends it back;
                 // held by its owner again, ready refuses it (Fable #7099 §2.3)
                 if carry {
-                    let back = hub.write(|s| s.undone(id)).map(|_| ());
                     let text = format!("✗ task {id}: {note}, on collab's rebase of collab/{owner}, so it is not merged: fix it and call done again: {why}");
-                    let result = back.and_then(|()| hub.notice_to("check", &text, Some(&owner), about("check.back")).map(|_| ()));
-                    if let Err(e) = result {
+                    if let Err(e) = rebase_failed(&hub, id, &owner, &text, about) {
                         crate::log!("collab: task {id}'s check: {e}");
                     }
                     return;
@@ -2876,6 +2874,15 @@ fn run_check(
             crate::log!("collab: task {id}'s check: {e}");
         }
     });
+}
+
+/// A rebase's failed check: done task `id` goes back to `owner`, said
+/// check.back. One no longer done goes back to no one, said check.fail,
+/// so no member's turn moves to it (task 1103).
+fn rebase_failed(hub: &Hub, id: i64, owner: &str, text: &str, about: impl Fn(&str) -> About) -> stoolap::Result<()> {
+    let back = hub.write(|s| s.undone(id))?;
+    hub.notice_to("check", text, Some(owner), about(if back { "check.back" } else { "check.fail" }))?;
+    Ok(())
 }
 
 /// Rebases member `owner`'s approved branch, which main moved past, on the
@@ -3595,6 +3602,34 @@ mod tests {
         let sql = RawValue::from_string(r#"{"sql":"SELECT status FROM tasks WHERE id = 1"}"#.into()).unwrap();
         let (text, err) = ann.call("query", Some(&sql), "c3", &go);
         assert!(!err && text.contains("claimed"), "{text}");
+    }
+
+    /// A rebase's failed check says check.back only when it gave its done
+    /// task back; one held again already says check.fail (task 1103).
+    #[test]
+    fn a_rebase_s_failed_check_says_back_only_when_it_gave_the_task_back() {
+        let db = Database::open_in_memory().unwrap();
+        store::init_schema(&db).unwrap();
+        let hub = Hub::new(Session::new(db).unwrap()).unwrap();
+        let mut t = String::new();
+        hub.write(|s| {
+            s.add_task(1, "x", "alice", None, None)?;
+            s.claim(1, "alice", &mut t)?;
+            s.done(1, "alice", None, None, &mut t)
+        })
+        .unwrap();
+        let about = |step: &str| About::of("alice", Some(1), Some(step));
+        let steps = |hub: &Hub| {
+            let mut out = String::new();
+            hub.write(|s| s.query("SELECT step FROM messages WHERE kind = 'check' ORDER BY id", 4000, &mut out)).unwrap();
+            out
+        };
+        rebase_failed(&hub, 1, "alice", "✗ task 1", about).unwrap();
+        assert!(steps(&hub).contains("check.back"), "{}", steps(&hub));
+        // held by alice again: no task goes back
+        rebase_failed(&hub, 1, "alice", "✗ task 1", about).unwrap();
+        let said = steps(&hub);
+        assert_eq!((said.matches("check.back").count(), said.matches("check.fail").count()), (1, 1), "{said}");
     }
 
     #[test]
