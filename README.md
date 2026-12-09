@@ -92,10 +92,12 @@ The first time, the members are alice, bob and carol.
 model. A new start in the same directory continues the same members.
 `collab help COMMAND` shows the options of each command.
 
-The repository must have at least one commit. Each member then gets its
-own git worktree and its own branch, `collab/<name>`. In a directory
-without git or without a commit, all members work in the directory
-itself.
+collab starts in any directory. In a git repository with at least one
+commit, each member gets its own git worktree and its own branch,
+`collab/<name>`. In a directory without git or without a commit, or when
+git cannot add a member's worktree, that member works in the directory
+itself. Members there edit the same files: make a first commit before
+the first message to keep them apart.
 
 Members start on your first message. `@name` writes to one member, and
 `!@name` interrupts it first. `$ cargo test` runs a command yourself in
@@ -114,8 +116,11 @@ the main checkout.
    Before it hands in the task, it rebases its branch on the main branch.
 4. **Done.** The member calls `done` with a note. collab runs the
    project's check (see [Data and maintenance](#data-and-maintenance)) on that commit
-   in a separate worktree. If the check fails, the task goes back to the
-   owner with the output.
+   in a separate worktree, and the task's `$ command` accept lines. If a
+   check fails, the task goes back to the owner with the output. A new
+   project has no check: create the `check` file to turn it on. With no
+   `check` file and no `$ command` line, the task goes to review at once.
+   A task done with no commit runs only its own `$ command` lines.
 5. **Review.** After the check passes, collab wakes another member to
    review. The reviewer approves the task or sends it back with
    findings. Without another member, you review it in My Messages
@@ -126,9 +131,10 @@ the main checkout.
    rebases and calls `ready`.
 7. **Push.** collab does not push; you push when you decide to.
 
-When a task finishes, its card shows what it cost. If a task costs more
-than three times the median of finished tasks, collab tells its owner to
-start nothing new on it.
+When a task finishes, its card shows what it cost. collab compares a
+held task only with finished tasks paid the same way (plan or API). When
+at least five such tasks have a cost and the task costs more than three
+times their median, collab tells its owner to start nothing new on it.
 
 ## Roles and plans
 
@@ -143,8 +149,10 @@ in the Members window:
 `/role @name none` removes the role. A large task starts in plan mode:
 the member writes a plan, another member reviews it, and then you
 approve it in My Messages. The member changes files only after your
-approval. Before a member changes a wire format, stored data or a prompt,
-it sends a short `design` post, and the advisor answers it.
+approval. A `design` post goes to the advisor first, and the advisor
+answers it. collab does not require one. A project can ask for one in
+its own instructions (`AGENTS.md`); collab's own project asks for one
+before a member changes a wire format, stored data or a prompt.
 
 `/keep 12` keeps message 12 as a standing decision. Each member reads it
 from its next start.
@@ -159,10 +167,16 @@ it in Spend.
 **OpenAI.** collab runs OpenAI members in its own harness. Enter
 `/login openai` and choose **Sign in with ChatGPT** or
 **Use an API key**. From a shell, use `collab login openai`
-(`--no-browser` on a host without a browser). `OPENAI_API_KEY` has
-priority over a saved key. `/logout openai` signs out. The sign-in and
-the key are in `~/.collab/codex-login.json` and
-`~/.collab/openai-api-key.json`. Do not share these files.
+(`--no-browser` on a host without a browser). collab uses the first
+credential that it finds: a valid ChatGPT sign-in, then `OPENAI_API_KEY`,
+then the saved key. If you sign out of ChatGPT while a key is set or
+saved, the next request goes to the paid API.
+
+`/logout openai` only shows the two options. `/logout openai --chatgpt`
+signs out of ChatGPT after you confirm it. `/logout openai --api-key`
+removes the saved key. Neither removes `OPENAI_API_KEY` from the
+environment. The sign-in and the key are in `~/.collab/codex-login.json`
+and `~/.collab/openai-api-key.json`. Do not share these files.
 
 An OpenAI member sends its instructions, with your `~/.claude/CLAUDE.md`,
 and the repository content that it reads to OpenAI. It has a shell and
@@ -225,7 +239,7 @@ always allows it for every member, and Ctrl+N denies it.
 | `/model @name M`, `/effort @name L`, `/role @name R` | set a member's model, effort or role |
 | `/btw @name Q` | ask a member a private side question, also during its turn |
 | `/spawn name`, `/kill @name`, `/rename @ann bea` | add, remove or rename a member |
-| `/login openai`, `/logout openai` | sign in to OpenAI or out of it |
+| `/login openai`, `/logout openai --chatgpt` or `--api-key` | sign in to OpenAI; sign out of ChatGPT or remove the saved key |
 | `/pause`, `/resume` | send members nothing new; then send what waited |
 | `/restart` | rebuild collab (in its own repository) and start the members again |
 | `/spend`, `/tape` | open Spend; open the Work Tape of calls and task stages |
@@ -282,6 +296,9 @@ stopped group; only `--apply` removes it ([docs](docs/openai-usage.md)).
 
 ## Development
 
+The tests run with [cargo-nextest](https://nexte.st)
+(`cargo install cargo-nextest`).
+
 ```sh
 cargo fmt --check && cargo nextest run && cargo clippy --all-targets -- -D warnings
 ```
@@ -293,7 +310,8 @@ cargo fmt --check && cargo nextest run && cargo clippy --all-targets -- -D warni
 - `cargo test --test real -- --ignored` makes live Claude Code calls.
 
 The screenshots above come from `tests/shots/readme.txt` (`PERSON=you`,
-`REPO=acme/parser`, `SCALE=2`, `THEME=dark` or `light`, `UI=terminal`).
+`REPO=acme/parser`, `SCALE=2`, `THEME=dark` or `light`). Add
+`UI=terminal` only for the terminal screenshot; leave it unset for tern.
 
 ## License
 
