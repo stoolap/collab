@@ -488,8 +488,15 @@ impl Harness for Claude {
             Answer::Allow { input, .. } => Some(*input),
             Answer::Deny(_) => None,
         };
-        crate::move_lines::answered(&self.name, request_id, input);
-        self.write(&answer(request_id, &a))
+        // kept before the answer goes: Claude Code calls as soon as it reads it
+        let allowed = crate::move_lines::answered(&self.name, request_id, input);
+        let wrote = self.write(&answer(request_id, &a));
+        if wrote.is_err()
+            && let Some(call) = allowed
+        {
+            crate::move_lines::withdraw(&self.name, &call);
+        }
+        wrote
     }
 
     fn stop_job(&mut self, id: &str) -> io::Result<()> {

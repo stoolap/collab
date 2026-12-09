@@ -1856,6 +1856,25 @@ fn a_claude_member_s_move_lines_call_is_allowed_once_as_its_mode_says() {
     ask(&mut app, "q7", "toolu_tui_7", "auto");
     app.agents[0].leave_plan(&app.opts).unwrap();
     assert!(!allowed("toolu_tui_7", &input));
+    // an answer that comes after a /stop allows nothing
+    app.opts.permission_mode = Some("default".into());
+    ask(&mut app, "q8", "toolu_tui_8", "default");
+    app.agents[0].status = agents::Status::Working;
+    app.agents[0].interrupt().unwrap();
+    app.answer(true, false);
+    assert!(!allowed("toolu_tui_8", &input));
+    // nor does one of a turn that ended
+    app.opts.permission_mode = None;
+    ask(&mut app, "q9", "toolu_tui_9", "auto");
+    app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost: 0.0, window: 0, error: String::new() });
+    assert!(!allowed("toolu_tui_9", &input));
+    // nor one Claude Code never got
+    let mut gone = Command::new("true").stdin(Stdio::piped()).stdout(Stdio::null()).spawn().unwrap();
+    let stdin = gone.stdin.take().unwrap();
+    gone.wait().unwrap();
+    app.agents[0].run_on(Box::new(crate::harness::claude::Claude::new(gone, stdin, "alice")));
+    ask(&mut app, "q10", "toolu_tui_10", "auto");
+    assert!(!allowed("toolu_tui_10", &input));
 }
 
 #[test]

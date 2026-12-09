@@ -3371,8 +3371,32 @@ mod tests {
         allow("rq_s2b", "toolu_s2", &args);
         let (text, err, _) = call(&mut carl, serde_json::json!({"claudecode/toolUseId": "toolu_s2"}));
         assert!(!err && text == "This call ran already: Moved 1 lines from a.rs to b.rs:2–2.", "{text}");
-        assert_eq!(std::fs::read_to_string(tree.join("a.rs")).unwrap(), "one\ntwo\n");
-        assert_eq!(std::fs::read_to_string(tree.join("b.rs")).unwrap(), "zero\ntwo\n");
+        let moved = |tree: &Path| {
+            assert_eq!(std::fs::read_to_string(tree.join("a.rs")).unwrap(), "one\ntwo\n");
+            assert_eq!(std::fs::read_to_string(tree.join("b.rs")).unwrap(), "zero\ntwo\n");
+        };
+        moved(&tree);
+        // the reply is on disk, not in a few kept in memory: many calls
+        // later, and as a restart finds it, the same answer
+        let file = std::fs::read_to_string(paths.data.join("moves/carl.calls")).unwrap();
+        let mut many = file.clone();
+        for n in 0..100 {
+            many.push_str(&format!("{{\"call\":\"toolu_other{n}\",\"reply\":{{\"Ok\":\"Moved 1 lines\"}}}}\n"));
+        }
+        std::fs::write(paths.data.join("moves/carl.calls"), many).unwrap();
+        allow("rq_s2c", "toolu_s2", &args);
+        let (text, err, _) = call(&mut carl, serde_json::json!({"claudecode/toolUseId": "toolu_s2"}));
+        assert!(!err && text.starts_with("This call ran already"), "{text}");
+        moved(&tree);
+        // one that was running as collab stopped: its effect is not known,
+        // and it does not run again (a line cut by the crash reads as none)
+        let mut cut = file.clone();
+        cut.push_str("{\"call\":\"toolu_s5\",\"reply\":null}\n{\"call\":\"toolu_s5\",\"rep");
+        std::fs::write(paths.data.join("moves/carl.calls"), cut).unwrap();
+        allow("rq_s5", "toolu_s5", &args);
+        let (text, err, _) = call(&mut carl, serde_json::json!({"claudecode/toolUseId": "toolu_s5"}));
+        assert!(err && text.contains("its effect is not known"), "{text}");
+        moved(&tree);
     }
 
     #[cfg(unix)]

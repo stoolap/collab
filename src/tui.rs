@@ -4140,6 +4140,8 @@ impl App {
             AgentEvent::Window(window) => self.agents[i].window = window,
             AgentEvent::TurnEnd { is_error, cost, window, error } => {
                 self.remove_sign_in_waiter(i);
+                // a Move Lines allowance is its turn's only
+                crate::move_lines::revoke(&name);
                 // what it was told meanwhile goes now: after this turn's
                 // last reply, and what it read in it
                 let a = &mut self.agents[i];
