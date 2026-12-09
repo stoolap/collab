@@ -890,6 +890,7 @@ impl App {
         // a reply, which goes to its post's writer
         if !self.input.is_empty()
             && self.replying().is_none()
+            && self.noting.is_none()
             && let Some(to) = self.recipients()
         {
             let color = match to.as_str() {
@@ -900,13 +901,18 @@ impl App {
             left.push((Span::styled(to, Style::default().fg(color)), None));
         }
         let gh = self.gh_refs.borrow();
-        for (_, _, scheme, n) in refs::tokens(self.input.text()) {
+        for (_, _, scheme, n) in refs::tokens(if self.noting.is_some() { "" } else { self.input.text() }) {
             left.push((Span::styled(refs::chip(scheme, n).1, ref_style(refs::style(scheme, n, &gh.refs))), None));
         }
         if let Some(name) = &self.opts.name {
             left.push((Span::styled(name.clone(), dim), None));
         }
         let working = self.agents.iter().any(|a| !a.removed && matches!(a.status, Status::Working | Status::Asking));
+        // a note is written in its panel's field, which sends it: no Send
+        // here that reads as a message to the group
+        if self.noting.is_some() {
+            return bar(left, "─", right, width);
+        }
         right.push(if working {
             (Span::styled("■ Stop all", Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)), Some(tsp::Msg::StopAll))
         } else {
@@ -977,6 +983,12 @@ impl App {
         f.render_widget(Paragraph::new(Line::from(vec![Span::styled(dash, dim), Span::styled(to, Style::default().fg(Color::Cyan))])), rule);
         // a terminal too short to leave it a row under its rule
         if area.height == 0 {
+            return;
+        }
+        // a note is written in its panel's field, with its caret: the text
+        // shows there once
+        if self.noting.is_some() {
+            f.render_widget(Paragraph::new(Line::styled("  ✎ the note is written in the panel above", dim)), area);
             return;
         }
         // keep the cursor's row in view

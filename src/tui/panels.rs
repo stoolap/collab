@@ -208,6 +208,7 @@ impl App {
         let Some((id, head, files, pick)) = &self.diff else { return };
         let dim = Style::default().fg(Color::DarkGray);
         let keys = match id {
+            Some(_) if self.noting.is_some() => "",
             Some(_) => " ←→ file · ↑↓ line · Enter notes it · a approve · b send back · Esc closes ",
             None => " ←→ file · ↑↓ scroll · Esc closes ",
         };
@@ -333,10 +334,11 @@ impl App {
         let Some((i, notes)) = &self.plan else { return };
         let e = &self.entries[*i];
         let dim = Style::default().fg(Color::DarkGray);
-        let block = Block::default()
-            .borders(Borders::ALL)
-            .title(format!(" Plan · @{} · #{} ", e.who, e.post))
-            .title_bottom(Line::styled(hint(" ↑↓ line · Enter notes it · a approve · b send back · Esc closes ", area.width), dim));
+        // while a note is written its field says its keys; the panel's
+        // would say Esc closes it, and Esc drops the note
+        let keys = if self.noting.is_some() { "" } else { " ↑↓ line · Enter notes it · a approve · b send back · Esc closes " };
+        let block =
+            Block::default().borders(Borders::ALL).title(format!(" Plan · @{} · #{} ", e.who, e.post)).title_bottom(Line::styled(hint(keys, area.width), dim));
         f.render_widget(Clear, area);
         let inner = block.inner(area);
         f.render_widget(block, area);
@@ -364,6 +366,7 @@ impl App {
             let indent = &l[..l.len() - l.trim_start().len()];
             wrap(l.trim_start(), width.saturating_sub(indent.chars().count()).max(1)).into_iter().map(|r| format!("{indent}{r}")).collect()
         };
+        let back = self.noting.as_ref().is_some_and(|n| n.0 == Self::PLAN_BACK);
         let mut lines = Vec::new();
         let (mut at, mut end) = (0, 0);
         for (n, text) in tsp::plan_rows(&e.detail).into_iter().enumerate() {
@@ -375,7 +378,8 @@ impl App {
             for l in text.lines().filter(|l| !(code && l.trim_start().starts_with("```"))) {
                 for r in rows(l, code) {
                     let mut line = Line::styled(format!(" {r}"), if code { Style::default().fg(Color::Cyan) } else { Style::default() });
-                    if n == row {
+                    // why it goes back is the whole plan's: no line shows picked
+                    if n == row && !back {
                         line = line.patch_style(Modifier::REVERSED);
                     }
                     lines.push(line);

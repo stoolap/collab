@@ -3864,6 +3864,11 @@ fn a_plan_post_opens_to_note_its_rows_and_answer_in_one_post() {
     for c in "smaller".chars() {
         app.key(KeyEvent::from(KeyCode::Char(c)));
     }
+    // the why shows once, in the field: the composer sends nothing to the
+    // group meanwhile, and the panel's Esc closes is not said
+    let s = draw(&mut app);
+    assert_eq!(s.matches("smaller").count(), 1, "{s}");
+    assert!(!s.contains("⏎ Send") && !s.contains("everyone") && !s.contains("Esc closes"), "{s}");
     app.key(KeyEvent::from(KeyCode::Enter));
     let mut recent = Vec::new();
     app.hub.write(|s| s.recent(1, &mut recent)).unwrap();

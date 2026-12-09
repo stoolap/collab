@@ -6,12 +6,11 @@ key Up
 settle 1
 key Return
 wait 300
-shot open
 key b
-wait 1000
-key Right
 wait 1000
 shot empty
 type "Split it: the lexer first, the parser once it is merged"
-wait 300
+wait 1000
+key End
+wait 1000
 shot typed
