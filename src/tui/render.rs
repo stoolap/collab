@@ -453,8 +453,8 @@ pub(super) fn stale(root: &Path) -> Option<&'static str> {
     if running.to_string_lossy().ends_with(" (deleted)") || replaced {
         // a release the update installed says which
         static RELEASE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-        return Some(match crate::update::INSTALLED.get() {
-            Some(&v) => RELEASE.get_or_init(|| format!("collab {} installed: /restart", crate::update::shown(v))),
+        return Some(match crate::cli::update::INSTALLED.get() {
+            Some(&v) => RELEASE.get_or_init(|| format!("collab {} installed: /restart", crate::cli::update::shown(v))),
             None => "New build: /restart",
         });
     }

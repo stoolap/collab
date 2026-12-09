@@ -13,7 +13,7 @@
 // limitations under the License.
 
 pub mod agents;
-pub mod doctor;
+pub mod cli;
 pub mod harness;
 pub mod hub;
 pub mod ipc;
@@ -26,11 +26,9 @@ pub mod prompt;
 pub mod rules;
 pub mod server;
 pub mod shell;
-pub mod shim;
 pub mod store;
 pub mod text;
 pub mod tui;
-pub mod update;
 
 /// Allocations so far, in tests: a cost test counts them run alone.
 #[cfg(test)]

@@ -1211,10 +1211,10 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
     watch_sign_in(tx.clone(), SIGN_EVERY, || (harness::sign_in::Provider::Codex.changed_at(), harness::openai::api_key::changed_at()))?;
     // a newer release, installed in the background, hourly till one is:
     // the restart seg then offers it
-    if crate::update::automatic() {
+    if crate::cli::update::automatic() {
         thread::Builder::new().name("update".into()).spawn(|| {
             loop {
-                match crate::update::once() {
+                match crate::cli::update::once() {
                     Ok(Some(_)) => break,
                     Ok(None) => {}
                     Err(e) => crate::log!("collab: update: {e}"),
@@ -1418,7 +1418,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
     }
     // the first start on a newer release: its notes, once
     let version = app.paths.data.join(VERSION_FILE);
-    if let Some((head, notes)) = std::fs::read_to_string(&version).ok().and_then(|last| crate::update::news(&last, crate::update::notes)) {
+    if let Some((head, notes)) = std::fs::read_to_string(&version).ok().and_then(|last| crate::cli::update::news(&last, crate::cli::update::notes)) {
         app.update_notice("news", head, notes);
     }
     let _ = std::fs::write(&version, env!("CARGO_PKG_VERSION"));

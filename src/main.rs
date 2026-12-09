@@ -16,9 +16,10 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use collab::agents::Options;
+use collab::cli::shim;
 use collab::hub::valid_name;
 use collab::paths::Paths;
-use collab::{server, shim, tui};
+use collab::{server, tui};
 
 fn login_api_key() -> std::io::Result<()> {
     use crossterm::{event, terminal};
@@ -397,8 +398,8 @@ fn main() -> ExitCode {
 
 /// `collab update`: the newest release installed, or this one said to be it.
 fn update() -> std::io::Result<()> {
-    let (a, b, c) = collab::update::current();
-    match collab::update::once().map_err(bad)? {
+    let (a, b, c) = collab::cli::update::current();
+    match collab::cli::update::once().map_err(bad)? {
         Some((x, y, z)) => println!("collab {x}.{y}.{z} is installed; a running collab offers its restart"),
         None => println!("collab {a}.{b}.{c} is the newest release"),
     }
@@ -411,7 +412,7 @@ fn doctor(dir: &str) -> std::io::Result<()> {
     if !Path::new(dir).is_dir() {
         return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("collab: {dir} is not a directory")));
     }
-    match collab::doctor::run(Path::new(dir))? {
+    match collab::cli::doctor::run(Path::new(dir))? {
         true => Ok(()),
         false => Err(bad("something above stops collab; its fix is beside it".into())),
     }

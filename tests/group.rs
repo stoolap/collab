@@ -18,10 +18,11 @@ use std::sync::{Arc, Barrier};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use collab::cli::shim;
 use collab::hub::Hub;
 use collab::ipc::{self, Stream};
 use collab::paths::Paths;
-use collab::{server, shim};
+use collab::server;
 use serde_json::{Value, json};
 
 struct Group {

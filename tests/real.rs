@@ -27,8 +27,9 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use collab::agents::{Agent, AgentEvent, Options};
+use collab::cli::shim;
 use collab::paths::Paths;
-use collab::{server, shim};
+use collab::server;
 use serde_json::Value;
 
 fn main() {

@@ -179,8 +179,8 @@ impl App {
 
     /// The release the background update installed, said once in the stream.
     pub(super) fn announce_update(&mut self) {
-        if let Some(v) = crate::update::announce() {
-            self.update_notice("update", format!("Update installed · collab {} is ready: /restart to use it", crate::update::shown(v)), String::new());
+        if let Some(v) = crate::cli::update::announce() {
+            self.update_notice("update", format!("Update installed · collab {} is ready: /restart to use it", crate::cli::update::shown(v)), String::new());
         }
     }
 

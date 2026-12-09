@@ -29,7 +29,7 @@ use tern_sdk::{Input, Session, SurfaceOptions, ui};
 
 use super::signin;
 use super::tsp::Msg;
-use crate::doctor::{ClaudeStatus, probe_claude};
+use crate::cli::doctor::{ClaudeStatus, probe_claude};
 use crate::harness::openai::auth::{self, Credential};
 use crate::harness::sign_in::{Model, Provider};
 

@@ -22,8 +22,8 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
+use super::update;
 use crate::paths::Paths;
-use crate::update;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Mark {
@@ -328,7 +328,7 @@ fn table_rows(paths: &Paths, runs: bool) -> Result<Vec<(String, i64)>, String> {
         let db = stoolap::Database::open(&paths.dsn).map_err(|e| e.to_string())?;
         return crate::store::table_rows(&db).map_err(|e| e.to_string());
     }
-    let out = crate::shim::ask(paths, "doctor", "tables", "", "").map_err(|e| e.to_string())?;
+    let out = super::shim::ask(paths, "doctor", "tables", "", "").map_err(|e| e.to_string())?;
     Ok(out.lines().filter_map(|l| l.rsplit_once(' ')).filter_map(|(t, n)| Some((t.to_owned(), n.parse().ok()?))).collect())
 }
 

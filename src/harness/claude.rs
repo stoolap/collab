@@ -140,7 +140,7 @@ fn ask_login(cmd: Command, name: &str, ix: usize, tx: &Sender<(usize, AgentEvent
     let tx = tx.clone();
     thread::Builder::new().name(format!("login-{name}")).spawn(move || {
         let deadline = std::time::Instant::now() + LOGIN_WAIT;
-        let out = crate::doctor::auth_status(cmd, deadline, &ended);
+        let out = crate::cli::doctor::auth_status(cmd, deadline, &ended);
         if ended.load(Ordering::Relaxed) {
             return;
         }
