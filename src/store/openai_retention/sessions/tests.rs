@@ -2,6 +2,7 @@ use super::*;
 
 const OLD: &str = "openai-a-1";
 const OLD2: &str = "native-b-1";
+const NONCANONICAL: [&str; 6] = ["thread~openai--1", "openai-+a-1", "thread~openai-+1", "openai-A-1", "openai-a-01", "native-0b-1"];
 
 fn store() -> Database {
     let db = Database::open_in_memory().unwrap();
@@ -65,9 +66,10 @@ fn preview_protects_each_return_path_and_uses_both_clocks() {
     assert_eq!(p[1].rows, [1, 1, 1]);
     assert_eq!(p[1].bytes, 3 * OLD.len() + "{\"x\":\"ş\"}keep ü[]cshelldoneok".len());
     db.execute(SESSION_UPSERT, (OLD, 9_i64, 4_i64, 3_i64, 2_i64, cut)).unwrap();
-    assert!(candidate(&db, OLD, cut).unwrap().is_none());
+    let protected = Protected::read(&db).unwrap();
+    assert!(candidate(&db, &protected, OLD, cut).unwrap().is_none());
     request(&db, OLD2, cut);
-    assert!(candidate(&db, OLD2, cut).unwrap().is_none());
+    assert!(candidate(&db, &protected, OLD2, cut).unwrap().is_none());
 }
 
 #[test]
@@ -78,11 +80,20 @@ fn recheck_and_failed_commit_keep_the_whole_session() {
     let (p, _) = previews(&db, cut()).unwrap();
     let store = Session::new(db.clone()).unwrap();
     store.save_session("ann", OLD, None).unwrap();
-    assert!(remove(&db, &p[0], |_| panic!("protected session reached commit")).is_err());
+    let protected = Protected::read(&db).unwrap();
+    assert!(remove(&db, &protected, &p[0], |_| panic!("protected session reached commit")).is_err());
     store.forget_session("ann").unwrap();
-    assert!(remove(&db, &p[0], |_| Err(stoolap::Error::internal("injected failure"))).is_err());
+    assert!(store.web_offer("login", OLD).unwrap());
+    let protected = Protected::read(&db).unwrap();
+    assert!(remove(&db, &protected, &p[0], |_| panic!("pending web test reached commit")).is_err());
+    store.web_took("login").unwrap();
+    let protected = Protected::read(&db).unwrap();
+    store.call_started(OLD, "late", "shell").unwrap();
+    assert!(remove(&db, &protected, &p[0], |_| panic!("started call reached commit")).is_err());
+    db.execute("DELETE FROM calls WHERE session = $1 AND call = 'late'", (OLD,)).unwrap();
+    assert!(remove(&db, &protected, &p[0], |_| Err(stoolap::Error::internal("injected failure"))).is_err());
     assert_eq!(counts(&db, OLD), [1; 3]);
-    remove(&db, &p[0], |_| Ok(())).unwrap();
+    remove(&db, &protected, &p[0], |_| Ok(())).unwrap();
     assert_eq!(counts(&db, OLD), [0; 3]);
 }
 
@@ -119,7 +130,8 @@ fn stopped_process_leaves_an_entire_session_and_retry_finishes() {
         if phase == "before" {
             stop();
         }
-        remove(&db, &p[0], |_| if phase == "inside" { stop() } else { Ok(()) }).unwrap();
+        let protected = Protected::read(&db).unwrap();
+        remove(&db, &protected, &p[0], |_| if phase == "inside" { stop() } else { Ok(()) }).unwrap();
         stop();
     }
     for phase in ["before", "inside", "after"] {
@@ -163,6 +175,7 @@ fn per_session_deletes_use_the_existing_indexes() {
     for (table, expected) in TABLES.into_iter().zip(["Index openai_items_session", "Index openai_prompts_session", "CompositeIndex calls_key"]) {
         crate::store::openai_plans::check(&db, table, &delete_rows(table), (OLD,), expected, false);
     }
+    crate::store::openai_plans::check(&db, "started call guard", STARTED, (OLD,), "CompositeIndex calls_key", false);
 }
 
 #[test]
@@ -176,6 +189,10 @@ fn preview_and_backup_precede_delete_and_accounting_does_not_change() {
     let at = old();
     request(&db, OLD, at);
     request(&db, OLD2, at);
+    for id in NONCANONICAL {
+        content(&db, id);
+        request(&db, id, at);
+    }
     let store = Session::new(db.clone()).unwrap();
     store.save_session("ann", OLD2, None).unwrap();
     assert!(store.web_offer("known-login", OLD).unwrap());
@@ -204,7 +221,11 @@ fn preview_and_backup_precede_delete_and_accounting_does_not_change() {
     let usage = task();
     let mut out = Vec::new();
     run(&db, &paths, false, &mut out, |_| panic!("preview asks for confirmation")).unwrap();
-    assert!(String::from_utf8_lossy(&out).contains(&format!("Session {OLD:?}, member \"ann\", last request {at}: 1 items, 1 prompts, 1 calls")));
+    let preview = String::from_utf8_lossy(&out);
+    assert!(preview.contains(&format!("Session {OLD:?}, member \"ann\", last request {at}: 1 items, 1 prompts, 1 calls")));
+    for id in NONCANONICAL {
+        assert!(!preview.contains(id), "noncanonical candidate: {preview}");
+    }
     let mut report = tempfile::NamedTempFile::new().unwrap();
     let report_path = report.path().to_owned();
     run(&db, &paths, true, report.as_file_mut(), |out| {
@@ -217,6 +238,9 @@ fn preview_and_backup_precede_delete_and_accounting_does_not_change() {
     .unwrap();
     assert_eq!(counts(&db, OLD), [0; 3]);
     assert_eq!(counts(&db, OLD2), [1; 3]);
+    for id in NONCANONICAL {
+        assert_eq!(counts(&db, id), [1; 3], "{id}");
+    }
     assert_eq!(keep, preserved(&db));
     assert_eq!(store.api_spend().unwrap(), spend);
     assert_eq!(task(), usage);

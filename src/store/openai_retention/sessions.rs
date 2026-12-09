@@ -5,9 +5,9 @@ use std::collections::BTreeSet;
 
 const KEEP_DAYS: i64 = 90;
 const TABLES: [&str; 3] = ["openai_items", "openai_prompts", "calls"];
-const HELD: &str = "SELECT 1 FROM sessions WHERE session IN ($1, $2) OR origin IN ($1, $2) LIMIT 1";
+const HELD: &str = "SELECT session, origin FROM sessions";
 const STARTED: &str = "SELECT 1 FROM calls WHERE session = $1 AND status = 'started' LIMIT 1";
-const WEB_TRYING: &str = "SELECT 1 FROM openai_web WHERE session = $1 AND state = 'trying' LIMIT 1";
+const WEB_TRYING: &str = "SELECT session FROM openai_web WHERE state = 'trying'";
 
 #[cfg(test)]
 mod tests;
@@ -20,6 +20,31 @@ struct Candidate {
     bytes: usize,
 }
 
+struct Protected {
+    held: BTreeSet<String>,
+    web: BTreeSet<String>,
+}
+
+impl Protected {
+    /// These tables are not indexed by session. Read each once per phase
+    /// under the offline lock, not once per candidate.
+    fn read(db: &Database) -> Result<Self> {
+        fn ids(mut rows: Rows) -> Result<BTreeSet<String>> {
+            let mut ids = BTreeSet::new();
+            while rows.advance() {
+                ids.extend(rows.current_row().iter().filter_map(Value::as_str).map(str::to_owned));
+            }
+            rows.error().map_or(Ok(ids), Err)
+        }
+
+        Ok(Self { held: ids(db.query(HELD, ())?)?, web: ids(db.query(WEB_TRYING, ())?)? })
+    }
+
+    fn has(&self, id: &str, root: &str) -> bool {
+        self.held.contains(id) || self.held.contains(root) || self.web.contains(id)
+    }
+}
+
 fn select_rows(table: &str) -> String {
     format!("SELECT * FROM {table} WHERE session = $1 ORDER BY id")
 }
@@ -28,20 +53,26 @@ fn delete_rows(table: &str) -> String {
     format!("DELETE FROM {table} WHERE session = $1")
 }
 
+fn canonical_hex(part: &str) -> bool {
+    !part.is_empty() && !part.starts_with('0') && part.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 // Bare Codex IDs can come back through rollout import. Only local IDs
 // with the generated time and PID, or named archives, can expire here.
 fn archive(id: &str) -> Option<(&str, Option<At>)> {
     if let Some((root, stamp)) = id.rsplit_once("~openai-") {
-        if root.is_empty() || root.contains('~') {
+        if root.is_empty() || root.contains('~') || !canonical_hex(stamp) {
             return None;
         }
         return Some((root, Some(At::from_timestamp_nanos(i64::from_str_radix(stamp, 16).ok()?))));
     }
     let local = id.strip_prefix("openai-").or_else(|| id.strip_prefix("native-"))?;
     let (stamp, pid) = local.split_once('-')?;
-    if i64::from_str_radix(stamp, 16).ok()? <= 0 || u32::from_str_radix(pid, 16).ok()? == 0 {
+    if !canonical_hex(stamp) || !canonical_hex(pid) {
         return None;
     }
+    i64::from_str_radix(stamp, 16).ok()?;
+    u32::from_str_radix(pid, 16).ok()?;
     Some((id, None))
 }
 
@@ -51,6 +82,7 @@ fn any(mut rows: Rows) -> Result<bool> {
 }
 
 fn previews(db: &Database, cut: At) -> Result<(Vec<Candidate>, usize)> {
+    let protected = Protected::read(db)?;
     let mut ids = BTreeSet::new();
     for table in TABLES {
         for row in db.query(&format!("SELECT DISTINCT session FROM {table}"), ())? {
@@ -60,7 +92,7 @@ fn previews(db: &Database, cut: At) -> Result<(Vec<Candidate>, usize)> {
     let mut kept = 0;
     let mut candidates = Vec::new();
     for id in ids {
-        match candidate(db, &id, cut)? {
+        match candidate(db, &protected, &id, cut)? {
             Some((last, member)) => {
                 let mut p = Candidate { id, member, last, rows: [0; 3], bytes: 0 };
                 for (i, table) in TABLES.into_iter().enumerate() {
@@ -81,12 +113,11 @@ fn previews(db: &Database, cut: At) -> Result<(Vec<Candidate>, usize)> {
     Ok((candidates, kept))
 }
 
-fn candidate(db: &Database, id: &str, cut: At) -> Result<Option<(At, Option<String>)>> {
+fn candidate(db: &Database, protected: &Protected, id: &str, cut: At) -> Result<Option<(At, Option<String>)>> {
     let Some((root, archived_at)) = archive(id) else { return Ok(None) };
     if archived_at.is_some_and(|at| at >= cut)
-        || any(db.query(HELD, (id, root))?)?
+        || protected.has(id, root)
         || any(db.query(STARTED, (id,))?)?
-        || any(db.query(WEB_TRYING, (id,))?)?
         || any(db.query("SELECT 1 FROM openai_requests WHERE session = $1 AND at IS NULL LIMIT 1", (id,))?)?
     {
         return Ok(None);
@@ -127,11 +158,11 @@ fn compare(source: &Database, restored: &Database, candidates: &[Candidate]) -> 
     Ok(())
 }
 
-fn remove(db: &Database, p: &Candidate, before_commit: impl FnOnce(&mut ApiTransaction) -> Result<()>) -> Result<()> {
+fn remove(db: &Database, protected: &Protected, p: &Candidate, before_commit: impl FnOnce(&mut ApiTransaction) -> Result<()>) -> Result<()> {
     let id = p.id.as_str();
     let Some((root, _)) = archive(id) else { return Err(stoolap::Error::internal("not a local OpenAI session")) };
     let mut tx = db.begin()?;
-    if any(tx.query(HELD, (id, root))?)? || any(tx.query(STARTED, (id,))?)? || any(tx.query(WEB_TRYING, (id,))?)? {
+    if protected.has(id, root) || any(tx.query(STARTED, (id,))?)? {
         return Err(stoolap::Error::internal(format!("session {id:?} is now protected")));
     }
     // The offline lock keeps request times fixed. Completed web rows record
@@ -180,10 +211,11 @@ pub fn run(db: &Database, paths: &Paths, apply: bool, out: &mut dyn Write, confi
         writeln!(out, "No sessions removed. The backup remains.")?;
         return Ok(());
     }
+    let protected = Protected::read(db).map_err(io::Error::other)?;
     for p in &candidates {
         writeln!(out, "Removing session {:?}.", p.id)?;
         out.flush()?;
-        remove(db, p, |_| Ok(())).map_err(io::Error::other)?;
+        remove(db, &protected, p, |_| Ok(())).map_err(io::Error::other)?;
     }
     if store.api_spend().map_err(io::Error::other)? != spend {
         return Err(io::Error::other(format!("Spend changed after session retention; backup: {}", backup.display())));
