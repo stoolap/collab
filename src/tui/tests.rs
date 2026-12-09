@@ -1296,18 +1296,19 @@ fn a_claude_member_s_api_dollars_are_kept_apart_across_a_restart() {
     start(&mut app);
     login(&mut app, Paid::Api);
     end(&mut app, 2.0);
-    assert_eq!(shown(&app), ("$2.00 · API".into(), "Claude API · $0.00".into()));
+    // newly on the API: its $2.00 from before are not the API's (task 1119)
+    assert_eq!(shown(&app), ("$0.00 API".into(), "Claude API · $0.00".into()));
     // the API as it starts and ends: its $1.50
     start(&mut app);
     end(&mut app, 3.5);
     let before = shown(&app);
-    assert_eq!(before, ("$3.50 · $1.50 API".into(), "Claude API · $1.50".into()));
+    assert_eq!(before, ("$1.50 API".into(), "Claude API · $1.50".into()));
     // the plan and the API again in one turn: none
     start(&mut app);
     login(&mut app, Paid::Plan);
     login(&mut app, Paid::Api);
     end(&mut app, 4.0);
-    assert_eq!(shown(&app), ("$4.00 · $1.50 API".into(), "Claude API · $1.50".into()));
+    assert_eq!(shown(&app), ("$1.50 API".into(), "Claude API · $1.50".into()));
     // a turn on another provider writes NULL, and the Claude total holds
     app.agents[0].harness = harness::Kind::OpenAi;
     start(&mut app);
@@ -1334,7 +1335,7 @@ fn a_claude_member_s_api_dollars_are_kept_apart_across_a_restart() {
     app.agents[0].carry(&turns, base);
     app.agents[0].api_spent = api;
     // its route not known yet: no API dollars on its row
-    assert_eq!(shown(&app), ("$4.00".into(), "Claude API · $1.50".into()));
+    assert_eq!(shown(&app), ("login not known".into(), "Claude API · $1.50".into()));
     // its new process's first turn starts before its init: none, though
     // its end starts the compaction asked in it, on the key; the next turn
     // on its key adds its $1.00
@@ -1343,21 +1344,24 @@ fn a_claude_member_s_api_dollars_are_kept_apart_across_a_restart() {
     app.agents[0].compact().unwrap();
     end(&mut app, 5.0);
     assert!(app.agents[0].compacting);
-    assert_eq!(shown(&app), ("$5.00 · $1.50 API".into(), "Claude API · $1.50".into()));
+    assert_eq!(shown(&app), ("$1.50 API".into(), "Claude API · $1.50".into()));
     end(&mut app, 5.0);
     start(&mut app);
     end(&mut app, 6.0);
-    assert_eq!(shown(&app), ("$6.00 · $2.50 API".into(), "Claude API · $2.50".into()));
+    assert_eq!(shown(&app), ("$2.50 API".into(), "Claude API · $2.50".into()));
     // back on the plan between turns: the plan's turn adds none
     init(&mut app, "none");
     login(&mut app, Paid::Plan);
     start(&mut app);
     end(&mut app, 7.0);
-    // on the plan its row names the plan and no API dollars (task 1119)
-    assert_eq!(shown(&app), ("$7.00 · plan".into(), "Claude API · $2.50".into()));
+    // on the plan its row names the plan and no dollars (task 1119)
+    assert_eq!(shown(&app), ("Claude plan".into(), "Claude API · $2.50".into()));
     // on the API again: the kept dollars come back
     init(&mut app, "ANTHROPIC_API_KEY");
-    assert_eq!(shown(&app), ("$7.00 · $2.50 API".into(), "Claude API · $2.50".into()));
+    assert_eq!(shown(&app), ("$2.50 API".into(), "Claude API · $2.50".into()));
+    // a wrapper pick is not a Claude member: no route, no dollars
+    app.agents[0].harness = harness::Kind::Wrapper;
+    assert_eq!(app.spend_member_value(&app.agents[0]), "login not known");
 }
 
 /// When a task's earlier owner's part ends, in a_task_given_back_* .
@@ -2824,7 +2828,8 @@ fn spend_draws_the_costs_the_limits_and_who_worked_when() {
     }
     let bob = text.lines().find(|row| row.contains("@bob · 95% · 190k of 200k tokens")).unwrap();
     let alice = text.lines().find(|row| row.contains("@alice · 41% · 82k of 200k tokens")).unwrap();
-    assert!(bob.contains("$2.20") && alice.contains("$4.90 + plan"), "{text}");
+    // on a plan a row names it, no dollars (task 1119)
+    assert!(bob.contains("Claude plan") && alice.contains("ChatGPT plan") && !alice.contains('$'), "{text}");
     let value_end = |row: &str| Span::raw(row.trim_end_matches('│').trim_end()).width();
     assert_eq!(value_end(bob), value_end(alice));
     assert!(text.find(alice).unwrap() < text.find("Manage ChatGPT usage").unwrap(), "{text}");
@@ -2911,12 +2916,15 @@ fn spend_and_members_keep_api_estimates_and_limits_away_from_plan_usage() {
     assert!(members.contains("· API") && !members.contains("ChatGPT usage"), "{members}");
     app.panel = Some((Panel::Spend, 0));
     let text = draw(&app);
-    for want in ["│OpenAI   ", "OpenAI API · at least $0.11", "$90.29 + $0.11 API", "API · price unknown", "17 left", "long-context surcharge"] {
+    for want in ["│OpenAI   ", "OpenAI API · at least $0.11", " $0.11 API", "API · price unknown", "17 left", "long-context surcharge"] {
         assert!(text.contains(want), "{want}: {text}");
     }
     // earlier plan requests do not keep the plan row: every member is on
     // the key now (task 1100)
+    // and on the key a row has the key's dollars only, not ann's $90.29
     assert!(!text.contains("ChatGPT plan") && !text.contains("Manage ChatGPT usage") && !text.contains("91%"), "{text}");
+    let ann = text.lines().find(|r| r.contains("@ann ·")).unwrap();
+    assert!(ann.contains("$0.11 API") && !ann.contains("$90.29"), "{text}");
     // the key's limits once, read as words, from whichever member sent the newest
     let newer = ApiLimits {
         tokens: ApiLimit { limit: Some(1_000_000), remaining: Some(962_537), reset: Some(Duration::from_millis(2247)) },
@@ -2943,21 +2951,29 @@ fn spend_and_members_keep_api_estimates_and_limits_away_from_plan_usage() {
     ledger.record("bob", Total { api: Estimate::default(), plan_requests: 1 });
     assert_eq!(app.spend_member_value(&app.agents[1]), "API · price unknown");
     ledger.record("ann", Total { api: Estimate::count("unknown", 1, [100, 0, 10], 100), plan_requests: 0 });
-    assert_eq!(app.spend_member_value(&app.agents[0]), "$90.29 + at least $0.11 API · 1 unpriced");
+    assert_eq!(app.spend_member_value(&app.agents[0]), "at least $0.11 API · 1 unpriced");
 
     // back on the plan: the plan's row and limits, no API dollars though
-    // some are kept (task 1119)
+    // some are kept, nor the member's other dollars (task 1119)
     app.hub.api_spend.select_api(false);
     let plan = draw(&app);
-    for want in ["ChatGPT plan · subscription", "91%", "$90.29 + plan", "Manage ChatGPT usage"] {
+    for want in ["ChatGPT plan · subscription", "91%", "Manage ChatGPT usage"] {
         assert!(plan.contains(want), "{want}: {plan}");
     }
-    for not in ["OpenAI API", "API ·", "List-price", "long-context"] {
+    assert_eq!(app.spend_member_value(&app.agents[0]), "ChatGPT plan");
+    let ann = plan.lines().find(|r| r.contains("@ann ·")).unwrap();
+    assert!(ann.contains("ChatGPT plan") && !ann.contains('$'), "{plan}");
+    for not in ["OpenAI API", "API ·", "List-price", "long-context", "$0.11"] {
         assert!(!plan.contains(not), "{not}: {plan}");
     }
     // on the key again: the kept dollars come back
     app.hub.api_spend.select_api(true);
     assert!(draw(&app).contains("OpenAI API · at least $0.11 · 2 unpriced"));
+    assert_eq!(app.spend_member_value(&app.agents[0]), "at least $0.11 API · 1 unpriced");
+    // a member on the key with no request yet: $0.00, not an unpriced one
+    let mut cat = Agent::new("cat", app.paths.root.clone(), None, None);
+    cat.harness = harness::Kind::OpenAi;
+    assert_eq!(app.spend_member_value(&cat), "$0.00 API");
 
     // no OpenAI member and no key: no OpenAI section
     app.hub.api_spend.select_api(false);
@@ -2988,7 +3004,7 @@ fn spend_sorts_all_members_and_the_arrow_keys_open_their_counts() {
     assert_eq!(names, ["claude", "fable", "opus", "astra", "luna", "sol"]);
     assert_eq!(spend_context(&app.agents[2]), "context unknown");
     assert_eq!(spend_context(&app.agents[4]), "compacted · 500k tokens");
-    assert_eq!(app.spend_member_value(&app.agents[0]), "$90.29 + plan");
+    assert_eq!(app.spend_member_value(&app.agents[0]), "ChatGPT plan");
     assert_eq!(app.spend_member_value(&app.agents[4]), "ChatGPT plan");
     app.panel = Some((Panel::Spend, 0));
     app.key(KeyEvent::from(KeyCode::Right));

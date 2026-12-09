@@ -274,6 +274,8 @@ pub(super) const CLAUDE_PLAN: &str = "Claude plan · subscription";
 /// Spend's Claude line before the members said how they pay, or when they
 /// pay differently: it shows no plan nor API figures (task 1119).
 pub(super) const CLAUDE_ROUTE_UNKNOWN: &str = "Login not known yet: no plan or API figures";
+/// A member's Spend value while its route is not known (task 1119).
+pub(super) const SPEND_ROUTE_UNKNOWN: &str = "login not known";
 
 /// Spend's line of the dollars the Claude members spent on the API, from
 /// their turns kept since task 1112.
@@ -370,42 +372,38 @@ impl App {
         [("OpenAI", openai), ("Claude", claude)]
     }
 
-    /// A member's one Spend value: what it spent, then how it pays now, as
-    /// "$90.29 · API", "$9.10 · $6.40 API", "$6.40 API", "$90.29 · plan",
-    /// "$90.29 + plan", "$1.20 API", "API · price unknown",
-    /// "at least $1.20 API · 1 unpriced" or "ChatGPT plan"; on a plan no API
-    /// dollars, and a route not known says neither (tasks 1058, 1119).
+    /// A member's one Spend value, of the route it pays by now only: "Claude
+    /// plan" or "ChatGPT plan" on a plan; on the API the dollars kept for it,
+    /// as "$6.40 API", "$0.00 API", "<$0.01 API", "API · price unknown" or
+    /// "at least $1.20 API · 1 unpriced"; a route not known says neither.
+    /// An earlier route's dollars stay kept and come back with it (tasks
+    /// 1058, 1119).
     pub(super) fn spend_member_value(&self, a: &Agent) -> String {
-        if a.harness != harness::Kind::OpenAi {
-            // Claude Code's own dollars, sessions before included, then
-            // what of them its turns kept since task 1112 paid the API
-            let (cost, api) = (a.cost(), a.api_spent);
-            return match claude_paid(a) {
-                Paid::Api if api >= 0.005 && cost - api < 0.005 => format!("${api:.2} API"),
-                Paid::Api if api >= 0.005 => format!("${cost:.2} · ${api:.2} API"),
-                Paid::Api => format!("${cost:.2} · API"),
-                Paid::Plan => format!("${cost:.2} · plan"),
-                _ => format!("${cost:.2}"),
-            };
-        }
-        let cost = (a.cost() >= 0.005).then(|| format!("${:.2}", a.cost()));
-        if !self.uses_api(a) {
-            return cost.map_or_else(|| "ChatGPT plan".into(), |cost| format!("{cost} + plan"));
+        match a.harness {
+            harness::Kind::Claude => {
+                return match claude_paid(a) {
+                    // what its turns kept since task 1112 paid the API
+                    Paid::Api => format!("${:.2} API", a.api_spent),
+                    Paid::Plan => "Claude plan".into(),
+                    _ => SPEND_ROUTE_UNKNOWN.into(),
+                };
+            }
+            harness::Kind::Wrapper => return SPEND_ROUTE_UNKNOWN.into(),
+            harness::Kind::OpenAi if !self.uses_api(a) => return "ChatGPT plan".into(),
+            harness::Kind::OpenAi => {}
         }
         let api = self.hub.api_spend.member(&a.name).api;
         let cents = api.whole_cents();
         // with unpriced requests the dollars are a lower bound, never the whole cost
         let least = if api.unpriced > 0 { "at least " } else { "" };
-        let dollars = if api.requests == api.unpriced || (cents == 0 && api.unpriced > 0) {
+        let value = if api.requests == 0 {
+            "$0.00 API".into()
+        } else if api.requests == api.unpriced || (cents == 0 && api.unpriced > 0) {
             "API".into()
         } else if cents == 0 {
             "<$0.01 API".into()
         } else {
             format!("{least}${}.{:02} API", cents / 100, cents % 100)
-        };
-        let value = match cost {
-            Some(cost) => format!("{cost} + {dollars}"),
-            None => dollars,
         };
         match api.unpriced {
             0 => value,

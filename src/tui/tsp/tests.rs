@@ -905,7 +905,8 @@ fn the_spend_seg_opens_what_the_group_spent() {
     assert_eq!(tiles.len(), 1);
     assert_eq!((&tiles[0]["c"][1]["p"]["text"], &tiles[0]["p"]["role"]), (&serde_json::json!("$1.50"), &serde_json::json!("omp.usage.stat")));
     let members = o["c"][1].to_string();
-    assert!(members.contains("@alice") && members.contains("$1.50") && members.contains("130k of 1m tokens"), "{members}");
+    // alice's route is not known: her row has no dollars (task 1119)
+    assert!(members.contains("@alice") && members.contains("login not known") && members.contains("130k of 1m tokens"), "{members}");
     // each merge's group cost and each task's cost: their means, and
     // the merges in task order as a line
     // a cost never counted, $0, is no task's cost
@@ -4438,36 +4439,38 @@ fn spend_says_a_claude_member_on_an_api_key_and_that_its_limits_do_not_come() {
     };
     let row = |text: &str, name: &str| text.lines().find(|r| r.contains(name)).unwrap_or_else(|| panic!("{name}: {text}")).to_owned();
     // both on a key: the API's dollars, and one line for the limits Claude
-    // Code does not send; no plan row nor limit bar (task 1119)
+    // Code does not send; no plan row nor limit bar; a row the API's
+    // dollars only, not its $6.40 and $2.20 from before (task 1119)
     let (text, tern) = draw(["ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY"]);
-    let (claude, bob) = ("$6.40 · API", "$2.20 · API");
-    assert!(row(&text, "@claude ·").contains(claude) && row(&text, "@bob ·").contains(bob), "{text}");
+    let api = "$0.00 API";
+    assert!(row(&text, "@claude ·").contains(api) && row(&text, "@bob ·").contains(api), "{text}");
     for both in [&text, &tern] {
         assert!(both.contains("Claude API · $0.00") && both.contains(CLAUDE_NO_LIMITS), "{both}");
         assert!(!both.contains("5-hour limit") && !both.contains(CLAUDE_PLAN), "{both}");
+        assert!(!both.contains("$6.40") && !both.contains("$2.20"), "{both}");
     }
-    assert!(tern.contains(claude) && tern.contains(bob), "{tern}");
+    assert!(tern.contains(api), "{tern}");
     // a Console login and a key: both the API, as Semih #12313
     let (text, tern) = draw(["console", "ANTHROPIC_API_KEY"]);
-    assert!(row(&text, "@claude ·").contains(claude) && row(&text, "@bob ·").contains(bob), "{text}");
-    assert!(text.contains(CLAUDE_NO_LIMITS) && tern.contains(CLAUDE_NO_LIMITS) && tern.contains(claude), "{text}{tern}");
-    // "none" whose login is not known yet: not called the API
+    assert!(row(&text, "@claude ·").contains(api) && row(&text, "@bob ·").contains(api), "{text}");
+    assert!(text.contains(CLAUDE_NO_LIMITS) && tern.contains(CLAUDE_NO_LIMITS) && tern.contains(api), "{text}{tern}");
+    // "none" whose login is not known yet: neither plan nor API
     let mut app = staged("spend").unwrap();
     app.agents[0].init = Some(crate::agents::Init { key_source: "none".into(), ..Default::default() });
     app.agents[0].login = crate::store::Paid::Unknown;
-    assert_eq!(app.spend_member_value(&app.agents[0]), "$6.40");
+    assert_eq!(app.spend_member_value(&app.agents[0]), "login not known");
     // both on the subscription: the plan row and its limits, no API line;
-    // a row names the plan
+    // a row names the plan, no dollars
     let (text, tern) = draw(["none", "none"]);
-    assert!(row(&text, "@claude ·").contains("$6.40 · plan") && row(&text, "@bob ·").contains("$2.20 · plan"), "{text}");
+    assert!(row(&text, "@claude ·").contains("Claude plan") && row(&text, "@bob ·").contains("Claude plan"), "{text}");
     for both in [&text, &tern] {
         assert!(both.contains(CLAUDE_PLAN) && both.contains("5-hour limit"), "{both}");
-        assert!(!both.contains("Claude API") && !both.contains(CLAUDE_NO_LIMITS), "{both}");
+        assert!(!both.contains("Claude API") && !both.contains(CLAUDE_NO_LIMITS) && !both.contains("$6.40"), "{both}");
     }
     // one on a key, one on the subscription: the section says the route
     // is not known and shows neither; each row its own route
     let (text, tern) = draw(["ANTHROPIC_API_KEY", "none"]);
-    assert!(row(&text, "@claude ·").contains(claude) && row(&text, "@bob ·").contains("$2.20 · plan"), "{text}");
+    assert!(row(&text, "@claude ·").contains(api) && row(&text, "@bob ·").contains("Claude plan"), "{text}");
     for both in [&text, &tern] {
         assert!(both.contains(CLAUDE_ROUTE_UNKNOWN), "{both}");
         for not in ["Claude API", CLAUDE_NO_LIMITS, CLAUDE_PLAN, "5-hour limit"] {
@@ -4530,12 +4533,13 @@ fn spend_puts_each_provider_under_its_heading() {
 #[test]
 fn a_claude_member_moved_to_an_api_key_keeps_its_dollars_apart_from_the_route() {
     // $90 spent on the subscription before a restart, then started on a
-    // key with no request yet: the $90 is not called the key's bill (task 1072)
+    // key with no request yet: the $90 is not called the key's bill (tasks
+    // 1072, 1119)
     let mut app = super::super::staged("spend").unwrap();
     let a = &mut app.agents[0];
     a.carry(&[(90.0, 1000)], Some(90.0));
     a.init = Some(crate::agents::Init { key_source: "ANTHROPIC_API_KEY".into(), ..Default::default() });
-    assert_eq!(app.spend_member_value(&app.agents[0]), "$90.00 · API");
+    assert_eq!(app.spend_member_value(&app.agents[0]), "$0.00 API");
 }
 
 /// What Tern's Spend sheet costs a frame for a group of plan and API
