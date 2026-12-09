@@ -35,7 +35,34 @@ fn git_out(root: &Path, args: &[&str]) -> String {
 }
 
 fn make(paths: &Paths, missing: Missing) -> Result<(), String> {
-    first_commit(&paths.root, &paths.data.join("first-commit.index"), missing, &AtomicBool::new(false))
+    first_commit(&paths.root, missing, &AtomicBool::new(false))
+}
+
+#[test]
+fn a_commit_the_person_made_while_asked_stays_as_it_was() {
+    let (_env, _tmp, paths) = root(NAMED);
+    git_out(&paths.root, &["init", "-q"]);
+    // asked with no commit; the person commits a file before Enter
+    std::fs::write(paths.root.join("file"), "mine").unwrap();
+    git_out(&paths.root, &["add", "file"]);
+    git_out(&paths.root, &["commit", "-q", "-m", "Mine"]);
+    let before = git_out(&paths.root, &["rev-parse", "HEAD", "HEAD^{tree}"]);
+    make(&paths, Missing::Commit).unwrap();
+    assert_eq!(git_out(&paths.root, &["rev-parse", "HEAD", "HEAD^{tree}"]), before);
+    assert_eq!(git_out(&paths.root, &["log", "--format=%s"]), "Mine");
+    assert_eq!(git_out(&paths.root, &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn a_git_that_writes_much_and_fails_says_why_without_esc() {
+    let (_env, _tmp, paths) = root(NAMED);
+    // more than a pipe holds, as a loud hook or signer may write
+    let loud = "alias.loud=!yes 'it failed' | head -c 300000 >&2; exit 1";
+    let (send, got) = std::sync::mpsc::channel();
+    let at = paths.root.clone();
+    thread::spawn(move || send.send(git(&at, &["-c", loud, "loud"], &AtomicBool::new(false))));
+    let error = got.recv_timeout(Duration::from_secs(10)).expect("git waits on its full pipe").unwrap_err();
+    assert!(error.starts_with("it failed"), "{}", &error[..40]);
 }
 
 #[test]
@@ -66,7 +93,6 @@ fn the_first_commit_is_empty_and_main_waits_for_the_review() {
     assert_eq!(git_out(&paths.root, &["log", "--format=%s"]), "Initial commit");
     // what the person staged is still staged, and nothing else changed
     assert_eq!(git_out(&paths.root, &["status", "--porcelain"]), "A  staged.txt\n?? notes.txt".to_owned());
-    assert!(!paths.data.join("first-commit.index").exists());
     assert_eq!(needed(&paths), None);
     // each member on a branch of its own: its commit leaves main as it was
     let ann = crate::runtime::agents::workdir(&paths, "ann");

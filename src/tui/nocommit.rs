@@ -109,15 +109,24 @@ fn untracked(root: &Path, missing: Missing) -> bool {
 }
 
 /// git `args` in `root`, its stdin closed, in a process group of its own
-/// that `stop` kills. Its error is what git wrote.
-fn git(root: &Path, args: &[&str], index: Option<&Path>, stop: &AtomicBool) -> Result<(), String> {
+/// that `stop` kills: what it printed, or its error as git wrote it.
+fn git(root: &Path, args: &[&str], stop: &AtomicBool) -> Result<String, String> {
     let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(root).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
-    if let Some(index) = index {
-        cmd.env("GIT_INDEX_FILE", index);
-    }
+    cmd.arg("-C").arg(root).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = proc::spawn_group(&mut cmd).map_err(|e| format!("git: {e}"))?;
     let pid = child.id();
+    // read while git runs: a full pipe would stop it before it ends
+    let drain = |pipe: Option<Box<dyn io::Read + Send>>| {
+        thread::spawn(move || {
+            let mut said = String::new();
+            if let Some(mut pipe) = pipe {
+                let _ = pipe.read_to_string(&mut said);
+            }
+            said
+        })
+    };
+    let out = drain(child.stdout.take().map(|p| Box::new(p) as _));
+    let err = drain(child.stderr.take().map(|p| Box::new(p) as _));
     let status = loop {
         if stop.load(Ordering::Relaxed) {
             let _ = proc::kill_group(pid);
@@ -132,29 +141,35 @@ fn git(root: &Path, args: &[&str], index: Option<&Path>, stop: &AtomicBool) -> R
         }
     };
     proc::ended(pid);
+    let (out, said) = (out.join().unwrap_or_default(), err.join().unwrap_or_default());
     if status.success() {
-        return Ok(());
-    }
-    let mut said = String::new();
-    if let Some(mut err) = child.stderr.take() {
-        let _ = err.read_to_string(&mut said);
+        return Ok(out.trim().to_owned());
     }
     let said = said.trim();
     Err(if said.is_empty() { format!("git {} failed.", args.join(" ")) } else { said.to_owned() })
 }
 
-/// The repository when `missing` says so, then an empty first commit. It
-/// commits an empty index of its own, so what the person staged stays out
-/// of it and staged (`index`, a file it removes); git signs it as the
-/// person set.
-fn first_commit(root: &Path, index: &Path, missing: Missing, stop: &AtomicBool) -> Result<(), String> {
+/// The repository when `missing` says so, then an empty first commit, made
+/// with no index: what the person staged stays out of it and staged. git
+/// signs it as the person set. A first commit already there, made before or
+/// while this runs, stays as it is: none is made over it.
+fn first_commit(root: &Path, missing: Missing, stop: &AtomicBool) -> Result<(), String> {
     if missing == Missing::Repository {
-        git(root, &["init", "-q"], None, stop)?;
+        git(root, &["init", "-q"], stop)?;
     }
-    let _ = std::fs::remove_file(index);
-    let made = git(root, &["commit", "-q", "--allow-empty", "-m", "Initial commit"], Some(index), stop);
-    let _ = std::fs::remove_file(index);
-    made
+    let head = || git(root, &["rev-parse", "--verify", "-q", "HEAD"], stop).is_ok();
+    if head() {
+        return Ok(());
+    }
+    let tree = git(root, &["mktree"], stop)?;
+    // commit-tree signs only when told to, unlike commit
+    let sign = git(root, &["config", "--type=bool", "commit.gpgSign"], stop).is_ok_and(|s| s == "true");
+    let commit = git(root, &[&["commit-tree", &tree, "-m", "Initial commit"][..], if sign { &["-S"] } else { &[] }].concat(), stop)?;
+    // the empty old value: written only while HEAD has no commit
+    match git(root, &["update-ref", "HEAD", &commit, ""], stop) {
+        Err(_) if head() => Ok(()),
+        r => r.map(drop),
+    }
 }
 
 /// The first commit, made on a thread: dropped, it stops git and waits.
@@ -168,9 +183,9 @@ impl Making {
     fn start(paths: &Paths, missing: Missing) -> io::Result<Self> {
         let stop = Arc::new(AtomicBool::new(false));
         let (send, result) = std::sync::mpsc::channel();
-        let (root, index, check) = (paths.root.clone(), paths.data.join("first-commit.index"), Arc::clone(&stop));
+        let (root, check) = (paths.root.clone(), Arc::clone(&stop));
         let worker = thread::Builder::new().name("first-commit".into()).spawn(move || {
-            let _ = send.send(first_commit(&root, &index, missing, &check));
+            let _ = send.send(first_commit(&root, missing, &check));
         })?;
         Ok(Self { stop, worker: Some(worker), result })
     }
