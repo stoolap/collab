@@ -279,7 +279,7 @@ impl App {
         // shell's end: it works, and what comes for it waits for the turn's end
         let a = &mut self.agents[i];
         if a.status == Status::Idle && matches!(e, AgentEvent::Delta(_) | AgentEvent::Text(_) | AgentEvent::Thinking(_) | AgentEvent::ToolUse { .. }) {
-            a.status = Status::Working;
+            a.works();
             a.since.get_or_insert_with(Instant::now);
         }
         match e {
@@ -578,6 +578,9 @@ impl App {
             AgentEvent::Window(window) => self.agents[i].window = window,
             AgentEvent::TurnEnd { is_error, cost, window, error } => {
                 self.remove_sign_in_waiter(i);
+                // how it paid, before its end sends what waits and so
+                // starts its next turn (task 1112)
+                let api = self.turn_paid_api(i);
                 // a Move Lines allowance is its turn's only
                 crate::move_lines::revoke(&name);
                 // what it was told meanwhile goes now: after this turn's
@@ -659,7 +662,7 @@ impl App {
                 {
                     self.error(format!("could not reach @{name}: {e}"));
                 }
-                self.keep_turn(i);
+                self.keep_turn(i, api);
                 self.costed(&name);
                 self.over_budget(i);
                 // a turn ended since its last failure: that card's Retry and
@@ -839,6 +842,7 @@ impl App {
                     self.error(format!("@{name}'s collab MCP server failed to connect: it cannot read, post or claim; /restart starts it again"));
                 }
                 self.agents[i].init = Some(init);
+                self.agents[i].paid_changed();
                 self.its_model(i);
             }
             AgentEvent::Login(paid, ended) => {
@@ -846,6 +850,7 @@ impl App {
                 // process now running asked for its own
                 if !ended.load(std::sync::atomic::Ordering::Relaxed) {
                     self.agents[i].login = paid;
+                    self.agents[i].paid_changed();
                 }
             }
             // its new conversation knows nothing: it starts as a newcomer
@@ -955,7 +960,8 @@ impl App {
                 // not the next turn, and a done in it is measured now: no
                 // TurnEnd comes for it, and the next turn is not its task's
                 if self.agents[i].used != [0; 4] {
-                    self.keep_turn(i);
+                    let api = self.turn_paid_api(i);
+                    self.keep_turn(i, api);
                 }
                 // a part it gave back in that turn has no price: none came
                 self.end_parts(&name, None, false);

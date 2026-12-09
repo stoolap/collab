@@ -1255,32 +1255,54 @@ fn a_task_s_route_is_collab_s_last_cost_row_s() {
     assert_eq!(paid(&app), None);
 }
 
-/// A Claude member's API dollars are its turns' that paid the API, apart
-/// from the rest, and outlive a restart: a turn over a change of route
-/// and one with no route known add none; a new session's spend after a
+/// A Claude member's API dollars are its turns' that paid the API as they
+/// started and as they ended, apart from the rest, and outlive a restart
+/// and a turn on another provider: a turn whose route is not known as it
+/// starts, or changes in it, adds none; a new session's spend after a
 /// restart adds only what it spent (task 1112).
 #[test]
 fn a_claude_member_s_api_dollars_are_kept_apart_across_a_restart() {
-    let pays = |app: &mut App, s: &str| app.agents[0].init = (!s.is_empty()).then(|| agents::Init { key_source: s.into(), ..Default::default() });
+    use std::sync::{Arc, atomic::AtomicBool};
+    let init = |app: &mut App, s: &str| app.agent_event(0, AgentEvent::Init(agents::Init { key_source: s.into(), ..Default::default() }));
+    let login = |app: &mut App, paid| app.agent_event(0, AgentEvent::Login(paid, Arc::new(AtomicBool::new(false))));
+    let start = |app: &mut App| {
+        app.agents[0].status = Status::Idle;
+        app.tell(0, 0, "[collab] go on".into());
+    };
     let end = |app: &mut App, cost| app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost, window: 0, error: String::new() });
     let shown = |app: &App| {
         let members: Vec<&Agent> = app.agents.iter().collect();
         (app.spend_member_value(&app.agents[0]), claude_api_line(&members))
     };
     let mut app = App::offline(&["alice"]);
-    // no route known yet, then the plan: none of it is the API's
-    pays(&mut app, "");
+    app.agents[0].run_on(Box::new(Suggests(Default::default())));
+    // its first turn starts before its init: no route known
+    start(&mut app);
+    init(&mut app, "none");
     end(&mut app, 1.0);
+    // its login check says the API late, in its next turn: that turn
+    // started Unknown and adds none
+    start(&mut app);
+    login(&mut app, Paid::Api);
     end(&mut app, 2.0);
-    pays(&mut app, "none");
-    end(&mut app, 3.0);
-    assert_eq!(shown(&app), ("$3.00".into(), None));
-    // a key: the turn over the change adds none, the next its $1.50
-    pays(&mut app, "ANTHROPIC_API_KEY");
-    end(&mut app, 4.0);
-    end(&mut app, 5.5);
+    assert_eq!(shown(&app), ("$2.00 · API".into(), None));
+    // the API as it starts and ends: its $1.50
+    start(&mut app);
+    end(&mut app, 3.5);
     let before = shown(&app);
-    assert_eq!(before, ("$5.50 · $1.50 API".into(), Some("Claude API · $1.50".into())));
+    assert_eq!(before, ("$3.50 · $1.50 API".into(), Some("Claude API · $1.50".into())));
+    // the plan and the API again in one turn: none
+    start(&mut app);
+    login(&mut app, Paid::Plan);
+    login(&mut app, Paid::Api);
+    end(&mut app, 4.0);
+    assert_eq!(shown(&app), ("$4.00 · $1.50 API".into(), Some("Claude API · $1.50".into())));
+    // a turn on another provider writes NULL, and the Claude total holds
+    app.agents[0].harness = harness::Kind::OpenAi;
+    start(&mut app);
+    end(&mut app, 4.0);
+    app.agents[0].harness = harness::Kind::Claude;
+    assert_eq!(app.hub.write(|s| s.turn_api("alice")).unwrap(), 1.5);
     // a turn from before the column has NULL, which counts 0
     app.hub.write(|s| s.add_turn("bob", 9.0, 0.0, 0, [0; 4], None)).unwrap();
     assert_eq!(app.hub.write(|s| s.turn_api("bob")).unwrap(), 0.0);
@@ -1290,23 +1312,35 @@ fn a_claude_member_s_api_dollars_are_kept_apart_across_a_restart() {
     all.api_spent = 4.0;
     assert_eq!(app.spend_member_value(&all), "$4.00 API");
     // collab starts again, as its start reads a member back; its resumed
-    // session reports from the session's start, the $5.50 included
+    // session reports from the session's start, the $4.00 included
     let hub = app.hub.clone();
     let mut app = App::offline(&["alice"]);
     app.hub = hub;
+    app.agents[0].run_on(Box::new(Suggests(Default::default())));
     let (turns, base, api) =
         app.hub.write(|s| stoolap::Result::Ok((s.turns("alice", agents::CONTEXTS)?, s.turn_base("alice")?, s.turn_api("alice")?))).unwrap();
     app.agents[0].carry(&turns, base);
     app.agents[0].api_spent = api;
-    pays(&mut app, "ANTHROPIC_API_KEY");
-    assert_eq!(shown(&app), before);
+    assert_eq!(shown(&app), ("$4.00 · $1.50 API".into(), Some("Claude API · $1.50".into())));
+    // its new process's first turn starts before its init: none, though
+    // its end starts the compaction asked in it, on the key; the next turn
+    // on its key adds its $1.00
+    start(&mut app);
+    init(&mut app, "ANTHROPIC_API_KEY");
+    app.agents[0].compact().unwrap();
+    end(&mut app, 5.0);
+    assert!(app.agents[0].compacting);
+    assert_eq!(shown(&app), ("$5.00 · $1.50 API".into(), Some("Claude API · $1.50".into())));
+    end(&mut app, 5.0);
+    start(&mut app);
     end(&mut app, 6.0);
-    assert_eq!(shown(&app), ("$6.00 · $2.00 API".into(), Some("Claude API · $2.00".into())));
-    // back on the plan: the turn over the change and the plan's add none
-    pays(&mut app, "none");
-    end(&mut app, 6.5);
-    end(&mut app, 7.5);
-    assert_eq!(shown(&app), ("$7.50 · $2.00 API".into(), Some("Claude API · $2.00".into())));
+    assert_eq!(shown(&app), ("$6.00 · $2.50 API".into(), Some("Claude API · $2.50".into())));
+    // back on the plan between turns: the plan's turn adds none
+    init(&mut app, "none");
+    login(&mut app, Paid::Plan);
+    start(&mut app);
+    end(&mut app, 7.0);
+    assert_eq!(shown(&app), ("$7.00 · $2.50 API".into(), Some("Claude API · $2.50".into())));
 }
 
 /// When a task's earlier owner's part ends, in a_task_given_back_* .

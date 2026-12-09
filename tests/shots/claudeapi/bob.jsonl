@@ -1,3 +1,4 @@
 {"type":"system","subtype":"init","session_id":"shot-bob","apiKeySource":"ANTHROPIC_API_KEY"}
 {"type":"result","subtype":"success","is_error":false,"total_cost_usd":0.2,"result":"Ready."}
+{"type":"assistant","message":{"content":[{"type":"text","text":"On the key."}]}}
 {"type":"result","subtype":"success","is_error":false,"total_cost_usd":1.4,"result":"On the key."}

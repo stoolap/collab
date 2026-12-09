@@ -398,6 +398,9 @@ pub struct Agent {
     /// Of its dollars, what a Claude member spent on the API in all, from
     /// its turns kept since task 1112.
     pub api_spent: f64,
+    /// How it paid as its turn now running started, Mixed after a change
+    /// in it; none with no turn started (task 1112).
+    pub paid_from: Option<crate::store::Paid>,
     proc: Option<Box<dyn Harness>>,
     /// The session of an earlier process, continued by the next one.
     pub session: Option<String>,
@@ -550,6 +553,7 @@ impl Agent {
             cost_now: 0.0,
             base_unknown: false,
             api_spent: 0.0,
+            paid_from: None,
             proc: None,
         }
     }
@@ -695,7 +699,7 @@ impl Agent {
             }
             Status::Idle => {
                 running(&mut self.proc)?.compact()?;
-                self.status = Status::Working;
+                self.works();
                 self.compacting = true;
                 self.since.get_or_insert_with(Instant::now);
                 // its turn is the compaction: said so, from any program (task 1019)
@@ -725,7 +729,7 @@ impl Agent {
             }
             Status::Idle => {
                 running(&mut self.proc)?.ask_context()?;
-                self.status = Status::Working;
+                self.works();
                 self.context_asked = true;
                 self.since.get_or_insert_with(Instant::now);
                 Ok(())
@@ -747,7 +751,7 @@ impl Agent {
         let turn = harness::Turn { model: self.model.as_deref(), effort: self.effort.as_deref(), planning: self.planning, suggest: suggest.as_deref() };
         running(&mut self.proc)?.send(text, &turn)?;
         self.brief_due = false;
-        self.status = Status::Working;
+        self.works();
         (self.doing, self.doing_since) = (None, None);
         self.since.get_or_insert_with(Instant::now);
         Ok(())
@@ -1073,7 +1077,30 @@ impl Agent {
         // again after a restart is said again
         self.init = None;
         self.login = crate::store::Paid::Unknown;
+        self.paid_from = None;
         Ok(())
+    }
+
+    /// How a Claude Code member pays, as its process's init and its `claude
+    /// auth status` said; Unknown before its start (tasks 1072, 1114).
+    pub fn paid(&self) -> crate::store::Paid {
+        self.init.as_ref().map_or(crate::store::Paid::Unknown, |i| i.paid(self.login))
+    }
+
+    /// Its init or login changed: a turn running that started paying
+    /// otherwise is Mixed (task 1112).
+    pub fn paid_changed(&mut self) {
+        if self.paid_from.is_some_and(|p| p != self.paid()) {
+            self.paid_from = Some(crate::store::Paid::Mixed);
+        }
+    }
+
+    /// Its turn runs: one that starts now keeps how it pays (task 1112).
+    pub fn works(&mut self) {
+        if !matches!(self.status, Status::Working | Status::Asking) {
+            self.paid_from = Some(self.paid());
+        }
+        self.status = Status::Working;
     }
 
     /// What a member starting a conversation is told with its first message:

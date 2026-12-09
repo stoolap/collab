@@ -260,7 +260,7 @@ pub(super) fn resets_at(secs: i64) -> String {
 /// How a Claude Code member pays, as its process's init and its `claude
 /// auth status` said; Unknown before its start (tasks 1072, 1114).
 pub(super) fn claude_paid(a: &Agent) -> Paid {
-    a.init.as_ref().map_or(Paid::Unknown, |i| i.paid(a.login))
+    a.paid()
 }
 
 /// Whether a Claude Code member pays the API: by a key or a Console login.

@@ -125,7 +125,6 @@ impl App {
             given: Vec::new(),
             due: Vec::new(),
             paying: HashMap::new(),
-            turn_paid: HashMap::new(),
             works: 0,
             leaving: Vec::new(),
             assigned: Vec::new(),

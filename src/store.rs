@@ -838,7 +838,9 @@ impl Session {
             )?,
             turns_of: db.prepare("SELECT cost, context FROM turns WHERE name = $1 ORDER BY id DESC LIMIT $2")?,
             turn_base_of: db.prepare("SELECT base FROM turns WHERE name = $1 ORDER BY id DESC LIMIT 1")?,
-            turn_api_of: db.prepare("SELECT api FROM turns WHERE name = $1 ORDER BY id DESC LIMIT 1")?,
+            // a turn on another provider writes NULL: the Claude total
+            // before it holds (task 1112)
+            turn_api_of: db.prepare("SELECT api FROM turns WHERE name = $1 AND api IS NOT NULL ORDER BY id DESC LIMIT 1")?,
             // a turn's spend is its member's spend in all less its turn
             // before, or all of it when that fell (a member removed and
             // added again starts at $0); by the hour, so the days can be the

@@ -596,18 +596,15 @@ impl App {
     }
 
     /// Whether Claude member `i`'s turn that ends paid the API (task
-    /// 1112): only when it paid so at its last turn end and now, with no
-    /// change between; none for another member.
-    fn turn_paid_api(&mut self, i: usize) -> Option<bool> {
-        if self.agents[i].harness != harness::Kind::Claude {
+    /// 1112): only when it paid so as it started and now, with no change
+    /// in it; none for another member. Read before its end can start its
+    /// next turn.
+    pub(super) fn turn_paid_api(&mut self, i: usize) -> Option<bool> {
+        let a = &mut self.agents[i];
+        if a.harness != harness::Kind::Claude {
             return None;
         }
-        let name = self.agents[i].name.clone();
-        let now = self.paid_now(&name);
-        // its first turn end since collab started: its init, from its
-        // process's start, is how the turn paid
-        let was = self.turn_paid.insert(name, now.1).unwrap_or(now.1);
-        Some(now.0 == Paid::Api && was == now.1)
+        Some(a.paid_from.take() == Some(Paid::Api) && a.paid() == Paid::Api)
     }
 
     /// Member `who`'s turn ended (or it had none): each done of its that
@@ -616,8 +613,8 @@ impl App {
     /// it: its spend, its context and what its requests used.
     /// Keeps member i's turn, and adds its spend to today's on the Spend
     /// sheet: the days are read in all only as collab starts (task 1001).
-    pub(super) fn keep_turn(&mut self, i: usize) {
-        let api = self.turn_paid_api(i);
+    /// `api`: whether a Claude member's turn paid the API (turn_paid_api).
+    pub(super) fn keep_turn(&mut self, i: usize, api: Option<bool>) {
         let a = &mut self.agents[i];
         let (spent, base, context, used) = (a.cost(), a.base(), a.context, std::mem::take(&mut a.used));
         let name = &a.name;
