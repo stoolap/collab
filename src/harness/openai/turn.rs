@@ -123,9 +123,7 @@ pub fn send(
             Event::ApiLimits(l) => tried.api_limits = Some(l),
             Event::ApiFailure(mut f) => {
                 // a refusal of the key may quote it
-                if !token.is_empty() {
-                    f.message = f.message.replace(token.as_str(), "[key]");
-                }
+                f.drop_parts_of(&token);
                 f.try_no = tried.tries;
                 tried.api_failures.push(*f);
             }
@@ -187,26 +185,34 @@ pub fn keep(store: &Session, row: &store::Request, got: &mut Result<responses::U
 }
 
 /// Keeps the request as `keep`, and logs its failed API tries: the error
-/// line of the last says where the log is, or that it could not be
-/// written (task 1062, fable #11485).
+/// line of the last names its code, and where the log is or that it could
+/// not be written (task 1062, fable #11485). The row keeps the error's kind.
 fn keep_on(store: &Session, row: &store::Request, got: &mut Result<responses::Usage, Error>, tried: &Tried, start: Instant, change_route: bool) -> Option<i64> {
+    let id = keep_row(store, row, got, tried, start, change_route);
     if !tried.api_failures.is_empty() {
-        let note = match super::failures::write(row, &tried.api_failures) {
+        let log = match super::failures::write(row, &tried.api_failures) {
             Some(path) => format!(" Details: {}", path.display()),
             None => " Collab cannot write the OpenAI API error log.".to_owned(),
         };
-        if tried.api_failures.last().is_some_and(|f| !f.retried)
-            && let Err(Error::Failed(said) | Error::Status(_, said)) = got
-        {
-            said.push_str(&note);
+        if let Some(last) = tried.api_failures.last().filter(|f| !f.retried) {
+            let end = last.note() + &log;
+            match got {
+                Err(Error::Failed(said) | Error::Status(_, said)) => said.push_str(&end),
+                Err(e @ (Error::Bad(_) | Error::Io(_) | Error::Idle)) => *e = Error::Failed(format!("{e}{end}")),
+                _ => {}
+            }
         }
     }
+    id
+}
+
+fn keep_row(store: &Session, row: &store::Request, got: &Result<responses::Usage, Error>, tried: &Tried, start: Instant, change_route: bool) -> Option<i64> {
     let none = responses::Usage::default();
     // a /stop in the wait after a refusal is why it ended, not the
     // refusal's code; the refusal's status stays
     // a compaction's answer is unkept until its summary is the
     // conversation (items_set): a restart before that keeps the context
-    let error = match (&*got, tried.code.as_deref()) {
+    let error = match (got, tried.code.as_deref()) {
         (Ok(_), _) if matches!(row.kind, "compact" | "transition") => Some("unkept"),
         (Ok(_), _) => None,
         (Err(Error::Stopped), _) => Some("stopped"),
@@ -3324,15 +3330,17 @@ pub(super) mod tests {
     }
 
     /// Task 1062: a failed API response is a line of the local log, with
-    /// what the service said of it and no key, prompt or item; its error
-    /// line names its code and the log.
+    /// the codes the service gave and no key, prompt, item or free text of
+    /// the service, which may quote them (astra #11498); its error line
+    /// names its code and the log.
     #[test]
     fn a_failed_api_response_is_logged_without_the_key_or_the_prompt() {
-        let (key, prompt) = ("sk-test-marker-key", "marker-prompt-text");
+        let (key, prompt) = ("sk-test-marker-key", "marker prompt text");
         let home = tempfile::tempdir().unwrap();
         super::super::models::HOME.set(Some(home.path().to_owned()));
         let log = super::super::failures::path().unwrap();
-        let failed = serde_json::json!({"type": "response.failed", "response": {"error": {"code": "rate_limit_exceeded", "message": format!("Rate limit reached; key {key}")}}});
+        let echo = format!("Rate limit reached; key {key}; input {prompt}");
+        let failed = serde_json::json!({"type": "response.failed", "response": {"error": {"code": "rate_limit_exceeded", "message": echo}}});
         let incomplete = serde_json::json!({"type": "response.incomplete", "response": {"incomplete_details": {"reason": "max_output_tokens"}}});
         let refused =
             serde_json::json!({"error": {"code": "rate_limit_exceeded", "type": "tokens", "message": "Rate limit reached", "param": null}}).to_string();
@@ -3340,13 +3348,21 @@ pub(super) mod tests {
         let head = "x-request-id: req-3\r\nx-ratelimit-remaining-tokens: 12\r\nx-ratelimit-reset-tokens: 59s\r\n";
         let busy = r#"{"error":{"code":"server_is_overloaded","type":"server_error","message":"Rate limit reached","param":null}}"#;
         // the connection closes before response.completed
-        let cut = "HTTP/1.1 200 OK\r\nx-request-id: req-5\r\n\r\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"a\"}\n\n";
+        let ended = "HTTP/1.1 200 OK\r\nx-request-id: req-5\r\n\r\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"a\"}\n\n";
+        // ... or before the body its head promised
+        let cut = "HTTP/1.1 200 OK\r\ncontent-length: 500\r\n\r\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"a\"}\n\n";
+        // a service that echoes the request: not JSON, then in each text
+        let echoed = format!("bad request: {echo}");
+        let quoted = serde_json::json!({"error": {"code": key, "type": prompt, "message": echo}}).to_string();
         let (url, seen) = server(vec![
             Some(sse(failed)),
             Some(sse(incomplete)),
             Some(format!("HTTP/1.1 429 Too Many\r\n{head}content-length: {}\r\n\r\n{refused}", refused.len())),
             Some(answer("ok")),
             Some(format!("HTTP/1.1 503 Busy\r\ncontent-length: {}\r\n\r\n{busy}", busy.len())),
+            Some(ended.into()),
+            Some(format!("HTTP/1.1 400 No\r\nx-request-id: {key}\r\ncontent-length: {}\r\n\r\n{echoed}", echoed.len())),
+            Some(format!("HTTP/1.1 400 No\r\ncontent-length: {}\r\n\r\n{quoted}", quoted.len())),
             Some(cut.into()),
             Some(sse(serde_json::json!({"type": "error", "code": "server_error", "message": "Rate limit reached"}))),
         ]);
@@ -3356,8 +3372,8 @@ pub(super) mod tests {
         let (mut said, mut told) = (Vec::new(), Vec::new());
         let blocked = tempfile::tempdir().unwrap();
         std::fs::create_dir(blocked.path().join("openai-api-errors.log")).unwrap();
-        for (i, retry) in [false, false, false, false, true, false].into_iter().enumerate() {
-            if i == 5 {
+        for (i, retry) in [false, false, false, false, true, false, false, false, false].into_iter().enumerate() {
+            if i == 8 {
                 super::super::models::HOME.set(Some(blocked.path().to_owned()));
             }
             let mut login = super::super::api_key::ApiKey::parse(key.into()).unwrap();
@@ -3371,29 +3387,39 @@ pub(super) mod tests {
         assert!(said[1].ends_with(&format!("did not complete the response (max_output_tokens).{shown}")), "{}", said[1]);
         assert!(said[2].ends_with(&format!("blocked this request (rate_limit_exceeded).{shown}")), "{}", said[2]);
         assert_eq!(said[3], "ok");
-        assert!(said[4].contains("ended before the response completed"), "{}", said[4]);
+        // the stream that ended, the refusals that echoed the request and
+        // the stream cut short: each names the log
+        assert!(said[4].ends_with(&format!("the stream ended before the response completed.{shown}")), "{}", said[4]);
+        assert!(said[5].ends_with(&format!("The OpenAI API rejected the request.{shown}")), "{}", said[5]);
+        assert!(said[6].ends_with(&format!("The OpenAI API rejected the request.{shown}")), "{}", said[6]);
+        assert!(said[7].ends_with(&format!(".{shown}")) && !said[7].contains("response completed"), "{}", said[7]);
         assert!(seen.lock().unwrap().iter().all(|r| r["input"] == prompt), "the requests carried the prompt");
-        // the service's message goes to the log only: not to the error
-        // line, the events the turn is told, or Stoolap (fable #11485)
-        let mut rows = requests(&store).join("\n");
-        rows.push_str(&told.join("\n"));
-        rows.push_str(&said.join("\n"));
-        assert!(!rows.contains("Rate limit reached") && !rows.contains("ApiFailure"), "{rows}");
+        // nothing the service said in free text, nor the key or prompt it
+        // echoed, reaches the log, the error line, the events the turn is
+        // told, or Stoolap (fable #11485)
+        let mut all = requests(&store).join("\n");
+        all.push_str(&told.join("\n"));
+        all.push_str(&said.join("\n"));
         let text = std::fs::read_to_string(&log).unwrap();
-        assert!(!text.contains(key) && !text.contains(prompt) && !text.contains("Bearer"), "{text}");
+        all.push_str(&text);
+        assert!(!all.contains("Rate limit reached") && !all.contains("ApiFailure"), "{all}");
+        assert!(!all.contains(key) && !all.contains("marker") && !all.contains("Bearer"), "{all}");
         let lines: Vec<serde_json::Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
-        assert_eq!(lines.len(), 5, "a completed response writes nothing: {text}");
+        assert_eq!(lines.len(), 8, "a completed response writes nothing: {text}");
         let field = |i: usize, f: &str| lines[i][f].clone();
-        // each try a line: the 503 was tried again, and its stream cut
+        // each try a line: the 503 was tried again, and its stream ended
         assert_eq!((field(3, "event"), field(3, "status"), field(3, "try"), field(3, "retried")), ("http".into(), 503.into(), 1.into(), true.into()));
         assert_eq!((field(4, "event"), field(4, "request_id"), field(4, "try"), field(4, "retried")), ("eof".into(), "req-5".into(), 2.into(), false.into()));
+        let none = serde_json::Value::Null;
+        assert_eq!((field(5, "event"), field(5, "status"), field(5, "code"), field(5, "request_id")), ("http".into(), 400.into(), none.clone(), none.clone()));
+        assert_eq!((field(6, "code"), field(6, "type")), (none.clone(), none));
+        assert_eq!((field(7, "event"), field(7, "status")), ("cut".into(), 200.into()));
         // a log that cannot be written says so on the error line
-        assert!(said[5].ends_with("(server_error). Collab cannot write the OpenAI API error log."), "{}", said[5]);
+        assert!(said[8].ends_with("(server_error). Collab cannot write the OpenAI API error log."), "{}", said[8]);
         assert_eq!(
             (field(0, "event"), field(0, "code"), field(0, "status"), field(0, "request_id")),
             ("response.failed".into(), "rate_limit_exceeded".into(), 200.into(), "req-1".into())
         );
-        assert_eq!(field(0, "message"), "Rate limit reached; key [key]");
         assert_eq!((field(1, "event"), field(1, "reason")), ("response.incomplete".into(), "max_output_tokens".into()));
         assert_eq!(
             (field(2, "event"), field(2, "status"), field(2, "type"), field(2, "request_id")),
@@ -3433,6 +3459,8 @@ pub(super) mod tests {
         assert!(matches!(result, Err(Error::Stopped)), "{result:?}");
         assert_eq!((seen.lock().unwrap().len(), tried.tries), (1, 1));
         assert!(start.elapsed() < Duration::from_secs(3));
+        // /stop is no failure of the service: the log has no line of it
+        assert!(tried.api_failures.is_empty());
     }
 
     #[test]

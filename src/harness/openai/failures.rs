@@ -63,15 +63,16 @@ fn line(row: &store::Request, f: &ApiFailure, at: i64) -> String {
         "request_id": f.request_id,
         "requests": limit(&f.limits.requests),
         "tokens": limit(&f.limits.tokens),
-        "message": f.message,
     })
     .to_string()
 }
 
 /// Appends `text` to the log at `path`, made 0600, in one write. A log
-/// over `max` keeps only its newer half first, cut at a line's end, in a
-/// new file renamed over it: a cut that stops half way leaves the old log.
-/// Members write from their own threads: one lock keeps their lines whole.
+/// that `text` takes over `max` keeps only the newer half of both, cut at
+/// a line's start, in a new file renamed over it: a cut that stops half
+/// way leaves the old log. Members write from their own threads: one lock
+/// keeps their lines whole. A line is a few hundred bytes: its texts are
+/// plain and at most 64 bytes each (ApiFailure).
 fn append(path: &Path, text: &[u8], max: u64) -> io::Result<()> {
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _held = LOCK.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -89,13 +90,15 @@ fn append(path: &Path, text: &[u8], max: u64) -> io::Result<()> {
     };
     let size = std::fs::metadata(path).map_or(0, |m| m.len());
     if size + text.len() as u64 > max {
-        let old = std::fs::read(path)?;
-        let half = old.len() / 2;
-        let start = old[half..].iter().position(|&b| b == b'\n').map_or(old.len(), |i| half + i + 1);
+        let mut all = match std::fs::read(path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
+            r => r?,
+        };
+        all.extend_from_slice(text);
+        let cut = all.len().saturating_sub(usize::try_from(max / 2).unwrap_or(usize::MAX));
+        let start = if cut == 0 { 0 } else { all[cut - 1..].iter().position(|&b| b == b'\n').map_or(all.len(), |i| cut + i) };
         let new = path.with_extension("log.new");
-        let mut kept = old[start..].to_vec();
-        kept.extend_from_slice(text);
-        open(&new, false)?.write_all(&kept)?;
+        open(&new, false)?.write_all(&all[start..])?;
         return std::fs::rename(&new, path);
     }
     open(path, true)?.write_all(text)
@@ -109,15 +112,38 @@ mod tests {
     fn the_log_is_private_and_keeps_its_newer_half() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join(FILE);
-        for n in 0..10 {
+        // the first write over the limit into no log yet is kept too
+        append(&path, b"line 0\nline 1\nline 2\nline 3\nline 4\nline 5\nline 6\n", 40).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "line 5\nline 6\n");
+        for n in 7..30 {
             append(&path, format!("line {n}\n").as_bytes(), 40).unwrap();
+            let kept = std::fs::read_to_string(&path).unwrap();
+            assert!(kept.len() <= 40 && kept.ends_with(&format!("line {n}\n")) && kept.starts_with("line "), "{kept}");
         }
-        let kept = std::fs::read_to_string(&path).unwrap();
-        assert!(kept.len() <= 40 && kept.ends_with("line 9\n") && kept.starts_with("line "), "{kept}");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         }
+    }
+
+    /// A line has a bound far below MAX: each text is at most 64 bytes.
+    #[test]
+    fn a_line_is_short_whatever_the_service_sent() {
+        let long = "x".repeat(64);
+        let limit = ApiLimit { limit: Some(u64::MAX), remaining: Some(u64::MAX), reset: Some(std::time::Duration::MAX) };
+        let failure = ApiFailure {
+            event: "response.incomplete",
+            status: u16::MAX,
+            code: Some(long.clone()),
+            kind: Some(long.clone()),
+            reason: Some(long.clone()),
+            request_id: Some(long),
+            limits: super::super::responses::ApiLimits { requests: limit, tokens: limit, project_tokens: limit },
+            try_no: u32::MAX,
+            retried: true,
+        };
+        let row = store::Request { name: "a-member-name", session: "s", turn: 1, seq: 0, kind: "transition", model: "a-model-name", effort: None };
+        assert!(line(&row, &failure, i64::MIN).len() < 1024);
     }
 }

@@ -52,10 +52,12 @@ pub enum Event<'a> {
 }
 
 /// What the service said of a failed API response: the local log keeps it
-/// (task 1062). It holds no key, header value but these, or request body.
+/// (task 1062). Each text is plain (`plain`): no free text of the service,
+/// which may quote the request, is kept (astra #11498).
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ApiFailure {
-    /// "http" for a refusal before the stream, else the event's type.
+    /// "http" for a refusal before the stream, "eof" or "cut" for a stream
+    /// that ended before the response did, else the event's type.
     pub event: &'static str,
     pub status: u16,
     pub code: Option<String>,
@@ -63,43 +65,43 @@ pub struct ApiFailure {
     pub reason: Option<String>,
     pub request_id: Option<String>,
     pub limits: ApiLimits,
-    /// The service's message, at most MESSAGE_MAX bytes.
-    pub message: String,
     /// Which try of its request, from 1, and whether one more followed:
     /// turn::send sets them.
     pub try_no: u32,
     pub retried: bool,
 }
 
-const MESSAGE_MAX: usize = 300;
-
 impl ApiFailure {
-    fn new(event: &'static str, error: Option<Failure>, reason: Option<String>, message: Option<&str>) -> Self {
-        let (code, kind, said) = match error {
-            Some(e) => (Some(e.code), Some(e.kind), e.message),
-            None => (None, None, String::new()),
-        };
-        let mut message = if said.is_empty() { message.unwrap_or_default().to_owned() } else { said };
-        if message.len() > MESSAGE_MAX {
-            message.truncate(message.floor_char_boundary(MESSAGE_MAX));
-        }
-        let some = |s: Option<String>| s.filter(|s| !s.is_empty());
-        ApiFailure { event, code: some(code), kind: some(kind), reason: some(reason), message, ..ApiFailure::default() }
+    fn new(event: &'static str, error: Option<Failure>, reason: Option<String>) -> Self {
+        let (code, kind) = error.map_or((None, None), |e| (plain(&e.code), plain(&e.kind)));
+        ApiFailure { event, code, kind, reason: reason.as_deref().and_then(plain), ..ApiFailure::default() }
     }
 
-    /// The code or reason, as the error line shows it: only when it is
-    /// short and plain, so no free text of the service reaches the screen.
-    fn shown(&self) -> Option<&str> {
-        let plain = |c: &&str| (1..=64).contains(&c.len()) && c.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'));
-        self.code.as_deref().or(self.reason.as_deref()).filter(plain)
-    }
-
-    /// The error line's end: the code. turn::keep adds where the log is.
-    fn note(&self) -> String {
-        let mut note = self.shown().map_or_else(String::new, |c| format!(" ({c})"));
+    /// The error line's end: the code or reason, then a period.
+    pub fn note(&self) -> String {
+        let mut note = self.code.as_deref().or(self.reason.as_deref()).map_or_else(String::new, |c| format!(" ({c})"));
         note.push('.');
         note
     }
+
+    /// Each text that holds `secret` or is part of it, gone.
+    pub fn drop_parts_of(&mut self, secret: &str) {
+        if secret.is_empty() {
+            return;
+        }
+        for text in [&mut self.code, &mut self.kind, &mut self.reason, &mut self.request_id] {
+            if text.as_deref().is_some_and(|t| t.contains(secret) || secret.contains(t)) {
+                *text = None;
+            }
+        }
+    }
+}
+
+/// `text` when it is short and plain, `[A-Za-z0-9_.-]{1,64}`, as a code,
+/// a reason or a request id is: else none.
+fn plain(text: &str) -> Option<String> {
+    let plain = (1..=64).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.'));
+    plain.then(|| text.to_owned())
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -442,12 +444,15 @@ fn stream_upto(
             r => r.unwrap_or_default(),
         };
         if route == Route::Api {
+            // a body not JSON says nothing kept: it may quote the request
             let r: Refusal = serde_json::from_str(&text).unwrap_or_default();
-            let failure = ApiFailure::new("http", r.error, None, Some(&text));
-            let failure = ApiFailure { status: res.status, request_id: res.header(REQUEST_ID).map(str::to_owned), limits: api, ..failure };
-            let error = match failure.code.as_deref() {
-                Some(ENCRYPTED) if res.status == 400 => Error::EncryptedReasoning,
-                code => api_error(code).unwrap_or_else(|| api_status(res.status, &failure.note())),
+            let failure = ApiFailure::new("http", r.error, None);
+            let failure = ApiFailure { status: res.status, request_id: res.header(REQUEST_ID).and_then(plain), limits: api, ..failure };
+            // only a 400's code changes the error (astra #11498)
+            let error = match (res.status, failure.code.as_deref()) {
+                (400, Some(ENCRYPTED)) => Error::EncryptedReasoning,
+                (400, code) => api_error(code).unwrap_or_else(|| api_status(res.status)),
+                _ => api_status(res.status),
             };
             on(Event::ApiFailure(Box::new(failure)));
             return Err(error);
@@ -462,20 +467,12 @@ fn stream_upto(
         return Err(Error::Status(res.status, refusal(res.status, &text, res.header(REQUEST_ID), &mut on)));
     }
     let (mut line, mut data) = (Vec::with_capacity(4 << 10), Vec::with_capacity(4 << 10));
-    loop {
+    let ended = loop {
         line.clear();
-        if !res.line(&mut line)? {
-            if route == Route::Api {
-                let failure = ApiFailure {
-                    event: "eof",
-                    status: res.status,
-                    request_id: res.header(REQUEST_ID).map(str::to_owned),
-                    limits: api,
-                    ..ApiFailure::default()
-                };
-                on(Event::ApiFailure(Box::new(failure)));
-            }
-            return Err(Error::Bad("the stream ended before the response completed"));
+        match res.line(&mut line) {
+            Ok(true) => {}
+            Ok(false) => break Error::Bad(ENDED),
+            Err(e) => break e,
         }
         let l = line.strip_suffix(b"\n").unwrap_or(&line);
         let l = l.strip_suffix(b"\r").unwrap_or(l);
@@ -485,19 +482,18 @@ fn stream_upto(
                     Ok(Some(usage)) => return Ok(usage),
                     Ok(None) => {}
                     Err(Failed::Api(mut failure)) => {
-                        (failure.status, failure.request_id, failure.limits) = (res.status, res.header(REQUEST_ID).map(str::to_owned), api);
-                        let error = api_error(failure.code.as_deref())
-                            .unwrap_or_else(|| Error::Failed(format!("The OpenAI API did not complete the response{}", failure.note())));
+                        (failure.status, failure.request_id, failure.limits) = (res.status, res.header(REQUEST_ID).and_then(plain), api);
+                        let error = api_error(failure.code.as_deref()).unwrap_or_else(|| Error::Failed("The OpenAI API did not complete the response".into()));
                         on(Event::ApiFailure(failure));
                         return Err(error);
                     }
-                    Err(Failed::Plan(e)) => return Err(e),
+                    Err(Failed::Plan(e)) => break e,
                 }
                 data.clear();
             }
         } else if let Some(d) = l.strip_prefix(b"data:") {
             if data.len() + 1 + d.len() > event_max {
-                return Err(Error::Bad("an event of the stream is too long"));
+                break Error::Bad("an event of the stream is too long");
             }
             if !data.is_empty() {
                 data.push(b'\n');
@@ -505,8 +501,18 @@ fn stream_upto(
             data.extend_from_slice(d.strip_prefix(b" ").unwrap_or(d));
         }
         // event:, id:, retry: and comments say nothing the data does not
+    };
+    // a stream that ended or broke before the response did; /stop is no
+    // failure of the service (astra #11498)
+    if route == Route::Api && !matches!(ended, Error::Stopped) {
+        let event = if matches!(ended, Error::Bad(ENDED)) { "eof" } else { "cut" };
+        let failure = ApiFailure { event, status: res.status, request_id: res.header(REQUEST_ID).and_then(plain), limits: api, ..ApiFailure::default() };
+        on(Event::ApiFailure(Box::new(failure)));
     }
+    Err(ended)
 }
+
+const ENDED: &str = "the stream ended before the response completed";
 
 /// How an event ended the stream: an API failure is told and logged by
 /// the caller, which has the answer's head (task 1062).
@@ -540,12 +546,12 @@ fn event(route: Route, data: &[u8], on: &mut impl FnMut(Event<'_>)) -> Result<Op
         "response.failed" | "response.incomplete" if route == Route::Api => {
             let (error, reason) = d.response.map_or((None, None), |r| (r.error, r.incomplete_details.map(|i| i.reason)));
             let kind = if d.kind == "response.failed" { "response.failed" } else { "response.incomplete" };
-            return Err(Failed::Api(Box::new(ApiFailure::new(kind, error, reason, None))));
+            return Err(Failed::Api(Box::new(ApiFailure::new(kind, error, reason))));
         }
         "error" if route == Route::Api => {
             let error =
                 d.error.or_else(|| d.code.as_ref().map(|code| Failure { code: code.to_string(), kind: String::new(), message: String::new(), param: None }));
-            return Err(Failed::Api(Box::new(ApiFailure::new("error", error, None, d.message.as_deref()))));
+            return Err(Failed::Api(Box::new(ApiFailure::new("error", error, None))));
         }
         "response.failed" => {
             let error = d.response.and_then(|r| r.error);
@@ -569,15 +575,16 @@ fn event(route: Route, data: &[u8], on: &mut impl FnMut(Event<'_>)) -> Result<Op
     Ok(None)
 }
 
-/// The error line of a refused API request; `note` ends it (ApiFailure::note).
-fn api_status(status: u16, note: &str) -> Error {
+/// The error line of a refused API request; turn::keep ends it with its
+/// code and the log (ApiFailure::note).
+fn api_status(status: u16) -> Error {
     let message = match status {
         401 => "OpenAI rejected the API key. Check the key or sign in with ChatGPT",
         403 => "The OpenAI API key does not have access to this request",
         429 => "The OpenAI API rate limit or quota blocked this request",
         _ => "The OpenAI API rejected the request",
     };
-    Error::Status(status, format!("{message}{note}"))
+    Error::Status(status, message.into())
 }
 
 fn api_error(code: Option<&str>) -> Option<Error> {
@@ -668,32 +675,58 @@ mod tests {
             write!(s, "HTTP/1.1 400 No\r\ncontent-length: {}\r\n\r\n{refused}", refused.len()).unwrap();
         });
         let stop = AtomicBool::new(false);
-        let call =
-            |url: &str| stream(Route::Api, url, &[], b"{}", &stop, Duration::from_secs(3), |e| assert!(matches!(e, Event::Status(_) | Event::ApiFailure(_))));
-        assert!(matches!(call(&url), Err(Error::EncryptedReasoning)));
+        let call = |url: &str| {
+            let mut failures = Vec::new();
+            let r = stream(Route::Api, url, &[], b"{}", &stop, Duration::from_secs(3), |e| match e {
+                Event::Status(_) => {}
+                Event::ApiFailure(f) => failures.push(*f),
+                e => panic!("{e:?}"),
+            });
+            (r, failures)
+        };
+        assert!(matches!(call(&url).0, Err(Error::EncryptedReasoning)));
 
-        // a code that is not plain is not shown; a plain one is (task 1062)
+        // a code that is not plain is not kept; a plain one is (task 1062)
         let url = serve(move |s, _| {
             chunked(s, "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"secret part\",\"message\":\"secret-part\"}}}\n\n", 128);
         });
-        assert!(matches!(call(&url), Err(Error::Failed(message)) if message == "The OpenAI API did not complete the response."));
+        let (r, failures) = call(&url);
+        assert!(matches!(r, Err(Error::Failed(message)) if message == "The OpenAI API did not complete the response"));
+        assert_eq!((failures[0].event, failures[0].code.as_deref(), failures[0].note().as_str()), ("response.failed", None, "."));
         // an error event, its code null in an error object or at its top
-        for (event, said) in [
-            (r#"{"type":"error","error":{"type":"server_error","code":null,"message":"m"}}"#, "The OpenAI API did not complete the response."),
-            (r#"{"type":"error","code":"server_error","message":"m","param":null}"#, "The OpenAI API did not complete the response (server_error)."),
+        for (event, code) in [
+            (r#"{"type":"error","error":{"type":"server_error","code":null,"message":"m"}}"#, None),
+            (r#"{"type":"error","code":"server_error","message":"m","param":null}"#, Some("server_error")),
         ] {
             let url = serve(move |s, _| chunked(s, &format!("data: {event}\n\n"), 128));
-            assert!(matches!(call(&url), Err(Error::Failed(message)) if message == said), "{event}");
+            let (r, failures) = call(&url);
+            assert!(matches!(r, Err(Error::Failed(message)) if message == "The OpenAI API did not complete the response"), "{event}");
+            assert_eq!(failures[0].code.as_deref(), code, "{event}");
+        }
+
+        // only a 400's code changes the error: a 503's stays a status, as
+        // before task 1062, and turn::send tries it again (astra #11498)
+        for (status, full) in [(400, true), (503, false)] {
+            let refused = r#"{"error":{"code":"context_length_exceeded","message":"m"}}"#;
+            let url = serve(move |mut s, _| write!(s, "HTTP/1.1 {status} No\r\ncontent-length: {}\r\n\r\n{refused}", refused.len()).unwrap());
+            let (r, failures) = call(&url);
+            assert_eq!(matches!(r, Err(Error::Full)), full, "{status}");
+            assert_eq!(matches!(r, Err(Error::Status(503, _))), !full, "{status}");
+            assert_eq!((failures[0].status, failures[0].code.as_deref()), (status, Some("context_length_exceeded")));
         }
     }
 
     #[test]
-    fn a_failure_keeps_at_most_300_bytes_of_its_message_on_a_char_boundary() {
-        let error = Failure { code: "c".into(), kind: String::new(), message: "ğ".repeat(200), param: None };
-        let failure = ApiFailure::new("error", Some(error), None, None);
-        assert_eq!(failure.message, "ğ".repeat(150));
-        let failure = ApiFailure::new("error", None, Some("max_output_tokens".into()), Some("m"));
-        assert_eq!((failure.shown(), failure.message.as_str()), (Some("max_output_tokens"), "m"));
+    fn a_failure_keeps_only_short_plain_text() {
+        let error = |code: &str, kind: &str| Some(Failure { code: code.into(), kind: kind.into(), message: "m".into(), param: None });
+        let failure = ApiFailure::new("error", error(&"a".repeat(65), "the prompt"), Some("ğ".into()));
+        assert_eq!((failure.code, failure.kind, failure.reason), (None, None, None));
+        let mut failure = ApiFailure::new("error", error(&"a".repeat(64), "sk-key-part"), Some("max_output_tokens".into()));
+        assert_eq!(failure.code.as_deref(), Some(&*"a".repeat(64)));
+        failure.drop_parts_of("sk-key-part-and-more");
+        assert_eq!((failure.kind.as_deref(), failure.reason.as_deref()), (None, Some("max_output_tokens")));
+        failure.drop_parts_of("");
+        assert!(failure.reason.is_some());
     }
 
     #[test]
