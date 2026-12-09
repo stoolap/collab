@@ -7038,26 +7038,36 @@ fn an_openai_main_response_warms_its_hub_member_until_the_deadline() {
 /// The hub learns which members a plan pays from the route Spend shows: a
 /// Claude member once its init said a subscription, the OpenAI members
 /// while no API key is selected; not a wrapper member, nor a Claude
-/// member before its init (task 1122).
+/// member before its init. It is told at the start (the roster), on an
+/// init, a login and a model change; no frame, no `publish` (task 1122).
 #[test]
-fn publish_tells_the_hub_which_members_a_plan_pays() {
+fn the_hub_learns_which_members_a_plan_pays_as_their_route_changes() {
     let mut app = App::offline(&["ann", "bob", "cy", "dee"]);
-    for n in ["ann", "bob", "cy", "dee"] {
-        app.hub.join(n).unwrap();
-    }
+    app.agents[1].model = Some("openai/gpt-6.2-sol".into());
     app.agents[1].harness = harness::Kind::OpenAi;
     app.agents[2].harness = harness::Kind::Wrapper;
-    app.agents[3].login = Paid::Plan;
-    app.publish();
+    // at the start; dee's login without its init is no route yet
+    app.sync_roster();
     assert_eq!(app.hub.on_plan(), ["bob"]);
-    app.agents[3].init = Some(agents::Init { key_source: "none".into(), ..Default::default() });
-    app.publish();
+    let login = |app: &mut App, p| app.agent_event(3, AgentEvent::Login(p, Arc::new(AtomicBool::new(false))));
+    let init = |app: &mut App, s: &str| app.agent_event(3, AgentEvent::Init(agents::Init { key_source: s.into(), ..Default::default() }));
+    login(&mut app, Paid::Plan);
+    assert_eq!(app.hub.on_plan(), ["bob"]);
+    init(&mut app, "none");
     assert_eq!(app.hub.on_plan(), ["bob", "dee"]);
-    // the OpenAI login is read when asked, with no frame in between
+    // the OpenAI login is read when asked
     app.hub.api_spend.select_api(true);
     assert_eq!(app.hub.on_plan(), ["dee"]);
-    app.agents[3].init = Some(agents::Init { key_source: "ANTHROPIC_API_KEY".into(), ..Default::default() });
-    app.publish();
+    app.hub.api_spend.select_api(false);
+    // the key: no plan; back on it by its login
+    init(&mut app, "ANTHROPIC_API_KEY");
+    assert_eq!(app.hub.on_plan(), ["bob"]);
+    init(&mut app, "none");
+    login(&mut app, Paid::Api);
+    assert_eq!(app.hub.on_plan(), ["bob"]);
+    // bob moved to Claude: not known until its init
+    app.set_model(1, "opus");
+    assert_eq!(app.agents[1].harness, harness::Kind::Claude);
     assert!(app.hub.on_plan().is_empty());
 }
 

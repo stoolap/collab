@@ -847,6 +847,7 @@ impl App {
                 }
                 self.agents[i].init = Some(init);
                 self.agents[i].paid_changed();
+                self.tell_pays();
                 self.its_model(i);
             }
             AgentEvent::Login(paid, ended) => {
@@ -855,6 +856,7 @@ impl App {
                 if !ended.load(std::sync::atomic::Ordering::Relaxed) {
                     self.agents[i].login = paid;
                     self.agents[i].paid_changed();
+                    self.tell_pays();
                 }
             }
             // its new conversation knows nothing: it starts as a newcomer

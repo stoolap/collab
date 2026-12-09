@@ -332,9 +332,9 @@ fn at_equal_load_a_warm_openai_writer_precedes_a_cold_claude_writer() {
     let pick = || pick_reviewer(&s, &Crew::of(&hub), Role::Writer, "owner", "").unwrap().unwrap();
     assert_eq!(pick(), "claude");
     let until = std::time::Instant::now() + Duration::from_secs(300);
-    hub.set_cost("openai", Some(until), Pays::Other);
+    hub.set_warm("openai", Some(until));
     assert_eq!(pick(), "openai");
-    hub.set_cost("claude", Some(until), Pays::Other);
+    hub.set_warm("claude", Some(until));
     assert_eq!(pick(), "claude");
 }
 
@@ -350,28 +350,30 @@ fn at_equal_load_a_member_on_a_plan_precedes_a_warm_one_on_the_api() {
     let hub = Hub::new(Session::new(db.clone()).unwrap()).unwrap();
     let s = Session::new(db).unwrap();
     hub.set_roster(["ann", "bob", "cy"].map(String::from).to_vec());
-    for n in ["ann", "bob", "cy"] {
+    // cy not started yet: it can be picked, and its route counts
+    for n in ["ann", "bob"] {
         hub.join(n).unwrap();
     }
     let pick = |job| pick_reviewer(&s, &Crew::of(&hub), job, "owner", "").unwrap().unwrap();
+    let pays = |p: [Pays; 3]| hub.set_pays(["ann", "bob", "cy"].into_iter().map(String::from).zip(p).collect());
     let warm = Some(std::time::Instant::now() + Duration::from_secs(300));
     // ann warm on the API, cy cold on a plan: cy, for a review and a take
-    hub.set_cost("ann", warm, Pays::Other);
-    hub.set_cost("cy", None, Pays::Plan);
+    hub.set_warm("ann", warm);
+    pays([Pays::Other, Pays::Other, Pays::Plan]);
     assert_eq!(pick(Role::Reviewer), "cy");
     assert_eq!(pick(Role::Writer), "cy");
     // two on a plan: the warm one, then by name
-    hub.set_cost("bob", warm, Pays::Plan);
+    hub.set_warm("bob", warm);
+    pays([Pays::Other, Pays::Plan, Pays::Plan]);
     assert_eq!(pick(Role::Reviewer), "bob");
-    hub.set_cost("bob", None, Pays::Plan);
+    hub.set_warm("bob", None);
     assert_eq!(pick(Role::Reviewer), "bob");
     // a route not known counts as the API: as the cache and the name say
-    hub.set_cost("bob", None, Pays::Other);
-    hub.set_cost("cy", None, Pays::Other);
+    pays([Pays::Other; 3]);
     assert_eq!(pick(Role::Reviewer), "ann");
     // an OpenAI member is on a plan while no API key is selected, as the
-    // pick reads it, not as a frame last saw it
-    hub.set_cost("cy", None, Pays::OpenAi);
+    // pick reads it, not as the TUI last said it
+    pays([Pays::Other, Pays::Other, Pays::OpenAi]);
     assert_eq!(pick(Role::Reviewer), "cy");
     hub.api_spend.select_api(true);
     assert_eq!(pick(Role::Reviewer), "ann");

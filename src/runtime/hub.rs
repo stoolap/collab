@@ -108,6 +108,9 @@ struct State {
     roster: Option<Vec<String>>,
     /// The members' roles the person set; one with none has none.
     roles: Vec<(String, Role)>,
+    /// How the members' turns are paid, started or not, as the TUI said it
+    /// last (task 1122).
+    pays: Vec<(String, Pays)>,
     /// The members that cannot work until the person signs in again: none
     /// is picked to review or to take a task (task 1007).
     signed_out: Vec<String>,
@@ -145,8 +148,6 @@ struct Slot {
     since: Option<Instant>,
     /// Until when its prompt cache stays warm, as the TUI saw it last.
     warm: Option<Instant>,
-    /// How its turns are paid, as the TUI saw it last (task 1122).
-    pays: Pays,
     /// The board as its last read gave it whole: the next read says only
     /// that it is unchanged.
     board: String,
@@ -258,6 +259,7 @@ impl Hub {
                 changes: Vec::new(),
                 roster: None,
                 roles: Vec::new(),
+                pays: Vec::new(),
                 signed_out: Vec::new(),
                 person: None,
                 unread: Vec::new(),
@@ -307,7 +309,6 @@ impl Hub {
             doing: String::new(),
             since: None,
             warm: None,
-            pays: Pays::Other,
             board: String::new(),
         });
         Some(st.agents.len() - 1)
@@ -990,7 +991,6 @@ impl Hub {
                     doing: String::new(),
                     since: None,
                     warm: None,
-                    pays: Pays::Other,
                     board: String::new(),
                 });
                 st.agents.len() - 1
@@ -1159,15 +1159,19 @@ impl Hub {
         }
     }
 
-    /// Records until when member `name`'s prompt cache stays warm, and how
-    /// its turns are paid: a review goes to a member on a plan, then to a
-    /// warm one, rather than to an as free other (task 1122). The TUI sets
-    /// both each frame, under one lock.
-    pub fn set_cost(&self, name: &str, warm: Option<Instant>, pays: Pays) {
+    /// Records until when member `name`'s prompt cache stays warm: a
+    /// review goes to a warm member rather than an as free cold one.
+    pub fn set_warm(&self, name: &str, until: Option<Instant>) {
         if let Some(s) = self.lock().agents.iter_mut().find(|s| s.name == name) {
-            s.warm = warm;
-            s.pays = pays;
+            s.warm = until;
         }
+    }
+
+    /// Sets how the members' turns are paid: a review goes to a member on a
+    /// plan before an as free other (task 1122). The TUI sets it when a
+    /// member's model, init or login changes, not each frame.
+    pub fn set_pays(&self, pays: Vec<(String, Pays)>) {
+        self.lock().pays = pays;
     }
 
     /// The members a subscription plan pays now: the OpenAI ones only while
@@ -1176,7 +1180,7 @@ impl Hub {
     pub fn on_plan(&self) -> Vec<String> {
         let openai = !self.api_spend.is_api();
         let plan = |p: Pays| p == Pays::Plan || p == Pays::OpenAi && openai;
-        self.lock().agents.iter().filter(|s| plan(s.pays)).map(|s| s.name.clone()).collect()
+        self.lock().pays.iter().filter(|(_, p)| plan(*p)).map(|(n, _)| n.clone()).collect()
     }
 
     /// The members whose prompt cache is warm now.

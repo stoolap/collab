@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use collab::cli::shim;
 use collab::platform::paths::Paths;
-use collab::runtime::hub::{Hub, Pays};
+use collab::runtime::hub::Hub;
 use collab::runtime::ipc::{self, Stream};
 use collab::runtime::server;
 use serde_json::{Value, json};
@@ -2373,8 +2373,8 @@ fn a_review_goes_to_a_warm_member_among_the_as_free() {
     let mut c = Client::join(&g, "carol");
     let _b = Client::join(&g, "bob");
     // bob's cache is cold, carol's warm: carol, though bob is first by name
-    g.hub.set_cost("bob", Some(Instant::now() - Duration::from_secs(1)), Pays::Other);
-    g.hub.set_cost("carol", Some(Instant::now() + Duration::from_secs(600)), Pays::Other);
+    g.hub.set_warm("bob", Some(Instant::now() - Duration::from_secs(1)));
+    g.hub.set_warm("carol", Some(Instant::now() + Duration::from_secs(600)));
     a.call("task", json!({"title": "parser"}));
     a.call("claim", json!({"id": 1}));
     assert!(a.call("done", json!({"id": 1, "note": "x"})).0.contains("@carol reviews it"));

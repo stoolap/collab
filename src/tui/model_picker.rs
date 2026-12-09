@@ -136,6 +136,7 @@ impl App {
         if let Err(e) = self.paths.keep_picks(picks) {
             self.error(format!("could not keep @{name}'s model for the next start: {e}"));
         }
+        self.tell_pays();
         self.warn_api_window(api_model.as_deref());
         // off a signed-out provider it may work, and be picked, again
         self.sign_state();
@@ -291,6 +292,7 @@ impl App {
 
     /// `keep_picks`, whether they were kept.
     fn kept_picks(&self) -> io::Result<()> {
+        self.tell_pays();
         self.paths.keep_picks(self.agents.iter().map(|a| (a.name.as_str(), a.model.as_deref(), a.effort.as_deref())))
     }
 

@@ -742,6 +742,14 @@ impl App {
         // a convenience: without it `collab` alone starts the first three
         let _ = self.paths.keep_members(&names);
         self.hub.set_roster(names);
+        self.tell_pays();
+    }
+
+    /// Tells the hub how each member's turns are paid, for picking: called
+    /// when the members, a model, an init or a login change, not each
+    /// frame (task 1122).
+    pub(super) fn tell_pays(&self) {
+        self.hub.set_pays(self.agents.iter().filter(|a| !a.removed).map(|a| (a.name.clone(), spend::pays(a))).collect());
     }
 
     /// Wakes the members that hold tasks from an earlier run of collab, to
