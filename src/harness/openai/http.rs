@@ -21,12 +21,13 @@ use std::fmt;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 /// The longest a read waits before /stop and the idle time are looked at.
 const TICK: Duration = Duration::from_millis(100);
-/// The longest a connect or a write may take.
+/// The longest a connect, or a write that moves nothing, may take.
 const CONNECT: Duration = Duration::from_secs(15);
 /// The most an answer's head, or a line of it, may be.
 const LINE_MAX: usize = 1 << 20;
@@ -238,6 +239,63 @@ pub fn get<'a>(url: &str, headers: &[(&str, &str)], stop: &'a AtomicBool, idle: 
     send("GET", None, url, &all, &[], &[], stop, idle)
 }
 
+/// A connection to the host, looked up and made on a thread of its own:
+/// neither reads /stop, so the wait for them does. A stopped one ends on
+/// its own and its connection closes.
+fn connect(host: &str, port: u16, clock: &Clock) -> Result<TcpStream, Error> {
+    let (tx, rx) = mpsc::sync_channel(1);
+    let host = host.to_owned();
+    std::thread::Builder::new().name("collab-connect".into()).spawn(move || {
+        let _ = tx.send(open(&host, port));
+    })?;
+    loop {
+        match rx.recv_timeout(TICK) {
+            Ok(sock) => return sock,
+            Err(RecvTimeoutError::Timeout) => clock.check()?,
+            Err(RecvTimeoutError::Disconnected) => return Err(Error::Bad("the connection's thread failed")),
+        }
+    }
+}
+
+/// The first of the host's addresses that takes a connection.
+fn open(host: &str, port: u16) -> Result<TcpStream, Error> {
+    let mut last = None;
+    for addr in (host, port).to_socket_addrs()? {
+        match TcpStream::connect_timeout(&addr, CONNECT) {
+            Ok(s) => return Ok(s),
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last.map_or(Error::Bad("the host has no address"), Error::from))
+}
+
+/// Writes `parts` whole. A write waits at most `TICK`, so /stop is seen
+/// at once; one that moves nothing for `CONNECT` fails.
+fn put(conn: &mut Conn, parts: &[&[u8]], clock: &Clock) -> Result<(), Error> {
+    let mut moved = Instant::now();
+    let wait = |e: io::Error, moved: Instant| match e.kind() {
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut if moved.elapsed() < CONNECT => clock.check(),
+        io::ErrorKind::Interrupted => Ok(()),
+        _ => Err(Error::Io(e)),
+    };
+    for mut buf in parts.iter().copied() {
+        while !buf.is_empty() {
+            match conn.write(buf) {
+                Ok(0) => return Err(io::Error::from(io::ErrorKind::WriteZero).into()),
+                Ok(n) => {
+                    buf = &buf[n..];
+                    moved = Instant::now();
+                }
+                Err(e) => wait(e, moved)?,
+            }
+        }
+    }
+    while let Err(e) = conn.flush() {
+        wait(e, moved)?;
+    }
+    Ok(())
+}
+
 #[allow(clippy::too_many_arguments)]
 fn send<'a>(
     method: &str,
@@ -253,25 +311,10 @@ fn send<'a>(
     let mut clock = Clock { stop, idle, heard: Instant::now() };
     // stopped before it is sent: no connection at all
     clock.check()?;
-    let mut last = None;
-    let mut sock = None;
-    for addr in (host, port).to_socket_addrs()? {
-        match TcpStream::connect_timeout(&addr, CONNECT) {
-            Ok(s) => {
-                sock = Some(s);
-                break;
-            }
-            Err(e) => last = Some(e),
-        }
-    }
-    let sock = match (sock, last) {
-        (Some(s), _) => s,
-        (None, Some(e)) => return Err(e.into()),
-        (None, None) => return Err(Error::Bad("the host has no address")),
-    };
+    let sock = connect(host, port, &clock)?;
     sock.set_nodelay(true)?;
     sock.set_read_timeout(Some(TICK))?;
-    sock.set_write_timeout(Some(CONNECT))?;
+    sock.set_write_timeout(Some(TICK))?;
     let mut conn = if secure {
         let name = rustls::pki_types::ServerName::try_from(host.to_owned()).map_err(|_| Error::Bad("not a host name"))?;
         let mut tls = rustls::StreamOwned::new(rustls::ClientConnection::new(tls()?, name).map_err(io::Error::other)?, sock);
@@ -300,9 +343,7 @@ fn send<'a>(
     }
     head.extend_from_slice(b"\r\n");
     clock.check()?;
-    conn.write_all(&head)?;
-    conn.write_all(body)?;
-    conn.flush()?;
+    put(&mut conn, &[&head, body], &clock)?;
     clock.heard = Instant::now();
     let mut res = Response { status: 0, headers: Vec::new(), r: BufReader::with_capacity(16 << 10, conn), framing: Framing::Close, clock, size: Vec::new() };
     head.clear();
@@ -488,5 +529,52 @@ mod tests {
         ] {
             assert!(matches!(split(bad), Err(Error::Bad(_))), "{bad}");
         }
+    }
+
+    /// The time a POST to `url` of `body` takes to end when /stop comes
+    /// at `after`, and whether it ended as stopped.
+    fn stopped_after(url: &str, body: &[u8], after: Duration) -> (Duration, bool) {
+        let stop = AtomicBool::new(after.is_zero());
+        std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(after);
+                stop.store(true, Ordering::Relaxed);
+            });
+            let start = Instant::now();
+            let stopped = matches!(post(url, &[], body, &[], &stop, Duration::from_secs(60)), Err(Error::Stopped));
+            (start.elapsed().saturating_sub(after), stopped)
+        })
+    }
+
+    /// /stop before the request makes no connection; one while the
+    /// connect waits on a host that takes none, or while the body waits
+    /// on a host that reads none, ends it within a few `TICK`s.
+    #[test]
+    fn a_stop_ends_a_connect_or_a_write_that_waits() {
+        use std::net::TcpListener;
+        use std::os::fd::AsRawFd;
+        let after = Duration::from_millis(300);
+        // takes none: its queue full, the next connect waits on the SYN
+        let full = TcpListener::bind("127.0.0.1:0").unwrap();
+        // SAFETY: `full` is a socket that listens and is open.
+        assert_eq!(unsafe { libc::listen(full.as_raw_fd(), 0) }, 0);
+        let addr = full.local_addr().unwrap();
+        let mut held = Vec::new();
+        while let Ok(s) = TcpStream::connect_timeout(&addr, Duration::from_millis(200)) {
+            held.push(s);
+            assert!(held.len() < 64, "the queue does not fill");
+        }
+        let url = format!("http://{addr}/v1");
+        let (none, stopped) = stopped_after(&url, b"{}", Duration::ZERO);
+        assert!(stopped && none < TICK, "stopped before: {none:?}");
+        let (connect, stopped) = stopped_after(&url, b"{}", after);
+        assert!(stopped, "the connect");
+        // reads none: the body fills both sides' buffers, then waits
+        let deaf = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", deaf.local_addr().unwrap());
+        let (write, stopped) = stopped_after(&url, &vec![b'a'; 64 << 20], after);
+        assert!(stopped, "the write");
+        eprintln!("back after /stop: connect {connect:?}, write {write:?}");
+        assert!(connect < 3 * TICK && write < 3 * TICK, "connect {connect:?}, write {write:?}");
     }
 }
