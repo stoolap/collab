@@ -1066,7 +1066,7 @@ fn a_held_task_past_three_times_the_median_cost_tells_its_owner_once() {
         app.hub.add_task(&format!("t{n}"), "bob", None, &[], i64::MAX, &mut String::new()).unwrap();
     }
     app.hub.write(|s| s.claim(6, "alice", &mut String::new())).unwrap();
-    app.claims.insert(6, (Instant::now(), 0.5));
+    app.claims.insert(6, Claim { owner: Some(("alice".into(), 0.5)), ..Claim::default() });
     let end = |app: &mut App, cost| app.agent_event(0, AgentEvent::TurnEnd { is_error: false, cost, window: 0, error: String::new() });
     let told = |app: &App| {
         let mut out = String::new();
@@ -1090,6 +1090,183 @@ fn a_held_task_past_three_times_the_median_cost_tells_its_owner_once() {
     assert!(told[0].starts_with("@alice: task 6 has cost $3.50, more than 3 times a finished task's median ($1.00)"), "{told:?}");
     // what the tray card says: its last cost
     assert_eq!(app.agents[0].over, [(6, 4.5)]);
+}
+
+/// When a task's earlier owner's part ends, in a_task_given_back_* .
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Handoff {
+    /// It gives the task back between turns.
+    Idle,
+    /// It gives it back in a turn that ends before the new owner's claim.
+    InTurn,
+    /// Its turn ends after the new owner's done turn.
+    Late,
+    /// collab restarts before its turn ends.
+    Restart,
+    /// It is removed before its turn ends.
+    Removed,
+    /// It is on a plan with no dollars for its part.
+    Plan,
+}
+
+/// alice holds task 6 for $1 and gives it back; bob, who spent $300 on
+/// other work, claims it and finishes it for $1.50; alice then spends
+/// $48 on other work. `restart` restarts collab after the give-back
+/// (1) or after bob's claim (2). Returns the done card's last line, the
+/// task's cost rows and the budget notices.
+fn handoff(how: Handoff, restart: u8) -> (String, Vec<f64>, usize) {
+    let mut app = App::offline(&["alice", "bob"]);
+    for n in 1..=6 {
+        app.hub.add_task(&format!("t{n}"), "carol", None, &[], i64::MAX, &mut String::new()).unwrap();
+    }
+    for id in 1..=5 {
+        app.hub.add_metric(id, SYSTEM, "cost", 1.0, Some("$"), None, None).unwrap();
+    }
+    if how == Handoff::Plan {
+        app.agents[0].harness = harness::Kind::OpenAi;
+    }
+    let end = |app: &mut App, i: usize, cost| {
+        app.agents[i].status = Status::Idle;
+        app.agent_event(i, AgentEvent::TurnEnd { is_error: false, cost, window: 0, error: String::new() });
+    };
+    // kept, as the server does, and shown; apart in time from the turns
+    let notice = |app: &mut App, kind: &str, who: &str| {
+        let body = format!("@{who} {kind} task 6");
+        thread::sleep(Duration::from_millis(5));
+        let id = app.hub.notice_to(kind, &body, None, About::of(who, Some(6), None)).unwrap();
+        app.posted(Posted { id, author: SYSTEM.into(), kind: kind.into(), body, mentions: Vec::new(), about: About::of(who, Some(6), None) });
+        thread::sleep(Duration::from_millis(5));
+    };
+    let restarted = |app: &mut App| {
+        (app.claims, app.given, app.due) = Default::default();
+        app.reclaim();
+    };
+    let alice = if how == Handoff::Plan { 1.0 } else { 2.0 };
+    end(&mut app, 0, 1.0);
+    end(&mut app, 1, 300.0);
+    app.hub.write(|s| s.claim(6, "alice", &mut String::new())).unwrap();
+    notice(&mut app, "claim", "alice");
+    if how == Handoff::Idle {
+        end(&mut app, 0, alice);
+    } else {
+        app.agents[0].status = Status::Working;
+    }
+    app.hub.write(|s| s.hand_off(6, "alice", "handoff", &mut String::new())).unwrap();
+    notice(&mut app, "drop", "alice");
+    match how {
+        Handoff::InTurn | Handoff::Plan => end(&mut app, 0, alice),
+        Handoff::Restart => restarted(&mut app),
+        Handoff::Removed => app.remove("alice"),
+        Handoff::Idle | Handoff::Late => {}
+    }
+    if restart == 1 {
+        restarted(&mut app);
+    }
+    app.hub.write(|s| s.claim(6, "bob", &mut String::new())).unwrap();
+    notice(&mut app, "claim", "bob");
+    if restart == 2 {
+        restarted(&mut app);
+    }
+    app.agents[1].status = Status::Working;
+    notice(&mut app, "done", "bob");
+    end(&mut app, 1, 301.5);
+    if how == Handoff::Late {
+        // the done waits for alice's part
+        assert!(!app.entries.last().unwrap().text.contains('$'), "{}", app.entries.last().unwrap().text);
+        end(&mut app, 0, alice);
+    }
+    // alice's spend after it is not the task's
+    end(&mut app, 0, 50.0);
+    // nothing waits for ever
+    assert!(app.given.is_empty() && app.due.is_empty(), "{how:?} {restart}");
+    let mut out = String::new();
+    app.hub.read(|s| s.query("SELECT body FROM messages WHERE kind = 'budget'", 10_000, &mut out)).unwrap();
+    let card = app.entries.last().unwrap().text.lines().last().unwrap_or_default().to_owned();
+    let cost = app.hub.measured(|all| all.iter().filter(|m| m.name == "cost" && m.task == 6).flat_map(|m| m.values.clone()).collect()).unwrap();
+    (card, cost, out.lines().count() - 1)
+}
+
+#[test]
+fn a_task_given_back_and_taken_by_another_costs_each_owners_part() {
+    for how in [Handoff::Idle, Handoff::InTurn, Handoff::Late] {
+        // no restart, one before bob's claim, one while bob holds it
+        for restart in [0, 1, 2] {
+            if how == Handoff::Late && restart > 0 {
+                // a restart before alice's turn end is Handoff::Restart
+                continue;
+            }
+            let (card, cost, budget) = handoff(how, restart);
+            // $1 of alice's and $1.50 of bob's: not the $301.50 less $1 of
+            // their totals, and under 3 × $1
+            assert!(card.ends_with(" · $2.50"), "{how:?} {restart}: {card}");
+            assert_eq!((cost, budget), (vec![2.5], 0), "{how:?} {restart}");
+        }
+    }
+}
+
+#[test]
+fn a_task_given_back_with_no_price_for_its_part_has_no_cost() {
+    for how in [Handoff::Restart, Handoff::Removed, Handoff::Plan] {
+        for restart in [0, 2] {
+            let (card, cost, budget) = handoff(how, restart);
+            assert!(!card.contains('$'), "{how:?} {restart}: {card}");
+            assert_eq!((cost, budget), (vec![], 0), "{how:?} {restart}");
+        }
+    }
+}
+
+/// What a turn end's cost check costs (task 1093): `costed` with CLAIMS
+/// tasks claimed, none done; PENDING=1 has another member's give-back
+/// wait for its turn end. N=0 gives the setup alone, for `perf stat`.
+#[test]
+#[ignore]
+fn costed_cost() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let env = |k: &str, d: u64| std::env::var(k).ok().and_then(|n| n.parse().ok()).unwrap_or(d);
+    let mut app = App::offline(&["alice", "bob"]);
+    let notice = |app: &mut App, kind: &str, who: &str, task: i64| {
+        let body = format!("@{who} {kind} task {task}");
+        let id = app.hub.notice_to(kind, &body, None, About::of(who, Some(task), None)).unwrap();
+        app.posted(Posted { id, author: SYSTEM.into(), kind: kind.into(), body, mentions: Vec::new(), about: About::of(who, Some(task), None) });
+    };
+    for task in 1..=env("CLAIMS", 200) as i64 {
+        notice(&mut app, "claim", if task == 1 { "bob" } else { "alice" }, task);
+    }
+    if env("PENDING", 0) == 1 {
+        app.agents[1].status = Status::Working;
+        notice(&mut app, "drop", "bob", 1);
+    }
+    let n = env("N", 2000);
+    let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
+    let start = std::time::Instant::now();
+    for _ in 0..n {
+        app.costed("alice");
+    }
+    let took = start.elapsed() / n.max(1) as u32;
+    let (allocs, bytes) = ((crate::ALLOCS.load(Relaxed) - allocs) / n.max(1), (crate::ALLOC_BYTES.load(Relaxed) - bytes) / n.max(1));
+    println!("costed: {allocs} allocations, {bytes} bytes, {took:?} per turn end");
+}
+
+#[test]
+fn a_part_given_back_is_kept_but_is_no_measurement() {
+    let app = App::offline(&["alice"]);
+    app.hub.add_task("t", "carol", None, &[], i64::MAX, &mut String::new()).unwrap();
+    app.hub.add_metric(1, SYSTEM, "cost", 1.0, Some("$"), None, None).unwrap();
+    app.hub.add_cost_part(1, "alice", 50.0).unwrap();
+    // neither the measurements read nor a fresh read of the table has it
+    let names = |all: &[crate::store::Measured]| all.iter().map(|m| m.name.clone()).collect::<Vec<_>>();
+    assert_eq!(app.hub.measured(names).unwrap(), ["cost"]);
+    let fresh = app
+        .hub
+        .read(|s| {
+            let mut all = Vec::new();
+            s.metrics(&mut all).map(|()| all)
+        })
+        .unwrap();
+    assert_eq!(names(&fresh), ["cost"]);
+    let mut out = String::new();
+    app.hub.read(|s| s.query("SELECT author, value FROM metrics WHERE name = 'cost_part'", 10_000, &mut out)).unwrap();
+    assert!(out.contains("alice") && out.contains("50"), "{out}");
 }
 
 #[test]

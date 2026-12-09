@@ -477,6 +477,25 @@ pub struct Request<'a> {
     pub effort: Option<&'a str>,
 }
 
+/// The metric that keeps what an owner spent on a task it gave back: no
+/// measurement, so the views of a task's metrics leave it out (task 1093).
+pub const COST_PART: &str = "cost_part";
+
+/// COST_PART rows: each one's task and value.
+pub type CostParts = Vec<(i64, f64)>;
+
+/// A claim or a give-back of a task not finished (Session::held_claims).
+pub struct HeldClaim {
+    pub task: i64,
+    /// A claim; else a give-back.
+    pub claim: bool,
+    pub who: String,
+    pub at: Option<chrono::DateTime<chrono::Utc>>,
+    /// A claim's member's spend in all at its last turn before it; none
+    /// for a give-back or a member with no turn before.
+    pub spent: Option<f64>,
+}
+
 /// The last successful request of the main conversation.
 #[derive(Default)]
 pub struct LastRequest {
@@ -684,7 +703,8 @@ impl Session {
             )?,
             metric_add: db.prepare("INSERT INTO metrics (task, author, name, value, unit, sha, note) VALUES ($1, $2, $3, $4, $5, $6, $7)")?,
             metric_runs: db.prepare("SELECT value FROM metrics WHERE task = $1 AND name = $2 ORDER BY id")?,
-            metric_all: db.prepare("SELECT task, name, value, unit FROM metrics ORDER BY task, name, id")?,
+            // a given-back part is collab's bookkeeping, no measurement
+            metric_all: db.prepare("SELECT task, name, value, unit FROM metrics WHERE name <> 'cost_part' ORDER BY task, name, id")?,
             turn_add: db.prepare(
                 "INSERT INTO turns (name, cost, base, context, requests, input, cached, output) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
             )?,
@@ -1628,6 +1648,40 @@ impl Session {
         let [n, input, cached, output] = used.map(|v| i64::try_from(v).unwrap_or(i64::MAX));
         self.turn_add.execute((name, cost, base, context as i64, n, input, cached, output))?;
         Ok(if cost < before { 0.0 } else { cost - before })
+    }
+
+    /// The claims and give-backs of the tasks not finished, oldest first,
+    /// and the parts kept of those given back (COST_PART): a start
+    /// rebuilds each task's cost from them (task 1093).
+    pub fn held_claims(&self) -> Result<(Vec<HeldClaim>, CostParts)> {
+        const HELD: &str = "SELECT id FROM tasks WHERE status IN ('open', 'claimed', 'review')";
+        let mut rows = self.db.query(
+            &format!(
+                "SELECT m.task, m.kind, m.actor, m.at, CASE WHEN m.kind = 'claim' \
+                 THEN (SELECT t.cost FROM turns t WHERE t.name = m.actor AND t.at <= m.at ORDER BY t.id DESC LIMIT 1) END \
+                 FROM messages m WHERE m.kind IN ('claim', 'drop') AND m.task IN ({HELD}) ORDER BY m.id"
+            ),
+            (),
+        )?;
+        let mut held = Vec::new();
+        while rows.advance() {
+            let r = rows.current_row();
+            held.push(HeldClaim {
+                task: int(r, 0),
+                claim: text(r, 1) == "claim",
+                who: text(r, 2).to_owned(),
+                at: r.get(3).and_then(Value::as_timestamp),
+                spent: r.get(4).and_then(Value::as_float64),
+            });
+        }
+        rows.error().map_or(Ok(()), Err)?;
+        let mut rows = self.db.query(&format!("SELECT task, value FROM metrics WHERE name = '{COST_PART}' AND task IN ({HELD})"), ())?;
+        let mut parts = Vec::new();
+        while rows.advance() {
+            let r = rows.current_row();
+            parts.push((int(r, 0), r.get(1).and_then(Value::as_float64).unwrap_or(0.0)));
+        }
+        rows.error().map_or(Ok((held, parts)), Err)
     }
 
     /// What member `name`'s turns used from its first claim of `task` to
