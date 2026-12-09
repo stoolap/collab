@@ -20,7 +20,7 @@
 use std::fmt;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{TcpStream, ToSocketAddrs};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
@@ -239,14 +239,51 @@ pub fn get<'a>(url: &str, headers: &[(&str, &str)], stop: &'a AtomicBool, idle: 
     send("GET", None, url, &all, &[], &[], stop, idle)
 }
 
+/// The most lookups and connects that run at once in the process: a
+/// stopped one runs on until its host answers or `CONNECT`, so stops one
+/// after another do not pile them up.
+const CONNECTING_MAX: usize = 4;
+static CONNECTING: AtomicUsize = AtomicUsize::new(0);
+
 /// A connection to the host, looked up and made on a thread of its own:
-/// neither reads /stop, so the wait for them does. A stopped one ends on
-/// its own and its connection closes.
+/// neither reads /stop, so the wait for them does.
 fn connect(host: &str, port: u16, clock: &Clock) -> Result<TcpStream, Error> {
+    connect_on(host, port, clock, &CONNECTING, CONNECTING_MAX)
+}
+
+/// One of `live`'s `max` places, given back when dropped.
+struct Place(&'static AtomicUsize);
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Sets its flag when dropped: the wait for the connection is over.
+struct Left(Arc<AtomicBool>);
+
+impl Drop for Left {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::SeqCst);
+    }
+}
+
+/// `connect` with `max` threads of `live` at most: the next waits for a
+/// place, as /stop allows. A thread left by its wait tries no further
+/// address, ends and gives its place back.
+fn connect_on(host: &str, port: u16, clock: &Clock, live: &'static AtomicUsize, max: usize) -> Result<TcpStream, Error> {
+    while live.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| (n < max).then_some(n + 1)).is_err() {
+        clock.check()?;
+        std::thread::sleep(TICK / 10);
+    }
+    let place = Place(live);
+    let left = Left(Arc::new(AtomicBool::new(false)));
     let (tx, rx) = mpsc::sync_channel(1);
-    let host = host.to_owned();
+    let (host, gone) = (host.to_owned(), left.0.clone());
     std::thread::Builder::new().name("collab-connect".into()).spawn(move || {
-        let _ = tx.send(open(&host, port));
+        let _place = place;
+        let _ = tx.send(open(&host, port, &gone));
     })?;
     loop {
         match rx.recv_timeout(TICK) {
@@ -257,10 +294,14 @@ fn connect(host: &str, port: u16, clock: &Clock) -> Result<TcpStream, Error> {
     }
 }
 
-/// The first of the host's addresses that takes a connection.
-fn open(host: &str, port: u16) -> Result<TcpStream, Error> {
+/// The first of the host's addresses that takes a connection; none more
+/// is tried once `gone` is set.
+fn open(host: &str, port: u16, gone: &AtomicBool) -> Result<TcpStream, Error> {
     let mut last = None;
     for addr in (host, port).to_socket_addrs()? {
+        if gone.load(Ordering::SeqCst) {
+            return Err(Error::Stopped);
+        }
         match TcpStream::connect_timeout(&addr, CONNECT) {
             Ok(s) => return Ok(s),
             Err(e) => last = Some(e),
@@ -269,8 +310,9 @@ fn open(host: &str, port: u16) -> Result<TcpStream, Error> {
     Err(last.map_or(Error::Bad("the host has no address"), Error::from))
 }
 
-/// Writes `parts` whole. A write waits at most `TICK`, so /stop is seen
-/// at once; one that moves nothing for `CONNECT` fails.
+/// Writes `parts` whole. Each write reads /stop first and waits at most
+/// `TICK`, so /stop is seen at once, also while a slow reader takes a
+/// little at a time; one that moves nothing for `CONNECT` fails.
 fn put(conn: &mut Conn, parts: &[&[u8]], clock: &Clock) -> Result<(), Error> {
     let mut moved = Instant::now();
     let wait = |e: io::Error, moved: Instant| match e.kind() {
@@ -280,6 +322,7 @@ fn put(conn: &mut Conn, parts: &[&[u8]], clock: &Clock) -> Result<(), Error> {
     };
     for mut buf in parts.iter().copied() {
         while !buf.is_empty() {
+            clock.check()?;
             match conn.write(buf) {
                 Ok(0) => return Err(io::Error::from(io::ErrorKind::WriteZero).into()),
                 Ok(n) => {
@@ -290,10 +333,13 @@ fn put(conn: &mut Conn, parts: &[&[u8]], clock: &Clock) -> Result<(), Error> {
             }
         }
     }
-    while let Err(e) = conn.flush() {
-        wait(e, moved)?;
+    loop {
+        clock.check()?;
+        match conn.flush() {
+            Ok(()) => return Ok(()),
+            Err(e) => wait(e, moved)?,
+        }
     }
-    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -546,14 +592,47 @@ mod tests {
         })
     }
 
-    /// /stop before the request makes no connection; one while the
-    /// connect waits on a host that takes none, or while the body waits
-    /// on a host that reads none, ends it within a few `TICK`s.
+    /// /stop before the request makes no connection; one while the body
+    /// waits on a host that reads none, or on one that reads a little at
+    /// a time, ends it within a few `TICK`s.
     #[test]
-    fn a_stop_ends_a_connect_or_a_write_that_waits() {
+    fn a_stop_ends_a_write_that_waits_or_moves_slowly() {
+        use std::net::TcpListener;
+        let after = Duration::from_millis(300);
+        let body = vec![b'a'; 64 << 20];
+        // reads none: the body fills both sides' buffers, then waits
+        let deaf = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", deaf.local_addr().unwrap());
+        let (none, stopped) = stopped_after(&url, b"{}", Duration::ZERO);
+        assert!(stopped && none < TICK, "stopped before: {none:?}");
+        let (waits, stopped) = stopped_after(&url, &body, after);
+        assert!(stopped, "the write that waits");
+        // reads 16 KB each 5 ms: each write moves a little
+        let slow = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/v1", slow.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let Ok((mut s, _)) = slow.accept() else { return };
+            let mut buf = [0; 16 << 10];
+            while s.read(&mut buf).is_ok_and(|n| n > 0) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        });
+        let (moves, stopped) = stopped_after(&url, &body, after);
+        assert!(stopped, "the write that moves slowly");
+        eprintln!("back after /stop: write that waits {waits:?}, that moves slowly {moves:?}");
+        assert!(waits < 3 * TICK && moves < 3 * TICK, "waits {waits:?}, moves {moves:?}");
+    }
+
+    /// A connect stopped while its host takes none ends within a few
+    /// `TICK`s; the threads stops leave running stay at the most allowed,
+    /// and the next connect waits for a place as /stop allows.
+    #[cfg(unix)]
+    #[test]
+    fn a_stop_ends_a_connect_and_stopped_ones_stay_few() {
         use std::net::TcpListener;
         use std::os::fd::AsRawFd;
-        let after = Duration::from_millis(300);
+        static LIVE: AtomicUsize = AtomicUsize::new(0);
+        let after = Duration::from_millis(150);
         // takes none: its queue full, the next connect waits on the SYN
         let full = TcpListener::bind("127.0.0.1:0").unwrap();
         // SAFETY: `full` is a socket that listens and is open.
@@ -564,17 +643,37 @@ mod tests {
             held.push(s);
             assert!(held.len() < 64, "the queue does not fill");
         }
-        let url = format!("http://{addr}/v1");
-        let (none, stopped) = stopped_after(&url, b"{}", Duration::ZERO);
-        assert!(stopped && none < TICK, "stopped before: {none:?}");
-        let (connect, stopped) = stopped_after(&url, b"{}", after);
-        assert!(stopped, "the connect");
-        // reads none: the body fills both sides' buffers, then waits
-        let deaf = TcpListener::bind("127.0.0.1:0").unwrap();
-        let url = format!("http://{}/v1", deaf.local_addr().unwrap());
-        let (write, stopped) = stopped_after(&url, &vec![b'a'; 64 << 20], after);
-        assert!(stopped, "the write");
-        eprintln!("back after /stop: connect {connect:?}, write {write:?}");
-        assert!(connect < 3 * TICK && write < 3 * TICK, "connect {connect:?}, write {write:?}");
+        let stop = AtomicBool::new(false);
+        let clock = Clock { stop: &stop, idle: Duration::from_secs(60), heard: Instant::now() };
+        let mut longest = Duration::ZERO;
+        for _ in 0..6 {
+            stop.store(false, Ordering::SeqCst);
+            let (took, got) = std::thread::scope(|s| {
+                s.spawn(|| {
+                    std::thread::sleep(after);
+                    stop.store(true, Ordering::SeqCst);
+                });
+                let start = Instant::now();
+                let got = connect_on("127.0.0.1", addr.port(), &clock, &LIVE, 2);
+                (start.elapsed().saturating_sub(after), got)
+            });
+            assert!(matches!(got, Err(Error::Stopped)), "{got:?}");
+            assert!(LIVE.load(Ordering::SeqCst) <= 2);
+            longest = longest.max(took);
+        }
+        eprintln!("back after /stop: connect {longest:?}");
+        assert!(longest < 3 * TICK, "connect {longest:?}");
+        assert_eq!(LIVE.load(Ordering::SeqCst), 2, "two still wait on the host");
+    }
+
+    /// A connect its wait left tries no further address.
+    #[test]
+    fn a_connect_left_by_its_wait_tries_no_further_address() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        l.set_nonblocking(true).unwrap();
+        let port = l.local_addr().unwrap().port();
+        assert!(matches!(open("127.0.0.1", port, &AtomicBool::new(true)), Err(Error::Stopped)));
+        assert!(l.accept().is_err_and(|e| e.kind() == io::ErrorKind::WouldBlock), "no connection");
+        assert!(open("127.0.0.1", port, &AtomicBool::new(false)).is_ok());
     }
 }
