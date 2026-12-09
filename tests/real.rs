@@ -39,7 +39,17 @@ fn main() {
         Some("hook") => return hook(&args[1..]),
         _ => {}
     }
-    if !args.iter().any(|a| a == "--ignored" || a == "--include-ignored") {
+    let ignored = args.iter().any(|a| a == "--ignored" || a == "--include-ignored");
+    // `cargo nextest` lists a binary's tests with libtest's `--list
+    // --format terse`, the ignored ones apart with `--ignored`: this one
+    // test is an ignored one (task 1123)
+    if args.iter().any(|a| a == "--list") {
+        if ignored {
+            println!("smoke: test");
+        }
+        return;
+    }
+    if !ignored {
         println!("real: ignored, it runs a real claude: cargo test --test real -- --ignored");
         return;
     }
