@@ -20,6 +20,8 @@ pub mod ipc;
 pub mod log;
 pub mod mcp;
 pub mod md;
+#[cfg(test)]
+mod move_lines;
 pub mod paths;
 pub mod proc;
 pub mod prompt;

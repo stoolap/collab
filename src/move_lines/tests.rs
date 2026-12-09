@@ -1,0 +1,201 @@
+use super::*;
+use serde_json::{Value, json};
+
+struct Tree {
+    _temp: tempfile::TempDir,
+    root: PathBuf,
+    marker: PathBuf,
+}
+
+impl Tree {
+    fn new(src: &[u8], dst: Option<&[u8]>) -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("worktree");
+        fs::create_dir(&root).unwrap();
+        fs::write(root.join("src"), src).unwrap();
+        if let Some(dst) = dst {
+            fs::write(root.join("dst"), dst).unwrap();
+        }
+        let marker = temp.path().join("pending");
+        Self { _temp: temp, root, marker }
+    }
+
+    fn bytes(&self, path: &str) -> Vec<u8> {
+        fs::read(self.root.join(path)).unwrap()
+    }
+
+    fn run(&self, m: &Move) -> io::Result<String> {
+        run(&self.root, &self.marker, m, &AtomicBool::new(false))
+    }
+}
+
+fn move_to(first: usize, last: usize, a: &str, b: &str, at: Value) -> Move {
+    serde_json::from_value(json!({"source":"src", "target":"dst", "first":first, "last":last, "first_text":a, "last_text":b, "at":at})).unwrap()
+}
+
+#[test]
+fn a_large_block_moves_byte_for_byte_and_git_marks_the_lines_as_moved() {
+    use std::process::Command;
+
+    let block: String = (1..=2000).map(|n| format!("line {n:04} in the original block\n")).collect();
+    let t = Tree::new(format!("keep this\n{block}tail\n").as_bytes(), Some(b"target\n"));
+    let git = |args: &[&str]| {
+        let out = Command::new("git").args(args).current_dir(&t.root).output().unwrap();
+        assert!(out.status.success(), "{:?}", out);
+        String::from_utf8(out.stdout).unwrap()
+    };
+    git(&["init", "-q"]);
+    git(&["add", "--", "src", "dst"]);
+    let m = move_to(2, 2001, "line 0001 in the original block", "line 2000 in the original block", json!("end"));
+    assert_eq!(t.run(&m).unwrap(), "Moved 2000 lines from src to dst:2–2001.");
+    assert_eq!(t.bytes("src"), b"keep this\ntail\n");
+    assert_eq!(t.bytes("dst"), format!("target\n{block}").as_bytes());
+    let diff = git(&["-c", "color.diff.oldMoved=magenta", "-c", "color.diff.newMoved=cyan", "diff", "--color=always", "--color-moved=zebra"]);
+    // Git can put a separate color span on the leading +/- column.
+    assert_eq!(diff.lines().filter(|s| s.contains("\x1b[35m") && s.contains("line ")).count(), 2000, "{:.400?}", diff);
+    assert_eq!(diff.lines().filter(|s| s.contains("\x1b[36m") && s.contains("line ")).count(), 2000, "{:.400?}", diff);
+}
+
+#[test]
+fn stale_guards_and_nonexistent_anchor_leave_files_unchanged() {
+    let t = Tree::new(b"base\r\nsource\r\n", Some(b"target\r\n"));
+    let m = move_to(2, 2, "stale", "source", json!("end"));
+    assert!(t.run(&m).unwrap_err().to_string().contains("src:2 has \"source\""));
+    let m = move_to(2, 2, "source", "source", json!({"after":{"line":1,"text":"stale"}}));
+    assert!(t.run(&m).unwrap_err().to_string().contains("dst:1 has \"target\""));
+    fs::remove_file(t.root.join("dst")).unwrap();
+    assert!(t.run(&m).is_err());
+    assert!(!t.root.join("dst").exists());
+    assert_eq!(t.bytes("src"), b"base\r\nsource\r\n");
+}
+
+#[test]
+fn crlf_and_no_final_newline_move_without_rewriting_bytes() {
+    let t = Tree::new(b"first\r\nsecond\r\nlast", Some(b"target\r\nrest"));
+    let m = move_to(3, 3, "last", "last", json!({"after":{"line":1,"text":"target"}}));
+    assert!(t.run(&m).unwrap_err().to_string().contains("separator"));
+    let m = move_to(2, 2, "second", "second", json!({"after":{"line":1,"text":"target"}}));
+    t.run(&m).unwrap();
+    assert_eq!(t.bytes("dst"), b"target\r\nsecond\r\nrest");
+    fs::remove_file(t.root.join("dst")).unwrap();
+    let m = move_to(2, 2, "last", "last", json!("end"));
+    t.run(&m).unwrap();
+    assert_eq!(t.bytes("src"), b"first\r\n");
+    assert_eq!(t.bytes("dst"), b"last");
+}
+
+#[test]
+fn whole_file_moves_to_a_new_path_are_refused_but_merges_keep_an_empty_source() {
+    let t = Tree::new(b"line\n", None);
+    let m = move_to(1, 1, "line", "line", json!("end"));
+    assert!(t.run(&m).unwrap_err().to_string().contains("use git mv or Move to"));
+    fs::write(t.root.join("dst"), b"existing\n").unwrap();
+    t.run(&m).unwrap();
+    assert_eq!(t.bytes("src"), b"");
+    assert_eq!(t.bytes("dst"), b"existing\nline\n");
+}
+
+#[test]
+fn a_single_file_moves_once_and_rejects_overlap() {
+    let t = Tree::new(b"a\nb\nc\nd\n", None);
+    let mut m = move_to(1, 2, "a", "b", json!({"after":{"line":1,"text":"a"}}));
+    m.target = "src".into();
+    assert!(t.run(&m).unwrap_err().to_string().contains("overlaps"));
+    m.at = At::End;
+    assert_eq!(t.run(&m).unwrap(), "Moved 2 lines from src to src:3–4.");
+    assert_eq!(t.bytes("src"), b"c\nd\na\nb\n");
+    assert!(!t.marker.exists());
+}
+
+#[test]
+fn paths_cannot_leave_the_worktree_or_enter_a_link() {
+    let t = Tree::new(b"first\nsecond\n", Some(b"target\n"));
+    let outside = t.root.parent().unwrap().join("outside");
+    fs::write(&outside, b"outside\n").unwrap();
+    let mut m = move_to(2, 2, "second", "second", json!("end"));
+    for path in [PathBuf::from("../outside"), outside.clone(), t.root.clone()] {
+        m.target = path;
+        assert!(t.run(&m).is_err());
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(&outside, t.root.join("link")).unwrap();
+        m.target = "link".into();
+        assert!(t.run(&m).is_err());
+        std::os::unix::fs::symlink(t.root.parent().unwrap(), t.root.join("parent")).unwrap();
+        m.target = "parent/outside".into();
+        assert!(t.run(&m).is_err());
+        fs::hard_link(t.root.join("src"), t.root.join("alias")).unwrap();
+        m.target = "alias".into();
+        assert!(t.run(&m).unwrap_err().to_string().contains("same file"));
+    }
+    assert_eq!(t.bytes("src"), b"first\nsecond\n");
+    assert_eq!(fs::read(outside).unwrap(), b"outside\n");
+}
+
+#[test]
+fn cancel_before_or_during_preparation_and_do_not_overwrite_an_external_edit() {
+    let t = Tree::new(b"first\nsecond\n", Some(b"target\n"));
+    let m = move_to(2, 2, "second", "second", json!("end"));
+    let stop = AtomicBool::new(true);
+    assert!(run(&t.root, &t.marker, &m, &stop).is_err());
+    stop.store(false, Ordering::Relaxed);
+    assert!(move_on(&t.root, &t.marker, &m, &stop, |_| stop.store(true, Ordering::Relaxed)).is_err());
+    stop.store(false, Ordering::Relaxed);
+    let e = move_on(&t.root, &t.marker, &m, &stop, |_| fs::write(t.root.join("src"), b"edited\n").unwrap()).unwrap_err();
+    assert!(e.to_string().contains("src changed"));
+    assert_eq!(t.bytes("src"), b"edited\n");
+    assert_eq!(t.bytes("dst"), b"target\n");
+    assert!(!t.marker.exists());
+}
+
+#[test]
+fn a_marker_write_failure_does_not_touch_the_files() {
+    let t = Tree::new(b"first\nsecond\n", Some(b"target\n"));
+    let marker = t.marker.join("no-parent");
+    let m = move_to(2, 2, "second", "second", json!("end"));
+    assert!(run(&t.root, &marker, &m, &AtomicBool::new(false)).is_err());
+    assert_eq!(t.bytes("src"), b"first\nsecond\n");
+    assert_eq!(t.bytes("dst"), b"target\n");
+}
+
+#[test]
+#[ignore = "Run in a child process with a temporary worktree"]
+fn crash_after_target() {
+    let root = PathBuf::from(std::env::var_os("MOVE_LINES_TEST_TREE").unwrap());
+    let marker = root.parent().unwrap().join("pending");
+    let m = move_to(2, 2, "second", "second", json!("end"));
+    let _ = move_on(&root, &marker, &m, &AtomicBool::new(false), |point| {
+        if matches!(point, Point::TargetInstalled) {
+            std::process::exit(86);
+        }
+    });
+    panic!("The move did not reach the crash point");
+}
+
+#[test]
+fn an_interrupted_move_recovers_once_and_preserves_a_conflicting_edit() {
+    for edit in [false, true] {
+        let t = Tree::new(b"first\nsecond\n", Some(b"target\n"));
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "move_lines::tests::crash_after_target", "--ignored"])
+            .env("MOVE_LINES_TEST_TREE", &t.root)
+            .output()
+            .unwrap();
+        assert_eq!(out.status.code(), Some(86), "{out:?}");
+        assert_eq!(t.bytes("src"), b"first\nsecond\n");
+        assert_eq!(t.bytes("dst"), b"target\nsecond\n");
+        if edit {
+            fs::write(t.root.join("src"), b"edited\n").unwrap();
+            assert!(recover(&t.root, &t.marker).unwrap_err().to_string().contains("src changed"));
+            assert_eq!(t.bytes("src"), b"edited\n");
+            assert!(t.marker.exists());
+        } else {
+            recover(&t.root, &t.marker).unwrap();
+            recover(&t.root, &t.marker).unwrap();
+            assert_eq!(t.bytes("src"), b"first\n");
+            assert!(!t.marker.exists());
+        }
+        assert_eq!(t.bytes("dst"), b"target\nsecond\n");
+    }
+}
