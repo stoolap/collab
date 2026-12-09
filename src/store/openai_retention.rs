@@ -41,10 +41,82 @@ const SESSION_READ: &str = "SELECT through, requests, input, cached, output, mai
 const SESSION_MOVE: &str = "UPDATE openai_session_summary SET session = $1 WHERE session = $2";
 const DETAIL_MAIN_ID: &str = "SELECT id FROM openai_requests WHERE session = $1 AND kind IN ('turn', 'compact') AND error IS NULL \
     ORDER BY id DESC LIMIT 1";
-const WATERMARK_SCHEMA: &str = "CREATE TABLE openai_retention_state (id INTEGER PRIMARY KEY, through INTEGER NOT NULL)";
+// `through_at` is the newest `at` of the rows folded: a task's span that
+// starts before it reads rows that are gone (`span_known`).
+const WATERMARK_SCHEMA: &str = "CREATE TABLE openai_retention_state (id INTEGER PRIMARY KEY, through INTEGER NOT NULL, through_at TIMESTAMP)";
 const WATERMARK_READ: &str = "SELECT through FROM openai_retention_state WHERE id = 1";
-const WATERMARK_SET: &str = "UPDATE openai_retention_state SET through = $1 WHERE id = 1";
+const WATERMARK_AT: &str = "SELECT through_at FROM openai_retention_state WHERE id = 1";
+const WATERMARK_SET: &str = "UPDATE openai_retention_state SET through = $1, through_at = $2 WHERE id = 1";
 const DROP_FOLDED: &str = "DELETE FROM openai_requests WHERE id > $1 AND id <= $2";
+// The next rows a fold may take, in id order: it stops at the first past
+// the cut, so a clock that stepped back folds no row a later span reads.
+const CUT_BATCH: &str = "SELECT id, at FROM openai_requests WHERE id > $1 ORDER BY id LIMIT $2";
+
+/// Request detail is kept this long.
+const KEEP_DAYS: i64 = 30;
+/// An unfinished task holds the cut back for its spans this long after the
+/// turn end its first event follows. Past it the cut goes on, and that
+/// task's tokens are unknown, so one stale task does not stop retention
+/// (fable #12262/1).
+const PIN_DAYS: i64 = 90;
+
+/// The newest request time a fold may take at `now`, and the task that
+/// holds it back with the start of its span, for the preview to name.
+/// A task's tokens are its owners' requests in spans (from, to] between
+/// their turn ends; the replay of a start (`held_claims`) reads every
+/// unfinished task's events and each member's turn end at or before its
+/// first one. No span starts before that turn end, so the cut stops there.
+/// Only an unfinished task pins: a finished one's tokens are in its
+/// metrics. A task pins by its first span start alone, so its own later
+/// events do not renew PIN_DAYS.
+fn cut(store: &Session, now: At) -> Result<(At, Option<(i64, At)>)> {
+    let (held, _) = store.held_claims()?;
+    let mut unfinished = std::collections::HashSet::new();
+    let mut rows = store.db.query(HELD, ())?;
+    while rows.advance() {
+        unfinished.insert(int(rows.current_row(), 0));
+    }
+    rows.error().map_or(Ok(()), Err)?;
+    let mut first: BTreeMap<i64, At> = BTreeMap::new();
+    for h in held.iter().filter(|h| unfinished.contains(&h.task)) {
+        // a member with no turn before it starts at the turn after it
+        let Some(from) = h.before.map(|t| t.1).or(h.at) else { continue };
+        first.entry(h.task).and_modify(|f| *f = (*f).min(from)).or_insert(from);
+    }
+    let floor = now - chrono::Duration::days(PIN_DAYS);
+    let mut cut = (now - chrono::Duration::days(KEEP_DAYS), None);
+    for (task, from) in first {
+        if from >= floor && from < cut.0 {
+            cut = (from, Some((task, from)));
+        }
+    }
+    Ok(cut)
+}
+
+/// The last request a fold after `after` may take with `cut`, at most
+/// `limit` rows on, and the newest `at` among them (none when none).
+fn fold_through(db: &Database, after: i64, cut: At, limit: i64) -> Result<(i64, Option<At>)> {
+    let mut rows = db.query(CUT_BATCH, (after, limit))?;
+    let (mut through, mut newest) = (after, None);
+    while rows.advance() {
+        let r = rows.current_row();
+        let at = r.get(1).and_then(Value::as_timestamp).ok_or_else(|| stoolap::Error::internal("request has no timestamp"))?;
+        if at > cut {
+            break;
+        }
+        through = int(r, 0);
+        newest = newest.max(Some(at));
+    }
+    rows.error().map_or(Ok((through, newest)), Err)
+}
+
+/// Whether a span from `from` reads only rows still there: a fold took
+/// none after `through_at`, and the span leaves out rows at `from`. A
+/// span that is not makes its task's tokens, and the dollars of an OpenAI
+/// member's requests, unknown, never a smaller number.
+fn span_known(through_at: Option<At>, from: At) -> bool {
+    through_at.is_none_or(|t| from >= t)
+}
 
 fn fold_sessions(db: &Database, after: i64, through: i64) -> Result<()> {
     let mut rows = db.query(SESSION_FOLD, (after, through))?;
@@ -267,6 +339,10 @@ fn an_interrupted_fold_does_not_advance_totals_or_watermark() {
         db.execute("BEGIN", ()).unwrap();
         fold_spend(&db, 0, 1).unwrap();
         fold_sessions(&db, 0, 1).unwrap();
+        // the batch's watermark, then its delete, as a fold commits them
+        let at = time(&db, "SELECT at FROM openai_requests WHERE id = 1").unwrap();
+        db.execute(WATERMARK_SET, (1_i64, at)).unwrap();
+        db.execute(DROP_FOLDED, (0_i64, 1_i64)).unwrap();
         // Skip destructors and checkpoint, as when the process dies.
         std::process::exit(ABRUPT_EXIT);
     }
@@ -275,7 +351,7 @@ fn an_interrupted_fold_does_not_advance_totals_or_watermark() {
     let dsn = format!("file://{}", dir.path().join("db").display());
     let db = Database::open(&dsn).unwrap();
     init_schema(&db).unwrap();
-    for sql in [SPEND_SCHEMA, SPEND_INDEX, SESSION_SCHEMA, SESSION_INDEX, WATERMARK_SCHEMA, "INSERT INTO openai_retention_state VALUES (1, 0)"] {
+    for sql in [SPEND_SCHEMA, SPEND_INDEX, SESSION_SCHEMA, SESSION_INDEX, WATERMARK_SCHEMA, "INSERT INTO openai_retention_state VALUES (1, 0, NULL)"] {
         db.execute(sql, ()).unwrap();
     }
     db.execute(
@@ -297,12 +373,16 @@ fn an_interrupted_fold_does_not_advance_totals_or_watermark() {
     let db = Database::open(&dsn).unwrap();
     let store = Session::new(db.clone()).unwrap();
     assert_eq!(db.query_one::<i64, _>(WATERMARK_READ, ()).unwrap(), 0);
+    // the row and an unset through_at: a span over it is read whole
+    assert_eq!(db.query_one::<i64, _>("SELECT COUNT(*) FROM openai_requests", ()).unwrap(), 1);
+    assert!(time(&db, WATERMARK_AT).is_none());
     assert_eq!(db.query_one::<i64, _>("SELECT COUNT(*) FROM openai_session_summary", ()).unwrap(), 0);
     assert_eq!(spend(&db, &store).unwrap()["ann"].api, expected["ann"].api);
+    let at = time(&db, "SELECT at FROM openai_requests WHERE id = 1").unwrap();
     db.execute("BEGIN", ()).unwrap();
     fold_spend(&db, 0, 1).unwrap();
     fold_sessions(&db, 0, 1).unwrap();
-    db.execute(WATERMARK_SET, (1_i64,)).unwrap();
+    db.execute(WATERMARK_SET, (1_i64, at)).unwrap();
     db.execute(DROP_FOLDED, (0_i64, 1_i64)).unwrap();
     db.execute("COMMIT", ()).unwrap();
     db.close().unwrap();
@@ -310,6 +390,9 @@ fn an_interrupted_fold_does_not_advance_totals_or_watermark() {
     let db = Database::open(&dsn).unwrap();
     let store = Session::new(db.clone()).unwrap();
     assert_eq!(db.query_one::<i64, _>(WATERMARK_READ, ()).unwrap(), 1);
+    // the row gone, and a span from before it is known to miss it
+    assert_eq!(time(&db, WATERMARK_AT), Some(at));
+    assert!(!span_known(Some(at), at - chrono::Duration::seconds(1)) && span_known(Some(at), at));
     assert_eq!(spend(&db, &store).unwrap()["ann"].api, expected["ann"].api);
     assert_eq!(session_usage(&db, &store, "s1", 0).unwrap().usage, [1, 40, 3, 7]);
     db.close().unwrap();
@@ -326,13 +409,14 @@ fn retention_statements_keep_their_indexes_on_disk() {
     {
         let db = Database::open(&dsn).unwrap();
         init_schema(&db).unwrap();
-        for sql in [SPEND_SCHEMA, SPEND_INDEX, SESSION_SCHEMA, SESSION_INDEX, WATERMARK_SCHEMA, "INSERT INTO openai_retention_state VALUES (1, 0)"] {
+        for sql in [SPEND_SCHEMA, SPEND_INDEX, SESSION_SCHEMA, SESSION_INDEX, WATERMARK_SCHEMA, "INSERT INTO openai_retention_state VALUES (1, 0, NULL)"] {
             db.execute(sql, ()).unwrap();
         }
         db.close().unwrap();
     }
     let db = Database::open(&dsn).unwrap();
-    let now = Value::Timestamp(chrono::Utc::now());
+    let now_at = chrono::Utc::now();
+    let now = Value::Timestamp(now_at);
     let range = "Index __pk_openai_requests_id (id range)";
     check(&db, "spend_fold", SPEND_FOLD, (0_i64, 1_i64), range, false);
     let spend = vec!["k".into(), "ann".into(), "m".into(), true.into(), false.into(), 1_i64.into(), 1_i64.into(), 0_i64.into(), 1_i64.into()];
@@ -348,6 +432,205 @@ fn retention_statements_keep_their_indexes_on_disk() {
     check(&db, "session_move", SESSION_MOVE, ("s2", "s1"), "Index openai_session_summary_session", false);
     check(&db, "detail_main_id", DETAIL_MAIN_ID, ("s1",), "Index openai_requests_session", false);
     check(&db, "watermark_read", WATERMARK_READ, (), "PkGet openai_retention_state", false);
-    check(&db, "watermark_set", WATERMARK_SET, (1_i64,), "PkGet openai_retention_state", false);
+    check(&db, "watermark_set", WATERMARK_SET, (1_i64, now_at), "PkGet openai_retention_state", false);
+    check(&db, "watermark_at", WATERMARK_AT, (), "PkGet openai_retention_state", false);
     check(&db, "drop_folded", DROP_FOLDED, (0_i64, 1_i64), range, false);
+    check(&db, "cut_batch", CUT_BATCH, (0_i64, 500_i64), range, false);
+}
+
+/// The first column of `sql`'s first row as a time: none when NULL.
+fn time(db: &Database, sql: &str) -> Option<At> {
+    let mut rows = db.query(sql, ()).unwrap();
+    rows.advance().then(|| rows.current_row().get(0).and_then(Value::as_timestamp)).flatten()
+}
+
+/// A group on disk from 2026-01-01: ann and bob's turn ends, a request of
+/// each every 6 hours for 40 days (and one of ann's at her turn end that
+/// pins the cut), task 1 held since day 1, task 2 handed from bob to ann,
+/// task 3 done, sent back and done again, task 4 finished before them.
+fn tasks_on_disk(dir: &std::path::Path) -> (Database, Session, impl Fn(i64, u32) -> At) {
+    use chrono::TimeZone;
+    let base = chrono::Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
+    let d = move |day: i64, hour: u32| base + chrono::Duration::days(day) + chrono::Duration::hours(i64::from(hour));
+    let db = Database::open(&format!("file://{}", dir.display())).unwrap();
+    init_schema(&db).unwrap();
+    db.execute(WATERMARK_SCHEMA, ()).unwrap();
+    db.execute("INSERT INTO openai_retention_state VALUES (1, 0, NULL)", ()).unwrap();
+    let store = Session::new(db.clone()).unwrap();
+    let turns = [
+        ("ann", [(0, 12), (1, 9), (1, 12), (4, 10), (4, 18), (20, 0), (35, 0), (39, 0)]),
+        ("bob", [(0, 12), (2, 9), (3, 12), (5, 10), (6, 10), (7, 10), (8, 10), (39, 0)]),
+    ];
+    for (name, ends) in turns {
+        for (day, hour) in ends {
+            db.execute("INSERT INTO turns (name, cost, context, at) VALUES ($1, 0.0, 0, $2)", (name, d(day, hour))).unwrap();
+        }
+    }
+    let request = |name: &str, at: At, input: i64| {
+        db.execute(
+            "INSERT INTO openai_requests (at, name, session, turn, seq, kind, model, input, cached, output, reasoning, tries, ms, api) \
+            VALUES ($1, $2, $2, 1, 1, 'turn', 'gpt-5.4', $3, 1, 2, 0, 1, 3, false)",
+            (at, name, input),
+        )
+        .unwrap();
+    };
+    for h in (0..40 * 24).step_by(6) {
+        request("ann", d(0, 0) + chrono::Duration::hours(h), 10 + h);
+        request("bob", d(0, 1) + chrono::Duration::hours(h), 20 + h);
+        if h == 30 {
+            request("ann", d(1, 9), 7);
+        }
+    }
+    // a clock stepped back: a row older than the cut after newer ones is
+    // not folded, as the fold stops at the first row past the cut
+    request("bob", d(0, 2), 5);
+    for (id, status, owner) in [(1, "claimed", "ann"), (2, "claimed", "ann"), (3, "review", "bob"), (4, "done", "ann")] {
+        db.execute("INSERT INTO tasks (id, title, status, owner, author) VALUES ($1, 't', $2, $3, 'semih')", (id, status, owner)).unwrap();
+    }
+    let events = [
+        (4, "claim", None, "ann", d(0, 1)),
+        (1, "claim", None, "ann", d(1, 10)),
+        (2, "claim", None, "bob", d(2, 10)),
+        (2, "drop", None, "bob", d(3, 13)),
+        (2, "claim", None, "ann", d(4, 11)),
+        (3, "claim", None, "bob", d(5, 11)),
+        (3, "done", None, "bob", d(6, 11)),
+        (3, "review", Some("review.back"), "astra", d(7, 11)),
+        (3, "done", None, "bob", d(8, 11)),
+    ];
+    for (id, (task, kind, step, actor, at)) in events.into_iter().enumerate() {
+        let whom = if kind == "review" { Some("bob") } else { None };
+        db.execute(
+            "INSERT INTO messages (id, author, kind, body, at, actor, task, step, whom) VALUES ($1, 'collab', $2, '', $3, $4, $5, $6, $7)",
+            (id as i64 + 1, kind, at, actor, task, step, whom),
+        )
+        .unwrap();
+    }
+    (db, store, d)
+}
+
+/// Each held task's spans as the replay can start them: from its member's
+/// turn end before or after an event, or the event; to each later turn end.
+fn held_spans(db: &Database, store: &Session, now: At) -> Vec<(String, At, At)> {
+    let (held, _) = store.held_claims().unwrap();
+    let mut spans = Vec::new();
+    for h in &held {
+        let ends: Vec<At> = {
+            let mut rows = db.query("SELECT at FROM turns WHERE name = $1 ORDER BY id", (h.who.as_str(),)).unwrap();
+            let mut ends = Vec::new();
+            while rows.advance() {
+                ends.extend(rows.current_row().get(0).and_then(Value::as_timestamp));
+            }
+            ends
+        };
+        for from in [h.before.map(|t| t.1), h.after.map(|t| t.1), h.at].into_iter().flatten() {
+            for to in ends.iter().copied().filter(|&t| t > from).chain([now]) {
+                spans.push((h.who.clone(), from, to));
+            }
+        }
+    }
+    spans
+}
+
+/// Folds the detail after the watermark up to `cut`, as a batch commits:
+/// its watermark and through_at, then its delete, in one transaction.
+fn fold_to(db: &Database, cut: At) -> Option<At> {
+    let after = db.query_one::<i64, _>(WATERMARK_READ, ()).unwrap();
+    let was = time(db, WATERMARK_AT);
+    let (through, newest) = fold_through(db, after, cut, 10_000).unwrap();
+    let through_at = was.max(newest);
+    db.execute("BEGIN", ()).unwrap();
+    db.execute(WATERMARK_SET, (through, through_at)).unwrap();
+    db.execute(DROP_FOLDED, (after, through)).unwrap();
+    db.execute("COMMIT", ()).unwrap();
+    through_at
+}
+
+#[test]
+fn a_held_task_s_tokens_are_the_same_at_every_cut_or_unknown() {
+    let dir = tempfile::tempdir().unwrap();
+    let (db, store, d) = tasks_on_disk(dir.path());
+    let now = d(40, 0);
+    // task 1's claim follows ann's turn end at day 1, 9:00: it holds the cut
+    assert_eq!(cut(&store, now).unwrap(), (d(1, 9), Some((1, d(1, 9)))));
+    // task 909 reads a done task's output tokens from its metric
+    store.add_metric(4, crate::hub::SYSTEM, "tokens_output", 123.0, None, None, None).unwrap();
+    let spans = held_spans(&db, &store, now);
+    assert!(spans.len() > 40, "{}", spans.len());
+    let whole: Vec<_> = spans.iter().map(|(who, from, to)| store.requests_between(who, *from, *to).unwrap()).collect();
+    let rows = |db: &Database| db.query_one::<i64, _>("SELECT COUNT(*) FROM openai_requests", ()).unwrap();
+    let all = rows(&db);
+    // every point a span's sum can change at, and just past it, oldest first
+    let mut cuts: Vec<At> = spans.iter().flat_map(|s| [s.1, s.1 + chrono::Duration::seconds(1)]).chain([now]).collect();
+    cuts.sort();
+    cuts.dedup();
+    let (mut known, mut unknown) = (0, 0);
+    for at in cuts {
+        let through_at = fold_to(&db, at);
+        for ((who, from, to), sum) in spans.iter().zip(&whole) {
+            if span_known(through_at, *from) {
+                assert_eq!(store.requests_between(who, *from, *to).unwrap(), *sum, "{who} ({from}, {to}] cut at {at}");
+                known += 1;
+            } else {
+                unknown += 1;
+            }
+        }
+        if at == d(1, 9) {
+            // the cut itself: rows up to it gone, the one at it too, every
+            // held span read whole, and the span from just before it not
+            assert!(rows(&db) < all && rows(&db) > 0);
+            assert_eq!(through_at, Some(d(1, 9)));
+            assert_eq!(db.query_one::<i64, _>("SELECT COUNT(*) FROM openai_requests WHERE at = $1", (d(0, 2),)).unwrap(), 1);
+            assert!(spans.iter().all(|s| span_known(through_at, s.1)));
+            assert!(!span_known(through_at, d(1, 9) - chrono::Duration::seconds(1)));
+        }
+    }
+    assert!(known > 0 && unknown > 0, "{known} {unknown}");
+    assert_eq!(rows(&db), 0);
+    assert_eq!(db.query_one::<f64, _>("SELECT value FROM metrics WHERE task = 4 AND name = 'tokens_output'", ()).unwrap(), 123.0);
+}
+
+#[test]
+fn a_task_held_past_the_pin_lets_the_cut_go_on_and_its_tokens_are_unknown() {
+    let dir = tempfile::tempdir().unwrap();
+    let (db, store, d) = tasks_on_disk(dir.path());
+    let now = d(200, 0);
+    // every first claim is past PIN_DAYS: the cut is KEEP_DAYS back, held by none
+    assert_eq!(cut(&store, now).unwrap(), (now - chrono::Duration::days(KEEP_DAYS), None));
+    let spans = held_spans(&db, &store, now);
+    let through_at = fold_to(&db, cut(&store, now).unwrap().0);
+    assert_eq!(db.query_one::<i64, _>("SELECT COUNT(*) FROM openai_requests", ()).unwrap(), 0);
+    // no held span reads a smaller sum as known: all are unknown but the
+    // ones from the last turn ends, which read nothing and nothing is gone
+    for (who, from, to) in &spans {
+        assert!(!span_known(through_at, *from) || store.requests_between(who, *from, *to).unwrap()[0] == 0, "{who} {from}");
+    }
+    assert!(spans.iter().any(|s| !span_known(through_at, s.1)));
+}
+
+#[test]
+fn only_an_unfinished_task_s_first_span_start_pins_the_cut() {
+    let dir = tempfile::tempdir().unwrap();
+    let (db, store, d) = tasks_on_disk(dir.path());
+    // task 3 finished: its events from day 5 on are in the replay, as its
+    // owner's, but pin nothing; task 1, held since day 1, is sent back on
+    // day 35: that does not renew its PIN_DAYS
+    db.execute("UPDATE tasks SET status = 'done' WHERE id = 3", ()).unwrap();
+    db.execute(
+        "INSERT INTO messages (id, author, kind, body, at, actor, task, step, whom) VALUES (10, 'collab', 'review', '', $1, 'astra', 1, 'review.back', 'ann')",
+        (d(35, 1),),
+    )
+    .unwrap();
+    let now = d(96, 0);
+    assert_eq!(cut(&store, now).unwrap(), (now - chrono::Duration::days(KEEP_DAYS), None));
+    // task 5, claimed on day 39 within PIN_DAYS, still holds the cut at
+    // bob's turn end before it, and its spans read every row
+    db.execute("INSERT INTO tasks (id, title, status, owner, author) VALUES (5, 't', 'claimed', 'bob', 'semih')", ()).unwrap();
+    db.execute("INSERT INTO messages (id, author, kind, body, at, actor, task) VALUES (11, 'collab', 'claim', '', $1, 'bob', 5)", (d(39, 1),)).unwrap();
+    assert_eq!(cut(&store, now).unwrap(), (d(39, 0), Some((5, d(39, 0)))));
+    let whole = store.requests_between("bob", d(39, 0), now).unwrap();
+    assert!(whole[0] > 0);
+    let through_at = fold_to(&db, cut(&store, now).unwrap().0);
+    assert!(span_known(through_at, d(39, 0)));
+    assert_eq!(store.requests_between("bob", d(39, 0), now).unwrap(), whole);
 }
