@@ -22,6 +22,7 @@ const SPEND_FOLD: &str = "SELECT name, model, COALESCE(api, false), input > 2720
     SUM(CASE WHEN cached > input THEN input ELSE cached END), SUM(output) FROM openai_requests WHERE id > $1 AND id <= $2 \
     GROUP BY name, model, COALESCE(api, false), input > 272000";
 const SPEND_READ: &str = "SELECT name, model, api, long_context, requests, input, cached, output FROM openai_spend_summary";
+const SPEND_NAMES: &str = "SELECT DISTINCT name FROM openai_spend_summary";
 const SPEND_UPSERT: &str = "INSERT INTO openai_spend_summary (bucket, name, model, api, long_context, requests, input, cached, output) \
     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (bucket) DO UPDATE SET requests = openai_spend_summary.requests + excluded.requests, \
     input = openai_spend_summary.input + excluded.input, cached = openai_spend_summary.cached + excluded.cached, output = openai_spend_summary.output + excluded.output";
@@ -78,6 +79,17 @@ pub(super) fn boundary(db: &Database) -> Result<(i64, Option<At>)> {
         return Ok((int(r, 0), r.get(1).and_then(Value::as_timestamp)));
     }
     rows.error().map_or(Ok((0, None)), Err)
+}
+
+/// The members whose requests a fold took: only their spans can read rows
+/// that are gone.
+pub(super) fn folded_names(db: &Database) -> Result<Vec<String>> {
+    let mut rows = db.query(SPEND_NAMES, ())?;
+    let mut names = Vec::new();
+    while rows.advance() {
+        names.push(text(rows.current_row(), 0).to_owned());
+    }
+    rows.error().map_or(Ok(names), Err)
 }
 
 pub(super) fn session_totals(db: &Database, session: &str) -> Result<Option<(i64, [u64; 4])>> {
@@ -280,8 +292,8 @@ fn verified_backup(
 
 /// Whether a span from `from` reads only rows still there: a fold took
 /// none after `through_at`, and the span leaves out rows at `from`. A
-/// span that is not makes its task's tokens, and the dollars of an OpenAI
-/// member's requests, unknown, never a smaller number.
+/// span that is not makes its task's tokens unknown, never a smaller
+/// number; its dollars come from the turns' spend and stay.
 pub(super) fn span_known(through_at: Option<At>, from: At) -> bool {
     through_at.is_none_or(|t| from >= t)
 }
@@ -493,7 +505,9 @@ fn an_interrupted_fold_does_not_advance_totals_or_watermark() {
     assert_eq!(db.query_one::<i64, _>(WATERMARK_READ, ()).unwrap(), 1);
     // the row gone, and a span from before it is known to miss it
     assert_eq!(time(&db, WATERMARK_AT), Some(at));
-    assert!(!store.request_span_known(at - chrono::Duration::seconds(1)) && store.request_span_known(at));
+    assert!(!store.request_span_known("ann", at - chrono::Duration::seconds(1)) && store.request_span_known("ann", at));
+    // a member with no request folded, as a Claude member, reads all
+    assert!(store.request_span_known("bob", at - chrono::Duration::seconds(1)));
     assert_eq!(store.api_spend().unwrap()["ann"].api, expected["ann"].api);
     assert_eq!(store.request_usage("s1", 0).unwrap().1, [1, 40, 3, 7]);
     db.close().unwrap();

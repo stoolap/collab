@@ -228,6 +228,7 @@ pub struct Session {
     db: Database,
     api_spend: Option<std::sync::Arc<crate::harness::openai::pricing::Ledger>>,
     retained: (i64, Option<At>),
+    folded: Vec<String>,
     insert_msg: Statement,
     delete_msg: Statement,
     read_msgs: Statement,
@@ -453,6 +454,7 @@ impl Session {
         Ok(Session {
             api_spend: None,
             retained: (0, None),
+            folded: Vec::new(),
             insert_msg: db.prepare("INSERT INTO messages (id, author, kind, body, actor, task, sha, step, whom) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)")?,
             delete_msg: db.prepare("DELETE FROM messages WHERE id = $1 AND author = $2")?,
             read_msgs: db.prepare("SELECT id, author, kind, body FROM messages WHERE id > $1 ORDER BY id LIMIT $2")?,

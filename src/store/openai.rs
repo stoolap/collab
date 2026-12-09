@@ -413,11 +413,14 @@ impl Session {
     /// Refresh the reader boundary after startup and after a committed fold.
     pub(crate) fn refresh_retention(&mut self) -> Result<()> {
         self.retained = openai_retention::boundary(&self.db)?;
+        self.folded = openai_retention::folded_names(&self.db)?;
         Ok(())
     }
 
-    pub(crate) fn request_span_known(&self, from: At) -> bool {
-        openai_retention::span_known(self.retained.1, from)
+    /// Whether member `name`'s requests from `from` on are all still
+    /// there: a member with none folded, a Claude member's, always is.
+    pub(crate) fn request_span_known(&self, name: &str, from: At) -> bool {
+        !self.folded.iter().any(|n| n == name) || openai_retention::span_known(self.retained.1, from)
     }
 
     /// Returns the cursor, usage, and whether usage replaces the live total.

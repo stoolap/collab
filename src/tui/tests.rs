@@ -1140,17 +1140,21 @@ fn a_held_task_past_three_times_the_median_cost_tells_its_owner_once() {
 #[test]
 fn a_task_s_cost_says_how_it_was_paid() {
     let (plan, key) = (Some("none"), Some("ANTHROPIC_API_KEY"));
-    for (ways, note, words, expired) in [
-        (&[plan, plan][..], "plan", false, false),
-        (&[key, key], "api", false, false),
-        (&[plan, key], "mixed", true, false),
-        (&[plan, key, plan], "mixed", true, false),
+    // a retention cut after the claim: none, one that folded no request of
+    // alice's, one that folded hers; only the last takes the tokens, never
+    // the dollars, which are the turns' spend
+    let (none, others, hers) = (0, 1, 2);
+    for (ways, note, words, cut) in [
+        (&[plan, plan][..], "plan", false, none),
+        (&[key, key], "api", false, none),
+        (&[plan, key], "mixed", true, none),
+        (&[plan, key, plan], "mixed", true, none),
         // a Claude member before its init: not known, no note
-        (&[None, plan], "NULL", false, false),
-        // An expired request span must not add an amount to any median.
-        (&[plan, plan], "", false, true),
-        (&[key, key], "", false, true),
-        (&[plan, key], "", false, true),
+        (&[None, plan], "NULL", false, none),
+        (&[plan, plan], "plan", false, others),
+        (&[plan, plan], "plan", false, hers),
+        (&[key, key], "api", false, hers),
+        (&[plan, key], "mixed", true, hers),
     ] {
         let mut app = App::offline(&["alice"]);
         app.hub.add_task("t", "carol", None, &[], i64::MAX, &mut String::new()).unwrap();
@@ -1172,19 +1176,26 @@ fn a_task_s_cost_says_how_it_was_paid() {
             pays(&mut app, way);
             end(&mut app, 2.0 + n as f64);
         }
-        if expired {
+        if cut != none {
             app.hub.write(|s| s.exec("INSERT INTO openai_retention_state VALUES (1, 1, NOW())")).unwrap();
+            let name = if cut == hers { "alice" } else { "bob" };
+            let row = format!("INSERT INTO openai_spend_summary VALUES ('b', '{name}', 'm', false, false, 1, 1, 1, 1)");
+            app.hub.write(|s| s.exec(&row)).unwrap();
             app.hub.load_api_spend().unwrap();
         }
         notice(&mut app, "done");
         let mut out = String::new();
         app.hub.read(|s| s.query("SELECT note FROM metrics WHERE name = 'cost'", 10_000, &mut out)).unwrap();
-        assert_eq!(out.lines().nth(1).unwrap_or_default().trim(), note, "{ways:?}: {out}");
+        assert_eq!(out.lines().nth(1).unwrap_or_default().trim(), note, "{ways:?} {cut}: {out}");
         let card = &app.entries.last().unwrap().text;
-        assert_eq!(card.ends_with(" · plan + API"), words, "{ways:?}: {card}");
+        assert!(card.contains(" · $"), "{ways:?} {cut}: {card}");
+        assert_eq!(card.contains(" · plan + API"), words, "{ways:?}: {card}");
         assert!(!card.contains("mixed"), "{card}");
-        if expired {
-            assert!(!card.contains('$'), "{card}");
+        assert_eq!(card.ends_with(" · tokens unknown"), cut == hers, "{ways:?} {cut}: {card}");
+        if cut == hers {
+            let mut out = String::new();
+            app.hub.read(|s| s.query("SELECT name FROM metrics WHERE name LIKE 'tokens_%' OR name = 'requests'", 10_000, &mut out)).unwrap();
+            assert_eq!(out.lines().count(), 1, "{ways:?}: {out}");
         }
     }
 }

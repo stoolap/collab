@@ -438,8 +438,9 @@ impl App {
         self.given = rest;
         for (id, given) in mine {
             let c = self.claims.entry(id).or_default();
-            let known = self.hub.read(|s| given.spans.iter().all(|(from, _)| s.request_span_known(*from)));
-            match spent.filter(|_| known).and_then(|spent| part(&given, spent, on_plan)) {
+            // its dollars are the turns' spend: a retention cut takes only
+            // its tokens, which priced() reads from its spans
+            match spent.and_then(|spent| part(&given, spent, on_plan)) {
                 Some(part) => {
                     let paid = given.paid(now);
                     c.earlier += part;
@@ -492,11 +493,12 @@ impl App {
         for (_, ix, post, own, spans) in mine {
             // its tokens in the turns its owners worked on it, as its
             // dollars: an OpenAI member's requests and the turns of Claude
-            // Code and Codex, as one sum when one moved between them
+            // Code and Codex, as one sum when one moved between them; none
+            // when a retention cut took requests a span reads
             let sum = self.hub.read(|s| {
                 let mut sum = [0; 4];
                 for (who, from, to) in c.spans.iter().chain(&spans) {
-                    if !s.request_span_known(*from) {
+                    if !s.request_span_known(who, *from) {
                         return Ok(None);
                     }
                     let (openai, turns) = (s.requests_between(who, *from, *to)?, s.turns_between(who, *from, *to)?);
@@ -506,8 +508,10 @@ impl App {
                 }
                 stoolap::Result::Ok(Some(sum))
             });
-            let Ok(Some(sum)) = sum else { continue };
-            let _ = used(&self.hub, id, sum);
+            let Ok(sum) = sum else { continue };
+            if let Some(sum) = sum {
+                let _ = used(&self.hub, id, sum);
+            }
             let Some((own, paid)) = own else { continue };
             let (cost, paid) = (c.earlier + own, c.paid.map_or(paid, |p| p.and(paid)));
             // kept with the task too, to weigh a change to what members
@@ -520,6 +524,9 @@ impl App {
                 let _ = write!(e.text, " · ${cost:.2}");
                 if paid == Paid::Mixed {
                     e.text.push_str(" · plan + API");
+                }
+                if sum.is_none() {
+                    e.text.push_str(" · tokens unknown");
                 }
             }
         }
