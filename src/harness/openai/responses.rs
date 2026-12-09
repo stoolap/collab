@@ -84,18 +84,39 @@ impl ApiFailure {
         note
     }
 
-    /// Each text that holds `secret` or is part of it, gone.
-    pub fn drop_parts_of(&mut self, secret: &str) {
-        if secret.is_empty() {
-            return;
-        }
+    /// Each text the service may have echoed, gone: one that holds `key`
+    /// or is part of it, and one found in `request` unless the API names
+    /// it (KNOWN). A prompt or an item is never kept (astra #11503).
+    pub fn drop_echoes(&mut self, key: &str, request: &[u8]) {
         for text in [&mut self.code, &mut self.kind, &mut self.reason, &mut self.request_id] {
-            if text.as_deref().is_some_and(|t| t.contains(secret) || secret.contains(t)) {
+            let echoed = |t: &str| {
+                (!key.is_empty() && (t.contains(key) || key.contains(t))) || (!KNOWN.contains(&t) && request.windows(t.len()).any(|w| w == t.as_bytes()))
+            };
+            if text.as_deref().is_some_and(echoed) {
                 *text = None;
             }
         }
     }
 }
+
+/// Codes, types and reasons the API's errors name: a request may hold
+/// them ("max_output_tokens") and they still say why it failed.
+const KNOWN: [&str; 14] = [
+    FULL,
+    ENCRYPTED,
+    "rate_limit_exceeded",
+    "insufficient_quota",
+    "server_error",
+    "server_is_overloaded",
+    "invalid_request_error",
+    "invalid_api_key",
+    "model_not_found",
+    "invalid_prompt",
+    "tokens",
+    "requests",
+    "max_output_tokens",
+    "content_filter",
+];
 
 /// `text` when it is short and plain, `[A-Za-z0-9_.-]{1,64}`, as a code,
 /// a reason or a request id is: else none.
@@ -723,10 +744,12 @@ mod tests {
         assert_eq!((failure.code, failure.kind, failure.reason), (None, None, None));
         let mut failure = ApiFailure::new("error", error(&"a".repeat(64), "sk-key-part"), Some("max_output_tokens".into()));
         assert_eq!(failure.code.as_deref(), Some(&*"a".repeat(64)));
-        failure.drop_parts_of("sk-key-part-and-more");
+        failure.drop_echoes("sk-key-part-and-more", b"");
         assert_eq!((failure.kind.as_deref(), failure.reason.as_deref()), (None, Some("max_output_tokens")));
-        failure.drop_parts_of("");
-        assert!(failure.reason.is_some());
+        // a text the request holds goes, unless the API names it
+        let request = format!(r#"{{"input":"{}","max_output_tokens":9}}"#, "a".repeat(64));
+        failure.drop_echoes("", request.as_bytes());
+        assert_eq!((failure.code, failure.reason.as_deref()), (None, Some("max_output_tokens")));
     }
 
     #[test]

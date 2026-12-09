@@ -122,8 +122,8 @@ pub fn send(
             Event::Limits(l) => tried.limits = l,
             Event::ApiLimits(l) => tried.api_limits = Some(l),
             Event::ApiFailure(mut f) => {
-                // a refusal of the key may quote it
-                f.drop_parts_of(&token);
+                // a refusal may quote the key or the request
+                f.drop_echoes(&token, body);
                 f.try_no = tried.tries;
                 tried.api_failures.push(*f);
             }
@@ -3335,7 +3335,8 @@ pub(super) mod tests {
     /// names its code and the log.
     #[test]
     fn a_failed_api_response_is_logged_without_the_key_or_the_prompt() {
-        let (key, prompt) = ("sk-test-marker-key", "marker prompt text");
+        // plain as a code is: only that it is in the request drops it
+        let (key, prompt) = ("sk-test-marker-key", "marker-prompt-text");
         let home = tempfile::tempdir().unwrap();
         super::super::models::HOME.set(Some(home.path().to_owned()));
         let log = super::super::failures::path().unwrap();
@@ -3345,7 +3346,7 @@ pub(super) mod tests {
         let refused =
             serde_json::json!({"error": {"code": "rate_limit_exceeded", "type": "tokens", "message": "Rate limit reached", "param": null}}).to_string();
         let sse = |e: serde_json::Value| format!("HTTP/1.1 200 OK\r\nx-request-id: req-1\r\ncontent-length: {0}\r\n\r\ndata: {e}\n\n", e.to_string().len() + 8);
-        let head = "x-request-id: req-3\r\nx-ratelimit-remaining-tokens: 12\r\nx-ratelimit-reset-tokens: 59s\r\n";
+        let head = "x-request-id: req_6b8f0c2a9e4d4f1b\r\nx-ratelimit-remaining-tokens: 12\r\nx-ratelimit-reset-tokens: 59s\r\n";
         let busy = r#"{"error":{"code":"server_is_overloaded","type":"server_error","message":"Rate limit reached","param":null}}"#;
         // the connection closes before response.completed
         let ended = "HTTP/1.1 200 OK\r\nx-request-id: req-5\r\n\r\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"a\"}\n\n";
@@ -3354,6 +3355,8 @@ pub(super) mod tests {
         // a service that echoes the request: not JSON, then in each text
         let echoed = format!("bad request: {echo}");
         let quoted = serde_json::json!({"error": {"code": key, "type": prompt, "message": echo}}).to_string();
+        let as_code = serde_json::json!({"error": {"code": prompt, "type": "invalid_request_error", "message": echo}}).to_string();
+        let as_reason = serde_json::json!({"type": "response.incomplete", "response": {"incomplete_details": {"reason": prompt}}});
         let (url, seen) = server(vec![
             Some(sse(failed)),
             Some(sse(incomplete)),
@@ -3362,7 +3365,9 @@ pub(super) mod tests {
             Some(format!("HTTP/1.1 503 Busy\r\ncontent-length: {}\r\n\r\n{busy}", busy.len())),
             Some(ended.into()),
             Some(format!("HTTP/1.1 400 No\r\nx-request-id: {key}\r\ncontent-length: {}\r\n\r\n{echoed}", echoed.len())),
-            Some(format!("HTTP/1.1 400 No\r\ncontent-length: {}\r\n\r\n{quoted}", quoted.len())),
+            Some(format!("HTTP/1.1 400 No\r\nx-request-id: {prompt}\r\ncontent-length: {}\r\n\r\n{quoted}", quoted.len())),
+            Some(format!("HTTP/1.1 400 No\r\ncontent-length: {}\r\n\r\n{as_code}", as_code.len())),
+            Some(sse(as_reason)),
             Some(cut.into()),
             Some(sse(serde_json::json!({"type": "error", "code": "server_error", "message": "Rate limit reached"}))),
         ]);
@@ -3372,8 +3377,8 @@ pub(super) mod tests {
         let (mut said, mut told) = (Vec::new(), Vec::new());
         let blocked = tempfile::tempdir().unwrap();
         std::fs::create_dir(blocked.path().join("openai-api-errors.log")).unwrap();
-        for (i, retry) in [false, false, false, false, true, false, false, false, false].into_iter().enumerate() {
-            if i == 8 {
+        for (i, retry) in [false, false, false, false, true, false, false, false, false, false, false].into_iter().enumerate() {
+            if i == 10 {
                 super::super::models::HOME.set(Some(blocked.path().to_owned()));
             }
             let mut login = super::super::api_key::ApiKey::parse(key.into()).unwrap();
@@ -3392,7 +3397,9 @@ pub(super) mod tests {
         assert!(said[4].ends_with(&format!("the stream ended before the response completed.{shown}")), "{}", said[4]);
         assert!(said[5].ends_with(&format!("The OpenAI API rejected the request.{shown}")), "{}", said[5]);
         assert!(said[6].ends_with(&format!("The OpenAI API rejected the request.{shown}")), "{}", said[6]);
-        assert!(said[7].ends_with(&format!(".{shown}")) && !said[7].contains("response completed"), "{}", said[7]);
+        assert!(said[7].ends_with(&format!("The OpenAI API rejected the request.{shown}")), "{}", said[7]);
+        assert!(said[8].ends_with(&format!("did not complete the response.{shown}")), "{}", said[8]);
+        assert!(said[9].ends_with(&format!(".{shown}")) && !said[9].contains("response completed"), "{}", said[9]);
         assert!(seen.lock().unwrap().iter().all(|r| r["input"] == prompt), "the requests carried the prompt");
         // nothing the service said in free text, nor the key or prompt it
         // echoed, reaches the log, the error line, the events the turn is
@@ -3405,17 +3412,20 @@ pub(super) mod tests {
         assert!(!all.contains("Rate limit reached") && !all.contains("ApiFailure"), "{all}");
         assert!(!all.contains(key) && !all.contains("marker") && !all.contains("Bearer"), "{all}");
         let lines: Vec<serde_json::Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
-        assert_eq!(lines.len(), 8, "a completed response writes nothing: {text}");
+        assert_eq!(lines.len(), 10, "a completed response writes nothing: {text}");
         let field = |i: usize, f: &str| lines[i][f].clone();
         // each try a line: the 503 was tried again, and its stream ended
         assert_eq!((field(3, "event"), field(3, "status"), field(3, "try"), field(3, "retried")), ("http".into(), 503.into(), 1.into(), true.into()));
         assert_eq!((field(4, "event"), field(4, "request_id"), field(4, "try"), field(4, "retried")), ("eof".into(), "req-5".into(), 2.into(), false.into()));
         let none = serde_json::Value::Null;
         assert_eq!((field(5, "event"), field(5, "status"), field(5, "code"), field(5, "request_id")), ("http".into(), 400.into(), none.clone(), none.clone()));
-        assert_eq!((field(6, "code"), field(6, "type")), (none.clone(), none));
-        assert_eq!((field(7, "event"), field(7, "status")), ("cut".into(), 200.into()));
+        // the prompt as each text, apart: gone; a code of the API stays
+        assert_eq!((field(6, "code"), field(6, "type"), field(6, "request_id")), (none.clone(), none.clone(), none.clone()));
+        assert_eq!((field(7, "code"), field(7, "type")), (none.clone(), "invalid_request_error".into()));
+        assert_eq!((field(8, "event"), field(8, "reason"), field(8, "request_id")), ("response.incomplete".into(), none, "req-1".into()));
+        assert_eq!((field(9, "event"), field(9, "status")), ("cut".into(), 200.into()));
         // a log that cannot be written says so on the error line
-        assert!(said[8].ends_with("(server_error). Collab cannot write the OpenAI API error log."), "{}", said[8]);
+        assert!(said[10].ends_with("(server_error). Collab cannot write the OpenAI API error log."), "{}", said[10]);
         assert_eq!(
             (field(0, "event"), field(0, "code"), field(0, "status"), field(0, "request_id")),
             ("response.failed".into(), "rate_limit_exceeded".into(), 200.into(), "req-1".into())
@@ -3423,7 +3433,7 @@ pub(super) mod tests {
         assert_eq!((field(1, "event"), field(1, "reason")), ("response.incomplete".into(), "max_output_tokens".into()));
         assert_eq!(
             (field(2, "event"), field(2, "status"), field(2, "type"), field(2, "request_id")),
-            ("http".into(), 429.into(), "tokens".into(), "req-3".into())
+            ("http".into(), 429.into(), "tokens".into(), "req_6b8f0c2a9e4d4f1b".into())
         );
         assert_eq!(field(2, "tokens"), serde_json::json!({"remaining": 12, "reset_ms": 59000}));
         assert_eq!((field(2, "member"), field(2, "model"), field(2, "kind")), ("ann".into(), "gpt-test".into(), "turn".into()));
