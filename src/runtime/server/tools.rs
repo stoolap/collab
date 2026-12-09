@@ -791,7 +791,7 @@ impl Conn {
                     Err(why)
                 } else {
                     let id = call.meta.and_then(|m| m.tool_use_id).unwrap_or_default();
-                    crate::runtime::move_lines::call_allowed(&self.data, &self.name, id, &input, raw)
+                    crate::runtime::move_lines::call_allowed(&self.session, &self.data, &self.name, id, &input, raw)
                 };
                 match said {
                     Ok(said) => b.text.push_str(&said),

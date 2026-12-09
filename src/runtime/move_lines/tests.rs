@@ -1,8 +1,32 @@
 use super::*;
 use serde_json::{Value, json};
 
-/// What the record of one call costs with KEPT earlier calls on file: the
-/// look-up, the start and the reply, each synced.
+const REPLY: &str = "Moved lines 120-180 of src/a.rs to src/b.rs, now lines 40-100.";
+
+/// A store on disk in `data`, synced as collab's server opens it, and its
+/// database, for a second session on it.
+fn store(data: &Path) -> (stoolap::Database, Session) {
+    let db = stoolap::Database::open(&format!("file://{}?sync=full", data.join("db").display())).unwrap();
+    crate::store::init_schema(&db).unwrap();
+    (db.clone(), Session::new(db).unwrap())
+}
+
+/// An old record file of member `name` with `kept` ended calls.
+fn old_file(data: &Path, name: &str, kept: usize) -> PathBuf {
+    let file = old_calls_file(data, name);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let mut text = String::new();
+    for n in 0..kept {
+        text.push_str(&format!("{{\"call\":\"toolu_01Old{n:020}\",\"reply\":null}}\n"));
+        text.push_str(&format!("{{\"call\":\"toolu_01Old{n:020}\",\"reply\":{{\"Ok\":\"{REPLY}\"}}}}\n"));
+    }
+    fs::write(&file, text).unwrap();
+    file
+}
+
+/// What the record of one call costs with KEPT earlier calls kept: the
+/// look-up, the start and the reply, each synced; the plan of the look-up,
+/// and the one import of an old file of KEPT calls.
 #[test]
 #[ignore]
 fn record_cost() {
@@ -10,34 +34,30 @@ fn record_cost() {
     let kept: usize = std::env::var("KEPT").ok().and_then(|n| n.parse().ok()).unwrap_or(1000);
     let temp = tempfile::tempdir().unwrap();
     let data = temp.path();
-    let file = calls_file(data, "kim");
-    fs::create_dir_all(file.parent().unwrap()).unwrap();
-    let mut text = String::new();
-    for n in 0..kept {
-        text.push_str(&format!("{{\"call\":\"toolu_01Old{n:020}\",\"reply\":null}}\n"));
-        text.push_str(&format!(
-            "{{\"call\":\"toolu_01Old{n:020}\",\"reply\":{{\"Ok\":\"Moved lines 120-180 of src/a.rs to src/b.rs, now lines 40-100.\"}}}}\n"
-        ));
-    }
-    fs::write(&file, text).unwrap();
-    let stop = AtomicBool::new(false);
-    let runs: u32 = 20;
-    // the first write after a long record: it cuts the record once
+    let (db, store) = store(data);
+    old_file(data, "kim", kept);
     let start = std::time::Instant::now();
-    record(data, "kim", "toolu_01First", None, &stop).unwrap();
-    let first = start.elapsed();
+    import_old_calls(&store, data, "kim", &AtomicBool::new(false)).unwrap();
+    let import = start.elapsed();
+    let mut plan = String::new();
+    let mut rows =
+        db.query("EXPLAIN SELECT status, result, pgid, started, is_error FROM calls WHERE session = $1 AND call = $2", ("move:kim", "toolu_01New")).unwrap();
+    while rows.advance() {
+        plan.push_str(rows.current_row().get(0).and_then(stoolap::Value::as_str).unwrap_or_default());
+        plan.push('\n');
+    }
+    let runs: u32 = 20;
     let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
     let start = std::time::Instant::now();
     for n in 0..runs {
         let call = format!("toolu_01New{n:020}");
-        assert_eq!(recorded(data, "kim", &call).unwrap(), None);
-        record(data, "kim", &call, None, &stop).unwrap();
-        record(data, "kim", &call, Some(&Ok("Moved lines 120-180 of src/a.rs to src/b.rs, now lines 40-100.".into())), &stop).unwrap();
+        assert_eq!(recorded(&store, "kim", &call).unwrap(), None);
+        store.call_started(&session("kim"), &call, TOOL).unwrap();
+        assert!(store.call_done(&session("kim"), &call, REPLY, false).unwrap());
     }
     let took = start.elapsed() / runs;
     let (allocs, bytes) = ((crate::ALLOCS.load(Relaxed) - allocs) / u64::from(runs), (crate::ALLOC_BYTES.load(Relaxed) - bytes) / u64::from(runs));
-    let size = fs::metadata(&file).unwrap().len();
-    println!("record: {kept} calls kept, file {size} B, {allocs} allocations, {bytes} bytes, {took:?} per call; first write {first:?}");
+    println!("record: {kept} calls kept, {allocs} allocations, {bytes} bytes, {took:?} per call; import {import:?}\n{plan}");
 }
 
 struct Tree {
@@ -378,182 +398,189 @@ fn an_interrupted_move_recovers_once_and_preserves_a_conflicting_edit() {
     }
 }
 
-#[test]
-fn records_written_at_once_all_stay() {
-    let temp = tempfile::tempdir().unwrap();
-    let data = temp.path();
-    // one call's reply and others' starts, at the same time; fewer lines
-    // than a record keeps
-    let each = 2 * KEPT_LINES / 8 - 1;
-    std::thread::scope(|s| {
-        for t in 0..8 {
-            s.spawn(move || {
-                for n in 0..each {
-                    let reply = (n % 2 == 0).then(|| Ok(format!("moved {t}-{n}")));
-                    record(data, "kim", &format!("toolu_{t}_{n}"), reply.as_ref(), &AtomicBool::new(false)).unwrap();
-                }
-            });
-        }
-    });
-    for t in 0..8 {
-        for n in 0..each {
-            let want = (n % 2 == 0).then(|| Ok(format!("moved {t}-{n}")));
-            assert_eq!(recorded(data, "kim", &format!("toolu_{t}_{n}")).unwrap(), Some(want), "{t}-{n}");
-        }
-    }
-}
-
-#[test]
-fn a_long_record_keeps_its_last_calls() {
-    let temp = tempfile::tempdir().unwrap();
-    let data = temp.path();
-    let stop = AtomicBool::new(false);
-    let lines = || fs::read_to_string(calls_file(data, "kim")).unwrap().lines().count();
-    let kept = |call: &str| recorded(data, "kim", call).unwrap();
-    let moved = |n: usize| Some(Some(Ok(format!("moved {n}"))));
-    // a call collab stopped in, 2 lines each of ended calls, one running
-    record(data, "kim", "toolu_stopped", None, &stop).unwrap();
-    for n in 1..KEPT_LINES {
-        record(data, "kim", &format!("toolu_{n}"), None, &stop).unwrap();
-        record(data, "kim", &format!("toolu_{n}"), Some(&Ok(format!("moved {n}"))), &stop).unwrap();
-    }
-    record(data, "kim", "toolu_running", None, &stop).unwrap();
-    assert_eq!(lines(), 2 * KEPT_LINES);
-    assert_eq!(kept("toolu_stopped"), Some(None));
-    // the next line: the last KEPT_LINES and it stay, the rest go
-    record(data, "kim", "toolu_new", None, &stop).unwrap();
-    assert_eq!(lines(), KEPT_LINES + 1);
-    assert!(!calls_file(data, "kim").with_extension("calls.next").exists());
-    assert_eq!(kept("toolu_new"), Some(None));
-    assert_eq!(kept("toolu_running"), Some(None));
-    assert_eq!(kept(&format!("toolu_{}", KEPT_LINES - 1)), moved(KEPT_LINES - 1));
-    // the first kept line is a reply: its call's start went, its reply stays
-    let half = KEPT_LINES / 2;
-    assert_eq!(kept(&format!("toolu_{half}")), moved(half));
-    assert_eq!(kept(&format!("toolu_{}", half - 1)), None);
-    assert_eq!(kept("toolu_stopped"), None);
-    // a cut last line is dropped the same way when the record is written again
-    let mut f = fs::OpenOptions::new().append(true).open(calls_file(data, "kim")).unwrap();
-    f.write_all(b"{\"call\":\"toolu_cut\",\"rep").unwrap();
-    record(data, "kim", "toolu_after", None, &stop).unwrap();
-    assert_eq!(recorded(data, "kim", "toolu_after").unwrap(), Some(None));
-}
-
-#[test]
-fn a_call_after_a_cut_record_is_kept_and_never_moves_twice() {
-    let temp = tempfile::tempdir().unwrap();
-    let data = temp.path();
-    let tree = data.join("worktrees/kim");
+/// Member `name`'s worktree in `data` with `a.rs` and `b.rs`, the guard
+/// line there twice so a second move would match it, and the move args.
+fn twice(data: &Path, name: &str) -> (PathBuf, Value) {
+    let tree = data.join("worktrees").join(name);
     fs::create_dir_all(&tree).unwrap();
-    // the guard lines are there twice: a second move would match them
     fs::write(tree.join("a.rs"), "one\ntwo\ntwo\n").unwrap();
     fs::write(tree.join("b.rs"), "zero\n").unwrap();
-    let args = json!({"source": "a.rs", "target": "b.rs", "first": 2, "last": 2, "first_text": "two", "last_text": "two", "at": "end"});
-    // a crash cut the last line of another call's record
-    let file = calls_file(data, "kim");
-    fs::create_dir_all(file.parent().unwrap()).unwrap();
-    fs::write(&file, "{\"call\":\"toolu_old\",\"reply\":null}\n{\"call\":\"toolu_old\",\"rep").unwrap();
-    // a new call starts, moves, and collab ends before its reply is kept
-    record(data, "kim", "toolu_new", None, &AtomicBool::new(false)).unwrap();
-    call(data, "kim", &args.to_string(), &AtomicBool::new(false)).unwrap();
-    let moved = || (fs::read_to_string(tree.join("a.rs")).unwrap(), fs::read_to_string(tree.join("b.rs")).unwrap());
-    assert_eq!(moved(), ("one\ntwo\n".into(), "zero\ntwo\n".into()));
-    // reopened, the same call allowed again: its effect is not known, no second move
-    asked("rq_cut", "toolu_new", Some("auto"));
-    answered("kim", "rq_cut", Some(&args));
-    let said = call_allowed(data, "kim", "toolu_new", &args, &args.to_string()).unwrap_err();
+    (tree, json!({"source": "a.rs", "target": "b.rs", "first": 2, "last": 2, "first_text": "two", "last_text": "two", "at": "end"}))
+}
+
+fn files(tree: &Path) -> (String, String) {
+    (fs::read_to_string(tree.join("a.rs")).unwrap(), fs::read_to_string(tree.join("b.rs")).unwrap())
+}
+
+/// Member `name`'s call `call` allowed with `args` and run: its reply or
+/// its refusal.
+fn allowed_run(store: &Session, data: &Path, name: &str, call: &str, args: &Value) -> Result<String, String> {
+    let request = format!("rq_{name}_{call}");
+    asked(&request, call, Some("auto"));
+    answered(name, &request, Some(args));
+    call_allowed(store, data, name, call, args, &args.to_string())
+}
+
+const UNMOVED: (&str, &str) = ("one\ntwo\ntwo\n", "zero\n");
+const MOVED: (&str, &str) = ("one\ntwo\n", "zero\ntwo\n");
+
+#[test]
+fn an_old_call_is_never_forgotten() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path();
+    let (tree, args) = twice(data, "kim");
+    let (_, store) = store(data);
+    let s = session("kim");
+    // a call collab stopped in, one whose reply reached no one, then many more
+    store.call_started(&s, "toolu_stopped", TOOL).unwrap();
+    store.call_started(&s, "toolu_lost", TOOL).unwrap();
+    store.call_done(&s, "toolu_lost", REPLY, false).unwrap();
+    store.exec("BEGIN").unwrap();
+    for n in 0..1000 {
+        store.call_started(&s, &format!("toolu_{n}"), TOOL).unwrap();
+        store.call_done(&s, &format!("toolu_{n}"), REPLY, false).unwrap();
+    }
+    store.exec("COMMIT").unwrap();
+    let said = allowed_run(&store, data, "kim", "toolu_stopped", &args).unwrap_err();
     assert!(said.contains("its effect is not known"), "{said}");
-    assert_eq!(moved(), ("one\ntwo\n".into(), "zero\ntwo\n".into()));
-    // a whole line that does not read: refused, nothing runs
-    fs::write(&file, "not json\n").unwrap();
-    asked("rq_bad", "toolu_bad", Some("auto"));
-    answered("kim", "rq_bad", Some(&args));
-    let said = call_allowed(data, "kim", "toolu_bad", &args, &args.to_string()).unwrap_err();
-    assert!(said.contains("damaged line"), "{said}");
-    assert_eq!(moved(), ("one\ntwo\n".into(), "zero\ntwo\n".into()));
+    let said = allowed_run(&store, data, "kim", "toolu_lost", &args).unwrap();
+    assert_eq!(said, format!("This call ran already: {REPLY}"));
+    assert_eq!(files(&tree), (UNMOVED.0.into(), UNMOVED.1.into()));
+    // another member's call of the same id is its own
+    let (other, _) = twice(data, "lea");
+    allowed_run(&store, data, "lea", "toolu_stopped", &args).unwrap();
+    assert_eq!(files(&other), (MOVED.0.into(), MOVED.1.into()));
 }
 
 #[test]
-fn a_stop_returns_while_a_call_waits_for_the_record() {
+fn an_old_record_file_goes_to_the_table_once() {
     let temp = tempfile::tempdir().unwrap();
     let data = temp.path();
-    let tree = data.join("worktrees/lea");
-    fs::create_dir_all(&tree).unwrap();
-    fs::write(tree.join("a.rs"), "one\ntwo\n").unwrap();
-    fs::write(tree.join("b.rs"), "zero\n").unwrap();
-    let args = json!({"source": "a.rs", "target": "b.rs", "first": 2, "last": 2, "first_text": "two", "last_text": "two", "at": "end"});
+    let (tree, args) = twice(data, "kim");
+    let (_, store) = store(data);
+    let s = session("kim");
+    let old = "{\"call\":\"toolu_old\",\"reply\":null}\n\
+               {\"call\":\"toolu_done\",\"reply\":null}\n\
+               {\"call\":\"toolu_done\",\"reply\":{\"Ok\":\"moved\"}}\n\
+               {\"call\":\"toolu_failed\",\"reply\":null}\n\
+               {\"call\":\"toolu_failed\",\"reply\":{\"Err\":\"stale guard\"}}\n\
+               {\"call\":\"toolu_cut\",\"rep";
+    let file = old_calls_file(data, "kim");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, old).unwrap();
+    // a stop ends the wait for another import, and keeps nothing
+    let other = IMPORTING.lock().unwrap();
+    let said = import_old_calls(&store, data, "kim", &AtomicBool::new(true)).unwrap_err();
+    assert!(said.to_string().contains("stopped"), "{said}");
+    drop(other);
+    assert_eq!(recorded(&store, "kim", "toolu_failed").unwrap(), None);
+    // an import cut after its start of toolu_done
+    store.call_started(&s, "toolu_old", TOOL).unwrap();
+    store.call_started(&s, "toolu_done", TOOL).unwrap();
+    // the next call imports the rest, then moves
+    allowed_run(&store, data, "kim", "toolu_new", &args).unwrap();
+    assert!(!file.exists());
+    assert_eq!(files(&tree), (MOVED.0.into(), MOVED.1.into()));
+    let kept = |call: &str| recorded(&store, "kim", call).unwrap();
+    assert_eq!(kept("toolu_old"), Some(None));
+    assert_eq!(kept("toolu_done"), Some(Some(Ok("moved".into()))));
+    assert_eq!(kept("toolu_failed"), Some(Some(Err("stale guard".into()))));
+    assert_eq!(kept("toolu_cut"), None);
+    // an import cut after its rows and before the file went: done again,
+    // it changes no row
+    fs::write(&file, old).unwrap();
+    let said = allowed_run(&store, data, "kim", "toolu_old", &args).unwrap_err();
+    assert!(said.contains("its effect is not known"), "{said}");
+    assert!(!file.exists());
+    assert_eq!(kept("toolu_done"), Some(Some(Ok("moved".into()))));
+    assert!(kept("toolu_new").is_some_and(|r| r.is_some_and(|r| r.is_ok())));
+    assert_eq!(files(&tree), (MOVED.0.into(), MOVED.1.into()));
+}
+
+#[test]
+fn a_damaged_old_file_or_a_start_not_kept_moves_nothing() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path();
+    let (tree, args) = twice(data, "kim");
+    let (_, store) = store(data);
+    // a whole line that does not read: refused, the file stays
+    let file = old_calls_file(data, "kim");
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, "not json\n").unwrap();
+    let said = allowed_run(&store, data, "kim", "toolu_bad", &args).unwrap_err();
+    assert!(said.contains("damaged line") && said.contains("No file changed"), "{said}");
+    assert!(file.exists());
+    fs::remove_file(&file).unwrap();
+    // its start cannot be written: refused before any byte changes
+    store.exec("ALTER TABLE calls RENAME COLUMN tool TO kind").unwrap();
+    let said = allowed_run(&store, data, "kim", "toolu_unkept", &args).unwrap_err();
+    assert!(said.contains("cannot keep a record of this call") && said.contains("No file changed"), "{said}");
+    assert_eq!(files(&tree), (UNMOVED.0.into(), UNMOVED.1.into()));
+}
+
+#[test]
+fn a_stop_while_a_call_waits_to_edit_moves_nothing_and_is_kept() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path();
+    let (tree, args) = twice(data, "lea");
+    let (db, store) = store(data);
+    let watch = Session::new(db).unwrap();
     asked("rq_wait", "toolu_wait", Some("auto"));
     answered("lea", "rq_wait", Some(&args));
-    // another member's record write is slow on disk
-    let slow = RECORDING.lock().unwrap();
-    let said = std::thread::scope(|s| {
-        let waiting = s.spawn(|| call_allowed(data, "lea", "toolu_wait", &args, &args.to_string()));
-        // the call is running before its record waits; `calls()` is not held there
-        let start = std::time::Instant::now();
-        while !CALLS.try_lock().is_ok_and(|c| c.running.iter().any(|(n, ..)| n == "lea")) {
-            assert!(start.elapsed() < Duration::from_secs(1), "the call held collab's call list while it waited for the record");
-            std::thread::sleep(Duration::from_millis(1));
-        }
-        // the stop does not wait for the record lock
-        let (tx, rx) = std::sync::mpsc::channel();
-        s.spawn(move || {
-            revoke("lea");
-            tx.send(()).unwrap();
-        });
-        rx.recv_timeout(Duration::from_secs(1)).expect("revoke waited for the record lock");
-        drop(slow);
-        waiting.join().unwrap()
-    });
-    let said = said.unwrap_err();
-    assert!(said.contains("stopped the move"), "{said}");
-    assert_eq!(fs::read_to_string(tree.join("a.rs")).unwrap(), "one\ntwo\n");
-    assert_eq!(fs::read_to_string(tree.join("b.rs")).unwrap(), "zero\n");
-    assert_eq!(recorded(data, "lea", "toolu_wait").unwrap(), None);
-}
-
-#[test]
-fn a_stop_returns_while_a_moved_call_waits_to_keep_its_reply() {
-    let temp = tempfile::tempdir().unwrap();
-    let data = temp.path();
-    let tree = data.join("worktrees/mia");
-    fs::create_dir_all(&tree).unwrap();
-    // the guard lines are there twice: a second move would match them
-    fs::write(tree.join("a.rs"), "one\ntwo\ntwo\n").unwrap();
-    fs::write(tree.join("b.rs"), "zero\n").unwrap();
-    let args = json!({"source": "a.rs", "target": "b.rs", "first": 2, "last": 2, "first_text": "two", "last_text": "two", "at": "end"});
-    let moved = || (fs::read_to_string(tree.join("a.rs")).unwrap(), fs::read_to_string(tree.join("b.rs")).unwrap());
-    let soon = |done: &dyn Fn() -> bool, what: &str| {
-        let start = std::time::Instant::now();
-        while !done() {
-            assert!(start.elapsed() < Duration::from_secs(1), "{what}");
-            std::thread::sleep(Duration::from_millis(1));
-        }
-    };
-    asked("rq_reply", "toolu_reply", Some("auto"));
-    answered("mia", "rq_reply", Some(&args));
-    // the call keeps its start, then waits for another edit
+    // another edit holds the lock
     let editing = lock(&AtomicBool::new(false)).unwrap();
     let said = std::thread::scope(|s| {
         let (tx, rx) = std::sync::mpsc::channel();
-        let args = &args;
-        s.spawn(move || tx.send(call_allowed(data, "mia", "toolu_reply", args, &args.to_string())).unwrap());
-        soon(&|| recorded(data, "mia", "toolu_reply").unwrap() == Some(None), "no start record");
-        // another member's record write is slow on disk while the call moves
-        let slow = RECORDING.lock().unwrap();
-        drop(editing);
-        soon(&|| moved().1 == "zero\ntwo\n", "no move");
-        revoke("mia");
-        let said = rx.recv_timeout(Duration::from_secs(1)).expect("the call waited for the record lock after a stop");
-        drop(slow);
-        said
+        let (store, args) = (&store, &args);
+        s.spawn(move || tx.send(call_allowed(store, data, "lea", "toolu_wait", args, &args.to_string())).unwrap());
+        let start = std::time::Instant::now();
+        while recorded(&watch, "lea", "toolu_wait").unwrap() != Some(None) {
+            assert!(start.elapsed() < Duration::from_secs(1), "no start kept");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        revoke("lea");
+        rx.recv_timeout(Duration::from_secs(1)).expect("the stop did not end the wait")
     });
+    drop(editing);
+    let said = said.unwrap_err();
+    assert!(said.contains("stopped the move"), "{said}");
+    assert_eq!(files(&tree), (UNMOVED.0.into(), UNMOVED.1.into()));
+    // kept as it ended: the same call again says so and moves nothing
+    let said = allowed_run(&store, data, "lea", "toolu_wait", &args).unwrap_err();
+    assert!(said.contains("ran already") && said.contains("stopped the move"), "{said}");
+    assert_eq!(files(&tree), (UNMOVED.0.into(), UNMOVED.1.into()));
+}
+
+#[test]
+fn a_reply_not_kept_says_so_and_the_call_never_moves_again() {
+    let temp = tempfile::tempdir().unwrap();
+    let data = temp.path();
+    let (tree, args) = twice(data, "mia");
+    let (db, store) = store(data);
+    let watch = Session::new(db).unwrap();
+    asked("rq_reply", "toolu_reply", Some("auto"));
+    answered("mia", "rq_reply", Some(&args));
+    let editing = lock(&AtomicBool::new(false)).unwrap();
+    let said = std::thread::scope(|s| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (store, args) = (&store, &args);
+        s.spawn(move || tx.send(call_allowed(store, data, "mia", "toolu_reply", args, &args.to_string())).unwrap());
+        let start = std::time::Instant::now();
+        while recorded(&watch, "mia", "toolu_reply").unwrap() != Some(None) {
+            assert!(start.elapsed() < Duration::from_secs(1), "no start kept");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        // the reply cannot be written once the call moved
+        watch.exec("ALTER TABLE calls RENAME TO calls_kept").unwrap();
+        drop(editing);
+        rx.recv_timeout(Duration::from_secs(5)).expect("no reply")
+    });
+    watch.exec("ALTER TABLE calls_kept RENAME TO calls").unwrap();
     let said = said.unwrap();
     assert!(said.contains("did not keep this reply") && said.contains("does not move"), "{said}");
-    assert_eq!(moved(), ("one\ntwo\n".into(), "zero\ntwo\n".into()));
-    // the same call allowed again: its effect is not known, no second move
-    asked("rq_reply2", "toolu_reply", Some("auto"));
-    answered("mia", "rq_reply2", Some(&args));
-    let said = call_allowed(data, "mia", "toolu_reply", &args, &args.to_string()).unwrap_err();
+    assert_eq!(files(&tree), (MOVED.0.into(), MOVED.1.into()));
+    // the same call again: its effect is not known, no second move
+    let said = allowed_run(&store, data, "mia", "toolu_reply", &args).unwrap_err();
     assert!(said.contains("its effect is not known"), "{said}");
-    assert_eq!(moved(), ("one\ntwo\n".into(), "zero\ntwo\n".into()));
+    assert_eq!(files(&tree), (MOVED.0.into(), MOVED.1.into()));
 }

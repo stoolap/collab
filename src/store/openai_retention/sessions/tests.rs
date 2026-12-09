@@ -73,6 +73,25 @@ fn preview_protects_each_return_path_and_uses_both_clocks() {
 }
 
 #[test]
+fn a_claude_member_s_move_lines_calls_are_no_session_to_expire() {
+    let db = store();
+    let store = Session::new(db.clone()).unwrap();
+    content(&db, OLD);
+    request(&db, OLD, old());
+    // its calls ended and one collab stopped in, with no request of theirs
+    store.call_started("move:kim", "toolu_done", "move_lines").unwrap();
+    store.call_done("move:kim", "toolu_done", "Moved 1 lines", false).unwrap();
+    store.call_started("move:kim", "toolu_stopped", "move_lines").unwrap();
+    let (p, kept) = previews(&db, cut()).unwrap();
+    assert_eq!(p.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), [OLD]);
+    assert_eq!(kept, 1);
+    // collab's start looks only at the OpenAI shell calls left running
+    let mut open = Vec::new();
+    store.calls_started("shell", &mut open).unwrap();
+    assert!(open.is_empty());
+}
+
+#[test]
 fn recheck_and_failed_commit_keep_the_whole_session() {
     let db = store();
     content(&db, OLD);

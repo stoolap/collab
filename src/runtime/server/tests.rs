@@ -141,23 +141,23 @@ fn a_claude_member_s_move_lines_runs_only_as_collab_allowed_that_call() {
         assert_eq!(std::fs::read_to_string(tree.join("b.rs")).unwrap(), "zero\ntwo\n");
     };
     moved(&tree);
-    // the reply is on disk, not in a few kept in memory: many calls
-    // later, and as a restart finds it, the same answer
-    let file = std::fs::read_to_string(paths.data.join("moves/carl.calls")).unwrap();
-    let mut many = file.clone();
+    // an earlier collab's record file, with many calls and one that was
+    // running as it stopped (a line cut by the crash reads as none): the
+    // next call puts it in the store, and the reply kept there stays
+    let mut old = String::new();
     for n in 0..100 {
-        many.push_str(&format!("{{\"call\":\"toolu_other{n}\",\"reply\":{{\"Ok\":\"Moved 1 lines\"}}}}\n"));
+        old.push_str(&format!("{{\"call\":\"toolu_other{n}\",\"reply\":{{\"Ok\":\"Moved 1 lines\"}}}}\n"));
     }
-    std::fs::write(paths.data.join("moves/carl.calls"), many).unwrap();
+    old.push_str("{\"call\":\"toolu_s5\",\"reply\":null}\n{\"call\":\"toolu_s5\",\"rep");
+    std::fs::create_dir_all(paths.data.join("moves")).unwrap();
+    std::fs::write(paths.data.join("moves/carl.calls"), old).unwrap();
     allow("rq_s2c", "toolu_s2", &args);
     let (text, err, _) = call(&mut carl, serde_json::json!({"claudecode/toolUseId": "toolu_s2"}));
     assert!(!err && text.starts_with("This call ran already"), "{text}");
+    assert!(!paths.data.join("moves/carl.calls").exists());
     moved(&tree);
-    // one that was running as collab stopped: its effect is not known,
-    // and it does not run again (a line cut by the crash reads as none)
-    let mut cut = file.clone();
-    cut.push_str("{\"call\":\"toolu_s5\",\"reply\":null}\n{\"call\":\"toolu_s5\",\"rep");
-    std::fs::write(paths.data.join("moves/carl.calls"), cut).unwrap();
+    // the one that was running: its effect is not known, and it does not
+    // run again
     allow("rq_s5", "toolu_s5", &args);
     let (text, err, _) = call(&mut carl, serde_json::json!({"claudecode/toolUseId": "toolu_s5"}));
     assert!(err && text.contains("its effect is not known"), "{text}");

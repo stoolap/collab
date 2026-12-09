@@ -28,6 +28,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tempfile::NamedTempFile;
 
+use crate::store::{Call, Session};
+
 const MAX_FILE: u64 = 16 * 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -364,8 +366,8 @@ fn wait(held: &'static Mutex<()>, stop: &AtomicBool) -> io::Result<MutexGuard<'s
 /// What collab keeps of a Claude member's Move Lines calls, a few of each
 /// at most: a call Claude Code dropped leaves its entry until it falls out.
 /// A call that falls out of `asked` or `allowed` is refused, never run;
-/// one running stays in `running` until it ends, and its reply is kept
-/// on disk (`record`).
+/// one running stays in `running` until it ends, and its start and reply
+/// are kept in the `calls` table (`recorded`).
 struct Calls {
     /// The last number given: each request and each revoke takes the next.
     seq: u64,
@@ -390,97 +392,65 @@ const KEPT_CALLS: usize = 16;
 
 static CALLS: Mutex<Calls> = Mutex::new(Calls { seq: 0, asked: Vec::new(), revoked: Vec::new(), allowed: Vec::new(), running: Vec::new() });
 
-/// Member `name`'s Claude calls run, a JSON line each in the data: one
-/// with no reply as it starts, one with its reply as it ends.
-fn calls_file(data: &Path, name: &str) -> PathBuf {
+/// Member `name`'s Claude calls are rows of the `calls` table under this
+/// session: every call's id stays, read by its unique index.
+fn session(name: &str) -> String {
+    format!("move:{name}")
+}
+
+const TOOL: &str = "move_lines";
+
+/// What the record says of `call`: nothing, running (None) or its reply.
+fn recorded(store: &Session, name: &str, call: &str) -> stoolap::Result<Option<Option<Reply>>> {
+    Ok(store.call_of(&session(name), call)?.map(|c| match c {
+        Call::Done { text, is_error: false } => Some(Ok(text)),
+        Call::Done { text, is_error: true } => Some(Err(text)),
+        Call::Started(_) => None,
+    }))
+}
+
+/// The file an earlier collab kept member `name`'s calls in, a JSON line
+/// each: one with no reply as a call started, one with its reply.
+fn old_calls_file(data: &Path, name: &str) -> PathBuf {
     data.join("moves").join(format!("{name}.calls"))
 }
 
-#[derive(Serialize, Deserialize)]
+static IMPORTING: Mutex<()> = Mutex::new(());
+
+#[derive(Deserialize)]
 struct Ran {
     call: String,
     reply: Option<Reply>,
 }
 
-/// What the file says of `call`: nothing, running (None) or its reply.
-/// Only a last line with no line end, cut by a crash, is left out; a
-/// whole line that does not read is an error.
-fn recorded(data: &Path, name: &str, call: &str) -> io::Result<Option<Option<Reply>>> {
-    let path = calls_file(data, name);
+/// Puts the calls of member `name`'s old file in the table, then removes
+/// the file: once, at its first call since. A last line a crash cut is
+/// left out; a whole line that does not read is an error, and the file
+/// stays. All its rows go in one transaction; run again after an
+/// interruption, it adds what is not there yet. One import at a time;
+/// `stop` ends the wait for it.
+fn import_old_calls(store: &Session, data: &Path, name: &str, stop: &AtomicBool) -> io::Result<()> {
+    let path = old_calls_file(data, name);
+    if !path.try_exists()? {
+        return Ok(());
+    }
+    let _one = wait(&IMPORTING, stop)?;
     let text = match fs::read_to_string(&path) {
-        Ok(t) => t,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        read => read?,
     };
     let whole = text.rfind('\n').map_or("", |end| &text[..=end]);
-    let mut found = None;
+    let mut calls = Vec::new();
     for line in whole.lines() {
         let r: Ran = serde_json::from_str(line).map_err(|e| io::Error::other(format!("{} has a damaged line: {e}", path.display())))?;
-        if r.call == call {
-            found = Some(r.reply);
-        }
+        calls.push((r.call, r.reply.map(|reply| reply.map_or_else(|t| (t, true), |t| (t, false)))));
     }
-    Ok(found)
-}
-
-/// One record write at a time: each reads the end it writes at.
-static RECORDING: Mutex<()> = Mutex::new(());
-
-/// The lines a member's record keeps when it has twice as many: the last
-/// calls only, as Claude Code asks again only for a call of its turn.
-const KEPT_LINES: usize = 64;
-
-/// Keep `call`'s start (`reply` None) or reply; `stop` ends the wait for
-/// the turn to write, and then no line is written. A start is not kept
-/// once stopped; a reply is, if its turn comes without a wait.
-fn record(data: &Path, name: &str, call: &str, reply: Option<&Reply>, stop: &AtomicBool) -> io::Result<()> {
-    let _one = wait(&RECORDING, stop)?;
-    if reply.is_none() {
-        stopped(stop)?;
+    store.calls_import(&session(name), TOOL, &calls).map_err(|e| io::Error::other(e.to_string()))?;
+    match fs::remove_file(&path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
+        _ => {}
     }
-    write_record(data, name, call, reply)
-}
-
-/// Adds a line for `call`, synced. A last line a crash cut is dropped
-/// first: it was never whole, and the start line of its call before it
-/// still says the call was running. A record of 2 × KEPT_LINES lines is
-/// written again with its last KEPT_LINES and the new one, then renamed
-/// over the old.
-fn write_record(data: &Path, name: &str, call: &str, reply: Option<&Reply>) -> io::Result<()> {
-    use std::io::{Seek, SeekFrom};
-    let path = calls_file(data, name);
-    path.parent().map_or(Ok(()), fs::create_dir_all)?;
-    let new = !path.exists();
-    let mut f = fs::OpenOptions::new().create(true).read(true).write(true).truncate(false).open(&path)?;
-    // a new file's name is kept before any line counts on it
-    if new {
-        sync_parent(&path)?;
-    }
-    let mut text = Vec::new();
-    f.read_to_end(&mut text)?;
-    let whole = text.iter().rposition(|&c| c == b'\n').map_or(0, |end| end + 1);
-    let mut line = serde_json::to_vec(&Ran { call: call.to_owned(), reply: reply.cloned() })?;
-    line.push(b'\n');
-    let mut ends = text[..whole].iter().enumerate().rev().filter(|(_, c)| **c == b'\n').map(|(at, _)| at);
-    // the end of the line before the last KEPT_LINES, once there are 2 × KEPT_LINES
-    if let Some(end) = ends.nth(KEPT_LINES).filter(|_| ends.nth(KEPT_LINES - 2).is_some()) {
-        drop(f);
-        text.truncate(whole);
-        text.drain(..=end);
-        text.extend_from_slice(&line);
-        let next = path.with_extension("calls.next");
-        let mut n = fs::File::create(&next)?;
-        n.write_all(&text)?;
-        n.sync_all()?;
-        fs::rename(&next, &path)?;
-        return sync_parent(&path);
-    }
-    if whole < text.len() {
-        f.set_len(whole as u64)?;
-    }
-    f.seek(SeekFrom::Start(whole as u64))?;
-    f.write_all(&line)?;
-    f.sync_all()
+    sync_parent(&path)
 }
 
 fn calls() -> MutexGuard<'static, Calls> {
@@ -555,9 +525,9 @@ pub(crate) fn revoke(name: &str) {
 /// if collab allowed it with that input. The same call again, also after
 /// a restart, gets the reply it got, or the word that its effect is not
 /// known: it was running when collab stopped.
-pub(crate) fn call_allowed(data: &Path, name: &str, call: &str, input: &serde_json::Value, args: &str) -> Result<String, String> {
+pub(crate) fn call_allowed(store: &Session, data: &Path, name: &str, call: &str, input: &serde_json::Value, args: &str) -> Result<String, String> {
     // In memory only, under `calls()`: the call is running from here on, so a
-    // `revoke` sets its stop while it waits for the disk below.
+    // `revoke` sets its stop while it waits for the edit lock below.
     let (allowed, stop) = {
         let mut c = calls();
         if c.running.iter().any(|(n, id, _)| n == name && id == call) {
@@ -569,13 +539,15 @@ pub(crate) fn call_allowed(data: &Path, name: &str, call: &str, input: &serde_js
         c.running.push((name.to_owned(), call.to_owned(), stop.clone()));
         (allowed.is_some(), stop)
     };
-    let said = run_allowed(data, name, call, allowed, args, &stop);
+    let said = run_allowed(store, data, name, call, allowed, args, &stop);
     calls().running.retain(|(n, id, _)| !(n == name && id == call));
     said
 }
 
-fn run_allowed(data: &Path, name: &str, call: &str, allowed: bool, args: &str, stop: &AtomicBool) -> Result<String, String> {
-    match recorded(data, name, call).map_err(|e| format!("collab cannot read its record of Move Lines calls: {e}. No file changed."))? {
+fn run_allowed(store: &Session, data: &Path, name: &str, call: &str, allowed: bool, args: &str, stop: &AtomicBool) -> Result<String, String> {
+    let unread = |e: String| format!("collab cannot read its record of Move Lines calls: {e}. No file changed.");
+    import_old_calls(store, data, name, stop).map_err(|e| unread(e.to_string()))?;
+    match recorded(store, name, call).map_err(|e| unread(e.to_string()))? {
         Some(Some(Ok(said))) => return Ok(format!("This call ran already: {said}")),
         Some(Some(Err(why))) => return Err(format!("This call ran already: {why}")),
         Some(None) => return Err("This call was running when collab stopped: its effect is not known. Read both files before you move again.".into()),
@@ -584,12 +556,19 @@ fn run_allowed(data: &Path, name: &str, call: &str, allowed: bool, args: &str, s
     if !allowed {
         return Err("collab did not allow this call. No file changed.".into());
     }
-    record(data, name, call, None, stop).map_err(|e| format!("collab cannot keep a record of this call: {e} No file changed."))?;
+    // no effect without its start kept: a stop now, or a failed write, moves nothing
+    let started = stopped(stop).map_err(|e| e.to_string()).and_then(|()| store.call_started(&session(name), call, TOOL).map_err(|e| e.to_string()));
+    started.map_err(|e| format!("collab cannot keep a record of this call: {e} No file changed."))?;
     let said = self::call(data, name, args, stop);
-    // the start is on disk: without the reply the same call again moves nothing
-    let lost = |s: String, e: io::Error| format!("{s} collab did not keep this reply: {e} The same call again does not move.");
-    match (record(data, name, call, Some(&said), stop), said) {
-        (Ok(()), said) => said,
+    // the start is kept: without the reply the same call again moves nothing
+    let (text, is_error) = match &said {
+        Ok(t) => (t.as_str(), false),
+        Err(t) => (t.as_str(), true),
+    };
+    let kept = store.call_done(&session(name), call, text, is_error);
+    let lost = |s: String, e: stoolap::Error| format!("{s} collab did not keep this reply: {e} The same call again does not move.");
+    match (kept, said) {
+        (Ok(_), said) => said,
         (Err(e), Ok(s)) => Ok(lost(s, e)),
         (Err(e), Err(s)) => Err(lost(s, e)),
     }

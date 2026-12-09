@@ -40,6 +40,29 @@ impl Session {
         Ok(())
     }
 
+    /// Keeps `calls` of `session`, a `tool`'s, all or none: each not kept
+    /// yet as started, then each with a reply as done. A call kept done
+    /// already keeps its result; one kept as started gets its reply.
+    pub fn calls_import(&self, session: &str, tool: &str, calls: &[(String, Option<(String, bool)>)]) -> Result<()> {
+        self.db.execute("BEGIN", ())?;
+        let kept = calls.iter().try_for_each(|(call, reply)| {
+            if self.call_of(session, call)?.is_none() {
+                self.call_started(session, call, tool)?;
+            }
+            if let Some((text, is_error)) = reply {
+                self.call_done(session, call, text, *is_error)?;
+            }
+            Ok(())
+        });
+        match kept {
+            Ok(()) => self.db.execute("COMMIT", ()).map(drop),
+            Err(e) => {
+                let _ = self.db.execute("ROLLBACK", ());
+                Err(e)
+            }
+        }
+    }
+
     /// The group its command runs in: `pgid`, and when its leader started.
     pub fn call_group(&self, session: &str, call: &str, pgid: i64, started: i64) -> Result<()> {
         self.call_group.execute((session, call, pgid, started))?;

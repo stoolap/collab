@@ -2453,8 +2453,11 @@ fn a_claude_member_s_move_lines_call_is_allowed_once_as_its_mode_says() {
     };
     // an allowed call goes on to its arguments, which are short here
     let data = tempfile::tempdir().unwrap();
+    let db = stoolap::Database::open_in_memory().unwrap();
+    crate::store::init_schema(&db).unwrap();
+    let store = crate::store::Session::new(db).unwrap();
     let allowed = |call: &str, input: &serde_json::Value| {
-        let said = crate::runtime::move_lines::call_allowed(data.path(), "mover", call, input, &input.to_string()).unwrap_err();
+        let said = crate::runtime::move_lines::call_allowed(&store, data.path(), "mover", call, input, &input.to_string()).unwrap_err();
         said.starts_with("Bad arguments for move_lines")
     };
     // auto: no card, allowed once, for that input only
