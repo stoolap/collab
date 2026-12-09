@@ -94,26 +94,61 @@ fn program(word: &str) -> &str {
     name.strip_suffix(".exe").unwrap_or(name)
 }
 
-/// Whether a shell `command` only reads: each of its commands one `reads`
-/// lets into another's tree (cat, grep, git log, cargo test …), no output
-/// into a file but /dev/null. What an OpenAI member may run while it plans;
-/// any doubt (a substitution, a program not known here) is no.
+/// Whether a shell command may run without a prompt in default mode.
+/// Plan mode and the worktree rule have separate exceptions.
 pub fn reads_only(command: &str) -> bool {
+    read_exception(command, "default").is_none()
+}
+
+/// Why a command cannot run without write permission in the current mode.
+pub(crate) fn read_exception(command: &str, mode: &str) -> Option<String> {
+    let not_read = || "only a command that reads can run".to_owned();
     // sed -i and the like `reads` leaves to `runs`
     if ["`", "$(", "<(", ">("].iter().any(|s| command.contains(s)) || runs(command, 0).is_some() {
-        return false;
+        return Some(not_read());
     }
     let words = shell_words(command);
-    words.split(|w| matches!(w, Word::Op(op) if starts(op))).all(|cmd| {
+    let mut git_setting = None;
+    for cmd in words.split(|w| matches!(w, Word::Op(op) if starts(op))) {
         let to_file = cmd.iter().enumerate().any(|(i, w)| {
             matches!(w, Word::Op(op) if matches!(op.as_str(), ">" | ">>" | ">|" | "&>" | "&>>"))
                 && !matches!(cmd.get(i + 1), Some(Word::Text(t, _)) if t == "/dev/null")
         });
+        if to_file {
+            return Some(not_read());
+        }
         let args = texts(cmd);
         let start = command_at(&args);
-        // only assignments run nothing
-        !to_file && args.get(start).is_none_or(|first| program(first) == "cd" || reads(program(first), &args[start + 1..]))
-    })
+        let Some(first) = args.get(start) else {
+            git_setting = git_setting.or_else(|| args.iter().filter_map(|a| a.split_once('=')).map(|(key, _)| key).find(|key| git_override(key)));
+            continue;
+        };
+        let name = program(first);
+        let rest = &args[start + 1..];
+        if let Some((option, reason)) =
+            read_option(name, &args[..start], rest).or_else(|| (name == "git").then_some(git_setting).flatten().map(|key| (key, "can change how Git runs")))
+        {
+            return Some(format!("{name} {option} is not a read: it {reason}"));
+        }
+        // The project's test runner needs no prompt after planning. Do not
+        // grant it the worktree rule's separate comparison-build exception.
+        let nextest = name == "cargo" && matches!(rest, ["nextest", "run" | "list", ..]);
+        if name != "cd" && !(nextest && matches!(mode, "default" | "plan")) && !reads(name, rest) {
+            return Some(not_read());
+        }
+        // A build or run may write target/. Keep comparison builds in the
+        // worktree rule, and keep routine builds free of new prompts.
+        if mode == "plan" && name == "cargo" {
+            match cargo_sub(rest) {
+                Some("metadata" | "tree") if !rest.iter().copied().take_while(|arg| *arg != "--").any(|arg| matches!(arg, "--locked" | "--frozen")) => {
+                    return Some("Cargo can write Cargo.lock. Add --locked or --frozen, or run it after the plan is approved".into());
+                }
+                Some("metadata" | "tree" | "fmt") => {}
+                _ => return Some("Cargo can write to target/. Run it after the plan is approved".into()),
+            }
+        }
+    }
+    None
 }
 
 /// Why a Bash `command` is refused for what it runs: a file changed in
@@ -650,6 +685,9 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
         }
         let (prefix, first, rest) = (&args[..start], args[start], &args[start + 1..]);
         let name = program(first);
+        let effect = read_option(name, prefix, rest).or_else(|| {
+            (name == "git").then(|| vars.iter().find(|(key, _)| git_override(key))).flatten().map(|(key, _)| (key.as_str(), "can change how Git runs"))
+        });
         match name {
             // a cd with no directory goes home; cd - goes where this cannot tell
             "cd" => here = rest.first().map_or(home.map(Path::to_path_buf), |t| if t.starts_with('-') { None } else { at(&here, t, &vars) }),
@@ -694,7 +732,7 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
             // a cd there, runs only if it reads:
             // rm, ln, dd of=, git -C ../alice reset; so does one that names
             // what holds the data (rm -rf ~/.collab, ~)
-            _ if !reads(name, rest) && !built(first) => {
+            _ if (effect.is_some() || !reads(name, rest)) && !built(first) => {
                 let hit = here.clone().filter(|h| shut(h)).or_else(|| {
                     let sed = if name == "sed" { sed_written(rest) } else { Vec::new() };
                     prefix
@@ -707,6 +745,9 @@ fn writes(data: &Path, own: Option<&Path>, cwd: &Path, home: Option<&Path>, mut 
                         .find_map(|t| at(&here, t, &vars).filter(|a| shut(a) || under(data, &lexical(a))))
                 });
                 if let Some(a) = hit {
+                    if let Some((option, reason)) = effect {
+                        return Some(format!("{name} {option} is not a read: it {reason}. Only reads can reach {}", lexical(&a).display()));
+                    }
                     return Some(format!(
                         "this {name} reaches {}, which is collab's, not yours to change: there only a read runs (cat, ls, grep, \
                          sed -n, head, diff, find, git log/show/diff/status, cargo build/test). Post what should change in it, or \
@@ -753,7 +794,6 @@ fn sed_written<'a>(rest: &[&'a str]) -> Vec<&'a str> {
 /// collab's data or another member's tree. A build writes only its target
 /// (collab asks to build and measure in main); sed -i is refused anyway.
 fn reads(name: &str, rest: &[&str]) -> bool {
-    let sub = || rest.iter().copied().find(|a| !a.starts_with(['-', '+']));
     match name {
         "cat" | "ls" | "grep" | "rg" | "egrep" | "fgrep" | "head" | "tail" | "wc" | "diff" | "cmp" | "file" | "stat" | "du" | "tree" | "realpath"
         | "readlink" | "basename" | "dirname" | "pwd" | "echo" | "printf" | "test" | "[" | "true" | "cut" | "jq" | "less" | "nl" | "sha256sum" | "md5sum"
@@ -773,8 +813,8 @@ fn reads(name: &str, rest: &[&str]) -> bool {
         }
         "find" => !rest.iter().any(|a| a.starts_with("-exec") || a.starts_with("-ok") || a.starts_with("-fprint") || matches!(*a, "-delete" | "-fls")),
         "cargo" => {
-            matches!(sub(), Some("build" | "b" | "check" | "c" | "test" | "t" | "clippy" | "run" | "r" | "bench" | "doc" | "tree" | "metadata"))
-                || (sub() == Some("fmt") && rest.contains(&"--check"))
+            matches!(cargo_sub(rest), Some("build" | "b" | "check" | "c" | "test" | "t" | "clippy" | "run" | "r" | "bench" | "doc" | "tree" | "metadata"))
+                || (cargo_sub(rest) == Some("fmt") && rest.contains(&"--check"))
         }
         "git" => git_reads(rest),
         // PowerShell's own readers, in any letter case
@@ -784,35 +824,133 @@ fn reads(name: &str, rest: &[&str]) -> bool {
     }
 }
 
-/// Whether git's `args`, past its own options (-C dir), only read.
-fn git_reads(args: &[&str]) -> bool {
-    let mut it = args.iter().copied();
-    while let Some(a) = it.next() {
-        match a {
-            "-C" | "-c" => {
-                it.next();
+fn cargo_sub<'a>(rest: &[&'a str]) -> Option<&'a str> {
+    rest.iter().copied().find(|a| !a.starts_with(['-', '+']))
+}
+
+fn git_override(key: &str) -> bool {
+    key.starts_with("GIT_CONFIG") || matches!(key, "GIT_EXTERNAL_DIFF" | "GIT_PAGER" | "GIT_EXEC_PATH")
+}
+
+/// A command option that is not safe to treat as a read.
+fn read_option<'a>(name: &str, prefix: &[&'a str], rest: &'a [&'a str]) -> Option<(&'a str, &'static str)> {
+    if name == "git" {
+        if let Some(key) = prefix.iter().filter_map(|a| a.split_once('=')).map(|(key, _)| key).find(|key| git_override(key)) {
+            return Some((key, "can change how Git runs"));
+        }
+        let (sub, rest) = match git_parts(rest) {
+            Ok(parts) => parts,
+            Err(option) => return Some((option, "is not an approved Git global option")),
+        };
+        return rest.iter().copied().take_while(|a| *a != "--").find_map(|a| {
+            let flag = a.split_once('=').map_or(a, |(k, _)| k);
+            if git_flag(flag, "--output") {
+                Some((flag, "can write a file"))
+            } else if ["--ext-diff", "--textconv", "--show-signature", "--filters", "--edit-description"].into_iter().any(|option| git_flag(flag, option))
+                || (sub == "grep" && (git_flag(flag, "--open-files-in-pager") || short_has(flag, 'O')))
+            {
+                Some((flag, "can run another program"))
+            } else {
+                None
             }
-            a if a.starts_with('-') => {}
-            "log" | "show" | "diff" | "status" | "blame" | "rev-parse" | "rev-list" | "ls-files" | "ls-tree" | "cat-file" | "grep" | "shortlog"
-            // diff --output=FILE and log --output write a file
-            | "describe" | "merge-base" => return !it.any(|a| a.starts_with("--output")),
-            // a listing: a bare name makes a branch, unless --list (or a
-            // filter) makes it a pattern
-            "branch" => {
-                let rest: Vec<&str> = it.collect();
-                let listed = rest.iter().any(|f| matches!(*f, "-l" | "--list" | "--contains" | "--no-contains" | "--merged" | "--no-merged" | "--points-at"));
-                return !rest.iter().any(|f| {
-                    matches!(*f, "-d" | "-D" | "-m" | "-M" | "-c" | "-C" | "-f" | "-u" | "--delete" | "--move" | "--copy" | "--force")
-                        || f.starts_with("--set-upstream")
-                        || (!listed && !f.starts_with('-'))
-                });
+        });
+    }
+    rest.iter()
+        .copied()
+        .take_while(|a| *a != "--")
+        .find_map(|a| {
+            let flag = a.split_once('=').map_or(a, |(k, _)| k);
+            let reason = match name {
+                "rg" if matches!(flag, "--pre" | "--pre-glob" | "--hostname-bin" | "--search-zip") || short_has(flag, 'z') => "can run another program",
+                "xxd" if flag.starts_with("-r") => "can write a file",
+                "tree" if short_has(flag, 'o') => "can write a file",
+                "less" if short_has(flag, 'o') || short_has(flag, 'O') || matches!(flag, "--log-file" | "--LOG-FILE" | "--save-marks") => "can write a file",
+                "file" if matches!(flag, "--compile" | "--uncompress" | "--uncompress-noreport") || ['C', 'z', 'Z'].into_iter().any(|c| short_has(flag, c)) => {
+                    "can write a file or run another program"
+                }
+                "diff" if flag == "--paginate" || short_has(flag, 'l') => "can run another program",
+                "sort" if flag == "--compress-program" => "can run another program",
+                "awk" | "gawk" | "mawk"
+                    if ["--file", "--include", "--exec", "--load", "-W"].iter().any(|option| flag.starts_with(option))
+                        || ['f', 'i', 'E', 'l'].into_iter().any(|c| short_has(flag, c)) =>
+                {
+                    "can load code"
+                }
+                "bat" | "batcat" if matches!(flag, "cache" | "--pager") => "can write a file or run another program",
+                _ => return None,
+            };
+            Some((flag, reason))
+        })
+        .or_else(|| (name == "xxd").then(|| xxd_output(rest)).flatten().map(|output| (output, "names an output file")))
+}
+
+/// xxd permits one input file and a second, optional output file.
+fn xxd_output<'a>(args: &[&'a str]) -> Option<&'a str> {
+    let mut args = args.iter().copied();
+    let mut input = false;
+    let mut options = true;
+    while let Some(a) = args.next() {
+        if options && a == "--" {
+            options = false;
+        } else if options && a.starts_with('-') && a != "-" {
+            if matches!(a, "-c" | "-cols" | "-g" | "-groupsize" | "-l" | "-len" | "-o" | "-offset" | "-s" | "-seek" | "-R") {
+                args.next();
             }
-            "worktree" => return it.next() == Some("list"),
-            "stash" => return matches!(it.next(), Some("list" | "show")),
-            _ => return false,
+        } else if input {
+            return Some(a);
+        } else {
+            input = true;
         }
     }
-    true
+    None
+}
+
+fn git_flag(flag: &str, option: &str) -> bool {
+    flag.len() > 2 && flag.starts_with("--") && option.starts_with(flag)
+}
+
+fn short_has(flag: &str, c: char) -> bool {
+    flag.strip_prefix('-').is_some_and(|a| !a.starts_with('-') && a.contains(c))
+}
+
+/// Git's subcommand and args, after known read-safe global options.
+fn git_parts<'a>(mut args: &'a [&'a str]) -> Result<(&'a str, &'a [&'a str]), &'a str> {
+    while let Some((&a, rest)) = args.split_first() {
+        args = match a {
+            "-C" => rest.get(1..).ok_or(a)?,
+            "--no-pager" | "-P" | "--no-optional-locks" | "--literal-pathspecs" => rest,
+            _ if a.starts_with('-') => return Err(a.split_once('=').map_or(a, |(key, _)| key)),
+            _ => return Ok((a, rest)),
+        };
+    }
+    Ok(("", &[]))
+}
+
+/// Whether git's `args`, past its own options (-C dir), only read.
+fn git_reads(args: &[&str]) -> bool {
+    let Ok((sub, rest)) = git_parts(args) else { return false };
+    let mut it = rest.iter().copied();
+    match sub {
+        "" => true,
+        "log" | "show" | "diff" | "status" | "blame" | "rev-parse" | "rev-list" | "ls-files" | "ls-tree" | "cat-file" | "grep" | "shortlog" | "describe"
+        | "merge-base" => true,
+        // a listing: a bare name makes a branch, unless --list (or a
+        // filter) makes it a pattern
+        "branch" => {
+            let rest: Vec<&str> = it.collect();
+            let listed = rest.iter().any(|f| matches!(*f, "-l" | "--list" | "--contains" | "--no-contains" | "--merged" | "--no-merged" | "--points-at"));
+            !rest.iter().any(|f| {
+                ['d', 'D', 'm', 'M', 'c', 'C', 'f', 'u'].into_iter().any(|c| short_has(f, c))
+                    || ["--delete", "--move", "--copy", "--force", "--set-upstream-to", "--unset-upstream"]
+                        .into_iter()
+                        .any(|option| git_flag(f.split_once('=').map_or(f, |(key, _)| key), option))
+                    || (!listed && !f.starts_with('-'))
+            })
+        }
+        "worktree" => it.next() == Some("list"),
+        "stash" => matches!(it.next(), Some("list" | "show")),
+        _ => false,
+    }
 }
 
 /// The other member's branch (collab/alice) git's `args` name, when they

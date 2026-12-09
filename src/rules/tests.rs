@@ -1,6 +1,74 @@
 use super::*;
 
 #[test]
+#[ignore = "measure alone on a pinned core"]
+fn read_check_cost() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let commands = ["git -C ../bob log --oneline -5", "git diff --stat", "rg -n example src", "cargo test -q", "cat Cargo.toml | head -20"];
+    let count = 1_000_000;
+    let allocs = crate::ALLOCS.load(Relaxed);
+    let bytes = crate::ALLOC_BYTES.load(Relaxed);
+    let start = std::time::Instant::now();
+    for i in 0..count {
+        std::hint::black_box(reads_only(std::hint::black_box(commands[i % commands.len()])));
+    }
+    let ns = start.elapsed().as_nanos() as f64 / count as f64;
+    let allocs = (crate::ALLOCS.load(Relaxed) - allocs) as f64 / count as f64;
+    let bytes = (crate::ALLOC_BYTES.load(Relaxed) - bytes) as f64 / count as f64;
+    eprintln!("{ns:.1} ns, {allocs:.1} allocations, {bytes:.1} bytes per call");
+}
+
+#[test]
+fn side_effect_options_are_not_reads() {
+    for command in [
+        "git -c color.ui=false status",
+        "git --config-env=color.ui=COLOR status",
+        "git --exec-path=/tmp status",
+        "git grep -O example",
+        "git grep --open-files-in-pager example",
+        "git diff --ext-diff",
+        "git log --ext-diff",
+        "git show --ext-diff",
+        "git diff --output=out",
+        "git show --textconv HEAD:example",
+        "git log --show-signature",
+        "git cat-file --filters HEAD:example",
+        "git branch --edit-description",
+        "git branch --list -Dexample",
+        "rg --pre=reader example",
+        "rg --pre-glob '*.txt' example",
+        "rg --hostname-bin=reader example",
+        "rg -z example",
+        "xxd -r input output",
+        "xxd input output",
+        "tree -o out",
+        "less -oout input",
+        "less -O out input",
+        "less --save-marks input",
+        "file -C -m example",
+        "diff --paginate a b",
+        "sort --compress-program=reader input",
+        "bat cache --build",
+        "mawk -W exec example",
+        "GIT_CONFIG_COUNT=0 git status",
+        "GIT_EXTERNAL_DIFF=default git diff",
+        "GIT_PAGER=cat git log",
+        "GIT_PAGER=cat; git log",
+    ] {
+        assert!(!reads_only(command), "{command}");
+    }
+    for command in ["git -C dir log", "git diff --stat", "rg -n example", "git grep -n example", "git --no-pager log", "xxd -l 8 example"] {
+        assert!(reads_only(command), "{command}");
+    }
+    let data = Path::new("/home/u/.collab/p/1");
+    let cwd = data.join("worktrees/alice");
+    let check = |command| redirected(data, Some("alice"), &cwd, None, command);
+    assert!(check("git -c color.ui=false -C ../bob status").is_some_and(|why| why.contains("-c")));
+    assert_eq!(check("cd ../bob && cargo test -q"), None);
+    assert!(check("cd ../bob && cargo nextest run").is_some());
+}
+
+#[test]
 fn a_command_that_only_reads_is_told_from_one_that_writes() {
     for c in [
         "cat src/main.rs",

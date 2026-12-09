@@ -56,10 +56,19 @@ pub fn decide(data: &Path, name: &str, cwd: &Path, mode: &str, tool: &str, input
     if tool == "view_image" {
         return if matches!(mode, "default" | "acceptEdits") { Decision::Ask } else { Decision::Allow };
     }
-    let reads = tool == "shell" && input["command"].as_str().is_some_and(crate::rules::reads_only);
+    let command = (tool == "shell").then(|| input["command"].as_str()).flatten();
+    if mode == "plan" {
+        return match command {
+            Some(command) => match crate::rules::read_exception(command, mode) {
+                None => Decision::Allow,
+                Some(why) => Decision::Deny(format!("you are planning: {why}")),
+            },
+            None => Decision::Deny("you are planning: only a command that reads runs until your plan is approved".into()),
+        };
+    }
+    let reads = command.is_some_and(|command| crate::rules::read_exception(command, mode).is_none());
     match mode {
         _ if reads => Decision::Allow,
-        "plan" => Decision::Deny("you are planning: only a command that reads runs until your plan is approved".into()),
         "default" => Decision::Ask,
         "acceptEdits" if tool == "shell" => Decision::Ask,
         mode if tool == "move_lines" && !matches!(mode, "acceptEdits" | "auto") => Decision::Deny("the edit permission mode is not known".into()),
@@ -70,6 +79,31 @@ pub fn decide(data: &Path, name: &str, cwd: &Path, mode: &str, tool: &str, input
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plan_refuses_cargo_builds_without_adding_default_prompts() {
+        let data = tempfile::tempdir().unwrap();
+        let cwd = data.path().join("worktrees/ann");
+        let shell = |mode, command| decide(data.path(), "ann", &cwd, mode, "shell", &json!({"command": command}));
+        for command in ["cargo build", "cargo check", "cargo test", "cargo clippy", "cargo run", "cargo bench", "cargo nextest run", "cargo nextest list"] {
+            assert!(matches!(shell("plan", command), Decision::Deny(why) if why.contains("target/") && why.contains("after the plan is approved")));
+            assert_eq!(shell("default", command), Decision::Allow);
+        }
+        for command in ["cargo metadata --no-deps", "cargo metadata --offline", "cargo tree", "cargo tree -- --frozen"] {
+            assert!(
+                matches!(shell("plan", command), Decision::Deny(why) if why.contains("Cargo.lock") && why.contains("--locked") && why.contains("--frozen"))
+            );
+            assert_eq!(shell("default", command), Decision::Allow);
+        }
+        for command in ["cargo metadata --no-deps --frozen", "cargo tree --frozen", "cargo tree --locked", "cargo metadata --locked", "git --no-pager log -1"] {
+            assert_eq!(shell("plan", command), Decision::Allow);
+        }
+        assert_eq!(shell("acceptEdits", "cargo nextest run"), Decision::Ask);
+        assert!(matches!(shell("plan", "git grep -O example"), Decision::Deny(why) if why.contains("-O")));
+        assert_eq!(shell("default", "git grep -O example"), Decision::Ask);
+        let routine = ["git status --short", "rg -n example", "cargo check", "cargo nextest run", "cargo clippy", "git commit -m example"];
+        assert_eq!(routine.into_iter().filter(|command| shell("default", command) == Decision::Ask).count(), 1);
+    }
 
     #[test]
     fn move_lines_and_patch_have_the_same_edit_permissions() {
