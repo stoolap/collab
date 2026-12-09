@@ -1,8 +1,12 @@
 use super::*;
 
-/// A root and its data, git reading only `config` (nextest runs each test
-/// in a process of its own).
-fn root(config: &str) -> (tempfile::TempDir, Paths) {
+/// Held while a test's git reads the config it set: `cargo test` runs the
+/// tests in one process, with one environment.
+static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// A root and its data, git reading only `config` while the guard is held.
+fn root(config: &str) -> (std::sync::MutexGuard<'static, ()>, tempfile::TempDir, Paths) {
+    let env = ENV.lock().unwrap_or_else(|e| e.into_inner());
     let tmp = tempfile::tempdir().unwrap();
     let global = tmp.path().join("gitconfig");
     std::fs::write(&global, config).unwrap();
@@ -19,7 +23,7 @@ fn root(config: &str) -> (tempfile::TempDir, Paths) {
     // the data outside the root, as in collab's home
     let paths = Paths { data: tmp.path().join("data"), ..Paths::new(dir, tmp.path().join("sock")) };
     paths.make_data().unwrap();
-    (tmp, paths)
+    (env, tmp, paths)
 }
 
 const NAMED: &str = "[user]\n\tname = T\n\temail = t@t\n[init]\n\tdefaultBranch = main\n";
@@ -36,7 +40,7 @@ fn make(paths: &Paths, missing: Missing) -> Result<(), String> {
 
 #[test]
 fn it_is_asked_only_where_there_is_no_commit_and_no_choice_yet() {
-    let (_tmp, paths) = root(NAMED);
+    let (_env, _tmp, paths) = root(NAMED);
     assert_eq!(needed(&paths), Some(Missing::Repository));
     git_out(&paths.root, &["init", "-q"]);
     assert_eq!(needed(&paths), Some(Missing::Commit));
@@ -49,7 +53,7 @@ fn it_is_asked_only_where_there_is_no_commit_and_no_choice_yet() {
 
 #[test]
 fn the_first_commit_is_empty_and_main_waits_for_the_review() {
-    let (_tmp, paths) = root(NAMED);
+    let (_env, _tmp, paths) = root(NAMED);
     std::fs::write(paths.root.join("notes.txt"), "mine").unwrap();
     std::fs::write(paths.root.join("staged.txt"), "mine").unwrap();
     // a directory with no git: the repository too, its files left out
@@ -75,7 +79,7 @@ fn the_first_commit_is_empty_and_main_waits_for_the_review() {
 
 #[test]
 fn a_directory_with_no_git_gets_a_repository_and_its_first_commit() {
-    let (_tmp, paths) = root(NAMED);
+    let (_env, _tmp, paths) = root(NAMED);
     make(&paths, Missing::Repository).unwrap();
     assert_eq!(git_out(&paths.root, &["log", "--format=%s"]), "Initial commit");
     assert_eq!(crate::runtime::agents::workdir(&paths, "ann"), paths.data.join("worktrees").join("ann"));
@@ -83,7 +87,7 @@ fn a_directory_with_no_git_gets_a_repository_and_its_first_commit() {
 
 #[test]
 fn with_no_git_identity_git_says_why_and_the_command() {
-    let (_tmp, paths) = root("[user]\n\tuseConfigOnly = true\n");
+    let (_env, _tmp, paths) = root("[user]\n\tuseConfigOnly = true\n");
     let error = make(&paths, Missing::Repository).unwrap_err();
     assert!(error.contains("git config --global user.email"), "{error}");
     // the repository stays; the commit is what is asked for next
@@ -93,7 +97,7 @@ fn with_no_git_identity_git_says_why_and_the_command() {
 #[cfg(unix)]
 #[test]
 fn esc_stops_a_commit_that_waits_on_its_signature() {
-    let (tmp, paths) = root(NAMED);
+    let (_env, tmp, paths) = root(NAMED);
     // a signing program that waits, as one for a key's PIN does
     let gpg = tmp.path().join("gpg");
     let pid = tmp.path().join("gpg.pid");
@@ -141,7 +145,7 @@ fn the_keys_and_both_front_ends_say_the_choice() {
 
 #[test]
 fn the_shared_choice_is_kept_and_not_asked_again() {
-    let (_tmp, paths) = root(NAMED);
+    let (env, _tmp, paths) = root(NAMED);
     let mut keys = vec![Action::Shared].into_iter();
     assert!(choose(&paths, Missing::Repository, |_| Ok(()), || Ok(keys.next())).unwrap());
     assert_eq!(needed(&paths), None);
@@ -149,7 +153,8 @@ fn the_shared_choice_is_kept_and_not_asked_again() {
     assert!(!paths.root.join(".git").exists());
     assert_eq!(crate::runtime::agents::workdir(&paths, "ann"), paths.root);
     // Esc on the question exits, and nothing is kept
-    let (_tmp, paths) = root(NAMED);
+    drop(env);
+    let (_env, _tmp, paths) = root(NAMED);
     let mut keys = vec![Action::Cancel].into_iter();
     assert!(!choose(&paths, Missing::Repository, |_| Ok(()), || Ok(keys.next())).unwrap());
     assert_eq!(needed(&paths), Some(Missing::Repository));
