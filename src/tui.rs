@@ -753,6 +753,10 @@ struct App {
     /// Members whose turn has a done or a give-back: what they work on
     /// next starts at that turn's end (App::work_on).
     leaving: Vec<String>,
+    /// The user's /assigns in a member's turn whose notice is not seen
+    /// yet: member, task, and the end of that turn once it ended
+    /// (task 1105).
+    assigned: Vec<(String, i64, Option<store::TurnEnd>)>,
     /// Each member's last turn end in this run.
     ended: HashMap<String, store::At>,
     /// What all the members had spent at the last merge: the next one
@@ -1384,6 +1388,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         paying: HashMap::new(),
         works: 0,
         leaving: Vec::new(),
+        assigned: Vec::new(),
         ended: HashMap::new(),
         spent_merged,
         checked: None,
@@ -3087,8 +3092,14 @@ impl App {
             }
             // a turn with a done or a give-back is theirs; one an /assign
             // came in is the task's it had, and the one assigned is next
+            let busy = p.about.step.as_deref() == Some("assign.busy");
+            // its turn may have ended before this notice: the one assigned
+            // goes on from that end, as a start reads it
+            let ended = busy.then(|| self.assigned.iter().position(|a| a.0 == who && a.1 == id)).flatten().and_then(|k| self.assigned.swap_remove(k).2);
             if !self.leaving.iter().any(|w| w == who) {
-                if p.about.step.as_deref() == Some("assign.busy") {
+                if let Some(end) = ended {
+                    self.work_on(who, end);
+                } else if busy {
                     self.leaving.push(who.to_owned());
                 } else {
                     let end = self.turn_end(who, spent);
@@ -3417,7 +3428,12 @@ impl App {
             Ok(turn) => {
                 // after the turn's own time: a task's tokens are the turns
                 // after one of its member's turn ends (task 1103)
-                self.ended.insert(name.clone(), chrono::Utc::now());
+                let now = chrono::Utc::now();
+                self.ended.insert(name.clone(), now);
+                // the turn an /assign came in ended before its notice
+                for a in self.assigned.iter_mut().filter(|a| a.0 == *name && a.2.is_none()) {
+                    a.2 = Some((spent, now));
+                }
                 // a new day: the window moves on in memory, the days
                 // skipped at $0
                 let today = chrono::Local::now().date_naive();
@@ -7002,6 +7018,9 @@ impl App {
                 // its actor and task: the assigned member's part opens as
                 // with a claim, live and at a start (task 1105)
                 let about = About::of(who, Some(id), busy);
+                if busy.is_some() {
+                    self.assigned.push((who.to_owned(), id, None));
+                }
                 let _ = self.hub.post_about(&human, "assign", &format!("@{who} task {id} is yours: {title}"), &about);
             }
             Ok(Some(Refusal::NoSuchTask)) => self.info(format!("there is no task {id}")),
@@ -10601,6 +10620,7 @@ impl App {
             paying: HashMap::new(),
             works: 0,
             leaving: Vec::new(),
+            assigned: Vec::new(),
             ended: HashMap::new(),
             spent_merged: 0.0,
             checked: None,

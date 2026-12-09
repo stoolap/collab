@@ -1502,18 +1502,22 @@ impl Works {
     /// The user's /assign of task `id` to the one acting, kept and shown
     /// (task 1105); `false` when it was refused and nothing was posted.
     fn assign(&mut self, id: i64) -> bool {
+        self.keep_assign(id).map(|p| self.show(p)).is_some()
+    }
+
+    /// The user's /assign, kept and not shown yet; none when refused.
+    fn keep_assign(&mut self, id: i64) -> Option<Posted> {
         thread::sleep(Duration::from_millis(3));
         let me = self.app.agents[self.me].name.clone();
         let (tx, rx) = std::sync::mpsc::channel();
         self.app.hub.set_listener(tx);
         self.app.assign(&format!("{id} @{me}"));
-        let Ok(p) = rx.try_recv() else { return false };
+        let p = rx.try_recv().ok()?;
         if self.me == 0 {
             self.first.get_or_insert(self.spent);
         }
         thread::sleep(Duration::from_millis(3));
-        self.show(p);
-        true
+        Some(p)
     }
 
     /// The `cost` kept with task `id` at its done.
@@ -1538,7 +1542,7 @@ impl Works {
 
     /// collab starts again: it reads the parts back.
     fn restart(&mut self) {
-        (self.app.claims, self.app.given, self.app.due, self.app.leaving, self.app.ended) = Default::default();
+        (self.app.claims, self.app.given, self.app.due, self.app.leaving, self.app.assigned, self.app.ended) = Default::default();
         self.app.reclaim();
     }
 
@@ -1807,6 +1811,24 @@ fn an_assign_in_a_turn_leaves_that_turn_to_the_task_it_had() {
     assert_eq!(w.costs(), [(1, 5.0), (2, 0.0)]);
     w.turn();
     w.end(2.0);
+    assert_eq!(w.read_back(), [(1, 5.0), (2, 2.0)]);
+}
+
+/// The same when the /assign's notice is shown only after the turn it
+/// came in ended: the next turn is the assigned task's (task 1105).
+#[test]
+fn an_assign_shown_after_its_turn_ended_gives_the_next_turn_to_its_task() {
+    let mut w = Works::new(2);
+    w.turn();
+    w.notice("claim", 1);
+    w.end(1.0);
+    w.turn();
+    let p = w.keep_assign(2).unwrap();
+    w.end(4.0);
+    w.show(p);
+    w.turn();
+    w.end(2.0);
+    assert_eq!(w.costs(), [(1, 5.0), (2, 2.0)]);
     assert_eq!(w.read_back(), [(1, 5.0), (2, 2.0)]);
 }
 
