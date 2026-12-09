@@ -1525,7 +1525,7 @@ pub fn run(paths: Paths, mut names: Vec<String>, mut opts: Options, setup: bool)
         }
         let _ = crossterm::execute!(io::stdout(), crossterm::event::DisableBracketedPaste);
         ratatui::restore();
-        if app.close_screen.confirmed {
+        if app.close_screen.confirmed && !app.restart {
             let mut out = io::stdout().lock();
             let _ = writeln!(
                 out,

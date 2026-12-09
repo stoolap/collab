@@ -215,7 +215,7 @@ impl App {
     ) -> io::Result<()> {
         let start = Instant::now();
         let closing = self.begin_close(server.take().ok_or_else(|| io::Error::other("missing server"))?)?;
-        let mut animate = self.close_screen.confirmed;
+        let mut animate = self.close_screen.confirmed && !self.restart;
         let mut closed = false;
         let mut last = None;
         loop {
@@ -239,7 +239,11 @@ impl App {
             if last != Some((lit, line)) {
                 let draw = term.draw(|f| {
                     if animate {
-                        close_screen::draw(f, vec![line.into(), "Ctrl+C  Exit without waiting".into()], lit);
+                        let mut lines = vec![line.into(), "Ctrl+C  Exit without waiting".into()];
+                        if !closed {
+                            lines.push("Unfinished work may be lost.".into());
+                        }
+                        close_screen::draw(f, lines, lit);
                     } else {
                         f.render_widget(Paragraph::new(line).wrap(Wrap { trim: true }), f.area());
                     }

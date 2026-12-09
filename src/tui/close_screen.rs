@@ -87,9 +87,10 @@ impl App {
     pub(super) fn close_summary(&self) -> Summary {
         let members: Vec<_> = self.agents.iter().filter(|a| !a.removed).collect();
         let working = members.iter().filter(|a| matches!(a.status, Status::Working | Status::Asking)).count();
+        let now = chrono::Utc::now().timestamp();
         let plan = |company: &str| {
             let mut limits = shown_limits(&self.limits)
-                .filter(|l| limit_window(&l.name).0 == company && l.used.is_finite() && (l.resets <= 0 || l.resets > chrono::Utc::now().timestamp()))
+                .filter(|l| limit_window(&l.name).0 == company && l.used.is_finite() && (l.resets <= 0 || l.resets > now))
                 .map(|l| format!("{}: {:.0}% left", limit_window(&l.name).1, (1.0 - l.used).clamp(0.0, 1.0) * 100.0))
                 .peekable();
             if limits.peek().is_none() { "limits not reported".into() } else { limits.collect::<Vec<_>>().join(" · ") }
@@ -120,16 +121,22 @@ impl App {
 
     pub(super) fn draw_close_prompt(&self, f: &mut Frame) {
         let summary = self.close_summary();
-        let mut lines = vec![Line::styled("Close Collab?", Style::default().add_modifier(Modifier::BOLD)), summary.working_line().into()];
+        let bold = Style::default().add_modifier(Modifier::BOLD);
+        let mut lines = vec![Line::styled("Close Collab?", bold), summary.working_line().into()];
         lines.extend(summary.usage.into_iter().map(Line::from));
         lines.push(Line::default());
-        lines.push("Ctrl+D  Close    Esc  Back".into());
+        lines.push(Line::from(vec![Span::styled("Ctrl+D", bold.fg(LOGO_BLUE)), "  Close    ".into(), Span::styled("Esc", bold), "  Back".into()]));
         draw(f, lines, Dissolve::frame(Duration::ZERO).0);
     }
 }
 
-pub(super) fn draw(f: &mut Frame, lines: Vec<Line<'static>>, lit: u32) {
-    let (text, rect) = setup::branded_mark(lines, f.area(), logo_mask(lit));
+pub(super) fn draw(f: &mut Frame, mut lines: Vec<Line<'static>>, lit: u32) {
+    // Reserve the same height for confirmation and progress. The mark stays
+    // in place as its dots go out.
+    const BODY_ROWS: usize = 7;
+    lines.resize_with(BODY_ROWS.max(lines.len()), Line::default);
+    let area = f.area();
+    let (text, rect) = setup::branded_mark(lines, area, logo_mask(lit, area.height < 28));
     f.render_widget(text, rect);
 }
 
@@ -153,9 +160,38 @@ mod tests {
             assert!(next - at < gap);
             let lit = Dissolve::frame(next).0;
             assert_eq!((mask ^ lit).count_ones(), 1);
+            assert_ne!(logo_mask(mask, true), logo_mask(lit, true), "a dot must show in the compact mark");
             (at, gap, mask) = (next, next - at, lit);
         }
         assert!((Duration::from_millis(600)..=Duration::from_secs(1)).contains(&at));
         assert_eq!(Dissolve::frame(at), (0, None));
+    }
+
+    #[test]
+    fn close_usage_only_shows_the_current_routes_and_api_costs_this_run() {
+        use harness::openai::pricing::{Estimate, Total};
+
+        let mut app = App::offline(&["alice", "bob"]);
+        app.agents[1].harness = harness::Kind::OpenAi;
+        app.agents[1].status = Status::Working;
+        app.agents[0].init = Some(agents::Init { key_source: "ANTHROPIC_API_KEY".into(), ..Default::default() });
+        app.agents[0].api_spent = 93.0;
+        app.close_screen.claude_api = 0.25;
+        let request = |output| Total { api: Estimate::count("gpt-5.4", 1, [0, 0, output], 0), ..Default::default() };
+        let ledger = &app.hub.api_spend;
+        ledger.record("bob", request(600_000));
+        app.close_screen.openai_before = ledger.group().api;
+        ledger.select_api(true);
+        ledger.record("bob", request(10_000));
+        let summary = app.close_summary();
+        assert_eq!(summary.working_line(), "1 member is working.");
+        assert_eq!(summary.usage, ["OpenAI: API · at least $0.15 this run", "Claude Code: API · $0.25 recorded this run"]);
+
+        ledger.select_api(false);
+        assert_eq!(app.close_summary().usage[0], "OpenAI: not signed in");
+        app.sign_stamp.2 = true;
+        app.limits.push(agents::Limit { name: format!("{OPENAI_LIMIT}five_hour"), used: 0.4, resets: 0, status: String::new() });
+        app.limits.push(agents::Limit { name: format!("{OPENAI_LIMIT}seven_day"), used: 0.9, resets: 1, status: String::new() });
+        assert_eq!(app.close_summary().usage[0], "OpenAI: ChatGPT plan · 5-hour: 60% left");
     }
 }

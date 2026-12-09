@@ -552,10 +552,14 @@ fn ctrl_d_confirms_before_closing_and_escape_goes_back() {
     app.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
     assert!(!app.quit);
     app.input.set(String::new());
+    app.agents[0].status = Status::Working;
     app.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
     assert!(!app.quit && !app.hub.is_stopping() && app.close_screen.confirming);
+    app.key(KeyEvent::new_with_kind(KeyCode::Char('d'), KeyModifiers::CONTROL, KeyEventKind::Repeat));
+    assert!(!app.quit && app.close_screen.confirming);
     app.key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
     assert!(!app.quit && !app.close_screen.confirming);
+    assert!(app.agents[0].status == Status::Working && !app.hub.is_stopping());
     app.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
     app.key(KeyEvent::new(KeyCode::Char('d'), KeyModifiers::CONTROL));
     assert!(app.quit);
