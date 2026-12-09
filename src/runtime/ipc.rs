@@ -24,12 +24,23 @@ pub fn connect(path: &Path) -> io::Result<Stream> {
 pub(crate) fn wake_accept(path: &Path) -> io::Result<()> {
     #[cfg(unix)]
     return connect(path).map(drop);
+    // Just after an accept, the pipe has no instance until the listener
+    // makes the next one: a connect then finds no pipe. Try again for 1 s.
     #[cfg(windows)]
-    return interprocess::local_socket::ConnectOptions::new()
-        .name(pipe(path).to_ns_name::<GenericNamespaced>()?)
-        .wait_mode(interprocess::ConnectWaitMode::Timeout(std::time::Duration::from_secs(1)))
-        .connect_sync()
-        .map(drop);
+    {
+        use std::time::{Duration, Instant};
+        let deadline = Instant::now() + Duration::from_secs(1);
+        loop {
+            let woke = interprocess::local_socket::ConnectOptions::new()
+                .name(pipe(path).to_ns_name::<GenericNamespaced>()?)
+                .wait_mode(interprocess::ConnectWaitMode::Timeout(Duration::from_secs(1)))
+                .connect_sync();
+            match woke {
+                Err(e) if e.kind() == io::ErrorKind::NotFound && Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+                woke => return woke.map(drop),
+            }
+        }
+    }
 }
 
 /// Listens at `path`; on Unix an `AddrInUse` error when its file is there.
