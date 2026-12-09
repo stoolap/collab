@@ -167,6 +167,20 @@ pub(crate) fn token_given() -> bool {
     std::env::var_os(URL_VAR).is_some() && std::env::var_os(TOKEN_VAR).is_some()
 }
 
+/// The API key the members use once the ChatGPT sign-in is gone, by its
+/// source's name: None when there is none and they stop. The key's value
+/// stays out of the name.
+pub(crate) fn key_after_sign_out() -> Option<&'static str> {
+    if std::env::var_os(URL_VAR).is_some() {
+        return None;
+    }
+    match credential_in(&super::api_key::home().ok()?, Ok(None), super::api_key::env).ok()? {
+        Credential::Api { from_env: true, .. } => Some(super::api_key::ENV),
+        Credential::Api { .. } => Some("the saved API key"),
+        Credential::Plan(_) => None,
+    }
+}
+
 pub(crate) fn api_catalog() -> Option<Vec<String>> {
     if std::env::var_os(URL_VAR).is_some() {
         return None;

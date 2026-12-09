@@ -460,7 +460,7 @@ impl App {
 
     /// /logout `rest`: the first asks, a second within LOGOUT_ASK signs
     /// out. No member is removed: the OpenAI ones stop until the person
-    /// signs in again.
+    /// signs in again, or go on with an API key, as the ask says.
     pub(super) fn logout(&mut self, rest: &str) {
         match rest {
             "openai --api-key" => {
@@ -505,7 +505,16 @@ impl App {
             self.logout_ask = Some((provider, Instant::now() + LOGOUT_ASK));
             let working = members.iter().filter(|&&i| matches!(self.agents[i].status, Status::Working | Status::Asking)).count();
             let n = members.len();
-            let mut said = format!("{n} OpenAI {} until you sign in again. Nothing is removed.", if n == 1 { "member stops" } else { "members stop" });
+            // with an API key the members go on with it: the person is told
+            // it is billed, not that they stop
+            let mut said = match harness::openai::auth::key_after_sign_out() {
+                Some(source) => format!(
+                    "{n} OpenAI {} with {source} after the sign-out. OpenAI charges for {} next requests. Nothing is removed.",
+                    if n == 1 { "member goes on" } else { "members go on" },
+                    if n == 1 { "its" } else { "their" }
+                ),
+                None => format!("{n} OpenAI {} until you sign in again. Nothing is removed.", if n == 1 { "member stops" } else { "members stop" }),
+            };
             match working {
                 0 => {}
                 1 => said.push_str(" 1 of them works now: its turn stops."),

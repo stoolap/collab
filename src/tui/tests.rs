@@ -7019,6 +7019,37 @@ fn a_sign_in_kept_outside_moves_the_members_with_no_message() {
     models::HOME.set(None);
 }
 
+/// With an API key, /logout's ask says the OpenAI members go on, billed,
+/// and names the key's source, not its value; with none, that they stop.
+#[test]
+fn a_logout_ask_says_the_members_go_on_with_an_api_key() {
+    use harness::openai::{api_key::TEST_ENV, models, oauth::sign_in_fake};
+    let home = tempfile::tempdir().unwrap();
+    sign_in_fake(home.path());
+    models::HOME.set(Some(home.path().to_owned()));
+    let mut app = App::offline(&["ann", "bob"]);
+    app.agents[0].model = Some("openai/gpt-6.2-sol".into());
+    app.agents[1].model = Some("openai/gpt-6.2-sol".into());
+    let ask = |app: &mut App| {
+        app.logout_ask = None;
+        app.submit("/logout openai --chatgpt");
+        app.entries.last().unwrap().text.clone()
+    };
+    let confirm = "Nothing is removed. Type /logout openai --chatgpt again in 60 s to confirm.";
+    assert_eq!(ask(&mut app), format!("2 OpenAI members stop until you sign in again. {confirm}"));
+    std::fs::write(home.path().join("openai-api-key.json"), r#"{"key":"fake-saved-key","models":null}"#).unwrap();
+    let saved = ask(&mut app);
+    assert_eq!(saved, format!("2 OpenAI members go on with the saved API key after the sign-out. OpenAI charges for their next requests. {confirm}"));
+    TEST_ENV.set(Some("fake-env-key".into()));
+    let env = ask(&mut app);
+    assert_eq!(env, format!("2 OpenAI members go on with OPENAI_API_KEY after the sign-out. OpenAI charges for their next requests. {confirm}"));
+    assert!(!saved.contains("fake-saved-key") && !env.contains("fake-env-key"));
+    // asking signs no one out
+    assert!(!app.logging_out && app.agents.iter().all(|a| !a.signed_out));
+    TEST_ENV.set(None);
+    models::HOME.set(None);
+}
+
 /// A signed-out member moved to another company's
 /// model works and is picked again, and gets what waited for it; /logout
 /// counts a token without the plan's scope, says a record it cannot read,
