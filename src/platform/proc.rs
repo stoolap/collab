@@ -155,19 +155,25 @@ pub fn kill_groups(pids: &[u32], term: bool) -> std::io::Result<()> {
     #[cfg(windows)]
     {
         let _ = term;
-        pids.iter().try_for_each(|&p| job::terminate(p))
+        pids.iter().try_for_each(|&p| kill_group(p))
     }
 }
 
 /// Ends the group `spawn_group` started, led by `pid`, with SIGKILL: one
 /// OS call, its failure returned. On Windows its job is ended.
 pub fn kill_group(pid: u32) -> std::io::Result<()> {
+    signal_group(pid).map(|_| ())
+}
+
+/// Sends the termination request. Returns false if Windows no longer has a
+/// job registered for this PID, so no request was sent.
+pub(crate) fn signal_group(pid: u32) -> std::io::Result<bool> {
     #[cfg(unix)]
     {
         let pgid = i32::try_from(pid).map_err(std::io::Error::other)?;
         // SAFETY: a signal to the group spawn_group made, led by pid
         match unsafe { libc::kill(-pgid, libc::SIGKILL) } {
-            0 => Ok(()),
+            0 => Ok(true),
             _ => Err(std::io::Error::last_os_error()),
         }
     }
@@ -285,14 +291,15 @@ mod job {
         Ok(child)
     }
 
-    /// Ends every process in `pid`'s job, with exit code 1.
-    pub fn terminate(pid: u32) -> io::Result<()> {
+    /// Ends every process in `pid`'s job, with exit code 1 if registered.
+    pub fn terminate(pid: u32) -> io::Result<bool> {
         let jobs = JOBS.lock().unwrap_or_else(|e| e.into_inner());
-        match jobs.iter().find(|(p, _)| *p == pid) {
-            // SAFETY: the handle is open until close takes it out
-            Some(&(_, job)) if unsafe { TerminateJobObject(job as HANDLE, 1) } == 0 => Err(io::Error::last_os_error()),
-            _ => Ok(()),
+        let Some(&(_, job)) = jobs.iter().find(|(p, _)| *p == pid) else { return Ok(false) };
+        // SAFETY: the handle is open until close takes it out.
+        if unsafe { TerminateJobObject(job as HANDLE, 1) } == 0 {
+            return Err(io::Error::last_os_error());
         }
+        Ok(true)
     }
 
     /// Whether `pid`'s job still has a process; a query that fails is

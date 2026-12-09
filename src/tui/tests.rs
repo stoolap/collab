@@ -114,6 +114,29 @@ fn a_slow_database_close_holds_the_last_dot_and_allows_force_exit() {
     assert_eq!(progress.frame(elapsed, true).lit, 0);
 }
 
+#[cfg(windows)]
+#[test]
+fn close_does_not_count_a_shell_whose_job_was_already_removed() {
+    use crate::platform::proc::{ended, kill_group, spawn_group};
+    use close_screen::{Outcome, Progress};
+
+    let mut app = app();
+    let (hub, server) = server::start(&app.paths).unwrap();
+    app.hub = hub;
+    let mut shell = spawn_group(std::process::Command::new("cmd.exe").args(["/C", "exit 0"])).unwrap();
+    let pid = shell.id();
+    assert!(shell.wait().unwrap().success());
+    ended(pid);
+    // A normal stop can repeat safely. The UI can still hold the old PID.
+    kill_group(pid).unwrap();
+    app.shells.push(pid);
+    let closing = app.begin_close(server).unwrap();
+    closing.result.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+    let mut progress = Progress::default();
+    closing.update(&mut progress);
+    assert_eq!(progress.outcomes[2], Some(Outcome::Mcp { shell_signals: 0, stopped: true }));
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn force_exit_kills_children_and_recovers_commits() {

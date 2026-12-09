@@ -172,7 +172,7 @@ impl App {
             for (_, process) in &mut processes {
                 process.kill();
             }
-            let shell_signals = shells.into_iter().filter(|&pid| crate::platform::proc::kill_group(pid).is_ok()).count();
+            let shell_signals = shells.into_iter().filter(|&pid| crate::platform::proc::signal_group(pid).unwrap_or(false)).count();
             for (step, kind) in [CLAUDE, OPENAI].into_iter().enumerate() {
                 let (mut stopped, mut all_stopped) = (0, true);
                 for (_, process) in processes.iter_mut().filter(|(k, _)| *k == kind) {
