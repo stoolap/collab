@@ -263,28 +263,42 @@ pub(super) fn claude_paid(a: &Agent) -> Paid {
     a.paid()
 }
 
-/// Whether a Claude Code member pays the API: by a key or a Console login.
-fn claude_on_api(a: &Agent) -> bool {
-    a.harness == harness::Kind::Claude && claude_paid(a) == Paid::Api
-}
-
 /// Spend's line where the Claude limits would be, when every started
 /// Claude member pays the API: Claude Code sends its limits
 /// (`rate_limit_event`) only on a subscription (task 1072).
 /// It sits under the Claude heading (task 1100).
 pub(super) const CLAUDE_NO_LIMITS: &str = "API: Claude Code sends no limit data on this route";
 
+/// Spend's line of a Claude subscription, as PLAN_USAGE is OpenAI's.
+pub(super) const CLAUDE_PLAN: &str = "Claude plan · subscription";
+/// Spend's Claude line before the members said how they pay, or when they
+/// pay differently: it shows no plan nor API figures (task 1119).
+pub(super) const CLAUDE_ROUTE_UNKNOWN: &str = "Login not known yet: no plan or API figures";
+
 /// Spend's line of the dollars the Claude members spent on the API, from
-/// their turns kept since task 1112; none with none.
-pub(super) fn claude_api_line(members: &[&Agent]) -> Option<String> {
+/// their turns kept since task 1112.
+pub(super) fn claude_api_line(members: &[&Agent]) -> String {
     let api: f64 = members.iter().filter(|a| a.harness == harness::Kind::Claude).map(|a| a.api_spent).sum();
-    (api >= 0.005).then(|| format!("Claude API · ${api:.2}"))
+    format!("Claude API · ${api:.2}")
 }
 
-/// Whether Spend says CLAUDE_NO_LIMITS in place of the Claude limit rows.
-pub(super) fn claude_limits_unknown(members: &[&Agent]) -> bool {
-    let mut started = members.iter().filter(|a| a.harness == harness::Kind::Claude && a.init.is_some()).peekable();
-    started.peek().is_some() && started.all(|a| claude_on_api(a))
+/// How the Claude members pay, as Spend's Claude section says it: none
+/// with no Claude member; Unknown until a started one said it, and when
+/// the started ones differ (task 1119).
+pub(super) fn claude_route(members: &[&Agent]) -> Option<Paid> {
+    let mut claude = members.iter().filter(|a| a.harness == harness::Kind::Claude).peekable();
+    claude.peek()?;
+    let mut paid = claude.filter(|a| a.init.is_some()).map(|a| claude_paid(a));
+    let first = paid.next().unwrap_or(Paid::Unknown);
+    Some(if matches!(first, Paid::Plan | Paid::Api) && paid.all(|p| p == first) { first } else { Paid::Unknown })
+}
+
+/// A line of a provider's section in Spend, as both front ends draw it.
+pub(super) enum SpendLine<'a> {
+    /// Its tern key, its words, dim, and a warning's colour.
+    Text { key: &'static str, text: String, dim: bool, warn: bool },
+    /// A usage limit's bar.
+    Limit(&'a agents::Limit),
 }
 
 impl App {
@@ -318,47 +332,80 @@ impl App {
         (!words.is_empty()).then(|| (words.clone(), api_tokens_low(&limits)))
     }
 
-    /// A member's one Spend value: what it spent, then how it paid, as
-    /// "$90.29 · API", "$9.10 · $6.40 API", "$6.40 API", "$90.29 + plan",
-    /// "$1.20 API + plan", "API · price unknown",
-    /// "at least $1.20 API + plan · 1 unpriced" or "ChatGPT plan" (task 1058).
+    /// Spend's provider sections, OpenAI then Claude, each of the login used
+    /// now only: a plan's line and limits, or the API's dollars. An earlier
+    /// route's dollars stay kept and come back with it (tasks 1100, 1119).
+    pub(super) fn spend_sections<'a>(&'a self, members: &[&Agent]) -> [(&'static str, Vec<SpendLine<'a>>); 2] {
+        let text = |key, text: String, dim| SpendLine::Text { key, text, dim, warn: false };
+        let limits = |company: &'static str| shown_limits(&self.limits).filter(move |l| limit_window(&l.name).0 == company).map(SpendLine::Limit);
+        let mut openai = Vec::new();
+        if self.hub.api_spend.is_api() {
+            let total = self.hub.api_spend.group().api;
+            openai.push(text("api-usage", format!("OpenAI API · {}", api_estimate(total)), false));
+            // the key's limits once, from the newest response
+            if let Some((words, low)) = self.api_limits_line() {
+                openai.push(SpendLine::Text { key: "api-limits", text: words, dim: false, warn: low });
+            }
+            openai.push(text("api-exclusions", API_EXCLUSIONS.into(), true));
+            if total.long_context {
+                openai.push(text("api-long-context", API_LONG_CONTEXT.into(), true));
+            }
+        } else if self.spend_plan_active(members) {
+            openai.push(text("plan-usage", PLAN_USAGE.into(), false));
+            openai.extend(limits("OpenAI"));
+        }
+        let mut claude = Vec::new();
+        match claude_route(members) {
+            Some(Paid::Api) => {
+                claude.push(text("claude-api", claude_api_line(members), false));
+                claude.push(text("no-limits", CLAUDE_NO_LIMITS.into(), true));
+            }
+            Some(Paid::Plan) => {
+                claude.push(text("claude-plan", CLAUDE_PLAN.into(), false));
+                claude.extend(limits("Claude"));
+            }
+            Some(_) => claude.push(text("claude-route", CLAUDE_ROUTE_UNKNOWN.into(), true)),
+            None => {}
+        }
+        [("OpenAI", openai), ("Claude", claude)]
+    }
+
+    /// A member's one Spend value: what it spent, then how it pays now, as
+    /// "$90.29 · API", "$9.10 · $6.40 API", "$6.40 API", "$90.29 · plan",
+    /// "$90.29 + plan", "$1.20 API", "API · price unknown",
+    /// "at least $1.20 API · 1 unpriced" or "ChatGPT plan"; on a plan no API
+    /// dollars, and a route not known says neither (tasks 1058, 1119).
     pub(super) fn spend_member_value(&self, a: &Agent) -> String {
         if a.harness != harness::Kind::OpenAi {
             // Claude Code's own dollars, sessions before included, then
-            // what of them its turns kept since task 1112 paid the API;
-            // the rest's route is not all known (task 1112)
+            // what of them its turns kept since task 1112 paid the API
             let (cost, api) = (a.cost(), a.api_spent);
-            if api >= 0.005 {
-                return if cost - api < 0.005 { format!("${api:.2} API") } else { format!("${cost:.2} · ${api:.2} API") };
-            }
-            let api = if claude_on_api(a) { " · API" } else { "" };
-            return format!("${cost:.2}{api}");
+            return match claude_paid(a) {
+                Paid::Api if api >= 0.005 && cost - api < 0.005 => format!("${api:.2} API"),
+                Paid::Api if api >= 0.005 => format!("${cost:.2} · ${api:.2} API"),
+                Paid::Api => format!("${cost:.2} · API"),
+                Paid::Plan => format!("${cost:.2} · plan"),
+                _ => format!("${cost:.2}"),
+            };
         }
-        let total = self.hub.api_spend.member(&a.name);
-        let mut parts = Vec::new();
-        if a.cost() >= 0.005 {
-            parts.push(format!("${:.2}", a.cost()));
+        let cost = (a.cost() >= 0.005).then(|| format!("${:.2}", a.cost()));
+        if !self.uses_api(a) {
+            return cost.map_or_else(|| "ChatGPT plan".into(), |cost| format!("{cost} + plan"));
         }
-        let api = total.api;
-        if api.requests > 0 || self.uses_api(a) {
-            let cents = api.whole_cents();
-            // with unpriced requests the dollars are a lower bound, never the whole cost
-            let least = if api.unpriced > 0 { "at least " } else { "" };
-            parts.push(if api.requests == api.unpriced || (cents == 0 && api.unpriced > 0) {
-                "API".into()
-            } else if cents == 0 {
-                "<$0.01 API".into()
-            } else {
-                format!("{least}${}.{:02} API", cents / 100, cents % 100)
-            });
-        }
-        // a member with no request yet is on the login it would use
-        if total.plan_requests > 0 || (api.requests == 0 && !self.uses_api(a)) {
-            parts.push("plan".into());
-        }
-        let value = match parts.as_slice() {
-            [only] if only == "plan" => "ChatGPT plan".into(),
-            _ => parts.join(" + "),
+        let api = self.hub.api_spend.member(&a.name).api;
+        let cents = api.whole_cents();
+        // with unpriced requests the dollars are a lower bound, never the whole cost
+        let least = if api.unpriced > 0 { "at least " } else { "" };
+        let dollars = if api.requests == api.unpriced || (cents == 0 && api.unpriced > 0) {
+            "API".into()
+        } else if cents == 0 {
+            "<$0.01 API".into()
+        } else {
+            format!("{least}${}.{:02} API", cents / 100, cents % 100)
+        };
+        let value = match cost {
+            Some(cost) => format!("{cost} + {dollars}"),
+            None => dollars,
         };
         match api.unpriced {
             0 => value,
@@ -372,8 +419,9 @@ impl App {
         (estimate.requests > 0 || self.uses_api(a)).then(|| api_estimate(estimate))
     }
 
-    pub(super) fn spend_plan_active(members: &[&Agent], api_active: bool) -> bool {
-        !api_active && members.iter().any(|a| a.harness == harness::Kind::OpenAi)
+    /// Whether an OpenAI member is on the ChatGPT plan now.
+    pub(super) fn spend_plan_active(&self, members: &[&Agent]) -> bool {
+        !self.hub.api_spend.is_api() && members.iter().any(|a| a.harness == harness::Kind::OpenAi)
     }
 
     pub(super) fn spend_members(&self) -> Vec<(usize, &Agent)> {

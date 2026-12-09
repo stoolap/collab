@@ -886,8 +886,12 @@ fn the_spend_seg_opens_what_the_group_spent() {
     app.entry("semih", None, Kind::Mine, "hi".into(), String::new());
     let sheet = |app: &App| {
         let view = app.view();
-        let o = view.regions()[2].expect("the layer").child_nodes()[0].to_json();
+        let mut o = view.regions()[2].expect("the layer").child_nodes()[0].to_json();
         assert_eq!((&o["p"]["head"], &o["p"]["actions"]["outside"]), (&serde_json::json!("Spend"), &serde_json::json!("close")));
+        // the provider sections are spend_puts_each_provider_under_its_heading's
+        if let Some(c) = o["c"].as_array_mut() {
+            c.retain(|n| !n["p"]["key"].as_str().is_some_and(|k| k.starts_with("limits-")));
+        }
         // a window in the middle, as the Branch picker: no side, large, dimmed behind
         assert_eq!((&o["p"]["side"], &o["p"]["size"], &o["p"]["modal"]), (&serde_json::Value::Null, &serde_json::json!("lg"), &serde_json::json!(true)));
         o
@@ -1690,7 +1694,7 @@ fn the_api_view_has_no_plan_limit_or_plan_link() {
     app.limits.push(crate::agents::Limit { name: format!("{}five_hour", super::super::OPENAI_LIMIT), used: 0.91, resets: 0, status: "allowed".into() });
     let view = |app: &App| app.spend().iter().map(|n| n.to_json().to_string()).collect::<String>();
     let api = view(&app);
-    for want in ["limits-OpenAI", "OpenAI API", "price unknown", "\"requests 17 left\"", "API + plan"] {
+    for want in ["limits-OpenAI", "OpenAI API", "price unknown", "\"requests 17 left\"", "\"API · price unknown\""] {
         assert!(api.contains(want), "{want}: {api}");
     }
     // an earlier plan request does not keep the plan row (task 1100)
@@ -1704,14 +1708,16 @@ fn the_api_view_has_no_plan_limit_or_plan_link() {
     ledger.report(attempt, name, "gpt-5.4", report);
     let plan = view(&app);
     assert!(plan.contains("Manage ChatGPT usage") && plan.contains("91%") && !plan.contains("17 left"), "{plan}");
+    // on the plan no API dollars, though some are kept (task 1119)
+    assert!(plan.contains("\"ChatGPT plan\"") && !plan.contains("OpenAI API") && !plan.contains("api-exclusions"), "{plan}");
 
+    // no OpenAI member and no key: no OpenAI section
     app.limits.clear();
     app.agents[0].harness = crate::harness::Kind::Claude;
     for removed in [false, true] {
         app.agents[0].removed = removed;
         let history = view(&app);
-        assert!(history.contains("OpenAI API · price unknown"), "{history}");
-        assert!(!history.contains("ChatGPT plan · subscription") && !history.contains("Manage ChatGPT usage"), "{history}");
+        assert!(!history.contains("OpenAI") && !history.contains("Manage ChatGPT usage"), "{history}");
     }
 }
 
@@ -1723,6 +1729,9 @@ fn the_usage_limits_are_in_the_spend_sheet_and_a_warning_is_said_once() {
         AgentEvent::Limits(vec![Limit { name: "seven_day".into(), used, resets: chrono::Local::now().timestamp() + 3600, status: status.into() }])
     };
     let cards = |app: &App| app.entries.iter().filter(|e| e.topic == "limit").count();
+    // on a subscription: Spend shows its limits (task 1119)
+    app.agents[0].init = Some(crate::agents::Init { key_source: "none".into(), ..Default::default() });
+    app.agents[0].login = crate::store::Paid::Plan;
     let card = |app: &App| app.node(app.entries.iter().rposition(|e| e.topic == "limit").unwrap(), false, false).to_json().to_string();
     app.agent_event(0, limits(0.75, "allowed"));
     assert_eq!(cards(&app), 0);
@@ -1751,14 +1760,15 @@ fn the_usage_limits_are_in_the_spend_sheet_and_a_warning_is_said_once() {
     assert_eq!(app.limits.len(), 2);
     app.agent_event(0, limits(1.0, "rejected"));
     assert_eq!(cards(&app), 2);
-    // an OpenAI member's plan's sit beside Claude's; its row is its plan's,
-    // not $0.00
+    // an OpenAI member's plan's are under OpenAI; its row is its plan's,
+    // not $0.00; with no Claude member no Claude limits (task 1119)
     app.agents[0].harness = crate::harness::Kind::OpenAi;
     app.agent_event(0, AgentEvent::Limits(vec![Limit { name: "openai_seven_day".into(), used: 0.85, resets: 0, status: "allowed".into() }]));
     let s = app.view().regions()[2].unwrap().child_nodes()[0].to_json().to_string();
-    for want in ["limits-Claude", "limits-OpenAI", "7-day limit · 85%", "7-day limit · 100%", "ChatGPT plan"] {
+    for want in ["limits-OpenAI", "7-day limit · 85%", "ChatGPT plan"] {
         assert!(s.contains(want), "{want} missing: {s}");
     }
+    assert!(!s.contains("limits-Claude") && !s.contains("7-day limit · 100%"), "{s}");
 }
 
 #[test]
@@ -4405,7 +4415,7 @@ fn steps_cost() {
 
 #[test]
 fn spend_says_a_claude_member_on_an_api_key_and_that_its_limits_do_not_come() {
-    use super::super::{CLAUDE_NO_LIMITS, buffer_text, staged};
+    use super::super::{CLAUDE_NO_LIMITS, CLAUDE_PLAN, CLAUDE_ROUTE_UNKNOWN, buffer_text, staged};
     // claude and bob are Claude Code members, alice an OpenAI one; "" is
     // a member with no init yet (task 1072); "none" pays as its login,
     // "console" is "none" with a Console (API) login (task 1114)
@@ -4421,18 +4431,21 @@ fn spend_says_a_claude_member_on_an_api_key_and_that_its_limits_do_not_come() {
             app.agents[i].init = (!source.is_empty()).then(|| crate::agents::Init { key_source: source.into(), ..Default::default() });
             app.agents[i].login = login;
         }
-        let Ok(mut term) = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 50));
+        let Ok(mut term) = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 60));
         term.draw(|f| app.draw(f)).unwrap();
         let tern = app.spend().iter().map(|n| n.to_json().to_string()).collect::<String>();
         (buffer_text(term.backend().buffer(), false), tern)
     };
-    let row = |text: &str, name: &str| text.lines().find(|r| r.contains(name)).unwrap().to_owned();
-    // both on a key: the bill, and one line for the limits Claude Code does not send
+    let row = |text: &str, name: &str| text.lines().find(|r| r.contains(name)).unwrap_or_else(|| panic!("{name}: {text}")).to_owned();
+    // both on a key: the API's dollars, and one line for the limits Claude
+    // Code does not send; no plan row nor limit bar (task 1119)
     let (text, tern) = draw(["ANTHROPIC_API_KEY", "ANTHROPIC_API_KEY"]);
     let (claude, bob) = ("$6.40 · API", "$2.20 · API");
     assert!(row(&text, "@claude ·").contains(claude) && row(&text, "@bob ·").contains(bob), "{text}");
-    assert!(text.contains(CLAUDE_NO_LIMITS) && !text.contains("5-hour limit"), "{text}");
-    assert!(tern.contains(CLAUDE_NO_LIMITS) && !tern.contains("5-hour limit"), "{tern}");
+    for both in [&text, &tern] {
+        assert!(both.contains("Claude API · $0.00") && both.contains(CLAUDE_NO_LIMITS), "{both}");
+        assert!(!both.contains("5-hour limit") && !both.contains(CLAUDE_PLAN), "{both}");
+    }
     assert!(tern.contains(claude) && tern.contains(bob), "{tern}");
     // a Console login and a key: both the API, as Semih #12313
     let (text, tern) = draw(["console", "ANTHROPIC_API_KEY"]);
@@ -4441,16 +4454,31 @@ fn spend_says_a_claude_member_on_an_api_key_and_that_its_limits_do_not_come() {
     // "none" whose login is not known yet: not called the API
     let mut app = staged("spend").unwrap();
     app.agents[0].init = Some(crate::agents::Init { key_source: "none".into(), ..Default::default() });
+    app.agents[0].login = crate::store::Paid::Unknown;
     assert_eq!(app.spend_member_value(&app.agents[0]), "$6.40");
-    // one on the subscription: the limits, as today; its value with no route
+    // both on the subscription: the plan row and its limits, no API line;
+    // a row names the plan
+    let (text, tern) = draw(["none", "none"]);
+    assert!(row(&text, "@claude ·").contains("$6.40 · plan") && row(&text, "@bob ·").contains("$2.20 · plan"), "{text}");
+    for both in [&text, &tern] {
+        assert!(both.contains(CLAUDE_PLAN) && both.contains("5-hour limit"), "{both}");
+        assert!(!both.contains("Claude API") && !both.contains(CLAUDE_NO_LIMITS), "{both}");
+    }
+    // one on a key, one on the subscription: the section says the route
+    // is not known and shows neither; each row its own route
     let (text, tern) = draw(["ANTHROPIC_API_KEY", "none"]);
-    let bob = row(&text, "@bob ·");
-    assert!(row(&text, "@claude ·").contains(claude) && bob.contains("$2.20") && !bob.contains("API"), "{text}");
-    assert!(!text.contains(CLAUDE_NO_LIMITS) && text.contains("5-hour limit"), "{text}");
-    assert!(!tern.contains(CLAUDE_NO_LIMITS) && tern.contains("5-hour limit"), "{tern}");
-    // not started: no route, the limits as today
-    let (text, _) = draw(["", ""]);
-    assert!(!text.contains(" API") && text.contains("5-hour limit"), "{text}");
+    assert!(row(&text, "@claude ·").contains(claude) && row(&text, "@bob ·").contains("$2.20 · plan"), "{text}");
+    for both in [&text, &tern] {
+        assert!(both.contains(CLAUDE_ROUTE_UNKNOWN), "{both}");
+        for not in ["Claude API", CLAUDE_NO_LIMITS, CLAUDE_PLAN, "5-hour limit"] {
+            assert!(!both.contains(not), "{not}: {both}");
+        }
+    }
+    // not started: the route not known, no API dollars on a row
+    let (text, tern) = draw(["", ""]);
+    assert!(!row(&text, "@claude ·").contains("API") && !row(&text, "@bob ·").contains("API"), "{text}");
+    assert!(!text.contains("5-hour limit") && text.contains(CLAUDE_ROUTE_UNKNOWN), "{text}");
+    assert!(tern.contains(CLAUDE_ROUTE_UNKNOWN), "{tern}");
 }
 
 /// Spend has a section per provider under its heading, OpenAI then
@@ -4458,7 +4486,7 @@ fn spend_says_a_claude_member_on_an_api_key_and_that_its_limits_do_not_come() {
 /// (task 1100).
 #[test]
 fn spend_puts_each_provider_under_its_heading() {
-    use super::super::{CLAUDE_NO_LIMITS, PLAN_USAGE, buffer_text, staged};
+    use super::super::{CLAUDE_NO_LIMITS, CLAUDE_PLAN, PLAN_USAGE, buffer_text, staged};
     use crate::harness::openai::pricing::{Estimate, Total};
     // claude and bob are Claude Code members, alice an OpenAI one
     let draw = |api: bool, claude_key: bool, alice: crate::harness::Kind| {
@@ -4473,7 +4501,7 @@ fn spend_puts_each_provider_under_its_heading() {
             app.hub.api_spend.record("alice", Total { api: Estimate::count("gpt-5.4", 1, [100, 0, 10], 100), plan_requests: 1 });
             app.hub.api_spend.select_api(api);
         }
-        let Ok(mut term) = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 50));
+        let Ok(mut term) = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 60));
         term.draw(|f| app.draw(f)).unwrap();
         let tern = app.spend().iter().map(|n| n.to_json().to_string()).collect::<String>();
         (buffer_text(term.backend().buffer(), false), tern)
@@ -4485,14 +4513,14 @@ fn spend_puts_each_provider_under_its_heading() {
     assert!(at(&text, "│Claude ") < at(&text, CLAUDE_NO_LIMITS) && !text.contains(PLAN_USAGE), "{text}");
     assert!(at(&tern, "limits-OpenAI") < at(&tern, "api-usage") && at(&tern, "api-exclusions") < at(&tern, "limits-Claude"), "{tern}");
     assert!(at(&tern, "limits-Claude") < at(&tern, CLAUDE_NO_LIMITS) && !tern.contains(PLAN_USAGE), "{tern}");
-    // on the plan now, with API spend from before: both rows, under OpenAI
+    // on the plan now, with API spend from before: the plan row alone
+    // under OpenAI (task 1119)
     let (text, tern) = draw(false, false, crate::harness::Kind::OpenAi);
-    assert!(
-        at(&text, "│OpenAI ") < at(&text, PLAN_USAGE) && at(&text, PLAN_USAGE) < at(&text, "OpenAI API") && at(&text, "OpenAI API") < at(&text, "│Claude "),
-        "{text}"
-    );
-    assert!(at(&text, "│Claude ") < at(&text, "5-hour limit") && !text.contains(CLAUDE_NO_LIMITS), "{text}");
-    assert!(at(&tern, "limits-OpenAI") < at(&tern, PLAN_USAGE) && at(&tern, "api-usage") < at(&tern, "limits-Claude"), "{tern}");
+    assert!(at(&text, "│OpenAI ") < at(&text, PLAN_USAGE) && at(&text, PLAN_USAGE) < at(&text, "│Claude ") && !text.contains("OpenAI API"), "{text}");
+    assert!(at(&text, "│Claude ") < at(&text, CLAUDE_PLAN) && at(&text, CLAUDE_PLAN) < at(&text, "5-hour limit"), "{text}");
+    assert!(!text.contains(CLAUDE_NO_LIMITS) && !text.contains("Claude API"), "{text}");
+    assert!(at(&tern, "limits-OpenAI") < at(&tern, PLAN_USAGE) && at(&tern, PLAN_USAGE) < at(&tern, "limits-Claude"), "{tern}");
+    assert!(!tern.contains("api-usage") && !tern.contains("api-exclusions") && !tern.contains("claude-api"), "{tern}");
     // Claude members only: no OpenAI heading
     let (text, tern) = draw(false, false, crate::harness::Kind::Claude);
     assert!(!text.contains("│OpenAI") && !text.contains(PLAN_USAGE) && at(&text, "│Claude ") < at(&text, "5-hour limit"), "{text}");

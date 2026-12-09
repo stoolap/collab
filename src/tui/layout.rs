@@ -361,67 +361,46 @@ impl App {
                         stats.push(Span::styled(format!(" (mean of {})", v.len()), dim));
                     }
                     lines.push(Line::from(stats));
-                    let api_active = self.hub.api_spend.is_api();
-                    let plan_active = Self::spend_plan_active(&members, api_active);
-                    let total = self.hub.api_spend.group();
-                    let api_total = total.api;
-                    // a section per provider under its heading, OpenAI then
-                    // Claude; one with nothing to show has none (task 1100)
-                    let mut openai = Vec::new();
-                    if plan_active {
-                        openai.push(Line::raw(PLAN_USAGE));
-                    }
-                    if api_active || api_total.requests > 0 {
-                        openai.push(Line::raw(format!("OpenAI API · {}", api_estimate(api_total))));
-                        // the key's limits once, from the newest response
-                        if let Some((words, low)) = self.api_limits_line().filter(|_| api_active) {
-                            let style = if low { Style::default().fg(Color::Yellow) } else { Style::default() };
-                            for line in wrap(&words, w.max(1)) {
-                                openai.push(Line::styled(line, style));
+                    // a section per provider under its heading, of the login
+                    // used now; one with nothing to show has none (tasks
+                    // 1100, 1119)
+                    for (company, section) in self.spend_sections(&members) {
+                        if section.is_empty() {
+                            continue;
+                        }
+                        lines.push(Line::raw(""));
+                        lines.push(Line::styled(company, bold));
+                        for line in section {
+                            match line {
+                                SpendLine::Text { text, dim: faint, warn, .. } => {
+                                    let style = if warn {
+                                        Style::default().fg(Color::Yellow)
+                                    } else if faint {
+                                        dim
+                                    } else {
+                                        Style::default()
+                                    };
+                                    for line in wrap(&text, w.max(1)) {
+                                        lines.push(Line::styled(line, style));
+                                    }
+                                }
+                                // the account's limits as the last call left them
+                                SpendLine::Limit(l) => {
+                                    let color = if l.used >= 0.9 {
+                                        Color::Red
+                                    } else if l.used >= 0.75 {
+                                        Color::Yellow
+                                    } else {
+                                        Color::Cyan
+                                    };
+                                    lines.push(Line::from(vec![
+                                        Span::raw(format!("{} limit  ", limit_window(&l.name).1)),
+                                        Span::styled(meter(l.used, 20), Style::default().fg(color)),
+                                        Span::raw(format!(" {:.0}%", l.used * 100.0)),
+                                        Span::styled(format!(" · resets {}", resets_at(l.resets)), dim),
+                                    ]));
+                                }
                             }
-                        }
-                        for line in wrap(API_EXCLUSIONS, w.max(1)) {
-                            openai.push(Line::styled(line, dim));
-                        }
-                        if api_total.long_context {
-                            openai.push(Line::styled(API_LONG_CONTEXT, dim));
-                        }
-                    }
-                    let mut claude = Vec::new();
-                    if let Some(line) = claude_api_line(&members) {
-                        claude.push(Line::raw(line));
-                    }
-                    let claude_unknown = claude_limits_unknown(&members);
-                    if claude_unknown {
-                        claude.push(Line::styled(CLAUDE_NO_LIMITS, dim));
-                    }
-                    // the account's limits as the last call left them
-                    for l in shown_limits(&self.limits) {
-                        let (company, window) = limit_window(&l.name);
-                        let section = match company {
-                            "OpenAI" if !api_active => &mut openai,
-                            "Claude" if !claude_unknown => &mut claude,
-                            _ => continue,
-                        };
-                        let color = if l.used >= 0.9 {
-                            Color::Red
-                        } else if l.used >= 0.75 {
-                            Color::Yellow
-                        } else {
-                            Color::Cyan
-                        };
-                        section.push(Line::from(vec![
-                            Span::raw(format!("{window} limit  ")),
-                            Span::styled(meter(l.used, 20), Style::default().fg(color)),
-                            Span::raw(format!(" {:.0}%", l.used * 100.0)),
-                            Span::styled(format!(" · resets {}", resets_at(l.resets)), dim),
-                        ]));
-                    }
-                    for (company, section) in [("OpenAI", openai), ("Claude", claude)] {
-                        if !section.is_empty() {
-                            lines.push(Line::raw(""));
-                            lines.push(Line::styled(company, bold));
-                            lines.extend(section);
                         }
                     }
                     let mut chart = |title: String, values: &[f64], top: f64| {
@@ -499,7 +478,7 @@ impl App {
                             }
                         }
                     }
-                    if plan_active {
+                    if self.spend_plan_active(&members) {
                         let link = format!("{}: {}", harness::openai::MANAGE_USAGE_LABEL, harness::openai::MANAGE_USAGE);
                         if link.len() <= w {
                             lines.push(Line::raw(link));

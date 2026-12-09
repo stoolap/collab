@@ -63,54 +63,30 @@ impl App {
             stats.push(stat("task", "Task", format!("${:.2}", mean(&tasks)), format!("mean of {}", tasks.len())));
         }
         let mut rows: Vec<Node<Msg>> = vec![ui::row().key("stats").role("omp.usage.stats").children(stats).into()];
-        let api_active = self.hub.api_spend.is_api();
-        let plan_active = Self::spend_plan_active(&members, api_active);
-        let total = self.hub.api_spend.group();
-        let api_total = total.api;
-        // a section per provider under its heading, OpenAI then Claude; one
-        // with nothing to show has none (task 1100)
-        let mut openai: Vec<Node<Msg>> = Vec::new();
-        if plan_active {
-            openai.push(ui::text(super::super::PLAN_USAGE).key("plan-usage").into());
-        }
-        if api_active || api_total.requests > 0 {
-            openai.push(ui::text(format!("OpenAI API · {}", super::super::api_estimate(api_total))).key("api-usage").into());
-            // the key's limits once, from the newest response
-            if let Some((words, low)) = self.api_limits_line().filter(|_| api_active) {
-                let span = if low { ui::span(words).style(ui::Token::Warning) } else { ui::span(words) };
-                openai.push(ui::text(span).key("api-limits").into());
+        // a section per provider under its heading, of the login used now;
+        // one with nothing to show has none (tasks 1100, 1119)
+        for (company, section) in self.spend_sections(&members) {
+            if section.is_empty() {
+                continue;
             }
-            openai.push(ui::text(super::super::API_EXCLUSIONS).key("api-exclusions").into());
-            if api_total.long_context {
-                openai.push(ui::text(super::super::API_LONG_CONTEXT).key("api-long-context").into());
-            }
-        }
-        let mut claude: Vec<Node<Msg>> = Vec::new();
-        if let Some(line) = super::super::claude_api_line(&members) {
-            claude.push(ui::text(line).key("claude-api").into());
-        }
-        let claude_unknown = super::super::claude_limits_unknown(&members);
-        if claude_unknown {
-            claude.push(ui::text(super::super::CLAUDE_NO_LIMITS).key("no-limits").into());
-        }
-        // the account's usage limits, as the last call left them: a bar
-        // each, warning past 75% and bad past 90%
-        for l in super::super::shown_limits(&self.limits) {
-            let (provider, window) = super::super::limit_window(&l.name);
-            let section = match provider {
-                "OpenAI" if !api_active => &mut openai,
-                "Claude" if !claude_unknown => &mut claude,
-                _ => continue,
-            };
-            let caption = format!("{window} limit · {:.0}% · resets {}", l.used * 100.0, super::super::resets_at(l.resets));
-            let bar = ui::meter().value(l.used).thresholds(ui::Thresholds { warn: Some(0.75), bad: Some(0.9) }).style(ui::MeterStyle::Bar);
-            section.push(ui::col().key(l.name.clone()).child(ui::text(caption)).child(bar).into());
-        }
-        for (company, children) in [("OpenAI", openai), ("Claude", claude)] {
-            if !children.is_empty() {
-                let heading: Node<Msg> = ui::text(company).key("heading").role("omp.usage.stat.label").into();
-                rows.push(ui::col().key(format!("limits-{company}")).gap("sm").child(heading).children(children).into());
-            }
+            let children = section.into_iter().map(|line| -> Node<Msg> {
+                match line {
+                    super::super::SpendLine::Text { key, text, warn, .. } => {
+                        let span = if warn { ui::span(text).style(ui::Token::Warning) } else { ui::span(text) };
+                        ui::text(span).key(key).into()
+                    }
+                    // the account's usage limits, as the last call left
+                    // them: a bar each, warning past 75% and bad past 90%
+                    super::super::SpendLine::Limit(l) => {
+                        let window = super::super::limit_window(&l.name).1;
+                        let caption = format!("{window} limit · {:.0}% · resets {}", l.used * 100.0, super::super::resets_at(l.resets));
+                        let bar = ui::meter().value(l.used).thresholds(ui::Thresholds { warn: Some(0.75), bad: Some(0.9) }).style(ui::MeterStyle::Bar);
+                        ui::col().key(l.name.clone()).child(ui::text(caption)).child(bar).into()
+                    }
+                }
+            });
+            let heading: Node<Msg> = ui::text(company).key("heading").role("omp.usage.stat.label").into();
+            rows.push(ui::col().key(format!("limits-{company}")).gap("sm").child(heading).children(children).into());
         }
         if merges.len() > 1 {
             // in task order, the last MERGE_POINTS, as the terminal's line
@@ -185,7 +161,7 @@ impl App {
             }
         }
         rows.push(list.into());
-        if plan_active {
+        if self.spend_plan_active(&members) {
             rows.push(ui::text(ui::span(crate::harness::openai::MANAGE_USAGE_LABEL).href(crate::harness::openai::MANAGE_USAGE)).key("manage-usage").into());
         }
         rows

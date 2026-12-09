@@ -249,6 +249,9 @@ pub(super) fn staged(scene: &str) -> io::Result<App> {
                 app.days = (0..7).rev().map(|d| (today - chrono::Days::new(d), [3.0, 5.5, 0.0, 8.2, 6.1, 9.4, 4.3][6 - d as usize])).collect();
                 for (a, (cost, contexts)) in app.agents.iter_mut().zip([(6.4, vec![40, 90, 130, 30, 70]), (4.9, vec![60, 110, 20, 50]), (2.2, vec![30, 45])]) {
                     a.carry(&contexts.into_iter().map(|k| (cost, k * 1000)).collect::<Vec<_>>(), None);
+                    // on a Claude subscription: its limits show (task 1119)
+                    a.init = Some(agents::Init { key_source: "none".into(), ..Default::default() });
+                    a.login = crate::store::Paid::Plan;
                 }
                 // alice moved to a OpenAI model on the plan: its tokens (task 943)
                 app.agents[1].harness = crate::harness::Kind::OpenAi;

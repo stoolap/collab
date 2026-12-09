@@ -1296,18 +1296,18 @@ fn a_claude_member_s_api_dollars_are_kept_apart_across_a_restart() {
     start(&mut app);
     login(&mut app, Paid::Api);
     end(&mut app, 2.0);
-    assert_eq!(shown(&app), ("$2.00 · API".into(), None));
+    assert_eq!(shown(&app), ("$2.00 · API".into(), "Claude API · $0.00".into()));
     // the API as it starts and ends: its $1.50
     start(&mut app);
     end(&mut app, 3.5);
     let before = shown(&app);
-    assert_eq!(before, ("$3.50 · $1.50 API".into(), Some("Claude API · $1.50".into())));
+    assert_eq!(before, ("$3.50 · $1.50 API".into(), "Claude API · $1.50".into()));
     // the plan and the API again in one turn: none
     start(&mut app);
     login(&mut app, Paid::Plan);
     login(&mut app, Paid::Api);
     end(&mut app, 4.0);
-    assert_eq!(shown(&app), ("$4.00 · $1.50 API".into(), Some("Claude API · $1.50".into())));
+    assert_eq!(shown(&app), ("$4.00 · $1.50 API".into(), "Claude API · $1.50".into()));
     // a turn on another provider writes NULL, and the Claude total holds
     app.agents[0].harness = harness::Kind::OpenAi;
     start(&mut app);
@@ -1321,6 +1321,7 @@ fn a_claude_member_s_api_dollars_are_kept_apart_across_a_restart() {
     let mut all = Agent::new("carol", app.paths.root.clone(), None, None);
     all.carry(&[(4.0, 0)], Some(0.0));
     all.api_spent = 4.0;
+    all.init = Some(agents::Init { key_source: "ANTHROPIC_API_KEY".into(), ..Default::default() });
     assert_eq!(app.spend_member_value(&all), "$4.00 API");
     // collab starts again, as its start reads a member back; its resumed
     // session reports from the session's start, the $4.00 included
@@ -1332,7 +1333,8 @@ fn a_claude_member_s_api_dollars_are_kept_apart_across_a_restart() {
         app.hub.write(|s| stoolap::Result::Ok((s.turns("alice", agents::CONTEXTS)?, s.turn_base("alice")?, s.turn_api("alice")?))).unwrap();
     app.agents[0].carry(&turns, base);
     app.agents[0].api_spent = api;
-    assert_eq!(shown(&app), ("$4.00 · $1.50 API".into(), Some("Claude API · $1.50".into())));
+    // its route not known yet: no API dollars on its row
+    assert_eq!(shown(&app), ("$4.00".into(), "Claude API · $1.50".into()));
     // its new process's first turn starts before its init: none, though
     // its end starts the compaction asked in it, on the key; the next turn
     // on its key adds its $1.00
@@ -1341,17 +1343,21 @@ fn a_claude_member_s_api_dollars_are_kept_apart_across_a_restart() {
     app.agents[0].compact().unwrap();
     end(&mut app, 5.0);
     assert!(app.agents[0].compacting);
-    assert_eq!(shown(&app), ("$5.00 · $1.50 API".into(), Some("Claude API · $1.50".into())));
+    assert_eq!(shown(&app), ("$5.00 · $1.50 API".into(), "Claude API · $1.50".into()));
     end(&mut app, 5.0);
     start(&mut app);
     end(&mut app, 6.0);
-    assert_eq!(shown(&app), ("$6.00 · $2.50 API".into(), Some("Claude API · $2.50".into())));
+    assert_eq!(shown(&app), ("$6.00 · $2.50 API".into(), "Claude API · $2.50".into()));
     // back on the plan between turns: the plan's turn adds none
     init(&mut app, "none");
     login(&mut app, Paid::Plan);
     start(&mut app);
     end(&mut app, 7.0);
-    assert_eq!(shown(&app), ("$7.00 · $2.50 API".into(), Some("Claude API · $2.50".into())));
+    // on the plan its row names the plan and no API dollars (task 1119)
+    assert_eq!(shown(&app), ("$7.00 · plan".into(), "Claude API · $2.50".into()));
+    // on the API again: the kept dollars come back
+    init(&mut app, "ANTHROPIC_API_KEY");
+    assert_eq!(shown(&app), ("$7.00 · $2.50 API".into(), "Claude API · $2.50".into()));
 }
 
 /// When a task's earlier owner's part ends, in a_task_given_back_* .
@@ -2801,14 +2807,15 @@ fn spend_draws_the_costs_the_limits_and_who_worked_when() {
     let mut app = app();
     app.submit("/spend");
     assert!(matches!(app.panel, Some((Panel::Spend, 0))));
-    // four rows taller: the OpenAI section (gap, heading, plan row) and
-    // the Claude heading
-    let text = screen("spend", 80, 52, false).unwrap();
+    // five rows taller: the OpenAI section (gap, heading, plan row) and
+    // the Claude heading and plan row
+    let text = screen("spend", 80, 53, false).unwrap();
     for said in [
         "Spent $13.50   a merge $3.15 (mean of 4)",
         "│OpenAI   ",
         "│ChatGPT plan · subscription   ",
         "│Claude   ",
+        "│Claude plan · subscription   ",
         "5-hour limit  ████████████████░░░░ 80%",
         "@alice   ██",
         "Manage ChatGPT usage: https://chatgpt.com/settings/usage",
@@ -2904,7 +2911,7 @@ fn spend_and_members_keep_api_estimates_and_limits_away_from_plan_usage() {
     assert!(members.contains("· API") && !members.contains("ChatGPT usage"), "{members}");
     app.panel = Some((Panel::Spend, 0));
     let text = draw(&app);
-    for want in ["│OpenAI   ", "OpenAI API · at least $0.11", "$90.29 + $0.11 API + plan", "API · price unknown", "17 left", "long-context surcharge"] {
+    for want in ["│OpenAI   ", "OpenAI API · at least $0.11", "$90.29 + $0.11 API", "API · price unknown", "17 left", "long-context surcharge"] {
         assert!(text.contains(want), "{want}: {text}");
     }
     // earlier plan requests do not keep the plan row: every member is on
@@ -2934,10 +2941,25 @@ fn spend_and_members_keep_api_estimates_and_limits_away_from_plan_usage() {
     assert!(!api_tokens_low(&newer));
     // an unpriced request never lets a member's value read as its whole cost
     ledger.record("bob", Total { api: Estimate::default(), plan_requests: 1 });
-    assert_eq!(app.spend_member_value(&app.agents[1]), "API + plan · price unknown");
+    assert_eq!(app.spend_member_value(&app.agents[1]), "API · price unknown");
     ledger.record("ann", Total { api: Estimate::count("unknown", 1, [100, 0, 10], 100), plan_requests: 0 });
-    assert_eq!(app.spend_member_value(&app.agents[0]), "$90.29 + at least $0.11 API + plan · 1 unpriced");
+    assert_eq!(app.spend_member_value(&app.agents[0]), "$90.29 + at least $0.11 API · 1 unpriced");
 
+    // back on the plan: the plan's row and limits, no API dollars though
+    // some are kept (task 1119)
+    app.hub.api_spend.select_api(false);
+    let plan = draw(&app);
+    for want in ["ChatGPT plan · subscription", "91%", "$90.29 + plan", "Manage ChatGPT usage"] {
+        assert!(plan.contains(want), "{want}: {plan}");
+    }
+    for not in ["OpenAI API", "API ·", "List-price", "long-context"] {
+        assert!(!plan.contains(not), "{not}: {plan}");
+    }
+    // on the key again: the kept dollars come back
+    app.hub.api_spend.select_api(true);
+    assert!(draw(&app).contains("OpenAI API · at least $0.11 · 2 unpriced"));
+
+    // no OpenAI member and no key: no OpenAI section
     app.hub.api_spend.select_api(false);
     app.limits.clear();
     app.agents[0].harness = harness::Kind::Claude;
@@ -2945,8 +2967,7 @@ fn spend_and_members_keep_api_estimates_and_limits_away_from_plan_usage() {
     for removed in [false, true] {
         app.agents[0].removed = removed;
         let history = draw(&app);
-        assert!(history.contains("OpenAI API · at least $0.11 · 2 unpriced"), "{history}");
-        assert!(!history.contains("ChatGPT plan") && !history.contains("@bob") && !history.contains("Manage ChatGPT usage"), "{history}");
+        assert!(!history.contains("OpenAI") && !history.contains("@bob") && !history.contains("Manage ChatGPT usage"), "{history}");
     }
 }
 
