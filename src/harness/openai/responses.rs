@@ -119,12 +119,20 @@ impl ApiFailure {
     /// it (KNOWN). A prompt or an item is never kept (astra #11503).
     pub fn drop_echoes(&mut self, key: &str, request: &[u8]) {
         let ApiFailure { code, kind, reason, request_id, dropped, .. } = self;
-        for (field, text) in [("code", code), ("type", kind), ("reason", reason), ("request_id", request_id)] {
-            let echoed = |t: &str| {
-                (!key.is_empty() && (t.contains(key) || key.contains(t))) || (!KNOWN.contains(&t) && request.windows(t.len()).any(|w| w == t.as_bytes()))
-            };
-            if text.as_deref().is_some_and(echoed) {
-                *text = None;
+        let mut fields = [("code", code), ("type", kind), ("reason", reason), ("request_id", request_id)];
+        // one pass over the request finds every text it holds
+        let mut held = [false; 4];
+        let searched = fields.each_ref().map(|(_, t)| t.as_deref().filter(|t| !KNOWN.contains(t)).map(str::as_bytes));
+        for at in 0..request.len() {
+            let rest = &request[at..];
+            for (held, text) in held.iter_mut().zip(searched) {
+                *held |= text.is_some_and(|t| rest.starts_with(t));
+            }
+        }
+        for ((field, text), held) in fields.iter_mut().zip(held) {
+            let echoed = held || text.as_deref().is_some_and(|t| !key.is_empty() && (t.contains(key) || key.contains(t)));
+            if echoed {
+                **text = None;
                 dropped.push(field);
             }
         }
