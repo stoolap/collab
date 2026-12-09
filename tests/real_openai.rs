@@ -30,7 +30,7 @@
 //! the fields the live one sends, that the parser reads the record, and
 //! that the record holds no id.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -156,7 +156,6 @@ fn redacted(answer: &[u8]) -> Vec<u8> {
 #[cfg(unix)]
 mod live {
     use super::*;
-    use std::io::Read;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc::{Receiver, channel};
     use std::sync::{Arc, Mutex};
@@ -691,6 +690,8 @@ fn the_fake_service_sends_what_the_live_one_sent() {
             while rd.read_line(&mut line).unwrap() > 2 {
                 line.clear();
             }
+            // the body too: Windows resets a socket closed with unread bytes
+            rd.read_exact(&mut [0; 2]).unwrap();
             let _ = s.write_all(&answer);
         });
         let mut items = 0;
