@@ -37,7 +37,7 @@ use crate::harness::sign_in::{Model, Provider};
 const TICK: Duration = Duration::from_millis(50);
 const TITLE: &str = "Set up collab";
 /// Under the routes: the choice is not final, a group can use both.
-const BOTH: &str = "For the first member. /login and /spawn add the other.";
+const BOTH: &str = "One group can use both. Add the other later with /model.";
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Action {
@@ -109,8 +109,9 @@ impl Route {
             Self::Claude(ClaudeStatus::Missing) => "Not installed. See https://code.claude.com/docs/en/setup".into(),
             Self::Claude(ClaudeStatus::SignInRequired) => "Sign in to Claude Code, then recheck.".into(),
             Self::Claude(ClaudeStatus::Unknown) => "Could not verify status. Open Claude Code, then recheck.".into(),
-            Self::Provider(_, OpenAi::Plan) => "ChatGPT plan is ready".into(),
-            Self::Provider(_, OpenAi::Api(_)) => "API key is configured. OpenAI bills API use separately.".into(),
+            // a ready route reads as Claude Code's: "Ready" first
+            Self::Provider(_, OpenAi::Plan) => "Ready, ChatGPT plan".into(),
+            Self::Provider(_, OpenAi::Api(_)) => "Ready, API key. OpenAI bills API use separately.".into(),
             Self::Provider(_, OpenAi::Missing) => "Sign in with ChatGPT or use an API key".into(),
             Self::Provider(_, OpenAi::Unavailable) => "The OpenAI credential cannot be used".into(),
         }
@@ -595,8 +596,8 @@ mod tests {
         let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
         for (claude, installed, openai, ready) in [
             (ClaudeStatus::Missing, "Not installed", OpenAi::Missing, "Sign in with ChatGPT"),
-            (ClaudeStatus::Missing, "Not installed", OpenAi::Plan, "ChatGPT plan is ready"),
-            (ClaudeStatus::Ready, "Claude Code: Ready", OpenAi::Plan, "ChatGPT plan is ready"),
+            (ClaudeStatus::Missing, "Not installed", OpenAi::Plan, "OpenAI: Ready, ChatGPT plan"),
+            (ClaudeStatus::Ready, "Claude Code: Ready", OpenAi::Plan, "OpenAI: Ready, ChatGPT plan"),
         ] {
             let routes = [Route::Claude(claude), Route::Provider(Provider::Codex, openai)];
             let frame = terminal

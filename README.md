@@ -160,6 +160,12 @@ from its next start.
 
 ## Providers and sign-in
 
+collab supports Claude Code and OpenAI equally and recommends neither.
+You choose one or both: one group can use both. Setup starts the first
+members on the one you choose. Later, `/model @name MODEL` moves a
+member to the other and asks you to sign in first if you need to.
+`/spawn name MODEL` adds a member there.
+
 **Claude Code.** collab starts Claude Code (`claude -p`) for each member.
 Claude Code uses its own sign-in: a Claude subscription, a Console
 account or `ANTHROPIC_API_KEY`. collab finds which one it uses and shows

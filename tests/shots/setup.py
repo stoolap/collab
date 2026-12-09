@@ -239,7 +239,7 @@ def shot(binary, out, front, choices_only):
                     "scopes": ["chatgpt.tokens.use.direct"],
                 }))
                 (home / "codex-models.json").write_text(json.dumps([{"slug": "gpt-1", "display_name": "Test model 1"}]))
-                run("openai-only", [*expect("Test model 1"), "key Escape", *expect("OpenAI: ChatGPT plan is ready"), "shot choices", "key Escape"])
+                run("openai-only", [*expect("Test model 1"), "key Escape", *expect("OpenAI: Ready, ChatGPT plan"), "shot choices", "key Escape"])
                 claude(True)
                 run("both", [*expect("Claude Code: Ready"), "shot choices", "key r", *pause(), *expect("Claude Code: Ready"), "key Escape"])
                 pristine(home)
@@ -253,7 +253,7 @@ def shot(binary, out, front, choices_only):
             claude(False)
             home = run("signin", [*expect("Sign in to Claude Code"), "shot choices", *sign_in, *expect("No models are available"),
                                   "shot empty", "key r", *expect("HTTP 403"), "shot error", "key r", *expect("Test model 1"), "shot models",
-                                  "key Escape", *expect("OpenAI: ChatGPT plan is ready")])
+                                  "key Escape", *expect("OpenAI: Ready, ChatGPT plan")])
             pristine(home)
             assert server.exchanges == ["accept"], server.exchanges
             assert server.paths.count("/v1/models") == 3, server.paths
@@ -284,7 +284,7 @@ def shot(binary, out, front, choices_only):
             before_slow = server.paths.count("/v1/models")
             server.models.append("slow")
             slow = run("slow", [*expect("Sign in to Claude Code"), *sign_in, *expect("Checking models"), "shot loading",
-                                "key Escape", *expect("OpenAI: ChatGPT plan is ready"), "shot back"], "slow")
+                                "key Escape", *expect("OpenAI: Ready, ChatGPT plan"), "shot back"], "slow")
             pristine(slow)
             assert (slow / "codex-login.json").is_file()
             assert not (slow / "codex-models.json").exists()
