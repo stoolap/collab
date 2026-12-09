@@ -2363,10 +2363,17 @@ fn a_claude_member_s_move_lines_call_is_allowed_once_as_its_mode_says() {
     let mut stdin = gone.stdin.take().unwrap();
     gone.wait().unwrap();
     // a parallel test's fork holds a copy of the pipe's read end until it
-    // execs: wait until no reader is left, so the answer's write fails
-    while std::io::Write::write_all(&mut stdin, b"\n").is_ok() {
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    // execs: wait until no reader is left, so the answer's write fails;
+    // at most 100 bytes, far below the pipe's capacity, so no write blocks
+    let closed = (0..100).any(|_| match std::io::Write::write_all(&mut stdin, b"\n") {
+        Ok(()) => {
+            std::thread::sleep(Duration::from_millis(1));
+            false
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::BrokenPipe => true,
+        Err(e) => panic!("writing to the exited process: {e}"),
+    });
+    assert!(closed, "the exited process's pipe still had a reader after 100 ms");
     app.agents[0].run_on(Box::new(crate::harness::claude::Claude::new(gone, stdin, "mover")));
     ask(&mut app, "q10", "toolu_tui_10", "auto");
     assert!(!allowed("toolu_tui_10", &input));
