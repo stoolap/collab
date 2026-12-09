@@ -975,12 +975,12 @@ impl App {
             })
             .collect();
         // its effort a bar filled up to its level, the levels under it, each
-        // STEP wide; default, Claude Code's own, leaves the bar empty
+        // STEP wide; default leaves the bar empty
         const STEP: usize = 8;
         let levels = EFFORTS.len() - 1;
         let on = EFFORTS.iter().position(|&e| e == effort).filter(|&n| n < levels).map_or(0, |n| n + 1);
         let cyan = Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD);
-        let what = if on == 0 { "default · Claude Code's own" } else { effort };
+        let what = super::members_effort_label(a.harness, effort, "default · Claude Code's own");
         rows.push(Line::raw(""));
         rows.push(Line::from(vec![Span::styled(" Effort  ", dim), Span::styled(what, cyan)]));
         rows.push(Line::from(vec![

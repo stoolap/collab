@@ -1090,9 +1090,30 @@ fn models_shown(default: bool) -> String {
     choices.chain(custom).chain(unlisted().map(str::to_owned)).collect::<Vec<_>>().join(", ")
 }
 
-/// The effort levels a member can think at (/effort), least first; default:
-/// Claude Code's own.
+/// The effort levels a member can think at (/effort), least first.
 const EFFORTS: [&str; 6] = ["low", "medium", "high", "xhigh", "max", "default"];
+
+fn members_effort_label<'a>(kind: harness::Kind, effort: &'a str, claude_default: &'a str) -> &'a str {
+    if effort != "default" {
+        effort
+    } else if kind == harness::Kind::OpenAi {
+        "default · OpenAI model default"
+    } else {
+        claude_default
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn members_effort_label_preserves_explicit_levels_and_names_the_default() {
+    for claude in ["default · Claude Code's own", "default, Claude Code's own"] {
+        assert_eq!(members_effort_label(harness::Kind::Claude, "default", claude), claude);
+        assert_eq!(members_effort_label(harness::Kind::OpenAi, "default", claude), "default · OpenAI model default");
+        for kind in [harness::Kind::Claude, harness::Kind::OpenAi] {
+            assert_eq!(members_effort_label(kind, "high", claude), "high");
+        }
+    }
+}
 
 /// The roles a member can be given in the Members window, none first.
 const ROLES: [Option<Role>; 4] = [None, Some(Role::Writer), Some(Role::Reviewer), Some(Role::Advisor)];

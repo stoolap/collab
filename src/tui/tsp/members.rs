@@ -486,7 +486,7 @@ impl App {
             .collect();
         // the levels by name in a row of buttons, the member's lit, under
         // its glyph and name (the slider's 0-5 said nothing)
-        let named = if effort == "default" { "default, Claude Code's own" } else { effort };
+        let named = super::super::members_effort_label(a.harness, effort, "default, Claude Code's own");
         let mut head = ui::row().key("effort-head").gap(ui::Gap::Sm);
         if effort != "default" {
             head = head.child(ui::effort(effort));
