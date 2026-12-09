@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 18 18" width="18" height="18" shape-rendering="crispEdges">
-  <!-- The spinner: the logo's golden-angle spiral filling a round disc (semih #4985), 16 pixels of 2px on whole
+  <!-- The spinner: the logo's golden-angle spiral filling a round disc, 16 pixels of 2px on whole
        pixels, a gap of 1px or more between them, in order from the centre out; collab.css lights them in that order -->
   <g fill="currentColor">
     <rect x="9" y="8" width="2" height="2"/>

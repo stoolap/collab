@@ -1,7 +1,7 @@
 .sf-status { height: auto; border: none; box-shadow: none; font-size: 14px; }
 .sf-st-row { border: none; box-shadow: none; }
 .sf-st-l .sf-seg[data-tone='warning'] .sf-seg-t { color: var(--warn); }
-/* under the prompt tern sets a toned seg's text to inherit, over the rule above (semih #6203) */
+/* under the prompt tern sets a toned seg's text to inherit, over the rule above */
 .sf-status[data-role='omp.composer.extras'] .sf-st-l .sf-seg[data-tone='warning'] .sf-seg-t { color: var(--warn); }
 .sf-status[data-id='dock.bar'] { padding: 4px 10px; }
 .sf-status[data-id='dock.bar'] .sf-seg { height: 28px; padding: 0 10px; gap: 7px; border-radius: 7px; }
@@ -13,11 +13,10 @@
 .sf-status[data-role='collab.beside'] .sf-seg-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sf-col.sf-tray .sf-col[data-role='omp.tray.peek'] > .sf-col[data-role='omp.tray.tail'] { flex: 1 1 auto; min-height: 0; overflow-y: auto; }
 /* collab has no main conversation in the tray: tern's button for it keeps an empty 20px column at the left; without it
-   the cards start at the strip's edge (semih #9069) */
+   the cards start at the strip's edge */
 .sf-col.sf-tray .sf-tray-main:not(.live, .sel) { display: none; }
 .sf-col.sf-tray .sf-tray-cards:has(> .sf-tray-main:not(.live, .sel)) > .sf-tray-strip { margin-left: 0; }
-/* the counts and Tape on a line of their own, at the right: clear of the cards over them and of the composer under them
-   (semih #9069) */
+/* the counts and Tape on a line of their own, at the right: clear of the cards over them and of the composer under them */
 .sf-col.sf-tray .sf-tray-cards { height: 86px; }
 /* A fourth member row gets a full line instead of compressed text. */
 .sf-col.sf-tray .sf-tray-cards:has(.sf-tray-card[data-item='agent'] > .sf-row:nth-child(4 of .sf-row)) { --collab-tall-card: 86px; height: calc(var(--collab-tall-card) + 22px); }
@@ -25,7 +24,7 @@
 .sf-col.sf-tray .sf-tray-lane { height: 22px; left: 0; right: 0; justify-content: flex-end; }
 .sf-col.sf-tray :is(.sf-tray-counts, .sf-tray-tape) { margin-top: 2px; }
 /* each member's state is its own card's bottom edge, and scrolls with it: tern's map of every member under the cards,
-   apart from them, did not read as whose was which (semih #9151, fable #9155) */
+   apart from them, did not read as whose was which */
 .sf-col.sf-tray .sf-tray-scrub { display: none; }
 .sf-col.sf-tray .sf-tray-card { position: relative; }
 /* Leave two pixels above the 3px status edge without moving the card or its cue. */
@@ -35,17 +34,17 @@
 .sf-col.sf-tray .sf-tray-card[data-tone='success']::after { background: var(--sf-c-success); opacity: 1; }
 .sf-col.sf-tray .sf-tray-card[data-tone='warning']::after { background: var(--sf-c-warning); opacity: 1; }
 .sf-col.sf-tray .sf-tray-card[data-waiting]::after { background: var(--sf-c-error); opacity: 1; }
-/* a process that ended on its own: red, dashed, apart from a wait's solid red (task 923) */
+/* a process that ended on its own: red, dashed, apart from a wait's solid red */
 .sf-col.sf-tray .sf-tray-card[data-tone='error']::after { background: repeating-linear-gradient(90deg, var(--sf-c-error) 0 6px, transparent 6px 10px); opacity: 1; }
 /* the arrows stand at the strip's edges, over its faded ends and only while the pointer is on the cards: a card keeps
-   its whole width when they scroll (semih #10856), as padding every card for them left its words in a narrower box */
+   its whole width when they scroll, as padding every card for them left its words in a narrower box */
 .sf-col.sf-tray .sf-tray-chev.prev { left: 2px; }
 .sf-col.sf-tray .sf-tray-chev.next { right: 2px; }
 /* the time in a card's head ends clear of the ^ in its corner, and the context under it ends with it */
 .sf-tray-card:not([data-look='false']) > .sf-row:is([data-role='omp.tray.head'], [data-role='omp.tray.meta']) { padding-right: 8px; }
 /* A card's labels take their own width before the meter fills the rest.
    On narrow cards the meter goes down to a short bar first, then the labels
-   shrink, never the effort or percentage (task 1028). */
+   shrink, never the effort or percentage. */
 .sf-tray-card[data-item='agent'] > [data-role='omp.tray.meta']:has(> .sf-meter) > .sf-text { flex-grow: 0 !important; }
 .sf-tray-card[data-item='agent'] > [data-role='omp.tray.meta'] > .sf-meter { flex: 1 1 0px !important; min-width: 64px; }
 /* The box can only shrink from the span's full width. At the far end,
@@ -65,13 +64,13 @@
 }
 .sf-tray-card [data-role='omp.tray.runs'] + * { margin-left: auto; }
 .sf-col.sf-tray .sf-tray-tape { margin-right: 8px; }
-/* a member's role after its name, quiet as tern's dim token (semih #9056): a plain node, as a styled span costs a map per frame */
+/* a member's role after its name, quiet as tern's dim token: a plain node, as a styled span costs a map per frame */
 .sf-tray-card [data-role='omp.tray.role'] { color: var(--sf-c-dim); white-space: nowrap; flex-shrink: 1000; overflow: hidden; text-overflow: ellipsis; }
 .sf-tray-card > .sf-row:has(> [data-role='omp.tray.role']) > [data-role='omp.tray.name'] { flex-shrink: 0; }
 /* tern's own state word ("queued") goes after the name: the role stays beside the name, the word at the right */
 .sf-tray-card > .sf-row:has(> [data-role='omp.tray.role']) > .sf-tray-word { order: 1; }
 .sf-row[data-role='omp.hud.activity'] > [data-role='omp.hud.todo'] { margin-right: 0; }
-/* a turn's receipt ("finished · 1s · 1 tool call") is words, in the stream's font, not code's (plan #8014) */
+/* a turn's receipt ("finished · 1s · 1 tool call") is words, in the stream's font, not code's */
 .sf-col[data-role='omp.fleet.receipt'] > [data-role='omp.fleet.receipt.head'] > [data-role='omp.fleet.receipt.meta'] { font-family: inherit; }
 :where(*) { overflow-wrap: break-word; }
 [data-role='omp.queue.item'] > .sf-text[data-role='omp.queue.count'] { flex: none; position: relative; top: 3px; }
@@ -82,7 +81,7 @@
 .sf-trace-line > .sf-trace-row > .sf-trace-time { margin-right: -6px; font-variant-numeric: tabular-nums; }
 .sf-trace-line.has-body > .sf-trace-row:hover > .sf-trace-time, .sf-trace-line.has-body.open > .sf-trace-row > .sf-trace-time { visibility: hidden; }
 .sf-questions[data-role='collab.poll'] :is(.q-top, .q-foot) { display: none; }
-/* Help's keys start a little under their group's head, not against it (semih #5044) */
+/* Help's keys start a little under their group's head, not against it */
 [data-role='omp.hotkeys.group'] > .sf-section-body { padding-top: 10px; }
 /* the members' next-message chips stand over the composer's column */
 [data-role='collab.next'] { width: 100%; max-width: 736px; margin: 0 auto 6px; padding: 0 8px; box-sizing: border-box; }
@@ -107,7 +106,7 @@ box-shadow: 0 18px 48px light-dark(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.55)), 0 
 .sf-message[data-side='end'] { --msg-bubble: light-dark(rgb(from var(--t1) r g b / 7%), rgb(from var(--t1) r g b / 10%)); }
 .sf-message[data-side='start']:not([data-variant='bubble']):not(.reveal) { position: relative; }
 .sf-message[data-side='start']:not([data-variant='bubble']):not(.reveal) > .sf-msg-foot { position: absolute; top: 8px; right: 0; }
-/* a member's bubble has Copy and its status beside its foot, in no row of their own (task 1029) */
+/* a member's bubble has Copy and its status beside its foot, in no row of their own */
 .sf-message[data-variant='bubble'][data-side='start'] { --msg-other: light-dark(rgb(from var(--t1) r g b / 4%), rgb(from var(--t1) r g b / 5.5%)); grid-template-columns: var(--msg-av) minmax(0, max-content) minmax(0, 1fr); }
 .sf-message[data-variant='bubble'][data-side='start'] > :is(.sf-msg-head, .sf-msg-reacts) { grid-column: 2 / -1; }
 .sf-message[data-variant='bubble'][data-side='start'] > .sf-msg-body { max-width: 560px; }
@@ -128,10 +127,10 @@ box-shadow: 0 18px 48px light-dark(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.55)), 0 
 [data-role='collab.logo'] { margin: 0 0 8px; color: var(--sf-c-accent); }
 [data-role='collab.logo'] .sf-img-frame { box-shadow: none; background: none; }
 [data-role='collab.logo'] .sf-img-svg { width: 72px !important; height: 68px !important; }
-/* the working spinner is the bloom in pixels (semih #4928 #4936), round (#4985): its pixels light one by one from
+/* the working spinner is the bloom in pixels, round: its pixels light one by one from
    the centre out, in spiral order, then go out in the same order; steps, not a fade, so it stays crisp and draws few
    frames. Each is lit 0.88s of 1.6s, longer than the 0.75s the lighting takes to reach the edge, so the centre comes
-   back before the edge goes out and the spinner is never empty (claude #4988). The delays are negative so every
+   back before the edge goes out and the spinner is never empty. The delays are negative so every
    pixel is in its phase from the first frame */
 @keyframes collab-pix { 0% { opacity: 1; } 55%, 100% { opacity: 0; } }
 [data-role='collab.spin'] { color: var(--sf-c-accent); flex: none; }
@@ -154,10 +153,10 @@ box-shadow: 0 18px 48px light-dark(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.55)), 0 
 [data-role='collab.spin'] rect:nth-child(15) { animation-delay: -0.9s; }
 [data-role='collab.spin'] rect:nth-child(16) { animation-delay: -0.85s; }
 @media (prefers-reduced-motion: reduce) { [data-role='collab.spin'] rect { animation: none; } }
-/* The bloom (semih #4885): the logo's dots come one by one from the centre out, in the golden-angle order they
+/* The bloom: the logo's dots come one by one from the centre out, in the golden-angle order they
    are drawn in; each pops a little past its size and settles. tern keeps no style attribute in an svg and has no
    sibling-index(), so each dot's delay is its own nth-child rule, 35ms apart. Meanwhile their group closes in
-   about the logo's centre, so the same bloom comes from wider out (semih #4928 #4959). Then the logo turns
+   about the logo's centre, so the same bloom comes from wider out. Then the logo turns
    clockwise, a turn a minute, without end; in 600 steps, so tern draws 10 frames a second for it, not 60 */
 @keyframes collab-bloom { from { opacity: 0; transform: scale(0); } }
 [data-role='collab.logo'] circle { transform-box: fill-box; transform-origin: center; animation: collab-bloom 0.5s cubic-bezier(0.3, 1.45, 0.5, 1) both; }
@@ -194,12 +193,12 @@ box-shadow: 0 18px 48px light-dark(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.55)), 0 
 [data-role='collab.logo'] circle:nth-child(27) { animation-delay: 910ms; }
 [data-role='collab.logo'] circle:nth-child(28) { animation-delay: 945ms; }
 [data-role='collab.logo'] circle:nth-child(n+29) { animation-delay: 980ms; }
-/* a line as tall as its letters: the inherited 16.5px one let them spill out, and a fade clips them to it (alice #4904); 48px, as big as the logo is wide (semih #5774) */
+/* a line as tall as its letters: the inherited 16.5px one let them spill out, and a fade clips them to it; 48px, as big as the logo is wide */
 [data-role='collab.word'] { font-size: 48px; line-height: 1.15; font-weight: 700; letter-spacing: -0.02em; }
 [data-role='collab.version'] { font-size: 12px; opacity: 0.5; font-variant-numeric: tabular-nums; }
 [data-role='collab.members'] { margin-top: 14px; color: var(--sf-c-accent); font-weight: 500; }
 [data-role='collab.tip'] { font-size: 13px; opacity: 0.6; }
-/* the words come in one by one as the logo's bloom ends (semih #4885); no "to", so each rises to its own opacity */
+/* the words come in one by one as the logo's bloom ends; no "to", so each rises to its own opacity */
 @keyframes collab-rise { from { opacity: 0; transform: translateY(6px); } }
 :is([data-role='collab.word'], [data-role='collab.version'], [data-role='collab.members'], [data-role='collab.tip']) { animation: collab-rise 0.45s ease-out both; }
 [data-role='collab.word'] { animation-delay: 1.2s; }
@@ -210,13 +209,13 @@ box-shadow: 0 18px 48px light-dark(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.55)), 0 
 [data-role='collab.branch'] .pk-pv { flex: 0 0 52%; width: 52%; max-width: none; }
 /* Without search, leave room below the header and on both sides of the selection. */
 .sf-picker.no-query .pk-rows { margin: 8px 10px 0; }
-/* every picker's close is an X at its top right, not the esc keycap: Esc still closes it (semih #4792) */
+/* every picker's close is an X at its top right, not the esc keycap: Esc still closes it */
 .pk-esc > .kbd { display: none; }
 .pk-esc { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 0; border-radius: 8px; color: var(--sf-c-muted, currentColor); cursor: pointer; }
-/* a bare count beside the X says nothing (semih #4801): only Branch's shows, saying what it counts, apart from the X */
+/* a bare count beside the X says nothing: only Branch's shows, saying what it counts, apart from the X */
 .pk-count { display: none; margin-right: 10px; }
 [data-role='collab.branch'] .pk-count { display: inline; margin-left: auto; }
-/* the hidden count was what pushed the X to the right (semih #4812): the X pushes itself, or Branch's count before it */
+/* the hidden count was what pushed the X to the right: the X pushes itself, or Branch's count before it */
 .pk-esc { margin-left: auto; }
 [data-role='collab.branch'] .pk-esc { margin-left: 0; }
 [data-role='collab.branch'] .pk-count::after { content: ' rows'; }
@@ -238,8 +237,7 @@ box-shadow: 0 18px 48px light-dark(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.55)), 0 
 .sf-overlay[data-role='collab.inbox'] .sf-editor .sf-ed-text { min-height: 2.8em; }
 .pk-esc::before { content: '×'; font-size: 20px; line-height: 1; }
 /* the Members window's effort levels, each in its color as it rises: gray,
-   blue, purple, magenta, pink, a fiery orange; the member's filled with it
-   (semih #6070) */
+   blue, purple, magenta, pink, a fiery orange; the member's filled with it */
 .sf-buttons .sf-button[data-role^='collab.effort.'] { --lv: #8b919c; color: var(--lv); }
 .sf-buttons .sf-button[data-role='collab.effort.low'] { --lv: #4f8cf7; }
 .sf-buttons .sf-button[data-role='collab.effort.medium'] { --lv: #8b6cf6; }
