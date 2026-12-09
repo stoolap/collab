@@ -232,6 +232,13 @@ enum AskState {
     Withdrawn,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AttemptLine {
+    Kept,
+    Pending,
+    Discarded,
+}
+
 struct Entry {
     at: String,
     who: String,
@@ -248,6 +255,7 @@ struct Entry {
     /// A tool call a later one of the same member's run stands for: shown
     /// only when one member's stream is.
     hidden: bool,
+    attempt: AttemptLine,
     /// How many tool calls before this one its run hides.
     run: usize,
     /// An edit's diff: where, the lines it removes and adds, and the
@@ -1832,6 +1840,7 @@ impl App {
         let (mut reported, mut status, mut scratch) = (String::new(), String::new(), String::new());
         while !self.quit {
             self.poll_sign_in();
+            self.tick_api_waits();
             self.publish();
             if tern {
                 self.program_status(&mut status, &mut scratch);
@@ -1994,6 +2003,12 @@ impl App {
     }
 
     fn entry(&mut self, who: &str, agent: Option<usize>, kind: Kind, text: String, detail: String) -> usize {
+        let attempt =
+            if matches!(kind, Kind::Text | Kind::Thinking | Kind::Tool(_)) && agent.and_then(|i| self.agents.get(i)).is_some_and(|a| a.api_attempt.is_some()) {
+                AttemptLine::Pending
+            } else {
+                AttemptLine::Kept
+            };
         self.push(Entry {
             at: now(),
             who: who.to_owned(),
@@ -2004,6 +2019,7 @@ impl App {
             ask: None,
             fold: false,
             hidden: false,
+            attempt,
             run: 0,
             diff: Vec::new(),
             since: Instant::now(),
@@ -2351,7 +2367,7 @@ impl App {
         let mut out = String::new();
         // a subagent's steps go with its sheet
         let from = self.entries.len().saturating_sub(KEPT);
-        for (i, e) in self.entries.iter().enumerate().skip(from).filter(|(_, e)| e.under.is_empty()) {
+        for (i, e) in self.entries.iter().enumerate().skip(from).filter(|(_, e)| e.under.is_empty() && e.attempt == AttemptLine::Kept) {
             let kept = Kept {
                 at: e.at.clone(),
                 who: e.who.clone(),
@@ -2430,6 +2446,7 @@ impl App {
                 ask: None,
                 fold: k.fold,
                 hidden: k.hidden,
+                attempt: AttemptLine::Kept,
                 run: k.run,
                 diff: k.diff,
                 since: Instant::now(),
@@ -3324,7 +3341,68 @@ impl App {
         ix
     }
 
+    fn tick_api_waits(&mut self) {
+        let now = Instant::now();
+        for a in &mut self.agents {
+            if let Some((until, seconds, text)) = &mut a.api_wait {
+                let next = until.saturating_duration_since(now).as_millis().div_ceil(1000) as u64;
+                if *seconds != next {
+                    *seconds = next;
+                    *text = format!("API limit · retry in {next}s");
+                }
+            }
+        }
+    }
+
+    fn api_attempt(&mut self, i: usize, attempt: agents::ApiAttempt) {
+        use agents::ApiAttempt;
+        if matches!(attempt, ApiAttempt::Begin) {
+            self.agents[i].api_attempt = Some(Instant::now());
+            self.agents[i].api_wait = None;
+            self.runs[i] = None;
+            return;
+        }
+        let a = &mut self.agents[i];
+        a.api_wait = match attempt {
+            ApiAttempt::Discard(Some(until)) => Some((until, u64::MAX, String::new())),
+            _ => None,
+        };
+        if let Some(start) = a.api_attempt.take() {
+            let mut last_text = None;
+            for (ix, entry) in self.entries.iter_mut().enumerate().rev().take_while(|(_, e)| e.since >= start) {
+                if entry.agent != Some(i) || entry.attempt != AttemptLine::Pending {
+                    continue;
+                }
+                if matches!(attempt, ApiAttempt::Commit) {
+                    entry.attempt = AttemptLine::Kept;
+                    if last_text.is_none() && entry.kind == Kind::Text && self.live[i] != Some(ix) {
+                        last_text = Some(ix);
+                    }
+                } else {
+                    entry.attempt = AttemptLine::Discarded;
+                    entry.text.clear();
+                    entry.detail.clear();
+                    if self.detail.is_some_and(|(at, _)| at == ix) {
+                        self.detail = None;
+                    }
+                    if self.sel == Some(ix) {
+                        self.sel = None;
+                    }
+                }
+            }
+            if matches!(attempt, ApiAttempt::Discard(_)) {
+                self.live[i] = None;
+            } else if last_text.is_some() {
+                self.turns[i].1 = last_text;
+            }
+        }
+        self.tick_api_waits();
+    }
+
     fn agent_event(&mut self, i: usize, e: AgentEvent) {
+        if matches!(e, AgentEvent::Exited | AgentEvent::TurnEnd { .. }) && (self.agents[i].api_attempt.is_some() || self.agents[i].api_wait.is_some()) {
+            self.api_attempt(i, agents::ApiAttempt::Discard(None));
+        }
         let name = self.agents[i].name.clone();
         // a turn collab did not start, as Claude Code's own on a background
         // shell's end: it works, and what comes for it waits for the turn's end
@@ -3334,6 +3412,7 @@ impl App {
             a.since.get_or_insert_with(Instant::now);
         }
         match e {
+            AgentEvent::ApiAttempt(attempt) => self.api_attempt(i, attempt),
             AgentEvent::LoginNeeded(provider, need, reply) => {
                 // signed out on purpose: no wake opens the window; the
                 // turn ends, and what comes next waits (fable #10488)
@@ -3396,13 +3475,22 @@ impl App {
                         self.entry(&name, Some(i), Kind::Text, first, t)
                     }
                 };
-                self.turns[i].1 = Some(ix);
+                if self.agents[i].api_attempt.is_none() {
+                    self.turns[i].1 = Some(ix);
+                }
                 self.runs[i] = None;
             }
             // a thought between tool calls leaves their run whole
             AgentEvent::Thinking(t) => {
                 self.entry(&name, Some(i), Kind::Thinking, t, String::new());
             }
+            // Only service-run searches occur inside an API attempt. Show
+            // them without changing the local tool run or tool counters.
+            AgentEvent::ToolUse { name: tool, input, .. } if self.agents[i].api_attempt.is_some() => {
+                let ix = self.call_entry(i, &tool, &input);
+                self.entries[ix].kind = Kind::Tool(ToolState::Ok);
+            }
+            AgentEvent::ToolResult { .. } if self.agents[i].api_attempt.is_some() => {}
             AgentEvent::ToolUse { id, name: tool, input } => {
                 // a Codex member's way into plan mode: its next turn is one
                 // once the call succeeds (an OpenAI member's too: its calls
@@ -4655,7 +4743,7 @@ impl App {
         // a request shows above the message line until answered, and its
         // tool call is already in the stream
         // and a subagent's step is in its sheet
-        if matches!(e.kind, Kind::Ask(_)) || !e.under.is_empty() {
+        if matches!(e.kind, Kind::Ask(_)) || !e.under.is_empty() || e.attempt == AttemptLine::Discarded {
             return false;
         }
         match self.filter {
@@ -10041,6 +10129,9 @@ fn dot(a: &Agent) -> (String, Color) {
 
 /// What a member is doing, in a few words.
 fn activity(a: &Agent) -> String {
+    if let Some((_, _, text)) = &a.api_wait {
+        return text.clone();
+    }
     match a.status {
         Status::NotStarted | Status::Idle | Status::Exited if a.signed_out => "signed out".to_owned(),
         Status::NotStarted => "not started".to_owned(),

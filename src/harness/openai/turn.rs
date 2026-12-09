@@ -34,7 +34,7 @@ use super::http::{self, Error};
 use super::permit::{self, Decision};
 use super::responses::{self, Event};
 use super::{Call, Output, Tools, group, image, patch, shell};
-use crate::agents::AgentEvent;
+use crate::agents::{AgentEvent, ApiAttempt};
 use crate::store::{self, Session};
 
 /// The id an Ask carries for a plan from plan mode: no call waits on it,
@@ -71,6 +71,41 @@ const IDLE: Duration = Duration::from_secs(300);
 /// cannot serve the plan now (503): few and short, as its errors page asks.
 const BUSY: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(2), Duration::from_secs(4)];
 
+const API_WAIT_MAX: Duration = Duration::from_secs(65);
+const API_WAIT_DEFAULT: Duration = Duration::from_secs(60);
+
+struct ApiRetry<'a> {
+    name: &'a str,
+    deadline: Option<Instant>,
+    ledger: Option<&'a super::pricing::Ledger>,
+    epoch: Option<u64>,
+}
+
+impl ApiRetry<'_> {
+    fn active(&self) -> bool {
+        self.ledger.is_none_or(|l| self.epoch.is_none() || l.capture(self.epoch, self.name).is_some())
+    }
+
+    fn delay(&self, hint: Option<Duration>, failure: &responses::ApiFailure, now: Instant) -> Option<Duration> {
+        let hint = hint
+            .or_else(|| {
+                let (limits, at) = self.ledger?.latest_for(self.epoch)?;
+                let age = now.saturating_duration_since(at);
+                if age >= API_WAIT_DEFAULT {
+                    return None;
+                }
+                failure.reset_in(limits)?.checked_sub(age).filter(|d| !d.is_zero())
+            })
+            .unwrap_or(API_WAIT_DEFAULT);
+        if hint > API_WAIT_MAX {
+            return None;
+        }
+        let offset = self.name.bytes().fold(0u64, |sum, b| sum.wrapping_mul(31).wrapping_add(u64::from(b))) % 2001;
+        let delay = (hint + Duration::from_millis(offset)).min(API_WAIT_MAX);
+        self.deadline.is_none_or(|end| now + delay < end).then_some(delay)
+    }
+}
+
 /// POSTs `body` to `url` with `login`'s token and tells `on` the answer's
 /// events, as responses::stream. A refusal before the stream starts is
 /// sent again: a 401 once, when `login` gives a new token; a 503 after
@@ -80,8 +115,9 @@ const BUSY: [Duration; 3] = [Duration::from_secs(1), Duration::from_secs(2), Dur
 /// `tried` gets the tries and the last one's status and error code.
 /// `held` is asked before each try: true, the plan's usage limit holds
 /// the session, and nothing more is sent (astra #9956).
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
-pub fn send(
+fn send(
     url: &str,
     login: &mut dyn Login,
     session: &str,
@@ -90,22 +126,47 @@ pub fn send(
     held: &dyn Fn() -> bool,
     retry: bool,
     tried: &mut Tried,
+    on: impl FnMut(Event<'_>),
+) -> Result<responses::Usage, Error> {
+    send_on(url, login, session, body, stop, held, retry, tried, None, on)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn send_on(
+    url: &str,
+    login: &mut dyn Login,
+    session: &str,
+    body: &[u8],
+    stop: &AtomicBool,
+    held: &dyn Fn() -> bool,
+    retry: bool,
+    tried: &mut Tried,
+    api: Option<ApiRetry<'_>>,
     mut on: impl FnMut(Event<'_>),
 ) -> Result<responses::Usage, Error> {
     // no retry: a 401 is not renewed and a 503 not waited out
     let waits: &[Duration] = if retry { &BUSY } else { &[] };
     let (mut renewed, mut busy) = (!retry, waits.iter());
+    let (mut api_token, mut api_retries, mut api_waited) = (None, 0, Duration::ZERO);
     loop {
         if stop.load(Ordering::Relaxed) {
             return Err(Error::Stopped);
         }
         // A sign-in can wait for the user. Check the plan's hold after
         // that wait, immediately before this POST.
-        let token = login.access(stop).map_err(login_error)?;
+        let token = match api_token.take() {
+            Some(token) => token,
+            None => login.access(stop).map_err(login_error)?,
+        };
         if stop.load(Ordering::Relaxed) {
             return Err(Error::Stopped);
         }
         let route = login.route();
+        if let Some(api) = &api
+            && (route != Route::Api || !api.active())
+        {
+            return Err(Error::Stopped);
+        }
         if route == Route::Plan && held() {
             tried.code = Some(super::USAGE_LIMIT.to_owned());
             return Err(Error::Status(429, responses::meaning(super::USAGE_LIMIT, None).unwrap_or_default()));
@@ -116,11 +177,17 @@ pub fn send(
         let bearer = format!("Bearer {token}");
         let headers = [("Authorization", bearer.as_str()), ("User-Agent", http::USER_AGENT), ("session-id", session), ("thread-id", session)];
         let headers = if route == Route::Plan { &headers[..] } else { &headers[..2] };
+        if api.is_some() {
+            on(Event::ApiAttempt(ApiAttempt::Begin));
+        }
         let got = responses::stream(route, url, headers, body, stop, IDLE, |e| match e {
             Event::Status(s) => tried.status = Some(s),
             Event::Code(c) => tried.code = Some(c.to_owned()),
             Event::Limits(l) => tried.limits = l,
-            Event::ApiLimits(l) => tried.api_limits = Some(l),
+            Event::ApiLimits(l) => {
+                tried.api_limits = Some(l);
+                tried.api_observed = Some(Instant::now());
+            }
             Event::ApiFailure(mut f) => {
                 // a refusal may quote the key or the request
                 f.drop_echoes(&token, body);
@@ -133,7 +200,55 @@ pub fn send(
         if !tried.limits.is_empty() {
             super::mark_used(url, login.sign_in(), &tried.limits);
         }
-        if got.is_err() && tried.api_failures.last().is_some_and(|f| f.try_no == tried.tries && f.refusal() == responses::ApiRefusal::Quota) {
+        let failure = tried.api_failures.last_mut().filter(|f| f.try_no == tried.tries);
+        let refusal = failure.as_ref().map(|f| f.refusal());
+        if let Some(api) = &api {
+            if got.is_ok() {
+                on(Event::ApiAttempt(ApiAttempt::Commit));
+            } else if let Some(responses::ApiRefusal::RateLimit(hint)) = refusal {
+                let now = Instant::now();
+                if retry
+                    && api_retries < 2
+                    && api.active()
+                    && !stop.load(Ordering::Relaxed)
+                    && let Some(report) = failure.as_deref()
+                    && let Some(delay) = api.delay(hint, report, now)
+                {
+                    on(Event::ApiAttempt(ApiAttempt::Discard(Some(now + delay))));
+                    if let Err(e) = pause_until(now + delay, stop) {
+                        on(Event::ApiAttempt(ApiAttempt::Discard(None)));
+                        return Err(e);
+                    }
+                    on(Event::ApiAttempt(ApiAttempt::Discard(None)));
+                    if !api.active() || stop.load(Ordering::Relaxed) {
+                        return Err(Error::Stopped);
+                    }
+                    if let Some(f) = failure {
+                        f.retried = true;
+                    }
+                    api_retries += 1;
+                    api_waited += delay;
+                    api_token = Some(token);
+                    continue;
+                }
+                on(Event::ApiAttempt(ApiAttempt::Discard(None)));
+                if stop.load(Ordering::Relaxed) || !api.active() {
+                    return Err(Error::Stopped);
+                }
+                if retry && (api_retries == 2 || hint.is_some_and(|d| d > API_WAIT_MAX)) {
+                    let why = if api_retries == 2 {
+                        format!("The OpenAI API rate limit blocked the request after a total wait of {:.1} s", api_waited.as_secs_f64())
+                    } else {
+                        "The OpenAI API rate limit requires a wait longer than 65 s".into()
+                    };
+                    return Err(Error::Failed(why));
+                }
+                return got;
+            } else {
+                on(Event::ApiAttempt(ApiAttempt::Discard(None)));
+            }
+        }
+        if refusal == Some(responses::ApiRefusal::Quota) {
             let message = "The OpenAI API quota is exhausted. Check the project's credit and spending limit".into();
             return Err(match got {
                 Err(Error::Status(status, _)) => Error::Status(status, message),
@@ -180,6 +295,7 @@ pub struct Tried {
     /// tells it (task 980, astra #10149).
     pub limits: Vec<crate::agents::Limit>,
     pub api_limits: Option<responses::ApiLimits>,
+    api_observed: Option<Instant>,
     /// What the service said of each API try that failed, for the local
     /// log (task 1062); none when every try completed.
     pub api_failures: Vec<responses::ApiFailure>,
@@ -247,7 +363,10 @@ pub fn now_ms() -> i64 {
 
 /// Waits `d`, or until /stop.
 fn pause(d: Duration, stop: &AtomicBool) -> Result<(), Error> {
-    let end = std::time::Instant::now() + d;
+    pause_until(Instant::now() + d, stop)
+}
+
+fn pause_until(end: Instant, stop: &AtomicBool) -> Result<(), Error> {
     loop {
         if stop.load(Ordering::Relaxed) {
             return Err(Error::Stopped);
@@ -556,10 +675,11 @@ pub fn aside(
             }
         });
         // a guess is of no use late: it is sent once, never again
-        let got = send(url, login, session, &body, stop, &|| false, kind != "suggest", &mut tried, |e| {
-            if let Event::Text(d) = e {
-                text.push_str(d);
-            }
+        let api = (login.route() == Route::Api).then(|| ApiRetry { name, deadline: Some(start + limit), ledger: store.api_ledger(), epoch: login.api_epoch() });
+        let got = send_on(url, login, session, &body, stop, &|| false, kind != "suggest", &mut tried, api, |e| match e {
+            Event::Text(d) => text.push_str(d),
+            Event::ApiAttempt(ApiAttempt::Discard(_)) => text.clear(),
+            _ => {}
         });
         drop(done);
         got
@@ -569,8 +689,8 @@ pub fn aside(
         let row = store::Request { name, session, turn: now_ms(), seq: 0, kind, model, effort };
         keep(store, &row, &mut got, &tried, start);
     }
-    if let (Some((ledger, attempt)), Some(limits)) = (scope, tried.api_limits) {
-        ledger.report(attempt, name, model, limits);
+    if let (Some((ledger, attempt)), Some(limits), Some(at)) = (scope, tried.api_limits, tried.api_observed) {
+        ledger.report_at(attempt, name, model, limits, at);
     }
     match got {
         Ok(usage) => Ok((text, usage, tried.limits)),
@@ -847,9 +967,11 @@ impl Member<'_> {
         let held = || store.side_refused(session, super::USAGE_LIMIT, turn).unwrap_or(false);
         let (start, mut tried) = (Instant::now(), Tried::default());
         let scope = store.api_ledger().and_then(|ledger| ledger.capture(self.login.api_epoch(), self.name).map(|attempt| (ledger, attempt)));
-        let mut got = send(self.url, self.login, session, body, self.stop, &held, kind != "transition", &mut tried, on);
-        if let (Some((ledger, attempt)), Some(limits)) = (scope, tried.api_limits) {
-            ledger.report(attempt, self.name, set.model, limits);
+        let api =
+            (self.login.route() == Route::Api).then(|| ApiRetry { name: self.name, deadline: None, ledger: store.api_ledger(), epoch: self.login.api_epoch() });
+        let mut got = send_on(self.url, self.login, session, body, self.stop, &held, kind != "transition", &mut tried, api, on);
+        if let (Some((ledger, attempt)), Some(limits), Some(at)) = (scope, tried.api_limits, tried.api_observed) {
+            ledger.report_at(attempt, self.name, set.model, limits, at);
         }
         // A hold or a failed sign-in before the first try sent no request.
         if tried.tries == 0 {
@@ -918,7 +1040,18 @@ impl Member<'_> {
                 Ok(b) => b,
                 Err(e) => return self.end(format!("the request: {e}"), &items[kept..], emit),
             };
+            let before = items.len();
             let (got, _, limits) = self.request("turn", set, &body, |e| match e {
+                Event::ApiAttempt(attempt) => {
+                    if matches!(attempt, ApiAttempt::Discard(_)) {
+                        items.truncate(before);
+                        pending.clear();
+                        said.clear();
+                        thought.clear();
+                        last.clear();
+                    }
+                    emit(AgentEvent::ApiAttempt(attempt));
+                }
                 Event::Text(d) => {
                     said.push_str(d);
                     emit(AgentEvent::Delta(d.to_owned()));
@@ -1274,13 +1407,19 @@ impl Member<'_> {
             // the last message's text, as codex's last assistant message,
             // and whether the model called a tool in its place
             let (mut summary, mut called) = (None, false);
-            let (got, row, limits) = self.request("compact", set, &body, |e| {
-                if let Event::Item(raw) = e {
-                    match text_of(raw, "assistant", "output_text") {
-                        Some(text) => summary = Some(text),
-                        None => called |= serde_json::from_str::<Item>(raw.get()).is_ok_and(|it| it.kind.ends_with("call")),
+            let (got, row, limits) = self.request("compact", set, &body, |e| match e {
+                Event::ApiAttempt(attempt) => {
+                    if matches!(attempt, ApiAttempt::Discard(_)) {
+                        summary = None;
+                        called = false;
                     }
+                    emit(AgentEvent::ApiAttempt(attempt));
                 }
+                Event::Item(raw) => match text_of(raw, "assistant", "output_text") {
+                    Some(text) => summary = Some(text),
+                    None => called |= serde_json::from_str::<Item>(raw.get()).is_ok_and(|it| it.kind.ends_with("call")),
+                },
+                _ => {}
             });
             if !limits.is_empty() {
                 emit(AgentEvent::Limits(limits));
@@ -1556,6 +1695,10 @@ pub(super) mod tests {
     /// requests' bodies are kept, each with its headers under "_head",
     /// their names in lower case.
     pub(in super::super) fn server(answers: Vec<Option<String>>) -> (String, Arc<Mutex<Vec<Value>>>) {
+        server_on(answers, false)
+    }
+
+    fn server_on(answers: Vec<Option<String>>, raw: bool) -> (String, Arc<Mutex<Vec<Value>>>) {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/v1/responses", l.local_addr().unwrap());
         let got = Arc::new(Mutex::new(Vec::new()));
@@ -1581,9 +1724,12 @@ pub(super) mod tests {
                 }
                 let mut body = vec![0; len];
                 r.read_exact(&mut body).unwrap();
-                let mut body: Value = serde_json::from_slice(&body).unwrap();
-                body["_head"] = Value::Object(head);
-                kept.lock().unwrap().push(body);
+                let mut parsed: Value = serde_json::from_slice(&body).unwrap();
+                if raw {
+                    parsed["_raw"] = String::from_utf8(body).unwrap().into();
+                }
+                parsed["_head"] = Value::Object(head);
+                kept.lock().unwrap().push(parsed);
                 let head = "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n";
                 match a {
                     // an answer whole, its status line on
@@ -3311,6 +3457,116 @@ pub(super) mod tests {
         let set = Settings { model: "gpt-test", effort: None, mode: "auto", window: None };
         assert!(m.request("turn", &set, b"{}", |_| {}).0.is_ok());
         assert_eq!(requests(&store), ["ann | s1 | 0 | turn | gpt-test | NULL | 100 | 0 | 5 | 0 | 200 | NULL | 2"]);
+    }
+
+    #[test]
+    fn api_retry_replays_raw_bytes_and_keeps_only_the_successful_attempt() {
+        let home = tempfile::tempdir().unwrap();
+        super::super::models::HOME.set(Some(home.path().to_owned()));
+        let failed = sse(&[
+            serde_json::json!({"type":"response.output_text.delta","delta":"partial attempt"}),
+            serde_json::json!({"type":"response.output_item.done","item":{"type":"function_call","call_id":"discarded","name":"bad","arguments":"{}"}}),
+            serde_json::json!({"type":"error","code":"rate_limit_exceeded","message":"private"}),
+        ]);
+        let mut success = answer("successful attempt");
+        let done = sse(&[done(100)]);
+        success.truncate(success.len() - done.len());
+        success.push_str(&calls("kept", "good", Value::Null));
+        let rate = format!("HTTP/1.1 200 OK\r\nretry-after: 0\r\ncontent-length: {}\r\n\r\n{failed}", failed.len());
+        let (url, seen) = server_on(vec![Some(rate), Some(success), Some(answer("all done"))], true);
+        let store = db();
+        let mut login = super::super::api_key::ApiKey::parse("sk-test".into()).unwrap();
+        let r = turn_with_login("s1", Vec::new(), false, &url, home.path(), &store, "auto", &AtomicBool::new(false), &Live::default(), &mut login, |_| {});
+        assert_eq!(r.ran, ["good"]);
+        let seen = seen.lock().unwrap();
+        assert_eq!(seen.len(), 3);
+        assert_eq!(seen[0]["_raw"], seen[1]["_raw"]);
+        assert_eq!(seen[1]["prompt_cache_key"], "s1");
+        assert_eq!(seen[0]["_head"]["authorization"], seen[1]["_head"]["authorization"]);
+        let history = seen[2]["input"].to_string();
+        assert!(!history.contains("discarded") && !history.contains("partial attempt"));
+        assert_eq!(history.matches(r#""type":"function_call""#).count(), 1);
+        assert_eq!(history.matches(r#""type":"function_call_output""#).count(), 1);
+        let mut saved = Vec::new();
+        store.items_of("s1", &mut saved).unwrap();
+        let saved = saved.iter().map(|item| item.get()).collect::<Vec<_>>().join("\n");
+        assert!(!saved.contains("discarded") && !saved.contains("partial attempt"));
+        assert_eq!(saved.matches(r#""type":"function_call""#).count(), 1);
+        assert_eq!(saved.matches(r#""type":"function_call_output""#).count(), 1);
+        let failure = r.events.iter().position(|e| matches!(e, AgentEvent::ApiAttempt(ApiAttempt::Discard(Some(_))))).unwrap();
+        assert!(r.events[..failure].iter().any(|e| matches!(e, AgentEvent::Delta(s) if s == "partial attempt")));
+        assert!(r.events[failure..].iter().any(|e| matches!(e, AgentEvent::Delta(s) if s == "successful attempt")));
+    }
+
+    #[test]
+    fn api_rate_wait_obeys_stop_and_does_not_log_an_unsent_retry() {
+        for during_wait in [false, true] {
+            let refused = r#"{"error":{"code":"rate_limit_exceeded"}}"#;
+            let response = format!("HTTP/1.1 429 No\r\nretry-after: 60\r\ncontent-length: {}\r\n\r\n{refused}", refused.len());
+            let (url, seen) = server(vec![Some(response), Some(answer("unexpected retry"))]);
+            let stop = AtomicBool::new(false);
+            let mut login = super::super::api_key::ApiKey::parse("sk-test".into()).unwrap();
+            let mut tried = Tried::default();
+            let api = ApiRetry { name: "ann", deadline: None, ledger: None, epoch: None };
+            let mut showed_wait = false;
+            let result = std::thread::scope(|s| {
+                send_on(&url, &mut login, "s1", b"{}", &stop, &|| false, true, &mut tried, Some(api), |event| match event {
+                    Event::ApiAttempt(ApiAttempt::Begin) if !during_wait => stop.store(true, Ordering::Relaxed),
+                    Event::ApiAttempt(ApiAttempt::Discard(Some(until))) => {
+                        showed_wait = true;
+                        assert!(until > Instant::now() + Duration::from_secs(59));
+                        let stop = &stop;
+                        s.spawn(move || {
+                            std::thread::sleep(Duration::from_millis(25));
+                            stop.store(true, Ordering::Relaxed);
+                        });
+                    }
+                    _ => {}
+                })
+            });
+            assert!(matches!(result, Err(Error::Stopped)));
+            assert_eq!(showed_wait, during_wait);
+            let posts = seen.lock().unwrap().len();
+            assert_eq!(posts, usize::from(during_wait));
+            assert!(tried.api_failures.iter().all(|f| !f.retried));
+        }
+    }
+
+    #[test]
+    fn api_rate_wait_uses_recent_limits_from_the_same_key_and_respects_its_budget() {
+        let ledger = super::super::pricing::Ledger::default();
+        let epoch = ledger.select_api(true);
+        let now = Instant::now();
+        let limits = responses::ApiLimits {
+            tokens: responses::ApiLimit { reset: Some(Duration::from_secs(59)), remaining: Some(0), limit: None },
+            ..Default::default()
+        };
+        ledger.report_at(ledger.capture(epoch, "bob").unwrap(), "bob", "gpt-test", limits, now - Duration::from_secs(10));
+        let mut api = ApiRetry { name: "", deadline: None, ledger: Some(&ledger), epoch };
+        let failure = responses::ApiFailure { kind: Some("tokens".into()), ..Default::default() };
+        assert_eq!(api.delay(None, &failure, now), Some(Duration::from_secs(49)));
+        assert_eq!(api.delay(None, &failure, now + Duration::from_secs(60)), Some(Duration::from_secs(60)));
+        assert_eq!(api.delay(Some(Duration::from_secs(66)), &failure, now), None);
+        api.deadline = Some(now + Duration::from_secs(12));
+        assert_eq!(api.delay(None, &failure, now), None);
+        assert!(api.active());
+        ledger.select_api(true);
+        assert!(!api.active());
+        api.deadline = None;
+        assert_eq!(api.delay(None, &failure, now), Some(Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn api_rate_retry_has_a_two_retry_cap() {
+        let refusal = "HTTP/1.1 429 Limited\r\nretry-after: 0\r\ncontent-length: 2\r\n\r\n{}";
+        let (url, seen) = server(vec![Some(refusal.into()), Some(refusal.into()), Some(refusal.into()), Some(answer("unexpected"))]);
+        let mut login = super::super::api_key::ApiKey::parse("sk-test".into()).unwrap();
+        let mut tried = Tried::default();
+        let api = ApiRetry { name: "", deadline: None, ledger: None, epoch: None };
+        let error = send_on(&url, &mut login, "s1", b"{}", &AtomicBool::new(false), &|| false, true, &mut tried, Some(api), |_| {}).unwrap_err();
+        assert!(error.to_string().contains("total wait"));
+        assert_eq!(seen.lock().unwrap().len(), 3);
+        assert_eq!(tried.api_failures.iter().map(|f| f.retried).collect::<Vec<_>>(), [true, true, false]);
     }
 
     #[test]

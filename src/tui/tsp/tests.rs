@@ -3160,6 +3160,7 @@ fn tray_model_names_shot() {
 fn tray_billing_shot() {
     let plan = std::env::var_os("PLAN").is_some();
     let narrow = std::env::var_os("NARROW").is_some();
+    let waiting = std::env::var_os("API_WAIT").is_some();
     let mut app = App::offline(&["astra", "bob"]);
     app.tern = true;
     app.entry("semih", None, Kind::Mine, "Check the member card.".into(), String::new());
@@ -3178,6 +3179,24 @@ fn tray_billing_shot() {
     app.agents[1].status = Status::Working;
     app.hub.set_roles(vec![("astra".into(), crate::hub::Role::Reviewer)]);
     app.hub.api_spend.select_api(std::env::var_os("API").is_some());
+    if waiting {
+        app.agents[0].status = Status::Working;
+        app.agents[0].since = Some(Instant::now());
+        app.agent_event(0, crate::agents::AgentEvent::ApiAttempt(crate::agents::ApiAttempt::Discard(Some(Instant::now() + Duration::from_secs(59)))));
+    }
+    if std::env::var_os("TERMINAL").is_some() {
+        app.tern = false;
+        app.peek = Some("astra".into());
+        let backend = ratatui::backend::CrosstermBackend::new(std::io::stdout());
+        let mut term = ratatui::Terminal::new(backend).unwrap();
+        term.clear().unwrap();
+        for _ in 0..48 {
+            app.tick_api_waits();
+            term.draw(|f| app.draw(f)).unwrap();
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        return;
+    }
     let mut s = connect().expect("run in a Tern pane");
     let sf = s.open(SurfaceOptions::inline().title("Member card").role("omp.session")).unwrap();
     s.stylesheet(sf, "collab", Some(SHEET)).unwrap();

@@ -49,6 +49,8 @@ pub enum Event<'a> {
     ApiLimits(ApiLimits),
     /// Why an API response failed, for the local log only (task 1062).
     ApiFailure(Box<ApiFailure>),
+    /// A boundary from the caller's retry loop, not a service event.
+    ApiAttempt(crate::agents::ApiAttempt),
 }
 
 /// What the service said of a failed API response: the local log keeps it
@@ -117,16 +119,19 @@ impl ApiFailure {
         if code != Some("rate_limit_exceeded") && !(self.status == 429 && code.is_none() && !self.dropped.contains(&"code")) {
             return ApiRefusal::Other;
         }
-        let ApiLimits { requests, tokens, project_tokens } = self.limits;
-        let reset = match self.kind.as_deref() {
+        ApiRefusal::RateLimit(self.retry_after.max(self.reset_in(self.limits)))
+    }
+
+    pub fn reset_in(&self, limits: ApiLimits) -> Option<Duration> {
+        let ApiLimits { requests, tokens, project_tokens } = limits;
+        match self.kind.as_deref() {
             Some("requests") => requests.reset,
             Some("tokens") => tokens.reset.max(project_tokens.reset),
             _ => {
                 let limits = [requests, tokens, project_tokens];
                 limits.into_iter().filter(|l| l.remaining == Some(0)).filter_map(|l| l.reset).max().or_else(|| limits.into_iter().filter_map(|l| l.reset).max())
             }
-        };
-        ApiRefusal::RateLimit(self.retry_after.max(reset))
+        }
     }
 
     /// `text` when it is short and plain, `[A-Za-z0-9_.-]{1,64}`, as a
@@ -763,7 +768,7 @@ mod tests {
                 Event::Summary(t) => format!("summary {t}"),
                 Event::Item(i) => format!("item {}", i.get()),
                 Event::Limits(l) => format!("limits {l:?}"),
-                Event::Status(_) | Event::Code(_) | Event::ApiLimits(_) | Event::ApiFailure(_) => return,
+                Event::Status(_) | Event::Code(_) | Event::ApiLimits(_) | Event::ApiFailure(_) | Event::ApiAttempt(_) => return,
             })
         });
         (r, got)

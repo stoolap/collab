@@ -135,10 +135,18 @@ pub enum Status {
     Exited,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum ApiAttempt {
+    Begin,
+    Commit,
+    Discard(Option<Instant>),
+}
+
 pub enum AgentEvent {
     Text(String),
     /// A piece of text as it is written; the whole of it comes as `Text`.
     Delta(String),
+    ApiAttempt(ApiAttempt),
     /// What it thought before it acted, as the model sums it up.
     Thinking(String),
     ToolUse {
@@ -296,6 +304,8 @@ pub struct Agent {
     /// When what it does began, when that is not its turn: a compaction
     /// (task 1019). Until it ends, no tool takes `doing`'s place.
     pub doing_since: Option<Instant>,
+    pub api_attempt: Option<Instant>,
+    pub api_wait: Option<(Instant, u64, String)>,
     /// When the current turn began.
     pub since: Option<Instant>,
     /// The tokens its context holds, and the model's context size (0 until a
@@ -488,6 +498,8 @@ impl Agent {
             status: Status::NotStarted,
             doing: None,
             doing_since: None,
+            api_attempt: None,
+            api_wait: None,
             since: None,
             context: 0,
             window: 0,

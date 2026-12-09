@@ -886,6 +886,7 @@ impl App {
         while !self.quit {
             let was_signing_in = self.sign_in.is_some();
             self.poll_sign_in();
+            self.tick_api_waits();
             if was_signing_in && self.sign_in.is_none() {
                 caret = Some(EDITOR);
             }

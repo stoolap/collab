@@ -3741,6 +3741,43 @@ fn a_cleared_stream_stays_cleared_after_a_restart() {
 }
 
 #[test]
+fn api_attempt_lines_do_not_survive_a_restart_until_committed() {
+    use agents::ApiAttempt;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::offline(&["alice", "bob"]);
+    app.paths.data = dir.path().to_path_buf();
+    app.agent_event(0, AgentEvent::Text("previous reply".into()));
+    app.agent_event(0, AgentEvent::ApiAttempt(ApiAttempt::Begin));
+    app.agent_event(0, AgentEvent::Thinking("partial thought".into()));
+    app.agent_event(0, AgentEvent::ToolUse { id: "ws1".into(), name: "web_search".into(), input: serde_json::json!({"query":"partial query"}) });
+    app.agent_event(0, AgentEvent::Delta("partial answer".into()));
+    app.agent_event(1, AgentEvent::Text("other member".into()));
+    app.filter = Filter::Agent(0);
+    assert_eq!(app.entries.iter().filter(|e| app.visible(e) && e.attempt == AttemptLine::Pending).count(), 3);
+    for waiting in [false, true] {
+        if waiting {
+            app.agent_event(0, AgentEvent::ApiAttempt(ApiAttempt::Discard(Some(Instant::now() + Duration::from_secs(59)))));
+            assert!(activity(&app.agents[0]).contains("retry in 59s"));
+            assert_eq!(app.entries.iter().filter(|e| app.visible(e)).count(), 1);
+        }
+        app.keep().unwrap();
+        let mut next = App::offline(&["alice", "bob"]);
+        next.paths.data = dir.path().to_path_buf();
+        assert!(next.restore());
+        assert!(next.entries.iter().all(|e| !e.text.contains("partial") && !e.detail.contains("partial")));
+        assert!(next.entries.iter().any(|e| e.text == "other member"));
+        assert!(next.entries.iter().any(|e| e.text == "previous reply"));
+    }
+    app.agent_event(0, AgentEvent::ApiAttempt(ApiAttempt::Begin));
+    app.agent_event(0, AgentEvent::Delta("retry succeeded".into()));
+    app.agent_event(0, AgentEvent::Text("retry succeeded".into()));
+    app.agent_event(0, AgentEvent::ApiAttempt(ApiAttempt::Commit));
+    app.keep().unwrap();
+    let saved = std::fs::read_to_string(dir.path().join(STREAM_FILE)).unwrap();
+    assert!(saved.contains("retry succeeded") && !saved.contains("partial"));
+}
+
+#[test]
 fn a_kept_post_loses_the_old_line_of_whom_it_reached() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = App::offline(&["alice"]);

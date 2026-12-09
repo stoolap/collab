@@ -16,6 +16,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
+use std::time::Instant;
 
 use super::responses::ApiLimits;
 
@@ -52,7 +53,7 @@ struct Limits {
     api: bool,
     members: BTreeMap<String, MemberLimits>,
     /// The newest report of any member: the limits are the key's.
-    latest: Option<ApiLimits>,
+    latest: Option<(ApiLimits, Instant)>,
 }
 
 #[derive(Default)]
@@ -115,12 +116,19 @@ impl Ledger {
         (l.api && l.epoch == epoch).then(|| Attempt { epoch, revision: l.members.get(name).map_or(0, |m| m.revision) })
     }
 
+    #[cfg(test)]
     pub(crate) fn report(&self, attempt: Attempt, name: &str, model: &str, limits: ApiLimits) {
+        self.report_at(attempt, name, model, limits, Instant::now());
+    }
+
+    pub(crate) fn report_at(&self, attempt: Attempt, name: &str, model: &str, limits: ApiLimits, at: Instant) {
         let mut l = self.limits.lock().unwrap_or_else(PoisonError::into_inner);
         if !l.api || l.epoch != attempt.epoch || l.members.get(name).map_or(0, |m| m.revision) != attempt.revision {
             return;
         }
-        l.latest = Some(limits);
+        if l.latest.is_none_or(|(_, previous)| at >= previous) {
+            l.latest = Some((limits, at));
+        }
         let member = if let Some(m) = l.members.get_mut(name) { m } else { l.members.entry(name.to_owned()).or_default() };
         if let Some((_, held)) = member.report.as_mut().filter(|(current, _)| current == model) {
             *held = limits;
@@ -146,7 +154,12 @@ impl Ledger {
 
     /// The limits the newest API response said, whichever member sent it.
     pub(crate) fn latest(&self) -> Option<ApiLimits> {
-        self.limits.lock().unwrap_or_else(PoisonError::into_inner).latest
+        self.limits.lock().unwrap_or_else(PoisonError::into_inner).latest.map(|(limits, _)| limits)
+    }
+
+    pub(crate) fn latest_for(&self, epoch: Option<u64>) -> Option<(ApiLimits, Instant)> {
+        let l = self.limits.lock().unwrap_or_else(PoisonError::into_inner);
+        l.latest.filter(|_| l.api && epoch == Some(l.epoch))
     }
 }
 
