@@ -2349,6 +2349,41 @@ fn a_task_in_the_persons_review_keeps_a_button_to_its_diff_over_the_composer() {
     assert!(!dock(&app).contains("Review task"));
 }
 
+/// What the review row costs each frame on an eight-task board, with no
+/// review waiting (REVIEWS=0) or the person's one (REVIEWS=1); ITER calls.
+/// Run alone:
+/// REVIEWS=1 ITER=200000 cargo test --release review_row_cost -- --ignored --nocapture
+#[test]
+#[ignore]
+fn review_row_cost() {
+    let mut app = app();
+    let human = app.opts.human.clone();
+    let mut t = String::new();
+    for i in 1..=8 {
+        app.submit(&format!("/task Task {i}"));
+    }
+    for i in 1..=4 {
+        app.hub.write(|s| s.claim(i, "alice", &mut t)).unwrap();
+    }
+    app.hub.write(|s| s.done(1, "alice", Some("x"), Some(&human), &mut t)).unwrap();
+    if std::env::var("REVIEWS").as_deref() == Ok("1") {
+        app.reviews = in_review(&app.hub, &app.paths.root);
+        assert_eq!(app.reviews.len(), 1);
+    }
+    let mut board = String::new();
+    let _ = app.hub.board(&mut board);
+    let n: u32 = std::env::var("ITER").ok().and_then(|n| n.parse().ok()).unwrap_or(200_000);
+    let (allocs, bytes) = (crate::ALLOCS.load(std::sync::atomic::Ordering::Relaxed), crate::ALLOC_BYTES.load(std::sync::atomic::Ordering::Relaxed));
+    let start = Instant::now();
+    for _ in 0..n {
+        std::hint::black_box(app.review_row(std::hint::black_box(&board)));
+    }
+    let took = start.elapsed() / n.max(1);
+    let allocs = (crate::ALLOCS.load(std::sync::atomic::Ordering::Relaxed) - allocs) / u64::from(n.max(1));
+    let bytes = (crate::ALLOC_BYTES.load(std::sync::atomic::Ordering::Relaxed) - bytes) / u64::from(n.max(1));
+    println!("reviews {}: {took:?}, {allocs} allocations, {bytes} bytes allocated per frame", app.reviews.len());
+}
+
 #[test]
 fn a_branch_row_says_how_long_ago_short_and_a_title_without_whose() {
     let ages: Vec<_> = [-5, 30, 300, 7200, 3 * 86_400, 30 * 86_400].into_iter().map(short_age).collect();

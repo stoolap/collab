@@ -18,6 +18,26 @@
 use super::*;
 
 impl App {
+    /// A task that waits for the person's review: its done notice can be
+    /// out of view, so a row over the activity keeps the way to its Diff.
+    pub(super) fn review_row(&self, board: &str) -> Option<Node<Msg>> {
+        // most frames have no review waiting: no board scan
+        if self.panel.is_some() || self.reviews.is_empty() {
+            return None;
+        }
+        let mine = |state: &str| state.strip_suffix(self.opts.human.as_str()).is_some_and(|s| s.ends_with("in review by @"));
+        let mut row = None;
+        for (id, ..) in board.lines().filter_map(board_item).filter(|(_, state, _)| mine(state)) {
+            let Ok(id) = id.parse::<i64>() else { continue };
+            if self.reviews.iter().any(|r| r.0 == id) {
+                let review = ui::button(format!("Review task {id}")).key(format!("review{id}")).size(ui::ButtonSize::Sm).variant(ui::ButtonVariant::Primary);
+                let reviews = row.take().unwrap_or_else(|| buttons_row("reviews").role("collab.reviews").prop("justify", "end"));
+                row = Some(reviews.child(review.title(format!("Task {id} waits for your review: open its Diff")).on_click(Msg::Diff(id))));
+            }
+        }
+        row.map(Into::into)
+    }
+
     /// The transcript in `main`; the permission ask, the composer and the
     /// members' state in `dock`.
     pub(super) fn view(&self) -> View<Msg> {
@@ -435,24 +455,8 @@ impl App {
             });
             dock.push(ui::col().key("checks").role("collab.checks").children(rows).into());
         }
-        // a task that waits for the person's review: its done notice can be
-        // out of view, so a row over the activity keeps the way to its Diff
-        if self.panel.is_none() {
-            let me = format!("in review by @{}", self.opts.human);
-            let mut reviews = buttons_row("reviews").role("collab.reviews").prop("justify", "end");
-            let mut any = false;
-            for (id, ..) in board.lines().filter_map(board_item).filter(|(_, state, _)| state.ends_with(&me)) {
-                let Ok(id) = id.parse::<i64>() else { continue };
-                if self.reviews.iter().any(|r| r.0 == id) {
-                    let review =
-                        ui::button(format!("Review task {id}")).key(format!("review{id}")).size(ui::ButtonSize::Sm).variant(ui::ButtonVariant::Primary);
-                    reviews = reviews.child(review.title(format!("Task {id} waits for your review: open its Diff")).on_click(Msg::Diff(id)));
-                    any = true;
-                }
-            }
-            if any {
-                dock.push(reviews.into());
-            }
+        if let Some(reviews) = self.review_row(&board) {
+            dock.push(reviews);
         }
         // the members as tern's tray joined to the composer, under its
         // status row
