@@ -154,22 +154,24 @@ fn send_on(
         }
         // A sign-in can wait for the user. Check the plan's hold after
         // that wait, immediately before this POST.
-        let token = match api_token.take() {
-            Some(token) => token,
-            None => login.access(stop).map_err(login_error)?,
-        };
+        let token = login.access(stop).map_err(login_error)?;
         if stop.load(Ordering::Relaxed) {
             return Err(Error::Stopped);
         }
         let route = login.route();
         if let Some(api) = &api
-            && (route != Route::Api || !api.active())
+            && (route != Route::Api || !api.active() || api_token.as_ref().is_some_and(|old| old != &token))
         {
             return Err(Error::Stopped);
         }
         if route == Route::Plan && held() {
             tried.code = Some(super::USAGE_LIMIT.to_owned());
             return Err(Error::Status(429, responses::meaning(super::USAGE_LIMIT, None).unwrap_or_default()));
+        }
+        if api_token.take().is_some()
+            && let Some(f) = tried.api_failures.last_mut()
+        {
+            f.retried = true;
         }
         tried.tries += 1;
         tried.route = route;
@@ -222,9 +224,6 @@ fn send_on(
                     on(Event::ApiAttempt(ApiAttempt::Discard(None)));
                     if !api.active() || stop.load(Ordering::Relaxed) {
                         return Err(Error::Stopped);
-                    }
-                    if let Some(f) = failure {
-                        f.retried = true;
                     }
                     api_retries += 1;
                     api_waited += delay;
@@ -3590,6 +3589,31 @@ pub(super) mod tests {
         assert!(!api.active());
         api.deadline = None;
         assert_eq!(api.delay(None, &failure, now), Some(Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn api_rate_retry_revalidates_the_saved_key_before_sending() {
+        use super::super::{api_key, auth};
+        let home = tempfile::tempdir().unwrap();
+        super::super::models::HOME.set(Some(home.path().to_owned()));
+        let key = api_key::ApiKey::parse("test-only-key".into()).unwrap();
+        api_key::Saved { key, models: None }.write(home.path()).unwrap();
+        let refusal = "HTTP/1.1 429 Limited\r\nretry-after: 0\r\ncontent-length: 2\r\n\r\n{}";
+        let (url, seen) = server(vec![Some(refusal.into()), Some(answer("unexpected retry"))]);
+        let hub = std::sync::Arc::new(crate::hub::Hub::new(db()).unwrap());
+        hub.openai_selection.lock().unwrap().test_api = Some(auth::TestApi { url: url.clone(), home: home.path().to_owned(), env: None });
+        let mut login = auth::effective(Some(&hub)).unwrap().1.unwrap();
+        let api = ApiRetry { name: "", deadline: None, ledger: Some(&hub.api_spend), epoch: login.api_epoch() };
+        let mut tried = Tried::default();
+        let error = send_on(&url, &mut *login, "s1", b"{}", &AtomicBool::new(false), &|| false, true, &mut tried, Some(api), |event| {
+            if matches!(event, Event::ApiAttempt(ApiAttempt::Discard(Some(_)))) {
+                assert!(api_key::Saved::remove(home.path()).unwrap());
+            }
+        })
+        .unwrap_err();
+        assert!(error.to_string().contains("credential changed"));
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        assert!(!tried.api_failures[0].retried);
     }
 
     #[test]

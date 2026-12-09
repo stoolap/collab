@@ -3778,6 +3778,26 @@ fn api_attempt_lines_do_not_survive_a_restart_until_committed() {
 }
 
 #[test]
+fn api_failed_attempt_does_not_shorten_the_full_saved_stream() {
+    use agents::ApiAttempt;
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::offline(&["alice"]);
+    app.paths.data = dir.path().to_path_buf();
+    for i in 0..KEPT {
+        app.agent_event(0, AgentEvent::Text(format!("saved {i}")));
+    }
+    app.agent_event(0, AgentEvent::ApiAttempt(ApiAttempt::Begin));
+    app.agent_event(0, AgentEvent::Delta("partial".into()));
+    app.agent_event(0, AgentEvent::ApiAttempt(ApiAttempt::Discard(None)));
+    app.keep().unwrap();
+    let mut next = App::offline(&["alice"]);
+    next.paths.data = dir.path().to_path_buf();
+    assert!(next.restore());
+    assert_eq!(next.entries.iter().filter(|e| e.text.starts_with("saved ")).count(), KEPT);
+    assert!(next.entries.iter().any(|e| e.text == "saved 0"));
+}
+
+#[test]
 fn a_kept_post_loses_the_old_line_of_whom_it_reached() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = App::offline(&["alice"]);

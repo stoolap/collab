@@ -2378,8 +2378,9 @@ impl App {
         std::fs::write(self.paths.data.join(SENT_FILE), serde_json::to_string(&self.sent)?)?;
         let mut out = String::new();
         // a subagent's steps go with its sheet
-        let from = self.entries.len().saturating_sub(KEPT);
-        for (i, e) in self.entries.iter().enumerate().skip(from).filter(|(_, e)| e.under.is_empty() && e.attempt == AttemptLine::Kept) {
+        let kept = |e: &Entry| e.under.is_empty() && e.attempt == AttemptLine::Kept;
+        let from = self.entries.iter().enumerate().rev().filter(|(_, e)| kept(e)).nth(KEPT - 1).map_or(0, |(i, _)| i);
+        for (i, e) in self.entries.iter().enumerate().skip(from).filter(|(_, e)| kept(e)) {
             let kept = Kept {
                 at: e.at.clone(),
                 who: e.who.clone(),
