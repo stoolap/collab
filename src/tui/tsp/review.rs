@@ -1,0 +1,746 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! Review in tern: the Diff, Plan and Branch panels, their notes, and a
+//! review's buttons.
+
+use super::*;
+
+/// The tasks in review, each with what its commit (the one done, else the
+/// owner's branch) changes against the main checkout. Runs git: read with
+/// `stale`, not on every frame.
+pub(super) fn in_review(hub: &crate::hub::Hub, root: &std::path::Path) -> Vec<(i64, String, String)> {
+    let mut board = String::new();
+    let _ = hub.board(&mut board);
+    let mut out = Vec::new();
+    for (id, state, _) in board.lines().filter_map(board_item) {
+        let (Ok(id), Some((owner, _))) = (id.parse::<i64>(), state.split_once(", in review")) else { continue };
+        // done with no commit: in review, with no change to show (task 988)
+        if hub.write(|s| s.no_commit(id)).unwrap_or(false) {
+            out.push((id, "HEAD".into(), String::new()));
+            continue;
+        }
+        let commit = hub.done_at(id).unwrap_or_else(|| format!("collab/{}", owner.trim_start_matches('@')));
+        let stat = crate::server::git(root, &["diff", "--numstat", &format!("HEAD...{commit}")]).map(|o| numstat(&o)).unwrap_or_default();
+        out.push((id, commit, stat));
+    }
+    out
+}
+
+impl App {
+    /// Every 15 s, on either screen: whether a newer collab waits, the main
+    /// checkout's branch, the members' branches and the tasks in review.
+    /// git runs on a thread of its own, one at a time, so the screen never
+    /// waits on it; Ev::Git brings what it read.
+    pub(in crate::tui) fn refresh_git(&mut self) {
+        self.head = head(&self.paths.root);
+        let (root, hub) = (self.paths.root.clone(), self.hub.clone());
+        let names: Vec<String> = self.agents.iter().filter(|a| !a.removed).map(|a| a.name.clone()).collect();
+        let read = move || Ev::Git(stale(&root), super::super::branches(&root, &names), in_review(&hub, &root));
+        match self.tx.clone() {
+            Some(tx) if !self.reading_git => {
+                self.reading_git = true;
+                let _ = thread::Builder::new().name("git".into()).spawn(move || {
+                    let _ = tx.send(read());
+                });
+            }
+            Some(_) => {}
+            None => self.handle(read()),
+        }
+    }
+
+    /// Task `id`'s change for the Diff panel, a file at a time: read from
+    /// git once, as it opens.
+    pub(in crate::tui) fn open_diff(&mut self, id: i64) {
+        let Some((_, commit, _)) = self.reviews.iter().find(|r| r.0 == id) else { return };
+        let out = crate::server::git(&self.paths.root, &["diff", &format!("HEAD...{commit}")]).unwrap_or_default();
+        // notes on an earlier done of it: its lines are others now
+        self.notes.retain(|x| x.task != id || x.commit == *commit);
+        self.diff = Some((Some(id), format!("task {id}"), split_diff(&out), 0));
+        self.panel = Some((Panel::Diff, 0));
+    }
+
+    /// A line of a task's diff picked: a note on it is written in the
+    /// panel's field, the composer's draft put aside meanwhile. A hunk's
+    /// head takes none.
+    pub(in crate::tui) fn note_on(&mut self, row: usize) {
+        let Some((Some(_), _, files, pick)) = &self.diff else { return };
+        if !files.get(*pick).is_some_and(|(_, patch, _)| patch_rows(patch).get(row).is_some_and(|r| r.1.is_some())) {
+            return;
+        }
+        self.note_at(row);
+    }
+
+    /// A note on row `row` is written in the open panel's field, the
+    /// composer's draft put aside meanwhile.
+    pub(in crate::tui) fn note_at(&mut self, row: usize) {
+        let draft = match self.noting.take() {
+            Some((_, draft)) => draft,
+            None => self.input.text().to_owned(),
+        };
+        self.input.clear();
+        self.noting = Some((row, draft));
+    }
+
+    /// Enter in the note's field: the note goes on its line, for the
+    /// task's next /review; the draft comes back.
+    pub(in crate::tui) fn add_note(&mut self) {
+        let text = self.input.text().trim().to_owned();
+        // a plan's row: its notes in row order
+        if let (Some((Panel::Plan, _)), Some((row, _)), Some((_, notes))) = (self.panel, &self.noting, &mut self.plan) {
+            if !text.is_empty() {
+                let at = notes.partition_point(|n| n.0 <= *row);
+                notes.insert(at, (*row, text));
+            }
+            return self.drop_note();
+        }
+        if let (Some((row, _)), Some((Some(task), _, files, pick))) = (&self.noting, &self.diff)
+            && let Some((path, patch, _)) = files.get(*pick)
+            && let Some((mark, Some(n), _)) = patch_rows(patch).get(*row).cloned()
+            && !text.is_empty()
+            // a task no longer in review takes no note: its /review would drop it
+            && let Some(commit) = self.reviews.iter().find(|r| r.0 == *task).map(|r| r.1.clone())
+        {
+            let at = if mark == '-' { format!("{path}:{n} (a line taken out)") } else { format!("{path}:{n}") };
+            self.notes.push(super::super::DiffNote { task: *task, commit, path: path.clone(), row: *row, at, text });
+        }
+        self.drop_note();
+    }
+
+    /// Review on plan post `i`: the Plan panel, with the notes written on
+    /// it before; another plan's go.
+    pub(in crate::tui) fn open_plan(&mut self, i: usize) {
+        if self.plan.as_ref().is_none_or(|p| p.0 != i) {
+            self.plan = Some((i, Vec::new()));
+        }
+        self.panel = Some((Panel::Plan, 0));
+    }
+
+    /// Under a plan, or the notice that it waits: Approve at once while
+    /// the person has not answered it (semih #6493), Review to note its rows.
+    pub(super) fn plan_buttons(&self, p: usize) -> Node<Msg> {
+        let review = ui::button("Review").key("review").size(ui::ButtonSize::Sm).on_click(Msg::Plan(p));
+        let row = buttons_row("plan");
+        if self.plan_waiting(p) {
+            // tern's own approval card, as a member's permission ask has
+            // (tern docs elements/work): Send back opens the plan for a note
+            let e = &self.entries[p];
+            let ask = ui::node("tool")
+                .key("approve")
+                .prop("name", "plan")
+                .prop("title", format!("@{}'s plan #{}", e.who, e.post))
+                .prop("status", "ask")
+                .prop("confirm", "card")
+                .prop("ask", serde_json::json!({ "allow": "Approve", "deny": "Send back", "always": false }))
+                .on_action("allow", Msg::PlanApprove(p))
+                .on_action("deny", Msg::Plan(p));
+            return ui::col().key("plan").child(ask).child(row.child(review)).into();
+        }
+        let answered = self.entries.iter().any(|x| x.kind == Kind::Mine && answers(&x.detail) == Some(self.entries[p].post));
+        let row = if answered {
+            row
+        } else {
+            row.child(ui::button("Approve").key("approve").variant(ui::ButtonVariant::Primary).size(ui::ButtonSize::Sm).on_click(Msg::PlanApprove(p)))
+        };
+        row.child(review).into()
+    }
+
+    /// Plan entry `p` is for the person, so it has Approve and Review:
+    /// collab's plan.user notice said it waits for them, or it names them
+    /// or answers theirs. A plan among members has none (plan #9215).
+    pub(in crate::tui) fn plan_for_person(&self, p: usize) -> bool {
+        let e = &self.entries[p];
+        let mut named = false;
+        // as the hub addresses: a name in a quote or code is an example
+        crate::hub::for_each_addressed(&e.text, |m| named |= m == self.opts.human);
+        self.waiting_plans.contains(&e.post) || named || self.answers_mine(&e.text)
+    }
+
+    /// Plan entry `p` waits for the person: collab's plan.user notice said
+    /// so, not a mention of them, and they have not answered it yet.
+    pub(in crate::tui) fn plan_waiting(&self, p: usize) -> bool {
+        let e = &self.entries[p];
+        self.waiting_plans.contains(&e.post)
+            && e.post > 0
+            && e.text.starts_with("[plan] ")
+            && !self.entries.iter().any(|x| x.kind == Kind::Mine && answers(&x.detail) == Some(e.post))
+    }
+
+    /// The Plan panel's verdict: one post to the plan's author answering
+    /// it, each noted row quoted with its note; Send back needs a note.
+    pub(in crate::tui) fn plan_verdict(&mut self, ok: bool) {
+        // a note written but not yet added goes with them
+        if self.noting.is_some() {
+            self.add_note();
+        }
+        let Some((i, notes)) = self.plan.take_if(|p| ok || !p.1.is_empty()) else { return };
+        // one from plan mode approved already, whose author went on with
+        // it: not approved again (bob, semih #8457)
+        let post = self.entries[i].post;
+        if let Ok(Some((author, ..))) = self.hub.write(|s| s.plan(post)).map(|p| p.filter(|p| p.1 == "plan.approved")) {
+            self.panel = None;
+            self.drop_note();
+            return self.info(format!("plan #{post} is approved already: @{author} left plan mode with it"));
+        }
+        let e = &self.entries[i];
+        let rows = plan_rows(&e.detail);
+        let mut text = format!("@{} re://{}", e.who, e.post);
+        if ok {
+            text.push_str(if notes.is_empty() { " approved." } else { " approved, with notes:" });
+        }
+        for (row, note) in &notes {
+            let quoted: String = rows.get(*row).into_iter().flat_map(|r| r.lines()).map(|l| format!("> {l}\n")).collect();
+            text.push_str(&format!("\n\n{quoted}{note}"));
+        }
+        // a plan from plan mode: approved, its author leaves plan mode
+        let text = self.plan_answer(post, ok, text);
+        self.panel = None;
+        self.drop_note();
+        self.submit(&text);
+    }
+
+    /// The Plan panel: the plan's rows, a click on one writes a note on
+    /// it, shown under it; Approve and Send back answer it.
+    pub(super) fn plan_panel(&self) -> Option<Node<Msg>> {
+        let (i, notes) = self.plan.as_ref()?;
+        let e = &self.entries[*i];
+        let mut items: Vec<Node<Msg>> = Vec::new();
+        for (n, row) in plan_rows(&e.detail).into_iter().enumerate() {
+            let label = match row.trim_start().starts_with("```") {
+                // a code block's lines, not its fences
+                true => vec![Span::new(row.lines().filter(|l| !l.trim_start().starts_with("```")).collect::<Vec<_>>().join("\n")).style(ui::Token::Code)],
+                false => md_spans(&row),
+            };
+            items.push(ui::item(label).key(format!("l{n}")).on_click(Msg::PlanLine(n)).into());
+            for (k, (_, note)) in notes.iter().filter(|x| x.0 == n).enumerate() {
+                items.push(ui::item(note.clone()).key(format!("n{n}.{k}")).disabled(true).prop("icon", "pen").prop("tone", "warning").into());
+            }
+        }
+        let mut lines = ui::list().key("lines").prop("grow", 1).children(items);
+        if let Some((row, _)) = self.noting {
+            lines = lines.selected(format!("layer.plan.body.lines.l{row}"));
+        }
+        let mut body = ui::col().key("body").prop("grow", 1).gap(ui::Gap::Md).child(lines);
+        if let Some((row, _)) = self.noting {
+            let field = ui::editor()
+                .key("note")
+                .text(self.input.text().to_owned())
+                .cursor(self.input.text()[..self.input.cursor()].encode_utf16().count())
+                .placeholder(format!("A note on line {}: Enter adds it, Esc drops it", row + 1))
+                .variant(ui::InputVariant::Field)
+                .max_lines(4u32)
+                .sendable(true)
+                .on_send(|t| Msg::Send(t.to_owned()))
+                .on_edit(|e| Msg::Edit(e.from, e.to, e.text.clone(), e.cursor, e.len));
+            body = body.child(field);
+        }
+        let with = match notes.len() {
+            0 => String::new(),
+            1 => " · 1 note".to_owned(),
+            n => format!(" · {n} notes"),
+        };
+        let acts = buttons_row("acts")
+            .child(ui::button(format!("Approve{with}")).key("ok").on_click(Msg::PlanVerdict(true)))
+            .child(ui::button(format!("Send back{with}")).key("back").disabled(notes.is_empty()).on_click(Msg::PlanVerdict(false)));
+        Some(
+            ui::overlay()
+                .key("plan")
+                .head(format!("Plan · @{} · #{}", e.who, e.post))
+                .size(ui::OverlaySize::Full)
+                .modal(true)
+                .prop("actions", serde_json::json!({"outside": "close"}))
+                .on_action("close", Msg::ClosePanel)
+                .child(body.child(acts))
+                .end(close_x())
+                .into(),
+        )
+    }
+
+    /// Esc in the note's field, or the panel closed: no note, the draft back.
+    pub(in crate::tui) fn drop_note(&mut self) {
+        if let Some((_, draft)) = self.noting.take() {
+            self.input.set(draft);
+        }
+    }
+
+    /// The branch seg's click: the Branch panel, read from git once as it
+    /// opens; or none when it already shows.
+    pub(in crate::tui) fn open_branch(&mut self) {
+        if self.panel.is_some_and(|(p, _)| p == Panel::Branch) {
+            self.panel = None;
+            return;
+        }
+        let out = crate::server::git(&self.paths.root, &["log", "-20", "--format=%H%x1f%h%x1f%an%x1f%ct%x1f%s"]).unwrap_or_default();
+        let mut full = Vec::new();
+        let mut commits: Vec<super::super::Commit> = out
+            .lines()
+            .filter_map(|l| {
+                let mut f = l.splitn(5, '\x1f').map(str::to_owned);
+                full.push(f.next()?);
+                Some([f.next()?, f.next()?, f.next()?, f.next()?])
+            })
+            .collect();
+        // whose each is: every git author is the person, but collab's merge
+        // notices say whose branch brought which commits
+        let mut merges = Vec::new();
+        let _ = self.hub.write(|s| s.merges(40, &mut merges));
+        let mut left = commits.len();
+        for (m, about) in &merges {
+            if left == 0 {
+                break;
+            }
+            // whose, from what it is about; from its text before collab kept that
+            let Some((who, range)) = m
+                .strip_prefix("merged collab/")
+                .and_then(|r| r.split_once(" into "))
+                .and_then(|(w, r)| Some((about.actor.as_deref().unwrap_or(w), r.split_once(" (")?.1.split_once(')')?.0)))
+            else {
+                continue;
+            };
+            let brought = crate::server::git(&self.paths.root, &["rev-list", range]).unwrap_or_default();
+            let mut listed = false;
+            for h in brought.lines() {
+                if let Some(i) = full.iter().position(|f| f == h) {
+                    listed = true;
+                    if !commits[i][1].starts_with('@') {
+                        commits[i][1] = format!("@{who}");
+                        left -= 1;
+                    }
+                }
+            }
+            // a merge older than every listed commit: the rest are older still,
+            // even with a commit no merge brought among them
+            if !listed && !brought.is_empty() {
+                break;
+            }
+        }
+        // what each member changed and did not commit yet
+        let dirty = self
+            .agents
+            .iter()
+            .filter(|a| !a.removed)
+            .filter_map(|a| Some((a.name.clone(), crate::server::git(&a.dir, &["status", "--porcelain"])?.lines().count())))
+            .collect();
+        // the main checkout's own state in the head
+        let status = crate::server::git(&self.paths.root, &["status", "--porcelain=v2", "--branch"]).unwrap_or_default();
+        self.log = Some((commits, dirty, checkout_state(&self.head, &status)));
+        // whose each pull request is: on GitHub every one is the person's
+        let mut said = Vec::new();
+        let _ = self.hub.write(|s| s.prs(20, &mut said));
+        self.prs = said
+            .into_iter()
+            .filter_map(|(body, at, about)| {
+                let (who, rest) = body.strip_prefix('@')?.split_once(" opened PR #")?;
+                let who = about.actor.as_deref().unwrap_or(who);
+                let (n, url) = rest.split_once(": ")?;
+                // unix seconds, said short as the commits' are
+                let when = at.map_or(String::new(), |t| t.timestamp().to_string());
+                Some([n.to_owned(), who.to_owned(), url.to_owned(), when])
+            })
+            .collect();
+        // each one's title and state from gh, in the background: one merged or
+        // closed is not read again, nor one still being read; each shows as
+        // soon as it is read; without gh the rows stay as they are
+        let urls: Vec<String> =
+            self.prs.iter().map(|p| p[2].clone()).filter(|u| !self.pr_reading.contains(u) && self.pr_seen.get(u).is_none_or(|(_, s)| s == "OPEN")).collect();
+        if let Some(tx) = self.tx.clone().filter(|_| !urls.is_empty()) {
+            self.pr_reading.extend(urls.iter().cloned());
+            let root = self.paths.root.clone();
+            let _ = std::thread::Builder::new().name("prs".into()).spawn(move || {
+                for url in urls {
+                    let read = std::process::Command::new("gh")
+                        .args(["pr", "view", &url, "--json", "title,state", "--jq", r#".state + "\t" + .title"#])
+                        .current_dir(&root)
+                        .output()
+                        .ok()
+                        .filter(|o| o.status.success())
+                        .and_then(|o| {
+                            let out = String::from_utf8(o.stdout).ok()?;
+                            let (state, title) = out.trim_end().split_once('\t')?;
+                            Some((title.to_owned(), state.to_owned()))
+                        });
+                    let _ = tx.send(Ev::Pr(url, read));
+                }
+            });
+        }
+        self.panel = Some((Panel::Branch, 0));
+        // the first member's change in the preview, as the picker opens on it
+        self.branch_all = false;
+        let first = self.agents.iter().find(|a| !a.removed).map(|a| format!("m:{}", a.name)).unwrap_or_default();
+        self.pick_branch_row(&first);
+    }
+
+    /// A row picked in the Branch picker: a member's or a commit's change
+    /// read once into the preview; a pull request's summary needs none;
+    /// "c:more" lists every commit.
+    pub(in crate::tui) fn pick_branch_row(&mut self, id: &str) {
+        if id == "c:more" {
+            self.branch_all = true;
+            return;
+        }
+        self.branch_pick = id.to_owned();
+        let out = if let Some(name) = id.strip_prefix("m:") {
+            let Some(a) = self.agents.iter().find(|a| a.name == name && !a.removed) else { return };
+            let main = crate::server::git(&self.paths.root, &["rev-parse", "HEAD"]).unwrap_or_default();
+            let base = crate::server::git(&a.dir, &["merge-base", &main, "HEAD"]).unwrap_or(main);
+            let mut out = crate::server::git(&a.dir, &["diff", &base]).unwrap_or_default();
+            // its new files not added yet too, as its row counts them;
+            // --no-index exits 1 on a difference, so git() would drop it;
+            // -z: a name as it is, not quoted
+            for path in
+                crate::server::git(&a.dir, &["ls-files", "-z", "--others", "--exclude-standard"]).unwrap_or_default().split('\0').filter(|p| !p.is_empty())
+            {
+                if let Ok(o) = std::process::Command::new("git").arg("-C").arg(&a.dir).args(["diff", "--no-index", "--", "/dev/null", path]).output() {
+                    out.push('\n');
+                    out.push_str(&String::from_utf8_lossy(&o.stdout));
+                }
+            }
+            out
+        } else if let Some(hash) = id.strip_prefix("c:") {
+            crate::server::git(&self.paths.root, &["show", "--format=", hash]).unwrap_or_default()
+        } else {
+            String::new()
+        };
+        self.diff = Some((None, id.to_owned(), split_diff(&out), 0));
+    }
+
+    /// The Branch panel, as tern's picker: the
+    /// members' branches, the main checkout's last commits (the first few,
+    /// "N more" for the rest) and the pull requests members opened, each a
+    /// row of an avatar or icon, badges for its state and aligned columns
+    /// for whose and when; the picked one's change, or a pull request's
+    /// summary, in the preview beside; Merge for a branch that waits.
+    pub(super) fn branch_picker(&self) -> Node<Msg> {
+        use std::collections::BTreeMap;
+        use ui::{BadgeSpec, OrderEntry, PickerAction, PickerColumn, PickerItem, Tone};
+        let (commits, dirty, head) = match &self.log {
+            Some((c, d, h)) => (c.as_slice(), Some(d), h.as_str()),
+            None => (&[][..], None, self.head.as_str()),
+        };
+        let now = chrono::Utc::now().timestamp();
+        let age = |at: &str| at.parse::<i64>().map_or(String::new(), |t| short_age(now - t));
+        let badge = |text: String, tone: Tone| BadgeSpec::new(text).tone(tone);
+        let facts = |pairs: &[(&str, String)]| -> BTreeMap<String, serde_json::Value> {
+            pairs.iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| ((*k).to_owned(), serde_json::json!(v))).collect()
+        };
+        let ready = self.hub.ready();
+        let mut items = Vec::new();
+        let mut order = Vec::new();
+        // the members' branches: what each did, ahead and behind, not committed, ready
+        let members: Vec<_> = self.agents.iter().filter(|a| !a.removed).collect();
+        order.push(OrderEntry::Group { group: "members".into(), label: "Members".into(), count: Some(members.len() as u64) });
+        let mut board = String::new();
+        let _ = self.hub.board(&mut board);
+        let tasks: Vec<_> = board.lines().filter_map(board_item).collect();
+        for a in members {
+            let id = format!("m:{}", a.name);
+            let me = format!("@{}", a.name);
+            let mut item = PickerItem::new(&id, me.clone());
+            // what it works on, not its branch, which is its tooltip:
+            // the task it holds, else the one it reviews
+            let held: Vec<_> = tasks.iter().filter(|(_, state, _)| state.split([' ', ',']).next() == Some(me.as_str())).collect();
+            let reviews = tasks.iter().find(|(_, state, _)| state.ends_with(&format!("in review by {me}")));
+            let holds = held.first();
+            item.detail = Some(
+                match (holds, reviews) {
+                    // more than one: how many more
+                    (Some((n, _, title)), _) if held.len() > 1 => format!("task {n} · {} +{}", part_of(title).1, held.len() - 1),
+                    (Some((n, _, title)), _) => format!("task {n} · {}", part_of(title).1),
+                    (None, Some((n, state, _))) => format!("reviews task {n} of {}", state.split(',').next().unwrap_or_default()),
+                    (None, None) => "no task".into(),
+                }
+                .into(),
+            );
+            // the tooltip: its branch, then each task it holds and the one it
+            // reviews in full, as a narrow row cuts the detail short
+            let mut tip = format!("collab/{}", a.name);
+            for (n, _, title) in &held {
+                tip.push_str(&format!("\ntask {n} · {}", part_of(title).1));
+            }
+            if let Some((n, state, _)) = reviews {
+                tip.push_str(&format!("\nreviews task {n} of {}", state.split(',').next().unwrap_or_default()));
+            }
+            item.title = Some(tip);
+            if let Some((_, by)) = holds.and_then(|(_, state, _)| state.split_once(", in review by ")) {
+                item.badges.push(badge(format!("review {by}"), Tone::Info));
+            }
+            // one it holds and one it reviews: the review as a badge
+            if let (Some(_), Some((n, _, _))) = (holds, reviews) {
+                item.badges.push(badge(format!("reviews {n}"), Tone::Info));
+            }
+            item.mark = Some(serde_json::json!({"text": a.name, "seed": a.name}));
+            let (ahead, behind) = self.branches.get(&a.name).copied().unwrap_or_default();
+            if ahead > 0 {
+                item.badges.push(badge(format!("↑{ahead}"), Tone::Success));
+            }
+            if behind > 0 {
+                item.badges.push(badge(format!("↓{behind}"), Tone::Warning));
+            }
+            if let Some(&n) = dirty.and_then(|d| d.get(&a.name)).filter(|&&n| n > 0) {
+                item.badges.push(badge(format!("{n} edited"), Tone::Warning));
+            }
+            if ready.iter().any(|(n, _)| *n == a.name) {
+                item.badges.push(badge("ready".into(), Tone::Success));
+            }
+            if item.badges.is_empty() {
+                // a state, not whose: by its name, not in the who column
+                item.badges.push(badge("up to date".into(), Tone::Muted));
+            }
+            order.push(OrderEntry::Item(id));
+            items.push(item);
+        }
+        // the main checkout's last commits: whose, which task, how long ago
+        order.push(OrderEntry::Group { group: "commits".into(), label: "Recent commits".into(), count: Some(commits.len() as u64) });
+        let shown = if self.branch_all { commits.len() } else { commits.len().min(COMMITS_SHOWN) };
+        for [hash, who, when, subject] in &commits[..shown] {
+            let id = format!("c:{hash}");
+            let (subject, task) = commit_parts(subject);
+            let mut item = PickerItem::new(&id, subject);
+            item.icon = Some("git-commit".into());
+            item.facts = facts(&[("who", task.map_or(who.clone(), |t| format!("{who} · {t}"))), ("when", age(when))]);
+            item.title = Some(hash.clone());
+            order.push(OrderEntry::Item(id));
+            items.push(item);
+        }
+        if shown < commits.len() {
+            let mut more = PickerItem::new("c:more", format!("{} more", commits.len() - shown));
+            more.icon = Some("chevron-down".into());
+            order.push(OrderEntry::Item("c:more".into()));
+            items.push(more);
+        }
+        // the pull requests members opened, out on GitHub: last
+        if !self.prs.is_empty() {
+            order.push(OrderEntry::Group { group: "prs".into(), label: "Pull requests".into(), count: Some(self.prs.len() as u64) });
+        }
+        for [n, who, url, when] in &self.prs {
+            let id = format!("p:{n}");
+            let (title, state) = self.pr_seen.get(url).map_or((String::new(), String::new()), |(t, s)| (pr_title(t, who), s.to_lowercase()));
+            let mut item = PickerItem::new(&id, if title.is_empty() { format!("#{n}") } else { format!("#{n} {title}") });
+            item.icon = Some("git-pull-request".into());
+            if !state.is_empty() {
+                let tone = match state.as_str() {
+                    "open" => Tone::Success,
+                    "merged" => Tone::Accent,
+                    _ => Tone::Error,
+                };
+                item.badges.push(badge(state, tone));
+            }
+            item.facts = facts(&[("who", format!("@{who}")), ("when", age(when))]);
+            item.title = Some(url.clone());
+            order.push(OrderEntry::Item(id));
+            items.push(item);
+        }
+        let columns = vec![
+            PickerColumn { id: "who".into(), priority: Some(2.0), ..Default::default() },
+            PickerColumn { id: "when".into(), format: Some(ui::ColumnFormat::Dim), priority: Some(1.0), min: Some(3), ..Default::default() },
+        ];
+        // Merge for a branch that waits for it, GitHub for a pull request
+        let mut actions = Vec::new();
+        if let Some(name) = self.branch_pick.strip_prefix("m:").filter(|n| ready.iter().any(|(r, _)| r == n)) {
+            actions.push(PickerAction { id: "merge".into(), label: Some(format!("Merge @{name}")), primary: Some(true), ..Default::default() });
+        }
+        let (name, state) = head.split_once(" · ").unwrap_or((head, ""));
+        ui::picker()
+            .key("branch")
+            // collab.css gives its preview, the code read there, half the sheet
+            .role("collab.branch")
+            .size(ui::PickerSize::Lg)
+            .preview(ui::PickerPreview::Side)
+            .title(name.to_owned())
+            .subtitle(state.to_owned())
+            .icon("git-branch")
+            .noun("rows")
+            .items(items)
+            .order(order)
+            .columns(columns)
+            .selected(self.branch_pick.clone())
+            .actions(actions)
+            .on_select(|id| Msg::BranchPick(id.to_owned()))
+            .on_activate(|id| Msg::BranchPick(id.to_owned()))
+            .on_action("merge", Msg::BranchMerge)
+            .on_action("close", Msg::ClosePanel)
+            .child(self.branch_preview())
+            .into()
+    }
+
+    /// The Branch picker's preview: the picked branch's or commit's change,
+    /// file by file, or a pull request's summary with its link.
+    fn branch_preview(&self) -> Node<Msg> {
+        if let Some(n) = self.branch_pick.strip_prefix("p:") {
+            let Some([_, who, url, _]) = self.prs.iter().find(|p| p[0] == n) else { return ui::empty("").key("none").into() };
+            let (title, state) = self.pr_seen.get(url).map_or((String::new(), String::new()), |(t, s)| (pr_title(t, who), s.to_lowercase()));
+            return ui::col()
+                .key("pr")
+                .gap(ui::Gap::Sm)
+                .child(ui::text(ui::span(format!("#{n} {title}")).style(ui::Token::Strong)).key("title"))
+                .child(ui::text(if state.is_empty() { format!("@{who}") } else { format!("@{who} · {state}") }).key("who"))
+                .child(ui::text(ui::span(url.clone()).href(url.clone())).key("url"))
+                .into();
+        }
+        let files = self.diff.as_ref().map_or(&[][..], |d| d.2.as_slice());
+        if files.is_empty() {
+            let what = if self.branch_pick.starts_with("m:") { "Nothing changed against the main checkout" } else { "This commit changes no file" };
+            return ui::empty(what).key("none").into();
+        }
+        // each file's name over its change
+        let diffs = files.iter().enumerate().map(|(i, (path, patch, lines))| {
+            let name = ui::text(vec![ui::span(path.clone()).style(ui::Token::Path), ui::span(format!("  {lines}")).style(ui::Token::Dim)]).key("name");
+            ui::col().key(i).gap(ui::Gap::Sm).child(name).child(ui::diff().key("d").text(patch.clone()).path(path.clone()))
+        });
+        ui::scroll().key("files").child(ui::col().key("list").gap(ui::Gap::Md).children(diffs)).into()
+    }
+
+    /// The Diff panel: the files at the left with their +/− lines, the
+    /// picked one's diff at the right, Approve and Send back under them.
+    pub(super) fn diff_panel(&self) -> Option<Node<Msg>> {
+        let (id, head, files, pick) = self.diff.as_ref()?;
+        let items = files.iter().enumerate().map(|(n, (path, _, lines))| {
+            let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+            ui::item(name.to_owned()).key(n).detail(dir.to_owned()).value(lines.clone())
+        });
+        let list = ui::list()
+            .key("files")
+            .selected(format!("layer.diff.body.split.files.{pick}"))
+            .children(items)
+            .on_select(|s| Msg::DiffFile(s.rsplit('.').next().and_then(|n| n.parse().ok()).unwrap_or(0)));
+        let shown: Node<Msg> = match (files.get(*pick), *id) {
+            // a task in review's lines, as omp's code review: a click on
+            // one writes a note on it, shown under it
+            (Some((path, patch, _)), Some(task)) => {
+                let mut items: Vec<Node<Msg>> = Vec::new();
+                for (n, (mark, num, text)) in patch_rows(patch).into_iter().enumerate() {
+                    let Some(num) = num else {
+                        items.push(ui::item(vec![Span::new(text).style("mono")]).key(format!("r{n}")).disabled(true).prop("tone", "info").into());
+                        continue;
+                    };
+                    let tone = match mark {
+                        '+' => "toolDiffAdded mono",
+                        '-' => "toolDiffRemoved mono",
+                        _ => "toolDiffContext mono",
+                    };
+                    let label = vec![Span::new(format!("{mark} ")).style(tone), Span::new(text).style("mono")];
+                    // its own click: the list's select reaches collab only with the next key
+                    items.push(
+                        ui::item(label).key(format!("l{n}")).value(vec![Span::new(num.to_string()).style("muted mono")]).on_click(Msg::DiffLine(n)).into(),
+                    );
+                    for note in self.notes.iter().filter(|x| x.task == task && x.path == *path && x.row == n) {
+                        items.push(
+                            ui::item(note.text.clone()).key(format!("n{n}.{}", items.len())).disabled(true).prop("icon", "pen").prop("tone", "warning").into(),
+                        );
+                    }
+                }
+                let mut lines = ui::list().key("lines").role("omp.review.diff").prop("grow", 1).children(items);
+                if let Some((row, _)) = self.noting {
+                    lines = lines.selected(format!("layer.diff.body.split.lines.l{row}"));
+                }
+                lines.into()
+            }
+            (Some((path, patch, _)), None) => {
+                ui::scroll().key("patch").prop("grow", true).child(ui::diff().key("d").text(patch.clone()).path(path.clone())).into()
+            }
+            (None, _) => ui::empty("No change against the main checkout").key("none").into(),
+        };
+        let split = ui::split().key("split").dir(ui::SplitDir::Row).sizes(vec![0.28, 0.72]).prop("grow", 1).child(list).child(shown);
+        let mut body = ui::col().key("body").prop("grow", 1).gap(ui::Gap::Md).child(split);
+        // the note on the line picked, Enter adds it
+        if let (Some((row, _)), Some((path, patch, _))) = (&self.noting, files.get(*pick)) {
+            let at = patch_rows(patch).get(*row).and_then(|r| r.1).map_or(String::new(), |n| format!("{path}:{n}"));
+            let field = ui::editor()
+                .key("note")
+                .text(self.input.text().to_owned())
+                .cursor(self.input.text()[..self.input.cursor()].encode_utf16().count())
+                .placeholder(format!("A note on {at}: Enter adds it, Esc drops it"))
+                .variant(ui::InputVariant::Field)
+                .max_lines(4u32)
+                .sendable(true)
+                .on_send(|t| Msg::Send(t.to_owned()))
+                .on_edit(|e| Msg::Edit(e.from, e.to, e.text.clone(), e.cursor, e.len));
+            body = body.child(field);
+        }
+        // a task in review's verdict; a commit has none. Its notes go with
+        // the note the composer then asks for
+        if let Some(id) = *id {
+            let noted = self.notes.iter().filter(|x| x.task == id).count();
+            let with = match noted {
+                0 => String::new(),
+                1 => " · 1 note".to_owned(),
+                n => format!(" · {n} notes"),
+            };
+            let acts = buttons_row("acts")
+                .child(ui::button(format!("Approve{with}")).key("ok").on_click(Msg::Review(id, "ok".into())))
+                .child(ui::button(format!("Send back{with}")).key("back").on_click(Msg::Review(id, "back".into())));
+            body = body.child(acts);
+        }
+        Some(
+            ui::overlay()
+                .key("diff")
+                .head(format!("{head} · {} file{}", files.len(), if files.len() == 1 { "" } else { "s" }))
+                .size(ui::OverlaySize::Full)
+                .modal(true)
+                .prop("actions", serde_json::json!({"outside": "close"}))
+                .on_action("close", Msg::ClosePanel)
+                // the buttons apart from the diff's box, not on its edge
+                .child(body)
+                .end(close_x())
+                .into(),
+        )
+    }
+
+    /// Whether `e` is the done notice of a task that waits for the person's
+    /// own review, as no member can do it: theirs in My messages until they
+    /// answer it, so it does not wait unseen (feedback #6639, alice #6675).
+    pub(super) fn review_for_me(&self, e: &super::super::Entry) -> bool {
+        e.topic == "done" && e.about.whom.as_deref() == Some(self.opts.human.as_str()) && self.review_of(e).is_some()
+    }
+
+    /// The review of the task a done notice is of, while it waits for one.
+    pub(in crate::tui) fn review_of(&self, e: &super::super::Entry) -> Option<&(i64, String, String)> {
+        let task = done_task(e)?;
+        let review = self.reviews.iter().find(|(id, ..)| *id == task)?;
+        // a task sent back and done again: only its latest notice
+        let at = format!(" finished task {} ", review.0);
+        if self.entries.iter().rev().find(|x| x.topic == "done" && x.text.contains(&at)).is_some_and(|x| !std::ptr::eq(x, e)) {
+            return None;
+        }
+        Some(review)
+    }
+
+    /// A done notice of a task still in review: its card's head gets the
+    /// files its commit changes and Approve and Send back, which write
+    /// /review in the composer for the note. In the stream, where the
+    /// notice is, so nothing over the composer comes and goes.
+    pub(super) fn with_review(&self, e: &super::super::Entry, card: ui::Card<Msg>) -> ui::Card<Msg> {
+        let Some((id, _, stat)) = self.review_of(e) else { return card };
+        let card = if stat.is_empty() { card } else { card.meta(stat.clone()) };
+        card.end(self.review_buttons(*id))
+    }
+
+    /// Diff, Approve and Send back for task `id` in review.
+    pub(super) fn review_buttons(&self, id: i64) -> ui::Row<Msg> {
+        let picked = self
+            .input
+            .text()
+            .strip_prefix("/review ")
+            .and_then(|r| r.split_once(' '))
+            .filter(|(n, _)| n.parse() == Ok(id))
+            .map(|(_, r)| r.split(' ').next().unwrap_or_default());
+        let button = |label: &str, verdict: &str| {
+            let b = ui::button(label.to_owned()).key(verdict.to_owned()).on_click(Msg::Review(id, verdict.to_owned()));
+            b.size(ui::ButtonSize::Sm).on(picked == Some(verdict))
+        };
+        // the change itself, file by file, before a verdict
+        let diff = ui::button("Diff").key("diff").size(ui::ButtonSize::Sm).on_click(Msg::Diff(id));
+        buttons_row("review").child(diff).child(button("Approve", "ok")).child(button("Send back", "back"))
+    }
+}

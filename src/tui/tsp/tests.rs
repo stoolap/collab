@@ -1,4 +1,6 @@
 use super::super::tests::app;
+use super::review::in_review;
+use super::tape::task_lanes;
 use super::*;
 
 #[test]

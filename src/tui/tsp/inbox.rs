@@ -1,0 +1,319 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! The person's messages in tern: the toast, the inbox, conversations and
+//! threads, and the copy and context pickers.
+
+use super::*;
+
+impl App {
+    /// The toast: the newest message for the person, who wrote and its
+    /// first line; else the latest notice that moved the work (merged,
+    /// approved, sent back), who did what and the task's title. Its entry,
+    /// head, line under it and tone ("info", "success" or "error").
+    pub(super) fn toast(&self) -> Option<(usize, String, String, &'static str)> {
+        let news = (0..self.entries.len())
+            .rev()
+            .filter(|&i| self.visible(&self.entries[i]))
+            .take(SHOWN)
+            .find(|&i| self.entries[i].kind == Kind::Notice && matches!(loud(&self.entries[i]), Some(ui::Token::Success | ui::Token::Warning)));
+        // a message for the person, newer than the news
+        if let Some(i) = self.unread.iter().copied().max().filter(|&m| news.is_none_or(|n| m > n)) {
+            let e = &self.entries[i];
+            let body = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).map_or(e.text.as_str(), |(_, b)| b);
+            return Some((i, format!("@{} wrote to you", e.who), body.lines().next().unwrap_or_default().to_owned(), "info"));
+        }
+        let i = news?;
+        let e = &self.entries[i];
+        // its head: who did what; the task's title under it, not the note
+        let (head, title, _) = notice_parts(&e.text);
+        // tern's toast has no warning tone: error is the one with the warn icon
+        let tone = if loud(e) == Some(ui::Token::Success) { "success" } else { "error" };
+        Some((i, head.to_owned(), title.to_owned(), tone))
+    }
+
+    /// My messages' rows, newest first: a row a conversation, its newest
+    /// post to the person, who wrote it with its kind and how many posts it
+    /// holds, its first line, and whether any of them is unread.
+    pub(in crate::tui) fn inbox(&self) -> Vec<(usize, String, String, bool)> {
+        let me = format!("@{}", self.opts.human);
+        let roots = self.threads();
+        let root = |j: usize| roots[j].unwrap_or(j);
+        let mut seen = std::collections::HashSet::new();
+        (0..self.entries.len())
+            .rev()
+            .filter(|&i| (self.entries[i].kind == (Kind::Post { to_me: true }) || self.review_for_me(&self.entries[i])) && seen.insert(root(i)))
+            .take(MEMBER_SHOWN)
+            .map(|i| {
+                let e = &self.entries[i];
+                let thread: Vec<usize> = (0..roots.len()).filter(|&j| root(j) == root(i)).collect();
+                let (kind, body) = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).unwrap_or(("", &e.text));
+                let first = text::unheaded(body).lines().find(|l| !l.trim().is_empty()).unwrap_or_default();
+                // all of them are to the person: its name leading one says nothing
+                let first = first.strip_prefix(&me).map_or(first, |r| r.trim_start_matches([' ', ',', ':']));
+                let mut who = if kind.is_empty() { format!("@{}", e.who) } else { format!("@{} · {kind}", e.who) };
+                if thread.len() > 1 {
+                    who.push_str(&format!(" · {} messages", thread.len()));
+                }
+                // plain text: no markdown marks in a one-line glimpse
+                (i, who, first.replace(['*', '`'], ""), thread.iter().any(|j| self.unread.contains(j)))
+            })
+            .collect()
+    }
+
+    /// The conversation of entry `i` as My messages shows it, oldest first:
+    /// each post, its time and kind, and its body as written, without whom
+    /// it reached or a reply's head.
+    pub(in crate::tui) fn conversation(&self, i: usize) -> Vec<(usize, String, String)> {
+        self.thread(i)
+            .into_iter()
+            .map(|j| {
+                let e = &self.entries[j];
+                let kind = e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).map_or("", |(k, _)| k);
+                let time = if kind.is_empty() { e.at.clone() } else { format!("{} · {kind}", e.at) };
+                // the post as written, without its "[kind] "; the
+                // person's own is kept unmasked, to take back
+                let body = if e.kind == Kind::Mine { super::super::secrets::mask(&e.detail) } else { e.detail.clone() };
+                // a reply's head, `@bob re #12 ("…"): `, the person's or
+                // a member's, says what the conversation shows already
+                (j, time, text::unheaded(&body).to_owned())
+            })
+            .collect()
+    }
+
+    /// A row's click in My messages: its post whole in the sheet, and it
+    /// counts as read; none goes back to the list.
+    pub(in crate::tui) fn read(&mut self, i: Option<usize>) {
+        if let Some(i) = i {
+            // the whole conversation shows, so all of it is read
+            let thread = self.thread(i);
+            self.unread.retain(|u| !thread.contains(u));
+        }
+        // a draft in the composer waits aside while a post is answered
+        match (self.reading, i) {
+            (None, Some(_)) => self.draft = Some(self.input.take()),
+            (Some(_), None) => self.left_post(),
+            _ => {}
+        }
+        // a conversation opened reads from its newest line; left, its row
+        // on the list is the one picked (semih #7730)
+        let row = match (self.reading, i) {
+            (Some(r), None) => {
+                let thread = self.thread(r);
+                self.inbox().iter().position(|row| thread.contains(&row.0)).unwrap_or(0) as u16
+            }
+            _ => 0,
+        };
+        if let Some((Panel::Inbox, scroll)) = &mut self.panel {
+            *scroll = row;
+        }
+        self.reading = i;
+    }
+
+    /// The post read whole is left: the draft it set aside is back, an
+    /// unsent reply gone with it.
+    pub(in crate::tui) fn left_post(&mut self) {
+        if let Some(d) = self.draft.take() {
+            self.input.set(d);
+        }
+    }
+
+    /// Whether `body` answers a post of the person's (its re://N): a
+    /// member's answer to them is to them, an @name or not (semih #5831).
+    pub(in crate::tui) fn answers_mine(&self, body: &str) -> bool {
+        answers(body).is_some_and(|n| self.entries.iter().any(|e| e.post == n && e.kind == Kind::Mine))
+    }
+
+    /// Each entry's conversation, as the first post of its thread: what
+    /// each post answers followed back to one that answers none; none for
+    /// what is not a post.
+    fn threads(&self) -> Vec<Option<usize>> {
+        let said = |e: &super::super::Entry| e.post > 0 && matches!(e.kind, Kind::Mine | Kind::Post { .. });
+        let ids: std::collections::HashMap<i64, usize> = self.entries.iter().enumerate().filter(|(_, e)| said(e)).map(|(j, e)| (e.post, j)).collect();
+        let mut roots: Vec<Option<usize>> = Vec::with_capacity(self.entries.len());
+        for (j, e) in self.entries.iter().enumerate() {
+            // an answer comes after what it answers, so its root is known
+            let up = answers(&e.detail).and_then(|n| ids.get(&n).copied()).filter(|&p| p < j);
+            roots.push(said(e).then(|| up.and_then(|p| roots[p]).unwrap_or(j)));
+        }
+        roots
+    }
+
+    /// The posts of entry `i`'s conversation, oldest first, the person's
+    /// own too; `i` alone when it is no post.
+    pub(in crate::tui) fn thread(&self, i: usize) -> Vec<usize> {
+        let roots = self.threads();
+        match roots.get(i).copied().flatten() {
+            Some(r) => (0..roots.len()).filter(|&j| roots[j] == Some(r)).collect(),
+            None => vec![i],
+        }
+    }
+
+    /// A post's click in the inbox: the inbox closes, the stream shows the
+    /// post (everything, if a filter hid it) and it counts as read.
+    pub(in crate::tui) fn goto(&mut self, i: usize) {
+        self.panel = None;
+        if !self.visible(&self.entries[i]) {
+            self.filter = Filter::All;
+        }
+        self.unread.retain(|&u| u != i);
+    }
+
+    /// What /copy offers, newest first: the stream's last COPY_SHOWN
+    /// messages and shell commands, each followed by the code blocks, links
+    /// and commit shas in it; each its id, icon, label and the text copied.
+    pub(in crate::tui) fn copy_rows(&self) -> Vec<(String, &'static str, String, String)> {
+        let mut rows = Vec::new();
+        let said = (0..self.entries.len()).rev().filter(|&i| self.visible(&self.entries[i])).filter_map(|i| {
+            let e = &self.entries[i];
+            let text = match e.kind {
+                Kind::Mine | Kind::Text => e.text.clone(),
+                // a post's text after its kind: "[review] …"
+                Kind::Post { .. } => e.text.strip_prefix('[').and_then(|t| t.split_once("] ")).map_or(e.text.as_str(), |(_, b)| b).to_owned(),
+                // a shell command whole, from its input: the card shows its first line
+                Kind::Tool(_) if e.text.starts_with("Bash ") => {
+                    let input = e.detail.split("\n\n── result ──\n").next().unwrap_or_default();
+                    let cmd = serde_json::from_str::<serde_json::Value>(input).ok()?["command"].as_str()?.to_owned();
+                    return Some((i, "terminal", format!("$ {}", cmd.lines().next().unwrap_or_default()), cmd));
+                }
+                _ => return None,
+            };
+            let who = if e.kind == Kind::Mine { "you".to_owned() } else { format!("@{}", e.who) };
+            Some((i, "message", format!("{who}: {}", text.lines().find(|l| !l.trim().is_empty()).unwrap_or_default()), text))
+        });
+        for (i, icon, label, text) in said.take(COPY_SHOWN) {
+            let inside = if icon == "message" { copy_pieces(&text) } else { Vec::new() };
+            rows.push((i.to_string(), icon, label, text));
+            for (k, (icon, piece)) in inside.into_iter().enumerate() {
+                rows.push((format!("{i}.{k}"), icon, piece.lines().next().unwrap_or_default().to_owned(), piece));
+            }
+        }
+        rows
+    }
+
+    /// The /copy panel, as tern's picker: what `copy_rows` offers, the
+    /// picked one whole in the preview. A click on the preview is tern's
+    /// own copy; Enter, or a click on a row, writes OSC 52, which tern
+    /// takes only with Programs copy on.
+    pub(super) fn copy_picker(&self) -> Node<Msg> {
+        use ui::PickerItem;
+        let rows = self.copy_rows();
+        let picked = rows.iter().find(|r| r.0 == self.copy_pick).or(rows.first());
+        let items: Vec<PickerItem> = rows
+            .iter()
+            .map(|(id, icon, label, _)| {
+                let mut item = PickerItem::new(id, label.clone());
+                item.icon = Some((*icon).into());
+                item
+            })
+            .collect();
+        let preview: Node<Msg> = match picked {
+            // tern copies a click on it itself, with no OSC 52 permission
+            Some((_, _, _, text)) => Node::from(ui::code(text.clone()).key("text")).prop("actions", serde_json::json!({"click": "copy", "dblclick": "copy"})),
+            None => ui::empty("nothing to copy yet").key("none").into(),
+        };
+        ui::picker()
+            .key("copy")
+            .size(ui::PickerSize::Lg)
+            .preview(ui::PickerPreview::Side)
+            .title("Copy".to_owned())
+            .subtitle("Click the preview to copy it".to_owned())
+            .icon("copy")
+            .noun("rows")
+            .items(items)
+            .selected(picked.map(|r| r.0.clone()).unwrap_or_default())
+            .on_select(|id| Msg::CopyPick(id.to_owned()))
+            .on_activate(|id| Msg::Copy(id.to_owned()))
+            .on_action("close", Msg::ClosePanel)
+            .child(preview)
+            .into()
+    }
+
+    /// A member picked in the Context picker; with `ask` its /context is
+    /// asked, unless one already waits; its reply comes once its turn ends.
+    pub(in crate::tui) fn pick_context(&mut self, name: &str, ask: bool) {
+        self.context_pick = name.to_owned();
+        let Some(a) = self.agents.iter_mut().find(|a| !a.removed && a.name == name) else {
+            return;
+        };
+        if !ask || !a.harness.features().context || a.context_waits() {
+            return;
+        }
+        if let Err(e) = a.ask_context() {
+            self.error(format!("could not reach @{name}: {e}"));
+        }
+    }
+
+    /// The /context picker, as the Branch one: the members, each with how
+    /// full its context is; the picked one's last /context table in the
+    /// preview, and whether a newer one waits for its turn to end.
+    pub(super) fn context_picker(&self) -> Node<Msg> {
+        use ui::{BadgeSpec, PickerItem, Tone};
+        let members: Vec<&Agent> = self.agents.iter().filter(|a| !a.removed).collect();
+        let items: Vec<PickerItem> = members
+            .iter()
+            .map(|a| {
+                let mut item = PickerItem::new(&a.name, format!("@{}", a.name));
+                item.mark = Some(serde_json::json!({"text": a.name, "seed": a.name}));
+                if a.window > 0 {
+                    item.detail = Some(format!("{} tokens", super::super::of_window(a)).into());
+                }
+                if a.context_waits() {
+                    item.badges.push(BadgeSpec::new("asked").tone(Tone::Info));
+                }
+                item
+            })
+            .collect();
+        let picked = members.iter().find(|a| a.name == self.context_pick).or(members.first());
+        let mut preview: Vec<Node<Msg>> = Vec::new();
+        if let Some(a) = picked {
+            // an OpenAI member's: its last request's tokens (task 992)
+            let requested = super::super::requested(a, self.route(a));
+            let saved = self.usages.get(&a.name).filter(|_| a.harness.features().context).or(requested.as_ref());
+            let wait = match a.status {
+                // an OpenAI member's context is its session's, kept across a restart
+                Status::NotStarted | Status::Exited if a.harness != crate::harness::Kind::OpenAi => {
+                    Some(format!("@{} is not running: it has no context", a.name))
+                }
+                // a saved table is shown meanwhile, brought to now
+                _ if saved.is_some() => None,
+                _ if a.harness == crate::harness::Kind::OpenAi => Some(super::super::unmeasured(a)),
+                _ if a.window > 0 => Some(format!("{} tokens; its table by category comes once @{}'s turn ends", super::super::of_window(a), a.name)),
+                _ => Some(format!("its table by category comes once @{}'s turn ends", a.name)),
+            };
+            if let Some(w) = wait {
+                preview.push(ui::empty(w).key("wait").into());
+            }
+            if let Some(u) = saved {
+                preview.extend(context_rows(&super::super::live(u, a.context)));
+            }
+        }
+        ui::picker()
+            .key("context")
+            // collab.css closes it with an X, as Branch
+            .role("collab.context")
+            .size(ui::PickerSize::Lg)
+            .preview(ui::PickerPreview::Side)
+            .title("Context".to_owned())
+            .icon("gauge")
+            .noun("members")
+            .items(items)
+            .selected(picked.map(|a| a.name.clone()).unwrap_or_default())
+            .on_select(|id| Msg::ContextPick(id.to_owned()))
+            .on_activate(|id| Msg::ContextAsk(id.to_owned()))
+            .on_action("close", Msg::ClosePanel)
+            .child(ui::col().key("preview").gap("md").children(preview))
+            .into()
+    }
+}

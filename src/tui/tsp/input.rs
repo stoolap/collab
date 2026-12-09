@@ -1,0 +1,635 @@
+// Copyright 2026 Stoolap Contributors
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+//! What tern sends: the event loop, a button's message, the composer's
+//! keys and its history.
+
+use super::*;
+
+impl App {
+    /// A button's message, from a tern click or a terminal one: the app's
+    /// state changes, and what the screen must do comes back.
+    pub(in crate::tui) fn on_msg(&mut self, m: Msg) -> Effect {
+        let mut fx = Effect::default();
+        if self.sign_in.is_some() && matches!(&m, Msg::Edit(..) | Msg::WhyEdit(..) | Msg::Send(_) | Msg::Focus | Msg::Submit) {
+            if let Msg::Send(text) = &m
+                && (text == "/stop" || text.starts_with("/stop "))
+            {
+                let mut names = Vec::new();
+                if text == "/stop" {
+                    names.push("all".into());
+                }
+                super::super::for_each_mention(text, |n| names.push(n.to_owned()));
+                self.interrupt(&names);
+            }
+            return fx;
+        }
+        match m {
+            Msg::Setup(_) => {}
+            Msg::SignIn(provider) => self.open_sign_in(provider),
+            Msg::SignInAction(super::super::signin::Action::Cancel) => {
+                self.cancel_sign_in();
+                fx.caret = Some(EDITOR);
+            }
+            Msg::SignInAction(action) => {
+                if let Some(group) = &mut self.sign_in {
+                    fx.copy = group.window.act(action).map(osc52);
+                }
+            }
+            Msg::Inbox => {
+                self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Inbox)).then_some((Panel::Inbox, 0));
+            }
+            Msg::Members => {
+                // the terminal's on the model the member runs on, as Ctrl+O
+                self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Members)).then_some((Panel::Members, self.members_at()));
+            }
+            Msg::Keys => {
+                self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Keys)).then_some((Panel::Keys, 0));
+            }
+            Msg::Spend => {
+                self.spend_detail = None;
+                self.panel = (self.panel.map(|(p, _)| p) != Some(Panel::Spend)).then_some((Panel::Spend, 0));
+                if self.panel.is_some() {
+                    self.read_codex_limits();
+                }
+            }
+            Msg::SpendDetail(i) => self.toggle_spend_detail(i),
+            Msg::Goto(i) => {
+                self.goto(i);
+                fx.reveal = Some(i);
+            }
+            // kept once opened: a run's toggle does not say which of its
+            // lines closed, so another may still be open
+            // the terminal draws the fold itself: its card closes again
+            Msg::Unfold(i, open) => {
+                if open && !self.opened.contains(&i) {
+                    self.opened.push(i);
+                } else if !open && !self.tern {
+                    self.opened.retain(|&o| o != i);
+                }
+            }
+            Msg::Later(id) => {
+                self.put_off.insert(id);
+            }
+            Msg::Poll(id, n) => self.poll_pick(id, n),
+            Msg::Ballot(id) => {
+                let i = self.bring(id);
+                self.goto(i);
+                fx.reveal = Some(i);
+            }
+            Msg::Read(i) => {
+                self.read(i);
+                // a post opened: its reply has the keys; back, the composer
+                fx.caret = Some(if i.is_some() { REPLY } else { EDITOR });
+            }
+            // with a vote's why in its card, the composer shows none
+            // and sending is Vote, not the TUI's /vote
+            Msg::Send(_) | Msg::Submit if self.why_open() => {
+                self.cast();
+            }
+            Msg::Send(text) => {
+                if crate::harness::login::Provider::is_return_address(&text) {
+                    self.error(crate::harness::login::CLOSED_ADDRESS.into());
+                    return fx;
+                }
+                self.input.set(text);
+                self.key(KeyEvent::from(KeyCode::Enter));
+            }
+            // a click placing the caret, or a selection typed over; one
+            // measured on text that has changed since is stale
+            Msg::Edit(from, to, text, cursor, len) => {
+                if crate::harness::login::Provider::is_return_address(&text) {
+                    self.error(crate::harness::login::CLOSED_ADDRESS.into());
+                    return fx;
+                }
+                if len == self.input.text().encode_utf16().count() {
+                    // a Backspace into a reference ("pr://1364") takes it whole
+                    let (from, to, cursor) = match text.is_empty() {
+                        true => {
+                            let (f, t) = super::super::refs::whole(self.input.text(), from, to);
+                            (f, t, f)
+                        }
+                        false => (from, to, cursor),
+                    };
+                    self.input.edit(from, to, &text, cursor);
+                }
+            }
+            Msg::WhyEdit(from, to, text, cursor, len) => {
+                if let Some((_, b)) = self.voting() {
+                    let p = self.input.text()[..b].encode_utf16().count();
+                    if len + p == self.input.text().encode_utf16().count() {
+                        self.input.edit(from + p, to + p, &text, cursor + p);
+                    }
+                }
+            }
+            Msg::Focus => fx.focus = Some(EDITOR),
+            // a click answers the ask it was drawn for, not one that took its place
+            Msg::Answer(i, allow, always) => {
+                if self.asks.front() == Some(&i) {
+                    self.answer(allow, always);
+                }
+            }
+            Msg::Open(name) => self.open(&name),
+            Msg::Stop(r) => self.stop(r),
+            Msg::SteerQueued(names) => self.interrupt(&names),
+            Msg::CancelQueued(id) => self.unsend(id),
+            Msg::Steer(name) => {
+                self.input.set(format!("!@{name} "));
+                fx.focus = Some(EDITOR);
+            }
+            Msg::Suggest(g) => {
+                self.ghosts.retain(|o| *o != g);
+                // a reply names its member itself
+                let (text, at) = match self.replying().map(|e| format!("@{} ", e.who)) {
+                    Some(who) => (g.strip_prefix(&who).unwrap_or(&g).to_owned(), REPLY),
+                    None => (g, EDITOR),
+                };
+                self.input.set(text);
+                fx.focus = Some(at);
+            }
+            Msg::Tape(on) => self.tape = on,
+            Msg::Peek(name) => self.peek = Some(name).filter(|n| !n.is_empty()),
+            Msg::Thread(name) => {
+                self.tape = false;
+                if let Some(i) = crate::agents::find(&self.agents, &name) {
+                    self.filter = Filter::Agent(i);
+                }
+            }
+            Msg::ClosePanel => {
+                self.panel = None;
+            }
+            Msg::StopAll => self.interrupt(&["all".to_owned()]),
+            Msg::Submit => self.key(KeyEvent::from(KeyCode::Enter)),
+            Msg::ShowAll => self.filter = Filter::All,
+            // a click takes the item, as Tab takes the picked one
+            Msg::Pick(n) => {
+                self.pick = n;
+                self.key(KeyEvent::from(KeyCode::Tab));
+                fx.focus = Some(EDITOR);
+            }
+            Msg::Restart => self.restart(),
+            Msg::Resume => self.pause(false),
+            Msg::Retry(ix) => self.retry(ix),
+            // the pick goes to the composer, where the person writes why
+            Msg::Vote(id, n) => {
+                // a why written already stays with the new pick
+                let why = self.voting().map(|(_, b)| self.input.text()[b..].to_owned()).unwrap_or_default();
+                self.input.set(format!("/vote {id} {n} {why}"));
+                fx.focus = Some(WHY);
+            }
+            // Vote votes the pick; with none it waits in the composer
+            Msg::Cast => {
+                if !self.cast() {
+                    fx.focus = Some(EDITOR);
+                }
+            }
+            // as a vote: the person writes the note in the composer
+            Msg::Review(id, verdict) => {
+                // a note half written is dropped first, not over the command
+                self.drop_note();
+                self.input.set(format!("/review {id} {verdict} "));
+                // from the Diff panel too: it closes for the note
+                self.panel = None;
+                fx.focus = Some(EDITOR);
+            }
+            Msg::Diff(id) => self.open_diff(id),
+            Msg::DiffFile(n) => {
+                self.drop_note();
+                if let Some(d) = &mut self.diff {
+                    d.3 = n;
+                }
+                // the terminal's from the file's first line, as ←→
+                if let Some((Panel::Diff, row)) = &mut self.panel {
+                    *row = 0;
+                }
+            }
+            Msg::DiffLine(row) => {
+                self.note_on(row);
+                if self.noting.is_some() {
+                    fx.caret = Some(NOTE);
+                }
+            }
+            Msg::Model(m) => {
+                if let Some(provider) = super::super::sign_in_choice(&m) {
+                    self.open_sign_in(provider);
+                    return fx;
+                }
+                if let Some((Panel::Model(i), _)) = self.panel
+                    && self.knows_model(&m)
+                {
+                    self.panel = None;
+                    self.set_model(i, &m);
+                }
+            }
+            Msg::Effort(e) => {
+                if let Some((Panel::Effort(i), _)) = self.panel
+                    && super::super::EFFORTS.contains(&e.as_str())
+                {
+                    self.panel = None;
+                    self.set_effort(i, &e);
+                }
+            }
+            // the terminal's window on the member's model, as Tab
+            Msg::Crew(name) => {
+                self.crew = Some(name);
+                let to = self.members_at();
+                if let Some((Panel::Members, at)) = &mut self.panel {
+                    *at = to;
+                }
+            }
+            // a click on the one it is on already switches nothing
+            Msg::SetModel(i, m) => {
+                if let Some(provider) = super::super::sign_in_choice(&m) {
+                    self.open_sign_in(provider);
+                    return fx;
+                }
+                if i < self.agents.len() && self.knows_model(&m) && self.agents[i].model.as_deref().unwrap_or("default") != m {
+                    self.set_model(i, &m);
+                }
+                if let (Some((Panel::Members, _)), false) = (&self.panel, self.tern) {
+                    let at = self.picker_at(&m);
+                    self.panel = self.panel.map(|(p, _)| (p, at));
+                }
+            }
+            Msg::SetEffort(i, e) => {
+                if i < self.agents.len() && super::super::EFFORTS.contains(&e.as_str()) && self.agents[i].effort.as_deref().unwrap_or("default") != e {
+                    self.set_effort(i, &e);
+                }
+            }
+            Msg::SetRole(i, role) => {
+                if i < self.agents.len() && self.hub.role(&self.agents[i].name) != role {
+                    self.set_role(i, role);
+                }
+            }
+            Msg::Plan(i) => self.open_plan(i),
+            // with any notes already written on it
+            Msg::PlanApprove(i) => {
+                self.open_plan(i);
+                self.plan_verdict(true);
+            }
+            Msg::PlanLine(row) => {
+                self.note_at(row);
+                fx.caret = Some(PLAN_NOTE);
+            }
+            Msg::PlanVerdict(ok) => self.plan_verdict(ok),
+            Msg::Branch => self.open_branch(),
+            // the terminal's change from its top, as ↑↓ leave it
+            Msg::BranchPick(id) => {
+                self.pick_branch_row(&id);
+                if let Some((Panel::Branch, scroll)) = &mut self.panel {
+                    *scroll = 0;
+                }
+            }
+            Msg::CopyPick(id) => {
+                self.copy_pick = id;
+                if let Some((Panel::Copy, scroll)) = &mut self.panel {
+                    *scroll = 0;
+                }
+            }
+            Msg::ContextPick(name) => {
+                let ask = !self.usages.contains_key(&name);
+                self.pick_context(&name, ask);
+            }
+            Msg::ContextAsk(name) => self.pick_context(&name, true),
+            Msg::RewindPick(id) => {
+                self.rewind_pick = id;
+                self.rewind_ask = None;
+            }
+            Msg::RewindAsk(id) => {
+                if let (Some((Panel::Rewind(i), _)), Ok(k)) = (self.panel, id.parse::<usize>())
+                    && k < self.agents[i].turns.len()
+                {
+                    self.rewind_ask = Some((k, self.agents[i].turns.len()));
+                }
+                self.rewind_pick = id;
+            }
+            Msg::Rewind(id) => {
+                if let (Some((Panel::Rewind(i), _)), Ok(k)) = (self.panel, id.parse::<usize>())
+                    && k < self.agents[i].turns.len()
+                {
+                    // only what the question said: a message since asks again
+                    if self.rewind_ask != Some((k, self.agents[i].turns.len())) {
+                        return self.on_msg(Msg::RewindAsk(id));
+                    }
+                    self.rewind_ask = None;
+                    self.panel = None;
+                    self.rewind_to(i, k);
+                }
+            }
+            Msg::Copy(id) => {
+                if let Some(text) = self.copy_rows().into_iter().find(|r| r.0 == id).map(|r| r.3) {
+                    fx.copy = Some(osc52(&text));
+                    self.copied = Some((self.copied.as_ref().map_or(1, |c| c.0 + 1), text));
+                    self.panel = None;
+                }
+            }
+            Msg::BranchMerge => {
+                if let Some(name) = self.branch_pick.strip_prefix("m:").map(str::to_owned) {
+                    self.merge(&format!("@{name}"));
+                    self.panel = None;
+                }
+            }
+        }
+        fx
+    }
+
+    pub(in crate::tui) fn run_tsp(
+        &mut self,
+        mut s: Session<Msg>,
+        rx: Receiver<Ev>,
+        server: &mut Option<crate::server::Server>,
+        forced: &mut bool,
+    ) -> io::Result<()> {
+        self.tern = true;
+        let sf =
+            s.open(SurfaceOptions::inline().title(self.opts.name.clone().unwrap_or_else(|| "collab".into())).role("omp.session")).map_err(io::Error::other)?;
+        // the hub's and the members' events wake the wait for keys
+        let waker = s.waker();
+        // and a quiet group's screen is drawn again each 30 s, for what
+        // counts time on it (an idle member's cache)
+        let wait = Some(if waker.is_some() { Duration::from_secs(30) } else { Duration::from_millis(200) });
+        let (tx, events) = mpsc::channel();
+        thread::spawn(move || {
+            for ev in rx {
+                if tx.send(ev).is_err() {
+                    break;
+                }
+                if let Some(w) = &waker {
+                    w.wake();
+                }
+            }
+        });
+        // the status strip is part of the screen: no band of its own, the
+        // body's text size rather than the kit's 11.5 px
+        s.stylesheet(sf, "collab", Some(SHEET)).map_err(io::Error::other)?;
+        s.focus(sf, Some(EDITOR)).map_err(io::Error::other)?;
+        self.retitle();
+        self.logo = s.blob(LOGO.as_bytes().to_vec(), Some("image/svg+xml")).ok();
+        self.spin = s.blob(SPIN.as_bytes().to_vec(), Some("image/svg+xml")).ok();
+        let (mut reported, mut status, mut scratch) = (String::new(), String::new(), String::new());
+        // a message for the person to scroll to, once the frame holds it
+        let mut reveal: Option<usize> = None;
+        // a field to have the keys once tern has it: after the render
+        let mut caret: Option<&str> = None;
+        // how many entries were looked at for a done's png
+        let mut scanned = 0;
+        while !self.quit {
+            let was_signing_in = self.sign_in.is_some();
+            self.poll_sign_in();
+            self.tick_api_waits();
+            if was_signing_in && self.sign_in.is_none() {
+                caret = Some(EDITOR);
+            }
+            self.publish();
+            self.program_status(&mut status, &mut scratch);
+            if status != reported {
+                let _ = s.write_raw(status.as_bytes());
+                std::mem::swap(&mut status, &mut reported);
+            }
+            // the Diff sheet closed, however: its change is not kept;
+            // the Branch picker's preview keeps its picked row's
+            if !matches!(self.panel, Some((Panel::Diff | Panel::Branch, _))) {
+                self.diff = None;
+            }
+            // a note half written goes with the Diff or Plan panel, the draft back
+            if !matches!(self.panel, Some((Panel::Diff | Panel::Plan, _))) {
+                self.drop_note();
+            }
+            if !matches!(self.panel, Some((Panel::Branch, _))) {
+                self.log = None;
+            }
+            // the pane's width in columns, kept up by tern's resize events:
+            // its cell size is in device pixels (twice as many on a Retina
+            // screen), the columns are not; 130 are ~1040px at tern's 8px
+            // cell, and a bigger font's wide pane has fewer
+            self.wide = s.caps().cols >= 130;
+            self.cols = s.caps().cols;
+            // My messages opens on its list again
+            if !matches!(self.panel, Some((Panel::Inbox, _))) && self.reading.take().is_some() {
+                self.left_post();
+            }
+            // a done's png goes to tern once, as the blob its card shows;
+            // looked for only when entries came
+            // the oldest half dropped (push): the last SHOWN again
+            if self.entries.len() < scanned {
+                scanned = 0;
+            }
+            let new = self.entries.len() - scanned;
+            scanned = self.entries.len();
+            for e in self.entries.iter().rev().take(new.min(SHOWN)) {
+                if let Some(path) = shot_of(e)
+                    && !self.shots.contains_key(path)
+                {
+                    let blob = std::fs::read(path).ok().and_then(|d| {
+                        let (w, h) = png_size(&d)?;
+                        Some((s.blob(d, Some("image/png")).ok()?, w, h))
+                    });
+                    self.shots.insert(path.to_owned(), blob);
+                }
+            }
+            s.render(sf, self.view()).map_err(io::Error::other)?;
+            if let Some(i) = reveal.take() {
+                s.reveal(sf, &format!("main.{i}"), RevealAt::Start).map_err(io::Error::other)?;
+            }
+            if let Some(id) = caret.take() {
+                s.focus(sf, Some(id)).map_err(io::Error::other)?;
+            }
+            let input = s.next(if self.sign_in.is_some() { Some(Duration::from_millis(100)) } else { wait });
+            // a button of the person's, counted; typing and sending are not
+            if let Ok(Some(Input::Msg(m, _))) = &input
+                && let Some(name) = button(m)
+            {
+                self.used(&name);
+            }
+            match input {
+                // Cmd+A selects the composer's text: tern leaves selecting
+                // to the app, as stoolap-tern does it; not the
+                // reply's or a vote's why, which show only part of the text
+                Ok(Some(Input::Key(k))) if self.sign_in.is_some() => {
+                    if k.name == "paste" {
+                        self.handle(Ev::Paste(k.text.unwrap_or_default()));
+                    } else if let Some(k) = key_event(&k) {
+                        self.key(k);
+                        if self.sign_in.is_none() {
+                            caret = Some(EDITOR);
+                        }
+                    }
+                }
+                Ok(Some(Input::Key(k))) if k.meta && k.name == "a" => {
+                    if self.replying().is_none() && !self.why_open() {
+                        self.input.select_all();
+                    }
+                }
+                Ok(Some(Input::Key(k))) if k.name == "paste" => {
+                    if self.input.take_all() {
+                        self.input.clear();
+                    }
+                    self.handle(Ev::Paste(k.text.unwrap_or_default()));
+                }
+                Ok(Some(Input::Key(k))) => {
+                    // a conversation left by Esc: its reply box goes, the composer has the keys
+                    let reading = self.reading.is_some();
+                    if let Some(k) = key_event(&k)
+                        && !self.edit_queued(&k)
+                        && !self.recall(&k)
+                        && let Some(i) = self.tern_key(k)
+                    {
+                        reveal = Some(i);
+                    }
+                    if reading && self.reading.is_none() {
+                        caret = Some(EDITOR);
+                    }
+                }
+                Ok(Some(Input::Msg(m, _))) => {
+                    let fx = self.on_msg(m);
+                    // OSC 52, which tern puts on the clipboard as it lets programs
+                    if let Some(osc) = &fx.copy {
+                        s.write_raw(osc.as_bytes()).map_err(io::Error::other)?;
+                    }
+                    if let Some(id) = fx.focus {
+                        s.focus(sf, Some(id)).map_err(io::Error::other)?;
+                    }
+                    reveal = fx.reveal.or(reveal);
+                    caret = fx.caret.or(caret);
+                }
+                Ok(_) => {}
+                Err(tern_sdk::Error::InputClosed) => break,
+                Err(e) => return Err(io::Error::other(e)),
+            }
+            while let Ok(ev) = events.try_recv() {
+                self.handle(ev);
+            }
+            self.restart_if_idle();
+            if self.checked.is_none_or(|t| t.elapsed() > Duration::from_secs(15)) {
+                self.announce_update();
+                self.refresh_git();
+                self.retitle();
+                // kept as it goes too, so a crash loses no more than this
+                let _ = self.keep();
+                self.checked = Some(Instant::now());
+            }
+        }
+        let closing = self.begin_close(server.take().ok_or_else(|| io::Error::other("missing server"))?)?;
+        let mut shown = "";
+        let closed = loop {
+            if let Some(result) = closing.poll() {
+                break result;
+            }
+            let line = closing.line();
+            if line != shown {
+                if let Err(e) = s.render(sf, View::new().main(ui::col().child(ui::text(line)))) {
+                    break closing.wait().and(Err(io::Error::other(e)));
+                }
+                shown = line;
+            }
+            match s.next(Some(Duration::from_millis(100))) {
+                Ok(Some(Input::Key(k))) if key_event(&k).is_some_and(super::super::closing_abort) && closing.abort() => {
+                    *forced = true;
+                    break Ok(());
+                }
+                Err(tern_sdk::Error::InputClosed) => break closing.wait(),
+                Err(e) => break closing.wait().and(Err(io::Error::other(e))),
+                _ => {}
+            }
+        };
+        let _ = s.write_raw(b"\x1b]7501;state=idle:app=collab\x1b\\");
+        // tern acks the last frames late over ssh, after close's 50 ms
+        // drain, and the shell prints them: read them here
+        let _ = s.pump(Duration::from_millis(300));
+        closed.and(s.close().map_err(io::Error::other))
+    }
+
+    /// Alt+↑ in an empty composer: the newest of the person's posts no
+    /// member has yet back in it, to mend and send again.
+    pub(in crate::tui) fn edit_queued(&mut self, k: &KeyEvent) -> bool {
+        if (k.code, k.modifiers) != (KeyCode::Up, KeyModifiers::ALT) || !self.input.is_empty() || self.panel.is_some() {
+            return false;
+        }
+        let Some(id) = self.queued().into_iter().rev().map(|q| q.0).find(|&id| self.cancellable(id)) else { return false };
+        self.unsend(id);
+        true
+    }
+
+    /// ↑ and ↓ in the composer: what the person sent before, newest
+    /// first; ↓ past the newest brings the draft back. Not while a list or
+    /// panel takes them, nor inside a draft of several lines, nor while an
+    /// ask's or a poll's card stands in the composer's place: its ❯ takes them.
+    pub(in crate::tui) fn recall(&mut self, k: &KeyEvent) -> bool {
+        let up = match (k.code, k.modifiers) {
+            (KeyCode::Up, KeyModifiers::NONE) => true,
+            (KeyCode::Down, KeyModifiers::NONE) => false,
+            _ => return false,
+        };
+        // a recalled "/restart" opens the / list: the walk goes on past it,
+        // not into the list
+        let walking = self.recall.as_ref().is_some_and(|(at, _)| self.sent.get(*at).is_some_and(|s| s == self.input.text()));
+        // an entry's open box takes the arrows to scroll
+        if self.sent.is_empty()
+            || self.panel.is_some()
+            || self.detail.is_some()
+            || self.searching.is_some()
+            || (!walking && !self.list().is_empty())
+            || (!self.tern && self.card())
+        {
+            return false;
+        }
+        // a recalled message edited is the new draft: the walk starts again from it
+        if self.recall.as_ref().is_some_and(|(at, _)| self.sent[*at] != self.input.text()) {
+            self.recall = None;
+        }
+        let text = match self.recall.take() {
+            None if !up || self.input.text().contains('\n') => return false,
+            None => {
+                let at = self.sent.len() - 1;
+                self.recall = Some((at, self.input.text().to_owned()));
+                self.sent[at].clone()
+            }
+            Some((at, draft)) if up => {
+                let at = at.saturating_sub(1);
+                let text = self.sent[at].clone();
+                self.recall = Some((at, draft));
+                text
+            }
+            Some((at, draft)) if at + 1 == self.sent.len() => draft,
+            Some((at, draft)) => {
+                self.recall = Some((at + 1, draft));
+                self.sent[at + 1].clone()
+            }
+        };
+        self.input.set(text);
+        true
+    }
+
+    /// A key tern sent, past the history's ↑↓: the entry to show, when
+    /// Ctrl+G picked the oldest message for the person.
+    pub(super) fn tern_key(&mut self, k: KeyEvent) -> Option<usize> {
+        // typing or deleting replaces the selection; any other key drops it
+        let typed = matches!(k.code, KeyCode::Char(_)) && !k.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        let deleted = matches!(k.code, KeyCode::Backspace | KeyCode::Delete);
+        let cut = self.input.take_all() && (typed || deleted);
+        if cut {
+            self.input.clear();
+        }
+        if !(cut && deleted) {
+            self.key(k);
+        }
+        let reveal = (k.code == KeyCode::Char('g') && k.modifiers.contains(KeyModifiers::CONTROL)).then_some(self.sel).flatten();
+        // tern draws no picked entry nor its detail, so none is kept: an
+        // empty Enter would open one unseen, and the next Send only close
+        // it, unsent
+        self.sel = None;
+        self.detail = None;
+        reveal
+    }
+}
