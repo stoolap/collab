@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import shlex
 import shutil
@@ -117,10 +118,34 @@ def shot(binary, out, front, choices_only):
         def run(case, actions, group="collab", args=()):
             home, cmd = launch(group, args)
             command = f"cd {shlex.quote(str(root))} && {shlex.join(cmd)}"
-            scenario = root / f"{case}.txt"
-            scenario.write_text("\n".join(["ready", f"run {json.dumps(command)}", *pause(), *actions]) + "\n")
-            subprocess.run(["tern", "shot", str(scenario), "--out", str(out / front / case),
-                            "--size", os.getenv("SIZE", "1200x700"), "--scale", "1", "--theme", "dark"], check=True, timeout=60)
+            lines = ["ready", f"run {json.dumps(command)}", *pause(), *actions]
+            size = os.getenv("SIZE", "1200x700")
+            if all(isinstance(line, str) for line in lines):
+                scenario = root / f"{case}.txt"
+                scenario.write_text("\n".join(lines) + "\n")
+                subprocess.run(["tern", "shot", str(scenario), "--out", str(out / front / case),
+                                "--size", size, "--scale", "1", "--theme", "dark"], check=True, timeout=60)
+                return home
+            # A step that needs the screen's state: a served session, one
+            # command at a time
+            endpoint = root / f"{case}.sock"
+            with subprocess.Popen(["tern", "serve", "--control", str(endpoint), "--out", str(out / front / case)],
+                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) as tern:
+                def ctl(line):
+                    result = subprocess.run(["tern", "ctl", "--control", str(endpoint), line], capture_output=True, text=True, timeout=30)
+                    assert result.returncode == 0 and '"ok":true' in result.stdout, (line[:80], result.stdout[:300], result.stderr[:300])
+                    return result.stdout
+
+                try:
+                    deadline = time.monotonic() + 8
+                    while not endpoint.exists() and time.monotonic() < deadline:
+                        time.sleep(0.05)
+                    ctl(f"size {size.replace('x', ' ')} 1")
+                    ctl("appearance dark")
+                    for line in lines:
+                        line(ctl) if callable(line) else ctl(line)
+                finally:
+                    tern.terminate()
             return home
 
         def terminal_turn(existing=False):
@@ -163,7 +188,27 @@ def shot(binary, out, front, choices_only):
             return [f"expect {json.dumps(text, ensure_ascii=False)}"] if terminal else pause()
 
         send = "key Return"
+        def browse(ctl):
+            # Tern's headless browser pane shows the link but does not load
+            # it: load it as the browser would, then paste the return
+            # address into collab's field, as signin.py does.
+            ctl("click 71 76")
+            deadline, link = time.monotonic() + 8, None
+            while not link and time.monotonic() < deadline:
+                link = re.search(r'http://127\.0\.0\.1:\d+/api/accounts/authorize\?[^"\s]+', ctl("tree"))
+            assert link, "Tern did not show the sign-in link"
+            urllib.request.urlopen(link[0], timeout=3).close()
+            attempt, server.attempt = server.attempt, None
+            server.nonce = attempt["nonce"][0]
+            query = urllib.parse.urlencode({"state": attempt["state"][0], "code": "accept", "client_id": CLIENT})
+            # The browser pane holds the focus: give it back to collab's field.
+            ctl("click 300 145")
+            ctl(f"type {json.dumps(attempt['redirect_uri'][0] + '?' + query)}")
+            ctl("key Return")
+
         sign_in = ["key Return", *expect("Sign in ·"), "shot signin", "key Return", *pause()]
+        if not terminal:
+            sign_in += [browse, *pause()]
         try:
             if choices_only:
                 home = run("cancel", [*expect("Not installed"), "shot choices", "key Return", *expect("Sign in ·"), "shot signin",
