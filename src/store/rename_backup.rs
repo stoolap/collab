@@ -26,6 +26,10 @@ pub(crate) const BACKUP: &str = "openai-rename-backup-";
 /// Call before the first migration write, while `db` holds the group DB lock
 /// and no other connection can execute SQL. `files` are group settings names.
 pub fn backup_openai_rename(db: &Database, data: &Path, files: &[&str]) -> io::Result<PathBuf> {
+    backup(db, data, files, BACKUP)
+}
+
+pub(super) fn backup(db: &Database, data: &Path, files: &[&str], prefix: &str) -> io::Result<PathBuf> {
     let snapshots = data.join("db/snapshots");
     let before = manifests(&snapshots)?;
     let tables: BTreeSet<_> = db.query("SHOW TABLES", ()).and_then(|rows| rows.map(|row| row?.get::<String>(0)).collect()).map_err(io::Error::other)?;
@@ -40,7 +44,8 @@ pub fn backup_openai_rename(db: &Database, data: &Path, files: &[&str]) -> io::R
     }
 
     let mut builder = tempfile::Builder::new();
-    builder.prefix(".openai-rename-backup-");
+    let staging = format!(".{prefix}");
+    builder.prefix(&staging);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -69,7 +74,14 @@ pub fn backup_openai_rename(db: &Database, data: &Path, files: &[&str]) -> io::R
         }
     }
     sync_dir(stage.path())?;
-    let dest = data.join(format!("{BACKUP}{timestamp}"));
+    let dest = data.join(format!("{prefix}{timestamp}"));
+    // Staging and publishing are under the exclusive group database lock.
+    // Never replace a previous backup, even if the snapshot clock repeats.
+    match fs::symlink_metadata(&dest) {
+        Ok(_) => return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("Backup already exists: {}", dest.display()))),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
     fs::rename(stage.path(), &dest)?;
     sync_dir(data)?;
     Ok(dest)

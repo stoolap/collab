@@ -33,7 +33,7 @@ mod openai;
 #[cfg(test)]
 mod openai_plans;
 pub(crate) mod openai_rename;
-mod openai_retention;
+pub mod openai_retention;
 mod query;
 mod rename_backup;
 mod schema;

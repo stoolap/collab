@@ -17,6 +17,7 @@
 
 use std::borrow::Cow;
 use std::fmt::Write as _;
+use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
@@ -211,6 +212,35 @@ pub fn start(paths: &Paths) -> io::Result<(Arc<Hub>, Server)> {
 /// The longest `open` waits for a lock no running collab holds.
 const LOCK_WAIT: Duration = Duration::from_secs(2);
 
+const RETENTION_LOCK: &str = "request-retention.lock";
+
+fn retention_in_progress(paths: &Paths) -> io::Error {
+    other(format!("OpenAI request retention is in progress for {}: wait for it to finish", paths.root.display()))
+}
+
+fn retention_holds_lock(paths: &Paths) -> bool {
+    OpenOptions::new().read(true).write(true).open(paths.data.join(RETENTION_LOCK)).is_ok_and(|file| matches!(file.try_lock(), Err(TryLockError::WouldBlock)))
+}
+
+/// Maintenance runs only on an existing, closed group. Keep the second
+/// handle until after the database closes so a concurrent start can name
+/// the owner of the database lock. Neither lock is waited for.
+pub fn open_for_retention(paths: &Paths) -> io::Result<(Database, File)> {
+    if !paths.data.join("db").is_dir() {
+        return Err(io::Error::new(io::ErrorKind::NotFound, format!("no group database for {}", paths.root.display())));
+    }
+    let lock = OpenOptions::new().read(true).write(true).create(true).truncate(false).open(paths.data.join(RETENTION_LOCK))?;
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(TryLockError::WouldBlock) => return Err(retention_in_progress(paths)),
+        Err(TryLockError::Error(e)) => return Err(e),
+    }
+    match Database::open(&format!("{}?sync=full&query_timeout=120000", paths.dsn)) {
+        Err(stoolap::Error::DatabaseLocked) => Err(running(paths)),
+        r => r.map(|db| (db, lock)).map_err(other),
+    }
+}
+
 /// Opens the database; a second collab here finds the lock the first
 /// holds. A child process that another thread forks keeps the lock file
 /// open until it execs, so the lock can stay a moment after a close (task
@@ -224,6 +254,7 @@ pub fn open(paths: &Paths) -> io::Result<Database> {
     let ours = || std::fs::read_to_string(&lock).is_ok_and(|pid| pid.trim() == std::process::id().to_string());
     loop {
         match Database::open(&paths.dsn) {
+            Err(stoolap::Error::DatabaseLocked) if retention_holds_lock(paths) => return Err(retention_in_progress(paths)),
             Err(stoolap::Error::DatabaseLocked) if std::time::Instant::now() < deadline && ours() => {
                 thread::sleep(Duration::from_millis(10));
             }

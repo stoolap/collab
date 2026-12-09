@@ -222,6 +222,18 @@ example:
     ),
     (
         "Tools",
+        "retention",
+        "preview or remove old OpenAI request detail in a stopped group",
+        "\
+usage: collab retention [DIR] [--apply]
+
+Stop the group first. Without --apply, show what the 30-day cut can remove.
+With --apply, check a private backup and ask for typed confirmation in a
+terminal before removing detail. This runs once. Ctrl-C stops the run.
+Spend totals and conversations are kept. Collab does not remove backups.",
+    ),
+    (
+        "Tools",
         "login",
         "sign in with ChatGPT or save an OpenAI API key",
         "\
@@ -361,6 +373,7 @@ fn main() -> ExitCode {
             collab::harness::openai::login::sign_out(&mut std::io::stdout(), &stop).map_err(bad)
         }
         Some("doctor") if args.len() <= 2 => doctor(args.get(1).map_or(".", String::as_str)),
+        Some("retention") => retention(&args[1..]),
         // a directory named like a command is still the command
         Some(d) if Path::new(d).is_dir() => up(&args),
         Some(c) if help_of(c).is_some() => Err(usage(c)),
@@ -556,6 +569,36 @@ fn group(cmd: &str, args: &[String]) -> std::io::Result<()> {
     let out = shim::ask(&paths, &person(), cmd, &arg, &body)?;
     println!("{}", out.trim_end());
     Ok(())
+}
+
+fn retention(args: &[String]) -> std::io::Result<()> {
+    use std::io::{self, IsTerminal};
+
+    let mut dir = None;
+    let mut apply = false;
+    for arg in args {
+        match arg.as_str() {
+            "--apply" if !apply => apply = true,
+            arg if !arg.starts_with('-') && dir.is_none() => dir = Some(arg),
+            _ => return Err(usage("retention")),
+        }
+    }
+    let (input, output) = (io::stdin(), io::stdout());
+    if apply && (!input.is_terminal() || !output.is_terminal()) {
+        return Err(bad("retention --apply requires an interactive terminal for the preview and typed confirmation".into()));
+    }
+    let paths = Paths::near(Path::new(dir.unwrap_or(".")))?;
+    let (db, _lock) = server::open_for_retention(&paths)?;
+    let result = collab::store::openai_retention::run(&db, &paths, apply, &mut output.lock(), |out| {
+        writeln!(out, "Type DELETE to confirm, or press Enter to keep all detail.")?;
+        out.flush()?;
+        let mut line = String::new();
+        input.read_line(&mut line)?;
+        Ok(line.trim_end_matches(['\n', '\r']) == "DELETE")
+    });
+    let closed = db.close().map_err(|e| bad(e.to_string()));
+    drop(db);
+    result.and(closed)
 }
 
 /// `collab status [DIR]`: from the running collab, else from its database.

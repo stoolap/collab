@@ -227,6 +227,30 @@ fn open_waits_out_a_lock_no_collab_holds() {
 }
 
 #[test]
+fn a_start_names_the_retention_run_that_holds_the_database() {
+    const CHILD: &str = "COLLAB_TEST_RETENTION_ROOT";
+    let paths = |root: std::path::PathBuf| Paths::new(root.clone(), root.join("group.sock"));
+    if let Some(root) = std::env::var_os(CHILD) {
+        let Err(err) = start(&paths(root.into())) else { panic!("opened the database during retention") };
+        assert!(err.to_string().contains("OpenAI request retention is in progress"), "{err}");
+        return;
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let paths = paths(dir.path().to_owned());
+    paths.make_data().unwrap();
+    std::fs::create_dir(paths.data.join("db")).unwrap();
+    let (db, _lock) = open_for_retention(&paths).unwrap();
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "server::tests::a_start_names_the_retention_run_that_holds_the_database"])
+        .env(CHILD, dir.path())
+        .output()
+        .unwrap();
+    assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains("1 passed"), "{out:?}");
+    db.close().unwrap();
+}
+
+#[test]
 fn a_git_call_past_its_limit_is_stopped() {
     let dir = tempfile::tempdir().unwrap();
     assert_eq!(git_within(dir.path(), &["--version"], Duration::from_secs(10), None), Ran::Ok);
