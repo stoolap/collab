@@ -35,7 +35,7 @@ use text::*;
 // the terminal's Help panel lists tern's keys, its tool cards read calls as tern's
 pub(super) use cards::{EDIT_LINES, KEYS, ToolLine, diff_hunks, input, loud, notice_note, notice_parts, output, tool_line};
 // the TUI's tray reads a member's cache and a shell's output as tern's
-pub(super) use cards::{cache_state, job_ref, tail};
+pub(super) use cards::{job_ref, tail, with_cache_state};
 pub(super) use text::{closing, done_task, measure, presence, shot_of};
 // the TUI's Diff, Plan and Branch panels read their rows as tern's do
 pub(super) use text::{commit_parts, patch_rows, plan_rows, pr_title, short_age};
@@ -1728,14 +1728,19 @@ impl App {
         let me = format!("@{}", a.name);
         let mut meta = vec![activity(a)];
         meta.extend(super::context_span(a.context, a.window).map(|(share, _)| format!("context {share}")));
-        meta.extend(cache_state(a).map(|c| c.0));
+        let mut meta = meta.join(" · ");
+        with_cache_state(a, |cache| {
+            if let Some((text, _)) = cache {
+                meta.push_str(text);
+            }
+        });
         let mut head = ui::row()
             .key("head")
             .role("omp.tray.peek.head")
             .child(ui::text("").key("dot").role("omp.tray.dot").prop("status", status))
             .child(ui::text(me.clone()).key("name").role("omp.tray.name").prop("wrap", "none"))
             .child(
-                ui::text(meta.join(" · ").replace('\n', " "))
+                ui::text(meta.replace('\n', " "))
                     .key("meta")
                     .role("omp.tray.peek.meta")
                     .prop("wrap", "none")

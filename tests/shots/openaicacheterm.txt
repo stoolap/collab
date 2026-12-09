@@ -1,0 +1,11 @@
+# UI=terminal MODEL=openai/gpt-6.2-sol MEMBERS=ann
+size 640 700
+wait 1000
+type "@ann run the tests"
+key Return
+wait 1000
+# Flush the terminal frame before the click on the member name.
+shot idle80
+click 41 57
+wait 500
+shot peek80

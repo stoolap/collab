@@ -7765,10 +7765,21 @@ impl App {
             let (dot, color) = dot(a);
             let mut meta = vec![activity(a).replace('\n', " ")];
             meta.extend(context_span(a.context, a.window).map(|(share, _)| format!("context {share}")));
-            meta.extend(tsp::cache_state(a).map(|c| c.0));
             head.push(Span::styled(format!("{dot} "), Style::default().fg(color)));
             head.push(Span::styled(format!("@{}", a.name), Style::default().add_modifier(Modifier::BOLD)));
-            head.push(Span::styled(format!("  {}", meta.join(" · ")), Style::default().fg(Color::Gray)));
+            let mut meta = format!("  {}", meta.join(" · "));
+            let warning = tsp::with_cache_state(a, |cache| match cache {
+                Some((text, true)) if a.harness == harness::Kind::OpenAi => Some(text.to_owned()),
+                Some((text, _)) => {
+                    meta.push_str(text);
+                    None
+                }
+                None => None,
+            });
+            head.push(Span::styled(meta, Style::default().fg(Color::Gray)));
+            if let Some(text) = warning {
+                head.push(Span::styled(text, Style::default().fg(Color::Yellow)));
+            }
             let working = matches!(a.status, Status::Working | Status::Asking) || a.doing_since.is_some();
             if let Some(t) = a.doing_for().filter(|_| working) {
                 head.push(Span::styled(format!("  {}", elapsed(t.elapsed())), Style::default().fg(Color::Yellow)));

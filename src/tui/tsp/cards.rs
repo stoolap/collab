@@ -262,13 +262,10 @@ pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str) -> Node<Msg>
     // a member in a loop says so first, its card in warning tone
     let (call, tone) = if a.looping() { (format!("loop · {}", activity(a)), "warning") } else { (activity(a), tone) };
     let call = if call.contains('\n') { call.replace('\n', " ") } else { call };
-    // an idle member's prompt cache (omp's status line): how long it stays
-    // warm, then what its next wake costs to write again; plain text
-    // without it, as spans cost a map each per frame
-    let call = match cache_state(a) {
-        Some((text, cold)) => ui::text(vec![ui::span(call), ui::span(format!(" · {text}")).style(if cold { ui::Token::Warning } else { ui::Token::Dim })]),
+    let call = with_cache_state(a, |cache| match cache {
+        Some((text, cold)) => ui::text(vec![ui::span(call), ui::span(text).style(if cold { ui::Token::Warning } else { ui::Token::Dim })]),
         None => ui::text(call),
-    };
+    });
     let call = call.key("call").role("omp.tray.call").prop("wrap", "none").prop("truncate", "end");
     let doing = ui::row().key("doing").role("omp.tray.doing").child(call);
     let mut meta = ui::row().key("meta").role("omp.tray.meta");
@@ -359,16 +356,44 @@ pub(super) fn tray_card(a: &Agent, role: Option<Role>, board: &str) -> Node<Msg>
     card.into()
 }
 
-/// An idle member's prompt cache: how long it stays warm, or, once cold
-/// (true), how much its next wake writes again.
-pub(in crate::tui) fn cache_state(a: &Agent) -> Option<(String, bool)> {
-    let (t, ttl) = a.cache.filter(|_| a.status == Status::Idle)?;
-    Some(match ttl.checked_sub(t.elapsed()) {
-        Some(left) => (format!("cache warm · {}m left", left.as_secs().div_ceil(60)), false),
+/// An idle member's cache line, including its separator, and whether to warn.
+pub(in crate::tui) fn with_cache_state<T>(a: &Agent, show: impl FnOnce(Option<(&str, bool)>) -> T) -> T {
+    if a.status != Status::Idle {
+        return show(None);
+    }
+    if a.harness == crate::harness::Kind::OpenAi {
+        let [input, cached, ..] = a.last;
+        let Some(at) = a.last_at.filter(|_| input > 0) else { return show(None) };
+        // Prompt caching (OpenAI API docs, 2026-12-09): 1,024 is the GPT-5.6+
+        // minimum; earlier models vary. This is a warning floor, not a TTL.
+        const CACHE_WARNING_MIN_INPUT: u64 = 1024;
+        let minutes = crate::harness::openai::turn::now_ms().saturating_sub(at).max(0) / 60_000;
+        let sample = (input, cached, at);
+        let mut line = a.cache_line.borrow_mut();
+        let state = line.get_or_insert_with(|| cache_line(sample, minutes));
+        if state.sample != sample || state.minutes != minutes {
+            *state = cache_line(sample, minutes);
+        }
+        return show(Some((&state.text, cached == 0 && input >= CACHE_WARNING_MIN_INPUT)));
+    }
+    let Some((t, ttl)) = a.cache else { return show(None) };
+    let (text, cold) = claude_cache_state(a, t, ttl);
+    show(Some((&text, cold)))
+}
+
+fn cache_line(sample: (u64, u64, i64), minutes: i64) -> crate::agents::CacheLine {
+    let (input, cached, _) = sample;
+    let percent = (cached.min(input) as f64 * 100.0 / input as f64).round() as u64;
+    crate::agents::CacheLine { sample, minutes, text: format!(" · cached {percent}% · {minutes}m ago") }
+}
+
+fn claude_cache_state(a: &Agent, t: Instant, ttl: Duration) -> (String, bool) {
+    match ttl.checked_sub(t.elapsed()) {
+        Some(left) => (format!(" · cache warm · {}m left", left.as_secs().div_ceil(60)), false),
         // nor how much, from a compaction until its next reply counts it
-        None if a.context == 0 => ("cache cold".to_owned(), true),
-        None => (format!("cache cold · next wake re-sends ~{}k", a.context.div_ceil(1000)), true),
-    })
+        None if a.context == 0 => (" · cache cold".to_owned(), true),
+        None => (format!(" · cache cold · next wake re-sends ~{}k", a.context.div_ceil(1000)), true),
+    }
 }
 
 /// The ref of a member's background shell in the tray: no member's name

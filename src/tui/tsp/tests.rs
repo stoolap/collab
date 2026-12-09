@@ -454,6 +454,13 @@ fn tray_cost() {
         app.agents[0].model = Some("openai/gpt-6-sol".into());
         app.agents[0].tokens = [1, 16_000, 15_000, 324];
     }
+    if std::env::var("PART").as_deref() == Ok("cache") {
+        let a = &mut app.agents[0];
+        a.status = crate::agents::Status::Idle;
+        a.last = [16_000, 15_000, 324, 0];
+        a.last_at = Some(crate::harness::openai::turn::now_ms() - 180_000);
+        app.peek = Some(a.name.clone());
+    }
     for name in ["bob", "carol"] {
         app.agents.push(Agent::new(name, std::env::temp_dir(), None, None));
     }
@@ -464,7 +471,7 @@ fn tray_cost() {
     }
     let n: u64 = std::env::var("FRAMES").ok().and_then(|n| n.parse().ok()).unwrap_or(2000);
     let area = ratatui::layout::Rect::new(0, 0, 200, 1);
-    let measure = |what: &str, f: &dyn Fn()| {
+    let measure = |what: &str, f: &mut dyn FnMut()| {
         let (allocs, bytes) = (crate::ALLOCS.load(Relaxed), crate::ALLOC_BYTES.load(Relaxed));
         let start = Instant::now();
         for _ in 0..n {
@@ -477,6 +484,18 @@ fn tray_cost() {
         let (allocs, bytes) = ((crate::ALLOCS.load(Relaxed) - allocs) / n, (crate::ALLOC_BYTES.load(Relaxed) - bytes) / n);
         println!("{what}: {allocs} allocations, {bytes} bytes, {took:?} per frame");
     };
+    if std::env::var("PART").as_deref() == Ok("cache") {
+        match std::env::var("UI").as_deref() {
+            Ok("terminal") => {
+                let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+                measure("terminal peek", &mut || {
+                    term.draw(|f| app.draw_peek(f, f.area())).unwrap();
+                });
+            }
+            _ => measure("tern tray", &mut || drop(app.tray(""))),
+        }
+        return;
+    }
     if std::env::var("PART").as_deref() == Ok("spend") {
         use crate::harness::Kind;
         app.agents[0].harness = Kind::OpenAi;
@@ -495,16 +514,16 @@ fn tray_cost() {
         }
         app.agents[4].last_compact = true;
         app.agents[5].context = 41_200;
-        measure("tern Spend", &|| drop(app.spend()));
+        measure("tern Spend", &mut || drop(app.spend()));
         return;
     }
-    measure("tray", &|| drop(app.tray("")));
-    measure("status line", &|| drop(app.status_line(area)));
+    measure("tray", &mut || drop(app.tray("")));
+    measure("status line", &mut || drop(app.status_line(area)));
     if openai {
-        measure("tern Spend", &|| drop(app.spend()));
+        measure("tern Spend", &mut || drop(app.spend()));
     }
     // the Work Tape's lanes, each frame it is open (task 1003)
-    measure("tape lanes", &|| drop(app.tape_lanes()));
+    measure("tape lanes", &mut || drop(app.tape_lanes()));
 }
 
 /// What the Context panel costs each frame (task 1011): three members, one
@@ -3133,6 +3152,31 @@ fn an_idle_tray_card_says_how_long_its_prompt_cache_stays_warm() {
     app.agents[0].context = 0;
     let c = card(&app);
     assert!(c.contains("cache cold") && !c.contains("re-sends"), "{c}");
+}
+
+#[test]
+fn an_idle_openai_member_shows_its_measured_cache_read() {
+    use crate::agents::Status;
+    use crate::harness::openai::turn::now_ms;
+    let mut a = Agent::new("alice", std::env::temp_dir(), None, None);
+    (a.harness, a.status) = (crate::harness::Kind::OpenAi, Status::Idle);
+    let card = |a: &Agent| tray_card(a, None, "").to_json().to_string();
+    assert!(!card(&a).contains("cached"));
+    a.last = [16_000, 15_000, 324, 0];
+    a.last_at = Some(now_ms() - 185_000);
+    assert!(card(&a).contains("cached 94% · 3m ago"));
+    let ptr = a.cache_line.borrow().as_ref().unwrap().text.as_ptr();
+    assert!(card(&a).contains("cached 94% · 3m ago"));
+    assert_eq!(a.cache_line.borrow().as_ref().unwrap().text.as_ptr(), ptr);
+    a.last_at = Some(now_ms() + 10_000);
+    a.last[1] = 0;
+    let c = card(&a);
+    assert!(c.contains("cached 0% · 0m ago") && c.contains("warning"), "{c}");
+    a.last[0] = 100;
+    let c = card(&a);
+    assert!(c.contains("cached 0% · 0m ago") && !c.contains("warning"), "{c}");
+    a.status = Status::Working;
+    assert!(!card(&a).contains("cached"));
 }
 
 #[test]

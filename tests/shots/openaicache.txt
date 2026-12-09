@@ -1,0 +1,6 @@
+# MODEL=openai/gpt-6.2-sol MEMBERS=ann: tokens.py reports 38,900 of 41,200 cached.
+settle 1
+type "@ann run the tests"
+key Return
+settle 2
+shot tray

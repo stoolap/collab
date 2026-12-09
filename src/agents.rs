@@ -19,6 +19,7 @@
 //! `AgentEvent`s on a reader thread; everything written to it (messages,
 //! permission answers, interrupts) is written from the UI thread.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -42,6 +43,13 @@ pub const ALLOWED: &str = "allowed";
 
 /// How many turns' contexts a member keeps, for the Spend sheet's line.
 pub const CONTEXTS: usize = 200;
+
+/// The display text for one measured request, reused until its age changes.
+pub(crate) struct CacheLine {
+    pub sample: (u64, u64, i64),
+    pub minutes: i64,
+    pub text: String,
+}
 
 /// The allow rules Claude Code suggests with a permission request, as
 /// `--allowedTools` takes them.
@@ -335,6 +343,7 @@ pub struct Agent {
     pub last: [u64; 4],
     /// When that request ended, in Unix milliseconds.
     pub last_at: Option<i64>,
+    pub(crate) cache_line: RefCell<Option<CacheLine>>,
     /// Whether that request was a compaction (task 992).
     pub last_compact: bool,
     /// An OpenAI session's kept prompt in estimated tokens: its system
@@ -493,6 +502,7 @@ impl Agent {
             tokens_to: None,
             last: [0; 4],
             last_at: None,
+            cache_line: RefCell::new(None),
             last_compact: false,
             prompt_tokens: None,
             used: [0; 4],
