@@ -1,0 +1,26 @@
+# /clear drops the unfinished tasks: the board shows two, one held, then
+# none, and the notice says how many went. MEMBERS=ann; the runner is fake.
+# settle is app time: the splits give the terminal real time after a key.
+size 1200 700
+settle 1
+type "/task Tern üye kartı: görevli üyede yalnız görev numarası yazılsın"
+key Return
+type "/task Kapanış ekranında harcama özeti"
+key Return
+type "/assign 1 @ann"
+key Return
+split down
+run "sleep 2" done
+close
+settle 2
+shot board
+type "/clear"
+split down
+run "sleep 1" done
+close
+key Return
+split down
+run "sleep 2" done
+close
+settle 2
+shot cleared

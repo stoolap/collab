@@ -236,7 +236,7 @@ always allows it for every member, and Ctrl+N denies it.
 | `/merge @name` | fast-forward the main checkout to a member's ready commit |
 | `/stop @name` | interrupt a member; `@all` everyone; `$` your own commands |
 | `/compact @name`, `/context @name` | compact a member's context; show what fills it |
-| `/clear`, `/rewind @name` | start members on new conversations; take one back to an earlier message |
+| `/clear`, `/rewind @name` | start members on new conversations and drop the unfinished tasks (`/clear @name`: that member only, tasks stay); take one back to an earlier message |
 | `/model @name M`, `/effort @name L`, `/role @name R` | set a member's model, effort or role |
 | `/btw @name Q` | ask a member a private side question, also during its turn |
 | `/spawn name`, `/kill @name`, `/rename @ann bea` | add, remove or rename a member |

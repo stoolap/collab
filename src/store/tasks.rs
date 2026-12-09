@@ -431,7 +431,19 @@ impl Session {
         if ok {
             return Ok(None);
         }
-        Ok(Some(Refusal::Held { status: text(r, 0).to_owned(), owner: r.get(1).and_then(Value::as_str).map(str::to_owned) }))
+        let status = text(r, 0).to_owned();
+        let why = r.get(5).and_then(Value::as_str).filter(|_| status == "dropped").map(str::to_owned);
+        Ok(Some(Refusal::Held { status, owner: r.get(1).and_then(Value::as_str).map(str::to_owned), why }))
+    }
+
+    /// Drops every task not finished (open, claimed, in review or
+    /// scheduled) with `note`; appends their ids to `ids`. The rows stay.
+    pub fn drop_unfinished(&self, note: &str, ids: &mut Vec<i64>) -> Result<()> {
+        let mut rows = self.drop_unfinished.query((note,))?;
+        while rows.advance() {
+            ids.push(int(rows.current_row(), 0));
+        }
+        rows.error().map_or(Ok(()), Err)
     }
 
     /// Reopens every task `owner` holds; appends their ids to `ids`. One

@@ -7631,16 +7631,48 @@ fn clear_starts_the_members_on_new_conversations() {
     std::fs::create_dir_all(table.parent().unwrap()).unwrap();
     std::fs::write(&table, "a table").unwrap();
     app.usages.insert("bob".into(), Usage { model: "m".into(), used: 1, window: 2, rows: Vec::new(), request_cache: None });
+    // the board: one open, one claimed, one in review, one scheduled, one done
+    app.hub
+        .write(|s| {
+            for id in 1..=5 {
+                s.add_task(id, &format!("t{id}"), "semih", None, None)?;
+            }
+            s.claim(2, "alice", &mut String::new())?;
+            s.claim(3, "alice", &mut String::new())?;
+            s.done(3, "alice", Some("n"), Some("bob"), &mut String::new())?;
+            s.schedule(4, i64::MAX, Some("bob"))?;
+            s.claim(5, "bob", &mut String::new())?;
+            s.done(5, "bob", Some("n"), None, &mut String::new())
+        })
+        .unwrap();
+    let statuses = |app: &App| {
+        let mut out = String::new();
+        app.hub.read(|s| s.query("SELECT status, note FROM tasks ORDER BY id", 4096, &mut out)).unwrap();
+        out
+    };
+    let before = statuses(&app);
     app.submit("/clear @bob");
+    assert_eq!(statuses(&app), before, "/clear @name keeps the board");
     assert!(!table.exists() && !app.usages.contains_key("bob"));
     assert!(app.entries.iter().any(|e| e.text == "before"));
     assert_eq!((app.agents[1].session.clone(), session(&app, "bob")), (None, None));
     assert!(session(&app, "alice").is_some());
     // all, with alice in a turn: hers goes once it ends
     app.agents[0].status = Status::Working;
+    app.branches.insert("alice".into(), (2, 1));
+    app.branches.insert("bob".into(), (0, 3));
     app.submit("/clear");
     assert!(!app.entries.iter().any(|e| e.text == "before"));
     assert_eq!(app.entries.len(), 1, "/clear says what it did, alone");
+    let said = &app.entries[0].text;
+    assert!(said.contains("Dropped 4 unfinished tasks") && said.contains("@alice's branch keeps 2 unmerged commits.") && !said.contains("@bob's"), "{said}");
+    // the unfinished ones dropped with why, the done one as it was
+    let after = statuses(&app);
+    assert_eq!(after.matches("dropped | @semih cleared the board with /clear").count(), 4, "{after}");
+    assert!(after.contains("done | n"), "{after}");
+    let mut board = String::new();
+    app.hub.board(&mut board).unwrap();
+    assert!(!board.contains("task "), "{board}");
     assert!(app.agents[0].clear_due && session(&app, "alice").is_some());
     app.agents[0].status = Status::Idle;
     app.flush_member(0);

@@ -74,8 +74,20 @@ impl App {
                 let member = |n: &str| n == "all" || self.agents.iter().any(|a| !a.removed && a.name == n);
                 let named: Option<Vec<String>> = rest.split_whitespace().map(|w| w.strip_prefix('@').filter(|n| member(n)).map(str::to_owned)).collect();
                 let Some(named) = named else {
-                    return self.info("/clear: the stream and every member; /clear @name or @all: members only".into());
+                    return self.info("/clear: the stream, the board and every member; /clear @name or @all: members only".into());
                 };
+                // no new conversation remembers a task the old one held
+                let mut dropped = Vec::new();
+                if named.is_empty() {
+                    let note = format!("@{human} cleared the board with /clear");
+                    if let Err(e) = self.hub.write(|s| s.drop_unfinished(&note, &mut dropped)) {
+                        self.error(format!("database error: {e}"));
+                    }
+                    for &id in &dropped {
+                        self.hub.forget_change(id);
+                        self.hub.forget_done_at(id);
+                    }
+                }
                 for i in 0..self.agents.len() {
                     let a = &self.agents[i];
                     if !a.removed && (named.is_empty() || named.iter().any(|n| n == "all" || *n == a.name)) {
@@ -86,13 +98,20 @@ impl App {
                 // welcome says it all
                 if named.is_empty() {
                     self.drop_oldest(self.entries.len());
-                    self.update_notice(
-                        "cleared",
-                        "Cleared: every member starts a new conversation, after its turn if it is in one. Tasks, branches, \
-                         worktrees, spend and the board stay. /clear @name clears one member and keeps the stream."
-                            .into(),
-                        String::new(),
+                    let mut text = format!(
+                        "Cleared: every member starts a new conversation, after its turn if it is in one. \
+                         Dropped {} unfinished task{}; the tasks table keeps them. Finished tasks, branches, worktrees and spend stay.",
+                        dropped.len(),
+                        if dropped.len() == 1 { "" } else { "s" }
                     );
+                    for a in self.agents.iter().filter(|a| !a.removed) {
+                        if let Some(&(ahead, _)) = self.branches.get(&a.name).filter(|b| b.0 > 0) {
+                            text.push_str(&format!(" @{}'s branch keeps {ahead} unmerged commit{}.", a.name, if ahead == 1 { "" } else { "s" }));
+                        }
+                    }
+                    text.push_str(" /clear @name clears one member and keeps the stream and the board.");
+                    self.update_notice("cleared", text, String::new());
+                    self.refresh_git();
                 }
             }
             "$" if !rest.is_empty() => self.shell(rest),
@@ -758,7 +777,9 @@ impl App {
                 let _ = self.hub.post_about(&human, "assign", &format!("@{who} task {id} is yours: {title}"), &about);
             }
             Ok(Some(Refusal::NoSuchTask)) => self.info(format!("there is no task {id}")),
-            Ok(Some(Refusal::Held { status, owner })) => self.info(format!("task {id} is {status}{}", owner.map(|o| format!(" by @{o}")).unwrap_or_default())),
+            Ok(Some(Refusal::Held { status, owner, .. })) => {
+                self.info(format!("task {id} is {status}{}", owner.map(|o| format!(" by @{o}")).unwrap_or_default()))
+            }
             Err(e) => self.error(format!("database error: {e}")),
         }
     }

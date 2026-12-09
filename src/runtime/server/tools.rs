@@ -624,10 +624,13 @@ impl Conn {
                         let _ = write!(b.text, "there is no task {}", a.id);
                         Ok(Some(false))
                     }
-                    Some(Refusal::Held { status, owner }) => {
+                    Some(Refusal::Held { status, owner, why }) => {
                         let _ = write!(b.text, "task {} is {status}", a.id);
                         if let Some(o) = owner {
                             let _ = write!(b.text, " by @{o}");
+                        }
+                        if let Some(w) = why {
+                            let _ = write!(b.text, ": {w}");
                         }
                         Ok(Some(false))
                     }
@@ -668,7 +671,7 @@ impl Conn {
                         let _ = write!(b.text, "there is no task {}", a.id);
                         Ok(Some(false))
                     }
-                    Some(Refusal::Held { status, owner }) => {
+                    Some(Refusal::Held { status, owner, .. }) => {
                         let _ = write!(b.text, "task {} is {status}", a.id);
                         if let Some(o) = owner {
                             let _ = write!(b.text, " by @{o}");

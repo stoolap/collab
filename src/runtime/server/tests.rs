@@ -732,6 +732,31 @@ fn a_refused_done_says_why_records_done_refused_and_wakes_no_reviewer() {
     assert!(text.contains("claimed | NULL"), "{text}");
 }
 
+/// A member in its turn when the person cleared the board: its done of the
+/// task it held is refused with the note that says why.
+#[test]
+fn a_done_of_a_task_the_clear_dropped_says_why() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    assert!(git(root, &["init", "-q", "-b", "main"]).is_some());
+    let paths = Paths::new(root.to_owned(), root.join("sock"));
+    paths.make_data().unwrap();
+    let db = Database::open(&paths.dsn).unwrap();
+    store::init_schema(&db).unwrap();
+    let hub = Arc::new(Hub::new(Session::new(db).unwrap()).unwrap());
+    let mut ann = Local::join(hub.clone(), &paths, "ann").unwrap();
+    let go = AtomicBool::new(false);
+    let task = RawValue::from_string(r#"{"title":"x","claim":true}"#.into()).unwrap();
+    let (text, err) = ann.call("task", Some(&task), "c1", &go);
+    assert!(!err, "{text}");
+    let mut ids = Vec::new();
+    hub.write(|s| s.drop_unfinished("@semih cleared the board with /clear", &mut ids)).unwrap();
+    assert_eq!(ids, [1]);
+    let done = RawValue::from_string(r#"{"id":1,"note":"n","no_commit":true}"#.into()).unwrap();
+    let (text, _) = ann.call("done", Some(&done), "c2", &go);
+    assert_eq!(text, "task 1 is dropped by @ann: @semih cleared the board with /clear");
+}
+
 #[test]
 fn a_check_past_its_limit_is_killed_with_what_it_started() {
     let tmp = tempfile::tempdir().unwrap();

@@ -273,6 +273,7 @@ pub struct Session {
     reviews_of: Statement,
     set_reviewer: Statement,
     drop_task: Statement,
+    drop_unfinished: Statement,
     hand_off: Statement,
     session_get: Statement,
     session_set: Statement,
@@ -444,10 +445,11 @@ pub struct Poll {
 /// What `claim` and `done` found when they changed nothing.
 pub enum Refusal {
     NoSuchTask,
-    /// The task's status and owner.
+    /// The task's status and owner; a dropped one's note says why.
     Held {
         status: String,
         owner: Option<String>,
+        why: Option<String>,
     },
 }
 
@@ -492,7 +494,7 @@ impl Session {
             last_pr: db.prepare("SELECT id, pr FROM tasks WHERE owner = $1 AND pr IS NOT NULL ORDER BY id DESC LIMIT 1")?,
             set_pr: db.prepare("UPDATE tasks SET pr = $2 WHERE id = $1")?,
             claim: db.prepare("UPDATE tasks SET status = 'claimed', owner = $1 WHERE id = $2 AND status = 'open'")?,
-            task_get: db.prepare("SELECT status, owner, title, reviewer, parent FROM tasks WHERE id = $1")?,
+            task_get: db.prepare("SELECT status, owner, title, reviewer, parent, note FROM tasks WHERE id = $1")?,
             // to review when there is a reviewer, else done; a done task
             // goes to review again when its branch changed after approval,
             // one in review when its owner adds a fix
@@ -535,6 +537,10 @@ impl Session {
                 "UPDATE tasks SET status = 'dropped', note = $1 WHERE id = $2 \
                  AND ((status = 'claimed' AND owner = $3) OR (status = 'open' AND author = $3) \
                  OR (status = 'scheduled' AND (author = $3 OR owner = $3)))",
+            )?,
+            drop_unfinished: db.prepare(
+                "UPDATE tasks SET status = 'dropped', note = $1 \
+                 WHERE status = 'open' OR status = 'claimed' OR status = 'review' OR status = 'scheduled' RETURNING id",
             )?,
             hand_off: db.prepare(
                 "UPDATE tasks SET status = 'open', owner = NULL, handoff = $1 WHERE id = $2 AND status = 'claimed' AND owner = $3",
