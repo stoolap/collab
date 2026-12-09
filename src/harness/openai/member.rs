@@ -1091,10 +1091,8 @@ impl Harness for OpenAi {
         self.cmds = None;
     }
 
-    fn wait(&mut self) {
-        if let Some(t) = self.thread.take() {
-            let _ = t.join();
-        }
+    fn wait(&mut self) -> bool {
+        self.thread.take().is_none_or(|thread| thread.join().is_ok())
     }
 }
 

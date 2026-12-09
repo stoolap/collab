@@ -584,8 +584,8 @@ impl Harness for Claude {
         crate::platform::proc::kill_tree(&mut self.child);
     }
 
-    fn wait(&mut self) {
-        let _ = self.child.wait();
+    fn wait(&mut self) -> bool {
+        self.child.wait().is_ok()
     }
 }
 

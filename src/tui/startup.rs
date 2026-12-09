@@ -16,6 +16,7 @@
 //! picks kept, the event threads, the loop and the closing.
 
 use super::*;
+use close_screen::{Outcome, Progress};
 
 /// Finishes the /rename a stopped collab left half done:
 /// its branch, worktree, env file, rows and kept members and picks all
@@ -87,19 +88,15 @@ const ABANDONED: u8 = 1 << 4;
 pub(super) struct Closing {
     phase: Arc<AtomicU8>,
     members: u8,
+    outcomes: Receiver<(usize, Outcome)>,
     pub(super) result: Receiver<io::Result<()>>,
 }
 
 impl Closing {
-    const FORCE: &str = " Ctrl+C to exit without waiting.";
-
-    pub(super) fn steps(&self) -> [&'static str; 4] {
-        [
-            if self.members & CLAUDE != 0 { "Claude Code: closed" } else { "Claude Code: not running" },
-            if self.members & OPENAI != 0 { "OpenAI members: closed" } else { "OpenAI members: not running" },
-            "MCP server: closed",
-            "Database: closed",
-        ]
+    pub(super) fn update(&self, progress: &mut Progress) {
+        for (step, outcome) in self.outcomes.try_iter() {
+            progress.outcomes[step] = Some(outcome);
+        }
     }
 
     pub(super) fn line(&self) -> &'static str {
@@ -110,11 +107,6 @@ impl Closing {
             (false, pending) if pending & OPENAI != 0 => "Closing OpenAI members. Ctrl+C to exit without waiting.",
             _ => "Closing the MCP server. Ctrl+C to exit without waiting.",
         }
-    }
-
-    pub(super) fn stage(&self) -> &'static str {
-        let line = self.line();
-        line.strip_suffix(Self::FORCE).unwrap_or(line)
     }
 
     pub(super) fn abort(&self, k: KeyEvent) -> bool {
@@ -171,6 +163,7 @@ impl App {
             let _ = std::fs::write(self.paths.data.join(WAKES_FILE), lines.join("\n"));
         }
         let (tx, result) = mpsc::channel();
+        let (report, outcomes) = mpsc::channel();
         let phase = Arc::new(AtomicU8::new(0));
         let worker = phase.clone();
         let events = self.tx.clone();
@@ -179,31 +172,44 @@ impl App {
             for (_, process) in &mut processes {
                 process.kill();
             }
-            let _ = crate::platform::proc::kill_groups(&shells, false);
-            for kind in [CLAUDE, OPENAI] {
+            let shell_signals = shells.into_iter().filter(|&pid| crate::platform::proc::kill_group(pid).is_ok()).count();
+            for (step, kind) in [CLAUDE, OPENAI].into_iter().enumerate() {
+                let (mut stopped, mut all_stopped) = (0, true);
                 for (_, process) in processes.iter_mut().filter(|(k, _)| *k == kind) {
-                    process.wait();
+                    if process.wait() {
+                        stopped += 1;
+                    } else {
+                        all_stopped = false;
+                        crate::log!("collab: could not wait for a member during shutdown");
+                    }
                 }
+                let _ = report.send((step, Outcome::Members { stopped, all_stopped }));
                 worker.fetch_or(kind, Ordering::Release);
             }
             // the hub stops: each /btw kills its process and ends
             for run in side_runs {
                 let _ = run.thread.join();
             }
-            let close = server.close_if(|| {
-                if worker.fetch_or(DATABASE, Ordering::AcqRel) & ABANDONED != 0 {
-                    return false;
-                }
-                at_database();
-                true
-            });
+            let close = server.close_with(
+                |mcp_stopped| {
+                    let _ = report.send((2, Outcome::Mcp { shell_signals, stopped: mcp_stopped && stop.is_ok() }));
+                    if worker.fetch_or(DATABASE, Ordering::AcqRel) & ABANDONED != 0 {
+                        return false;
+                    }
+                    at_database();
+                    true
+                },
+                |took, ok| {
+                    let _ = report.send((3, if ok { Outcome::Database(took) } else { Outcome::Failed }));
+                },
+            );
             worker.fetch_or(FINISHED, Ordering::Release);
             let _ = tx.send(stop.and(close));
             if let Some(events) = events {
                 let _ = events.send(Ev::Redraw);
             }
         })?;
-        Ok(Closing { phase, members, result })
+        Ok(Closing { phase, members, outcomes, result })
     }
 
     pub(super) fn close_term(
@@ -213,47 +219,56 @@ impl App {
         server: &mut Option<server::Server>,
         forced: &mut bool,
     ) -> io::Result<()> {
-        let start = Instant::now();
         let closing = self.begin_close(server.take().ok_or_else(|| io::Error::other("missing server"))?)?;
+        let start = Instant::now();
         let mut animate = self.close_screen.confirmed && !self.restart;
-        let mut closed = false;
+        let mut result = None;
+        let mut progress = Progress::default();
         let mut last = None;
         loop {
-            if !closed && let Some(result) = closing.poll() {
-                result?;
-                self.close_screen.steps = Some(closing.steps());
-                closed = true;
+            if result.is_none() {
+                result = closing.poll();
+                closing.update(&mut progress);
+                if result.is_some() {
+                    progress.finish();
+                    self.close_screen.steps = progress.outcomes;
+                }
             }
             let elapsed = start.elapsed();
-            let (lit, next) = if animate { close_screen::Dissolve::frame(elapsed) } else { (0, None) };
-            if closed && next.is_none() {
-                return Ok(());
+            let frame = animate.then(|| progress.frame(elapsed, result.is_some()));
+            let line = if animate { "Closing Collab…" } else { closing.line() };
+            if !animate && result.is_some() {
+                return result.unwrap_or(Ok(()));
             }
-            let line = if closed || (animate && elapsed < Duration::from_millis(300)) {
-                "Closing Collab…"
-            } else if animate {
-                closing.stage()
-            } else {
-                closing.line()
-            };
-            if last != Some((lit, line)) {
-                let draw = term.draw(|f| {
-                    if animate {
-                        let mut lines = vec![line.into(), "Ctrl+C  Exit without waiting".into()];
-                        if !closed {
-                            lines.push("Unfinished work may be lost.".into());
+            let shown = (frame.as_ref().map(|f| (f.lit, f.visible)), line, result.is_some());
+            if last != Some(shown) {
+                let draw =
+                    term.draw(|f| {
+                        if let Some(frame) = &frame {
+                            let mut lines = vec![line.into()];
+                            lines.extend(progress.lines(frame.visible).map(|(line, pending)| {
+                                Line::styled(line, if pending { Style::default().add_modifier(Modifier::DIM) } else { Style::default() })
+                            }));
+                            lines.push("Ctrl+C  Exit without waiting".into());
+                            if result.is_none() {
+                                lines.push("Unfinished work may be lost.".into());
+                            }
+                            close_screen::draw(f, lines, frame.lit);
+                        } else {
+                            f.render_widget(Paragraph::new(line).wrap(Wrap { trim: true }), f.area());
                         }
-                        close_screen::draw(f, lines, lit);
-                    } else {
-                        f.render_widget(Paragraph::new(line).wrap(Wrap { trim: true }), f.area());
-                    }
-                });
+                    });
                 if let Err(e) = draw {
-                    return if closed { Err(e) } else { closing.wait().and(Err(e)) };
+                    return result.unwrap_or_else(|| closing.wait()).and(Err(e));
                 }
-                last = Some((lit, line));
+                last = Some(shown);
             }
-            let wait = next.map_or(Duration::from_millis(100), |at| at.saturating_sub(start.elapsed()));
+            if frame.as_ref().is_some_and(|f| f.lit == 0)
+                && let Some(result) = result
+            {
+                return result;
+            }
+            let wait = frame.and_then(|f| f.next).map_or(Duration::from_millis(100), |at| at.saturating_sub(start.elapsed()));
             match rx.recv_timeout(wait) {
                 Ok(Ev::Key(k)) if close_screen::force_key(k) => {
                     if closing.abort(k) {
@@ -264,8 +279,7 @@ impl App {
                     animate = false;
                 }
                 Ok(Ev::Redraw) => last = None,
-                Err(mpsc::RecvTimeoutError::Disconnected) if !closed => return closing.wait(),
-                Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
+                Err(mpsc::RecvTimeoutError::Disconnected) => return result.unwrap_or_else(|| closing.wait()),
                 _ => {}
             }
         }

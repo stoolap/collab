@@ -413,8 +413,8 @@ pub trait Harness: Send {
     }
     /// Ends the process and what it started.
     fn kill(&mut self);
-    /// Reaps the process once it ended.
-    fn wait(&mut self);
+    /// Reaps the process or joins the member's worker. Returns true on success.
+    fn wait(&mut self) -> bool;
 }
 
 /// Turns one process's stdout into events until it ends, each line by

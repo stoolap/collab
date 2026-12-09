@@ -116,10 +116,12 @@ impl Server {
     }
 
     pub fn close(self) -> io::Result<()> {
-        self.close_if(|| true)
+        self.close_with(|_| true, |_, _| ())
     }
 
-    pub(crate) fn close_if(mut self, checkpoint: impl FnOnce() -> bool) -> io::Result<()> {
+    /// Report whether MCP drained cleanly. Then close the database unless
+    /// cancelled. Report the database result and time separately.
+    pub(crate) fn close_with(mut self, before_db: impl FnOnce(bool) -> bool, after_db: impl FnOnce(Duration, bool)) -> io::Result<()> {
         let wake = self.stop();
         // A missing socket path can leave accept blocked. Its closed gate
         // prevents DB access even if the listener cannot be joined.
@@ -135,10 +137,13 @@ impl Server {
         });
         let due = self.due.join();
         self.hub.drain_work();
-        if !checkpoint() {
+        if !before_db(accept.is_ok() && due.is_ok()) {
             return Err(io::Error::new(io::ErrorKind::Interrupted, "database checkpoint cancelled"));
         }
-        self.db.close().map_err(other)?;
+        let started = std::time::Instant::now();
+        let closed = self.db.close().map_err(other);
+        after_db(started.elapsed(), closed.is_ok());
+        closed?;
         accept?;
         due.map_err(|_| other("scheduler panicked during shutdown"))
     }

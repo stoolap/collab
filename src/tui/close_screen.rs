@@ -45,13 +45,88 @@ impl Dissolve {
     }
 }
 
+pub(super) const STEP_NAMES: [&str; 4] = ["Claude Code", "OpenAI", "MCP server", "Database"];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Outcome {
+    Members { stopped: usize, all_stopped: bool },
+    Mcp { shell_signals: usize, stopped: bool },
+    Database(Duration),
+    Failed,
+}
+
+impl Outcome {
+    pub(super) fn failed(self) -> bool {
+        matches!(self, Self::Failed | Self::Members { all_stopped: false, .. } | Self::Mcp { stopped: false, .. })
+    }
+
+    pub(super) fn line(self, step: usize) -> String {
+        let name = STEP_NAMES[step];
+        match self {
+            Self::Members { stopped, all_stopped: true } => format!("{name}: {stopped} stopped"),
+            Self::Members { stopped, all_stopped: false } => format!("{name}: only {stopped} stopped. Check logs."),
+            Self::Mcp { shell_signals: 1, stopped: true } => "MCP stopped · 1 shell group signaled".into(),
+            Self::Mcp { shell_signals, stopped: true } => format!("MCP stopped · {shell_signals} shell groups signaled"),
+            Self::Mcp { stopped: false, .. } => "MCP did not stop cleanly. Check logs.".into(),
+            Self::Database(took) if took.as_millis() == 0 => "Database saved (<1 ms)".into(),
+            Self::Database(took) => format!("Database saved ({} ms)", took.as_millis()),
+            Self::Failed => format!("{name} did not close. Check logs."),
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Progress {
+    pub(super) outcomes: [Option<Outcome>; 4],
+    visible: usize,
+    last_step: Duration,
+}
+
+pub(super) struct ProgressFrame {
+    pub(super) lit: u32,
+    pub(super) visible: usize,
+    pub(super) next: Option<Duration>,
+}
+
+impl Progress {
+    pub(super) fn finish(&mut self) {
+        for outcome in &mut self.outcomes {
+            outcome.get_or_insert(Outcome::Failed);
+        }
+    }
+
+    pub(super) fn frame(&mut self, elapsed: Duration, finished: bool) -> ProgressFrame {
+        // After a stall, give each overdue step its own visible frame. Do not
+        // add time to the normal schedule, which spaces steps a quarter apart.
+        let deadline = |visible, last_step| (Dissolve::TOTAL * (visible as u32 + 1) / 4).max(last_step + Duration::from_millis(32));
+        if self.outcomes.get(self.visible).is_some_and(Option::is_some) && elapsed >= deadline(self.visible, self.last_step) {
+            self.visible += 1;
+            self.last_step = elapsed;
+        }
+        let (lit, dot_at) = if elapsed >= Dissolve::TOTAL && (!finished || self.visible < STEP_NAMES.len()) {
+            (Dissolve::frame(Dissolve::TOTAL - Duration::from_nanos(1)).0, None)
+        } else {
+            Dissolve::frame(elapsed)
+        };
+        let step_at = self.outcomes.get(self.visible).filter(|o| o.is_some()).map(|_| deadline(self.visible, self.last_step));
+        ProgressFrame { lit, visible: self.visible, next: dot_at.into_iter().chain(step_at).min() }
+    }
+
+    pub(super) fn lines(&self, visible: usize) -> impl Iterator<Item = (String, bool)> + '_ {
+        STEP_NAMES.iter().enumerate().map(move |(i, name)| match self.outcomes[i].filter(|_| i < visible) {
+            Some(outcome) => (outcome.line(i), false),
+            None => (format!("{name}: Pending"), true),
+        })
+    }
+}
+
 #[derive(Default)]
 pub(super) struct State {
     pub(super) confirming: bool,
     pub(super) confirmed: bool,
     pub(super) openai_before: harness::openai::pricing::Estimate,
     pub(super) claude_api: f64,
-    pub(super) steps: Option<[&'static str; 4]>,
+    pub(super) steps: [Option<Outcome>; 4],
 }
 
 pub(super) struct Summary {
@@ -170,6 +245,58 @@ mod tests {
         assert_eq!(at, Dissolve::TOTAL);
         assert_eq!(Dissolve::TOTAL, Duration::from_millis(1250));
         assert_eq!(Dissolve::frame(at), (0, None));
+    }
+
+    #[test]
+    fn completed_work_appears_one_step_per_quarter() {
+        let outcomes = [
+            Some(Outcome::Members { stopped: 2, all_stopped: true }),
+            Some(Outcome::Members { stopped: 0, all_stopped: true }),
+            Some(Outcome::Mcp { shell_signals: 1, stopped: true }),
+            Some(Outcome::Database(Duration::from_millis(12))),
+        ];
+        let mut progress = Progress { outcomes, ..Default::default() };
+        let first = progress.frame(Duration::ZERO, true);
+        assert_eq!((first.lit, first.visible), (Dissolve::ALL, 0));
+        let half = Dissolve::TOTAL / 2;
+        let first_quarter = progress.frame(half / 2, true);
+        assert_eq!(first_quarter.visible, 1);
+        let frame = progress.frame(half, true);
+        assert_eq!((frame.lit, frame.visible), (Dissolve::frame(half).0, 2));
+        assert_eq!(
+            progress.lines(frame.visible).collect::<Vec<_>>(),
+            [
+                ("Claude Code: 2 stopped".into(), false),
+                ("OpenAI: 0 stopped".into(), false),
+                ("MCP server: Pending".into(), true),
+                ("Database: Pending".into(), true)
+            ]
+        );
+        assert_eq!(progress.frame(3 * half / 2, true).visible, 3);
+        assert_eq!(progress.lines(3).nth(2), Some(("MCP stopped · 1 shell group signaled".into(), false)));
+        let final_frame = progress.frame(Dissolve::TOTAL, true);
+        assert_eq!((final_frame.lit, final_frame.visible, final_frame.next), (0, 4, None));
+        assert_eq!(progress.lines(4).last(), Some(("Database saved (12 ms)".into(), false)));
+    }
+
+    #[test]
+    fn late_steps_keep_the_last_dot_and_do_not_appear_together() {
+        let mut progress = Progress::default();
+        let late = Dissolve::TOTAL + Duration::from_secs(1);
+        let waiting = progress.frame(late, false);
+        assert_eq!((waiting.lit.count_ones(), waiting.visible, waiting.next), (1, 0, None));
+        // A failed worker can end with no outcomes. Do not mark them as saved.
+        progress.finish();
+        let first = progress.frame(late, true);
+        assert_eq!((first.lit.count_ones(), first.visible), (1, 1));
+        assert_eq!(progress.frame(late, true).visible, 1);
+        let second = progress.frame(first.next.unwrap(), true);
+        assert_eq!((second.lit.count_ones(), second.visible), (1, 2));
+        let third = progress.frame(second.next.unwrap(), true);
+        assert_eq!((third.lit.count_ones(), third.visible), (1, 3));
+        let last = progress.frame(third.next.unwrap(), true);
+        assert_eq!((last.lit, last.visible), (0, 4));
+        assert_eq!(progress.lines(4).last(), Some(("Database did not close. Check logs.".into(), false)));
     }
 
     #[test]

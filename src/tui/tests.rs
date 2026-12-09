@@ -77,6 +77,43 @@ fn cancelling_a_stalled_close_does_not_checkpoint() {
     assert!(!app.paths.data.join(RESTARTED_FILE).exists());
 }
 
+#[test]
+fn a_slow_database_close_holds_the_last_dot_and_allows_force_exit() {
+    use super::close_screen::{Dissolve, Outcome, Progress};
+
+    let mut app = app();
+    let (hub, server) = server::start(&app.paths).unwrap();
+    app.hub = hub;
+    let (entered, at_database) = mpsc::channel();
+    let (release, held) = mpsc::channel();
+    let closing = app
+        .begin_close_with(server, move || {
+            stoolap::test_failpoints::after_close_began(move || {
+                entered.send(()).unwrap();
+                held.recv_timeout(Duration::from_secs(5)).unwrap();
+            });
+        })
+        .unwrap();
+    at_database.recv_timeout(Duration::from_secs(5)).unwrap();
+    let mut progress = Progress::default();
+    closing.update(&mut progress);
+    assert!(matches!(progress.outcomes[2], Some(Outcome::Mcp { shell_signals: 0, stopped: true })));
+    assert_eq!(progress.outcomes[3], None);
+    for i in 1..=3 {
+        assert_eq!(progress.frame(Dissolve::TOTAL * i / 4, false).visible, i as usize);
+    }
+    let elapsed = Dissolve::TOTAL + Duration::from_secs(1);
+    let frame = progress.frame(elapsed, false);
+    assert_eq!((frame.lit.count_ones(), frame.visible), (1, 3));
+    assert!(closing.poll().is_none());
+    assert!(closing.abort(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)));
+    release.send(()).unwrap();
+    closing.result.recv_timeout(Duration::from_secs(5)).unwrap().unwrap();
+    closing.update(&mut progress);
+    assert!(matches!(progress.outcomes[3], Some(Outcome::Database(_))));
+    assert_eq!(progress.frame(elapsed, true).lit, 0);
+}
+
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn force_exit_kills_children_and_recovers_commits() {
@@ -3437,7 +3474,9 @@ impl crate::harness::Harness for Suggests {
         Ok(())
     }
     fn kill(&mut self) {}
-    fn wait(&mut self) {}
+    fn wait(&mut self) -> bool {
+        true
+    }
 }
 
 /// Held through /pause, a member's notice and then

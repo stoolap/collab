@@ -624,7 +624,9 @@ impl harness::Harness for Still {
         Ok(())
     }
     fn kill(&mut self) {}
-    fn wait(&mut self) {}
+    fn wait(&mut self) -> bool {
+        true
+    }
 }
 
 /// A process that counts its hushes.
@@ -656,7 +658,9 @@ impl harness::Harness for Hushed {
         Ok(())
     }
     fn kill(&mut self) {}
-    fn wait(&mut self) {}
+    fn wait(&mut self) -> bool {
+        true
+    }
 }
 
 /// /stop on a member whose turn ended reaches the guess

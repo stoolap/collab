@@ -138,6 +138,7 @@ box-shadow: 0 18px 48px light-dark(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.55)), 0 
 [data-role='collab.setup.note'] { margin-top: 6px; font-size: 13px; opacity: 0.6; }
 [data-role='collab.setup'] :is([data-role='collab.word'], [data-role='collab.version'], [data-role='collab.logo'], [data-role='collab.logo'] *) { animation: none; }
 [data-role='collab.close'] { margin: auto; padding: 18vh 12px 24px; align-items: center; gap: 6px; text-align: center; overflow-wrap: anywhere; }
+[data-role='collab.close.pending'] { opacity: 0.6; }
 [data-role='collab.close'] :is([data-role='collab.word'], [data-role='collab.version'], [data-role='collab.logo'], [data-role='collab.logo'] *) { animation: none; }
 [data-role='collab.logo'] { margin: 0 0 8px; color: var(--sf-c-accent); }
 [data-role='collab.logo'] .sf-img-frame { box-shadow: none; background: none; }

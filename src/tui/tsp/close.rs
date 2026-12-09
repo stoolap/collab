@@ -15,7 +15,10 @@
 //! The close confirmation and result on Tern's Collab surface.
 
 use super::*;
-use crate::tui::{close_screen::Dissolve, startup::Closing};
+use crate::tui::{
+    close_screen::{Dissolve, Outcome, Progress, STEP_NAMES},
+    startup::Closing,
+};
 use tern_sdk::{Surface, wire::Event};
 
 /// The confirmation's keys, drawn on its buttons.
@@ -62,28 +65,31 @@ impl App {
         let start = Instant::now();
         let mut animate = self.close_screen.confirmed;
         let mut result = None;
-        let mut usage = Vec::new();
+        let mut progress = Progress::default();
         let mut shown = None;
         let mut logo = None;
         loop {
             if result.is_none() {
                 result = closing.poll();
+                closing.update(&mut progress);
                 if result.is_some() {
-                    usage = self.close_summary().usage;
+                    progress.finish();
                 }
             }
-            let elapsed = start.elapsed();
-            let (mask, next) = if animate { Dissolve::frame(elapsed) } else { (0, None) };
-            let done = result.is_some() && (next.is_none() || result.as_ref().is_some_and(Result::is_err));
-            let line = match &result {
-                Some(Ok(())) => "Collab closed.",
-                Some(Err(_)) => "Collab could not close cleanly.",
-                None if animate && elapsed < Duration::from_millis(300) => "Closing Collab…",
-                None => closing.stage(),
+            let frame = animate.then(|| progress.frame(start.elapsed(), result.is_some()));
+            let mask = frame.as_ref().map_or(0, |f| f.lit);
+            let done = result.is_some() && mask == 0;
+            let line = if !done {
+                "Closing Collab…"
+            } else if result.as_ref().is_some_and(Result::is_err) || progress.outcomes.into_iter().flatten().any(Outcome::failed) {
+                "Collab could not close cleanly."
+            } else {
+                "Collab closed."
             };
-            if shown != Some((mask, line)) {
+            let visible = if done { STEP_NAMES.len() } else { frame.as_ref().map_or(0, |f| f.visible) };
+            if shown != Some((mask, line, visible)) {
                 let render = (|| {
-                    if shown.is_none_or(|(old, _)| old != mask) {
+                    if shown.is_none_or(|(old, _, _)| old != mask) {
                         logo = match mask {
                             Dissolve::ALL => self.logo.clone(),
                             0 if !animate => None,
@@ -91,11 +97,14 @@ impl App {
                         };
                     }
                     let mut card = body(logo.as_ref(), line);
-                    if result.is_some() {
-                        card = card.children(usage.iter().enumerate().map(|(i, line)| ui::text(line.clone()).key(format!("usage{i}"))));
-                        if result.as_ref().is_some_and(Result::is_ok) {
-                            card = card.children(closing.steps().into_iter().enumerate().map(|(i, line)| ui::text(line).key(format!("step{i}"))));
-                        }
+                    if animate || done {
+                        card = card.children(progress.lines(visible).enumerate().map(|(i, (line, pending))| {
+                            let row = ui::text(line).key(format!("step{i}"));
+                            if pending { row.role("collab.close.pending") } else { row }
+                        }));
+                    }
+                    if done {
+                        card = card.children(self.close_summary().usage.into_iter().enumerate().map(|(i, line)| ui::text(line).key(format!("usage{i}"))));
                     } else {
                         card = card.child(ui::text("Ctrl+C  Exit without waiting").key("force"));
                     }
@@ -104,12 +113,12 @@ impl App {
                 if let Err(e) = render {
                     return result.unwrap_or_else(|| closing.wait()).and(Err(io::Error::other(e)));
                 }
-                shown = Some((mask, line));
+                shown = Some((mask, line, visible));
             }
             if done {
                 return result.unwrap_or(Ok(()));
             }
-            let wait = next.map_or(Duration::from_millis(100), |at| at.saturating_sub(start.elapsed()));
+            let wait = frame.and_then(|f| f.next).map_or(Duration::from_millis(if animate { 20 } else { 100 }), |at| at.saturating_sub(start.elapsed()));
             match s.next(Some(wait)) {
                 Ok(Some(Input::Key(k))) => {
                     if let Some(k) = key_event(&k).filter(|&k| crate::tui::close_screen::force_key(k)) {
