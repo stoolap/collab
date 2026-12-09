@@ -278,6 +278,18 @@ pub(super) fn logo(shown: usize) -> Vec<Line<'static>> {
         .collect()
 }
 
+/// The welcome and setup header: the logo when it fits, the name, and the version.
+pub(super) fn brand_lines(shown: usize, room_for_logo: usize) -> Vec<Line<'static>> {
+    let mark = logo(shown);
+    let mut lines = if mark.len() < room_for_logo { mark } else { Vec::new() };
+    if !lines.is_empty() {
+        lines.push(Line::default());
+    }
+    lines.extend(big_name());
+    lines.push(Line::styled(concat!("v", env!("CARGO_PKG_VERSION")), Style::default().add_modifier(Modifier::DIM)));
+    lines
+}
+
 /// "collab" in letters four rows tall, under the welcome's logo: each letter eight pixels high, two to a cell in half blocks.
 pub(super) fn big_name() -> Vec<Line<'static>> {
     const C: [&str; 8] = ["....", "....", "....", ".###", "#...", "#...", "#...", ".###"];

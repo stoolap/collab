@@ -124,6 +124,10 @@ box-shadow: 0 18px 48px light-dark(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.55)), 0 
 .sf-tool:not(.ask-card) > .sf-tool-head > .sf-tool-time { font-variant-numeric: tabular-nums; }
 @keyframes collab-in { from { opacity: 0; } to { opacity: 1; } }
 [data-role='collab.welcome'] { margin: auto; padding: 18vh 0 24px; align-items: center; gap: 6px; text-align: center; animation: collab-in 0.5s ease-out both; }
+[data-role='collab.setup'] { box-sizing: border-box; flex: 1; padding: 12px; justify-content: center; align-items: center; gap: 6px; text-align: center; overflow-wrap: anywhere; }
+[data-role='collab.setup.title'] { margin-top: 12px; font-weight: 600; }
+[data-role='collab.setup.actions'] { margin-top: 10px; justify-content: center; flex-wrap: wrap; gap: 8px; }
+[data-role='collab.setup'] :is([data-role='collab.word'], [data-role='collab.version'], [data-role='collab.logo'], [data-role='collab.logo'] *) { animation: none; }
 [data-role='collab.logo'] { margin: 0 0 8px; color: var(--sf-c-accent); }
 [data-role='collab.logo'] .sf-img-frame { box-shadow: none; background: none; }
 [data-role='collab.logo'] .sf-img-svg { width: 72px !important; height: 68px !important; }

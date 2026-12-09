@@ -66,21 +66,12 @@ impl App {
     /// the version, the members, a tip.
     fn welcome_lines(&self, height: usize) -> Vec<Line<'static>> {
         let names: Vec<String> = self.agents.iter().filter(|a| !a.removed).map(|a| format!("@{}", a.name)).collect();
-        // collab's mark above, in the screen's blue, when the room is there
-        let mark = logo(self.blooming().unwrap_or(usize::MAX));
-        let mark = if height >= mark.len() + 12 { mark } else { Vec::new() };
-        let gap = if mark.is_empty() { None } else { Some(Line::default()) };
-        let body: Vec<Line<'static>> = mark.into_iter().chain(gap).chain(big_name()).collect();
-        let body = [
-            body,
-            vec![
-                Line::styled(format!("v{}", env!("CARGO_PKG_VERSION")), Style::default().add_modifier(Modifier::DIM)),
-                Line::default(),
-                Line::styled(names.join("  "), Style::default().fg(Color::Cyan)),
-                Line::styled(format!("{} · /help", self.wakes()), Style::default().add_modifier(Modifier::DIM)),
-            ],
-        ]
-        .concat();
+        let mut body = brand_lines(self.blooming().unwrap_or(usize::MAX), height.saturating_sub(11));
+        body.extend([
+            Line::default(),
+            Line::styled(names.join("  "), Style::default().fg(Color::Cyan)),
+            Line::styled(format!("{} · /help", self.wakes()), Style::default().add_modifier(Modifier::DIM)),
+        ]);
         let news: Vec<Line<'static>> =
             self.entries.iter().filter(|e| is_update(e)).map(|e| Line::styled(e.text.clone(), Style::default().add_modifier(Modifier::DIM))).collect();
         let mut lines = vec![Line::default(); height.saturating_sub(body.len() + news.len() * 2) / 2];

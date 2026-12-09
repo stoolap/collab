@@ -386,7 +386,7 @@ impl App {
         s.stylesheet(sf, "collab", Some(SHEET)).map_err(io::Error::other)?;
         s.focus(sf, Some(EDITOR)).map_err(io::Error::other)?;
         self.retitle();
-        self.logo = s.blob(LOGO.as_bytes().to_vec(), Some("image/svg+xml")).ok();
+        self.logo = logo_blob(&mut s);
         self.spin = s.blob(SPIN.as_bytes().to_vec(), Some("image/svg+xml")).ok();
         let (mut reported, mut status, mut scratch) = (String::new(), String::new(), String::new());
         // a message for the person to scroll to, once the frame holds it

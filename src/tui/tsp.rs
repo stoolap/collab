@@ -106,10 +106,23 @@ const FOR_ME: &str = "collab.for-me";
 /// which collab's sheet cannot name. A narrower pane keeps the row; the
 /// pane's width, not the window's, which @media reads. A rule a line, in
 /// collab.css.
-const SHEET: &str = include_str!("collab.css");
+pub(super) const SHEET: &str = include_str!("collab.css");
 /// collab's mark on the first screen: three members, overlapping; its
 /// classes are the ones tern animates on omp's welcome.
 const LOGO: &str = include_str!("logo.svg");
+
+pub(super) fn logo_blob(session: &mut Session<Msg>) -> Option<String> {
+    session.blob(LOGO.as_bytes().to_vec(), Some("image/svg+xml")).ok()
+}
+
+pub(super) fn brand(mut body: ui::Col<Msg>, logo: Option<&String>) -> ui::Col<Msg> {
+    if let Some(blob) = logo {
+        body = body.child(ui::image().blob(blob.clone()).w(72.0).h(68.0).alt("collab").key("logo").role("collab.logo"));
+    }
+    body.child(ui::text("collab").key("word").role("collab.word"))
+        .child(ui::text(concat!("v", env!("CARGO_PKG_VERSION"))).key("version").role("collab.version"))
+}
+
 /// The working spinner: the bloom in pixels, lit from the centre out.
 const SPIN: &str = include_str!("spin.svg");
 /// How many of a member's last tool calls its closer look in the tray shows.

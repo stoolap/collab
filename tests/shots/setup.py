@@ -1,6 +1,7 @@
 """Test and capture first-run setup in both front ends, with no live account.
 
 Run after `cargo build`: python3 tests/shots/setup.py target/debug/collab /tmp/setup-shots
+Pass --choices to capture only the three provider choices. SIZE sets the window size.
 Requires Tern's headless screenshot command, curl, and OpenSSL.
 """
 
@@ -68,7 +69,7 @@ class Setup(Fake):
         self.reply("".join(f"data: {json.dumps(event)}\n\n" for event in events).encode())
 
 
-def shot(binary, out, front):
+def shot(binary, out, front, choices_only):
     terminal = front == "terminal"
 
     def pause():
@@ -119,7 +120,7 @@ def shot(binary, out, front):
             scenario = root / f"{case}.txt"
             scenario.write_text("\n".join(["ready", f"run {json.dumps(command)}", *pause(), *actions]) + "\n")
             subprocess.run(["tern", "shot", str(scenario), "--out", str(out / front / case),
-                            "--size", "1200x700", "--scale", "1", "--theme", "dark"], check=True, timeout=60)
+                            "--size", os.getenv("SIZE", "1200x700"), "--scale", "1", "--theme", "dark"], check=True, timeout=60)
             return home
 
         def terminal_turn(existing=False):
@@ -164,6 +165,23 @@ def shot(binary, out, front):
         send = "key Return"
         sign_in = ["key Return", *expect("Sign in ·"), "shot signin", "key Return", *pause()]
         try:
+            if choices_only:
+                home = run("cancel", [*expect("Not installed"), "shot choices", "key Return", *expect("Sign in ·"), "shot signin",
+                                      "key Escape", *expect("Not installed"), "key Escape"])
+                pristine(home)
+                home.mkdir(exist_ok=True)
+                (home / "codex-login.json").write_text(json.dumps({
+                    "issuer": server.url, "host_id": "shot", "subject": "shot", "access_token": "fake-access",
+                    "scopes": ["chatgpt.tokens.use.direct"],
+                }))
+                (home / "codex-models.json").write_text(json.dumps([{"slug": "gpt-1", "display_name": "Test model 1"}]))
+                run("openai-only", [*expect("Test model 1"), "key Escape", *expect("OpenAI: ChatGPT plan is ready"), "shot choices", "key Escape"])
+                claude(True)
+                run("both", [*expect("Claude Code: Ready"), "shot choices", "key r", *pause(), *expect("Claude Code: Ready"), "key Escape"])
+                pristine(home)
+                assert not server.paths, server.paths
+                return
+
             home = run("cancel", [*expect("Not installed"), "shot choices", "key Return", *expect("Sign in ·"), "key Escape",
                                   *expect("Not installed"), "shot back"])
             pristine(home)
@@ -219,6 +237,6 @@ def shot(binary, out, front):
 
 
 if __name__ == "__main__":
-    binary, out = (Path(arg).resolve() for arg in sys.argv[1:])
+    binary, out = (Path(arg).resolve() for arg in sys.argv[1:3])
     for front in ("terminal", "tern"):
-        shot(binary, out, front)
+        shot(binary, out, front, "--choices" in sys.argv[3:])

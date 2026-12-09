@@ -22,8 +22,9 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
-use ratatui::style::{Modifier, Style};
-use ratatui::text::Line;
+use ratatui::layout::{Margin, Rect};
+use ratatui::style::{Color, Modifier, Style};
+use ratatui::text::{Line, Span};
 use ratatui::widgets::{Paragraph, Wrap};
 use tern_sdk::{Input, Session, SurfaceOptions, ui};
 
@@ -35,7 +36,6 @@ use crate::harness::sign_in::{Model, Provider};
 
 const TICK: Duration = Duration::from_millis(50);
 const TITLE: &str = "Set up collab";
-const INTRO: &str = "Choose how to start your first group.";
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Action {
@@ -347,6 +347,62 @@ fn load(p: Provider) -> Step {
     Fetch::start(p).map_or_else(|e| Step::Error(Retry::Models(p), format!("Could not start the model check: {e}")), |fetch| Step::Loading(p, fetch))
 }
 
+fn terminal_body(routes: &[Route], checking: bool, step: &Step, area: Rect) -> (Paragraph<'static>, Rect) {
+    let area = area.inner(Margin::new(2, 0));
+    let roomy = area.height > 26;
+    let mut lines = Vec::new();
+    if roomy {
+        lines.push(Line::styled(TITLE, Style::default().add_modifier(Modifier::BOLD)));
+    }
+    match step {
+        Step::Routes => {
+            lines.extend(routes.iter().map(|route| Line::from(format!("{}: {}", route.title(), route.status()))));
+            if roomy {
+                lines.push(Line::default());
+            }
+            if checking {
+                lines.push("Checking…".into());
+            } else {
+                let mut choices = routes.iter().filter_map(Route::start).map(|(label, action)| {
+                    if matches!(action, Action::Claude) {
+                        Span::raw(format!("C  {label}"))
+                    } else {
+                        Span::styled(format!("Enter  {label}"), Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD))
+                    }
+                });
+                if let Some(first) = choices.next() {
+                    if let Some(second) = choices.next() {
+                        if first.width() + 4 + second.width() <= usize::from(area.width) {
+                            lines.push(Line::from(vec![first, Span::raw("    "), second]));
+                        } else {
+                            lines.extend([Line::from(first), Line::from(second)]);
+                        }
+                    } else {
+                        lines.push(Line::from(first));
+                    }
+                }
+            }
+            lines.push("R  Recheck    Esc  Exit".into());
+        }
+        Step::SignIn(_) => {}
+        Step::Loading(..) => lines.extend(["Checking models…".into(), "Esc  Back".into()]),
+        Step::Error(_, error) => lines.extend([error.clone().into(), "R  Retry    Esc  Back".into()]),
+        Step::Models(models, i) => lines.extend([
+            "Choose a model for your first member.".into(),
+            format!("{} ({}/{})", models[*i].display_name, *i + 1, models.len()).into(),
+            "↑↓  Change model    Enter  Start    Esc  Back".into(),
+        ]),
+    }
+    // Leave five rows for the name and version, plus a gap below them.
+    let rows = Paragraph::new(lines.clone()).wrap(Wrap { trim: false }).line_count(area.width);
+    let mut body = super::render::brand_lines(usize::MAX, usize::from(area.height).saturating_sub(rows + 6));
+    body.push(Line::default());
+    body.extend(lines);
+    let paragraph = Paragraph::new(body).centered().wrap(Wrap { trim: false });
+    let pad = usize::from(area.height).saturating_sub(paragraph.line_count(area.width)) as u16 / 2;
+    (paragraph, Rect { y: area.y + pad, height: area.height - pad, ..area })
+}
+
 pub(super) fn run(session: Option<&mut Session<Msg>>) -> io::Result<Start> {
     if let Some(session) = session {
         return tern(session);
@@ -358,33 +414,12 @@ pub(super) fn run(session: Option<&mut Session<Msg>>) -> io::Result<Start> {
     let result = choose(
         |routes, checking, step| {
             term.draw(|f| {
-                let mut lines = vec![Line::styled(TITLE, Style::default().add_modifier(Modifier::BOLD)), INTRO.into(), "".into()];
-                match step {
-                    Step::Routes | Step::SignIn(_) => {
-                        lines.extend(routes.iter().map(|route| Line::from(format!("{}: {}", route.title(), route.status()))));
-                        lines.push("".into());
-                        if checking {
-                            lines.push("Checking…".into());
-                        } else {
-                            lines.extend(routes.iter().filter_map(Route::start).map(|(label, action)| {
-                                let key = if matches!(action, Action::Claude) { "C" } else { "Enter" };
-                                format!("{key}  {label}").into()
-                            }));
-                        }
-                        lines.push("R  Recheck    Esc  Exit".into());
-                    }
-                    Step::Loading(..) => lines.extend(["Checking models…".into(), "Esc  Back".into()]),
-                    Step::Error(_, error) => lines.extend([error.as_str().into(), "R  Retry    Esc  Back".into()]),
-                    Step::Models(models, i) => lines.extend([
-                        "Choose a model for your first member.".into(),
-                        format!("{} ({}/{})", models[*i].display_name, *i + 1, models.len()).into(),
-                        "↑↓  Change model    Enter  Start    Esc  Back".into(),
-                    ]),
-                }
-                f.render_widget(Paragraph::new(lines).wrap(Wrap { trim: false }), f.area().inner(ratatui::layout::Margin::new(2, 1)));
                 hits.borrow_mut().clear();
                 if let Step::SignIn(window) = step {
                     window.terminal(&[], f, |area, action| hits.borrow_mut().push((area, action)));
+                } else {
+                    let (body, area) = terminal_body(routes, checking, step, f.area());
+                    f.render_widget(body, area);
                 }
             })?;
             Ok(())
@@ -449,6 +484,8 @@ fn key_action(step: &mut Step, key: event::KeyEvent, copy: impl FnOnce(&str)) ->
 }
 
 fn tern(session: &mut Session<Msg>) -> io::Result<Start> {
+    use super::tsp::{SHEET, brand, logo_blob};
+    let logo = logo_blob(session);
     let session = std::cell::RefCell::new(session);
     let surface = std::cell::Cell::new(None);
     let result = choose(
@@ -457,13 +494,15 @@ fn tern(session: &mut Session<Msg>) -> io::Result<Start> {
             let sf = match surface.get() {
                 Some(sf) => sf,
                 None => {
-                    let sf = session.open(SurfaceOptions::inline().title(TITLE)).map_err(io::Error::other)?;
+                    // A screen fills the pane; an inline surface only grows to its content.
+                    let sf = session.open(SurfaceOptions::screen().title(TITLE).role("omp.session")).map_err(io::Error::other)?;
                     surface.set(Some(sf));
+                    session.stylesheet(sf, "collab", Some(SHEET)).map_err(io::Error::other)?;
                     sf
                 }
             };
-            let mut body = ui::col().key("setup").child(ui::text(TITLE).key("title")).child(ui::text(INTRO).key("intro"));
-            let mut buttons = ui::row().key("actions");
+            let mut body = brand(ui::col().key("setup").role("collab.setup"), logo.as_ref()).child(ui::text(TITLE).key("title").role("collab.setup.title"));
+            let mut buttons = ui::row().key("actions").role("collab.setup.actions");
             match step {
                 Step::Routes | Step::SignIn(_) => {
                     for (i, route) in routes.iter().enumerate() {
@@ -473,7 +512,8 @@ fn tern(session: &mut Session<Msg>) -> io::Result<Start> {
                         body = body.child(ui::text("Checking…").key("checking"));
                     } else {
                         for (i, (label, action)) in routes.iter().filter_map(Route::start).enumerate() {
-                            buttons = buttons.child(ui::button(label).key(format!("start-{i}")).on_click(Msg::Setup(action)));
+                            let button = ui::button(label).key(format!("start-{i}")).on_click(Msg::Setup(action));
+                            buttons = buttons.child(if matches!(action, Action::Provider(_)) { button.variant(ui::ButtonVariant::Primary) } else { button });
                         }
                         buttons = buttons.child(ui::button("Recheck").key("recheck").on_click(Msg::Setup(Action::Recheck)));
                     }
@@ -494,7 +534,8 @@ fn tern(session: &mut Session<Msg>) -> io::Result<Start> {
             }
             let label = if matches!(step, Step::Routes) { "Exit" } else { "Back" };
             buttons = buttons.child(ui::button(label).key("back").on_click(Msg::Setup(Action::Back)));
-            let mut view = ui::View::new().main(body.child(buttons));
+            // Tern flattens the main column. Keep the styled setup block inside it.
+            let mut view = ui::View::new().main(ui::col().child(body.child(buttons)));
             if let Step::SignIn(window) = step {
                 view = view.layer(window.tern(&[], |action| Msg::Setup(Action::SignIn(action))));
             }
@@ -532,6 +573,35 @@ fn tern(session: &mut Session<Msg>) -> io::Result<Start> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn setup_fits_the_brand_status_and_keys_in_an_80_by_24_terminal() {
+        let mut terminal = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
+        for (claude, installed, openai, ready) in [
+            (ClaudeStatus::Missing, "Not installed", OpenAi::Missing, "Sign in with ChatGPT"),
+            (ClaudeStatus::Missing, "Not installed", OpenAi::Plan, "ChatGPT plan is ready"),
+            (ClaudeStatus::Ready, "Claude Code: Ready", OpenAi::Plan, "ChatGPT plan is ready"),
+        ] {
+            let routes = [Route::Claude(claude), Route::Provider(Provider::Codex, openai)];
+            let frame = terminal
+                .draw(|f| {
+                    let (body, area) = terminal_body(&routes, false, &Step::Routes, f.area());
+                    f.render_widget(body, area);
+                })
+                .unwrap();
+            let rows: Vec<String> = frame.buffer.content.as_chunks::<80>().0.iter().map(|row| row.iter().map(|cell| cell.symbol()).collect()).collect();
+            let version = concat!("v", env!("CARGO_PKG_VERSION"));
+            let v = rows.iter().position(|row| row.trim() == version).unwrap();
+            let keys = rows.iter().position(|row| row.contains("R  Recheck    Esc  Exit")).unwrap();
+            assert!(frame.buffer.content[..80 * v].iter().any(|cell| matches!(cell.fg, Color::Rgb(..))));
+            assert!(rows[v + 1..keys].iter().any(|row| row.contains(installed)));
+            assert!(rows[v + 1..keys].iter().any(|row| row.contains(ready)));
+            assert!(rows[v + 1..keys].iter().any(|row| row.contains("Enter  Continue with OpenAI")));
+            assert_eq!(rows[v].find(version), Some((80 - version.len()) / 2));
+            let first = rows.iter().position(|row| !row.trim().is_empty()).unwrap();
+            assert!(first.abs_diff(23 - keys) <= 1, "{rows:#?}");
+        }
+    }
 
     #[test]
     fn timed_out_sign_in_retries_sign_in_not_models() {

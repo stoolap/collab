@@ -645,14 +645,8 @@ impl App {
     /// The first screen, collab's own: its logo, the
     /// bloom, the name and version, the members, a tip.
     fn welcome(&self) -> Node<Msg> {
-        let mut welcome = ui::col().key("welcome").role("collab.welcome");
-        if let Some(blob) = &self.logo {
-            welcome = welcome.child(ui::image().blob(blob.clone()).w(72.0).h(68.0).alt("collab").key("logo").role("collab.logo"));
-        }
         let names: Vec<String> = self.agents.iter().filter(|a| !a.removed).map(|a| format!("@{}", a.name)).collect();
-        welcome
-            .child(ui::text("collab").key("word").role("collab.word"))
-            .child(ui::text(format!("v{}", env!("CARGO_PKG_VERSION"))).key("version").role("collab.version"))
+        brand(ui::col().key("welcome").role("collab.welcome"), self.logo.as_ref())
             .child(ui::text(names.join("  ")).key("members").role("collab.members"))
             .child(ui::text(format!("{} · /help", self.wakes())).key("tip").role("collab.tip"))
             .into()
